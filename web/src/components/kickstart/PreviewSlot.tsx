@@ -31,6 +31,7 @@ export default function PreviewSlot({ content, children }: PreviewSlotProps) {
     <section
       className={isViewer ? 'ks-session-preview' : 'ks-session-preview ks-session-preview-state'}
       aria-label={PREVIEW_REGION_LABEL}
+      data-feedback-mask="transcript"
       data-preview-session={isViewer ? true : undefined}
       data-preview-pane-state={isViewer ? undefined : true}
     >

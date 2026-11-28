@@ -158,7 +158,7 @@ export function SelectionStep({ field, api }: { field: KickstartField; api: Kick
               <SelectionTree nodes={rows} value={selection.ids} onSelectionChange={onSelectionChange} onPreview={setHighlighted} previewId={highlighted} ariaLabel="sessions to import" />
             </div>
           )}
-          <div className="ks-preview">
+          <div className="ks-preview" data-feedback-mask="transcript">
             {highlighted === null && (
               <PreviewSlot content={PreviewSlotContent.State}>
                 <p className="ks-help">click a title to read the start of it. previewing does not select it. use its checkbox to import it.</p>
