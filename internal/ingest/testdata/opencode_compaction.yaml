@@ -8,8 +8,8 @@
 # replacement window in native.messages, including one encrypted checkpoint
 # that must never reach stored content or extra.
 #
-# Each case drives both decode paths: DecodeOpenCodeProvenanceRow plus
-# ClassifyOpenCodeMessage, and normalizeOpenCodeCurrentRow.
+# Accepted cases drive both decode paths. Refusal cases exercise the current
+# projection, which enforces the completed-metadata guard.
 cases:
   - name: completed_without_recent
     data: '{"id":"msg_comp","type":"compaction","status":"completed","reason":"auto","summary":"synthetic system summary","model":{"id":"synthetic-model","providerID":"synthetic-provider"},"time":{"created":1000}}'
@@ -50,6 +50,14 @@ cases:
       content: ""
       kept_text: ""
       origin: system_control
+
+  - name: compaction_running_native_rejected
+    data: '{"id":"msg_comp","type":"compaction","status":"running","reason":"auto","summary":"","native":{"messages":[]},"time":{"created":1000}}'
+    error_contains: native running compaction cannot carry completed metadata
+
+  - name: compaction_running_provider_context_rejected
+    data: '{"id":"msg_comp","type":"compaction","status":"running","reason":"auto","summary":"","providerContext":{},"time":{"created":1000}}'
+    error_contains: native running compaction cannot carry completed metadata
 
   - name: failed_with_error
     data: '{"id":"msg_comp","type":"compaction","status":"failed","reason":"manual","error":{"type":"rate_limit","message":"synthetic compaction failure"},"time":{"created":1000}}'

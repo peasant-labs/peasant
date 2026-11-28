@@ -18,9 +18,10 @@ var openCodeCompactionYAML []byte
 var openCodeCompactionManifestYAML []byte
 
 type openCodeCompactionCase struct {
-	Name string `yaml:"name"`
-	Data string `yaml:"data"`
-	Want struct {
+	Name          string `yaml:"name"`
+	Data          string `yaml:"data"`
+	ErrorContains string `yaml:"error_contains"`
+	Want          struct {
 		Completed        bool           `yaml:"completed"`
 		Settled          bool           `yaml:"settled"`
 		Notice           bool           `yaml:"notice"`
@@ -145,6 +146,9 @@ func openCodeJSONSubset(want, got any) bool {
 func TestOpenCodeCompactionProvenanceDecode(t *testing.T) {
 	for _, testCase := range loadOpenCodeCompactionCases(t) {
 		t.Run(testCase.Name, func(t *testing.T) {
+			if testCase.ErrorContains != "" {
+				t.Skip("refusal is enforced by the current projection")
+			}
 			msg, settled, err := DecodeOpenCodeProvenanceRow(OpenCodeProvenanceRow{
 				ID: "msg_comp", SessionID: "ses_compaction", Type: "compaction", TimeCreated: 1000, Data: testCase.Data,
 			}, OpenCodeProvenanceScope{SessionID: "ses_compaction", Shape: OpenCodeProvenanceCurrent, ParentNullProven: true})
@@ -203,6 +207,12 @@ func TestOpenCodeCompactionProjection(t *testing.T) {
 			message, err := normalizeOpenCodeCurrentRow(OpenCodeCurrentMessageRow{
 				ID: id, SessionID: sessionID, Type: rowType, TimeCreated: 1000, TimeUpdated: 1000, Data: testCase.Data,
 			}, registry)
+			if testCase.ErrorContains != "" {
+				if err == nil || !strings.Contains(err.Error(), testCase.ErrorContains) {
+					t.Fatalf("normalize compaction error = %v, want %q", err, testCase.ErrorContains)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("normalize compaction: %v", err)
 			}
