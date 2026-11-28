@@ -87,6 +87,16 @@ export function FeedbackWidget(): ReactElement | null {
     }
   }, [state.step]);
 
+  // Keep the live DOM map strictly aligned with reducer-owned pickedElements.
+  useEffect(() => {
+    const liveIds = new Set(state.pickedElements.map((item) => item.id));
+    for (const id of pickedElementsMapRef.current.keys()) {
+      if (!liveIds.has(id)) {
+        pickedElementsMapRef.current.delete(id);
+      }
+    }
+  }, [state.pickedElements]);
+
   useEffect(() => {
     if (!enabled || state.step !== FeedbackStep.Capturing || !state.pendingCapture) return;
     let cancelled = false;
@@ -164,17 +174,11 @@ export function FeedbackWidget(): ReactElement | null {
   );
 
   const handleCloseAll = useCallback(() => {
-    pickedElementsMapRef.current.clear();
     dispatch({ type: FeedbackEventType.CloseAll });
   }, []);
 
   const handleLauncherOpenChange = useCallback((open: boolean) => {
-    if (open) {
-      dispatch({ type: FeedbackEventType.OpenMenu });
-      return;
-    }
-    pickedElementsMapRef.current.clear();
-    dispatch({ type: FeedbackEventType.CloseAll });
+    dispatch({ type: open ? FeedbackEventType.OpenMenu : FeedbackEventType.CloseAll });
   }, []);
 
   const handleSelectKind = useCallback((kind: FeedbackKind) => {
@@ -182,11 +186,8 @@ export function FeedbackWidget(): ReactElement | null {
   }, []);
 
   const handleProceedFromAttach = useCallback(() => {
-    if (!state.attachElement && !state.attachPage) {
-      pickedElementsMapRef.current.clear();
-    }
     dispatch({ type: FeedbackEventType.ProceedFromAttach });
-  }, [state.attachElement, state.attachPage]);
+  }, []);
 
   const handlePickConfirm = useCallback(
     (el: Element, info: PickedElementDraft) => {
@@ -200,16 +201,9 @@ export function FeedbackWidget(): ReactElement | null {
     dispatch({ type: FeedbackEventType.PickCancelled });
   }, []);
 
-  const handleRemoveCapture = useCallback(
-    (id: number) => {
-      const target = state.captures.find((artifact) => artifact.id === id);
-      if (target && target.kind === CaptureKind.Element && target.elementId !== null) {
-        pickedElementsMapRef.current.delete(target.elementId);
-      }
-      dispatch({ type: FeedbackEventType.RemoveCapture, id });
-    },
-    [state.captures],
-  );
+  const handleRemoveCapture = useCallback((id: number) => {
+    dispatch({ type: FeedbackEventType.RemoveCapture, id });
+  }, []);
 
   const handleSubmit = useCallback(() => {
     if (!canSubmitFeedback(state) || submittingRef.current) return;
