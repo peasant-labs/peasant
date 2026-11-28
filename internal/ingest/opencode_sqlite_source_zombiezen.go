@@ -578,6 +578,15 @@ func (s *zombiezenOpenCodeSQLiteSource) CurrentFreshnessBySession(ctx context.Co
 		// carry the newest transcript mutation. Merge their times into the same
 		// map so a clockless session's freshness sees a part written after its
 		// message row.
+		//
+		// Cost: this is one extra GROUP BY over the whole session_part table,
+		// joined to assistant message rows. It is proportional to the part table
+		// (one pass, bounded by table size rather than session count) and runs
+		// only when the table exists, in the same call that already aggregates
+		// session_message. It is therefore the same cost class as the legacy part
+		// aggregate, not a per-session read. A clock-bearing session does not use
+		// the result: its own session clock is its changed time (see
+		// hydrateCanonicalOpenCodeFreshness).
 		if err := s.executeRowsLocked(lease.ctx, openCodeCurrentPartFreshnessBySessionStatement, nil, decode); err != nil || lease.ctx.Err() != nil {
 			return nil, s.sourceReadError(lease.ctx, "read current part freshness by session", err, "session_part(session_id,time_created,time_updated)", "supported OpenCode session_part")
 		}
@@ -1591,10 +1600,10 @@ func (s *zombiezenOpenCodeSQLiteSource) attachCurrentMessagePartsLocked(ctx cont
 		if rows[index].Type.String() != openCodeCurrentAssistantMessageType {
 			continue
 		}
-		if admitted && rowsRead+len(drops) >= openCodeCurrentPartRowsPerMessagePage {
-			// The page's part budget is already spent and this is not the first
-			// assistant message. The caller drops this message and every later
-			// one and resumes here.
+		if admitted && rowsRead+len(drops) >= MaxOpenCodeCurrentPartRowsPerMessagePage {
+			// Earlier messages on this page already spent the part budget. This
+			// message and every later one are not read; the caller resumes at
+			// this message's sequence on the next page.
 			return drops, rows[index].Seq.value, nil
 		}
 		admitted = true
@@ -1605,10 +1614,9 @@ func (s *zombiezenOpenCodeSQLiteSource) attachCurrentMessagePartsLocked(ctx cont
 		rows[index].Parts = parts
 		drops = append(drops, partDrops...)
 		rowsRead += len(parts)
-		if rowsRead+len(drops) >= openCodeCurrentPartRowsPerMessagePage && index+1 < len(rows) {
-			// This message is complete and its parts are admitted whole. Stop
-			// before the next row so the page keeps a message boundary and the
-			// next page starts here.
+		if rowsRead+len(drops) > MaxOpenCodeCurrentPartRowsPerMessagePage && index+1 < len(rows) {
+			// This message pushed the page past the cap. It is kept whole and the
+			// page stops before the next row, so the next page starts there.
 			return drops, rows[index+1].Seq.value, nil
 		}
 	}
@@ -1617,6 +1625,11 @@ func (s *zombiezenOpenCodeSQLiteSource) attachCurrentMessagePartsLocked(ctx cont
 
 // readCurrentMessagePartsLocked reads one message's session_part rows in
 // ordinal order in bounded pages. The caller holds the source lease.
+//
+// Part data stored as a blob reference is not hydrated: the row keeps the
+// reference payload verbatim, matching the current inline-content behavior
+// (upstream runs SessionBlob.hydrate after withParts). The fixture store has no
+// blob_ref rows, so this build never fetches blob content.
 func (s *zombiezenOpenCodeSQLiteSource) readCurrentMessagePartsLocked(ctx context.Context, sessionID string, messageID OpenCodeCurrentMessageID) ([]OpenCodeCurrentPartRow, []OpenCodeCurrentPartDrop, error) {
 	parts := make([]OpenCodeCurrentPartRow, 0)
 	drops := make([]OpenCodeCurrentPartDrop, 0)
@@ -1699,49 +1712,58 @@ func (s *zombiezenOpenCodeSQLiteSource) currentPartTableLocked(ctx context.Conte
 // and the type field inside data is malformed rather than something to guess
 // at; a missing data.type is filled from the authoritative column.
 func decodeCurrentPartRow(stmt *sqlite.Stmt, messageID OpenCodeCurrentMessageID, ordinal int64) (OpenCodeCurrentPartRow, *OpenCodeCurrentPartDrop, error) {
-	drop := func(reason string) (OpenCodeCurrentPartRow, *OpenCodeCurrentPartDrop, error) {
+	drop := func(rawType string, reason OpenCodeCurrentPartDropReason, detail string) (OpenCodeCurrentPartRow, *OpenCodeCurrentPartDrop, error) {
+		code := OpenCodeMalformedPartRow
+		if reason == OpenCodeCurrentPartDropUnsupportedType {
+			// A well-formed row carrying a type this build does not interpret is
+			// an unknown part, not a malformed one.
+			code = OpenCodeUnknownPartType
+		}
 		return OpenCodeCurrentPartRow{}, &OpenCodeCurrentPartDrop{
 			MessageID: NewOpenCodeRawRowIdentifier(messageID.String()),
 			Ordinal:   ordinal,
+			Type:      rawType,
+			Code:      code,
 			Reason:    reason,
+			Detail:    detail,
 		}, nil
 	}
 	if stmt.ColumnType(1) != sqlite.TypeText {
-		return drop(fmt.Sprintf("type has SQLite type %s instead of text", stmt.ColumnType(1)))
+		return drop("", OpenCodeCurrentPartDropTypeNotText, fmt.Sprintf("type has SQLite type %s instead of text", stmt.ColumnType(1)))
 	}
+	rawType := stmt.ColumnText(1)
 	if stmt.ColumnType(2) != sqlite.TypeInteger {
-		return drop(fmt.Sprintf("time_created has SQLite type %s instead of integer", stmt.ColumnType(2)))
+		return drop(rawType, OpenCodeCurrentPartDropTimeCreatedInvalid, fmt.Sprintf("time_created has SQLite type %s instead of integer", stmt.ColumnType(2)))
 	}
 	if stmt.ColumnType(3) != sqlite.TypeInteger {
-		return drop(fmt.Sprintf("time_updated has SQLite type %s instead of integer", stmt.ColumnType(3)))
+		return drop(rawType, OpenCodeCurrentPartDropTimeUpdatedInvalid, fmt.Sprintf("time_updated has SQLite type %s instead of integer", stmt.ColumnType(3)))
 	}
 	if stmt.ColumnType(4) != sqlite.TypeText {
-		return drop(fmt.Sprintf("data has SQLite type %s instead of text", stmt.ColumnType(4)))
+		return drop(rawType, OpenCodeCurrentPartDropDataNotText, fmt.Sprintf("data has SQLite type %s instead of text", stmt.ColumnType(4)))
 	}
-	partType, err := NewOpenCodeCurrentPartType(stmt.ColumnText(1))
+	partType, err := NewOpenCodeCurrentPartType(rawType)
 	if err != nil {
-		return drop(fmt.Sprintf("type is not a valid part type: %v", err))
-	}
-	switch partType.String() {
-	case openCodeCurrentPartTextType, openCodeCurrentPartReasoningType, openCodeCurrentPartToolType:
-	default:
-		return drop(fmt.Sprintf("type %q is outside the supported text/reasoning/tool part set", partType.String()))
+		reason := OpenCodeCurrentPartDropUnsupportedType
+		if rawType == "" {
+			reason = OpenCodeCurrentPartDropInvalidType
+		}
+		return drop(rawType, reason, err.Error())
 	}
 	data := stmt.ColumnText(4)
 	if !json.Valid([]byte(data)) {
-		return drop("data is not valid JSON")
+		return drop(partType.String(), OpenCodeCurrentPartDropInvalidJSON, "data is not valid JSON")
 	}
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(data), &envelope); err != nil || envelope == nil {
-		return drop("data is not a JSON object")
+		return drop(partType.String(), OpenCodeCurrentPartDropNotObject, "data is not a JSON object")
 	}
-	if rawType, present := envelope["type"]; present {
+	if rawDataType, present := envelope["type"]; present {
 		var dataType string
-		if err := json.Unmarshal(rawType, &dataType); err != nil {
-			return drop("data.type is not a string")
+		if err := json.Unmarshal(rawDataType, &dataType); err != nil {
+			return drop(partType.String(), OpenCodeCurrentPartDropDataTypeNotString, "data.type is not a string")
 		}
 		if dataType != partType.String() {
-			return drop(fmt.Sprintf("type column %q disagrees with data.type %q", partType.String(), dataType))
+			return drop(partType.String(), OpenCodeCurrentPartDropTypeMismatch, fmt.Sprintf("type column %q disagrees with data.type %q", partType.String(), dataType))
 		}
 	} else {
 		encodedType, err := json.Marshal(partType.String())

@@ -8,13 +8,20 @@
 # fixture also holds a legacy inline assistant row, so both storage paths run
 # through one session.
 #
+# kind selects the test that drives the case: read proves the source read and
+# its byte accounting, projection mutates one part to reach the projection's
+# omission path, and raw_drop starts from a fixture whose stored part rows are
+# deliberately malformed so every source-level omission is reachable.
+#
 # required_cases names the cases that must stay present. Removing one goes red
 # by name; adding a case need not appear here. The list, not a count, guards.
 required_cases:
   - split-parts-and-inline-content
   - undecodable-part-is-an-omission
+  - raw-part-omissions-are-typed
 cases:
   - name: split-parts-and-inline-content
+    kind: read
     source_fixture: opencode-24-session-parts
     session_id: ses_opencode24parts0000000001
     split_message_id: msg_24_split_assistant
@@ -31,6 +38,7 @@ cases:
     mutate_part_ordinal: -1
 
   - name: undecodable-part-is-an-omission
+    kind: projection
     source_fixture: opencode-24-session-parts
     session_id: ses_opencode24parts0000000001
     split_message_id: msg_24_split_assistant
@@ -45,4 +53,28 @@ cases:
     expected_inline_text: legacy inline answer
     expect_content_omitted: true
     mutate_part_ordinal: 1
-    expected_omitted_warning: opencode_unknown_part_type
+    expected_omitted_warnings: [malformed_part_row]
+
+  - name: raw-part-omissions-are-typed
+    kind: raw_drop
+    source_fixture: opencode-24-malformed-parts
+    session_id: ses_opencode24parts0000000002
+    split_message_id: msg_24_malformed_assistant
+    legacy_message_id: ""
+    expected_part_ordinals: [3]
+    expected_part_types: [text]
+    expected_thinking: ""
+    expected_split_text: filled missing type
+    expected_tool_name: ""
+    expected_tool_arguments: ""
+    expected_tool_result: ""
+    expected_inline_text: ""
+    expect_content_omitted: true
+    mutate_part_ordinal: -1
+    expected_omitted_warnings: [malformed_part_row, unknown_part_type]
+    expected_dropped_parts:
+      - {ordinal: 0, type: text, code: malformed_part_row, reason: data_not_valid_json}
+      - {ordinal: 1, type: text, code: malformed_part_row, reason: data_not_object}
+      - {ordinal: 2, type: image, code: unknown_part_type, reason: type_outside_closed_set}
+      - {ordinal: 4, type: text, code: malformed_part_row, reason: data_type_not_string}
+      - {ordinal: 5, type: text, code: malformed_part_row, reason: type_column_mismatch}

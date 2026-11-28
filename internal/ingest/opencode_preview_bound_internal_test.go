@@ -265,7 +265,7 @@ func assertCurrentPreviewBound(t *testing.T, testCase openCodePreviewBoundCase) 
 		})
 		if len(testCase.RowParts) != 0 {
 			for partIndex, partSize := range testCase.RowParts[index] {
-				partType, typeErr := NewOpenCodeCurrentPartType(openCodeCurrentPartTextType)
+				partType, typeErr := NewOpenCodeCurrentPartType(OpenCodeCurrentPartTypeText.String())
 				if typeErr != nil {
 					t.Fatalf("build current part type: %v", typeErr)
 				}

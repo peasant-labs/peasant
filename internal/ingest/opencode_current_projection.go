@@ -209,9 +209,16 @@ type openCodeCurrentShell struct {
 
 type openCodeCurrentCompaction struct {
 	openCodeCurrentBase
-	Reason  string `json:"reason"`
-	Summary string `json:"summary"`
-	Recent  string `json:"recent"`
+	Status          openCodeV2CompactionStatus   `json:"status,omitempty"`
+	Reason          string                       `json:"reason"`
+	Summary         string                       `json:"summary"`
+	Recent          string                       `json:"recent,omitempty"`
+	Model           *openCodeCurrentModel        `json:"model,omitempty"`
+	Native          map[string]json.RawMessage   `json:"native,omitempty"`
+	ProviderContext map[string]json.RawMessage   `json:"providerContext,omitempty"`
+	Cost            *float64                     `json:"cost,omitempty"`
+	Tokens          *openCodeCurrentTokens       `json:"tokens,omitempty"`
+	Error           *openCodeCurrentUnknownError `json:"error,omitempty"`
 }
 
 type openCodeCurrentAgentSwitched struct {
@@ -382,11 +389,13 @@ func (a *OpenCodeAdapter) finishCurrentManagedProjection(ctx context.Context, se
 }
 
 // openCodeCurrentPartOmissionDiagnostics turns the split parts a current read
-// could not carry into one warning per part type. It uses the existing
-// OpenCodeUnknownPartType code, which the capture assessment already treats as
-// an accounted omission, so the session is stored partial instead of certified
-// complete. The reason of the first row of each type is named so a reader can
-// act on it.
+// could not carry into one warning per code and part type. The code is the
+// typed diagnostic the omission raises: a malformed source row, a well-formed
+// row of a type this build does not interpret, or a projected part whose data
+// could not be decoded. The capture assessment treats each as an accounted
+// omission, so the session is stored partial instead of certified complete.
+// The reason and detail of the first row of each group are named so a reader
+// can act on it.
 func openCodeCurrentPartOmissionDiagnostics(session DiscoveredSession, omissions []openCodeCurrentPartOmission) []DiagnosticEntry {
 	if len(omissions) == 0 {
 		return nil
@@ -394,36 +403,49 @@ func openCodeCurrentPartOmissionDiagnostics(session DiscoveredSession, omissions
 	type omissionSummary struct {
 		count    int
 		location string
-		reason   string
+		reason   OpenCodeCurrentPartDropReason
+		detail   string
 	}
-	byType := make(map[string]omissionSummary)
+	byGroup := make(map[string]omissionSummary)
+	codes := make(map[string]OpenCodeGraphDiagnosticCode)
 	for _, omission := range omissions {
 		partType := omission.Type
 		if partType == "" {
 			partType = "unknown"
 		}
-		summary := byType[partType]
+		code := omission.Code
+		if code == "" {
+			code = OpenCodeUnknownPartType
+		}
+		key := string(code) + "\x00" + partType
+		codes[key] = code
+		summary := byGroup[key]
 		summary.count++
 		if summary.location == "" {
 			summary.location = fmt.Sprintf("message %s ordinal %d", omission.MessageID, omission.Ordinal)
 		}
-		if summary.reason == "" {
+		if summary.reason == (OpenCodeCurrentPartDropReason{}) {
 			summary.reason = omission.Reason
 		}
-		byType[partType] = summary
+		if summary.detail == "" {
+			summary.detail = omission.Detail
+		}
+		byGroup[key] = summary
 	}
-	types := make([]string, 0, len(byType))
-	for partType := range byType {
-		types = append(types, partType)
+	keys := make([]string, 0, len(byGroup))
+	for key := range byGroup {
+		keys = append(keys, key)
 	}
-	sort.Strings(types)
-	diagnostics := make([]DiagnosticEntry, 0, len(types))
-	for _, partType := range types {
-		summary := byType[partType]
+	sort.Strings(keys)
+	diagnostics := make([]DiagnosticEntry, 0, len(keys))
+	for _, key := range keys {
+		summary := byGroup[key]
+		code := codes[key]
+		typeName := strings.TrimPrefix(key, string(code)+"\x00")
 		diagnostics = append(diagnostics, DiagnosticEntry{
-			ErrorType:   string(OpenCodeUnknownPartType),
+			ErrorType:   string(code),
 			Location:    fmt.Sprintf("selected OpenCode session %s from %s", session.SessionID, session.SourcePath),
-			Message:     fmt.Sprintf("%d split assistant part row(s) of type %q could not be decoded and were omitted (first: %s): %s; the rest of the message remains readable, but this capture is not complete", summary.count, partType, summary.location, summary.reason),
+			Message:     fmt.Sprintf("%d split assistant part row(s) of type %q could not be decoded and were omitted (first: %s): %s: %s; the rest of the message remains readable, but this capture is not complete", summary.count, typeName, summary.location, summary.reason.String(), summary.detail),
 			Remediation: "Upgrade Peasant when it supports this part shape, or export the session through OpenCode; do not edit the OpenCode database with Peasant.",
 		})
 	}
@@ -537,16 +559,19 @@ func readOpenCodeCurrentProjectionSlice(ctx context.Context, source OpenCodeSQLi
 	return projection, unknownControlTypes, truncation, stop, err
 }
 
-// openCodeCurrentPartOmission records one split assistant part this build could
-// not decode. Type is the part's type when the row named one, MessageID and
-// Ordinal name the row, and Reason explains the refusal. A part is omitted,
-// never silently dropped: the caller marks the projection partial and records a
+// openCodeCurrentPartOmission records one split assistant part this build
+// could not decode. Code is the typed diagnostic the omission raises, Type is
+// the part type when the row named a readable one, MessageID and Ordinal name
+// the row, and Reason and Detail explain the refusal. A part is omitted, never
+// silently dropped: the caller marks the projection partial and records a
 // diagnostic.
 type openCodeCurrentPartOmission struct {
+	Code      OpenCodeGraphDiagnosticCode
 	Type      string
 	MessageID string
 	Ordinal   int64
-	Reason    string
+	Reason    OpenCodeCurrentPartDropReason
+	Detail    string
 }
 
 // readOpenCodeCurrentProjectionSliceWithOmissions is readOpenCodeCurrentProjectionSlice
@@ -602,12 +627,14 @@ rowLoop:
 		if err != nil {
 			return openCodeCurrentProjection{}, nil, nil, MaterializeTruncation{}, openCodeCurrentSliceStop{}, err
 		}
+		// A part the source read but could not hand to the projection belongs to
+		// the message it names. Record it only when that message is actually
+		// taken into this slice: a budget or ceiling stop can leave a page's
+		// later messages unread, and flagging this slice for content it did not
+		// cover would repeat the same warning on every continuation.
+		droppedByMessage := make(map[string][]OpenCodeCurrentPartDrop, len(page.DroppedParts))
 		for _, drop := range page.DroppedParts {
-			// The source read the row but could not hand it to the projection.
-			// Its type is not trustworthy, so the omission is named generically
-			// with the source's reason.
-			projection.ContentOmitted = true
-			partOmissions = append(partOmissions, openCodeCurrentPartOmission{Type: "session_part", MessageID: drop.MessageID.String(), Ordinal: drop.Ordinal, Reason: drop.Reason})
+			droppedByMessage[drop.MessageID.String()] = append(droppedByMessage[drop.MessageID.String()], drop)
 		}
 		for _, row := range page.Messages {
 			// Every read row, control or substantive, counts toward the budget: the
@@ -633,6 +660,21 @@ rowLoop:
 			readRows++
 			taken := NewOpenCodeCurrentCursor(row.Seq)
 			stop = &taken
+			if drops := droppedByMessage[row.ID.String()]; len(drops) > 0 {
+				// The message is part of this slice, so its unreadable parts are
+				// this slice's accounted omissions.
+				projection.ContentOmitted = true
+				for _, drop := range drops {
+					partOmissions = append(partOmissions, openCodeCurrentPartOmission{
+						Code:      drop.Code,
+						Type:      drop.Type,
+						MessageID: drop.MessageID.String(),
+						Ordinal:   drop.Ordinal,
+						Reason:    drop.Reason,
+						Detail:    drop.Detail,
+					})
+				}
+			}
 			if err := registry.add(row.ID.String(), "message row"); err != nil {
 				return openCodeCurrentProjection{}, nil, nil, MaterializeTruncation{}, openCodeCurrentSliceStop{}, currentNormalizationError(row, "registering stable identities", err)
 			}
@@ -852,6 +894,25 @@ func normalizeOpenCodeCurrentRowWithTraversal(row OpenCodeCurrentMessageRow, reg
 		message.Data = raw
 		return err
 	}
+	// attachMessageExtra adds the adapter-owned extra object to the message the
+	// closure above just built. The managed indexer copies it into the stored
+	// entry's Extra beside the values it derives itself.
+	attachMessageExtra := func(extra string) error {
+		if extra == "" {
+			return nil
+		}
+		var value map[string]json.RawMessage
+		if err := json.Unmarshal(message.Data, &value); err != nil {
+			return err
+		}
+		value["extra"] = json.RawMessage(extra)
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		message.Data = encoded
+		return nil
+	}
 	data := []byte(row.Data)
 	// SQLite owns the message identity and discriminator. Payloads may omit
 	// both, but an explicit value must never contradict the enclosing row.
@@ -985,11 +1046,12 @@ func normalizeOpenCodeCurrentRowWithTraversal(row OpenCodeCurrentMessageRow, reg
 		// message. Feed them in ordinal order first, then the inline content, so
 		// both storage shapes decode through the same projection.
 		for _, part := range row.Parts {
-			if err := appendOpenCodeCurrentAssistantPart(&message, part, registry, appendPart); err != nil {
+			reason, err := appendOpenCodeCurrentAssistantPart(&message, part, registry, appendPart)
+			if err != nil {
 				if splitParts == nil {
 					return message, err
 				}
-				*splitParts = append(*splitParts, openCodeCurrentPartOmission{Type: part.Type.String(), MessageID: part.MessageID.String(), Ordinal: part.Ordinal, Reason: err.Error()})
+				*splitParts = append(*splitParts, openCodeCurrentPartOmission{Code: OpenCodeUnknownPartType, Type: part.Type.String(), MessageID: part.MessageID.String(), Ordinal: part.Ordinal, Reason: reason, Detail: err.Error()})
 			}
 		}
 		for _, content := range value.Content {
@@ -1071,26 +1133,61 @@ func normalizeOpenCodeCurrentRowWithTraversal(row OpenCodeCurrentMessageRow, reg
 		if err := messageData(RoleSystem.String(), value.Text, "", "", "", value.Metadata, value.Time, nil); err != nil {
 			return message, err
 		}
-	case "compaction":
+	case openCodeCompactionMessageType:
 		var value openCodeCurrentCompaction
 		if err := decodeOpenCodeCurrentJSON(data, &value); err != nil {
 			return message, err
 		}
-		if err := requireOpenCodeCurrentFields(data, "reason", "summary", "recent", "time"); err != nil {
+		// Upstream requires the summary key on running and completed rows only.
+		// The kept text is optional and moves to metadata.recent on current
+		// rows; the older shape keeps it at the top level.
+		if err := requireOpenCodeCurrentObjectFields(envelope, "reason", "time"); err != nil {
 			return message, err
+		}
+		if value.Status != openCodeV2CompactionFailed {
+			if err := requireOpenCodeCurrentObjectFields(envelope, "summary"); err != nil {
+				return message, err
+			}
 		}
 		if value.Reason != "auto" && value.Reason != "manual" {
 			return message, errors.New("compaction reason must be auto or manual")
 		}
-		if err := messageData(RoleSystem.String(), value.Summary, "", "", "", value.Metadata, value.Time, nil); err != nil {
+		keptText := openCodeCompactionKeptText(value.Recent, value.Metadata)
+		notice := ""
+		nativeExtra := ""
+		if value.Summary == "" && value.Status != openCodeV2CompactionRunning {
+			if keptMessages, native := openCodeCompactionNativeMessageCount(value.Native, value.ProviderContext); native {
+				// A provider-native compaction replaces the window with its own
+				// messages and one encrypted checkpoint. Name it instead of
+				// storing a blank row, and keep only the count and usage.
+				notice = openCodeCompactionNativeNotice(value.Model, keptMessages)
+				extra, err := openCodeCompactionNativeExtra(value.Model, keptMessages, value.Cost, value.Tokens)
+				if err != nil {
+					return message, err
+				}
+				nativeExtra = extra
+			} else {
+				// A completed summary with no text and no native window is not a
+				// blank turn: it is a compaction that produced nothing usable.
+				notice = openCodeCompactionEmptyNotice(value.Reason)
+			}
+		}
+		text := value.Summary
+		if notice != "" {
+			text = notice
+		}
+		if err := messageData(RoleSystem.String(), text, "", "", "", value.Metadata, value.Time, nil); err != nil {
+			return message, err
+		}
+		if err := attachMessageExtra(nativeExtra); err != nil {
 			return message, err
 		}
 		// A failed native compaction contributes its actual error as system
 		// context, but must not acquire a successful compaction marker.
-		if envelope["error"] != nil {
+		if value.Status == openCodeV2CompactionFailed || envelope["error"] != nil {
 			break
 		}
-		if err := appendPart("", value.Time.Created, map[string]any{"type": "compaction", "text": value.Summary, "content": value.Recent, "time": map[string]any{"created": value.Time.Created}}); err != nil {
+		if err := appendPart("", value.Time.Created, map[string]any{"type": openCodeCompactionPartType, "text": text, "content": keptText, "time": map[string]any{"created": value.Time.Created}}); err != nil {
 			return message, err
 		}
 	case "agent-switched":
@@ -1211,18 +1308,24 @@ func requireOpenCodeCurrentObjectFields(object map[string]json.RawMessage, field
 // agree with it, and a disagreement is malformed rather than something to
 // guess at. The part's data then goes through the same decoder as inline
 // assistant content, so both shapes share one interpretation.
-func appendOpenCodeCurrentAssistantPart(message *openCodeLegacyProjectionMessage, part OpenCodeCurrentPartRow, registry *openCodeCurrentIdentityRegistry, appendPart func(string, int64, any) error) error {
+func appendOpenCodeCurrentAssistantPart(message *openCodeLegacyProjectionMessage, part OpenCodeCurrentPartRow, registry *openCodeCurrentIdentityRegistry, appendPart func(string, int64, any) error) (OpenCodeCurrentPartDropReason, error) {
+	if !part.Type.IsValid() {
+		return OpenCodeCurrentPartDropUnsupportedType, fmt.Errorf("split part %q at ordinal %d has type %q outside the supported text/reasoning/tool closed set", part.MessageID.String(), part.Ordinal, part.Type.String())
+	}
 	raw := json.RawMessage(part.Data)
 	var discriminator struct {
 		Type string `json:"type"`
 	}
 	if err := json.Unmarshal(raw, &discriminator); err != nil {
-		return fmt.Errorf("decode split part %q at ordinal %d: %w", part.MessageID.String(), part.Ordinal, err)
+		return OpenCodeCurrentPartDropInvalidJSON, fmt.Errorf("decode split part %q at ordinal %d: %w", part.MessageID.String(), part.Ordinal, err)
 	}
 	if discriminator.Type != part.Type.String() {
-		return fmt.Errorf("split part %q at ordinal %d declares type column %q but data.type %q", part.MessageID.String(), part.Ordinal, part.Type.String(), discriminator.Type)
+		return OpenCodeCurrentPartDropTypeMismatch, fmt.Errorf("split part %q at ordinal %d declares type column %q but data.type %q", part.MessageID.String(), part.Ordinal, part.Type.String(), discriminator.Type)
 	}
-	return appendOpenCodeCurrentAssistantContent(message, raw, registry, appendPart)
+	if err := appendOpenCodeCurrentAssistantContent(message, raw, registry, appendPart); err != nil {
+		return OpenCodeCurrentPartDropContentInvalid, err
+	}
+	return OpenCodeCurrentPartDropReason{}, nil
 }
 
 func appendOpenCodeCurrentAssistantContent(message *openCodeLegacyProjectionMessage, raw json.RawMessage, registry *openCodeCurrentIdentityRegistry, appendPart func(string, int64, any) error) error {

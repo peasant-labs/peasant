@@ -118,7 +118,11 @@ type caseSpec struct {
 	LegacyParts     []legacyPart        `yaml:"legacy_parts"`
 	CurrentMessages []currentMessage    `yaml:"current_messages"`
 	CurrentParts    []currentPart       `yaml:"current_parts"`
-	IgnoredHistory  []historyRow        `yaml:"ignored_history"`
+	// CurrentPartsTable forces the session_part table into a fixture whose
+	// parts are supplied by the test at runtime, so the schema shape is pinned
+	// even when the YAML declares no part rows.
+	CurrentPartsTable bool         `yaml:"current_parts_table"`
+	IgnoredHistory    []historyRow `yaml:"ignored_history"`
 	// DeletedSessionRows names sessions whose session-table row is removed after
 	// materialization while their message or session_message rows remain. This
 	// models a session OpenCode deleted from its authoritative session list while
@@ -244,6 +248,10 @@ type currentPart struct {
 	TimeCreated int64  `yaml:"time_created"`
 	TimeUpdated int64  `yaml:"time_updated"`
 	Data        string `yaml:"data"`
+	// RawData marks a row whose data is deliberately not valid JSON, so the
+	// source-level malformed-row paths are reachable from a fixture. A normal
+	// row must decode as JSON at load time.
+	RawData bool `yaml:"raw_data"`
 }
 
 type historyRow struct {
@@ -678,6 +686,9 @@ func validateCurrentPart(row currentPart) error {
 	}
 	if err := requiredToken("data", row.Data); err != nil {
 		return err
+	}
+	if row.RawData {
+		return nil
 	}
 	return validateJSON(row.Data)
 }

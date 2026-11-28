@@ -582,6 +582,14 @@ harnesses:
           - {<<: *text, kind: subtask}
           - {<<: *text, kind: agent}
       - context: retained-format-1
+        namespace: session_part
+        sources:
+          - {file: opencode_sqlite_source.go, symbol: openCodeCurrentPartTypeKinds, lists_only: true}
+        kinds:
+          - {<<: *text, kind: text}
+          - {<<: *text, kind: reasoning}
+          - {<<: *tool, kind: tool}
+      - context: retained-format-1
         namespace: row
         sources:
           - {file: opencode_current_projection.go, symbol: normalizeOpenCodeCurrentRowAt, switch: row.Type.String(), complete: true}

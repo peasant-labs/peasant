@@ -18,7 +18,7 @@ var refreshUndeclaredCases []byte
 var refreshUndeclaredManifest []byte
 
 type refreshUndeclaredFixture struct {
-	StoredLaneScopes        []struct {
+	StoredLaneScopes []struct {
 		Lane  string `yaml:"lane"`
 		Kind  string `yaml:"kind"`
 		Scope string `yaml:"scope"`

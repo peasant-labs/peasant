@@ -22,23 +22,39 @@ import (
 //go:embed testdata/opencode_session_parts.yaml
 var openCodeSessionPartsYAML []byte
 
+// openCodeSessionPartsCaseKind names which test drives a fixture case.
+type openCodeSessionPartsCaseKind string
+
+const (
+	openCodeSessionPartsCaseRead       openCodeSessionPartsCaseKind = "read"
+	openCodeSessionPartsCaseProjection openCodeSessionPartsCaseKind = "projection"
+	openCodeSessionPartsCaseRawDrop    openCodeSessionPartsCaseKind = "raw_drop"
+)
+
 type openCodeSessionPartsCase struct {
-	Name                   string   `yaml:"name"`
-	SourceFixture          string   `yaml:"source_fixture"`
-	SessionID              string   `yaml:"session_id"`
-	SplitMessageID         string   `yaml:"split_message_id"`
-	LegacyMessageID        string   `yaml:"legacy_message_id"`
-	ExpectedPartOrdinals   []int64  `yaml:"expected_part_ordinals"`
-	ExpectedPartTypes      []string `yaml:"expected_part_types"`
-	ExpectedThinking       string   `yaml:"expected_thinking"`
-	ExpectedSplitText      string   `yaml:"expected_split_text"`
-	ExpectedToolName       string   `yaml:"expected_tool_name"`
-	ExpectedToolArguments  string   `yaml:"expected_tool_arguments"`
-	ExpectedToolResult     string   `yaml:"expected_tool_result"`
-	ExpectedInlineText     string   `yaml:"expected_inline_text"`
-	ExpectContentOmitted   bool     `yaml:"expect_content_omitted"`
-	MutatePartOrdinal      int64    `yaml:"mutate_part_ordinal"`
-	ExpectedOmittedWarning string   `yaml:"expected_omitted_warning"`
+	Name                    string                       `yaml:"name"`
+	Kind                    openCodeSessionPartsCaseKind `yaml:"kind"`
+	SourceFixture           string                       `yaml:"source_fixture"`
+	SessionID               string                       `yaml:"session_id"`
+	SplitMessageID          string                       `yaml:"split_message_id"`
+	LegacyMessageID         string                       `yaml:"legacy_message_id"`
+	ExpectedPartOrdinals    []int64                      `yaml:"expected_part_ordinals"`
+	ExpectedPartTypes       []string                     `yaml:"expected_part_types"`
+	ExpectedThinking        string                       `yaml:"expected_thinking"`
+	ExpectedSplitText       string                       `yaml:"expected_split_text"`
+	ExpectedToolName        string                       `yaml:"expected_tool_name"`
+	ExpectedToolArguments   string                       `yaml:"expected_tool_arguments"`
+	ExpectedToolResult      string                       `yaml:"expected_tool_result"`
+	ExpectedInlineText      string                       `yaml:"expected_inline_text"`
+	ExpectContentOmitted    bool                         `yaml:"expect_content_omitted"`
+	MutatePartOrdinal       int64                        `yaml:"mutate_part_ordinal"`
+	ExpectedOmittedWarnings []string                     `yaml:"expected_omitted_warnings"`
+	ExpectedDroppedParts    []struct {
+		Ordinal int64  `yaml:"ordinal"`
+		Type    string `yaml:"type"`
+		Code    string `yaml:"code"`
+		Reason  string `yaml:"reason"`
+	} `yaml:"expected_dropped_parts"`
 }
 
 type openCodeSessionPartsDocument struct {
@@ -55,25 +71,53 @@ func loadOpenCodeSessionPartsDocument(t testing.TB, data []byte) openCodeSession
 	if len(document.RequiredCases) == 0 {
 		t.Fatal("OpenCode session parts fixture declares no required cases")
 	}
-	present := make(map[string]struct{}, len(document.Cases))
+	names := make(map[string]struct{}, len(document.Cases))
 	for _, testCase := range document.Cases {
-		if testCase.Name == "" || testCase.SourceFixture == "" || testCase.SessionID == "" || testCase.SplitMessageID == "" || testCase.LegacyMessageID == "" {
+		missingName := testCase.Name == ""
+		missingSource := testCase.SourceFixture == ""
+		missingSession := testCase.SessionID == ""
+		missingSplit := testCase.SplitMessageID == ""
+		if missingName || missingSource || missingSession || missingSplit {
 			t.Fatalf("OpenCode session parts fixture has an incomplete case: %+v", testCase)
+		}
+		switch testCase.Kind {
+		case openCodeSessionPartsCaseRead, openCodeSessionPartsCaseProjection, openCodeSessionPartsCaseRawDrop:
+		default:
+			t.Fatalf("OpenCode session parts case %q names unknown kind %q", testCase.Name, testCase.Kind)
 		}
 		if len(testCase.ExpectedPartOrdinals) != len(testCase.ExpectedPartTypes) {
 			t.Fatalf("case %q declares %d part ordinals but %d part types", testCase.Name, len(testCase.ExpectedPartOrdinals), len(testCase.ExpectedPartTypes))
 		}
-		if _, duplicate := present[testCase.Name]; duplicate {
+		if testCase.Kind == openCodeSessionPartsCaseRawDrop && len(testCase.ExpectedDroppedParts) == 0 {
+			t.Fatalf("raw-drop case %q declares no expected dropped parts", testCase.Name)
+		}
+		if testCase.Kind == openCodeSessionPartsCaseProjection && testCase.MutatePartOrdinal < 0 {
+			t.Fatalf("projection case %q declares no part to mutate", testCase.Name)
+		}
+		if _, duplicate := names[testCase.Name]; duplicate {
 			t.Fatalf("OpenCode session parts fixture has a duplicate case name %q", testCase.Name)
 		}
-		present[testCase.Name] = struct{}{}
+		names[testCase.Name] = struct{}{}
 	}
 	for _, name := range document.RequiredCases {
-		if _, ok := present[name]; !ok {
+		if _, ok := names[name]; !ok {
 			t.Fatalf("OpenCode session parts fixture is missing required case %q", name)
 		}
 	}
 	return document
+}
+
+func openCodeOmissionCode(t testing.TB, name string) ingest.OpenCodeGraphDiagnosticCode {
+	t.Helper()
+	switch name {
+	case "unknown_part_type":
+		return ingest.OpenCodeUnknownPartType
+	case "malformed_part_row":
+		return ingest.OpenCodeMalformedPartRow
+	default:
+		t.Fatalf("fixture names unknown omission code %q", name)
+		return ""
+	}
 }
 
 // openCodeSessionPartsProjection is the subset of the managed current
@@ -102,12 +146,7 @@ const (
 // change marker, so a preview bounds and detects a split session correctly.
 func TestOpenCodeCurrentSessionPartsAreReadAndBounded(t *testing.T) {
 	document := loadOpenCodeSessionPartsDocument(t, openCodeSessionPartsYAML)
-	for _, testCase := range document.Cases {
-		if testCase.MutatePartOrdinal >= 0 {
-			// The omission case is exercised through the projection and capture
-			// path below, where the dropped row is observable.
-			continue
-		}
+	for _, testCase := range openCodeSessionPartsCasesOfKind(document.Cases, openCodeSessionPartsCaseRead) {
 		t.Run(testCase.Name, func(t *testing.T) {
 			materialized := testfixture.MaterializeByName(t, testCase.SourceFixture)
 			before := testfixture.SnapshotSource(t, materialized)
@@ -239,17 +278,113 @@ func TestOpenCodeCurrentSessionPartsAreReadAndBounded(t *testing.T) {
 	}
 }
 
+// openCodeSessionPartsCasesOfKind selects the named test's cases from the one
+// fixture list, so each test drives an explicit case set instead of skipping
+// rows inside a shared loop.
+func openCodeSessionPartsCasesOfKind(cases []openCodeSessionPartsCase, kind openCodeSessionPartsCaseKind) []openCodeSessionPartsCase {
+	selected := make([]openCodeSessionPartsCase, 0, len(cases))
+	for _, testCase := range cases {
+		if testCase.Kind == kind {
+			selected = append(selected, testCase)
+		}
+	}
+	return selected
+}
+
+// TestOpenCodeCurrentSessionPartDropsAreTyped proves the source read refuses
+// every malformed session_part row with its typed code and reason, fills a
+// missing data.type from the authoritative column, and never attaches a
+// dropped row to its message.
+func TestOpenCodeCurrentSessionPartDropsAreTyped(t *testing.T) {
+	document := loadOpenCodeSessionPartsDocument(t, openCodeSessionPartsYAML)
+	for _, testCase := range openCodeSessionPartsCasesOfKind(document.Cases, openCodeSessionPartsCaseRawDrop) {
+		t.Run(testCase.Name, func(t *testing.T) {
+			materialized := testfixture.MaterializeByName(t, testCase.SourceFixture)
+			before := testfixture.SnapshotSource(t, materialized)
+			source := openSyntheticSource(t, materialized, ingest.DefaultOpenCodeSQLiteSourceOptions())
+			defer closeSyntheticSource(t, source)
+
+			var rows []ingest.OpenCodeCurrentMessageRow
+			var drops []ingest.OpenCodeCurrentPartDrop
+			var cursor *ingest.OpenCodeCurrentCursor
+			for {
+				page, err := source.CurrentMessages(t.Context(), ingest.OpenCodeCurrentPageRequest{
+					SessionID: mustCurrentSessionID(t, testCase.SessionID),
+					PageSize:  mustCurrentPageSize(t, 10),
+					After:     cursor,
+				})
+				if err != nil {
+					t.Fatalf("read malformed session parts page: %v", err)
+				}
+				rows = append(rows, page.Messages...)
+				drops = append(drops, page.DroppedParts...)
+				if page.Next == nil {
+					break
+				}
+				cursor = page.Next
+			}
+			if len(drops) != len(testCase.ExpectedDroppedParts) {
+				t.Fatalf("source reported %d dropped parts, want %d: %+v", len(drops), len(testCase.ExpectedDroppedParts), drops)
+			}
+			byOrdinal := make(map[int64]ingest.OpenCodeCurrentPartDrop, len(drops))
+			for _, drop := range drops {
+				byOrdinal[drop.Ordinal] = drop
+			}
+			for _, expected := range testCase.ExpectedDroppedParts {
+				drop, present := byOrdinal[expected.Ordinal]
+				if !present {
+					t.Errorf("no drop named for ordinal %d", expected.Ordinal)
+					continue
+				}
+				if drop.MessageID.String() != testCase.SplitMessageID {
+					t.Errorf("drop ordinal %d names message %q, want %q", expected.Ordinal, drop.MessageID.String(), testCase.SplitMessageID)
+				}
+				if got := drop.Code; got != openCodeOmissionCode(t, expected.Code) {
+					t.Errorf("drop ordinal %d code = %q, want %q", expected.Ordinal, got, openCodeOmissionCode(t, expected.Code))
+				}
+				if got := drop.Reason.String(); got != expected.Reason {
+					t.Errorf("drop ordinal %d reason = %q, want %q", expected.Ordinal, got, expected.Reason)
+				}
+				if drop.Type != expected.Type {
+					t.Errorf("drop ordinal %d type = %q, want %q", expected.Ordinal, drop.Type, expected.Type)
+				}
+				if !drop.Reason.IsValid() {
+					t.Errorf("drop ordinal %d reason %q is outside the typed closed set", expected.Ordinal, drop.Reason.String())
+				}
+			}
+			split := currentRowByID(t, rows, testCase.SplitMessageID)
+			assertCurrentPartOrder(t, split, testCase.ExpectedPartOrdinals, testCase.ExpectedPartTypes)
+			for _, part := range split.Parts {
+				var header struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				}
+				if err := json.Unmarshal([]byte(part.Data), &header); err != nil {
+					t.Fatalf("decode attached part %q: %v", part.Data, err)
+				}
+				if header.Type != part.Type.String() {
+					t.Errorf("attached part type %q disagrees with data.type %q", part.Type.String(), header.Type)
+				}
+				if part.Type.String() == openCodeSessionPartsText && !strings.Contains(header.Text, testCase.ExpectedSplitText) {
+					t.Errorf("attached text part %q does not carry %q", header.Text, testCase.ExpectedSplitText)
+				}
+			}
+			testfixture.AssertUnchanged(t, materialized, before)
+		})
+	}
+}
+
 // TestOpenCodeCurrentSessionPartsSurviveMaterializationAndIndex proves a 2.4.x
 // session materializes and indexes with its split reasoning, text, and tool
 // parts, while a legacy inline assistant row in the same session keeps its
-// content. The omission case mutates one part's data.type so the source and
-// projection report an accounted omission instead of silently dropping it.
+// content. The projection and raw-drop cases report an accounted omission
+// instead of silently dropping an undecodable part.
 func TestOpenCodeCurrentSessionPartsSurviveMaterializationAndIndex(t *testing.T) {
 	document := loadOpenCodeSessionPartsDocument(t, openCodeSessionPartsYAML)
 	for _, testCase := range document.Cases {
 		t.Run(testCase.Name, func(t *testing.T) {
 			materialized := testfixture.MaterializeByName(t, testCase.SourceFixture)
-			if testCase.MutatePartOrdinal >= 0 {
+			if testCase.Kind == openCodeSessionPartsCaseProjection {
 				mutateOpenCodeCurrentPartData(t, materialized.Path, testCase.SplitMessageID, testCase.MutatePartOrdinal)
 			}
 			root, err := ingest.NewResolvedPath(filepath.Dir(materialized.Path))
@@ -303,20 +438,26 @@ func TestOpenCodeCurrentSessionPartsSurviveMaterializationAndIndex(t *testing.T)
 					t.Errorf("projected part %d type = %q, want %q", index, header.Type, testCase.ExpectedPartTypes[index])
 				}
 			}
-			if testCase.ExpectedOmittedWarning != "" {
+			if len(testCase.ExpectedOmittedWarnings) > 0 {
 				// The dropped part is an accounted omission: the projection is
-				// partial and a warning names the undecodable part type.
-				seen := false
+				// partial and a typed warning names each refused part class.
+				seen := make(map[ingest.OpenCodeGraphDiagnosticCode]bool, len(testCase.ExpectedOmittedWarnings))
 				for _, warning := range captured.Metadata.Diagnostics.Warnings {
-					if warning.ErrorType == testCase.ExpectedOmittedWarning {
-						seen = true
-						if !strings.Contains(warning.Message, testCase.SplitMessageID) || !strings.Contains(warning.Message, "ordinal "+itoa(int(testCase.MutatePartOrdinal))) {
-							t.Errorf("omitted-part warning does not name %q ordinal %d: %q", testCase.SplitMessageID, testCase.MutatePartOrdinal, warning.Message)
+					for _, expectedName := range testCase.ExpectedOmittedWarnings {
+						expected := openCodeOmissionCode(t, expectedName)
+						if warning.ErrorType == string(expected) {
+							seen[expected] = true
+							if !strings.Contains(warning.Message, testCase.SplitMessageID) {
+								t.Errorf("%s warning does not name %q: %q", expected, testCase.SplitMessageID, warning.Message)
+							}
 						}
 					}
 				}
-				if !seen {
-					t.Fatalf("materialized 2.4 session has no %q warning for the dropped part; warnings=%+v", testCase.ExpectedOmittedWarning, captured.Metadata.Diagnostics.Warnings)
+				for _, expectedName := range testCase.ExpectedOmittedWarnings {
+					expected := openCodeOmissionCode(t, expectedName)
+					if !seen[expected] {
+						t.Fatalf("materialized 2.4 session has no %q warning; warnings=%+v", expected, captured.Metadata.Diagnostics.Warnings)
+					}
 				}
 			}
 
@@ -367,25 +508,28 @@ func TestOpenCodeCurrentSessionPartsSurviveMaterializationAndIndex(t *testing.T)
 					}
 				}
 			}
-			if !thought {
+			if testCase.ExpectedThinking != "" && !thought {
 				t.Errorf("indexed 2.4 session lost its split reasoning text %q; entries=%+v", testCase.ExpectedThinking, entries)
 			}
-			if !toolUse {
+			if testCase.ExpectedToolName != "" && !toolUse {
 				t.Errorf("indexed 2.4 session lost its split tool_use part; entries=%+v", entries)
 			}
-			if !toolResult {
+			if testCase.ExpectedToolResult != "" && !toolResult {
 				t.Errorf("indexed 2.4 session lost its split tool result %q; entries=%+v", testCase.ExpectedToolResult, entries)
 			}
 			if testCase.ExpectedSplitText != "" && !splitText {
 				t.Errorf("indexed 2.4 session lost its split assistant text %q", testCase.ExpectedSplitText)
 			}
-			if !inlineText {
+			if testCase.ExpectedInlineText != "" && !inlineText {
 				t.Errorf("indexed 2.4 session lost its legacy inline assistant text %q", testCase.ExpectedInlineText)
 			}
 
 			turns := transcript.EntriesToTurns(entries)
 			if len(turns) == 0 {
 				t.Fatalf("indexed 2.4 session folded to no turns")
+			}
+			if testCase.ExpectedToolName == "" {
+				return
 			}
 			var toolName, toolArgs string
 			for _, turn := range turns {
@@ -409,68 +553,157 @@ func TestOpenCodeCurrentSessionPartsSurviveMaterializationAndIndex(t *testing.T)
 	}
 }
 
-// TestOpenCodeCurrentPartPageStopsAtMessageBoundary proves one message page
-// cannot pull an unbounded part table into memory. A synthetic message with
-// more parts than the page budget causes the read to drop that message and
-// every later one, return the last complete message as the cursor, and hand the
-// oversized message back first on the next page, where it is admitted whole.
-func TestOpenCodeCurrentPartPageStopsAtMessageBoundary(t *testing.T) {
-	materialized := testfixture.MaterializeByName(t, "opencode-24-session-parts")
-	writer, err := sqlite.OpenConn(materialized.Path, sqlite.OpenReadWrite)
+// insertOpenCodeCapParts writes count text parts for one fixture message. The
+// count is always derived from the production cap by the caller.
+func insertOpenCodeCapParts(t testing.TB, path, sessionID, messageID string, count int) {
+	t.Helper()
+	writer, err := sqlite.OpenConn(path, sqlite.OpenReadWrite)
 	if err != nil {
-		t.Fatalf("open synthetic bulk-part writer: %v", err)
+		t.Fatalf("open synthetic cap-part writer: %v", err)
 	}
 	script := `
-INSERT INTO session_message (id, session_id, type, time_created, time_updated, data, seq)
-VALUES ('msg_24_bulk_assistant', 'ses_opencode24parts0000000001', 'assistant', 2500, 2500, '{"agent":"build","model":{"id":"synthetic-2.4","providerID":"synthetic-provider"},"content":[],"time":{"created":2500,"completed":2500}}', 3);
-INSERT INTO session_message (id, session_id, type, time_created, time_updated, data, seq)
-VALUES ('msg_24_after_bulk', 'ses_opencode24parts0000000001', 'user', 2501, 2501, '{"text":"after bulk","time":{"created":2501}}', 4);
-WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n < 8299)
+WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n < ?1)
 INSERT INTO session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data)
-SELECT 'msg_24_bulk_assistant', 'ses_opencode24parts0000000001', n, 'text', NULL, 2500, 2500, '{"type":"text","text":"bulk part"}'
+SELECT ?2, ?3, n, 'text', NULL, 2701, 2701, '{"type":"text","text":"bounded part"}'
 FROM seq;
 `
-	scriptErr := sqlitex.ExecuteScript(writer, script, nil)
+	scriptErr := sqlitex.ExecuteScript(writer, script, &sqlitex.ExecOptions{Args: []any{count - 1, messageID, sessionID}})
 	closeErr := writer.Close()
 	if scriptErr != nil || closeErr != nil {
-		t.Fatalf("insert synthetic bulk parts: %v", errors.Join(scriptErr, closeErr))
+		t.Fatalf("insert synthetic cap parts: %v", errors.Join(scriptErr, closeErr))
 	}
+}
+
+// openCodeCapBoundaryPage reads one page of the cap-boundary fixture.
+func openCodeCapBoundaryPage(t testing.TB, source ingest.OpenCodeSQLiteSource, after *ingest.OpenCodeCurrentCursor) ingest.OpenCodeCurrentPage {
+	t.Helper()
+	page, err := source.CurrentMessages(t.Context(), ingest.OpenCodeCurrentPageRequest{
+		SessionID: mustCurrentSessionID(t, "ses_opencode24cap00000000001"),
+		PageSize:  mustCurrentPageSize(t, 10),
+		After:     after,
+	})
+	if err != nil {
+		t.Fatalf("read cap-boundary page: %v", err)
+	}
+	return page
+}
+
+// TestOpenCodeCurrentPartPageStopsAtMessageBoundary proves one message page
+// cannot pull an unbounded part table into memory. An oversized message is
+// admitted whole, the page stops before the next message, and the next page
+// starts there. The part count comes from the production cap, not a literal.
+func TestOpenCodeCurrentPartPageStopsAtMessageBoundary(t *testing.T) {
+	const sessionID = "ses_opencode24cap00000000001"
+	const oversized = ingest.MaxOpenCodeCurrentPartRowsPerMessagePage + 1
+	materialized := testfixture.MaterializeByName(t, "opencode-24-cap-boundary")
+	insertOpenCodeCapParts(t, materialized.Path, sessionID, "msg_cap_first_assistant", oversized)
+	insertOpenCodeCapParts(t, materialized.Path, sessionID, "msg_cap_second_assistant", 2)
 
 	source := openSyntheticSource(t, materialized, ingest.DefaultOpenCodeSQLiteSourceOptions())
 	defer closeSyntheticSource(t, source)
-	first, err := source.CurrentMessages(t.Context(), ingest.OpenCodeCurrentPageRequest{
-		SessionID: mustCurrentSessionID(t, "ses_opencode24parts0000000001"),
-		PageSize:  mustCurrentPageSize(t, 10),
-	})
-	if err != nil {
-		t.Fatalf("read first bulk-part page: %v", err)
+	first := openCodeCapBoundaryPage(t, source, nil)
+	if got := currentMessageSeqs(first.Messages); !equalInt64s(got, []int64{0, 1}) {
+		t.Fatalf("first page seqs = %v, want the user and the oversized assistant only", got)
 	}
-	if got := currentMessageSeqs(first.Messages); !equalInt64s(got, []int64{0, 1, 2, 3}) {
-		t.Fatalf("first bulk-part page seqs = %v, want the three messages before the oversized part window and that window itself", got)
+	if first.Next == nil || first.Next.Seq().Value() != 1 {
+		t.Fatalf("first page next = %+v, want a continuation after the admitted oversized message seq 1", first.Next)
 	}
-	if first.Next == nil || first.Next.Seq().Value() != 3 {
-		t.Fatalf("first bulk-part page next = %+v, want a continuation after the admitted oversized message seq 3", first.Next)
+	bulk := currentRowByID(t, first.Messages, "msg_cap_first_assistant")
+	if len(bulk.Parts) != oversized {
+		t.Fatalf("oversized message carries %d parts, want all %d admitted whole", len(bulk.Parts), oversized)
 	}
-	bulk := currentRowByID(t, first.Messages, "msg_24_bulk_assistant")
-	if len(bulk.Parts) != 8300 {
-		t.Fatalf("oversized bulk message carries %d parts, want all 8300 admitted as the page's one partial-cap message", len(bulk.Parts))
-	}
-	second, err := source.CurrentMessages(t.Context(), ingest.OpenCodeCurrentPageRequest{
-		SessionID: mustCurrentSessionID(t, "ses_opencode24parts0000000001"),
-		PageSize:  mustCurrentPageSize(t, 10),
-		After:     first.Next,
-	})
-	if err != nil {
-		t.Fatalf("read second bulk-part page: %v", err)
-	}
-	if got := currentMessageSeqs(second.Messages); !equalInt64s(got, []int64{4}) {
-		t.Fatalf("second bulk-part page seqs = %v, want the message after the oversized one", got)
+	second := openCodeCapBoundaryPage(t, source, first.Next)
+	if got := currentMessageSeqs(second.Messages); !equalInt64s(got, []int64{2}) {
+		t.Fatalf("second page seqs = %v, want the message after the oversized one", got)
 	}
 	if second.Next != nil {
-		t.Fatalf("second bulk-part page next = %+v, want the end of the session", second.Next)
+		t.Fatalf("second page next = %+v, want the end of the session", second.Next)
 	}
-	if got := currentRowByID(t, second.Messages, "msg_24_after_bulk"); len(got.Parts) != 0 {
-		t.Fatalf("message after the bulk message carries %d parts, want none", len(got.Parts))
+	if got := currentRowByID(t, second.Messages, "msg_cap_second_assistant"); len(got.Parts) != 2 {
+		t.Fatalf("message after the oversized one carries %d parts, want its own 2", len(got.Parts))
+	}
+}
+
+// TestOpenCodeCurrentPartPageStopsWhenCapIsSpent proves the branch the
+// oversized case cannot reach: earlier messages on the page have already spent
+// the cap, so the next assistant message is not read at all. The page keeps a
+// message boundary and resumes at the unread message.
+func TestOpenCodeCurrentPartPageStopsWhenCapIsSpent(t *testing.T) {
+	const sessionID = "ses_opencode24cap00000000001"
+	cap := ingest.MaxOpenCodeCurrentPartRowsPerMessagePage
+	materialized := testfixture.MaterializeByName(t, "opencode-24-cap-boundary")
+	insertOpenCodeCapParts(t, materialized.Path, sessionID, "msg_cap_first_assistant", cap)
+	insertOpenCodeCapParts(t, materialized.Path, sessionID, "msg_cap_second_assistant", 2)
+
+	source := openSyntheticSource(t, materialized, ingest.DefaultOpenCodeSQLiteSourceOptions())
+	defer closeSyntheticSource(t, source)
+	first := openCodeCapBoundaryPage(t, source, nil)
+	if got := currentMessageSeqs(first.Messages); !equalInt64s(got, []int64{0, 1}) {
+		t.Fatalf("first page seqs = %v, want the user and the cap-filling assistant only", got)
+	}
+	if first.Next == nil || first.Next.Seq().Value() != 1 {
+		t.Fatalf("first page next = %+v, want a continuation at the unread second assistant", first.Next)
+	}
+	filled := currentRowByID(t, first.Messages, "msg_cap_first_assistant")
+	if len(filled.Parts) != cap {
+		t.Fatalf("cap-filling message carries %d parts, want %d", len(filled.Parts), cap)
+	}
+	second := openCodeCapBoundaryPage(t, source, first.Next)
+	if got := currentMessageSeqs(second.Messages); !equalInt64s(got, []int64{2}) {
+		t.Fatalf("second page seqs = %v, want the second assistant", got)
+	}
+	if got := currentRowByID(t, second.Messages, "msg_cap_second_assistant"); len(got.Parts) != 2 {
+		t.Fatalf("second assistant carries %d parts, want its own 2", len(got.Parts))
+	}
+}
+
+// TestOpenCodeClockedSessionPartOnlyRowTimeWaitsForTheStepClock pins the
+// freshness contract the code comments state: a session with a usable clock is
+// settled by that clock, and a part written after its message envelope is
+// covered because OpenCode moves the session clock at the step boundary that
+// wrote the parts. A part row whose time is later than the clock does not, by
+// itself, change the session's changed time for a clock-bearing session; once
+// the step boundary moves the clock, discovery sees the new time.
+func TestOpenCodeClockedSessionPartOnlyRowTimeWaitsForTheStepClock(t *testing.T) {
+	const sessionID = "ses_opencode24cap00000000001"
+	materialized := testfixture.MaterializeByName(t, "opencode-24-cap-boundary")
+	writer, err := sqlite.OpenConn(materialized.Path, sqlite.OpenReadWrite)
+	if err != nil {
+		t.Fatalf("open synthetic part-clock writer: %v", err)
+	}
+	insertErr := sqlitex.ExecuteTransient(writer, `INSERT INTO session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data) VALUES ('msg_cap_first_assistant', ?1, 0, 'text', NULL, 3000, 3000, '{"type":"text","text":"late part"}')`, &sqlitex.ExecOptions{Args: []any{sessionID}})
+	closeErr := writer.Close()
+	if insertErr != nil || closeErr != nil {
+		t.Fatalf("insert synthetic late part: %v", errors.Join(insertErr, closeErr))
+	}
+	// Keep the database floor below the row times so the row and clock evidence,
+	// not the floor, decides the changed time.
+	setDatabaseModTime(t, materialized.Path, time.UnixMilli(1))
+	root, err := ingest.NewResolvedPath(filepath.Dir(materialized.Path))
+	if err != nil {
+		t.Fatalf("resolve synthetic cap-boundary root: %v", err)
+	}
+	discover := func() ingest.DiscoveredSession {
+		t.Helper()
+		adapter := newUnknownVocabularyAdapter(t)
+		discovered, err := adapter.Discover(context.Background(), ingest.SourceConfig{Enabled: true, Paths: []ingest.ResolvedPath{root}})
+		if err != nil {
+			t.Fatalf("discover clocked cap-boundary source: %v", err)
+		}
+		for _, session := range discovered {
+			if string(session.SessionID) == sessionID {
+				return session
+			}
+		}
+		t.Fatalf("discovery omitted clocked session %q", sessionID)
+		return ingest.DiscoveredSession{}
+	}
+	if got := discover().ModTime.UnixMilli(); got != 2702 {
+		t.Fatalf("clocked session changed time = %d, want the session clock 2702 (the late part is 3000)", got)
+	}
+	updateSyntheticSessionClock(t, materialized.Path, sessionID, 3000)
+	if got := discover().ModTime.UnixMilli(); got != 3000 {
+		t.Fatalf("clocked session changed time after the step clock = %d, want 3000", got)
 	}
 }
 

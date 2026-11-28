@@ -1,0 +1,90 @@
+# OpenCode compaction shapes, pinned to upstream v2.4.2
+# packages/schema/src/session-message.ts and packages/core/src/session/recent-text.ts.
+#
+# Compaction is a union on status: running and completed require reason and
+# summary, failed requires reason and error. There is no top-level recent on a
+# current row; the kept text is optional in metadata.recent, and only the older
+# shape carries it at the top level. A provider-native compaction stores its
+# replacement window in native.messages, including one encrypted checkpoint
+# that must never reach stored content or extra.
+#
+# Each case drives both decode paths: DecodeOpenCodeProvenanceRow plus
+# ClassifyOpenCodeMessage, and normalizeOpenCodeCurrentRow.
+cases:
+  - name: completed_without_recent
+    data: '{"id":"msg_comp","type":"compaction","status":"completed","reason":"auto","summary":"synthetic system summary","model":{"id":"synthetic-model","providerID":"synthetic-provider"},"time":{"created":1000}}'
+    want:
+      completed: true
+      settled: true
+      notice: false
+      content: synthetic system summary
+      kept_text: ""
+      origin: generated_summary
+
+  - name: completed_with_metadata_recent
+    data: '{"id":"msg_comp","type":"compaction","status":"completed","reason":"manual","metadata":{"recent":"kept metadata text"},"summary":"synthetic metadata-recent summary","time":{"created":1000}}'
+    want:
+      completed: true
+      settled: true
+      notice: false
+      content: synthetic metadata-recent summary
+      kept_text: kept metadata text
+      origin: generated_summary
+
+  - name: completed_with_top_level_recent
+    data: '{"id":"msg_comp","type":"compaction","reason":"auto","summary":"synthetic older summary","recent":"kept older text","time":{"created":1000}}'
+    want:
+      completed: true
+      settled: true
+      notice: false
+      content: synthetic older summary
+      kept_text: kept older text
+      origin: generated_summary
+
+  - name: running_empty_summary
+    data: '{"id":"msg_comp","type":"compaction","status":"running","reason":"auto","summary":"","time":{"created":1000}}'
+    want:
+      completed: false
+      settled: false
+      notice: false
+      content: ""
+      kept_text: ""
+      origin: system_control
+
+  - name: failed_with_error
+    data: '{"id":"msg_comp","type":"compaction","status":"failed","reason":"manual","error":{"type":"rate_limit","message":"synthetic compaction failure"},"time":{"created":1000}}'
+    want:
+      completed: false
+      settled: true
+      notice: false
+      content: synthetic compaction failure
+      origin: system_control
+      no_part: true
+
+  - name: completed_native_messages
+    data: '{"id":"msg_comp","type":"compaction","status":"completed","reason":"auto","model":{"id":"synthetic-native","providerID":"synthetic-provider"},"native":{"messages":[{"role":"user","text":"keep one"},{"role":"assistant","content":[{"type":"text","text":"ENCRYPTED-CHECKPOINT"}]}]},"summary":"","cost":0.25,"tokens":{"input":7,"output":2,"reasoning":1,"cache":{"read":3,"write":0}},"time":{"created":1000}}'
+    want:
+      completed: true
+      settled: true
+      notice: true
+      native: true
+      content_contains: synthetic-provider/synthetic-native
+      kept_message_count: 2
+      origin: system_control
+      forbidden: [ENCRYPTED-CHECKPOINT]
+      extra:
+        native: true
+        model: synthetic-provider/synthetic-native
+        kept_message_count: 2
+        cost: 0.25
+        tokens: {input: 7, output: 2, reasoning: 1}
+
+  - name: completed_empty_summary
+    data: '{"id":"msg_comp","type":"compaction","status":"completed","reason":"manual","summary":"","time":{"created":1000}}'
+    want:
+      completed: true
+      settled: true
+      notice: true
+      native: false
+      content_contains: "manual"
+      origin: system_control

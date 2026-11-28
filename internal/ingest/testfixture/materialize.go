@@ -239,7 +239,7 @@ func buildSQLite(conn *sqlite.Conn, fixtureCase caseSpec) error {
 		return fmt.Errorf("keep setup temp objects in memory: %w", err)
 	}
 
-	if err := createSchema(conn, fixtureCase.Schema, fixtureCase.SessionClock, len(fixtureCase.SessionAttribution) > 0, fixtureCase.SessionExtended, len(fixtureCase.CurrentParts) > 0); err != nil {
+	if err := createSchema(conn, fixtureCase.Schema, fixtureCase.SessionClock, len(fixtureCase.SessionAttribution) > 0, fixtureCase.SessionExtended, len(fixtureCase.CurrentParts) > 0 || fixtureCase.CurrentPartsTable); err != nil {
 		return err
 	}
 	if (fixtureCase.Schema == schemaLegacy || fixtureCase.Schema == schemaCurrent || fixtureCase.Schema == schemaHybrid) && fixtureCase.SessionClock != sessionClockAbsent {
@@ -518,7 +518,8 @@ CREATE TABLE session_part (
   time_updated INTEGER NOT NULL,
   data TEXT NOT NULL,
   PRIMARY KEY (message_id, ordinal),
-  FOREIGN KEY (message_id) REFERENCES session_message(id) ON DELETE CASCADE
+  FOREIGN KEY (message_id) REFERENCES session_message(id) ON DELETE CASCADE,
+  FOREIGN KEY (session_id) REFERENCES session_v2(id) ON DELETE CASCADE
 );
 CREATE INDEX session_part_session_message_idx ON session_part(session_id, message_id, ordinal);
 `

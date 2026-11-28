@@ -16,7 +16,7 @@ remain errors, not successful unknown-kind captures.
 - **Namespace** separates discriminator domains. Equal record and block names
   are not the same key. **Match** is literal unless explicitly marked prefix.
 - **Status** is the closed set below, listed with what this build declares.
-  **represented** (interpreted entries or owning-entry state) — 283 rows;
+  **represented** (interpreted entries or owning-entry state) — 286 rows;
   **tracked-only** (stored non-conversation evidence outside interpreted
   transcript entries) — 5 rows; **ignored-control** (no row; the capture
   accounts for the kind and can still certify complete) — 82 rows;
@@ -345,6 +345,9 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | retained-format-1 | part | `compaction` | literal | represented | yes | session entries |  | `opencode_capture.go openCodeCaptureControlKinds; opencode_indexer.go knownOpenCodeSemanticPartKinds` |
 | retained-format-1 | part | `subtask` | literal | represented | yes | session entries |  | `opencode_capture.go openCodeCaptureControlKinds; opencode_indexer.go knownOpenCodeSemanticPartKinds` |
 | retained-format-1 | part | `agent` | literal | represented | yes | session entries |  | `opencode_capture.go openCodeCaptureControlKinds; opencode_indexer.go knownOpenCodeSemanticPartKinds` |
+| retained-format-1 | session_part | `text` | literal | represented | yes | session entries |  | `opencode_sqlite_source.go openCodeCurrentPartTypeKinds` |
+| retained-format-1 | session_part | `reasoning` | literal | represented | yes | session entries |  | `opencode_sqlite_source.go openCodeCurrentPartTypeKinds` |
+| retained-format-1 | session_part | `tool` | literal | represented | no | tool name and arguments |  | `opencode_sqlite_source.go openCodeCurrentPartTypeKinds` |
 | retained-format-1 | row | `user` | literal | represented | yes | session entries |  | `opencode_current_projection.go normalizeOpenCodeCurrentRowAt; opencode_unknown.go knownOpenCodeCurrentRow` |
 | retained-format-1 | row | `assistant` | literal | represented | yes | session entries |  | `opencode_current_projection.go normalizeOpenCodeCurrentRowAt; opencode_unknown.go knownOpenCodeCurrentRow` |
 | retained-format-1 | row | `shell` | literal | represented | yes | session entries |  | `opencode_current_projection.go normalizeOpenCodeCurrentRowAt; opencode_unknown.go knownOpenCodeCurrentRow` |
