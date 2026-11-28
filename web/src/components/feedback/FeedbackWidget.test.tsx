@@ -44,6 +44,39 @@ import {
 import { FeedbackLauncherLabels } from './FeedbackLauncher';
 import { FeedbackWidget } from './FeedbackWidget';
 
+function installElementAndPageCaptureMock(
+  blobForElement: (el: Element) => Blob,
+  pageBlob: Blob,
+): CaptureRequest[] {
+  const requests: CaptureRequest[] = [];
+  captureMocks.captureFeedbackArtifacts.mockImplementation(async (req: CaptureRequest) => {
+    requests.push(req);
+    let nextId = req.nextCaptureId ?? 1;
+    const captures: CaptureArtifact[] = req.elements.map((target) => ({
+      id: nextId++,
+      kind: CaptureKind.Element,
+      elementId: target.id,
+      blob: blobForElement(target.el),
+      width: 100,
+      height: 40,
+      maskMode: req.maskMode,
+    }));
+    if (req.capturePage) {
+      captures.push({
+        id: nextId++,
+        kind: CaptureKind.Page,
+        elementId: null,
+        blob: pageBlob,
+        width: 1280,
+        height: 720,
+        maskMode: req.maskMode,
+      });
+    }
+    return { captures, errors: [] };
+  });
+  return requests;
+}
+
 const ABSENT_DESCRIPTION_FIELD = 'description';
 
 describe('FeedbackWidget', () => {
@@ -233,32 +266,7 @@ describe('FeedbackWidget', () => {
     const el2Blob = new Blob(['el2'], { type: 'image/png' });
     const pageBlob = new Blob(['page'], { type: 'image/png' });
 
-    const requests: CaptureRequest[] = [];
-    captureMocks.captureFeedbackArtifacts.mockImplementation(async (req: CaptureRequest) => {
-      requests.push(req);
-      let nextId = req.nextCaptureId ?? 1;
-      const captures: CaptureArtifact[] = req.elements.map((target) => ({
-        id: nextId++,
-        kind: CaptureKind.Element,
-        elementId: target.id,
-        blob: target.el === firstEl ? el1Blob : el2Blob,
-        width: 100,
-        height: 40,
-        maskMode: req.maskMode,
-      }));
-      if (req.capturePage) {
-        captures.push({
-          id: nextId++,
-          kind: CaptureKind.Page,
-          elementId: null,
-          blob: pageBlob,
-          width: 1280,
-          height: 720,
-          maskMode: req.maskMode,
-        });
-      }
-      return { captures, errors: [] };
-    });
+    const requests = installElementAndPageCaptureMock((el) => (el === firstEl ? el1Blob : el2Blob), pageBlob);
 
     render(<FeedbackWidget />);
 
@@ -337,6 +345,68 @@ describe('FeedbackWidget', () => {
     const revokeCountBeforeClose = (URL.revokeObjectURL as ReturnType<typeof vi.fn>).mock.calls.length;
     fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.Done }));
     expect((URL.revokeObjectURL as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(revokeCountBeforeClose);
+  });
+
+  it('keeps picked elements and re-captures their previews after back, unticking both toggles, and continue', async () => {
+    const firstEl = document.createElement('button');
+    firstEl.id = 'first-btn';
+    firstEl.textContent = 'First';
+    const secondEl = document.createElement('button');
+    secondEl.id = 'second-btn';
+    secondEl.textContent = 'Second';
+    document.body.append(firstEl, secondEl);
+
+    const el1Blob = new Blob(['el1'], { type: 'image/png' });
+    const el2Blob = new Blob(['el2'], { type: 'image/png' });
+    const pageBlob = new Blob(['page'], { type: 'image/png' });
+    const requests = installElementAndPageCaptureMock((el) => (el === firstEl ? el1Blob : el2Blob), pageBlob);
+
+    render(<FeedbackWidget />);
+
+    fireEvent.click(screen.getByRole('button', { name: FeedbackLauncherLabels.Trigger }));
+    fireEvent.click(screen.getByRole('menuitem', { name: FeedbackKind.Problem.label }));
+    fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.PickElement }));
+    fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.CapturePage }));
+    fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
+
+    fireEvent.click(firstEl);
+    await screen.findByRole('img', {
+      name: captureImageAlt(1, CaptureKind.Element.label, MaskMode.Masked.label),
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.PickAnotherElement }));
+    fireEvent.click(secondEl);
+    await screen.findByRole('img', {
+      name: captureImageAlt(2, CaptureKind.Element.label, MaskMode.Masked.label),
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.Back }));
+    const pickCheckbox = screen.getByRole('checkbox', { name: AttachOptionsLabels.PickElement });
+    const pageCheckbox = screen.getByRole('checkbox', { name: AttachOptionsLabels.CapturePage });
+    expect(pickCheckbox).toBeChecked();
+    expect(pageCheckbox).toBeChecked();
+
+    fireEvent.click(pickCheckbox);
+    fireEvent.click(pageCheckbox);
+    expect(pickCheckbox).not.toBeChecked();
+    expect(pageCheckbox).not.toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
+    await waitFor(() => expect(requests).toHaveLength(3));
+
+    expect(requests[2].elements).toEqual([
+      { id: 1, el: firstEl },
+      { id: 2, el: secondEl },
+    ]);
+    expect(requests[2].capturePage).toBe(false);
+
+    expect(
+      await screen.findByRole('img', { name: captureImageAlt(1, CaptureKind.Element.label, MaskMode.Masked.label) }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('img', { name: captureImageAlt(2, CaptureKind.Element.label, MaskMode.Masked.label) }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole('img')).toHaveLength(2);
   });
 
   it('renders nothing when ?fb=off is present in the query string', () => {
