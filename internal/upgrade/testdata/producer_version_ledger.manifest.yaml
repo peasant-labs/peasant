@@ -13,9 +13,11 @@ requiredNames:
   - claude-format-2-managed
   - opencode-adapter-4
   - opencode-adapter-5-managed
+  - opencode-adapter-6-managed
   - opencode-indexer-19
   - opencode-indexer-20-managed
   - opencode-indexer-21-managed
+  - opencode-indexer-22-managed
   - opencode-format-1
   - opencode-format-2-managed
   - codex-adapter-3

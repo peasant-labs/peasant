@@ -42,6 +42,14 @@ var _ TranscriptMaterializer = (*OpenCodeAdapter)(nil)
 var _ BoundedTranscriptMaterializer = (*OpenCodeAdapter)(nil)
 var _ FirstPageTranscriptMaterializer = (*OpenCodeAdapter)(nil)
 var _ SessionLocator = (*OpenCodeAdapter)(nil)
+var _ ContentChangingDeclaration = (*OpenCodeAdapter)(nil)
+
+// DeclaresContentChange reports that an OpenCode adapter revision bump changes
+// the transcript content it materializes: since 2.4, assistant text,
+// reasoning and tool calls live in session_part rows that this adapter now
+// merges into the managed projection. The stored-metadata lane cannot repair
+// that difference, so an adapter-behind session takes the full native step.
+func (*OpenCodeAdapter) DeclaresContentChange() bool { return true }
 
 // openCodeAncestorProbeKind is the one ancestor-probe kind this adapter
 // declares, and it is the same for both storage formats: one row by id per

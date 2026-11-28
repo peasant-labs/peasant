@@ -18,12 +18,13 @@ var refreshUndeclaredCases []byte
 var refreshUndeclaredManifest []byte
 
 type refreshUndeclaredFixture struct {
-	StoredLaneScopes []struct {
+	StoredLaneScopes        []struct {
 		Lane  string `yaml:"lane"`
 		Kind  string `yaml:"kind"`
 		Scope string `yaml:"scope"`
 	} `yaml:"storedLaneScopes"`
-	Cases []struct {
+	ContentChangingAdapters []ingest.Harness `yaml:"contentChangingAdapters"`
+	Cases                   []struct {
 		Name          string `yaml:"name"`
 		Undeclare     bool   `yaml:"undeclare"`
 		Unregister    bool   `yaml:"unregister"`
@@ -161,20 +162,22 @@ func TestPlanRefreshUndeclaredProducer(t *testing.T) {
 
 // TestShippedProducersDeclareTheirStoredLaneScopes proves this build names no
 // undeclared producer: every registered producer of a stored lane's kind
-// declares the scope the fixture pins for that lane, exactly once.
+// declares the scope the fixture pins for that lane. An adapter that declares
+// its revision changes materialized content is pinned to the content-shape
+// scope on the native lane, so an adapter-behind session takes the full native
+// step instead of the stored-metadata lane.
 func TestShippedProducersDeclareTheirStoredLaneScopes(t *testing.T) {
 	fixture := loadRefreshUndeclared(t)
 	declarations, err := ProducerDeclarations()
 	if err != nil {
 		t.Fatal(err)
 	}
-	lanes := make([]ingest.RefreshLane, 0, len(fixture.StoredLaneScopes))
+	pinned := make(map[ProducerKind]map[ChangeScope]ingest.RefreshLane)
 	for _, pin := range fixture.StoredLaneScopes {
 		lane, err := ingest.NewRefreshLane(pin.Lane)
 		if err != nil {
 			t.Fatal(err)
 		}
-		lanes = append(lanes, lane)
 		kind, err := NewProducerKind(pin.Kind)
 		if err != nil {
 			t.Fatal(err)
@@ -183,24 +186,79 @@ func TestShippedProducersDeclareTheirStoredLaneScopes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for harness, factory := range ingest.DefaultAdapterRegistry {
-			if !ingest.AdapterDeclaresChangeScope(factory(nil, nil, salt.Salt{})) {
-				t.Errorf("shipped adapter %s withholds its change scope", harness)
+		if pinned[kind] == nil {
+			pinned[kind] = make(map[ChangeScope]ingest.RefreshLane)
+		}
+		pinned[kind][scope] = lane
+	}
+	contentChanging := make(map[ingest.Harness]bool, len(fixture.ContentChangingAdapters))
+	for _, harness := range fixture.ContentChangingAdapters {
+		if _, registered := ingest.DefaultAdapterRegistry[harness]; !registered {
+			t.Errorf("contentChangingAdapters names unregistered harness %q", harness)
+		}
+		contentChanging[harness] = true
+	}
+	declaredScope := func(kind ProducerKind, name string) (ChangeScope, int) {
+		scope := ChangeScope("")
+		count := 0
+		for _, declaration := range declarations {
+			if declaration.Kind != kind || declaration.Name != name {
+				continue
 			}
-			declared := 0
-			for _, d := range declarations {
-				if d.Kind == kind && d.Name == string(harness) && d.ChangeScope == scope {
-					declared++
+			scope = declaration.ChangeScope
+			count++
+		}
+		return scope, count
+	}
+	for harness, factory := range ingest.DefaultAdapterRegistry {
+		if !ingest.AdapterDeclaresChangeScope(factory(nil, nil, salt.Salt{})) {
+			t.Errorf("shipped adapter %s withholds its change scope", harness)
+		}
+		want := ChangeScopeMetadataOnly
+		if contentChanging[harness] {
+			want = ChangeScopeContentShape
+		}
+		if got := ingest.AdapterDeclaresContentChange(factory(nil, nil, salt.Salt{})); got != contentChanging[harness] {
+			t.Errorf("shipped adapter %s content-change declaration = %t, want %t", harness, got, contentChanging[harness])
+		}
+		got, count := declaredScope(ProducerKindAdapter, string(harness))
+		if count != 1 {
+			t.Errorf("metadata-adapter/%s is declared %d times, want once", harness, count)
+			continue
+		}
+		if got != want {
+			t.Errorf("metadata-adapter/%s declares %s, want %s", harness, got, want)
+		}
+		if lane, ok := pinned[ProducerKindAdapter][got]; !ok {
+			t.Errorf("metadata-adapter/%s declares unpinned scope %s", harness, got)
+		} else if want == ChangeScopeContentShape && lane != ingest.RefreshLaneNative {
+			t.Errorf("metadata-adapter/%s content-shape scope is pinned to lane %s, want native", harness, lane)
+		}
+		got, count = declaredScope(ProducerKindIndexer, string(harness))
+		if count != 1 || got != ChangeScopeIndexOnly {
+			t.Errorf("transcript-indexer/%s declares %d rows with scope %s, want one index-only", harness, count, got)
+		}
+	}
+	for kind, scopes := range pinned {
+		for scope := range scopes {
+			used := false
+			for _, declaration := range declarations {
+				if declaration.Kind == kind && declaration.ChangeScope == scope {
+					used = true
 				}
 			}
-			if declared != 1 {
-				t.Errorf("%s/%s declares %s for the %s lane %d times, want once", kind, harness, scope, lane, declared)
+			if !used {
+				t.Errorf("storedLaneScopes pins %s/%s but no declaration uses it", kind, scope)
 			}
 		}
 	}
-	for _, lane := range []ingest.RefreshLane{ingest.RefreshLaneStoredMetadata, ingest.RefreshLaneStoredIndex} {
-		if !slices.Contains(lanes, lane) {
-			t.Errorf("storedLaneScopes pins no scope for the %s lane", lane)
-		}
+	if _, ok := pinned[ProducerKindAdapter][ChangeScopeMetadataOnly]; !ok {
+		t.Error("storedLaneScopes pins no metadata-only adapter scope")
+	}
+	if _, ok := pinned[ProducerKindAdapter][ChangeScopeContentShape]; !ok {
+		t.Error("storedLaneScopes pins no content-shape adapter scope")
+	}
+	if _, ok := pinned[ProducerKindIndexer][ChangeScopeIndexOnly]; !ok {
+		t.Error("storedLaneScopes pins no index-only indexer scope")
 	}
 }
