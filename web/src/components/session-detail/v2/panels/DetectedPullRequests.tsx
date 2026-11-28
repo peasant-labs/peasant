@@ -48,7 +48,7 @@ export function DetectedPullRequests({ pullRequests }: DetectedPullRequestsProps
       <p className="v2-eyebrow" id={titleId}>
         pull requests <span className="tnum">{pullRequests.length}</span>
       </p>
-      <ul className="mt-1 flex min-w-0 flex-col gap-0.5">
+      <ul className="mt-1 flex min-w-0 flex-col gap-0.5" data-feedback-mask="transcript">
         {pullRequests.map((pr) => (
           <li key={`${pr.owner}/${pr.repo}#${pr.number}`} className="min-w-0">
             <a

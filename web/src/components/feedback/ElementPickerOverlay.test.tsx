@@ -120,6 +120,7 @@ describe('ElementPickerOverlay', () => {
     rerender(<ElementPickerOverlay active adapter={adapter} onConfirm={vi.fn()} onCancel={vi.fn()} />);
     const root = document.body.querySelector('[data-feedback-widget]');
     expect(root).not.toBeNull();
+    expect(ElementPickerLabels.StatusHint).not.toMatch(/[—·]/);
     expect(screen.getByText(ElementPickerLabels.StatusHint)).toBeInTheDocument();
     expect(root?.querySelectorAll('.fbw-picker-scrim')).toHaveLength(1);
     expect(root?.querySelector('.fbw-picker-ring')).toBeNull();

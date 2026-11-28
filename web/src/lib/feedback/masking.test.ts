@@ -65,12 +65,18 @@ interface CssCase {
   mustNotContain: string[];
 }
 
+interface TranscriptRegionCase {
+  name: string;
+  html: string;
+  target: string;
+}
+
 function loadFixture() {
   const root = requireRecord(
     parseStrictYAML(readFileSync(resolve(process.cwd(), FIXTURE_PATH), 'utf8'), 'masking_cases'),
     'masking_cases',
   );
-  requireExactRequiredFields(root, ['matchCases', 'cssCases'], 'masking_cases');
+  requireExactRequiredFields(root, ['matchCases', 'cssCases', 'transcriptRegionCases'], 'masking_cases');
 
   const matchCases = loadInventory(root, 'matchCases').map((row, index) => {
     requireExactRequiredFields(row, ['name', 'html', 'target', 'mode', 'expectedMasked'], `matchCases[${index}]`);
@@ -88,7 +94,15 @@ function loadFixture() {
     return row as unknown as CssCase;
   });
 
-  return { matchCases, cssCases };
+  const transcriptRegionCases = loadInventory(root, 'transcriptRegionCases').map((row, index) => {
+    requireExactRequiredFields(row, ['name', 'html', 'target'], `transcriptRegionCases[${index}]`);
+    if (typeof row.html !== 'string' || typeof row.target !== 'string') {
+      throw new Error(`transcriptRegionCases[${index}] has invalid field types`);
+    }
+    return row as unknown as TranscriptRegionCase;
+  });
+
+  return { matchCases, cssCases, transcriptRegionCases };
 }
 
 const fixture = loadFixture();
@@ -117,6 +131,14 @@ describe('masking', () => {
     const el = document.body.querySelector(c.target);
     expect(el).not.toBeNull();
     expect(isInsideMaskedElement(el!, MODE_BY_WIRE[c.mode])).toBe(c.expectedMasked);
+  });
+
+  it.each(fixture.transcriptRegionCases)('transcript region: $name', (c) => {
+    document.body.innerHTML = c.html;
+    const el = document.body.querySelector(c.target);
+    expect(el).not.toBeNull();
+    expect(isInsideMaskedElement(el!, MaskMode.Masked)).toBe(true);
+    expect(isInsideMaskedElement(el!, MaskMode.Unmasked)).toBe(false);
   });
 
   it.each(fixture.cssCases)('css: $name', (c) => {

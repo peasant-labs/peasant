@@ -95,6 +95,7 @@ function SessionCell({ session }: { session: SessionSummary }) {
         <span
           className={`block text-[13px] text-ink truncate ${session.preview?.trim() ? '' : 'font-mono'}`}
           title={session.preview?.trim() || session.id}
+          data-feedback-mask={session.preview?.trim() ? 'transcript' : undefined}
         >
           {primary}
         </span>

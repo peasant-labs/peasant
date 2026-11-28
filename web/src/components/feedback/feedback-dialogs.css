@@ -38,7 +38,7 @@
   background: var(--surface-2);
   color: var(--ink);
   font-family: var(--font-mono);
-  font-size: var(--fs-label);
+  font-size: var(--fs-body);
   line-height: var(--lh-mono);
   max-height: 16rem;
   overflow: auto;

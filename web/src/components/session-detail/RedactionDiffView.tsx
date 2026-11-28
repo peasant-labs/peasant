@@ -97,7 +97,7 @@ function ContextBlock({ redaction }: { redaction: Redaction }) {
   const startLine = redaction.lineNumber - redaction.contextBefore.length;
 
   return (
-    <div className="border border-rule bg-code-bg font-mono text-xs overflow-x-auto">
+    <div className="border border-rule bg-code-bg font-mono text-xs overflow-x-auto" data-feedback-mask="transcript">
       {redaction.contextBefore.map((line, i) => (
         <div key={`before-${i}`} className="flex">
           <span className="inline-block w-12 shrink-0 select-none px-2 py-0.5 text-right text-ink-4 tabular-nums border-r border-rule">

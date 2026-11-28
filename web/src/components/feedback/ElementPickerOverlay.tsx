@@ -19,7 +19,7 @@ export interface ElementPickerOverlayProps {
 }
 
 export const ElementPickerLabels = Object.freeze({
-  StatusHint: 'pick an element · enter to choose · esc to cancel',
+  StatusHint: 'pick an element. enter to choose, esc to cancel.',
 } as const);
 
 function directionForKey(event: KeyboardEvent): PickerDirection | null {

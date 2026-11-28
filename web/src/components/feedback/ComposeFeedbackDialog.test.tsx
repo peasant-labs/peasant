@@ -26,6 +26,7 @@ import {
   ComposeFeedbackLabels,
   captureImageAlt,
   captureIndexLabel,
+  clipboardMarkerTextFor,
   copyCaptureAriaLabel,
   downloadCaptureAriaLabel,
   removeCaptureAriaLabel,
@@ -406,6 +407,14 @@ describe('ComposeFeedbackDialog', () => {
         expect(preview.textContent).toContain(fragment);
       }
     });
+
+    it('renders .fbw-template-preview at body font size while keeping monospace font', () => {
+      const css = readFileSync(resolve(process.cwd(), 'src/components/feedback/feedback-dialogs.css'), 'utf8');
+      const block = css.match(/\.fbw-template-preview\s*\{[^}]*\}/)?.[0] ?? '';
+      expect(block).toContain('font-family: var(--font-mono);');
+      expect(block).toContain('font-size: var(--fs-body);');
+      expect(block).not.toContain('font-size: var(--fs-label);');
+    });
   });
 
   describe('submitted state', () => {
@@ -478,7 +487,9 @@ describe('ComposeFeedbackDialog', () => {
 
       // Transitioning to Submitted keeps the exact same object URLs alive without revoking them.
       expect(revokeObjectURLSpy).not.toHaveBeenCalled();
-      expect(screen.getByText(c.expectedMarker)).toBeInTheDocument();
+      const expectedMarker = clipboardMarkerTextFor(c.initialCopiedIndex - 1, c.captureCount);
+      expect(expectedMarker).toBe(c.expectedMarker);
+      expect(screen.getByText(expectedMarker)).toBeInTheDocument();
 
       const imgs = screen.getAllByRole('img');
       expect(imgs).toHaveLength(c.captureCount);
@@ -507,7 +518,9 @@ describe('ComposeFeedbackDialog', () => {
         />,
       );
 
-      expect(screen.getByText(c.expectedNextMarker)).toBeInTheDocument();
+      const expectedNextMarker = clipboardMarkerTextFor(c.copyTargetIndex - 1, c.captureCount);
+      expect(expectedNextMarker).toBe(c.expectedNextMarker);
+      expect(screen.getByText(expectedNextMarker)).toBeInTheDocument();
       expect(revokeObjectURLSpy).not.toHaveBeenCalled();
 
       // Closing the pane revokes every object URL.
