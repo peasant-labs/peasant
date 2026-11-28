@@ -89,18 +89,25 @@ templatePreviewCases:
 
 submittedPreviewCases:
   requiredNames:
+    - submitted-pane-single-capture
     - submitted-pane-keeps-previews
     - copy-marker-moves
   cases:
+    - name: submitted-pane-single-capture
+      captureCount: 1
+      initialCopiedIndex: 1
+      expectedMarker: "image 1 copied. paste it into the issue."
+      copyTargetIndex: 1
+      expectedNextMarker: "image 1 copied. paste it into the issue."
     - name: submitted-pane-keeps-previews
       captureCount: 2
       initialCopiedIndex: 1
-      expectedMarker: "image 1 copied — paste it, then copy the next"
+      expectedMarker: "image 1 copied. paste it, then copy the next."
       copyTargetIndex: 1
-      expectedNextMarker: "image 1 copied — paste it, then copy the next"
+      expectedNextMarker: "image 1 copied. paste it, then copy the next."
     - name: copy-marker-moves
       captureCount: 3
       initialCopiedIndex: 1
-      expectedMarker: "image 1 copied — paste it, then copy the next"
+      expectedMarker: "image 1 copied. paste it, then copy the next."
       copyTargetIndex: 2
-      expectedNextMarker: "image 2 copied — paste it, then copy the next"
+      expectedNextMarker: "image 2 copied. paste it, then copy the next."

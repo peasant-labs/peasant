@@ -83,8 +83,8 @@ export function removeCaptureAriaLabel(imageNumber: number, kindLabel: string): 
 export function clipboardMarkerTextFor(copiedIndex: number, totalCaptures: number): string {
   const imageNumber = copiedIndex + 1;
   return totalCaptures > 1
-    ? `image ${imageNumber} copied — paste it, then copy the next`
-    : `image ${imageNumber} copied — paste it into the issue`;
+    ? `image ${imageNumber} copied. paste it, then copy the next.`
+    : `image ${imageNumber} copied. paste it into the issue.`;
 }
 
 export interface ComposeFeedbackDialogProps {
