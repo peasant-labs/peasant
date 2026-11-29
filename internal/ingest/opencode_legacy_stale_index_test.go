@@ -119,7 +119,7 @@ type countingOpenCodeAdapter struct {
 }
 
 var (
-	_ ingest.SourceAdapter              = (*countingOpenCodeAdapter)(nil)
+	_ ingest.SourceAdapter                = (*countingOpenCodeAdapter)(nil)
 	_ ingest.CursorTranscriptMaterializer = (*countingOpenCodeAdapter)(nil)
 )
 

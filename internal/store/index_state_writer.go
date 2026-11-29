@@ -116,14 +116,15 @@ func buildListStaleIndexSessionsQuery(targets map[ingest.Harness]ingest.Harveste
 		}
 		condition := "(s.model_harness = ? AND "
 		args = append(args, string(harness))
-		if harness == ingest.HarnessOpenCode && target.IndexVersion > 1 {
+		origin, limited := ingest.GenerationTargetOrigin(harness)
+		if limited && target.IndexVersion > 1 {
 			baseline := ingest.HarvesterVersionRegistry[harness]
 			if baseline.IndexerVersion > 0 && baseline.IndexerVersion < version {
-				// OpenCode's managed-generation target applies only to sessions stored
-				// from the current SQLite layout; legacy-derived rows settle at the
+				// The managed-generation target applies only to sessions stored
+				// from one origin; a session of any other origin settles at the
 				// baseline indexer target.
 				condition += "(s.index_version < ? OR (s.index_version < ? AND EXISTS (SELECT 1 FROM session_content_captures c WHERE c.session_id = s.session_id AND c.transcript_origin = ?)))"
-				args = append(args, baseline.IndexerVersion, version, int(ingest.TranscriptOriginOpenCodeCurrentSQLite))
+				args = append(args, baseline.IndexerVersion, version, int(origin))
 			} else {
 				condition += "s.index_version < ?"
 				args = append(args, version)

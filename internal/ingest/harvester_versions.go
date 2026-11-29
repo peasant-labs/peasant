@@ -46,10 +46,19 @@ var GenerationRepairTargets = map[Harness]HarvesterVersions{
 // instead of failing the managed-generation lane. A harness without a declared native
 // target is always served by its stored path.
 func generationTargetApplicable(session DiscoveredSession) bool {
-	if session.Harness != HarnessOpenCode {
-		return true
+	origin, limited := GenerationTargetOrigin(session.Harness)
+	return !limited || session.TranscriptOrigin == origin
+}
+
+// GenerationTargetOrigin reports the stored transcript origin that a harness's
+// managed-generation target is limited to. limited is false when the target
+// applies to every origin. A session of any other origin keeps the baseline
+// target. The store's stale-index selection reads the same rule.
+func GenerationTargetOrigin(harness Harness) (origin TranscriptOrigin, limited bool) {
+	if harness == HarnessOpenCode {
+		return TranscriptOriginOpenCodeCurrentSQLite, true
 	}
-	return session.TranscriptOrigin == TranscriptOriginOpenCodeCurrentSQLite
+	return TranscriptOriginFile, false
 }
 
 // GenerationTargets overlays the managed-generation targets on a baseline
