@@ -284,10 +284,14 @@ func pointSessionOnConn(conn *sqlite.Conn, sessionID schema.SessionID, generatio
 	}); err != nil {
 		return fmt.Errorf("store: read recorded publication provenance before pointing session %s at generation %s: %w; no generation was activated; restore database access and retry activation", sessionID, generation.ID, err)
 	}
-	pointSQL := `UPDATE sessions SET active_generation_id = ?, root_session_id = ?, session_purpose = ?, input_submission_count = ?, adapter_version = ?, start_ms = ?, end_ms = ?, model_harness = ?, ` + clearLatestAttemptPointer + ` WHERE session_id = ?`
+	incompleteClear := ""
+	if generation.Completeness == indexformat.GenerationCompletenessComplete {
+		incompleteClear = ", incomplete_artifact_hash = NULL, incomplete_indexer_version = NULL"
+	}
+	pointSQL := `UPDATE sessions SET active_generation_id = ?, root_session_id = ?, session_purpose = ?, input_submission_count = ?, adapter_version = ?, start_ms = ?, end_ms = ?, model_harness = ?, ` + clearLatestAttemptPointer + incompleteClear + ` WHERE session_id = ?`
 	pointArgs := []any{generation.ID, root, purpose, inputCount, adapter, generation.Metadata.Timestamp.Start, generation.Metadata.Timestamp.End, string(generation.Metadata.ModelHarness), string(sessionID)}
 	if authoritative {
-		pointSQL = `UPDATE sessions SET active_generation_id = ?, root_session_id = ?, session_purpose = ?, input_submission_count = ?, adapter_version = ?, start_ms = ?, end_ms = ?, model_harness = ?, parent_id = ?, origin_version = 0, ` + clearLatestAttemptPointer + ` WHERE session_id = ?`
+		pointSQL = `UPDATE sessions SET active_generation_id = ?, root_session_id = ?, session_purpose = ?, input_submission_count = ?, adapter_version = ?, start_ms = ?, end_ms = ?, model_harness = ?, parent_id = ?, origin_version = 0, ` + clearLatestAttemptPointer + incompleteClear + ` WHERE session_id = ?`
 		pointArgs = []any{generation.ID, root, purpose, inputCount, adapter, generation.Metadata.Timestamp.Start, generation.Metadata.Timestamp.End, string(generation.Metadata.ModelHarness), parent, string(sessionID)}
 	}
 	if err := sqlitex.ExecuteTransient(conn, pointSQL, &sqlitex.ExecOptions{Args: pointArgs}); err != nil {

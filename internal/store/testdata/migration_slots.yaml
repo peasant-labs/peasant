@@ -87,6 +87,7 @@ slots:
   - {name: v81-source-diagnostic-lanes, slot: 81, needle: "CREATE TABLE session_source_unavailability_v80 AS SELECT session_id, reason"}
   - {name: v82-generation-mapping-set, slot: 82, needle: "ADD COLUMN mapping_set_id TEXT"}
   - {name: v83-owner-claims, slot: 83, needle: "CREATE TABLE local_owner ("}
+  - {name: v84-incomplete-settle, slot: 84, needle: "ALTER TABLE sessions ADD COLUMN incomplete_artifact_hash TEXT"}
 guards:
   - name: deleted-required-slot
     operation: delete-required-slot

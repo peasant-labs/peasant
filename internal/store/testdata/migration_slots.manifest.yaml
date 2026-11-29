@@ -82,6 +82,7 @@ requiredNames:
   - v81-source-diagnostic-lanes
   - v82-generation-mapping-set
   - v83-owner-claims
+  - v84-incomplete-settle
 requiredGuardNames:
   - deleted-required-slot
   - shared-needle

@@ -355,6 +355,16 @@ func (s *Store) indexSessionEntryWriteSavepoint(ctx context.Context, conn *sqlit
 			return outcome, rollbackErr, fatal
 		}
 	}
+	if v2, ok := asV2Value(write.Result); ok && v2.Generation.Completeness == indexformat.GenerationCompletenessIncompleteNew && !outcome.latestAttemptPreview {
+		var incompleteProducer any
+		if write.IncompleteIndexerVersion > 0 {
+			incompleteProducer = write.IncompleteIndexerVersion
+		}
+		if err := sqlitex.Execute(conn, `UPDATE sessions SET incomplete_artifact_hash = artifact_hash, incomplete_indexer_version = ? WHERE session_id = ?`, &sqlitex.ExecOptions{Args: []any{incompleteProducer, string(write.SessionID)}}); err != nil {
+			rollbackErr, fatal := rollbackSessionEntrySavepoint(conn, savepointName, err, write.SessionID)
+			return outcome, rollbackErr, fatal
+		}
+	}
 	if write.IndexerVersion > 0 && write.Mode != ingest.SessionEntryWriteContentBackfill {
 		if err := updateIndexStateWithSessionEntriesHashOnConn(conn, write.SessionID, write.IndexerVersion, write.IndexedAtMs, outcome.sessionEntriesHash, write.IndexedInputHash); err != nil {
 			rollbackErr, fatal := rollbackSessionEntrySavepoint(conn, savepointName, fmt.Errorf("store: update index state for %s: %w", write.SessionID, err), write.SessionID)
