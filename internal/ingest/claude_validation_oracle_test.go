@@ -671,9 +671,13 @@ func TestValidatedSettleCandidateWindow(t *testing.T) {
 				}
 				removeOracleFiles(t, seed.source, w.RemoveAfterValidation)
 			}
-			prove := &oracleProveSeam{halfValidatingStore: validating, before: func() {
-				removed.Do(func() { removeOracleFiles(t, seed.source, w.RemoveBeforeValidation) })
-			}}
+			prove := &oracleProveSeam{
+				halfValidatingStore: validating,
+				only:                sid,
+				before: func() {
+					removed.Do(func() { removeOracleFiles(t, seed.source, w.RemoveBeforeValidation) })
+				},
+			}
 			result := runOraclePipeline(t, prove, seed.empty, seed.output, false, nil, halves)
 			validating.assertWiring(t)
 			if got := oracleValidatorOutcome(validating, halves, w.Session); got != w.Validator {
