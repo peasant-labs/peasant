@@ -20,7 +20,7 @@ if [[ ! -f "${limit_file}" ]]; then
   exit 1
 fi
 
-limit_expr="$(awk -F= '/^[[:space:]]*oldestSupportedUpgraderBinaryLimit[[:space:]]*=/{ gsub(/[[:space:]]/, "", $2); print $2; exit }' "${limit_file}")"
+limit_expr="$(awk -F= '/^[[:space:]]*oldestSupportedUpgraderBinaryLimit[[:space:]]*=/{ sub(/\/\/.*/, "", $2); gsub(/[[:space:]]/, "", $2); print $2; exit }' "${limit_file}")"
 if [[ -z "${limit_expr}" || ! "${limit_expr}" =~ ^[0-9]+(\<\<[0-9]+)?$ ]]; then
   printf 'error: could not parse oldestSupportedUpgraderBinaryLimit from %s (got %q)\n' "${limit_file}" "${limit_expr}" >&2
   exit 1
@@ -37,10 +37,14 @@ if [[ ! -d "${dist_dir}" ]]; then
   exit 1
 fi
 
+if ! found="$(find "${dist_dir}" -type f \( -name 'peasant' -o -name 'peasant.exe' \))"; then
+  printf 'error: could not list binaries under %s\n' "${dist_dir}" >&2
+  exit 1
+fi
 binaries=()
 while IFS= read -r bin; do
-  binaries+=("${bin}")
-done < <(find "${dist_dir}" -type f \( -name 'peasant' -o -name 'peasant.exe' \) | LC_ALL=C sort)
+  [[ -n "${bin}" ]] && binaries+=("${bin}")
+done < <(printf '%s\n' "${found}" | LC_ALL=C sort)
 
 if [[ ${#binaries[@]} -eq 0 ]]; then
   printf 'error: no built peasant binaries (peasant or peasant.exe) found under %s\n' "${dist_dir}" >&2

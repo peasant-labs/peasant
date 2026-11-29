@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -87,9 +86,16 @@ func TestCheckReleaseBinarySize(t *testing.T) {
 					t.Fatalf("mkdir parent for %s: %v", bin.Path, err)
 				}
 				size := limitBytes + bin.SizeOffset
-				truncCmd := exec.Command("truncate", "-s", strconv.FormatInt(size, 10), target)
-				if out, err := truncCmd.CombinedOutput(); err != nil {
-					t.Fatalf("truncate -s %d %s: %v\n%s", size, target, err, out)
+				f, err := os.Create(target)
+				if err != nil {
+					t.Fatalf("create %s: %v", target, err)
+				}
+				if err := f.Truncate(size); err != nil {
+					_ = f.Close()
+					t.Fatalf("truncate %s to %d bytes: %v", target, size, err)
+				}
+				if err := f.Close(); err != nil {
+					t.Fatalf("close %s: %v", target, err)
 				}
 			}
 
