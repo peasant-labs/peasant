@@ -3,7 +3,6 @@ package ingest
 import (
 	"context"
 	"fmt"
-	"log/slog"
 )
 
 // ContentSweeper is the optional per-session sweep capability a store
@@ -36,7 +35,7 @@ func (p *Pipeline) sweepCommittedSession(ctx context.Context, session SessionID,
 		return
 	}
 	if err := sweeper.SweepSessionForHarvest(ctx, session); err != nil {
-		slog.Warn(logPrefix+": per-session sweep after commit failed", "session_id", session, "error", err)
+		p.log().Warn(logPrefix+": per-session sweep after commit failed", "session_id", session, "error", err)
 	}
 }
 
@@ -61,10 +60,10 @@ func (p *Pipeline) sweepFlaggedSessionsAtStart(ctx context.Context) error {
 		return fmt.Errorf("pipeline harvest-start sweep: %w; no session was swept; fix database access and retry harvest", err)
 	}
 	for _, warning := range warnings {
-		slog.Warn("pipeline harvest-start sweep skipped a session", "error", warning)
+		p.log().Warn("pipeline harvest-start sweep skipped a session", "error", warning)
 	}
 	if swept > 0 {
-		slog.Info("pipeline harvest-start sweep recovered flagged sessions", "sessions", swept)
+		p.log().Info("pipeline harvest-start sweep recovered flagged sessions", "sessions", swept)
 	}
 	return nil
 }
