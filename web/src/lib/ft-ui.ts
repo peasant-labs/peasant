@@ -49,7 +49,9 @@ import {
   HelperThreadRow as FtHelperThreadRow,
   Input as FtInput,
   // the root page: stats strip, publish-state filters, session table
+  ColumnAlign,
   DataTable as FtDataTable,
+  groupKeysFor,
   PublishStateLabel as FtPublishStateLabel,
   Segmented as FtSegmented,
   Select as FtSelect,
@@ -57,6 +59,7 @@ import {
   Sparkline as FtSparkline,
   Pagination as FtPagination,
   StatsStrip as FtStatsStrip,
+  TranscriptLibraryTable as FtTranscriptLibraryTable,
   Popover as FtPopover,
   ProviderIcon as FtProviderIcon,
   ProviderName as FtProviderName,
@@ -64,6 +67,11 @@ import {
   Skeleton as FtSkeleton,
   Tooltip as FtTooltip,
   WhereDoesThisGo,
+  type DataAttributes,
+  type SavedView,
+  type TranscriptLibraryColumn,
+  type TranscriptLibraryPage,
+  type TranscriptLibraryTableProps,
   // fairtrade layout-pattern components
   RailShell as FtRailShell,
   RailSection as FtRailSection,
@@ -507,6 +515,8 @@ export interface ConsentDialogProps {
   busy?: boolean;
   labelId?: string;
   returnFocusRef?: RefObject<HTMLElement>;
+  /** Consumer `data-*` attributes applied to the dialog panel element. */
+  panelProps?: DataAttributes;
 }
 export const ConsentDialog = FtConsentDialog as unknown as ComponentType<ConsentDialogProps>;
 
@@ -529,6 +539,8 @@ export interface DialogProps {
   className?: string;
   /** When false, Escape and scrim click do not close (default: true). */
   dismissible?: boolean;
+  /** Consumer `data-*` attributes applied to the dialog panel element. */
+  panelProps?: DataAttributes;
 }
 export const Dialog = FtDialog as unknown as ComponentType<DialogProps>;
 
@@ -872,6 +884,16 @@ export interface SelectProps extends Omit<SelectHTMLAttributes<HTMLSelectElement
 export const Select = FtSelect as unknown as ComponentType<SelectProps>;
 
 /** One column of a DataTable; `render` draws the cell from the whole row. */
+export type {
+  DataAttributes,
+  SavedView,
+  TranscriptLibraryColumn,
+  TranscriptLibraryPage,
+  TranscriptLibraryTableProps,
+};
+export { ColumnAlign, groupKeysFor };
+export const TranscriptLibraryTable = FtTranscriptLibraryTable;
+
 export interface DataTableColumn<Row> {
   key: string;
   label: ReactNode;

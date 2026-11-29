@@ -6,6 +6,8 @@ import { MoreHorizontal, RotateCw } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import type { LocalPublication, LocalPublicationAudienceMember, LocalVillageCollective } from '@peasant-labs/schema';
 import { Menu, PublishBar, PublishDialog, type MenuItem, type PublishDialogState } from '@/lib/ft-ui';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import { usePublishState } from '@/contexts/PublishContext';
 import {
   fetchPublicationState,
@@ -690,6 +692,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       onRecover={blocked?.retry ? recover : undefined}
       onRetry={blocked === null ? stopped?.retry : undefined}
       done={outcome && outcome.kind !== 'stopped' ? outcome.done : undefined}
+      panelProps={feedbackMaskProps(MaskCategory.SensitiveInputs)}
     />
   );
 

@@ -1,6 +1,16 @@
+import type { DataAttributes } from '@/lib/ft-ui';
+
 /** A grouping member: any closed value with a stable wire form. */
 export interface GroupByMember {
   readonly wire: string;
+}
+
+/** Empty `data-*` attribute map for unmasked table groups. */
+export const NO_DATA_ATTRIBUTES: DataAttributes = Object.freeze({});
+
+/** True when `groupId` belongs to the given grouping dimension. */
+export function isGroupIn(groupId: string, groupBy: GroupByMember): boolean {
+  return groupId.startsWith(`${groupBy.wire}:`);
 }
 
 /** The qualified group id the shared table uses for one bare key. */

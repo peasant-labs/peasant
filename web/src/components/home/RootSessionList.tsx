@@ -9,17 +9,16 @@ import { IngestTeach } from '@/components/IngestTeach';
 import Link from 'next/link';
 import {
   Button,
+  ColumnAlign,
+  groupKeysFor,
   ProviderName,
   PublishStateLabel,
   SessionGroupDisclosure,
-} from '@/lib/ft-ui';
-import {
-  ColumnAlign,
-  groupKeysFor,
   TranscriptLibraryTable,
   type SavedView,
   type TranscriptLibraryColumn,
-} from '@peasant-labs/fairtrade/ui';
+} from '@/lib/ft-ui';
+import { cleanSessionTitle } from '@peasant-labs/fairtrade/ui';
 import type { PageSize } from '@peasant-labs/schema';
 import {
   ALL_HOME_GROUP_BYS,
@@ -36,8 +35,7 @@ import {
 import { formatMinutes } from '@/lib/home/rootStats';
 import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
 import { displayProject } from '@/lib/quality/utils';
-import { groupLabelOf, qualifiedGroupId } from '@/lib/table/groupIds';
-import { cleanSessionTitle } from '@peasant-labs/fairtrade/ui';
+import { groupLabelOf, isGroupIn, NO_DATA_ATTRIBUTES, qualifiedGroupId } from '@/lib/table/groupIds';
 import { formatRelative } from '@/app/review/[[...segments]]/format';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
@@ -370,25 +368,28 @@ export function RootSessionList({
       ) : visible.length === 0 ? (
         <p className="home-empty">{current > 1 ? 'no sessions on this page.' : EMPTY_FILTER_COPY[filter]}</p>
       ) : (
-        <div style={{ display: 'contents' }} {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, grouped)}>
-          <TranscriptLibraryTable<SessionListRow, HomeGroupBy, HomeColumn>
-            caption="sessions on this computer"
-            rows={renderRows}
-            rowKey={(row) => row.id}
-            columns={columns}
-            groupBy={viewState.groupBy}
-            groupByOptions={ALL_HOME_GROUP_BYS}
-            groupKeys={groupKeys}
-            groupLabel={(id) => groupLabelOf(id, viewState.groupBy, projectLabels)}
-            nextGroupKeys={nextGroupKeys}
-            continuedGroupKeys={continuedGroupKeys}
-            page={{ index: home.rootPage?.page ?? current, size: home.rootPage?.perPage ?? pageSize, total: home.rootPage?.total ?? total }}
-            viewState={viewState}
-            onViewStateChange={onViewStateChange}
-            onPageChange={onPageChange}
-            onPageSizeChange={onPageSizeChange}
-          />
-        </div>
+        <TranscriptLibraryTable<SessionListRow, HomeGroupBy, HomeColumn>
+          caption="sessions on this computer"
+          rows={renderRows}
+          rowKey={(row) => row.id}
+          columns={columns}
+          groupBy={viewState.groupBy}
+          groupByOptions={ALL_HOME_GROUP_BYS}
+          groupKeys={groupKeys}
+          groupLabel={(id) => groupLabelOf(id, viewState.groupBy, projectLabels)}
+          groupHeaderProps={(groupId) =>
+            isGroupIn(groupId, HomeGroupBy.Project)
+              ? feedbackMaskProps(MaskCategory.TranscriptContent)
+              : NO_DATA_ATTRIBUTES
+          }
+          nextGroupKeys={nextGroupKeys}
+          continuedGroupKeys={continuedGroupKeys}
+          page={{ index: home.rootPage?.page ?? current, size: home.rootPage?.perPage ?? pageSize, total: home.rootPage?.total ?? total }}
+          viewState={viewState}
+          onViewStateChange={onViewStateChange}
+          onPageChange={onPageChange}
+          onPageSizeChange={onPageSizeChange}
+        />
       )}
     </section>
   );

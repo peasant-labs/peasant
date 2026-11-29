@@ -2,20 +2,20 @@
 
 import { displayedTurnCount } from '@/lib/sessions/displayedTurnCount';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { FeedbackPanel } from '@/lib/ft-ui';
-import { SkeletonList } from '@/lib/skeleton';
-import { PageSize } from '@peasant-labs/schema';
-import { closed } from '@peasant-labs/fairtrade/closed-value';
 import {
   ColumnAlign,
+  FeedbackPanel,
   groupKeysFor,
   TranscriptLibraryTable,
   type TranscriptLibraryColumn,
-} from '@peasant-labs/fairtrade/ui';
+} from '@/lib/ft-ui';
+import { SkeletonList } from '@/lib/skeleton';
+import { PageSize } from '@peasant-labs/schema';
+import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { displayProject } from '@/lib/quality/utils';
-import { conditionalFeedbackMaskProps } from '@/lib/feedback/masking';
+import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
-import { groupLabelOf, qualifiedGroupId } from '@/lib/table/groupIds';
+import { groupLabelOf, isGroupIn, NO_DATA_ATTRIBUTES, qualifiedGroupId } from '@/lib/table/groupIds';
 import {
   assertGroupedProjectScope,
   fetchGroupedLocalSearch,
@@ -256,7 +256,6 @@ export function GroupedSessionsSection({
   if (payload === null) return null;
 
   const groupBy: GroupedGroupBy = GroupedGroupBy.Project;
-  const groupedByProject = groupBy === GroupedGroupBy.Project;
 
   return (
     <section className="flex flex-col gap-2 w-full max-w-none mx-0 px-0" data-grouped-sessions-section="true">
@@ -275,24 +274,27 @@ export function GroupedSessionsSection({
         </div>
       )}
       {rows.length === 0 ? emptyState ?? null : (
-        <div style={{ display: 'contents' }} {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, groupedByProject)}>
-          <TranscriptLibraryTable<GroupedRow, GroupedGroupBy, GroupedColumn>
-            caption={heading ?? 'grouped sessions'}
-            rows={rows}
-            rowKey={(row) => row.id}
-            columns={columns}
-            groupBy={groupBy}
-            groupByOptions={[GroupedGroupBy.Project]}
-            groupKeys={(row) => itemProjectKeys(row.item)}
-            groupLabel={(id) => groupLabelOf(id, GroupedGroupBy.Project, projectLabels)}
-            nextGroupKeys={payload.nextItems.length > 0 ? groupKeysFor(payload.nextItems, itemProjectKeys) : null}
-            continuedGroupKeys={previous ? groupKeysFor(previous.items, itemProjectKeys) : null}
-            page={{ index: payload.page, size: payload.perPage, total: payload.total }}
-            viewState={null}
-            onPageChange={setPage}
-            onPageSizeChange={(size) => { setPageSize(size); setPage(1); }}
-          />
-        </div>
+        <TranscriptLibraryTable<GroupedRow, GroupedGroupBy, GroupedColumn>
+          caption={heading ?? 'grouped sessions'}
+          rows={rows}
+          rowKey={(row) => row.id}
+          columns={columns}
+          groupBy={groupBy}
+          groupByOptions={[GroupedGroupBy.Project]}
+          groupKeys={(row) => itemProjectKeys(row.item)}
+          groupLabel={(id) => groupLabelOf(id, GroupedGroupBy.Project, projectLabels)}
+          groupHeaderProps={(groupId) =>
+            isGroupIn(groupId, GroupedGroupBy.Project)
+              ? feedbackMaskProps(MaskCategory.TranscriptContent)
+              : NO_DATA_ATTRIBUTES
+          }
+          nextGroupKeys={payload.nextItems.length > 0 ? groupKeysFor(payload.nextItems, itemProjectKeys) : null}
+          continuedGroupKeys={previous ? groupKeysFor(previous.items, itemProjectKeys) : null}
+          page={{ index: payload.page, size: payload.perPage, total: payload.total }}
+          viewState={null}
+          onPageChange={setPage}
+          onPageSizeChange={(size) => { setPageSize(size); setPage(1); }}
+        />
       )}
     </section>
   );
