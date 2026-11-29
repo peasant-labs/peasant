@@ -682,7 +682,6 @@ rules:
     internal/metrics/compute_v3_test.go: 1
     internal/metrics/tool_carriers_test.go: 2
     internal/mock/sessions.go: 14
-    internal/moduleboundary/redaction_boundary_test.go: 1
     internal/onboarding/commit_test.go: 2
     internal/onboarding/conditions.go: 1
     internal/onboarding/consent_parity_test.go: 1
