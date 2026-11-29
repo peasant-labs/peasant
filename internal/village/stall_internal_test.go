@@ -8,6 +8,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/peasant-labs/peasant/internal/perf"
 )
 
 // trickleBody yields one byte per gap, modelling a slow upload link.
@@ -109,7 +111,7 @@ func TestStallTransportLeavesServerProcessingToTheHeaderDeadline(t *testing.T) {
 		}
 		defer resp.Body.Close()
 		raw, err := io.ReadAll(resp.Body)
-		if err != nil || string(raw) != "ok" {
+		if err != nil || string(raw) != string(perf.OutcomeOK) {
 			t.Fatalf("body=%q err=%v", raw, err)
 		}
 	})
