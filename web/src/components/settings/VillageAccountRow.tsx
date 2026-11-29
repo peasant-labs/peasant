@@ -6,6 +6,8 @@ import type { SyncAuthResponse } from '@peasant-labs/schema';
 import { Button } from '@/lib/ft-ui';
 import { logOutOfVillage } from '@/lib/api/settings';
 import { DocsLink } from '@/components/DocsLink';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import { defaultOnlineUrl } from '@/lib/village/links';
 
 function hostOf(url: string | undefined): string | undefined {
@@ -53,12 +55,12 @@ export function VillageAccountRow({ auth, readError, onRetry, onLoggedOut }: {
   const label = auth === null
     ? 'sign-in'
     : signedIn
-      ? <>connected as <strong className="stg-strong">@{auth.username}</strong></>
+      ? <>connected as <strong className="stg-strong" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>@{auth.username}</strong></>
       : 'not connected';
   const help = auth === null
     ? readError ? 'the sign-in could not be read.' : 'reading the sign-in on this computer.'
     : signedIn
-      ? <>signed in to peasant online with github. log out removes the key from this computer only. <DocsLink topic="signIn" variant="inline">revoke it everywhere</DocsLink>{otherServer && <span className="stg-muted stg-server"> server: {otherServer}</span>}</>
+      ? <>signed in to peasant online with github. log out removes the key from this computer only. <DocsLink topic="signIn" variant="inline">revoke it everywhere</DocsLink>{otherServer && <span className="stg-muted stg-server"> server: <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{otherServer}</span></span>}</>
       : <>sign in from the publish popup. <DocsLink topic="signIn" variant="inline">other ways to sign in</DocsLink></>;
 
   return (

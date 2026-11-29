@@ -333,7 +333,7 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
         rows: [
           row('display.theme'),
           row('user.email', { maskCategory: MaskCategory.SensitiveInputs }),
-          row('village.url'),
+          row('village.url', { maskCategory: MaskCategory.SensitiveInputs }),
           row('push.method'),
           row('push.sources'),
           row('push.concurrency', concurrency ? { help: `empty uses half your cpu cores: ${describeValue(concurrency)} on this computer.` } : {}),

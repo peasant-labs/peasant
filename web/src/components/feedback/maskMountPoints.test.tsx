@@ -38,6 +38,7 @@ import type { KickstartSession } from '@/lib/kickstart/model';
 import {
   KickstartDiffLineType,
   KickstartFieldKind,
+  KickstartIngestState,
   KickstartLineKind,
   KickstartScanState,
   KickstartScope,
@@ -47,6 +48,7 @@ import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/pr
 import { PublishProvider } from '@/contexts/PublishContext';
 import { DEFAULT_REDACTION_LEVEL } from '@/lib/share/redactions';
 import { buildFrame } from '@/test/fixtures/sourcePreviewStream';
+import { displayProject } from '@/lib/quality/utils';
 import { REDACTION_STEP_MATCH, REDACTION_STEP_SESSION } from '@/test/fixtures/redaction-step';
 import { loadSettingsResponse } from '@/test/fixtures/settings';
 import { strikeMountedWebFixture } from '@/test/fixtures/strikeMountedWeb';
@@ -158,17 +160,20 @@ import { ExampleLines } from '@/components/kickstart/PrivacyStep';
 import PreviewSlot, { PreviewSlotContent } from '@/components/kickstart/PreviewSlot';
 import { SelectionStep } from '@/components/kickstart/SelectionStep';
 import SessionPreview from '@/components/kickstart/SessionPreview';
+import { FinishPanel } from '@/components/kickstart/FinishPanel';
 import { ConfigDiff } from '@/components/kickstart/ConfigDiff';
 import { RedactionDiffView } from '@/components/session-detail/RedactionDiffView';
 import { RedactionStep } from '@/components/share/RedactionStep';
 import { SessionPicker } from '@/components/share/SessionPicker';
 import { HelperGroupTree } from '@/components/share/HelperGroupTree';
 import { GroupedItemCell } from '@/components/sessions/GroupedSessionRows';
+import { GroupedSessionsSection } from '@/components/sessions/GroupedSessionsSection';
 import { AllSessions } from '@/components/sessions/AllSessions';
 import { RootSessionList } from '@/components/home/RootSessionList';
 import { HomeColumn, HomeGroupBy } from '@/components/home/homeColumns';
 import HomePage from '@/app/page';
 import { CommandPalette, OPEN_COMMAND_PALETTE_EVENT } from '@/components/command/CommandPalette';
+import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { NodeRail, ProjectRail } from '@/app/map/[[...segments]]/MapRail';
 import { ReviewSurface } from '@/app/review/[[...segments]]/ReviewSurface';
 import { SessionDetailV2 } from '@/components/session-detail/v2/SessionDetailV2';
@@ -178,11 +183,13 @@ import { DiffView as ReviewDiffView } from '@/app/review/[[...segments]]/DiffVie
 import { ChangeDetail as LegacyChangeDetail } from '@/app/review/[[...segments]]/ChangeDetail';
 import VisualHarnessPage from '@/app/dev/visual-harness/page';
 import ChangesHarnessPage from '@/app/dev/changes-harness/page';
-import { MapShell } from '@/app/map/[[...segments]]/MapPageClient';
+import { MapPageClient, MapShell } from '@/app/map/[[...segments]]/MapPageClient';
 import { ProjectPicker } from '@/components/picker/ProjectPicker';
 import { TimeStrip } from '@/components/map/TimeStrip';
 import { AnalyticsPageClient } from '@/app/analytics/AnalyticsPageClient';
 import SettingsPageClient from '@/app/settings/SettingsPageClient';
+import { SettingKeyRow } from '@/components/settings/SettingKeyRow';
+import { VillageAccountRow } from '@/components/settings/VillageAccountRow';
 import { CustomPatterns } from '@/components/settings/CustomPatterns';
 import { AutoPublishRules } from '@/components/settings/AutoPublishRules';
 import { ConflictPane } from '@/components/kickstart/ConflictPane';
@@ -410,18 +417,89 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.getByText((text) => text.includes(c.expectedText));
   },
 
-  'kickstart-session-preview': async (c) => {
-    envState.previewLines = [c.expectedText];
-    render(
-      <SessionPreview
-        sessionId="setup-1"
-        nodeId="node-1"
-        label="Raw preview title"
-        scanGeneration={0}
+  'kickstart-selection-dropped-labels': async (c) => {
+    const { container } = render(
+      <SelectionStep
+        field={{
+          key: 'selection',
+          kind: KickstartFieldKind.Tree,
+          label: 'sessions to import',
+          description: null,
+          value: [],
+          options: [],
+          example: [],
+          refusal: null,
+        }}
+        api={{
+          session: null,
+          opening: false,
+          openError: null,
+          scan: {
+            state: KickstartScanState.Done,
+            phase: null,
+            notice: null,
+            done: 1,
+            total: 1,
+            error: null,
+            lockedNodes: 0,
+            droppedSelections: 1,
+            droppedLabels: [c.expectedText],
+          },
+          ingest: null,
+          tree: { nodes: [] },
+          treeLoading: false,
+          treeError: null,
+          ending: null,
+          overwritten: [],
+          refusal: [],
+          committing: false,
+          commitError: null,
+          importError: null,
+          answerError: null,
+          pending: 0,
+          answer: vi.fn(async () => true),
+          selectIds: vi.fn(async () => true),
+          resolve: vi.fn(async () => true),
+          answerConnect: vi.fn(async () => true),
+          commit: vi.fn(async () => {}),
+          rescan: vi.fn(async () => {}),
+          reloadTree: vi.fn(async () => {}),
+          importNow: vi.fn(async () => {}),
+          reopen: vi.fn(async () => {}),
+          dismissOverwritten: vi.fn(),
+        }}
       />,
     );
-    const matches = await screen.findAllByText((text) => text.includes(c.expectedText));
-    return matches[matches.length - 1];
+    const status = container.querySelector('[role="status"]')!;
+    expect(status).not.toBeNull();
+    expect(isInsideMaskedElement(status, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'kickstart-finish-config-path': async (c) => {
+    const idleIngest = {
+      state: KickstartIngestState.Idle,
+      new: 0,
+      updated: 0,
+      note: null,
+      error: null,
+    };
+    const { container } = render(
+      <FinishPanel
+        copy={kickstartCopy(KickstartScope.Full)}
+        committed={{
+          configPath: c.expectedText,
+          diagnostics: [],
+          nextSteps: [],
+          ingest: idleIngest,
+        }}
+        ingest={idleIngest}
+        importNow={() => {}}
+        error={null}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelector('.ks-intro')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
   },
 
   'kickstart-config-diff': async (c) => {
@@ -561,7 +639,7 @@ const RENDERERS: Record<string, MountRenderer> = {
             preview: 'Session preview',
             locationLabel: c.expectedText,
             repositoryLocationId: 'loc-1',
-            branch: 'main',
+            branch: '',
           },
         ]}
         selectedIds={new Set()}
@@ -573,6 +651,75 @@ const RENDERERS: Record<string, MountRenderer> = {
     const locationHeading = container.querySelector('h3');
     expect(locationHeading).not.toBeNull();
     expect(isInsideMaskedElement(locationHeading!, MaskMode.Masked)).toBe(false);
+    expect(isInsideMaskedElement(container.querySelector('h4')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'share-session-picker-project': async (c) => {
+    const { container } = render(
+      <SessionPicker
+        sessions={[
+          {
+            id: 'share-sess-proj-1',
+            provider: Harness.ClaudeCode,
+            projectName: c.expectedText,
+            projectHash: ALPHA_HASH,
+            hostSlug: 'local',
+            startTime: '2026-08-12T00:00:00Z',
+            durationMins: 5,
+            totalTokens: 1200,
+            conversationTurns: 3,
+            model: 'claude',
+            shareStatus: 'new',
+            preview: 'Session preview',
+            locationLabel: 'workspace',
+            repositoryLocationId: 'loc-1',
+            branch: 'main',
+          },
+        ]}
+        selectedIds={new Set()}
+        onSelectionChange={() => {}}
+        onNext={() => {}}
+        onFooterActionsChange={() => {}}
+      />,
+    );
+    const projectHeading = container.querySelector('h2')!;
+    expect(projectHeading).not.toBeNull();
+    expect(isInsideMaskedElement(projectHeading.querySelector('input[type="checkbox"]')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'share-session-picker-branch': async (c) => {
+    const { container } = render(
+      <SessionPicker
+        sessions={[
+          {
+            id: 'share-sess-br-1',
+            provider: Harness.ClaudeCode,
+            projectName: 'alpha-project',
+            projectHash: ALPHA_HASH,
+            hostSlug: 'local',
+            startTime: '2026-08-12T00:00:00Z',
+            durationMins: 5,
+            totalTokens: 1200,
+            conversationTurns: 3,
+            model: 'claude',
+            shareStatus: 'new',
+            preview: 'Session preview',
+            locationLabel: 'workspace',
+            repositoryLocationId: 'loc-1',
+            branch: c.expectedText,
+          },
+        ]}
+        selectedIds={new Set()}
+        onSelectionChange={() => {}}
+        onNext={() => {}}
+        onFooterActionsChange={() => {}}
+      />,
+    );
+    const branchHeading = container.querySelector('h4')!;
+    expect(branchHeading).not.toBeNull();
+    expect(isInsideMaskedElement(branchHeading, MaskMode.Masked)).toBe(false);
     return screen.getByText(c.expectedText);
   },
 
@@ -645,6 +792,53 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.getByText(c.expectedText);
   },
 
+  'grouped-sessions-project-cell': async (c) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({
+          page: 1,
+          perPage: 25,
+          total: 1,
+          nextItems: [],
+          revision: '0',
+          ordinarySessionTotal: 1,
+          helperThreadTotal: 0,
+          items: [
+            {
+              kind: 'transcript',
+              transcript: {
+                title: 'Grouped project session',
+                session: {
+                  id: 'grouped-proj-1',
+                  harness: Harness.Codex,
+                  startTime: '2026-08-12T00:00:00Z',
+                  durationMins: 2,
+                  turnCount: 3,
+                  totalTokens: 500,
+                  toolCallCount: 0,
+                  project: `/Users/alice/work/${c.expectedText}`,
+                  projectHash: ALPHA_HASH,
+                },
+                matches: [],
+              },
+              helperGroups: [],
+            },
+          ],
+        }),
+      ),
+    );
+    const { container } = render(<GroupedSessionsSection variant="sessions" heading="grouped sessions" />);
+    const cell = await waitFor(() => {
+      const el = container.querySelector('td .home-project');
+      if (!el) throw new Error('grouped project cell not rendered');
+      return el;
+    });
+    expect(cell.textContent).toBe(c.expectedText);
+    expect(isInsideMaskedElement(container.querySelectorAll('thead th')[1]!, MaskMode.Masked)).toBe(false);
+    return cell;
+  },
+
   'all-sessions-row-title': async (c) => {
     render(
       <AllSessions
@@ -664,6 +858,29 @@ const RENDERERS: Record<string, MountRenderer> = {
         ]}
       />,
     );
+    return screen.getByText(c.expectedText);
+  },
+
+  'all-sessions-row-project': async (c) => {
+    const { container } = render(
+      <AllSessions
+        sessions={[
+          {
+            id: 'all-sess-proj-1',
+            harness: Harness.ClaudeCode,
+            startTime: '2026-08-12T14:20:00.000Z',
+            durationMins: 4,
+            toolCallCount: 0,
+            totalTokens: 1000,
+            turnCount: 2,
+            project: `/Users/alice/work/${c.expectedText}`,
+            projectHash: ALPHA_HASH,
+            preview: 'Session preview',
+          },
+        ]}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelectorAll('thead th')[1]!, MaskMode.Masked)).toBe(false);
     return screen.getByText(c.expectedText);
   },
 
@@ -862,6 +1079,70 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.getByText(c.expectedText);
   },
 
+  'home-root-session-project': async (c) => {
+    const { container } = render(
+      <RootSessionList
+        rows={[
+          {
+            sync: {
+              id: 'root-proj-1',
+              harness: Harness.ClaudeCode,
+              hostSlug: '',
+              model: '',
+              previouslyPushed: false,
+              projectName: `/Users/alice/work/${c.expectedText}`,
+              projectHash: ALPHA_HASH,
+              startTime: '2026-08-12T14:20:00.000Z',
+              durationMs: BigInt(60_000),
+              totalTokens: 1000,
+              turnCount: 2,
+              syncStatus: SyncStatus.New,
+            },
+            publication: { state: LocalPublicationState.Unpublished, autoPublish: false, outsideSelection: false, sessionId: 'root-proj-1' },
+          },
+        ]}
+        titles={new Map([['root-proj-1', 'Project cell session']])}
+        previews={new Map([['root-proj-1', 'Project cell session']])}
+        home={{
+          rootPage: null,
+          previousPage: null,
+          children: new Map(),
+          expanded: new Set(),
+          projects: [],
+          projectsLoading: false,
+          projectError: null,
+          projectFault: null,
+          loading: false,
+          refreshing: false,
+          error: null,
+          fault: null,
+          total: 1,
+          revision: '0',
+          loadProjects: vi.fn(async () => {}),
+          refresh: vi.fn(async () => {}),
+          retry: vi.fn(),
+          toggle: vi.fn(),
+          more: vi.fn(),
+          retryChild: vi.fn(),
+        }}
+        filter={LocalSyncPublicationFilter.All}
+        page={1}
+        pageSize={PageSize.P25}
+        viewState={{
+          groupBy: HomeGroupBy.None,
+          visibleColumns: [HomeColumn.Session, HomeColumn.Project],
+          collapsed: [],
+        }}
+        total={1}
+        onViewStateChange={() => {}}
+        onPageChange={() => {}}
+        onPageSizeChange={() => {}}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelectorAll('thead th')[1]!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
   'home-search-snippet': async (c) => {
     window.history.replaceState({}, '', '/?q=Matched');
     vi.stubGlobal(
@@ -931,6 +1212,49 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.findByText((text) => text.includes(c.expectedText));
   },
 
+  'home-choice-menu-name': async (c) => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (!url.searchParams.has('page') && url.pathname === LocalRoute.ListSyncSessionsGrouped.pattern) {
+          return jsonResponse({
+            projects: [{ projectHash: ALPHA_HASH, projectName: c.expectedText }],
+          });
+        }
+        if (url.pathname === LocalRoute.ListPublications.pattern) {
+          return jsonResponse({ publications: [] });
+        }
+        return jsonResponse({
+          page: 1,
+          perPage: 25,
+          total: 0,
+          items: [],
+          nextItems: [],
+          revision: '0',
+          projects: [],
+        });
+      }),
+    );
+    const { container } = render(
+      <PublishProvider>
+        <HomePage />
+      </PublishProvider>,
+    );
+    const filtersBtn = await waitFor(() => {
+      const btn = container.querySelector('.home-filters-menu button');
+      if (!btn) throw new Error('filters button not rendered');
+      return btn;
+    });
+    await user.click(filtersBtn);
+    const projectRadioRows = container.querySelectorAll('[role="menuitemradio"]');
+    const allProjectsRow = [...projectRadioRows].find((node) => node.getAttribute('aria-label') === null);
+    expect(allProjectsRow).not.toBeUndefined();
+    expect(isInsideMaskedElement(allProjectsRow!, MaskMode.Masked)).toBe(false);
+    return screen.findByText(c.expectedText);
+  },
+
   'home-choice-menu-path': async (c) => {
     const user = userEvent.setup();
     vi.stubGlobal(
@@ -969,6 +1293,7 @@ const RENDERERS: Record<string, MountRenderer> = {
     await user.click(filtersBtn);
     const pathEl = await screen.findByText(c.expectedText);
     expect(pathEl.className).toContain('choice-menu-path');
+    assertMaskedWithCategory(screen.getByText(displayProject(c.expectedText)), c.category);
     return pathEl;
   },
 
@@ -1092,7 +1417,78 @@ const RENDERERS: Record<string, MountRenderer> = {
               sessionId: 'cmd-loc-1',
               locationLabel: c.expectedText,
               repositoryLocationId: 'loc-1',
-              branch: 'main',
+              branch: '',
+              selectionStatus: 'selected',
+            },
+          ],
+        });
+      }),
+    );
+    render(<CommandPalette />);
+    act(() => {
+      window.dispatchEvent(new Event(OPEN_COMMAND_PALETTE_EVENT));
+    });
+    const input = await screen.findByRole('combobox');
+    fireEvent.change(input, { target: { value: 'Palette' } });
+    const locEl = await screen.findByText(c.expectedText);
+    const annotation = locEl.parentElement!;
+    expect(isInsideMaskedElement(annotation.querySelectorAll('span')[2]!, MaskMode.Masked)).toBe(false);
+    return locEl;
+  },
+
+  'command-palette-branch': async (c) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname === LocalRoute.SearchMessages.pattern) {
+          return jsonResponse({
+            page: 1,
+            perPage: 25,
+            total: 1,
+            nextItems: [],
+            revision: '0',
+            ordinarySessionTotal: 1,
+            helperThreadTotal: 0,
+            items: [
+              {
+                kind: 'transcript',
+                transcript: {
+                  session: {
+                    id: 'cmd-br-1',
+                    harness: Harness.Codex,
+                    startTime: '2026-08-12T00:00:00Z',
+                    durationMins: 1,
+                    turnCount: 1,
+                    totalTokens: 10,
+                    toolCallCount: 0,
+                    project: 'alpha-project',
+                    projectHash: ALPHA_HASH,
+                  },
+                  matches: [
+                    {
+                      entryIndex: 0,
+                      project: 'alpha-project',
+                      projectHash: ALPHA_HASH,
+                      role: Role.User,
+                      score: 1,
+                      sessionId: 'cmd-br-1',
+                      snippet: 'Palette branch hit',
+                    },
+                  ],
+                },
+                helperGroups: [],
+              },
+            ],
+          });
+        }
+        return jsonResponse({
+          items: [
+            {
+              sessionId: 'cmd-br-1',
+              locationLabel: 'alpha-workspace',
+              repositoryLocationId: 'loc-1',
+              branch: c.expectedText,
               selectionStatus: 'selected',
             },
           ],
@@ -1106,6 +1502,39 @@ const RENDERERS: Record<string, MountRenderer> = {
     const input = await screen.findByRole('combobox');
     fireEvent.change(input, { target: { value: 'Palette' } });
     return screen.findByText(c.expectedText);
+  },
+
+  'breadcrumbs-project-crumb': async (c) => {
+    const { container } = render(
+      <Breadcrumbs
+        items={[
+          { label: 'home', href: '/' },
+          { label: 'linked-secret', href: '/map/1', maskCategory: MaskCategory.TranscriptContent },
+          { label: c.expectedText, maskCategory: MaskCategory.TranscriptContent },
+        ]}
+      />,
+    );
+    const links = container.querySelectorAll('nav a');
+    expect(isInsideMaskedElement(links[0]!, MaskMode.Masked)).toBe(false);
+    assertMaskedWithCategory(links[1]!, c.category);
+    return screen.getByText(c.expectedText);
+  },
+
+  'map-rail-project-name': async (c) => {
+    const { container } = render(
+      <ProjectRail
+        projectHash={MAP_PROJECT_HASH}
+        projectName={c.expectedText}
+        sessions={[]}
+        coverage={null}
+        recentTasks={[]}
+        recentTasksError={null}
+        nowMs={Date.now()}
+      />,
+    );
+    const paragraphs = container.querySelectorAll('p');
+    expect(isInsideMaskedElement(paragraphs[1]!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
   },
 
   'map-rail-task-title': async (c) => {
@@ -1438,39 +1867,6 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.findByText((text) => text.includes(c.expectedText));
   },
 
-  'session-detail-trajectory-graph': async (c) => {
-    const user = userEvent.setup();
-    envState.wsChannel = (sub) => {
-      const topic = (sub as { topic?: string })?.topic;
-      return topic === ChannelTopic.SessionDetail ? strikeMountedWebFixture.sessionDetail : { sessions: null };
-    };
-    const routeQuery = parseTranscriptRouteQuery(new URLSearchParams())!;
-    const view = render(
-      <PublishProvider>
-        <SessionDetailV2
-          sessionId={strikeMountedWebFixture.sessionDetail.id}
-          projectHash={strikeMountedWebFixture.projectHash}
-          projectName={strikeMountedWebFixture.projectName}
-          routeQuery={routeQuery}
-        />
-      </PublishProvider>,
-    );
-    const graphToggle = await waitFor(() => {
-      const toggle = view.container.querySelectorAll('.txn-viewtoggle button')[1];
-      if (!toggle) throw new Error('graph toggle not rendered');
-      return toggle;
-    });
-    await user.click(graphToggle);
-    const graphNodeText = await waitFor(() => {
-      const graphRoot = view.container.querySelector('.tb-graph');
-      if (!graphRoot) throw new Error('graph view did not mount');
-      const hit = [...graphRoot.querySelectorAll('*')].find((node) => node.textContent?.includes(c.expectedText));
-      if (!hit) throw new Error('graph node text not rendered');
-      return hit;
-    });
-    return graphNodeText;
-  },
-
   'session-detail-scope-chip': async (c) => {
     envState.wsChannel = (sub) => {
       const topic = (sub as { topic?: string })?.topic;
@@ -1704,6 +2100,68 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.findByLabelText(c.expectedText);
   },
 
+  'map-page-at-commit': async (c) => {
+    const user = userEvent.setup();
+    envState.wsChannel = () => ({
+      sessions: [
+        makeMapSession({
+          id: 'map-commit-sess',
+          projectHash: MAP_PROJECT_HASH,
+          startTime: new Date().toISOString(),
+        }),
+      ],
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname.endsWith('/tasks')) {
+          return jsonResponse(TASKS);
+        }
+        if (url.pathname.includes('/review/')) {
+          return jsonResponse({
+            ...REVIEW,
+            recentCommits: [makeCommitRef(`${c.expectedText}9999`, 'scrubbed commit', Date.now() - 86_400_000, [])],
+          });
+        }
+        return jsonResponse({ ...GRAPH, generatedAtMs: Number(GRAPH.generatedAtMs), atCommit: `${c.expectedText}9999` });
+      }),
+    );
+    const { container } = render(<MapShell projectHash={MAP_PROJECT_HASH} projectName="secret-project" />);
+    const scrubButtons = await waitFor(() => {
+      const btns = container.querySelectorAll<HTMLButtonElement>('[aria-label^="Session activity:"] button');
+      if (btns.length === 0) throw new Error('scrub buttons not rendered');
+      return btns;
+    });
+    await user.click(scrubButtons[0]);
+    return screen.findByText(c.expectedText);
+  },
+
+  'map-page-heading': async (c) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname.endsWith('/tasks')) {
+          return jsonResponse(TASKS);
+        }
+        if (url.pathname.includes('/review/')) {
+          return jsonResponse(REVIEW);
+        }
+        return jsonResponse({ ...GRAPH, generatedAtMs: Number(GRAPH.generatedAtMs) });
+      }),
+    );
+    const { container } = render(<MapPageClient projectHash={MAP_PROJECT_HASH} />);
+    const heading = await screen.findByRole('heading', { level: 1, name: c.expectedText });
+    const nav = container.querySelector('nav.crumb')!;
+    expect(nav).not.toBeNull();
+    const links = nav.querySelectorAll('a');
+    expect(isInsideMaskedElement(links[0]!, MaskMode.Masked)).toBe(false);
+    expect(isInsideMaskedElement(links[1]!, MaskMode.Masked)).toBe(false);
+    assertMaskedWithCategory(within(nav as HTMLElement).getByText(c.expectedText), c.category);
+    return heading;
+  },
+
   'project-picker-name-linked': async (c) => {
     render(
       <ProjectPicker
@@ -1816,6 +2274,7 @@ const RENDERERS: Record<string, MountRenderer> = {
   },
 
   'settings-source-paths': async (c) => {
+    const user = userEvent.setup();
     const response = loadSettingsResponse();
     const pathsSetting = response.settings.find((s) => s.key === 'sources.claude-code.paths')!;
     pathsSetting.value = [c.expectedText];
@@ -1829,11 +2288,60 @@ const RENDERERS: Record<string, MountRenderer> = {
       }),
     );
     const { container } = render(<SettingsPageClient section="sources" />);
-    const valueEl = await screen.findByText(c.expectedText);
+    const row = await waitFor(() => {
+      const found = container.querySelector('[data-setting-keys="sources.claude-code.paths"]');
+      if (!found) throw new Error('sources.claude-code.paths row not rendered');
+      return found;
+    });
+    expect(isInsideMaskedElement(row.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+    await user.click(row.querySelector('.srow-edit')!);
+    const input = row.querySelector<HTMLInputElement>('.srow-input')!;
+    expect(input).not.toBeNull();
+    expect(input.value).toBe(c.expectedText);
+    expect(isInsideMaskedElement(row.querySelector('.srow-save')!, MaskMode.Masked)).toBe(false);
+    expect(isInsideMaskedElement(row.querySelector('.srow-cancel')!, MaskMode.Masked)).toBe(false);
+    return input;
+  },
+
+  'settings-readonly-masked': async (c) => {
+    const { container } = render(
+      <SettingKeyRow
+        setting={{
+          key: 'sources.claude-code.paths',
+          kind: LocalSettingKind.StringList,
+          value: [c.expectedText],
+          effective: [c.expectedText],
+          editable: false,
+          inPeasantConfig: true,
+        }}
+        onSaved={() => {}}
+        maskCategory={MaskCategory.SensitiveInputs}
+      />,
+    );
     const row = container.querySelector('[data-setting-keys="sources.claude-code.paths"]')!;
     expect(isInsideMaskedElement(row.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
-    expect(isInsideMaskedElement(row.querySelector('.srow-edit')!, MaskMode.Masked)).toBe(false);
-    return valueEl;
+    return screen.getByText(c.expectedText);
+  },
+
+  'settings-overridden-help': async (c) => {
+    const { container } = render(
+      <SettingKeyRow
+        setting={{
+          key: 'user.email',
+          kind: LocalSettingKind.String,
+          value: c.expectedText,
+          effective: 'effective@acme.internal',
+          editable: true,
+          inPeasantConfig: true,
+        }}
+        onSaved={() => {}}
+        maskCategory={MaskCategory.SensitiveInputs}
+      />,
+    );
+    const row = container.querySelector('[data-setting-keys="user.email"]')!;
+    expect(isInsideMaskedElement(row.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+    expect(isInsideMaskedElement(row.querySelector('.srow-help')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText((text) => text.includes(`config.yaml says "${c.expectedText}"`));
   },
 
   'settings-output-base-path': async (c) => {
@@ -1854,6 +2362,28 @@ const RENDERERS: Record<string, MountRenderer> = {
     const row = container.querySelector('[data-setting-keys="output.basePath"]')!;
     expect(isInsideMaskedElement(row.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
     return valueEl;
+  },
+
+  'settings-village-username': async (c) => {
+    const { container } = render(
+      <VillageAccountRow
+        auth={{ authenticated: true, username: c.expectedText.slice(1) }}
+        onLoggedOut={() => {}}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'settings-village-other-server': async (c) => {
+    const { container } = render(
+      <VillageAccountRow
+        auth={{ authenticated: true, username: 'alice-dev', villageUrl: `https://${c.expectedText}` }}
+        onLoggedOut={() => {}}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelector('.stg-server')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
   },
 
   'settings-custom-pattern-id': async (c) => {
@@ -1925,8 +2455,12 @@ const RENDERERS: Record<string, MountRenderer> = {
       />,
     );
     await user.click(container.querySelector('.stg-block-head button')!);
-    const input = container.querySelector('.stg-form input')!;
-    fireEvent.change(input, { target: { value: c.expectedText } });
+    const inputs = container.querySelectorAll('.stg-form input');
+    expect(inputs).toHaveLength(3);
+    for (const fieldInput of inputs) {
+      assertMaskedWithCategory(fieldInput, c.category);
+    }
+    fireEvent.change(inputs[0], { target: { value: c.expectedText } });
     expect(isInsideMaskedElement(container.querySelector('.stg-form button[type="submit"]')!, MaskMode.Masked)).toBe(false);
     return screen.getByDisplayValue(c.expectedText);
   },
@@ -2171,6 +2705,33 @@ const RENDERERS: Record<string, MountRenderer> = {
     return within(progress).findByText(c.expectedText);
   },
 
+  'auto-publish-install-error': async (c) => {
+    const user = userEvent.setup();
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: '~/work/**',
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [
+        {
+          path: '/home/alice/secret-repo',
+          label: 'github:acme/repo',
+          hooks: [{ event: AutoPublishEvent.PrePush, status: AutoPublishHookStatus.Absent }],
+        },
+      ],
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse({ error: c.expectedText }, 500)),
+    );
+    const { container } = render(
+      <AutoPublishRules rules={[rule]} onRulesChange={() => {}} collectives={null} signedIn={false} />,
+    );
+    await user.click(container.querySelector('.stg-install-actions button')!);
+    return screen.findByText(c.expectedText);
+  },
+
   'auto-publish-draft-match-input': async (c) => {
     const user = userEvent.setup();
     const { container } = render(
@@ -2180,6 +2741,23 @@ const RENDERERS: Record<string, MountRenderer> = {
     const input = container.querySelector('.stg-form input')!;
     fireEvent.change(input, { target: { value: c.expectedText } });
     return screen.getByDisplayValue(c.expectedText);
+  },
+
+  'auto-publish-collectives-error': async (c) => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <AutoPublishRules
+        rules={[]}
+        onRulesChange={() => {}}
+        collectives={null}
+        collectivesError={c.expectedText}
+        signedIn
+      />,
+    );
+    await user.click(container.querySelector('.stg-add button')!);
+    const alert = screen.getByRole('alert');
+    expect(isInsideMaskedElement(alert, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
   },
 
   'auto-publish-draft-collective-name': async (c) => {
@@ -2342,12 +2920,14 @@ describe('feedback mask mount points', () => {
       declaredCountsByFile.set(c.file, (declaredCountsByFile.get(c.file) ?? 0) + 1);
     }
 
-    for (const [file, callCount] of [...callCountsByFile.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const allFiles = new Set([...callCountsByFile.keys(), ...declaredCountsByFile.keys()]);
+    for (const file of [...allFiles].sort((a, b) => a.localeCompare(b))) {
+      const callCount = callCountsByFile.get(file) ?? 0;
       const declaredCount = declaredCountsByFile.get(file) ?? 0;
       expect(
         declaredCount,
-        `${file} has ${callCount} feedbackMaskProps( call site(s) but only ${declaredCount} mount-point case(s)`,
-      ).toBeGreaterThanOrEqual(callCount);
+        `${file} has ${callCount} feedbackMaskProps( call site(s) but ${declaredCount} mount-point case(s)`,
+      ).toBe(callCount);
     }
 
     const rendererNames = new Set(Object.keys(RENDERERS));
@@ -2368,5 +2948,74 @@ describe('feedback mask mount points', () => {
     expect(codeBlock).not.toBeNull();
     expect(isInsideMaskedElement(codeBlock!, MaskMode.Masked)).toBe(true);
     expect(isInsideMaskedElement(codeBlock!, MaskMode.Unmasked)).toBe(true);
+  });
+
+  it('masks village.url in SettingsPageClient as SensitiveInputs', async () => {
+    const secretUrl = 'https://village.secret.internal';
+    const response = loadSettingsResponse();
+    const villageUrlSetting = response.settings.find((s) => s.key === 'village.url')!;
+    villageUrlSetting.value = secretUrl;
+    villageUrlSetting.effective = secretUrl;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname === LocalRoute.GetSyncAuth.pattern) return jsonResponse({ authenticated: false });
+        return jsonResponse(response);
+      }),
+    );
+    const { container } = render(<SettingsPageClient section="advanced" />);
+    const valueEl = await screen.findByText(secretUrl);
+    const row = container.querySelector('[data-setting-keys="village.url"]')!;
+    expect(isInsideMaskedElement(row.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+    assertMaskedWithCategory(valueEl, MaskCategory.SensitiveInputs);
+  });
+
+  it('masks streamed SessionPreview content via PreviewSlot', async () => {
+    envState.previewLines = ['Streamed raw user prompt'];
+    render(
+      <SessionPreview
+        sessionId="setup-1"
+        nodeId="node-1"
+        label="Raw preview title"
+        scanGeneration={0}
+      />,
+    );
+    const matches = await screen.findAllByText((text) => text.includes(envState.previewLines[0]));
+    assertMaskedWithCategory(matches[matches.length - 1], MaskCategory.TranscriptContent);
+  });
+
+  it('masks TrajectoryGraph inside SessionDetailV2', async () => {
+    const user = userEvent.setup();
+    envState.wsChannel = (sub) => {
+      const topic = (sub as { topic?: string })?.topic;
+      return topic === ChannelTopic.SessionDetail ? strikeMountedWebFixture.sessionDetail : { sessions: null };
+    };
+    const routeQuery = parseTranscriptRouteQuery(new URLSearchParams())!;
+    const view = render(
+      <PublishProvider>
+        <SessionDetailV2
+          sessionId={strikeMountedWebFixture.sessionDetail.id}
+          projectHash={strikeMountedWebFixture.projectHash}
+          projectName={strikeMountedWebFixture.projectName}
+          routeQuery={routeQuery}
+        />
+      </PublishProvider>,
+    );
+    const graphToggle = await waitFor(() => {
+      const toggle = view.container.querySelectorAll('.txn-viewtoggle button')[1];
+      if (!toggle) throw new Error('graph toggle not rendered');
+      return toggle;
+    });
+    await user.click(graphToggle);
+    const expectedTitle = strikeMountedWebFixture.sessionDetail.turns![0]!.content;
+    const graphRoot = await waitFor(() => {
+      const root = view.container.querySelector('.tb-graph');
+      if (!root || !root.textContent?.includes(expectedTitle)) {
+        throw new Error('graph node text not rendered');
+      }
+      return root;
+    });
+    assertMaskedWithCategory(graphRoot, MaskCategory.TranscriptContent);
   });
 });

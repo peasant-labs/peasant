@@ -126,7 +126,7 @@ export function SelectionStep({ field, api }: { field: KickstartField; api: Kick
         <p className="ks-help" role="status">
           <span className="ks-num">{countFormat.format(scan.droppedSelections)}</span> saved{' '}
           {scan.droppedSelections === 1 ? 'choice is' : 'choices are'} no longer on disk
-          {scan.droppedLabels.length > 0 ? `: ${scan.droppedLabels.join(', ')}` : ''}.
+          {scan.droppedLabels.length > 0 && <>: <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{scan.droppedLabels.join(', ')}</span></>}.
         </p>
       )}
       {scan !== null && scan.lockedNodes > 0 && (

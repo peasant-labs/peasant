@@ -1,11 +1,13 @@
 'use client';
 
-import { useId, useLayoutEffect, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
+import { CircleCheck, CircleX, Loader, Pencil } from 'lucide-react';
 import { LocalSettingKind, type LocalSetting } from '@peasant-labs/schema';
+import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { SettingRow } from '@/lib/ft-ui';
 import { updateSetting } from '@/lib/api/settings';
 import { copyOf, describeValue, optionLabel, overridden, shownValue } from '@/lib/settings/catalog';
-import { FEEDBACK_MASK_ATTRIBUTE, feedbackMaskProps, type FeedbackMaskProps } from '@/lib/feedback/masking';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
 import type { MaskCategory } from '@/lib/feedback/types';
 
 /** Called with the row the server saved, so the page shows what applies now. */
@@ -23,6 +25,16 @@ interface SettingKeyRowProps {
   /** Masks the user's rendered value (and input) without masking the row's label or buttons. */
   maskCategory?: MaskCategory;
 }
+
+const STACKED_TEXT_THRESHOLD = 40;
+
+const RowStatus = Object.freeze({
+  Idle: closed('idle', 'idle'),
+  Pending: closed('pending', 'saving'),
+  Settled: closed('settled', 'saved'),
+  Failed: closed('failed', 'not saved'),
+} as const);
+type RowStatus = (typeof RowStatus)[keyof typeof RowStatus];
 
 /** The text a text control shows for a value. */
 function textOf(setting: LocalSetting, value: unknown): string {
@@ -60,12 +72,13 @@ function wireValue(setting: LocalSetting, next: boolean | string): unknown {
 }
 
 /** A key the page may not change: its value, and how it changes instead. */
-export function ReadOnlyRow({ label, value, help, keys, action }: {
+export function ReadOnlyRow({ label, value, help, keys, action, maskCategory }: {
   label: ReactNode;
   value: ReactNode;
   help?: ReactNode;
   keys: readonly string[];
   action?: ReactNode;
+  maskCategory?: MaskCategory;
 }) {
   return (
     <div className="srow stg-readonly" data-setting-keys={keys.join(' ')}>
@@ -74,11 +87,135 @@ export function ReadOnlyRow({ label, value, help, keys, action }: {
         {help && <span className="srow-help">{help}</span>}
       </span>
       <span className="srow-control stg-readonly-control">
-        <span className="stg-readonly-value">{value}</span>
+        <span className="stg-readonly-value" {...feedbackMaskProps(maskCategory, Boolean(maskCategory))}>
+          {value}
+        </span>
         {action}
         {/* the status slot a saving row keeps, so values line up with the controls above and below */}
         <span className="srow-status" aria-hidden="true" />
       </span>
+    </div>
+  );
+}
+
+/**
+ * Peasant-owned `.srow` text control for masked settings so the value and edit
+ * input carry `feedbackMaskProps` directly while labels and action buttons stay
+ * unmasked without a MutationObserver.
+ */
+function MaskedTextSettingRow({ settingKeys, label, help, value, onCommit, maskCategory }: {
+  settingKeys: string;
+  label: string;
+  help?: ReactNode;
+  value: string;
+  onCommit: (next: string) => Promise<void>;
+  maskCategory: MaskCategory;
+}) {
+  const id = useId();
+  const editRef = useRef<HTMLButtonElement>(null);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  const [pendingValue, setPendingValue] = useState<string | null>(null);
+  const [status, setStatus] = useState<RowStatus>(RowStatus.Idle);
+  const [error, setError] = useState<string | null>(null);
+
+  const shown = pendingValue ?? value;
+  const stacked = shown.length > STACKED_TEXT_THRESHOLD;
+  const busy = status === RowStatus.Pending;
+
+  const close = () => {
+    setEditing(false);
+    requestAnimationFrame(() => editRef.current?.focus());
+  };
+
+  const save = async () => {
+    if (draft === shown) {
+      close();
+      return;
+    }
+    const previous = shown;
+    setPendingValue(draft);
+    setStatus(RowStatus.Pending);
+    setError(null);
+    try {
+      await onCommit(draft);
+      setPendingValue(null);
+      setStatus(RowStatus.Settled);
+    } catch (failure) {
+      setPendingValue(null);
+      setStatus(RowStatus.Failed);
+      setError(failure instanceof Error ? failure.message : String(failure) || 'the change could not be saved.');
+      setDraft(previous);
+    }
+    close();
+  };
+
+  return (
+    <div
+      className={['srow', `srow-${status.wire}`, 'srow-text-row', stacked ? 'srow-stacked' : ''].filter(Boolean).join(' ')}
+      data-status={status.wire}
+      data-setting-keys={settingKeys}
+    >
+      <div className="srow-text-col">
+        <span className="srow-label-line">
+          <span className="srow-label" id={`${id}-label`}>{label}</span>
+        </span>
+        {help && <span className="srow-help" id={`${id}-help`}>{help}</span>}
+        {status === RowStatus.Failed && <span className="srow-error" role="alert">{error}</span>}
+      </div>
+      <div className="srow-control">
+        {editing ? (
+          <span className="srow-text srow-text-editing">
+            <input
+              id={id}
+              className="input is-input srow-input"
+              value={draft}
+              autoFocus
+              aria-label={label}
+              disabled={busy}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void save();
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  close();
+                }
+              }}
+              {...feedbackMaskProps(maskCategory)}
+            />
+            <button type="button" className="btn btn-primary btn-sm srow-save" onClick={() => void save()} disabled={busy}>
+              save
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm srow-cancel" onClick={close} disabled={busy}>
+              cancel
+            </button>
+          </span>
+        ) : (
+          <span className="srow-text">
+            <span className="srow-text-value" id={`${id}-value`} {...feedbackMaskProps(maskCategory)}>
+              {shown}
+            </span>
+            <button
+              type="button"
+              ref={editRef}
+              className="btn btn-secondary btn-sm srow-edit"
+              aria-label={`edit ${label}`}
+              aria-describedby={`${id}-value`}
+              onClick={() => { setDraft(shown); setEditing(true); }}
+              disabled={busy}
+            >
+              <Pencil aria-hidden="true" /> edit
+            </button>
+          </span>
+        )}
+        <span className={`srow-status srow-status-${status.wire}`} aria-live="polite">
+          {status === RowStatus.Pending && <><Loader className="srow-status-icon srow-spin" aria-hidden="true" /><span>{status.label}</span></>}
+          {status === RowStatus.Settled && <><CircleCheck className="srow-status-icon" aria-hidden="true" /><span>{status.label}</span></>}
+          {status === RowStatus.Failed && <><CircleX className="srow-status-icon" aria-hidden="true" /><span>{status.label}</span></>}
+        </span>
+      </div>
     </div>
   );
 }
@@ -92,42 +229,24 @@ export function SettingKeyRow({ setting, onSaved, label, help, keys, maskCategor
   // Remounts the row when a save lands on the value it already showed (a
   // cleared field whose default applies again), so the field shows it.
   const [resync, setResync] = useState(0);
-  const rowId = useId();
-  const maskAttrs = maskCategory ? feedbackMaskProps(maskCategory) : null;
   const copy = copyOf(setting.key);
   const rowKeys = (keys ?? [setting.key]).join(' ');
   const shown = shownValue(setting);
   const rowLabel = label ?? copy.label;
-  const rowHelp = help ?? helpOf(setting, copy.help, maskAttrs);
+  const rowHelp = help ?? helpOf(setting, copy.help, maskCategory);
 
   const isReadOnly = !setting.editable || setting.kind === LocalSettingKind.Structured;
   const control = setting.kind === LocalSettingKind.Boolean ? 'switch' : setting.kind === LocalSettingKind.Choice ? 'select' : 'text';
-  const value = control === 'switch' ? Boolean(shown) : control === 'select' ? String(shown ?? '') : textOf(setting, shown);
-
-  useLayoutEffect(() => {
-    if (isReadOnly || !maskAttrs) return;
-    const host = document.getElementById(rowId);
-    if (!host) return;
-    const wire = maskAttrs[FEEDBACK_MASK_ATTRIBUTE];
-    const sync = () => {
-      for (const node of host.querySelectorAll('.srow-text-value, .srow-input')) {
-        node.setAttribute(FEEDBACK_MASK_ATTRIBUTE, wire);
-      }
-    };
-    sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(host, { childList: true, subtree: true });
-    return () => observer.disconnect();
-  }, [isReadOnly, maskAttrs, resync, rowId, value]);
+  const value = setting.kind === LocalSettingKind.Boolean ? Boolean(shown) : setting.kind === LocalSettingKind.Choice ? String(shown ?? '') : textOf(setting, shown);
 
   if (isReadOnly) {
-    const described = describeValue(setting);
     return (
       <ReadOnlyRow
         keys={keys ?? [setting.key]}
         label={rowLabel}
-        value={maskAttrs ? <span {...maskAttrs}>{described}</span> : described}
+        value={describeValue(setting)}
         help={help ?? setting.description ?? copy.help}
+        maskCategory={maskCategory}
       />
     );
   }
@@ -142,10 +261,27 @@ export function SettingKeyRow({ setting, onSaved, label, help, keys, maskCategor
     }
   };
 
+  if (maskCategory) {
+    if (control !== 'text') {
+      throw new Error(`SettingKeyRow: maskCategory is only supported on text or read-only settings, not ${control} (${setting.key})`);
+    }
+    const textLabel = typeof rowLabel === 'string' ? rowLabel : copy.label;
+    return (
+      <MaskedTextSettingRow
+        key={resync}
+        settingKeys={rowKeys}
+        label={textLabel}
+        help={rowHelp}
+        value={String(value)}
+        onCommit={commit}
+        maskCategory={maskCategory}
+      />
+    );
+  }
+
   return (
     <SettingRow
       key={resync}
-      {...(maskAttrs ? { id: rowId } : {})}
       data-setting-keys={rowKeys}
       label={control === 'text' && typeof rowLabel !== 'string' ? copy.label : rowLabel}
       help={rowHelp}
@@ -160,9 +296,9 @@ export function SettingKeyRow({ setting, onSaved, label, help, keys, maskCategor
 }
 
 /** The help under a key: the catalog's words, and what applies when the file says otherwise. */
-function helpOf(setting: LocalSetting, help: string | undefined, maskAttrs: FeedbackMaskProps | null): ReactNode {
+function helpOf(setting: LocalSetting, help: string | undefined, maskCategory: MaskCategory | undefined): ReactNode {
   if (!overridden(setting)) return help;
   const note = `config.yaml says ${JSON.stringify(setting.value)}; ${describeValue(setting)} applies.`;
-  const maskedNote = maskAttrs ? <span {...maskAttrs}>{note}</span> : note;
+  const maskedNote = maskCategory ? <span {...feedbackMaskProps(maskCategory)}>{note}</span> : note;
   return help ? <>{help} {maskedNote}</> : maskedNote;
 }

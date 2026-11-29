@@ -13,6 +13,8 @@ import {
   type TranscriptLibraryColumn,
 } from '@peasant-labs/fairtrade/ui';
 import { displayProject } from '@/lib/quality/utils';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import { groupLabelOf, qualifiedGroupId } from '@/lib/table/groupIds';
 import {
   assertGroupedProjectScope,
@@ -208,7 +210,11 @@ export function GroupedSessionsSection({
       align: ColumnAlign.Start,
       render: (row) => {
         const project = row.item.transcript?.session.project;
-        return <span className="home-project">{project ? displayProject(project) : '—'}</span>;
+        return (
+          <span className="home-project" {...feedbackMaskProps(MaskCategory.TranscriptContent, Boolean(project))}>
+            {project ? displayProject(project) : '—'}
+          </span>
+        );
       },
     },
     {

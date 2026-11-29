@@ -317,7 +317,11 @@ export function RootSessionList({
       id: HomeColumn.Project,
       label: 'project',
       align: ColumnAlign.Start,
-      render: (row) => <span className="home-project">{displayProject(row.sync.projectName)}</span>,
+      render: (row) => (
+        <span className="home-project" {...feedbackMaskProps(MaskCategory.TranscriptContent, Boolean(row.sync.projectName))}>
+          {displayProject(row.sync.projectName)}
+        </span>
+      ),
     },
     {
       id: HomeColumn.Turns,

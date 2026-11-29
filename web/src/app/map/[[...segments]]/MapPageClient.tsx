@@ -481,7 +481,7 @@ export function MapShell({
           {graph?.atCommit ? (
             <>
               {' '}(commit{' '}
-              <span className="font-mono">{graph.atCommit.slice(0, 8)}</span>)
+              <span className="font-mono" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{graph.atCommit.slice(0, 8)}</span>)
             </>
           ) : null}
           .{' '}
@@ -535,10 +535,10 @@ export function MapPageClient({ projectHash, projectName: requestedProjectName }
   const cleanName = displayProject(projectName);
   return (
     <div className="asb-page animate-fade-up">
-      <Breadcrumbs items={[{ label: 'home', href: '/' }, { label: 'map', href: '/map' }, { label: cleanName }]} />
+      <Breadcrumbs items={[{ label: 'home', href: '/' }, { label: 'map', href: '/map' }, { label: cleanName, maskCategory: MaskCategory.TranscriptContent }]} />
 
       <div className="flex items-center gap-2">
-        <h1 className="iu-page-title iu-page-title-content page-title">
+        <h1 className="iu-page-title iu-page-title-content page-title" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
           {cleanName}
         </h1>
         <DocsLink topic="codeMap" variant="icon">how to read the code map</DocsLink>

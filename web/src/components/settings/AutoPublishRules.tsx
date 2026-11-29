@@ -568,7 +568,7 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
                     })}
                     {result.events.map((entry) => entry.error !== undefined ? (
                       <div key={`${entry.event}-error`} className="stg-remedy">
-                        <p className="stg-remedy-text" role="alert">{entry.error}</p>
+                        <p className="stg-remedy-text" role="alert" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{entry.error}</p>
                       </div>
                     ) : entry.hook ? <Remedy key={`${entry.event}-remedy`} hook={entry.hook} /> : null)}
                   </li>
@@ -620,7 +620,7 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
             {!signedIn ? (
               <p className="stg-note">sign in to peasant online to pick collectives. <DocsLink topic="signIn" variant="inline">how to sign in</DocsLink></p>
             ) : collectivesError !== null ? (
-              <p className="stg-note" role="alert">the collectives could not be read from peasant online: {collectivesError}</p>
+              <p className="stg-note" role="alert">the collectives could not be read from peasant online: <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{collectivesError}</span></p>
             ) : collectives === null ? (
               <p className="stg-note">reading your collectives from peasant online.</p>
             ) : collectiveChoices.length === 0 ? (

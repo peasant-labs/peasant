@@ -86,7 +86,7 @@ const SessionRow = memo(function SessionRow({ session, checked, disabled, setRow
   const rowRef = useCallback((element: HTMLDivElement | null) => setRowElement(`s:${session.id}`, element), [session.id, setRowElement]);
   return <div ref={rowRef} className="flex items-center gap-3 px-4 py-3">
     <Checkbox checked={checked} disabled={disabled} onChange={(nextChecked) => onToggle(session.id, nextChecked)} aria-label={`select session ${session.id}`} />
-    <div className="min-w-0"><div {...(session.preview?.trim() ? feedbackMaskProps(MaskCategory.TranscriptContent) : {})}>{sessionPreviewTitle(session.preview, session.id)}</div><div className="font-mono text-xs text-ink-3 tabular-nums">{sessionMeta(session)} · {session.totalTokens.toLocaleString()} tokens</div></div>
+    <div className="min-w-0"><div {...feedbackMaskProps(MaskCategory.TranscriptContent, Boolean(session.preview?.trim()))}>{sessionPreviewTitle(session.preview, session.id)}</div><div className="font-mono text-xs text-ink-3 tabular-nums">{sessionMeta(session)} · {session.totalTokens.toLocaleString()} tokens</div></div>
   </div>;
 });
 
@@ -405,7 +405,7 @@ export function SessionPicker({
           return <section key={project.key} className="border-b border-rule last:border-b-0" aria-label={`project ${cleanName}`}>
             <h2 ref={setRowRef(`p:${project.key}`)} className="px-4 py-3 font-mono font-semibold flex items-center gap-3" title={fullPath !== cleanName ? fullPath : undefined}>
                <TriStateCheckbox {...projectState} onChange={() => toggleDescendants(projectIds)} label={`select project ${cleanName}`} />
-              {cleanName}
+              <span {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{cleanName}</span>
             </h2>
             <div className="share-subtree">
             {project.locations.map((location) => {
@@ -418,7 +418,7 @@ export function SessionPicker({
                  const branchKey = branchNodeKey(project.key, location.repositoryLocationId, branch.branch);
                  const branchIds = selectionIndex.eligibleIds.get(branchKey) ?? [];
                 return <section key={branch.branch} className="share-node" aria-label={`branch ${branch.branch || 'unknown'}`}>
-                 <h4 ref={setRowRef(branchKey)} className="px-4 py-2 font-mono text-sm text-ink-3 flex items-center gap-3"><TriStateCheckbox {...selectionState(branchKey)} onChange={() => toggleDescendants(branchIds)} label={`select branch ${branch.branch || 'unknown'}`} />branch · {branch.branch || 'unknown'}</h4>
+                 <h4 ref={setRowRef(branchKey)} className="px-4 py-2 font-mono text-sm text-ink-3 flex items-center gap-3"><TriStateCheckbox {...selectionState(branchKey)} onChange={() => toggleDescendants(branchIds)} label={`select branch ${branch.branch || 'unknown'}`} /><span>branch · {branch.branch ? <span {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{branch.branch}</span> : 'unknown'}</span></h4>
                 <div className="share-subtree">
                   {branch.sessions.map((session) => renderSessionRow(session))}
                 </div>

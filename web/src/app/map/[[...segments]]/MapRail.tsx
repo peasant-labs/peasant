@@ -122,7 +122,7 @@ function TaskRow({
         <span
           className="min-w-0 truncate font-mono text-[length:var(--fs-label)] text-ink-3"
           title={modules.join(' · ')}
-          {...(modules.length > 0 ? feedbackMaskProps(MaskCategory.TranscriptContent) : {})}
+          {...feedbackMaskProps(MaskCategory.TranscriptContent, modules.length > 0)}
         >
           {modules.join(' · ')}
         </span>
@@ -197,7 +197,7 @@ export function ProjectRail({
     <>
       {/* Identity: ft-ui section header "Project" (CSS renders mono-lowercase) + project name + session count. */}
       <RailSection title="Project" icon={FolderOpen}>
-        <p className="text-sm font-medium text-ink">{displayProject(projectName)}</p>
+        <p className="text-sm font-medium text-ink" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{displayProject(projectName)}</p>
         <p className="mt-0.5 font-mono tabular-nums text-[length:var(--fs-label)] text-ink-3">
           {sessions.length} session{sessions.length !== 1 ? 's' : ''}
         </p>
@@ -324,7 +324,7 @@ function AllConversations({
                   >
                     <span
                       className="block truncate text-[length:var(--fs-label)] text-ink"
-                      {...(s.preview?.trim() ? feedbackMaskProps(MaskCategory.TranscriptContent) : {})}
+                      {...feedbackMaskProps(MaskCategory.TranscriptContent, Boolean(s.preview?.trim()))}
                     >
                       {summarizePrompt(s.preview) || s.id.slice(0, 8)}
                     </span>
@@ -640,7 +640,7 @@ export function NodeRail({
                                     <span
                                       className="min-w-0 flex-1 truncate text-ink-2"
                                       title={name}
-                                      {...(session?.preview?.trim() ? feedbackMaskProps(MaskCategory.TranscriptContent) : {})}
+                                      {...feedbackMaskProps(MaskCategory.TranscriptContent, Boolean(session?.preview?.trim()))}
                                     >
                                       {name}
                                     </span>

@@ -12,9 +12,13 @@ export type FeedbackMaskProps = {
   readonly [FEEDBACK_MASK_ATTRIBUTE]: MaskCategory['wire'];
 };
 
-/** Returns the typed mask attribute props for a Peasant mount point. */
-export function feedbackMaskProps(category: MaskCategory): FeedbackMaskProps {
-  return { [FEEDBACK_MASK_ATTRIBUTE]: category.wire };
+const NO_MASK_PROPS: Partial<FeedbackMaskProps> = Object.freeze({});
+
+/** Returns the typed mask attribute props for a Peasant mount point, or empty props when disabled. */
+export function feedbackMaskProps(category: MaskCategory): FeedbackMaskProps;
+export function feedbackMaskProps(category: MaskCategory | undefined, enabled: boolean): Partial<FeedbackMaskProps>;
+export function feedbackMaskProps(category: MaskCategory | undefined, enabled = true): Partial<FeedbackMaskProps> {
+  return enabled && category ? { [FEEDBACK_MASK_ATTRIBUTE]: category.wire } : NO_MASK_PROPS;
 }
 
 function maskAttributeSelector(category: MaskCategory): string {
@@ -66,13 +70,16 @@ const UNMASKED_SELECTORS: readonly string[] = Object.freeze(
 
 /** Returns the active mask selectors for the given `MaskMode`. */
 export function selectorsForMaskMode(mode: MaskMode): readonly string[] {
-  switch (mode) {
-    case MaskMode.Masked:
+  const wire = mode.wire;
+  switch (wire) {
+    case MaskMode.Masked.wire:
       return MASKED_SELECTORS;
-    case MaskMode.Unmasked:
+    case MaskMode.Unmasked.wire:
       return UNMASKED_SELECTORS;
-    default:
-      throw new TypeError(`Unknown mask mode: ${String(mode)}`);
+    default: {
+      const exhaustive: never = wire;
+      throw new TypeError(`Unknown mask mode: ${String(exhaustive)}`);
+    }
   }
 }
 

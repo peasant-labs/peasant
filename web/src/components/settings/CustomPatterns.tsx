@@ -77,9 +77,12 @@ export function CustomPatterns({ setting, onSaved }: { setting: LocalSetting; on
     if (await write(next)) setEditing(null);
   };
 
+  const updateDraft = (name: keyof CustomPattern, value: string) =>
+    setEditing((current) => current && { ...current, draft: { ...current.draft, [name]: value } });
+
   const field = (name: keyof CustomPattern) => ({
     value: editing?.draft[name] ?? '',
-    onChange: (event: { target: { value: string } }) => setEditing((current) => current && { ...current, draft: { ...current.draft, [name]: event.target.value } }),
+    onChange: (event: { target: { value: string } }) => updateDraft(name, event.target.value),
     disabled: busy,
     ...feedbackMaskProps(MaskCategory.SensitiveInputs),
   });
@@ -130,7 +133,7 @@ export function CustomPatterns({ setting, onSaved }: { setting: LocalSetting; on
             <Select
               label="category"
               value={editing.draft.category}
-              onChange={(event) => field('category').onChange(event)}
+              onChange={(event) => updateDraft('category', event.target.value)}
               disabled={busy}
               options={PATTERN_CATEGORIES.map((category) => ({ value: category, label: category }))}
             />

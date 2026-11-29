@@ -280,7 +280,7 @@ export function ProjectPicker({
                   <span id={`coverage-${row.hash ?? row.name.replace(/[^a-z0-9]+/gi, '-')}`} className="sr-only">
                     {coverageAccessibleName(row)}
                   </span>
-                  <span className={NAME_CELL} {...(home ? {} : feedbackMaskProps(MaskCategory.TranscriptContent))}>
+                  <span className={NAME_CELL} {...feedbackMaskProps(MaskCategory.TranscriptContent, !home)}>
                     <span className="block font-medium text-ink [overflow-wrap:anywhere]">{primary}</span>
                     {showPath && (
                       <span className="block font-mono text-[length:var(--fs-label)] text-ink-3 truncate" title={row.name}>
@@ -320,7 +320,7 @@ export function ProjectPicker({
                   <span className={NAME_CELL}>
                     <span
                       className="block font-medium text-ink [overflow-wrap:anywhere]"
-                      {...(home ? {} : feedbackMaskProps(MaskCategory.TranscriptContent))}
+                      {...feedbackMaskProps(MaskCategory.TranscriptContent, !home)}
                     >
                       {primary}
                     </span>

@@ -153,8 +153,20 @@ stepping:
           direction: parent
           expected: null
     - name: keyboard-step-skips-display-contents
-      html: '<section id="sec"><div id="w0" style="display: contents"><button id="b1">one</button></div><div id="w1" style="display: contents"><button id="b2">two</button><button id="b3">three</button></div><div id="w-empty" style="display: contents"></div><button id="b4">four</button></section><button id="outside">out</button>'
+      html: '<div id="root-wrap" style="display: contents"><section id="dc-landmark" style="display: contents"><div id="dc-inner" style="display: contents"><section id="sec"><div id="w0" style="display: contents"><button id="b1">one</button></div><div id="w1" style="display: contents"><button id="b2">two</button><button id="b3">three</button></div><div id="w-empty" style="display: contents"></div><button id="b4">four</button></section></div></section></div><nav id="nav"></nav><button id="outside">out</button>'
       moves:
+        - start: null
+          direction: child
+          expected: '#sec'
+        - start: null
+          direction: next-landmark
+          expected: '#sec'
+        - start: '#sec'
+          direction: next-landmark
+          expected: '#nav'
+        - start: '#nav'
+          direction: prev-landmark
+          expected: '#sec'
         - start: '#sec'
           direction: child
           expected: '#b1'
@@ -179,6 +191,9 @@ stepping:
         - start: '#b2'
           direction: parent
           expected: '#sec'
+        - start: '#sec'
+          direction: parent
+          expected: null
 
 describe:
   requiredNames:

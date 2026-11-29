@@ -72,11 +72,17 @@ function SearchDetail({ row }: { row: LocalSessionRow }) {
 // it stands for as a quieter line under it when the two differ.
 function projectChoice(value: string, projectName: string): ChoiceItem {
   const name = displayProject(projectName);
+  const maskedName = <span {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{name}</span>;
   return {
     value,
     name,
     keepCase: true,
-    label: name === projectName ? name : <span className="choice-menu-project"><span>{name}</span><span className="choice-menu-path" title={projectName} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{projectName}</span></span>,
+    label: name === projectName ? maskedName : (
+      <span className="choice-menu-project">
+        {maskedName}
+        <span className="choice-menu-path" title={projectName} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{projectName}</span>
+      </span>
+    ),
   };
 }
 
