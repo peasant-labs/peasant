@@ -47,6 +47,14 @@ func (s *zombiezenOpenCodeSQLiteSource) acquiredMaterializationCursor(ctx contex
 	}
 	defer lease.release()
 	support, err := s.sessionColumnSupportLocked(lease.ctx)
+	if err == nil && session.TranscriptOrigin == TranscriptOriginOpenCodeLegacySQLite {
+		// A hybrid database holds both session tables. A session selected from
+		// the legacy tables may have no current copy, so its attribution proof
+		// reads the legacy row it was materialized from.
+		var columns []OpenCodeColumnEvidence
+		columns, err = s.columnsLocked(lease.ctx, string(OpenCodeSessionTableLegacy))
+		support = openCodeSessionColumns(OpenCodeSessionTableLegacy, columns)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
