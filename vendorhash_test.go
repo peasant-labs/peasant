@@ -25,12 +25,13 @@ func TestFlakeVendorsTheWholeModuleGraph(t *testing.T) {
 	if err != nil {
 		t.Fatalf("flake.nix: %v", err)
 	}
-	set := regexp.MustCompile(`(?m)^\s*proxyVendor\s*=\s*(true|false)\s*;`).FindAllStringSubmatch(block, -1)
-	if len(set) != 1 || set[0][1] != "true" {
-		t.Errorf("the flake's package derivation sets proxyVendor %d times (matches %v); want exactly one proxyVendor = true;\n"+
+	assignments := regexp.MustCompile(`(?m)^\s*proxyVendor\s*=`).FindAllString(block, -1)
+	enabled := regexp.MustCompile(`(?m)^\s*proxyVendor\s*=\s*true\s*;`).FindAllString(block, -1)
+	if len(assignments) != 1 || len(enabled) != 1 {
+		t.Errorf("the flake's package derivation assigns proxyVendor %d times, %d of them to true; want exactly one proxyVendor = true;\n"+
 			"  what: buildGoModule vendors with `go mod vendor`, which copies only imported packages.\n"+
 			"  why:  a new first-party import then drifts vendorHash with no go.mod or go.sum change.\n"+
-			"  fix:  set proxyVendor = true; on `package = pkgs.buildGoModule { ... }` and recompute vendorHash.", len(set), set)
+			"  fix:  set proxyVendor = true; on `package = pkgs.buildGoModule { ... }` and recompute vendorHash.", len(assignments), len(enabled))
 	}
 }
 
