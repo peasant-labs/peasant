@@ -1,9 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import type { Theme } from '@/lib/theme';
 import { LIGHT_SCHEME, THEME_STORAGE_KEY } from '@/lib/themeBoot';
-
-type Theme = 'light' | 'dark';
 
 const APP_THEME_ATTR = 'data-theme';
 const PACKAGE_THEME_ATTR = 'data-tb-theme';
