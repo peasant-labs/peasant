@@ -30,6 +30,7 @@ func newCommandParser() *CommandParser {
 func (cp *CommandParser) hasGitActivity(data []byte) bool {
 	s := string(data)
 	return cp.commitRe.MatchString(s) ||
+		commitDashCDirectoryRe.Match(data) ||
 		cp.pushRe.MatchString(s) ||
 		cp.rebaseRe.MatchString(s) ||
 		cp.mergeRe.MatchString(s)

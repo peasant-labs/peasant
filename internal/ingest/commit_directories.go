@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	regexp "github.com/wasilibs/go-re2"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -34,7 +35,7 @@ var (
 	// The command may open a JSON string value or a quoted argument, so a
 	// quote may stand where a shell metacharacter would, and a shell quote
 	// inside a JSON string value arrives backslash-escaped.
-	commitCDDirectoryRe = regexp.MustCompile(`(?:\A|["']|[;&|]\s*|\s)cd\s+(?:\\?"((?:[^"\\]|\\.)*)\\?"|'([^']+)'|([^\s&|;]+))\s*&&`)
+	commitCDDirectoryRe = regexp.MustCompile(`(?:\A|["'(]|[;&|]\s*|\s)cd\s+(?:\\?"((?:[^"\\]|\\.)*)\\?"|'([^']+)'|([^\s&|;]+))\s*&&`)
 	// commitDashCDirectoryRe matches `git -C <dir>` followed by git's global
 	// options and the commit subcommand, quoted or bare. Only option tokens
 	// (and their values) may appear between the directory and `commit`.
@@ -146,7 +147,15 @@ func unescapeJSONString(value string) string {
 func resolveCommitDirectories(data []byte, sessionDirectory string) []string {
 	resolved := make([]string, 0, 4)
 	for _, dir := range commitCommandDirectories(data) {
-		if !strings.HasPrefix(dir, "/") && !strings.Contains(dir, ":") && sessionDirectory != "" {
+		if dir == "~" || strings.HasPrefix(dir, "~/") {
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				if dir == "~" {
+					dir = home
+				} else {
+					dir = filepath.Join(home, dir[2:])
+				}
+			}
+		} else if !strings.HasPrefix(dir, "/") && !strings.Contains(dir, ":") && sessionDirectory != "" {
 			dir = sessionDirectory + string(filepath.Separator) + dir
 		}
 		if dir = filepath.Clean(dir); dir == "" || dir == "." {
@@ -239,9 +248,11 @@ func detectCommitsAcrossRepositories(
 
 	// The session's own repository first, then each named directory.
 	candidates, diags := detector.TimestampDetection(ctx, repoPath, start, end)
+	var parser *CommandParser
 	var main []CommitInfo
 	if data != nil {
-		main = newCommandParser().ValidateCommits(data, candidates)
+		parser = newCommandParser()
+		main = parser.ValidateCommits(data, candidates)
 	} else {
 		main = candidates
 	}
@@ -263,6 +274,9 @@ func detectCommitsAcrossRepositories(
 			continue
 		}
 		dirCommits, dirDiags := detector.TimestampDetection(ctx, dir, start, end)
+		if parser != nil {
+			dirCommits = parser.ValidateCommits(data, dirCommits)
+		}
 		diags = append(diags, dirDiags...)
 		for i := range dirCommits {
 			dirCommits[i].Repository = remote

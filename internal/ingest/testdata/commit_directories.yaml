@@ -1,0 +1,25 @@
+required_names:
+  - subshell-cd-commit
+  - tilde-directory-resolves-against-home
+  - other-directory-validates-commits
+command_cases:
+  - name: subshell-cd-commit
+    line: '{"command":"(cd /srv/repo && git commit -m work)"}'
+    want:
+      - /srv/repo
+resolve_cases:
+  - name: tilde-directory-resolves-against-home
+    line: '{"command":"cd ~/src/repo && git commit -m work"}'
+    session_directory: /tmp/ws
+    home: /home/alice
+    want:
+      - /home/alice/src/repo
+detect_cases:
+  - name: other-directory-validates-commits
+    line: '{"command":"git -C /srv/repo commit -m work"}'
+    session_directory: /tmp/ws
+    dir_commits:
+      - {hash: "aaa", message: "one"}
+      - {hash: "aaa", message: "one"}
+    want_commits:
+      - {hash: "aaa", message: "one", repository: "git.example.com/org/repo"}
