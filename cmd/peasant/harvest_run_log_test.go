@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -54,8 +54,23 @@ func loadHarvestRunLogFixtures(t testing.TB) []harvestRunLogFixture {
 	return document.Cases
 }
 
-// harvestRunLogName is the file name the issue fixes: harvest--<unix>.log.
-var harvestRunLogName = regexp.MustCompile(`^harvest--[0-9]+\.log$`)
+// isHarvestRunLogName checks the file name format: harvest--<unix-ns>.log.
+func isHarvestRunLogName(name string) bool {
+	if !strings.HasPrefix(name, harvestRunLogPrefix) || !strings.HasSuffix(name, harvestRunLogSuffix) {
+		return false
+	}
+	stamp := strings.TrimSuffix(strings.TrimPrefix(name, harvestRunLogPrefix), harvestRunLogSuffix)
+	if stamp == "" {
+		return false
+	}
+	for i := 0; i < len(stamp); i++ {
+		if stamp[i] < '0' || stamp[i] > '9' {
+			return false
+		}
+	}
+	_, err := strconv.ParseInt(stamp, 10, 64)
+	return err == nil
+}
 
 // seedHarvestRunLogSource writes one good and one malformed Claude Code session
 // and a config that reads only them, returning the config path.
@@ -150,8 +165,8 @@ func TestHarvestWritesOneRunLogToTheStateDir(t *testing.T) {
 				t.Fatalf("harvest %v wrote %d files in %s, want exactly one", fixture.Args, len(entries), logDir)
 			}
 			name := entries[0].Name()
-			if !harvestRunLogName.MatchString(name) {
-				t.Fatalf("log file name %q does not match harvest--<unix>.log", name)
+			if !isHarvestRunLogName(name) {
+				t.Fatalf("log file name %q does not match harvest--<unix-ns>.log", name)
 			}
 			path := filepath.Join(logDir, name)
 			if fixture.JSONStdout {

@@ -13,7 +13,7 @@ import (
 )
 
 // harvestRunLogPrefix starts the name of every per-run harvest log. The full
-// name is harvest--<unix>.log, where <unix> is the run's start in Unix seconds.
+// name is harvest--<unix-ns>.log, where <unix-ns> is the run's start in Unix nanoseconds.
 const harvestRunLogPrefix = "harvest--"
 
 // harvestRunLogSuffix ends the name of every per-run harvest log.
@@ -23,7 +23,7 @@ const harvestRunLogSuffix = ".log"
 // the logs directory under the state directory, beside the push logs.
 func harvestRunLogPath(stateDirOv string, startedAt time.Time) string {
 	logDir := filepath.Join(defaults.ResolveStateDirPathWith(stateDirOv).String(), "logs")
-	return filepath.Join(logDir, fmt.Sprintf("%s%d%s", harvestRunLogPrefix, startedAt.Unix(), harvestRunLogSuffix))
+	return filepath.Join(logDir, fmt.Sprintf("%s%d%s", harvestRunLogPrefix, startedAt.UnixNano(), harvestRunLogSuffix))
 }
 
 // writeHarvestRunLogOrWarn writes the run log of a finished, non-forecast run
