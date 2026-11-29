@@ -18,7 +18,7 @@ const LINE_CLASS: ReadonlyMap<KickstartLineKind, string> = new Map<KickstartLine
 
 export function ExampleLines({ lines, label }: { lines: readonly KickstartLine[]; label: string }) {
   return (
-    <ul className="ks-lines" aria-label={label}>
+    <ul className="ks-lines" aria-label={label} data-feedback-mask="transcript">
       {lines.map((line, index) => {
         const key = `${index}:${line.kind.wire}`;
         if (line.kind === KickstartLineKind.Spacer) return <li key={key} className="ks-line-spacer" aria-hidden="true" />;
