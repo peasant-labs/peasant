@@ -106,3 +106,14 @@ func WithParseInputContextFieldsForTest(fields func(Harness) []string) PipelineO
 // whose context change was installed as a reference.
 // This constant is only available in test builds.
 const IndexManagedReferenceReasonForTest = indexManagedReferenceReason
+
+// RecognizeManagedOpenCodeProjectionForTest exposes recognizeManagedOpenCodeProjection
+// to external package tests.
+func RecognizeManagedOpenCodeProjectionForTest(data []byte, sessionID SessionID) (TranscriptOrigin, error) {
+	return recognizeManagedOpenCodeProjection(data, sessionID)
+}
+
+// SessionVersionTargetForTest exposes sessionVersionTarget to external package tests.
+func SessionVersionTargetForTest(p *Pipeline, session DiscoveredSession) HarvesterVersions {
+	return p.sessionVersionTarget(session)
+}

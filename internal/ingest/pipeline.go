@@ -3508,7 +3508,7 @@ func (p *Pipeline) classifyCapturedSession(ctx context.Context, session Discover
 		p.markRefreshReason(session.SessionID, decision.OutcomeReason())
 		return DiffUpdated, nil
 	}
-	if captured == nil && decision.Reason == RefreshReasonAdapterBehindNativeOnly {
+	if captured == nil && (decision.Reason == RefreshReasonAdapterBehindNativeOnly || decision.Reason == RefreshReasonSourceChanged) {
 		if isActive {
 			return DiffActive, nil
 		}

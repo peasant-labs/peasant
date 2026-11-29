@@ -1085,7 +1085,7 @@ func managedRefreshPipelineProjectName(t *testing.T, db *store.Store, sid ingest
 	return name
 }
 
-func managedRefreshPipelineRows(t *testing.T, db *store.Store, query string, args ...any) []string {
+func managedRefreshPipelineRows(t testing.TB, db *store.Store, query string, args ...any) []string {
 	t.Helper()
 	conn, err := db.Pool().Take(t.Context())
 	if err != nil {
