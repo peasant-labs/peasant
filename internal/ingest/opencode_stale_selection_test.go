@@ -145,7 +145,7 @@ func TestOpenCodeLegacyStaleAdapterSelection_ManagedStore(t *testing.T) {
 	h2Res, h2Captures := runCountingLegacyHarvest(t, h, cs, countingFS)
 	metaReads := countManagedMetadataReads(countingFS, h.managedDir)
 	transcriptReads := countManagedTranscriptReads(countingFS, h.managedDir)
-	t.Logf("CHECK1 H2 (h1Adapter=%d, seeded=%d): staleAdapterHits=%d staleAdapterTotals=%d metaReads=%d transcriptReads=%d nativeCaptures=%d parses=%d indexed=%d",
+	t.Logf("second harvest (h1Adapter=%d, seeded=%d): staleAdapterHits=%d staleAdapterTotals=%d metaReads=%d transcriptReads=%d nativeCaptures=%d parses=%d indexed=%d",
 		adapterVersion, baselineAdapter, cs.staleAdapterHits.Load(), cs.staleAdapterTotals.Load(), metaReads, transcriptReads, h2Captures, routeParses(h2Res), h2Res.Summary.Indexed)
 	if cs.staleAdapterHits.Load() != 0 {
 		t.Fatalf("H2 ListStaleAdapterSessions hits = %d, want 0", cs.staleAdapterHits.Load())
@@ -159,7 +159,7 @@ func TestOpenCodeLegacyStaleAdapterSelection_ManagedStore(t *testing.T) {
 	h3Res, h3Captures := runCountingLegacyHarvest(t, h, cs, countingFS)
 	metaReads3 := countManagedMetadataReads(countingFS, h.managedDir)
 	transcriptReads3 := countManagedTranscriptReads(countingFS, h.managedDir)
-	t.Logf("CHECK1 H3: staleAdapterHits=%d staleAdapterTotals=%d metaReads=%d transcriptReads=%d nativeCaptures=%d parses=%d indexed=%d",
+	t.Logf("third harvest: staleAdapterHits=%d staleAdapterTotals=%d metaReads=%d transcriptReads=%d nativeCaptures=%d parses=%d indexed=%d",
 		cs.staleAdapterHits.Load(), cs.staleAdapterTotals.Load(), metaReads3, transcriptReads3, h3Captures, routeParses(h3Res), h3Res.Summary.Indexed)
 	if cs.staleAdapterHits.Load() != 0 {
 		t.Fatalf("H3 ListStaleAdapterSessions hits = %d, want 0", cs.staleAdapterHits.Load())
