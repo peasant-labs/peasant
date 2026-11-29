@@ -226,3 +226,37 @@ describe:
         left: 8
         width: 200
         height: 24
+
+pageRoots:
+  requiredNames:
+    - document-element-is-page-root
+    - document-head-is-page-root
+    - document-body-is-page-root
+    - root-id-div-is-page-root
+    - next-id-div-is-page-root
+    - main-element-is-not-page-root
+  cases:
+    - name: document-element-is-page-root
+      html: ''
+      target: html
+      expected: true
+    - name: document-head-is-page-root
+      html: ''
+      target: head
+      expected: true
+    - name: document-body-is-page-root
+      html: ''
+      target: body
+      expected: true
+    - name: root-id-div-is-page-root
+      html: '<div id="root"></div>'
+      target: '#root'
+      expected: true
+    - name: next-id-div-is-page-root
+      html: '<div id="__next"></div>'
+      target: '#__next'
+      expected: true
+    - name: main-element-is-not-page-root
+      html: '<main id="app"></main>'
+      target: '#app'
+      expected: false

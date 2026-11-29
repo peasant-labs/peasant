@@ -123,6 +123,13 @@ interface DescribeCase {
   box: { top: number; left: number; width: number; height: number };
 }
 
+interface PageRootCase {
+  name: string;
+  html: string;
+  target: string;
+  expected: boolean;
+}
+
 function loadFixture() {
   const root = requireRecord(
     parseStrictYAML(readFileSync(resolve(process.cwd(), FIXTURE_PATH), 'utf8'), 'dom_target_cases'),
@@ -130,7 +137,7 @@ function loadFixture() {
   );
   requireExactRequiredFields(
     root,
-    ['selectors', 'tooLarge', 'snippets', 'switches', 'ignored', 'stepping', 'describe'],
+    ['selectors', 'tooLarge', 'snippets', 'switches', 'ignored', 'stepping', 'describe', 'pageRoots'],
     'dom_target_cases',
   );
 
@@ -193,7 +200,15 @@ function loadFixture() {
     return row as unknown as DescribeCase;
   });
 
-  return { selectors, tooLarge, snippets, switches, ignored, stepping, describeCases };
+  const pageRoots = loadInventory(root, 'pageRoots').map((row, index) => {
+    requireExactRequiredFields(row, ['name', 'html', 'target', 'expected'], `pageRoots[${index}]`);
+    if (typeof row.html !== 'string' || typeof row.target !== 'string' || typeof row.expected !== 'boolean') {
+      throw new Error(`pageRoots[${index}] has invalid field types`);
+    }
+    return row as unknown as PageRootCase;
+  });
+
+  return { selectors, tooLarge, snippets, switches, ignored, stepping, describeCases, pageRoots };
 }
 
 const fixture = loadFixture();
@@ -297,15 +312,17 @@ describe('domTarget', () => {
     expect(adapter.isIgnoredElement(el!)).toBe(false);
   });
 
-  it('treats html, body, head, #root, and #__next as page roots', () => {
-    expect(isPageRootElement(document.documentElement)).toBe(true);
-    expect(isPageRootElement(document.head)).toBe(true);
-    expect(isPageRootElement(document.body)).toBe(true);
-    const root = document.createElement('div');
-    root.id = 'root';
-    const next = document.createElement('div');
-    next.id = '__next';
-    expect(isPageRootElement(root)).toBe(true);
-    expect(isPageRootElement(next)).toBe(true);
+  it.each(fixture.pageRoots)('pageRoot: $name', (c) => {
+    document.body.innerHTML = c.html;
+    const el =
+      c.target === 'html'
+        ? document.documentElement
+        : c.target === 'head'
+          ? document.head
+          : c.target === 'body'
+            ? document.body
+            : document.body.querySelector(c.target);
+    expect(el).not.toBeNull();
+    expect(isPageRootElement(el!)).toBe(c.expected);
   });
 });

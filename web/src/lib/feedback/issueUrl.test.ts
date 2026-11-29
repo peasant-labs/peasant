@@ -36,9 +36,17 @@ const REQUIRED_CASES = [
   'body-image-placeholders-numbered',
   'body-elements-collapsed',
   'prefill-problem-matches-body-section',
+  'omits-details-when-no-elements',
   'never-emits-labels',
+  'empty-title-falls-back-to-kind-label',
   'drops-trailing-elements-when-elements-exceed-cap',
   'shortens-element-snippet-when-single-element-exceeds-cap',
+  'strips-query-and-hash-from-route',
+  'omits-all-elements-when-single-element-exceeds-cap',
+  'drops-details-block-when-omission-note-exceeds-cap',
+  'shrinks-title-when-without-details-exceeds-cap',
+  'avoids-splitting-surrogate-pair-when-truncating-snippet',
+  'avoids-splitting-surrogate-pair-when-truncating-title',
 ] as const;
 
 function findKindByWire(wire: unknown, path: string): FeedbackKind {
@@ -202,10 +210,13 @@ function loadFixture(): ParsedUrlCase[] {
   if (!Array.isArray(root.cases)) throw new Error('issue url cases.cases must be a list');
   const rows = root.cases.map((value, index) => requireRecord(value, `cases[${index}]`));
   requireUniqueNames(rows, 'issue url cases.cases');
-  const names = new Set(rows.map((row) => row.name));
-  const missing = REQUIRED_CASES.filter((name) => !names.has(name));
-  if (missing.length > 0) {
-    throw new Error(`issue url cases missing required cases: ${missing.join(', ')}`);
+  const names = rows.map((row) => row.name as string);
+  const missing = REQUIRED_CASES.filter((name) => !names.includes(name));
+  const undeclared = names.filter((name) => !(REQUIRED_CASES as readonly string[]).includes(name));
+  if (missing.length > 0 || undeclared.length > 0) {
+    throw new Error(
+      `issue url cases must match REQUIRED_CASES (missing: ${missing.join(', ') || 'none'}; undeclared: ${undeclared.join(', ') || 'none'})`,
+    );
   }
 
   return rows.map((row, index) => {
