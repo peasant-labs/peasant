@@ -260,7 +260,7 @@ func TestStore_Migrations_ApplyV1(t *testing.T) {
 		t.Error("session_generations has no nullable TEXT mapping_set_id column without a default")
 	}
 
-	// Verify both commit projections carry the nullable repository column (V83):
+	// Verify both commit projections carry the nullable repository column (V84):
 	// absent or empty means the commit belongs to the session's own git_remote.
 	for _, table := range []string{"session_commits", "session_generation_commits"} {
 		var repositoryColumns int
