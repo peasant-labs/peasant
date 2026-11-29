@@ -3970,7 +3970,10 @@ func (p *Pipeline) captureSession(ctx context.Context, session DiscoveredSession
 				doc, err = parsePiDocument(ctx, data)
 				piConsumedBytes = doc.consumedBytes
 			} else {
-				data, err = completeJSONLPrefix(data)
+				// A leading byte order mark is not part of the first record.
+				// Dropping it here, before redaction and parsing, keeps the
+				// first record redacted and indexed like every other one.
+				data, err = completeJSONLPrefix(trimLeadingUTF8BOM(data))
 				if err != nil {
 					// A record that is not complete JSON is a present source
 					// whose bytes cannot be used, distinct from a missing file.
@@ -3979,6 +3982,13 @@ func (p *Pipeline) captureSession(ctx context.Context, session DiscoveredSession
 			}
 		}
 		if err != nil {
+			// A malformed record already names its one remedy: repair the
+			// record. Readability advice would contradict it, because the
+			// source was read; only the other capture failures get it.
+			var malformed malformedSourceRecord
+			if errors.As(err, &malformed) {
+				return nil, fmt.Errorf("capture transcript source for %s: %w", session.SessionID, err)
+			}
 			return nil, fmt.Errorf("capture transcript source for %s: %w; prior stored state remains unchanged; restore source readability and retry", session.SessionID, err)
 		}
 		if session.Harness != HarnessOpenCode {
@@ -4874,7 +4884,8 @@ func (p *Pipeline) runStreamedDownstream(ctx context.Context, indexedCh <-chan i
 		flushTimer = time.NewTimer(flushInterval)
 		flushTimerC = flushTimer.C
 	}
-	recordAnnotationResult := func(batchResult SessionAnnotationBatchResult) {
+	recordAnnotationResult := func(batchResult SessionAnnotationBatchResult, outcome AnnotationSessionOutcome) {
+		p.recordAnnotationOutcome(ctx, outcome)
 		if batchResult.Err != nil {
 			slog.Warn(logPrefix+": annotate indexed session",
 				"session_id", batchResult.SessionID,
@@ -4901,15 +4912,16 @@ func (p *Pipeline) runStreamedDownstream(ctx context.Context, indexedCh <-chan i
 		if len(flushed) > len(bufferedPending) {
 			flushed = flushed[:len(bufferedPending)]
 		}
-		for _, batchResult := range flushed {
-			recordAnnotationResult(batchResult)
+		for i, batchResult := range flushed {
+			recordAnnotationResult(batchResult, flushedAnnotationOutcome(bufferedPending[i], batchResult))
 		}
 		if len(flushed) < len(bufferedPending) {
 			for _, batch := range bufferedPending[len(flushed):] {
-				recordAnnotationResult(SessionAnnotationBatchResult{
+				missing := SessionAnnotationBatchResult{
 					SessionID: batch.SessionID,
 					Err:       fmt.Errorf("%s: annotation batch flush returned %d result(s) for %d session batch(es)", logPrefix, len(flushed), len(bufferedPending)),
-				})
+				}
+				recordAnnotationResult(missing, flushedAnnotationOutcome(batch, missing))
 			}
 		}
 		bufferedPending = bufferedPending[:0]
@@ -4951,6 +4963,7 @@ func (p *Pipeline) runStreamedDownstream(ctx context.Context, indexedCh <-chan i
 		emitAdvance(prog, StageCompute, len(batch), total)
 
 		if p.classifier != nil {
+			p.config.IndexProfiler.RecordAnnotationCandidates(len(ids))
 			if ctx.Err() != nil {
 				return false
 			}
@@ -4964,14 +4977,14 @@ func (p *Pipeline) runStreamedDownstream(ctx context.Context, indexedCh <-chan i
 					batch, err := buffered.PrepareAnnotations(ctx, sid, profiler)
 					annotateDuration += time.Since(annotateStarted)
 					if err != nil {
-						recordAnnotationResult(SessionAnnotationBatchResult{SessionID: sid, Err: err})
+						recordAnnotationResult(SessionAnnotationBatchResult{SessionID: sid, Err: err}, AnnotationSessionPreparationFailed)
 						continue
 					}
 					if batch.SessionID == "" {
 						batch.SessionID = sid
 					}
-					if batch.Skipped || (len(batch.Writes) == 0 && batch.RunState == nil) {
-						recordAnnotationResult(SessionAnnotationBatchResult{SessionID: batch.SessionID})
+					if outcome, done := preparedAnnotationOutcome(batch); done {
+						recordAnnotationResult(SessionAnnotationBatchResult{SessionID: batch.SessionID}, outcome)
 						continue
 					}
 					bufferedPending = append(bufferedPending, batch)
@@ -4998,6 +5011,7 @@ func (p *Pipeline) runStreamedDownstream(ctx context.Context, indexedCh <-chan i
 					}
 				})
 				annotateDuration += time.Since(annotateStarted)
+				p.recordAnnotationOutcome(ctx, unbufferedAnnotationOutcome(err))
 				if err != nil {
 					slog.Warn(logPrefix+": annotate indexed session",
 						"session_id", sid,
@@ -6531,6 +6545,7 @@ func (p *Pipeline) stageAnnotate(ctx context.Context, sessionIDs []SessionID, pr
 	}
 	workers := parallelWorkers(p.config)
 	total := len(sessionIDs)
+	p.config.IndexProfiler.RecordAnnotationCandidates(total)
 	profiled, useProfile := p.classifier.(ProfiledSessionClassifier)
 	profiler := p.config.IndexProfiler
 
@@ -6549,6 +6564,7 @@ func (p *Pipeline) stageAnnotate(ctx context.Context, sessionIDs []SessionID, pr
 				} else {
 					err = p.classifier.Annotate(ctx, sid)
 				}
+				p.recordAnnotationOutcome(ctx, unbufferedAnnotationOutcome(err))
 				if err != nil {
 					slog.Warn("pipeline: annotate session",
 						"session_id", sid,
@@ -6579,6 +6595,7 @@ func (p *Pipeline) stageAnnotateBuffered(ctx context.Context, sessionIDs []Sessi
 		return nil
 	}
 	profiler := p.config.IndexProfiler
+	profiler.RecordAnnotationCandidates(total)
 
 	sessions := make(chan SessionID, workers)
 	batches := make(chan SessionAnnotationBatch, workers)
@@ -6610,13 +6627,15 @@ func (p *Pipeline) stageAnnotateBuffered(ctx context.Context, sessionIDs []Sessi
 			for sid := range sessions {
 				batch, err := classifier.PrepareAnnotations(ctx, sid, profiler)
 				if err != nil {
+					p.recordAnnotationOutcome(ctx, AnnotationSessionPreparationFailed)
 					results <- SessionAnnotationBatchResult{SessionID: sid, Err: err}
 					continue
 				}
 				if batch.SessionID == "" {
 					batch.SessionID = sid
 				}
-				if batch.Skipped || (len(batch.Writes) == 0 && batch.RunState == nil) {
+				if outcome, done := preparedAnnotationOutcome(batch); done {
+					p.recordAnnotationOutcome(ctx, outcome)
 					results <- SessionAnnotationBatchResult{SessionID: batch.SessionID}
 					continue
 				}
@@ -6644,15 +6663,18 @@ func (p *Pipeline) stageAnnotateBuffered(ctx context.Context, sessionIDs []Sessi
 			if len(flushed) > len(pending) {
 				flushed = flushed[:len(pending)]
 			}
-			for _, result := range flushed {
+			for i, result := range flushed {
+				p.recordAnnotationOutcome(ctx, flushedAnnotationOutcome(pending[i], result))
 				results <- result
 			}
 			if len(flushed) < len(pending) {
 				for _, batch := range pending[len(flushed):] {
-					results <- SessionAnnotationBatchResult{
+					missing := SessionAnnotationBatchResult{
 						SessionID: batch.SessionID,
 						Err:       fmt.Errorf("pipeline: annotation batch flush returned %d result(s) for %d session batch(es)", len(flushed), len(pending)),
 					}
+					p.recordAnnotationOutcome(ctx, flushedAnnotationOutcome(batch, missing))
+					results <- missing
 				}
 			}
 			pending = pending[:0]
