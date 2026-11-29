@@ -59,7 +59,7 @@ cases:
     expect_switched: false
     expect_origin: 1
     expect_index_version: 21
-    expect_outcome_reason: new
+    expect_outcome_reason: source_changed
     expect_fingerprint_populated: true
     expect_split_text: ""
     expect_detail_text: "legacy v1 answer"
@@ -116,7 +116,7 @@ cases:
     clear_fingerprint: false
     delete_capture_row: false
     force_origin_zero: true
-    third_harvest: none
+    third_harvest: ordinary
     expect_switched: true
     expect_origin: 2
     expect_index_version: 22
