@@ -1,6 +1,8 @@
 'use client';
 
 import { useId } from 'react';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import type { SessionPullRequest } from '@/lib/api/session-extras';
 
 interface DetectedPullRequestsProps {
@@ -48,7 +50,7 @@ export function DetectedPullRequests({ pullRequests }: DetectedPullRequestsProps
       <p className="v2-eyebrow" id={titleId}>
         pull requests <span className="tnum">{pullRequests.length}</span>
       </p>
-      <ul className="mt-1 flex min-w-0 flex-col gap-0.5" data-feedback-mask="transcript">
+      <ul className="mt-1 flex min-w-0 flex-col gap-0.5" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
         {pullRequests.map((pr) => (
           <li key={`${pr.owner}/${pr.repo}#${pr.number}`} className="min-w-0">
             <a

@@ -1,46 +1,64 @@
 matchCases:
   requiredNames:
-    - transcript-turn-matched-when-masked
-    - transcript-turn-unmatched-when-unmasked
-    - password-input-always-masked
-    - explicit-mask-always-matched-when-unmasked
-    - shiki-descendant-inside-txn-body-masked
-    - source-entry-ref-masked
-    - sidebar-chrome-never-masked
+    - transcript-content-matched-when-masked
+    - transcript-content-unmatched-when-unmasked
+    - sensitive-inputs-matched-when-masked
+    - sensitive-inputs-matched-when-unmasked
+    - password-input-masked-when-masked
+    - password-input-masked-when-unmasked
+    - shiki-descendant-inside-transcript-mount-masked
+    - plain-element-unmatched-when-masked
+    - plain-element-unmatched-when-unmasked
+    - unmarked-leaf-class-unmatched-when-masked
   cases:
-    - name: transcript-turn-matched-when-masked
-      html: '<div data-turn="1"><div class="txn-body"><p>hello</p></div></div>'
-      target: 'p'
+    - name: transcript-content-matched-when-masked
+      html: '<div data-feedback-mask="transcript-content"><p id="target">hello</p></div>'
+      target: '#target'
       mode: masked
       expectedMasked: true
-    - name: transcript-turn-unmatched-when-unmasked
-      html: '<div data-turn="1"><div class="txn-body"><p>hello</p></div></div>'
-      target: 'p'
+    - name: transcript-content-unmatched-when-unmasked
+      html: '<div data-feedback-mask="transcript-content"><p id="target">hello</p></div>'
+      target: '#target'
       mode: unmasked
       expectedMasked: false
-    - name: password-input-always-masked
+    - name: sensitive-inputs-matched-when-masked
+      html: '<div data-feedback-mask="sensitive-inputs"><span id="tok">tok_123</span></div>'
+      target: '#tok'
+      mode: masked
+      expectedMasked: true
+    - name: sensitive-inputs-matched-when-unmasked
+      html: '<div data-feedback-mask="sensitive-inputs"><span id="tok">tok_123</span></div>'
+      target: '#tok'
+      mode: unmasked
+      expectedMasked: true
+    - name: password-input-masked-when-masked
+      html: '<form><input id="pw" type="password" value="secret" /></form>'
+      target: '#pw'
+      mode: masked
+      expectedMasked: true
+    - name: password-input-masked-when-unmasked
       html: '<form><input id="pw" type="password" value="secret" /></form>'
       target: '#pw'
       mode: unmasked
       expectedMasked: true
-    - name: explicit-mask-always-matched-when-unmasked
-      html: '<div data-feedback-mask="always"><span id="tok">tok_123</span></div>'
-      target: '#tok'
-      mode: unmasked
-      expectedMasked: true
-    - name: shiki-descendant-inside-txn-body-masked
-      html: '<div class="txn-turn"><div class="txn-body"><pre class="shiki"><code id="code"><span style="color:#ff0000">const secret = 1</span></code></pre></div></div>'
+    - name: shiki-descendant-inside-transcript-mount-masked
+      html: '<div data-feedback-mask="transcript-content"><div class="txn-body"><pre class="shiki"><code id="code"><span style="color:#ff0000">const secret = 1</span></code></pre></div></div>'
       target: '#code > span'
       mode: masked
       expectedMasked: true
-    - name: source-entry-ref-masked
-      html: '<div data-source-entry-ref="entry-1"><span id="raw">raw text</span></div>'
-      target: '#raw'
-      mode: masked
-      expectedMasked: true
-    - name: sidebar-chrome-never-masked
+    - name: plain-element-unmatched-when-masked
       html: '<nav class="asb"><a id="home" href="/">home</a></nav>'
       target: '#home'
+      mode: masked
+      expectedMasked: false
+    - name: plain-element-unmatched-when-unmasked
+      html: '<nav class="asb"><a id="home" href="/">home</a></nav>'
+      target: '#home'
+      mode: unmasked
+      expectedMasked: false
+    - name: unmarked-leaf-class-unmatched-when-masked
+      html: '<div class="txn-body"><p id="leaf">unmarked leaf</p></div>'
+      target: '#leaf'
       mode: masked
       expectedMasked: false
 
@@ -57,18 +75,13 @@ cssCases:
         - '-webkit-text-fill-color: transparent !important;'
         - 'text-shadow: none !important;'
         - 'background: var(--surface-2) !important;'
-        - '[data-feedback-mask="transcript"]'
+        - '[data-feedback-mask="transcript-content"]'
+        - '[data-feedback-mask="sensitive-inputs"]'
+        - 'input[type="password"]'
+      mustNotContain:
         - '[data-turn]'
         - '.txn-title'
         - '.txn-body'
-        - '.txn-hl-card'
-        - '.txn-files'
-        - '.txn-anno-label'
-        - '.txn-anno-preview'
-        - '.txn-context-source'
-        - '.txn-context-note'
-        - 'input[type="password"]'
-      mustNotContain: []
     - name: mask-css-hides-media-descendants
       mode: masked
       mustContain:
@@ -82,152 +95,10 @@ cssCases:
       mode: unmasked
       mustContain:
         - 'input[type="password"]'
-        - '[data-feedback-mask="always"]'
+        - '[data-feedback-mask="sensitive-inputs"]'
         - 'color: transparent !important;'
       mustNotContain:
-        - '[data-feedback-mask="transcript"]'
+        - '[data-feedback-mask="transcript-content"]'
         - '[data-turn]'
         - '.txn-title'
         - '.txn-body'
-        - '.txn-hl-card'
-        - '.txn-files'
-        - '.txn-anno-label'
-        - '.txn-anno-preview'
-        - '.txn-context-source'
-        - '.txn-context-note'
-
-transcriptRegionCases:
-  requiredNames:
-    - explicit-transcript-attribute
-    - kickstart-preview-container
-    - data-turn-card
-    - data-source-entry-ref-node
-    - txn-title-header
-    - txn-crumb-current-title
-    - txn-turnwrap-region
-    - txn-turn-region
-    - txn-body-region
-    - txn-thinking-region
-    - txn-toolcall-region
-    - txn-work-region
-    - txn-turnwork-region
-    - txn-modelactions-region
-    - txn-diff-region
-    - txn-diffentry-region
-    - txn-fg-path-region
-    - txn-systemrow-region
-    - txn-control-row-region
-    - txn-rail-turn-copy-region
-    - txn-ol-leaf-region
-    - swf-prompt-region
-    - swf-error-region
-    - txn-hl-card-region
-    - txn-files-region
-    - txn-anno-label-region
-    - txn-anno-preview-region
-    - txn-context-source-region
-    - txn-context-note-region
-    - txn-unverified-pulls-region
-    - ft-gnode-prev-region
-    - ft-gnode-tools-arg-region
-    - helper-thread-head-region
-  cases:
-    - name: explicit-transcript-attribute
-      html: '<div data-feedback-mask="transcript"><p id="target">raw session text</p></div>'
-      target: '#target'
-    - name: kickstart-preview-container
-      html: '<div class="ks-preview" data-feedback-mask="transcript"><ul class="ks-lines"><li id="target" class="ks-line">raw preview line</li></ul></div>'
-      target: '#target'
-    - name: data-turn-card
-      html: '<article data-turn="1"><p id="target">turn prompt</p></article>'
-      target: '#target'
-    - name: data-source-entry-ref-node
-      html: '<div data-source-entry-ref="entry-1"><span id="target">raw entry</span></div>'
-      target: '#target'
-    - name: txn-title-header
-      html: '<header class="txn-header"><h1 id="target" class="txn-title">First user prompt</h1></header>'
-      target: '#target'
-    - name: txn-crumb-current-title
-      html: '<nav class="crumb txn-crumb txn-crumb-derived"><a class="link" href="/">sessions</a><span id="target" class="cur">First user prompt</span></nav>'
-      target: '#target'
-    - name: txn-turnwrap-region
-      html: '<article class="txn-turnwrap"><div id="target">wrapped turn</div></article>'
-      target: '#target'
-    - name: txn-turn-region
-      html: '<div class="txn-turn"><p id="target">assistant reply</p></div>'
-      target: '#target'
-    - name: txn-body-region
-      html: '<div class="body txn-body"><p id="target">markdown body</p></div>'
-      target: '#target'
-    - name: txn-thinking-region
-      html: '<div class="toolcall txn-thinking"><div class="txn-thinking-box"><em id="target">reasoning text</em></div></div>'
-      target: '#target'
-    - name: txn-toolcall-region
-      html: '<div class="toolcall txn-toolcall"><pre id="target" class="txn-code">tool output</pre></div>'
-      target: '#target'
-    - name: txn-work-region
-      html: '<div class="txn-work"><div class="txn-work-rows"><span id="target">tool call row</span></div></div>'
-      target: '#target'
-    - name: txn-turnwork-region
-      html: '<div class="txn-turnwork"><span id="target">turn work summary</span></div>'
-      target: '#target'
-    - name: txn-modelactions-region
-      html: '<div class="txn-modelactions"><div class="txn-modelactions-rows"><span id="target">model action</span></div></div>'
-      target: '#target'
-    - name: txn-diff-region
-      html: '<div class="diff txn-diff"><div class="dl add"><span id="target" class="t">+const token = 1</span></div></div>'
-      target: '#target'
-    - name: txn-diffentry-region
-      html: '<div class="txn-diffentry"><span id="target" class="txn-de-label">src/secrets.ts</span></div>'
-      target: '#target'
-    - name: txn-fg-path-region
-      html: '<div class="txn-filegroup"><button type="button" class="txn-fg-head"><span id="target" class="mono txn-fg-path">src/auth/token.ts</span></button></div>'
-      target: '#target'
-    - name: txn-systemrow-region
-      html: '<div class="txn-systemrow"><span id="target" class="txn-systemrow-preview">system prompt</span></div>'
-      target: '#target'
-    - name: txn-control-row-region
-      html: '<div class="txn-control-row"><span id="target" class="txn-control-value">control payload</span></div>'
-      target: '#target'
-    - name: txn-rail-turn-copy-region
-      html: '<button type="button" class="txn-rail-turn"><span id="target" class="txn-rail-turn-copy">user prompt copy</span></button>'
-      target: '#target'
-    - name: txn-ol-leaf-region
-      html: '<button type="button" class="txn-ol-row"><span id="target" class="txn-ol-leaf">secret.ts</span></button>'
-      target: '#target'
-    - name: swf-prompt-region
-      html: '<div class="swf txn-ol-waterfall"><button type="button" class="swf-row"><span id="target" class="swf-prompt">classic outline prompt</span></button></div>'
-      target: '#target'
-    - name: swf-error-region
-      html: '<div class="swf txn-ol-waterfall"><button type="button" class="swf-row"><span id="target" class="swf-error">command failed</span></button></div>'
-      target: '#target'
-    - name: txn-hl-card-region
-      html: '<div class="txn-hl-cards"><button type="button" class="txn-hl-card"><span id="target" class="txn-hl-title">highlight prompt</span></button></div>'
-      target: '#target'
-    - name: txn-files-region
-      html: '<div class="txn-files"><table class="txn-filetable"><tbody><tr class="txn-filerow"><td><button type="button" class="txn-file-cell"><span id="target" class="txn-file-path">…/config.ts</span></button></td></tr></tbody></table></div>'
-      target: '#target'
-    - name: txn-anno-label-region
-      html: '<button type="button" class="txn-anno-row"><span id="target" class="txn-anno-label">tool error</span></button>'
-      target: '#target'
-    - name: txn-anno-preview-region
-      html: '<button type="button" class="txn-anno-row"><span id="target" class="txn-anno-preview">cat /etc/passwd</span></button>'
-      target: '#target'
-    - name: txn-context-source-region
-      html: '<section class="txn-context"><div class="txn-context-source"><span id="target">Continued from parent session</span></div></section>'
-      target: '#target'
-    - name: txn-context-note-region
-      html: '<section class="txn-context"><p id="target" class="txn-context-note">Earlier session history</p></section>'
-      target: '#target'
-    - name: txn-unverified-pulls-region
-      html: '<section class="txn-unverified-pulls"><ul><li><a id="target" href="https://github.com/org/repo/pull/1">org/repo#1</a></li></ul></section>'
-      target: '#target'
-    - name: ft-gnode-prev-region
-      html: '<div class="ft-gnode ft-gnode-turn"><div id="target" class="ft-gnode-prev">graph node prompt preview</div></div>'
-      target: '#target'
-    - name: ft-gnode-tools-arg-region
-      html: '<div class="ft-gnode ft-gnode-tools"><ul class="ft-gnode-tools-list"><li class="ft-gnode-tools-row"><span id="target" class="ft-gnode-tools-arg">src/secret.ts</span></li></ul></div>'
-      target: '#target'
-    - name: helper-thread-head-region
-      html: '<div class="helper-thread-row"><div class="helper-thread-head"><a id="target" href="/sessions/1">helper prompt title</a></div></div>'
-      target: '#target'

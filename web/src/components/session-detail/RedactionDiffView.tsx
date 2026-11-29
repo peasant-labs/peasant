@@ -9,6 +9,8 @@ import {
   type ElementType,
 } from 'react';
 import { Button, Card, Chip, Tooltip } from '@/lib/ft-ui';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import { cn } from '@/lib/utils';
 import type {
   Redaction,
@@ -97,7 +99,10 @@ function ContextBlock({ redaction }: { redaction: Redaction }) {
   const startLine = redaction.lineNumber - redaction.contextBefore.length;
 
   return (
-    <div className="border border-rule bg-code-bg font-mono text-xs overflow-x-auto" data-feedback-mask="transcript">
+    <div
+      className="border border-rule bg-code-bg font-mono text-xs overflow-x-auto"
+      {...feedbackMaskProps(MaskCategory.SensitiveInputs)}
+    >
       {redaction.contextBefore.map((line, i) => (
         <div key={`before-${i}`} className="flex">
           <span className="inline-block w-12 shrink-0 select-none px-2 py-0.5 text-right text-ink-4 tabular-nums border-r border-rule">
@@ -209,7 +214,7 @@ function RedactionCard({
       <ContextBlock redaction={redaction} />
 
       {/* Replacement summary */}
-      <div className="text-xs text-ink-3">
+      <div className="text-xs text-ink-3" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>
         <span className="line-through text-diff-del-text">
           {redaction.originalText.length > 50
             ? redaction.originalText.slice(0, 47) + '...'

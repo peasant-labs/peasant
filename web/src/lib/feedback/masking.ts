@@ -1,4 +1,4 @@
-import { MaskCategory, MaskMode } from './types';
+import { ALL_MASK_CATEGORIES, MaskCategory, MaskMode } from './types';
 
 /** Elements excluded from all feedback captures (the widget itself and the dev overlay). */
 export const FEEDBACK_EXCLUDE_SELECTORS: readonly string[] = Object.freeze([
@@ -6,56 +6,43 @@ export const FEEDBACK_EXCLUDE_SELECTORS: readonly string[] = Object.freeze([
   '[data-fb]',
 ]);
 
+export const FEEDBACK_MASK_ATTRIBUTE = 'data-feedback-mask' as const;
+
+export type FeedbackMaskProps = {
+  readonly [FEEDBACK_MASK_ATTRIBUTE]: MaskCategory['wire'];
+};
+
+/** Returns the typed mask attribute props for a Peasant mount point. */
+export function feedbackMaskProps(category: MaskCategory): FeedbackMaskProps {
+  return { [FEEDBACK_MASK_ATTRIBUTE]: category.wire };
+}
+
+function maskAttributeSelector(category: MaskCategory): string {
+  return `[${FEEDBACK_MASK_ATTRIBUTE}="${category.wire}"]`;
+}
+
+const EXTRA_SELECTORS_BY_CATEGORY: Readonly<Record<MaskCategory['wire'], readonly string[]>> = Object.freeze({
+  [MaskCategory.TranscriptContent.wire]: Object.freeze([]),
+  [MaskCategory.SensitiveInputs.wire]: Object.freeze(['input[type="password"]']),
+});
+
 /**
- * Canonical CSS selectors masked during capture, grouped by `MaskCategory.wire`.
+ * Canonical CSS selectors masked during capture, derived from `ALL_MASK_CATEGORIES`.
  * `TranscriptContent` is masked by default and toggleable after explicit warning;
  * `SensitiveInputs` stays masked in every mode.
  */
-export const FEEDBACK_MASK_TARGETS: Readonly<Record<MaskCategory['wire'], readonly string[]>> = Object.freeze({
-  [MaskCategory.TranscriptContent.wire]: Object.freeze([
-    '[data-feedback-mask="transcript"]',
-    '[data-turn]',
-    '[data-source-entry-ref]',
-    '.txn-title',
-    '.txn-crumb .cur',
-    '.txn-turnwrap',
-    '.txn-turn',
-    '.txn-body',
-    '.txn-thinking',
-    '.txn-toolcall',
-    '.txn-work',
-    '.txn-turnwork',
-    '.txn-modelactions',
-    '.txn-diff',
-    '.txn-diffentry',
-    '.txn-fg-path',
-    '.txn-systemrow',
-    '.txn-control-row',
-    '.txn-rail-turn-copy',
-    '.txn-ol-leaf',
-    '.swf-prompt',
-    '.swf-error',
-    '.txn-hl-card',
-    '.txn-files',
-    '.txn-anno-label',
-    '.txn-anno-preview',
-    '.txn-context-source',
-    '.txn-context-note',
-    '.txn-unverified-pulls',
-    '.ft-gnode-prev',
-    '.ft-gnode-tools-arg',
-    '.helper-thread-head',
-  ]),
-  [MaskCategory.SensitiveInputs.wire]: Object.freeze([
-    'input[type="password"]',
-    '[data-feedback-mask="always"]',
-  ]),
-});
+export const FEEDBACK_MASK_TARGETS: Readonly<Record<MaskCategory['wire'], readonly string[]>> = Object.freeze(
+  Object.fromEntries(
+    ALL_MASK_CATEGORIES.map((category) => [
+      category.wire,
+      Object.freeze([maskAttributeSelector(category), ...EXTRA_SELECTORS_BY_CATEGORY[category.wire]]),
+    ]),
+  ) as Record<MaskCategory['wire'], readonly string[]>,
+);
 
-const MASKED_SELECTORS: readonly string[] = Object.freeze([
-  ...FEEDBACK_MASK_TARGETS[MaskCategory.TranscriptContent.wire],
-  ...FEEDBACK_MASK_TARGETS[MaskCategory.SensitiveInputs.wire],
-]);
+const MASKED_SELECTORS: readonly string[] = Object.freeze(
+  ALL_MASK_CATEGORIES.flatMap((category) => FEEDBACK_MASK_TARGETS[category.wire]),
+);
 
 const UNMASKED_SELECTORS: readonly string[] = Object.freeze([
   ...FEEDBACK_MASK_TARGETS[MaskCategory.SensitiveInputs.wire],

@@ -122,7 +122,7 @@ describe('capture', () => {
     expect(calls).toHaveLength(3);
     expect(calls[0].el).toBe(target1);
     expect(calls[0].stylePresent).toBe(true);
-    expect(calls[0].styleText).toContain('[data-turn]');
+    expect(calls[0].styleText).toContain('[data-feedback-mask="transcript-content"]');
     expect(calls[0].options?.exclude).toEqual([...FEEDBACK_EXCLUDE_SELECTORS]);
     expect(calls[0].options?.clip).toBeUndefined();
 
