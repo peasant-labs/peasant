@@ -368,6 +368,13 @@ func TestRefreshRejectsMissingDatabaseHandle(t *testing.T) {
 	}
 }
 
+func shellQuote(s string) string {
+	if s == "" {
+		return "''"
+	}
+	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+}
+
 // installFakePeasant copies the stand-in program testdata/fake_peasant/<name>.sh
 // to path as an executable and returns path.
 const fakePeasantFixtureDir = "testdata/fake_peasant"
