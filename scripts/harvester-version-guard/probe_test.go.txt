@@ -543,9 +543,43 @@ func guardBuildGeneration(t *testing.T, indexer any, session ingest.DiscoveredSe
 			if recorded, ok := generation["Metadata"].(map[string]any); ok {
 				guardNormalizeMetadata(recorded)
 			}
+			guardNormalizeCapturedRefs(generation)
 		}
 	}
 	return candidate, nil
+}
+
+// guardNormalizeCapturedRefs replaces random opaque CapturedRefs (such as
+// Codex capture-time node refs) with deterministic sequential placeholders
+// while preserving ref count, order, and aliasing.
+func guardNormalizeCapturedRefs(generation map[string]any) {
+	segments, ok := generation["Segments"].([]any)
+	if !ok {
+		return
+	}
+	seen := make(map[string]string)
+	for _, item := range segments {
+		segment, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		refs, ok := segment["CapturedRefs"].([]any)
+		if !ok {
+			continue
+		}
+		for i, raw := range refs {
+			ref, ok := raw.(string)
+			if !ok {
+				continue
+			}
+			norm, exists := seen[ref]
+			if !exists {
+				norm = fmt.Sprintf("e_CAPTURED%08d", len(seen)+1)
+				seen[ref] = norm
+			}
+			refs[i] = norm
+		}
+	}
 }
 
 // guardRefAllocator mints sequential opaque refs, so the same build in two
