@@ -280,9 +280,97 @@
  )
  
  // Schema defines the migrations for the application.
+@@ -263,7 +263,7 @@
+ 			return nil, err
+ 		}
+ 
+-		err = migrateDB(ctx, conn, schema, p.opts.OnStartMigrate)
++		err = migrateDB(ctx, conn, schema, p.opts.OnStartMigrate, ScriptHooks{})
+ 		pool.Put(conn)
+ 		if err != nil {
+ 			if closeErr := pool.Close(); closeErr != nil {
+@@ -278,10 +278,42 @@
+ 
+ // Migrate performs any unapplied migrations in the schema on the database.
+ func Migrate(ctx context.Context, conn *sqlite.Conn, schema Schema) error {
+-	return migrateDB(ctx, conn, schema, nil)
++	return migrateDB(ctx, conn, schema, nil, ScriptHooks{})
+ }
+ 
+-func migrateDB(ctx context.Context, conn *sqlite.Conn, schema Schema, onStart SignalFunc) error {
++// AfterScriptFunc is called inside a migration's transaction, after the
++// migration's script has run and before its COMMIT. version is the schema
++// version the migration produces (the 1-based position of the migration in
++// Schema.Migrations). The function may read and write through conn; its
++// writes commit with the migration. A non-nil error rolls the whole
++// migration back, and MigrateWithScriptHooks returns it.
++type AfterScriptFunc func(conn *sqlite.Conn, version int32) error
++
++// BeforeScriptFunc is called inside a migration's transaction, after its
++// BEGIN and before the migration's script runs. version is the schema
++// version the migration produces. The function may read and write through
++// conn; its writes commit with the migration, and the script sees them. A
++// non-nil error rolls the whole migration back before its script runs, and
++// MigrateWithScriptHooks returns it.
++type BeforeScriptFunc func(conn *sqlite.Conn, version int32) error
++
++// ScriptHooks are the optional callbacks MigrateWithScriptHooks calls once per
++// applied migration, inside that migration's transaction: Before ahead of its
++// script, After behind it and before its COMMIT. A nil field is skipped.
++type ScriptHooks struct {
++	Before BeforeScriptFunc
++	After  AfterScriptFunc
++}
++
++// MigrateWithScriptHooks performs any unapplied migrations in the schema on
++// the database, as Migrate does, and calls hooks.Before and hooks.After once
++// per applied migration inside its transaction. Zero hooks make it identical
++// to Migrate.
++func MigrateWithScriptHooks(ctx context.Context, conn *sqlite.Conn, schema Schema, hooks ScriptHooks) error {
++	return migrateDB(ctx, conn, schema, nil, hooks)
++}
++
++func migrateDB(ctx context.Context, conn *sqlite.Conn, schema Schema, onStart SignalFunc, hooks ScriptHooks) error {
+ 	defer conn.SetInterrupt(conn.SetInterrupt(ctx.Done()))
+ 
+ 	schemaVersion, err := ensureAppID(conn, schema.AppID)
+@@ -340,6 +372,12 @@
+ 			continue
+ 		}
+ 
++		if hooks.Before != nil {
++			if err := hooks.Before(conn, schemaVersion+1); err != nil {
++				rollback(conn)
++				return fmt.Errorf("migrate database: before migrations[%d]: %w", schemaVersion, err)
++			}
++		}
+ 		err = sqlitex.ExecScript(conn, fmt.Sprintf("%s;\nPRAGMA user_version = %d;\n", migration, schemaVersion+1))
+ 		if err != nil {
+ 			rollback(conn)
+@@ -351,6 +389,12 @@
+ 				return fmt.Errorf("migrate database: apply repeatable migration: %w", err)
+ 			}
+ 		}
++		if hooks.After != nil {
++			if err := hooks.After(conn, schemaVersion+1); err != nil {
++				rollback(conn)
++				return fmt.Errorf("migrate database: after migrations[%d]: %w", schemaVersion, err)
++			}
++		}
+ 
+ 		if err := stepAndReset(commitStmt); err != nil {
+ 			rollback(conn)
 --- a/sqlitemigration/sqlitemigration_test.go
 +++ b/sqlitemigration/sqlitemigration_test.go
-@@ -11,8 +11,8 @@
+@@ -5,14 +5,16 @@
+ 
+ import (
+ 	"context"
++	"errors"
+ 	"fmt"
+ 	"path/filepath"
++	"strings"
+ 	"sync"
  	"testing"
  
  	"github.com/google/go-cmp/cmp"
@@ -293,6 +381,189 @@
  )
  
  func TestPool(t *testing.T) {
+@@ -1006,3 +1008,182 @@
+ 		rec.ready++
+ 	}
+ }
++
++func TestMigrateWithScriptHooks(t *testing.T) {
++	schema := Schema{
++		AppID: 0xedbeef,
++		Migrations: []string{
++			`create table foo ( id integer primary key, note text );`,
++			`create table bar ( id integer primary key );`,
++		},
++	}
++	userVersionOf := func(t *testing.T, conn *sqlite.Conn) int64 {
++		t.Helper()
++		version, err := sqlitex.ResultInt64(conn.Prep("PRAGMA user_version;"))
++		if err != nil {
++			t.Fatal(err)
++		}
++		return version
++	}
++
++	t.Run("WritesCommitWithTheMigration", func(t *testing.T) {
++		conn, err := sqlite.OpenConn(filepath.Join(t.TempDir(), "after-script.db"), sqlite.OpenReadWrite, sqlite.OpenCreate)
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer conn.Close()
++		var seen []int32
++		err = MigrateWithScriptHooks(context.Background(), conn, schema, ScriptHooks{After: func(conn *sqlite.Conn, version int32) error {
++			seen = append(seen, version)
++			if conn.AutocommitEnabled() {
++				t.Errorf("version %d: callback ran outside the migration transaction", version)
++			}
++			if version == 1 {
++				return sqlitex.ExecuteTransient(conn, `insert into foo (note) values ('filled');`, nil)
++			}
++			return nil
++		}})
++		if err != nil {
++			t.Fatal(err)
++		}
++		if len(seen) != 2 || seen[0] != 1 || seen[1] != 2 {
++			t.Errorf("callback versions = %v, want [1 2]", seen)
++		}
++		rows, err := sqlitex.ResultInt64(conn.Prep("select count(*) from foo;"))
++		if err != nil {
++			t.Fatal(err)
++		}
++		if rows != 1 {
++			t.Errorf("rows written by the callback = %d, want 1", rows)
++		}
++	})
++
++	t.Run("ErrorRollsBackTheMigrationAndKeepsEarlierOnes", func(t *testing.T) {
++		conn, err := sqlite.OpenConn(filepath.Join(t.TempDir(), "after-script-error.db"), sqlite.OpenReadWrite, sqlite.OpenCreate)
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer conn.Close()
++		boom := errors.New("boom")
++		err = MigrateWithScriptHooks(context.Background(), conn, schema, ScriptHooks{After: func(conn *sqlite.Conn, version int32) error {
++			if version == 2 {
++				return boom
++			}
++			return nil
++		}})
++		if !errors.Is(err, boom) {
++			t.Fatalf("error = %v, want it to wrap the callback error", err)
++		}
++		if !conn.AutocommitEnabled() {
++			t.Error("the failed migration left a transaction open")
++		}
++		if got := userVersionOf(t, conn); got != 1 {
++			t.Errorf("user_version = %d, want 1: the first migration stays, the second rolls back", got)
++		}
++		exists, err := sqlitex.ResultInt64(conn.Prep("select count(*) from sqlite_master where name = 'bar';"))
++		if err != nil {
++			t.Fatal(err)
++		}
++		if exists != 0 {
++			t.Error("table bar exists after its migration was rolled back")
++		}
++	})
++
++	t.Run("BeforeRunsInTheTransactionAheadOfTheScript", func(t *testing.T) {
++		conn, err := sqlite.OpenConn(filepath.Join(t.TempDir(), "before-script.db"), sqlite.OpenReadWrite, sqlite.OpenCreate)
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer conn.Close()
++		var order []string
++		err = MigrateWithScriptHooks(context.Background(), conn, schema, ScriptHooks{
++			Before: func(conn *sqlite.Conn, version int32) error {
++				order = append(order, fmt.Sprintf("before %d", version))
++				if conn.AutocommitEnabled() {
++					t.Errorf("version %d: before hook ran outside the migration transaction", version)
++				}
++				if got := userVersionOf(t, conn); got != int64(version-1) {
++					t.Errorf("version %d: before hook saw user_version %d, want %d: the script must not have run yet", version, got, version-1)
++				}
++				if version == 2 {
++					// The script of migration 2 has not run, but migration 1's
++					// table is there: a write here commits with migration 2.
++					return sqlitex.ExecuteTransient(conn, `insert into foo (note) values ('before');`, nil)
++				}
++				return nil
++			},
++			After: func(conn *sqlite.Conn, version int32) error {
++				order = append(order, fmt.Sprintf("after %d", version))
++				return nil
++			},
++		})
++		if err != nil {
++			t.Fatal(err)
++		}
++		if want := "before 1,after 1,before 2,after 2"; strings.Join(order, ",") != want {
++			t.Errorf("hook order = %q, want %q", strings.Join(order, ","), want)
++		}
++		rows, err := sqlitex.ResultInt64(conn.Prep("select count(*) from foo where note = 'before';"))
++		if err != nil {
++			t.Fatal(err)
++		}
++		if rows != 1 {
++			t.Errorf("rows written by the before hook = %d, want 1", rows)
++		}
++	})
++
++	t.Run("BeforeErrorRollsBackItsWritesAndSkipsTheScript", func(t *testing.T) {
++		conn, err := sqlite.OpenConn(filepath.Join(t.TempDir(), "before-script-error.db"), sqlite.OpenReadWrite, sqlite.OpenCreate)
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer conn.Close()
++		boom := errors.New("boom")
++		afterCalls := 0
++		err = MigrateWithScriptHooks(context.Background(), conn, schema, ScriptHooks{
++			Before: func(conn *sqlite.Conn, version int32) error {
++				if version != 2 {
++					return nil
++				}
++				if err := sqlitex.ExecuteTransient(conn, `insert into foo (note) values ('before');`, nil); err != nil {
++					return err
++				}
++				return boom
++			},
++			After: func(*sqlite.Conn, int32) error { afterCalls++; return nil },
++		})
++		if !errors.Is(err, boom) {
++			t.Fatalf("error = %v, want it to wrap the before hook's error", err)
++		}
++		if !conn.AutocommitEnabled() {
++			t.Error("the failed migration left a transaction open")
++		}
++		if got := userVersionOf(t, conn); got != 1 {
++			t.Errorf("user_version = %d, want 1: the first migration stays, the second rolls back", got)
++		}
++		if afterCalls != 1 {
++			t.Errorf("after hook calls = %d, want 1: the failed migration's script and after hook must not run", afterCalls)
++		}
++		rows, err := sqlitex.ResultInt64(conn.Prep("select count(*) from foo;"))
++		if err != nil {
++			t.Fatal(err)
++		}
++		if rows != 0 {
++			t.Errorf("rows after the rolled-back before hook = %d, want 0", rows)
++		}
++	})
++
++	t.Run("NilCallbackMatchesMigrate", func(t *testing.T) {
++		conn, err := sqlite.OpenConn(filepath.Join(t.TempDir(), "after-script-nil.db"), sqlite.OpenReadWrite, sqlite.OpenCreate)
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer conn.Close()
++		if err := MigrateWithScriptHooks(context.Background(), conn, schema, ScriptHooks{}); err != nil {
++			t.Fatal(err)
++		}
++		if got := userVersionOf(t, conn); got != 2 {
++			t.Errorf("user_version = %d, want 2", got)
++		}
++	})
++}
 --- a/sqlitex/example_test.go
 +++ b/sqlitex/example_test.go
 @@ -7,8 +7,8 @@

@@ -49,7 +49,9 @@ import {
   HelperThreadRow as FtHelperThreadRow,
   Input as FtInput,
   // the root page: stats strip, publish-state filters, session table
+  ColumnAlign,
   DataTable as FtDataTable,
+  groupKeysFor,
   PublishStateLabel as FtPublishStateLabel,
   Segmented as FtSegmented,
   Select as FtSelect,
@@ -57,6 +59,7 @@ import {
   Sparkline as FtSparkline,
   Pagination as FtPagination,
   StatsStrip as FtStatsStrip,
+  TranscriptLibraryTable as FtTranscriptLibraryTable,
   Popover as FtPopover,
   ProviderIcon as FtProviderIcon,
   ProviderName as FtProviderName,
@@ -64,6 +67,11 @@ import {
   Skeleton as FtSkeleton,
   Tooltip as FtTooltip,
   WhereDoesThisGo,
+  type DataAttributes,
+  type SavedView,
+  type TranscriptLibraryColumn,
+  type TranscriptLibraryPage,
+  type TranscriptLibraryTableProps,
   // fairtrade layout-pattern components
   RailShell as FtRailShell,
   RailSection as FtRailSection,
@@ -77,6 +85,7 @@ import {
   StepWizardFrame,
   ConsentDialog as FtConsentDialog,
   ConsentSummary as FtConsentSummary,
+  Dialog as FtDialog,
   Treemap as FtTreemap,
   squarify,
   MapCanvas as FtMapCanvas,
@@ -90,7 +99,7 @@ import {
   SettingRow,
   SettingGroup,
   SettingsLayout as FtSettingsLayout,
-  SETTING_ROW_STATES,
+  SETTING_ROW_STATES as FT_SETTING_ROW_STATES,
   CopyIconButton,
   CommandBlock,
   Menu as FtMenu,
@@ -249,7 +258,8 @@ export { DiffView, Progress, SelectionNodeKind, SelectionTree, Spinner, StepWiza
 
 // The settings page parts. Their declared props cover these call-sites; a row's
 // `data-*` attributes pass through to its element at runtime.
-export { SettingRow, SettingGroup, SETTING_ROW_STATES, CopyIconButton, CommandBlock };
+export const SETTING_ROW_STATES = FT_SETTING_ROW_STATES;
+export { SettingRow, SettingGroup, CopyIconButton, CommandBlock };
 
 /**
  * A single-color real brand mark for a harness (never a generic glyph);
@@ -505,8 +515,34 @@ export interface ConsentDialogProps {
   busy?: boolean;
   labelId?: string;
   returnFocusRef?: RefObject<HTMLElement>;
+  /** Consumer `data-*` attributes applied to the dialog panel element. */
+  panelProps?: DataAttributes;
 }
 export const ConsentDialog = FtConsentDialog as unknown as ComponentType<ConsentDialogProps>;
+
+/**
+ * Generic portaled modal: scrim + bordered panel with a mono head title, body,
+ * and optional footer. Focus-trapped with focus return; Escape and scrim click
+ * call `onClose` unless `dismissible` is false.
+ */
+export interface DialogProps {
+  open: boolean;
+  onClose: () => void;
+  /** Mono lowercase head title. */
+  title: ReactNode;
+  labelId?: string;
+  children?: ReactNode;
+  footer?: ReactNode;
+  returnFocusRef?: RefObject<HTMLElement | null>;
+  /** Omit for the default 420px width; wide = 720px (bottom sheet below 768px). */
+  size?: 'wide';
+  className?: string;
+  /** When false, Escape and scrim click do not close (default: true). */
+  dismissible?: boolean;
+  /** Consumer `data-*` attributes applied to the dialog panel element. */
+  panelProps?: DataAttributes;
+}
+export const Dialog = FtDialog as unknown as ComponentType<DialogProps>;
 
 // -- Treemap ----------------------------------------------------------------
 
@@ -846,6 +882,19 @@ export interface SelectProps extends Omit<SelectHTMLAttributes<HTMLSelectElement
   children?: ReactNode;
 }
 export const Select = FtSelect as unknown as ComponentType<SelectProps>;
+
+export type {
+  DataAttributes,
+  SavedView,
+  TranscriptLibraryColumn,
+  TranscriptLibraryPage,
+  TranscriptLibraryTableProps,
+};
+export { ColumnAlign, groupKeysFor };
+
+/** An empty `data-*` attribute map, for a row or panel that carries no consumer attributes. */
+export const NO_DATA_ATTRIBUTES: DataAttributes = Object.freeze({});
+export const TranscriptLibraryTable = FtTranscriptLibraryTable;
 
 /** One column of a DataTable; `render` draws the cell from the whole row. */
 export interface DataTableColumn<Row> {

@@ -127,6 +127,8 @@ func TestPullRoundTripE2E(t *testing.T) {
 	}
 	assertV39AssociationFixture(t, user1DB, associationFixture)
 
+	runPeasant(t, peasantBin, user1XDG, "migrate", "--schema-only", "--confirm")
+
 	sessionIDs := readSessionIDs(t, user1DB)
 	if len(sessionIDs) != ExpectedTranscriptCount {
 		t.Fatalf("ingested %d sessions, want %d (see Expected*Transcripts in fixture.go)", len(sessionIDs), ExpectedTranscriptCount)
@@ -134,9 +136,8 @@ func TestPullRoundTripE2E(t *testing.T) {
 	for _, sid := range sessionIDs {
 		runPeasant(t, peasantBin, user1XDG, "annotate", "create", sid, systemAnnotationType, systemAnnotationVal)
 	}
-	// The first annotation command above is the current CLI's first open of this
-	// database. Assert its ordinary V40/V41 upgrade created the anchor and made
-	// the already-pushed session eligible before adding the target annotation.
+	// Assert the explicit V40/V41 upgrade created the anchor and made the
+	// already-pushed session eligible before adding the target annotation.
 	associationID := assertMigratedAssociationReplay(t, user1DB, associationFixture, 0)
 	createAssociationRoundTripAnnotation(t, user1DB, associationID, associationFixture)
 	// This deliberately reconstructed pre-content database has only previews.
@@ -570,7 +571,7 @@ func createAssociationRoundTripAnnotation(t *testing.T, dbPath string, associati
 	if err != nil {
 		t.Fatalf("association_roundtrip session_id %q is not a valid session ID: %v", fixture.SessionID, err)
 	}
-	localStore, err := store.Open(dbPath, store.WithSkipMigrations(), store.WithPoolSize(1))
+	localStore, err := store.Open(dbPath, store.WithPoolSize(1))
 	if err != nil {
 		t.Fatalf("open production store for association_roundtrip seed at %s: %v", dbPath, err)
 	}

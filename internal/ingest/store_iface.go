@@ -214,7 +214,11 @@ type SessionLocation struct {
 	OpaqueHostID         string
 	GitRemote            *string
 	PublicationReadiness PublicationReadiness
-	CaptureRevision      int64
+	// PublicationBound is the binding half alone: a current metadata capture
+	// the stored index records. Readiness ANDs content eligibility on top, so
+	// a bound refusal or preview is not ready but is not unbound either.
+	PublicationBound bool
+	CaptureRevision  int64
 	// AdapterVersion is sessions.adapter_version: the newest adapter revision
 	// this row's stored work has been parsed at. A retained latest attempt
 	// advances it without replacing the active generation.
@@ -230,6 +234,12 @@ type SessionLocation struct {
 	// with the two fields below to recognize a refusal this build cannot lift
 	// without opening the pair.
 	ContentFailureCode ContentCaptureFailureCode
+	// ContentPublishable reports the store's canonical full-content
+	// eligibility independently of publication metadata binding. A partial
+	// capture is eligible only when its stored entries were certified as full
+	// and carry the required proof. This bulk hint does not verify the payload;
+	// the full-content reader still checks it before returning any content.
+	ContentPublishable bool
 	// IndexerVersion is the stored sessions.index_version: the revision of the
 	// parser that produced the stored index.
 	IndexerVersion int
@@ -494,13 +504,16 @@ type SessionEntryWrite struct {
 type SessionIndexState struct {
 	PublicationCaptureRevision int64
 	SessionID                  SessionID
-	Harness                    Harness
-	ArtifactHash               *string
-	IndexerVersion             int
-	IndexVersion               *int
-	IndexedAt                  *int64
-	IndexedInputHash           *string
-	SessionEntriesHash         *string
+	// ActiveGenerationID is empty when no generation is active. The shared
+	// index-state snapshot carries it so validation names the same authority.
+	ActiveGenerationID string
+	Harness            Harness
+	ArtifactHash       *string
+	IndexerVersion     int
+	IndexVersion       *int
+	IndexedAt          *int64
+	IndexedInputHash   *string
+	SessionEntriesHash *string
 	// PublicationBound reports that the stored index write is bound to the
 	// current publication metadata capture. It is read in the same snapshot as
 	// the fields above, and it is the revision half of publication readiness:
@@ -546,6 +559,36 @@ type SessionIndexState struct {
 // bytes, and the store's own V54 fixture exercises what that SQL decided.
 func (s *SessionIndexState) Completed() bool {
 	return s != nil && s.IndexerVersion > 0 && s.IndexedAt != nil
+}
+
+// PublicationIndexBind is one bind-only index write: the stored index of
+// SessionID was built from the bytes IndexedInputHash names, and it is settled
+// against the refreshed pair, and bound to the metadata capture at
+// CaptureRevision, without parsing or replacing entries.
+type PublicationIndexBind struct {
+	SessionID SessionID
+	// ExpectedState is the SQL state captured with the index input. The store
+	// refuses the bind when the row no longer reads the same.
+	ExpectedState *SessionIndexState
+	// IndexedInputHash is the digest of the transcript bytes the caller read.
+	// The store binds only when the stored input proof equals it.
+	IndexedInputHash string
+	// CaptureRevision is the current publication metadata capture revision the
+	// index is bound to. Zero binds nothing and only advances the index time.
+	CaptureRevision int64
+	// IndexedAtMs is the time of this settle. The store records it as the
+	// session's index time, so a pair saved this run is not selected again as
+	// saved after it was indexed.
+	IndexedAtMs int64
+}
+
+// PublicationIndexBinder is the constant-size index write of the rule "bind
+// without a re-parse", which Pipeline.capturedInputBindsWithoutReparse in
+// index_selection.go states once. An implementation does not re-decide that
+// rule: it is a compare-and-swap against the captured state. A store without
+// it is served by the ordinary parse and write.
+type PublicationIndexBinder interface {
+	BindPublicationIndex(ctx context.Context, bind PublicationIndexBind) error
 }
 
 // StaleIndexWorkError means the captured SQL state changed before the index
@@ -886,12 +929,16 @@ type ProfiledSessionClassifier interface {
 	SessionClassifier
 	// AnnotateWithProfile runs Annotate and records implementation-specific timing
 	// and counters into profiler. A nil profiler must behave like Annotate.
+	// Detail that costs work per annotation result is recorded only when
+	// profiler.AnnotationResultDetail is set; the always-on profile must not
+	// pay per entry.
 	AnnotateWithProfile(ctx context.Context, sessionID SessionID, profiler *IndexProfiler) error
 }
 
 // BufferedSessionClassifier is an optional ANNOTATE-stage fast path. It lets the
 // pipeline prepare annotation writes for many sessions in parallel, then flush
-// those prepared writes through larger serial store batches.
+// those prepared writes through larger serial store batches. Both methods
+// follow AnnotateWithProfile's profiler rule.
 type BufferedSessionClassifier interface {
 	SessionClassifier
 	PrepareAnnotations(ctx context.Context, sessionID SessionID, profiler *IndexProfiler) (SessionAnnotationBatch, error)
