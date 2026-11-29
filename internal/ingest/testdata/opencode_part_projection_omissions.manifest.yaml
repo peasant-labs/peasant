@@ -1,0 +1,6 @@
+requiredNames:
+  - type-column-mismatch
+  - unsupported-part-type
+  - invalid-json
+  - missing-data-type
+  - malformed-content

@@ -152,10 +152,18 @@ func drainHeap(h *sessionSizeHeap) []sessionSize {
 
 // workerResult is the output of a single processSession call.
 type workerResult struct {
+	// transcriptKept reports that the install left the installed transcript in
+	// place because its bytes equal the candidate's. The mirror then keeps the
+	// index input proof, which names those bytes.
+	transcriptKept        bool
 	commitCaptureComplete bool
-	capturedSource        *captureFileSystem
-	cwdProvenance         CWDProvenanceKind
-	eventSeq              int64
+	// savedPairExisted reports that this run found the pair already installed,
+	// so the mirror must not label the session first-stored even when the row is
+	// absent (a rebuild, a reindex, or a forced re-process).
+	savedPairExisted bool
+	capturedSource   *captureFileSystem
+	cwdProvenance    CWDProvenanceKind
+	eventSeq         int64
 	// acquiredEventSeq is the OpenCode change cursor a materialization actually
 	// observed for this session; nil preserves the stored cursor. origin is the
 	// session origin an adapter mined; nil preserves the stored verdict. The
@@ -173,6 +181,11 @@ type workerResult struct {
 	// this run committed a pair, so the mirror and the published flag stay
 	// false for a fallback that only reuses stored input.
 	retainedMetadataJSON []byte
+	// managedGenerationRefresh marks a pair this run refreshed on the
+	// adapter-behind / adapter-stamp-absent stored-metadata lane for a managed
+	// generation. The index stage may settle it through the unchanged proof
+	// instead of parsing the transcript.
+	managedGenerationRefresh bool
 	// transcriptData holds the already-read bytes for the in-memory index path.
 	// Nil on error or skip.
 	//

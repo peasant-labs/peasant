@@ -26,6 +26,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/metrics"
 	"github.com/peasant-labs/peasant/internal/selectionfilter"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/tui/ingestprogress"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
 	"github.com/spf13/cobra"
 )
@@ -199,7 +200,7 @@ func registerHarvestFlags(cmd *cobra.Command, flags *harvestFlags, mode harvestM
 	// Detect-commits flag (relevant for index and all modes).
 	if mode != harvestLogsOnly {
 		cmd.Flags().BoolVar(&flags.detectCommits, "detect-commits", true, "Detect and store git commits linked to each session")
-		cmd.Flags().BoolVar(&flags.profileIndex, "profile-index", false, "Print INDEX parse/write timing diagnostics")
+		cmd.Flags().BoolVar(&flags.profileIndex, "profile-index", false, "Print the run's timing profile (it is stored after every run either way)")
 	}
 	// The unchanged-session commit refresh is a harvest-run behavior. logs has
 	// no store to write, and index does not take this path, so neither accepts
@@ -389,10 +390,10 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 	// For index-only mode, use the existing Reindex code path.
 	reindex := mode == harvestIndexOnly
 
-	var indexProfiler *ingest.IndexProfiler
-	if flags.profileIndex {
-		indexProfiler = &ingest.IndexProfiler{}
-	}
+	// The profiler is always on: the pipeline stores its stage totals with the
+	// run's audit row. --profile-index decides whether it is also printed, and
+	// only then adds the per-annotation-result breakdown the printout shows.
+	indexProfiler := &ingest.IndexProfiler{AnnotationResultDetail: flags.profileIndex}
 
 	pipelineCfg := ingest.PipelineConfig{
 		Sources:            sources,
@@ -495,6 +496,20 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 		}
 	}
 
+	// Upgrade a store that is behind BEFORE the renderer mounts. The upgrade
+	// prints its plan, may ask a question, and reports its steps on the
+	// terminal; a mounted renderer redraws over all three, so the prompt could
+	// be erased while a person is answering it. Here the terminal is not owned
+	// yet, so the upgrade uses its normal terminal flow. The store open below
+	// then finds a current store, and it refuses to write anything if it does
+	// not (storeUpgradeProgressMounted).
+	if !skipDB && !flags.dryRun {
+		dbPath := string(defaults.ResolveDBFilePathWith(dataDirOverride(cmd)))
+		if err := ensureStoreCurrent(cmd, dbPath, storeEntryModeFor(cmd)); err != nil {
+			return fmt.Errorf("open analytics store: %w", err)
+		}
+	}
+
 	// Build and start the progress renderer before the store opens, so the
 	// one-time upgrade pass and the store open are visible as stage activity
 	// rather than a frozen terminal. The renderer reads progState; every stage,
@@ -512,6 +527,16 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 		restoreLogger = func() { slog.SetDefault(slog.New(orig)) }
 	}
 	stopProgress := func() {
+		// Early store/rebuild failures return before executeHarvest can finish
+		// the renderer. Join it here too, so the command's error is printed
+		// only after the terminal is released. Finish is idempotent when the
+		// pipeline already supplied its own final outcome.
+		outcome := ingestprogress.FinalFailed
+		if ctx.Err() != nil {
+			outcome = ingestprogress.FinalCanceled
+		}
+		renderer.Finish(ingestprogress.FinalMsg{At: time.Now(), Snapshot: progState.Snapshot(), Outcome: outcome})
+		renderer.Wait()
 		renderer.Clear()
 		if restoreLogger != nil {
 			restoreLogger()
@@ -534,7 +559,7 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 	// place an already-stored session on the branch the setup tree lists it under.
 	var storedSessions ingest.KnownSessionIndex
 	if !skipDB {
-		db, err := openRunStore(cmd, flags.dryRun, string(resolvedOutput), cfg.Write)
+		db, err := openRunStore(cmd, flags.dryRun, string(resolvedOutput), cfg.Write, storeUpgradeProgressMounted)
 		if err != nil {
 			return fmt.Errorf("open analytics store: %w", err)
 		}
@@ -544,11 +569,17 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 		// keeps the state crash-safe. Skipped on dry runs, which must not
 		// write.
 		if !flags.dryRun {
-			if _, err := db.EnsureSearchIndexHealthy(ctx); err != nil {
+			// A flagged index is rebuilt before any harvest work. The rebuild
+			// reports through the same upgrade step events as the explicit
+			// upgrade. The renderer inserts these lines above its live block,
+			// or writes plain lines directly when no terminal is mounted.
+			searchPrinter := newStoreUpgradeLinePrinter(renderer)
+			if _, err := db.EnsureSearchIndexHealthyWithProgress(ctx, searchPrinter.event); err != nil {
 				return fmt.Errorf("heal the flagged search index: %w", err)
 			}
 		}
 		storedSessions = loadKnownSessionsFrom(ctx, db)
+		pipelineCfg.Validator = db
 		pipelineOpts = append(pipelineOpts,
 			ingest.WithStore(db),
 			ingest.WithMetricsStore(db),
@@ -571,7 +602,28 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 		// (no tree), never when the database has rows.
 		if mode == harvestAll && !flags.dryRun {
 			if count, countErr := db.CountSessionsFiltered(ctx, store.SessionListFilter{}); countErr == nil && count == 0 && ingest.RetainedTreeHoldsSessions(fs, string(resolvedOutput)) {
-				fmt.Fprintln(cmd.ErrOrStderr(), "notice: The database is empty, but peasant-sync/ already holds saved sessions. Run `peasant harvest index --all` first to rebuild the database from them. A harvest now reads the harness sources again and overwrites the saved copies.")
+				fmt.Fprintln(renderer, "notice: The database is empty, but peasant-sync/ already holds saved sessions. Run `peasant harvest index --all` first to rebuild the database from them. A harvest now reads the harness sources again and overwrites the saved copies.")
+			}
+		}
+		// Automatic ownership follows the signed-in account. It is drawn from
+		// the same store the run writes, and it claims only what this run
+		// wrote at the end. A signed-out run and the logs-only path attach
+		// nothing; a dry run never reaches the claim.
+		if !flags.dryRun {
+			claimer, claimErr := automaticSessionClaimer(ctx, configDirOverride(cmd), db)
+			if claimErr != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: local ownership claim is off for this run: %v\n", claimErr)
+			} else if claimer != nil {
+				pipelineOpts = append(pipelineOpts, ingest.WithSessionClaimer(claimer))
+			}
+			// An installation that was already signed in never saw the sign-in
+			// prompt. On an interactive harvest, point it at `peasant user claim`
+			// once per local owner and account scope. `open` runs this harvest
+			// internally with muted writers, so it announces after its own run.
+			if cmd.Name() != openCommandName {
+				if noticeErr := announceUnclaimedClaimOnCommand(cmd, db, configDirOverride(cmd), stateDirOverride(cmd)); noticeErr != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: local ownership notice was not shown: %v\n", noticeErr)
+				}
 			}
 		}
 	}
@@ -615,7 +667,7 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 	return report(cmd, execution, harvestOutputOptions{
 		flags: flags, outputDir: string(resolvedOutput), configPath: configPath,
 		sources: sources, customPatternCount: customPatternCount,
-		selectionConflicts: selectionConflicts, indexProfiler: indexProfiler,
+		selectionConflicts: selectionConflicts, indexProfiler: indexProfiler, printIndexProfile: flags.profileIndex,
 		rebuildAll: reindex && flags.all,
 		upgrade:    upgradeResult,
 		scopeRun:   pipelineCfg.Scope != nil,
@@ -632,6 +684,7 @@ type harvestOutputOptions struct {
 	customPatternCount int
 	selectionConflicts *selectionfilter.ConflictRecorder
 	indexProfiler      *ingest.IndexProfiler
+	printIndexProfile  bool
 	// rebuildAll is set for `harvest index --all`: the run prints the
 	// not-restored summary line at the end.
 	rebuildAll bool
@@ -682,8 +735,8 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 	for _, diagnostic := range result.DiscoveryDiagnostics {
 		fmt.Fprintf(os.Stderr, "warning: %s discovery skipped %s: %s; %s\n", string(diagnostic.Provider), diagnostic.Location, diagnostic.Summary, diagnostic.Detail)
 	}
-	if options.indexProfiler != nil {
-		printIndexProfile(os.Stderr, options.indexProfiler.Snapshot())
+	if options.printIndexProfile && options.indexProfiler != nil {
+		printIndexProfile(cmd.ErrOrStderr(), options.indexProfiler.Snapshot())
 	}
 	if options.flags.jsonOutput {
 		if err := printJSON(cmd.OutOrStdout(), result); err != nil {
@@ -699,7 +752,7 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 		}
 		return nil
 	}
-	printSummary(cmd.OutOrStdout(), result, options.flags.verbose, options.flags.includeActive, options.outputDir, options.configPath, options.sources, options.customPatternCount)
+	printSummaryWithForecast(cmd.OutOrStdout(), result, options.flags.verbose, options.flags.includeActive, options.outputDir, options.configPath, options.sources, options.customPatternCount, options.flags.dryRun)
 	if remaining := result.Summary.ContentCaptureRemaining; remaining > 0 {
 		fmt.Fprintf(cmd.OutOrStdout(), "%d sessions do not have their full text stored yet. The next harvest continues this. Run `peasant harvest index` to finish it now.\n", remaining)
 	}
@@ -1060,10 +1113,8 @@ func runVerify(cmd *cobra.Command, verbose, content, repair bool) error {
 	// Verify only reads: use read-only mode when the data directory is unwritable.
 	db, err := openReadOnlyIfUnwritable(cmd)
 	if err == nil && db == nil {
-		// The writable fallback opens for migration: a non-interactive
-		// caller never runs migration v76's whole-index rebuild invisibly.
-		if gateErr := refuseStaleSearchIndex(dbPath); gateErr != nil {
-			return gateErr
+		if upgradeErr := ensureStoreCurrent(cmd, dbPath, storeEntryModeFor(cmd)); upgradeErr != nil {
+			return upgradeErr
 		}
 		db, err = store.Open(dbPath)
 	}
@@ -1396,6 +1447,7 @@ func parseSinceDuration(s string) (time.Time, error) {
 // SessionResult.Error (type error) does not serialize; we convert it to a string.
 type jsonPipelineResult struct {
 	Summary              ingest.PipelineSummary       `json:"summary"`
+	CensusStored         bool                         `json:"census_stored"`
 	Sessions             []jsonSessionResult          `json:"sessions"`
 	Duration             string                       `json:"duration"`
 	IndexLog             []ingest.IndexLogEntry       `json:"indexLog,omitempty"`
@@ -1420,6 +1472,7 @@ type jsonSessionResult struct {
 func printJSON(w io.Writer, result *ingest.PipelineResult) error {
 	out := jsonPipelineResult{
 		Summary:              result.Summary,
+		CensusStored:         result.CensusStored,
 		Duration:             result.Duration.Round(100 * time.Millisecond).String(),
 		IndexLog:             result.IndexLog,
 		IndexCoverage:        result.IndexCoverage,
@@ -1467,6 +1520,10 @@ func printRecordKindsReport(w io.Writer, refused []ingest.RecordKindRefusalCount
 // Default (no --verbose): path header + summary line + changed/error rows with provider and output path.
 // --verbose: same rows but visible subagents are expanded underneath their parent instead of collapsed.
 func printSummary(w io.Writer, result *ingest.PipelineResult, verbose bool, includeActive bool, outputDir string, configPath string, sources map[defaults.Harness]ingest.SourceConfig, customPatternCount int) {
+	printSummaryWithForecast(w, result, verbose, includeActive, outputDir, configPath, sources, customPatternCount, false)
+}
+
+func printSummaryWithForecast(w io.Writer, result *ingest.PipelineResult, verbose bool, includeActive bool, outputDir string, configPath string, sources map[defaults.Harness]ingest.SourceConfig, customPatternCount int, forecast bool) {
 	// Path header.
 	fmt.Fprintf(w, "Output:  %s\n", outputDir)
 	if configPath != "" {
@@ -1508,6 +1565,22 @@ func printSummary(w io.Writer, result *ingest.PipelineResult, verbose bool, incl
 	fmt.Fprintf(w, "   - %-5d errors\n", s.Errors)
 	fmt.Fprintf(w, "   - %-5d active %s\n", s.Active, activeLabel)
 	fmt.Fprintf(w, "duration: %s\n", result.Duration.Round(100*time.Millisecond))
+	var census *ingest.RefreshCensus
+	if result.CensusStored || forecast {
+		census = result.Census
+	}
+	if forecast && census != nil && census.Sessions() > 0 {
+		fmt.Fprintln(w, "forecast (not stored; indexed bytes are not yet measured):")
+	}
+	if forecast && result.CensusForecastNeedsReindexRouting {
+		fmt.Fprintln(w, "refresh census unavailable: reindex dry-run stops before source routing and index decisions assign refresh reasons; run without --dry-run to record the actual census")
+	} else if forecast && census != nil && census.Sessions() == 0 {
+		fmt.Fprintln(w, "refresh census: 0 sessions (forecast)")
+	} else {
+		for _, line := range ingest.CensusLines(census) {
+			fmt.Fprintln(w, line)
+		}
+	}
 	// The index line is printed whenever there is anything to say, INCLUDING when
 	// nothing was indexed because indexing failed.
 	//
