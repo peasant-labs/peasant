@@ -689,8 +689,9 @@ func WithIndexLogger(l IndexLogger) PipelineOption {
 	return func(p *Pipeline) { p.indexLogger = l }
 }
 
-// WithSlogLogger injects a structured logger for pipeline diagnostics and
-// warnings. When unset, the pipeline uses slog.Default().
+// WithSlogLogger injects the structured logger used by stored-content
+// recovery and the harvest-start content sweep. Every other pipeline log line
+// still goes to slog.Default(). When unset, these use slog.Default() as well.
 func WithSlogLogger(l *slog.Logger) PipelineOption {
 	return func(p *Pipeline) { p.slogLogger = l }
 }
