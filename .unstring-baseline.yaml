@@ -46,7 +46,7 @@ rules:
     web/scripts/visual/inspect-feedback-shoot.mjs: 2
     web/scripts/visual/peasant-shoot.mjs: 2
     web/scripts/visual/probe-peasant.mjs: 1
-    web/scripts/visual/publish-states-shoot.mjs: 14
+    web/scripts/visual/publish-states-shoot.mjs: 13
     web/scripts/visual/root-page-visual.mjs: 18
     web/scripts/visual/search-share-visual.mjs: 11
     web/scripts/visual/shell-chrome-manifest.mjs: 3
@@ -135,7 +135,7 @@ rules:
     web/src/contexts/__tests__/PublishContext.test.tsx: 1
     web/src/contexts/__tests__/WebSocketContext.test.tsx: 16
     web/src/hooks/useHomeSessions.ts: 1
-    web/src/hooks/useTheme.ts: 2
+    web/src/hooks/useTheme.ts: 1
     web/src/lib/api/discovery.ts: 1
     web/src/lib/api/grouped.test.ts: 9
     web/src/lib/api/map.test.ts: 18
@@ -682,7 +682,6 @@ rules:
     internal/metrics/compute_v3_test.go: 1
     internal/metrics/tool_carriers_test.go: 2
     internal/mock/sessions.go: 14
-    internal/moduleboundary/redaction_boundary_test.go: 1
     internal/onboarding/commit_test.go: 2
     internal/onboarding/conditions.go: 1
     internal/onboarding/consent_parity_test.go: 1
@@ -1135,7 +1134,7 @@ rules:
     cmd/peasant/cmd_harvest_scope_test.go: 1
     cmd/peasant/cmd_memory.go: 1
     cmd/peasant/cmd_migrate.go: 6
-    cmd/peasant/cmd_open_test.go: 2
+    cmd/peasant/cmd_open_test.go: 1
     cmd/peasant/cmd_prune.go: 4
     cmd/peasant/cmd_push_prompt_requests_test.go: 2
     cmd/peasant/cmd_push_selected_sessions_test.go: 1

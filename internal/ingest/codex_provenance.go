@@ -778,6 +778,8 @@ func (c *codexBlockClassifier) classifyNode(node CodexCapturedNode) error {
 		c.classifyToolUse(node, payload, metadata)
 	case "function_call_output", "custom_tool_call_output":
 		c.classifyToolResult(node, payload, metadata)
+	case "compacted_summary":
+		c.classifyCompactedSummary(node, metadata)
 	default:
 		c.classifyUnlistedNative(node, payload, metadata)
 	}
@@ -1480,6 +1482,70 @@ func (c *codexBlockClassifier) classifyToolResult(node CodexCapturedNode, payloa
 // table does not name. Content and the valid source role survive with
 // unknown provenance: no text-derived repair, no invented authorship, and no
 // count or title contribution.
+type codexCompactionExtraJSON struct {
+	KeptMessageCount int `json:"kept_message_count"`
+}
+
+func (c *codexBlockClassifier) classifyCompactedSummary(node CodexCapturedNode, metadata codexEnvelopeMetadata) {
+	var payload struct {
+		Message            string          `json:"message"`
+		Summary            string          `json:"summary"`
+		ReplacementHistory json.RawMessage `json:"replacement_history"`
+	}
+	_ = json.Unmarshal(node.Payload, &payload)
+
+	ownership := ownershipOf(node, metadata)
+	partType := CodexTypeCompacted
+	rawLen := int(node.ByteEndExclusive - node.ByteStart)
+	summaryText := firstNonEmpty(payload.Message, payload.Summary)
+
+	var content string
+	var provenance *schema.ContentProvenance
+	if summaryText == "" {
+		content = codexControlPreview(CodexTypeCompacted, nil)
+		provenance = &schema.ContentProvenance{
+			Origin:        schema.ContentOriginSystemControl,
+			Actor:         schema.ActorOriginHarness,
+			Delivery:      schema.DeliveryOriginSystemLifecycle,
+			Ownership:     ownership,
+			Evidence:      schema.EvidenceNativeTyped,
+			InputModality: schema.InputModalityNone,
+		}
+	} else {
+		content = summaryText
+		provenance = &schema.ContentProvenance{
+			Origin:        schema.ContentOriginGeneratedSummary,
+			Actor:         schema.ActorOriginHarness,
+			Delivery:      schema.DeliveryOriginSystemLifecycle,
+			Ownership:     ownership,
+			Evidence:      schema.EvidenceNativeTyped,
+			InputModality: schema.InputModalityText,
+		}
+	}
+
+	var extra string
+	if keptCount, present, malformed := codexArrayState(payload.ReplacementHistory); present && !malformed {
+		if encoded, err := json.Marshal(codexCompactionExtraJSON{KeptMessageCount: keptCount}); err == nil {
+			extra = string(encoded)
+		}
+	}
+
+	nativeKey := fmt.Sprintf("%s/b0", node.NativeKey)
+	c.emit(ClassifiedBlock{
+		NativeKey:     nativeKey,
+		Section:       sectionOf(ownership),
+		Uncertain:     ownership == schema.ContentOwnershipUncertain,
+		Role:          RoleSystem,
+		EntryType:     EntryTypeSystem,
+		PartType:      &partType,
+		Content:       content,
+		Extra:         extra,
+		RawByteLength: &rawLen,
+		Provenance:    provenance,
+	})
+	c.observeCarrier(provenance.Origin, nativeKey, ownership)
+}
+
 func (c *codexBlockClassifier) classifyUnlistedNative(node CodexCapturedNode, payload codexItemPayload, metadata codexEnvelopeMetadata) {
 	ownership := ownershipOf(node, metadata)
 	text := codexJoinBlockTexts(payload.Content)

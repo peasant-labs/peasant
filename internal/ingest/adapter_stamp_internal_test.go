@@ -150,6 +150,9 @@ func TestCapturedSourceSettlesOnlyWhenTheAdapterStampIsCurrent(t *testing.T) {
 						PublicationReadiness:    PublicationReady,
 						CaptureRevision:         fixture.CaptureRevision,
 						PublicationBound:        true,
+						// The stored capture came from the current SQLite
+						// representation the session below is discovered from.
+						TranscriptOrigin: TranscriptOriginOpenCodeCurrentSQLite,
 					}
 					if testCase.CaptureMissing {
 						location := pipeline.locationCache[sessionID]

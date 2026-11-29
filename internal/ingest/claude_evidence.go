@@ -127,8 +127,9 @@ func (e ClaudeTranscriptEvidence) Fresh(scope ClaudeEvidenceScope, info os.FileI
 // Version 4 re-mines cached rows whose NativeAgentValid was computed before
 // unmarked request-accounting records were admitted. Version 5 re-mines rows
 // whose structural proof was still a per-line record list, so discovery
-// rewrites them as the compact facts this build reads.
-const ClaudeIdentityProofVersion = 5
+// rewrites them as the compact facts this build reads. Version 6 re-mines rows
+// whose cached Title may have come from an isCompactSummary record.
+const ClaudeIdentityProofVersion = 6
 
 // ClaudeIdentityRecord retains only native structural coordinates, never message
 // text. Repeated session IDs describe the distribution and chain, not ownership.

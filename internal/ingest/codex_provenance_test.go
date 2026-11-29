@@ -60,9 +60,12 @@ type codexEntryFixture struct {
 	Ref              string                 `yaml:"ref"`
 	Role             string                 `yaml:"role"`
 	EntryType        string                 `yaml:"entryType"`
+	PartType         string                 `yaml:"partType"`
 	Depth            int                    `yaml:"depth"`
 	ParentIndex      *int                   `yaml:"parentIndex"`
 	Content          string                 `yaml:"content"`
+	ExtraContains    string                 `yaml:"extraContains"`
+	ExtraNotContains string                 `yaml:"extraNotContains"`
 	ToolInput        string                 `yaml:"toolInput"`
 	ToolOutput       string                 `yaml:"toolOutput"`
 	ToolCallID       string                 `yaml:"toolCallId"`
@@ -533,6 +536,19 @@ func codexAssertEntries(t *testing.T, label string, want []codexEntryFixture, go
 		if w.SubmissionRef != "" {
 			if g.Provenance == nil || string(g.Provenance.SubmissionRef) != w.SubmissionRef {
 				t.Errorf("%s submissionRef = %v, want %q", where, g.Provenance, w.SubmissionRef)
+			}
+		}
+		if w.PartType != "" && (g.PartType == nil || *g.PartType != w.PartType) {
+			t.Errorf("%s partType = %v, want %q", where, g.PartType, w.PartType)
+		}
+		if w.ExtraContains != "" {
+			if g.Extra == nil || !strings.Contains(*g.Extra, w.ExtraContains) {
+				t.Errorf("%s extra = %v, want it to contain %q", where, g.Extra, w.ExtraContains)
+			}
+		}
+		if w.ExtraNotContains != "" {
+			if g.Extra != nil && strings.Contains(*g.Extra, w.ExtraNotContains) {
+				t.Errorf("%s extra = %v, want it not to contain %q", where, *g.Extra, w.ExtraNotContains)
 			}
 		}
 		switch g.EntryType {

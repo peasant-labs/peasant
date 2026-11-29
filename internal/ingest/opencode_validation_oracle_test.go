@@ -39,6 +39,11 @@ const (
 	openCodeOracleDefaultRemote   = "https://example.invalid/synthetic/before.git"
 	openCodeOracleDefaultBranch   = "main"
 	openCodeOracleDefaultTracking = "origin/main"
+	openCodeOracleStartMs         = int64(1708344000000)
+	openCodeOracleMidMs           = int64(1708344000500)
+	openCodeOracleEndMs           = int64(1708344001000)
+	openCodeOraclePostMs          = int64(1708344002000)
+	openCodeOracleCommitDate      = "2024-02-19T12:00:00Z"
 )
 
 type openCodeOracleCase struct {
@@ -304,26 +309,26 @@ CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_i
 			fB = forkBoundary
 		}
 		exec(`INSERT INTO session_v2 (id, parent_id, time_created, time_updated, directory, title, agent, tokens_input, tokens_output, cost, version, slug, project_id, fork_session_id, fork_boundary)
-VALUES (?1, ?2, 1000, 2000, ?3, 'oracle session', 'build', 100, 50, 0.01, '1.0.0', 'oracle-session', ?4, ?5, ?6)`,
-			id, pID, repoDir, openCodeOracleProjectID, fID, fB)
+VALUES (?1, ?2, ?3, ?4, ?5, 'oracle session', 'build', 100, 50, 0.01, '1.0.0', 'oracle-session', ?6, ?7, ?8)`,
+			id, pID, openCodeOracleStartMs, openCodeOracleEndMs, repoDir, openCodeOracleProjectID, fID, fB)
 	}
 	insertMsg := func(id, sid, typ string, seq int64, data string) {
-		exec(`INSERT INTO session_message (id, session_id, type, time_created, time_updated, data, seq) VALUES (?1, ?2, ?3, 1000, 2000, ?4, ?5)`,
-			id, sid, typ, data, seq)
+		exec(`INSERT INTO session_message (id, session_id, type, time_created, time_updated, data, seq) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
+			id, sid, typ, openCodeOracleStartMs, openCodeOracleEndMs, data, seq)
 	}
 
 	switch corpus {
 	case "ordinary":
 		insertSession(openCodeOracleOrdinaryID, "", "", "")
 		insertMsg("msg_ord_1", openCodeOracleOrdinaryID, "user", 0,
-			`{"id":"msg_ord_1","type":"user","text":"oracle user question","time":{"created":1000}}`)
+			fmt.Sprintf(`{"id":"msg_ord_1","type":"user","text":"oracle user question","time":{"created":%d}}`, openCodeOracleStartMs))
 		insertMsg("msg_ord_2", openCodeOracleOrdinaryID, "assistant", 1,
-			`{"id":"msg_ord_2","type":"assistant","agent":"build","model":{"id":"synthetic-model","providerID":"synthetic-provider"},"content":[{"type":"text","text":"oracle assistant answer"}],"rawFinish":"stop","time":{"created":1000,"completed":2000,"streamed":2000}}`)
+			fmt.Sprintf(`{"id":"msg_ord_2","type":"assistant","agent":"build","model":{"id":"synthetic-model","providerID":"synthetic-provider"},"content":[{"type":"text","text":"oracle assistant answer; git commit -m \"oracle commit\""}],"rawFinish":"stop","time":{"created":%d,"completed":%d,"streamed":%d}}`, openCodeOracleStartMs, openCodeOracleEndMs, openCodeOracleEndMs))
 	case "fork", "subagent-fork":
 		insertSession(openCodeOracleForkParentID, "", "", "")
 		for i, id := range []string{"msg_fp_1", "msg_fp_2", "msg_fp_3"} {
 			insertMsg(id, openCodeOracleForkParentID, "user", int64(i),
-				fmt.Sprintf(`{"id":%q,"type":"user","text":"parent question %d","time":{"created":1000}}`, id, i+1))
+				fmt.Sprintf(`{"id":%q,"type":"user","text":"parent question %d","time":{"created":%d}}`, id, i+1, openCodeOracleStartMs))
 		}
 		childID := openCodeOracleForkChildID
 		parentID := ""
@@ -334,16 +339,41 @@ VALUES (?1, ?2, 1000, 2000, ?3, 'oracle session', 'build', 100, 50, 0.01, '1.0.0
 		insertSession(childID, parentID, openCodeOracleForkParentID, `{"type":"through","messageID":"msg_fp_2"}`)
 		for i, id := range []string{"msg_cp_1", "msg_cp_2"} {
 			insertMsg(id, childID, "user", int64(i),
-				fmt.Sprintf(`{"id":%q,"type":"user","text":"parent question %d","time":{"created":1000}}`, id, i+1))
+				fmt.Sprintf(`{"id":%q,"type":"user","text":"parent question %d","time":{"created":%d}}`, id, i+1, openCodeOracleStartMs))
 		}
 		insertMsg("msg_co_1", childID, "assistant", 2,
-			`{"id":"msg_co_1","type":"assistant","agent":"build","model":{"id":"synthetic-model","providerID":"synthetic-provider"},"content":[{"type":"text","text":"child answer"}],"rawFinish":"stop","time":{"created":1500,"completed":2000,"streamed":2000}}`)
+			fmt.Sprintf(`{"id":"msg_co_1","type":"assistant","agent":"build","model":{"id":"synthetic-model","providerID":"synthetic-provider"},"content":[{"type":"text","text":"child answer"}],"rawFinish":"stop","time":{"created":%d,"completed":%d,"streamed":%d}}`, openCodeOracleMidMs, openCodeOracleEndMs, openCodeOracleEndMs))
 	default:
 		t.Fatalf("unknown oracle corpus %q", corpus)
 	}
 }
 
-func buildOpenCodeGoldenSeed(t *testing.T, root, corpus string) openCodeGoldenSeed {
+func seedOpenCodeOracleGitRepo(t *testing.T, repoDir string, commitDate string) {
+	t.Helper()
+	mustGitCmd(t, repoDir, "git", "init", "-q", "-b", "main")
+	mustGitCmd(t, repoDir, "git", "config", "user.email", testutil.TestEmail)
+	mustGitCmd(t, repoDir, "git", "config", "user.name", "Test User")
+	mustGitCmd(t, repoDir, "git", "config", "commit.gpgsign", "false")
+	commit := func(message, content, date string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repoDir, "work.txt"), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mustGitCmd(t, repoDir, "git", "add", "work.txt")
+		mustGitCmdEnv(t, repoDir, []string{
+			"GIT_AUTHOR_DATE=" + date,
+			"GIT_COMMITTER_DATE=" + date,
+			"GIT_AUTHOR_EMAIL=" + testutil.TestEmail,
+			"GIT_COMMITTER_EMAIL=" + testutil.TestEmail,
+		}, "git", "commit", "-q", "-m", message)
+	}
+	// ExecGitDiffAnalyzer passes --diff-filter=M, so the window commit must
+	// modify a tracked file rather than being the initial add.
+	commit("base", "base\n", "2024-02-01T12:00:00Z")
+	commit("oracle commit", "oracle commit\n", commitDate)
+}
+
+func buildOpenCodeGoldenSeed(t *testing.T, root, corpus string, seedGitRepo bool) openCodeGoldenSeed {
 	t.Helper()
 	dir := filepath.Join(root, corpus)
 	repoDir := filepath.Join(dir, "repo")
@@ -354,6 +384,9 @@ func buildOpenCodeGoldenSeed(t *testing.T, root, corpus string) openCodeGoldenSe
 	mustMkdir(t, peasantDBDir)
 	mustMkdir(t, managedDir)
 
+	if seedGitRepo {
+		seedOpenCodeOracleGitRepo(t, repoDir, openCodeOracleCommitDate)
+	}
 	createOpenCodeOracleNativeDB(t, nativeDBPath, repoDir, corpus)
 
 	db := openManagedRefreshPipelineStore(t, filepath.Join(peasantDBDir, "peasant.db"), managedDir)
@@ -603,13 +636,13 @@ func applyOpenCodeInventoryMutation(
 		}
 		git.tracking = tracking
 		return nil, nil
+	case "Git.Commits":
+		return ingest.NewExecGitDiffAnalyzer(), nil
 	// Post-extraction boundary for fields OpenCodeAdapter does not independently
 	// vary, single-leaf Redaction.* fields, or fields that would trigger
 	// relocation / re-materialization in processNativeSessionWithMeta.
 	// ThinkingLevelRaw and ThinkingLevelHistory are never filled at session
-	// level by the adapter, and commit detection filters an injected analyzer's
-	// commits by the session window and the user's email, so these leaves are
-	// mutated here as well.
+	// level by the adapter, so these leaves are mutated here as well.
 	default:
 		// This runs on a pipeline parser goroutine: t.Fatal there would end
 		// the worker before it reports its batch and hang the run.
@@ -657,7 +690,7 @@ func applyOpenCodeOracleCaseMutation(
 	case "append-message":
 		postExtractSeam = func() {
 			execNativeOpenCodeSQL(t, fork.nativeDBPath,
-				`INSERT INTO session_message (id, session_id, type, time_created, time_updated, data, seq) VALUES ('msg_appended_after_extract', ?1, 'user', 3000, 3000, '{"id":"msg_appended_after_extract","type":"user","text":"appended after extract","time":{"created":3000}}', 2)`,
+				fmt.Sprintf(`INSERT INTO session_message (id, session_id, type, time_created, time_updated, data, seq) VALUES ('msg_appended_after_extract', ?1, 'user', %d, %d, '{"id":"msg_appended_after_extract","type":"user","text":"appended after extract","time":{"created":%d}}', 2)`, openCodeOraclePostMs, openCodeOraclePostMs, openCodeOraclePostMs),
 				openCodeOracleOrdinaryID)
 		}
 	case "remove-db":
@@ -669,7 +702,7 @@ func applyOpenCodeOracleCaseMutation(
 	case "append-incomplete-message":
 		postExtractSeam = func() {
 			execNativeOpenCodeSQL(t, fork.nativeDBPath,
-				`INSERT INTO session_message (id, session_id, type, time_created, time_updated, data, seq) VALUES ('msg_incomplete_after_extract', ?1, 'assistant', 3000, 3000, '{"id":"msg_incomplete_after_extract","type":"assistant","agent":"build","model":{"id":"synthetic-model","providerID":"synthetic-provider"},"content":[{"type":"tool","id":"call_inc_stream","name":"read","state":{"status":"streaming","input":"partial"},"time":{"created":3000}}],"time":{"created":3000}}', 2)`,
+				fmt.Sprintf(`INSERT INTO session_message (id, session_id, type, time_created, time_updated, data, seq) VALUES ('msg_incomplete_after_extract', ?1, 'assistant', %d, %d, '{"id":"msg_incomplete_after_extract","type":"assistant","agent":"build","model":{"id":"synthetic-model","providerID":"synthetic-provider"},"content":[{"type":"tool","id":"call_inc_stream","name":"read","state":{"status":"streaming","input":"partial"},"time":{"created":%d}}],"time":{"created":%d}}', 2)`, openCodeOraclePostMs, openCodeOraclePostMs, openCodeOraclePostMs, openCodeOraclePostMs),
 				openCodeOracleOrdinaryID)
 		}
 	default:
@@ -757,7 +790,8 @@ func openCodeOracleGenerationStats(t *testing.T, db *store.Store) map[string]str
 func runOpenCodeOracleCase(t *testing.T, c openCodeOracleCase) oracleObservation {
 	t.Helper()
 	corpus := openCodeOracleCorpus(c.Corpus)
-	seed := buildOpenCodeGoldenSeed(t, t.TempDir(), corpus)
+	seedGitRepo := c.inventory != nil && c.inventory.Field == "Git.Commits"
+	seed := buildOpenCodeGoldenSeed(t, t.TempDir(), corpus, seedGitRepo)
 
 	// Fork V: validator + settle/reference enabled.
 	vFork := openOpenCodeOracleFork(t, seed)
@@ -811,7 +845,7 @@ func runOpenCodeOracleCase(t *testing.T, c openCodeOracleCase) oracleObservation
 	}
 
 	// Fork P: plain parse (DisableRefreshSkips = true).
-	pFork := openOpenCodeOracleFork(t, buildOpenCodeGoldenSeed(t, t.TempDir(), corpus))
+	pFork := openOpenCodeOracleFork(t, buildOpenCodeGoldenSeed(t, t.TempDir(), corpus, seedGitRepo))
 	pGit := &openCodeOracleGitResolver{
 		remote:   openCodeOracleDefaultRemote,
 		branch:   openCodeOracleDefaultBranch,

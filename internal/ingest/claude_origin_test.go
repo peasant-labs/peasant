@@ -43,6 +43,7 @@ var requiredClaudeOriginCaseNames = []string{
 	"the_same_command_wrapper_without_the_leading_caveat",
 	"a_command_wrapper_is_never_read_past",
 	"a_longer_wrapper_name_is_not_the_injected_one",
+	"a_compact_summary_is_skipped_for_first_user_text",
 }
 
 type claudeOriginFixture struct {
