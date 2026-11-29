@@ -54,7 +54,7 @@ cases:
 
   - name: open-logger-mute-slog-default
     file: cmd/peasant/cmd_open_test.go
-    line: 392
+    line: 419
     test: TestOpenMutesAndRestoresTheDefaultLoggers
     hazard: slog.SetDefault
 
