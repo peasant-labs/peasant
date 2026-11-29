@@ -245,6 +245,9 @@ func walkForbiddenImports(root string, forbidden []string) error {
 			if entry.Name() == ".git" || entry.Name() == "vendor" || entry.Name() == "testdata" {
 				return filepath.SkipDir
 			}
+			if path != root && testutil.GoToolIgnoresDir(entry.Name()) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if filepath.Ext(path) != ".go" {

@@ -66,6 +66,12 @@ func TestDeprecatedStatsColumnsGuarded(t *testing.T) {
 			case ".git", "vendor", "third_party", "testdata", "web", "node_modules", ".beads":
 				return filepath.SkipDir
 			}
+			// The go tool ignores directories that start with "." or "_", so
+			// no production package lives there. Other tests create and remove
+			// temporary package copies under such names while this walk runs.
+			if path != root && (strings.HasPrefix(info.Name(), ".") || strings.HasPrefix(info.Name(), "_")) {
+				return filepath.SkipDir
+			}
 			// A nested checkout (a linked worktree or a submodule) carries its
 			// own copy of the module; scanning it reports the same files twice
 			// and reads stale branches. Skip any directory that is itself a

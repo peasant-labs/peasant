@@ -1,4 +1,4 @@
-expected_village_ref: d3f48576865153f1f888d50f205c4828c9dd8288
+expected_village_ref: 021d64ed9ca17b315b7bfdd9721fcc615d342a41
 queue_adoption:
   required_gate_jobs:
     - changes

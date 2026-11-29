@@ -62,6 +62,8 @@ nonCorpusDocuments:
     reason: history projection test fixture
   - path: internal/ingest/testdata/opencode_index_completion.yaml
     reason: index completion test fixture
+  - path: internal/ingest/testdata/opencode_legacy_stale_index.yaml
+    reason: real-store pipeline test cases for legacy OpenCode stale-index selection and refresh settling
   - path: internal/ingest/testdata/opencode_managed_refresh_routes.yaml
     reason: real-store pipeline route test cases for OpenCode managed refresh
   - path: internal/ingest/testdata/opencode_metadata_half_mutations.yaml
@@ -92,12 +94,16 @@ nonCorpusDocuments:
     reason: session authority test fixture
   - path: internal/ingest/testdata/opencode_session_locator.yaml
     reason: session locator test fixture
+  - path: internal/ingest/testdata/opencode_running_session.yaml
+    reason: running session stored-content recovery test fixture
   - path: internal/ingest/testdata/opencode_session_parts.yaml
     reason: split session part row test fixture
   - path: internal/ingest/testdata/opencode_session_record_columns.yaml
     reason: session record columns test fixture
   - path: internal/ingest/testdata/opencode_slice_continuation.yaml
     reason: slice continuation test fixture
+  - path: internal/ingest/testdata/opencode_v2_switch.yaml
+    reason: real-store temporal integration test fixture for OpenCode v1-to-v2 representation switch
   - path: internal/ingest/testdata/opencode_sqlite_current_reader.yaml
     reason: SQLite current reader test fixture
   - path: internal/ingest/testdata/opencode_sqlite_freshness.yaml

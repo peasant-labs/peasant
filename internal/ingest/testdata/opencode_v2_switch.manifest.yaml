@@ -1,0 +1,12 @@
+requiredNames:
+  - migrated-with-fingerprint
+  - migrated-without-fingerprint-managed
+  - migrated-without-fingerprint-baseline
+  - control-only-current-keeps-legacy
+  - unmigrated-v1-keeps-legacy
+  - unmigrated-v1-in-hybrid-database-keeps-legacy
+  - missing-content-capture-row
+  - legacy-origin-zero-certificate
+  - migrated-with-split-parts
+  - post-switch-ordinary-harvest-settles
+  - post-switch-metadata-bump-settles

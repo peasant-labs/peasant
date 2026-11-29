@@ -9,6 +9,9 @@
 # order. Every seeded harness must be a known value, so the store's CHECK
 # accepts the row.
 #
+# A session may name the index format it is stored at; recovery writes format 1
+# only, so a session stored at a newer format is not eligible.
+#
 # mutation names the change to the recovery query that turns the case red.
 cases:
   - name: recovery-walk-lists-a-harvestable-value
@@ -41,3 +44,16 @@ cases:
     limit: 1
     want: [a7a7a7a7-0004-4000-8000-000000000002]
     mutation: the exclusion is moved from the query to a filter after it, so the excluded row spends the page
+  - name: recovery-walk-excludes-a-newer-index-format
+    sessions:
+      - id: a7a7a7a7-0005-4000-8000-000000000001
+        harness: opencode
+        index_format: 2
+      - id: a7a7a7a7-0005-4000-8000-000000000002
+        harness: opencode
+        index_format: 1
+      - id: a7a7a7a7-0005-4000-8000-000000000003
+        harness: opencode
+    limit: 1
+    want: [a7a7a7a7-0005-4000-8000-000000000002]
+    mutation: the index-format exclusion is removed from the query, or moved to a filter after it, so the format-2 row spends the page
