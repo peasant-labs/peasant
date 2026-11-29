@@ -9,6 +9,7 @@ import {
   requireRecord,
   requireUniqueNames,
 } from '@/test/strictYaml';
+import { canSubmitFeedback } from '@/lib/feedback/stateMachine';
 import {
   ALL_CLIPBOARD_OUTCOMES,
   ALL_FEEDBACK_KINDS,
@@ -18,7 +19,6 @@ import {
   FeedbackStep,
   MaskMode,
   type CaptureArtifact,
-  type FeedbackState,
   type PickedElementInfo,
 } from '@/lib/feedback/types';
 import {
@@ -31,6 +31,8 @@ import {
   downloadCaptureAriaLabel,
   removeCaptureAriaLabel,
   type ComposeFeedbackDialogProps,
+  type ComposeFeedbackViewProps,
+  type SubmittedFeedbackViewProps,
 } from './ComposeFeedbackDialog';
 
 const FIXTURE_PATH = 'src/components/feedback/testdata/compose_dialog_cases.yaml';
@@ -296,48 +298,68 @@ function makeCapture(
   };
 }
 
-function makeState(overrides: Partial<FeedbackState> = {}): FeedbackState {
+function makeComposeView(overrides: Partial<ComposeFeedbackViewProps> = {}): ComposeFeedbackViewProps {
   return {
-    step: FeedbackStep.Compose,
     kind: FeedbackKind.Problem,
-    attachElement: false,
-    attachPage: false,
-    pickedElements: [],
-    nextElementId: 1,
-    nextCaptureId: 1,
-    pendingCapture: null,
-    pickReturnStep: FeedbackStep.AttachOptions,
-    maskMode: MaskMode.Masked,
-    captures: [],
-    captureError: null,
     title: '',
-    submittedUrl: null,
-    clipboardOutcome: ClipboardOutcome.NotNeeded,
-    copiedCaptureId: null,
-    ...overrides,
-  };
-}
-
-function makeProps(overrides: Partial<ComposeFeedbackDialogProps> = {}): ComposeFeedbackDialogProps {
-  return {
-    open: true,
-    state: makeState(),
+    pickedElementCount: 0,
+    maskMode: MaskMode.Masked,
+    captureError: null,
+    canSubmit: canSubmitFeedback({ step: FeedbackStep.Compose }),
     issueBodyPreview:
       '# Bug Report\n\n## Problem Statement\n\n<!-- paste image -->\n\n<!-- what happened -->\n\n## User Requirements and Expectations\n\n<!-- what was the expected behaviour, bullet points. -->\n\n<!-- optional: what would ensure user satisfaction -->\n\n## System Information\n\n```text\npeasant version: 0.9.4\n```',
     issuePreviewUrl: 'https://github.com/peasant-labs/peasant/issues/new?template=in-app-problem.yml',
     truncated: false,
     onChangeKind: vi.fn(),
-    onUpdateDraft: vi.fn(),
+    onTitleChange: vi.fn(),
     onRemoveCapture: vi.fn(),
     onRequestUnmask: vi.fn(),
     onRemask: vi.fn(),
     onReopenPicker: vi.fn(),
     onBack: vi.fn(),
     onSubmit: vi.fn(),
-    onCopyCapture: vi.fn(),
-    onDownloadCapture: vi.fn(),
-    onClose: vi.fn(),
     ...overrides,
+  };
+}
+
+function makeComposeProps(
+  overrides: {
+    open?: boolean;
+    captures?: readonly CaptureArtifact[];
+    onClose?: () => void;
+    compose?: Partial<ComposeFeedbackViewProps>;
+  } = {},
+): Extract<ComposeFeedbackDialogProps, { step: typeof FeedbackStep.Compose }> {
+  return {
+    open: overrides.open ?? true,
+    step: FeedbackStep.Compose,
+    captures: overrides.captures ?? [],
+    onClose: overrides.onClose ?? vi.fn(),
+    compose: makeComposeView(overrides.compose),
+  };
+}
+
+function makeSubmittedProps(
+  overrides: {
+    open?: boolean;
+    captures?: readonly CaptureArtifact[];
+    onClose?: () => void;
+    submitted?: Partial<SubmittedFeedbackViewProps>;
+  } = {},
+): Extract<ComposeFeedbackDialogProps, { step: typeof FeedbackStep.Submitted }> {
+  return {
+    open: overrides.open ?? true,
+    step: FeedbackStep.Submitted,
+    captures: overrides.captures ?? [],
+    onClose: overrides.onClose ?? vi.fn(),
+    submitted: {
+      submittedUrl: null,
+      clipboardOutcome: ClipboardOutcome.NotNeeded,
+      copiedCaptureId: null,
+      onCopyCapture: vi.fn(),
+      onDownloadCapture: vi.fn(),
+      ...overrides.submitted,
+    },
   };
 }
 
@@ -364,39 +386,39 @@ describe('ComposeFeedbackDialog', () => {
 
   describe('submit gating', () => {
     it.each(FIXTURE.submitCases)('$name', (c) => {
-      const props = makeProps({
-        state: makeState({ step: c.step }),
+      const props = makeComposeProps({
+        compose: { canSubmit: canSubmitFeedback({ step: c.step }) },
       });
       render(<ComposeFeedbackDialog {...props} />);
       const button = screen.getByRole('button', { name: ComposeFeedbackLabels.OpenIssue });
       if (c.expectedEnabled) {
         expect(button).toBeEnabled();
         fireEvent.click(button);
-        expect(props.onSubmit).toHaveBeenCalledTimes(1);
+        expect(props.compose.onSubmit).toHaveBeenCalledTimes(1);
       } else {
         expect(button).toBeDisabled();
         fireEvent.click(button);
-        expect(props.onSubmit).not.toHaveBeenCalled();
+        expect(props.compose.onSubmit).not.toHaveBeenCalled();
       }
     });
   });
 
   describe('kind switching', () => {
     it.each(FIXTURE.kindCases)('$name', (c) => {
-      const props = makeProps({
-        state: makeState({ kind: c.initialKind }),
+      const props = makeComposeProps({
+        compose: { kind: c.initialKind },
       });
       render(<ComposeFeedbackDialog {...props} />);
       expect(screen.getByRole('dialog', { name: c.expectedTitle })).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: c.targetKind.label }));
-      expect(props.onChangeKind).toHaveBeenCalledWith(c.targetKind);
+      expect(props.compose.onChangeKind).toHaveBeenCalledWith(c.targetKind);
     });
   });
 
   describe('template preview', () => {
     it.each(FIXTURE.templatePreviewCases)('$name', (c) => {
-      const props = makeProps({
-        issueBodyPreview: c.bodyPreview,
+      const props = makeComposeProps({
+        compose: { issueBodyPreview: c.bodyPreview },
       });
       render(<ComposeFeedbackDialog {...props} />);
       expect(screen.getByText(c.instruction)).toBeInTheDocument();
@@ -421,13 +443,12 @@ describe('ComposeFeedbackDialog', () => {
   describe('submitted state', () => {
     it.each(FIXTURE.submittedOutcomeCases)('$name', (c) => {
       const captures = c.hasCapture ? [makeCapture(1, CaptureKind.Element, 1)] : [];
-      const props = makeProps({
-        state: makeState({
-          step: FeedbackStep.Submitted,
+      const props = makeSubmittedProps({
+        captures,
+        submitted: {
           clipboardOutcome: c.outcome,
           submittedUrl: c.submittedUrl,
-          captures,
-        }),
+        },
       });
       render(<ComposeFeedbackDialog {...props} />);
 
@@ -442,8 +463,8 @@ describe('ComposeFeedbackDialog', () => {
         const downloadBtn = screen.getByRole('button', { name: downloadCaptureAriaLabel(1, CaptureKind.Element.label) });
         fireEvent.click(copyBtn);
         fireEvent.click(downloadBtn);
-        expect(props.onCopyCapture).toHaveBeenCalledWith(1);
-        expect(props.onDownloadCapture).toHaveBeenCalledWith(1);
+        expect(props.submitted.onCopyCapture).toHaveBeenCalledWith(1);
+        expect(props.submitted.onDownloadCapture).toHaveBeenCalledWith(1);
       } else {
         expect(screen.queryByRole('button', { name: new RegExp(ComposeFeedbackLabels.CopyImage, 'i') })).toBeNull();
         expect(screen.queryByRole('button', { name: new RegExp(ComposeFeedbackLabels.Download, 'i') })).toBeNull();
@@ -460,28 +481,24 @@ describe('ComposeFeedbackDialog', () => {
       });
       const initialCopiedId = captures[c.initialCopiedIndex - 1].id;
       const targetCaptureId = captures[c.copyTargetIndex - 1].id;
+      const onCopyCapture = vi.fn();
 
-      const baseProps = makeProps({
-        state: makeState({
-          step: FeedbackStep.Compose,
-          captures,
-        }),
-      });
+      const baseProps = makeComposeProps({ captures });
       const { rerender } = render(<ComposeFeedbackDialog {...baseProps} />);
       expect(createObjectURLSpy).toHaveBeenCalledTimes(c.captureCount);
       expect(revokeObjectURLSpy).not.toHaveBeenCalled();
 
       rerender(
         <ComposeFeedbackDialog
-          {...makeProps({
-            ...baseProps,
-            state: makeState({
-              step: FeedbackStep.Submitted,
+          {...makeSubmittedProps({
+            captures,
+            onClose: baseProps.onClose,
+            submitted: {
               clipboardOutcome: ClipboardOutcome.Copied,
               submittedUrl: 'https://github.com/peasant-labs/peasant/issues/new?template=in-app-problem.yml',
-              captures,
               copiedCaptureId: initialCopiedId,
-            }),
+              onCopyCapture,
+            },
           })}
         />,
       );
@@ -502,19 +519,19 @@ describe('ComposeFeedbackDialog', () => {
       });
 
       fireEvent.click(screen.getByRole('button', { name: new RegExp(`^copy image ${c.copyTargetIndex}\\b`, 'i') }));
-      expect(baseProps.onCopyCapture).toHaveBeenCalledWith(targetCaptureId);
+      expect(onCopyCapture).toHaveBeenCalledWith(targetCaptureId);
 
       rerender(
         <ComposeFeedbackDialog
-          {...makeProps({
-            ...baseProps,
-            state: makeState({
-              step: FeedbackStep.Submitted,
+          {...makeSubmittedProps({
+            captures,
+            onClose: baseProps.onClose,
+            submitted: {
               clipboardOutcome: ClipboardOutcome.Copied,
               submittedUrl: 'https://github.com/peasant-labs/peasant/issues/new?template=in-app-problem.yml',
-              captures,
               copiedCaptureId: targetCaptureId,
-            }),
+              onCopyCapture,
+            },
           })}
         />,
       );
@@ -527,13 +544,10 @@ describe('ComposeFeedbackDialog', () => {
       // Closing the pane revokes every object URL.
       rerender(
         <ComposeFeedbackDialog
-          {...makeProps({
-            ...baseProps,
+          {...makeComposeProps({
             open: false,
-            state: makeState({
-              step: FeedbackStep.Closed,
-              captures: [],
-            }),
+            captures: [],
+            onClose: baseProps.onClose,
           })}
         />,
       );
@@ -544,8 +558,8 @@ describe('ComposeFeedbackDialog', () => {
   describe('pick limit gating', () => {
     it.each(FIXTURE.pickLimitCases)('$name', (c) => {
       const pickedElements = Array.from({ length: c.pickedCount }, (_, i) => makeElement(i + 1));
-      const props = makeProps({
-        state: makeState({ pickedElements }),
+      const props = makeComposeProps({
+        compose: { pickedElementCount: pickedElements.length },
       });
       render(<ComposeFeedbackDialog {...props} />);
 
@@ -556,52 +570,48 @@ describe('ComposeFeedbackDialog', () => {
       } else {
         expect(button).toBeEnabled();
         fireEvent.click(button);
-        expect(props.onReopenPicker).toHaveBeenCalledTimes(1);
+        expect(props.compose.onReopenPicker).toHaveBeenCalledTimes(1);
       }
     });
   });
 
   it('unmask-requires-warning-confirmation', () => {
-    const props = makeProps({
-      state: makeState({
-        maskMode: MaskMode.Masked,
-        captures: [makeCapture(1, CaptureKind.Element, 1, MaskMode.Masked)],
-      }),
+    const props = makeComposeProps({
+      captures: [makeCapture(1, CaptureKind.Element, 1, MaskMode.Masked)],
+      compose: { maskMode: MaskMode.Masked },
     });
     const { rerender } = render(<ComposeFeedbackDialog {...props} />);
 
     fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.UnmaskTranscript }));
-    expect(props.onRequestUnmask).not.toHaveBeenCalled();
+    expect(props.compose.onRequestUnmask).not.toHaveBeenCalled();
     expect(screen.getByText(ComposeFeedbackLabels.UnmaskWarning)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.KeepMasked }));
-    expect(props.onRequestUnmask).not.toHaveBeenCalled();
+    expect(props.compose.onRequestUnmask).not.toHaveBeenCalled();
     expect(screen.queryByText(ComposeFeedbackLabels.UnmaskWarning)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.UnmaskTranscript }));
     fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.ConfirmUnmask }));
-    expect(props.onRequestUnmask).toHaveBeenCalledTimes(1);
+    expect(props.compose.onRequestUnmask).toHaveBeenCalledTimes(1);
 
     rerender(
       <ComposeFeedbackDialog
-        {...makeProps({
+        {...makeComposeProps({
           ...props,
-          state: makeState({
-            maskMode: MaskMode.Unmasked,
-            captures: [makeCapture(2, CaptureKind.Element, 1, MaskMode.Unmasked)],
-          }),
+          captures: [makeCapture(2, CaptureKind.Element, 1, MaskMode.Unmasked)],
+          compose: { ...props.compose, maskMode: MaskMode.Unmasked },
         })}
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.MaskTranscript }));
-    expect(props.onRemask).toHaveBeenCalledTimes(1);
+    expect(props.compose.onRemask).toHaveBeenCalledTimes(1);
   });
 
   it('creates preview object URLs, numbers captures, and revokes URLs on capture change and unmount', () => {
     const firstCapture = makeCapture(10, CaptureKind.Element, 1);
     const secondCapture = makeCapture(11, CaptureKind.Page, null);
-    const props = makeProps({
-      state: makeState({ captures: [firstCapture] }),
+    const props = makeComposeProps({
+      captures: [firstCapture],
     });
 
     const { rerender, unmount } = render(<ComposeFeedbackDialog {...props} />);
@@ -617,13 +627,13 @@ describe('ComposeFeedbackDialog', () => {
     fireEvent.click(
       screen.getByRole('button', { name: removeCaptureAriaLabel(1, CaptureKind.Element.label) }),
     );
-    expect(props.onRemoveCapture).toHaveBeenCalledWith(10);
+    expect(props.compose.onRemoveCapture).toHaveBeenCalledWith(10);
 
     rerender(
       <ComposeFeedbackDialog
-        {...makeProps({
+        {...makeComposeProps({
           ...props,
-          state: makeState({ captures: [secondCapture] }),
+          captures: [secondCapture],
         })}
       />,
     );
@@ -641,13 +651,13 @@ describe('ComposeFeedbackDialog', () => {
     const el1 = makeElement(1);
     const el2 = makeElement(2);
     const captureError = 'SnapDOM timed out for page capture';
-    const props = makeProps({
-      state: makeState({
+    const props = makeComposeProps({
+      compose: {
         title: 'Initial title',
-        pickedElements: [el1, el2],
+        pickedElementCount: [el1, el2].length,
         captureError,
-      }),
-      truncated: true,
+        truncated: true,
+      },
     });
 
     render(<ComposeFeedbackDialog {...props} />);
@@ -656,12 +666,12 @@ describe('ComposeFeedbackDialog', () => {
     expect(screen.getByText(ComposeFeedbackLabels.TruncatedNotice)).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText(ComposeFeedbackLabels.Title), { target: { value: 'Updated title' } });
-    expect(props.onUpdateDraft).toHaveBeenCalledWith({ title: 'Updated title' });
+    expect(props.compose.onTitleChange).toHaveBeenCalledWith('Updated title');
 
     fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.PickAnotherElement }));
-    expect(props.onReopenPicker).toHaveBeenCalledTimes(1);
+    expect(props.compose.onReopenPicker).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.Back }));
-    expect(props.onBack).toHaveBeenCalledTimes(1);
+    expect(props.compose.onBack).toHaveBeenCalledTimes(1);
   });
 });

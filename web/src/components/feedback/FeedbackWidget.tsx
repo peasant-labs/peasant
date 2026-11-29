@@ -349,25 +349,49 @@ export function FeedbackWidget(): ReactElement | null {
         onCancel={handlePickCancel}
       />
 
-      <ComposeFeedbackDialog
-        open={composeOpen}
-        state={state}
-        issueBodyPreview={issuePreview?.body ?? ''}
-        issuePreviewUrl={issuePreview?.url ?? ''}
-        truncated={issuePreview?.truncated ?? false}
-        onChangeKind={(kind) => dispatch({ type: FeedbackEventType.ChangeKind, kind })}
-        onUpdateDraft={(patch) => dispatch({ type: FeedbackEventType.UpdateDraft, ...patch })}
-        onRemoveCapture={handleRemoveCapture}
-        onRequestUnmask={() => dispatch({ type: FeedbackEventType.SetMaskMode, maskMode: MaskMode.Unmasked })}
-        onRemask={() => dispatch({ type: FeedbackEventType.SetMaskMode, maskMode: MaskMode.Masked })}
-        onReopenPicker={() => dispatch({ type: FeedbackEventType.ReopenPicker })}
-        onBack={() => dispatch({ type: FeedbackEventType.BackToAttach })}
-        onSubmit={handleSubmit}
-        onCopyCapture={handleCopyCapture}
-        onDownloadCapture={handleDownloadCapture}
-        onClose={handleCloseAll}
-        returnFocusRef={launcherRef}
-      />
+      {state.step === FeedbackStep.Submitted ? (
+        <ComposeFeedbackDialog
+          open={composeOpen}
+          step={FeedbackStep.Submitted}
+          captures={state.captures}
+          onClose={handleCloseAll}
+          returnFocusRef={launcherRef}
+          submitted={{
+            submittedUrl: state.submittedUrl,
+            clipboardOutcome: state.clipboardOutcome,
+            copiedCaptureId: state.copiedCaptureId,
+            onCopyCapture: handleCopyCapture,
+            onDownloadCapture: handleDownloadCapture,
+          }}
+        />
+      ) : (
+        <ComposeFeedbackDialog
+          open={composeOpen}
+          step={FeedbackStep.Compose}
+          captures={state.captures}
+          onClose={handleCloseAll}
+          returnFocusRef={launcherRef}
+          compose={{
+            kind: state.kind,
+            title: state.title,
+            pickedElementCount: state.pickedElements.length,
+            maskMode: state.maskMode,
+            captureError: state.captureError,
+            canSubmit: canSubmitFeedback(state),
+            issueBodyPreview: issuePreview?.body ?? '',
+            issuePreviewUrl: issuePreview?.url ?? '',
+            truncated: issuePreview?.truncated ?? false,
+            onChangeKind: (kind) => dispatch({ type: FeedbackEventType.ChangeKind, kind }),
+            onTitleChange: (title) => dispatch({ type: FeedbackEventType.UpdateDraft, title }),
+            onRemoveCapture: handleRemoveCapture,
+            onRequestUnmask: () => dispatch({ type: FeedbackEventType.SetMaskMode, maskMode: MaskMode.Unmasked }),
+            onRemask: () => dispatch({ type: FeedbackEventType.SetMaskMode, maskMode: MaskMode.Masked }),
+            onReopenPicker: () => dispatch({ type: FeedbackEventType.ReopenPicker }),
+            onBack: () => dispatch({ type: FeedbackEventType.BackToAttach }),
+            onSubmit: handleSubmit,
+          }}
+        />
+      )}
     </div>
   );
 }

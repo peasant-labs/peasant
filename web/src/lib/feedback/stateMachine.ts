@@ -127,7 +127,7 @@ export function createInitialFeedbackState(): FeedbackState {
   };
 }
 
-export function canSubmitFeedback(state: FeedbackState): boolean {
+export function canSubmitFeedback(state: Pick<FeedbackState, 'step'>): boolean {
   return state.step === FeedbackStep.Compose;
 }
 
