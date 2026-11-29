@@ -185,3 +185,73 @@ func TestDecideRefreshAdapterMatrix(t *testing.T) {
 		})
 	}
 }
+
+//go:embed testdata/refresh_decision_representation_upgrade.yaml
+var refreshDecisionRepresentationUpgradeYAML []byte
+
+//go:embed testdata/refresh_decision_representation_upgrade.manifest.yaml
+var refreshDecisionRepresentationUpgradeManifestYAML []byte
+
+type refreshDecisionRepresentationUpgradeFixture struct {
+	Cases []struct {
+		Name                 string               `yaml:"name"`
+		Forced               bool                 `yaml:"forced"`
+		StoredRow            bool                 `yaml:"stored_row"`
+		PairMissing          bool                 `yaml:"pair_missing"`
+		IndexProofPresent    bool                 `yaml:"index_proof_present"`
+		PermanentRefusal     bool                 `yaml:"permanent_refusal"`
+		LatestAttemptSettled bool                 `yaml:"latest_attempt_settled"`
+		SourceClockMoved     bool                 `yaml:"source_clock_moved"`
+		SourceComparePending bool                 `yaml:"source_compare_pending"`
+		AdapterVersion       int                  `yaml:"adapter_version"`
+		AdapterTarget        int                  `yaml:"adapter_target"`
+		IndexerVersion       int                  `yaml:"indexer_version"`
+		IndexerTarget        int                  `yaml:"indexer_target"`
+		WantReason           ingest.RefreshReason `yaml:"want_reason"`
+		WantLane             ingest.RefreshLane   `yaml:"want_lane"`
+	} `yaml:"cases"`
+}
+
+func TestDecideRefreshRepresentationUpgradedPrecedence(t *testing.T) {
+	const fixtureName = "refresh decision representation upgrade"
+	var fixture refreshDecisionRepresentationUpgradeFixture
+	decoder := yaml.NewDecoder(strings.NewReader(string(refreshDecisionRepresentationUpgradeYAML)))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&fixture); err != nil {
+		t.Fatalf("decode %s fixture: %v", fixtureName, err)
+	}
+	manifest, err := testutil.DecodeRequiredNamesManifest(refreshDecisionRepresentationUpgradeManifestYAML, fixtureName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(fixture.Cases))
+	for _, c := range fixture.Cases {
+		names = append(names, c.Name)
+	}
+	if err := testutil.ValidateRequiredNames(manifest, names, fixtureName); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range fixture.Cases {
+		t.Run(c.Name, func(t *testing.T) {
+			got := ingest.DecideRefresh(ingest.RefreshEvidence{
+				Forced:                 c.Forced,
+				StoredRow:              c.StoredRow,
+				PairMissing:            c.PairMissing,
+				IndexProofPresent:      c.IndexProofPresent,
+				PermanentRefusal:       c.PermanentRefusal,
+				LatestAttemptSettled:   c.LatestAttemptSettled,
+				SourceClockMoved:       c.SourceClockMoved,
+				SourceComparePending:   c.SourceComparePending,
+				AdapterVersion:         c.AdapterVersion,
+				AdapterTarget:          c.AdapterTarget,
+				IndexerVersion:         c.IndexerVersion,
+				IndexerTarget:          c.IndexerTarget,
+				RepresentationUpgraded: true,
+			})
+			want := ingest.RefreshDecision{Reason: c.WantReason, Lane: c.WantLane}
+			if got != want {
+				t.Fatalf("DecideRefresh() = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
