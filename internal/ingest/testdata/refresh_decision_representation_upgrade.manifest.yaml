@@ -1,0 +1,11 @@
+requiredNames:
+  - wins-over-none
+  - wins-over-indexer-behind
+  - wins-over-adapter-behind
+  - wins-over-latest-attempt-settled
+  - wins-over-permanent-refusal
+  - wins-over-source-clock-moved
+  - wins-over-source-compare-pending
+  - yields-to-forced
+  - yields-to-new
+  - yields-to-pair-missing
