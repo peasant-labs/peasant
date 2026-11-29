@@ -55,7 +55,7 @@ cases:
     clear_fingerprint: false
     delete_capture_row: false
     force_origin_zero: false
-    third_harvest: none
+    third_harvest: ordinary
     expect_switched: false
     expect_origin: 1
     expect_index_version: 21

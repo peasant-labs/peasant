@@ -40,6 +40,8 @@ type harvesterStaleFixtures struct {
 			ID               ingest.SessionID `yaml:"id"`
 			Version          int              `yaml:"version"`
 			TranscriptOrigin int              `yaml:"transcript_origin"`
+			// NoCaptureRow stores the session without a session_content_captures row.
+			NoCaptureRow bool `yaml:"no_capture_row"`
 		} `yaml:"sessions"`
 		Expected []string `yaml:"expected"`
 	} `yaml:"managed_opencode_cases"`
@@ -66,7 +68,7 @@ func loadHarvesterStaleFixtures(t *testing.T) harvesterStaleFixtures {
 			}
 		}
 	}
-	for _, name := range []string{"bump_only_opencode", "baseline_preserves_current", "explicit_claude_scope", "no_registered_indexers", "refuse_older_parser", "preserve_equal_parser", "advance_current_parser", "legacy_sorts_ahead_of_current_at_21", "legacy_behind_baseline_selected"} {
+	for _, name := range []string{"bump_only_opencode", "baseline_preserves_current", "explicit_claude_scope", "no_registered_indexers", "refuse_older_parser", "preserve_equal_parser", "advance_current_parser", "legacy_sorts_ahead_of_current_at_21", "legacy_behind_baseline_selected", "unknown_origin_settles_at_baseline", "current_at_managed_target_settles"} {
 		if !names[name] {
 			t.Fatalf("missing required harvester store fixture %q", name)
 		}
@@ -163,6 +165,10 @@ func TestStore_ListStaleIndexSessions_ManagedOpenCodeOrigin(t *testing.T) {
 				}
 				if err := s.UpdateIndexState(ctx, session.ID, session.Version, 1700000001000); err != nil {
 					t.Fatal(err)
+				}
+				if session.NoCaptureRow {
+					byID[session.ID] = session.Name
+					continue
 				}
 				if err := sqlitex.ExecuteTransient(conn, `INSERT INTO session_content_captures(session_id, status, source_authority, transcript_origin, capture_format, entry_count, content_row_count, full_capture_sha256, captured_at_ms, publication_capture_revision) VALUES (?, 'complete', 'new_ingest', ?, 'full', 0, 0, ?, 1, 1)`, &sqlitex.ExecOptions{
 					Args: []any{string(session.ID), session.TranscriptOrigin, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
