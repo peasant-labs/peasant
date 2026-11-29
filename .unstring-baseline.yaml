@@ -135,7 +135,7 @@ rules:
     web/src/contexts/__tests__/PublishContext.test.tsx: 1
     web/src/contexts/__tests__/WebSocketContext.test.tsx: 16
     web/src/hooks/useHomeSessions.ts: 1
-    web/src/hooks/useTheme.ts: 2
+    web/src/hooks/useTheme.ts: 1
     web/src/lib/api/discovery.ts: 1
     web/src/lib/api/grouped.test.ts: 9
     web/src/lib/api/map.test.ts: 18
