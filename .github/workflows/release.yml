@@ -594,11 +594,10 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/release"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern checksums.txt --dir "${RUNNER_TEMP}/release" --clobber
-          # render-cask.sh needs bash 4 (mapfile); macOS ships bash 3.2. The
-          # script is fail-closed: a missing archive digest or a surviving
-          # placeholder exits non-zero before anything is installed.
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install bash
-          "$(brew --prefix bash)/bin/bash" homebrew-tap/scripts/render-cask.sh \
+          # render-cask.sh runs on macOS's bash 3.2. The script is fail-closed:
+          # a missing archive digest or a surviving placeholder exits non-zero
+          # before anything is installed.
+          bash homebrew-tap/scripts/render-cask.sh \
             "${TAG#v}" \
             "${RUNNER_TEMP}/release/checksums.txt" \
             homebrew-tap/templates/peasant.rb.tmpl \
