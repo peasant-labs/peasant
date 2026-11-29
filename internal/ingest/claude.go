@@ -130,9 +130,9 @@ type claudeJSONLLine struct {
 	// so discovery must not take a title from it either.
 	IsMeta           bool   `json:"isMeta"`
 	IsCompactSummary bool   `json:"isCompactSummary"`
-	AgentID   string `json:"agentId"`
-	UUID      string `json:"uuid"`
-	Timestamp string `json:"timestamp"`
+	AgentID          string `json:"agentId"`
+	UUID             string `json:"uuid"`
+	Timestamp        string `json:"timestamp"`
 	// Effort is the assistant line's top-level resolved effort. Attachment
 	// carries the nested attachment of an attachment record (the ultracode
 	// mode enter/exit evidence). ThinkingMetadata is the legacy per-line

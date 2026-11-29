@@ -441,9 +441,9 @@ type claudeIndexLine struct {
 	// shapes someone has already seen.
 	IsMeta           bool            `json:"isMeta"`
 	IsCompactSummary bool            `json:"isCompactSummary"`
-	Timestamp  json.RawMessage `json:"timestamp"`
-	StopReason string          `json:"stop_reason"`
-	Content    json.RawMessage `json:"content"` // Top-level content (system entries use this, not message.content)
+	Timestamp        json.RawMessage `json:"timestamp"`
+	StopReason       string          `json:"stop_reason"`
+	Content          json.RawMessage `json:"content"` // Top-level content (system entries use this, not message.content)
 	// Effort is the assistant line's resolved effort; Attachment carries the
 	// nested attachment of an attachment record (ultracode mode evidence).
 	// Both are decoded tolerantly by their helpers.
