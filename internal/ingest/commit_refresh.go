@@ -102,11 +102,22 @@ func (p *Pipeline) refreshOneUnchangedCommit(ctx context.Context, session Discov
 	if meta.Git.Remote != nil {
 		sessionRemote = *meta.Git.Remote
 	}
-	commits, _, diags := detectCommitsAcrossRepositories(
+	commits, adoptedRemote, diags := detectCommitsAcrossRepositories(
 		ctx, detector, p.git, repoPath, sessionRemote, meta.CWD,
 		time.UnixMilli(meta.Timestamp.Start), time.UnixMilli(meta.Timestamp.End),
 		transcriptPath,
 	)
+	if adoptedRemote != "" {
+		// Detection clears CommitInfo.Repository when it adopts a single
+		// repository for an empty-remote session, expecting the extraction
+		// path to write adoptedRemote to the session's metadata. Refresh does
+		// not rewrite session metadata, so keep the repository on each commit.
+		for i := range commits {
+			if commits[i].Repository == "" {
+				commits[i].Repository = adoptedRemote
+			}
+		}
+	}
 	for _, diagnostic := range diags {
 		p.reportSessionDiagnostic(session.SessionID, diagnostic)
 	}

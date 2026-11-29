@@ -14,6 +14,8 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 )
 
 //go:embed testdata/commit_directory_attribution.yaml
@@ -31,10 +33,12 @@ type commitDirectoryFixtures struct {
 }
 
 type commitDirectoryCase struct {
-	Name         string                       `yaml:"name"`
-	Repositories []commitDirectoryRepository  `yaml:"repositories"`
-	Files        []commitDirectoryFile        `yaml:"files"`
-	Expect       []commitDirectoryExpectation `yaml:"expect"`
+	Name              string                       `yaml:"name"`
+	Repositories      []commitDirectoryRepository  `yaml:"repositories"`
+	Files             []commitDirectoryFile        `yaml:"files"`
+	ClearStoredRemote bool                         `yaml:"clear_stored_remote"`
+	RefreshSession    string                       `yaml:"refresh_session"`
+	Expect            []commitDirectoryExpectation `yaml:"expect"`
 }
 
 type commitDirectoryRepository struct {
@@ -186,7 +190,8 @@ func TestPipeline_CommitDirectoryAttribution(t *testing.T) {
 			}
 
 			dir := t.TempDir()
-			database := openEvidenceStore(t, filepath.Join(dir, "peasant.db"))
+			dbPath := filepath.Join(dir, "peasant.db")
+			database := openEvidenceStore(t, dbPath)
 			outputDir := filepath.Join(dir, "peasant-sync")
 			cfg := ingest.PipelineConfig{
 				Sources: map[ingest.Harness]ingest.SourceConfig{
@@ -221,6 +226,59 @@ func TestPipeline_CommitDirectoryAttribution(t *testing.T) {
 			for _, session := range result.Sessions {
 				if session.Error != nil {
 					t.Errorf("session %s failed: %v", session.SessionID, session.Error)
+				}
+			}
+
+			if fixture.ClearStoredRemote {
+				if err := database.Close(); err != nil {
+					t.Fatalf("close store before clearing remote: %v", err)
+				}
+				conn, err := sqlite.OpenConn(dbPath, sqlite.OpenReadWrite)
+				if err != nil {
+					t.Fatalf("open sqlite conn: %v", err)
+				}
+				if err := sqlitex.ExecuteTransient(conn, `UPDATE host_slugs SET git_remote = NULL`, nil); err != nil {
+					_ = conn.Close()
+					t.Fatalf("clear stored remote: %v", err)
+				}
+				if err := sqlitex.ExecuteTransient(conn, `DELETE FROM session_commits`, nil); err != nil {
+					_ = conn.Close()
+					t.Fatalf("clear stored commits: %v", err)
+				}
+				if err := conn.Close(); err != nil {
+					t.Fatalf("close sqlite conn: %v", err)
+				}
+				database = openEvidenceStore(t, dbPath)
+			}
+
+			if fixture.RefreshSession != "" {
+				scope, err := ingest.NewSessionScope([]ingest.SessionID{ingest.SessionID(fixture.RefreshSession)}, ingest.RelatedInclude)
+				if err != nil {
+					t.Fatalf("NewSessionScope(%q): %v", fixture.RefreshSession, err)
+				}
+				refreshCfg := cfg
+				refreshCfg.Force = false
+				refreshCfg.Scope = &scope
+				refreshCfg.RefreshCommits = true
+				refreshPipeline, err := newTestPipeline(fs, &ingest.ExecGitResolver{}, adapters, refreshCfg,
+					ingest.WithStore(database), ingest.WithMetricsStore(database),
+					ingest.WithGitDiffAnalyzer(ingest.NewExecGitDiffAnalyzer()),
+					ingest.WithCommitTranscriptReader(memFSTranscriptReader{fs: fs}),
+					ingest.WithIndexers(ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{})))
+				if err != nil {
+					t.Fatalf("NewPipeline (refresh): %v", err)
+				}
+				refreshResult, err := refreshPipeline.Run(ctx)
+				if err != nil {
+					t.Fatalf("Run (refresh): %v", err)
+				}
+				if refreshResult.Summary.StoreError != nil {
+					t.Fatalf("refresh store error: %v", refreshResult.Summary.StoreError)
+				}
+				for _, session := range refreshResult.Sessions {
+					if session.Error != nil {
+						t.Errorf("refresh session %s failed: %v", session.SessionID, session.Error)
+					}
 				}
 			}
 
