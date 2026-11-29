@@ -156,19 +156,63 @@ export function describePickedElement(el: Element, masked: boolean): PickedEleme
   };
 }
 
+function isDisplayContents(el: Element): boolean {
+  const view = el.ownerDocument?.defaultView;
+  if (!view || typeof view.getComputedStyle !== 'function') return false;
+  return view.getComputedStyle(el).display === 'contents';
+}
+
+function isSelectableElement(el: Element): boolean {
+  return !isIgnoredFeedbackElement(el) && !isDisplayContents(el);
+}
+
 function firstSelectableDescendant(root: Element): Element | null {
   for (let child = root.firstElementChild; child; child = child.nextElementSibling) {
     if (child.closest(IGNORED_CHROME_SELECTOR) !== null) continue;
-    if (!isPageRootElement(child)) return child;
+    if (!isPageRootElement(child) && !isDisplayContents(child)) return child;
     const nested = firstSelectableDescendant(child);
     if (nested) return nested;
   }
   return null;
 }
 
+function lastSelectableDescendant(root: Element): Element | null {
+  for (let child = root.lastElementChild; child; child = child.previousElementSibling) {
+    if (child.closest(IGNORED_CHROME_SELECTOR) !== null) continue;
+    if (!isPageRootElement(child) && !isDisplayContents(child)) return child;
+    const nested = lastSelectableDescendant(child);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+function stepSibling(current: Element, forward: boolean): Element | null {
+  let node: Element | null = current;
+  while (node) {
+    let sibling = forward ? node.nextElementSibling : node.previousElementSibling;
+    while (sibling) {
+      if (sibling.closest(IGNORED_CHROME_SELECTOR) === null) {
+        if (!isPageRootElement(sibling) && !isDisplayContents(sibling)) {
+          return sibling;
+        }
+        const descendant = forward ? firstSelectableDescendant(sibling) : lastSelectableDescendant(sibling);
+        if (descendant) return descendant;
+      }
+      sibling = forward ? sibling.nextElementSibling : sibling.previousElementSibling;
+    }
+    const parent: Element | null = node.parentElement;
+    if (!parent || isIgnoredFeedbackElement(parent) || !isDisplayContents(parent)) {
+      return null;
+    }
+    node = parent;
+  }
+  return null;
+}
+
 /**
  * Moves the picker target across the DOM tree or landmark regions without ever
- * landing on `html`, `body`, `head`, framework roots, or widget chrome.
+ * landing on `html`, `body`, `head`, framework roots, widget chrome, or
+ * `display: contents` wrappers.
  */
 export function stepDomTarget(current: Element | null, direction: PickerDirection, doc?: Document): Element | null {
   const targetDoc = doc ?? current?.ownerDocument ?? (typeof document !== 'undefined' ? document : undefined);
@@ -179,7 +223,7 @@ export function stepDomTarget(current: Element | null, direction: PickerDirectio
       if (!current) return null;
       let node = current.parentElement;
       while (node) {
-        if (!isIgnoredFeedbackElement(node)) return node;
+        if (isSelectableElement(node)) return node;
         node = node.parentElement;
       }
       return null;
@@ -190,30 +234,14 @@ export function stepDomTarget(current: Element | null, direction: PickerDirectio
       return root ? firstSelectableDescendant(root) : null;
     }
 
-    case PickerDirection.NextSibling: {
-      if (!current) return null;
-      let sibling = current.nextElementSibling;
-      while (sibling) {
-        if (!isIgnoredFeedbackElement(sibling)) return sibling;
-        sibling = sibling.nextElementSibling;
-      }
-      return null;
-    }
+    case PickerDirection.NextSibling:
+      return current ? stepSibling(current, true) : null;
 
-    case PickerDirection.PrevSibling: {
-      if (!current) return null;
-      let sibling = current.previousElementSibling;
-      while (sibling) {
-        if (!isIgnoredFeedbackElement(sibling)) return sibling;
-        sibling = sibling.previousElementSibling;
-      }
-      return null;
-    }
+    case PickerDirection.PrevSibling:
+      return current ? stepSibling(current, false) : null;
 
     case PickerDirection.NextLandmark: {
-      const landmarks = Array.from(targetDoc.querySelectorAll(LANDMARK_SELECTOR)).filter(
-        (el) => !isIgnoredFeedbackElement(el),
-      );
+      const landmarks = Array.from(targetDoc.querySelectorAll(LANDMARK_SELECTOR)).filter(isSelectableElement);
       if (landmarks.length === 0) return null;
       if (!current) return landmarks[0];
       const index = landmarks.indexOf(current);
@@ -227,9 +255,7 @@ export function stepDomTarget(current: Element | null, direction: PickerDirectio
     }
 
     case PickerDirection.PrevLandmark: {
-      const landmarks = Array.from(targetDoc.querySelectorAll(LANDMARK_SELECTOR)).filter(
-        (el) => !isIgnoredFeedbackElement(el),
-      );
+      const landmarks = Array.from(targetDoc.querySelectorAll(LANDMARK_SELECTOR)).filter(isSelectableElement);
       if (landmarks.length === 0) return null;
       if (!current) return landmarks[landmarks.length - 1];
       const index = landmarks.indexOf(current);

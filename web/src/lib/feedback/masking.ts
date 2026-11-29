@@ -44,9 +44,25 @@ const MASKED_SELECTORS: readonly string[] = Object.freeze(
   ALL_MASK_CATEGORIES.flatMap((category) => FEEDBACK_MASK_TARGETS[category.wire]),
 );
 
-const UNMASKED_SELECTORS: readonly string[] = Object.freeze([
-  ...FEEDBACK_MASK_TARGETS[MaskCategory.SensitiveInputs.wire],
-]);
+function staysMaskedWhenUnmasked(category: MaskCategory): boolean {
+  const wire = category.wire;
+  switch (wire) {
+    case MaskCategory.TranscriptContent.wire:
+      return false;
+    case MaskCategory.SensitiveInputs.wire:
+      return true;
+    default: {
+      const exhaustive: never = wire;
+      throw new TypeError(`Unknown mask category: ${String(exhaustive)}`);
+    }
+  }
+}
+
+const UNMASKED_SELECTORS: readonly string[] = Object.freeze(
+  ALL_MASK_CATEGORIES.filter(staysMaskedWhenUnmasked).flatMap(
+    (category) => FEEDBACK_MASK_TARGETS[category.wire],
+  ),
+);
 
 /** Returns the active mask selectors for the given `MaskMode`. */
 export function selectorsForMaskMode(mode: MaskMode): readonly string[] {
