@@ -1,4 +1,5 @@
 'use client';
+import { LocalPublicationState as SchemaLocalPublicationState, LocalSyncPublicationFilter as SchemaLocalSyncPublicationFilter } from '@peasant-labs/schema';
 
 import { displayedTurnCount } from '@/lib/sessions/displayedTurnCount';
 import { useEffect, useMemo, useRef } from 'react';
@@ -8,17 +9,17 @@ import { IngestTeach } from '@/components/IngestTeach';
 import Link from 'next/link';
 import {
   Button,
+  ColumnAlign,
+  groupKeysFor,
   ProviderName,
   PublishStateLabel,
   SessionGroupDisclosure,
-} from '@/lib/ft-ui';
-import {
-  ColumnAlign,
-  groupKeysFor,
+  NO_DATA_ATTRIBUTES,
   TranscriptLibraryTable,
   type SavedView,
   type TranscriptLibraryColumn,
-} from '@peasant-labs/fairtrade/ui';
+} from '@/lib/ft-ui';
+import { cleanSessionTitle } from '@peasant-labs/fairtrade/ui';
 import type { PageSize } from '@peasant-labs/schema';
 import {
   ALL_HOME_GROUP_BYS,
@@ -35,9 +36,10 @@ import {
 import { formatMinutes } from '@/lib/home/rootStats';
 import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
 import { displayProject } from '@/lib/quality/utils';
-import { groupLabelOf, qualifiedGroupId } from '@/lib/table/groupIds';
-import { cleanSessionTitle } from '@peasant-labs/fairtrade/ui';
+import { groupLabelOf, isGroupIn, qualifiedGroupId } from '@/lib/table/groupIds';
 import { formatRelative } from '@/app/review/[[...segments]]/format';
+import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 
 const tokenFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 
@@ -204,7 +206,7 @@ export function RootSessionList({
   }, [visible, childGroups, expandedGroups]);
 
   const publishedOnScreen = useMemo(
-    () => renderRows.filter((row) => row.publication.state === 'published').map((row) => row.id),
+    () => renderRows.filter((row) => row.publication.state === SchemaLocalPublicationState.Published).map((row) => row.id),
     [renderRows],
   );
   const audience = usePublicationAudience(publishedOnScreen, rows);
@@ -272,17 +274,17 @@ export function RootSessionList({
           </span>
         );
         const link = hash ? (
-          <Link href={transcriptHref(hash, row.id)} className="home-session-title focus-mono">
+          <Link href={transcriptHref(hash, row.id)} className="home-session-title focus-mono" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
             {title.text}
           </Link>
         ) : (
-          <span className="home-session-title">{title.text}</span>
+          <span className="home-session-title" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{title.text}</span>
         );
         // The recorded teammate identity is evidence the server read from the
         // parent transcript, so it rides under the title as one small line and
         // never replaces the title, agent, token, project, count, or state.
         const teammate = row.sync.teammate ? (
-          <span className="home-session-teammate">
+          <span className="home-session-teammate" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
             teammate {row.sync.teammate.name} · {row.sync.teammate.team}
           </span>
         ) : null;
@@ -314,7 +316,11 @@ export function RootSessionList({
       id: HomeColumn.Project,
       label: 'project',
       align: ColumnAlign.Start,
-      render: (row) => <span className="home-project">{displayProject(row.sync.projectName)}</span>,
+      render: (row) => (
+        <span className="home-project" {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(row.sync.projectName))}>
+          {displayProject(row.sync.projectName)}
+        </span>
+      ),
     },
     {
       id: HomeColumn.Turns,
@@ -357,7 +363,7 @@ export function RootSessionList({
 
   return (
     <section ref={top} aria-label="sessions" aria-busy={reading || undefined} className="home-list" data-root-session-list="true">
-      {loading && visible.length === 0 ? <SkeletonList rows={6} label="Loading your sessions" /> : visible.length === 0 && filter === 'all' && total === 0 ? (
+      {loading && visible.length === 0 ? <SkeletonList rows={6} label="Loading your sessions" /> : visible.length === 0 && filter === SchemaLocalSyncPublicationFilter.All && total === 0 ? (
         // Nothing recorded at all: say so, and link to the docs that teach recording.
         <IngestTeach />
       ) : visible.length === 0 ? (
@@ -372,6 +378,11 @@ export function RootSessionList({
           groupByOptions={ALL_HOME_GROUP_BYS}
           groupKeys={groupKeys}
           groupLabel={(id) => groupLabelOf(id, viewState.groupBy, projectLabels)}
+          groupHeaderProps={(groupId) =>
+            isGroupIn(groupId, HomeGroupBy.Project)
+              ? feedbackMaskProps(MaskCategory.TranscriptContent)
+              : NO_DATA_ATTRIBUTES
+          }
           nextGroupKeys={nextGroupKeys}
           continuedGroupKeys={continuedGroupKeys}
           page={{ index: home.rootPage?.page ?? current, size: home.rootPage?.perPage ?? pageSize, total: home.rootPage?.total ?? total }}

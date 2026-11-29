@@ -1,6 +1,8 @@
 'use client';
 
 import { Button } from '@/lib/ft-ui';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import type { KickstartCopy } from '@/lib/kickstart/copy';
 import type { KickstartConflict, KickstartSession } from '@/lib/kickstart/model';
 import { CONFLICT_BLOCK_OPEN_LINES, conflictSides, type ConflictValue } from '@/lib/kickstart/view';
@@ -12,9 +14,9 @@ import { ALL_KICKSTART_RESOLUTIONS, type KickstartResolution } from '@/lib/kicks
  * large selection does not push the choice buttons off the page.
  */
 function Side({ value, name }: { value: ConflictValue; name: string }) {
-  if (value.phrase !== null) return <>{value.phrase}</>;
+  if (value.phrase !== null) return <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{value.phrase}</span>;
   const block = (
-    <pre className="ks-value" role="group" aria-label={name} tabIndex={0}>
+    <pre className="ks-value" role="group" aria-label={name} tabIndex={0} {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>
       <code>{value.lines.join('\n')}</code>
     </pre>
   );

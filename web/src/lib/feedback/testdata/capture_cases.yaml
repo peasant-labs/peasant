@@ -1,0 +1,69 @@
+backgroundCases:
+  requiredNames:
+    - body-opaque-background-wins
+    - html-opaque-background-when-body-transparent
+    - canvas-css-variable-when-body-and-html-transparent
+    - dark-theme-default-fallback
+    - light-theme-default-fallback
+  cases:
+    - name: body-opaque-background-wins
+      bodyBg: 'rgb(15, 16, 18)'
+      htmlBg: ''
+      canvasVar: ''
+      theme: dark
+      expectedBackground: 'rgb(15, 16, 18)'
+    - name: html-opaque-background-when-body-transparent
+      bodyBg: transparent
+      htmlBg: 'rgb(240, 240, 235)'
+      canvasVar: ''
+      theme: dark
+      expectedBackground: 'rgb(240, 240, 235)'
+    - name: canvas-css-variable-when-body-and-html-transparent
+      bodyBg: transparent
+      htmlBg: 'rgba(0, 0, 0, 0)'
+      canvasVar: '#141413'
+      theme: dark
+      expectedBackground: '#141413'
+    - name: dark-theme-default-fallback
+      bodyBg: transparent
+      htmlBg: 'rgba(0, 0, 0, 0)'
+      canvasVar: ''
+      theme: dark
+      expectedBackground: '#0b0b0a'
+    - name: light-theme-default-fallback
+      bodyBg: transparent
+      htmlBg: 'rgba(0, 0, 0, 0)'
+      canvasVar: ''
+      theme: light
+      expectedBackground: '#fbfaf7'
+
+clipboardCases:
+  requiredNames:
+    - clipboard-fallback-downloads-on-insecure-context
+    - clipboard-fallback-downloads-when-write-rejects
+    - clipboard-returns-failed-when-download-also-fails
+  cases:
+    - name: clipboard-fallback-downloads-on-insecure-context
+      isSecureContext: false
+      hasClipboard: true
+      clipboardRejects: false
+      downloadThrows: false
+      expectWriteCalled: false
+      expectDownloadClicked: true
+      expectedOutcome: downloaded
+    - name: clipboard-fallback-downloads-when-write-rejects
+      isSecureContext: true
+      hasClipboard: true
+      clipboardRejects: true
+      downloadThrows: false
+      expectWriteCalled: true
+      expectDownloadClicked: true
+      expectedOutcome: downloaded
+    - name: clipboard-returns-failed-when-download-also-fails
+      isSecureContext: false
+      hasClipboard: false
+      clipboardRejects: false
+      downloadThrows: true
+      expectWriteCalled: false
+      expectDownloadClicked: false
+      expectedOutcome: failed
