@@ -19,3 +19,4 @@ cases:
       - {kind: pi.toolresult.details, source: pi.message, data: ' { "z":2, "a":1 } '}
       - {kind: pi.compaction.details, source: pi.compaction, data: ' { "z":2, "a":1 } '}
       - {kind: pi.branchsummary.details, source: pi.branch_summary, data: ' { "z":2, "a":1 } '}
+      - {kind: claude-code.compaction.details, source: claude-code.compaction, data: ' { "z":2, "a":1 } '}
