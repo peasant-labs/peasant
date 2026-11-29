@@ -52,6 +52,9 @@ type kickstartCommandDeps struct {
 	// flowIngest is a focused test seam for the post-save callback. Production
 	// uses localIngest so the runner and progress source always share one attempt.
 	flowIngest kickstart.IngestFunc
+	// ensureStore upgrades a behind store before discovery reads it. A nil
+	// value selects the production check, so no dependency set can skip it.
+	ensureStore func(*cobra.Command, string) error
 }
 
 func defaultKickstartCommandDeps() kickstartCommandDeps {
@@ -80,6 +83,7 @@ func defaultKickstartCommandDeps() kickstartCommandDeps {
 			return villageAlreadyConnected(configDir)
 		},
 		localIngest: kickstartLocalIngest,
+		ensureStore: ensureKickstartStore,
 		existingUser: func(configDir string) string {
 			if creds, err := auth.LoadCredentialsFrom(configDir); err == nil && creds != nil && creds.IsValid() {
 				return creds.Username
@@ -87,6 +91,12 @@ func defaultKickstartCommandDeps() kickstartCommandDeps {
 			return ""
 		},
 	}
+}
+
+// ensureKickstartStore is kickstart's store upgrade check, under the
+// entry-point policy.
+func ensureKickstartStore(cmd *cobra.Command, dbPath string) error {
+	return ensureStoreCurrent(cmd, dbPath, storeEntryModeFor(cmd))
 }
 
 func BuildKickstartCommand() *cobra.Command {
@@ -152,8 +162,21 @@ func buildKickstartCommand(deps kickstartCommandDeps) *cobra.Command {
 			// Show a progress spinner during discovery since git resolution can take several seconds.
 			// A database this build can reuse turns that resolution into a lookup
 			// for every session already recorded and unchanged since.
-			spinner := newDiscoverySpinner(os.Stderr)
 			dbPath := string(defaults.ResolveDBFilePathWith(dataDirOverride(cmd)))
+			// Upgrade first, then discover, then mount read-only. A store
+			// that is current when discovery asks to reuse it keeps its
+			// saved scan results, and the mount never migrates behind the
+			// screen. A declined or refused upgrade ends here with nothing
+			// changed.
+			ensureStore := deps.ensureStore
+			if ensureStore == nil {
+				ensureStore = ensureKickstartStore
+			}
+			if err := ensureStore(cmd, dbPath); err != nil {
+				cmd.SilenceUsage = true
+				return err
+			}
+			spinner := newDiscoverySpinner(os.Stderr)
 			inventory, sessions, subagents := deps.discover(ctx, configPath, dbPath, spinner)
 			spinner.Stop()
 
@@ -342,10 +365,8 @@ func removeAllIfExists(path string) error {
 // Errors are silenced — the wizard shows zero counts instead of failing.
 // The optional spinner is updated with progress during discovery and git resolution.
 //
-// dbPath names the local analytics database. When it already carries this
-// build's schema, the sessions it recorded are reused instead of being resolved
-// from git again (see loadKnownSessions); a missing or unusable database simply
-// resolves everything.
+// dbPath names the local analytics database. Compatible stored sessions and
+// evidence are reused; a missing or unusable database resolves everything.
 func ftueDiscover(ctx context.Context, configPath, dbPath string, spinner *discoverySpinner) (ftue.ProviderInventory, []ftue.SessionListing, kickstart.SubagentRelation) {
 	cfg, err := loadConfig(configPath)
 	if err != nil {
@@ -355,12 +376,18 @@ func ftueDiscover(ctx context.Context, configPath, dbPath string, spinner *disco
 	// resolved from git, and what discovery already mined from the transcripts.
 	db := openReusableStore(dbPath)
 	var cache ingest.ClaudeEvidenceCache
+	var known ingest.KnownSessionIndex
 	if db != nil {
 		defer db.Close()
-		cache = db
+		known = loadKnownSessionsFrom(ctx, db)
+		evidence := &scanEvidenceCache{reader: db}
+		if db.IsCurrent() {
+			evidence.writePath = dbPath
+		}
+		cache = evidence
 	}
 	return ftueDiscoverWith(ctx, cfg, &ingest.OSFileSystem{}, &ingest.ExecGitResolver{},
-		loadKnownSessionsFrom(ctx, db), cache, spinner)
+		known, cache, spinner)
 }
 
 // ftueDiscoverWith is the discovery core, with the filesystem, the git resolver,
@@ -511,8 +538,10 @@ func buildFTUEIngestRunnerWithProgress(cmd *cobra.Command, configPath string) (f
 			StalenessThreshold: staleness,
 			Parallelism:        0,
 			Write:              cfg.Write,
-			Progress:           progState,
-			AllowedSessionIDs:  allowedIDs,
+			// Always on: the pipeline stores the run's profile with its audit row.
+			IndexProfiler:     &ingest.IndexProfiler{},
+			Progress:          progState,
+			AllowedSessionIDs: allowedIDs,
 			// The wizard's allowlist is the user's selection.
 			AllowedSessionIDsIsSelection: true,
 		}
@@ -527,11 +556,9 @@ func buildFTUEIngestRunnerWithProgress(cmd *cobra.Command, configPath string) (f
 			return nil, generationErr
 		}
 		dbPath := string(defaults.ResolveDBFilePathWith(dataDirOverride(cmd)))
-		// A non-interactive caller never runs migration v76's whole-index
-		// rebuild invisibly: refuse on residue instead of opening. The
-		// wizard itself requires a terminal, so this only fires for
-		// off-terminal ingest runs.
-		if err := refuseStaleSearchIndex(dbPath); err != nil {
+		// Kickstart upgraded the store before discovery; this check is a
+		// no-op then, and it covers a runner started any other way.
+		if err := ensureStoreCurrentPlain(cmd, dbPath, storeEntryModeFor(cmd)); err != nil {
 			return nil, err
 		}
 		db, err := store.Open(dbPath, generationOptions...)
@@ -539,6 +566,7 @@ func buildFTUEIngestRunnerWithProgress(cmd *cobra.Command, configPath string) (f
 			return nil, fmt.Errorf("open analytics store: %w", err)
 		}
 		defer db.Close()
+		pipelineCfg.Validator = db
 
 		pipelineOpts := []ingest.PipelineOption{
 			ingest.WithStore(db),
@@ -557,6 +585,19 @@ func buildFTUEIngestRunnerWithProgress(cmd *cobra.Command, configPath string) (f
 			// without the evidence that makes it reachable from its PR.
 			ingest.WithGitDiffAnalyzer(ingest.NewExecGitDiffAnalyzer()),
 		)
+
+		// Automatically assign ownership of the sessions onboarding writes when
+		// this computer is already signed in. The wizard asks no ownership
+		// question: it runs in an alt-screen, so the one-time prompt belongs to
+		// the standalone sign-in command only. Reuse the harvest claimer wiring
+		// so a real credential read failure is reported instead of silently
+		// disabling ownership.
+		claimer, claimErr := automaticSessionClaimer(ctx, configDirOverride(cmd), db)
+		if claimErr != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: local ownership claim is off for onboarding: %v\n", claimErr)
+		} else if claimer != nil {
+			pipelineOpts = append(pipelineOpts, ingest.WithSessionClaimer(claimer))
+		}
 
 		pipelineOpts = append(pipelineOpts, ingest.WithRunLock(filepath.Join(string(defaults.ResolveDataDirPathWith(dataDirOverride(cmd))), ingest.RunLockFileName)))
 		pipeline, err := ingest.NewPipeline(fs, git, ingest.DefaultAdapterRegistry, pipelineCfg, pipelineOpts...)
@@ -577,7 +618,7 @@ func buildFTUEIngestRunnerWithProgress(cmd *cobra.Command, configPath string) (f
 // add up.
 func kickstartIngestResult(result *ingest.PipelineResult) *ftue.IngestResult {
 	s := result.Summary
-	return &ftue.IngestResult{
+	view := &ftue.IngestResult{
 		New:                 s.New,
 		Updated:             s.Updated,
 		Unchanged:           s.Unchanged,
@@ -586,7 +627,12 @@ func kickstartIngestResult(result *ingest.PipelineResult) *ftue.IngestResult {
 		Duration:            result.Duration,
 		ProviderCounts:      aggregateProviderCounts(result.Sessions),
 		Diagnostics:         append([]ingest.DiagnosticEntry(nil), result.Diagnostics...),
+		CensusReported:      true,
 	}
+	if result.CensusStored {
+		view.Census = result.Census
+	}
+	return view
 }
 
 // kickstartAllowedSessionIDs preserves the difference between unrestricted

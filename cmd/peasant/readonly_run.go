@@ -109,7 +109,12 @@ func generationStoreOptionsReadOnly(ownedRoot string) ([]store.OpenOption, error
 // honors the user's batch caps instead of the shipped defaults. A dry-run
 // store is opened read-only but with the same target-resolving reader, so its
 // forecast matches a real run; it still changes no file.
-func openRunStore(cmd *cobra.Command, dryRun bool, ownedRoot string, write ingest.WriteConfig) (*store.Store, error) {
+//
+// progress chooses who renders a schema upgrade. A caller that has a progress
+// renderer mounted passes storeUpgradeProgressMounted and upgrades the store
+// before it mounts the renderer: the open then writes nothing to the terminal
+// and fails when the store is still behind.
+func openRunStore(cmd *cobra.Command, dryRun bool, ownedRoot string, write ingest.WriteConfig, progress storeUpgradeProgressMode) (*store.Store, error) {
 	path := string(defaults.ResolveDBFilePathWith(dataDirOverride(cmd)))
 	if dryRun {
 		options, err := generationStoreOptionsReadOnly(ownedRoot)
@@ -127,9 +132,7 @@ func openRunStore(cmd *cobra.Command, dryRun bool, ownedRoot string, write inges
 		return nil, err
 	}
 	options = append(options, store.WithWriteConfig(write))
-	// A non-interactive caller never runs migration v76's whole-index
-	// rebuild invisibly: refuse on residue instead of opening.
-	if err := refuseStaleSearchIndex(path); err != nil {
+	if err := ensureStoreCurrentWithProgress(cmd, path, storeEntryModeFor(cmd), false, progress); err != nil {
 		return nil, err
 	}
 	return store.Open(path, options...)

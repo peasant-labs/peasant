@@ -1,0 +1,37 @@
+# Projection-level session_part omissions. Each case hands
+# normalizeOpenCodeCurrentRowWithTraversal one split part and expects the
+# dispatcher to record an accounted omission with a typed code and reason
+# instead of failing the whole message. A deliberate break in any check (the
+# closed-set type guard, JSON decoding, the type-column agreement, or the
+# content decoder) makes its case fail.
+message_data: '{"agent":"build","model":{"id":"synthetic-model","providerID":"synthetic-provider"},"content":[],"time":{"created":1000,"completed":1000}}'
+cases:
+  - name: type-column-mismatch
+    part_type: text
+    data: '{"type":"reasoning","text":"the column says text"}'
+    want_code: opencode_unknown_part_type
+    want_reason: type_column_mismatch
+
+  - name: unsupported-part-type
+    part_type: image
+    data: '{"type":"image","text":"outside the closed set"}'
+    want_code: opencode_unknown_part_type
+    want_reason: type_outside_closed_set
+
+  - name: invalid-json
+    part_type: text
+    data: '{"type":"text","text":'
+    want_code: opencode_unknown_part_type
+    want_reason: data_not_valid_json
+
+  - name: missing-data-type
+    part_type: text
+    data: '{"text":"the column type was not copied in"}'
+    want_code: opencode_unknown_part_type
+    want_reason: type_column_mismatch
+
+  - name: malformed-content
+    part_type: text
+    data: '{"type":"text"}'
+    want_code: opencode_unknown_part_type
+    want_reason: content_invalid

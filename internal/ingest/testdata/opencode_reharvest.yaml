@@ -1,0 +1,41 @@
+# Stored OpenCode producer versions against the new registry and the managed
+# generation repair target. A stored row written by the pre-split-parts build
+# (adapter 4, indexer 20) must be stale against both so the next harvest
+# re-materializes and re-indexes it. The baseline and managed targets are read
+# from the production registry, never restated here.
+cases:
+  - name: baseline-stored-adapter-4-indexer-20-is-stale
+    stored_adapter_version: 4
+    stored_indexer_version: 20
+    managed: false
+    want_adapter_behind: true
+    want_indexer_behind: true
+    want_reason: adapter_behind_native_only
+    want_lane: native
+
+  - name: managed-stored-adapter-5-indexer-21-is-stale
+    stored_adapter_version: 5
+    stored_indexer_version: 21
+    managed: true
+    want_adapter_behind: true
+    want_indexer_behind: true
+    want_reason: adapter_behind_native_only
+    want_lane: native
+
+  - name: baseline-indexer-only-bump-stays-on-the-stored-index-lane
+    stored_adapter_version: 5
+    stored_indexer_version: 20
+    managed: false
+    want_adapter_behind: false
+    want_indexer_behind: true
+    want_reason: indexer_behind
+    want_lane: stored-index
+
+  - name: managed-indexer-only-bump-stays-on-the-stored-index-lane
+    stored_adapter_version: 6
+    stored_indexer_version: 21
+    managed: true
+    want_adapter_behind: false
+    want_indexer_behind: true
+    want_reason: indexer_behind
+    want_lane: stored-index

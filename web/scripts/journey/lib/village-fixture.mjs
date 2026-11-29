@@ -51,6 +51,7 @@ export async function startVillageFixture(exported, contract, control) {
         id: account.UserID, github_id: 1, github_username: account.Username, display_name: account.Username, avatar_url: null,
         created_at: time, updated_at: time, is_discoverable: true, provider: 'github', provider_user_id: account.UserID,
         username_chosen: true, provider_username: account.Username,
+        auto_attach_pull_requests: false, preview_before_attach: false,
       }));
       if (path === '/api/v1/auth/orgs') return send([]);
       if (path === '/api/v1/collectives') return send([validated('zVillageUserCollective', membership())]);
