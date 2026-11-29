@@ -934,7 +934,7 @@ func skipClaudeInjectedOnlyUserRecord(text string) bool {
 // result says whether the record was a user-role record at all, so the caller
 // can stop at the first one even when that first one carries no text.
 func claudeUserRecordText(value map[string]any) (string, bool) {
-	if compactSummary, _ := value["isCompactSummary"].(bool); compactSummary {
+	if value["isCompactSummary"] == true {
 		return "", false
 	}
 	if recordType, ok := value["type"].(string); !ok || claudeRecordType(recordType) != claudeRecordTypeUser {
@@ -1100,7 +1100,9 @@ func applyClaudeHints(hints *claudeSessionHints, raw []byte) {
 	// leaves the hint empty and the next user line becomes the candidate. An
 	// isMeta record is never a candidate: the harness wrote it, whatever its
 	// text, and the indexer stores it as a system entry.
-	if hints.title == "" && line.Type == claudeRecordTypeUser && line.Message.Role == "user" && !line.IsMeta && !line.IsCompactSummary {
+	isUserPrompt := line.Type == claudeRecordTypeUser && line.Message.Role == "user"
+	isHarnessInjected := line.IsMeta || line.IsCompactSummary
+	if hints.title == "" && isUserPrompt && !isHarnessInjected {
 		if text := extractTextFromContent(line.Message.Content); text != "" {
 			hints.title = simpleTitle(text, defaults.HarnessClaudeCode)
 		}

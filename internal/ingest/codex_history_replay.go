@@ -156,7 +156,6 @@ type codexHistoryReplayPayload struct {
 	CallID   string          `json:"call_id"`
 	TurnID   string          `json:"turn_id"`
 	Name     string          `json:"name"`
-	Message  *string         `json:"message"`
 	Summary  *string         `json:"summary"`
 	NumTurns *int64          `json:"num_turns"`
 	Ordinal  *int64          `json:"ordinal"`

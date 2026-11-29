@@ -250,7 +250,8 @@ func claudeCompactBoundaryFacts(payload map[string]json.RawMessage) (claudeCompa
 	if json.Unmarshal(raw, &facts) != nil {
 		return claudeCompactFacts{}, false
 	}
-	if facts.Trigger == "" && facts.PreTokens == nil && facts.PostTokens == nil && facts.DurationMs == nil && facts.CumulativeDroppedTokens == nil {
+	hasTokens := facts.PreTokens != nil || facts.PostTokens != nil || facts.CumulativeDroppedTokens != nil
+	if facts.Trigger == "" && !hasTokens && facts.DurationMs == nil {
 		return claudeCompactFacts{}, false
 	}
 	return facts, true
@@ -585,15 +586,7 @@ func claudeControlPreview(kind string, payload map[string]json.RawMessage) strin
 // claudeCompactBoundaryPreview summarizes a context compaction, omitting parts
 // the payload does not carry.
 func claudeCompactBoundaryPreview(payload map[string]json.RawMessage) string {
-	var metadata struct {
-		Trigger    string `json:"trigger"`
-		PreTokens  *int   `json:"preTokens"`
-		PostTokens *int   `json:"postTokens"`
-		DurationMs *int   `json:"durationMs"`
-	}
-	if raw, ok := payload["compactMetadata"]; ok {
-		_ = json.Unmarshal(raw, &metadata)
-	}
+	metadata, _ := claudeCompactBoundaryFacts(payload)
 	text := "Context compacted"
 	if metadata.Trigger != "" {
 		text += " (" + metadata.Trigger + ")"
