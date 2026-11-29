@@ -7,6 +7,7 @@ import { ElementPickerOverlay } from '@/components/feedback/ElementPickerOverlay
 import { FeedbackLauncher } from '@/components/feedback/FeedbackLauncher';
 import { useConnectionState } from '@/contexts/WebSocketContext';
 import { useTheme } from '@/hooks/useTheme';
+import { parseTheme } from '@/lib/theme';
 import { captureFeedbackArtifacts, copyPngToClipboard, downloadPngBlob } from '@/lib/feedback/capture';
 import { createBrowserPickerAdapter, feedbackDisabled } from '@/lib/feedback/domTarget';
 import { buildGitHubIssueUrl } from '@/lib/feedback/issueUrl';
@@ -27,16 +28,9 @@ import {
   type PickedElementDraft,
 } from '@/lib/feedback/types';
 
-const THEME_BY_ATTR: Readonly<Record<FeedbackTheme, FeedbackTheme>> = Object.freeze({
-  light: 'light',
-  dark: 'dark',
-});
-const THEME_ATTR_LOOKUP: ReadonlyMap<string, FeedbackTheme> = new Map(Object.entries(THEME_BY_ATTR));
-
 function readFeedbackContext(theme: FeedbackTheme, serverVersion: string | null): FeedbackContextInfo {
   const domTheme = typeof document !== 'undefined' ? document.documentElement.dataset.theme : undefined;
-  const resolvedTheme: FeedbackTheme =
-    (domTheme !== undefined ? THEME_ATTR_LOOKUP.get(domTheme) : undefined) ?? theme;
+  const resolvedTheme: FeedbackTheme = parseTheme(domTheme) ?? theme;
   return {
     route: typeof window !== 'undefined' ? window.location.pathname : '/',
     viewport: {
@@ -355,7 +349,7 @@ export function FeedbackWidget(): ReactElement | null {
         onCancel={handlePickCancel}
       />
 
-      {/* Keep mounted while closed so preview object URLs stay alive across the submitted step. */}
+      {/* Keep one tree position while open so preview object URLs survive compose → submitted; they are revoked when it closes. */}
       {state.step === FeedbackStep.Submitted ? (
         <ComposeFeedbackDialog
           open={composeOpen}

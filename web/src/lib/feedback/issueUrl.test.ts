@@ -8,10 +8,10 @@ import {
   FeedbackKind,
   IssueFormFieldId,
   type FeedbackContextInfo,
-  type FeedbackTheme,
   type IssueDraftInput,
   type PickedElementInfo,
 } from './types';
+import { parseTheme } from '@/lib/theme';
 import {
   buildGitHubIssueUrl,
   DEFAULT_REPO_ISSUES_URL,
@@ -83,17 +83,12 @@ function parseElements(raw: unknown, path: string): PickedElementInfo[] {
   });
 }
 
-const VALID_THEMES: ReadonlyMap<string, FeedbackTheme> = new Map<FeedbackTheme, FeedbackTheme>([
-  ['light', 'light'],
-  ['dark', 'dark'],
-]);
-
 function parseContext(raw: unknown, path: string): FeedbackContextInfo {
   const row = requireRecord(raw, path);
   requireExactRequiredFields(row, ['route', 'viewport', 'theme', 'appVersion', 'userAgent'], path);
   const viewport = requireRecord(row.viewport, `${path}.viewport`);
   requireExactRequiredFields(viewport, ['width', 'height'], `${path}.viewport`);
-  const theme = typeof row.theme === 'string' ? VALID_THEMES.get(row.theme) : undefined;
+  const theme = typeof row.theme === 'string' ? parseTheme(row.theme) : null;
   if (!theme) {
     throw new Error(`${path}.theme must be a supported theme`);
   }

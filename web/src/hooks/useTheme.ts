@@ -1,10 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import type { Theme } from '@/lib/theme';
 import { LIGHT_SCHEME, THEME_STORAGE_KEY } from '@/lib/themeBoot';
-
-const THEME_VALUES = ['light', 'dark'] as const;
-export type Theme = (typeof THEME_VALUES)[number];
 
 const APP_THEME_ATTR = 'data-theme';
 const PACKAGE_THEME_ATTR = 'data-tb-theme';

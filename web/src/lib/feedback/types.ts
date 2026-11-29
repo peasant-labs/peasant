@@ -11,12 +11,12 @@
  * `FeedbackStep`, `FeedbackEventType`, and `PendingCaptureKind` are plain literal
  * discriminants: they drive narrowing and are never shown or sent.
  *
- * This module imports nothing from peasant, so it can move to fairtrade when the
- * widget is lifted for village.
+ * `Theme` is imported type-only from the host app (`@/lib/theme`); when the
+ * widget moves to fairtrade, replace that import with fairtrade's theme set.
  */
 
 import { closed } from '@peasant-labs/fairtrade/closed-value';
-import type { Theme } from '@/hooks/useTheme';
+import type { Theme } from '@/lib/theme';
 
 export const MAX_PICKED_ELEMENTS = 5;
 
