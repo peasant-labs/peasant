@@ -126,12 +126,14 @@ type kickstartStep struct {
 	Foreign bool   `yaml:"foreign"`
 	Body    any    `yaml:"body"`
 	// Save maps a name to the dotted path in the response it keeps.
-	Save     map[string]string `yaml:"save"`
-	Status   int               `yaml:"status"`
-	JSON     map[string]any    `yaml:"json"`
-	Absent   []string          `yaml:"absent"`
-	Len      map[string]int    `yaml:"len"`
-	Contains map[string]string `yaml:"contains"`
+	Save   map[string]string `yaml:"save"`
+	Status int               `yaml:"status"`
+	// Headers gives the complete values of each named response header.
+	Headers  map[string][]string `yaml:"headers"`
+	JSON     map[string]any      `yaml:"json"`
+	Absent   []string            `yaml:"absent"`
+	Len      map[string]int      `yaml:"len"`
+	Contains map[string]string   `yaml:"contains"`
 	// Same maps a dotted path to the saved name whose value it must equal.
 	Same map[string]string `yaml:"same"`
 	// NoReset requires that no reset control appears anywhere in the body.
@@ -229,6 +231,10 @@ type kickstartWSRead struct {
 	Client string `yaml:"client"`
 	// Events are the kickstart events the client receives next, in order.
 	Events []kickstartEventSpec `yaml:"events"`
+	// Optional lists events that may arrive at most once each in any position
+	// relative to Events (for example a subscription snapshot racing with a
+	// pre-subscribe broadcast).
+	Optional []kickstartEventSpec `yaml:"optional"`
 }
 
 func decodeKickstartScript(t *testing.T, data []byte) kickstartScript {
@@ -674,6 +680,12 @@ func (w *kickstartWorld) call(index int, step kickstartStep) {
 	if response.StatusCode != want {
 		w.fail(index, "%s %s: status %d, want %d; body: %s", method, path, response.StatusCode, want, raw)
 	}
+	for name, expected := range step.Headers {
+		got := response.Header.Values(name)
+		if len(got) != len(expected) || (len(got) > 0 && !reflect.DeepEqual(got, expected)) {
+			w.fail(index, "%s %s: header %s = %q, want exactly %q", method, path, name, got, expected)
+		}
+	}
 	// Every answer a kickstart route sends is held to the contract's record of
 	// what that route may answer.
 	if contract, _ := loadKickstartContract(w.t); contract != nil {
@@ -1061,12 +1073,31 @@ func (w *kickstartWorld) wsRead(index int, read kickstartWSRead) {
 	if !ok {
 		w.fail(index, "no websocket client %q", read.Client)
 	}
+	remaining := append([]kickstartEventSpec(nil), read.Optional...)
 	for i, spec := range read.Events {
-		event := testwait.Receive(w.t, client.events, fmt.Sprintf("kickstart event %d for client %s", i+1, read.Client))
-		if ok, why := w.eventMatches(event, spec); !ok {
-			w.fail(index, "client %s event %d (%s): %s", read.Client, i+1, event.Kind, why)
+		for {
+			event := testwait.Receive(w.t, client.events, fmt.Sprintf("kickstart event %d for client %s", i+1, read.Client))
+			if ok, why := w.eventMatches(event, spec); ok {
+				break
+			} else if matched, next := w.matchOptionalEvent(event, remaining); matched {
+				remaining = next
+			} else {
+				w.fail(index, "client %s event %d (%s): %s", read.Client, i+1, event.Kind, why)
+			}
 		}
 	}
+}
+
+func (w *kickstartWorld) matchOptionalEvent(event schema.LocalKickstartEvent, specs []kickstartEventSpec) (bool, []kickstartEventSpec) {
+	for i, spec := range specs {
+		if ok, _ := w.eventMatches(event, spec); ok {
+			next := make([]kickstartEventSpec, 0, len(specs)-1)
+			next = append(next, specs[:i]...)
+			next = append(next, specs[i+1:]...)
+			return true, next
+		}
+	}
+	return false, specs
 }
 
 // commit holds a session in the state a save puts it in, or frees it. A save

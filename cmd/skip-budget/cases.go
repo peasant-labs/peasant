@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
@@ -57,6 +56,20 @@ type mutation int
 const (
 	mutateAdapterStamp mutation = iota + 1
 	mutateIndexer
+	// mutateStaleMetadataHash moves the adapter stamp back by one, as
+	// mutateAdapterStamp does, and forges every stored metadata_hash to
+	// another non-zero value, so the cheap proof fails on the metadata
+	// context while the stored context is unchanged.
+	mutateStaleMetadataHash
+	// mutateContextChange moves the adapter stamp back by one, as
+	// mutateAdapterStamp does, and renames the project in every managed
+	// metadata file, so the refreshed capture carries a changed context over
+	// unchanged transcript bytes.
+	mutateContextChange
+	// mutateOpenCodeProjectName moves the adapter stamp back by one and
+	// updates only project.name in the synthetic OpenCode SQLite database,
+	// leaving worktree, git remote, HostSlug, and transcript bytes fixed.
+	mutateOpenCodeProjectName
 	// mutateNone leaves the imported base as it is. Only the new-session
 	// smoke case uses it: it times the import itself.
 	mutateNone
@@ -69,6 +82,7 @@ func (m mutation) defined() bool { return m >= mutateAdapterStamp && m <= mutate
 // each arm must have executed for the report to be evidence.
 type caseSpec struct {
 	id       upgrade.MeasurementCase
+	harness  ingest.Harness
 	mutation mutation
 	// skipLabel and baselineLabel describe what each arm executes.
 	skipLabel, baselineLabel string
@@ -83,6 +97,17 @@ type caseSpec struct {
 	// run in which the undeclared adapter makes the pipeline take the full
 	// step.
 	undeclared bool
+	// equivalent requires, after every round, that both arms left every
+	// session's entries, metrics, captured stats, annotations and session
+	// row equal (arm_equivalence_allowlist.yaml names the exceptions).
+	equivalent bool
+}
+
+func (s caseSpec) targetHarness() ingest.Harness {
+	if s.harness == "" {
+		return ingest.HarnessClaudeCode
+	}
+	return s.harness
 }
 
 // withholdingClaudeAdapter is the claude-code adapter registered as one that
@@ -123,6 +148,12 @@ func caseSpecs() map[upgrade.MeasurementCase]caseSpec {
 	}
 	parsesAll := func(n int) executed { return executed{Parses: n} }
 	settlesAll := func(n int) executed { return executed{Proofs: n, Proven: n, Settles: n} }
+	validatesAll := func(n int) executed {
+		return executed{Proofs: n, Candidates: n, Validations: n, Validated: n, Settles: n}
+	}
+	referencesAll := func(n int) executed {
+		return executed{Proofs: n, Candidates: n, Validations: n, Plans: n, References: n}
+	}
 	stampOnly := func(n int, a arm, s sample) error {
 		if a == armSkip {
 			return expect(a, s, settlesAll(n))
@@ -169,15 +200,79 @@ func caseSpecs() map[upgrade.MeasurementCase]caseSpec {
 				return expectLane(a, s, ingest.RefreshLaneNative, n)
 			},
 		},
+		upgrade.MeasurementCaseHashDrift: {
+			id: upgrade.MeasurementCaseHashDrift, mutation: mutateStaleMetadataHash,
+			skipLabel:     "stale stored metadata hash, as shipped: cheap proof fails on the metadata context, metadata candidate, validation proven, validated settle",
+			baselineLabel: "stored-metadata lane with the refresh skips disabled: parse, identical generation not installed",
+			baseline:      disableSkips, wantLane: ingest.RefreshLaneStoredMetadata, equivalent: true,
+			check: func(n int, a arm, s sample) error {
+				if a == armSkip {
+					return expect(a, s, validatesAll(n))
+				}
+				return expect(a, s, parsesAll(n))
+			},
+		},
+		upgrade.MeasurementCaseContextReference: {
+			id: upgrade.MeasurementCaseContextReference, mutation: mutateContextChange,
+			skipLabel:     "renamed project, as shipped: cheap proof and validator fail on the context, metadata candidate, reference planned and installed",
+			baselineLabel: "stored-metadata lane with the refresh skips disabled: parse and install the changed generation",
+			baseline:      disableSkips, wantLane: ingest.RefreshLaneStoredMetadata, equivalent: true,
+			check: func(n int, a arm, s sample) error {
+				if a == armSkip {
+					return expect(a, s, referencesAll(n))
+				}
+				return expect(a, s, parsesAll(n))
+			},
+		},
+		upgrade.MeasurementCaseOpenCodeHashDrift: {
+			id: upgrade.MeasurementCaseOpenCodeHashDrift, harness: ingest.HarnessOpenCode, mutation: mutateStaleMetadataHash,
+			skipLabel:     "opencode stale stored metadata hash, as shipped: cheap proof downgraded, mandatory validation proven, validated settle",
+			baselineLabel: "opencode native lane with the refresh skips disabled: parse, identical generation not installed",
+			baseline:      disableSkips, wantLane: ingest.RefreshLaneNative, equivalent: true,
+			check: func(n int, a arm, s sample) error {
+				if err := expectLane(a, s, ingest.RefreshLaneNative, n); err != nil {
+					return err
+				}
+				if a == armSkip {
+					return expect(a, s, validatesAll(n))
+				}
+				return expect(a, s, parsesAll(n))
+			},
+		},
+		upgrade.MeasurementCaseOpenCodeContextReference: {
+			id: upgrade.MeasurementCaseOpenCodeContextReference, harness: ingest.HarnessOpenCode, mutation: mutateOpenCodeProjectName,
+			skipLabel:     "opencode renamed project.name, as shipped: mandatory validation fails on the context, metadata candidate, reference planned and installed",
+			baselineLabel: "opencode native lane with the refresh skips disabled: parse and install the changed generation",
+			baseline:      disableSkips, wantLane: ingest.RefreshLaneNative, equivalent: true,
+			check: func(n int, a arm, s sample) error {
+				if err := expectLane(a, s, ingest.RefreshLaneNative, n); err != nil {
+					return err
+				}
+				if a == armSkip {
+					return expect(a, s, referencesAll(n))
+				}
+				return expect(a, s, parsesAll(n))
+			},
+		},
 	}
 }
 
 // executed counts the work one run did, so a check compares it as a whole.
 type executed struct {
-	Proofs  int `json:"proofs"`
-	Proven  int `json:"proven"`
+	Proofs int `json:"proofs"`
+	Proven int `json:"proven"`
+	// Candidates counts metadata candidates built, Validations the
+	// validator's answers, and Validated its proven answers.
+	Candidates  int `json:"candidates"`
+	Validations int `json:"validations"`
+	Validated   int `json:"validated"`
+	// Settles counts settles the store accepted.
 	Settles int `json:"settles"`
-	Parses  int `json:"parses"`
+	// Plans counts reference plans the store accepted, and References the
+	// references it installed.
+	Plans      int `json:"plans"`
+	References int `json:"references"`
+	Parses     int `json:"parses"`
 }
 
 // sample is one timed pipeline run over a fresh copy of the prepared base.
@@ -191,7 +286,21 @@ type sample struct {
 	IndexStageMs float64 `json:"indexStageMs"`
 	ParseMs      float64 `json:"parseMs"`
 	WriteMs      float64 `json:"writeMs"`
+	// ValidateMs is the refresh_validate stage: the metadata half and the
+	// validator, summed over sessions.
+	ValidateMs float64 `json:"validateMs"`
+	// ReferenceMs is the refresh_reference stage: the plan and the install,
+	// summed over sessions.
+	ReferenceMs float64 `json:"referenceMs"`
 	executed
+	// Unsupported counts sessions whose validation was unsupported: no
+	// candidate, or a validator that could not answer.
+	Unsupported int `json:"unsupported"`
+	// Traces is what each session went through on the index stage.
+	Traces []sessionTrace `json:"traces,omitempty"`
+	// Equivalence digests each session's state after the run, per table,
+	// for the arm-equivalence check.
+	Equivalence map[string]map[string]string `json:"equivalence,omitempty"`
 	// UndeclaredDecisions counts session decisions that name the adapter as
 	// undeclared.
 	UndeclaredDecisions int                         `json:"undeclaredDecisions"`
@@ -248,6 +357,10 @@ type armSummary struct {
 	MedianProofMs float64  `json:"medianProofMs"`
 	MedianParseMs float64  `json:"medianParseMs"`
 	MedianIndexMs float64  `json:"medianIndexStageMs"`
+	// MedianValidateMs is the median refresh_validate stage time.
+	MedianValidateMs float64 `json:"medianValidateMs"`
+	// MedianReferenceMs is the median refresh_reference stage time.
+	MedianReferenceMs float64 `json:"medianReferenceMs"`
 }
 
 type caseShape struct {
@@ -281,8 +394,10 @@ type caseReport struct {
 	Baseline   armSummary               `json:"baseline"`
 	// NotProvenRate is the share of attempted proofs that did not hold in
 	// the skip arm, summed over rounds.
-	NotProvenRate float64  `json:"notProvenRate"`
-	Notes         []string `json:"notes"`
+	NotProvenRate float64 `json:"notProvenRate"`
+	// Breakdown is the skip arm's sessions by outcome, over every round.
+	Breakdown []outcomeRow `json:"breakdown,omitempty"`
+	Notes     []string     `json:"notes"`
 }
 
 // harnessOptions is one invocation's shape and provenance.
@@ -314,7 +429,7 @@ func runCase(ctx context.Context, spec caseSpec, opts harnessOptions, command sa
 		return "", err
 	}
 	baseDir := filepath.Join(dir, "base")
-	shape, err := prepareBase(ctx, baseDir, opts.sessions, opts.entries, spec.mutation)
+	shape, err := prepareBase(ctx, baseDir, spec.targetHarness(), opts.sessions, opts.entries, spec.mutation)
 	if err != nil {
 		return "", fmt.Errorf("prepare %s base in %s: %w", spec.id, baseDir, err)
 	}
@@ -334,6 +449,7 @@ func runCase(ctx context.Context, spec caseSpec, opts harnessOptions, command sa
 		if round%2 == 0 {
 			order = []arm{armBaseline, armSkip}
 		}
+		byArm := map[arm]sample{}
 		for _, a := range order {
 			s, err := collectRunSample(sampleFlags{Kind: string(sampleKindRun), Dir: filepath.Join(dir, fmt.Sprintf("round-%d-%s", round, a)),
 				Base: baseDir, Case: string(spec.id), Arm: string(a), Round: round}, command)
@@ -343,10 +459,16 @@ func runCase(ctx context.Context, spec caseSpec, opts harnessOptions, command sa
 			if err := spec.check(opts.sessions, a, s); err != nil {
 				return "", fmt.Errorf("%s round %d: %w", spec.id, round, err)
 			}
+			byArm[a] = s
 			if a == armSkip {
 				report.Skip.Samples = append(report.Skip.Samples, s)
 			} else {
 				report.Baseline.Samples = append(report.Baseline.Samples, s)
+			}
+		}
+		if spec.equivalent {
+			if err := armsEquivalent(byArm[armSkip], byArm[armBaseline]); err != nil {
+				return "", fmt.Errorf("%s round %d: %w", spec.id, round, err)
 			}
 		}
 	}
@@ -362,8 +484,14 @@ func runCase(ctx context.Context, spec caseSpec, opts harnessOptions, command sa
 	}
 	report.Notes = append(report.Notes,
 		"Each sample runs in its own child process on a fresh heap: it copies the prepared base outside the timed region and times one pipeline run; arms alternate order by round.",
-		"Settle counts come from a store wrapper that counts calls; parses are index-log attempts with a measured parse duration.",
+		"Settle counts are settles the store accepted, counted by a store wrapper; candidates, validations and validated answers come from the same wrapper and the traced indexer; parses are index-log attempts with a measured parse duration.",
 		"INDEX includes settlement; no separate settle duration is persisted.")
+	if spec.equivalent {
+		report.Breakdown = breakdown(report.Skip.Samples)
+		report.Notes = append(report.Notes,
+			"After every round both arms left each session's entries, metrics, captured stats, annotations and session row equal, apart from the columns arm_equivalence_allowlist.yaml names with a reason.",
+			"secondScanMs is, for a session that built a metadata candidate and then parsed, that session's own measured metadata half: BuildGeneration runs the same half over the same input again.")
+	}
 	if report.Smoke {
 		report.Notes = append(report.Notes, fmt.Sprintf("Smoke shape %d x %d: validates the case, not a budget. Budgets need %d x %d on a quiet machine.", opts.sessions, opts.entries, matrixSessions, matrixEntries))
 	}
@@ -419,21 +547,71 @@ func summarize(a *armSummary) {
 	a.MedianProofMs = median(pick(func(s sample) float64 { return s.ProofMs }))
 	a.MedianParseMs = median(pick(func(s sample) float64 { return s.ParseMs }))
 	a.MedianIndexMs = median(pick(func(s sample) float64 { return s.IndexStageMs }))
+	a.MedianValidateMs = median(pick(func(s sample) float64 { return s.ValidateMs }))
+	a.MedianReferenceMs = median(pick(func(s sample) float64 { return s.ReferenceMs }))
 }
 
-// countingStore counts the unchanged settles, which the stored profile folds
-// into the INDEX stage. Every other capability is promoted from the embedded
-// store unchanged.
+// countingStore records, per session, the cheap proof, the validator's
+// answer and the settle, which the stored profile folds into the INDEX stage.
+// Every other capability is promoted from the embedded store unchanged.
 type countingStore struct {
 	*store.Store
-	settles atomic.Int64
+	trace *runTrace
 }
 
-var _ ingest.ManagedGenerationUnchangedProver = (*countingStore)(nil)
+var (
+	_ ingest.ManagedGenerationUnchangedProver = (*countingStore)(nil)
+	_ ingest.ManagedGenerationValidator       = (*countingStore)(nil)
+	_ ingest.ManagedGenerationReferencer      = (*countingStore)(nil)
+)
+
+// refuseSettlesForTest makes every settle refuse as stale work and every
+// reference install refuse as moved, so a test can show a case whose skip arm
+// cannot skip fails its executed counts. Only a test child sets it.
+var refuseSettlesForTest bool
+
+func (s *countingStore) PlanManagedGenerationReference(ctx context.Context, request ingest.ManagedGenerationReferenceRequest) (ingest.ManagedGenerationReferencePlan, error) {
+	s.trace.planning(request.Proof.SessionID)
+	plan, err := s.Store.PlanManagedGenerationReference(ctx, request)
+	s.trace.planned(request.Proof.SessionID, err)
+	return plan, err
+}
+
+func (s *countingStore) InstallManagedGenerationReference(ctx context.Context, plan ingest.ManagedGenerationReferencePlan) (ingest.ManagedGenerationReferenceOutcome, error) {
+	if refuseSettlesForTest {
+		err := &store.ManagedGenerationReferenceError{SessionID: plan.SessionID(), SourceGenerationID: plan.SourceGenerationID(), Reason: ingest.ReferenceRefusalSourceMoved, Detail: "refused by the test store", Where: "skip-budget test store"}
+		s.trace.installed(plan.SessionID(), err)
+		return ingest.ManagedGenerationReferenceOutcome{}, err
+	}
+	start := time.Now()
+	outcome, err := s.Store.InstallManagedGenerationReference(ctx, plan)
+	s.trace.installed(plan.SessionID(), err)
+	s.trace.addReferenceTime(plan.SessionID(), time.Since(start))
+	return outcome, err
+}
+
+func (s *countingStore) ProveCapturedGenerationUnchanged(ctx context.Context, request ingest.ManagedGenerationUnchangedProof) (ingest.UnchangedProof, error) {
+	proof, err := s.Store.ProveCapturedGenerationUnchanged(ctx, request)
+	s.trace.proved(request.SessionID, proof, err)
+	return proof, err
+}
+
+func (s *countingStore) ValidateManagedGenerationUnchanged(ctx context.Context, request ingest.ManagedGenerationValidationRequest) (ingest.ManagedGenerationValidationResult, error) {
+	start := time.Now()
+	result, err := s.Store.ValidateManagedGenerationUnchanged(ctx, request)
+	s.trace.validated(request.SessionID, result, err, time.Since(start))
+	return result, err
+}
 
 func (s *countingStore) SettleCapturedGenerationUnchanged(ctx context.Context, request ingest.ManagedGenerationUnchangedProof) (ingest.ManagedGenerationUnchangedSettleOutcome, error) {
-	s.settles.Add(1)
-	return s.Store.SettleCapturedGenerationUnchanged(ctx, request)
+	if refuseSettlesForTest {
+		err := &ingest.StaleIndexWorkError{SessionID: request.SessionID}
+		s.trace.settled(request.SessionID, err)
+		return ingest.ManagedGenerationUnchangedSettleOutcome{}, err
+	}
+	outcome, err := s.Store.SettleCapturedGenerationUnchanged(ctx, request)
+	s.trace.settled(request.SessionID, err)
+	return outcome, err
 }
 
 func openStore(dbPath, output string) (*store.Store, error) {
@@ -446,11 +624,37 @@ func openStore(dbPath, output string) (*store.Store, error) {
 
 // newPipeline wires the pipeline as `peasant harvest` does for one harness,
 // with the metrics engine and classifier.
-func newPipeline(db *store.Store, metricsStore ingest.MetricsStore, adapters map[ingest.Harness]ingest.AdapterFactory, source, output string, profiler *ingest.IndexProfiler, configure func(*ingest.PipelineConfig)) (*ingest.Pipeline, error) {
+//
+// A traced run (an arm sample) installs its generations under
+// armGenerationID; the untraced initial import keeps the random identities.
+func newPipeline(db *store.Store, metricsStore ingest.MetricsStore, harness ingest.Harness, adapters map[ingest.Harness]ingest.AdapterFactory, source, output string, profiler *ingest.IndexProfiler, configure func(*ingest.PipelineConfig), trace *runTrace) (*ingest.Pipeline, error) {
 	fsys := &ingest.OSFileSystem{}
+	indexers := ingest.NewIndexerRegistry(fsys, ingest.IndexerRegistryOptions{})
+	if trace != nil {
+		switch harness {
+		case ingest.HarnessClaudeCode:
+			claude, ok := indexers[ingest.HarnessClaudeCode].(*ingest.ClaudeIndexer)
+			if !ok {
+				return nil, fmt.Errorf("the registered claude-code indexer is %T, not the Claude indexer the trace wraps", indexers[ingest.HarnessClaudeCode])
+			}
+			indexers[ingest.HarnessClaudeCode] = tracingClaudeIndexer{ClaudeIndexer: claude, trace: trace}
+		case ingest.HarnessOpenCode:
+			opencode, ok := indexers[ingest.HarnessOpenCode].(*ingest.OpenCodeIndexer)
+			if !ok {
+				return nil, fmt.Errorf("the registered opencode indexer is %T, not the OpenCode indexer the trace wraps", indexers[ingest.HarnessOpenCode])
+			}
+			indexers[ingest.HarnessOpenCode] = tracingOpenCodeIndexer{OpenCodeIndexer: opencode, trace: trace}
+		default:
+			return nil, fmt.Errorf("unsupported traced harness %q", harness)
+		}
+	}
+	var generationIDs func(ingest.DiscoveredSession) string
+	if trace != nil {
+		generationIDs = armGenerationID
+	}
 	cfg := ingest.PipelineConfig{
 		Sources: map[ingest.Harness]ingest.SourceConfig{
-			ingest.HarnessClaudeCode: {Enabled: true, Paths: []ingest.ResolvedPath{ingest.ResolvedPath(source)}},
+			harness: {Enabled: true, Paths: []ingest.ResolvedPath{ingest.ResolvedPath(source)}},
 		},
 		OutputDir:     ingest.ResolvedPath(output),
 		IndexProfiler: profiler,
@@ -460,7 +664,7 @@ func newPipeline(db *store.Store, metricsStore ingest.MetricsStore, adapters map
 	}
 	return ingest.NewPipeline(fsys, testutil.NoGitResolver(), adapters, cfg,
 		ingest.WithStore(db), ingest.WithMetricsStore(metricsStore), ingest.WithSalt(db.InstallationSalt()),
-		ingest.WithIndexers(ingest.NewIndexerRegistry(fsys, ingest.IndexerRegistryOptions{})),
+		ingest.WithIndexers(indexers), ingest.WithGenerationID(generationIDs),
 		ingest.WithLogger(db), ingest.WithIndexLogger(db),
 		ingest.WithAnalyzer(metrics.NewEngineWithModels(db, db)),
 		ingest.WithClassifier(metrics.NewClassifierAnnotator(db, db)))
@@ -468,7 +672,7 @@ func newPipeline(db *store.Store, metricsStore ingest.MetricsStore, adapters map
 
 // prepareBase writes the synthetic corpus, imports it once into a managed
 // store, and applies the case's mutation. Every round copies this base.
-func prepareBase(ctx context.Context, baseDir string, sessions, entries int, m mutation) (caseShape, error) {
+func prepareBase(ctx context.Context, baseDir string, harness ingest.Harness, sessions, entries int, m mutation) (caseShape, error) {
 	if !m.defined() {
 		return caseShape{}, fmt.Errorf("mutation %d is not defined; name the case's mutation", m)
 	}
@@ -478,7 +682,18 @@ func prepareBase(ctx context.Context, baseDir string, sessions, entries int, m m
 			return caseShape{}, err
 		}
 	}
-	corpus, err := writeCorpus(source, sessions, entries)
+	var (
+		corpus int64
+		err    error
+	)
+	switch harness {
+	case ingest.HarnessClaudeCode:
+		corpus, err = writeCorpus(source, sessions, entries)
+	case ingest.HarnessOpenCode:
+		corpus, err = writeOpenCodeCorpus(source, sessions, entries)
+	default:
+		return caseShape{}, fmt.Errorf("unsupported corpus harness %q", harness)
+	}
 	if err != nil {
 		return caseShape{}, err
 	}
@@ -487,7 +702,7 @@ func prepareBase(ctx context.Context, baseDir string, sessions, entries int, m m
 		return caseShape{}, err
 	}
 	defer db.Close()
-	pipeline, err := newPipeline(db, db, ingest.DefaultAdapterRegistry, source, output, &ingest.IndexProfiler{}, nil)
+	pipeline, err := newPipeline(db, db, harness, ingest.DefaultAdapterRegistry, source, output, &ingest.IndexProfiler{}, nil, nil)
 	if err != nil {
 		return caseShape{}, err
 	}
@@ -507,10 +722,10 @@ func prepareBase(ctx context.Context, baseDir string, sessions, entries int, m m
 	if shape.ActiveGenerations, err = queryInt(ctx, db, `SELECT count(*) FROM sessions WHERE active_generation_id IS NOT NULL`); err != nil {
 		return caseShape{}, err
 	}
-	target := ingest.GenerationTargets(ingest.HarvesterVersionRegistry)[ingest.HarnessClaudeCode]
+	target := ingest.GenerationTargets(ingest.HarvesterVersionRegistry)[harness]
 	switch m {
 	case mutateNone:
-	case mutateAdapterStamp:
+	case mutateAdapterStamp, mutateStaleMetadataHash, mutateContextChange, mutateOpenCodeProjectName:
 		if err := execSQL(ctx, db, `UPDATE sessions SET adapter_version = ?`, target.AdapterVersion-1); err != nil {
 			return caseShape{}, err
 		}
@@ -520,6 +735,43 @@ func prepareBase(ctx context.Context, baseDir string, sessions, entries int, m m
 		}
 		if stamped != sessions {
 			return caseShape{}, fmt.Errorf("stamped %d metadata files, want %d", stamped, sessions)
+		}
+		if m == mutateContextChange {
+			renamed, err := renameProject(output, contextChangeProjectName)
+			if err != nil {
+				return caseShape{}, err
+			}
+			if renamed != sessions {
+				return caseShape{}, fmt.Errorf("renamed the project in %d metadata files, want %d", renamed, sessions)
+			}
+		}
+		if m == mutateOpenCodeProjectName {
+			priorHostSlugs, err := querySessionHostSlugs(ctx, db)
+			if err != nil {
+				return caseShape{}, err
+			}
+			if len(priorHostSlugs) != sessions {
+				return caseShape{}, fmt.Errorf("read %d prior host slugs, want %d", len(priorHostSlugs), sessions)
+			}
+			changed, err := renameOpenCodeSQLiteProject(source, contextChangeProjectName)
+			if err != nil {
+				return caseShape{}, err
+			}
+			if changed == 0 {
+				return caseShape{}, fmt.Errorf("updated 0 project rows in synthetic opencode db")
+			}
+			if err := assertOpenCodeHostSlugUnchanged(ctx, source, db.InstallationSalt(), priorHostSlugs, contextChangeProjectName); err != nil {
+				return caseShape{}, err
+			}
+		}
+		if m == mutateStaleMetadataHash {
+			forged, err := forgeStoredMetadataHashes(ctx, db)
+			if err != nil {
+				return caseShape{}, err
+			}
+			if forged != int64(sessions) {
+				return caseShape{}, fmt.Errorf("forged %d stored metadata hashes, want %d", forged, sessions)
+			}
 		}
 	case mutateIndexer:
 		if target.IndexerVersion < 2 {
@@ -580,7 +832,8 @@ func runRound(ctx context.Context, spec caseSpec, baseDir, roundDir string, roun
 		return sample{}, err
 	}
 	defer db.Close()
-	counted := &countingStore{Store: db}
+	trace := newRunTrace()
+	counted := &countingStore{Store: db, trace: trace}
 	profiler := &ingest.IndexProfiler{}
 	var configure func(*ingest.PipelineConfig)
 	adapters := ingest.DefaultAdapterRegistry
@@ -591,7 +844,7 @@ func runRound(ctx context.Context, spec caseSpec, baseDir, roundDir string, roun
 		}
 	}
 	// Discovery reads the prepared source in place: it is never written.
-	pipeline, err := newPipeline(db, counted, adapters, filepath.Join(baseDir, "source"), output, profiler, configure)
+	pipeline, err := newPipeline(db, counted, spec.targetHarness(), adapters, filepath.Join(baseDir, "source"), output, profiler, configure, trace)
 	if err != nil {
 		return sample{}, err
 	}
@@ -607,7 +860,7 @@ func runRound(ctx context.Context, spec caseSpec, baseDir, roundDir string, roun
 		return sample{}, fmt.Errorf("run reported %d errors", result.Summary.Errors)
 	}
 	s.DBBytesAfter, s.WALBytes = fileSize(dbPath), fileSize(dbPath+"-wal")
-	s.Settles = int(counted.settles.Load())
+	trace.count(&s.executed, &s.Unsupported)
 	for _, entry := range result.IndexLog {
 		s.Outcomes[entry.Outcome]++
 		if entry.ParseDuration != nil && *entry.ParseDuration > 0 {
@@ -628,6 +881,10 @@ func runRound(ctx context.Context, spec caseSpec, baseDir, roundDir string, roun
 			s.ProofMs = float64(stage.Duration.Microseconds()) / 1000
 		case ingest.StageIndex:
 			s.IndexStageMs = float64(stage.Duration.Microseconds()) / 1000
+		case ingest.StageRefreshValidate:
+			s.ValidateMs = float64(stage.Duration.Microseconds()) / 1000
+		case ingest.StageRefreshReference:
+			s.ReferenceMs = float64(stage.Duration.Microseconds()) / 1000
 		}
 	}
 	for _, session := range result.Sessions {
@@ -644,6 +901,12 @@ func runRound(ctx context.Context, spec caseSpec, baseDir, roundDir string, roun
 	if result.WriteLane != nil {
 		lane := *result.WriteLane
 		s.WriteLane = &lane
+	}
+	s.Traces = trace.sessions(result)
+	if spec.equivalent {
+		if s.Equivalence, err = digestArmState(ctx, db); err != nil {
+			return sample{}, fmt.Errorf("digest the %s arm's state for the equivalence check: %w", a, err)
+		}
 	}
 	return s, nil
 }
@@ -674,6 +937,22 @@ func queryInt(ctx context.Context, db *store.Store, query string) (int64, error)
 		return 0, fmt.Errorf("query %q: %w", query, err)
 	}
 	return value, nil
+}
+
+func querySessionHostSlugs(ctx context.Context, db *store.Store) (map[ingest.SessionID]string, error) {
+	conn, err := db.Pool().Take(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Pool().Put(conn)
+	slugs := map[ingest.SessionID]string{}
+	if err := sqlitex.ExecuteTransient(conn, `SELECT s.session_id, h.host_slug FROM sessions s JOIN host_slugs h ON s.opaque_host_id = h.opaque_id`, &sqlitex.ExecOptions{ResultFunc: func(stmt *sqlite.Stmt) error {
+		slugs[ingest.SessionID(stmt.ColumnText(0))] = stmt.ColumnText(1)
+		return nil
+	}}); err != nil {
+		return nil, fmt.Errorf("query session host slugs: %w", err)
+	}
+	return slugs, nil
 }
 
 func fileSize(path string) int64 {
@@ -717,9 +996,33 @@ func writeCorpus(root string, sessions, entries int) (int64, error) {
 	return total, nil
 }
 
+// contextChangeProjectName is the project name mutateContextChange writes.
+const contextChangeProjectName = "skip-budget-renamed-project"
+
+// armGenerationID names the generation an arm installs for a session. Both
+// arms of a round install under the same identity, so the session row they
+// leave compares equal; the prepared base's generations keep the random
+// identities the import minted, so the names never collide.
+func armGenerationID(session ingest.DiscoveredSession) string {
+	return "g_arm_" + strings.ReplaceAll(string(session.SessionID), "-", "")
+}
+
+// renameProject rewrites the project name of every managed metadata file,
+// then recomputes the metadata hash, as a renamed repository leaves the
+// recorded context.
+func renameProject(output, name string) (int, error) {
+	return rewriteMetadata(output, func(meta *schema.UnifiedMetadata) { meta.Project.Name = name })
+}
+
 // stampMetadata rewrites every managed metadata file's adapter revision, then
 // recomputes the metadata hash, as an older build would have left the pair.
 func stampMetadata(output string, revision int) (int, error) {
+	return rewriteMetadata(output, func(meta *schema.UnifiedMetadata) { meta.AdapterVersion = &revision })
+}
+
+// rewriteMetadata applies change to every managed metadata file, then
+// recomputes its metadata hash and replaces the file atomically.
+func rewriteMetadata(output string, change func(*schema.UnifiedMetadata)) (int, error) {
 	count := 0
 	err := filepath.WalkDir(output, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), defaults.MetadataSuffix) {
@@ -733,7 +1036,7 @@ func stampMetadata(output string, revision int) (int, error) {
 		if err := json.Unmarshal(data, &meta); err != nil {
 			return fmt.Errorf("decode managed metadata %s: %w", path, err)
 		}
-		meta.AdapterVersion = &revision
+		change(&meta)
 		meta.MetadataHash = schema.ComputeMetadataHash(&meta)
 		encoded, err := json.Marshal(&meta)
 		if err != nil {

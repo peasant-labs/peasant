@@ -184,6 +184,11 @@ type SessionResult struct {
 	// ExcludedBySelection marks a session the saved selection left out. Its
 	// Status stays DiffUnchanged for callers that only skip it.
 	ExcludedBySelection bool
+	// FirstStored is true only when the session had no sessions row and no
+	// saved pair under peasant-sync/ before this run. Automatic claiming reads
+	// this flag, never the diff status: a session first seen while active is
+	// claimed, and a forced or rebuilt re-process is not.
+	FirstStored bool
 	// Prevent the same invocation's stale-index sweep from bypassing a failed
 	// reconciliation. This is execution state, not a serialized success marker.
 	mirrorPending bool
@@ -232,7 +237,7 @@ type PipelineConfig struct {
 	// at one decision point, managedGenerationRefreshLane, which gates both
 	// skips.
 	DisableRefreshSkips bool
-	// Validator is the optional managed-generation validator; nil skips it.
+	// Validator overrides the store's optional managed-generation validator.
 	Validator ManagedGenerationValidator
 	// Progress receives ProgressEvents from each pipeline stage.
 	// Nil means no progress reporting.
@@ -382,6 +387,9 @@ type Pipeline struct {
 	// managed generation candidate. Production leaves it nil and mints a fresh
 	// opaque identity per attempt; a deterministic caller injects its own.
 	generationIDs func(DiscoveredSession) string
+	// parseInputContextFieldsOverride replaces the per-harness list of
+	// captured metadata fields the parsed rows depend on. Only a test sets it.
+	parseInputContextFieldsOverride func(Harness) []string
 
 	// resolvedVersions caches the effective harness targets once, after the
 	// store capability gate has decided whether managed generations are enabled.
@@ -409,6 +417,9 @@ type Pipeline struct {
 	// or stale. Both are reported once at the end of the rebuild.
 	rebuiltFromFiles int
 	rebuildStale     []SessionID
+	// claimer assigns local ownership of this run's new sessions. Nil keeps
+	// automatic claiming off (signed out, dry run, or a file-only run).
+	claimer SessionClaimer
 
 	// locationCache is pre-populated before the DIFF stage via BulkLookupSessionLocations.
 	// It maps SessionID → SessionLocation (host_slug + parent_id) for sessions already
@@ -2054,8 +2065,12 @@ type indexParseResult struct {
 	// generation spent on the serialized write lane. It is the write half of a
 	// result that settled a generation and parsed nothing.
 	managedUnchangedSettleDuration time.Duration
-	parseDuration                  time.Duration
-	bytes                          int64
+	// managedReferenceDuration is the time the install of a context change
+	// as a reference spent on the serialized write lane. It is the write
+	// half of a result that installed a reference and parsed nothing.
+	managedReferenceDuration time.Duration
+	parseDuration            time.Duration
+	bytes                    int64
 }
 
 // permanentRefusalCode names the refusal when this build can never clear it,
@@ -2305,6 +2320,11 @@ func (p *Pipeline) parseIndexMeta(ctx context.Context, im indexedMeta, activePar
 	recordIndexProfileMax(maxActiveParses, active)
 	parseStart := time.Now()
 	input, err := p.captureIndexInput(ctx, im, indexer)
+	defer func() {
+		if input != nil {
+			input.openCodeSnapshot = nil
+		}
+	}()
 	var output indexformat.Result
 	parsed := false
 	// The effective declared format follows the session's own captured layout:
@@ -2335,28 +2355,61 @@ func (p *Pipeline) parseIndexMeta(ctx context.Context, im indexedMeta, activePar
 		// generation active until that parse commits.
 		forceParse := false
 		_, canProve := p.metricsStore.(ManagedGenerationUnchangedProver)
-		if input.managedGenerationRefresh && canProve && input.metadata != nil && input.expected != nil && p.adapterSupportsStoredExtraction(input.session.Harness) {
+		if input.managedGenerationRefresh && canProve && input.metadata != nil && input.expected != nil && p.supportsManagedGenerationRefresh(input.session.Harness) {
 			// Once the proof is attempted the session parses, unless the
-			// proof holds and the store settles it. A metadata-only copy of
-			// the stored generation measured no cheaper than the parse, so
-			// there is no intermediate path.
+			// proof holds or a context mismatch is validated and settled.
 			forceParse = true
+		}
+		// Settlement cannot accept a different indexer revision. Keep the
+		// parse mandatory, but do not ask the store to prove a snapshot it
+		// cannot settle. Adapter-only refreshes still take the proof path.
+		if forceParse && input.expected.IndexerVersion == p.sessionVersionTarget(input.session).IndexerVersion {
+			requiresValidation := !p.adapterSupportsStoredExtraction(input.session.Harness)
 			proofStart := time.Now()
 			proof, proofErr := p.proveManagedGenerationUnchanged(ctx, input)
+			originallyProven := proofErr == nil && proof.Proven
+			if requiresValidation && originallyProven {
+				// Cheap stored-digest proof never settles a native-only source
+				// whose projection is lossy; downgrade before telemetry/logging so
+				// StageRefreshProof records Done=0 and output_preserving_proof_failed
+				// always carries a non-empty mismatch if validation later falls through.
+				proof.Proven = false
+				if proof.Mismatch == UnchangedMismatchNone {
+					proof.Mismatch = UnchangedNotProvenMetadata
+				}
+			}
 			proven := 0
 			if proofErr == nil && proof.Proven {
 				proven = 1
 			}
 			p.config.IndexProfiler.RecordStage(StageRefreshProof, time.Since(proofStart), proven, 1)
 			slog.Info(logPrefix+": refresh proof", "session_id", im.session.SessionID, "proven", proof.Proven, "mismatch", proof.Mismatch, "error", proofErr)
-			if proofErr == nil && !proof.Proven {
-				validation := p.validateRefresh(ctx, input)
+			var validated *ValidatedContext
+			needsValidation := proofErr == nil && ((!proof.Proven && proof.Mismatch.IsContext()) || (requiresValidation && originallyProven))
+			if needsValidation {
+				var validation ManagedGenerationValidationResult
+				var compared *GenerationMetadataCandidate
+				validation, validated, compared = p.validateRefresh(ctx, input, indexer)
 				switch validation.Outcome {
 				case ValidationProven:
 					proof.Proven = true
 					proof.Mismatch = UnchangedMismatchNone
 				case ValidationNotProven:
 					proof.Mismatch = validation.Mismatch
+				}
+				// Every term but the context held and the context differs:
+				// install the new context as a generation that references the
+				// stored parse. Any refusal or error parses below.
+				if validation.Outcome == ValidationNotProven && validation.Mismatch.IsContext() {
+					if installed, duration := p.referenceManagedGeneration(ctx, input, writeLane, compared); installed {
+						reason := indexManagedReferenceReason
+						result.managedReferenceDuration = duration
+						result.logEntry = p.makeIndexLogEntry(im, IndexOutcomeSkipped, 0, result.startedAt, &reason, nil)
+						result.bytes = 0
+						input.transcript, input.tree = nil, nil
+						activeParses.Add(-1)
+						return result
+					}
 				}
 			}
 			if proofErr == nil && !proof.Proven && p.adapterDeclaresOutputPreserving(input.session.Harness) {
@@ -2368,7 +2421,7 @@ func (p *Pipeline) parseIndexMeta(ctx context.Context, im indexedMeta, activePar
 				})
 			}
 			if proofErr == nil && proof.Proven {
-				_, duration, settleErr := p.settleManagedGenerationUnchanged(ctx, input, writeLane)
+				_, duration, settleErr := p.settleManagedGenerationUnchanged(ctx, input, writeLane, validated)
 				if settleErr == nil {
 					// Preserve the historical index-log reason for report continuity.
 					reason := indexManagedRefreshReason + " (unchanged)"
@@ -2376,6 +2429,7 @@ func (p *Pipeline) parseIndexMeta(ctx context.Context, im indexedMeta, activePar
 					result.logEntry = p.makeIndexLogEntry(im, IndexOutcomeSkipped, 0, result.startedAt, &reason, nil)
 					result.bytes = 0
 					input.transcript, input.tree = nil, nil
+					activeParses.Add(-1)
 					return result
 				}
 				slog.Warn(logPrefix+": unchanged generation settlement refused", "session_id", im.session.SessionID, "error", settleErr)
@@ -2746,7 +2800,7 @@ func (p *Pipeline) flushIndexParseResultsBatch(ctx context.Context, results []in
 			continue
 		}
 		if result.output == nil || p.metricsStore == nil {
-			record(i, indexedMeta{session: result.im.session, startMs: result.im.startMs}, result.logEntry, p.makeIndexProfileSession(result, result.logEntry, result.managedUnchangedSettleDuration))
+			record(i, indexedMeta{session: result.im.session, startMs: result.im.startMs}, result.logEntry, p.makeIndexProfileSession(result, result.logEntry, result.managedUnchangedSettleDuration+result.managedReferenceDuration))
 			continue
 		}
 		if result.generationCandidate != nil {
@@ -2964,7 +3018,7 @@ func (p *Pipeline) writeIndexParseResult(ctx context.Context, result indexParseR
 	im := result.im
 	ok := false
 	logEntry := result.logEntry
-	writeDuration := result.managedUnchangedSettleDuration
+	writeDuration := result.managedUnchangedSettleDuration + result.managedReferenceDuration
 	entriesCount := result.entryCount
 	if result.output != nil && p.metricsStore != nil {
 		// A split entries/stamp fallback could overwrite last-good output and
@@ -3986,6 +4040,15 @@ func (p *Pipeline) captureSession(ctx context.Context, session DiscoveredSession
 // processSession atomically writes the accepted capture and carries its bytes
 // and evidence into the existing store and streamed indexing path.
 func (p *Pipeline) processNativeSession(ctx context.Context, entry DiffEntry, writeLane *storeWriteLane) workerResult {
+	var existingMeta *UnifiedMetadata
+	var existingMetaErr error
+	if !entry.pairRepair {
+		existingMeta, existingMetaErr = p.metadataForRewrite(ctx, entry.Session)
+	}
+	return p.processNativeSessionWithMeta(ctx, entry, existingMeta, existingMetaErr, writeLane)
+}
+
+func (p *Pipeline) processNativeSessionWithMeta(ctx context.Context, entry DiffEntry, existingMeta *UnifiedMetadata, existingMetaErr error, writeLane *storeWriteLane) workerResult {
 	session := entry.Session
 	result := SessionResult{
 		SessionID:  session.SessionID,
@@ -4005,12 +4068,10 @@ func (p *Pipeline) processNativeSession(ctx context.Context, entry DiffEntry, wr
 		result.Status = DiffUnchanged
 		return workerResult{result: result}
 	}
-	if !entry.pairRepair {
-		if _, err := p.metadataForRewrite(ctx, session); err != nil {
-			p.reportMetadataRefusal(string(session.SessionID), err)
-			result.Status = DiffUnchanged
-			return workerResult{result: result}
-		}
+	if !entry.pairRepair && existingMetaErr != nil {
+		p.reportMetadataRefusal(string(session.SessionID), existingMetaErr)
+		result.Status = DiffUnchanged
+		return workerResult{result: result}
 	}
 	// Refuse to overwrite a pair a newer adapter than this build produced,
 	// before the capture spends any work: the check reads the header of the
@@ -4369,6 +4430,26 @@ func (p *Pipeline) processNativeSession(ctx context.Context, entry DiffEntry, wr
 		meta.Redaction = RedactionInfo{Applied: false}
 	}
 
+	// Preserve Timestamp.Ingested and matching Redaction.RedactedAtMs by value
+	// across unchanged-transcript managed-generation adapter refreshes so
+	// validated settle matches the active generation regardless of
+	// DisableRefreshSkips.
+	if kept.transcript && existingMeta != nil && p.isManagedGenerationAdapterRefresh(session, result.Decision) {
+		if existingMeta.Timestamp.Ingested != nil {
+			v := *existingMeta.Timestamp.Ingested
+			meta.Timestamp.Ingested = &v
+		}
+		if p.redactor != nil &&
+			existingMeta.Redaction.Applied &&
+			existingMeta.Redaction.Level == p.redactor.Level() &&
+			existingMeta.Redaction.RuleSetVersion == p.redactor.RuleSetVersion() &&
+			existingMeta.Redaction.ContentHashAtRedact == meta.ContentHash &&
+			existingMeta.Redaction.RedactedAtMs != nil {
+			v := *existingMeta.Redaction.RedactedAtMs
+			meta.Redaction.RedactedAtMs = &v
+		}
+	}
+
 	// DerivedAt is absent on the saved pair: the database is the source of
 	// truth for it, and the file is stored input the parsers read. Compute
 	// MetadataHash after every content-bearing field is set.
@@ -4443,21 +4524,28 @@ func (p *Pipeline) processNativeSession(ctx context.Context, entry DiffEntry, wr
 		origin = &value
 	}
 
+	// A pair left by a failed first mirror is still first-stored evidence. The
+	// marker beside it says this session has never had a database row, so the
+	// next successful mirror may claim it instead of treating the saved pair as
+	// an old installation.
+	savedPairExisted := metadataPath != "" && !p.pendingClaimMarkerPresent(metadataPath)
 	return workerResult{
-		transcriptKept:        kept.transcript,
-		commitCaptureComplete: commitCaptureComplete,
-		result:                result,
-		capturedSource:        capturedSource,
-		cwdProvenance:         publicationCWDProvenance(meta, session),
-		eventSeq:              session.EventSeq,
-		acquiredEventSeq:      acquiredEventSeq,
-		origin:                origin,
-		meta:                  meta,
-		sourceFingerprint:     sourceFingerprint,
-		fileCaptureEvidence:   captureEvidence,
-		transcriptData:        transcriptData,
-		outputTranscriptPath:  outputTranscriptPath,
-		artifact:              artifact,
+		transcriptKept:           kept.transcript,
+		managedGenerationRefresh: kept.transcript && p.managedGenerationRefreshLane(session, result.Decision),
+		commitCaptureComplete:    commitCaptureComplete,
+		savedPairExisted:         savedPairExisted,
+		result:                   result,
+		capturedSource:           capturedSource,
+		cwdProvenance:            publicationCWDProvenance(meta, session),
+		eventSeq:                 session.EventSeq,
+		acquiredEventSeq:         acquiredEventSeq,
+		origin:                   origin,
+		meta:                     meta,
+		sourceFingerprint:        sourceFingerprint,
+		fileCaptureEvidence:      captureEvidence,
+		transcriptData:           transcriptData,
+		outputTranscriptPath:     outputTranscriptPath,
+		artifact:                 artifact,
 		// Carried from the DISCOVERED session, which is the only place it exists.
 		// The index step's session is rebuilt from this result and its source path
 		// is replaced with the written copy's, so a directory-based harness has no
@@ -5335,6 +5423,11 @@ func (p *Pipeline) indexComputeAndFinalize(
 	}
 	p.recordIndexProfileStage(StageAudit, auditProfileStart, 1, 1)
 
+	// CLAIM — assign local ownership of the sessions this run wrote. Local,
+	// best-effort, and never fatal: the artifacts are already stored and a
+	// later claim can retry.
+	p.claimRunSessions(ctx, logPrefix, sessionResults)
+
 	return pipelineResult, nil
 }
 
@@ -5462,13 +5555,14 @@ func (p *Pipeline) readSessionMetadata(hostDir string, sid SessionID, logPrefix 
 			slog.Warn(logPrefix+": managed transcript unreadable", "session_id", sid, "error", readErr)
 			return nil, readErr
 		}
-		origin, recognitionErr := recognizeManagedOpenCodeProjection(transcriptData, sid)
+		recognition, recognitionErr := captureOpenCodeProjectionRecognition(transcriptData, sid)
 		if recognitionErr != nil {
 			p.reportMetadataRefusal(string(sid), recognitionErr)
 			slog.Warn(logPrefix+": managed OpenCode projection is corrupt", "session_id", sid, "transcript_path", transcriptPath, "error", recognitionErr, "impact", "recovery stopped before legacy fallback so existing index state is not replaced with an empty corpus", "fix", "re-run harvest to regenerate the managed transcript")
 			return nil, recognitionErr
 		}
-		ds.TranscriptOrigin = origin
+		ds.TranscriptOrigin = recognition.origin
+		ds.openCodeRecognition = recognition
 	}
 	if meta.ParentUUID != nil {
 		ds.ParentUUID = meta.ParentUUID
