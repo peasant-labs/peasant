@@ -2,15 +2,150 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  parseStrictYAML,
+  requireExactRequiredFields,
+  requireRecord,
+  requireUniqueNames,
+} from '@/test/strictYaml';
+import {
   captureFeedbackArtifacts,
   copyPngToClipboard,
   downloadPngBlob,
-  resolveOpaqueBackgroundColor,
   type SnapdomCaptureOptions,
   type SnapdomFn,
 } from './capture';
 import { FEEDBACK_EXCLUDE_SELECTORS, FEEDBACK_MASK_ATTRIBUTE } from './masking';
-import { CaptureKind, ClipboardOutcome, MaskCategory, MaskMode } from './types';
+import {
+  ALL_CLIPBOARD_OUTCOMES,
+  CaptureKind,
+  ClipboardOutcome,
+  FeedbackTheme,
+  MaskCategory,
+  MaskMode,
+} from './types';
+
+const FIXTURE_PATH = 'src/lib/feedback/testdata/capture_cases.yaml';
+
+const OUTCOME_BY_WIRE: Readonly<Record<string, ClipboardOutcome>> = Object.fromEntries(
+  ALL_CLIPBOARD_OUTCOMES.map((member) => [member.wire, member]),
+);
+
+function loadInventory(root: Record<string, unknown>, key: string): Record<string, unknown>[] {
+  const inventory = requireRecord(root[key], `capture_cases.${key}`);
+  requireExactRequiredFields(inventory, ['requiredNames', 'cases'], `capture_cases.${key}`);
+  const requiredNames = inventory.requiredNames;
+  if (
+    !Array.isArray(requiredNames) ||
+    requiredNames.length === 0 ||
+    requiredNames.some((name) => typeof name !== 'string' || name.length === 0) ||
+    new Set(requiredNames).size !== requiredNames.length
+  ) {
+    throw new Error(`capture_cases.${key}.requiredNames must be unique non-empty strings`);
+  }
+  if (!Array.isArray(inventory.cases) || inventory.cases.length === 0) {
+    throw new Error(`capture_cases.${key}.cases must be a non-empty array`);
+  }
+  const cases = inventory.cases.map((row, index) => requireRecord(row, `capture_cases.${key}.cases[${index}]`));
+  requireUniqueNames(cases, `capture_cases.${key}.cases`);
+  const names = cases.map((row) => row.name as string);
+  const missing = (requiredNames as string[]).filter((name) => !names.includes(name));
+  const undeclared = names.filter((name) => !(requiredNames as string[]).includes(name));
+  if (missing.length > 0 || undeclared.length > 0) {
+    throw new Error(
+      `capture_cases.${key} cases must match requiredNames (missing: ${missing.join(', ') || 'none'}; undeclared: ${undeclared.join(', ') || 'none'})`,
+    );
+  }
+  return cases;
+}
+
+interface BackgroundCase {
+  name: string;
+  bodyBg: string;
+  htmlBg: string;
+  canvasVar: string;
+  theme: FeedbackTheme;
+  expectedBackground: string;
+}
+
+interface ClipboardCase {
+  name: string;
+  isSecureContext: boolean;
+  hasClipboard: boolean;
+  clipboardRejects: boolean;
+  downloadThrows: boolean;
+  expectWriteCalled: boolean;
+  expectDownloadClicked: boolean;
+  expectedOutcome: ClipboardOutcome;
+}
+
+function loadFixture(): { backgroundCases: BackgroundCase[]; clipboardCases: ClipboardCase[] } {
+  const root = requireRecord(
+    parseStrictYAML(readFileSync(resolve(process.cwd(), FIXTURE_PATH), 'utf8'), 'capture_cases'),
+    'capture_cases',
+  );
+  requireExactRequiredFields(root, ['backgroundCases', 'clipboardCases'], 'capture_cases');
+
+  const backgroundCases = loadInventory(root, 'backgroundCases').map((row, index) => {
+    requireExactRequiredFields(
+      row,
+      ['name', 'bodyBg', 'htmlBg', 'canvasVar', 'theme', 'expectedBackground'],
+      `backgroundCases[${index}]`,
+    );
+    if (
+      typeof row.bodyBg !== 'string' ||
+      typeof row.htmlBg !== 'string' ||
+      typeof row.canvasVar !== 'string' ||
+      (row.theme !== FeedbackTheme.Dark && row.theme !== FeedbackTheme.Light) ||
+      typeof row.expectedBackground !== 'string'
+    ) {
+      throw new Error(`backgroundCases[${index}] has invalid field types`);
+    }
+    return row as unknown as BackgroundCase;
+  });
+
+  const clipboardCases = loadInventory(root, 'clipboardCases').map((row, index) => {
+    requireExactRequiredFields(
+      row,
+      [
+        'name',
+        'isSecureContext',
+        'hasClipboard',
+        'clipboardRejects',
+        'downloadThrows',
+        'expectWriteCalled',
+        'expectDownloadClicked',
+        'expectedOutcome',
+      ],
+      `clipboardCases[${index}]`,
+    );
+    const outcome = typeof row.expectedOutcome === 'string' ? OUTCOME_BY_WIRE[row.expectedOutcome] : undefined;
+    if (
+      typeof row.isSecureContext !== 'boolean' ||
+      typeof row.hasClipboard !== 'boolean' ||
+      typeof row.clipboardRejects !== 'boolean' ||
+      typeof row.downloadThrows !== 'boolean' ||
+      typeof row.expectWriteCalled !== 'boolean' ||
+      typeof row.expectDownloadClicked !== 'boolean' ||
+      !outcome
+    ) {
+      throw new Error(`clipboardCases[${index}] has invalid field types`);
+    }
+    return {
+      name: row.name as string,
+      isSecureContext: row.isSecureContext,
+      hasClipboard: row.hasClipboard,
+      clipboardRejects: row.clipboardRejects,
+      downloadThrows: row.downloadThrows,
+      expectWriteCalled: row.expectWriteCalled,
+      expectDownloadClicked: row.expectDownloadClicked,
+      expectedOutcome: outcome,
+    };
+  });
+
+  return { backgroundCases, clipboardCases };
+}
+
+const FIXTURE = loadFixture();
 
 function makeBox(width: number, height: number): DOMRect {
   return {
@@ -34,6 +169,10 @@ describe('capture', () => {
   afterEach(() => {
     document.head.innerHTML = '';
     document.body.innerHTML = '';
+    document.body.style.backgroundColor = '';
+    document.documentElement.style.backgroundColor = '';
+    document.documentElement.style.removeProperty('--canvas');
+    delete document.documentElement.dataset.theme;
     URL.createObjectURL = originalCreateObjectURL;
     URL.revokeObjectURL = originalRevokeObjectURL;
     globalThis.ClipboardItem = originalClipboardItem;
@@ -56,6 +195,76 @@ describe('capture', () => {
     expect(loadSnapdom).not.toHaveBeenCalled();
     expect(result).toEqual({ captures: [], errors: [] });
     expect(document.querySelector('style[data-feedback-widget="mask-style"]')).toBeNull();
+  });
+
+  it('waits two animation frames before loading snapdom and inserts mask style before waiting', async () => {
+    const target = document.createElement('div');
+    target.getBoundingClientRect = () => makeBox(100, 40);
+    document.body.appendChild(target);
+
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+
+    const blob = new Blob(['el-png'], { type: 'image/png' });
+    let stylePresentAtSnapdom = false;
+    const snapdomMock: SnapdomFn = vi.fn(async () => {
+      stylePresentAtSnapdom = document.querySelector('style[data-feedback-widget="mask-style"]') !== null;
+      return {
+        meta: { w0: 100, h0: 40, targetW: 100, targetH: 40 },
+        toBlob: async () => blob,
+      };
+    });
+    const loadSnapdom = vi.fn(async () => snapdomMock);
+
+    const capturePromise = captureFeedbackArtifacts(
+      { elements: [{ id: 1, el: target }], capturePage: false, maskMode: MaskMode.Masked },
+      { loadSnapdom },
+    );
+
+    await Promise.resolve();
+    expect(document.querySelector('style[data-feedback-widget="mask-style"]')).not.toBeNull();
+    expect(rafQueue).toHaveLength(1);
+    expect(loadSnapdom).not.toHaveBeenCalled();
+
+    // First frame: still waiting for the second paint frame before capturing.
+    rafQueue.shift()!(16);
+    await Promise.resolve();
+    expect(document.querySelector('style[data-feedback-widget="mask-style"]')).not.toBeNull();
+    expect(rafQueue).toHaveLength(1);
+    expect(loadSnapdom).not.toHaveBeenCalled();
+
+    // Second frame: capture proceeds under the mask stylesheet, then removes it.
+    rafQueue.shift()!(32);
+    const result = await capturePromise;
+
+    expect(loadSnapdom).toHaveBeenCalledTimes(1);
+    expect(stylePresentAtSnapdom).toBe(true);
+    expect(document.querySelector('style[data-feedback-widget="mask-style"]')).toBeNull();
+    expect(result.errors).toEqual([]);
+    expect(result.captures).toHaveLength(1);
+  });
+
+  it('captures without hanging when window has no requestAnimationFrame', async () => {
+    const target = document.createElement('div');
+    target.getBoundingClientRect = () => makeBox(80, 30);
+    document.body.appendChild(target);
+
+    const snapdomMock: SnapdomFn = vi.fn(async () => ({
+      meta: { w0: 80, h0: 30, targetW: 80, targetH: 30 },
+      toBlob: async () => new Blob(['el-png'], { type: 'image/png' }),
+    }));
+
+    const result = await captureFeedbackArtifacts(
+      { elements: [{ id: 1, el: target }], capturePage: false, maskMode: MaskMode.Masked },
+      { loadSnapdom: async () => snapdomMock, win: {} as Window },
+    );
+
+    expect(document.querySelector('style[data-feedback-widget="mask-style"]')).toBeNull();
+    expect(result.errors).toEqual([]);
+    expect(result.captures).toHaveLength(1);
   });
 
   it('captures elements and viewport-clipped page under mask style with monotonic ids then cleans up', async () => {
@@ -135,10 +344,19 @@ describe('capture', () => {
     expect(calls[2].options?.clip).toBe('viewport');
   });
 
-  it('capture-passes-opaque-background', async () => {
+  it.each(FIXTURE.backgroundCases)('background: $name', async (c) => {
     const target = document.createElement('div');
     target.getBoundingClientRect = () => makeBox(120, 48);
     document.body.appendChild(target);
+
+    document.body.style.backgroundColor = c.bodyBg;
+    document.documentElement.style.backgroundColor = c.htmlBg;
+    if (c.canvasVar) {
+      document.documentElement.style.setProperty('--canvas', c.canvasVar);
+    } else {
+      document.documentElement.style.removeProperty('--canvas');
+    }
+    document.documentElement.dataset.theme = c.theme;
 
     const seenBackgrounds: Array<string | null | undefined> = [];
     const seenDprs: Array<number | undefined> = [];
@@ -151,47 +369,16 @@ describe('capture', () => {
       };
     });
 
-    // 1) Prefers document.body computed backgroundColor when opaque.
-    document.body.style.backgroundColor = 'rgb(15, 16, 18)';
     await captureFeedbackArtifacts(
       { elements: [{ id: 1, el: target }], capturePage: false, maskMode: MaskMode.Masked },
       { loadSnapdom: async () => snapdomMock, waitForPaint: async () => {} },
     );
 
-    // 2) Falls back to html backgroundColor when body is transparent.
-    document.body.style.backgroundColor = 'transparent';
-    document.documentElement.style.backgroundColor = 'rgb(240, 240, 235)';
-    await captureFeedbackArtifacts(
-      { elements: [{ id: 1, el: target }], capturePage: false, maskMode: MaskMode.Masked },
-      { loadSnapdom: async () => snapdomMock, waitForPaint: async () => {} },
-    );
-
-    // 3) Falls back to --canvas CSS variable when body and html are transparent.
-    document.documentElement.style.backgroundColor = 'rgba(0, 0, 0, 0)';
-    document.documentElement.style.setProperty('--canvas', '#141413');
-    await captureFeedbackArtifacts(
-      { elements: [{ id: 1, el: target }], capturePage: false, maskMode: MaskMode.Masked },
-      { loadSnapdom: async () => snapdomMock, waitForPaint: async () => {} },
-    );
-
-    // 4) Never passes transparent even if body, html, and --canvas are unset.
-    document.documentElement.style.removeProperty('--canvas');
-    await captureFeedbackArtifacts(
-      { elements: [{ id: 1, el: target }], capturePage: false, maskMode: MaskMode.Masked },
-      { loadSnapdom: async () => snapdomMock, waitForPaint: async () => {} },
-    );
-
-    expect(seenBackgrounds).toEqual(['rgb(15, 16, 18)', 'rgb(240, 240, 235)', '#141413', '#0b0b0a']);
+    expect(seenBackgrounds).toEqual([c.expectedBackground]);
     // Element captures render at least 2x so small targets stay legible.
     expect(seenDprs.every((dpr) => dpr !== undefined && dpr >= 2)).toBe(true);
-    for (const bg of seenBackgrounds) {
-      expect(bg).toBeTruthy();
-      expect(bg).not.toBe('transparent');
-      expect(bg).not.toBe('rgba(0, 0, 0, 0)');
-    }
-    document.documentElement.dataset.theme = 'light';
-    expect(resolveOpaqueBackgroundColor(document, window)).toBe('#fbfaf7');
-    delete document.documentElement.dataset.theme;
+    expect(seenBackgrounds[0]).not.toBe('transparent');
+    expect(seenBackgrounds[0]).not.toBe('rgba(0, 0, 0, 0)');
   });
 
   it('mask-style-removed-even-on-capture-throw', async () => {
@@ -257,11 +444,10 @@ describe('capture', () => {
       writeCalledSync = true;
     });
 
-    const outcomePromise = copyPngToClipboard(
-      blob,
-      { clipboard: { write } as unknown as Clipboard },
-      true,
-    );
+    const outcomePromise = copyPngToClipboard(blob, {
+      navigator: { clipboard: { write } as unknown as Clipboard },
+      isSecureContext: true,
+    });
     expect(writeCalledSync).toBe(true);
     expect(write).toHaveBeenCalledTimes(1);
     expect(receivedItems).toHaveLength(1);
@@ -269,56 +455,36 @@ describe('capture', () => {
     await expect(outcomePromise).resolves.toBe(ClipboardOutcome.Copied);
   });
 
-  it('clipboard-fallback-downloads-on-insecure-context', async () => {
-    const blob = new Blob(['png-bytes'], { type: 'image/png' });
-    URL.createObjectURL = vi.fn(() => 'blob:mock-url');
-    URL.revokeObjectURL = vi.fn();
-    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    const write = vi.fn(async () => {});
-
-    const outcome = await copyPngToClipboard(
-      blob,
-      { clipboard: { write } as unknown as Clipboard },
-      false,
-    );
-
-    expect(write).not.toHaveBeenCalled();
-    expect(clickSpy).toHaveBeenCalledTimes(1);
-    expect(outcome).toBe(ClipboardOutcome.Downloaded);
-  });
-
-  it('falls back to download when clipboard.write rejects', async () => {
+  it.each(FIXTURE.clipboardCases)('clipboard: $name', async (c) => {
     const blob = new Blob(['png-bytes'], { type: 'image/png' });
     class FakeClipboardItem {
       constructor(public readonly items: Record<string, unknown>) {}
     }
     globalThis.ClipboardItem = FakeClipboardItem as unknown as typeof ClipboardItem;
-    URL.createObjectURL = vi.fn(() => 'blob:mock-url');
-    URL.revokeObjectURL = vi.fn();
+
+    if (c.downloadThrows) {
+      URL.createObjectURL = vi.fn(() => {
+        throw new Error('createObjectURL unavailable');
+      });
+    } else {
+      URL.createObjectURL = vi.fn(() => 'blob:mock-url');
+      URL.revokeObjectURL = vi.fn();
+    }
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     const write = vi.fn(async () => {
-      throw new DOMException('NotAllowedError');
+      if (c.clipboardRejects) {
+        throw new DOMException('NotAllowedError');
+      }
     });
 
-    const outcome = await copyPngToClipboard(
-      blob,
-      { clipboard: { write } as unknown as Clipboard },
-      true,
-    );
-
-    expect(write).toHaveBeenCalledTimes(1);
-    expect(clickSpy).toHaveBeenCalledTimes(1);
-    expect(outcome).toBe(ClipboardOutcome.Downloaded);
-  });
-
-  it('returns Failed only when both clipboard and download fallback fail', async () => {
-    const blob = new Blob(['png-bytes'], { type: 'image/png' });
-    URL.createObjectURL = vi.fn(() => {
-      throw new Error('createObjectURL unavailable');
+    const outcome = await copyPngToClipboard(blob, {
+      navigator: c.hasClipboard ? { clipboard: { write } as unknown as Clipboard } : undefined,
+      isSecureContext: c.isSecureContext,
     });
 
-    const outcome = await copyPngToClipboard(blob, undefined, false);
-    expect(outcome).toBe(ClipboardOutcome.Failed);
+    expect(write).toHaveBeenCalledTimes(c.expectWriteCalled ? 1 : 0);
+    expect(clickSpy).toHaveBeenCalledTimes(c.expectDownloadClicked ? 1 : 0);
+    expect(outcome).toBe(c.expectedOutcome);
   });
 
   it('downloadPngBlob creates, clicks, and removes an anchor and revokes the object URL', () => {

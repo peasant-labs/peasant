@@ -12,7 +12,7 @@ import type { SessionSummary } from '@/types/messages';
 import { displayProject } from '@/lib/quality/utils';
 import { OutcomeHeuristicHelp } from '@/components/OutcomeHeuristicHelp';
 import { RouteOrigin, transcriptHref, type ProjectHash, type ReturnLocation } from '@/lib/navigation/projectRoutes';
-import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import {
   contributeSessionsHref,
@@ -122,7 +122,7 @@ function TaskRow({
         <span
           className="min-w-0 truncate font-mono text-[length:var(--fs-label)] text-ink-3"
           title={modules.join(' · ')}
-          {...feedbackMaskProps(MaskCategory.TranscriptContent, modules.length > 0)}
+          {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, modules.length > 0)}
         >
           {modules.join(' · ')}
         </span>
@@ -324,7 +324,7 @@ function AllConversations({
                   >
                     <span
                       className="block truncate text-[length:var(--fs-label)] text-ink"
-                      {...feedbackMaskProps(MaskCategory.TranscriptContent, Boolean(s.preview?.trim()))}
+                      {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(s.preview?.trim()))}
                     >
                       {summarizePrompt(s.preview) || s.id.slice(0, 8)}
                     </span>
@@ -640,7 +640,7 @@ export function NodeRail({
                                     <span
                                       className="min-w-0 flex-1 truncate text-ink-2"
                                       title={name}
-                                      {...feedbackMaskProps(MaskCategory.TranscriptContent, Boolean(session?.preview?.trim()))}
+                                      {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(session?.preview?.trim()))}
                                     >
                                       {name}
                                     </span>

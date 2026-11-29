@@ -7,22 +7,21 @@ import {
   ALL_FEEDBACK_KINDS,
   ALL_MASK_MODES,
   CaptureKind,
-  ClipboardOutcome,
   FeedbackEventType,
   FeedbackKind,
-  FeedbackStep,
   MaskMode,
   PendingCaptureKind,
   type CaptureArtifact,
+  type ClipboardOutcome,
   type FeedbackEvent,
   type FeedbackState,
   type PickedElementDraft,
-} from '@/lib/feedback/types';
+} from './types';
 import {
   canSubmitFeedback,
   createInitialFeedbackState,
   feedbackReducer,
-} from '@/lib/feedback/stateMachine';
+} from './stateMachine';
 import {
   parseStrictYAML,
   requireExactFields,
@@ -38,6 +37,7 @@ const CAPTURE_SUCCEEDED_FIELDS = ['type', CAPTURES_FIELD] as const;
 
 const EXPECTATION_FIELDS = [
   'step',
+  'canSubmit',
   'kind',
   'attachElement',
   'attachPage',
@@ -67,10 +67,22 @@ const REQUIRED_CASES = [
   'change-kind-preserves-draft',
   'close-resets-state',
   'remove-element-capture-removes-element',
+  'reopen-picker-from-compose',
+  'back-to-attach-preserves-draft-and-toggles',
   'append-second-pick',
   'merge-keeps-existing-captures',
   'mask-change-recaptures-all',
   'pick-limit-reached',
+  'invalid-event-in-closed-is-noop',
+  'capturing-ignores-close-all',
+  'submitted-copy-updates-copied-capture-id',
+  'can-submit-only-in-compose',
+  'invalid-event-in-menu-open-is-noop',
+  'invalid-event-in-attach-options-is-noop',
+  'invalid-events-in-picking-are-noops',
+  'invalid-event-in-capturing-is-noop',
+  'invalid-event-in-compose-is-noop',
+  'invalid-event-in-submitted-is-noop',
 ] as const;
 
 const SAMPLE_ELEMENT: PickedElementDraft = {
@@ -232,6 +244,7 @@ function parseEvent(raw: unknown, path: string, state: FeedbackState): FeedbackE
 
 interface StateAssertion {
   readonly step?: string;
+  readonly canSubmit?: boolean;
   readonly kind?: FeedbackKind;
   readonly attachElement?: boolean;
   readonly attachPage?: boolean;
@@ -286,6 +299,7 @@ function parseExpectation(raw: unknown, path: string): StateAssertion {
   }
   return {
     step: typeof row.step === 'string' ? row.step : undefined,
+    canSubmit: typeof row.canSubmit === 'boolean' ? row.canSubmit : undefined,
     kind: row.kind !== undefined ? findByWire(ALL_FEEDBACK_KINDS, row.kind, `${path}.kind`) : undefined,
     attachElement: typeof row.attachElement === 'boolean' ? row.attachElement : undefined,
     attachPage: typeof row.attachPage === 'boolean' ? row.attachPage : undefined,
@@ -316,10 +330,13 @@ function loadFixture() {
   if (!Array.isArray(root.cases)) throw new Error('state machine cases.cases must be a list');
   const rows = root.cases.map((value, index) => requireRecord(value, `cases[${index}]`));
   requireUniqueNames(rows, 'state machine cases.cases');
-  const names = new Set(rows.map((row) => row.name));
-  const missing = REQUIRED_CASES.filter((name) => !names.has(name));
-  if (missing.length > 0) {
-    throw new Error(`state machine cases missing required cases: ${missing.join(', ')}`);
+  const names = rows.map((row) => row.name as string);
+  const missing = REQUIRED_CASES.filter((name) => !names.includes(name));
+  const undeclared = names.filter((name) => !(REQUIRED_CASES as readonly string[]).includes(name));
+  if (missing.length > 0 || undeclared.length > 0) {
+    throw new Error(
+      `state machine cases must match REQUIRED_CASES (missing: ${missing.join(', ') || 'none'}; undeclared: ${undeclared.join(', ') || 'none'})`,
+    );
   }
 
   return rows.map((row, index) => {
@@ -349,6 +366,7 @@ function loadFixture() {
 
 function assertStateMatches(state: FeedbackState, expected: StateAssertion) {
   if (expected.step !== undefined) expect(state.step).toBe(expected.step);
+  if (expected.canSubmit !== undefined) expect(canSubmitFeedback(state)).toBe(expected.canSubmit);
   if (expected.kind !== undefined) expect(state.kind).toBe(expected.kind);
   if (expected.attachElement !== undefined) expect(state.attachElement).toBe(expected.attachElement);
   if (expected.attachPage !== undefined) expect(state.attachPage).toBe(expected.attachPage);
@@ -398,54 +416,5 @@ describe('feedback stateMachine', () => {
       }
       state = next;
     }
-  });
-
-  it('canSubmitFeedback requires compose step with optional title', () => {
-    let state = createInitialFeedbackState();
-    expect(canSubmitFeedback(state)).toBe(false);
-
-    state = feedbackReducer(state, { type: FeedbackEventType.OpenMenu });
-    state = feedbackReducer(state, { type: FeedbackEventType.SelectKind, kind: FeedbackKind.Problem });
-    state = feedbackReducer(state, { type: FeedbackEventType.ProceedFromAttach });
-    expect(state.step).toBe(FeedbackStep.Compose);
-    expect(canSubmitFeedback(state)).toBe(true);
-
-    state = feedbackReducer(state, {
-      type: FeedbackEventType.SubmitSucceeded,
-      url: 'https://github.com/peasant-labs/peasant/issues/new',
-      clipboardOutcome: ClipboardOutcome.NotNeeded,
-    });
-    expect(canSubmitFeedback(state)).toBe(false);
-  });
-
-  it('returns the exact same state object for invalid events across all steps', () => {
-    const initial = createInitialFeedbackState();
-    expect(feedbackReducer(initial, { type: FeedbackEventType.SelectKind, kind: FeedbackKind.Feature })).toBe(initial);
-
-    const menu = feedbackReducer(initial, { type: FeedbackEventType.OpenMenu });
-    expect(feedbackReducer(menu, { type: FeedbackEventType.ProceedFromAttach })).toBe(menu);
-
-    const attach = feedbackReducer(menu, { type: FeedbackEventType.SelectKind, kind: FeedbackKind.Problem });
-    expect(feedbackReducer(attach, { type: FeedbackEventType.PickCancelled })).toBe(attach);
-
-    const picking = feedbackReducer(
-      feedbackReducer(attach, { type: FeedbackEventType.ToggleAttachElement }),
-      { type: FeedbackEventType.ProceedFromAttach },
-    );
-    expect(feedbackReducer(picking, { type: FeedbackEventType.CloseAll })).toBe(picking);
-    expect(feedbackReducer(picking, { type: FeedbackEventType.SubmitSucceeded, url: 'x', clipboardOutcome: ClipboardOutcome.NotNeeded })).toBe(picking);
-
-    const capturing = feedbackReducer(picking, { type: FeedbackEventType.PickConfirmed, element: SAMPLE_ELEMENT });
-    expect(feedbackReducer(capturing, { type: FeedbackEventType.UpdateDraft, title: 'x' })).toBe(capturing);
-
-    const compose = feedbackReducer(capturing, { type: FeedbackEventType.CaptureSucceeded, captures: [] });
-    expect(feedbackReducer(compose, { type: FeedbackEventType.OpenMenu })).toBe(compose);
-
-    const submitted = feedbackReducer(compose, {
-      type: FeedbackEventType.SubmitSucceeded,
-      url: 'https://github.com/peasant-labs/peasant/issues/new',
-      clipboardOutcome: ClipboardOutcome.NotNeeded,
-    });
-    expect(feedbackReducer(submitted, { type: FeedbackEventType.UpdateDraft, title: 'edited' })).toBe(submitted);
   });
 });

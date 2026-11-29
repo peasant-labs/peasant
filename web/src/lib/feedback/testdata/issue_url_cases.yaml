@@ -373,3 +373,181 @@ cases:
       environmentExcludes:
         - "secret=token"
         - "#frag"
+
+  - name: omits-all-elements-when-single-element-exceeds-cap
+    maxLength: 1500
+    input:
+      kind: problem
+      title: "All omitted"
+      elements:
+        - id: 1
+          selector: "main > button.first"
+          label: "button.first"
+          section: "toolbar"
+          textSnippet: "First element snippet"
+          box: { top: 20, left: 30, width: 100, height: 32 }
+        - id: 2
+          selector: "main > button.second"
+          label: "button.second"
+          section: "toolbar"
+          textSnippet: "Second element snippet"
+          box: { top: 60, left: 30, width: 100, height: 32 }
+      imageCount: 2
+      context:
+        route: "/s"
+        viewport: { width: 800, height: 600 }
+        theme: dark
+        appVersion: "1.0.0"
+        userAgent: "UA"
+    expect:
+      template: "in-app-problem.yml"
+      truncated: true
+      maxUrlLength: 1500
+      params:
+        title: "All omitted"
+      problemMatchesBodySection: true
+      problemContains:
+        - "<!-- paste image 1 -->\n<!-- paste image 2 -->"
+        - "<details><summary>picked elements</summary>"
+        - "2 more elements omitted"
+      problemExcludes:
+        - "element 1 (image 1)"
+        - "button.first"
+        - "button.second"
+      bodyContains:
+        - "2 more elements omitted"
+      environmentContains:
+        - "peasant version: 1.0.0"
+        - "route: /s"
+
+  - name: drops-details-block-when-omission-note-exceeds-cap
+    maxLength: 1300
+    input:
+      kind: problem
+      title: "All omitted"
+      elements:
+        - id: 1
+          selector: "main > button.first"
+          label: "button.first"
+          section: "toolbar"
+          textSnippet: "First element snippet"
+          box: { top: 20, left: 30, width: 100, height: 32 }
+        - id: 2
+          selector: "main > button.second"
+          label: "button.second"
+          section: "toolbar"
+          textSnippet: "Second element snippet"
+          box: { top: 60, left: 30, width: 100, height: 32 }
+      imageCount: 2
+      context:
+        route: "/s"
+        viewport: { width: 800, height: 600 }
+        theme: dark
+        appVersion: "1.0.0"
+        userAgent: "UA"
+    expect:
+      template: "in-app-problem.yml"
+      truncated: true
+      maxUrlLength: 1300
+      params:
+        title: "All omitted"
+      problemMatchesBodySection: true
+      problemContains:
+        - "<!-- paste image 1 -->\n<!-- paste image 2 -->"
+      problemExcludes:
+        - "<details>"
+        - "picked elements"
+        - "omitted"
+      bodyExcludes:
+        - "<details>"
+      environmentContains:
+        - "peasant version: 1.0.0"
+        - "route: /s"
+
+  - name: shrinks-title-when-without-details-exceeds-cap
+    maxLength: 1260
+    input:
+      kind: problem
+      title: "Very long title Very long title Very long title Very long title Very long title Very long title Very long title Very long title Very long title Very long title"
+      elements:
+        - id: 1
+          selector: "main > button.first"
+          label: "button.first"
+          section: "toolbar"
+          textSnippet: "First element snippet"
+          box: { top: 20, left: 30, width: 100, height: 32 }
+      imageCount: 1
+      context:
+        route: "/s"
+        viewport: { width: 800, height: 600 }
+        theme: dark
+        appVersion: "1.0.0"
+        userAgent: "UA"
+    expect:
+      template: "in-app-problem.yml"
+      truncated: true
+      maxUrlLength: 1260
+      titleEndsWith: "… [truncated]"
+      problemMatchesBodySection: true
+      problemContains:
+        - "<!-- paste image 1 -->"
+      problemExcludes:
+        - "<details>"
+      bodyExcludes:
+        - "<details>"
+      environmentContains:
+        - "peasant version: 1.0.0"
+        - "route: /s"
+
+  - name: avoids-splitting-surrogate-pair-when-truncating-snippet
+    maxLength: 1900
+    input:
+      kind: problem
+      title: "Emoji clip"
+      elements:
+        - id: 1
+          selector: "main > button.emoji"
+          label: "button.emoji"
+          section: "toolbar"
+          textSnippet: "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+          box: { top: 20, left: 30, width: 100, height: 32 }
+      imageCount: 1
+      context:
+        route: "/s"
+        viewport: { width: 800, height: 600 }
+        theme: dark
+        appVersion: "1.0.0"
+        userAgent: "UA"
+    expect:
+      template: "in-app-problem.yml"
+      truncated: true
+      maxUrlLength: 1900
+      problemMatchesBodySection: true
+      problemContains:
+        - "text: 😀😀😀😀😀… [truncated]"
+      problemExcludes:
+        - "😀😀😀😀😀😀"
+      bodyContains:
+        - "text: 😀😀😀😀😀… [truncated]"
+
+  - name: avoids-splitting-surrogate-pair-when-truncating-title
+    maxLength: 1272
+    input:
+      kind: problem
+      title: "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      elements: []
+      imageCount: 0
+      context:
+        route: "/s"
+        viewport: { width: 800, height: 600 }
+        theme: dark
+        appVersion: "1.0.0"
+        userAgent: "UA"
+    expect:
+      template: "in-app-problem.yml"
+      truncated: true
+      maxUrlLength: 1272
+      params:
+        title: "😀😀😀😀😀… [truncated]"
+      titleEndsWith: "… [truncated]"
+      problemMatchesBodySection: true

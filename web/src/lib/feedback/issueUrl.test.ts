@@ -6,11 +6,12 @@ import {
   ALL_FEEDBACK_KINDS,
   ALL_ISSUE_FORM_FIELD_IDS,
   FeedbackKind,
+  FeedbackTheme,
   IssueFormFieldId,
   type FeedbackContextInfo,
   type IssueDraftInput,
   type PickedElementInfo,
-} from '@/lib/feedback/types';
+} from './types';
 import {
   buildGitHubIssueUrl,
   DEFAULT_REPO_ISSUES_URL,
@@ -18,7 +19,7 @@ import {
   formatEnvironmentBlock,
   MAX_ISSUE_URL_LENGTH,
   templateForKind,
-} from '@/lib/feedback/issueUrl';
+} from './issueUrl';
 import {
   parseStrictYAML,
   requireExactFields,
@@ -35,9 +36,17 @@ const REQUIRED_CASES = [
   'body-image-placeholders-numbered',
   'body-elements-collapsed',
   'prefill-problem-matches-body-section',
+  'omits-details-when-no-elements',
   'never-emits-labels',
+  'empty-title-falls-back-to-kind-label',
   'drops-trailing-elements-when-elements-exceed-cap',
   'shortens-element-snippet-when-single-element-exceeds-cap',
+  'strips-query-and-hash-from-route',
+  'omits-all-elements-when-single-element-exceeds-cap',
+  'drops-details-block-when-omission-note-exceeds-cap',
+  'shrinks-title-when-without-details-exceeds-cap',
+  'avoids-splitting-surrogate-pair-when-truncating-snippet',
+  'avoids-splitting-surrogate-pair-when-truncating-title',
 ] as const;
 
 function findKindByWire(wire: unknown, path: string): FeedbackKind {
@@ -78,10 +87,13 @@ function parseContext(raw: unknown, path: string): FeedbackContextInfo {
   requireExactRequiredFields(row, ['route', 'viewport', 'theme', 'appVersion', 'userAgent'], path);
   const viewport = requireRecord(row.viewport, `${path}.viewport`);
   requireExactRequiredFields(viewport, ['width', 'height'], `${path}.viewport`);
+  if (row.theme !== FeedbackTheme.Light && row.theme !== FeedbackTheme.Dark) {
+    throw new Error(`${path}.theme must be "${FeedbackTheme.Light}" or "${FeedbackTheme.Dark}"`);
+  }
   return {
     route: String(row.route),
     viewport: { width: Number(viewport.width), height: Number(viewport.height) },
-    theme: String(row.theme),
+    theme: row.theme,
     appVersion: String(row.appVersion),
     userAgent: String(row.userAgent),
   };
@@ -97,6 +109,7 @@ interface ParsedUrlCase {
     readonly params?: Record<string, string>;
     readonly forbiddenParams?: readonly string[];
     readonly maxUrlLength?: number;
+    readonly titleEndsWith?: string;
     readonly problemMatchesBodySection?: boolean;
     readonly problemContains?: readonly string[];
     readonly problemExcludes?: readonly string[];
@@ -197,10 +210,13 @@ function loadFixture(): ParsedUrlCase[] {
   if (!Array.isArray(root.cases)) throw new Error('issue url cases.cases must be a list');
   const rows = root.cases.map((value, index) => requireRecord(value, `cases[${index}]`));
   requireUniqueNames(rows, 'issue url cases.cases');
-  const names = new Set(rows.map((row) => row.name));
-  const missing = REQUIRED_CASES.filter((name) => !names.has(name));
-  if (missing.length > 0) {
-    throw new Error(`issue url cases missing required cases: ${missing.join(', ')}`);
+  const names = rows.map((row) => row.name as string);
+  const missing = REQUIRED_CASES.filter((name) => !names.includes(name));
+  const undeclared = names.filter((name) => !(REQUIRED_CASES as readonly string[]).includes(name));
+  if (missing.length > 0 || undeclared.length > 0) {
+    throw new Error(
+      `issue url cases must match REQUIRED_CASES (missing: ${missing.join(', ') || 'none'}; undeclared: ${undeclared.join(', ') || 'none'})`,
+    );
   }
 
   return rows.map((row, index) => {
@@ -228,6 +244,7 @@ function loadFixture(): ParsedUrlCase[] {
         'params',
         'forbiddenParams',
         'maxUrlLength',
+        'titleEndsWith',
         'problemMatchesBodySection',
         'problemContains',
         'problemExcludes',
@@ -264,6 +281,7 @@ function loadFixture(): ParsedUrlCase[] {
             ? parseStringList(rawExpect.forbiddenParams, `${casePath}.expect.forbiddenParams`)
             : undefined,
         maxUrlLength: typeof rawExpect.maxUrlLength === 'number' ? rawExpect.maxUrlLength : undefined,
+        titleEndsWith: typeof rawExpect.titleEndsWith === 'string' ? rawExpect.titleEndsWith : undefined,
         problemMatchesBodySection: rawExpect.problemMatchesBodySection === true,
         problemContains:
           rawExpect.problemContains !== undefined
@@ -324,6 +342,16 @@ describe('feedback issueUrl', () => {
     expect(`${parsed.origin}${parsed.pathname}`).toBe(DEFAULT_REPO_ISSUES_URL);
     expect(result.url.length).toBeLessThanOrEqual(testCase.expect.maxUrlLength ?? MAX_ISSUE_URL_LENGTH);
     expect(parsed.searchParams.get('body')).toBe(result.body);
+    expect(() => encodeURIComponent(result.body)).not.toThrow();
+    expect(result.url).not.toContain('%EF%BF%BD');
+    expect(parsed.searchParams.get('title') ?? '').not.toContain('\uFFFD');
+    expect(parsed.searchParams.get(IssueFormFieldId.Problem.wire) ?? '').not.toContain('\uFFFD');
+
+    if (testCase.expect.titleEndsWith) {
+      const actualTitle = parsed.searchParams.get('title') ?? '';
+      expect(actualTitle.endsWith(testCase.expect.titleEndsWith)).toBe(true);
+      expect(actualTitle.length).toBeLessThan(testCase.input.title.length);
+    }
 
     if (testCase.expect.params) {
       for (const [key, value] of Object.entries(testCase.expect.params)) {
@@ -438,6 +466,45 @@ describe('feedback issueUrl', () => {
     expect(first).toEqual(second);
     expect(first.truncated).toBe(true);
     expect(first.url.length).toBeLessThanOrEqual(MAX_ISSUE_URL_LENGTH);
+  });
+
+  it('caps the URL at tiny limits using the minimal template-only URL when needed', () => {
+    const input: IssueDraftInput = {
+      kind: ALL_FEEDBACK_KINDS[0],
+      title: 'A very long title that cannot fit inside a tiny custom URL length budget',
+      elements: [
+        {
+          id: 1,
+          selector: 'main > button.primary',
+          label: 'button.primary',
+          section: 'Toolbar',
+          textSnippet: 'Submit feedback',
+          box: { top: 10, left: 20, width: 100, height: 32 },
+        },
+      ],
+      imageCount: 1,
+      context: {
+        route: '/sessions/abc',
+        viewport: { width: 1280, height: 800 },
+        theme: FeedbackTheme.Dark,
+        appVersion: '0.14.0',
+        userAgent: 'TestUA',
+      },
+    };
+
+    const templateOnly = buildGitHubIssueUrl(input, DEFAULT_REPO_ISSUES_URL, 100);
+    expect(templateOnly.truncated).toBe(true);
+    expect(templateOnly.url.length).toBeLessThanOrEqual(100);
+    expect(templateOnly.url).toBe(`${DEFAULT_REPO_ISSUES_URL}?template=${input.kind.template}`);
+
+    const baseOnly = buildGitHubIssueUrl(input, DEFAULT_REPO_ISSUES_URL, 60);
+    expect(baseOnly.truncated).toBe(true);
+    expect(baseOnly.url.length).toBeLessThanOrEqual(60);
+    expect(baseOnly.url).toBe(DEFAULT_REPO_ISSUES_URL);
+
+    const ultraTiny = buildGitHubIssueUrl(input, DEFAULT_REPO_ISSUES_URL, 20);
+    expect(ultraTiny.truncated).toBe(true);
+    expect(ultraTiny.url.length).toBeLessThanOrEqual(20);
   });
 
   it('form-ids-and-labels-match', () => {

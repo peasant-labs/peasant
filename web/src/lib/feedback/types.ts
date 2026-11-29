@@ -193,13 +193,20 @@ export interface PickedElementInfo {
 
 export type PickedElementDraft = Omit<PickedElementInfo, 'id'>;
 
+/** Supported display themes for feedback context and capture fallbacks. */
+export const FeedbackTheme = Object.freeze({
+  Light: 'light',
+  Dark: 'dark',
+} as const);
+export type FeedbackTheme = (typeof FeedbackTheme)[keyof typeof FeedbackTheme];
+
 /** Auto-attached context. The user sees every field before anything leaves the app. */
 export interface FeedbackContextInfo {
   /** `location.pathname` only; never the query string. */
   readonly route: string;
   readonly viewport: ViewportSize;
   /** The rendered theme, as `data-theme` reports it. Display only. */
-  readonly theme: string;
+  readonly theme: FeedbackTheme;
   /** The peasant binary version, or `unknown` before the server reports one. */
   readonly appVersion: string;
   readonly userAgent: string;

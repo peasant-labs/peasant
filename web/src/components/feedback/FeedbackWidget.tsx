@@ -17,6 +17,7 @@ import {
   ClipboardOutcome,
   FeedbackEventType,
   FeedbackStep,
+  FeedbackTheme,
   MaskMode,
   PendingCaptureKind,
   type CaptureArtifact,
@@ -26,15 +27,17 @@ import {
   type PickedElementDraft,
 } from '@/lib/feedback/types';
 
-function readFeedbackContext(theme: string, serverVersion: string | null): FeedbackContextInfo {
+function readFeedbackContext(theme: FeedbackTheme, serverVersion: string | null): FeedbackContextInfo {
   const domTheme = typeof document !== 'undefined' ? document.documentElement.dataset.theme : undefined;
+  const resolvedTheme: FeedbackTheme =
+    domTheme === FeedbackTheme.Light || domTheme === FeedbackTheme.Dark ? domTheme : theme;
   return {
     route: typeof window !== 'undefined' ? window.location.pathname : '/',
     viewport: {
       width: typeof window !== 'undefined' ? window.innerWidth : 0,
       height: typeof window !== 'undefined' ? window.innerHeight : 0,
     },
-    theme: domTheme || theme,
+    theme: resolvedTheme,
     appVersion: serverVersion ?? 'unknown',
     userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
   };
@@ -346,25 +349,49 @@ export function FeedbackWidget(): ReactElement | null {
         onCancel={handlePickCancel}
       />
 
-      <ComposeFeedbackDialog
-        open={composeOpen}
-        state={state}
-        issueBodyPreview={issuePreview?.body ?? ''}
-        issuePreviewUrl={issuePreview?.url ?? ''}
-        truncated={issuePreview?.truncated ?? false}
-        onChangeKind={(kind) => dispatch({ type: FeedbackEventType.ChangeKind, kind })}
-        onUpdateDraft={(patch) => dispatch({ type: FeedbackEventType.UpdateDraft, ...patch })}
-        onRemoveCapture={handleRemoveCapture}
-        onRequestUnmask={() => dispatch({ type: FeedbackEventType.SetMaskMode, maskMode: MaskMode.Unmasked })}
-        onRemask={() => dispatch({ type: FeedbackEventType.SetMaskMode, maskMode: MaskMode.Masked })}
-        onReopenPicker={() => dispatch({ type: FeedbackEventType.ReopenPicker })}
-        onBack={() => dispatch({ type: FeedbackEventType.BackToAttach })}
-        onSubmit={handleSubmit}
-        onCopyCapture={handleCopyCapture}
-        onDownloadCapture={handleDownloadCapture}
-        onClose={handleCloseAll}
-        returnFocusRef={launcherRef}
-      />
+      {state.step === FeedbackStep.Submitted ? (
+        <ComposeFeedbackDialog
+          open={composeOpen}
+          step={FeedbackStep.Submitted}
+          captures={state.captures}
+          onClose={handleCloseAll}
+          returnFocusRef={launcherRef}
+          submitted={{
+            submittedUrl: state.submittedUrl,
+            clipboardOutcome: state.clipboardOutcome,
+            copiedCaptureId: state.copiedCaptureId,
+            onCopyCapture: handleCopyCapture,
+            onDownloadCapture: handleDownloadCapture,
+          }}
+        />
+      ) : (
+        <ComposeFeedbackDialog
+          open={composeOpen}
+          step={FeedbackStep.Compose}
+          captures={state.captures}
+          onClose={handleCloseAll}
+          returnFocusRef={launcherRef}
+          compose={{
+            kind: state.kind,
+            title: state.title,
+            pickedElementCount: state.pickedElements.length,
+            maskMode: state.maskMode,
+            captureError: state.captureError,
+            canSubmit: canSubmitFeedback(state),
+            issueBodyPreview: issuePreview?.body ?? '',
+            issuePreviewUrl: issuePreview?.url ?? '',
+            truncated: issuePreview?.truncated ?? false,
+            onChangeKind: (kind) => dispatch({ type: FeedbackEventType.ChangeKind, kind }),
+            onTitleChange: (title) => dispatch({ type: FeedbackEventType.UpdateDraft, title }),
+            onRemoveCapture: handleRemoveCapture,
+            onRequestUnmask: () => dispatch({ type: FeedbackEventType.SetMaskMode, maskMode: MaskMode.Unmasked }),
+            onRemask: () => dispatch({ type: FeedbackEventType.SetMaskMode, maskMode: MaskMode.Masked }),
+            onReopenPicker: () => dispatch({ type: FeedbackEventType.ReopenPicker }),
+            onBack: () => dispatch({ type: FeedbackEventType.BackToAttach }),
+            onSubmit: handleSubmit,
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -13,7 +13,7 @@ import {
   type FeedbackEvent,
   type FeedbackState,
   type PickedElementInfo,
-} from '@/lib/feedback/types';
+} from './types';
 
 function assertNever(value: never): never {
   throw new Error(`Unhandled feedback state: ${String(value)}`);
@@ -127,7 +127,7 @@ export function createInitialFeedbackState(): FeedbackState {
   };
 }
 
-export function canSubmitFeedback(state: FeedbackState): boolean {
+export function canSubmitFeedback(state: Pick<FeedbackState, 'step'>): boolean {
   return state.step === FeedbackStep.Compose;
 }
 

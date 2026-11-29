@@ -333,3 +333,94 @@ cases:
           step: submitted
           clipboardOutcome: copied
           copiedCaptureId: 2
+
+  - name: can-submit-only-in-compose
+    steps:
+      - event: { type: proceed_from_attach }
+        sameState: true
+        expect:
+          step: closed
+          canSubmit: false
+      - event: { type: open_menu }
+        expect:
+          step: menu_open
+          canSubmit: false
+      - event: { type: select_kind, kind: problem }
+        expect:
+          step: attach_options
+          canSubmit: false
+      - event: { type: proceed_from_attach }
+        expect:
+          step: compose
+          canSubmit: true
+      - event: { type: submit_succeeded, url: "https://github.com/peasant-labs/peasant/issues/new", clipboardOutcome: not-needed }
+        expect:
+          step: submitted
+          canSubmit: false
+
+  - name: invalid-event-in-menu-open-is-noop
+    steps:
+      - event: { type: open_menu }
+      - event: { type: proceed_from_attach }
+        sameState: true
+        expect:
+          step: menu_open
+
+  - name: invalid-event-in-attach-options-is-noop
+    steps:
+      - event: { type: open_menu }
+      - event: { type: select_kind, kind: problem }
+      - event: { type: pick_cancelled }
+        sameState: true
+        expect:
+          step: attach_options
+
+  - name: invalid-events-in-picking-are-noops
+    steps:
+      - event: { type: open_menu }
+      - event: { type: select_kind, kind: problem }
+      - event: { type: toggle_attach_element }
+      - event: { type: proceed_from_attach }
+      - event: { type: close_all }
+        sameState: true
+        expect:
+          step: picking
+      - event: { type: submit_succeeded, url: "x", clipboardOutcome: not-needed }
+        sameState: true
+        expect:
+          step: picking
+
+  - name: invalid-event-in-capturing-is-noop
+    steps:
+      - event: { type: open_menu }
+      - event: { type: select_kind, kind: problem }
+      - event: { type: toggle_attach_element }
+      - event: { type: proceed_from_attach }
+      - event: { type: pick_confirmed }
+      - event: { type: update_draft, title: "x" }
+        sameState: true
+        expect:
+          step: capturing
+          canSubmit: false
+
+  - name: invalid-event-in-compose-is-noop
+    steps:
+      - event: { type: open_menu }
+      - event: { type: select_kind, kind: problem }
+      - event: { type: proceed_from_attach }
+      - event: { type: open_menu }
+        sameState: true
+        expect:
+          step: compose
+
+  - name: invalid-event-in-submitted-is-noop
+    steps:
+      - event: { type: open_menu }
+      - event: { type: select_kind, kind: problem }
+      - event: { type: proceed_from_attach }
+      - event: { type: submit_succeeded, url: "https://github.com/peasant-labs/peasant/issues/new", clipboardOutcome: not-needed }
+      - event: { type: update_draft, title: "edited" }
+        sameState: true
+        expect:
+          step: submitted
+          title: ""

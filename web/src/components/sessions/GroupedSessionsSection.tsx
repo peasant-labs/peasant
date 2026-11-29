@@ -13,7 +13,7 @@ import {
   type TranscriptLibraryColumn,
 } from '@peasant-labs/fairtrade/ui';
 import { displayProject } from '@/lib/quality/utils';
-import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { conditionalFeedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { groupLabelOf, qualifiedGroupId } from '@/lib/table/groupIds';
 import {
@@ -211,7 +211,7 @@ export function GroupedSessionsSection({
       render: (row) => {
         const project = row.item.transcript?.session.project;
         return (
-          <span className="home-project" {...feedbackMaskProps(MaskCategory.TranscriptContent, Boolean(project))}>
+          <span className="home-project" {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(project))}>
             {project ? displayProject(project) : '—'}
           </span>
         );
@@ -275,7 +275,7 @@ export function GroupedSessionsSection({
         </div>
       )}
       {rows.length === 0 ? emptyState ?? null : (
-        <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent, groupedByProject)}>
+        <div style={{ display: 'contents' }} {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, groupedByProject)}>
           <TranscriptLibraryTable<GroupedRow, GroupedGroupBy, GroupedColumn>
             caption={heading ?? 'grouped sessions'}
             rows={rows}

@@ -3237,7 +3237,7 @@ describe('feedback mask mount points', () => {
     for (const fullPath of collectSourceFiles(srcRoot)) {
       const rel = relative(process.cwd(), fullPath).replaceAll('\\', '/');
       if (rel === 'src/lib/feedback/masking.ts') continue;
-      const matches = readFileSync(fullPath, 'utf8').match(/feedbackMaskProps\(/g);
+      const matches = readFileSync(fullPath, 'utf8').match(/\b(?:conditionalFeedbackMaskProps|feedbackMaskProps)\(/g);
       if (!matches || matches.length === 0) continue;
       callCountsByFile.set(`src/${relative(srcRoot, fullPath).replaceAll('\\', '/')}`, matches.length);
     }

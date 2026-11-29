@@ -207,19 +207,6 @@
   margin-top: var(--sp-1);
 }
 
-.fbw-busy-notice {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  padding: var(--sp-3);
-  border: var(--bd);
-  background: var(--surface-2);
-  font-family: var(--font-mono);
-  font-size: var(--fs-label);
-  text-transform: lowercase;
-  color: var(--ink-2);
-}
-
 .fbw-url-details {
   font-family: var(--font-mono);
   font-size: var(--fs-label);
@@ -291,33 +278,6 @@
 
 .fbw-submitted-outcome.is-err .lucide {
   color: var(--clay);
-}
-
-.fbw-submitted-captures {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-}
-
-.fbw-submitted-capture-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  padding: var(--sp-3);
-  border: var(--bd);
-  border-radius: 0;
-  background: var(--surface);
-}
-
-.fbw-submitted-capture-info {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  font-family: var(--font-mono);
-  font-size: var(--fs-label);
-  color: var(--ink-2);
 }
 
 .fbw-submitted-capture-actions {

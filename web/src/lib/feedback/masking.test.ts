@@ -9,6 +9,7 @@ import {
 } from '@/test/strictYaml';
 import {
   buildMaskStyleCss,
+  conditionalFeedbackMaskProps,
   FEEDBACK_EXCLUDE_SELECTORS,
   FEEDBACK_MASK_ATTRIBUTE,
   FEEDBACK_MASK_TARGETS,
@@ -73,6 +74,12 @@ interface CssCase {
 
 interface PropsCase {
   name: string;
+  category: string;
+  expectedWire: string;
+}
+
+interface ConditionalPropsCase {
+  name: string;
   category: string | null;
   enabled: boolean | null;
   expectedWire: string | null;
@@ -83,7 +90,7 @@ function loadFixture() {
     parseStrictYAML(readFileSync(resolve(process.cwd(), FIXTURE_PATH), 'utf8'), 'masking_cases'),
     'masking_cases',
   );
-  requireExactRequiredFields(root, ['matchCases', 'cssCases', 'propsCases'], 'masking_cases');
+  requireExactRequiredFields(root, ['matchCases', 'cssCases', 'propsCases', 'conditionalPropsCases'], 'masking_cases');
 
   const matchCases = loadInventory(root, 'matchCases').map((row, index) => {
     requireExactRequiredFields(row, ['name', 'html', 'target', 'mode', 'expectedMasked'], `matchCases[${index}]`);
@@ -102,20 +109,31 @@ function loadFixture() {
   });
 
   const propsCases = loadInventory(root, 'propsCases').map((row, index) => {
-    requireExactRequiredFields(row, ['name', 'category', 'enabled', 'expectedWire'], `propsCases[${index}]`);
-    if (row.category !== null && (typeof row.category !== 'string' || !(row.category in CATEGORY_BY_WIRE))) {
+    requireExactRequiredFields(row, ['name', 'category', 'expectedWire'], `propsCases[${index}]`);
+    if (typeof row.category !== 'string' || !(row.category in CATEGORY_BY_WIRE)) {
       throw new Error(`propsCases[${index}].category is invalid`);
     }
-    if (row.enabled !== null && typeof row.enabled !== 'boolean') {
-      throw new Error(`propsCases[${index}].enabled is invalid`);
-    }
-    if (row.expectedWire !== null && (typeof row.expectedWire !== 'string' || !(row.expectedWire in CATEGORY_BY_WIRE))) {
+    if (typeof row.expectedWire !== 'string' || !(row.expectedWire in CATEGORY_BY_WIRE)) {
       throw new Error(`propsCases[${index}].expectedWire is invalid`);
     }
     return row as unknown as PropsCase;
   });
 
-  return { matchCases, cssCases, propsCases };
+  const conditionalPropsCases = loadInventory(root, 'conditionalPropsCases').map((row, index) => {
+    requireExactRequiredFields(row, ['name', 'category', 'enabled', 'expectedWire'], `conditionalPropsCases[${index}]`);
+    if (row.category !== null && (typeof row.category !== 'string' || !(row.category in CATEGORY_BY_WIRE))) {
+      throw new Error(`conditionalPropsCases[${index}].category is invalid`);
+    }
+    if (row.enabled !== null && typeof row.enabled !== 'boolean') {
+      throw new Error(`conditionalPropsCases[${index}].enabled is invalid`);
+    }
+    if (row.expectedWire !== null && (typeof row.expectedWire !== 'string' || !(row.expectedWire in CATEGORY_BY_WIRE))) {
+      throw new Error(`conditionalPropsCases[${index}].expectedWire is invalid`);
+    }
+    return row as unknown as ConditionalPropsCase;
+  });
+
+  return { matchCases, cssCases, propsCases, conditionalPropsCases };
 }
 
 const fixture = loadFixture();
@@ -165,8 +183,15 @@ describe('masking', () => {
   });
 
   it.each(fixture.propsCases)('props: $name', (c) => {
+    expect(feedbackMaskProps(CATEGORY_BY_WIRE[c.category])).toEqual({
+      [FEEDBACK_MASK_ATTRIBUTE]: c.expectedWire,
+    });
+  });
+
+  it.each(fixture.conditionalPropsCases)('conditionalProps: $name', (c) => {
     const category = c.category === null ? undefined : CATEGORY_BY_WIRE[c.category];
-    const props = c.enabled === null ? feedbackMaskProps(category!) : feedbackMaskProps(category, c.enabled);
+    const props =
+      c.enabled === null ? conditionalFeedbackMaskProps(category) : conditionalFeedbackMaskProps(category, c.enabled);
     expect(props).toEqual(c.expectedWire === null ? {} : { [FEEDBACK_MASK_ATTRIBUTE]: c.expectedWire });
   });
 });

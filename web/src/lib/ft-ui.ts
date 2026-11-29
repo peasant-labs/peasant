@@ -250,12 +250,7 @@ export { DiffView, Progress, SelectionNodeKind, SelectionTree, Spinner, StepWiza
 
 // The settings page parts. Their declared props cover these call-sites; a row's
 // `data-*` attributes pass through to its element at runtime.
-export const SETTING_ROW_STATES = FT_SETTING_ROW_STATES as readonly [
-  'idle',
-  'pending',
-  'settled',
-  'failed',
-];
+export const SETTING_ROW_STATES = FT_SETTING_ROW_STATES;
 export { SettingRow, SettingGroup, CopyIconButton, CommandBlock };
 
 /**
