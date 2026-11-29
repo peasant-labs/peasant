@@ -59,33 +59,86 @@ func (p *Pipeline) repairSessions(ctx context.Context) []SessionID {
 func (p *Pipeline) capturedInputNeedsWork(input *CapturedIndexInput) bool {
 	target := p.sessionVersionTarget(input.session)
 	expected := input.expected
-	// A latest attempt that settled against this session's current pair, the
-	// stored producer revision, and its generation's adapter revision owes no
-	// parser work: the attempt already consumed the current pair under this
-	// build. The pair facet is bound to the work selector's own evidence here,
-	// so an input captured from a different pair is never treated as settled.
-	// A deliberate reindex disables the short-circuit (settled stays false), so
-	// a pending term re-attempts the session once; Force selects outright. The
-	// nil guard is local, so the dereference never depends on the helper's own
-	// nil check.
-	settled := false
-	if pair := expected.LatestAttemptArtifactHash; pair != nil && !p.config.Reindex {
-		settled = latestAttemptPreviewSettles(expected, target) && input.artifactHash == *pair
+	if expected == nil {
+		return true
 	}
-	return p.config.Force ||
-		(expected.IndexerVersion < target.IndexerVersion && !settled) ||
-		(expected.IndexedInputHash == nil || *expected.IndexedInputHash != input.inputHash) && !settled ||
-		// A current metadata capture exists (revision > 0) but the index is not
-		// bound to it: bytes match, publication proof does not. Only an input
-		// the capture can vouch for is pending on that account.
-		(expected.PublicationCaptureRevision > 0 && !expected.PublicationBound && input.bindsPublication()) && !settled ||
-		// The capture is incomplete and this build can certify it: the strict
-		// format-1 parser is the only path that produces complete content, so
-		// a harness on another declared format is at its steady state instead.
-		// A refusal this build already recorded for this producer is a steady
-		// state too, and is excluded below.
-		(expected.ContentStatus != ContentCaptureComplete && p.certifiesContent(input.session.Harness) &&
-			!permanentRefusalIsSettled(expected, target)) && !settled
+	// A missing input proof is index work, not source change: the transcript
+	// the parse just read may be the same bytes the pair always held. A proof
+	// that names different bytes is source change evidence. A pair facet that
+	// disagrees with the captured input never settles either.
+	inputHashMatches := expected.IndexedInputHash == nil || *expected.IndexedInputHash == input.inputHash
+	if pair := expected.LatestAttemptArtifactHash; pair != nil && input.artifactHash != *pair {
+		inputHashMatches = false
+	}
+	decision := p.refreshDecisionForIndexState(expected, target, inputHashMatches, input.bindsPublication())
+	if decision.IsRefresh() {
+		p.markRefreshReason(input.session.SessionID, decision.OutcomeReason())
+	}
+	return decision.Lane != RefreshLaneNone && decision.Lane != RefreshLaneStoredMetadata
+}
+
+// capturedInputBindsWithoutReparse is the rule "bind without a re-parse". It
+// is stated here and nowhere else: the store's half,
+// Store.BindPublicationIndex, cites it and re-decides none of it, keeping only
+// its compare-and-swap.
+//
+// A session binds without a re-parse when a parse would reproduce the stored
+// entries exactly and only the index bookkeeping is behind. That is the state a
+// metadata-only install leaves: the transcript file was kept, so the stored
+// input proof still equals the captured input. The write is then one
+// constant-size settle: it advances the index time past the save and binds the
+// index to the newer metadata capture. Every term below is required.
+//
+//   - The parse would read the same input. The stored input proof equals the
+//     captured input digest, and the declared output is the strict format-1
+//     parse. That parse reads the captured transcript bytes, the session
+//     identity the digest covers, and, for an OpenCode native tree, the tree
+//     the digest covers. It reads nothing else from the metadata capture: no
+//     working directory, project, git or host context, and no redaction runs
+//     at index time, because ingest stores the transcript as recorded. The
+//     source format and parent the input copies from the metadata are read by
+//     no format-1 parser. TestIndexParseIgnoresMetadataCapture pins this. A
+//     managed generation is excluded from THIS bind: its builder copies the
+//     recorded metadata's project, git, host, parent and redaction context
+//     into the generation, so a metadata change must rebuild it. The one
+//     no-parse path for a managed generation is the unchanged proof and settle
+//     in the index stage, which applies only when the captured metadata
+//     reproduces the active generation; any change parses.
+//   - The same producer would parse it: the stored indexer revision and index
+//     format are this build's target.
+//   - Nothing else is owed: no explicit rebuild (force or reindex), no latest
+//     attempt held beside the active authority (its retry is the parse's to
+//     make), and no incomplete content this build could still certify.
+//   - Something is behind: the pair was saved this run, so the index time must
+//     pass the save, or the index is unbound from a capture the input can
+//     vouch for.
+//
+// A store that cannot bind is served by the ordinary parse and write.
+func (p *Pipeline) capturedInputBindsWithoutReparse(input *CapturedIndexInput) bool {
+	if _, ok := p.metricsStore.(PublicationIndexBinder); !ok {
+		return false
+	}
+	target := p.sessionVersionTarget(input.session)
+	state := input.expected
+	rebuild := p.config.Force || p.config.Reindex
+	if state == nil || rebuild || state.LatestAttemptArtifactHash != nil {
+		return false
+	}
+	if target.IndexVersion != strictIndexFormat {
+		return false
+	}
+	if state.IndexerVersion < target.IndexerVersion || state.IndexVersion == nil || *state.IndexVersion != target.IndexVersion {
+		return false
+	}
+	if state.IndexedInputHash == nil || *state.IndexedInputHash != input.inputHash {
+		return false
+	}
+	certifiable := state.ContentStatus != ContentCaptureComplete && p.certifiesContent(input.session.Harness)
+	if certifiable && !permanentRefusalIsSettled(state, target) {
+		return false
+	}
+	unbound := state.PublicationCaptureRevision > 0 && !state.PublicationBound
+	return input.published || (unbound && input.bindsPublication())
 }
 
 // latestAttemptPreviewSettles reports whether a stored latest attempt has
@@ -230,7 +283,12 @@ func (p *Pipeline) indexTargetNeedsWork(ctx context.Context, target reindexTarge
 	if stateErr != nil {
 		return true
 	}
-	return p.stateNeedsIndexWork(state, p.sessionVersionTarget(target.session))
+	versionTarget := p.sessionVersionTarget(target.session)
+	decision := p.refreshDecisionForIndexState(state, versionTarget, true, true)
+	if decision.IsRefresh() {
+		p.markRefreshReason(target.session.SessionID, decision.OutcomeReason())
+	}
+	return decision.Lane != RefreshLaneNone && decision.Lane != RefreshLaneStoredMetadata
 }
 
 // stateNeedsIndexWork decides from stored SQL state alone whether a session has
@@ -253,21 +311,12 @@ func (p *Pipeline) stateNeedsIndexWork(state *SessionIndexState, target Harveste
 	if p.checkIndexProducer(state) != nil {
 		return true
 	}
-	// A settled latest attempt short-circuits every pending-work term except an
-	// explicit rebuild: the attempt already consumed the current pair under this
-	// build, so re-parsing it would be pure churn. Force selects outright; the
-	// deliberate reindex disables the short-circuit (settled stays false), so
-	// the ordinary terms decide and a pending fact re-attempts the session
-	// once. A reindex is not a full bypass: a session with no pending term
-	// still settles.
-	settled := !p.config.Reindex && latestAttemptPreviewSettles(state, target)
-	return p.config.Force ||
-		(state.IndexerVersion < target.IndexerVersion && !settled) ||
-		(state.IndexedInputHash == nil && !settled) ||
-		(state.PublicationCaptureRevision > 0 && !state.PublicationBound && !settled) ||
-		(state.ContentStatus != ContentCaptureComplete &&
-			p.certifiesContent(state.Harness) &&
-			!permanentRefusalIsSettled(state, target) && !settled)
+	// The decision owns the pending-work terms. The caller selects on the
+	// stored state alone, so an unbound publication capture is selected even
+	// though the pair has not been read yet; the ordinary index path then
+	// refuses a bind the stored tree cannot vouch for.
+	decision := p.refreshDecisionForIndexState(state, target, true, true)
+	return decision.Lane != RefreshLaneNone && decision.Lane != RefreshLaneStoredMetadata
 }
 
 // scanPeasantSyncSessions walks the stored tree and returns one target per
