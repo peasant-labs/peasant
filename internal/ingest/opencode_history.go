@@ -453,6 +453,12 @@ func writeSnapshotMessage(sb *strings.Builder, msg OpenCodeProvenanceMessage) {
 	writeSnapshotField(sb, "m.type", msg.NativeType)
 	fmt.Fprintf(sb, "m.seq=%d hasSeq=%t times=%d,%d;", msg.Seq, msg.HasSeq, msg.TimeCreated, msg.TimeCompleted)
 	fmt.Fprintf(sb, "m.flags=%t,%t,%t,%t,%t,%t,%t;", msg.ParentNullProven, msg.HasParent, msg.AgentDelivered, msg.ShellCompleted, msg.HasShellID, msg.CompactionCompleted, msg.AllPartsSynthetic)
+	if msg.NativeType == openCodeCompactionMessageType {
+		// Only compaction rows carry these, so every other row keeps the digest
+		// it had before the notice fields existed.
+		fmt.Fprintf(sb, "m.compactionflags=%t,%t;", msg.CompactionNotice, msg.CompactionNative)
+		writeSnapshotField(sb, "m.compactionextra", msg.CompactionExtra)
+	}
 	writeSnapshotField(sb, "m.role", string(msg.Role))
 	writeSnapshotField(sb, "m.text", msg.Text)
 	writeSnapshotField(sb, "m.system", msg.SystemText)

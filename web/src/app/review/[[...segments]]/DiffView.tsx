@@ -4,6 +4,8 @@ import { DiffLineKind as SchemaDiffLineKind } from '@peasant-labs/schema';
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import type { DecodedChangeDiffPayload } from '@/lib/api/map';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import { MINUS } from './format';
 
 type DiffHunk = DecodedChangeDiffPayload['hunks'][number];
@@ -50,7 +52,7 @@ export function DiffView({
     );
   }
   return (
-    <div className="border border-rule bg-code-bg font-mono text-[12px] overflow-x-auto">
+    <div className="border border-rule bg-code-bg font-mono text-[12px] overflow-x-auto" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
       {hunks.map((h, hi) => {
         let oldLine = h.oldStart;
         let newLine = h.newStart;

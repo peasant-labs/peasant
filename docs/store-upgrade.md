@@ -235,13 +235,14 @@ the conversation turns. A session with no stored entries, or whose entries
 cannot be read, keeps both stored values and is logged. The recount walks the
 sessions with the same code as the step 74 fill. 0.17.0 ran this recount when
 it opened the store; a 0.17.0 store whose open was killed part way is at
-schema 77 with the marker, and its plan is the recount, then 78 through 81.
+schema 77 with the marker, and its plan is the recount, then 78 through 82.
 
-A 0.16.2 store (schema 76) with sessions plans six steps: 77 (quick), the
+A 0.16.2 store (schema 76) with sessions plans seven steps: 77 (quick), the
 turn count recount (scales with rows, counted in sessions), 78 (scales with
 rows: it copies the session tables to widen their harness CHECK), 79 and 80
-(quick), and 81 (quick for an empty source-fault ledger; row-scaled otherwise).
-A 0.17.0 store whose recount finished plans 78 through 81.
+(quick), 81 (quick for an empty source-fault ledger; row-scaled otherwise),
+and 82 (quick: one nullable column on the generation catalog).
+A 0.17.0 store whose recount finished plans 78 through 82.
 
 Step 78 is long on every store, whatever its size: it copies the `sessions`
 and `daily_summary_harness` tables to widen their harness CHECK, and its time
@@ -461,7 +462,38 @@ plan is still printed so the operator can inspect it and fix the evidence read.
 
 On the stored-metadata lane of a managed generation, a harvest first tries to
 prove that the refreshed metadata reproduces the stored generation. A proven
-session settles its bookkeeping without a parse. Any other answer (the proof
-fails, cannot be read, or its settle is refused) parses the stored transcript
-once and installs the result; there is no intermediate copy of the stored
-generation.
+session settles its bookkeeping without a parse. When only metadata or redaction
+context prevents that proof, a supported indexer can build a metadata candidate
+from the captured transcript. The store compares that candidate with the active
+generation on a reader connection. A match is checked again under the session
+lock before settlement. The same candidate is used for both checks.
+
+An unsupported indexer, a changed context, a read error, or a refused settlement
+falls back to parsing. Today only the Claude Code indexer builds a metadata
+candidate. A session whose generation records two or more relationships also
+parses: the stored relationship read does not return each relationship's
+position, so neither the parse's own skip nor this comparison can match it. A
+validated settle leaves the stored `metadata_hash` as it was, since the
+generation row is immutable, so the same session's proof fails on the
+metadata context again at the next refresh and is validated again. A non-context mismatch goes straight to parsing, as do
+explicit rebuilds and runs with refresh skips disabled. No stored generation is
+copied. The reader concurrency bound is defined by
+`defaults.ManagedRefreshReadSlots` and the store connection pool.
+
+## Golden normalization
+
+The reader-entrypoint golden manifest
+(`internal/store/testdata/reader_entrypoints.manifest.yaml`) normalizes a
+bounded set of fields rather than injecting test clocks or deterministic IDs
+into production:
+
+- **Install and activation timestamps** (`Record.InstalledAtMs`,
+  `Record.ActivatedAtMs`): the harmonized commit stamps these with its own clock
+  and no caller injects one.
+- **Codex ingest timestamps and random segment references**
+  (`Record.TimestampIngestedMs`, `Metadata.timestamp.ingested`,
+  `Record.MetadataHash`, `Record.CandidateDigest`, and
+  `Children.SegmentRefs.SourceEntryRef`): Codex metadata extraction stamps the
+  ingest time with its own clock (which the metadata hash and activation seal
+  cover) and mints segment references at random, so the golden generator
+  normalizes those fields by ordinal with explicit reasons in the manifest.

@@ -42,6 +42,14 @@ var _ TranscriptMaterializer = (*OpenCodeAdapter)(nil)
 var _ BoundedTranscriptMaterializer = (*OpenCodeAdapter)(nil)
 var _ FirstPageTranscriptMaterializer = (*OpenCodeAdapter)(nil)
 var _ SessionLocator = (*OpenCodeAdapter)(nil)
+var _ ContentChangingDeclaration = (*OpenCodeAdapter)(nil)
+
+// DeclaresContentChange reports that an OpenCode adapter revision bump changes
+// the transcript content it materializes: since 2.4, assistant text,
+// reasoning and tool calls live in session_part rows that this adapter now
+// merges into the managed projection. The stored-metadata lane cannot repair
+// that difference, so an adapter-behind session takes the full native step.
+func (*OpenCodeAdapter) DeclaresContentChange() bool { return true }
 
 // openCodeAncestorProbeKind is the one ancestor-probe kind this adapter
 // declares, and it is the same for both storage formats: one row by id per
@@ -389,13 +397,12 @@ func (a *OpenCodeAdapter) readOpenCodeLegacyJSONSource(path string, root Resolve
 	return source, true
 }
 
-// closeDeferredOpenCodeSource closes a source that stayed open for the whole
-// Discover. It derives the close context from context.Background rather than the
-// caller context, so an already-cancelled discovery context cannot make Close
-// take its cancellation branch and skip releasing the single connection. That
-// skip would leak the connection in the long-lived web process. The close stays
-// bounded by the source query timeout, so a genuinely stuck cleanup still ends.
-// The caller context is intentionally not passed through.
+// closeDeferredOpenCodeSource closes a source after its caller's work. It derives
+// the close context from context.Background rather than the caller context, so
+// an already-cancelled request cannot make Close skip releasing the connection.
+// The deadline bounds the wait for the source permit; SQLite's synchronous
+// connection-close call itself is not preemptible by this context. The caller
+// context is intentionally not passed through.
 func closeDeferredOpenCodeSource(callerCtx context.Context, source OpenCodeSQLiteSource, bound time.Duration) error {
 	_ = callerCtx
 	if bound <= 0 {
@@ -452,7 +459,10 @@ func (a *OpenCodeAdapter) withOpenCodeMaterializationSource(ctx context.Context,
 	} else {
 		fnErr = fn(source)
 	}
-	closeErr := source.Close(ctx)
+	if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(fnErr, ctxErr) {
+		fnErr = errors.Join(fnErr, ctxErr)
+	}
+	closeErr := closeDeferredOpenCodeSource(ctx, source, options.queryTimeout)
 	return errors.Join(fnErr, closeErr)
 }
 
@@ -1172,6 +1182,12 @@ func canonicalOpenCodeCandidatePrecedes(candidate, incumbent openCodeSessionCand
 // sessions. A session with no usable clock reads the per-table row aggregate
 // and falls back to the database and WAL mtime as a floor, so a row deletion is
 // still seen. The active (staleness) time is always the database and WAL mtime.
+//
+// A 2.4.x split assistant part is one of the per-table rows: the clockless
+// aggregate reads session_part as well as session_message, so a part written
+// after its message envelope moves that session. A clock-bearing session is
+// settled by its own clock at the step boundary, after the parts that step
+// wrote, so it needs no part aggregate.
 //
 // The row aggregate is read only for the clockless sessions of a database, so a
 // database whose sessions all carry a clock reads no freshness aggregate at all
