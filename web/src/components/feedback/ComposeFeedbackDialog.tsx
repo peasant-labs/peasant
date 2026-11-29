@@ -13,7 +13,7 @@ import {
   Info,
   Trash2,
 } from 'lucide-react';
-import { Button, Chip, Dialog, Input, Segmented, Spinner } from '@/lib/ft-ui';
+import { Button, Chip, Dialog, Input, Segmented } from '@/lib/ft-ui';
 import {
   ALL_FEEDBACK_KINDS,
   ClipboardOutcome,
@@ -38,7 +38,6 @@ export const ComposeFeedbackLabels = Object.freeze({
   TemplateIntro: 'You will write the description on GitHub. The issue opens with this template filled in:',
   TemplatePreview: 'issue template preview',
   UrlDetailsSummary: 'preview github issue url',
-  Capturing: 'capturing screenshot',
   ScreenshotsAndElement: 'screenshots and element',
   Screenshots: 'screenshots',
   PickElement: 'pick an element',
@@ -221,7 +220,6 @@ export function ComposeFeedbackDialog({
                 type="button"
                 variant="primary"
                 disabled={!canSubmit}
-                loading={isCapturing}
                 icon={ExternalLink}
                 onClick={onSubmit}
               >
@@ -360,12 +358,6 @@ export function ComposeFeedbackDialog({
               </details>
             )}
           </div>
-
-          {isCapturing && (
-            <div className="fbw-busy-notice">
-              <Spinner>{ComposeFeedbackLabels.Capturing}</Spinner>
-            </div>
-          )}
 
           {state.captureError && (
             <div className="fbw-error-notice" role="alert">

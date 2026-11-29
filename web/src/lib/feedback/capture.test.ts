@@ -257,11 +257,10 @@ describe('capture', () => {
       writeCalledSync = true;
     });
 
-    const outcomePromise = copyPngToClipboard(
-      blob,
-      { clipboard: { write } as unknown as Clipboard },
-      true,
-    );
+    const outcomePromise = copyPngToClipboard(blob, {
+      navigator: { clipboard: { write } as unknown as Clipboard },
+      isSecureContext: true,
+    });
     expect(writeCalledSync).toBe(true);
     expect(write).toHaveBeenCalledTimes(1);
     expect(receivedItems).toHaveLength(1);
@@ -276,11 +275,10 @@ describe('capture', () => {
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     const write = vi.fn(async () => {});
 
-    const outcome = await copyPngToClipboard(
-      blob,
-      { clipboard: { write } as unknown as Clipboard },
-      false,
-    );
+    const outcome = await copyPngToClipboard(blob, {
+      navigator: { clipboard: { write } as unknown as Clipboard },
+      isSecureContext: false,
+    });
 
     expect(write).not.toHaveBeenCalled();
     expect(clickSpy).toHaveBeenCalledTimes(1);
@@ -300,11 +298,10 @@ describe('capture', () => {
       throw new DOMException('NotAllowedError');
     });
 
-    const outcome = await copyPngToClipboard(
-      blob,
-      { clipboard: { write } as unknown as Clipboard },
-      true,
-    );
+    const outcome = await copyPngToClipboard(blob, {
+      navigator: { clipboard: { write } as unknown as Clipboard },
+      isSecureContext: true,
+    });
 
     expect(write).toHaveBeenCalledTimes(1);
     expect(clickSpy).toHaveBeenCalledTimes(1);
@@ -317,7 +314,7 @@ describe('capture', () => {
       throw new Error('createObjectURL unavailable');
     });
 
-    const outcome = await copyPngToClipboard(blob, undefined, false);
+    const outcome = await copyPngToClipboard(blob, { navigator: undefined, isSecureContext: false });
     expect(outcome).toBe(ClipboardOutcome.Failed);
   });
 

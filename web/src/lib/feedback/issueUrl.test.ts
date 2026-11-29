@@ -6,11 +6,12 @@ import {
   ALL_FEEDBACK_KINDS,
   ALL_ISSUE_FORM_FIELD_IDS,
   FeedbackKind,
+  FeedbackTheme,
   IssueFormFieldId,
   type FeedbackContextInfo,
   type IssueDraftInput,
   type PickedElementInfo,
-} from '@/lib/feedback/types';
+} from './types';
 import {
   buildGitHubIssueUrl,
   DEFAULT_REPO_ISSUES_URL,
@@ -18,7 +19,7 @@ import {
   formatEnvironmentBlock,
   MAX_ISSUE_URL_LENGTH,
   templateForKind,
-} from '@/lib/feedback/issueUrl';
+} from './issueUrl';
 import {
   parseStrictYAML,
   requireExactFields,
@@ -78,10 +79,13 @@ function parseContext(raw: unknown, path: string): FeedbackContextInfo {
   requireExactRequiredFields(row, ['route', 'viewport', 'theme', 'appVersion', 'userAgent'], path);
   const viewport = requireRecord(row.viewport, `${path}.viewport`);
   requireExactRequiredFields(viewport, ['width', 'height'], `${path}.viewport`);
+  if (row.theme !== FeedbackTheme.Light && row.theme !== FeedbackTheme.Dark) {
+    throw new Error(`${path}.theme must be "${FeedbackTheme.Light}" or "${FeedbackTheme.Dark}"`);
+  }
   return {
     route: String(row.route),
     viewport: { width: Number(viewport.width), height: Number(viewport.height) },
-    theme: String(row.theme),
+    theme: row.theme,
     appVersion: String(row.appVersion),
     userAgent: String(row.userAgent),
   };

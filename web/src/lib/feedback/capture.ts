@@ -2,6 +2,7 @@ import { buildMaskStyleCss, FEEDBACK_EXCLUDE_SELECTORS } from './masking';
 import {
   CaptureKind,
   ClipboardOutcome,
+  FeedbackTheme,
   type CaptureArtifact,
   type CaptureBatchResult,
   type CaptureRequest,
@@ -20,11 +21,6 @@ const DEFAULT_LIGHT_BACKGROUND = '#fbfaf7';
 const CssColorKeyword = Object.freeze({
   Transparent: 'transparent',
   None: 'none',
-} as const);
-
-const DomTheme = Object.freeze({
-  Light: 'light',
-  Dark: 'dark',
 } as const);
 
 export interface SnapdomCaptureOptions {
@@ -148,7 +144,7 @@ export function resolveOpaqueBackgroundColor(doc: Document, win?: Window): strin
     }
   }
 
-  return doc.documentElement?.dataset?.theme === DomTheme.Light ? DEFAULT_LIGHT_BACKGROUND : DEFAULT_DARK_BACKGROUND;
+  return doc.documentElement?.dataset?.theme === FeedbackTheme.Light ? DEFAULT_LIGHT_BACKGROUND : DEFAULT_DARK_BACKGROUND;
 }
 
 /**
@@ -299,6 +295,12 @@ function tryDownloadFallback(blob: Blob, doc?: Document): ClipboardOutcome {
   }
 }
 
+export interface CopyPngOptions {
+  readonly navigator?: Pick<Navigator, 'clipboard'>;
+  readonly isSecureContext?: boolean;
+  readonly doc?: Document;
+}
+
 /**
  * Copies a PNG `Blob` to the clipboard, calling `navigator.clipboard.write()`
  * synchronously before any `await` so Safari preserves user-gesture activation.
@@ -307,10 +309,12 @@ function tryDownloadFallback(blob: Blob, doc?: Document): ClipboardOutcome {
  */
 export async function copyPngToClipboard(
   blob: Blob,
-  nav: Pick<Navigator, 'clipboard'> | undefined = typeof navigator !== 'undefined' ? navigator : undefined,
-  isSecure: boolean = typeof window !== 'undefined' ? window.isSecureContext : false,
-  doc?: Document,
+  options: CopyPngOptions = {},
 ): Promise<ClipboardOutcome> {
+  const nav = 'navigator' in options ? options.navigator : typeof navigator !== 'undefined' ? navigator : undefined;
+  const isSecure = options.isSecureContext ?? (typeof window !== 'undefined' ? window.isSecureContext : false);
+  const doc = options.doc;
+
   if (!isSecure || !nav?.clipboard || typeof nav.clipboard.write !== 'function' || typeof ClipboardItem === 'undefined') {
     return tryDownloadFallback(blob, doc);
   }

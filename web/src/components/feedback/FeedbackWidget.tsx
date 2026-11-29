@@ -6,7 +6,7 @@ import { ComposeFeedbackDialog } from '@/components/feedback/ComposeFeedbackDial
 import { ElementPickerOverlay } from '@/components/feedback/ElementPickerOverlay';
 import { FeedbackLauncher } from '@/components/feedback/FeedbackLauncher';
 import { useConnectionState } from '@/contexts/WebSocketContext';
-import { useTheme } from '@/hooks/useTheme';
+import { useTheme, type Theme } from '@/hooks/useTheme';
 import { captureFeedbackArtifacts, copyPngToClipboard, downloadPngBlob } from '@/lib/feedback/capture';
 import { createBrowserPickerAdapter, feedbackDisabled } from '@/lib/feedback/domTarget';
 import { buildGitHubIssueUrl } from '@/lib/feedback/issueUrl';
@@ -17,6 +17,7 @@ import {
   ClipboardOutcome,
   FeedbackEventType,
   FeedbackStep,
+  FeedbackTheme,
   MaskMode,
   PendingCaptureKind,
   type CaptureArtifact,
@@ -26,15 +27,17 @@ import {
   type PickedElementDraft,
 } from '@/lib/feedback/types';
 
-function readFeedbackContext(theme: string, serverVersion: string | null): FeedbackContextInfo {
+function readFeedbackContext(theme: Theme, serverVersion: string | null): FeedbackContextInfo {
   const domTheme = typeof document !== 'undefined' ? document.documentElement.dataset.theme : undefined;
+  const resolvedTheme: FeedbackTheme =
+    domTheme === FeedbackTheme.Light || domTheme === FeedbackTheme.Dark ? domTheme : theme;
   return {
     route: typeof window !== 'undefined' ? window.location.pathname : '/',
     viewport: {
       width: typeof window !== 'undefined' ? window.innerWidth : 0,
       height: typeof window !== 'undefined' ? window.innerHeight : 0,
     },
-    theme: domTheme || theme,
+    theme: resolvedTheme,
     appVersion: serverVersion ?? 'unknown',
     userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
   };

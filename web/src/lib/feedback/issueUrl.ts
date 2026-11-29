@@ -6,7 +6,7 @@ import {
   type FeedbackContextInfo,
   type IssueDraftInput,
   type PickedElementInfo,
-} from '@/lib/feedback/types';
+} from './types';
 
 export const MAX_ISSUE_URL_LENGTH = 7500;
 export const DEFAULT_REPO_ISSUES_URL = 'https://github.com/peasant-labs/peasant/issues/new';

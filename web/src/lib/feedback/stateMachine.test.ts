@@ -17,12 +17,12 @@ import {
   type FeedbackEvent,
   type FeedbackState,
   type PickedElementDraft,
-} from '@/lib/feedback/types';
+} from './types';
 import {
   canSubmitFeedback,
   createInitialFeedbackState,
   feedbackReducer,
-} from '@/lib/feedback/stateMachine';
+} from './stateMachine';
 import {
   parseStrictYAML,
   requireExactFields,

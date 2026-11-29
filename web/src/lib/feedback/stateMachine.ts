@@ -13,7 +13,7 @@ import {
   type FeedbackEvent,
   type FeedbackState,
   type PickedElementInfo,
-} from '@/lib/feedback/types';
+} from './types';
 
 function assertNever(value: never): never {
   throw new Error(`Unhandled feedback state: ${String(value)}`);
