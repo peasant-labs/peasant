@@ -3,3 +3,4 @@ requiredNames:
   - recovery-walk-excludes-the-archived-value
   - recovery-walk-excludes-a-layout-only-value
   - recovery-page-is-not-consumed-by-excluded-rows
+  - recovery-walk-excludes-a-newer-index-format
