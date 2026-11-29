@@ -70,8 +70,8 @@ cases:
     expected_index_version_zero: false
     expected_index_format_version: 2
     expected_incomplete_listed: false
-    expected_detail_served: false
+    expected_detail_served: true
     expected_detail_partial: false
-    expected_detail_turn_count: 0
+    expected_detail_turn_count: 3
     expected_export_succeeds: true
     expected_export_turn_count: 3

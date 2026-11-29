@@ -373,6 +373,7 @@ type Pipeline struct {
 	adapters       map[Harness]AdapterFactory
 	config         PipelineConfig
 	progressLogger *slog.Logger
+	slogLogger     *slog.Logger
 	store          SessionStore // nil = skip DB insert (backward compatible)
 	salt           salt.Salt    // per-installation HMAC salt for project hash derivation
 
@@ -686,6 +687,20 @@ func WithLogger(l IngestLogger) PipelineOption {
 // Logging errors are non-fatal.
 func WithIndexLogger(l IndexLogger) PipelineOption {
 	return func(p *Pipeline) { p.indexLogger = l }
+}
+
+// WithSlogLogger injects the structured logger used by stored-content
+// recovery and the harvest-start content sweep. Every other pipeline log line
+// still goes to slog.Default(). When unset, these use slog.Default() as well.
+func WithSlogLogger(l *slog.Logger) PipelineOption {
+	return func(p *Pipeline) { p.slogLogger = l }
+}
+
+func (p *Pipeline) log() *slog.Logger {
+	if p != nil && p.slogLogger != nil {
+		return p.slogLogger
+	}
+	return slog.Default()
 }
 
 // WithGitDiffAnalyzer injects a GitDiffAnalyzer for commit detection.

@@ -995,6 +995,7 @@ func TestOnlyUpgradeCallsTheMigrationEngine(t *testing.T) {
 				}
 				// The go tool ignores directories that start with "." or "_";
 				// other tests create and remove temporary package copies there.
+				// Mirrors testutil.GoToolIgnoresDir (store internal tests cannot import testutil).
 				if path != treeRoot && (strings.HasPrefix(entry.Name(), ".") || strings.HasPrefix(entry.Name(), "_")) {
 					return filepath.SkipDir
 				}
