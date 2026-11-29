@@ -6,6 +6,7 @@ requiredNames:
   - pi-format-1
   - claude-adapter-4
   - claude-adapter-5
+  - claude-adapter-6
   - claude-indexer-25
   - claude-indexer-26-managed
   - claude-indexer-27-managed
