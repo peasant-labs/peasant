@@ -3,6 +3,7 @@ package village_test
 import (
 	"context"
 	_ "embed"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -60,7 +61,11 @@ func loadPublishRetryFixtures(t *testing.T) []publishRetryCase {
 
 func publishRetryRequest(t *testing.T) schema.AuthoritativePublishRequest {
 	t.Helper()
-	request, err := schema.DecodeAuthoritativePublishRequest([]byte(`{"model":{"harness":"claude-code","model":"claude-opus-4-6"},"contentHash":"a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a","visibilityIntent":"private"}`))
+	payload := fmt.Sprintf(
+		`{"identity":{"sessionId":%q,"schemaVersion":1},"model":{"harness":"claude-code","model":"claude-opus-4-6"},"timestamp":{"start":1,"end":2},"source":{"format":"jsonl"},"project":{"hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"widgets"},"contentHash":"a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a","visibilityIntent":"private"}`,
+		testutil.TestSessionUUID,
+	)
+	request, err := schema.DecodeAuthoritativePublishRequest([]byte(payload))
 	if err != nil {
 		t.Fatalf("fixture request: %v", err)
 	}
