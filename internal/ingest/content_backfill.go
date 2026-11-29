@@ -203,6 +203,12 @@ func (p *Pipeline) backfillIncompleteContent(ctx context.Context, budgetBytes in
 			if permanentRefusalIsSettled(state, p.versionTargets()[state.Harness]) {
 				continue
 			}
+			// Format-1 stored-content recovery cannot replace a managed-generation
+			// session (index format > 1); skipping it prevents an impossible
+			// downgrade write and repeated recovery warnings.
+			if state.IndexVersion != nil && *state.IndexVersion > strictIndexFormat {
+				continue
+			}
 			recovery, err := p.backfillContentSession(ctx, store, id, state)
 			if err != nil {
 				if cancelErr := pipelineCancellation(ctx, err); cancelErr != nil {

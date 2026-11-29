@@ -1,0 +1,75 @@
+# Running OpenCode session recovery and detail serving expectations.
+#
+# required_cases pins the case names that must stay present. Removing one fails
+# the suite by name.
+required_cases:
+  - running-session-is-quiet
+  - running-session-serves-settled-part
+  - settled-session-completes
+  - format2-complete-generation-not-backfilled
+cases:
+  - name: running-session-is-quiet
+    session_id: ses_01999999999999999999999901
+    title: Running OpenCode session quiet recovery
+    harvest_count: 2
+    settle_on_second_harvest: false
+    simulate_incomplete_capture: false
+    expected_capture_status: incomplete
+    expected_capture_format: preview_only
+    expected_index_version_zero: true
+    expected_index_format_version: 2
+    expected_incomplete_listed: false
+    expected_detail_served: true
+    expected_detail_partial: true
+    expected_detail_turn_count: 2
+    expected_export_succeeds: false
+
+  - name: running-session-serves-settled-part
+    session_id: ses_01999999999999999999999902
+    title: Running OpenCode session detail preview
+    harvest_count: 1
+    settle_on_second_harvest: false
+    simulate_incomplete_capture: false
+    expected_capture_status: incomplete
+    expected_capture_format: preview_only
+    expected_index_version_zero: true
+    expected_index_format_version: 2
+    expected_incomplete_listed: false
+    expected_detail_served: true
+    expected_detail_partial: true
+    expected_detail_turn_count: 2
+    expected_export_succeeds: false
+
+  - name: settled-session-completes
+    session_id: ses_01999999999999999999999903
+    title: Settled OpenCode session completes
+    harvest_count: 2
+    settle_on_second_harvest: true
+    simulate_incomplete_capture: false
+    expected_capture_status: complete
+    expected_capture_format: full
+    expected_index_version_zero: false
+    expected_index_format_version: 2
+    expected_incomplete_listed: false
+    expected_detail_served: true
+    expected_detail_partial: false
+    expected_detail_turn_count: 3
+    expected_export_succeeds: true
+    expected_export_turn_count: 3
+
+  - name: format2-complete-generation-not-backfilled
+    session_id: ses_01999999999999999999999904
+    title: Format 2 complete generation skipped by format 1 backfill
+    harvest_count: 2
+    settle_on_second_harvest: true
+    simulate_incomplete_capture: true
+    expected_capture_status: incomplete
+    expected_capture_format: full
+    expected_index_version_zero: false
+    expected_index_format_version: 2
+    expected_incomplete_listed: true
+    expected_detail_served: false
+    expected_detail_partial: false
+    expected_detail_turn_count: 0
+    expected_export_succeeds: true
+    expected_export_turn_count: 3

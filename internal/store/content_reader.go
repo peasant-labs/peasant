@@ -209,7 +209,7 @@ func buildListContentCaptureIncompleteSessionsQuery(after ingest.SessionID, limi
 	// never be recovered here.
 	harvestable := ingest.HarvestableHarnesses()
 	placeholders := make([]string, 0, len(harvestable))
-	args := make([]any, 0, len(harvestable)+2)
+	args := make([]any, 0, len(harvestable)+3)
 	args = append(args, string(after))
 	for _, harness := range harvestable {
 		placeholders = append(placeholders, "?")
@@ -217,8 +217,9 @@ func buildListContentCaptureIncompleteSessionsQuery(after ingest.SessionID, limi
 	}
 	predicate, narrowedArgs := narrowedSessionPredicate("s", scope)
 	args = append(args, narrowedArgs...)
+	args = append(args, string(indexformat.GenerationCompletenessIncompleteNew))
 	args = append(args, limit)
-	return `SELECT s.session_id,s.model_harness,s.start_ms FROM sessions s LEFT JOIN session_content_captures c ON c.session_id=s.session_id WHERE s.session_id>? AND s.model_harness IN (` + strings.Join(placeholders, ",") + `)` + predicate + ` AND (c.status IS NULL OR c.status!='complete') ORDER BY s.session_id LIMIT ?`, args
+	return `SELECT s.session_id,s.model_harness,s.start_ms FROM sessions s LEFT JOIN session_content_captures c ON c.session_id=s.session_id LEFT JOIN session_generations g ON g.session_id=s.session_id AND g.generation_id=s.active_generation_id WHERE s.session_id>? AND s.model_harness IN (` + strings.Join(placeholders, ",") + `)` + predicate + ` AND (c.status IS NULL OR c.status!='complete') AND NOT (COALESCE(s.index_format_version,0)>=2 AND COALESCE(g.completeness,'')=?) ORDER BY s.session_id LIMIT ?`, args
 }
 
 // After is an exclusive keyset cursor. Failed targets cannot starve later ones.
