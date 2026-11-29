@@ -52,6 +52,8 @@ var openCodeCandidateFixtureYAML []byte
 //go:embed testdata/opencode_mutations/*.go.txt
 var openCodeMutationSources embed.FS
 
+const openCodeMutationSourcesDir = "testdata/opencode_mutations"
+
 type openCodeCandidateFixture struct {
 	RequiredResolutionCases        []string                          `yaml:"required_resolution_cases"`
 	ResolutionCases                []openCodeCandidateResolutionCase `yaml:"resolution_cases"`
@@ -1475,7 +1477,7 @@ func writeOpenCodeConstrainedSource(filename string, expression constraint.Expr,
 }
 
 func openCodeMutationSource(name string) ([]byte, error) {
-	source, err := openCodeMutationSources.ReadFile("testdata/opencode_mutations/" + name + ".go.txt")
+	source, err := openCodeMutationSources.ReadFile(openCodeMutationSourcesDir + "/" + name + ".go.txt")
 	if err != nil {
 		return nil, fmt.Errorf("load OpenCode mutation source %q: %w", name, err)
 	}
