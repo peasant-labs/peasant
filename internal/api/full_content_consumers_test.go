@@ -178,7 +178,7 @@ func TestFullContentConsumersDatabaseAuthority(t *testing.T) {
 			if err := db.Close(); err != nil {
 				t.Fatal(err)
 			}
-			db, err := store.Open(hs.dbPath(), store.WithSkipMigrations())
+			db, err := store.Open(hs.dbPath())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -197,7 +197,8 @@ func TestFullContentConsumersDatabaseAuthority(t *testing.T) {
 					if err := json.Unmarshal([]byte(*entry.ToolOutput), &output); err != nil {
 						t.Fatal(err)
 					}
-					found = output["text"] == "visible" && output["details"] == text
+					const fixtureToolText = "visible"
+					found = output["text"] == fixtureToolText && output["details"] == text
 				}
 				if !found {
 					t.Fatal("structured tool output siblings missing after reopen")

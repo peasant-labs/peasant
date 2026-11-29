@@ -12,6 +12,8 @@ import { fetchDiscovery, requireDiscoveryItem, type DiscoveryItem } from '@/lib/
 import { discoveryErrorMessage } from '@/lib/selectionGuidance';
 import { displayProject } from '@/lib/quality/utils';
 import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
+import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import type { SearchResult } from '@peasant-labs/schema';
 
 /**
@@ -355,7 +357,11 @@ export function CommandPalette() {
                      i === activeIndex ? 'bg-surface-hover text-ink' : 'text-ink-2'
                    }`}
                  >
-                    <span data-testid="command-label" className="min-w-0 break-words">
+                    <span
+                      data-testid="command-label"
+                      {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(c.searchAnnotation))}
+                      className="min-w-0 break-words"
+                    >
                       {c.label}
                     </span>
                    <span className="flex shrink-0 items-center justify-between gap-3 sm:ml-auto sm:justify-end">
@@ -366,9 +372,9 @@ export function CommandPalette() {
                          data-testid="search-annotation"
                          className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-snug text-ink-3"
                        >
-                         <span className="break-all">{c.searchAnnotation.discovery.locationLabel}</span>
+                         <span className="break-all" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{c.searchAnnotation.discovery.locationLabel}</span>
                          <span aria-hidden="true">·</span>
-                         <span>{c.searchAnnotation.discovery.branch || 'no branch'}</span>
+                         <span {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(c.searchAnnotation.discovery.branch))}>{c.searchAnnotation.discovery.branch || 'no branch'}</span>
                          <span aria-hidden="true">·</span>
                          <span>{c.searchAnnotation.discovery.selectionStatus}</span>
                        </span>
