@@ -74,9 +74,10 @@ type Capture struct {
 	cancel    context.CancelFunc
 	stopWatch atomic.Pointer[func() bool]
 
-	mu       sync.Mutex
-	closed   atomic.Bool
-	retained atomic.Int64
+	mu          sync.Mutex
+	closed      atomic.Bool
+	retained    atomic.Int64
+	onCloseLock func() // test hook invoked before acquiring mu in Close
 
 	// Source state.
 	started    bool
@@ -222,13 +223,16 @@ func (c *Capture) settle(page Page, err error) (Page, error) {
 }
 
 // Close ends the capture and clears everything it loaded. It is safe to call
-// more than once and from any goroutine.
+// more than once and from any goroutine; every call returns only after the
+// capture is cleared.
 func (c *Capture) Close() {
-	if c.closed.Swap(true) {
-		return
+	if !c.closed.Swap(true) {
+		c.cancel()
+		c.unwatch()
 	}
-	c.cancel()
-	c.unwatch()
+	if c.onCloseLock != nil {
+		c.onCloseLock()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.clearLocked()
