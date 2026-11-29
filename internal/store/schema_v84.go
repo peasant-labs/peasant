@@ -21,4 +21,7 @@ const commitRepositorySchemaVersion = 84
 // replaces the projection.
 const migrationV84 = `ALTER TABLE session_commits ADD COLUMN repository TEXT;
 ALTER TABLE session_generation_commits ADD COLUMN repository TEXT;
+INSERT INTO ingest_outcome_reasons (id, kind_id, code, retired)
+VALUES (174, 2, 'child_commit_rollup_failed', 0),
+       (175, 2, 'commit_refresh_failed', 0);
 `

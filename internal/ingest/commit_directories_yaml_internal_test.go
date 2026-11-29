@@ -44,6 +44,8 @@ type commitDirDetectCase struct {
 	Name             string                  `yaml:"name"`
 	Line             string                  `yaml:"line"`
 	SessionDirectory string                  `yaml:"session_directory"`
+	SessionRemote    *string                 `yaml:"session_remote"`
+	MainCommits      []commitDirDetectCommit `yaml:"main_commits"`
 	DirCommits       []commitDirDetectCommit `yaml:"dir_commits"`
 	WantCommits      []commitDirDetectCommit `yaml:"want_commits"`
 }
@@ -60,8 +62,8 @@ func (stubDirGitResolver) RemoteURL(_ context.Context, dir string) (string, erro
 	return "", nil
 }
 func (stubDirGitResolver) WalkUpRemoteURL(_ context.Context, dir string) (string, string, error) {
-	if dir == "/srv/repo" {
-		return "git.example.com/org/repo", "/srv/repo", nil
+	if dir == "/srv/parent/child" {
+		return "https://git.example.com/org/parent.git", "/srv/parent", nil
 	}
 	return "", "", nil
 }
@@ -113,19 +115,28 @@ func TestCommitDirectoriesYAML(t *testing.T) {
 	for _, c := range fixtures.DetectCases {
 		present[c.Name] = true
 		t.Run(c.Name, func(t *testing.T) {
+			mainCommits := make([]CommitInfo, 0, len(c.MainCommits))
+			for _, mc := range c.MainCommits {
+				mainCommits = append(mainCommits, CommitInfo{Hash: mc.Hash, Message: mc.Message, AuthorEmail: "test@example.com", Repository: mc.Repository})
+			}
 			dirCommits := make([]CommitInfo, 0, len(c.DirCommits))
 			for _, dc := range c.DirCommits {
 				dirCommits = append(dirCommits, CommitInfo{Hash: dc.Hash, Message: dc.Message, AuthorEmail: "test@example.com", Repository: dc.Repository})
 			}
 			analyzer := stubDirGitAnalyzer{
 				commitsByDir: map[string][]CommitInfo{
-					"/srv/repo": dirCommits,
+					c.SessionDirectory:  mainCommits,
+					"/srv/repo":         dirCommits,
+					"/srv/parent/child": dirCommits,
 				},
 			}
 			detector := newCommitDetectorWithReader(analyzer, "test@example.com", stubDirTranscriptReader{data: []byte(c.Line)})
 			now := time.Now()
-			// Use a non-empty sessionRemote so singleCommitRepository adoption does not clear Repository.
-			got, _, _ := detectCommitsAcrossRepositories(context.Background(), detector, stubDirGitResolver{}, c.SessionDirectory, "git.example.com/org/other", c.SessionDirectory, now.Add(-time.Hour), now, "/synthetic/transcript.jsonl")
+			sessionRemote := "git.example.com/org/other"
+			if c.SessionRemote != nil {
+				sessionRemote = *c.SessionRemote
+			}
+			got, _, _ := detectCommitsAcrossRepositories(context.Background(), detector, stubDirGitResolver{}, c.SessionDirectory, sessionRemote, c.SessionDirectory, now.Add(-time.Hour), now, "/synthetic/transcript.jsonl")
 			if len(got) != len(c.WantCommits) {
 				t.Fatalf("detectCommitsAcrossRepositories = %+v, want %+v", got, c.WantCommits)
 			}

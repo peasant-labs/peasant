@@ -31,6 +31,7 @@ required_names:
   - workspace-root-session-without-commits-stays-unmatched
   - refresh-preserves-adopted-repository
   - refresh-parent-preserves-child-commits
+  - multi-repository-session-keeps-per-commit-repositories
 cases:
   - name: commit-in-other-directory-recorded
     repositories:
@@ -159,3 +160,28 @@ cases:
         associations:
           - parent repository commit
           - fix the bug in the worktree
+
+  - name: multi-repository-session-keeps-per-commit-repositories
+    repositories:
+      - name: repo-a
+        remote: https://git.example.com/org/repo-a.git
+        commit_message: land repo a change
+      - name: repo-b
+        remote: https://git.example.com/org/repo-b.git
+        commit_message: land repo b change
+    files:
+      - path: -home-user-workspace/77777777-7777-4777-8777-777777777777.jsonl
+        lines:
+          - '{"sessionId":"77777777-7777-4777-8777-777777777777","type":"user","cwd":"@workspace@","timestamp":"@ts@","message":{"role":"user","content":"commit in both repos"}}'
+          - '{"sessionId":"77777777-7777-4777-8777-777777777777","type":"assistant","cwd":"@workspace@","timestamp":"@ts@","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_0001","name":"Bash","input":{"command":"cd @repo-a@ && git add -A && git commit -m \"land repo a change\""}},{"type":"tool_use","id":"toolu_0002","name":"Bash","input":{"command":"git -C @repo-b@ add -A && git -C @repo-b@ commit -m \"land repo b change\""}}]}}'
+    expect:
+      - id: 77777777-7777-4777-8777-777777777777
+        remote: ""
+        commits:
+          - message: land repo a change
+            repository: https://git.example.com/org/repo-a.git
+          - message: land repo b change
+            repository: https://git.example.com/org/repo-b.git
+        associations:
+          - land repo a change
+          - land repo b change

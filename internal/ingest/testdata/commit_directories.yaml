@@ -2,6 +2,8 @@ required_names:
   - subshell-cd-commit
   - tilde-directory-resolves-against-home
   - other-directory-validates-commits
+  - parent-directory-repo-not-adopted
+  - dedupes-commit-across-main-and-worktree-dir
 command_cases:
   - name: subshell-cd-commit
     line: '{"command":"(cd /srv/repo && git commit -m work)"}'
@@ -23,3 +25,20 @@ detect_cases:
       - {hash: "aaa", message: "one"}
     want_commits:
       - {hash: "aaa", message: "one", repository: "git.example.com/org/repo"}
+  - name: parent-directory-repo-not-adopted
+    line: '{"command":"cd /srv/parent/child && git commit -m work"}'
+    session_directory: /srv/parent/workspace
+    session_remote: ""
+    dir_commits:
+      - {hash: "ccc", message: "work"}
+    want_commits: []
+  - name: dedupes-commit-across-main-and-worktree-dir
+    line: '{"command":"cd /srv/repo && git commit -m two"}'
+    session_directory: /srv/repo-main
+    session_remote: git.example.com/org/other
+    main_commits:
+      - {hash: "bbb", message: "two"}
+    dir_commits:
+      - {hash: "bbb", message: "two"}
+    want_commits:
+      - {hash: "bbb", message: "two", repository: "git.example.com/org/repo"}

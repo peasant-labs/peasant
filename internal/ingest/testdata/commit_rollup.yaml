@@ -3,6 +3,8 @@ required_names:
   - empty-remote-child-with-commit-repository-rolls-up
   - empty-remote-child-push-with-commit-repository-rolls-up
   - empty-remote-child-without-commit-repository-skipped
+  - rollup-is-idempotent
+  - self-parent-cycle-skipped
 cases:
   - name: child-before-parent-skips-push
     sessions:
@@ -84,5 +86,50 @@ cases:
     expect:
       - id: parent-1
         commits: []
+    expect_write_calls: 0
+    expect_diagnostics: []
+
+  - name: rollup-is-idempotent
+    sessions:
+      - id: parent-1
+        remote: https://git.example.com/org/repo-a.git
+        commits:
+          - hash: "4444444444444444444444444444444444444444"
+            message: already rolled up
+            repository: https://git.example.com/org/repo-b.git
+      - id: child-1
+        parent_id: parent-1
+        remote: https://git.example.com/org/repo-b.git
+        commits:
+          - hash: "4444444444444444444444444444444444444444"
+            message: already rolled up
+    installed:
+      - id: parent-1
+      - id: child-1
+        parent_id: parent-1
+    expect:
+      - id: parent-1
+        commits:
+          - hash: "4444444444444444444444444444444444444444"
+            repository: https://git.example.com/org/repo-b.git
+    expect_write_calls: 0
+    expect_diagnostics: []
+
+  - name: self-parent-cycle-skipped
+    sessions:
+      - id: cycle-1
+        parent_id: cycle-1
+        remote: https://git.example.com/org/repo-b.git
+        commits:
+          - hash: "5555555555555555555555555555555555555555"
+            message: self cycle
+    installed:
+      - id: cycle-1
+        parent_id: cycle-1
+    expect:
+      - id: cycle-1
+        commits:
+          - hash: "5555555555555555555555555555555555555555"
+            repository: ""
     expect_write_calls: 0
     expect_diagnostics: []
