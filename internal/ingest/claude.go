@@ -934,6 +934,9 @@ func skipClaudeInjectedOnlyUserRecord(text string) bool {
 // result says whether the record was a user-role record at all, so the caller
 // can stop at the first one even when that first one carries no text.
 func claudeUserRecordText(value map[string]any) (string, bool) {
+	if compactSummary, _ := value["isCompactSummary"].(bool); compactSummary {
+		return "", false
+	}
 	if recordType, ok := value["type"].(string); !ok || claudeRecordType(recordType) != claudeRecordTypeUser {
 		return "", false
 	}
