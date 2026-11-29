@@ -39,7 +39,7 @@ import { displayProject } from '@/lib/quality/utils';
 import { groupLabelOf, qualifiedGroupId } from '@/lib/table/groupIds';
 import { cleanSessionTitle } from '@peasant-labs/fairtrade/ui';
 import { formatRelative } from '@/app/review/[[...segments]]/format';
-import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 
 const tokenFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
@@ -318,7 +318,7 @@ export function RootSessionList({
       label: 'project',
       align: ColumnAlign.Start,
       render: (row) => (
-        <span className="home-project" {...feedbackMaskProps(MaskCategory.TranscriptContent, Boolean(row.sync.projectName))}>
+        <span className="home-project" {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(row.sync.projectName))}>
           {displayProject(row.sync.projectName)}
         </span>
       ),
@@ -370,7 +370,7 @@ export function RootSessionList({
       ) : visible.length === 0 ? (
         <p className="home-empty">{current > 1 ? 'no sessions on this page.' : EMPTY_FILTER_COPY[filter]}</p>
       ) : (
-        <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent, grouped)}>
+        <div style={{ display: 'contents' }} {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, grouped)}>
           <TranscriptLibraryTable<SessionListRow, HomeGroupBy, HomeColumn>
             caption="sessions on this computer"
             rows={renderRows}

@@ -12,7 +12,7 @@ import { fetchDiscovery, requireDiscoveryItem, type DiscoveryItem } from '@/lib/
 import { discoveryErrorMessage } from '@/lib/selectionGuidance';
 import { displayProject } from '@/lib/quality/utils';
 import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
-import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import type { SearchResult } from '@peasant-labs/schema';
 
@@ -359,7 +359,7 @@ export function CommandPalette() {
                  >
                     <span
                       data-testid="command-label"
-                      {...feedbackMaskProps(MaskCategory.TranscriptContent, Boolean(c.searchAnnotation))}
+                      {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(c.searchAnnotation))}
                       className="min-w-0 break-words"
                     >
                       {c.label}
@@ -374,7 +374,7 @@ export function CommandPalette() {
                        >
                          <span className="break-all" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{c.searchAnnotation.discovery.locationLabel}</span>
                          <span aria-hidden="true">·</span>
-                         <span {...feedbackMaskProps(MaskCategory.TranscriptContent, Boolean(c.searchAnnotation.discovery.branch))}>{c.searchAnnotation.discovery.branch || 'no branch'}</span>
+                         <span {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(c.searchAnnotation.discovery.branch))}>{c.searchAnnotation.discovery.branch || 'no branch'}</span>
                          <span aria-hidden="true">·</span>
                          <span>{c.searchAnnotation.discovery.selectionStatus}</span>
                        </span>

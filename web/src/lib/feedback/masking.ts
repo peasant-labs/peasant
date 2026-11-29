@@ -14,11 +14,17 @@ export type FeedbackMaskProps = {
 
 const NO_MASK_PROPS: Partial<FeedbackMaskProps> = Object.freeze({});
 
-/** Returns the typed mask attribute props for a Peasant mount point, or empty props when disabled. */
-export function feedbackMaskProps(category: MaskCategory): FeedbackMaskProps;
-export function feedbackMaskProps(category: MaskCategory | undefined, enabled: boolean): Partial<FeedbackMaskProps>;
-export function feedbackMaskProps(category: MaskCategory | undefined, enabled = true): Partial<FeedbackMaskProps> {
-  return enabled && category ? { [FEEDBACK_MASK_ATTRIBUTE]: category.wire } : NO_MASK_PROPS;
+/** Returns the typed mask attribute props for a Peasant mount point. */
+export function feedbackMaskProps(category: MaskCategory): FeedbackMaskProps {
+  return { [FEEDBACK_MASK_ATTRIBUTE]: category.wire };
+}
+
+/** Returns the typed mask attribute props when `category` is defined and `enabled` is true. */
+export function conditionalFeedbackMaskProps(
+  category: MaskCategory | undefined,
+  enabled = true,
+): Partial<FeedbackMaskProps> {
+  return enabled && category ? feedbackMaskProps(category) : NO_MASK_PROPS;
 }
 
 function maskAttributeSelector(category: MaskCategory): string {

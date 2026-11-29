@@ -105,44 +105,61 @@ cssCases:
 
 propsCases:
   requiredNames:
-    - transcript-content-default
-    - sensitive-inputs-default
-    - transcript-content-enabled
-    - sensitive-inputs-enabled
-    - transcript-content-disabled
-    - sensitive-inputs-disabled
-    - undefined-category-enabled
-    - undefined-category-disabled
+    - transcript-content-unconditional
+    - sensitive-inputs-unconditional
   cases:
-    - name: transcript-content-default
+    - name: transcript-content-unconditional
+      category: transcript-content
+      expectedWire: transcript-content
+    - name: sensitive-inputs-unconditional
+      category: sensitive-inputs
+      expectedWire: sensitive-inputs
+
+conditionalPropsCases:
+  requiredNames:
+    - conditional-transcript-content-default
+    - conditional-sensitive-inputs-default
+    - conditional-undefined-category-default
+    - conditional-transcript-content-enabled
+    - conditional-sensitive-inputs-enabled
+    - conditional-transcript-content-disabled
+    - conditional-sensitive-inputs-disabled
+    - conditional-undefined-category-enabled
+    - conditional-undefined-category-disabled
+  cases:
+    - name: conditional-transcript-content-default
       category: transcript-content
       enabled: null
       expectedWire: transcript-content
-    - name: sensitive-inputs-default
+    - name: conditional-sensitive-inputs-default
       category: sensitive-inputs
       enabled: null
       expectedWire: sensitive-inputs
-    - name: transcript-content-enabled
+    - name: conditional-undefined-category-default
+      category: null
+      enabled: null
+      expectedWire: null
+    - name: conditional-transcript-content-enabled
       category: transcript-content
       enabled: true
       expectedWire: transcript-content
-    - name: sensitive-inputs-enabled
+    - name: conditional-sensitive-inputs-enabled
       category: sensitive-inputs
       enabled: true
       expectedWire: sensitive-inputs
-    - name: transcript-content-disabled
+    - name: conditional-transcript-content-disabled
       category: transcript-content
       enabled: false
       expectedWire: null
-    - name: sensitive-inputs-disabled
+    - name: conditional-sensitive-inputs-disabled
       category: sensitive-inputs
       enabled: false
       expectedWire: null
-    - name: undefined-category-enabled
+    - name: conditional-undefined-category-enabled
       category: null
       enabled: true
       expectedWire: null
-    - name: undefined-category-disabled
+    - name: conditional-undefined-category-disabled
       category: null
       enabled: false
       expectedWire: null

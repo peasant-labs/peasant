@@ -4,7 +4,7 @@ import { Fragment } from 'react';
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { conditionalFeedbackMaskProps } from '@/lib/feedback/masking';
 import type { MaskCategory } from '@/lib/feedback/types';
 
 export interface BreadcrumbItem {
@@ -36,7 +36,7 @@ export function Breadcrumbs({ items, className }: BreadcrumbsProps) {
     <nav aria-label="Breadcrumb" className={cn('crumb', className)}>
       {items.map((item, i) => {
         const isLast = i === items.length - 1;
-        const maskProps = feedbackMaskProps(item.maskCategory, Boolean(item.maskCategory));
+        const maskProps = conditionalFeedbackMaskProps(item.maskCategory);
         return (
           <Fragment key={`${item.label}-${i}`}>
             {i > 0 && <ChevronRight size={13} aria-hidden />}

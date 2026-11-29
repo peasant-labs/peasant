@@ -7,24 +7,20 @@ import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { SETTING_ROW_STATES, SettingRow } from '@/lib/ft-ui';
 import { updateSetting } from '@/lib/api/settings';
 import { copyOf, describeValue, optionLabel, overridden, shownValue } from '@/lib/settings/catalog';
-import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import type { MaskCategory } from '@/lib/feedback/types';
 
 /** Called with the row the server saved, so the page shows what applies now. */
 export type OnSettingSaved = (saved: LocalSetting) => void;
 
+type NonTextSettingKind = typeof LocalSettingKind.Boolean | typeof LocalSettingKind.Choice;
+
 type SupportsMaskCategory<S extends LocalSetting> =
-  S extends { editable: false }
-    ? MaskCategory
-    : Extract<
-          S['kind'],
-          | typeof LocalSettingKind.Integer
-          | typeof LocalSettingKind.String
-          | typeof LocalSettingKind.StringList
-          | typeof LocalSettingKind.Structured
-        > extends never
-      ? never
-      : MaskCategory;
+  [Exclude<S['kind'], NonTextSettingKind>] extends [never]
+    ? false extends S['editable']
+      ? MaskCategory
+      : never
+    : MaskCategory;
 
 interface SettingKeyRowProps<S extends LocalSetting = LocalSetting> {
   setting: S;
@@ -41,13 +37,18 @@ interface SettingKeyRowProps<S extends LocalSetting = LocalSetting> {
 
 const STACKED_TEXT_THRESHOLD = 40;
 
-const [IDLE_STATE, PENDING_STATE, SETTLED_STATE, FAILED_STATE] = SETTING_ROW_STATES;
+function requireSettingRowState<S extends 'idle' | 'pending' | 'settled' | 'failed'>(state: S): S {
+  if (!SETTING_ROW_STATES.includes(state)) {
+    throw new Error(`Fairtrade SETTING_ROW_STATES is missing state ${JSON.stringify(state)}`);
+  }
+  return state;
+}
 
 const RowStatus = Object.freeze({
-  Idle: closed(IDLE_STATE, 'idle'),
-  Pending: closed(PENDING_STATE, 'saving'),
-  Settled: closed(SETTLED_STATE, 'saved'),
-  Failed: closed(FAILED_STATE, 'not saved'),
+  Idle: closed(requireSettingRowState('idle'), 'idle'),
+  Pending: closed(requireSettingRowState('pending'), 'saving'),
+  Settled: closed(requireSettingRowState('settled'), 'saved'),
+  Failed: closed(requireSettingRowState('failed'), 'not saved'),
 } as const);
 type RowStatus = (typeof RowStatus)[keyof typeof RowStatus];
 
@@ -102,7 +103,7 @@ export function ReadOnlyRow({ label, value, help, keys, action, maskCategory }: 
         {help && <span className="srow-help">{help}</span>}
       </span>
       <span className="srow-control stg-readonly-control">
-        <span className="stg-readonly-value" {...feedbackMaskProps(maskCategory, Boolean(maskCategory))}>
+        <span className="stg-readonly-value" {...conditionalFeedbackMaskProps(maskCategory)}>
           {value}
         </span>
         {action}
