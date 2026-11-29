@@ -16,6 +16,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
+	"github.com/peasant-labs/schema"
 )
 
 //go:embed testdata/commit_directory_attribution.yaml
@@ -33,12 +34,14 @@ type commitDirectoryFixtures struct {
 }
 
 type commitDirectoryCase struct {
-	Name              string                       `yaml:"name"`
-	Repositories      []commitDirectoryRepository  `yaml:"repositories"`
-	Files             []commitDirectoryFile        `yaml:"files"`
-	ClearStoredRemote bool                         `yaml:"clear_stored_remote"`
-	RefreshSession    string                       `yaml:"refresh_session"`
-	Expect            []commitDirectoryExpectation `yaml:"expect"`
+	Name                    string                       `yaml:"name"`
+	Repositories            []commitDirectoryRepository  `yaml:"repositories"`
+	Files                   []commitDirectoryFile        `yaml:"files"`
+	ClearStoredRemote       bool                         `yaml:"clear_stored_remote"`
+	RefreshSession          string                       `yaml:"refresh_session"`
+	DowngradeAdapterVersion bool                         `yaml:"downgrade_adapter_version"`
+	RoutineHarvest          bool                         `yaml:"routine_harvest"`
+	Expect                  []commitDirectoryExpectation `yaml:"expect"`
 }
 
 type commitDirectoryRepository struct {
@@ -261,6 +264,86 @@ func TestPipeline_CommitDirectoryAttribution(t *testing.T) {
 					t.Fatalf("close sqlite conn: %v", err)
 				}
 				database = openEvidenceStore(t, dbPath)
+			}
+
+			if fixture.DowngradeAdapterVersion {
+				prevAdapter := ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].AdapterVersion - 1
+				if err := database.Close(); err != nil {
+					t.Fatalf("close store before downgrading adapter version: %v", err)
+				}
+				conn, err := sqlite.OpenConn(dbPath, sqlite.OpenReadWrite)
+				if err != nil {
+					t.Fatalf("open sqlite conn: %v", err)
+				}
+				if err := sqlitex.ExecuteTransient(conn, `UPDATE sessions SET adapter_version = ?`, &sqlitex.ExecOptions{Args: []any{prevAdapter}}); err != nil {
+					_ = conn.Close()
+					t.Fatalf("downgrade sessions.adapter_version: %v", err)
+				}
+				if err := sqlitex.ExecuteTransient(conn, `INSERT OR IGNORE INTO host_slugs(opaque_id, host_slug, git_remote) VALUES ('pre-pr-host', 'pre-pr-host', NULL)`, nil); err != nil {
+					_ = conn.Close()
+					t.Fatalf("insert pre-pr host slug: %v", err)
+				}
+				if err := sqlitex.ExecuteTransient(conn, `UPDATE sessions SET opaque_host_id = 'pre-pr-host'`, nil); err != nil {
+					_ = conn.Close()
+					t.Fatalf("point sessions at pre-pr host slug: %v", err)
+				}
+				if err := sqlitex.ExecuteTransient(conn, `DELETE FROM session_commits`, nil); err != nil {
+					_ = conn.Close()
+					t.Fatalf("clear stored commits: %v", err)
+				}
+				if err := sqlitex.ExecuteTransient(conn, `DELETE FROM session_commit_associations`, nil); err != nil {
+					_ = conn.Close()
+					t.Fatalf("clear stored associations: %v", err)
+				}
+				if err := conn.Close(); err != nil {
+					t.Fatalf("close sqlite conn: %v", err)
+				}
+				for path, raw := range fs.Files {
+					if !strings.HasPrefix(path, outputDir) || !strings.HasSuffix(path, "--metadata.json") {
+						continue
+					}
+					var meta ingest.UnifiedMetadata
+					if unmarshalErr := json.Unmarshal(raw, &meta); unmarshalErr != nil {
+						t.Fatalf("unmarshal stored metadata %s: %v", path, unmarshalErr)
+					}
+					meta.AdapterVersion = &prevAdapter
+					meta.Git.Remote = nil
+					meta.Git.Commits = nil
+					meta.MetadataHash = schema.ComputeMetadataHash(&meta)
+					updated, marshalErr := json.Marshal(&meta)
+					if marshalErr != nil {
+						t.Fatalf("marshal stored metadata %s: %v", path, marshalErr)
+					}
+					if err := fs.WriteFile(path, updated, 0o600); err != nil {
+						t.Fatalf("write downgraded metadata %s: %v", path, err)
+					}
+				}
+				database = openEvidenceStore(t, dbPath)
+			}
+
+			if fixture.RoutineHarvest {
+				routineCfg := cfg
+				routineCfg.Force = false
+				routinePipeline, err := newTestPipeline(fs, &commitDirectoryGitResolver{}, adapters, routineCfg,
+					ingest.WithStore(database), ingest.WithMetricsStore(database),
+					ingest.WithGitDiffAnalyzer(ingest.NewExecGitDiffAnalyzer()),
+					ingest.WithCommitTranscriptReader(memFSTranscriptReader{fs: fs}),
+					ingest.WithIndexers(ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{})))
+				if err != nil {
+					t.Fatalf("NewPipeline (routine): %v", err)
+				}
+				routineResult, err := routinePipeline.Run(ctx)
+				if err != nil {
+					t.Fatalf("Run (routine): %v", err)
+				}
+				if routineResult.Summary.StoreError != nil {
+					t.Fatalf("routine store error: %v", routineResult.Summary.StoreError)
+				}
+				for _, session := range routineResult.Sessions {
+					if session.Error != nil {
+						t.Errorf("routine session %s failed: %v", session.SessionID, session.Error)
+					}
+				}
 			}
 
 			if fixture.RefreshSession != "" {

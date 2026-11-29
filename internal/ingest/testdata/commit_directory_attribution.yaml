@@ -32,6 +32,7 @@ required_names:
   - refresh-preserves-adopted-repository
   - refresh-parent-preserves-child-commits
   - multi-repository-session-keeps-per-commit-repositories
+  - routine-harvest-reextracts-commits
 cases:
   - name: commit-in-other-directory-recorded
     repositories:
@@ -185,3 +186,24 @@ cases:
         associations:
           - land repo a change
           - land repo b change
+
+  - name: routine-harvest-reextracts-commits
+    repositories:
+      - name: repo-a
+        remote: https://git.example.com/org/repo-a.git
+        commit_message: add the feature
+    files:
+      - path: -home-user-workspace/88888888-8888-4888-8888-888888888888.jsonl
+        lines:
+          - '{"sessionId":"88888888-8888-4888-8888-888888888888","type":"user","cwd":"@workspace@","timestamp":"@ts@","message":{"role":"user","content":"land the feature in repo a"}}'
+          - '{"sessionId":"88888888-8888-4888-8888-888888888888","type":"assistant","cwd":"@workspace@","timestamp":"@ts@","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_0001","name":"Bash","input":{"command":"cd @repo-a@ && git add -A && git commit -m \"add the feature\""}}]}}'
+    downgrade_adapter_version: true
+    routine_harvest: true
+    expect:
+      - id: 88888888-8888-4888-8888-888888888888
+        remote: https://git.example.com/org/repo-a.git
+        commits:
+          - message: add the feature
+            repository: ""
+        associations:
+          - add the feature

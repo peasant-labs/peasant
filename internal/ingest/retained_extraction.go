@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/schema"
@@ -43,6 +44,35 @@ func (p *Pipeline) processRetainedSession(ctx context.Context, session Discovere
 	}
 	if metadata == nil || metadata.SessionID != original.Metadata.SessionID || metadata.ModelHarness != original.Metadata.ModelHarness || metadata.HostSlug != original.Metadata.HostSlug || metadata.Source != original.Metadata.Source {
 		return fail(fmt.Errorf("extract metadata for stored session %s: adapter changed the original identity or source locator; no artifact was published; correct the adapter's stored-input implementation and retry", session.SessionID))
+	}
+	if p.gitAnalyzer != nil {
+		if repoPath := storedCommitRepoPath(*metadata); repoPath != "" && metadata.Timestamp.End > 0 {
+			userEmail := ""
+			if p.git != nil {
+				emailCtx, emailCancel := context.WithTimeout(ctx, commitRefreshEmailTimeout)
+				userEmail, _ = p.git.UserEmail(emailCtx)
+				emailCancel()
+			}
+			detector := newCommitDetectorWithReader(p.gitAnalyzer, userEmail, capturedTranscriptReader{data: original.Transcript})
+			sessionRemote := ""
+			if metadata.Git.Remote != nil {
+				sessionRemote = *metadata.Git.Remote
+			}
+			transcriptPath := string(session.SessionID)
+			if session.SourcePath.String() != "" {
+				transcriptPath = session.SourcePath.String()
+			}
+			commits, adoptedRemote, diags := detectCommitsAcrossRepositories(
+				ctx, detector, p.git, repoPath, sessionRemote, metadata.CWD,
+				time.UnixMilli(metadata.Timestamp.Start), time.UnixMilli(metadata.Timestamp.End),
+				transcriptPath,
+			)
+			metadata.Git.Commits = commits
+			if adoptedRemote != "" {
+				metadata.Git.Remote = &adoptedRemote
+			}
+			metadata.Diagnostics.Warnings = append(metadata.Diagnostics.Warnings, diags...)
+		}
 	}
 	version := p.versionTargets()[session.Harness].AdapterVersion
 	metadata.AdapterVersion = &version
