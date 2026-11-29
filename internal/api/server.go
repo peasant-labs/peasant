@@ -134,6 +134,12 @@ type Server struct {
 	// broadcasts after a mutation). Shutdown drains it so no task can touch
 	// the store after the owner closes it.
 	bg sync.WaitGroup
+
+	// shutdownOnce/shutdownDone coordinate Serve returning after an
+	// asynchronous Shutdown (such as handleShutdown) finishes draining active
+	// HTTP responses and background tasks.
+	shutdownOnce sync.Once
+	shutdownDone chan struct{}
 }
 
 // spawnBackground runs fn on its own goroutine, tracked in s.bg so Shutdown
@@ -164,6 +170,7 @@ func NewServer(cfg ServerConfig) *Server {
 		groupedVariants: make(map[GroupedRouteVariant]GroupedVariantSource),
 		memberScopes:    newMemberScopeCache(memberScopeTTL, memberScopeMaxEntries),
 		live:            newLiveConfig(cfg.Config),
+		shutdownDone:    make(chan struct{}),
 	}
 	if provider, ok := cfg.Provider.(groupedCandidateProvider); ok {
 		s.groupedRevision = provider.GroupedScopeRevision()
@@ -402,6 +409,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		return s.Shutdown(shutdownCtx)
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {
+			<-s.shutdownDone
 			return nil
 		}
 		// One listener failed; stop the others so none keeps serving alone.
@@ -423,6 +431,7 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 // Shutdown gracefully stops the server, then waits for every tracked
 // background task so the caller can safely close the store afterwards.
 func (s *Server) Shutdown(ctx context.Context) error {
+	defer s.shutdownOnce.Do(func() { close(s.shutdownDone) })
 	var err error
 	if s.server != nil {
 		err = s.server.Shutdown(ctx)
