@@ -95,7 +95,7 @@ func checkUpgradeImportBoundary(root string) error {
 		}
 		if entry.IsDir() {
 			switch entry.Name() {
-			case defaults.ExtGit.String(), "vendor", fixtureDirectory, "node_modules":
+			case "vendor", fixtureDirectory, "node_modules":
 				return filepath.SkipDir
 			}
 			if path != cleanRoot && testutil.GoToolIgnoresDir(entry.Name()) {

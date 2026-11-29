@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/peasant-labs/peasant/internal/testutil"
 )
 
 // moduleRoot locates the module root the guard walks. `go test` runs the test
@@ -39,15 +41,12 @@ func scanGroupingTree(root string) (declarations, duplicates []string, err error
 		if walkErr != nil {
 			return walkErr
 		}
-		if path != root && strings.HasPrefix(entry.Name(), ".") {
-			if entry.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
 		if entry.IsDir() {
 			if path == root {
 				return nil
+			}
+			if testutil.GoToolIgnoresDir(entry.Name()) {
+				return filepath.SkipDir
 			}
 			nested, nestedErr := nestedModule(path)
 			if nestedErr != nil {
@@ -56,6 +55,9 @@ func scanGroupingTree(root string) (declarations, duplicates []string, err error
 			if nested {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		if strings.HasPrefix(entry.Name(), ".") {
 			return nil
 		}
 		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
