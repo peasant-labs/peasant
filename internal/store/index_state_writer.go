@@ -109,13 +109,30 @@ func buildListStaleIndexSessionsQuery(targets map[ingest.Harness]ingest.Harveste
 	conditions := make([]string, 0, len(targets))
 	args := make([]any, 0, len(targets)*4)
 	for _, harness := range slices.Sorted(maps.Keys(targets)) {
-		version := targets[harness].IndexerVersion
+		target := targets[harness]
+		version := target.IndexerVersion
 		if !harness.IsKnown() || version < 1 {
 			return "", nil, fmt.Errorf("store: select stale indexes: harness %q has invalid indexer target %d; supply registered positive harvester versions", harness, version)
 		}
-		condition := "(s.model_harness = ? AND s.index_version < ?"
-		args = append(args, string(harness), version)
-		if clause, clauseArgs := latestAttemptSettledClause("s", targets[harness]); clause != "" {
+		condition := "(s.model_harness = ? AND "
+		args = append(args, string(harness))
+		if harness == ingest.HarnessOpenCode && target.IndexVersion > 1 {
+			baseline := ingest.HarvesterVersionRegistry[harness]
+			if baseline.IndexerVersion > 0 && baseline.IndexerVersion < version {
+				// OpenCode's managed-generation target applies only to sessions stored
+				// from the current SQLite layout; legacy-derived rows settle at the
+				// baseline indexer target.
+				condition += "(s.index_version < ? OR (s.index_version < ? AND EXISTS (SELECT 1 FROM session_content_captures c WHERE c.session_id = s.session_id AND c.transcript_origin = ?)))"
+				args = append(args, baseline.IndexerVersion, version, int(ingest.TranscriptOriginOpenCodeCurrentSQLite))
+			} else {
+				condition += "s.index_version < ?"
+				args = append(args, version)
+			}
+		} else {
+			condition += "s.index_version < ?"
+			args = append(args, version)
+		}
+		if clause, clauseArgs := latestAttemptSettledClause("s", target); clause != "" {
 			condition += " AND " + clause
 			args = append(args, clauseArgs...)
 		}
