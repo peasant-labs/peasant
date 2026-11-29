@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, write
 import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'yaml';
-import { License, LocalKickstartEventKind, LocalKickstartIngestState, LocalKickstartNodeKind, LocalKickstartPreviewContinuation, LocalKickstartPreviewCutReason, LocalKickstartPreviewEventKind, LocalKickstartPreviewOp, LocalKickstartScanState, LocalKickstartStopKind, MessageType } from '@peasant-labs/schema';
+import { License, LocalKickstartEventKind, LocalKickstartIngestState, LocalKickstartNodeKind, LocalKickstartPreviewContinuation, LocalKickstartPreviewCutReason, LocalKickstartPreviewEventKind, LocalKickstartPreviewOp, LocalKickstartScanState, LocalKickstartStopKind, MessageType, Role } from '@peasant-labs/schema';
 import { railProblems } from './lib/kickstart-rail.mjs';
 import { longSessionLines } from './lib/kickstart-seed.mjs';
 
@@ -962,7 +962,16 @@ async function openPreviewPage() {
       const preview = previewMessage(message);
       if (preview) {
         const { kind, seq, continuation, segment, reason, cutReason } = preview.data ?? {};
-        previewReceived.push({ kind, seq, continuation, reason, cutReason, segment: segment?.index ?? null, firstTurn: segment?.firstTurn ?? null });
+        previewReceived.push({
+          kind,
+          seq,
+          continuation,
+          reason,
+          cutReason,
+          segment: segment?.index ?? null,
+          firstTurn: segment?.firstTurn ?? null,
+          turns: (segment?.turns ?? []).map((turn) => ({ index: turn.index, role: turn.role, displayNumber: turn.displayNumber ?? null })),
+        });
         if (previewHold.active && kind === LocalKickstartPreviewEventKind.Segment) {
           previewHold.queue.push(message);
           return;
@@ -1188,6 +1197,33 @@ test('preview-turn-labels-continue-across-segments', async () => {
   expect(numbers.every((value, at) => at === 0 || value > numbers[at - 1]), `prompt numbers rise through the loaded segments (saw ${numbers.join(', ')})`).toBe(true);
   expect(Math.max(...numbers), 'the second segment continues the count').toBeGreaterThan(2);
   await shoot(pageG, '17-preview-labels-continue');
+});
+
+test('preview-several-segments-served-labels', async () => {
+  await loadToEnd(pageG);
+  const lastOpen = previewReceived.findLastIndex((entry) => entry.kind === LocalKickstartPreviewEventKind.Opened);
+  const segments = previewReceived.slice(lastOpen + 1).filter((entry) => entry.kind === LocalKickstartPreviewEventKind.Segment && entry.segment !== null);
+  expect(segments.length, 'the raw preview holds several segments').toBeGreaterThanOrEqual(3);
+  const servedTurns = segments.flatMap((entry) => entry.turns ?? []);
+  expect(servedTurns.every((turn) => typeof turn.displayNumber === 'string' && turn.displayNumber.length > 0), 'every served preview turn carries displayNumber').toBe(true);
+  const drawnByIndex = await pane(pageG).locator('article[data-turn]').evaluateAll((cards) => Object.fromEntries(cards.map((card) => [
+    card.getAttribute('data-turn'),
+    (card.querySelector('.txn-turnnum')?.textContent ?? '').replace(/\s+/g, ''),
+  ])));
+  for (const turn of servedTurns) {
+    expect(drawnByIndex[String(turn.index)], `turn ${turn.index} shows its served label`).toBe(`#${turn.displayNumber}`);
+  }
+  const expand = pane(pageG).locator('.txn-rail-strip-left .txn-rail-reopen');
+  if (await expand.isVisible()) await expand.click();
+  const railLabels = await pane(pageG).locator('.txn-rail-left .txn-rail-turns .txn-rail-turn-top b').evaluateAll((nodes) => nodes.map((node) => (node.textContent ?? '').replace(/\s+/g, '')));
+  const wantRail = servedTurns.filter((turn) => turn.role === Role.User).map((turn) => `#${turn.displayNumber}`);
+  expect(railLabels, 'the user turns rail matches the served prompt labels across all segments').toEqual(wantRail);
+  expect(new Set(railLabels).size, 'no user turns rail label repeats').toBe(railLabels.length);
+  const railNumbers = railLabels.map((label) => Number(label.slice(1)));
+  expect(railNumbers.every((value, at) => at === 0 || value > railNumbers[at - 1]), `user turns rail labels are strictly ascending (saw ${railLabels.join(', ')})`).toBe(true);
+  await shoot(pageG, '19-preview-several-segments');
+  const collapse = pane(pageG).locator('.txn-rail-left .txn-rail-collapse');
+  if (await collapse.isVisible()) await collapse.click();
 });
 
 test('preview-end-says-final', async () => {

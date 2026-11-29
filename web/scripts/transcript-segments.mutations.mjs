@@ -85,7 +85,7 @@ const jumpHost = readFileSync(resolve('src/components/session-detail/v2/lib/useT
 if (jumpHost.split(jumpFind).length - 1 !== 1) {
   throw new Error('the jump load must contain its mutation anchor exactly once');
 }
-const jumpFailed = ['jump-window', 'load-more-prepends', 'positions-mounted', 'repeat-jump', 'revision-refetch'];
+const jumpFailed = ['jump-window', 'load-more-prepends', 'positions-mounted', 'repeat-jump', 'revision-refetch', 'served-display-numbers-mid-session-anchor-mounted'];
 const jumpMutation = {
   name: 'jump path fetches an extra segment',
   target: 'useTranscriptSegments.ts',

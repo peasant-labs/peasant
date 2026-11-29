@@ -386,7 +386,7 @@ func managedReferenceRoutes() map[string]func(*testing.T) {
 			beforeDetail := sessionDetailBytes(t, seed, fork)
 			observed := newReferenceRouteStore(seed.db)
 			halves := newHalfRecorder()
-			prove := &oracleProveSeam{halfValidatingStore: observed.halfValidatingStore, before: func() { removeOracleFiles(t, seed.source, []string{parent}) }}
+			prove := &oracleProveSeam{halfValidatingStore: observed.halfValidatingStore, before: func() { removeOracleFiles(t, seed.source, []string{parent}) }, only: fork}
 			profiler := &ingest.IndexProfiler{}
 			result := runRealRoute(t, seed, prove, seed.empty, realRouteRun{profiler: profiler, halves: halves})
 			if halves.refusal(fork) == nil {

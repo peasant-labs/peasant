@@ -13,3 +13,5 @@ requiredNames:
   - revision-directory-fails
   - positions-mounted
   - legacy-duplicate-full-load
+  - served-display-numbers-mounted
+  - served-display-numbers-mid-session-anchor-mounted

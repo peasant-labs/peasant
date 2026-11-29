@@ -60,6 +60,8 @@ import { SessionNotIndexed } from './SessionNotIndexed';
 import { cookSegment, heldRefCoversTurn } from './lib/transcriptSegments';
 import { useTranscriptSegments } from './lib/useTranscriptSegments';
 import { useEarlierHistory } from './lib/useEarlierHistory';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 
 /**
  * The heading shown for a session that has no generated title yet. The hero
@@ -733,7 +735,7 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery 
             </FeedbackPanel>
           </div>
         )}
-        <div className="flex-1 min-h-0">
+        <div className="flex-1 min-h-0" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
           <TranscriptViewer
             headingLevel={1}
             viewModel={vm!}
@@ -903,7 +905,7 @@ function ScopeChipRow({ label, onClear }: { label: string; onClear: () => void }
       </span>
       <span className="inline-flex min-w-0 items-center gap-1.5 border border-rule px-2 py-1 font-mono text-[11px] leading-none text-ink">
         {/* Truncate long file-scope paths so the chip never blows out the row. */}
-        <span className="min-w-0 truncate" title={label}>
+        <span className="min-w-0 truncate" title={label} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
           {label}
         </span>
         <button
