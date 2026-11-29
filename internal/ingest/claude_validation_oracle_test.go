@@ -709,3 +709,25 @@ func TestValidatedSettleCandidateWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestOracleProveSeamTargetsNamedSession(t *testing.T) {
+	root := t.TempDir()
+	db := openManagedRefreshPipelineStore(t, filepath.Join(root, "db"), filepath.Join(root, "managed"))
+	const target, other = ingest.SessionID("target-session"), ingest.SessionID("other-session")
+	calls := 0
+	prove := &oracleProveSeam{
+		halfValidatingStore: newHalfValidatingStore(db),
+		before:              func() { calls++ },
+		only:                target,
+	}
+	// The empty store returns a missing-metadata error for synthetic IDs; only
+	// whether oracleProveSeam invokes before() matters here.
+	_, _ = prove.ProveCapturedGenerationUnchanged(t.Context(), ingest.ManagedGenerationUnchangedProof{SessionID: other})
+	if calls != 0 {
+		t.Fatalf("before() ran %d times for non-target session, want 0", calls)
+	}
+	_, _ = prove.ProveCapturedGenerationUnchanged(t.Context(), ingest.ManagedGenerationUnchangedProof{SessionID: target})
+	if calls != 1 {
+		t.Fatalf("before() ran %d times for target session, want 1", calls)
+	}
+}

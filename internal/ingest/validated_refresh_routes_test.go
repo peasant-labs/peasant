@@ -378,7 +378,7 @@ func realStoreValidationRoutes() map[string]func(*testing.T) {
 			// The parent's native source disappears after the capture and
 			// before the validator: the fork's metadata half then has no
 			// structural proof and refuses.
-			prove := &oracleProveSeam{halfValidatingStore: observed, before: func() { removeOracleFiles(t, seed.source, []string{parent}) }}
+			prove := &oracleProveSeam{halfValidatingStore: observed, before: func() { removeOracleFiles(t, seed.source, []string{parent}) }, only: fork}
 			profiler := &ingest.IndexProfiler{}
 			result := runRealRoute(t, seed, prove, seed.empty, realRouteRun{profiler: profiler, halves: halves})
 			if halves.refusal(fork) == nil {
