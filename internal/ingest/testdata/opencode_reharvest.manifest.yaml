@@ -1,0 +1,5 @@
+requiredNames:
+  - baseline-stored-adapter-4-indexer-20-is-stale
+  - managed-stored-adapter-5-indexer-21-is-stale
+  - baseline-indexer-only-bump-stays-on-the-stored-index-lane
+  - managed-indexer-only-bump-stays-on-the-stored-index-lane
