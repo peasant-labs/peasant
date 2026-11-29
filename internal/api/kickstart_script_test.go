@@ -231,6 +231,10 @@ type kickstartWSRead struct {
 	Client string `yaml:"client"`
 	// Events are the kickstart events the client receives next, in order.
 	Events []kickstartEventSpec `yaml:"events"`
+	// Optional lists events that may arrive at most once each in any position
+	// relative to Events (for example a subscription snapshot racing with a
+	// pre-subscribe broadcast).
+	Optional []kickstartEventSpec `yaml:"optional"`
 }
 
 func decodeKickstartScript(t *testing.T, data []byte) kickstartScript {
@@ -1069,12 +1073,31 @@ func (w *kickstartWorld) wsRead(index int, read kickstartWSRead) {
 	if !ok {
 		w.fail(index, "no websocket client %q", read.Client)
 	}
+	remaining := append([]kickstartEventSpec(nil), read.Optional...)
 	for i, spec := range read.Events {
-		event := testwait.Receive(w.t, client.events, fmt.Sprintf("kickstart event %d for client %s", i+1, read.Client))
-		if ok, why := w.eventMatches(event, spec); !ok {
-			w.fail(index, "client %s event %d (%s): %s", read.Client, i+1, event.Kind, why)
+		for {
+			event := testwait.Receive(w.t, client.events, fmt.Sprintf("kickstart event %d for client %s", i+1, read.Client))
+			if ok, why := w.eventMatches(event, spec); ok {
+				break
+			} else if matched, next := w.matchOptionalEvent(event, remaining); matched {
+				remaining = next
+			} else {
+				w.fail(index, "client %s event %d (%s): %s", read.Client, i+1, event.Kind, why)
+			}
 		}
 	}
+}
+
+func (w *kickstartWorld) matchOptionalEvent(event schema.LocalKickstartEvent, specs []kickstartEventSpec) (bool, []kickstartEventSpec) {
+	for i, spec := range specs {
+		if ok, _ := w.eventMatches(event, spec); ok {
+			next := make([]kickstartEventSpec, 0, len(specs)-1)
+			next = append(next, specs[:i]...)
+			next = append(next, specs[i+1:]...)
+			return true, next
+		}
+	}
+	return false, specs
 }
 
 // commit holds a session in the state a save puts it in, or frees it. A save
