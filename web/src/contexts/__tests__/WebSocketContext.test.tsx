@@ -792,12 +792,17 @@ describe('WebSocketContext store keying', () => {
   });
 
   it('captures serverVersion from the connected frame and preserves it when a connected frame omits version', async () => {
+    const labels = Object.freeze({
+      Connected: 'connected',
+      ServerVersion: 'server version',
+    } as const);
+
     function VersionConsumer() {
       const { connected, serverVersion } = useConnectionState();
       return (
         <>
-          <div data-testid="connected">{String(connected)}</div>
-          <div data-testid="server-version">{serverVersion ?? ''}</div>
+          <div role="status" aria-label={labels.Connected}>{String(connected)}</div>
+          <div role="status" aria-label={labels.ServerVersion}>{serverVersion ?? ''}</div>
         </>
       );
     }
@@ -809,20 +814,20 @@ describe('WebSocketContext store keying', () => {
     );
 
     const ws = MockWebSocket.latest();
-    expect(screen.getByTestId('connected')).toHaveTextContent('false');
-    expect(screen.getByTestId('server-version')).toBeEmptyDOMElement();
+    expect(screen.getByRole('status', { name: labels.Connected })).toHaveTextContent('false');
+    expect(screen.getByRole('status', { name: labels.ServerVersion })).toBeEmptyDOMElement();
 
     await act(async () => ws.simulateOpen());
-    expect(screen.getByTestId('connected')).toHaveTextContent('true');
-    expect(screen.getByTestId('server-version')).toBeEmptyDOMElement();
+    expect(screen.getByRole('status', { name: labels.Connected })).toHaveTextContent('true');
+    expect(screen.getByRole('status', { name: labels.ServerVersion })).toBeEmptyDOMElement();
 
     await act(async () => ws.simulateMessage({ type: MessageType.Connected, version: '0.14.2' }));
-    expect(screen.getByTestId('server-version')).toHaveTextContent('0.14.2');
+    expect(screen.getByRole('status', { name: labels.ServerVersion })).toHaveTextContent('0.14.2');
 
     await act(async () => ws.simulateMessage({ type: MessageType.Connected }));
-    expect(screen.getByTestId('server-version')).toHaveTextContent('0.14.2');
+    expect(screen.getByRole('status', { name: labels.ServerVersion })).toHaveTextContent('0.14.2');
 
     await act(async () => ws.simulateMessage({ type: MessageType.Connected, version: '0.15.0' }));
-    expect(screen.getByTestId('server-version')).toHaveTextContent('0.15.0');
+    expect(screen.getByRole('status', { name: labels.ServerVersion })).toHaveTextContent('0.15.0');
   });
 });

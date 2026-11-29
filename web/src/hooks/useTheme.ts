@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { LIGHT_SCHEME, THEME_STORAGE_KEY } from '@/lib/themeBoot';
 
-export type Theme = 'light' | 'dark';
+type Theme = 'light' | 'dark';
 
 const APP_THEME_ATTR = 'data-theme';
 const PACKAGE_THEME_ATTR = 'data-tb-theme';
