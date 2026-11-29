@@ -444,6 +444,45 @@ describe('feedback issueUrl', () => {
     expect(first.url.length).toBeLessThanOrEqual(MAX_ISSUE_URL_LENGTH);
   });
 
+  it('caps the URL at tiny limits using the minimal template-only URL when needed', () => {
+    const input: IssueDraftInput = {
+      kind: ALL_FEEDBACK_KINDS[0],
+      title: 'A very long title that cannot fit inside a tiny custom URL length budget',
+      elements: [
+        {
+          id: 1,
+          selector: 'main > button.primary',
+          label: 'button.primary',
+          section: 'Toolbar',
+          textSnippet: 'Submit feedback',
+          box: { top: 10, left: 20, width: 100, height: 32 },
+        },
+      ],
+      imageCount: 1,
+      context: {
+        route: '/sessions/abc',
+        viewport: { width: 1280, height: 800 },
+        theme: FeedbackTheme.Dark,
+        appVersion: '0.14.0',
+        userAgent: 'TestUA',
+      },
+    };
+
+    const templateOnly = buildGitHubIssueUrl(input, DEFAULT_REPO_ISSUES_URL, 100);
+    expect(templateOnly.truncated).toBe(true);
+    expect(templateOnly.url.length).toBeLessThanOrEqual(100);
+    expect(templateOnly.url).toBe(`${DEFAULT_REPO_ISSUES_URL}?template=${input.kind.template}`);
+
+    const baseOnly = buildGitHubIssueUrl(input, DEFAULT_REPO_ISSUES_URL, 60);
+    expect(baseOnly.truncated).toBe(true);
+    expect(baseOnly.url.length).toBeLessThanOrEqual(60);
+    expect(baseOnly.url).toBe(DEFAULT_REPO_ISSUES_URL);
+
+    const ultraTiny = buildGitHubIssueUrl(input, DEFAULT_REPO_ISSUES_URL, 20);
+    expect(ultraTiny.truncated).toBe(true);
+    expect(ultraTiny.url.length).toBeLessThanOrEqual(20);
+  });
+
   it('form-ids-and-labels-match', () => {
     const expectedIds = ALL_ISSUE_FORM_FIELD_IDS.map((field) => field.wire);
     const expectedLabels = ALL_ISSUE_FORM_FIELD_IDS.map((field) => field.label);

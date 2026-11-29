@@ -268,17 +268,36 @@ export function buildGitHubIssueUrl(
     }
   }
 
-  // Last-resort cap fallback for tiny custom maxLength: drop details block, then shrink title;
-  // template, image placeholders, and environment are never cut.
-  let fallback = encodeUrl(input.elements, 0, title, false);
-  if (fallback.url.length > maxLength) {
-    const shrunkTitle = shrinkFieldToFit(
-      title,
-      (candidateTitle) => encodeUrl(input.elements, 0, candidateTitle, false),
-      maxLength,
-    );
-    fallback = { url: shrunkTitle.url, payload: shrunkTitle.payload };
+  // Last-resort cap fallback for tiny custom maxLength: drop details block, then shrink title,
+  // and if even that exceeds maxLength return a minimal template-only URL (capped to maxLength).
+  const withoutDetails = encodeUrl(input.elements, 0, title, false);
+  if (withoutDetails.url.length <= maxLength) {
+    return { url: withoutDetails.url, body: withoutDetails.payload, template, truncated: true };
   }
 
-  return { url: fallback.url, body: fallback.payload, template, truncated: true };
+  const shrunkTitle = shrinkFieldToFit(
+    title,
+    (candidateTitle) => encodeUrl(input.elements, 0, candidateTitle, false),
+    maxLength,
+  );
+  if (shrunkTitle.fits) {
+    return { url: shrunkTitle.url, body: shrunkTitle.payload, template, truncated: true };
+  }
+
+  const emptyTitle = encodeUrl(input.elements, 0, '', false);
+  if (emptyTitle.url.length <= maxLength) {
+    return { url: emptyTitle.url, body: emptyTitle.payload, template, truncated: true };
+  }
+
+  const minimalParams = new URLSearchParams();
+  minimalParams.set('template', template);
+  const minimalUrl = `${baseUrl}${separator}${minimalParams.toString()}`;
+  const cappedUrl =
+    minimalUrl.length <= maxLength
+      ? minimalUrl
+      : baseUrl.length <= maxLength
+        ? baseUrl
+        : minimalUrl.slice(0, Math.max(0, maxLength));
+
+  return { url: cappedUrl, body: withoutDetails.payload, template, truncated: true };
 }
