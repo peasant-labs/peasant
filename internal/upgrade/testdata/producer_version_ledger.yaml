@@ -130,6 +130,18 @@
   fallback: reindex-stored
   reason: indexer_behind
   lane: stored-index
+- id: claude-indexer-29-managed
+  harness: claude-code
+  kind: transcript-indexer
+  from: 28
+  to: 29
+  change_scope: index-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
 - id: claude-format-1
   harness: claude-code
   kind: index-format

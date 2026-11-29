@@ -10,6 +10,7 @@ requiredNames:
   - claude-indexer-26-managed
   - claude-indexer-27-managed
   - claude-indexer-28-managed
+  - claude-indexer-29-managed
   - claude-format-1
   - claude-format-2-managed
   - opencode-adapter-4
