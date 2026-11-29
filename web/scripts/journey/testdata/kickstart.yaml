@@ -21,6 +21,7 @@ requiredNames:
   - preview-scroll-to-end-loads-nothing
   - preview-position-reads-loaded-so-far
   - preview-load-more-appends-one-segment
+  - preview-several-segments-served-labels
   - preview-end-says-final
   - preview-cut-shows-the-server-sentence
   - preview-grown-session-notice
@@ -45,6 +46,7 @@ cases:
   - {name: preview-scroll-to-end-loads-nothing}
   - {name: preview-position-reads-loaded-so-far}
   - {name: preview-load-more-appends-one-segment}
+  - {name: preview-several-segments-served-labels}
   - {name: preview-end-says-final}
   - {name: preview-cut-shows-the-server-sentence}
   - {name: preview-grown-session-notice}
@@ -79,6 +81,7 @@ railScreens:
   14-preview-loading: 3
   15-preview-end: 3
   16-preview-cut: 3
+  19-preview-several-segments: 3
 # Every screen that is captured and probed, in both themes (one file per theme
 # and name: <theme>-<name>.png under review-capture/). `12-answers-narrow` is
 # the connection stop's foot at 320 px, where the answers take their own line;
@@ -102,6 +105,7 @@ screens:
   - 16-preview-cut
   - 17-preview-labels-continue
   - 18-preview-source-cap
+  - 19-preview-several-segments
 projects:
   - {name: dark-desktop, theme: dark, width: 1280, height: 900}
   - {name: light-desktop, theme: light, width: 1280, height: 900}

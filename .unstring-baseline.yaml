@@ -352,7 +352,7 @@ rules:
     web/scripts/visual/settings-shoot.mjs: 4
     web/scripts/visual/shell-nav-default-gate.mjs: 1
     web/scripts/visual/shell-nav-gate.mjs: 2
-    web/scripts/visual/transcript-segments-shoot.mjs: 2
+    web/scripts/visual/transcript-segments-shoot.mjs: 1
     web/scripts/visual/validate-mock-coordinates.mjs: 1
     web/src/app/kickstart/SettingsLinks.test.tsx: 1
     web/src/app/map/[[...segments]]/MapShell.realCodeMap.test.tsx: 1

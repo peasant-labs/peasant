@@ -40,6 +40,7 @@ interface PreviewStep {
   expectHighlight?: string;
   expectSessionMeta?: { reads?: string[]; lacks?: string[] };
   expectTurnLabels?: Record<string, string>;
+  expectUserTurnsRail?: string[];
   expectNoticeTone?: { tone: PreviewNoticeTone; text: string; readAgainInside?: boolean };
   expectStateInPane?: string;
   expectPreviewColumn?: PreviewColumnCheck;
@@ -69,6 +70,7 @@ const PREVIEW_KEYS = Object.freeze({
   expectHighlight: true,
   expectSessionMeta: true,
   expectTurnLabels: true,
+  expectUserTurnsRail: true,
   expectNoticeTone: true,
   expectStateInPane: true,
   expectPreviewColumn: true,
@@ -252,6 +254,28 @@ async function runPreviewStep(step: PreviewStep, spec: StreamSpec, state: Conver
       return [index, card?.querySelector('.txn-turnnum')?.textContent?.replace(/\s+/g, '') ?? '(not drawn)'];
     }));
     await waitFor(() => expect(read(), `${at}: the turn numbers drawn`).toEqual(want));
+  }
+  if (step.expectUserTurnsRail !== undefined) {
+    const expand = mounted.container.querySelector<HTMLButtonElement>('[data-preview-session] [aria-label="expand user turns outline"]');
+    if (expand !== null) {
+      await act(async () => {
+        fireEvent.click(expand);
+      });
+    }
+    const readRail = () => [...mounted.container.querySelectorAll('[data-preview-session] .txn-rail-left .txn-rail-turns .txn-rail-turn-top b')]
+      .map((node) => (node.textContent ?? '').replace(/\s+/g, ''));
+    await waitFor(() => expect(readRail(), `${at}: user turns rail labels`).toEqual(step.expectUserTurnsRail));
+    const labels = readRail();
+    expect(new Set(labels).size, `${at}: user turns rail has no repeated label`).toBe(labels.length);
+    const numbers = labels.map((label) => {
+      const match = /^#(\d+)$/.exec(label);
+      if (!match) throw new Error(`${at}: unexpected user turns rail label ${label}`);
+      return Number(match[1]);
+    });
+    expect(
+      numbers.every((value, idx) => idx === 0 || value > numbers[idx - 1]),
+      `${at}: user turns rail labels strictly ascending (saw ${labels.join(', ')})`,
+    ).toBe(true);
   }
   if (step.expectNoticeTone !== undefined) {
     const { tone, text, readAgainInside } = step.expectNoticeTone;
