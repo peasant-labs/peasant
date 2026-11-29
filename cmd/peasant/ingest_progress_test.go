@@ -1110,7 +1110,8 @@ func TestHarvestInterruptMounted(t *testing.T) {
 			if c.DiffSession != "" {
 				gitVariant = "failing"
 			}
-			gitDir, absErr := filepath.Abs(filepath.Join("testdata", "interrupt-git", gitVariant))
+			const interruptGitFixtureDir = "testdata/interrupt-git"
+			gitDir, absErr := filepath.Abs(filepath.Join(filepath.FromSlash(interruptGitFixtureDir), gitVariant))
 			if absErr != nil {
 				t.Fatal(absErr)
 			}

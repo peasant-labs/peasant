@@ -282,6 +282,8 @@ func TestVillageHooks_RefusesUnownedHookAndPrintsManualSection(t *testing.T) {
 	path := hooksSlotPath(t, repo, githooks.EventPostCommit)
 	// Data: install and uninstall read this hook and must leave it alone.
 	existing := "#!/bin/sh\n# composed by the user\nmake lint || exit 1\nexit 0\n"
+	// not executed: install and uninstall inspect and preserve the foreign hook.
+	// ast-grep-ignore: no-unsafe-executable-write -- foreign hook refusal fixture.
 	if err := os.WriteFile(path, []byte(existing), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +333,8 @@ func TestVillageHooks_EventsAreHandledIndependently(t *testing.T) {
 	t.Parallel()
 	repo := hooksTestRepo(t)
 	blocked := hooksSlotPath(t, repo, githooks.EventPrePush)
-	// Data: a foreign hook install reads and refuses; nothing runs it.
+	// not executed: install inspects this occupied hook slot.
+	// ast-grep-ignore: no-unsafe-executable-write -- foreign hook refusal fixture.
 	if err := os.WriteFile(blocked, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +368,8 @@ func TestVillageHooks_PublicVisibilityNoticeNamesTheInstalledEvents(t *testing.T
 	t.Parallel()
 	repo := hooksTestRepo(t)
 	// post-commit is occupied by a foreign hook, so only pre-push is installed.
-	// The hook is data install reads; nothing runs it.
+	// not executed: install inspects this occupied hook slot.
+	// ast-grep-ignore: no-unsafe-executable-write -- foreign hook refusal fixture.
 	if err := os.WriteFile(hooksSlotPath(t, repo, githooks.EventPostCommit),
 		[]byte("#!/bin/sh\necho another tool\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -643,11 +647,13 @@ func hooksGit(t *testing.T, dir, binDir string, args ...string) string {
 // hooksStubPeasant links an executable `peasant` to the recording stub the
 // githooks tests own, which records its arguments and exits with exitCode,
 // standing in for a real upload.
+const recordingPeasantStubPath = "../../internal/githooks/testdata/recording-peasant.sh"
+
 func hooksStubPeasant(t *testing.T, exitCode int) (binDir, logPath string) {
 	t.Helper()
 	binDir = t.TempDir()
 	logPath = filepath.Join(binDir, "invocations.log")
-	stub, err := filepath.Abs(filepath.Join("..", "..", "internal", "githooks", "testdata", "recording-peasant.sh"))
+	stub, err := filepath.Abs(filepath.FromSlash(recordingPeasantStubPath))
 	if err != nil {
 		t.Fatalf("resolve peasant stub: %v", err)
 	}

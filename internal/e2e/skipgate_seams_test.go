@@ -9,13 +9,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/peasant-labs/peasant/internal/testkit/executable"
 )
 
 func TestPeasantBinSeamUsesInjectedCommand(t *testing.T) {
-	fake, err := filepath.Abs(filepath.Join("testdata", "fake-peasant", "fake-peasant"))
-	if err != nil {
-		t.Fatalf("resolve fake peasant: %v", err)
-	}
+	fake := installFakePeasant(t, "injected", filepath.Join(t.TempDir(), "fake-peasant"))
 
 	setenv(t, envPeasantBin, fake)
 	bin := buildPeasant(t)
@@ -30,16 +29,12 @@ func TestPeasantBinSeamUsesInjectedCommand(t *testing.T) {
 	// Real installed hooks invoke `peasant` through PATH, not the returned
 	// wrapper filename. Keep a controlled older executable behind that directory
 	// so this proves the hook cannot silently run a different installed build.
-	fallback, err := filepath.Abs(filepath.Join("testdata", "installed-peasant"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	shell, err := exec.LookPath("sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	hook := exec.Command(shell, "-c", "exec peasant sentinel")
-	hook.Env = append(os.Environ(), "PATH="+filepath.Dir(bin)+string(os.PathListSeparator)+fallback)
+	fallback := t.TempDir()
+	installFakePeasant(t, "installed", filepath.Join(fallback, "peasant"))
+	// Resolve `peasant` through the hook's PATH the way the hook's shell does:
+	// the first directory on PATH that holds it wins.
+	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+fallback)
+	hook := exec.Command("peasant", "sentinel")
 	out, err = hook.CombinedOutput()
 	if err != nil {
 		t.Fatalf("resolve injected command through the installed-hook PATH: %v\n%s", err, out)
@@ -50,14 +45,11 @@ func TestPeasantBinSeamUsesInjectedCommand(t *testing.T) {
 }
 
 func TestPeasantBinWrapperQuotesInjectedCommand(t *testing.T) {
-	quoted, err := filepath.Abs(filepath.Join("testdata", "fake-peasant", "quoted-peasant"))
-	if err != nil {
-		t.Fatalf("resolve fake peasant: %v", err)
-	}
-	fake := filepath.Join(t.TempDir(), "fake peasant")
-	if err := os.Symlink(quoted, fake); err != nil {
-		t.Fatalf("link fake peasant: %v", err)
-	}
+	// Other parallel tests fork helpers. A child can inherit the wrapper's
+	// close-on-exec write descriptor before WriteFile closes it and retain it
+	// until its own exec, making the script temporarily busy. Keep this test
+	// sequential with those subprocess tests.
+	fake := installFakePeasant(t, "quoted", filepath.Join(t.TempDir(), "fake peasant"))
 
 	wrapper, err := writePeasantBinWrapper(t.TempDir(), shellQuote(fake)+" --fixed")
 	if err != nil {
@@ -381,4 +373,21 @@ func shellQuote(s string) string {
 		return "''"
 	}
 	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+}
+
+// installFakePeasant copies the stand-in program testdata/fake_peasant/<name>.sh
+// to path as an executable and returns path.
+const fakePeasantFixtureDir = "testdata/fake_peasant"
+
+func installFakePeasant(t *testing.T, name, path string) string {
+	t.Helper()
+	scriptPath := filepath.Join(fakePeasantFixtureDir, name+".sh")
+	script, err := os.ReadFile(scriptPath)
+	if err != nil {
+		t.Fatalf("read the %s stand-in for peasant from %s: %v", name, scriptPath, err)
+	}
+	if err := executable.Write(path, script, 0o700); err != nil {
+		t.Fatalf("install the %s stand-in for peasant at %s: %v", name, path, err)
+	}
+	return path
 }

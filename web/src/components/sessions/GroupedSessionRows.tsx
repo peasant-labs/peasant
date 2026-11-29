@@ -16,6 +16,8 @@ import {
   type LocalSessionRow,
 } from '@/lib/api/grouped';
 import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import {
   firstHelperMemberPage,
   helperMemberPageWindow,
@@ -110,13 +112,15 @@ function SessionRow({
   const presentation = rowPresentation(row);
   const selected = selection?.selectedIds.has(row.session.id) ?? false;
   const ownerRow = (
-    <HelperThreadRow
-      {...presentation}
-      selected={selection ? selected : undefined}
-      onSelect={selection ? (id, next) => selection.onSelect(id, next) : undefined}
-    >
-      {rowDetail?.(row)}
-    </HelperThreadRow>
+    <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
+      <HelperThreadRow
+        {...presentation}
+        selected={selection ? selected : undefined}
+        onSelect={selection ? (id, next) => selection.onSelect(id, next) : undefined}
+      >
+        {rowDetail?.(row)}
+      </HelperThreadRow>
+    </div>
   );
   if (groups.length === 0) return ownerRow;
   return (

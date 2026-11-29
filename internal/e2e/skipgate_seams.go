@@ -186,7 +186,8 @@ func writePeasantBinWrapper(dir, command string) (string, error) {
 		}
 		words.WriteString(arg + "\n")
 	}
-	wrapper, err := filepath.Abs(filepath.Join("testdata", "peasant-wrapper.sh"))
+	const peasantWrapperFixturePath = "testdata/peasant-wrapper.sh"
+	wrapper, err := filepath.Abs(filepath.FromSlash(peasantWrapperFixturePath))
 	if err != nil {
 		return "", fmt.Errorf("resolve wrapper: %w", err)
 	}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/githooks"
+	"github.com/peasant-labs/peasant/internal/testkit/executable"
 	"github.com/peasant-labs/peasant/internal/testkit/testwait"
 )
 
@@ -513,11 +514,13 @@ func TestScript_EmbeddedFactsRoundTrip(t *testing.T) {
 // in for the real binary so the hook itself, not the upload, is what the test
 // exercises. The stub is a committed file reached through a link, so nothing
 // writes it while a sibling test forks and the kernel never reports it busy.
+const recordingPeasantStubPath = "testdata/recording-peasant.sh"
+
 func stubPeasant(t *testing.T, exitCode int) (binDir, logPath string) {
 	t.Helper()
 	binDir = t.TempDir()
 	logPath = filepath.Join(binDir, "invocations.log")
-	stub, err := filepath.Abs(filepath.Join("testdata", "recording-peasant.sh"))
+	stub, err := filepath.Abs(filepath.FromSlash(recordingPeasantStubPath))
 	if err != nil {
 		t.Fatalf("resolve peasant stub: %v", err)
 	}
@@ -620,7 +623,7 @@ func hookPATH(t *testing.T, binDir string) string {
 func assertShellParses(t *testing.T, name, text string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+	if err := executable.Write(path, []byte(text), 0o755); err != nil {
 		t.Fatalf("write %s: %v", name, err)
 	}
 	out, err := exec.Command("sh", "-n", path).CombinedOutput()
