@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -52,6 +53,62 @@ func (fs *gatedPreviewFS) ReadFileRange(path string, offset, length int64) ([]by
 }
 
 func (fs *gatedPreviewFS) unblock() { fs.once.Do(func() { close(fs.release) }) }
+
+// wholeFilePreviewFS omits RangeReadableFileSystem so sourcepreview falls back
+// to originFileWhole and capture.Progress() reports total == 0.
+type wholeFilePreviewFS struct {
+	fs *ingest.OSFileSystem
+}
+
+var _ ingest.FileSystem = (*wholeFilePreviewFS)(nil)
+
+func (w *wholeFilePreviewFS) ReadFile(path string) ([]byte, error) { return w.fs.ReadFile(path) }
+func (w *wholeFilePreviewFS) WriteFile(path string, data []byte, perm os.FileMode) error {
+	return w.fs.WriteFile(path, data, perm)
+}
+func (w *wholeFilePreviewFS) MkdirAll(path string, perm os.FileMode) error {
+	return w.fs.MkdirAll(path, perm)
+}
+func (w *wholeFilePreviewFS) Stat(path string) (os.FileInfo, error)  { return w.fs.Stat(path) }
+func (w *wholeFilePreviewFS) Lstat(path string) (os.FileInfo, error) { return w.fs.Lstat(path) }
+func (w *wholeFilePreviewFS) WalkDir(root string, fn fs.WalkDirFunc) error {
+	return w.fs.WalkDir(root, fn)
+}
+func (w *wholeFilePreviewFS) Rename(oldpath, newpath string) error {
+	return w.fs.Rename(oldpath, newpath)
+}
+func (w *wholeFilePreviewFS) ReadDir(path string) ([]os.DirEntry, error) { return w.fs.ReadDir(path) }
+func (w *wholeFilePreviewFS) Remove(path string) error                   { return w.fs.Remove(path) }
+func (w *wholeFilePreviewFS) RemoveAll(path string) error                { return w.fs.RemoveAll(path) }
+func (w *wholeFilePreviewFS) CopyFile(src, dst string, perm os.FileMode) error {
+	return w.fs.CopyFile(src, dst, perm)
+}
+
+type oversizedFileInfo struct {
+	os.FileInfo
+	size int64
+}
+
+func (fi oversizedFileInfo) Size() int64 { return fi.size }
+func (fi oversizedFileInfo) Sys() any    { return nil }
+
+// oversizedStatPreviewFS reports a source total above previewMaxByteExtent while
+// delegating reads to the underlying ranged filesystem.
+type oversizedStatPreviewFS struct {
+	*ingest.OSFileSystem
+	size int64
+}
+
+var _ ingest.FileSystem = (*oversizedStatPreviewFS)(nil)
+var _ ingest.RangeReadableFileSystem = (*oversizedStatPreviewFS)(nil)
+
+func (o *oversizedStatPreviewFS) Stat(path string) (os.FileInfo, error) {
+	info, err := o.OSFileSystem.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	return oversizedFileInfo{FileInfo: info, size: o.size}, nil
+}
 
 // lockedLog is a log sink server goroutines write while the test reads it.
 type lockedLog struct {
@@ -152,6 +209,13 @@ func TestKickstartPreviewStream(t *testing.T) {
 		if !found {
 			t.Fatalf("privacy socket case %q is missing", name)
 		}
+	}
+	present := make([]string, len(fixture.Cases))
+	for i, tc := range fixture.Cases {
+		present[i] = tc.Name
+	}
+	if err := testutil.ValidateRequiredNames(testutil.RequiredNamesManifest{RequiredNames: fixture.RequiredNames}, present, "kickstart preview stream"); err != nil {
+		t.Fatal(err)
 	}
 	for _, tc := range fixture.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
@@ -260,6 +324,10 @@ func TestKickstartPreviewStream(t *testing.T) {
 				env.now = func() time.Time { return time.Unix(1, 0) }
 				env.afterFunc = func(time.Duration, func()) func() bool { return func() bool { return true } }
 				defer gatedFS.unblock()
+			} else if tc.Operation == "whole-file" {
+				env.previewFS = &wholeFilePreviewFS{fs: &ingest.OSFileSystem{}}
+			} else if tc.Operation == "above-byte-extent" {
+				env.previewFS = &oversizedStatPreviewFS{OSFileSystem: &ingest.OSFileSystem{}, size: previewMaxByteExtent + 1}
 			}
 			if rescan {
 				env.ctx = ctx
@@ -301,7 +369,7 @@ func TestKickstartPreviewStream(t *testing.T) {
 			case "truncate-between-loads", "every-more-answered":
 				// Small reads, so each load past the first reads the source again.
 				hub.previews.captureOptions = sourcepreview.CaptureOptions{FirstReadBytes: 64 << 10, SliceReadBytes: 1 << 20, SourceCapBytes: defaults.KickstartWebPreviewSourceCapBytes}
-			case "source-cap-partial":
+			case "source-cap-partial", "above-byte-extent":
 				hub.previews.captureOptions = sourcepreview.CaptureOptions{FirstReadBytes: 4096, SliceReadBytes: 4096, SourceCapBytes: 32768}
 			}
 			idReached, idRelease := make(chan struct{}), make(chan struct{})
@@ -495,7 +563,7 @@ func TestKickstartPreviewStream(t *testing.T) {
 			}
 			write(ClientMessage{Type: MsgSubscribe, Channels: []ChannelSubscription{{Topic: TopicKickstart}}})
 			write(ClientMessage{Type: schema.MsgKickstartPreview, Preview: &schema.LocalKickstartPreviewRequest{Op: schema.LocalKickstartPreviewOpen, RequestID: "request", SessionID: "setup", NodeID: "row"}})
-			read := func() schema.LocalKickstartPreviewEvent {
+			readRaw := func() (schema.LocalKickstartPreviewEvent, json.RawMessage) {
 				t.Helper()
 				_, data, err := conn.Read(ctx)
 				if err != nil {
@@ -523,6 +591,11 @@ func TestKickstartPreviewStream(t *testing.T) {
 						t.Fatal("preview error or notice disclosed source content or path")
 					}
 				}
+				return event, envelope.Data
+			}
+			read := func() schema.LocalKickstartPreviewEvent {
+				t.Helper()
+				event, _ := readRaw()
 				return event
 			}
 			waitPreviews := func() {
@@ -552,8 +625,29 @@ func TestKickstartPreviewStream(t *testing.T) {
 				}
 				return
 			}
-			checkWireByteExtent := func(dir *schema.LocalKickstartPreviewDirectory, prevLoaded, expectedTotal int) (int, int) {
+			checkWireByteExtent := func(rawData json.RawMessage, dir *schema.LocalKickstartPreviewDirectory, prevLoaded, expectedTotal int) (int, int) {
 				t.Helper()
+				if tc.ExpectByteExtent == "omitted" {
+					if dir == nil {
+						t.Fatal("wire directory is nil")
+					}
+					if dir.SourceBytesLoaded != nil || dir.SourceBytesTotal != nil {
+						t.Fatalf("wire directory unexpectedly carried byte extent: %+v", dir)
+					}
+					var payload struct {
+						Directory map[string]json.RawMessage `json:"directory"`
+					}
+					if err := json.Unmarshal(rawData, &payload); err != nil {
+						t.Fatalf("unmarshal raw wire directory: %v", err)
+					}
+					if _, ok := payload.Directory["sourceBytesLoaded"]; ok {
+						t.Fatalf("wire directory JSON unexpectedly includes sourceBytesLoaded: %s", rawData)
+					}
+					if _, ok := payload.Directory["sourceBytesTotal"]; ok {
+						t.Fatalf("wire directory JSON unexpectedly includes sourceBytesTotal: %s", rawData)
+					}
+					return 0, 0
+				}
 				if dir == nil || dir.SourceBytesLoaded == nil || dir.SourceBytesTotal == nil {
 					t.Fatalf("wire directory is missing sourceBytesLoaded/sourceBytesTotal: %+v", dir)
 				}
@@ -571,10 +665,13 @@ func TestKickstartPreviewStream(t *testing.T) {
 			}
 			var prevWireLoaded, wantWireTotal int
 			var state schema.LocalKickstartPreviewState
-			for range 2 {
-				event := read()
+			for frame := range 2 {
+				event, rawData := readRaw()
+				if frame == 0 && tc.ExpectByteExtent == "omitted" && event.Kind != schema.LocalKickstartPreviewOpened {
+					t.Fatalf("first frame kind = %s, want %s", event.Kind, schema.LocalKickstartPreviewOpened)
+				}
 				if tc.ExpectByteExtent != "" {
-					prevWireLoaded, wantWireTotal = checkWireByteExtent(event.Directory, prevWireLoaded, wantWireTotal)
+					prevWireLoaded, wantWireTotal = checkWireByteExtent(rawData, event.Directory, prevWireLoaded, wantWireTotal)
 				}
 				state, err = schema.MergeLocalKickstartPreview(state, event)
 				if err != nil {
@@ -609,25 +706,25 @@ func TestKickstartPreviewStream(t *testing.T) {
 				}
 			}()
 			switch tc.Operation {
-			case "":
+			case "", "whole-file":
 				if tc.ExpectByteExtent == "single-read-complete" {
 					if prevWireLoaded != wantWireTotal {
 						t.Fatalf("single-read wire loaded=%d, want equal to total=%d", prevWireLoaded, wantWireTotal)
 					}
 				}
-			case "every-more-answered", "source-cap-partial":
+			case "every-more-answered", "source-cap-partial", "above-byte-extent":
 				// Every load until the capture ends gets exactly one frame.
 				for loads := 0; !state.Directory.Complete; loads++ {
 					if loads > 200 {
 						t.Fatal("the capture did not end within 200 loads")
 					}
 					more()
-					event := read()
-					if tc.ExpectByteExtent != "" {
-						prevWireLoaded, wantWireTotal = checkWireByteExtent(event.Directory, prevWireLoaded, wantWireTotal)
-					}
+					event, rawData := readRaw()
 					if event.Kind == schema.LocalKickstartPreviewClosed {
-						t.Fatalf("load %d closed the capture with %s", loads+1, event.Reason)
+						t.Fatalf("load %d closed the capture with %s: %s", loads+1, event.Reason, event.Message)
+					}
+					if tc.ExpectByteExtent != "" {
+						prevWireLoaded, wantWireTotal = checkWireByteExtent(rawData, event.Directory, prevWireLoaded, wantWireTotal)
 					}
 					next, err := schema.MergeLocalKickstartPreview(state, event)
 					if err != nil {
@@ -950,20 +1047,5 @@ func TestPreviewFrameCapRefusesBeforeQueueing(t *testing.T) {
 	case <-conn.writeCh:
 		t.Fatal("oversized frame entered the write queue")
 	default:
-	}
-}
-
-func TestPreviewByteExtentZeroTotalOmitsExtent(t *testing.T) {
-	p := &webPreview{}
-	p.initByteExtent(0, 0)
-	if _, _, ok := p.byteExtent(); ok {
-		t.Fatal("zero total reported a byte extent, want omitted")
-	}
-	dir := &schema.LocalKickstartPreviewDirectory{}
-	if loaded, total, ok := p.byteExtent(); ok {
-		dir.SourceBytesLoaded, dir.SourceBytesTotal = &loaded, &total
-	}
-	if dir.SourceBytesLoaded != nil || dir.SourceBytesTotal != nil {
-		t.Fatalf("directory carried unexpected byte extent: %+v", dir)
 	}
 }

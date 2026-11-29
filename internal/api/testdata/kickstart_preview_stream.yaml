@@ -36,6 +36,8 @@ requiredNames:
   - idle-expiry-logs-capture-freed
   - byte-extent-monotonic-to-complete
   - byte-extent-source-cap-partial
+  - byte-extent-zero-total-omits-extent
+  - byte-extent-above-limit-omits-extent
 cases:
   - name: open-sends-first-segment-unasked
     expectByteExtent: single-read-complete
@@ -91,3 +93,10 @@ cases:
   - {name: idle-expiry-logs-capture-freed, long: true, operation: expire, logs: [opened, sent, closed, freed], freedReason: idle}
   - {name: byte-extent-monotonic-to-complete, long: true, operation: every-more-answered, expectByteExtent: monotonic-to-complete}
   - {name: byte-extent-source-cap-partial, long: true, operation: source-cap-partial, expectByteExtent: capped-partial}
+  - name: byte-extent-zero-total-omits-extent
+    operation: whole-file
+    expectByteExtent: omitted
+    transcript: |
+      {"type":"user","uuid":"u1","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"synthetic preview content"}}
+      {"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"text","text":"synthetic response"}]}}
+  - {name: byte-extent-above-limit-omits-extent, long: true, operation: above-byte-extent, expectByteExtent: omitted}
