@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
-import type { Theme } from '@/lib/theme';
+import { parseTheme, type Theme } from '@/lib/theme';
 import { LIGHT_SCHEME, THEME_STORAGE_KEY } from '@/lib/themeBoot';
 
 const APP_THEME_ATTR = 'data-theme';
@@ -10,8 +10,7 @@ const PACKAGE_THEME_ATTR = 'data-tb-theme';
 /** The choice stored on this device, if it is one of the two themes. */
 function storedTheme(): Theme | null {
   try {
-    const value = localStorage.getItem(THEME_STORAGE_KEY);
-    return value === 'light' || value === 'dark' ? value : null;
+    return parseTheme(localStorage.getItem(THEME_STORAGE_KEY));
   } catch {
     return null;
   }

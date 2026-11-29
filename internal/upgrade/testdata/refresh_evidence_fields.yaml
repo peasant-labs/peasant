@@ -4,6 +4,7 @@ fields:
   SourceChanged: source_state
   PublicationCannotBind: publication_bound
   StructuralMismatch: stored_pair
+  RepresentationUpgraded: source_state
   OpenCodeClockMoved: source_state
   FreshnessFutureSchema: source_state
   FreshnessClockMoved: source_state

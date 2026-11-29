@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  VILLAGE_REF: d3f48576865153f1f888d50f205c4828c9dd8288
+  VILLAGE_REF: 021d64ed9ca17b315b7bfdd9721fcc615d342a41
 
 permissions:
   contents: read

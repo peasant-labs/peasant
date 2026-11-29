@@ -24,6 +24,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	regexp "github.com/wasilibs/go-re2"
@@ -318,15 +319,17 @@ func planForRun(root string, reg testgate.Registry, patterns []string, subset bo
 	if err != nil {
 		return nil, 0, err
 	}
-	tests, listWall, err := testgate.ListTests(root, patterns)
+	listing, err := testgate.ListTestsResult(root, patterns)
+	if err != nil {
+		var listErr *testgate.ListingError
+		if !errors.As(err, &listErr) || len(listErr.Failures) == 0 {
+			return nil, 0, err
+		}
+	}
+	plan, err := testgate.BuildPlanFromListing(root, modulePath, listing, scoped)
 	if err != nil {
 		return nil, 0, err
 	}
-	plan, err := testgate.BuildPlan(root, modulePath, tests, scoped)
-	if err != nil {
-		return nil, 0, err
-	}
-	plan.ListWall = listWall
 	return plan, total, nil
 }
 
@@ -339,10 +342,37 @@ func runPlan(root string, reg testgate.Registry, race bool, patterns []string, s
 		printSubsetHeader(patterns, len(plan.Packages), total)
 	}
 	printPlan(plan, race)
+	var problems []string
+	if len(plan.ListingFailures) > 0 {
+		problems = append(problems, formatListingFailures(plan.ListingFailures))
+	}
 	if len(plan.MissingRegistered) > 0 {
-		return fmt.Errorf("registered tests missing from go test -list: %s", strings.Join(plan.MissingRegistered, ", "))
+		problems = append(problems, fmt.Sprintf("registered tests missing from go test -list: %s", strings.Join(plan.MissingRegistered, ", ")))
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "\n  "))
 	}
 	return nil
+}
+
+func formatListingFailures(failures []testgate.ListingFailure) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "go test -list failed for %d package(s):", len(failures))
+	for _, f := range failures {
+		fmt.Fprintf(&b, "\n    %s [%s, exit status %d]", f.DisplayPackage(), f.Command, f.ExitCode)
+		writeIndentedLines(&b, "      ", f.Stderr)
+	}
+	return b.String()
+}
+
+func writeIndentedLines(w io.Writer, indent, text string) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return
+	}
+	for _, line := range strings.Split(trimmed, "\n") {
+		fmt.Fprintf(w, "\n%s%s", indent, line)
+	}
 }
 
 // printSubsetHeader names the subset before any result, so a reader cannot
@@ -379,6 +409,14 @@ func printPlan(plan *testgate.Plan, race bool) {
 		fmt.Printf("    %-52s race=%d no-race=%d\n", p.Dir, len(p.RaceTests), len(p.NoRaceTests))
 		for _, name := range p.NoRaceTests {
 			fmt.Printf("      partition %s (%s)\n", name, p.NoRaceClasses[name])
+		}
+	}
+	if len(plan.ListingFailures) > 0 {
+		fmt.Println("  LISTING FAILURES (go test -list failed):")
+		for _, f := range plan.ListingFailures {
+			fmt.Printf("    %s (%s, exit status %d)", f.DisplayPackage(), f.Command, f.ExitCode)
+			writeIndentedLines(os.Stdout, "      ", f.Stderr)
+			fmt.Println()
 		}
 	}
 	if len(plan.MissingRegistered) > 0 {
@@ -530,7 +568,7 @@ func runGate(root string, reg testgate.Registry, outDir string, concurrency int,
 	fmt.Println()
 	fmt.Println("=== screen ===")
 	if len(findings) == 0 {
-		fmt.Println("all four rules passed: every test ran exactly once across the passes")
+		fmt.Println("all screen rules passed: no listing failures, and every test ran exactly once across the passes")
 	} else {
 		for _, f := range findings {
 			fmt.Print(f.Render())

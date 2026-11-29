@@ -171,6 +171,8 @@ jobs:
         env:
           # Snapshot never publishes, but the AUR template must resolve.
           AUR_KEY: "snapshot-unused"
+      - name: Check release binary sizes
+        run: ./scripts/check-release-binary-size dist
       - name: Upload dist/
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

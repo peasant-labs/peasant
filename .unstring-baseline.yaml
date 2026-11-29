@@ -46,7 +46,7 @@ rules:
     web/scripts/visual/inspect-feedback-shoot.mjs: 2
     web/scripts/visual/peasant-shoot.mjs: 2
     web/scripts/visual/probe-peasant.mjs: 1
-    web/scripts/visual/publish-states-shoot.mjs: 14
+    web/scripts/visual/publish-states-shoot.mjs: 13
     web/scripts/visual/root-page-visual.mjs: 18
     web/scripts/visual/search-share-visual.mjs: 11
     web/scripts/visual/shell-chrome-manifest.mjs: 3
@@ -135,7 +135,7 @@ rules:
     web/src/contexts/__tests__/PublishContext.test.tsx: 1
     web/src/contexts/__tests__/WebSocketContext.test.tsx: 16
     web/src/hooks/useHomeSessions.ts: 1
-    web/src/hooks/useTheme.ts: 2
+    web/src/hooks/useTheme.ts: 1
     web/src/lib/api/discovery.ts: 1
     web/src/lib/api/grouped.test.ts: 9
     web/src/lib/api/map.test.ts: 18
