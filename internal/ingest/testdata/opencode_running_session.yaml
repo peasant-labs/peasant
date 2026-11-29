@@ -1,12 +1,5 @@
 # Running OpenCode session recovery and detail serving expectations.
-#
-# required_cases pins the case names that must stay present. Removing one fails
-# the suite by name.
-required_cases:
-  - running-session-is-quiet
-  - running-session-serves-settled-part
-  - settled-session-completes
-  - format2-complete-generation-not-backfilled
+# The required case names live in opencode_running_session.manifest.yaml.
 cases:
   - name: running-session-is-quiet
     session_id: ses_01999999999999999999999901

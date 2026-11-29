@@ -44,18 +44,19 @@ type openCodeRunningSessionCase struct {
 }
 
 type openCodeRunningSessionFixture struct {
-	RequiredCases []string                     `yaml:"required_cases"`
-	Cases         []openCodeRunningSessionCase `yaml:"cases"`
+	Cases []openCodeRunningSessionCase `yaml:"cases"`
 }
+
+const openCodeRunningSessionFixtureName = "opencode running session"
+
+//go:embed testdata/opencode_running_session.manifest.yaml
+var openCodeRunningSessionManifestYAML []byte
 
 func loadOpenCodeRunningSessionFixture(t testing.TB) openCodeRunningSessionFixture {
 	t.Helper()
 	var fixture openCodeRunningSessionFixture
 	if err := testutil.DecodeFixtureYAML(openCodeRunningSessionYAML, &fixture); err != nil {
 		t.Fatalf("decode OpenCode running session fixture: %v", err)
-	}
-	if len(fixture.RequiredCases) == 0 {
-		t.Fatal("OpenCode running session fixture declares no required_cases")
 	}
 	seen := make(map[string]struct{}, len(fixture.Cases))
 	for _, testCase := range fixture.Cases {
@@ -67,10 +68,16 @@ func loadOpenCodeRunningSessionFixture(t testing.TB) openCodeRunningSessionFixtu
 		}
 		seen[testCase.Name] = struct{}{}
 	}
-	for _, required := range fixture.RequiredCases {
-		if _, ok := seen[required]; !ok {
-			t.Fatalf("OpenCode running session fixture is missing required case %q", required)
-		}
+	manifest, err := testutil.DecodeRequiredNamesManifest(openCodeRunningSessionManifestYAML, openCodeRunningSessionFixtureName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(fixture.Cases))
+	for _, testCase := range fixture.Cases {
+		names = append(names, testCase.Name)
+	}
+	if err := testutil.ValidateRequiredNames(manifest, names, openCodeRunningSessionFixtureName); err != nil {
+		t.Fatal(err)
 	}
 	return fixture
 }
@@ -235,7 +242,9 @@ func runRunningOpenCodeHarvest(t *testing.T, db *store.Store, sourceDir, nativeD
 				f, g, s, "latest", env, fs, ingest.OpenOpenCodeSQLiteSource, ingest.DefaultOpenCodeSQLiteSourceOptions(),
 			)
 			if err != nil {
-				t.Fatalf("NewOpenCodeAdapterWithCandidateProbe: %v", err)
+				// The pipeline may build adapters on its own goroutine.
+				t.Errorf("NewOpenCodeAdapterWithCandidateProbe: %v", err)
+				return nil
 			}
 			return adapter
 		},
