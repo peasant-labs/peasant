@@ -423,11 +423,10 @@ func webStartCancellationError(url string, err error) error {
 	return fmt.Errorf("web start canceled while waiting for the server at %s to answer its health check: %w; the server keeps running in the background - stop it with 'peasant web stop' or open %s when it is ready", url, err, url)
 }
 
-// webStopDependencies are the HTTP and process-table side effects of `web stop`.
-// Production wires the real HTTP client, platform process probes, loopback
-// port probe, and termination signal; tests substitute them.
+// webStopDependencies are the process-table and loopback-probe side effects of
+// `web stop`. Production wires the platform process probes, loopback port
+// probe, and termination signal; tests substitute them.
 type webStopDependencies struct {
-	httpClient         *http.Client
 	isPeasantWebServer func(pid, port int) (bool, error)
 	processGone        func(pid int) (bool, error)
 	portServed         func(port int) (string, bool)
@@ -436,12 +435,21 @@ type webStopDependencies struct {
 
 func defaultWebStopDependencies() webStopDependencies {
 	return webStopDependencies{
-		httpClient:         &http.Client{Timeout: defaults.ServerClientTimeout},
 		isPeasantWebServer: isPeasantWebServer,
 		processGone:        processGone,
 		portServed:         api.ServedLoopbackAddr,
 		terminateProcess:   terminateProcess,
 	}
+}
+
+// stoppedByDeliveredShutdown reports whether this invocation delivered the
+// HTTP shutdown request and the server's port is now free.
+func stoppedByDeliveredShutdown(shutdownDelivered bool, port int, portServed func(int) (string, bool)) bool {
+	if !shutdownDelivered {
+		return false
+	}
+	_, served := portServed(port)
+	return !served
 }
 
 // stopWeb sends a shutdown request to the running server. If the HTTP request
@@ -455,8 +463,9 @@ func stopWebWithDeps(port int, deps webStopDependencies) error {
 	pidFile := pidFilePath(port)
 
 	// Try HTTP shutdown first
+	client := &http.Client{Timeout: defaults.ServerClientTimeout}
 	shutdownURL := dashboardBaseURL(port) + defaults.RouteShutdown.String()
-	resp, err := deps.httpClient.Post(shutdownURL, defaults.ContentJSON.String(), nil)
+	resp, err := client.Post(shutdownURL, defaults.ContentJSON.String(), nil)
 	shutdownDelivered := false
 	if err == nil {
 		defer resp.Body.Close()
@@ -485,11 +494,9 @@ func stopWebWithDeps(port int, deps webStopDependencies) error {
 		}
 	}
 	if errors.Is(readErr, fs.ErrNotExist) {
-		if shutdownDelivered {
-			if _, served := deps.portServed(port); !served {
-				fmt.Println("Peasant web dashboard is already stopped")
-				return nil
-			}
+		if stoppedByDeliveredShutdown(shutdownDelivered, port, deps.portServed) {
+			fmt.Println("Peasant web dashboard stopped")
+			return nil
 		}
 		return fmt.Errorf("cannot contact server and no PID file at %s: %w", pidFile, readErr)
 	}
@@ -515,14 +522,16 @@ func stopWebWithDeps(port int, deps webStopDependencies) error {
 		}
 		os.Remove(pidFile)
 		if gone {
-			fmt.Println("Peasant web dashboard is already stopped")
+			if shutdownDelivered {
+				fmt.Println("Peasant web dashboard stopped")
+			} else {
+				fmt.Println("Peasant web dashboard is already stopped")
+			}
 			return nil
 		}
-		if shutdownDelivered {
-			if _, served := deps.portServed(port); !served {
-				fmt.Println("Peasant web dashboard is already stopped")
-				return nil
-			}
+		if stoppedByDeliveredShutdown(shutdownDelivered, port, deps.portServed) {
+			fmt.Println("Peasant web dashboard stopped")
+			return nil
 		}
 		return fmt.Errorf("stale PID file %s: PID %d is not a peasant web server on port %d, so nothing was signalled; the file was removed. If a server is still running, find it with your process list and stop it there", pidFile, pid, port)
 	}

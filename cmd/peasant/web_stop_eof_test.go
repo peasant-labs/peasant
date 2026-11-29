@@ -4,6 +4,7 @@ import (
 	"bufio"
 	_ "embed"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -11,14 +12,41 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/testkit/testwait"
 	"github.com/peasant-labs/peasant/internal/testutil"
 )
 
 //go:embed testdata/web_stop_eof_cases.yaml
 var webStopEOFCasesYAML []byte
+
+// captureStdout runs fn with os.Stdout redirected to a pipe and returns what
+// fn wrote to standard output. Callers must not run concurrently with other
+// tests that touch os.Stdout.
+func captureStdout(t *testing.T, fn func() error) (string, error) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("create stdout pipe: %v", err)
+	}
+	orig := os.Stdout
+	os.Stdout = w
+	t.Cleanup(func() { os.Stdout = orig })
+
+	outCh := make(chan string, 1)
+	go func() {
+		data, _ := io.ReadAll(r)
+		_ = r.Close()
+		outCh <- string(data)
+	}()
+
+	runErr := fn()
+	_ = w.Close()
+	os.Stdout = orig
+
+	return <-outCh, runErr
+}
 
 // TestStopWebEOFThenGone reproduces the shutdown race deterministically without
 // timing luck: a fake listener accepts the POST /api/v1/shutdown request,
@@ -27,8 +55,6 @@ var webStopEOFCasesYAML []byte
 // signalling a non-server PID; when no shutdown was delivered or the port is
 // still served, the stale-PID error and no-signal safety remain enforced.
 func TestStopWebEOFThenGone(t *testing.T) {
-	t.Parallel()
-
 	var fixture struct {
 		RequiredNames []string `yaml:"requiredNames"`
 		Cases         []struct {
@@ -40,6 +66,7 @@ func TestStopWebEOFThenGone(t *testing.T) {
 			PortStillServed bool   `yaml:"portStillServed"`
 			WantErr         bool   `yaml:"wantErr"`
 			WantErrSubstr   string `yaml:"wantErrSubstr"`
+			WantOutput      string `yaml:"wantOutput"`
 			WantPIDRemoved  bool   `yaml:"wantPidRemoved"`
 			WantSignalled   bool   `yaml:"wantSignalled"`
 		} `yaml:"cases"`
@@ -50,7 +77,7 @@ func TestStopWebEOFThenGone(t *testing.T) {
 
 	for _, tc := range fixture.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
-			t.Parallel()
+			t.Setenv(defaults.EnvXDGStateHome.String(), t.TempDir())
 
 			ln, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
@@ -89,12 +116,10 @@ func TestStopWebEOFThenGone(t *testing.T) {
 				if err := os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o644); err != nil {
 					t.Fatal(err)
 				}
-				t.Cleanup(func() { _ = os.Remove(pidFile) })
 			}
 
 			signalled := false
 			deps := webStopDependencies{
-				httpClient: &http.Client{Timeout: defaults.ServerClientTimeout},
 				isPeasantWebServer: func(pid, gotPort int) (bool, error) {
 					return tc.IsServer, nil
 				},
@@ -113,17 +138,15 @@ func TestStopWebEOFThenGone(t *testing.T) {
 				},
 			}
 
-			err = stopWebWithDeps(port, deps)
+			stdout, err := captureStdout(t, func() error {
+				return stopWebWithDeps(port, deps)
+			})
 
 			if tc.HTTPMode == "eof_and_close" {
-				select {
-				case gotReq := <-delivered:
-					wantReq := http.MethodPost + " " + defaults.RouteShutdown.String()
-					if gotReq != wantReq {
-						t.Fatalf("delivered request = %q, want %q", gotReq, wantReq)
-					}
-				case <-time.After(2 * time.Second):
-					t.Fatal("fake server did not receive shutdown request")
+				gotReq := testwait.Receive(t, delivered, "fake server shutdown request")
+				wantReq := http.MethodPost + " " + defaults.RouteShutdown.String()
+				if gotReq != wantReq {
+					t.Fatalf("delivered request = %q, want %q", gotReq, wantReq)
 				}
 			}
 
@@ -136,6 +159,12 @@ func TestStopWebEOFThenGone(t *testing.T) {
 				}
 			} else if err != nil {
 				t.Fatalf("stopWebWithDeps(%d) = %v, want nil", port, err)
+			}
+
+			if tc.WantOutput != "" {
+				if got := strings.TrimSpace(stdout); got != tc.WantOutput {
+					t.Fatalf("stdout = %q, want %q", got, tc.WantOutput)
+				}
 			}
 
 			if signalled != tc.WantSignalled {
