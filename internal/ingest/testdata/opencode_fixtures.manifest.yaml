@@ -40,6 +40,8 @@ nonCorpusDocuments:
     reason: change cursor test fixture
   - path: internal/ingest/testdata/opencode_cleanup.yaml
     reason: cleanup test fixture
+  - path: internal/ingest/testdata/opencode_compaction.yaml
+    reason: compaction decode test fixture
   - path: internal/ingest/testdata/opencode_content_aware_selection.yaml
     reason: content-aware selection test fixture
   - path: internal/ingest/testdata/opencode_current_control_rows.yaml
@@ -70,6 +72,8 @@ nonCorpusDocuments:
     reason: native CLI test fixture
   - path: internal/ingest/testdata/opencode_native_rows.yaml
     reason: native row decoding test fixture
+  - path: internal/ingest/testdata/opencode_part_projection_omissions.yaml
+    reason: part projection omission test fixture
   - path: internal/ingest/testdata/opencode_payload_size.yaml
     reason: payload size test fixture
   - path: internal/ingest/testdata/opencode_preview_bound.yaml
@@ -78,6 +82,8 @@ nonCorpusDocuments:
     reason: projection branch attribution test fixture
   - path: internal/ingest/testdata/opencode_projection_cap.yaml
     reason: projection cap test fixture
+  - path: internal/ingest/testdata/opencode_reharvest.yaml
+    reason: stale stored version reharvest test fixture
   - path: internal/ingest/testdata/opencode_review_boundaries.yaml
     reason: review boundaries test fixture
   - path: internal/ingest/testdata/opencode_semantic_parity.yaml
@@ -86,6 +92,8 @@ nonCorpusDocuments:
     reason: session authority test fixture
   - path: internal/ingest/testdata/opencode_session_locator.yaml
     reason: session locator test fixture
+  - path: internal/ingest/testdata/opencode_session_parts.yaml
+    reason: split session part row test fixture
   - path: internal/ingest/testdata/opencode_session_record_columns.yaml
     reason: session record columns test fixture
   - path: internal/ingest/testdata/opencode_slice_continuation.yaml
