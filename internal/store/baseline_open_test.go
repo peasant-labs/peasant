@@ -221,10 +221,24 @@ func baselineCaseIsObservation(kind string) bool {
 	return false
 }
 
+// openStoreAfterUpgrade runs the explicit upgrade on path and then opens it:
+// the chain is the only upgrade path for a store that is not new, and Open
+// alone refuses such a store.
+func openStoreAfterUpgrade(t *testing.T, path string) *Store {
+	t.Helper()
+	if _, err := Upgrade(t.Context(), path, UpgradeOptions{}); err != nil {
+		t.Fatalf("store.Upgrade(%s): %v", path, err)
+	}
+	return openFreshStore(t, path)
+}
+
 // openFreshStore opens the production fresh path on path and registers cleanup.
 func openFreshStore(t *testing.T, path string) *Store {
 	t.Helper()
-	s, err := Open(path, WithPoolSize(1))
+	// The baseline-vs-chain dump must stay byte-identical: a local owner row
+	// carries a random id and wall-clock creation time. Owner bootstrap has its
+	// own tests; schema-identity opens skip it.
+	s, err := Open(path, WithPoolSize(1), WithSkipLocalOwnerBootstrap())
 	if err != nil {
 		t.Fatalf("store.Open(%s): %v", path, err)
 	}
@@ -413,7 +427,7 @@ func runVersionZeroWithObjectsCase(t *testing.T) {
 	}
 
 	before := baselineApplicationTotal()
-	s := openFreshStore(t, path)
+	s := openStoreAfterUpgrade(t, path)
 	after := baselineApplicationTotal()
 	if after != before {
 		t.Fatalf("a version-zero database carrying user objects applied the baseline snapshot: counter %d -> %d; it must fall through to the chain", before, after)
@@ -459,7 +473,7 @@ func runPredecessorUpgradeCase(t *testing.T, c baselineOpenCaseFixture) {
 	}
 
 	before := baselineApplicationTotal()
-	s := openFreshStore(t, path)
+	s := openStoreAfterUpgrade(t, path)
 	after := baselineApplicationTotal()
 	if after != before {
 		t.Fatalf("a predecessor database applied the baseline snapshot: counter %d -> %d; only the chain may upgrade it", before, after)

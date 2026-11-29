@@ -225,6 +225,17 @@ type ArtifactMirrorRequest struct {
 	// serialized semantic provenance; the managed metadata keeps the logical
 	// ParentUUID.
 	SchedulingParentID *SessionID
+	// TranscriptKept reports that the install which produced this pair left the
+	// installed transcript file in place, because its bytes equal the
+	// candidate's. The pair identity still moves with the metadata, but the
+	// index input proof names the transcript bytes and is kept. False keeps
+	// the conservative rule: a changed pair identity clears the proof.
+	TranscriptKept bool
+	// SavedPairExisted reports that this run found, rather than created, the
+	// session's saved pair under the output directory. Together with the row
+	// check inside the mirror transaction it decides FirstStored: a rebuild
+	// from saved copies, a reindex, and a forced re-process all answer true.
+	SavedPairExisted bool
 }
 
 // ArtifactMirrorResult reports committed success for one session, including
@@ -233,13 +244,20 @@ type ArtifactMirrorResult struct {
 	SessionID SessionID
 	Mirrored  bool
 	Err       error
+	// FirstStored is true only when, before this run, the session had no
+	// sessions row and no saved pair; it is the one fact automatic claiming
+	// reads. The mirror decides it inside the row transaction from the prior
+	// row plus the request's SavedPairExisted flag.
+	FirstStored bool
 }
 
 // ArtifactMirrorStore records a written pair, its seeds, commit bindings and
 // acquired native evidence in one transaction per page. That transaction is
 // the durability point of the write path.
 type ArtifactMirrorStore interface {
-	// PrepareArtifactInstall commits repair eligibility before any installed file changes.
+	// PrepareArtifactInstall commits repair eligibility before the installed
+	// transcript is replaced. An install that keeps the transcript does not
+	// call it.
 	PrepareArtifactInstall(context.Context, SessionID) error
 	MirrorArtifacts(context.Context, []ArtifactMirrorRequest) []ArtifactMirrorResult
 }

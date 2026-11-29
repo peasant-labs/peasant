@@ -108,6 +108,25 @@ Run the ast-grep rules of the repository when you change Go types or literals:
 ast-grep scan --config sgconfig.yml .
 ```
 
+### Static guard
+
+`make check-unstring` runs `unstring` v0.4.0 over the Go tree and `web/`. It
+needs Go 1.26+ and ast-grep 0.51.2; the dev shell provides both. `make check`
+runs the guard directly after the strict ast-grep scan, and a guard failure
+stops the gate. The generated baseline can only shrink; `make unstring-update`
+lowers it. The catalog's closed sets come from the schema module each root
+pins, so a schema pin change moves the counts; run `make unstring-update` in
+the same commit and say why. The Go catalog uses the backend's schema pin and
+the TypeScript catalog uses the web package's pin; that is why the two can be
+different versions. A deliberate exception uses
+`// unstring-allow: <rule-id> — <reason>` with at least three words.
+`closed-set-literal` and `go-closed-set-literal` accept no marker. Generated
+files are exempt in `.unstring.yaml`. A rule-specific exemption is a review
+decision and the exempt file must still be generated, even though the loader
+only enforces the generated header for `rule: "*"` and the two closed-set
+rules. Vendored code under `third_party/` is excluded in `.unstring.yaml` and
+is not scanned.
+
 ### Record-kind vocabulary
 
 - Each harness owns one co-located vocabulary declaration under `internal/ingest/*_vocabulary.go`. Those
@@ -348,3 +367,18 @@ the server serves the newly built assets before you trust a screenshot or a comp
 - Stage intended changes with `git add -- <path>...`; inspect `git diff --cached` before committing.
 - Never use `git add .`, `git add -A`, or wildcard staging.
 - Commit with `git agent-commit -m "..."`.
+
+## Release intent
+
+PR titles carry intent as `type(scope)[level]: subject`. `feat`, `fix`, and
+`release` require `[patch]` or `[minor]`; `docs`, `test`, `ci`, `chore`, and
+`style` never take a level. Do not put a version in a title or edit
+`CHANGELOG.md`: the standing bot release PR generates the entire release
+section, including the existing `[Unreleased]` entries on its first run.
+
+The merge queue requires `merge-gate` and `title-guard`. The release PR's
+merge-group build checks release content and the Nix vendor hash before its
+full-stack and packaging gates. A failed gate ejects the PR before it lands.
+`release-batch.yml` tags only a fresh landed release commit; never create,
+move, or delete a tag by hand. The full operator procedure is in
+[`docs/release-runbook.md`](docs/release-runbook.md).

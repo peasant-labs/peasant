@@ -3,6 +3,11 @@ export interface GroupByMember {
   readonly wire: string;
 }
 
+/** True when `groupId` belongs to the given grouping dimension. */
+export function isGroupIn(groupId: string, groupBy: GroupByMember): boolean {
+  return groupId.startsWith(`${groupBy.wire}:`);
+}
+
 /** The qualified group id the shared table uses for one bare key. */
 export function qualifiedGroupId(groupBy: GroupByMember, key: string): string {
   return `${groupBy.wire}:${key}`;
