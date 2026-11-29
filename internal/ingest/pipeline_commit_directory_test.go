@@ -58,10 +58,11 @@ type commitDirectoryCommitExpectation struct {
 }
 
 type commitDirectoryExpectation struct {
-	ID           string                             `yaml:"id"`
-	Remote       string                             `yaml:"remote"`
-	Commits      []commitDirectoryCommitExpectation `yaml:"commits"`
-	Associations []string                           `yaml:"associations"`
+	ID                    string                             `yaml:"id"`
+	Remote                string                             `yaml:"remote"`
+	Commits               []commitDirectoryCommitExpectation `yaml:"commits"`
+	Associations          []string                           `yaml:"associations"`
+	CheckArtifactIdentity bool                               `yaml:"check_artifact_identity"`
 }
 
 func loadCommitDirectoryFixtures(t *testing.T) []commitDirectoryCase {
@@ -302,6 +303,27 @@ func TestPipeline_CommitDirectoryAttribution(t *testing.T) {
 					}
 					if gotRemote != want.Remote {
 						t.Errorf("stored git remote = %q, want %q", gotRemote, want.Remote)
+					}
+					if want.CheckArtifactIdentity {
+						conn, err := sqlite.OpenConn(dbPath, sqlite.OpenReadOnly)
+						if err != nil {
+							t.Fatalf("open sqlite conn for artifact_hash check: %v", err)
+						}
+						var artifactHash string
+						err = sqlitex.ExecuteTransient(conn, `SELECT COALESCE(artifact_hash, '') FROM sessions WHERE session_id = ?`, &sqlitex.ExecOptions{
+							Args: []any{want.ID},
+							ResultFunc: func(stmt *sqlite.Stmt) error {
+								artifactHash = stmt.ColumnText(0)
+								return nil
+							},
+						})
+						_ = conn.Close()
+						if err != nil {
+							t.Fatalf("read artifact_hash for %s: %v", want.ID, err)
+						}
+						if artifactHash == "" {
+							t.Errorf("session %s artifact_hash was cleared, want non-empty", want.ID)
+						}
 					}
 
 					// The stored commit projection, per commit: subject and

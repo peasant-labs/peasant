@@ -27,11 +27,12 @@ import (
 // The pass therefore only maintains projections: after a harvest's write stage,
 // every installed session (a) pulls the stored commit projections of its
 // children into its own, and (b) pushes its own into its stored parent's. Both
-// directions go through SessionCommitMergeStore, which preserves bindings and
-// keeps the ledger append-only; hashes already present are skipped, so a
-// steady-state harvest writes nothing. A child whose project resolved no
-// canonical remote contributes nothing: its commits carry no repository
-// identity, and attributing them to the parent's remote would mislabel them.
+// directions go through WriteSessionCommitProjection with preserveExisting=true,
+// which preserves bindings and artifact identity while keeping the ledger
+// append-only; hashes already present are skipped, so a steady-state harvest
+// writes nothing. A child whose project resolved no canonical remote
+// contributes nothing: its commits carry no repository identity, and
+// attributing them to the parent's remote would mislabel them.
 //
 // Roll-up failures are diagnostics, never fatal: commits remain recorded on
 // the session that made them either way.
@@ -56,7 +57,6 @@ type SessionCommitFamilyStore interface {
 	StoredMetadataReader
 	SessionChildCommitsReader
 	SessionCommitProjectionStore
-	SessionCommitMergeStore
 }
 
 // rollUpChildSessionCommits moves commit bindings between the sessions this
@@ -240,7 +240,7 @@ func (p *Pipeline) mergeRolledUpCommits(ctx context.Context, family SessionCommi
 	if len(commits) == 0 {
 		return
 	}
-	if err := family.MergeSessionCommits(ctx, parentID, commits); err != nil {
+	if err := family.WriteSessionCommitProjection(ctx, parentID, commits, true); err != nil {
 		p.reportSessionDiagnostic(parentID, DiagnosticEntry{
 			ErrorType:   "child_commit_rollup_failed",
 			Location:    string(parentID),

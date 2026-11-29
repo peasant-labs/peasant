@@ -83,6 +83,7 @@ cases:
       # carrying the child's repository.
       - id: 22222222-2222-4222-8222-222222222222
         remote: ""
+        check_artifact_identity: true
         commits:
           # The repository is the canonical (normalized) remote form the
           # store records for the child's project.
