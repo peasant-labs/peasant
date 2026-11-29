@@ -37,6 +37,8 @@ import {
   PUBLISH_FILTER_LABELS,
   type HomeViewState,
 } from '@/lib/home/viewState';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import './home.css';
 
 const LegacyHomeBrowse = lazy(() => import('@/components/home/LegacyHomeBrowse'));
@@ -54,7 +56,7 @@ function SearchDetail({ row }: { row: LocalSessionRow }) {
   }, [row.session.id]);
   const snippet = row.matches?.[0]?.snippet;
   return <div className="mt-1 flex flex-col gap-1">
-    {snippet && <p className="m-0 text-base text-ink-2 [overflow-wrap:anywhere]"><span className="font-mono text-sm text-ink-3">{row.matches?.[0]?.role === 'user' ? 'you' : row.matches?.[0]?.role}: </span>{snippet}</p>}
+    {snippet && <p className="m-0 text-base text-ink-2 [overflow-wrap:anywhere]" {...feedbackMaskProps(MaskCategory.TranscriptContent)}><span className="font-mono text-sm text-ink-3">{row.matches?.[0]?.role === 'user' ? 'you' : row.matches?.[0]?.role}: </span>{snippet}</p>}
     {publication && <PublishStateLabel state={publication.state === SchemaLocalPublicationState.Published ? 'published' : publication.autoPublish ? 'auto-publish' : 'not-published'} />}
   </div>;
 }
@@ -70,11 +72,17 @@ function SearchDetail({ row }: { row: LocalSessionRow }) {
 // it stands for as a quieter line under it when the two differ.
 function projectChoice(value: string, projectName: string): ChoiceItem {
   const name = displayProject(projectName);
+  const maskedName = <span {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{name}</span>;
   return {
     value,
     name,
     keepCase: true,
-    label: name === projectName ? name : <span className="choice-menu-project"><span>{name}</span><span className="choice-menu-path" title={projectName}>{projectName}</span></span>,
+    label: name === projectName ? maskedName : (
+      <span className="choice-menu-project">
+        {maskedName}
+        <span className="choice-menu-path" title={projectName} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{projectName}</span>
+      </span>
+    ),
   };
 }
 

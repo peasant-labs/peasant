@@ -11,6 +11,8 @@ import { adaptAnalytics } from '@/lib/adapters/analytics';
 import { adaptQualitySessions } from '@/lib/quality/types';
 import { SkeletonList } from '@/lib/skeleton';
 import { subscribe, type QualityPayload } from '@/types/messages';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 
 export function AnalyticsPageClient() {
   const { data: quality, connected, channelFault, connectionFault, refresh } = useChannel<QualityPayload>(subscribe.quality());
@@ -80,7 +82,9 @@ export function AnalyticsPageClient() {
         </div>}
         {!connected && <ConnectionStatus connected={connected} hasData />}
       </header>
-      <ProjectOverview payload={payload} contributorLimit={10} />
+      <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
+        <ProjectOverview payload={payload} contributorLimit={10} />
+      </div>
     </div>
   );
 }

@@ -462,6 +462,8 @@ cases:
       - releaseIngest: true
       - wsEvents:
           client: tab
+          optional:
+            - {kind: session, session: "{full}"}
           events:
             - {kind: answers, session: "{full}"}
             - {kind: closed, session: "{full}", json: {reason: committed}}

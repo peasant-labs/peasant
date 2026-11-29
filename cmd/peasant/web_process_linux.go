@@ -35,14 +35,27 @@ func isPeasantWebServer(pid, port int) (bool, error) {
 	return sameExecutablePath(exe), nil
 }
 
-// processGone reports whether the PID no longer names a live process.
+// processGone reports whether the PID no longer names a live process. A zombie
+// ('Z') or dead ('X') entry in /proc/<pid>/stat has already exited and is
+// treated as gone.
 func processGone(pid int) (bool, error) {
-	_, err := os.Stat(fmt.Sprintf("/proc/%d", pid))
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	if errors.Is(err, fs.ErrNotExist) {
 		return true, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return false, nil
+	return isProcStatGone(stat), nil
+}
+
+// isProcStatGone reports whether a /proc/<pid>/stat line shows a zombie ('Z')
+// or dead ('X') process state.
+func isProcStatGone(stat []byte) bool {
+	lastParen := bytes.LastIndexByte(stat, ')')
+	if lastParen == -1 || lastParen+2 >= len(stat) {
+		return false
+	}
+	state := stat[lastParen+2]
+	return state == 'Z' || state == 'X'
 }
