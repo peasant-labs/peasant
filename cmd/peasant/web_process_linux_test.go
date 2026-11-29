@@ -14,12 +14,15 @@ import (
 	"github.com/peasant-labs/peasant/internal/testutil"
 )
 
-const linuxZombieChildEnv = "PEASANT_TEST_LINUX_ZOMBIE_CHILD"
+const (
+	linuxZombieChildEnv   = "PEASANT_TEST_LINUX_ZOMBIE_CHILD"
+	linuxZombieChildValue = "exit-as-zombie"
+)
 
 // Exit before TestMain or flag parsing so the child terminates immediately
 // and remains a zombie until the parent calls Wait.
 func init() {
-	if os.Getenv(linuxZombieChildEnv) == "1" {
+	if os.Getenv(linuxZombieChildEnv) == linuxZombieChildValue {
 		os.Exit(0)
 	}
 }
@@ -63,7 +66,7 @@ func TestProcessGoneReportsExitedUnwaitedChildAsGone(t *testing.T) {
 	t.Cleanup(func() { _ = r.Close() })
 
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), linuxZombieChildEnv+"=1")
+	cmd.Env = append(os.Environ(), linuxZombieChildEnv+"="+linuxZombieChildValue)
 	cmd.Stdout = w
 	if err := cmd.Start(); err != nil {
 		_ = w.Close()
