@@ -94,7 +94,19 @@ func (p *Pipeline) refreshOneUnchangedCommit(ctx context.Context, session Discov
 		}
 	}
 	detector := newCommitDetectorWithReader(p.gitAnalyzer, userEmail, reader)
-	commits, diags := detector.LayeredDetection(ctx, repoPath, time.UnixMilli(meta.Timestamp.Start), time.UnixMilli(meta.Timestamp.End), transcriptPath)
+	// Detection runs across every repository the transcript's git commands
+	// name, the same as the extraction path. The refreshed projection adopts
+	// only the commit records: the stored metadata's remote is an extraction
+	// decision and is not rewritten here.
+	sessionRemote := ""
+	if meta.Git.Remote != nil {
+		sessionRemote = *meta.Git.Remote
+	}
+	commits, _, diags := detectCommitsAcrossRepositories(
+		ctx, detector, p.git, repoPath, sessionRemote, meta.CWD,
+		time.UnixMilli(meta.Timestamp.Start), time.UnixMilli(meta.Timestamp.End),
+		transcriptPath,
+	)
 	for _, diagnostic := range diags {
 		p.reportSessionDiagnostic(session.SessionID, diagnostic)
 	}
@@ -239,7 +251,7 @@ func sameCommitFields(left, right CommitInfo) bool {
 	if left.AuthorEmail != right.AuthorEmail || left.CommitTime != right.CommitTime {
 		return false
 	}
-	return left.AuthorTime == right.AuthorTime
+	return left.AuthorTime == right.AuthorTime && left.Repository == right.Repository
 }
 
 func commitProjectionEqual(current, detected []CommitInfo) bool {

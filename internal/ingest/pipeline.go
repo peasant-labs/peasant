@@ -1650,6 +1650,11 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 	// moves; the children were never re-extracted, relocated or re-selected.
 	p.reconcileOrphanParentCaches(ctx, diffResult.Sessions, installedEntries(sessionResults))
 
+	// Roll the commit bindings of subagent sessions up to their parents and
+	// back down, so a parent is publishable with a commit its child made. The
+	// association ledger carries the binding; stored metadata is not rewritten.
+	p.rollUpChildSessionCommits(ctx, sessionResults)
+
 	// Stages 5-9: INDEX, COMPUTE, CLEANUP, REPORT, AUDIT (shared with runReindex).
 	return p.indexComputeAndFinalize(ctx, indexSessions, drainIndexed, sessionResults, storeErr, start, append(drainIndexLogEntries, p.contentRecoveryLogEntries()...), IndexOutcomeIndexed, "pipeline", &drainDownstream, drainRefusedKinds)
 }
@@ -4348,9 +4353,26 @@ func (p *Pipeline) processNativeSession(ctx context.Context, entry DiffEntry, wr
 			} else if session.TranscriptOrigin == TranscriptOriginOpenCodeCurrentSQLite {
 				transcriptPath = stagedTranscriptPath
 			}
-			commits, diags := detector.LayeredDetection(ctx, repoPath, sessionStart, sessionEnd, transcriptPath)
+			// Detection also names the working directory each git-commit
+			// command ran in and records commits per repository, from the
+			// same transcript the layered command validation reads.
+			sessionRemote := ""
+			if meta.Git.Remote != nil {
+				sessionRemote = *meta.Git.Remote
+			}
+			commits, adoptedRemote, diags := detectCommitsAcrossRepositories(
+				ctx, detector, p.git, repoPath, sessionRemote, meta.CWD,
+				sessionStart, sessionEnd, transcriptPath,
+			)
 			commitCaptureComplete = len(diags) == 0
 			meta.Git.Commits = commits
+			// A session run from a directory with no remote whose evidence
+			// places its work in exactly one repository records that
+			// repository as its own; commits stop carrying it because the
+			// enclosing metadata now defines it.
+			if adoptedRemote != "" {
+				meta.Git.Remote = &adoptedRemote
+			}
 			meta.Diagnostics.Warnings = append(meta.Diagnostics.Warnings, diags...)
 		}
 		// Sessions with End == 0 are active (still running). Commit detection is
