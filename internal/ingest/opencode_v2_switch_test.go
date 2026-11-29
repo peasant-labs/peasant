@@ -127,6 +127,12 @@ func loadOpenCodeV2SwitchFixture(t *testing.T) openCodeV2SwitchFixture {
 			!slices.Contains(allOpenCodeV2SwitchFollowUps, c.ThirdHarvest) {
 			t.Fatalf("%s fixture case %q names an unknown store %q, migration %q or follow-up harvest %q", openCodeV2SwitchFixtureName, c.Name, c.StoreMode, c.MigrationMode, c.ThirdHarvest)
 		}
+		if _, err := ingest.NewTranscriptOrigin(c.ExpectOrigin); err != nil {
+			t.Fatalf("%s fixture case %q invalid expect_origin %d: %v", openCodeV2SwitchFixtureName, c.Name, c.ExpectOrigin, err)
+		}
+		if _, err := ingest.NewOutcomeReason(c.ExpectOutcomeReason); err != nil {
+			t.Fatalf("%s fixture case %q invalid expect_outcome_reason %q: %v", openCodeV2SwitchFixtureName, c.Name, c.ExpectOutcomeReason, err)
+		}
 	}
 	if err := testutil.ValidateRequiredNames(manifest, actual, openCodeV2SwitchFixtureName); err != nil {
 		t.Fatal(err)
@@ -414,22 +420,21 @@ func runSwitchHarvest(t testing.TB, h *openCodeV2SwitchHarness, fs ingest.FileSy
 		"OPENCODE_DB": h.nativeDBPath,
 	}
 	osFS := &ingest.OSFileSystem{}
-	adapters := map[ingest.Harness]ingest.AdapterFactory{
-		ingest.HarnessOpenCode: func(f ingest.FileSystem, g ingest.GitResolver, s salt.Salt) ingest.SourceAdapter {
-			adapter, err := ingest.NewOpenCodeAdapterWithCandidateProbe(
-				f, g, s, "latest", env, osFS, ingest.OpenOpenCodeSQLiteSource, ingest.DefaultOpenCodeSQLiteSourceOptions(),
-			)
-			if err != nil {
-				t.Errorf("NewOpenCodeAdapterWithCandidateProbe: %v", err)
-				return nil
-			}
-			return adapter
-		},
-	}
 	git := &openCodeOracleGitResolver{
 		remote:   openCodeOracleDefaultRemote,
 		branch:   openCodeOracleDefaultBranch,
 		tracking: openCodeOracleDefaultTracking,
+	}
+	adapter, err := ingest.NewOpenCodeAdapterWithCandidateProbe(
+		fs, git, h.db.InstallationSalt(), "latest", env, osFS, ingest.OpenOpenCodeSQLiteSource, ingest.DefaultOpenCodeSQLiteSourceOptions(),
+	)
+	if err != nil {
+		t.Fatalf("NewOpenCodeAdapterWithCandidateProbe: %v", err)
+	}
+	adapters := map[ingest.Harness]ingest.AdapterFactory{
+		ingest.HarnessOpenCode: func(ingest.FileSystem, ingest.GitResolver, salt.Salt) ingest.SourceAdapter {
+			return adapter
+		},
 	}
 	opts := []ingest.PipelineOption{
 		ingest.WithStore(h.db),
@@ -613,7 +618,7 @@ func TestOpenCodeV2Switch(t *testing.T) {
 			if state.hasFingerprint != tc.ExpectFingerprintPopulated {
 				t.Fatalf("hasFingerprint = %v, want %v", state.hasFingerprint, tc.ExpectFingerprintPopulated)
 			}
-			if !tc.ExpectSwitched && state.outcomeCount != firstState.outcomeCount {
+			if tc.ExpectOutcomeReason == string(ingest.OutcomeReasonRefreshNew.Code()) && state.outcomeCount != firstState.outcomeCount {
 				t.Fatalf("harvest 2 wrote a refresh outcome for a session that must keep its stored copy: before=%d after=%d latest=%q", firstState.outcomeCount, state.outcomeCount, state.latestOutcome)
 			}
 			if state.latestOutcome != tc.ExpectOutcomeReason {
