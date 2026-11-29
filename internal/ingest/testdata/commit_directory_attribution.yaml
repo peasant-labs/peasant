@@ -30,6 +30,7 @@ required_names:
   - child-session-commit-rolls-up
   - workspace-root-session-without-commits-stays-unmatched
   - refresh-preserves-adopted-repository
+  - refresh-parent-preserves-child-commits
 cases:
   - name: commit-in-other-directory-recorded
     repositories:
@@ -127,3 +128,34 @@ cases:
             repository: https://git.example.com/org/repo-a.git
         associations:
           - add the feature
+
+  - name: refresh-parent-preserves-child-commits
+    repositories:
+      - name: repo-parent
+        remote: https://git.example.com/org/repo-parent.git
+        commit_message: parent repository commit
+      - name: repo-b
+        remote: https://git.example.com/org/repo-b.git
+        commit_message: fix the bug in the worktree
+    files:
+      - path: -home-user-workspace/55555555-5555-4555-8555-555555555555.jsonl
+        lines:
+          - '{"sessionId":"55555555-5555-4555-8555-555555555555","type":"user","cwd":"@repo-parent@","timestamp":"@ts@","message":{"role":"user","content":"have a subagent fix the bug in repo b"}}'
+          - '{"sessionId":"55555555-5555-4555-8555-555555555555","type":"assistant","cwd":"@repo-parent@","timestamp":"@ts@","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_0001","name":"Bash","input":{"command":"git add -A && git commit -m \"parent repository commit\""}}]}}'
+      - path: -home-user-workspace/55555555-5555-4555-8555-555555555555/subagents/agent-c1c1c1c1c1c1c1c1c.jsonl
+        lines:
+          - '{"sessionId":"55555555-5555-4555-8555-555555555555","agentId":"c1c1c1c1c1c1c1c1c","isSidechain":true,"type":"user","cwd":"@repo-b@","timestamp":"@ts@","message":{"role":"user","content":"fix the bug in the worktree"}}'
+          - '{"sessionId":"55555555-5555-4555-8555-555555555555","agentId":"c1c1c1c1c1c1c1c1c","isSidechain":true,"type":"assistant","cwd":"@repo-b@","timestamp":"@ts@","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_0001","name":"Bash","input":{"command":"git add -A && git commit -m \"fix the bug in the worktree\""}}]}}'
+    refresh_session: 55555555-5555-4555-8555-555555555555
+    expect:
+      - id: 55555555-5555-4555-8555-555555555555
+        remote: https://git.example.com/org/repo-parent.git
+        check_artifact_identity: true
+        commits:
+          - message: parent repository commit
+            repository: ""
+          - message: fix the bug in the worktree
+            repository: git.example.com/org/repo-b
+        associations:
+          - parent repository commit
+          - fix the bug in the worktree

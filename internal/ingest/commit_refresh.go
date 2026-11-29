@@ -121,8 +121,20 @@ func (p *Pipeline) refreshOneUnchangedCommit(ctx context.Context, session Discov
 	for _, diagnostic := range diags {
 		p.reportSessionDiagnostic(session.SessionID, diagnostic)
 	}
+	parentID := session.ParentUUID
+	if parentID == nil {
+		parentID = meta.ParentUUID
+	}
 	preserve := len(diags) > 0
-	write := func() { p.persistRefreshedCommits(ctx, session.SessionID, commits, preserve) }
+	write := func() {
+		p.persistRefreshedCommits(ctx, session.SessionID, commits, preserve)
+		if family, ok := p.store.(SessionCommitFamilyStore); ok {
+			p.pullChildCommitsIntoParent(ctx, family, session.SessionID)
+			if parentID != nil && *parentID != session.SessionID {
+				p.pushSessionCommitsIntoParent(ctx, family, session.SessionID, *parentID)
+			}
+		}
+	}
 	if lane != nil {
 		p.runStoreWrite(lane, StageFilter, write)
 		return

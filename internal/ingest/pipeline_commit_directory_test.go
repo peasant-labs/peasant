@@ -165,6 +165,14 @@ func (r memFSTranscriptReader) ReadTranscript(_ context.Context, path string) ([
 	return r.fs.ReadFile(path)
 }
 
+type commitDirectoryGitResolver struct {
+	ingest.ExecGitResolver
+}
+
+func (commitDirectoryGitResolver) UserEmail(context.Context) (string, error) {
+	return testutil.TestEmail, nil
+}
+
 // through the pipeline into a real store for each fixture case: a session run
 // from a workspace root whose git-commit evidence lives in another directory,
 // a subagent session whose commit must roll up to its parent, and a workspace
@@ -209,7 +217,7 @@ func TestPipeline_CommitDirectoryAttribution(t *testing.T) {
 			// git answer (the session remote, the working directory of a
 			// git-commit command, the commit log) is read from the real
 			// repositories this test built.
-			pipeline, err := newTestPipeline(fs, &ingest.ExecGitResolver{}, adapters, cfg,
+			pipeline, err := newTestPipeline(fs, &commitDirectoryGitResolver{}, adapters, cfg,
 				ingest.WithStore(database), ingest.WithMetricsStore(database),
 				ingest.WithGitDiffAnalyzer(ingest.NewExecGitDiffAnalyzer()),
 				ingest.WithCommitTranscriptReader(memFSTranscriptReader{fs: fs}),
@@ -261,7 +269,7 @@ func TestPipeline_CommitDirectoryAttribution(t *testing.T) {
 				refreshCfg.Force = false
 				refreshCfg.Scope = &scope
 				refreshCfg.RefreshCommits = true
-				refreshPipeline, err := newTestPipeline(fs, &ingest.ExecGitResolver{}, adapters, refreshCfg,
+				refreshPipeline, err := newTestPipeline(fs, &commitDirectoryGitResolver{}, adapters, refreshCfg,
 					ingest.WithStore(database), ingest.WithMetricsStore(database),
 					ingest.WithGitDiffAnalyzer(ingest.NewExecGitDiffAnalyzer()),
 					ingest.WithCommitTranscriptReader(memFSTranscriptReader{fs: fs}),
@@ -339,10 +347,17 @@ func TestPipeline_CommitDirectoryAttribution(t *testing.T) {
 							Repository: commit.Repository,
 						})
 					}
-					if !slices.EqualFunc(gotCommits, want.Commits, func(a, b commitDirectoryCommitExpectation) bool {
-						return a.Message == b.Message && a.Repository == b.Repository
-					}) {
-						t.Errorf("stored commits = %+v, want %+v", gotCommits, want.Commits)
+					cmpCommit := func(a, b commitDirectoryCommitExpectation) int {
+						if a.Message != b.Message {
+							return strings.Compare(a.Message, b.Message)
+						}
+						return strings.Compare(a.Repository, b.Repository)
+					}
+					slices.SortFunc(gotCommits, cmpCommit)
+					wantCommits := slices.Clone(want.Commits)
+					slices.SortFunc(wantCommits, cmpCommit)
+					if !slices.Equal(gotCommits, wantCommits) {
+						t.Errorf("stored commits = %+v, want %+v", gotCommits, wantCommits)
 					}
 
 					// The durable associations, named by commit message.
