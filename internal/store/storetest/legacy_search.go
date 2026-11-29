@@ -94,6 +94,14 @@ const undoMappingSetScript = `
 ALTER TABLE session_generations DROP COLUMN mapping_set_id;
 `
 
+// undoCommitRepositoryScript undoes migration v85: the repository column on
+// the session commit projections, so a store built from the current schema
+// can be stamped as an earlier version and have that migration applied again.
+const undoCommitRepositoryScript = `
+ALTER TABLE session_commits DROP COLUMN repository;
+ALTER TABLE session_generation_commits DROP COLUMN repository;
+`
+
 // undoLocalOwnerAndIncompleteSettleScript undoes migrations v83 and v84: the
 // local owner tables/columns and the incomplete active generation settle
 // columns on sessions. sessions_parent_state_au is dropped first because
@@ -154,7 +162,7 @@ func BuildCleanV75Store(t *testing.T, path string) {
 			t.Errorf("close the v75 store: %v", err)
 		}
 	}()
-	if err := sqlitex.ExecuteScript(conn, legacySearchIndexScript+undoImportProfileScript+undoSourceDiagnosticLanesScript+undoMappingSetScript+`
+	if err := sqlitex.ExecuteScript(conn, legacySearchIndexScript+undoImportProfileScript+undoSourceDiagnosticLanesScript+undoMappingSetScript+undoCommitRepositoryScript+`
 INSERT INTO session_entries_fts(session_entries_fts) VALUES('rebuild');
 DROP TABLE pending_recounts;
 -- The store was built at head. Remove the later local-owner and incomplete-settle
@@ -223,7 +231,7 @@ func BuildQuickV78Store(t *testing.T, path string) {
 			t.Errorf("close the v78 store: %v", err)
 		}
 	}()
-	if err := sqlitex.ExecuteScript(conn, undoImportProfileScript+undoSourceDiagnosticLanesScript+undoMappingSetScript+undoLocalOwnerAndIncompleteSettleScript+`
+	if err := sqlitex.ExecuteScript(conn, undoImportProfileScript+undoSourceDiagnosticLanesScript+undoMappingSetScript+undoCommitRepositoryScript+undoLocalOwnerAndIncompleteSettleScript+`
 PRAGMA user_version = 78;`, nil); err != nil {
 		t.Fatalf("restore the v78 shape: %v", err)
 	}

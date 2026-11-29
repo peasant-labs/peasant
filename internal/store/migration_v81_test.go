@@ -124,9 +124,9 @@ VALUES(?,'claude-code','fixture-model','source-lanes-host','source-lanes-project
 				t.Fatalf("opening the predecessor returned %v, want a schema-behind refusal", err)
 			}
 			plan := mustPlan(t, path)
-			stepsAfter80 := len(plan.Steps) == 4 && plan.Steps[0].Version == 81 && plan.Steps[1] == schemaStep(mappingSetSchemaVersion) && plan.Steps[2] == schemaStep(localOwnerSchemaVersion) && plan.Steps[3] == schemaStep(84)
-			if plan.From != 80 || plan.To != 84 || !stepsAfter80 {
-				t.Fatalf("upgrade plan = %+v; want step 81, the quick mapping-set step, the owner step, then the incomplete-settle step, from 80 to 84", plan)
+			stepsAfter80 := len(plan.Steps) == 5 && plan.Steps[0].Version == 81 && plan.Steps[1] == schemaStep(mappingSetSchemaVersion) && plan.Steps[2] == schemaStep(localOwnerSchemaVersion) && plan.Steps[3] == schemaStep(84) && plan.Steps[4] == schemaStep(commitRepositorySchemaVersion)
+			if plan.From != 80 || plan.To != 85 || !stepsAfter80 {
+				t.Fatalf("upgrade plan = %+v; want step 81, the quick mapping-set step, the owner step, the incomplete-settle step, then the quick commit-repository step, from 80 to 85", plan)
 			}
 			if plan.HasLongStep() != planCase.WantLong {
 				t.Fatalf("upgrade plan = %+v; want step 81 long=%t", plan, planCase.WantLong)

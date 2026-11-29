@@ -83,6 +83,8 @@ reasons:
   - {id: 171, kind: diagnostic, code: transcript_read_failed, retired: false}
   - {id: 172, kind: diagnostic, code: transcript_read_timeout, retired: false}
   - {id: 173, kind: diagnostic, code: unknown_data_retained, retired: false}
+  - {id: 174, kind: diagnostic, code: child_commit_rollup_failed, retired: false}
+  - {id: 175, kind: diagnostic, code: commit_refresh_failed, retired: false}
   - {id: 300, kind: refresh, code: new, retired: false}
   - {id: 301, kind: refresh, code: source_changed, retired: false}
   - {id: 302, kind: refresh, code: pair_missing, retired: false}

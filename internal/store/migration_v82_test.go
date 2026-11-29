@@ -88,8 +88,8 @@ func loadMigrationV82Cases(t *testing.T) []migrationV82Case {
 }
 
 func TestMigrationV82AddsTheMappingSetColumn(t *testing.T) {
-	if store.MappingSetSchemaVersionForTest != 82 || store.CurrentSchemaVersion() != 84 {
-		t.Fatalf("the mapping-set migration is %d and the head is %d; this test pins them at 82 and 84", store.MappingSetSchemaVersionForTest, store.CurrentSchemaVersion())
+	if store.MappingSetSchemaVersionForTest != 82 || store.CurrentSchemaVersion() != 85 {
+		t.Fatalf("the mapping-set migration is %d and the head is %d; this test pins them at 82 and 85", store.MappingSetSchemaVersionForTest, store.CurrentSchemaVersion())
 	}
 	for _, c := range loadMigrationV82Cases(t) {
 		t.Run(c.Name, func(t *testing.T) {
@@ -111,8 +111,8 @@ func TestMigrationV82AddsTheMappingSetColumn(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if plan.From != 81 || plan.To != 84 || len(plan.Steps) != 3 {
-					t.Fatalf("plan = %+v, want the mapping-set, owner, and incomplete-settle steps from 81 to 84", plan)
+				if plan.From != 81 || plan.To != 85 || len(plan.Steps) != 4 {
+					t.Fatalf("plan = %+v, want the mapping-set, owner, incomplete-settle, and commit-repository steps from 81 to 85", plan)
 				}
 				step := plan.Steps[0]
 				quick := step.Cost == store.UpgradeCostQuick && !plan.HasLongStep()
@@ -273,9 +273,12 @@ func runV82CorpusPredecessor(t *testing.T) {
 				t.Fatal(err)
 			}
 			v82Exec(t, conn, `ALTER TABLE session_generations DROP COLUMN mapping_set_id`)
+			v82Exec(t, conn, `ALTER TABLE session_commits DROP COLUMN repository`)
+			v82Exec(t, conn, `ALTER TABLE session_generation_commits DROP COLUMN repository`)
+			v82Exec(t, conn, `DELETE FROM ingest_outcome_reasons WHERE id IN (174, 175)`)
 			// The corpus store is built at the current head, which also carries
-			// the later local-owner migration. Remove those objects so the
-			// predecessor really is a schema-81 store.
+			// the later local-owner and commit-repository migrations. Remove those
+			// objects so the predecessor really is a schema-81 store.
 			v82Exec(t, conn, `DROP TRIGGER IF EXISTS sessions_parent_state_au`)
 			v82Exec(t, conn, `DROP INDEX IF EXISTS idx_sessions_owner_claim`)
 			v82Exec(t, conn, `DROP INDEX IF EXISTS idx_annotations_owner_claim`)

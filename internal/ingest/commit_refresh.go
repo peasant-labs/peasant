@@ -94,12 +94,60 @@ func (p *Pipeline) refreshOneUnchangedCommit(ctx context.Context, session Discov
 		}
 	}
 	detector := newCommitDetectorWithReader(p.gitAnalyzer, userEmail, reader)
-	commits, diags := detector.LayeredDetection(ctx, repoPath, time.UnixMilli(meta.Timestamp.Start), time.UnixMilli(meta.Timestamp.End), transcriptPath)
+	// Detection runs across every repository the transcript's git commands
+	// name, the same as the extraction path. The refreshed projection adopts
+	// only the commit records: the stored metadata's remote is an extraction
+	// decision and is not rewritten here.
+	sessionRemote := ""
+	if meta.Git.Remote != nil {
+		sessionRemote = *meta.Git.Remote
+	}
+	commits, adoptedRemote, diags := detectCommitsAcrossRepositories(
+		ctx, detector, p.git, repoPath, sessionRemote, meta.CWD,
+		time.UnixMilli(meta.Timestamp.Start), time.UnixMilli(meta.Timestamp.End),
+		transcriptPath,
+	)
+	if adoptedRemote != "" {
+		// Detection clears CommitInfo.Repository when it adopts a single
+		// repository for an empty-remote session, expecting the extraction
+		// path to write adoptedRemote to the session's metadata. Refresh does
+		// not rewrite session metadata, so keep the repository on each commit.
+		for i := range commits {
+			if commits[i].Repository == "" {
+				commits[i].Repository = adoptedRemote
+			}
+		}
+	}
 	for _, diagnostic := range diags {
 		p.reportSessionDiagnostic(session.SessionID, diagnostic)
 	}
+	parentID := session.ParentUUID
+	if parentID == nil {
+		parentID = meta.ParentUUID
+	}
 	preserve := len(diags) > 0
-	write := func() { p.persistRefreshedCommits(ctx, session.SessionID, commits, preserve) }
+	write := func() {
+		merged := commits
+		refreshPreserve := preserve
+		family, isFamily := p.store.(SessionCommitFamilyStore)
+		if isFamily {
+			knownHashes := make(map[string]struct{}, len(commits))
+			for _, c := range commits {
+				knownHashes[c.Hash] = struct{}{}
+			}
+			childMissing, complete := p.collectChildCommitsForParent(ctx, family, session.SessionID, knownHashes)
+			if !complete {
+				refreshPreserve = true
+			}
+			if len(childMissing) > 0 {
+				merged = append(append([]CommitInfo(nil), commits...), childMissing...)
+			}
+		}
+		p.persistRefreshedCommits(ctx, session.SessionID, merged, refreshPreserve)
+		if isFamily && parentID != nil && *parentID != session.SessionID {
+			p.pushSessionCommitsIntoParent(ctx, family, session.SessionID, *parentID)
+		}
+	}
 	if lane != nil {
 		p.runStoreWrite(lane, StageFilter, write)
 		return
@@ -239,7 +287,7 @@ func sameCommitFields(left, right CommitInfo) bool {
 	if left.AuthorEmail != right.AuthorEmail || left.CommitTime != right.CommitTime {
 		return false
 	}
-	return left.AuthorTime == right.AuthorTime
+	return left.AuthorTime == right.AuthorTime && left.Repository == right.Repository
 }
 
 func commitProjectionEqual(current, detected []CommitInfo) bool {

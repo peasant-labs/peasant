@@ -363,7 +363,7 @@ WHERE session_id = ? AND generation_id = ? ORDER BY ordinal`, func(stmt *sqlite.
 			})
 			return nil
 		}},
-		{`SELECT hash, message, author_name, author_email, commit_time, author_time FROM session_generation_commits
+		{`SELECT hash, message, author_name, author_email, commit_time, author_time, COALESCE(repository, '') FROM session_generation_commits
 WHERE session_id = ? AND generation_id = ? ORDER BY ordinal`, func(stmt *sqlite.Stmt) error {
 			children.commits = append(children.commits, schema.CommitInfo{
 				Hash:        stmt.ColumnText(0),
@@ -372,6 +372,7 @@ WHERE session_id = ? AND generation_id = ? ORDER BY ordinal`, func(stmt *sqlite.
 				AuthorEmail: stmt.ColumnText(3),
 				CommitTime:  stmt.ColumnInt64(4),
 				AuthorTime:  stmt.ColumnInt64(5),
+				Repository:  stmt.ColumnText(6),
 			})
 			return nil
 		}},

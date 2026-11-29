@@ -88,6 +88,7 @@ slots:
   - {name: v82-generation-mapping-set, slot: 82, needle: "ADD COLUMN mapping_set_id TEXT"}
   - {name: v83-owner-claims, slot: 83, needle: "CREATE TABLE local_owner ("}
   - {name: v84-incomplete-settle, slot: 84, needle: "ALTER TABLE sessions ADD COLUMN incomplete_artifact_hash TEXT"}
+  - {name: v85-commit-repository, slot: 85, needle: "ADD COLUMN repository TEXT"}
 guards:
   - name: deleted-required-slot
     operation: delete-required-slot
