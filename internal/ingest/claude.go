@@ -128,10 +128,11 @@ type claudeJSONLLine struct {
 	// IsMeta is Claude Code's marker for a user-role record the harness
 	// injected. The indexer reclassifies it as system (claudeIndexLine.IsMeta),
 	// so discovery must not take a title from it either.
-	IsMeta    bool   `json:"isMeta"`
-	AgentID   string `json:"agentId"`
-	UUID      string `json:"uuid"`
-	Timestamp string `json:"timestamp"`
+	IsMeta           bool   `json:"isMeta"`
+	IsCompactSummary bool   `json:"isCompactSummary"`
+	AgentID          string `json:"agentId"`
+	UUID             string `json:"uuid"`
+	Timestamp        string `json:"timestamp"`
 	// Effort is the assistant line's top-level resolved effort. Attachment
 	// carries the nested attachment of an attachment record (the ultracode
 	// mode enter/exit evidence). ThinkingMetadata is the legacy per-line
@@ -141,6 +142,8 @@ type claudeJSONLLine struct {
 	Attachment       json.RawMessage `json:"attachment"`
 	ThinkingMetadata json.RawMessage `json:"thinkingMetadata"`
 	Message          struct {
+		// ID is the API message id; the records of one message share it.
+		ID      string          `json:"id"`
 		Role    string          `json:"role"`
 		Model   string          `json:"model"`
 		Content json.RawMessage `json:"content"` // string or []contentBlock
@@ -931,6 +934,9 @@ func skipClaudeInjectedOnlyUserRecord(text string) bool {
 // result says whether the record was a user-role record at all, so the caller
 // can stop at the first one even when that first one carries no text.
 func claudeUserRecordText(value map[string]any) (string, bool) {
+	if value["isCompactSummary"] == true {
+		return "", false
+	}
 	if recordType, ok := value["type"].(string); !ok || claudeRecordType(recordType) != claudeRecordTypeUser {
 		return "", false
 	}
@@ -1094,7 +1100,9 @@ func applyClaudeHints(hints *claudeSessionHints, raw []byte) {
 	// leaves the hint empty and the next user line becomes the candidate. An
 	// isMeta record is never a candidate: the harness wrote it, whatever its
 	// text, and the indexer stores it as a system entry.
-	if hints.title == "" && line.Type == claudeRecordTypeUser && line.Message.Role == "user" && !line.IsMeta {
+	isUserPrompt := line.Type == claudeRecordTypeUser && line.Message.Role == "user"
+	isHarnessInjected := line.IsMeta || line.IsCompactSummary
+	if hints.title == "" && isUserPrompt && !isHarnessInjected {
 		if text := extractTextFromContent(line.Message.Content); text != "" {
 			hints.title = simpleTitle(text, defaults.HarnessClaudeCode)
 		}
@@ -1277,8 +1285,8 @@ func parseClaudeTranscriptMetadataWithIdentity(data []byte, meta *UnifiedMetadat
 		lastTimestamp  string // latest non-empty timestamp across all lines
 		turnCount      int
 		toolCount      int
-		tokensIn       int
-		tokensOut      int
+		// usage counts each API message's token usage once.
+		usage claudeMessageUsage
 		// levelState tracks the ultracode session mode in source order.
 		levelState claudeThinkingLevelState
 		// modernEffortSeen records any non-empty top-level effort anywhere;
@@ -1388,11 +1396,12 @@ func parseClaudeTranscriptMetadataWithIdentity(data []byte, meta *UnifiedMetadat
 			// Accumulate token usage from assistant messages.
 			// input_tokens in Claude's JSONL is only the non-cached portion;
 			// the bulk of input tokens are in cache_creation and cache_read fields.
+			// Every record of one message carries that message's usage, so
+			// it is counted once per message id.
 			if line.Message.Usage != nil {
-				tokensIn += line.Message.Usage.InputTokens +
-					line.Message.Usage.CacheCreationInputTokens +
-					line.Message.Usage.CacheReadInputTokens
-				tokensOut += line.Message.Usage.OutputTokens
+				usage.observe(line.Message.ID, line.Message.Usage.InputTokens+
+					line.Message.Usage.CacheCreationInputTokens+
+					line.Message.Usage.CacheReadInputTokens, line.Message.Usage.OutputTokens)
 			}
 		}
 	}
@@ -1440,8 +1449,7 @@ func parseClaudeTranscriptMetadataWithIdentity(data []byte, meta *UnifiedMetadat
 	meta.CWD = literalCWD
 	meta.Stats.TurnCount = turnCount
 	meta.Stats.ToolCallCount = toolCount
-	meta.Stats.TokensIn = tokensIn
-	meta.Stats.TokensOut = tokensOut
+	meta.Stats.TokensIn, meta.Stats.TokensOut = usage.totals()
 
 	if hasFirst {
 		return &firstLine, nil

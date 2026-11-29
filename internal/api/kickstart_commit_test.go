@@ -18,6 +18,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/onboarding"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testkit/testwait"
+	"github.com/peasant-labs/schema"
 )
 
 //go:embed testdata/kickstart_commit.yaml
@@ -434,4 +435,68 @@ func (w *kickstartWorld) editConfig(index int, edit kickstartEditConfig) {
 	if err := os.WriteFile(w.configPath, []byte(edited), 0o600); err != nil {
 		w.fail(index, "write the configuration file: %v", err)
 	}
+}
+
+type blockingSnapshotSource struct {
+	inner   kickstartSnapshotSource
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+var _ kickstartSnapshotSource = (*blockingSnapshotSource)(nil)
+
+func (b *blockingSnapshotSource) snapshotEvents(sessionID string) []schema.LocalKickstartEvent {
+	b.once.Do(func() { close(b.entered) })
+	<-b.release
+	return b.inner.snapshotEvents(sessionID)
+}
+
+// TestKickstartSubscribeScanFirstOrder forces a scan broadcast to reach a newly
+// subscribed kickstart client before its subscribe snapshot arrives, proving
+// the scan-before-session ordering is handled deterministically.
+func TestKickstartSubscribeScanFirstOrder(t *testing.T) {
+	var sets kickstartListingSets
+	if err := yaml.Unmarshal(kickstartListingsYAML, &sets); err != nil {
+		t.Fatalf("decode the kickstart listing sets: %v", err)
+	}
+	w := newKickstartWorld(t, kickstartCase{
+		Name:  "scan-first-on-subscribe",
+		World: kickstartSpec{Listings: "two-projects", Gate: true},
+	}, sets)
+	blocker := &blockingSnapshotSource{
+		inner:   w.server.kickstart,
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	w.server.hub.kickstartMu.Lock()
+	w.server.hub.kickstart = blocker
+	w.server.hub.kickstartMu.Unlock()
+
+	opened, err := w.server.kickstart.open(t.Context(), onboarding.ScopeFull)
+	if err != nil {
+		t.Fatalf("open kickstart session: %v", err)
+	}
+	w.vars["full"] = opened.ID
+	w.run(1, kickstartStep{WS: &kickstartWSStep{Client: "tab", Subscribe: true}})
+	testwait.Receive(t, blocker.entered, "kickstart snapshot entered")
+
+	// With tab subscribed and its snapshot held, release the scan so scan
+	// progress broadcasts arrive on tab before the session snapshot.
+	w.gate <- struct{}{}
+	w.await(2, kickstartEventSpec{
+		Kind:    "session",
+		Session: "{full}",
+	})
+	tab := w.clients["tab"]
+	testwait.Until(t, "tab receives pre-snapshot scan event", func() bool {
+		return len(tab.events) > 0
+	})
+	close(blocker.release)
+
+	w.wsRead(3, kickstartWSRead{
+		Client: "tab",
+		Skip:   []kickstartEventSpec{{Kind: "scan", Session: "{full}"}},
+		Events: []kickstartEventSpec{{Kind: "session", Session: "{full}"}},
+	})
 }

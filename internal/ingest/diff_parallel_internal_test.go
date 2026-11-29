@@ -159,6 +159,9 @@ func buildDiffParallelPipeline(t *testing.T, cases []diffParallelSessionCase, fi
 				SchemaVersion:           testCase.SchemaVersion,
 				SourceEvidenceSupported: testCase.SourceEvidenceSupported,
 				PublicationReadiness:    testCase.PublicationReadiness,
+				// A settled row was captured from the representation that
+				// discovery selects now.
+				TranscriptOrigin: session.TranscriptOrigin,
 			}
 			if testCase.AdapterVersion != 0 {
 				adapter := testCase.AdapterVersion

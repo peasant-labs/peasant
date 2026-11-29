@@ -1,0 +1,165 @@
+matchCases:
+  requiredNames:
+    - transcript-content-matched-when-masked
+    - transcript-content-unmatched-when-unmasked
+    - sensitive-inputs-matched-when-masked
+    - sensitive-inputs-matched-when-unmasked
+    - password-input-masked-when-masked
+    - password-input-masked-when-unmasked
+    - shiki-descendant-inside-transcript-mount-masked
+    - plain-element-unmatched-when-masked
+    - plain-element-unmatched-when-unmasked
+    - unmarked-leaf-class-unmatched-when-masked
+  cases:
+    - name: transcript-content-matched-when-masked
+      html: '<div data-feedback-mask="transcript-content"><p id="target">hello</p></div>'
+      target: '#target'
+      mode: masked
+      expectedMasked: true
+    - name: transcript-content-unmatched-when-unmasked
+      html: '<div data-feedback-mask="transcript-content"><p id="target">hello</p></div>'
+      target: '#target'
+      mode: unmasked
+      expectedMasked: false
+    - name: sensitive-inputs-matched-when-masked
+      html: '<div data-feedback-mask="sensitive-inputs"><span id="tok">tok_123</span></div>'
+      target: '#tok'
+      mode: masked
+      expectedMasked: true
+    - name: sensitive-inputs-matched-when-unmasked
+      html: '<div data-feedback-mask="sensitive-inputs"><span id="tok">tok_123</span></div>'
+      target: '#tok'
+      mode: unmasked
+      expectedMasked: true
+    - name: password-input-masked-when-masked
+      html: '<form><input id="pw" type="password" value="secret" /></form>'
+      target: '#pw'
+      mode: masked
+      expectedMasked: true
+    - name: password-input-masked-when-unmasked
+      html: '<form><input id="pw" type="password" value="secret" /></form>'
+      target: '#pw'
+      mode: unmasked
+      expectedMasked: true
+    - name: shiki-descendant-inside-transcript-mount-masked
+      html: '<div data-feedback-mask="transcript-content"><div class="txn-body"><pre class="shiki"><code id="code"><span style="color:#ff0000">const secret = 1</span></code></pre></div></div>'
+      target: '#code > span'
+      mode: masked
+      expectedMasked: true
+    - name: plain-element-unmatched-when-masked
+      html: '<nav class="asb"><a id="home" href="/">home</a></nav>'
+      target: '#home'
+      mode: masked
+      expectedMasked: false
+    - name: plain-element-unmatched-when-unmasked
+      html: '<nav class="asb"><a id="home" href="/">home</a></nav>'
+      target: '#home'
+      mode: unmasked
+      expectedMasked: false
+    - name: unmarked-leaf-class-unmatched-when-masked
+      html: '<div class="txn-body"><p id="leaf">unmarked leaf</p></div>'
+      target: '#leaf'
+      mode: masked
+      expectedMasked: false
+
+cssCases:
+  requiredNames:
+    - mask-css-contains-important-override
+    - mask-css-hides-media-descendants
+    - unmasked-css-omits-transcript-selectors
+  cases:
+    - name: mask-css-contains-important-override
+      mode: masked
+      mustContain:
+        - 'color: transparent !important;'
+        - '-webkit-text-fill-color: transparent !important;'
+        - 'text-shadow: none !important;'
+        - 'background: var(--surface-2) !important;'
+        - '[data-feedback-mask="transcript-content"]'
+        - '[data-feedback-mask="sensitive-inputs"]'
+        - 'input[type="password"]'
+      mustNotContain:
+        - '[data-turn]'
+        - '.txn-title'
+        - '.txn-body'
+    - name: mask-css-hides-media-descendants
+      mode: masked
+      mustContain:
+        - 'visibility: hidden !important;'
+        - 'img'
+        - 'svg'
+        - 'canvas'
+        - 'video'
+      mustNotContain: []
+    - name: unmasked-css-omits-transcript-selectors
+      mode: unmasked
+      mustContain:
+        - 'input[type="password"]'
+        - '[data-feedback-mask="sensitive-inputs"]'
+        - 'color: transparent !important;'
+      mustNotContain:
+        - '[data-feedback-mask="transcript-content"]'
+        - '[data-turn]'
+        - '.txn-title'
+        - '.txn-body'
+
+propsCases:
+  requiredNames:
+    - transcript-content-unconditional
+    - sensitive-inputs-unconditional
+  cases:
+    - name: transcript-content-unconditional
+      category: transcript-content
+      expectedWire: transcript-content
+    - name: sensitive-inputs-unconditional
+      category: sensitive-inputs
+      expectedWire: sensitive-inputs
+
+conditionalPropsCases:
+  requiredNames:
+    - conditional-transcript-content-default
+    - conditional-sensitive-inputs-default
+    - conditional-undefined-category-default
+    - conditional-transcript-content-enabled
+    - conditional-sensitive-inputs-enabled
+    - conditional-transcript-content-disabled
+    - conditional-sensitive-inputs-disabled
+    - conditional-undefined-category-enabled
+    - conditional-undefined-category-disabled
+  cases:
+    - name: conditional-transcript-content-default
+      category: transcript-content
+      enabled: null
+      expectedWire: transcript-content
+    - name: conditional-sensitive-inputs-default
+      category: sensitive-inputs
+      enabled: null
+      expectedWire: sensitive-inputs
+    - name: conditional-undefined-category-default
+      category: null
+      enabled: null
+      expectedWire: null
+    - name: conditional-transcript-content-enabled
+      category: transcript-content
+      enabled: true
+      expectedWire: transcript-content
+    - name: conditional-sensitive-inputs-enabled
+      category: sensitive-inputs
+      enabled: true
+      expectedWire: sensitive-inputs
+    - name: conditional-transcript-content-disabled
+      category: transcript-content
+      enabled: false
+      expectedWire: null
+    - name: conditional-sensitive-inputs-disabled
+      category: sensitive-inputs
+      enabled: false
+      expectedWire: null
+    - name: conditional-undefined-category-enabled
+      category: null
+      enabled: true
+      expectedWire: null
+    - name: conditional-undefined-category-disabled
+      category: null
+      enabled: false
+      expectedWire: null

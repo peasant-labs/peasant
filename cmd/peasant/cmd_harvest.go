@@ -273,6 +273,8 @@ type harvestReport func(cmd *cobra.Command, execution harvestExecution, options 
 // runHarvestWith runs one harvest through the production wiring and hands the
 // committed execution to report.
 func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, filesystem ingest.FileSystem, report harvestReport) error {
+	// The run's start names its log file (harvest--<unix>.log).
+	startedAt := time.Now()
 	signalCtx, stopSignals := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 	defer stopSignals()
 	ctx, cancelOperation := context.WithCancel(signalCtx)
@@ -312,6 +314,15 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 	if levelErr := checkIngestRedactionLevel(cfg, configPath, "peasant "+cmd.Name()); levelErr != nil {
 		cmd.SilenceUsage = true
 		return levelErr
+	}
+	// A real run writes the store and its run lock in the data dir: refuse an
+	// unwritable one before discovery, with the same error every writing
+	// command gives, instead of SQLite's after the work.
+	if !flags.dryRun {
+		if err := refuseUnwritableDataDir(cmd); err != nil {
+			cmd.SilenceUsage = true
+			return err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		cmd.SilenceUsage = true
@@ -353,8 +364,10 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 				applySourceOverride(cfg, provider, resolved)
 			}
 			// The named harness is the sole discovery source regardless of
-			// whether its path came from config, defaults, or the flag.
+			// whether its path came from config, defaults, or the flag, and the
+			// only harness whose stored sessions this run maintains.
 			isolateSourceHarness(cfg, provider)
+			indexHarness = &provider
 		}
 	}
 
@@ -605,6 +618,27 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 				fmt.Fprintln(renderer, "notice: The database is empty, but peasant-sync/ already holds saved sessions. Run `peasant harvest index --all` first to rebuild the database from them. A harvest now reads the harness sources again and overwrites the saved copies.")
 			}
 		}
+		// Automatic ownership follows the signed-in account. It is drawn from
+		// the same store the run writes, and it claims only what this run
+		// wrote at the end. A signed-out run and the logs-only path attach
+		// nothing; a dry run never reaches the claim.
+		if !flags.dryRun {
+			claimer, claimErr := automaticSessionClaimer(ctx, configDirOverride(cmd), db)
+			if claimErr != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: local ownership claim is off for this run: %v\n", claimErr)
+			} else if claimer != nil {
+				pipelineOpts = append(pipelineOpts, ingest.WithSessionClaimer(claimer))
+			}
+			// An installation that was already signed in never saw the sign-in
+			// prompt. On an interactive harvest, point it at `peasant user claim`
+			// once per local owner and account scope. `open` runs this harvest
+			// internally with muted writers, so it announces after its own run.
+			if cmd.Name() != openCommandName {
+				if noticeErr := announceUnclaimedClaimOnCommand(cmd, db, configDirOverride(cmd), stateDirOverride(cmd)); noticeErr != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: local ownership notice was not shown: %v\n", noticeErr)
+				}
+			}
+		}
 	}
 
 	// 6d. Saved selection scopes native discovery, not stored maintenance.
@@ -652,6 +686,9 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 		scopeRun:   pipelineCfg.Scope != nil,
 		command:    pipelineCfg.Command,
 		prefix:     pipelineCfg.CommandPrefix,
+		mode:       mode,
+		startedAt:  startedAt,
+		stateDir:   stateDirOverride(cmd),
 	})
 }
 
@@ -675,6 +712,12 @@ type harvestOutputOptions struct {
 	scopeRun bool
 	command  string
 	prefix   string
+	// mode names the subcommand in the run log when command is unset.
+	mode harvestMode
+	// startedAt is the run's start; it names the run log file.
+	startedAt time.Time
+	// stateDir is the --state-dir override the run log is written under.
+	stateDir string
 }
 
 // errSessionsFailed ends a harvest that finished but failed at least one
@@ -718,7 +761,10 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 		printIndexProfile(cmd.ErrOrStderr(), options.indexProfiler.Snapshot())
 	}
 	if options.flags.jsonOutput {
-		if err := printJSON(cmd.OutOrStdout(), result); err != nil {
+		// The run log is written first so the document can name it: stdout
+		// stays one parseable document and stderr stays quiet on success.
+		runLog := writeHarvestRunLogOrWarn(cmd.ErrOrStderr(), result, options)
+		if err := printJSONWithRunLog(cmd.OutOrStdout(), result, runLog); err != nil {
 			return err
 		}
 		// The exit code must not depend on the output format: a script that
@@ -745,6 +791,11 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 			skipped = fmt.Sprintf("%d saved copies were damaged or stale and skipped: %s.", len(ids), strings.Join(ids, ", "))
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "Rebuilt %d sessions from peasant-sync/. %s A rebuild restores transcripts and metadata only. It does not restore annotations, peasant online publication records, session origin attribution, or a session's readiness to be shared: a rebuilt session cannot be shared until the next harvest reads it from its source. Metrics are computed again.\n", result.Summary.RebuiltFromFiles, skipped)
+	}
+
+	// The log path is the summary's last line, on stdout beside it.
+	if runLog := writeHarvestRunLogOrWarn(cmd.ErrOrStderr(), result, options); runLog != "" {
+		fmt.Fprintf(cmd.OutOrStdout(), "harvest log: %s\n", runLog)
 	}
 
 	// 11. Exit code: 1 if any errors occurred during ingestion.
@@ -787,6 +838,7 @@ func printIndexProfile(w io.Writer, profile ingest.IndexProfileSnapshot) {
 	if len(profile.Batches) == 0 {
 		fmt.Fprintln(w, "INDEX profile: no INDEX batches ran")
 		printIndexProfileStages(w, profile.Stages)
+		printIndexProfileAnnotationSessions(w, profile.AnnotationSessions)
 		printIndexProfileAnnotationStats(w, profile.Annotation)
 		return
 	}
@@ -846,6 +898,7 @@ func printIndexProfile(w io.Writer, profile ingest.IndexProfileSnapshot) {
 	printIndexProfileWriteStats(w, totalWriteStats)
 	fmt.Fprintf(w, "  parse: %s total; write: %s total; max parse workers: %d\n", totalParse.Round(time.Millisecond), totalWrite.Round(time.Millisecond), maxWorkers)
 	printIndexProfileStages(w, profile.Stages)
+	printIndexProfileAnnotationSessions(w, profile.AnnotationSessions)
 	printIndexProfileAnnotationStats(w, profile.Annotation)
 	if len(profile.SlowSessions) == 0 {
 		return
@@ -864,6 +917,17 @@ func printIndexProfile(w io.Writer, profile ingest.IndexProfileSnapshot) {
 			session.SourcePath,
 		)
 	}
+}
+
+// printIndexProfileAnnotationSessions prints one terminal outcome per ANNOTATE
+// candidate session. It prints counts only, never session identifiers.
+func printIndexProfileAnnotationSessions(w io.Writer, outcomes ingest.AnnotationSessionOutcomes) {
+	if !outcomes.Any() {
+		return
+	}
+	fmt.Fprintf(w, "  annotation sessions: candidates=%d annotated=%d skipped=%d preparation-failed=%d persistence-failed=%d unfinished=%d\n",
+		outcomes.Candidates, outcomes.Annotated, outcomes.Skipped, outcomes.PreparationFailed, outcomes.PersistenceFailed, outcomes.Unfinished())
+	fmt.Fprintln(w, "    note: each candidate counts once; unfinished candidates were not completed before the run was cancelled")
 }
 
 func printIndexProfileAnnotationStats(w io.Writer, stats ingest.AnnotationProfileStats) {
@@ -1432,6 +1496,9 @@ type jsonPipelineResult struct {
 	IndexLog             []ingest.IndexLogEntry       `json:"indexLog,omitempty"`
 	IndexCoverage        *ingest.IndexCoverage        `json:"indexCoverage,omitempty"`
 	DiscoveryDiagnostics []ingest.DiscoveryDiagnostic `json:"discoveryDiagnostics,omitempty"`
+	// RunLog is the path of this run's harvest--<unix>.log; omitted when no
+	// log was written (a dry run, or a write that failed with a warning).
+	RunLog string `json:"runLog,omitempty"`
 }
 
 // jsonSessionResult is the JSON-safe equivalent of ingest.SessionResult.
@@ -1449,7 +1516,14 @@ type jsonSessionResult struct {
 // printJSON outputs the pipeline result as JSON.
 // The error field in SessionResult is serialized as a string to ensure JSON compatibility.
 func printJSON(w io.Writer, result *ingest.PipelineResult) error {
+	return printJSONWithRunLog(w, result, "")
+}
+
+// printJSONWithRunLog is printJSON naming the run's log file, when one was
+// written.
+func printJSONWithRunLog(w io.Writer, result *ingest.PipelineResult, runLog string) error {
 	out := jsonPipelineResult{
+		RunLog:               runLog,
 		Summary:              result.Summary,
 		CensusStored:         result.CensusStored,
 		Duration:             result.Duration.Round(100 * time.Millisecond).String(),

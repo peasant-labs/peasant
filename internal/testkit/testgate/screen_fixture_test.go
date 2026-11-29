@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/testkit/teststream"
@@ -31,14 +32,27 @@ type screenEvent struct {
 	Skipped bool   `yaml:"skipped"`
 }
 
+type screenListingFailure struct {
+	Package  string `yaml:"package"`
+	Dir      string `yaml:"dir"`
+	Command  string `yaml:"command"`
+	ExitCode int    `yaml:"exit_code"`
+	Stderr   string `yaml:"stderr"`
+}
+
 type screenCase struct {
-	Name      string            `yaml:"name"`
-	Race      bool              `yaml:"race"`
-	Plan      []screenPlanPkg   `yaml:"plan"`
-	Registry  Registry          `yaml:"registry"`
-	Events    []screenEvent     `yaml:"events"`
-	WantRules map[string]string `yaml:"want_rules"`
-	WantFail  bool              `yaml:"want_fail"`
+	Name              string                 `yaml:"name"`
+	Race              bool                   `yaml:"race"`
+	ModulePath        string                 `yaml:"module_path"`
+	Plan              []screenPlanPkg        `yaml:"plan"`
+	MissingRegistered []string               `yaml:"missing_registered"`
+	ListingFailures   []screenListingFailure `yaml:"listing_failures"`
+	Registry          Registry               `yaml:"registry"`
+	Events            []screenEvent          `yaml:"events"`
+	WantRules         map[string]string      `yaml:"want_rules"`
+	WantCounts        map[string]int         `yaml:"want_counts"`
+	WantContains      []string               `yaml:"want_contains"`
+	WantFail          bool                   `yaml:"want_fail"`
 }
 
 type screenCaseFile struct {
@@ -80,13 +94,25 @@ func TestScreen_Rule3IsScopedToThePlan(t *testing.T) {
 	file := loadScreenCases(t)
 	for _, tc := range file.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
-			plan := &Plan{}
+			plan := &Plan{
+				ModulePath:        tc.ModulePath,
+				MissingRegistered: append([]string(nil), tc.MissingRegistered...),
+			}
 			for _, p := range tc.Plan {
 				plan.Packages = append(plan.Packages, PackagePlan{
 					ImportPath: p.ImportPath,
 					Dir:        p.Dir,
 					Tests:      p.Tests,
 					Registered: p.Registered,
+				})
+			}
+			for _, lf := range tc.ListingFailures {
+				plan.ListingFailures = append(plan.ListingFailures, ListingFailure{
+					Package:  lf.Package,
+					Dir:      lf.Dir,
+					Command:  lf.Command,
+					ExitCode: lf.ExitCode,
+					Stderr:   lf.Stderr,
 				})
 			}
 			streams := map[PassMode]map[string][]teststream.Record{}
@@ -105,8 +131,12 @@ func TestScreen_Rule3IsScopedToThePlan(t *testing.T) {
 			findings := Screen(ScreenInput{Plan: plan, Registry: tc.Registry, Race: tc.Race, Streams: streams})
 
 			got := map[string]string{}
+			counts := map[string]int{}
+			var rendered strings.Builder
 			for _, f := range findings {
 				got[f.Rule] = f.Severity.String()
+				counts[f.Rule]++
+				rendered.WriteString(f.Render())
 			}
 			if len(got) != len(tc.WantRules) {
 				t.Fatalf("finding rules = %v, want %v (findings: %s)", got, tc.WantRules, renderFindings(findings))
@@ -114,6 +144,16 @@ func TestScreen_Rule3IsScopedToThePlan(t *testing.T) {
 			for rule, want := range tc.WantRules {
 				if got[rule] != want {
 					t.Fatalf("rule %q severity = %q, want %q (findings: %s)", rule, got[rule], want, renderFindings(findings))
+				}
+			}
+			for rule, wantCount := range tc.WantCounts {
+				if counts[rule] != wantCount {
+					t.Fatalf("rule %q count = %d, want %d (findings: %s)", rule, counts[rule], wantCount, renderFindings(findings))
+				}
+			}
+			for _, sub := range tc.WantContains {
+				if !strings.Contains(rendered.String(), sub) {
+					t.Fatalf("rendered findings missing %q:\n%s", sub, rendered.String())
 				}
 			}
 			if Fails(findings) != tc.WantFail {

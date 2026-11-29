@@ -1,0 +1,5 @@
+requiredNames:
+  - running-session-is-quiet
+  - running-session-serves-settled-part
+  - settled-session-completes
+  - format2-complete-generation-not-backfilled

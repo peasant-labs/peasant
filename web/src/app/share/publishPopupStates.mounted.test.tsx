@@ -823,8 +823,10 @@ describe.each(automaticFixture.cases)('automatic publishing consent: $name', (en
       expect(mutations).toHaveLength(2);
       await act(async () => { releaseInstall(); });
     }
-    if (entry.expect === 'manual' || entry.expect === 'automatic') {
-      await waitFor(() => expect(bar().querySelector('.pub-state')).toHaveAttribute('data-state', entry.expect === 'automatic' ? 'auto-publish' : 'published'), WAIT);
+    const automaticExpect = 'automatic';
+    const isAutomatic = entry.expect === automaticExpect;
+    if (entry.expect === 'manual' || isAutomatic) {
+      await waitFor(() => expect(bar().querySelector('.pub-state')).toHaveAttribute('data-state', isAutomatic ? 'auto-publish' : 'published'), WAIT);
     } else if (entry.expect === 'refused') {
       await waitFor(() => expect(within(dialog()).getByRole('alert')).toHaveTextContent(base.expect.popup!.texts[0]), WAIT);
       expect(mutations).toEqual([]);

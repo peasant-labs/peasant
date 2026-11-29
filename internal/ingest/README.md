@@ -556,3 +556,27 @@ Each slot has a `sequence` atomic counter (sole sync point).
 - Cache-line padding (64 bytes) on head, tail, and each slot prevents false sharing
 
 **Reference:** https://www.1024cores.net/home/lock-free-algorithms/queues/bounded-mpmc-queue
+
+## OpenCode split assistant parts (2.4.x)
+
+OpenCode 2.4 writes an assistant message as an empty `session_message` envelope
+plus one `session_part` row per reasoning, text, or tool item. The current
+reader attaches a message's parts in `ordinal` order before any inline content
+an older build left on the envelope, then the projection feeds both shapes
+through the same decoder.
+
+- Part rows are read in bounded pages per message through the
+  `(session_id, message_id, ordinal)` index. A message page carries at most
+  `MaxOpenCodeCurrentPartRowsPerMessagePage` part rows; one message is always
+  admitted whole, and the page stops at a message boundary so a continuation
+  never splits a message.
+- A part row the source cannot decode is an accounted omission, not a failed
+  session. The row is named in a diagnostic and the capture is never certified
+  complete, so one unreadable part refuses full capture of the whole session
+  (the fail-closed choice).
+- Part payloads count toward the payload-size probe, the row-length probe, the
+  change marker, and the clockless freshness aggregate, so a part-only edit is
+  visible to preview bounds and re-harvest decisions.
+- Part data stored as a blob reference is not hydrated. The reader keeps the
+  reference payload verbatim, matching the current inline-content behavior;
+  upstream runs `SessionBlob.hydrate` after `withParts`.

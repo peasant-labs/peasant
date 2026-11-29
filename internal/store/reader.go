@@ -864,7 +864,7 @@ s.project_hash,s.opaque_host_id,h.git_remote,s.publication_capture_revision,
 CASE WHEN ` + publicationBindingSQL + ` AND p.schema_version IN (` + strings.Join(schemaPlaceholders, ",") + `) THEN 1 ELSE 0 END,
 p.metadata_json,p.metadata_hash,p.content_hash,COALESCE(s.session_cwd,''),s.cwd_provenance_kind,s.source_fingerprint,
 c.status,c.full_capture_sha256,c.publication_capture_revision,COALESCE(c.failure_code,''),COALESCE(c.capture_format,''),s.adapter_version,
-s.index_version,s.indexed_input_hash
+s.index_version,s.indexed_input_hash,COALESCE(c.transcript_origin,0)
 FROM sessions s
 JOIN host_slugs h ON s.opaque_host_id = h.opaque_id
 LEFT JOIN session_publication_metadata p ON p.session_id=s.session_id
@@ -916,6 +916,10 @@ WHERE s.session_id IN (` +
 				hash := stmt.ColumnText(23)
 				indexedInputHash = &hash
 			}
+			transcriptOrigin, originErr := ingest.NewTranscriptOrigin(stmt.ColumnInt(24))
+			if originErr != nil {
+				return fmt.Errorf("bulk lookup session locations: stored transcript origin for session %s is not recognized: %w; restore valid capture state", id, originErr)
+			}
 			result[id] = ingest.SessionLocation{
 				ProjectHash:             projectHash,
 				OpaqueHostID:            stmt.ColumnText(6),
@@ -934,6 +938,7 @@ WHERE s.session_id IN (` +
 				ContentPublishable:      captureErr == nil && contentPublishable,
 				IndexerVersion:          stmt.ColumnInt(22),
 				IndexedInputHash:        indexedInputHash,
+				TranscriptOrigin:        transcriptOrigin,
 			}
 			return nil
 		},
@@ -955,6 +960,10 @@ WHERE s.session_id IN (` +
 //
 // Tag filtering (f.Tag) uses SQLite json_each() over the sessions.tags JSON array.
 func buildSessionListFilterWhere(f SessionListFilter) (conditions []string, args []any) {
+	return buildSessionListFilterWhereForSchema(f, true)
+}
+
+func buildSessionListFilterWhereForSchema(f SessionListFilter, hasMappingSet bool) (conditions []string, args []any) {
 	// Exact session id — the most selective filter (primary key).
 	if f.SessionID != nil {
 		conditions = append(conditions, "s.session_id = ?")
@@ -1015,7 +1024,7 @@ func buildSessionListFilterWhere(f SessionListFilter) (conditions []string, args
 
 	// Workflow facets: every named facet must hold.
 	for _, facet := range f.Facets {
-		conditions = append(conditions, sessionFacetSQL(facet))
+		conditions = append(conditions, sessionFacetSQL(facet, hasMappingSet))
 	}
 
 	// Turn bounds read the turns column a row shows, which prints a missing
@@ -1040,7 +1049,14 @@ func (s *Store) ListSessionsFiltered(ctx context.Context, f SessionListFilter) (
 	}
 	defer s.pool.Put(conn)
 
-	conditions, args := buildSessionListFilterWhere(f)
+	hasMappingSet := true
+	if len(f.Facets) > 0 {
+		hasMappingSet, err = mappingSetColumnOnConn(conn)
+		if err != nil {
+			return nil, fmt.Errorf("store: ListSessionsFiltered inspect schema: %w", err)
+		}
+	}
+	conditions, args := buildSessionListFilterWhereForSchema(f, hasMappingSet)
 
 	// Build ORDER BY clause.
 	sortCol := sortFieldToColumn(f.SortField)
@@ -1083,7 +1099,14 @@ func (s *Store) CountSessionsFiltered(ctx context.Context, f SessionListFilter) 
 	}
 	defer s.pool.Put(conn)
 
-	conditions, args := buildSessionListFilterWhere(f)
+	hasMappingSet := true
+	if len(f.Facets) > 0 {
+		hasMappingSet, err = mappingSetColumnOnConn(conn)
+		if err != nil {
+			return 0, fmt.Errorf("store: CountSessionsFiltered inspect schema: %w", err)
+		}
+	}
+	conditions, args := buildSessionListFilterWhereForSchema(f, hasMappingSet)
 
 	// COUNT(*) over the same JOIN as sqlAllSessions. We omit session_metrics columns
 	// because COUNT only needs the FK join for WHERE predicates that reference metric cols.

@@ -70,6 +70,18 @@
   fallback: parse
   reason: adapter_behind
   lane: stored-metadata
+- id: claude-adapter-5
+  harness: claude-code
+  kind: metadata-adapter
+  from: 4
+  to: 5
+  change_scope: metadata-only
+  input: stored-transcript
+  output_proof: [content-hash, metadata-context-digest]
+  precheck: adapter-context-equivalence
+  fallback: parse
+  reason: adapter_behind
+  lane: stored-metadata
 - id: claude-indexer-25
   harness: claude-code
   kind: transcript-indexer
@@ -87,6 +99,42 @@
   kind: transcript-indexer
   from: 25
   to: 26
+  change_scope: index-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
+- id: claude-indexer-27-managed
+  harness: claude-code
+  kind: transcript-indexer
+  from: 26
+  to: 27
+  change_scope: index-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
+- id: claude-indexer-28-managed
+  harness: claude-code
+  kind: transcript-indexer
+  from: 27
+  to: 28
+  change_scope: index-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
+- id: claude-indexer-29-managed
+  harness: claude-code
+  kind: transcript-indexer
+  from: 28
+  to: 29
   change_scope: index-only
   input: stored-transcript
   output_proof: []
@@ -135,7 +183,19 @@
   kind: metadata-adapter
   from: 4
   to: 5
-  change_scope: metadata-only
+  change_scope: content-shape
+  input: native-source
+  output_proof: [content-hash, metadata-context-digest]
+  precheck: adapter-context-equivalence
+  fallback: parse
+  reason: adapter_behind_native_only
+  lane: native
+- id: opencode-adapter-6-managed
+  harness: opencode
+  kind: metadata-adapter
+  from: 5
+  to: 6
+  change_scope: content-shape
   input: native-source
   output_proof: [content-hash, metadata-context-digest]
   precheck: adapter-context-equivalence
@@ -159,6 +219,30 @@
   kind: transcript-indexer
   from: 19
   to: 20
+  change_scope: index-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
+- id: opencode-indexer-21-managed
+  harness: opencode
+  kind: transcript-indexer
+  from: 20
+  to: 21
+  change_scope: index-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
+- id: opencode-indexer-22-managed
+  harness: opencode
+  kind: transcript-indexer
+  from: 21
+  to: 22
   change_scope: index-only
   input: stored-transcript
   output_proof: []
@@ -231,6 +315,30 @@
   kind: transcript-indexer
   from: 19
   to: 22
+  change_scope: index-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
+- id: codex-indexer-23
+  harness: codex
+  kind: transcript-indexer
+  from: 22
+  to: 23
+  change_scope: index-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
+- id: codex-indexer-24-managed
+  harness: codex
+  kind: transcript-indexer
+  from: 23
+  to: 24
   change_scope: index-only
   input: stored-transcript
   output_proof: []
@@ -459,6 +567,30 @@
   kind: store-schema
   from: 80
   to: 81
+  change_scope: store-shape
+  input: store-rows
+  output_proof: []
+  precheck: none
+  fallback: run-migrations
+  reason: none
+  lane: none
+
+- id: store-schema-82
+  kind: store-schema
+  from: 81
+  to: 82
+  change_scope: store-shape
+  input: store-rows
+  output_proof: []
+  precheck: none
+  fallback: run-migrations
+  reason: none
+  lane: none
+
+- id: store-schema-83
+  kind: store-schema
+  from: 82
+  to: 83
   change_scope: store-shape
   input: store-rows
   output_proof: []

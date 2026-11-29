@@ -1,7 +1,9 @@
 package ingest
 
 import (
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -29,6 +31,7 @@ type IndexProfiler struct {
 	sessions        []IndexProfileSession
 	stages          []IndexProfileStage
 	annotate        AnnotationProfileStats
+	annotateOutcome AnnotationSessionOutcomes
 	flushWaits      []time.Duration
 	activationSizes map[int]int
 	stagedPeak      int64
@@ -43,10 +46,12 @@ const (
 	// StageRefreshProof counts attempted equality proofs; Done is the number
 	// proven and Total is the number attempted.
 	StageRefreshProof Stage = "refresh_proof"
-	// StageRefreshValidate counts attempts in Total, not completed work in Done.
+	// StageRefreshValidate counts attempts in Total and proven results in Done.
 	StageRefreshValidate Stage = "refresh_validate"
 	// StageRefreshValidateUnsupported counts unsupported results in Total.
 	StageRefreshValidateUnsupported Stage = "refresh_validate_unsupported"
+	// StageRefreshReference (refresh_reference) is declared beside the
+	// reference step in managed_generation_reference.go.
 	// StageIndexLog covers index_log persistence after INDEX work completes.
 	StageIndexLog Stage = "INDEX LOG"
 	// StageAudit covers the final ingest_log write.
@@ -54,7 +59,7 @@ const (
 )
 
 // IndexProfileStageOrder is the display order for profile-only stage timings.
-var IndexProfileStageOrder = []Stage{
+var IndexProfileStageOrder = withReferenceRefusalStages([]Stage{
 	StageReconcile,
 	StageDiscover,
 	StagePrepare,
@@ -66,6 +71,8 @@ var IndexProfileStageOrder = []Stage{
 	StageRefreshProof,
 	StageRefreshValidate,
 	StageRefreshValidateUnsupported,
+	StageRefreshReference,
+	StageRefreshReferenceError,
 	StageIndex,
 	StageIndexLog,
 	StageCompute,
@@ -73,6 +80,17 @@ var IndexProfileStageOrder = []Stage{
 	StageCleanup,
 	StageReport,
 	StageAudit,
+})
+
+// withReferenceRefusalStages inserts, right after StageRefreshReference, one
+// stage per reference refusal reason, in AllReferenceRefusalReasons order.
+func withReferenceRefusalStages(order []Stage) []Stage {
+	at := slices.Index(order, StageRefreshReference) + 1
+	refused := make([]Stage, 0, len(AllReferenceRefusalReasons()))
+	for _, reason := range AllReferenceRefusalReasons() {
+		refused = append(refused, StageRefreshReferenceRefused(reason))
+	}
+	return slices.Insert(order, at, refused...)
 }
 
 // IndexProfileStage records elapsed time for one pipeline stage segment. Some
@@ -116,8 +134,8 @@ func (p *IndexProfiler) StageTotals() []IndexProfileStage {
 
 // FoldProfileStages folds stage segments into one row per stage, in profile
 // display order: durations, bytes and lane waits sum; Done and Total come from
-// the last segment except for refresh proof and validation, whose counts sum
-// across attempts.
+// the last segment except for the refresh stages, whose counts sum across
+// attempts.
 func FoldProfileStages(segments []IndexProfileStage) []IndexProfileStage {
 	position := make(map[Stage]int, len(segments))
 	var totals []IndexProfileStage
@@ -131,7 +149,7 @@ func FoldProfileStages(segments []IndexProfileStage) []IndexProfileStage {
 		totals[at].Duration += segment.Duration
 		totals[at].Bytes += segment.Bytes
 		totals[at].LaneWait += segment.LaneWait
-		if segment.Stage == StageRefreshProof || segment.Stage == StageRefreshValidate || segment.Stage == StageRefreshValidateUnsupported {
+		if segment.Stage.sumsAttempts() {
 			totals[at].Done += segment.Done
 			totals[at].Total += segment.Total
 		} else {
@@ -531,6 +549,72 @@ func (s AnnotationProfileStats) SortedAnnotationResults() []AnnotationProfileBre
 	return rows
 }
 
+// AnnotationSessionOutcome is the one terminal outcome an ANNOTATE candidate
+// session reaches. The outcomes are mutually exclusive: a session counts once,
+// however many annotation rows it produced, and a failure in an earlier phase
+// takes precedence over a later one.
+type AnnotationSessionOutcome int
+
+const (
+	// AnnotationSessionAnnotated: classification completed and every prepared
+	// write persisted. A session whose classifiers produced no rows counts here.
+	AnnotationSessionAnnotated AnnotationSessionOutcome = iota + 1
+	// AnnotationSessionSkipped: the stored run state proved the session's
+	// annotations current, so no classifier ran.
+	AnnotationSessionSkipped
+	// AnnotationSessionPreparationFailed: loading inputs, classification or
+	// preparing a write failed for this session. A classifier without the
+	// buffered prepare/flush split reports one error for the whole session; it
+	// counts here.
+	AnnotationSessionPreparationFailed
+	// AnnotationSessionPersistenceFailed: preparation succeeded but the flush
+	// of the session's writes or run state failed.
+	AnnotationSessionPersistenceFailed
+)
+
+// AnnotationSessionOutcomes counts ANNOTATE candidate sessions by terminal
+// outcome. It holds counts only, never session identifiers.
+//
+// Candidates is every session handed to the classifier. A candidate the run
+// never finished, because the run was cancelled before its attempt started or
+// while it ran, has no terminal outcome and is reported by Unfinished; an
+// attempt that fails after cancellation is unfinished, not failed.
+type AnnotationSessionOutcomes struct {
+	Candidates        int
+	Annotated         int
+	Skipped           int
+	PreparationFailed int
+	PersistenceFailed int
+}
+
+// Finished is the number of candidates with a terminal outcome.
+func (o AnnotationSessionOutcomes) Finished() int {
+	return o.Annotated + o.Skipped + o.PreparationFailed + o.PersistenceFailed
+}
+
+// Unfinished is the number of candidates without a terminal outcome.
+func (o AnnotationSessionOutcomes) Unfinished() int {
+	return max(0, o.Candidates-o.Finished())
+}
+
+// Any reports whether any session reached the ANNOTATE stage.
+func (o AnnotationSessionOutcomes) Any() bool {
+	return o.Candidates != 0 || o.Finished() != 0
+}
+
+func (o *AnnotationSessionOutcomes) add(outcome AnnotationSessionOutcome) {
+	switch outcome {
+	case AnnotationSessionAnnotated:
+		o.Annotated++
+	case AnnotationSessionSkipped:
+		o.Skipped++
+	case AnnotationSessionPreparationFailed:
+		o.PreparationFailed++
+	case AnnotationSessionPersistenceFailed:
+		o.PersistenceFailed++
+	}
+}
+
 // IndexProfileBatch records aggregate work for one INDEX batch.
 type IndexProfileBatch struct {
 	Source          string
@@ -567,15 +651,17 @@ func (s IndexProfileSession) TotalDuration() time.Duration {
 
 // IndexProfileSnapshot is a stable copy of profiler data.
 type IndexProfileSnapshot struct {
-	Batches         []IndexProfileBatch
-	SlowSessions    []IndexProfileSession
-	Stages          []IndexProfileStage
-	Annotation      AnnotationProfileStats
-	FlushWaitCount  int
-	FlushWaitP50    time.Duration
-	FlushWaitMax    time.Duration
-	ActivationSizes map[int]int
-	StagedPeakBytes int64
+	Batches      []IndexProfileBatch
+	SlowSessions []IndexProfileSession
+	Stages       []IndexProfileStage
+	Annotation   AnnotationProfileStats
+	// AnnotationSessions counts ANNOTATE candidates by terminal outcome.
+	AnnotationSessions AnnotationSessionOutcomes
+	FlushWaitCount     int
+	FlushWaitP50       time.Duration
+	FlushWaitMax       time.Duration
+	ActivationSizes    map[int]int
+	StagedPeakBytes    int64
 }
 
 // RecordFlushWait records time actually spent waiting on a partial drain batch.
@@ -646,6 +732,29 @@ func (p *IndexProfiler) RecordAnnotation(stats AnnotationProfileStats) {
 	p.annotate.Add(stats)
 }
 
+// RecordAnnotationCandidates adds sessions handed to the ANNOTATE classifier.
+func (p *IndexProfiler) RecordAnnotationCandidates(count int) {
+	if p == nil || count <= 0 {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.observations++
+	p.annotateOutcome.Candidates += count
+}
+
+// RecordAnnotationOutcome records the one terminal outcome of an ANNOTATE
+// candidate session. It is per session, never per entry.
+func (p *IndexProfiler) RecordAnnotationOutcome(outcome AnnotationSessionOutcome) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.observations++
+	p.annotateOutcome.add(outcome)
+}
+
 // Snapshot returns all batch observations and the slowest sessions by total time.
 func (p *IndexProfiler) Snapshot() IndexProfileSnapshot {
 	if p == nil {
@@ -675,7 +784,7 @@ func (p *IndexProfiler) Snapshot() IndexProfileSnapshot {
 		return waits[i] < waits[j]
 	})
 	result := IndexProfileSnapshot{Batches: batches, SlowSessions: sessions, Stages: stages, Annotation: annotate,
-		FlushWaitCount: len(waits), StagedPeakBytes: p.stagedPeak, ActivationSizes: make(map[int]int, len(p.activationSizes))}
+		AnnotationSessions: p.annotateOutcome, FlushWaitCount: len(waits), StagedPeakBytes: p.stagedPeak, ActivationSizes: make(map[int]int, len(p.activationSizes))}
 	if len(waits) > 0 {
 		result.FlushWaitP50 = waits[(len(waits)-1)/2]
 		result.FlushWaitMax = waits[len(waits)-1]
@@ -684,4 +793,15 @@ func (p *IndexProfiler) Snapshot() IndexProfileSnapshot {
 		result.ActivationSizes[size] = count
 	}
 	return result
+}
+
+// sumsAttempts reports whether a stage records one segment per attempt, so
+// its Done and Total sum across segments: the refresh proof, validation and
+// reference stages.
+func (s Stage) sumsAttempts() bool {
+	switch s {
+	case StageRefreshProof, StageRefreshValidate, StageRefreshValidateUnsupported, StageRefreshReference, StageRefreshReferenceError:
+		return true
+	}
+	return strings.HasPrefix(string(s), stageRefreshReferenceRefusedPrefix)
 }

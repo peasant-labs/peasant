@@ -37,6 +37,7 @@ jobs:
       actions: read
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      gomod: ${{ steps.diff.outputs.gomod }}
       release: ${{ steps.entry.outputs.release }}
       release_candidate: ${{ steps.entry.outputs.candidate }}
       release_only: ${{ steps.inherit.outputs.release_only || 'false' }}
@@ -91,7 +92,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: peasant-labs/infra
-          ref: 7d2a604afe5b50a3dcc20df06f02e85c2a0d4027
+          ref: db8f1938e9a67a40914c2ab0a232ebc2243adaac
           path: infra-tool
           sparse-checkout: tools/release
           persist-credentials: false
@@ -191,18 +192,25 @@ jobs:
           set -euo pipefail
           if [ "$EVENT" = workflow_dispatch ] || [ "$RELEASE" = true ] || [ -z "$BASE" ] || [[ "$BASE" =~ ^0+$ ]]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "gomod=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git fetch --no-tags origin "$BASE" "$HEAD"
           code=false
+          gomod=false
           git diff --name-only -z "$BASE" "$HEAD" > "$RUNNER_TEMP/changed-paths"
           while IFS= read -r -d '' file; do
             case "$file" in
-              *.go|*/testdata/*|go.mod|go.sum|third_party/zombiezen-sqlite/*|internal/sqliteforkaudit/*|scripts/vet-go.sh|scripts/check-module-install/*|scripts/release-group-entry|Makefile|sgconfig.yml|.unstring.yaml|.unstring-baseline.yaml|ast-grep/*|internal/tui/gates/astrules/*|flake.nix|flake.lock|.gitignore|web/*|.github/workflows/*|.github/release-queue.policy.yml|.github/release-intent.yaml|.goreleaser.yml|scripts/install-goreleaser|scripts/goreleaser-v2.17.1-homebrew.patch|scripts/update-nix-vendor-hash.sh|scripts/gen-third-party-notices.sh|scripts/check-dep-licenses.sh|THIRD_PARTY_NOTICES|scripts/release-e2e/*)
+              go.mod|go.sum|flake.nix)
+                code=true
+                gomod=true
+                ;;
+              *.go|*/testdata/*|third_party/zombiezen-sqlite/*|internal/sqliteforkaudit/*|scripts/vet-go.sh|scripts/check-module-install/*|scripts/release-group-entry|Makefile|sgconfig.yml|.unstring.yaml|.unstring-baseline.yaml|ast-grep/*|internal/tui/gates/astrules/*|flake.lock|.gitignore|web/*|.github/workflows/*|.github/release-queue.policy.yml|.github/release-intent.yaml|.goreleaser.yml|scripts/install-goreleaser|scripts/goreleaser-v2.17.1-homebrew.patch|scripts/update-nix-vendor-hash.sh|scripts/gen-third-party-notices.sh|scripts/check-dep-licenses.sh|THIRD_PARTY_NOTICES|scripts/release-e2e/*)
                 code=true ;;
             esac
           done < "$RUNNER_TEMP/changed-paths"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "gomod=$gomod" >> "$GITHUB_OUTPUT"
 
   release-content:
     needs: changes
@@ -220,7 +228,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: peasant-labs/infra
-          ref: 7d2a604afe5b50a3dcc20df06f02e85c2a0d4027
+          ref: db8f1938e9a67a40914c2ab0a232ebc2243adaac
           path: infra-tool
           sparse-checkout: tools/release
           persist-credentials: false
@@ -253,7 +261,7 @@ jobs:
           persist-credentials: false
       - uses: DeterminateSystems/nix-installer-action@33c9ab3ef95cd57c164d9d6eb1f9a46338538d41
       - name: Check vendor hash
-        continue-on-error: ${{ needs.changes.outputs.release != 'true' }}
+        continue-on-error: ${{ needs.changes.outputs.release != 'true' && needs.changes.outputs.gomod != 'true' }}
         run: |
           set -euo pipefail
           make nix-vendor-hash
@@ -966,6 +974,42 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  # The transcript-position mutation gate refuses to run when a manifest anchor
+  # no longer occurs exactly once in SessionDetailV2.tsx, so running it on every
+  # web change catches a stale anchor in the PR that moves the code.
+  web-transcript-position-mutations:
+    name: web transcript-position mutations
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.inherit != 'true'
+    needs: [changes, determine-runner, web-pnpm-build]
+    permissions:
+      contents: read
+    runs-on: ${{ fromJson(needs.determine-runner.outputs.runner) }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          package_json_file: web/package.json
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install web dependencies
+        run: pnpm --dir web install --frozen-lockfile
+
+      - name: Run every transcript-position mutation
+        run: pnpm --dir web run test:transcript-position:mutations
+
   # Mounted Home on the exact binary the web job built. The official Playwright
   # image carries Chromium and its system libraries, so this job installs no
   # operating-system packages and downloads no browser: a package mirror
@@ -1099,7 +1143,7 @@ jobs:
   # always traces back to a run where make check ran.
   merge-gate:
     name: merge-gate
-    needs: [changes, determine-runner, post-merge-evidence, check, check-arm64, harvester-version-guard, cgo0, third-party-notices, web-lockfiles-in-sync, web-pnpm-build, home-phone-gate, windows, release-content, vendor-hash, schema-parity, e2e, release-validate]
+    needs: [changes, determine-runner, post-merge-evidence, check, check-arm64, harvester-version-guard, cgo0, third-party-notices, web-lockfiles-in-sync, web-pnpm-build, web-transcript-position-mutations, home-phone-gate, windows, release-content, vendor-hash, schema-parity, e2e, release-validate]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1116,7 +1160,7 @@ jobs:
           RELEASE_ONLY: ${{ needs.changes.outputs.release_only }}
           INHERIT: ${{ needs.changes.outputs.inherit }}
           POST_MERGE_SKIP: ${{ needs.post-merge-evidence.outputs.skip }}
-          INHERITED_JOBS: check harvester-version-guard third-party-notices web-lockfiles-in-sync web-pnpm-build home-phone-gate windows schema-parity
+          INHERITED_JOBS: check harvester-version-guard third-party-notices web-lockfiles-in-sync web-pnpm-build web-transcript-position-mutations home-phone-gate windows schema-parity
           RELEASE_JOBS: release-content vendor-hash check-arm64 cgo0 e2e release-validate
         run: |
           set -euo pipefail

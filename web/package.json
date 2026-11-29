@@ -14,7 +14,7 @@
     "lint": "node scripts/assert-unstring-eslint-enabled.mjs && node scripts/assert-directive-prologue.mjs && eslint src --quiet",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:journey:support": "node --test scripts/journey/lifecycle.test.mjs scripts/journey/server-sandbox.test.mjs scripts/journey/provenance.test.mjs scripts/journey/selection.test.mjs scripts/journey/compiled-mutation.test.mjs scripts/journey/kickstart-journey.test.mjs",
+    "test:journey:support": "node --test scripts/journey/lifecycle.test.mjs scripts/journey/server-sandbox.test.mjs scripts/journey/seed-transcript-store.test.mjs scripts/journey/provenance.test.mjs scripts/journey/selection.test.mjs scripts/journey/compiled-mutation.test.mjs scripts/journey/kickstart-journey.test.mjs scripts/journey/determinism.test.mjs",
     "journey:kickstart": "node scripts/journey/run-kickstart.mjs",
     "test:journey:fixture": "node scripts/journey/run-fixture-tests.mjs",
     "test:journey:api": "vitest run --config vitest.journey-api.config.mjs",
@@ -48,9 +48,10 @@
     "test:directive-guard": "node scripts/test-directive-prologue.mjs"
   },
   "dependencies": {
-    "@peasant-labs/fairtrade": "0.0.71",
-    "@peasant-labs/schema": "0.58.1",
+    "@peasant-labs/fairtrade": "0.5.0",
+    "@peasant-labs/schema": "0.65.0",
     "@xyflow/react": "^12.10.1",
+    "@zumer/snapdom": "3.8.3",
     "clsx": "^2.1.1",
     "diff": "^9.0.0",
     "lucide-react": "^0.575.0",
@@ -75,14 +76,14 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.0.0",
+    "eslint": "9.39.1",
+    "eslint-plugin-unstring": "0.4.0",
     "jsdom": "^26.0.0",
     "puppeteer-core": "^25.2.1",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.7.0",
-    "vitest": "^2.0.0",
-    "yaml": "2.9.0",
-    "eslint": "9.39.1",
     "typescript-eslint": "8.46.4",
-    "eslint-plugin-unstring": "0.3.0"
+    "vitest": "^2.0.0",
+    "yaml": "2.9.0"
   }
 }

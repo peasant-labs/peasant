@@ -37,6 +37,7 @@ type claudeProducerEntry struct {
 	ToolCallIDFromIndex int    `yaml:"toolCallIDFromIndex"`
 	ToolCallIDLiteral   string `yaml:"toolCallIDLiteral"`
 	ExtraContains       string `yaml:"extraContains"`
+	ExtraNotContains    string `yaml:"extraNotContains"`
 	RawByteLength       int    `yaml:"rawByteLength"`
 	// RawByteLengthOfLine requires the source size of that 1-based transcript
 	// line, so the expectation is measured from the fixture's own bytes.
@@ -80,6 +81,9 @@ type claudeProducerCase struct {
 	RecordedContextFrom string `yaml:"recordedContextFrom"`
 	// RecordedStartedBy carries a recorded started_by proof naming it.
 	RecordedStartedBy string `yaml:"recordedStartedBy"`
+	// RecordedRelationships appends further recorded relationships, stated
+	// field by field.
+	RecordedRelationships []claudeRecordedRelationship `yaml:"recordedRelationships"`
 	// RecordedContentHash binds the recorded relationship to the transcript
 	// bytes, as a stored artifact does.
 	RecordedContentHash bool `yaml:"recordedContentHash"`
@@ -113,6 +117,16 @@ type claudeProducerCase struct {
 	Keys                   []string              `yaml:"keys"`
 	AcceptKeys             []string              `yaml:"acceptKeys"`
 	Entries                []claudeProducerEntry `yaml:"entries"`
+}
+
+// claudeRecordedRelationship is one recorded relationship a fixture row adds
+// to the recorded metadata.
+type claudeRecordedRelationship struct {
+	Kind        string `yaml:"kind"`
+	TargetState string `yaml:"targetState"`
+	Target      string `yaml:"target"`
+	Evidence    string `yaml:"evidence"`
+	AnchorKind  string `yaml:"anchorKind"`
 }
 
 type claudeProducerDocument struct {
@@ -153,8 +167,21 @@ func TestClaudeProducerFixture(t *testing.T) {
 	}
 }
 
-func runClaudeProducerCase(t *testing.T, row claudeProducerCase) {
+// claudeProducerInput builds the production Claude indexer and the builder
+// input one producer row describes, over a counting in-memory filesystem that
+// holds the row's structural sibling proofs.
+func claudeProducerInput(t *testing.T, row claudeProducerCase) (*ingest.ClaudeIndexer, ingest.GenerationBuildInput, *testutil.CountingFS, string, string) {
 	t.Helper()
+	if strings.Contains(row.Transcript, "{{OVERSIZED_PRESERVED_MESSAGES}}") {
+		ids := make([]string, 7000)
+		for i := range ids {
+			ids[i] = fmt.Sprintf(`"msg-%05d-00000000-0000-4000-8000-000000000000"`, i)
+		}
+		row.Transcript = strings.ReplaceAll(row.Transcript, "{{OVERSIZED_PRESERVED_MESSAGES}}", strings.Join(ids, ","))
+	}
+	if strings.Contains(row.Transcript, "{{OVERSIZED_CONTROL_PADDING}}") {
+		row.Transcript = strings.ReplaceAll(row.Transcript, "{{OVERSIZED_CONTROL_PADDING}}", strings.Repeat("A", 300*1024))
+	}
 	sessionID := row.RecordedSessionID
 	if sessionID == "" {
 		sessionID = testutil.TestSessionUUID
@@ -223,6 +250,25 @@ func runClaudeProducerCase(t *testing.T, row claudeProducerCase) {
 		})
 	}
 
+	for _, recorded := range row.RecordedRelationships {
+		relationship := schema.SessionRelationship{
+			Kind:        schema.SessionRelationshipKind(recorded.Kind),
+			TargetState: schema.RelationshipTargetState(recorded.TargetState),
+			Evidence:    schema.EvidenceKind(recorded.Evidence),
+		}
+		if recorded.Target != "" {
+			target, err := ingest.NewSessionID(recorded.Target)
+			if err != nil {
+				t.Fatalf("recorded relationship target %q: %v", recorded.Target, err)
+			}
+			relationship.TargetLocalID = &target
+		}
+		if recorded.AnchorKind != "" {
+			relationship.Anchor = &schema.PublicSourceAnchor{Kind: schema.PublicSourceAnchorKind(recorded.AnchorKind)}
+		}
+		metadata.Relationships = append(metadata.Relationships, relationship)
+	}
+
 	idx := ingest.NewClaudeIndexer(mfs,
 		ingest.WithClaudeFullDepth(true),
 		ingest.WithClaudeFullContent(true),
@@ -232,7 +278,7 @@ func runClaudeProducerCase(t *testing.T, row claudeProducerCase) {
 	if err != nil {
 		t.Fatalf("fixture session id: %v", err)
 	}
-	candidate, err := idx.BuildGeneration(t.Context(), ingest.GenerationBuildInput{
+	return idx, ingest.GenerationBuildInput{
 		Session: ingest.DiscoveredSession{
 			SessionID:      sessionIDValue,
 			Harness:        ingest.HarnessClaudeCode,
@@ -243,7 +289,13 @@ func runClaudeProducerCase(t *testing.T, row claudeProducerCase) {
 		GenerationID:       "gen-fixture-" + row.Name,
 		RecordedMetadata:   metadata,
 		CapturedTranscript: []byte(row.Transcript),
-	})
+	}, mfs, sessionID, sourcePath
+}
+
+func runClaudeProducerCase(t *testing.T, row claudeProducerCase) {
+	t.Helper()
+	idx, input, mfs, sessionID, sourcePath := claudeProducerInput(t, row)
+	candidate, err := idx.BuildGeneration(t.Context(), input)
 	if got := mfs.Count(testutil.FSOpReadFile, sourcePath); got != 0 {
 		t.Fatalf("provider-source reads of %q = %d, want 0: the ordinary branch proves the candidate from the captured bytes", sourcePath, got)
 	}
@@ -458,6 +510,11 @@ func assertClaudeProducerEntries(t *testing.T, row claudeProducerCase, entries [
 		if want.ExtraContains != "" {
 			if entry.Extra == nil || !strings.Contains(*entry.Extra, want.ExtraContains) {
 				t.Errorf("%s extra = %v, want it to contain %q", where, entry.Extra, want.ExtraContains)
+			}
+		}
+		if want.ExtraNotContains != "" {
+			if entry.Extra != nil && strings.Contains(*entry.Extra, want.ExtraNotContains) {
+				t.Errorf("%s extra = %v, want it not to contain %q", where, *entry.Extra, want.ExtraNotContains)
 			}
 		}
 		if want.RawByteLength > 0 {

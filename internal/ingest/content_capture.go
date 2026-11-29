@@ -105,6 +105,7 @@ func codexStrictEventMsgKinds() []string {
 		codexEventPatchApplyEnd,
 		codexEventThreadSettingsApplied,
 		codexEventWebSearchEnd,
+		codexEventContextCompacted,
 	}
 }
 
@@ -301,7 +302,7 @@ func captureContentOmitted(meta *UnifiedMetadata) bool {
 		return false
 	}
 	for _, diagnostic := range meta.Diagnostics.Warnings {
-		if diagnostic.ErrorType == "record_too_large" || diagnostic.ErrorType == string(OpenCodeUnknownPartType) || diagnostic.ErrorType == string(OpenCodeGraphOrphanPartDropped) {
+		if diagnostic.ErrorType == "record_too_large" || diagnostic.ErrorType == string(OpenCodeUnknownPartType) || diagnostic.ErrorType == string(OpenCodeMalformedPartRow) || diagnostic.ErrorType == string(OpenCodeGraphOrphanPartDropped) {
 			return true
 		}
 	}
@@ -605,7 +606,7 @@ func (idx *CodexIndexer) IndexTranscriptBytesForCapture(ctx context.Context, s D
 				return nil, &UnrepresentedRecordError{Harness: HarnessCodex, Kind: event.Type}
 			}
 			switch event.Type {
-			case "token_count", "task_started", "task_complete", "turn_aborted":
+			case "token_count", "task_started", "task_complete", "turn_aborted", codexEventContextCompacted:
 				return &IgnoredSourceRecord{Kind: event.Type, Reason: IgnoredRecordControl}, nil
 			case "user_message", "agent_message", "agent_reasoning":
 				text := firstNonEmpty(event.Message, event.Text)

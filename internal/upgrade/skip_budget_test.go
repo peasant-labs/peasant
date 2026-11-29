@@ -14,14 +14,15 @@ import (
 var skipBudgetFixture []byte
 
 // TestValidateMeasuredRatios exercises the measured-budget validator on
-// ratios and malformed costs: a missing cost, a zero avoided cost, a negative
-// cost, NaN and infinity are all refused.
+// ratios, malformed costs and spreads: a missing cost, a zero avoided cost, a
+// negative cost, NaN, infinity, a spread that does not bracket its median and
+// a worst case that does not beat the avoided work are all refused.
 func TestValidateMeasuredRatios(t *testing.T) {
 	var fixture struct {
 		Cases []struct {
-			Name                   string `yaml:"name"`
-			Proof, Settle, Avoided *float64
-			Valid                  bool `yaml:"valid"`
+			Name       string `yaml:"name"`
+			SkipBudget `yaml:",inline"`
+			Valid      bool `yaml:"valid"`
 		} `yaml:"cases"`
 	}
 	if err := yaml.Unmarshal(skipBudgetFixture, &fixture); err != nil {
@@ -29,7 +30,8 @@ func TestValidateMeasuredRatios(t *testing.T) {
 	}
 	for _, c := range fixture.Cases {
 		t.Run(c.Name, func(t *testing.T) {
-			b := SkipBudget{Proof: c.Proof, Settle: c.Settle, Avoided: c.Avoided, Provenance: BudgetProvenance{Head: "head", Base: "base", Command: "command", Date: "date", Samples: 5}}
+			b := c.SkipBudget
+			b.Provenance = BudgetProvenance{Head: "head", Base: "base", Command: "command", Date: "date", Samples: 5}
 			if got := b.ValidateMeasured() == nil; got != c.Valid {
 				t.Fatalf("valid = %v; want %v", got, c.Valid)
 			}
@@ -187,5 +189,47 @@ func TestSkipBudgetRowsNameTheirMeasurement(t *testing.T) {
 	}
 	if required && len(fixture.Budgets) > 1 && len(ratios) == 1 {
 		t.Fatalf("every budget row has the same ratio %v; record each row from its own case report", ratios)
+	}
+}
+
+// TestSkipDispositionsAreOneClosedSet requires the disposition constructor to
+// accept exactly the fixture's dispositions, which every planned skip path
+// draws from, and to refuse the fixture's unknown values.
+func TestSkipDispositionsAreOneClosedSet(t *testing.T) {
+	var fixture struct {
+		Dispositions        []string `yaml:"dispositions"`
+		UnknownDispositions []string `yaml:"unknownDispositions"`
+	}
+	if err := yaml.Unmarshal(skipBudgetFixture, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if len(fixture.Dispositions) == 0 || len(fixture.UnknownDispositions) == 0 {
+		t.Fatal("the fixture names no dispositions or no unknown dispositions")
+	}
+	var all []string
+	for _, d := range AllSkipDispositions {
+		all = append(all, string(d))
+	}
+	if !slices.Equal(all, fixture.Dispositions) {
+		t.Fatalf("AllSkipDispositions = %q, want exactly %q", all, fixture.Dispositions)
+	}
+	for _, raw := range fixture.Dispositions {
+		if got, err := NewSkipDisposition(raw); err != nil || string(got) != raw {
+			t.Errorf("NewSkipDisposition(%q) = %q, %v; want it accepted", raw, got, err)
+		}
+	}
+	for _, raw := range fixture.UnknownDispositions {
+		if _, err := NewSkipDisposition(raw); err == nil {
+			t.Errorf("NewSkipDisposition(%q) accepted an unknown disposition", raw)
+		}
+	}
+	paths, err := PlannedSkipPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range paths {
+		if _, err := NewSkipDisposition(string(path.Disposition)); err != nil {
+			t.Errorf("planned skip path %+v: %v", path, err)
+		}
 	}
 }

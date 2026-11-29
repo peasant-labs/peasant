@@ -1176,6 +1176,7 @@ const (
 	codexNativeEventPatchApplyEnd    codexNativeEventType = codexEventPatchApplyEnd
 	codexNativeEventSettingsApplied  codexNativeEventType = codexEventThreadSettingsApplied
 	codexNativeEventWebSearchEnd     codexNativeEventType = codexEventWebSearchEnd
+	codexNativeEventContextCompacted codexNativeEventType = codexEventContextCompacted
 )
 
 // codexNativeEventHandler is one arm of the native event_msg dispatch: the
@@ -1205,6 +1206,7 @@ var codexNativeEventDispatch = map[codexNativeEventType]codexNativeEventHandler{
 	codexNativeEventPatchApplyEnd:    (*codexReplayState).replayControlEvent,
 	codexNativeEventSettingsApplied:  (*codexReplayState).replayControlEvent,
 	codexNativeEventWebSearchEnd:     (*codexReplayState).replayControlEvent,
+	codexNativeEventContextCompacted: (*codexReplayState).replayMirroredEvent,
 }
 
 // codexNativeOnlyEventTypes are the declared native event types the
@@ -1519,9 +1521,6 @@ func (state *codexReplayState) replayCompaction(threadID string, segment codexDe
 			Message:     "the replacement-history and its metadata arrays cannot be paired; no positional pairing was invented and the reconstruction is incomplete",
 			Remediation: "Repair the native checkpoint metadata and rerun; the existing active generation is retained and the checkpoint summary is not paired.",
 		})
-	}
-	if payload.Summary == nil || *payload.Summary == "" {
-		return nil
 	}
 	index, _, err := state.emitNode(threadID, segment, record, ownership, "compacted_summary", "system", "", "", "")
 	if err != nil {

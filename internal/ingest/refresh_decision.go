@@ -204,6 +204,10 @@ type refreshEvidence struct {
 	// LatestAttemptSettled reports a latest attempt that already consumed the
 	// current pair under this build's targets.
 	LatestAttemptSettled bool
+	// RepresentationUpgraded reports that discovery selected a newer canonical
+	// representation (such as OpenCode current SQLite) than the stored capture
+	// origin records.
+	RepresentationUpgraded bool
 }
 
 // RefreshEvidence is the evidence consumed by the canonical refresh decision.
@@ -241,7 +245,7 @@ func decideRefresh(in refreshEvidence) (decision RefreshDecision) {
 		return RefreshDecision{Reason: RefreshReasonNew, Lane: RefreshLaneNative}
 	case in.PairMissing:
 		return RefreshDecision{Reason: RefreshReasonPairMissing, Lane: RefreshLaneNative}
-	case in.SourceChanged, in.StructuralMismatch:
+	case in.SourceChanged, in.StructuralMismatch, in.RepresentationUpgraded:
 		return RefreshDecision{Reason: RefreshReasonSourceChanged, Lane: RefreshLaneNative}
 	case in.SourceClockMoved:
 		return RefreshDecision{Reason: RefreshReasonSourceCompare, Lane: RefreshLaneNative}
@@ -254,13 +258,15 @@ func decideRefresh(in refreshEvidence) (decision RefreshDecision) {
 	case in.PublicationCaptureMissing:
 		return RefreshDecision{Reason: RefreshReasonPublicationCaptureMissing, Lane: RefreshLaneNative}
 	case in.AdapterVersion < in.AdapterTarget:
-		if !in.AdapterCanExtract {
-			return RefreshDecision{Reason: RefreshReasonAdapterBehindNativeOnly, Lane: RefreshLaneNative}
-		}
-		if in.AdapterUndeclared {
-			// The stored lane's skip rests on the adapter's declaration. Without
-			// it the full step runs, on the path a native-only adapter takes.
-			return RefreshDecision{Reason: RefreshReasonAdapterBehindNativeOnly, Lane: RefreshLaneNative, AdapterUndeclared: true}
+		if !in.AdapterCanExtract || in.AdapterUndeclared {
+			// A native-only adapter or an undeclared adapter runs the full
+			// native capture step; preserve AdapterUndeclared so downstream
+			// skip gates know whether the change scope was declared.
+			return RefreshDecision{
+				Reason:            RefreshReasonAdapterBehindNativeOnly,
+				Lane:              RefreshLaneNative,
+				AdapterUndeclared: in.AdapterUndeclared,
+			}
 		}
 		if !in.AdapterStampPresent {
 			return RefreshDecision{Reason: RefreshReasonAdapterStampAbsent, Lane: RefreshLaneStoredMetadata}
@@ -368,8 +374,12 @@ func (p *Pipeline) adapterDeclaresChangeScope(harness Harness) bool {
 // adapter declares. Every site that decides an adapter refresh calls it, so
 // none can leave the declaration at its zero value.
 func (p *Pipeline) withAdapterEvidence(in refreshEvidence, harness Harness, version int, present bool) refreshEvidence {
+	return p.withAdapterEvidenceForTarget(in, harness, version, present, p.versionTargets()[harness].AdapterVersion)
+}
+
+func (p *Pipeline) withAdapterEvidenceForTarget(in refreshEvidence, harness Harness, version int, present bool, adapterTarget int) refreshEvidence {
 	in.AdapterVersion = version
-	in.AdapterTarget = p.versionTargets()[harness].AdapterVersion
+	in.AdapterTarget = adapterTarget
 	in.AdapterStampPresent = present
 	in.AdapterCanExtract = p.adapterSupportsStoredExtraction(harness)
 	in.AdapterUndeclared = !p.adapterDeclaresChangeScope(harness)
@@ -413,6 +423,7 @@ func (p *Pipeline) refreshEvidenceForClassification(session DiscoveredSession, c
 	in.StoredRow = loc.IngestedMs != nil
 	in.PermanentRefusal = permanentCaptureRefusal(loc.ContentFailureCode)
 	in.IndexProofPresent = loc.IndexedInputHash != nil
+	in.RepresentationUpgraded = openCodeRepresentationUpgraded(session, loc)
 	in.SourceUnproven = captured == nil && loc.SourceEvidenceSupported && loc.IndexerVersion > 0 && loc.IndexedInputHash == nil
 	in.PublicationUnbound = loc.CaptureRevision > 0 && !loc.PublicationBound &&
 		!metadataNeedsNativeRefresh(loc.SchemaVersion)
@@ -450,11 +461,22 @@ func (p *Pipeline) refreshEvidenceForClassification(session DiscoveredSession, c
 	return in, true
 }
 
+// openCodeRepresentationUpgraded reports whether discovery selected OpenCode's
+// current SQLite representation for a stored session whose recorded capture
+// origin is not yet current SQLite.
+func openCodeRepresentationUpgraded(session DiscoveredSession, loc SessionLocation) bool {
+	return session.Harness == HarnessOpenCode &&
+		session.TranscriptOrigin == TranscriptOriginOpenCodeCurrentSQLite &&
+		loc.TranscriptOrigin != TranscriptOriginOpenCodeCurrentSQLite
+}
+
 // refreshEvidenceForLocation fills the facts held by the stored row itself.
 func (p *Pipeline) refreshEvidenceForLocation(session DiscoveredSession, loc SessionLocation, metadata *UnifiedMetadata) refreshEvidence {
-	target := p.versionTargets()[session.Harness]
+	storedSession := session
+	storedSession.TranscriptOrigin = loc.TranscriptOrigin
+	target := p.sessionVersionTarget(storedSession)
 	version, present := storedAdapterEvidence(loc, true, metadata)
-	return p.withAdapterEvidence(refreshEvidence{
+	return p.withAdapterEvidenceForTarget(refreshEvidence{
 		StoredRow:             loc.IngestedMs != nil,
 		Forced:                p.config.Force,
 		MetadataSchemaOld:     metadataNeedsNativeRefresh(loc.SchemaVersion),
@@ -465,7 +487,7 @@ func (p *Pipeline) refreshEvidenceForLocation(session DiscoveredSession, loc Ses
 		IndexerTarget:     target.IndexerVersion,
 		IndexProofPresent: loc.IndexedInputHash != nil,
 		PermanentRefusal:  permanentCaptureRefusal(loc.ContentFailureCode),
-	}, session.Harness, version, present)
+	}, session.Harness, version, present, target.AdapterVersion)
 }
 
 // storedMetadataForDecision reads the saved metadata half of the pair without
