@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"errors"
 	"os"
 	"os/exec"
@@ -447,6 +448,9 @@ func TestServiceStatus(t *testing.T) {
 	}
 }
 
+//go:embed testdata/service_source_flags.yaml
+var serviceSourceFlagsYAML []byte
+
 type serviceSourceFlagCase struct {
 	Name          string   `yaml:"name"`
 	Args          []string `yaml:"args"`
@@ -458,14 +462,10 @@ type serviceSourceFlagCase struct {
 // for each --source-harness/--source-path combination, and the refusals.
 func TestServiceInstallSourceFlags(t *testing.T) {
 	t.Parallel()
-	data, err := os.ReadFile("testdata/service_source_flags.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var f struct {
 		Cases []serviceSourceFlagCase `yaml:"cases"`
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec := yaml.NewDecoder(bytes.NewReader(serviceSourceFlagsYAML))
 	dec.KnownFields(true)
 	if err := dec.Decode(&f); err != nil {
 		t.Fatal(err)
