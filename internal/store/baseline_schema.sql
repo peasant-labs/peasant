@@ -611,7 +611,7 @@ CREATE TABLE session_commits (
     message      TEXT,
     commit_time  INTEGER,
     author_time  INTEGER,
-    created_at   INTEGER NOT NULL DEFAULT (unixepoch('now') * 1000),
+    created_at   INTEGER NOT NULL DEFAULT (unixepoch('now') * 1000), repository TEXT,
     PRIMARY KEY (session_id, commit_hash)
 ) STRICT;
 
@@ -814,7 +814,7 @@ CREATE TABLE session_generation_commits (
   author_name TEXT NOT NULL,
   author_email TEXT NOT NULL,
   commit_time INTEGER NOT NULL,
-  author_time INTEGER NOT NULL,
+  author_time INTEGER NOT NULL, repository TEXT,
   PRIMARY KEY (session_id, generation_id, ordinal),
   FOREIGN KEY (session_id, generation_id) REFERENCES session_generations(session_id, generation_id) ON DELETE CASCADE
 ) STRICT;
@@ -2314,4 +2314,4 @@ DELETE FROM "session_search_fts_data";
 INSERT INTO "session_search_fts_data" ("id", "block") VALUES (1, X'000000000000');
 INSERT INTO "session_search_fts_data" ("id", "block") VALUES (10, X'00000000000000');
 
-PRAGMA user_version = 82;
+PRAGMA user_version = 83;

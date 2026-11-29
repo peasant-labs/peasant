@@ -76,6 +76,10 @@ type GenerationCommit struct {
 	AuthorEmail string
 	CommitTime  int64
 	AuthorTime  int64
+	// Repository is the canonical repository the commit belongs to (remote URL
+	// or owner/name, as ingest defines remote identity). Empty means the
+	// commit belongs to the session's own git_remote.
+	Repository string
 }
 
 // GenerationAssociation is one session_generation_associations row, in
@@ -330,6 +334,7 @@ func serializeMetadata(gen GenerationRecord, children GenerationChildren, stats 
 			Hash: commit.Hash, Message: commit.Message,
 			AuthorName: commit.AuthorName, AuthorEmail: commit.AuthorEmail,
 			CommitTime: commit.CommitTime, AuthorTime: commit.AuthorTime,
+			Repository: commit.Repository,
 		})
 	}
 	for _, association := range children.Associations {

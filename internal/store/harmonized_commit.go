@@ -1052,8 +1052,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 
 		}
 	}
 	for _, commit := range children.Commits {
-		if err := sqlitex.Execute(conn, `INSERT INTO session_generation_commits(session_id, generation_id, ordinal, hash, message, author_name, author_email, commit_time, author_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, &sqlitex.ExecOptions{Args: []any{
-			string(sessionID), generationID, int64(commit.Ordinal), commit.Hash, commit.Message, commit.AuthorName, commit.AuthorEmail, commit.CommitTime, commit.AuthorTime,
+		if err := sqlitex.Execute(conn, `INSERT INTO session_generation_commits(session_id, generation_id, ordinal, hash, message, author_name, author_email, commit_time, author_time, repository) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, &sqlitex.ExecOptions{Args: []any{
+			string(sessionID), generationID, int64(commit.Ordinal), commit.Hash, commit.Message, commit.AuthorName, commit.AuthorEmail, commit.CommitTime, commit.AuthorTime, nullableString(commit.Repository),
 		}}); err != nil {
 			return fmt.Errorf("store: install commit %d for generation %s of session %s: %w; no generation was activated", commit.Ordinal, generationID, sessionID, err)
 		}

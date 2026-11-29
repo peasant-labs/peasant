@@ -81,6 +81,7 @@ requiredNames:
   - v80-publication-capture-outcome
   - v81-source-diagnostic-lanes
   - v82-generation-mapping-set
+  - v83-commit-repository
 requiredGuardNames:
   - deleted-required-slot
   - shared-needle

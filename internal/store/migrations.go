@@ -379,6 +379,7 @@ var dbSchema = sqlitemigration.Schema{
 		migrationV80,
 		migrationV81,
 		migrationV82,
+		migrationV83,
 	},
 	// V16 rebuilds annotation tables with new FKs; disable FK checking during
 	// the migration transaction so renamed/recreated tables don't cause violations.
@@ -455,5 +456,6 @@ var dbSchema = sqlitemigration.Schema{
 		nil,                        // V80: add one run-outcome reason
 		{DisableForeignKeys: true}, // V81: rebuild source-unavailability evidence by diagnostic lane
 		nil,                        // V82: one nullable column on session_generations (no rebuild; FKs stay on)
+		nil,                        // V83: one nullable repository column on the two commit projections (no rebuild; FKs stay on)
 	},
 }
