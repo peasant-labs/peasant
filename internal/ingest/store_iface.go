@@ -248,6 +248,9 @@ type SessionLocation struct {
 	// the write recorded no proof, so nothing anchors the stored result to the
 	// bytes it claims to describe.
 	IndexedInputHash *string
+	// TranscriptOrigin is the stored session_content_captures.transcript_origin
+	// (0 / TranscriptOriginFile when no capture row exists).
+	TranscriptOrigin TranscriptOrigin
 }
 
 // MetricSeedStore reads stored adapter statistics independently of computed
