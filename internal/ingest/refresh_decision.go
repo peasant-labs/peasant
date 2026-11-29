@@ -631,7 +631,7 @@ func (p *Pipeline) refreshDecisionForIndexState(state *SessionIndexState, target
 		ContentPending: state.ContentStatus != ContentCaptureComplete &&
 			p.certifiesContent(state.Harness) && !permanentRefusalIsSettled(state, target),
 		PublicationUnbound:   state.PublicationCaptureRevision > 0 && !state.PublicationBound && bindsPublication,
-		LatestAttemptSettled: !p.config.Reindex && latestAttemptPreviewSettles(state, target),
+		LatestAttemptSettled: !p.config.Reindex && (latestAttemptPreviewSettles(state, target) || incompleteActivePreviewSettles(state, target)),
 	}
 	return decideRefresh(in)
 }

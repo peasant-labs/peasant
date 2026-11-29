@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/indexformat"
 )
 
 // includesIndexTarget is the index inventory's scope test: the strict harness
@@ -157,25 +158,36 @@ func (p *Pipeline) capturedInputBindsWithoutReparse(input *CapturedIndexInput) b
 // A session with no latest attempt has nil facets and is never settled, so the
 // ordinary selection predicate is unchanged for it. A facet that moved keeps
 // the session selected: the next run re-attempts once and settles.
-func latestAttemptPreviewSettles(state *SessionIndexState, target HarvesterVersions) bool {
+func previewFacetsSettle(pair, currentPair *string, indexer, adapter *int, target HarvesterVersions) bool {
 	// A target that cannot express a settle decision never settles, mirroring
 	// the store surfaces' own guard.
 	if target.IndexerVersion < 1 || target.AdapterVersion < 1 {
 		return false
 	}
-	if state == nil || state.LatestAttemptArtifactHash == nil || state.ArtifactHash == nil {
+	if pair == nil || currentPair == nil || *pair != *currentPair {
 		return false
 	}
-	if *state.LatestAttemptArtifactHash != *state.ArtifactHash {
+	if indexer == nil || *indexer < target.IndexerVersion {
 		return false
 	}
-	if state.LatestAttemptIndexerVersion == nil || *state.LatestAttemptIndexerVersion < target.IndexerVersion {
-		return false
-	}
-	if state.LatestAttemptAdapterVersion == nil || *state.LatestAttemptAdapterVersion < target.AdapterVersion {
+	if adapter == nil || *adapter < target.AdapterVersion {
 		return false
 	}
 	return true
+}
+
+func latestAttemptPreviewSettles(state *SessionIndexState, target HarvesterVersions) bool {
+	if state == nil {
+		return false
+	}
+	return previewFacetsSettle(state.LatestAttemptArtifactHash, state.ArtifactHash, state.LatestAttemptIndexerVersion, state.LatestAttemptAdapterVersion, target)
+}
+
+func incompleteActivePreviewSettles(state *SessionIndexState, target HarvesterVersions) bool {
+	if state == nil || state.ActiveGenerationID == "" || state.ActiveGenerationCompleteness != indexformat.GenerationCompletenessIncompleteNew {
+		return false
+	}
+	return previewFacetsSettle(state.IncompleteArtifactHash, state.ArtifactHash, state.IncompleteIndexerVersion, state.ActiveGenerationAdapterVersion, target)
 }
 
 // bindsPublication reports whether an index written from this input may be

@@ -21,10 +21,10 @@ VALUES (1, 1, '10000000-0000-4000-8000-000000000001', 301, 11);`, nil); err != n
 		}
 	})
 	plan := mustPlan(t, path)
-	if plan.From != 79 || plan.To != 83 {
-		t.Fatalf("upgrade plan = %+v; want an upgrade from 79 to 83", plan)
+	if plan.From != 79 || plan.To != 84 {
+		t.Fatalf("upgrade plan = %+v; want an upgrade from 79 to 84", plan)
 	}
-	want := []UpgradeStep{schemaStep(80), emptySourceDiagnosticStep(), schemaStep(mappingSetSchemaVersion), schemaStep(localOwnerSchemaVersion)}
+	want := []UpgradeStep{schemaStep(80), emptySourceDiagnosticStep(), schemaStep(mappingSetSchemaVersion), schemaStep(localOwnerSchemaVersion), schemaStep(84)}
 	if !slices.Equal(plan.Steps, want) {
 		t.Fatalf("upgrade plan = %+v; want the outcome step, the empty-ledger rebuild, the mapping-set column and the owner step", plan)
 	}

@@ -86,6 +86,8 @@ nonCorpusDocuments:
     reason: stale stored version reharvest test fixture
   - path: internal/ingest/testdata/opencode_review_boundaries.yaml
     reason: review boundaries test fixture
+  - path: internal/ingest/testdata/opencode_running_session_recovery.yaml
+    reason: running OpenCode session pipeline harvest and recovery test fixture
   - path: internal/ingest/testdata/opencode_semantic_parity.yaml
     reason: semantic parity test fixture
   - path: internal/ingest/testdata/opencode_session_authority.yaml
