@@ -107,7 +107,7 @@ func buildListStaleIndexSessionsQuery(targets map[ingest.Harness]ingest.Harveste
 		return "", nil, nil
 	}
 	conditions := make([]string, 0, len(targets))
-	args := make([]any, 0, len(targets)*4)
+	args := make([]any, 0, len(targets)*7)
 	for _, harness := range slices.Sorted(maps.Keys(targets)) {
 		target := targets[harness]
 		version := target.IndexerVersion

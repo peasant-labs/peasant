@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
-	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	sqlite "github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 )
 
@@ -38,19 +38,38 @@ func buildListStaleAdapterSessionsQuery(targets map[ingest.Harness]ingest.Harves
 		refreshClause = "s.schema_version IN (" + strings.Join(refresh, ",") + ")"
 	}
 	conditions := make([]string, 0, len(targets))
-	args := make([]any, 0, len(targets)*(2+len(refreshArgs)))
+	args := make([]any, 0, len(targets)*(7+len(refreshArgs)))
 	for _, harness := range slices.Sorted(maps.Keys(targets)) {
-		adapter := targets[harness].AdapterVersion
+		target := targets[harness]
+		adapter := target.AdapterVersion
 		if !harness.IsKnown() || adapter < 1 {
 			return "", nil, fmt.Errorf("store: select stale adapters: harness %q has invalid adapter target %d; supply registered positive harvester versions", harness, adapter)
 		}
-		condition := "(s.model_harness = ? AND s.schema_version <= ? AND (COALESCE(s.adapter_version, 1) < ? OR " + refreshClause + ")"
-		args = append(args, string(harness), int(ingest.CurrentSchemaVersion), adapter)
+		condition := "(s.model_harness = ? AND s.schema_version <= ? AND ("
+		args = append(args, string(harness), int(ingest.CurrentSchemaVersion))
+		origin, limited := ingest.GenerationTargetOrigin(harness)
+		if limited && target.IndexVersion > 1 {
+			baseline := ingest.HarvesterVersionRegistry[harness]
+			if baseline.AdapterVersion > 0 && baseline.AdapterVersion < adapter {
+				// The managed-generation target applies only to sessions stored
+				// from one origin; a session of any other origin settles at the
+				// baseline adapter target.
+				condition += "(COALESCE(s.adapter_version, 1) < ? OR (COALESCE(s.adapter_version, 1) < ? AND EXISTS (SELECT 1 FROM session_content_captures c WHERE c.session_id = s.session_id AND c.transcript_origin = ?)))"
+				args = append(args, baseline.AdapterVersion, adapter, int(origin))
+			} else {
+				condition += "COALESCE(s.adapter_version, 1) < ?"
+				args = append(args, adapter)
+			}
+		} else {
+			condition += "COALESCE(s.adapter_version, 1) < ?"
+			args = append(args, adapter)
+		}
+		condition += " OR " + refreshClause + ")"
 		args = append(args, refreshArgs...)
 		// A settled latest attempt is not adapter-refresh work: its
 		// adapter revision already meets the target, so a state 6/8 authority
 		// with a settled attempt stops being selected.
-		if clause, clauseArgs := latestAttemptSettledClause("s", targets[harness]); clause != "" {
+		if clause, clauseArgs := latestAttemptSettledClause("s", target); clause != "" {
 			condition += " AND " + clause
 			args = append(args, clauseArgs...)
 		}

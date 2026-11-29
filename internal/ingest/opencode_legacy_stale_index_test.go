@@ -57,7 +57,7 @@ type openCodeLegacyStaleHarvestSpec struct {
 	Run              bool   `yaml:"run"`
 	StaleBefore      bool   `yaml:"stale_before"`
 	TranscriptReads  int    `yaml:"transcript_reads"`
-	MetaReads        int    `yaml:"meta_reads"`
+	MetaReads        *int   `yaml:"meta_reads"`
 	Parses           int    `yaml:"parses"`
 	Indexed          int    `yaml:"indexed"`
 	NativeCaptures   int    `yaml:"native_captures"`
@@ -88,6 +88,9 @@ func loadOpenCodeLegacyStaleIndexFixture(t *testing.T) openCodeLegacyStaleIndexF
 			t.Fatalf("%s fixture case %q names an unknown store %q, migration %q or migrate_before %q",
 				openCodeLegacyStaleIndexFixtureName, c.Name, c.StoreMode, c.MigrationMode, c.MigrateBefore)
 		}
+		if c.H2.MetaReads == nil {
+			t.Fatalf("%s fixture case %q missing required h2.meta_reads", openCodeLegacyStaleIndexFixtureName, c.Name)
+		}
 		if _, err := ingest.NewTranscriptOrigin(c.H2.TranscriptOrigin); err != nil {
 			t.Fatalf("%s fixture case %q invalid h2.transcript_origin %d: %v", openCodeLegacyStaleIndexFixtureName, c.Name, c.H2.TranscriptOrigin, err)
 		}
@@ -97,6 +100,9 @@ func loadOpenCodeLegacyStaleIndexFixture(t *testing.T) openCodeLegacyStaleIndexF
 			}
 		}
 		if c.H3.Run {
+			if c.H3.MetaReads == nil {
+				t.Fatalf("%s fixture case %q missing required h3.meta_reads", openCodeLegacyStaleIndexFixtureName, c.Name)
+			}
 			if _, err := ingest.NewTranscriptOrigin(c.H3.TranscriptOrigin); err != nil {
 				t.Fatalf("%s fixture case %q invalid h3.transcript_origin %d: %v", openCodeLegacyStaleIndexFixtureName, c.Name, c.H3.TranscriptOrigin, err)
 			}
@@ -238,8 +244,11 @@ func assertLegacyStaleHarvest(t *testing.T, label string, h *openCodeV2SwitchHar
 	if transcriptReads != spec.TranscriptReads {
 		t.Fatalf("%s managed transcript reads = %d, want %d", label, transcriptReads, spec.TranscriptReads)
 	}
-	if spec.MetaReads > 0 && metaReads != spec.MetaReads {
-		t.Fatalf("%s managed metadata reads = %d, want %d", label, metaReads, spec.MetaReads)
+	if spec.MetaReads == nil {
+		t.Fatalf("%s missing required meta_reads", label)
+	}
+	if metaReads != *spec.MetaReads {
+		t.Fatalf("%s managed metadata reads = %d, want %d", label, metaReads, *spec.MetaReads)
 	}
 	if parses != spec.Parses {
 		t.Fatalf("%s parses = %d, want %d", label, parses, spec.Parses)

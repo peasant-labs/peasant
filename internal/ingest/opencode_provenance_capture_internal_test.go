@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-type panicOpenCodeSourceAccess struct{}
+type failingOpenCodeSourceAccess struct{}
 
-func (panicOpenCodeSourceAccess) Snapshot(context.Context, string) (OpenCodeHistorySnapshot, error) {
+func (failingOpenCodeSourceAccess) Snapshot(context.Context, string) (OpenCodeHistorySnapshot, error) {
 	return OpenCodeHistorySnapshot{}, errors.New("unexpected Snapshot call")
 }
 
@@ -26,7 +26,7 @@ func TestOpenCodeCandidateMetadataRejectsZeroAndUnknownGenerationIDRequirement(t
 			SessionID: sid,
 		},
 		GenerationID: "gen-test-1",
-		OpenCode:     panicOpenCodeSourceAccess{},
+		OpenCode:     failingOpenCodeSourceAccess{},
 	}
 
 	for _, req := range []openCodeGenerationIDRequirement{0, openCodeGenerationIDRequirement(99)} {
