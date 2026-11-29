@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
-	"github.com/peasant-labs/peasant/internal/salt"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	sqlite "github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
@@ -18,16 +17,12 @@ type countingSelectionStore struct {
 	*store.Store
 	targetSession      ingest.SessionID
 	staleAdapterHits   atomic.Int64
-	staleIndexHits     atomic.Int64
 	staleAdapterTotals atomic.Int64
-	staleIndexTotals   atomic.Int64
 }
 
 func (s *countingSelectionStore) resetCounts() {
 	s.staleAdapterHits.Store(0)
-	s.staleIndexHits.Store(0)
 	s.staleAdapterTotals.Store(0)
-	s.staleIndexTotals.Store(0)
 }
 
 func (s *countingSelectionStore) ListStaleAdapterSessions(ctx context.Context, targets map[ingest.Harness]ingest.HarvesterVersions, nativeRefreshVersions []int, scope ingest.StoreScope) ([]ingest.SessionID, error) {
@@ -39,68 +34,6 @@ func (s *countingSelectionStore) ListStaleAdapterSessions(ctx context.Context, t
 		}
 	}
 	return ids, err
-}
-
-func (s *countingSelectionStore) ListStaleIndexSessions(ctx context.Context, targets map[ingest.Harness]ingest.HarvesterVersions, scope ingest.StoreScope) ([]ingest.SessionID, error) {
-	ids, err := s.Store.ListStaleIndexSessions(ctx, targets, scope)
-	if err == nil {
-		s.staleIndexTotals.Add(int64(len(ids)))
-		if slices.Contains(ids, s.targetSession) {
-			s.staleIndexHits.Add(1)
-		}
-	}
-	return ids, err
-}
-
-func runCountingLegacyHarvest(t testing.TB, h *openCodeV2SwitchHarness, cs *countingSelectionStore, fs ingest.FileSystem) (*ingest.PipelineResult, int) {
-	t.Helper()
-	cfg := makePipelineConfig(h.managedDir)
-	cfg.Sources = map[ingest.Harness]ingest.SourceConfig{
-		ingest.HarnessOpenCode: {Paths: []ingest.ResolvedPath{ingest.ResolvedPath(h.sourceRoot)}, Enabled: true},
-	}
-	cfg.StalenessThreshold = 0
-	cfg.Validator = cs.Store
-	env := mountedCurrentEnvironment{
-		"OPENCODE_DB": h.nativeDBPath,
-	}
-	osFS := &ingest.OSFileSystem{}
-	git := &openCodeOracleGitResolver{
-		remote:   openCodeOracleDefaultRemote,
-		branch:   openCodeOracleDefaultBranch,
-		tracking: openCodeOracleDefaultTracking,
-	}
-	inner, err := ingest.NewOpenCodeAdapterWithCandidateProbe(
-		fs, git, h.db.InstallationSalt(), "latest", env, osFS, ingest.OpenOpenCodeSQLiteSource, ingest.DefaultOpenCodeSQLiteSourceOptions(),
-	)
-	if err != nil {
-		t.Fatalf("NewOpenCodeAdapterWithCandidateProbe: %v", err)
-	}
-	countingAdapter := &countingOpenCodeAdapter{OpenCodeAdapter: inner}
-	adapters := map[ingest.Harness]ingest.AdapterFactory{
-		ingest.HarnessOpenCode: func(ingest.FileSystem, ingest.GitResolver, salt.Salt) ingest.SourceAdapter {
-			return countingAdapter
-		},
-	}
-	opts := []ingest.PipelineOption{
-		ingest.WithStore(cs),
-		ingest.WithMetricsStore(cs),
-		ingest.WithSalt(h.db.InstallationSalt()),
-		ingest.WithIndexers(ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{})),
-		ingest.WithLogger(h.db),
-		ingest.WithIndexLogger(h.db),
-	}
-	p, err := newTestPipeline(fs, git, adapters, cfg, opts...)
-	if err != nil {
-		t.Fatalf("newTestPipeline: %v", err)
-	}
-	res, err := p.Run(context.Background())
-	if err != nil {
-		t.Fatalf("pipeline run: %v", err)
-	}
-	if res.Summary.Errors != 0 {
-		t.Fatalf("pipeline errors = %d, storeErr = %v", res.Summary.Errors, res.Summary.StoreError)
-	}
-	return res, int(countingAdapter.nativeCaptures.Load())
 }
 
 func TestOpenCodeLegacyStaleAdapterSelection_ManagedStore(t *testing.T) {
@@ -115,7 +48,7 @@ func TestOpenCodeLegacyStaleAdapterSelection_ManagedStore(t *testing.T) {
 	seedV1OpenCodeDB(t, h.nativeDBPath, h.repoDir, string(sid), 1)
 	cs := &countingSelectionStore{Store: h.db, targetSession: sid}
 
-	h1Res, h1Captures := runCountingLegacyHarvest(t, h, cs, countingFS)
+	h1Res, h1Captures := runLegacyStaleHarvest(t, h, cs, countingFS)
 	if h1Res.Summary.Indexed != 1 || h1Captures != 1 {
 		t.Fatalf("harvest 1 indexed=%d captures=%d, want 1 and 1", h1Res.Summary.Indexed, h1Captures)
 	}
@@ -135,6 +68,9 @@ func TestOpenCodeLegacyStaleAdapterSelection_ManagedStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.db.Pool().Put(conn)
+	// Harvest 1 runs with managed targets and stamps the managed adapter_version;
+	// reset it to the baseline target so harvest 2 exercises whether a legacy-origin
+	// row at the baseline version is excluded from stale-adapter selection.
 	baselineAdapter := ingest.HarvesterVersionRegistry[ingest.HarnessOpenCode].AdapterVersion
 	if adapterVersion != baselineAdapter {
 		execSwitchStoreSQL(t, h.db, `UPDATE sessions SET adapter_version = ?1 WHERE session_id = ?2`, baselineAdapter, string(sid))
@@ -142,7 +78,7 @@ func TestOpenCodeLegacyStaleAdapterSelection_ManagedStore(t *testing.T) {
 
 	countingFS.ResetCounts()
 	cs.resetCounts()
-	h2Res, h2Captures := runCountingLegacyHarvest(t, h, cs, countingFS)
+	h2Res, h2Captures := runLegacyStaleHarvest(t, h, cs, countingFS)
 	metaReads := countManagedMetadataReads(countingFS, h.managedDir)
 	transcriptReads := countManagedTranscriptReads(countingFS, h.managedDir)
 	t.Logf("second harvest (h1Adapter=%d, seeded=%d): staleAdapterHits=%d staleAdapterTotals=%d metaReads=%d transcriptReads=%d nativeCaptures=%d parses=%d indexed=%d",
@@ -156,7 +92,7 @@ func TestOpenCodeLegacyStaleAdapterSelection_ManagedStore(t *testing.T) {
 
 	countingFS.ResetCounts()
 	cs.resetCounts()
-	h3Res, h3Captures := runCountingLegacyHarvest(t, h, cs, countingFS)
+	h3Res, h3Captures := runLegacyStaleHarvest(t, h, cs, countingFS)
 	metaReads3 := countManagedMetadataReads(countingFS, h.managedDir)
 	transcriptReads3 := countManagedTranscriptReads(countingFS, h.managedDir)
 	t.Logf("third harvest: staleAdapterHits=%d staleAdapterTotals=%d metaReads=%d transcriptReads=%d nativeCaptures=%d parses=%d indexed=%d",
