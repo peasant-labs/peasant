@@ -41,6 +41,13 @@ const (
 	upgradeArchiveLimit   = 512 << 20
 	upgradeBinaryLimit    = 512 << 20
 	upgradeChecksumsLimit = 1 << 20
+	// oldestSupportedUpgraderBinaryLimit is the maximum peasant binary size
+	// accepted by the oldest supported released `peasant upgrade` (v0.23.0:
+	// 128 MiB). Even after newer releases raise upgradeBinaryLimit, shipped
+	// binaries must not exceed this limit so older upgraders can still upgrade.
+	// scripts/check-release-binary-size reads this constant as its single source
+	// of truth.
+	oldestSupportedUpgraderBinaryLimit = 128 << 20
 )
 
 type upgradeInstallKind int

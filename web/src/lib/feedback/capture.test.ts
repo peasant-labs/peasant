@@ -174,7 +174,6 @@ function makeBox(width: number, height: number): DOMRect {
 describe('capture', () => {
   const originalCreateObjectURL = URL.createObjectURL;
   const originalRevokeObjectURL = URL.revokeObjectURL;
-  const originalClipboardItem = globalThis.ClipboardItem;
 
   afterEach(() => {
     document.head.innerHTML = '';
@@ -185,7 +184,6 @@ describe('capture', () => {
     delete document.documentElement.dataset.theme;
     URL.createObjectURL = originalCreateObjectURL;
     URL.revokeObjectURL = originalRevokeObjectURL;
-    globalThis.ClipboardItem = originalClipboardItem;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -448,7 +446,7 @@ describe('capture', () => {
         receivedItems.push(items);
       }
     }
-    globalThis.ClipboardItem = FakeClipboardItem as unknown as typeof ClipboardItem;
+    vi.stubGlobal('ClipboardItem', FakeClipboardItem);
 
     let writeCalledSync = false;
     const write = vi.fn(async () => {
@@ -490,7 +488,7 @@ describe('capture', () => {
     class FakeClipboardItem {
       constructor(public readonly items: Record<string, unknown>) {}
     }
-    globalThis.ClipboardItem = FakeClipboardItem as unknown as typeof ClipboardItem;
+    vi.stubGlobal('ClipboardItem', FakeClipboardItem);
 
     if (c.downloadThrows) {
       URL.createObjectURL = vi.fn(() => {

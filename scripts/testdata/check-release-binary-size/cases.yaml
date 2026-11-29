@@ -1,0 +1,52 @@
+# Hermetic fixture cases for scripts/check-release-binary-size.
+# Sparse files are materialized in t.TempDir() via `truncate -s` relative to
+# the 128 MiB (134217728 bytes) oldest-supported-upgrader limit.
+- name: at-limit
+  binaries:
+    - path: peasant_linux_amd64_v1/peasant
+      sizeOffset: 0
+    - path: peasant_linux_arm64_v8.0/peasant
+      sizeOffset: 0
+    - path: peasant_darwin_amd64_v1/peasant
+      sizeOffset: 0
+    - path: peasant_darwin_arm64_v8.0/peasant
+      sizeOffset: 0
+    - path: peasant_windows_amd64_v1/peasant.exe
+      sizeOffset: 0
+  wantStatus: 0
+  wantStdout:
+    - "5 binary(ies) within 134217728 bytes"
+- name: over-limit
+  binaries:
+    - path: peasant_linux_amd64_v1/peasant
+      sizeOffset: 1
+    - path: peasant_windows_amd64_v1/peasant.exe
+      sizeOffset: 0
+  wantStatus: 1
+  wantStderr:
+    - peasant_linux_amd64_v1/peasant
+    - "134217729 bytes"
+    - "134217728 bytes"
+    - "older peasant upgrade"
+    - "fix:"
+- name: windows-exe-over-limit
+  binaries:
+    - path: peasant_linux_amd64_v1/peasant
+      sizeOffset: 0
+    - path: peasant_windows_amd64_v1/peasant.exe
+      sizeOffset: 1
+  wantStatus: 1
+  wantStderr:
+    - peasant_windows_amd64_v1/peasant.exe
+    - "134217729 bytes"
+    - "134217728 bytes"
+    - "older peasant upgrade"
+    - "fix:"
+- name: missing-binary
+  rawFiles:
+    - checksums.txt
+    - peasant_0.0.0_linux_amd64.tar.gz
+  wantStatus: 1
+  wantStderr:
+    - "no built peasant binaries"
+    - "fix:"

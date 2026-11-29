@@ -28,6 +28,7 @@ install:
 assert_step: Assert version matches the tag
 forbidden_in_job:
   - repos/peasant-labs/homebrew-tap/contents
+  - brew install bash
   - brew tap peasant-labs/tap
   - peasant-labs/tap/peasant
   - sleep

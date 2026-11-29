@@ -607,6 +607,15 @@ type OpenCodeProvenancePrior struct {
 	CaptureAuthority *StoredCaptureAuthority
 }
 
+// openCodeGenerationIDRequirement states whether openCodeCandidateMetadata
+// requires a non-empty GenerationID on GenerationBuildInput.
+type openCodeGenerationIDRequirement uint8
+
+const (
+	openCodeGenerationIDRequired openCodeGenerationIDRequirement = iota + 1
+	openCodeGenerationIDOptional
+)
+
 // openCodeCandidateMetadataResult is the live-acquisition + pre-classification
 // state shared by OpenCodeIndexer.BuildGeneration and BuildGenerationMetadata.
 type openCodeCandidateMetadataResult struct {
@@ -619,7 +628,7 @@ type openCodeCandidateMetadataResult struct {
 //  1. openCodeGenerationPrior(ctx, session, in.Prior)
 //  2. ctx.Err()
 //  3. in.OpenCode == nil
-//  4. if requireGenerationID && in.GenerationID == ""
+//  4. if idReq == openCodeGenerationIDRequired && in.GenerationID == ""
 //  5. in.OpenCode.Snapshot(ctx, recordedSourceLocator(in.RecordedMetadata))
 //  6. snapshot.SessionID != session.SessionID.String()
 //  7. openCodeAttemptMetadata(in.RecordedMetadata, session)
@@ -629,7 +638,7 @@ type openCodeCandidateMetadataResult struct {
 func (idx *OpenCodeIndexer) openCodeCandidateMetadata(
 	ctx context.Context,
 	in GenerationBuildInput,
-	requireGenerationID bool,
+	idReq openCodeGenerationIDRequirement,
 ) (openCodeCandidateMetadataResult, error) {
 	session := in.Session
 	prior, err := openCodeGenerationPrior(ctx, session, in.Prior)
@@ -642,7 +651,7 @@ func (idx *OpenCodeIndexer) openCodeCandidateMetadata(
 	if in.OpenCode == nil {
 		return openCodeCandidateMetadataResult{}, &OpenCodeSnapshotError{SessionID: session.SessionID.String(), Step: "resolve candidate configuration", Reason: "the candidate path misses its recorded-source access", Recovery: "wire the recorded-source access before requesting a generation"}
 	}
-	if requireGenerationID && in.GenerationID == "" {
+	if idReq == openCodeGenerationIDRequired && in.GenerationID == "" {
 		return openCodeCandidateMetadataResult{}, &OpenCodeSnapshotError{SessionID: session.SessionID.String(), Step: "resolve candidate configuration", Reason: "the candidate path misses its generation identity", Recovery: "assign the installed generation identity before requesting a generation"}
 	}
 	snapshot, err := in.OpenCode.Snapshot(ctx, recordedSourceLocator(in.RecordedMetadata))
@@ -716,7 +725,7 @@ func openCodeIncompleteProvenanceRefusal(
 // and every internal failure leaves through the fixed-shape refusal with no
 // source locator, raw dependency cause, or native identifier.
 func (idx *OpenCodeIndexer) BuildGeneration(ctx context.Context, in GenerationBuildInput) (GenerationCandidate, error) {
-	half, err := idx.openCodeCandidateMetadata(ctx, in, true)
+	half, err := idx.openCodeCandidateMetadata(ctx, in, openCodeGenerationIDRequired)
 	if err != nil {
 		return GenerationCandidate{}, err
 	}
@@ -756,7 +765,7 @@ var openCodeMetadataHalfMutationForTest func(in GenerationBuildInput, candidate 
 // and the incomplete-over-complete refusal, with no entry classification or
 // projection.
 func (idx *OpenCodeIndexer) BuildGenerationMetadata(ctx context.Context, in GenerationBuildInput) (GenerationMetadataCandidate, error) {
-	half, err := idx.openCodeCandidateMetadata(ctx, in, false)
+	half, err := idx.openCodeCandidateMetadata(ctx, in, openCodeGenerationIDOptional)
 	if err != nil {
 		return GenerationMetadataCandidate{}, err
 	}

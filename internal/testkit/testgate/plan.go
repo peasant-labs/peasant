@@ -2,16 +2,91 @@ package testgate
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	regexp "github.com/wasilibs/go-re2"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
+
+const maxListingStderrBytes = 64 * 1024
+
+// ListingFailure records a package whose `go test -list` failed.
+type ListingFailure struct {
+	Package  string
+	Dir      string
+	Command  string
+	ExitCode int
+	Stderr   string
+}
+
+// DisplayPackage returns "dir (package)" when both are set and distinct, or
+// whichever identifier is available.
+func (f ListingFailure) DisplayPackage() string {
+	if f.Dir != "" && f.Dir != f.Package {
+		if f.Package != "" {
+			return fmt.Sprintf("%s (%s)", f.Dir, f.Package)
+		}
+		return f.Dir
+	}
+	if f.Package != "" {
+		return f.Package
+	}
+	return "<unknown>"
+}
+
+// ListingResult is the typed outcome of `go test -list -json`.
+type ListingResult struct {
+	Tests    map[string][]string
+	Failures []ListingFailure
+	Wall     time.Duration
+	ExitCode int
+}
+
+// ListingError reports a non-zero exit or execution failure from `go test -list`.
+// Partial package listings that succeeded are returned alongside it.
+type ListingError struct {
+	Command  string
+	ExitCode int
+	Stderr   string
+	Failures []ListingFailure
+	Err      error
+}
+
+func (e *ListingError) Error() string {
+	var b strings.Builder
+	if e.ExitCode >= 0 {
+		fmt.Fprintf(&b, "%s failed (exit status %d)", e.Command, e.ExitCode)
+	} else {
+		fmt.Fprintf(&b, "%s failed: %v", e.Command, e.Err)
+	}
+	if len(e.Failures) > 0 {
+		pkgs := make([]string, 0, len(e.Failures))
+		for _, f := range e.Failures {
+			if f.Dir != "" {
+				pkgs = append(pkgs, f.Dir)
+			} else {
+				pkgs = append(pkgs, f.Package)
+			}
+		}
+		fmt.Fprintf(&b, " (failed packages: %s)", strings.Join(pkgs, ", "))
+	}
+	if s := strings.TrimSpace(e.Stderr); s != "" {
+		b.WriteByte('\n')
+		b.WriteString(s)
+	}
+	return b.String()
+}
+
+func (e *ListingError) Unwrap() error { return e.Err }
 
 // PackagePlan is one package's run plan: the tests that run in each pass.
 type PackagePlan struct {
@@ -30,9 +105,11 @@ type Plan struct {
 	ModulePath string
 	Packages   []PackagePlan
 	ListWall   time.Duration
-	// MissingRegistered names registered tests that the package no longer
-	// lists (renamed or deleted).
+	// MissingRegistered names registered tests that a package that DID list no
+	// longer lists (renamed or deleted).
 	MissingRegistered []string
+	// ListingFailures records packages whose `go test -list` failed.
+	ListingFailures []ListingFailure
 	// UnregisteredPackages names packages with no registry entry.
 	UnregisteredPackages []string
 }
@@ -96,60 +173,344 @@ func ListPackages(root string, patterns []string) ([]string, error) {
 	return pkgs, nil
 }
 
+const (
+	listActionOutput      = "output"
+	listActionFail        = "fail"
+	listActionBuildOutput = "build-output"
+	listActionBuildFail   = "build-fail"
+)
+
+type listEvent struct {
+	Action      string `json:"Action"`
+	Package     string `json:"Package"`
+	ImportPath  string `json:"ImportPath"`
+	Output      string `json:"Output"`
+	FailedBuild string `json:"FailedBuild"`
+}
+
+// tailBuffer captures at most limit trailing bytes written to it.
+type tailBuffer struct {
+	limit     int
+	buf       []byte
+	truncated bool
+}
+
+var _ io.Writer = (*tailBuffer)(nil)
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	if b.limit <= 0 {
+		return len(p), nil
+	}
+	if len(p) >= b.limit {
+		b.buf = append(b.buf[:0], p[len(p)-b.limit:]...)
+		b.truncated = true
+		return len(p), nil
+	}
+	if len(b.buf)+len(p) > b.limit {
+		drop := len(b.buf) + len(p) - b.limit
+		copy(b.buf, b.buf[drop:])
+		b.buf = b.buf[:len(b.buf)-drop]
+		b.truncated = true
+	}
+	b.buf = append(b.buf, p...)
+	return len(p), nil
+}
+
+func (b *tailBuffer) String() string {
+	buf := b.buf
+	if b.truncated {
+		for len(buf) > 0 && !utf8.RuneStart(buf[0]) {
+			buf = buf[1:]
+		}
+	}
+	s := strings.TrimSpace(string(buf))
+	if b.truncated && s != "" {
+		return "... (truncated)\n" + s
+	}
+	return s
+}
+
+func boundText(s string, limit int) string {
+	if len(s) <= limit {
+		return strings.TrimSpace(s)
+	}
+	var tb tailBuffer
+	tb.limit = limit
+	_, _ = tb.Write([]byte(s))
+	return tb.String()
+}
+
+type listCommandRunner func(root string, args []string) (stdout []byte, stderr string, exitCode int, err error)
+
+func execListCommand(root string, args []string) ([]byte, string, int, error) {
+	cmd := exec.Command("go", args...)
+	cmd.Dir = root
+	var stdout bytes.Buffer
+	stderr := &tailBuffer{limit: maxListingStderrBytes}
+	cmd.Stdout = &stdout
+	cmd.Stderr = stderr
+	err := cmd.Run()
+	exitCode := 0
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		} else {
+			exitCode = -1
+		}
+	}
+	return stdout.Bytes(), stderr.String(), exitCode, err
+}
+
 // ListTests runs `go test -list '.*' -json` over the given package patterns
 // from root and returns the top-level test/benchmark/example/fuzz names per
 // package, plus the wall cost. An empty pattern list means the whole module.
 //
-// A package that fails to build contributes no names; the gate's screen treats
-// a registered package with no events as a failure, so a build failure is not
-// swallowed.
+// Packages that listed fine still return their test names. When `go test -list`
+// exits non-zero, a typed *ListingError carrying the command, exit status,
+// bounded stderr, and per-package failures is returned alongside any partial
+// listing rather than dropped.
 func ListTests(root string, patterns []string) (map[string][]string, time.Duration, error) {
+	res, err := ListTestsResult(root, patterns)
+	return res.Tests, res.Wall, err
+}
+
+// ListTestsResult runs `go test -list '.*' -json` over the given package
+// patterns from root and returns the per-package test names alongside any
+// per-package listing failures, command metadata, and bounded stderr.
+func ListTestsResult(root string, patterns []string) (ListingResult, error) {
+	return listTestsWithRunner(root, patterns, execListCommand)
+}
+
+func listTestsWithRunner(root string, patterns []string, run listCommandRunner) (ListingResult, error) {
 	patterns = normalizePatterns(patterns)
+	args := append([]string{"test", "-list", ".*", "-json"}, patterns...)
+	cmdStr := "go " + strings.Join(args, " ")
+
 	start := time.Now()
-	cmd := exec.Command("go", append([]string{"test", "-list", ".*", "-json"}, patterns...)...)
-	cmd.Dir = root
-	out, err := cmd.Output()
+	stdout, stderr, exitCode, runErr := run(root, args)
 	elapsed := time.Since(start)
-	if err != nil {
-		// `go test -list` exits non-zero when any package fails to build; the
-		// stream still names the packages that did list, so parse what we have.
-		if len(out) == 0 {
-			return nil, elapsed, fmt.Errorf("go test -list: %w", err)
+
+	res, err := parseListOutput(root, cmdStr, stdout, stderr, exitCode, runErr)
+	res.Wall = elapsed
+	return res, err
+}
+
+func parseListOutput(root, cmdStr string, stdout []byte, stderr string, exitCode int, runErr error) (ListingResult, error) {
+	modulePath := ""
+	if root != "" {
+		if mp, err := ModulePath(root); err == nil {
+			modulePath = mp
 		}
 	}
+
 	byPkg := map[string]map[string]bool{}
-	sc := bufio.NewScanner(strings.NewReader(string(out)))
+	buildOutput := map[string]*tailBuffer{}
+	buildFailed := map[string]bool{}
+	pkgNonTestOutput := map[string]*tailBuffer{}
+	failedPkgs := map[string]bool{}
+	failedBuildOf := map[string]string{}
+
+	sc := bufio.NewScanner(bytes.NewReader(stdout))
 	sc.Buffer(make([]byte, 0, 1<<20), 1<<26)
 	for sc.Scan() {
-		var e struct {
-			Action  string
-			Package string
-			Output  string
-		}
-		const testOutputAction = "output"
-		if json.Unmarshal(sc.Bytes(), &e) != nil || e.Action != testOutputAction || e.Package == "" {
+		var e listEvent
+		if json.Unmarshal(sc.Bytes(), &e) != nil {
 			continue
 		}
-		for _, line := range strings.Split(e.Output, "\n") {
-			name := strings.TrimSpace(line)
-			if testNameRE.MatchString(name) {
-				if byPkg[e.Package] == nil {
-					byPkg[e.Package] = map[string]bool{}
+		switch e.Action {
+		case listActionBuildOutput:
+			if e.ImportPath == "" || e.Output == "" {
+				continue
+			}
+			appendTail(buildOutput, e.ImportPath, e.Output)
+		case listActionBuildFail:
+			if e.ImportPath != "" {
+				buildFailed[e.ImportPath] = true
+			}
+		case listActionOutput:
+			if e.Package == "" {
+				continue
+			}
+			for _, line := range strings.Split(e.Output, "\n") {
+				name := strings.TrimSpace(line)
+				if testNameRE.MatchString(name) {
+					if byPkg[e.Package] == nil {
+						byPkg[e.Package] = map[string]bool{}
+					}
+					byPkg[e.Package][name] = true
+				} else if name != "" {
+					appendTail(pkgNonTestOutput, e.Package, name+"\n")
+					if name == "FAIL" || strings.HasPrefix(name, "FAIL\t") || strings.HasPrefix(name, "FAIL ") {
+						failedPkgs[e.Package] = true
+					}
 				}
-				byPkg[e.Package][name] = true
+			}
+		case listActionFail:
+			if e.Package != "" {
+				failedPkgs[e.Package] = true
+				if e.FailedBuild != "" {
+					failedBuildOf[e.Package] = e.FailedBuild
+				}
 			}
 		}
 	}
-	result := map[string][]string{}
+
+	coveredBuilds := map[string]bool{}
+	for pkg := range failedPkgs {
+		coveredBuilds[pkg] = true
+		coveredBuilds[pkg+" ["+pkg+".test]"] = true
+		if fb := failedBuildOf[pkg]; fb != "" {
+			coveredBuilds[fb] = true
+		}
+	}
+
+	buildFallbackImport := map[string]string{}
+	for imp := range buildFailed {
+		if coveredBuilds[imp] {
+			continue
+		}
+		pkg := normalizeBuildImportPath(imp)
+		if !failedPkgs[pkg] {
+			failedPkgs[pkg] = true
+			buildFallbackImport[pkg] = imp
+		}
+	}
+
+	procStderr := boundText(stderr, maxListingStderrBytes)
+	var failures []ListingFailure
+	for _, pkg := range sortedKeys(failedPkgs) {
+		delete(byPkg, pkg)
+		pkgErr := resolvePkgListingStderr(pkg, failedBuildOf[pkg], buildFallbackImport[pkg], buildOutput, pkgNonTestOutput, procStderr)
+		failures = append(failures, ListingFailure{
+			Package:  pkg,
+			Dir:      resolveListingDir(modulePath, pkg),
+			Command:  cmdStr,
+			ExitCode: exitCode,
+			Stderr:   pkgErr,
+		})
+	}
+
+	tests := map[string][]string{}
 	for pkg, set := range byPkg {
 		names := make([]string, 0, len(set))
 		for name := range set {
 			names = append(names, name)
 		}
 		sort.Strings(names)
-		result[pkg] = names
+		tests[pkg] = names
 	}
-	return result, elapsed, nil
+
+	res := ListingResult{
+		Tests:    tests,
+		Failures: failures,
+		ExitCode: exitCode,
+	}
+
+	if runErr != nil || exitCode != 0 {
+		errStderr := procStderr
+		if len(failures) > 0 {
+			combined := combineFailureStderr(failures)
+			if combined != "" {
+				if errStderr == "" {
+					errStderr = combined
+				} else if !strings.Contains(errStderr, combined) {
+					errStderr = boundText(errStderr+"\n"+combined, maxListingStderrBytes)
+				}
+			}
+		}
+		return res, &ListingError{
+			Command:  cmdStr,
+			ExitCode: exitCode,
+			Stderr:   errStderr,
+			Failures: failures,
+			Err:      runErr,
+		}
+	}
+	return res, nil
+}
+
+func appendTail(m map[string]*tailBuffer, key, text string) {
+	tb := m[key]
+	if tb == nil {
+		tb = &tailBuffer{limit: maxListingStderrBytes}
+		m[key] = tb
+	}
+	_, _ = tb.Write([]byte(text))
+}
+
+func normalizeBuildImportPath(imp string) string {
+	if idx := strings.Index(imp, " ["); idx > 0 {
+		return imp[:idx]
+	}
+	return imp
+}
+
+func resolvePkgListingStderr(pkg, failedBuild, fallbackImp string, buildOutput, pkgNonTestOutput map[string]*tailBuffer, procStderr string) string {
+	candidates := []string{
+		failedBuild,
+		fallbackImp,
+		pkg,
+		pkg + " [" + pkg + ".test]",
+	}
+	var msg string
+	for _, key := range candidates {
+		if key == "" {
+			continue
+		}
+		if tb := buildOutput[key]; tb != nil {
+			if s := tb.String(); s != "" {
+				msg = s
+				break
+			}
+		}
+	}
+	if msg == "" && pkgNonTestOutput[pkg] != nil {
+		msg = pkgNonTestOutput[pkg].String()
+	}
+	if procStderr != "" {
+		if msg == "" {
+			msg = procStderr
+		} else if !strings.Contains(msg, procStderr) {
+			msg = msg + "\n" + procStderr
+		}
+	}
+	return boundText(msg, maxListingStderrBytes)
+}
+
+func combineFailureStderr(failures []ListingFailure) string {
+	seen := map[string]bool{}
+	var parts []string
+	for _, f := range failures {
+		if f.Stderr == "" || seen[f.Stderr] {
+			continue
+		}
+		seen[f.Stderr] = true
+		parts = append(parts, f.Stderr)
+	}
+	return boundText(strings.Join(parts, "\n"), maxListingStderrBytes)
+}
+
+func resolveListingDir(modulePath, pkg string) string {
+	if pkg == "" {
+		return ""
+	}
+	if pkg == "." || pkg == "./" {
+		return "."
+	}
+	if strings.HasPrefix(pkg, "./") {
+		return strings.TrimPrefix(pkg, "./")
+	}
+	if modulePath == "" {
+		return ""
+	}
+	if pkg == modulePath {
+		return "."
+	}
+	if strings.HasPrefix(pkg, modulePath+"/") {
+		return strings.TrimPrefix(pkg, modulePath+"/")
+	}
+	return ""
 }
 
 // partitionIndex maps a repo-relative package directory to its partition test
@@ -178,6 +539,13 @@ func indexPartition(reg Registry) partitionIndex {
 // no-race pass runs exactly the partition members. A registered test that is
 // not listed is recorded in MissingRegistered rather than silently dropped.
 func BuildPlan(root string, modulePath string, tests map[string][]string, reg Registry) (*Plan, error) {
+	return BuildPlanFromListing(root, modulePath, ListingResult{Tests: tests}, reg)
+}
+
+// BuildPlanFromListing computes the run plan from a ListingResult and the
+// registry. Registered tests belonging to a package whose `go test -list`
+// failed are represented by ListingFailures rather than MissingRegistered.
+func BuildPlanFromListing(root string, modulePath string, listing ListingResult, reg Registry) (*Plan, error) {
 	idx := indexPartition(reg)
 	registeredDirs := map[string]bool{}
 	for _, e := range reg.Partition {
@@ -187,11 +555,20 @@ func BuildPlan(root string, modulePath string, tests map[string][]string, reg Re
 		registeredDirs[e.Package] = true
 	}
 
-	plan := &Plan{ModulePath: modulePath}
+	plan := &Plan{ModulePath: modulePath, ListWall: listing.Wall}
+	resolved, failedDirs := collectFailedListingDirs(modulePath, listing.Failures)
+	plan.ListingFailures = resolved
+	sort.Slice(plan.ListingFailures, func(i, j int) bool {
+		if plan.ListingFailures[i].Package != plan.ListingFailures[j].Package {
+			return plan.ListingFailures[i].Package < plan.ListingFailures[j].Package
+		}
+		return plan.ListingFailures[i].Dir < plan.ListingFailures[j].Dir
+	})
+
 	listed := map[string]bool{}
-	for _, importPath := range sortedKeys(tests) {
+	for _, importPath := range sortedKeys(listing.Tests) {
 		dir := PackageDir(modulePath, importPath)
-		names := tests[importPath]
+		names := listing.Tests[importPath]
 		for _, n := range names {
 			listed[dir+"|"+n] = true
 		}
@@ -217,12 +594,33 @@ func BuildPlan(root string, modulePath string, tests map[string][]string, reg Re
 	}
 
 	for _, e := range append(append([]Entry{}, reg.Partition...), reg.Protected...) {
+		if failedDirs[e.Package] {
+			continue
+		}
 		if !listed[e.Package+"|"+e.Test] {
 			plan.MissingRegistered = append(plan.MissingRegistered, e.Package+"/"+e.Test)
 		}
 	}
 	sort.Strings(plan.MissingRegistered)
 	return plan, nil
+}
+
+func collectFailedListingDirs(modulePath string, failures []ListingFailure) ([]ListingFailure, map[string]bool) {
+	failedDirs := map[string]bool{}
+	resolved := make([]ListingFailure, 0, len(failures))
+	for _, f := range failures {
+		if f.Dir == "" && f.Package != "" {
+			f.Dir = resolveListingDir(modulePath, f.Package)
+		}
+		if f.Dir != "" {
+			failedDirs[f.Dir] = true
+		}
+		if f.Package != "" {
+			failedDirs[f.Package] = true
+		}
+		resolved = append(resolved, f)
+	}
+	return resolved, failedDirs
 }
 
 // PackageDir converts an import path to its repo-relative directory.

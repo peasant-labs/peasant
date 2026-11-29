@@ -192,6 +192,9 @@ func TestOpenCodeFixtureCorpusIsComplete(t *testing.T) {
 			if slices.Contains(corpusWalkSkippedDirs, entry.Name()) {
 				return filepath.SkipDir
 			}
+			if rel != "." && testutil.GoToolIgnoresDir(entry.Name()) {
+				return filepath.SkipDir
+			}
 			if rel != "." {
 				if _, err := os.Stat(filepath.Join(path, ".git")); err == nil {
 					return filepath.SkipDir
