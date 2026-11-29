@@ -14,10 +14,10 @@ import (
 var commitDirectoriesYAML []byte
 
 type commitDirectoriesFixtures struct {
-	RequiredNames []string                    `yaml:"required_names"`
-	CommandCases  []commitDirCommandCase      `yaml:"command_cases"`
-	ResolveCases  []commitDirResolveCase      `yaml:"resolve_cases"`
-	DetectCases   []commitDirDetectCase       `yaml:"detect_cases"`
+	RequiredNames []string               `yaml:"required_names"`
+	CommandCases  []commitDirCommandCase `yaml:"command_cases"`
+	ResolveCases  []commitDirResolveCase `yaml:"resolve_cases"`
+	DetectCases   []commitDirDetectCase  `yaml:"detect_cases"`
 }
 
 type commitDirCommandCase struct {

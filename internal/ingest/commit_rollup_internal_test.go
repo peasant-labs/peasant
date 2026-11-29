@@ -20,14 +20,14 @@ type commitRollupFixtures struct {
 }
 
 type commitRollupCase struct {
-	Name                     string                    `yaml:"name"`
-	Sessions                 []commitRollupSessionSeed `yaml:"sessions"`
-	Installed                []commitRollupInstalled   `yaml:"installed"`
-	FailListCommits          []string                  `yaml:"fail_list_commits"`
-	FailChildCommitSessions  bool                      `yaml:"fail_child_commit_sessions"`
-	Expect                   []commitRollupExpect      `yaml:"expect"`
-	ExpectWriteCalls         *int                      `yaml:"expect_write_calls"`
-	ExpectDiagnostics        []string                  `yaml:"expect_diagnostics"`
+	Name                    string                    `yaml:"name"`
+	Sessions                []commitRollupSessionSeed `yaml:"sessions"`
+	Installed               []commitRollupInstalled   `yaml:"installed"`
+	FailListCommits         []string                  `yaml:"fail_list_commits"`
+	FailChildCommitSessions bool                      `yaml:"fail_child_commit_sessions"`
+	Expect                  []commitRollupExpect      `yaml:"expect"`
+	ExpectWriteCalls        *int                      `yaml:"expect_write_calls"`
+	ExpectDiagnostics       []string                  `yaml:"expect_diagnostics"`
 }
 
 type commitRollupSessionSeed struct {

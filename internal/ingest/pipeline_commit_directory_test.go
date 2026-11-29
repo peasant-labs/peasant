@@ -35,11 +35,11 @@ type commitDirectoryFixtures struct {
 }
 
 type commitDirectoryCase struct {
-	Name                    string                       `yaml:"name"`
-	Repositories            []commitDirectoryRepository  `yaml:"repositories"`
-	Files                   []commitDirectoryFile        `yaml:"files"`
-	ClearStoredRemote       bool                         `yaml:"clear_stored_remote"`
-	RefreshSession          string                       `yaml:"refresh_session"`
+	Name                          string                       `yaml:"name"`
+	Repositories                  []commitDirectoryRepository  `yaml:"repositories"`
+	Files                         []commitDirectoryFile        `yaml:"files"`
+	ClearStoredRemote             bool                         `yaml:"clear_stored_remote"`
+	RefreshSession                string                       `yaml:"refresh_session"`
 	DowngradeAdapterVersion       bool                         `yaml:"downgrade_adapter_version"`
 	RoutineHarvest                bool                         `yaml:"routine_harvest"`
 	ExpectRefreshProjectionWrites *int                         `yaml:"expect_refresh_projection_writes"`
