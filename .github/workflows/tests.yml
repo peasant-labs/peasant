@@ -769,7 +769,8 @@ jobs:
     permissions:
       contents: read
     runs-on: ${{ fromJson(needs.determine-runner.outputs.runner) }}
-    timeout-minutes: 20
+    # Must stay above the 25m go test -timeout plus build and module-install time.
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -809,7 +810,8 @@ jobs:
         run: |
           set -euo pipefail
           CGO_ENABLED=0 go build ./...
-          CGO_ENABLED=0 go test ./internal/config/ ./internal/ingest/ ./internal/e2e/
+          # internal/ingest exceeds Go's 10m default under CGO_ENABLED=0.
+          CGO_ENABLED=0 go test -timeout 25m ./internal/config/ ./internal/ingest/ ./internal/e2e/
 
       # Exercise the actual Go module ZIP semantics and go install @version.
       # A second named fixture omits the driver and must fail installation.
