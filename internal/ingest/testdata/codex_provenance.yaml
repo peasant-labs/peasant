@@ -1279,3 +1279,78 @@ cases:
       inputSubmissionAbsent: true
       titleRefs:
       main: []
+  - name: compaction-empty-message-with-replacement-history
+    stableThreadID: "11111111-1111-4111-8111-111111111111"
+    pointer: /synthetic/current.jsonl
+    physicalSourceID: phys-current
+    generationID: gen-compaction-empty
+    completeness: complete
+    sources:
+      /synthetic/current.jsonl: |
+        {"timestamp":"2026-01-01T00:00:00Z","type":"session_meta","payload":{"id":"11111111-1111-4111-8111-111111111111"}}
+        {"timestamp":"2026-01-01T00:00:01Z","type":"compacted","payload":{"message":"","replacement_history":[{"type":"message","role":"user","content":[{"type":"input_text","text":"earlier prompt"}]},{"type":"compaction","encrypted_content":"gAAAAABencryptedCheckpoint"}]}}
+        {"timestamp":"2026-01-01T00:00:02Z","type":"event_msg","payload":{"type":"context_compacted"}}
+    entryRefs: [e_compact_empty]
+    expected:
+      turnCount: 0
+      inputSubmissionCount: 0
+      main:
+        - ref: e_compact_empty
+          role: system
+          entryType: system
+          partType: compacted
+          depth: 0
+          content: "Context compacted"
+          extraContains: '"kept_message_count":2'
+          extraNotContains: "encrypted_content"
+          provenance:
+            origin: system_control
+            actor: harness
+            delivery: system_lifecycle
+            ownership: local
+            evidence: native_typed
+            inputModality: none
+  - name: compaction-non-empty-message
+    stableThreadID: "11111111-1111-4111-8111-111111111111"
+    pointer: /synthetic/current.jsonl
+    physicalSourceID: phys-current
+    generationID: gen-compaction-summary
+    completeness: complete
+    sources:
+      /synthetic/current.jsonl: |
+        {"timestamp":"2026-01-01T00:00:00Z","type":"session_meta","payload":{"id":"11111111-1111-4111-8111-111111111111"}}
+        {"timestamp":"2026-01-01T00:00:01Z","type":"compacted","payload":{"message":"Earlier work summarized.","replacement_history":[{"type":"message","role":"user","content":[{"type":"input_text","text":"earlier prompt"}]}]}}
+        {"timestamp":"2026-01-01T00:00:02Z","type":"event_msg","payload":{"type":"context_compacted"}}
+    entryRefs: [e_compact_summary]
+    expected:
+      turnCount: 0
+      inputSubmissionCount: 0
+      main:
+        - ref: e_compact_summary
+          role: system
+          entryType: system
+          partType: compacted
+          depth: 0
+          content: "Earlier work summarized."
+          extraContains: '"kept_message_count":1'
+          provenance:
+            origin: generated_summary
+            actor: harness
+            delivery: system_lifecycle
+            ownership: local
+            evidence: native_typed
+            inputModality: text
+  - name: compaction-event-without-compacted-record
+    stableThreadID: "11111111-1111-4111-8111-111111111111"
+    pointer: /synthetic/current.jsonl
+    physicalSourceID: phys-current
+    generationID: gen-compaction-event-only
+    completeness: complete
+    sources:
+      /synthetic/current.jsonl: |
+        {"timestamp":"2026-01-01T00:00:00Z","type":"session_meta","payload":{"id":"11111111-1111-4111-8111-111111111111"}}
+        {"timestamp":"2026-01-01T00:00:01Z","type":"event_msg","payload":{"type":"context_compacted"}}
+    expected:
+      turnCount: 0
+      inputSubmissionCount: 0
+      main: []

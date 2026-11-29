@@ -105,6 +105,7 @@ func codexStrictEventMsgKinds() []string {
 		codexEventPatchApplyEnd,
 		codexEventThreadSettingsApplied,
 		codexEventWebSearchEnd,
+		codexEventContextCompacted,
 	}
 }
 
@@ -605,7 +606,7 @@ func (idx *CodexIndexer) IndexTranscriptBytesForCapture(ctx context.Context, s D
 				return nil, &UnrepresentedRecordError{Harness: HarnessCodex, Kind: event.Type}
 			}
 			switch event.Type {
-			case "token_count", "task_started", "task_complete", "turn_aborted":
+			case "token_count", "task_started", "task_complete", "turn_aborted", codexEventContextCompacted:
 				return &IgnoredSourceRecord{Kind: event.Type, Reason: IgnoredRecordControl}, nil
 			case "user_message", "agent_message", "agent_reasoning":
 				text := firstNonEmpty(event.Message, event.Text)

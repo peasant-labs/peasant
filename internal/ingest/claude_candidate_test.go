@@ -37,6 +37,7 @@ type claudeProducerEntry struct {
 	ToolCallIDFromIndex int    `yaml:"toolCallIDFromIndex"`
 	ToolCallIDLiteral   string `yaml:"toolCallIDLiteral"`
 	ExtraContains       string `yaml:"extraContains"`
+	ExtraNotContains    string `yaml:"extraNotContains"`
 	RawByteLength       int    `yaml:"rawByteLength"`
 	// RawByteLengthOfLine requires the source size of that 1-based transcript
 	// line, so the expectation is measured from the fixture's own bytes.
@@ -171,6 +172,16 @@ func TestClaudeProducerFixture(t *testing.T) {
 // holds the row's structural sibling proofs.
 func claudeProducerInput(t *testing.T, row claudeProducerCase) (*ingest.ClaudeIndexer, ingest.GenerationBuildInput, *testutil.CountingFS, string, string) {
 	t.Helper()
+	if strings.Contains(row.Transcript, "{{OVERSIZED_PRESERVED_MESSAGES}}") {
+		ids := make([]string, 7000)
+		for i := range ids {
+			ids[i] = fmt.Sprintf(`"msg-%05d-00000000-0000-4000-8000-000000000000"`, i)
+		}
+		row.Transcript = strings.ReplaceAll(row.Transcript, "{{OVERSIZED_PRESERVED_MESSAGES}}", strings.Join(ids, ","))
+	}
+	if strings.Contains(row.Transcript, "{{OVERSIZED_CONTROL_PADDING}}") {
+		row.Transcript = strings.ReplaceAll(row.Transcript, "{{OVERSIZED_CONTROL_PADDING}}", strings.Repeat("A", 300*1024))
+	}
 	sessionID := row.RecordedSessionID
 	if sessionID == "" {
 		sessionID = testutil.TestSessionUUID
@@ -499,6 +510,11 @@ func assertClaudeProducerEntries(t *testing.T, row claudeProducerCase, entries [
 		if want.ExtraContains != "" {
 			if entry.Extra == nil || !strings.Contains(*entry.Extra, want.ExtraContains) {
 				t.Errorf("%s extra = %v, want it to contain %q", where, entry.Extra, want.ExtraContains)
+			}
+		}
+		if want.ExtraNotContains != "" {
+			if entry.Extra != nil && strings.Contains(*entry.Extra, want.ExtraNotContains) {
+				t.Errorf("%s extra = %v, want it not to contain %q", where, *entry.Extra, want.ExtraNotContains)
 			}
 		}
 		if want.RawByteLength > 0 {
