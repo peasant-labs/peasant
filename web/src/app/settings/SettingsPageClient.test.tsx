@@ -2,8 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DOCS } from '@/lib/docs';
 import { StrictMode } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { AutoPublishRule, LocalSettingsResponse, SyncAuthResponse } from '@peasant-labs/schema';
+import { LocalSettingKind, type AutoPublishRule, type LocalSetting, type LocalSettingsResponse, type SyncAuthResponse } from '@peasant-labs/schema';
 import SettingsPageClient from './SettingsPageClient';
+import { SettingKeyRow } from '@/components/settings/SettingKeyRow';
+import { isInsideMaskedElement } from '@/lib/feedback/masking';
+import { MaskCategory, MaskMode } from '@/lib/feedback/types';
 import { SETTING_GROUP_OF, SETTINGS_SECTIONS, groupOf, sectionOfGroup, settingsSection, type SettingsSectionId } from '@/lib/settings/catalog';
 import { SETTING_ROW_STATES } from '@/lib/ft-ui';
 import {
@@ -578,7 +581,8 @@ describe('auto-publish rules', () => {
     serve('PUT', '/api/v1/settings/auto-publish/acme-work', (body) => answer(200, { ...rule, ...(body as object), repositories: [{ ...rule.repositories[0], hooks: [] }] }));
     await mountPage('automatic-publishing');
     const item = document.querySelector<HTMLElement>('[data-rule-id="acme-work"]')!;
-    await within(item).findByText(/publishes to Acme Platform on git push/);
+    await within(item).findByText('Acme Platform');
+    expect(item).toHaveTextContent(/publishes to Acme Platform on git push/);
     fireEvent.click(within(item).getByRole('switch'));
     await within(document.querySelector<HTMLElement>('[data-rule-id="acme-work"]')!).findByText(/paused, publishes nothing/);
     expect(mutations().map(({ method, path, body }) => ({ method, path, body }))).toEqual([
@@ -655,5 +659,150 @@ describe('auto-publish rules', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('its hook stays in 1 repository as files. rule-required hooks publish only if another active binding covers the repository and event. separately installed terminal hooks keep their own consent.');
     expect(document.querySelector('[data-rule-id="acme-work"]')).toBeNull();
     expect(mutations().map(({ method, path }) => `${method} ${path}`)).toEqual(['DELETE /api/v1/settings/auto-publish/acme-work']);
+  });
+});
+
+describe('SettingKeyRow non-text masking fail-safe', () => {
+  it('checks SETTING_ROW_STATES membership by value without relying on tuple order', () => {
+    expect(new Set(SETTING_ROW_STATES)).toEqual(new Set(['idle', 'pending', 'settled', 'failed']));
+  });
+
+  it('wraps editable Boolean and Choice rows safely instead of throwing when maskCategory is passed at runtime', () => {
+    const booleanSetting: LocalSetting = {
+      key: 'push.autoPublishIntent',
+      kind: LocalSettingKind.Boolean,
+      value: true,
+      effective: true,
+      editable: true,
+      inPeasantConfig: true,
+    };
+    const choiceSetting: LocalSetting = {
+      key: 'display.theme',
+      kind: LocalSettingKind.Choice,
+      value: 'dark',
+      effective: 'dark',
+      options: ['dark', 'light'],
+      editable: true,
+      inPeasantConfig: true,
+    };
+
+    const { rerender } = render(
+      <SettingKeyRow setting={booleanSetting} onSaved={() => {}} maskCategory={MaskCategory.SensitiveInputs} />,
+    );
+    const toggle = screen.getByRole('switch');
+    expect(isInsideMaskedElement(toggle, MaskMode.Masked)).toBe(true);
+    expect(isInsideMaskedElement(toggle, MaskMode.Unmasked)).toBe(true);
+
+    rerender(
+      <SettingKeyRow setting={choiceSetting} onSaved={() => {}} maskCategory={MaskCategory.SensitiveInputs} />,
+    );
+    const select = screen.getByRole('combobox');
+    expect(isInsideMaskedElement(select, MaskMode.Masked)).toBe(true);
+    expect(isInsideMaskedElement(select, MaskMode.Unmasked)).toBe(true);
+  });
+
+  it('accepts read-only Boolean and Choice settings and masks only their value', () => {
+    const readOnlyBoolean = {
+      key: 'push.autoPublishIntent',
+      kind: LocalSettingKind.Boolean,
+      value: true,
+      effective: true,
+      editable: false as const,
+      inPeasantConfig: true,
+    };
+    const readOnlyChoice = {
+      key: 'display.theme',
+      kind: LocalSettingKind.Choice,
+      value: 'dark',
+      effective: 'dark',
+      options: ['dark', 'light'],
+      editable: false as const,
+      inPeasantConfig: true,
+    };
+
+    const { container, rerender } = render(
+      <SettingKeyRow setting={readOnlyBoolean} onSaved={() => {}} maskCategory={MaskCategory.SensitiveInputs} />,
+    );
+    expect(isInsideMaskedElement(container.querySelector('.stg-readonly-value')!, MaskMode.Masked)).toBe(true);
+    expect(isInsideMaskedElement(container.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+
+    rerender(
+      <SettingKeyRow setting={readOnlyChoice} onSaved={() => {}} maskCategory={MaskCategory.SensitiveInputs} />,
+    );
+    expect(isInsideMaskedElement(container.querySelector('.stg-readonly-value')!, MaskMode.Masked)).toBe(true);
+    expect(isInsideMaskedElement(container.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+  });
+
+  it('rejects maskCategory at compile time when a non-text editable setting kind is known statically', () => {
+    const staticBoolean = {
+      key: 'push.autoPublishIntent',
+      kind: LocalSettingKind.Boolean,
+      value: true,
+      effective: true,
+      editable: true as const,
+      inPeasantConfig: true,
+    };
+    const staticChoice = {
+      key: 'display.theme',
+      kind: LocalSettingKind.Choice,
+      value: 'dark',
+      effective: 'dark',
+      options: ['dark', 'light'],
+      editable: true as const,
+      inPeasantConfig: true,
+    };
+    const inferredBoolean = {
+      key: 'push.autoPublishIntent',
+      kind: LocalSettingKind.Boolean,
+      value: true,
+      effective: true,
+      editable: true,
+      inPeasantConfig: true,
+    };
+    const inferredChoice = {
+      key: 'display.theme',
+      kind: LocalSettingKind.Choice,
+      value: 'dark',
+      effective: 'dark',
+      options: ['dark', 'light'],
+      editable: true,
+      inPeasantConfig: true,
+    };
+    const _booleanElement = (
+      <SettingKeyRow
+        setting={staticBoolean}
+        onSaved={() => {}}
+        // @ts-expect-error maskCategory is disallowed when setting is statically editable Boolean
+        maskCategory={MaskCategory.SensitiveInputs}
+      />
+    );
+    const _choiceElement = (
+      <SettingKeyRow
+        setting={staticChoice}
+        onSaved={() => {}}
+        // @ts-expect-error maskCategory is disallowed when setting is statically editable Choice
+        maskCategory={MaskCategory.SensitiveInputs}
+      />
+    );
+    const _inferredBooleanElement = (
+      <SettingKeyRow
+        setting={inferredBoolean}
+        onSaved={() => {}}
+        // @ts-expect-error maskCategory is disallowed when Boolean editable is widened without as const
+        maskCategory={MaskCategory.SensitiveInputs}
+      />
+    );
+    const _inferredChoiceElement = (
+      <SettingKeyRow
+        setting={inferredChoice}
+        onSaved={() => {}}
+        // @ts-expect-error maskCategory is disallowed when Choice editable is widened without as const
+        maskCategory={MaskCategory.SensitiveInputs}
+      />
+    );
+    expect(_booleanElement).toBeTruthy();
+    expect(_choiceElement).toBeTruthy();
+    expect(_inferredBooleanElement).toBeTruthy();
+    expect(_inferredChoiceElement).toBeTruthy();
   });
 });

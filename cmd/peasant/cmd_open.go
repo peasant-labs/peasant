@@ -11,8 +11,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -27,6 +29,10 @@ import (
 // openStep names the step of `peasant open` that failed, so the one failure
 // line says where the command stopped.
 type openStep string
+
+// openCommandName is the command name `peasant open` registers. Internal
+// callers compare against it so no other surface re-spells the literal.
+const openCommandName = "open"
 
 const (
 	openStepSession        openStep = "session check"
@@ -110,7 +116,7 @@ func buildOpenCommand(deps openDependencies) *cobra.Command {
 		noRelated bool
 	)
 	cmd := &cobra.Command{
-		Use:   "open",
+		Use:   openCommandName,
 		Short: "Record one session and open its transcript in the web dashboard",
 		Long: "Record one session and open its transcript in the local web dashboard.\n\n" +
 			"open harvests the session with commit detection, starts the web dashboard when it is not running, " +
@@ -123,6 +129,9 @@ func buildOpenCommand(deps openDependencies) *cobra.Command {
 			"  peasant: <step> failed: <reason>; fix: <action>\n\n" +
 			"The steps are \"session check\", \"harvest\", \"session lookup\", \"dashboard start\" and \"dashboard check\". " +
 			"open never opens the dashboard root in place of the session.\n\n" +
+			"Ctrl-C (SIGINT) or SIGTERM cancels open: the step it interrupts, including the wait for a dashboard open started, " +
+			"fails with a reason that says it was canceled, not timed out. A dashboard open started keeps running in the background " +
+			"with its PID file, so `peasant web stop` can stop it.\n\n" +
 			"With --hook, open prints the Claude Code hook response {\"continue\":false,\"stopReason\":\"...\"} as one line on stdout instead, " +
 			"with the same lines in stopReason, writes nothing to stderr, and exits 0 on every outcome of the run. " +
 			"A flag or argument error, such as an extra argument, stops the command before it runs: " +
@@ -131,6 +140,12 @@ func buildOpenCommand(deps openDependencies) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true
 			cmd.SilenceErrors = true
+			// Ctrl-C or SIGTERM cancels every step through the command context,
+			// including the dashboard readiness wait; each step reports it as a
+			// cancellation, never as a timeout.
+			ctx, stopSignals := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
+			defer stopSignals()
+			cmd.SetContext(ctx)
 			stdout, stderr := cmd.OutOrStdout(), cmd.ErrOrStderr()
 			// The harvest and the store report through the command's writers and
 			// the default loggers. The lines below are the whole output of this
@@ -159,6 +174,17 @@ func buildOpenCommand(deps openDependencies) *cobra.Command {
 			if failure != nil {
 				fmt.Fprintln(stderr, failure.line())
 				return &openFailedError{failure: failure}
+			}
+			// An already-signed-in installation gets the one-time claim notice
+			// on an interactive open too. The internal harvest muted its
+			// writers, so this is the first point the notice can be seen.
+			if !hook {
+				if db, cleanup, err := openDB(cmd); err == nil {
+					defer cleanup()
+					if noticeErr := announceUnclaimedClaimOnCommand(cmd, db, configDirOverride(cmd), stateDirOverride(cmd)); noticeErr != nil {
+						fmt.Fprintf(stderr, "warning: local ownership notice was not shown: %v\n", noticeErr)
+					}
+				}
 			}
 			for _, line := range lines {
 				fmt.Fprintln(stdout, line)
@@ -392,9 +418,26 @@ func lookupOpenSession(cmd *cobra.Command, id ingest.SessionID, noRelated bool) 
 // when none does, and that it serves the session: a server started on another
 // data directory would answer the transcript address with a page that cannot
 // show it.
+//
+// A cancel ends every wait at once. When it lands while a server open started
+// is still coming up, that server keeps running and keeps its PID file, as
+// after a cancelled `peasant web start`: it may answer a moment later, and
+// stopping it would race a process that has not yet installed its shutdown
+// route. Its PID file is the only record `peasant web stop` can find it by, so
+// it is never removed for a server that may be live.
 func ensureDashboard(cmd *cobra.Command, deps openDependencies, port int, id ingest.SessionID) *openFailure {
+	ctx := cmd.Context()
 	base := dashboardBaseURL(port)
-	if !webServerHealthy(cmd.Context(), deps.client, base) {
+	again := peasantCommand(cmd, "open", "--session", string(id), "--port", fmt.Sprint(port))
+	if !webServerHealthy(ctx, deps.client, base) {
+		// A cancelled probe also reads as no server; never fork one then.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return &openFailure{
+				step:   openStepDashboardStart,
+				reason: fmt.Sprintf("canceled while checking for a dashboard on port %d (%v), before any server was started", port, ctxErr),
+				fix:    fmt.Sprintf("run `%s` again", again),
+			}
+		}
 		failed := func(reason string) *openFailure {
 			return &openFailure{
 				step:   openStepDashboardStart,
@@ -407,10 +450,16 @@ func ensureDashboard(cmd *cobra.Command, deps openDependencies, port int, id ing
 		if err != nil {
 			return failed(firstErrorLine(err))
 		}
-		// keep `peasant open` budget-only even if its command context becomes
-		// cancellable; making it cancellable must also keep the PID file of a
-		// server that is still starting (tracked as a follow-up)
-		if !waitForWebServer(context.WithoutCancel(cmd.Context()), deps.client, base, deps.readyWait, deps.readyInterval) {
+		if !waitForWebServer(ctx, deps.client, base, deps.readyWait, deps.readyInterval) {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return &openFailure{
+					step: openStepDashboardStart,
+					reason: fmt.Sprintf("canceled while waiting for the server it started to answer %s%s (%v), and that server keeps running in the background",
+						base, defaults.RouteHealth, ctxErr),
+					fix: fmt.Sprintf("run `%s` again when it is ready, or stop it with `%s`",
+						again, peasantCommand(cmd, "web", "stop", "--port", fmt.Sprint(port))),
+				}
+			}
 			reason := fmt.Sprintf("no Peasant server answered %s%s within %s of the start, and another program may hold port %d", base, defaults.RouteHealth, deps.readyWait, port)
 			if stopErr := stopUnreadyServer(deps, pid, pidFile); stopErr != nil {
 				reason += fmt.Sprintf("; the started server (PID %d) could not be stopped (%s), so its PID file was kept", pid, firstErrorLine(stopErr))
@@ -418,7 +467,14 @@ func ensureDashboard(cmd *cobra.Command, deps openDependencies, port int, id ing
 			return failed(reason)
 		}
 	}
-	serves, err := dashboardServesSession(cmd.Context(), deps.client, base, id)
+	serves, err := dashboardServesSession(ctx, deps.client, base, id)
+	if ctxErr := ctx.Err(); err != nil && ctxErr != nil {
+		return &openFailure{
+			step:   openStepDashboardCheck,
+			reason: fmt.Sprintf("canceled while asking the dashboard on port %d for session %s (%v)", port, id, ctxErr),
+			fix:    fmt.Sprintf("run `%s` again", again),
+		}
+	}
 	if err != nil || !serves {
 		reason := fmt.Sprintf("the dashboard on port %d does not serve session %s, so it reads another data directory or mock data", port, id)
 		if err != nil {

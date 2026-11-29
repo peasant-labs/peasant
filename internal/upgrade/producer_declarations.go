@@ -403,10 +403,15 @@ func adapterDeclaration(harness ingest.Harness, factory ingest.AdapterFactory, v
 		input = ProducerInputStoredTranscript
 	}
 	// The scope is read through the same function the refresh decision's
-	// evidence uses, so the plan and a run agree on an undeclared adapter.
+	// evidence uses, so the plan and a run agree on an undeclared adapter. An
+	// adapter that declares a content change cannot use the stored-metadata
+	// lane either: its revision changes what it materializes, so the table
+	// records the content-shape scope and the full native step repairs it.
 	scope := ChangeScopeMetadataOnly
 	if !ingest.AdapterDeclaresChangeScope(adapter) {
 		scope = ""
+	} else if ingest.AdapterDeclaresContentChange(adapter) {
+		scope = ChangeScopeContentShape
 	}
 	return ProducerDeclaration{
 		Kind: ProducerKindAdapter, Name: string(harness),

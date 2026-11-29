@@ -419,12 +419,12 @@ func ftueDiscoverWith(
 }
 
 // resolveListingOrigin turns discovery's typed origin evidence into the menu
-// value the kickstart listing carries, re-validated through
-// sessionorigin.Parse at this boundary rather than forwarded as a bare
-// string. An adapter that mined no evidence (every non-Claude adapter today)
+// value the kickstart listing carries, checked directly with
+// sessionorigin.Origin.Valid at this boundary rather than forwarded
+// unchecked. An adapter that mined no evidence (every non-Claude adapter today)
 // leaves the field empty; that resolves to the visible fail-safe Unknown,
 // the same rule internal/store/writer.go applies before a session is ever
-// persisted. Parse can only fail here if the classifier produced a token
+// persisted. Valid can only be false here if the classifier produced a token
 // outside its own closed menu — a programming error, not a user one — and
 // kickstart is best-effort discovery, so it fails safe to Unknown (never
 // crashes the picker) rather than propagate a corrupt value.
@@ -585,6 +585,19 @@ func buildFTUEIngestRunnerWithProgress(cmd *cobra.Command, configPath string) (f
 			// without the evidence that makes it reachable from its PR.
 			ingest.WithGitDiffAnalyzer(ingest.NewExecGitDiffAnalyzer()),
 		)
+
+		// Automatically assign ownership of the sessions onboarding writes when
+		// this computer is already signed in. The wizard asks no ownership
+		// question: it runs in an alt-screen, so the one-time prompt belongs to
+		// the standalone sign-in command only. Reuse the harvest claimer wiring
+		// so a real credential read failure is reported instead of silently
+		// disabling ownership.
+		claimer, claimErr := automaticSessionClaimer(ctx, configDirOverride(cmd), db)
+		if claimErr != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: local ownership claim is off for onboarding: %v\n", claimErr)
+		} else if claimer != nil {
+			pipelineOpts = append(pipelineOpts, ingest.WithSessionClaimer(claimer))
+		}
 
 		pipelineOpts = append(pipelineOpts, ingest.WithRunLock(filepath.Join(string(defaults.ResolveDataDirPathWith(dataDirOverride(cmd))), ingest.RunLockFileName)))
 		pipeline, err := ingest.NewPipeline(fs, git, ingest.DefaultAdapterRegistry, pipelineCfg, pipelineOpts...)

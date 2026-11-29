@@ -35,6 +35,21 @@ var openCodeVocabulary = recordKindAdapterVocabulary{
 		},
 		{
 			Context:   RecordKindRetained,
+			Namespace: "session_part",
+			Sources: []RecordKindSource{
+				recordKindListSource("opencode_sqlite_source.go", "openCodeCurrentPartTypeKinds"),
+			},
+			Rules: []recordKindRule{
+				recordKindLiteral("text", indexformat.OutcomeText),
+				recordKindLiteral("reasoning", indexformat.OutcomeText),
+				recordKindLiteral("tool", indexformat.OutcomeToolCall),
+			},
+			Production: func() recordKindProductionSet {
+				return recordKindProductionLiterals(openCodeCurrentPartTypeKinds())
+			},
+		},
+		{
+			Context:   RecordKindRetained,
 			Namespace: "row",
 			Sources: []RecordKindSource{
 				recordKindCompleteSource("opencode_current_projection.go", "normalizeOpenCodeCurrentRowAt", "row.Type.String()"),

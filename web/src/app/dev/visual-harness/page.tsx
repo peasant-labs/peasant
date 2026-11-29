@@ -11,6 +11,8 @@ import { displayProject } from '@/lib/quality/utils';
 import type { AnnotationType } from '@/lib/api/annotations';
 import { Copy } from 'lucide-react';
 import { TurnLabelPopover } from '@/components/session-detail/v2/canvas/TurnLabelPopover';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import { sampleSession } from './sample-session';
 
 type Theme = 'dark' | 'light';
@@ -201,7 +203,7 @@ export default function VisualHarnessPage() {
           below its content's natural size (without it, a flex item defaults to its content size
           and never actually clips): the composite owns exactly one inner scroller (`.txn-stream`),
           not the page. */}
-      <div className="flex-1 min-h-0">
+      <div className="flex-1 min-h-0" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
         <TranscriptViewer
           viewModel={vm}
           theme={theme}

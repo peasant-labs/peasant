@@ -43,7 +43,11 @@
 #                      never-ready-unstoppable (never answers, and the stop
 #                      fails) | other-data (healthy, but does not serve the
 #                      session) | summaries-error (healthy, but the summaries
-#                      route answers with an error; api dashboard only)
+#                      route answers with an error; api dashboard only) |
+#                      start-canceled (the fork writes its PID file, never
+#                      answers, and the command context is cancelled, as by
+#                      Ctrl-C, while open waits for it; the readiness budget is
+#                      then far longer than the run may take)
 #   start_error        the error the replaced server start returns (start-error)
 #   modes              hook and/or plain; each mode runs in a fresh world
 #   want.failed        the run fails; lines then holds the one failure line
@@ -52,12 +56,11 @@
 #   want.plain_stdout  exact plain-mode stdout, when pinned
 #   want.commits       session_commits holds exactly the two session commits;
 #                      otherwise it holds none
-#   want.started       the command started the web server; a failed start
-#                      also removes the PID file it wrote
+#   want.started       the command started the web server
 #   want.stopped       the command stopped the server it started, while the PID
 #                      file still named it
-#   want.pid_file_kept a failed start kept its PID file, because the server
-#                      could not be stopped
+#   want.pid_file      kept | removed: what became of the PID file the started
+#                      server wrote; set exactly when want.started is
 
 # Every case is named here; a case missing from either list fails the load.
 requiredNames:
@@ -74,6 +77,7 @@ requiredNames:
   - server-start-failure
   - server-never-ready
   - server-never-ready-unstoppable
+  - server-start-canceled
   - server-on-other-data
   - api-dashboard-session
   - api-dashboard-other-data
@@ -105,6 +109,7 @@ cases:
         - 'http://localhost:{port}/projects/{project_hash}/{session_id}'
       commits: true
       started: true
+      pid_file: kept
 
   - name: refreshed-session
     session: known
@@ -235,7 +240,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: harvest failed: record session {session_id}: capture transcript source for {session_id}: capture JSONL record 2: malformed complete JSON; prior stored snapshot was retained; repair this record and retry ingest; prior stored state remains unchanged; restore source readability and retry; fix: run `{peasant} harvest --session {session_id} --detect-commits --refresh-commits --json` to see the reason for each session'
+        - 'peasant: harvest failed: record session {session_id}: capture transcript source for {session_id}: capture JSONL record 2: malformed complete JSON; prior stored snapshot was retained; repair this record and retry ingest; fix: run `{peasant} harvest --session {session_id} --detect-commits --refresh-commits --json` to see the reason for each session'
 
   - name: server-start-failure
     session: known
@@ -267,6 +272,7 @@ cases:
       commits: true
       started: true
       stopped: true
+      pid_file: removed
 
   - name: server-never-ready-unstoppable
     session: known
@@ -283,7 +289,26 @@ cases:
       commits: true
       started: true
       stopped: true
-      pid_file_kept: true
+      pid_file: kept
+
+  # A cancel stops the readiness wait at once and is reported apart from a
+  # timeout. The server open started may still be coming up, so it keeps
+  # running and keeps its PID file, which `peasant web stop` needs to find it.
+  - name: server-start-canceled
+    session: known
+    dashboard: fake
+    prompt: Fix the login redirect
+    transcript: valid
+    config: valid
+    server: start-canceled
+    modes: [hook, plain]
+    want:
+      failed: true
+      lines:
+        - 'peasant: dashboard start failed: canceled while waiting for the server it started to answer http://localhost:{port}/api/v1/health (context canceled), and that server keeps running in the background; fix: run `{peasant} open --session {session_id} --port {port}` again when it is ready, or stop it with `{peasant} web stop --port {port}`'
+      commits: true
+      started: true
+      pid_file: kept
 
   - name: server-on-other-data
     session: known

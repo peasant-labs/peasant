@@ -73,11 +73,26 @@ const SessionDetailDocumentCapBytes int = 128 << 20
 // second literal, so the publication scan cannot drift from the served cap.
 const PushTranscriptDocumentCapBytes int = SessionDetailDocumentCapBytes
 
+// PullServedBlobCapBytes is the largest transcript blob a pull reads from
+// peasant online. A served blob is a published transcript document, so it
+// aliases the publication cap: a larger response is not a transcript Peasant
+// could have published, and the pull refuses it instead of buffering it.
+const PullServedBlobCapBytes int = PushTranscriptDocumentCapBytes
+
 // PushMetadataDocumentCapBytes mirrors schema's authoritative publish metadata
 // raw-document policy across mapping, redaction output and preflight input.
 // Like the transcript publication scan, it aliases the contract document cap
 // stated once above rather than repeating the value.
 const PushMetadataDocumentCapBytes int = SessionDetailDocumentCapBytes
+
+// PushRedactionInputCapBytes is the largest entries or transcript content
+// document the publication redaction seams materialize. Each seam holds the
+// document several times over (raw, decoded, re-encoded and read back), so it
+// stays below the contract document cap as a memory guard. Because it is also
+// below ServedDetailDocumentBudgetBytes, a session peasant commits can exceed
+// it; publication refuses that session before redaction as too large to
+// publish, naming its size and this cap.
+const PushRedactionInputCapBytes int = 64 << 20
 
 // ServedDetailDocumentMarginBytes is the headroom peasant keeps below the
 // contract cap for transcript-envelope overhead and redaction growth.
@@ -93,3 +108,70 @@ const ServedDetailDocumentBudgetBytes int = SessionDetailDocumentCapBytes - Serv
 // record meets; the document budget bounds the session as a whole and may lower
 // this one further when many fields are large at once.
 const ServedTextFieldBudgetBytes int = 1 << 20
+
+// The raw session preview reads a discovered session in place, from the
+// transcript its harness wrote, through internal/sourcepreview. The capture
+// itself takes every bound as an option, so each surface states its own. The
+// values below are the WEB preview's: the kickstart page's server-owned capture
+// passes them. The terminal preview does not inherit them; it keeps its own
+// options, stated where its adapter builds them.
+//
+// Why a cumulative source cap exists at all: the file capture holds the loaded
+// prefix and re-parses all of it on every read, because the canonical
+// projection is not resumable. Its retained memory and its re-parse work both
+// grow with the prefix, so the web capture caps the prefix. Paging alone would
+// not need it: a segment is the contract's budget and a frame is bounded below.
+//
+// The source cap is set by the transient peak of one re-parse, which must stay
+// at or under 128 MiB. A re-parse briefly needs about 5.5 times the prefix it
+// parses (the live expansion factor BenchmarkCaptureWebHeap in
+// internal/sourcepreview measures with the collector running often): 16 MiB
+// peaked at about 92 MiB, 24 MiB at about 132 MiB. So the cap is 16 MiB.
+const (
+	// KickstartWebPreviewSourceCapBytes is the cumulative source bytes one web
+	// capture may load. Three reads at most: 256 KiB, then 8 MiB at a time.
+	KickstartWebPreviewSourceCapBytes int64 = 16 << 20
+	// KickstartWebPreviewSerializedCapBytes is the most encoded segment bytes
+	// one web capture sends: the most one preview pane holds. It matches the
+	// source cap, so neither cap cuts a capture the other would let continue
+	// by much.
+	KickstartWebPreviewSerializedCapBytes int64 = 16 << 20
+	// KickstartWebPreviewTurnCap is the most turns one web capture emits. It
+	// bounds the capture's turn digests and the browser's view model.
+	KickstartWebPreviewTurnCap = 20_000
+	// KickstartWebPreviewFrameCapBytes is the largest encoded preview frame:
+	// one segment plus the header and directory, half the client's 8 MiB frame
+	// cap.
+	KickstartWebPreviewFrameCapBytes = 4 << 20
+	// KickstartWebPreviewLiveCaptures is how many web captures may be live at
+	// once across the server; it sets the retained-memory ceiling.
+	KickstartWebPreviewLiveCaptures = 2
+	// KickstartWebPreviewParseWorkers is how many captures may re-parse at
+	// once, so only one transient re-parse peak exists at a time.
+	KickstartWebPreviewParseWorkers = 1
+	// KickstartWebPreviewIdle frees a web capture no one has asked for more of.
+	KickstartWebPreviewIdle = 5 * time.Minute
+)
+
+// KickstartTerminalPreviewSourceCapBytes is the cumulative source bytes one
+// terminal kickstart preview may load before it stops with the cut notice. It
+// is the terminal's own bound, set apart from the web preview's so either can
+// change alone: the terminal capture holds the loaded prefix and re-parses it
+// on every read just as the web capture does, so its memory and re-parse work
+// grow with the prefix. The terminal sets no turn cap.
+const KickstartTerminalPreviewSourceCapBytes int64 = 32 << 20
+
+// The capture benchmark reads a 32 MiB synthetic Claude transcript to the web
+// source cap. The targets warn; the ceiling fails closed and exists to
+// catch a catastrophic regression (a re-parse per turn, an unbounded read),
+// not runner contention.
+const (
+	SourcePreviewFirstSegmentBudget = 250 * time.Millisecond
+	SourcePreviewFullCaptureBudget  = 6 * time.Second
+	SourcePreviewFullCaptureCeiling = 30 * time.Second
+	// SourcePreviewPeakHeapCeilingBytes fails the capture benchmark when the
+	// sampled heap (default collector settings, garbage included) passes it.
+	// It catches a catastrophic regression; the 128 MiB rule on the live
+	// transient is what sets the web source cap above.
+	SourcePreviewPeakHeapCeilingBytes int64 = 512 << 20
+)

@@ -82,28 +82,58 @@ func observationCredentialScope(snapshot auth.CredentialSnapshot) (string, strin
 
 func (s *Store) withObservationTransaction(ctx context.Context, snapshot auth.CredentialSnapshot, write bool, action func(*sqlite.Conn) error) error {
 	return snapshot.WithCurrent(ctx, func() (err error) {
-		if write {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, s.writeConfig.WithDefaults(1).HoldTarget)
-			defer cancel()
-		}
 		conn, err := s.pool.Take(ctx)
 		if err != nil {
 			return fmt.Errorf("open collective observation transaction: %w; no cache changes committed; retry after restoring local Store access", err)
 		}
 		defer s.pool.Put(conn)
-		if write {
-			end, beginErr := sqlitex.ImmediateTransaction(conn)
-			if beginErr != nil {
-				return beginErr
-			}
-			defer end(&err)
-		} else {
+		if !write {
 			defer sqlitex.Transaction(conn)(&err)
+			err = action(conn)
+			return err
 		}
+		end, beginErr := sqlitex.ImmediateTransaction(conn)
+		if beginErr != nil {
+			return beginErr
+		}
+		// The hold target bounds how long this transaction holds the SQLite
+		// writer, so it starts once BEGIN IMMEDIATE owns the lock. Waiting for a
+		// pooled connection or for the lock stays bounded by the caller's
+		// context and the busy timeout.
+		holdTarget := s.writeConfig.WithDefaults(1).HoldTarget
+		hold, release := context.WithTimeout(ctx, holdTarget)
+		// Registered before end(&err) so it runs after commit/rollback and sees
+		// the final SQLite error, naming the expired hold budget if interrupted.
+		defer func() {
+			err = nameExpiredObservationHold(err, ctx, hold, holdTarget)
+			release()
+		}()
+		conn.SetInterrupt(hold.Done())
+		defer end(&err)
 		err = action(conn)
 		return err
 	})
+}
+
+// nameExpiredObservationHold names the expired writer hold budget beside
+// SQLite's interrupt. SQLite reports only "interrupted", so without this a
+// failed observation write says nothing about its timing. It reports what this
+// defer observes — an interrupt error, a live caller, and a budget that had run
+// out by the time the step ended — and does not claim the budget caused the
+// interrupt: another interrupt can land first, and the commit, rollback or pool
+// return that run before this defer can cross the deadline. The SQLite error
+// stays wrapped, so callers classify the failure as before.
+func nameExpiredObservationHold(err error, caller, held context.Context, hold time.Duration) error {
+	if err == nil || sqlite.ErrCode(err) != sqlite.ResultInterrupt {
+		// Only an interrupt carries the timing this note adds.
+		return err
+	}
+	if caller.Err() != nil || !errors.Is(held.Err(), context.DeadlineExceeded) {
+		// The caller gave up, or the budget was still live at the end: the
+		// failure keeps the text it already carries.
+		return err
+	}
+	return fmt.Errorf("collective observation write: SQLite interrupted this step (%w) and its %s writer hold budget had run out by the time the step ended; the budget bounds how long another process waits for the single writer, so it is the first thing to check, though this error alone cannot say which interrupt fired; nothing from this step was installed; retry the explicit action once the machine is responsive", err, hold)
 }
 
 // BeginCollectiveObservation allocates a durable ordering sequence under the
