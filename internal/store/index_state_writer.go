@@ -107,7 +107,7 @@ func buildListStaleIndexSessionsQuery(targets map[ingest.Harness]ingest.Harveste
 		return "", nil, nil
 	}
 	conditions := make([]string, 0, len(targets))
-	args := make([]any, 0, len(targets)*4)
+	args := make([]any, 0, len(targets)*7)
 	for _, harness := range slices.Sorted(maps.Keys(targets)) {
 		target := targets[harness]
 		version := target.IndexerVersion
@@ -137,6 +137,13 @@ func buildListStaleIndexSessionsQuery(targets map[ingest.Harness]ingest.Harveste
 			condition += " AND " + clause
 			args = append(args, clauseArgs...)
 		}
+		// An active incomplete_new generation intentionally leaves
+		// sessions.index_version at 0 until the session settles; any real
+		// source change enters through discovery rather than stale-index
+		// selection.
+		incompleteClause, incompleteArg := activeIncompleteNewClause("s")
+		condition += " AND " + incompleteClause
+		args = append(args, incompleteArg)
 		conditions = append(conditions, condition+")")
 	}
 	predicate, narrowedArgs := narrowedSessionPredicate("s", scope)

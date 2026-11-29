@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
@@ -38,19 +39,38 @@ func buildListStaleAdapterSessionsQuery(targets map[ingest.Harness]ingest.Harves
 		refreshClause = "s.schema_version IN (" + strings.Join(refresh, ",") + ")"
 	}
 	conditions := make([]string, 0, len(targets))
-	args := make([]any, 0, len(targets)*(2+len(refreshArgs)))
+	args := make([]any, 0, len(targets)*(7+len(refreshArgs)))
 	for _, harness := range slices.Sorted(maps.Keys(targets)) {
-		adapter := targets[harness].AdapterVersion
+		target := targets[harness]
+		adapter := target.AdapterVersion
 		if !harness.IsKnown() || adapter < 1 {
 			return "", nil, fmt.Errorf("store: select stale adapters: harness %q has invalid adapter target %d; supply registered positive harvester versions", harness, adapter)
 		}
-		condition := "(s.model_harness = ? AND s.schema_version <= ? AND (COALESCE(s.adapter_version, 1) < ? OR " + refreshClause + ")"
-		args = append(args, string(harness), int(ingest.CurrentSchemaVersion), adapter)
+		condition := "(s.model_harness = ? AND s.schema_version <= ? AND ("
+		args = append(args, string(harness), int(ingest.CurrentSchemaVersion))
+		origin, limited := ingest.GenerationTargetOrigin(harness)
+		if limited && target.IndexVersion > 1 {
+			baseline := ingest.HarvesterVersionRegistry[harness]
+			if baseline.AdapterVersion > 0 && baseline.AdapterVersion < adapter {
+				// The managed-generation target applies only to sessions stored
+				// from one origin; a session of any other origin settles at the
+				// baseline adapter target.
+				condition += "(COALESCE(s.adapter_version, 1) < ? OR (COALESCE(s.adapter_version, 1) < ? AND EXISTS (SELECT 1 FROM session_content_captures c WHERE c.session_id = s.session_id AND c.transcript_origin = ?)))"
+				args = append(args, baseline.AdapterVersion, adapter, int(origin))
+			} else {
+				condition += "COALESCE(s.adapter_version, 1) < ?"
+				args = append(args, adapter)
+			}
+		} else {
+			condition += "COALESCE(s.adapter_version, 1) < ?"
+			args = append(args, adapter)
+		}
+		condition += " OR " + refreshClause + ")"
 		args = append(args, refreshArgs...)
 		// A settled latest attempt is not adapter-refresh work: its
 		// adapter revision already meets the target, so a state 6/8 authority
 		// with a settled attempt stops being selected.
-		if clause, clauseArgs := latestAttemptSettledClause("s", targets[harness]); clause != "" {
+		if clause, clauseArgs := latestAttemptSettledClause("s", target); clause != "" {
 			condition += " AND " + clause
 			args = append(args, clauseArgs...)
 		}
@@ -102,6 +122,11 @@ func (s *Store) ListStaleAdapterSessions(ctx context.Context, targets map[ingest
 // buildListSessionsNeedingRepairQuery renders the crash-repair work list for
 // the given targets and scope. Production and its query-plan guard call the
 // same builder.
+func activeIncompleteNewClause(alias string) (string, any) {
+	return `NOT (` + alias + `.active_generation_id IS NOT NULL AND EXISTS (SELECT 1 FROM session_generations g WHERE g.session_id = ` + alias + `.session_id AND g.generation_id = ` + alias + `.active_generation_id AND g.completeness = ?))`,
+		string(indexformat.GenerationCompletenessIncompleteNew)
+}
+
 func buildListSessionsNeedingRepairQuery(targets map[ingest.Harness]ingest.HarvesterVersions, scope ingest.StoreScope) (string, []any, error) {
 	if len(targets) == 0 {
 		return "", nil, nil
@@ -131,18 +156,22 @@ func buildListSessionsNeedingRepairQuery(targets map[ingest.Harness]ingest.Harve
 	// input proof is churn. The publication arm keeps LISTING unchanged: the
 	// pending binding is a real fact in the inventory and in readiness, and the
 	// PARSE decision is what short-circuits for a known-settled attempt.
+	// Likewise, an active incomplete_new generation intentionally leaves
+	// indexed_input_hash NULL until the session settles.
 	artifactSettle := ""
 	if len(settleTerms) > 0 {
 		artifactSettle = " AND NOT (" + strings.Join(settleTerms, " OR ") + ")"
 		args = append(args, settleArgs...)
 	}
+	incompleteClause, incompleteArg := activeIncompleteNewClause("s")
+	args = append(args, incompleteArg)
 	predicate, narrowedArgs := narrowedSessionPredicate("s", scope)
 	args = append(args, narrowedArgs...)
 	query := `SELECT s.session_id FROM sessions s
 WHERE s.model_harness IN (` + strings.Join(harnessPlaceholders, ",") + `)
  AND s.schema_version <= ?
  AND (
-   (s.artifact_hash IS NOT NULL AND s.indexed_input_hash IS NULL` + artifactSettle + `)
+   (s.artifact_hash IS NOT NULL AND s.indexed_input_hash IS NULL` + artifactSettle + ` AND ` + incompleteClause + `)
    OR (s.publication_capture_revision > 0
        AND s.indexed_publication_capture_revision <> s.publication_capture_revision
        AND s.cwd_provenance_kind != 'not_recovered'
