@@ -14,6 +14,8 @@ import {
 import { formatTokens } from '@/lib/sessions/columns';
 import { displayProject } from '@/lib/quality/utils';
 import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import type { SessionSummary } from '@/types/messages';
 
 /**
@@ -95,7 +97,7 @@ function SessionCell({ session }: { session: SessionSummary }) {
         <span
           className={`block text-[13px] text-ink truncate ${session.preview?.trim() ? '' : 'font-mono'}`}
           title={session.preview?.trim() || session.id}
-          data-feedback-mask={session.preview?.trim() ? 'transcript' : undefined}
+          {...(session.preview?.trim() ? feedbackMaskProps(MaskCategory.TranscriptContent) : {})}
         >
           {primary}
         </span>

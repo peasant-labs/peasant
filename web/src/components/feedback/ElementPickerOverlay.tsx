@@ -63,6 +63,7 @@ export function ElementPickerOverlay({ active, adapter, onConfirm, onCancel }: E
   const [announcement, setAnnouncement] = useState('');
 
   const targetElRef = useRef<Element | null>(null);
+  const confirmedRef = useRef(false);
   const adapterRef = useRef(adapter);
   adapterRef.current = adapter;
   const onConfirmRef = useRef(onConfirm);
@@ -91,13 +92,23 @@ export function ElementPickerOverlay({ active, adapter, onConfirm, onCancel }: E
 
   useEffect(() => {
     if (!active) {
+      confirmedRef.current = false;
       applyTarget(null);
       return;
     }
 
+    confirmedRef.current = false;
     setViewport({ width: window.innerWidth, height: window.innerHeight });
 
     let rafId = 0;
+
+    const confirmTarget = (el: Element) => {
+      if (confirmedRef.current) return;
+      const currentAdapter = adapterRef.current;
+      if (currentAdapter.isIgnoredElement(el)) return;
+      confirmedRef.current = true;
+      onConfirmRef.current(el, currentAdapter.describe(el));
+    };
 
     const onPointerMove = (event: PointerEvent) => {
       const raw = event.target instanceof Element ? event.target : null;
@@ -122,11 +133,11 @@ export function ElementPickerOverlay({ active, adapter, onConfirm, onCancel }: E
       const currentAdapter = adapterRef.current;
       event.preventDefault();
       event.stopPropagation();
-      if (!raw || currentAdapter.isIgnoredElement(raw)) return;
+      if (confirmedRef.current || !raw || currentAdapter.isIgnoredElement(raw)) return;
       const r = raw.getBoundingClientRect();
       const vp: ViewportSize = { width: window.innerWidth, height: window.innerHeight };
       if (currentAdapter.isTooLargeRect(r, vp)) return;
-      onConfirmRef.current(raw, currentAdapter.describe(raw));
+      confirmTarget(raw);
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -140,9 +151,8 @@ export function ElementPickerOverlay({ active, adapter, onConfirm, onCancel }: E
         event.preventDefault();
         event.stopPropagation();
         const current = targetElRef.current;
-        const currentAdapter = adapterRef.current;
-        if (current && !currentAdapter.isIgnoredElement(current)) {
-          onConfirmRef.current(current, currentAdapter.describe(current));
+        if (current) {
+          confirmTarget(current);
         }
         return;
       }

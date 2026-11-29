@@ -12,6 +12,8 @@ import type { SessionSummary } from '@/types/messages';
 import { displayProject } from '@/lib/quality/utils';
 import { OutcomeHeuristicHelp } from '@/components/OutcomeHeuristicHelp';
 import { RouteOrigin, transcriptHref, type ProjectHash, type ReturnLocation } from '@/lib/navigation/projectRoutes';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import {
   contributeSessionsHref,
   interleaveShapedBy,
@@ -108,7 +110,7 @@ function TaskRow({
         <span
           className="min-w-0 flex-1 truncate text-[length:var(--fs-label)] text-ink"
           title={task.title}
-          data-feedback-mask="transcript"
+          {...feedbackMaskProps(MaskCategory.TranscriptContent)}
         >
           {cleanSessionTitle(task.title ?? '') || `turn ${task.entryIndex}`}
         </span>
@@ -128,7 +130,7 @@ function TaskRow({
         </span>
       </span>
       {showLabels && task.labels.length > 0 && (
-        <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
+        <span className="mt-0.5 flex flex-wrap items-center gap-1.5" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
           {task.labels.map((label) => (
             <span key={label} className="border border-rule px-1 py-px text-[length:var(--fs-label)] text-ink-3">
               {label}
@@ -321,7 +323,7 @@ function AllConversations({
                   >
                     <span
                       className="block truncate text-[length:var(--fs-label)] text-ink"
-                      data-feedback-mask={s.preview?.trim() ? 'transcript' : undefined}
+                      {...(s.preview?.trim() ? feedbackMaskProps(MaskCategory.TranscriptContent) : {})}
                     >
                       {summarizePrompt(s.preview) || s.id.slice(0, 8)}
                     </span>
@@ -593,6 +595,7 @@ export function NodeRail({
                           <span
                             className="min-w-0 flex-1 truncate text-[length:var(--fs-label)] text-ink-2"
                             title={row.commit.subject}
+                            {...feedbackMaskProps(MaskCategory.TranscriptContent)}
                           >
                             {row.commit.subject}
                           </span>
@@ -636,7 +639,7 @@ export function NodeRail({
                                     <span
                                       className="min-w-0 flex-1 truncate text-ink-2"
                                       title={name}
-                                      data-feedback-mask={session?.preview?.trim() ? 'transcript' : undefined}
+                                      {...(session?.preview?.trim() ? feedbackMaskProps(MaskCategory.TranscriptContent) : {})}
                                     >
                                       {name}
                                     </span>

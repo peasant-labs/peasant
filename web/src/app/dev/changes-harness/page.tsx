@@ -16,6 +16,8 @@ import type {
 import '@peasant-labs/fairtrade/tokens.css';
 import '@peasant-labs/fairtrade/base.css';
 import '@peasant-labs/fairtrade/graph.css';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 
 type Theme = 'dark' | 'light';
 type Surface = 'changes' | 'change-detail';
@@ -233,7 +235,7 @@ export default function ChangesHarnessPage() {
   return (
     <div data-theme={theme} style={{ background: 'var(--canvas)', minHeight: '100vh' }}>
       <style>{`.cx-holder > .gmp-root { min-height: calc(100svh - 137px); }`}</style>
-      <div className="cx-holder" style={holderStyle}>
+      <div className="cx-holder" style={holderStyle} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
         {surface === 'changes' ? (
           <Changes
             payload={CHANGES_FIXTURE}

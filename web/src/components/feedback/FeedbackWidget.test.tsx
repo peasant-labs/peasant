@@ -409,6 +409,38 @@ describe('FeedbackWidget', () => {
     expect(screen.getAllByRole('img')).toHaveLength(2);
   });
 
+  it('ignores a second confirm before the first pick commits so the element map entry is not overwritten', async () => {
+    const firstEl = document.createElement('button');
+    firstEl.id = 'first-btn';
+    firstEl.textContent = 'First';
+    const secondEl = document.createElement('button');
+    secondEl.id = 'second-btn';
+    secondEl.textContent = 'Second';
+    document.body.append(firstEl, secondEl);
+
+    const el1Blob = new Blob(['el1'], { type: 'image/png' });
+    const el2Blob = new Blob(['el2'], { type: 'image/png' });
+    const pageBlob = new Blob(['page'], { type: 'image/png' });
+    const requests = installElementAndPageCaptureMock((el) => (el === firstEl ? el1Blob : el2Blob), pageBlob);
+
+    render(<FeedbackWidget />);
+
+    fireEvent.click(screen.getByRole('button', { name: FeedbackLauncherLabels.Trigger }));
+    fireEvent.click(screen.getByRole('menuitem', { name: FeedbackKind.Problem.label }));
+    fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.PickElement }));
+    fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
+
+    fireEvent.click(firstEl);
+    fireEvent.click(secondEl);
+
+    await screen.findByRole('img', {
+      name: captureImageAlt(1, CaptureKind.Element.label, MaskMode.Masked.label),
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0].elements).toEqual([{ id: 1, el: firstEl }]);
+  });
+
   it('renders nothing when ?fb=off is present in the query string', () => {
     window.history.replaceState({}, '', '/?fb=off');
     const { container } = render(<FeedbackWidget />);

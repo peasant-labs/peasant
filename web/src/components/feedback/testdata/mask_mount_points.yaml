@@ -1,0 +1,206 @@
+requiredNames:
+  - kickstart-privacy-example-lines
+  - kickstart-preview-slot
+  - kickstart-selection-tree
+  - kickstart-selection-preview
+  - kickstart-session-preview
+  - kickstart-config-diff
+  - redaction-diff-view-context
+  - redaction-diff-view-summary
+  - share-redaction-review
+  - share-session-picker-title
+  - share-helper-group-tree
+  - grouped-sessions-helper-row
+  - all-sessions-row-title
+  - home-root-session-title-link
+  - home-root-session-title-static
+  - home-root-session-teammate
+  - home-search-snippet
+  - command-palette-search-hit
+  - map-rail-task-title
+  - map-rail-all-conversations
+  - map-rail-task-labels
+  - map-rail-commit-subject
+  - map-rail-commit-session-preview
+  - review-surface-changes
+  - review-surface-change-detail
+  - session-detail-transcript-viewer
+  - session-detail-trajectory-graph
+  - session-detail-scope-chip
+  - session-detail-detected-prs
+  - review-change-graph-dormant
+  - review-diff-view-dormant
+  - review-change-detail-dormant
+  - dev-visual-harness
+  - dev-changes-harness
+cases:
+  - name: kickstart-privacy-example-lines
+    component: ExampleLines
+    file: src/components/kickstart/PrivacyStep.tsx
+    category: transcript-content
+    expectedText: secret API key sk-123
+  - name: kickstart-preview-slot
+    component: PreviewSlot
+    file: src/components/kickstart/PreviewSlot.tsx
+    category: transcript-content
+    expectedText: First user prompt from disk
+  - name: kickstart-selection-tree
+    component: SelectionStep (SelectionTree)
+    file: src/components/kickstart/SelectionStep.tsx
+    category: transcript-content
+    expectedText: Debug auth token leak
+  - name: kickstart-selection-preview
+    component: SelectionStep (.ks-preview)
+    file: src/components/kickstart/SelectionStep.tsx
+    category: transcript-content
+    expectedText: click a title to read the start of it
+  - name: kickstart-session-preview
+    component: SessionPreview (TranscriptViewer)
+    file: src/components/kickstart/SessionPreview.tsx
+    category: transcript-content
+    expectedText: Streamed raw user prompt
+  - name: kickstart-config-diff
+    component: ConfigDiff (DiffView)
+    file: src/components/kickstart/ConfigDiff.tsx
+    category: transcript-content
+    expectedText: custom_pattern_secret
+  - name: redaction-diff-view-context
+    component: RedactionDiffView (ContextBlock)
+    file: src/components/session-detail/RedactionDiffView.tsx
+    category: sensitive-inputs
+    expectedText: const token = "sk-live-secret-99"
+  - name: redaction-diff-view-summary
+    component: RedactionDiffView (RedactionCard summary)
+    file: src/components/session-detail/RedactionDiffView.tsx
+    category: sensitive-inputs
+    expectedText: sk-summary-secret-42
+  - name: share-redaction-review
+    component: RedactionStep (RedactionReview)
+    file: src/components/share/RedactionStep.tsx
+    category: sensitive-inputs
+    expectedText: sk-test-credential
+  - name: share-session-picker-title
+    component: SessionPicker (SessionRow)
+    file: src/components/share/SessionPicker.tsx
+    category: transcript-content
+    expectedText: Refactor oauth callback handler
+  - name: share-helper-group-tree
+    component: HelperGroupTree (HelperGroup + HelperThreadRow)
+    file: src/components/share/HelperGroupTree.tsx
+    category: transcript-content
+    expectedText: Helper thread investigating secrets
+  - name: grouped-sessions-helper-row
+    component: GroupedItemCell (HelperThreadRow + HelperGroup)
+    file: src/components/sessions/GroupedSessionRows.tsx
+    category: transcript-content
+    expectedText: Grouped owner session prompt
+  - name: all-sessions-row-title
+    component: AllSessions (SessionCell)
+    file: src/components/sessions/AllSessions.tsx
+    category: transcript-content
+    expectedText: Audit credentials in env file
+  - name: home-root-session-title-link
+    component: RootSessionList (link title)
+    file: src/components/home/RootSessionList.tsx
+    category: transcript-content
+    expectedText: Investigate failing webhook
+  - name: home-root-session-title-static
+    component: RootSessionList (static title)
+    file: src/components/home/RootSessionList.tsx
+    category: transcript-content
+    expectedText: Static session prompt title
+  - name: home-root-session-teammate
+    component: RootSessionList (teammate line)
+    file: src/components/home/RootSessionList.tsx
+    category: transcript-content
+    expectedText: teammate alice · core-infra
+  - name: home-search-snippet
+    component: HomePage (SearchDetail)
+    file: src/app/page.tsx
+    category: transcript-content
+    expectedText: Matched private transcript snippet
+  - name: command-palette-search-hit
+    component: CommandPalette (search hit)
+    file: src/components/command/CommandPalette.tsx
+    category: transcript-content
+    expectedText: Palette matched prompt snippet
+  - name: map-rail-task-title
+    component: ProjectRail (TaskRow title)
+    file: src/app/map/[[...segments]]/MapRail.tsx
+    category: transcript-content
+    expectedText: Map task prompt title
+  - name: map-rail-all-conversations
+    component: ProjectRail (AllConversations)
+    file: src/app/map/[[...segments]]/MapRail.tsx
+    category: transcript-content
+    expectedText: All conversations prompt preview
+  - name: map-rail-task-labels
+    component: NodeRail (TaskRow labels)
+    file: src/app/map/[[...segments]]/MapRail.tsx
+    category: transcript-content
+    expectedText: private-task-label
+  - name: map-rail-commit-subject
+    component: NodeRail (commit message)
+    file: src/app/map/[[...segments]]/MapRail.tsx
+    category: transcript-content
+    expectedText: feat(auth) rotate signing keys
+  - name: map-rail-commit-session-preview
+    component: NodeRail (commit session preview)
+    file: src/app/map/[[...segments]]/MapRail.tsx
+    category: transcript-content
+    expectedText: Session behind commit preview
+  - name: review-surface-changes
+    component: ReviewSurface (Changes)
+    file: src/app/review/[[...segments]]/ReviewSurface.tsx
+    category: transcript-content
+    expectedText: Review unlinked session prompt
+  - name: review-surface-change-detail
+    component: ReviewSurface (ChangeDetail)
+    file: src/app/review/[[...segments]]/ReviewSurface.tsx
+    category: transcript-content
+    expectedText: src/review-detail-secret.ts
+  - name: session-detail-transcript-viewer
+    component: SessionDetailV2 (TranscriptViewer)
+    file: src/components/session-detail/v2/SessionDetailV2.tsx
+    category: transcript-content
+    expectedText: The Strike transcript is mounted through the shared viewer.
+  - name: session-detail-trajectory-graph
+    component: SessionDetailV2 (TrajectoryGraph)
+    file: src/components/session-detail/v2/SessionDetailV2.tsx
+    category: transcript-content
+    expectedText: Render deferred Strike sessions in Peasant
+  - name: session-detail-scope-chip
+    component: SessionDetailV2 (ScopeChipRow)
+    file: src/components/session-detail/v2/SessionDetailV2.tsx
+    category: transcript-content
+    expectedText: Showing only what touched src/auth/secret.ts — clear to see the whole conversation
+  - name: session-detail-detected-prs
+    component: DetectedPullRequests
+    file: src/components/session-detail/v2/panels/DetectedPullRequests.tsx
+    category: transcript-content
+    expectedText: storytold/photocraft
+  - name: review-change-graph-dormant
+    component: ChangeGraph (CommitGraph)
+    file: src/app/review/[[...segments]]/ChangeGraph.tsx
+    category: transcript-content
+    expectedText: feat(web) land the graph gutter
+  - name: review-diff-view-dormant
+    component: DiffView
+    file: src/app/review/[[...segments]]/DiffView.tsx
+    category: transcript-content
+    expectedText: const privateKey = "abc"
+  - name: review-change-detail-dormant
+    component: ChangeDetail (WorkSection + MapCanvas + ConversationPeek)
+    file: src/app/review/[[...segments]]/ChangeDetail.tsx
+    category: transcript-content
+    expectedText: Dormant detail session title
+  - name: dev-visual-harness
+    component: VisualHarnessPage (TranscriptViewer)
+    file: src/app/dev/visual-harness/page.tsx
+    category: transcript-content
+    expectedText: Port the transcript canvas into the shared package.
+  - name: dev-changes-harness
+    component: ChangesHarnessPage (Changes)
+    file: src/app/dev/changes-harness/page.tsx
+    category: transcript-content
+    expectedText: squarify the treemap layout

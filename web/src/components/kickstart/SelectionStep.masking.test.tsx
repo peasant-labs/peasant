@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import { isInsideMaskedElement } from '@/lib/feedback/masking';
-import { MaskMode } from '@/lib/feedback/types';
+import { FEEDBACK_MASK_ATTRIBUTE, isInsideMaskedElement } from '@/lib/feedback/masking';
+import { MaskCategory, MaskMode } from '@/lib/feedback/types';
 import type { KickstartField } from '@/lib/kickstart/model';
 import type { KickstartSessionApi } from '@/lib/kickstart/useKickstartSession';
 import { KickstartFieldKind, KickstartLineKind } from '@/lib/kickstart/values';
@@ -67,7 +67,7 @@ describe('kickstart preview masking', () => {
     const { container } = render(<SelectionStep field={makeTreeField()} api={makeApi()} />);
     const preview = container.querySelector('.ks-preview');
     expect(preview).not.toBeNull();
-    expect(preview).toHaveAttribute('data-feedback-mask', 'transcript');
+    expect(preview).toHaveAttribute(FEEDBACK_MASK_ATTRIBUTE, MaskCategory.TranscriptContent.wire);
 
     const inner = preview!.querySelector('.ks-help');
     expect(inner).not.toBeNull();
@@ -82,7 +82,7 @@ describe('kickstart preview masking', () => {
       </PreviewSlot>,
     );
     const region = screen.getByRole('region', { name: PREVIEW_REGION_LABEL });
-    expect(region).toHaveAttribute('data-feedback-mask', 'transcript');
+    expect(region).toHaveAttribute(FEEDBACK_MASK_ATTRIBUTE, MaskCategory.TranscriptContent.wire);
 
     const text = screen.getByText(SAMPLE_PREVIEW_TEXT);
     expect(isInsideMaskedElement(text, MaskMode.Masked)).toBe(true);
@@ -100,7 +100,7 @@ describe('kickstart preview masking', () => {
       />,
     );
     const list = screen.getByRole('list', { name: SAMPLE_EXAMPLE_LIST_LABEL });
-    expect(list).toHaveAttribute('data-feedback-mask', 'transcript');
+    expect(list).toHaveAttribute(FEEDBACK_MASK_ATTRIBUTE, MaskCategory.TranscriptContent.wire);
 
     const item = screen.getByText(SAMPLE_EXAMPLE_SECRET);
     expect(isInsideMaskedElement(item, MaskMode.Masked)).toBe(true);

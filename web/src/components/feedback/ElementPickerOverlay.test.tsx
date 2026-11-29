@@ -222,7 +222,9 @@ describe('ElementPickerOverlay', () => {
     const { adapter, stepMock } = createFakeAdapter({ stepMap });
     const onConfirm = vi.fn();
     const onCancel = vi.fn();
-    render(<ElementPickerOverlay active adapter={adapter} onConfirm={onConfirm} onCancel={onCancel} />);
+    const { rerender } = render(
+      <ElementPickerOverlay active adapter={adapter} onConfirm={onConfirm} onCancel={onCancel} />,
+    );
 
     fireEvent.keyDown(document, { key: 'Tab' });
     expect(stepMock).toHaveBeenLastCalledWith(null, PickerDirection.NextLandmark, document);
@@ -246,11 +248,40 @@ describe('ElementPickerOverlay', () => {
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(onConfirm.mock.calls[0][0]).toBe(parentEl);
 
+    // A second confirm before active resets is ignored.
+    fireEvent.keyDown(document, { key: ' ' });
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+
+    // Once picking restarts, Space confirms as well.
+    rerender(<ElementPickerOverlay active={false} adapter={adapter} onConfirm={onConfirm} onCancel={onCancel} />);
+    rerender(<ElementPickerOverlay active adapter={adapter} onConfirm={onConfirm} onCancel={onCancel} />);
+    fireEvent.keyDown(document, { key: 'Tab' });
     fireEvent.keyDown(document, { key: ' ' });
     expect(onConfirm).toHaveBeenCalledTimes(2);
+    expect(onConfirm.mock.calls[1][0]).toBe(landmarkEl);
 
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a second click confirm before active toggles', () => {
+    const first = document.createElement('button');
+    first.id = 'first-target';
+    const second = document.createElement('button');
+    second.id = 'second-target';
+    document.body.append(first, second);
+    mockRect(first, { top: 20, left: 20, width: 100, height: 32 });
+    mockRect(second, { top: 70, left: 20, width: 100, height: 32 });
+
+    const { adapter } = createFakeAdapter();
+    const onConfirm = vi.fn();
+    render(<ElementPickerOverlay active adapter={adapter} onConfirm={onConfirm} onCancel={vi.fn()} />);
+
+    fireEvent.click(first);
+    fireEvent.click(second);
+
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onConfirm.mock.calls[0][0]).toBe(first);
   });
 
   it('re-measures the highlighted element on scroll and resize via rAF, and cleans up all listeners on deactivate', () => {

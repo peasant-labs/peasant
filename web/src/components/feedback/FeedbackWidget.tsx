@@ -191,10 +191,11 @@ export function FeedbackWidget(): ReactElement | null {
 
   const handlePickConfirm = useCallback(
     (el: Element, info: PickedElementDraft) => {
+      if (state.step !== FeedbackStep.Picking) return;
       pickedElementsMapRef.current.set(state.nextElementId, el);
       dispatch({ type: FeedbackEventType.PickConfirmed, element: info });
     },
-    [state.nextElementId],
+    [state.nextElementId, state.step],
   );
 
   const handlePickCancel = useCallback(() => {

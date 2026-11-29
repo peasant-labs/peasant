@@ -403,6 +403,7 @@ describe('ComposeFeedbackDialog', () => {
       expect(screen.queryByLabelText(ABSENT_DESCRIPTION_FIELD, { exact: false })).toBeNull();
       const preview = screen.getByLabelText(ComposeFeedbackLabels.TemplatePreview);
       expect(preview.tagName).toBe('PRE');
+      expect(preview).toHaveClass('fbw-template-preview');
       for (const fragment of c.expectedFragments) {
         expect(preview.textContent).toContain(fragment);
       }

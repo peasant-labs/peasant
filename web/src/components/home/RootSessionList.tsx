@@ -39,6 +39,8 @@ import { displayProject } from '@/lib/quality/utils';
 import { groupLabelOf, qualifiedGroupId } from '@/lib/table/groupIds';
 import { cleanSessionTitle } from '@peasant-labs/fairtrade/ui';
 import { formatRelative } from '@/app/review/[[...segments]]/format';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 
 const tokenFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 
@@ -273,17 +275,17 @@ export function RootSessionList({
           </span>
         );
         const link = hash ? (
-          <Link href={transcriptHref(hash, row.id)} className="home-session-title focus-mono" data-feedback-mask="transcript">
+          <Link href={transcriptHref(hash, row.id)} className="home-session-title focus-mono" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
             {title.text}
           </Link>
         ) : (
-          <span className="home-session-title" data-feedback-mask="transcript">{title.text}</span>
+          <span className="home-session-title" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{title.text}</span>
         );
         // The recorded teammate identity is evidence the server read from the
         // parent transcript, so it rides under the title as one small line and
         // never replaces the title, agent, token, project, count, or state.
         const teammate = row.sync.teammate ? (
-          <span className="home-session-teammate">
+          <span className="home-session-teammate" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
             teammate {row.sync.teammate.name} · {row.sync.teammate.team}
           </span>
         ) : null;

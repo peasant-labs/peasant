@@ -3,6 +3,8 @@
 import { useCallback, useState, type ReactNode } from 'react';
 import { PageSize } from '@peasant-labs/schema';
 import { HelperGroup, HelperGroupListItem, HelperThreadRow } from '@/lib/ft-ui';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import type { ShareHelperGroup, ShareSession } from '@/lib/share/types';
 
 /**
@@ -165,26 +167,28 @@ function HelperGroupBranch({ groups, selectedIds, onMemberToggle, loadMembers, o
 
   const renderMember = useCallback(
     (row: HelperMemberRow) => (
-      <HelperThreadRow
-        id={row.id}
-        title={row.title}
-        provider={row.provider}
-        inputSubmissionCount={row.inputSubmissionCount}
-        turnCount={row.turnCount}
-        selected={selectedIds.has(row.id)}
-        selectionDisabled={!row.selectable}
-        onSelect={onMemberToggle}
-      >
-        {row.helperGroups?.length ? (
-          <HelperGroupBranch
-            groups={row.helperGroups}
-            selectedIds={selectedIds}
-            onMemberToggle={onMemberToggle}
-            loadMembers={loadMembers}
-            onScopeExpired={onScopeExpired}
-          />
-        ) : null}
-      </HelperThreadRow>
+      <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
+        <HelperThreadRow
+          id={row.id}
+          title={row.title}
+          provider={row.provider}
+          inputSubmissionCount={row.inputSubmissionCount}
+          turnCount={row.turnCount}
+          selected={selectedIds.has(row.id)}
+          selectionDisabled={!row.selectable}
+          onSelect={onMemberToggle}
+        >
+          {row.helperGroups?.length ? (
+            <HelperGroupBranch
+              groups={row.helperGroups}
+              selectedIds={selectedIds}
+              onMemberToggle={onMemberToggle}
+              loadMembers={loadMembers}
+              onScopeExpired={onScopeExpired}
+            />
+          ) : null}
+        </HelperThreadRow>
+      </div>
     ),
     [loadMembers, onMemberToggle, onScopeExpired, selectedIds],
   );

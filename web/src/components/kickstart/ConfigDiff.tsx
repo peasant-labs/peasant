@@ -1,6 +1,8 @@
 'use client';
 
 import { DiffView } from '@/lib/ft-ui';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import type { KickstartDiff } from '@/lib/kickstart/model';
 import { KickstartDiffLineType } from '@/lib/kickstart/values';
 
@@ -36,7 +38,9 @@ export function ConfigDiff({ diff }: { diff: KickstartDiff }) {
           <span className="ks-churn-add">+{added}</span> <span className="ks-churn-del">−{removed}</span>
         </span>
       </summary>
-      <DiffView file={diff.file} hunks={hunks} />
+      <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
+        <DiffView file={diff.file} hunks={hunks} />
+      </div>
       {diff.truncated && (
         <p className="ks-help" role="status">
           the list of changes was cut short. every changed value still appears above and is saved.

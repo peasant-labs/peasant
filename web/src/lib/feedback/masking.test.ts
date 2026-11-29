@@ -10,7 +10,9 @@ import {
 import {
   buildMaskStyleCss,
   FEEDBACK_EXCLUDE_SELECTORS,
+  FEEDBACK_MASK_ATTRIBUTE,
   FEEDBACK_MASK_TARGETS,
+  feedbackMaskProps,
   isInsideMaskedElement,
   selectorsForMaskMode,
 } from './masking';
@@ -65,18 +67,12 @@ interface CssCase {
   mustNotContain: string[];
 }
 
-interface TranscriptRegionCase {
-  name: string;
-  html: string;
-  target: string;
-}
-
 function loadFixture() {
   const root = requireRecord(
     parseStrictYAML(readFileSync(resolve(process.cwd(), FIXTURE_PATH), 'utf8'), 'masking_cases'),
     'masking_cases',
   );
-  requireExactRequiredFields(root, ['matchCases', 'cssCases', 'transcriptRegionCases'], 'masking_cases');
+  requireExactRequiredFields(root, ['matchCases', 'cssCases'], 'masking_cases');
 
   const matchCases = loadInventory(root, 'matchCases').map((row, index) => {
     requireExactRequiredFields(row, ['name', 'html', 'target', 'mode', 'expectedMasked'], `matchCases[${index}]`);
@@ -94,15 +90,7 @@ function loadFixture() {
     return row as unknown as CssCase;
   });
 
-  const transcriptRegionCases = loadInventory(root, 'transcriptRegionCases').map((row, index) => {
-    requireExactRequiredFields(row, ['name', 'html', 'target'], `transcriptRegionCases[${index}]`);
-    if (typeof row.html !== 'string' || typeof row.target !== 'string') {
-      throw new Error(`transcriptRegionCases[${index}] has invalid field types`);
-    }
-    return row as unknown as TranscriptRegionCase;
-  });
-
-  return { matchCases, cssCases, transcriptRegionCases };
+  return { matchCases, cssCases };
 }
 
 const fixture = loadFixture();
@@ -112,11 +100,19 @@ describe('masking', () => {
     document.body.innerHTML = '';
   });
 
-  it('exports exclude selectors and targets for every MaskCategory', () => {
+  it('derives targets and attribute props for every MaskCategory without leaf-class selectors', () => {
     expect(FEEDBACK_EXCLUDE_SELECTORS).toEqual(['[data-feedback-widget]', '[data-fb]']);
     for (const category of ALL_MASK_CATEGORIES) {
-      expect(FEEDBACK_MASK_TARGETS[category.wire].length).toBeGreaterThan(0);
+      expect(feedbackMaskProps(category)).toEqual({ [FEEDBACK_MASK_ATTRIBUTE]: category.wire });
+      expect(FEEDBACK_MASK_TARGETS[category.wire]).toContain(`[${FEEDBACK_MASK_ATTRIBUTE}="${category.wire}"]`);
     }
+    expect(FEEDBACK_MASK_TARGETS[MaskCategory.TranscriptContent.wire]).toEqual([
+      `[${FEEDBACK_MASK_ATTRIBUTE}="${MaskCategory.TranscriptContent.wire}"]`,
+    ]);
+    expect(FEEDBACK_MASK_TARGETS[MaskCategory.SensitiveInputs.wire]).toEqual([
+      `[${FEEDBACK_MASK_ATTRIBUTE}="${MaskCategory.SensitiveInputs.wire}"]`,
+      'input[type="password"]',
+    ]);
     expect(selectorsForMaskMode(MaskMode.Masked)).toEqual([
       ...FEEDBACK_MASK_TARGETS[MaskCategory.TranscriptContent.wire],
       ...FEEDBACK_MASK_TARGETS[MaskCategory.SensitiveInputs.wire],
@@ -131,14 +127,6 @@ describe('masking', () => {
     const el = document.body.querySelector(c.target);
     expect(el).not.toBeNull();
     expect(isInsideMaskedElement(el!, MODE_BY_WIRE[c.mode])).toBe(c.expectedMasked);
-  });
-
-  it.each(fixture.transcriptRegionCases)('transcript region: $name', (c) => {
-    document.body.innerHTML = c.html;
-    const el = document.body.querySelector(c.target);
-    expect(el).not.toBeNull();
-    expect(isInsideMaskedElement(el!, MaskMode.Masked)).toBe(true);
-    expect(isInsideMaskedElement(el!, MaskMode.Unmasked)).toBe(false);
   });
 
   it.each(fixture.cssCases)('css: $name', (c) => {
