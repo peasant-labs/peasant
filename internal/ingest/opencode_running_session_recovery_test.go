@@ -38,6 +38,68 @@ type openCodeRunningRecoveryCase struct {
 	WantSettledFormat    string `yaml:"want_settled_format"`
 }
 
+type openCodeRecoveryTime struct {
+	Created   int64 `json:"created"`
+	Completed int64 `json:"completed,omitempty"`
+}
+
+type openCodeRecoveryModel struct {
+	ID         string `json:"id"`
+	ProviderID string `json:"providerID"`
+}
+
+type openCodeRecoveryTokens struct {
+	Input  int `json:"input"`
+	Output int `json:"output"`
+}
+
+type openCodeRecoveryUserMessage struct {
+	ID   string               `json:"id"`
+	Type string               `json:"type"`
+	Text string               `json:"text"`
+	Time openCodeRecoveryTime `json:"time"`
+}
+
+type openCodeRecoveryAssistantMessage struct {
+	ID      string                 `json:"id"`
+	Type    string                 `json:"type"`
+	Agent   string                 `json:"agent"`
+	Model   openCodeRecoveryModel  `json:"model"`
+	Tokens  openCodeRecoveryTokens `json:"tokens"`
+	Content []any                  `json:"content"`
+	Time    openCodeRecoveryTime   `json:"time"`
+}
+
+type openCodeRecoveryTextPart struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+type openCodeRecoveryToolTime struct {
+	Start int64 `json:"start"`
+}
+
+type openCodeRecoveryToolContent struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type openCodeRecoveryToolState struct {
+	Status   string                        `json:"status"`
+	Input    json.RawMessage               `json:"input"`
+	Content  []openCodeRecoveryToolContent `json:"content,omitempty"`
+	Metadata json.RawMessage               `json:"metadata"`
+}
+
+type openCodeRecoveryToolPart struct {
+	Type  string                    `json:"type"`
+	ID    string                    `json:"id"`
+	Name  string                    `json:"name"`
+	Time  openCodeRecoveryToolTime  `json:"time"`
+	State openCodeRecoveryToolState `json:"state"`
+}
+
 func loadOpenCodeRunningRecoveryCases(t *testing.T) []openCodeRunningRecoveryCase {
 	t.Helper()
 	var doc struct {
@@ -337,65 +399,65 @@ func seedRunningOpenCodeSQLiteDB(t *testing.T, dbPath, repoDir string, tc openCo
 	}
 
 	// Settled user message (seq 0) + settled assistant message (seq 1).
-	userJSON, _ := json.Marshal(map[string]any{
-		"id":   "msg_1",
-		"type": "user",
-		"text": tc.SettledUserText,
-		"time": map[string]any{"created": 1000},
+	userJSON, _ := json.Marshal(openCodeRecoveryUserMessage{
+		ID:   "msg_1",
+		Type: "user",
+		Text: tc.SettledUserText,
+		Time: openCodeRecoveryTime{Created: 1000},
 	})
 	if err := sqlitex.ExecuteTransient(conn, `INSERT INTO session_message(id, session_id, type, time_created, time_updated, data, seq) VALUES ('msg_1', ?, 'user', 1000, 1000, ?, 0)`, &sqlitex.ExecOptions{Args: []any{tc.SessionID, string(userJSON)}}); err != nil {
 		t.Fatal(err)
 	}
 
-	asst1JSON, _ := json.Marshal(map[string]any{
-		"id":     "msg_2",
-		"type":   "assistant",
-		"agent":  "build",
-		"model":  map[string]any{"id": "synthetic-model", "providerID": "synthetic-provider"},
-		"tokens": map[string]any{"input": 10, "output": 20},
-		"content": []map[string]any{
-			{"type": "text", "id": "prt_2", "text": tc.SettledAssistantText},
+	asst1JSON, _ := json.Marshal(openCodeRecoveryAssistantMessage{
+		ID:     "msg_2",
+		Type:   "assistant",
+		Agent:  "build",
+		Model:  openCodeRecoveryModel{ID: "synthetic-model", ProviderID: "synthetic-provider"},
+		Tokens: openCodeRecoveryTokens{Input: 10, Output: 20},
+		Content: []any{
+			openCodeRecoveryTextPart{Type: "text", ID: "prt_2", Text: tc.SettledAssistantText},
 		},
-		"time": map[string]any{"created": 1500, "completed": 2000},
+		Time: openCodeRecoveryTime{Created: 1500, Completed: 2000},
 	})
 	if err := sqlitex.ExecuteTransient(conn, `INSERT INTO session_message(id, session_id, type, time_created, time_updated, data, seq) VALUES ('msg_2', ?, 'assistant', 1500, 2000, ?, 1)`, &sqlitex.ExecOptions{Args: []any{tc.SessionID, string(asst1JSON)}}); err != nil {
 		t.Fatal(err)
 	}
 
 	// Last assistant message: unsettled while running, settled when settled=true.
-	asst2Time := map[string]any{"created": 2500}
-	toolState := map[string]any{
-		"status":   "running",
-		"input":    json.RawMessage(tc.RunningToolInput),
-		"metadata": map[string]any{},
+	asst2Time := openCodeRecoveryTime{Created: 2500}
+	toolState := openCodeRecoveryToolState{
+		Status:   "running",
+		Input:    json.RawMessage(tc.RunningToolInput),
+		Metadata: json.RawMessage("{}"),
 	}
 	if settled {
-		asst2Time["completed"] = 4000
-		toolState = map[string]any{
-			"status": "completed",
-			"input":  json.RawMessage(tc.RunningToolInput),
-			"content": []map[string]any{
-				{"type": "text", "text": tc.SettledToolOutput},
+		asst2Time.Completed = 4000
+		toolState = openCodeRecoveryToolState{
+			Status: "completed",
+			Input:  json.RawMessage(tc.RunningToolInput),
+			Content: []openCodeRecoveryToolContent{
+				{Type: "text", Text: tc.SettledToolOutput},
 			},
-			"metadata": map[string]any{},
+			Metadata: json.RawMessage("{}"),
 		}
 	}
-	asst2JSON, _ := json.Marshal(map[string]any{
-		"id":     "msg_3",
-		"type":   "assistant",
-		"agent":  "build",
-		"model":  map[string]any{"id": "synthetic-model", "providerID": "synthetic-provider"},
-		"tokens": map[string]any{"input": 15, "output": 25},
-		"content": []map[string]any{
-			{
-				"type":  "tool",
-				"id":    "prt_3",
-				"name":  tc.RunningToolName,
-				"time":  map[string]any{"start": 2600},
-				"state": toolState,
+	asst2JSON, _ := json.Marshal(openCodeRecoveryAssistantMessage{
+		ID:     "msg_3",
+		Type:   "assistant",
+		Agent:  "build",
+		Model:  openCodeRecoveryModel{ID: "synthetic-model", ProviderID: "synthetic-provider"},
+		Tokens: openCodeRecoveryTokens{Input: 15, Output: 25},
+		Content: []any{
+			openCodeRecoveryToolPart{
+				Type:  "tool",
+				ID:    "prt_3",
+				Name:  tc.RunningToolName,
+				Time:  openCodeRecoveryToolTime{Start: 2600},
+				State: toolState,
 			},
 		},
-		"time": asst2Time,
+		Time: asst2Time,
 	})
 	if err := sqlitex.ExecuteTransient(conn, `INSERT INTO session_message(id, session_id, type, time_created, time_updated, data, seq) VALUES ('msg_3', ?, 'assistant', 2500, ?, ?, 2)`, &sqlitex.ExecOptions{Args: []any{tc.SessionID, timeUpdated, string(asst2JSON)}}); err != nil {
 		t.Fatal(err)
