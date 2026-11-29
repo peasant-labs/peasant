@@ -1,0 +1,182 @@
+required_names:
+  - child-before-parent-skips-push
+  - empty-remote-child-with-commit-repository-rolls-up
+  - empty-remote-child-push-with-commit-repository-rolls-up
+  - empty-remote-child-without-commit-repository-skipped
+  - rollup-is-idempotent
+  - self-parent-cycle-skipped
+  - child-list-commits-error-reports-diagnostic
+  - push-uses-stored-child-remote-without-listing-siblings
+cases:
+  - name: child-before-parent-skips-push
+    sessions:
+      - id: child-1
+        parent_id: missing-parent
+        remote: https://git.example.com/org/repo-b.git
+        commits:
+          - hash: "1111111111111111111111111111111111111111"
+            message: child before parent
+    installed:
+      - id: child-1
+        parent_id: missing-parent
+    expect:
+      - id: child-1
+        commits:
+          - hash: "1111111111111111111111111111111111111111"
+            repository: ""
+    expect_write_calls: 0
+    expect_diagnostics: []
+
+  - name: empty-remote-child-with-commit-repository-rolls-up
+    sessions:
+      - id: parent-1
+        remote: ""
+      - id: child-1
+        parent_id: parent-1
+        remote: ""
+        commits:
+          - hash: "2222222222222222222222222222222222222222"
+            message: workspace root child commit
+            repository: git.example.com/org/repo-b
+    installed:
+      - id: parent-1
+    expect:
+      - id: parent-1
+        commits:
+          - hash: "2222222222222222222222222222222222222222"
+            repository: git.example.com/org/repo-b
+    expect_write_calls: 1
+    expect_diagnostics: []
+
+  - name: empty-remote-child-push-with-commit-repository-rolls-up
+    sessions:
+      - id: parent-1
+        remote: ""
+      - id: child-1
+        parent_id: parent-1
+        remote: ""
+        commits:
+          - hash: "2222222222222222222222222222222222222222"
+            message: workspace root child commit
+            repository: git.example.com/org/repo-b
+    installed:
+      - id: child-1
+        parent_id: parent-1
+    expect:
+      - id: parent-1
+        commits:
+          - hash: "2222222222222222222222222222222222222222"
+            repository: git.example.com/org/repo-b
+    expect_write_calls: 1
+    expect_diagnostics: []
+
+  - name: empty-remote-child-without-commit-repository-skipped
+    sessions:
+      - id: parent-1
+        remote: ""
+      - id: child-1
+        parent_id: parent-1
+        remote: ""
+        commits:
+          - hash: "3333333333333333333333333333333333333333"
+            message: unattributed commit
+            repository: ""
+    installed:
+      - id: parent-1
+      - id: child-1
+        parent_id: parent-1
+    expect:
+      - id: parent-1
+        commits: []
+    expect_write_calls: 0
+    expect_diagnostics: []
+
+  - name: rollup-is-idempotent
+    sessions:
+      - id: parent-1
+        remote: https://git.example.com/org/repo-a.git
+        commits:
+          - hash: "4444444444444444444444444444444444444444"
+            message: already rolled up
+            repository: https://git.example.com/org/repo-b.git
+      - id: child-1
+        parent_id: parent-1
+        remote: https://git.example.com/org/repo-b.git
+        commits:
+          - hash: "4444444444444444444444444444444444444444"
+            message: already rolled up
+    installed:
+      - id: parent-1
+      - id: child-1
+        parent_id: parent-1
+    expect:
+      - id: parent-1
+        commits:
+          - hash: "4444444444444444444444444444444444444444"
+            repository: https://git.example.com/org/repo-b.git
+    expect_write_calls: 0
+    expect_diagnostics: []
+
+  - name: self-parent-cycle-skipped
+    sessions:
+      - id: cycle-1
+        parent_id: cycle-1
+        remote: https://git.example.com/org/repo-b.git
+        commits:
+          - hash: "5555555555555555555555555555555555555555"
+            message: self cycle
+    installed:
+      - id: cycle-1
+        parent_id: cycle-1
+    expect:
+      - id: cycle-1
+        commits:
+          - hash: "5555555555555555555555555555555555555555"
+            repository: ""
+    expect_write_calls: 0
+    expect_diagnostics: []
+
+  - name: child-list-commits-error-reports-diagnostic
+    sessions:
+      - id: parent-1
+        remote: https://git.example.com/org/repo-a.git
+      - id: child-1
+        parent_id: parent-1
+        remote: https://git.example.com/org/repo-b.git
+        commits:
+          - hash: "6666666666666666666666666666666666666666"
+            message: unreadable child commit
+    installed:
+      - id: child-1
+        parent_id: parent-1
+    fail_list_commits:
+      - child-1
+    expect:
+      - id: parent-1
+        commits: []
+    expect_write_calls: 0
+    expect_diagnostics:
+      - child_commit_rollup_failed
+      - child_commit_rollup_failed
+
+  - name: push-uses-stored-child-remote-without-listing-siblings
+    sessions:
+      - id: parent-1
+        remote: https://git.example.com/org/repo-a.git
+      - id: child-1
+        parent_id: parent-1
+        remote: https://git.example.com/org/repo-b.git
+        commits:
+          - hash: "7777777777777777777777777777777777777777"
+            message: push without sibling listing
+    installed:
+      - id: child-1
+        parent_id: parent-1
+    fail_child_commit_sessions: true
+    expect:
+      - id: parent-1
+        commits:
+          - hash: "7777777777777777777777777777777777777777"
+            repository: https://git.example.com/org/repo-b.git
+    expect_write_calls: 1
+    expect_diagnostics: []

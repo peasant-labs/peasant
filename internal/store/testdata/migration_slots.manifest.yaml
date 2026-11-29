@@ -83,6 +83,7 @@ requiredNames:
   - v82-generation-mapping-set
   - v83-owner-claims
   - v84-incomplete-settle
+  - v85-commit-repository
 requiredGuardNames:
   - deleted-required-slot
   - shared-needle

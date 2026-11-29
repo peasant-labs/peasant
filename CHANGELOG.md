@@ -6,6 +6,45 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.25.0] - 2026-11-29
+
+- raise the upgrade size limits to 512 MiB (#1220)
+- mask the publish dialog and project group rows precisely in feedback captures (#1224)
+- give a malformed-record capture failure one remedy (#1157)
+- report explicit annotate session outcomes in index profiles (#1172)
+- run dry-run sessions through the bounded worker pool (#1174)
+- make the dashboard readiness wait cancellable (#1156)
+- print usage only for invocation errors and refuse unknown group subcommands (#1159)
+- answer status plainly for a worktree's shared hooks directory (#1028)
+- write per-run harvest warnings and errors to the state log directory (#1173)
+- start the observation writer hold target once the lock is held (#1024)
+- report sessions over the redaction input cap as too large to publish (#1018)
+- bound the served transcript blob read at the publication cap (#1026)
+- scope stored-session upkeep to the --source-harness of a native harvest (#1027)
+- refuse a read-only data dir before harvest and verify --repair run (#1020)
+- ingest a JSONL transcript that starts with a UTF-8 BOM (#1019)
+- retry transient publish failures and use per-phase deadlines (#1022)
+- serve mock sessions' turns on the transcript segment reads (#1012)
+- maintenance writers take the harvest run lock (#1023)
+- switch stored OpenCode v1 sessions to their migrated v2 copies (#1225)
+- wire the session detail to the store and annotation types (#1015)
+- write one session transcript to stdout with --stdout (#1011)
+- wait for the clear in every Capture.Close call (#1235)
+- keep Claude Code tool calls and results in sessions search (#1168)
+- shrink the binary under the 0.23.0 upgrade limit and guard every release (#1237)
+- stop retrying stored-content recovery for running OpenCode sessions (#1234)
+- open a valid mock session in the visual scripts and read turns from segments (#1016)
+- add --orphans to remove sync directories with no database row (#1152)
+- let --source-harness scope the timer without --source-path (#1155)
+- commit detection parses the captured transcript bytes (#1014)
+- settle legacy-derived OpenCode sessions at their own index target on managed stores (#1248)
+- give Claude Code and Codex compactions generated-summary provenance (#1233)
+- re-anchor stale transcript-position mutations and gate them in CI (#1006)
+- stop an unready forked server and harden the review follow-ups (#1158)
+- compare the managed-generation lane against its own indexer version (#1025)
+- limit the OpenCode managed adapter target to its stored origin (#1254)
+- serve a running OpenCode session and stop the refused recovery (#1245)
+
 ## [0.24.0] - 2026-11-29
 
 - preview a raw session while choosing sessions to import (#1144)

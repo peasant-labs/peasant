@@ -490,6 +490,34 @@ func (s *Store) ChildSessionsForParent(ctx context.Context, parentID string) ([]
 	return rows, nil
 }
 
+// ChildCommitSessions answers the ingest child-commit roll-up pass: the stored
+// children of one parent with the canonical remote each child's project
+// resolved. It reads the same rendering as ChildSessionsForParent (a parent
+// answer the accessor would give), mapped onto the ingest-side row type.
+func (s *Store) ChildCommitSessions(ctx context.Context, parentID ingest.SessionID) ([]ingest.ChildCommitSession, error) {
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store: child commit sessions take connection: %w", err)
+	}
+	defer s.pool.Put(conn)
+
+	var rows []ingest.ChildCommitSession
+	err = sqlitex.ExecuteTransient(conn, sqlChildSessions, &sqlitex.ExecOptions{
+		Args: []any{string(parentID)},
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			rows = append(rows, ingest.ChildCommitSession{
+				SessionID: ingest.SessionID(stmt.ColumnText(0)),
+				Remote:    stmt.ColumnText(3),
+			})
+			return nil
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store: child commit sessions query: %w", err)
+	}
+	return rows, nil
+}
+
 // AllSessionIDs returns all session IDs from the sessions table.
 // Unlike AllSessions, this does NOT join on session_metrics, so it returns
 // sessions that have not yet been computed — exactly what metrics compute needs.

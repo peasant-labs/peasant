@@ -2,10 +2,12 @@
 # fails the loader; there is deliberately no bare count.
 requiredNames:
   - pi-adapter-3
+  - pi-adapter-4
   - pi-indexer-18
   - pi-format-1
   - claude-adapter-4
   - claude-adapter-5
+  - claude-adapter-6
   - claude-indexer-25
   - claude-indexer-26-managed
   - claude-indexer-27-managed
@@ -18,6 +20,7 @@ requiredNames:
   - opencode-adapter-4
   - opencode-adapter-5-managed
   - opencode-adapter-6-managed
+  - opencode-adapter-7-managed
   - opencode-indexer-19
   - opencode-indexer-20-managed
   - opencode-indexer-21-managed
@@ -26,6 +29,7 @@ requiredNames:
   - opencode-format-2-managed
   - codex-adapter-3
   - codex-adapter-4-managed
+  - codex-adapter-5-managed
   - codex-indexer-19
   - codex-indexer-22-managed
   - codex-indexer-23
@@ -33,9 +37,11 @@ requiredNames:
   - codex-format-1
   - codex-format-2-managed
   - cursor-adapter-1
+  - cursor-adapter-2
   - cursor-indexer-19
   - cursor-format-1
   - strike-adapter-3
+  - strike-adapter-4
   - strike-indexer-18
   - strike-format-1
   - metadata-schema-12
@@ -52,3 +58,4 @@ requiredNames:
   - store-schema-82
   - store-schema-83
   - store-schema-84
+  - store-schema-85

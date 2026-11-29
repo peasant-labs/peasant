@@ -629,7 +629,7 @@ CREATE TABLE session_commits (
     message      TEXT,
     commit_time  INTEGER,
     author_time  INTEGER,
-    created_at   INTEGER NOT NULL DEFAULT (unixepoch('now') * 1000),
+    created_at   INTEGER NOT NULL DEFAULT (unixepoch('now') * 1000), repository TEXT,
     PRIMARY KEY (session_id, commit_hash)
 ) STRICT;
 
@@ -832,7 +832,7 @@ CREATE TABLE session_generation_commits (
   author_name TEXT NOT NULL,
   author_email TEXT NOT NULL,
   commit_time INTEGER NOT NULL,
-  author_time INTEGER NOT NULL,
+  author_time INTEGER NOT NULL, repository TEXT,
   PRIMARY KEY (session_id, generation_id, ordinal),
   FOREIGN KEY (session_id, generation_id) REFERENCES session_generations(session_id, generation_id) ON DELETE CASCADE
 ) STRICT;
@@ -2343,6 +2343,8 @@ INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES
 INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (171, 2, 'transcript_read_failed', 0);
 INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (172, 2, 'transcript_read_timeout', 0);
 INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (173, 2, 'unknown_data_retained', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (174, 2, 'child_commit_rollup_failed', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (175, 2, 'commit_refresh_failed', 0);
 INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (300, 3, 'new', 0);
 INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (301, 3, 'source_changed', 0);
 INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (302, 3, 'pair_missing', 0);
@@ -2377,4 +2379,4 @@ DELETE FROM "session_search_fts_data";
 INSERT INTO "session_search_fts_data" ("id", "block") VALUES (1, X'000000000000');
 INSERT INTO "session_search_fts_data" ("id", "block") VALUES (10, X'00000000000000');
 
-PRAGMA user_version = 84;
+PRAGMA user_version = 85;

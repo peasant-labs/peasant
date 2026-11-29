@@ -448,6 +448,7 @@ func mapGenerationRecord(sessionID schema.SessionID, generation indexformat.Gene
 			Ordinal: i, Hash: commit.Hash, Message: commit.Message,
 			AuthorName: commit.AuthorName, AuthorEmail: commit.AuthorEmail,
 			CommitTime: commit.CommitTime, AuthorTime: commit.AuthorTime,
+			Repository: commit.Repository,
 		})
 	}
 	for i := range metadata.Git.Associations {

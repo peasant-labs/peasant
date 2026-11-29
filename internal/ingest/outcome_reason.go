@@ -134,6 +134,8 @@ const (
 	OutcomeReasonTranscriptReadFailed               OutcomeReason = 171 // diagnostic "transcript_read_failed"
 	OutcomeReasonTranscriptReadTimeout              OutcomeReason = 172 // diagnostic "transcript_read_timeout"
 	OutcomeReasonUnknownDataRetained                OutcomeReason = 173 // diagnostic "unknown_data_retained"
+	OutcomeReasonChildCommitRollupFailed            OutcomeReason = 174 // diagnostic "child_commit_rollup_failed"
+	OutcomeReasonCommitRefreshFailed                OutcomeReason = 175 // diagnostic "commit_refresh_failed"
 	OutcomeReasonRefreshNew                         OutcomeReason = 300 // refresh "new"
 	OutcomeReasonRefreshSourceChanged               OutcomeReason = 301 // refresh "source_changed"
 	OutcomeReasonRefreshPairMissing                 OutcomeReason = 302 // refresh "pair_missing"
@@ -228,6 +230,8 @@ var outcomeReasonDefs = [...]outcomeReasonDef{
 	{OutcomeReasonTranscriptReadFailed, OutcomeKindDiagnostic, "transcript_read_failed", false},
 	{OutcomeReasonTranscriptReadTimeout, OutcomeKindDiagnostic, "transcript_read_timeout", false},
 	{OutcomeReasonUnknownDataRetained, OutcomeKindDiagnostic, "unknown_data_retained", false},
+	{OutcomeReasonChildCommitRollupFailed, OutcomeKindDiagnostic, "child_commit_rollup_failed", false},
+	{OutcomeReasonCommitRefreshFailed, OutcomeKindDiagnostic, "commit_refresh_failed", false},
 	{OutcomeReasonRefreshNew, OutcomeKindRefresh, "new", false},
 	{OutcomeReasonRefreshSourceChanged, OutcomeKindRefresh, "source_changed", false},
 	{OutcomeReasonRefreshPairMissing, OutcomeKindRefresh, "pair_missing", false},

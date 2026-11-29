@@ -14,8 +14,8 @@ const (
 
 	sqlInsertSessionCommit = `INSERT OR REPLACE INTO session_commits (
     session_id, commit_hash, author_name, author_email,
-    message, commit_time, author_time
-) VALUES (?, ?, ?, ?, ?, ?, ?)`
+    message, commit_time, author_time, repository
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
 )
 
 // UpsertSessionCommits atomically replaces all commit rows for a session.
@@ -139,6 +139,7 @@ func upsertSessionCommitsOnConn(conn *sqlite.Conn, sessionID ingest.SessionID, c
 				message,
 				commitTime,
 				authorTime,
+				nullableString(c.Repository),
 			},
 		}); err != nil {
 			return fmt.Errorf("store.UpsertSessionCommits: insert commit %s for session %s: %w", c.Hash, sessionID, err)

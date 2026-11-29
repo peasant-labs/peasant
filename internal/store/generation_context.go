@@ -106,11 +106,12 @@ func loadGenerationContextChildrenOnConn(conn *sqlite.Conn, sessionID schema.Ses
 	}); err != nil {
 		return fmt.Errorf("store: read generation subagents for session %s: %w", sessionID, err)
 	}
-	if err := query(`SELECT ordinal, hash, message, author_name, author_email, commit_time, author_time FROM session_generation_commits WHERE session_id = ? AND generation_id = ? ORDER BY ordinal`, func(stmt *sqlite.Stmt) error {
+	if err := query(`SELECT ordinal, hash, message, author_name, author_email, commit_time, author_time, COALESCE(repository, '') FROM session_generation_commits WHERE session_id = ? AND generation_id = ? ORDER BY ordinal`, func(stmt *sqlite.Stmt) error {
 		children.Commits = append(children.Commits, GenerationCommit{
 			Ordinal: int(stmt.ColumnInt64(0)), Hash: stmt.ColumnText(1), Message: stmt.ColumnText(2),
 			AuthorName: stmt.ColumnText(3), AuthorEmail: stmt.ColumnText(4),
 			CommitTime: stmt.ColumnInt64(5), AuthorTime: stmt.ColumnInt64(6),
+			Repository: stmt.ColumnText(7),
 		})
 		return nil
 	}); err != nil {

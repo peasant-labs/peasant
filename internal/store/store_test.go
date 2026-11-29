@@ -260,6 +260,25 @@ func TestStore_Migrations_ApplyV1(t *testing.T) {
 		t.Error("session_generations has no nullable TEXT mapping_set_id column without a default")
 	}
 
+	// Verify both commit projections carry the nullable repository column (V85):
+	// absent or empty means the commit belongs to the session's own git_remote.
+	for _, table := range []string{"session_commits", "session_generation_commits"} {
+		var repositoryColumns int
+		err = sqlitex.ExecuteTransient(conn, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = 'repository' AND type = 'TEXT' AND "notnull" = 0 AND dflt_value IS NULL AND pk = 0;`, &sqlitex.ExecOptions{
+			Args: []any{table},
+			ResultFunc: func(stmt *sqlite.Stmt) error {
+				repositoryColumns = int(stmt.ColumnInt64(0))
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("read %s columns: %v", table, err)
+		}
+		if repositoryColumns != 1 {
+			t.Errorf("%s has no nullable TEXT repository column without a default", table)
+		}
+	}
+
 	// Verify user_version was set by the migration framework.
 	var userVersion int
 	err = sqlitex.ExecuteTransient(conn, `PRAGMA user_version;`, &sqlitex.ExecOptions{

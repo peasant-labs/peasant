@@ -21,12 +21,12 @@ VALUES (1, 1, '10000000-0000-4000-8000-000000000001', 301, 11);`, nil); err != n
 		}
 	})
 	plan := mustPlan(t, path)
-	if plan.From != 79 || plan.To != 84 {
-		t.Fatalf("upgrade plan = %+v; want an upgrade from 79 to 84", plan)
+	if plan.From != 79 || plan.To != 85 {
+		t.Fatalf("upgrade plan = %+v; want an upgrade from 79 to 85", plan)
 	}
-	want := []UpgradeStep{schemaStep(80), emptySourceDiagnosticStep(), schemaStep(mappingSetSchemaVersion), schemaStep(localOwnerSchemaVersion), schemaStep(84)}
+	want := []UpgradeStep{schemaStep(80), emptySourceDiagnosticStep(), schemaStep(mappingSetSchemaVersion), schemaStep(localOwnerSchemaVersion), schemaStep(84), schemaStep(commitRepositorySchemaVersion)}
 	if !slices.Equal(plan.Steps, want) {
-		t.Fatalf("upgrade plan = %+v; want the outcome step, the empty-ledger rebuild, the mapping-set column and the owner step", plan)
+		t.Fatalf("upgrade plan = %+v; want the outcome step, the empty-ledger rebuild, the mapping-set column, the owner step, the incomplete-settle step and the commit-repository step", plan)
 	}
 	if _, err := Upgrade(t.Context(), path, UpgradeOptions{}); err != nil {
 		t.Fatalf("upgrade the existing store: %v", err)

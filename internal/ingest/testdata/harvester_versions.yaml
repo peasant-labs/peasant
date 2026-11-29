@@ -11,13 +11,13 @@ cases:
   - name: canonical_registry
     harnesses: [claude-code, opencode, codex, cursor, strike, pi]
     adapter: 1
-    adapterOverrides: {claude-code: 5, codex: 3, pi: 3, opencode: 5, strike: 3}
+    adapterOverrides: {claude-code: 6, codex: 4, cursor: 2, pi: 4, opencode: 6, strike: 4}
     indexer: 15
     indexerOverrides: {claude-code: 30, codex: 23, cursor: 19, strike: 18, opencode: 21, pi: 18}
     nativeTargets:
-      claude-code: {adapter_version: 5, indexer_version: 31, index_version: 2}
-      codex: {adapter_version: 4, indexer_version: 24, index_version: 2}
-      opencode: {adapter_version: 6, indexer_version: 22, index_version: 2}
+      claude-code: {adapter_version: 6, indexer_version: 31, index_version: 2}
+      codex: {adapter_version: 5, indexer_version: 24, index_version: 2}
+      opencode: {adapter_version: 7, indexer_version: 22, index_version: 2}
     index: 1
   - name: injected_subset_without_indexers
     harnesses: [claude-code]

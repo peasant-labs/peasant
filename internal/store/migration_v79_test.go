@@ -146,7 +146,10 @@ func TestMigrationV79OutcomeReasons(t *testing.T) {
 		covered[row.WantReasonID] = true
 	}
 	for _, reason := range ingest.AllOutcomeReasons {
-		if reason.Kind() != ingest.OutcomeKindRefresh && !covered[int64(reason)] {
+		if reason.Kind() == ingest.OutcomeKindRefresh || reason == ingest.OutcomeReasonChildCommitRollupFailed || reason == ingest.OutcomeReasonCommitRefreshFailed {
+			continue
+		}
+		if !covered[int64(reason)] {
 			t.Fatalf("migration_v79_outcome_reasons.yaml has no row that lands on reason %d (%s); add one named row for its (kind, code) pair", reason, reason.Code())
 		}
 	}
