@@ -194,6 +194,17 @@ describe('mounted Share link resolution', () => {
     expect(screen.queryByRole('checkbox', { name: `select session ${fixture.linkedSessionId}` })).not.toBeInTheDocument();
   });
 
+  function isErrorRefusalBody(value: unknown): value is { error: string; code: string } {
+    return (
+      typeof value === 'object'
+      && value !== null
+      && 'code' in value
+      && typeof value.code === 'string'
+      && 'error' in value
+      && typeof value.error === 'string'
+    );
+  }
+
   it('stands in for the served refusal of an empty identifier list, and the unlinked surface never asks for one', async () => {
     const fetchMock = installFetch();
 
@@ -203,7 +214,10 @@ describe('mounted Share link resolution', () => {
       const refused = await fetch(`http://mounted.test${sessionSummariesRoute}?ids=${encodeURIComponent(empty)}`);
       expect(refused.ok).toBe(false);
       expect(refused.status).toBe(400);
-      const body = await refused.json() as { error: string; code: string };
+      const body: unknown = await refused.json();
+      if (!isErrorRefusalBody(body)) {
+        throw new Error(`expected { error, code } refusal body, got ${JSON.stringify(body)}`);
+      }
       expect(body.code).toBe('session_summaries_ids_required');
       expect(body.error).toContain('named no session identifiers');
       expect(body.error).toContain(sessionSummariesRoute);
