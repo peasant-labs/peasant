@@ -1,0 +1,32 @@
+requiredNames:
+  - zombie
+  - dead
+  - comm_with_parens_zombie
+  - sleeping
+  - running
+  - malformed
+
+cases:
+  - name: zombie
+    stat: "13588 (peasant) Z 1 13588 13588 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 123 0 0\n"
+    want: true
+
+  - name: dead
+    stat: "13588 (peasant) X 1 13588 13588 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 123 0 0\n"
+    want: true
+
+  - name: comm_with_parens_zombie
+    stat: "13588 (peasant (web)) Z 1 13588 13588 0 -1\n"
+    want: true
+
+  - name: sleeping
+    stat: "13588 (peasant) S 1 13588 13588 0 -1\n"
+    want: false
+
+  - name: running
+    stat: "13588 (peasant) R 1 13588 13588 0 -1\n"
+    want: false
+
+  - name: malformed
+    stat: "13588 peasant"
+    want: false

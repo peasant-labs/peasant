@@ -386,6 +386,11 @@ type openCodeIndexMsg struct {
 	Content    json.RawMessage `json:"content"`
 	CacheRead  int             `json:"cache_read"`
 	CacheWrite int             `json:"cache_write"`
+	// Extra is the adapter-owned extension object a managed message may carry,
+	// such as a provider-native compaction's marker, model, kept-message count,
+	// cost and tokens. It is copied into the stored entry beside the values the
+	// indexer derives itself.
+	Extra json.RawMessage `json:"extra"`
 }
 
 func (message openCodeIndexMsg) semanticCWD() string {
@@ -578,8 +583,16 @@ func (idx *OpenCodeIndexer) indexRetainedSemanticMessages(sessionID SessionID, m
 				pendingObservedModel = observed
 			}
 		}
+		// An assistant message whose own content is empty is one reply: its
+		// text parts, all of them in order, are the reply's prose, and they
+		// are not repeated as children below it.
+		foldText := entry.Role == RoleAssistant && extractOpenCodePreview(message.Data.Content) == ""
 		if entry.ContentPreview == nil {
-			if preview := firstOpenCodeSemanticText(message.Parts); preview != "" {
+			preview := firstOpenCodeSemanticText(message.Parts)
+			if foldText {
+				preview = joinedOpenCodeSemanticText(message.Parts)
+			}
+			if preview != "" {
 				if !idx.fullContent {
 					preview = truncateString(preview, defaults.ContentPreviewLimit)
 				}
@@ -611,6 +624,9 @@ func (idx *OpenCodeIndexer) indexRetainedSemanticMessages(sessionID SessionID, m
 			parentContent = firstOpenCodeSemanticText(message.Parts)
 		}
 		for _, part := range message.Parts {
+			if foldText && !part.UnknownType && part.Data.Type == openCodePartKindText {
+				continue
+			}
 			partEntry, include := idx.openCodePartEntry(sessionID, part, parentIndex, entryIndex, entry.Role, &parentContent)
 			if !include {
 				continue
@@ -943,6 +959,18 @@ func firstOpenCodeSemanticText(parts []openCodeSemanticPart) string {
 		}
 	}
 	return ""
+}
+
+// joinedOpenCodeSemanticText is a reply's prose: every non-empty text part,
+// in order, one paragraph each.
+func joinedOpenCodeSemanticText(parts []openCodeSemanticPart) string {
+	var texts []string
+	for _, part := range parts {
+		if !part.UnknownType && part.Data.Type == openCodePartKindText && part.Data.Text != "" {
+			texts = append(texts, part.Data.Text)
+		}
+	}
+	return strings.Join(texts, replyProseSeparator)
 }
 
 func (idx *OpenCodeIndexer) openCodePartEntry(sessionID SessionID, part openCodeSemanticPart, parentIndex, entryIndex int, parentRole schema.Role, parentContent *string) (schema.SessionEntry, bool) {
@@ -1288,6 +1316,21 @@ type partInspection struct {
 // Returns nil if no extra fields are present.
 func buildExtraJSON(msg *openCodeIndexMsg) *string {
 	extra := make(map[string]any)
+	// A managed message may carry an adapter-owned extension object. Copy it
+	// first so the values this indexer derives from the message always win, and
+	// never let it overwrite a projection-reserved key.
+	if len(msg.Extra) > 0 {
+		var supplied map[string]any
+		if err := json.Unmarshal(msg.Extra, &supplied); err == nil {
+			for key, value := range supplied {
+				switch key {
+				case "retainedUnknown", "omittedRecord", "model_id":
+					continue
+				}
+				extra[key] = value
+			}
+		}
+	}
 
 	if msg.Tokens != nil && msg.Tokens.Reasoning > 0 {
 		extra["tokens_reasoning"] = msg.Tokens.Reasoning

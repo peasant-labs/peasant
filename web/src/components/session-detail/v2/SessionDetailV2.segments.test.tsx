@@ -45,11 +45,18 @@ type SegmentCase = {
   repeatedTurns?: number[];
   captions?: string[];
   header?: string;
+  displayNumbers?: Record<string, string>;
+  expectedTurnLabels?: Record<string, string>;
+  expectedUserTurnsRail?: string[];
 };
 
 /** Rows that state conversation turn positions, and the fields only they carry. */
 const POSITION_CASES: readonly string[] = ['positions-mounted', 'legacy-duplicate-full-load'];
 const POSITION_FIELDS = ['totalConversationTurns', 'systemTurns', 'toolTurns', 'repeatedTurns', 'captions', 'header'] as const;
+const DISPLAY_NUMBER_CASES: readonly string[] = ['served-display-numbers-mounted', 'served-display-numbers-mid-session-anchor-mounted'];
+const DISPLAY_NUMBER_FIELDS = ['displayNumbers', 'expectedTurnLabels'] as const;
+const USER_TURNS_RAIL_CASES: readonly string[] = ['served-display-numbers-mid-session-anchor-mounted'];
+const USER_TURNS_RAIL_FIELDS = ['expectedUserTurnsRail'] as const;
 
 const reads: string[] = [];
 const scanRequests = vi.hoisted(() => vi.fn());
@@ -139,6 +146,8 @@ function loadCases(): SegmentCase[] {
     if (row.name === 'load-more-prepends') fields.push('heldTurn');
     if (row.name === 'revision-directory-fails') fields.push('clearedTurns', 'expectError');
     if (POSITION_CASES.includes(String(row.name))) fields.push(...POSITION_FIELDS);
+    if (DISPLAY_NUMBER_CASES.includes(String(row.name))) fields.push(...DISPLAY_NUMBER_FIELDS);
+    if (USER_TURNS_RAIL_CASES.includes(String(row.name))) fields.push(...USER_TURNS_RAIL_FIELDS);
     requireExactRequiredFields(row, fields, `transcript segment cases[${index}]`);
     if (row.name !== names[index]) throw new Error(`transcript segment cases[${index}] is ${String(row.name)}, want ${names[index]}`);
     return row as SegmentCase;
@@ -155,6 +164,7 @@ function turnWire(index: number, plan: SegmentCase) {
   const system = plan.name === 'system-only' || plan.systemTurns?.includes(index) === true;
   const tool = plan.toolTurns?.includes(index) === true;
   const content = bounded ? (servePreBoundInline ? plan.preBoundContent : plan.clippedContent) : plan.name === 'system-only' ? 'system entry is available' : system ? `system notice ${index}` : `turn ${source}`;
+  const displayNumber = plan.displayNumbers?.[String(index)];
   return {
     index,
     role: system ? 'system' : tool ? 'tool' : source % 2 === 0 ? 'user' : 'assistant',
@@ -165,6 +175,7 @@ function turnWire(index: number, plan: SegmentCase) {
     toolCalls: [],
     truncated: bounded ? !servePreBoundInline : false,
     byteLength: bounded ? plan.preBoundContent!.length : 32,
+    ...(displayNumber !== undefined ? { displayNumber } : {}),
   };
 }
 
@@ -387,6 +398,37 @@ describe('SessionDetailV2 segmented transcript', () => {
     expect(requests.some((url) => url.includes('/api/v1/attachments/'))).toBe(false);
   });
 
+  it('keeps segment ticks on the pinned timeline of a stored windowed read', async () => {
+    // A stored read holds a window of the session, so its timeline samples the
+    // directory's segments; only a front-to-back preview draws the minimap.
+    const plan = cases.find((row) => row.name === 'mount-segment-zero');
+    if (!plan) throw new Error('mount-segment-zero fixture is missing');
+    activeCase = plan;
+    revision = plan.revision;
+    channelData = detail(plan);
+    vi.stubGlobal('fetch', vi.fn(answer));
+    const view = render(<TestDetail turn={null} />);
+    await waitFor(() => expect(reads).toContain('segment:0'));
+    const stream = await waitFor(() => {
+      const found = view.container.querySelector<HTMLElement>('.txn-stream');
+      if (found === null) throw new Error('the stored read drew no trace to scroll');
+      return found;
+    });
+    // The timeline pins once the trace scrolls past its header.
+    await act(async () => {
+      stream.scrollTop = 300;
+      fireEvent.scroll(stream);
+    });
+    const pinned = await waitFor(() => {
+      const found = view.container.querySelector<HTMLElement>('.txn-sticky');
+      if (found === null) throw new Error('the stored read pinned no timeline header');
+      return found;
+    });
+    await waitFor(() => expect(pinned.querySelectorAll('.txn-scrub-segments .txn-scrub-segment-tick').length, 'one tick per directory segment').toBe(plan.totalSegments));
+    expect(pinned.querySelector('.txn-minimap'), 'a stored windowed read draws no minimap').toBeNull();
+    expect((pinned.querySelector('.txn-scrub-segments')?.textContent ?? '').trim(), 'the segment scrubber carries no caption').toBe('');
+  });
+
   for (const plan of cases) {
     it(plan.name, async () => {
       activeCase = plan;
@@ -469,6 +511,30 @@ describe('SessionDetailV2 segmented transcript', () => {
       }
       if (POSITION_CASES.includes(plan.name)) {
         await waitFor(() => assertPositions(view.container, plan));
+      }
+      if (plan.expectedTurnLabels !== undefined) {
+        const want = Object.entries(plan.expectedTurnLabels).map(([index, label]) => [index, label]);
+        const read = () => Object.keys(plan.expectedTurnLabels!).map((index) => {
+          const card = view.container.querySelector(`article[data-turn="${index}"]`);
+          return [index, card?.querySelector('.txn-turnnum')?.textContent?.replace(/\s+/g, '') ?? '(not drawn)'];
+        });
+        await waitFor(() => expect(read(), `${plan.name} turn labels`).toEqual(want));
+      }
+      if (plan.expectedUserTurnsRail !== undefined) {
+        const readRail = () => [...view.container.querySelectorAll('.txn-rail-left .txn-rail-turns .txn-rail-turn-top b')]
+          .map((node) => (node.textContent ?? '').replace(/\s+/g, ''));
+        await waitFor(() => expect(readRail(), `${plan.name} user turns rail labels`).toEqual(plan.expectedUserTurnsRail));
+        const railLabels = readRail();
+        expect(new Set(railLabels).size, `${plan.name} user turns rail has no repeated label`).toBe(railLabels.length);
+        const railNumbers = railLabels.map((label) => {
+          const match = /^#(\d+)$/.exec(label);
+          if (!match) throw new Error(`${plan.name}: unexpected user turns rail label ${label}`);
+          return Number(match[1]);
+        });
+        expect(
+          railNumbers.every((value, idx) => idx === 0 || value > railNumbers[idx - 1]),
+          `${plan.name} user turns rail labels strictly ascending (saw ${railLabels.join(', ')})`,
+        ).toBe(true);
       }
       if (plan.name === 'per-field-bound') {
         const card = view.container.querySelector(`[data-turn="${plan.mountedTurns[0]}"]`);

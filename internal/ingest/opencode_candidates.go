@@ -98,12 +98,17 @@ const (
 	// outside the known transcript vocabulary. It is not corruption: the session
 	// still materializes, and one diagnostic per distinct type names it.
 	OpenCodeUnknownPartType OpenCodeGraphDiagnosticCode = "opencode_unknown_part_type"
+	// OpenCodeMalformedPartRow records a session_part row whose stored shape the
+	// source read cannot decode: an invalid JSON payload, a non-object payload,
+	// a malformed column type, a data.type that is not a string, or a type
+	// column that disagrees with data.type. The row is an accounted omission.
+	OpenCodeMalformedPartRow OpenCodeGraphDiagnosticCode = "opencode_malformed_part_row"
 )
 
 // Validate rejects graph diagnostics outside the supported repair contract.
 func (c OpenCodeGraphDiagnosticCode) Validate() error {
 	switch c {
-	case OpenCodeGraphMissingParent, OpenCodeGraphOrphanPartDropped, OpenCodeUnknownPartType:
+	case OpenCodeGraphMissingParent, OpenCodeGraphOrphanPartDropped, OpenCodeUnknownPartType, OpenCodeMalformedPartRow:
 		return nil
 	default:
 		return fmt.Errorf("OpenCode graph diagnostic code %q is outside the supported closed set", c)

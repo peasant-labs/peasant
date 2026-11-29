@@ -11,10 +11,14 @@
    assertServedBuild runs before any capture. Transient PNGs stay under review-capture/ and are not committed.
 */
 import { spawn } from 'node:child_process'
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { Role } from '@peasant-labs/schema'
 import { assertServedBuild } from './served-build.mjs'
+import { isolatedServerSandbox } from './lib/isolated-sandbox.mjs'
+import { ownedServerSandbox } from './lib/owned-server-sandbox.mjs'
+import { startOwnedServer, stopOwnedServer } from './lib/owned-server-start.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = resolve(HERE, '../../..')
@@ -57,19 +61,6 @@ function run(command, args, options = {}) {
   })
 }
 
-async function waitForHealth(child) {
-  const started = Date.now()
-  while (Date.now() - started < 30_000) {
-    if (child.exitCode != null) throw fail('starting peasant', `the server exited ${child.exitCode}`)
-    try {
-      const response = await fetch(`${ORIGIN}/api/v1/health`)
-      if (response.ok) return
-    } catch { /* not up yet */ }
-    await pause(250)
-  }
-  throw fail('starting peasant', 'health did not answer within 30s')
-}
-
 async function directory(sessionId) {
   const response = await fetch(`${ORIGIN}/api/v1/sessions/${sessionId}/transcript/segments`)
   const body = await response.json()
@@ -77,20 +68,50 @@ async function directory(sessionId) {
   return body
 }
 
+async function segment(sessionId, segIndex, revision) {
+  const query = revision ? `?revision=${encodeURIComponent(revision)}` : ''
+  // unstring-allow: endpoint-literal — pinned schema has no transcript segment route member
+  const response = await fetch(`${ORIGIN}/api/v1/sessions/${sessionId}/transcript/segments/${segIndex}${query}`)
+  const body = await response.json()
+  if (!response.ok) throw fail(`reading segment ${segIndex}`, `${response.status} ${JSON.stringify(body)}`)
+  return body
+}
+
 mkdirSync(OUT, { recursive: true })
-const seeded = JSON.parse((await run('go', ['run', './web/scripts/visual/seed-transcript-store.go'])).stdout)
-const server = spawn(BIN, [
-  'web', 'start', '--foreground', '--no-browser',
-  '--port', PORT,
-  '--data-dir', seeded.dataDir,
-  '--config-dir', seeded.dataDir,
-  '--state-dir', seeded.dataDir,
-], { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'] })
-let serverLog = ''
-server.stdout.on('data', (chunk) => { serverLog += chunk })
-server.stderr.on('data', (chunk) => { serverLog += chunk })
+// The server's configuration, state, cache and HOME are a throwaway root of this run, so it never
+// opens the store or the home of the person running the script. The seeder creates its own data
+// directory under that root and accepts no path, so nothing can point it at a real store; the
+// sandbox then names the created directory when it starts the binary. The configuration directory
+// starts as an installed dashboard, so the home session list is served rather than sent to setup.
+// The root is this run's to remove: it is removed only after the server has provably stopped, or
+// when nothing was started, never while a child may still be alive.
+const owned = ownedServerSandbox('transcript-segments', {}, process.env, { removeOnExit: false })
+let seeded
+let sandbox
 try {
-  await waitForHealth(server)
+  // Only the seeder's TMPDIR is redirected into the sandbox root; it keeps the Go tool environment
+  // (module cache) it needs, and it opens nothing under that HOME.
+  seeded = JSON.parse((await run('go', ['run', './web/scripts/visual/seed-transcript-store.go'], { env: { ...process.env, TMPDIR: owned.root } })).stdout)
+  sandbox = isolatedServerSandbox(owned.root, { dataDir: seeded.dataDir }, owned.env)
+} catch (error) {
+  // Nothing was started, so only this run's root is removed.
+  rmSync(owned.root, { recursive: true, force: true })
+  throw error
+}
+let serverLog = ''
+let server
+let failure
+let startAttempted = false
+try {
+  // It is started only when nothing answers on the port yet, and the wait ends when it answers or
+  // has exited, so the pages are never driven against a server this run did not start.
+  startAttempted = true
+  server = await startOwnedServer({ port: PORT, portVariable: 'PEASANT_TRANSCRIPT_SEGMENTS_PORT', withinMs: 30_000, start: () => {
+    const child = spawn(BIN, ['web', 'start', '--foreground', '--no-browser', '--port', PORT, ...sandbox.args], { cwd: REPO, env: sandbox.env, stdio: ['ignore', 'pipe', 'pipe'] })
+    child.stdout.on('data', (chunk) => { serverLog += chunk })
+    child.stderr.on('data', (chunk) => { serverLog += chunk })
+    return child
+  } }).catch((error) => { throw fail('starting peasant', error.message) })
   const provenance = await assertServedBuild({ origin: ORIGIN, markers: [MARKER, 'data-segment-boundaries', 'data-mounted-turn-bound'], bin: BIN, webRoot: WEB })
   const hostChunk = (await import('node:fs')).readdirSync(resolve(WEB, 'out/_next/static/chunks/app/projects/[[...segments]]')).find((name) => name.startsWith('page-'))
   if (!hostChunk) throw fail('verifying build provenance', 'the projects page chunk is missing from web/out')
@@ -117,18 +138,38 @@ try {
   if (!index.segments.some((segment) => segment.conversationTurns.before !== segment.firstTurn)) {
     throw fail('checking the seeded positions', 'every position equals its row index; the seed must hold system and tool rows before a later segment')
   }
-  if (index.totalSegments < 3) throw fail('checking the seeded cut', `only ${index.totalSegments} segments; both boundaries need a middle segment with unloaded extents on both sides`)
+  if (index.totalSegments < 4) throw fail('checking the seeded cut', `only ${index.totalSegments} segments; third-segment mid-session anchor needs at least 4 segments`)
+  const thirdSegment = index.segments[2]
+  const thirdSegmentBody = await segment(seeded.sessionId, thirdSegment.index, index.revision)
+  const thirdPrompts = (thirdSegmentBody.turns ?? []).filter((turn) => turn.role === Role.User)
+  if (thirdPrompts.length === 0) throw fail('checking the third segment', `segment ${thirdSegment.index} has no user prompt`)
+  const thirdPrompt = thirdPrompts.at(-1)
+  if (!thirdPrompt.displayNumber || Number(thirdPrompt.displayNumber) <= 1) {
+    throw fail('checking the third segment display number', `expected session-wide served displayNumber > 1 on turn ${thirdPrompt.index}, got ${JSON.stringify(thirdPrompt.displayNumber)}`)
+  }
+  const thirdExpectedRailLabels = []
+  // unstring-allow: endpoint-literal — pinned schema has no transcript window route member
+  const thirdWindowRes = await fetch(`${ORIGIN}/api/v1/sessions/${seeded.sessionId}/transcript/window?anchor=${thirdPrompt.index}&span=10&revision=${encodeURIComponent(index.revision)}`)
+  const thirdWindowBody = await thirdWindowRes.json()
+  if (!thirdWindowRes.ok) throw fail('reading the third segment window', `${thirdWindowRes.status} ${JSON.stringify(thirdWindowBody)}`)
+  for (const segIndex of thirdWindowBody.segments ?? []) {
+    const segBody = await segment(seeded.sessionId, segIndex, index.revision)
+    for (const turn of segBody.turns ?? []) {
+      if (turn.role !== Role.User) continue
+      if (!turn.displayNumber) throw fail('checking third segment window rail numbers', `user turn ${turn.index} lacks displayNumber`)
+      thirdExpectedRailLabels.push(`#${turn.displayNumber}`)
+    }
+  }
   const actionParents = seeded.actionParents
-  const actionSegments = actionParents.map((turn) => index.segments.find((segment) => segment.firstTurn <= turn && turn <= segment.lastTurn))
-  if (actionSegments.some((segment) => !segment) || actionSegments[0].index === actionSegments[1].index) {
+  const actionSegments = actionParents.map((turn) => index.segments.find((candidate) => candidate.firstTurn <= turn && turn <= candidate.lastTurn))
+  if (actionSegments.some((candidate) => !candidate) || actionSegments[0].index === actionSegments[1].index) {
     throw fail('checking the seeded action run', 'the action parents do not cross a segment boundary')
   }
-  for (const [position, segment] of actionSegments.entries()) {
-    const response = await fetch(`${ORIGIN}/api/v1/sessions/${seeded.sessionId}/transcript/segments/${segment.index}`)
-    const body = await response.json()
+  for (const [position, candidate] of actionSegments.entries()) {
+    const body = await segment(seeded.sessionId, candidate.index)
     const turn = body.turns?.find((entry) => entry.index === actionParents[position])
-    if (!response.ok || !turn?.toolCalls?.some((call) => call.id === `synthetic-tool-${actionParents[position] + 1}`)) {
-      throw fail('reading the seeded action run', `segment ${segment.index} did not serve its expected tool child`)
+    if (!turn?.toolCalls?.some((call) => call.id === `synthetic-tool-${actionParents[position] + 1}`)) {
+      throw fail('reading the seeded action run', `segment ${candidate.index} did not serve its expected tool child`)
     }
   }
   const middle = index.segments[Math.floor(index.segments.length / 2)]
@@ -216,19 +257,34 @@ try {
         } catch (error) {
           throw fail(`capturing ${theme} ${step}`, `the outline rails did not settle within 10s: ${error.message}`)
         }
-        const outside = await viewer.evaluate((node) => {
+        const outside = await page.$eval('.txn-app', (node) => {
           const box = node.getBoundingClientRect()
-          return box.left < 0 || box.top < 0 || box.right > innerWidth || box.bottom > innerHeight
+          if (box.left < 0 || box.top < 0 || box.right > innerWidth || box.bottom > innerHeight) {
+            return { left: box.left, top: box.top, right: box.right, bottom: box.bottom, innerWidth, innerHeight, scrollX, scrollY }
+          }
+          return null
         })
-        if (outside) throw fail(`capturing ${theme} ${step}`, 'the transcript viewer does not fit the viewport, so a shot would lay the page out again')
+        if (outside) throw fail(`capturing ${theme} ${step}`, `the transcript viewer does not fit the viewport, so a shot would lay the page out again (${JSON.stringify(outside)})`)
         railWidths[step] = await page.$$eval('.txn-app .txn-rail, .txn-app .txn-rail-strip', (rails) => rails.map((rail) => ({
           rail: rail.className,
           width: Math.round(rail.getBoundingClientRect().width),
         })))
       }
+      const scrollInStream = async (targetSelector) => {
+        await page.$eval(targetSelector, (element) => {
+          const stream = element.closest('.txn-stream')
+          if (!stream) {
+            element.scrollIntoView({ block: 'center', inline: 'nearest' })
+            return
+          }
+          const box = element.getBoundingClientRect()
+          const host = stream.getBoundingClientRect()
+          stream.scrollTop += (box.top + box.height / 2) - (host.top + host.height / 2)
+        })
+      }
       const edge = async (name) => {
         const selector = `[data-segment-boundary="${name}"]`
-        await page.$eval(selector, (boundary) => boundary.scrollIntoView({ block: 'center', inline: 'nearest' }))
+        await scrollInStream(selector)
         await pause(200)
         const visible = await page.$eval(selector, (boundary) => {
           const rect = boundary.getBoundingClientRect()
@@ -273,7 +329,16 @@ try {
       if (evidence.rows !== 11 || !evidence.text.includes('segment-action-32') || !evidence.text.includes('segment-action-52')) {
         throw fail(`capturing ${theme} actions`, `the mounted run did not group both segments: ${JSON.stringify(evidence)}`)
       }
-      await actionGroup.evaluate((group) => group.scrollIntoView({ block: 'center', inline: 'nearest' }))
+      await actionGroup.evaluate((group) => {
+        const stream = group.closest('.txn-stream')
+        if (!stream) {
+          group.scrollIntoView({ block: 'center', inline: 'nearest' })
+          return
+        }
+        const box = group.getBoundingClientRect()
+        const host = stream.getBoundingClientRect()
+        stream.scrollTop += (box.top + box.height / 2) - (host.top + host.height / 2)
+      })
       await pause(200)
       await settle('actions')
       const actions = resolve(OUT, `transcript-segments-${theme}-actions.png`)
@@ -281,6 +346,48 @@ try {
       const path = resolve(OUT, `transcript-segments-${theme}.png`)
       await run('magick', [older, newer, '-append', path])
       const boundaries = await page.$$eval('[data-segment-boundary]', (nodes) => nodes.map((node) => node.getAttribute('data-segment-boundary')))
+      // Open at a mid-session ?turn= anchor on a prompt in the third segment and verify
+      // the prompt shows its session-wide served number and the user turns rail labels are
+      // strictly ascending with no repeated label.
+      const thirdAnchorUrl = `${ORIGIN}/projects/${seeded.projectHash}/${seeded.sessionId}?turn=${thirdPrompt.index}`
+      await page.goto(thirdAnchorUrl, { waitUntil: 'networkidle0', timeout: 60_000 })
+      await page.waitForSelector('[data-segment-mode="true"]', { timeout: 30_000 })
+      await page.waitForFunction(() => document.querySelectorAll('[data-segment-boundary]').length >= 1, { timeout: 45_000 })
+      const expandRail = await page.$('.txn-app [aria-label="expand user turns outline"]')
+      if (expandRail && await expandRail.evaluate((node) => node.offsetParent !== null)) {
+        await expandRail.click()
+      }
+      await page.waitForSelector(`article[data-turn="${thirdPrompt.index}"] .txn-turnnum`, { timeout: 30_000 })
+      const thirdAnchorCheck = await page.evaluate((wantTurnIndex) => {
+        const card = document.querySelector(`article[data-turn="${wantTurnIndex}"]`)
+        const turnLabel = (card?.querySelector('.txn-turnnum')?.textContent ?? '').replace(/\s+/g, '')
+        const railLabels = [...document.querySelectorAll('.txn-rail-left .txn-rail-turns .txn-rail-turn-top b')]
+          .map((node) => (node.textContent ?? '').replace(/\s+/g, ''))
+        return { turnLabel, railLabels }
+      }, thirdPrompt.index)
+      const wantThirdLabel = `#${thirdPrompt.displayNumber}`
+      if (thirdAnchorCheck.turnLabel !== wantThirdLabel) {
+        throw fail(`verifying third-segment anchor label in ${theme}`, `turn ${thirdPrompt.index} shows ${JSON.stringify(thirdAnchorCheck.turnLabel)}, want ${JSON.stringify(wantThirdLabel)}`)
+      }
+      if (JSON.stringify(thirdAnchorCheck.railLabels) !== JSON.stringify(thirdExpectedRailLabels)) {
+        throw fail(`verifying third-segment user turns rail in ${theme}`, `rail shows ${JSON.stringify(thirdAnchorCheck.railLabels)}, want ${JSON.stringify(thirdExpectedRailLabels)}`)
+      }
+      if (new Set(thirdAnchorCheck.railLabels).size !== thirdAnchorCheck.railLabels.length) {
+        throw fail(`verifying third-segment user turns rail uniqueness in ${theme}`, `repeated label in ${JSON.stringify(thirdAnchorCheck.railLabels)}`)
+      }
+      const railNums = thirdAnchorCheck.railLabels.map((label) => {
+        const match = /^#(\d+)$/.exec(label)
+        if (!match) throw fail(`verifying third-segment user turns rail format in ${theme}`, `unexpected rail label ${JSON.stringify(label)}`)
+        return Number(match[1])
+      })
+      if (!railNums.every((value, idx) => idx === 0 || value > railNums[idx - 1])) {
+        throw fail(`verifying third-segment user turns rail order in ${theme}`, `rail labels are not strictly ascending: ${JSON.stringify(thirdAnchorCheck.railLabels)}`)
+      }
+      await scrollInStream(`article[data-turn="${thirdPrompt.index}"]`)
+      await pause(200)
+      await settle('third-anchor')
+      const thirdAnchorShot = resolve(OUT, `transcript-segments-${theme}-third-anchor.png`)
+      await (await page.$('.txn-app')).screenshot({ path: thirdAnchorShot, ...IN_VIEWPORT })
       // The home session list, served by the same binary from the same store.
       // The session holds more folded turns than conversation turns, and the
       // list prints the conversation count.
@@ -304,7 +411,7 @@ try {
       if (listed.includes(String(seeded.turns))) throw fail(`reading the ${theme} session list`, `the row also prints the folded turn count ${seeded.turns}: ${JSON.stringify(listed)}`)
       const list = resolve(OUT, `session-list-${theme}.png`)
       await page.screenshot({ path: list })
-      captures.push({ theme, path, older, newer, actions, list, listed, positions, railWidths, actionSegments: actionSegments.map((segment) => segment.index), boundaries, turn: middle.firstTurn, segments: index.totalSegments })
+      captures.push({ theme, path, older, newer, actions, thirdAnchor: { path: thirdAnchorShot, segment: thirdSegment.index, turn: thirdPrompt.index, turnLabel: thirdAnchorCheck.turnLabel, railLabels: thirdAnchorCheck.railLabels }, list, listed, positions, railWidths, actionSegments: actionSegments.map((segment) => segment.index), boundaries, turn: middle.firstTurn, segments: index.totalSegments })
       await page.close()
     }
   } finally {
@@ -317,7 +424,22 @@ try {
   console.log(JSON.stringify(report, null, 2))
 } catch (error) {
   console.error(serverLog)
-  throw error
-} finally {
-  server.kill('SIGTERM')
+  failure = error
 }
+let keepRoot = false
+if (server) {
+  try {
+    await stopOwnedServer(server, { what: 'the transcript-segment server', retained: owned.root })
+  } catch (error) {
+    console.error(`transcript segment capture cleanup failed: ${error.message}`)
+    failure ??= error
+    keepRoot = true
+  }
+} else if (startAttempted) {
+  // The start failed after a child may have been spawned; keep the root rather than remove files
+  // under a process that may still be alive.
+  keepRoot = true
+  console.error(`The transcript segment capture did not start its server; the sandbox ${owned.root} was kept in case its child is still alive.`)
+}
+if (!keepRoot) rmSync(owned.root, { recursive: true, force: true })
+if (failure) throw failure
