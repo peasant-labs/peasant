@@ -1,0 +1,12 @@
+# Required case names for opencode_compaction.yaml. A removed or renamed case
+# fails the loader; there is deliberately no bare count.
+requiredNames:
+  - completed_without_recent
+  - completed_with_metadata_recent
+  - completed_with_top_level_recent
+  - running_empty_summary
+  - compaction_running_native_rejected
+  - compaction_running_provider_context_rejected
+  - failed_with_error
+  - completed_native_messages
+  - completed_empty_summary

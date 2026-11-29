@@ -8,18 +8,23 @@ reference (constraints, invariants, assumptions), see [AGENTS.md](AGENTS.md).
 
 ## Pipeline Overview
 
-Pair repair records local maintenance evidence in `session_source_unavailability`
-when neither a usable saved pair nor reachable original input can repair a stored
-session. Its closed reason is `original-source-unavailable-no-usable-saved-copy`.
-The first transition reports an actionable diagnostic; subsequent harvests keep
-checking for recovery without repeating that warning. The successful artifact
-mirror clears the evidence in the same transaction as the refresh. Failed
-refreshes preserve both the evidence and prior stored content.
+Source faults record local maintenance evidence in
+`session_source_unavailability`, keyed by session and diagnostic lane:
+stored-content recovery, pair repair, publication capture, or indexing.
+Each lane reports its own first transition and checks again on later harvests
+without repeating a settled warning. The causes distinguish a missing original
+source from a present source with an unusable record. A lane may upgrade the
+former to the latter but never downgrades it; an explicit force retry reports
+again without downgrading. A successful artifact mirror clears all lanes in the
+same transaction as the refresh. Failed refreshes preserve the evidence and
+prior stored content.
 
-Store consumers can use `ReadSourceUnavailability` to annotate maintenance results.
-No row means no unavailability has been recorded, not a guarantee of current source
-availability. This state does not alter transcript wire metadata, access to stored
-entries, or eligibility to recompute metrics from those entries.
+`ReadSourceUnavailabilityForLane` reads one lane. The reason-only
+`ReadSourceUnavailability` selects the most specific cause across lanes;
+`ReadSourceUnavailabilityDetail` also names the owning lane, with lexical lane
+order breaking ties. No row means no unavailability was recorded, not a
+guarantee of current source availability. This state does not alter transcript
+wire metadata, access to stored entries, or eligibility to recompute metrics.
 
 ```
                      MAIN GOROUTINE                        CONCURRENT
@@ -551,3 +556,27 @@ Each slot has a `sequence` atomic counter (sole sync point).
 - Cache-line padding (64 bytes) on head, tail, and each slot prevents false sharing
 
 **Reference:** https://www.1024cores.net/home/lock-free-algorithms/queues/bounded-mpmc-queue
+
+## OpenCode split assistant parts (2.4.x)
+
+OpenCode 2.4 writes an assistant message as an empty `session_message` envelope
+plus one `session_part` row per reasoning, text, or tool item. The current
+reader attaches a message's parts in `ordinal` order before any inline content
+an older build left on the envelope, then the projection feeds both shapes
+through the same decoder.
+
+- Part rows are read in bounded pages per message through the
+  `(session_id, message_id, ordinal)` index. A message page carries at most
+  `MaxOpenCodeCurrentPartRowsPerMessagePage` part rows; one message is always
+  admitted whole, and the page stops at a message boundary so a continuation
+  never splits a message.
+- A part row the source cannot decode is an accounted omission, not a failed
+  session. The row is named in a diagnostic and the capture is never certified
+  complete, so one unreadable part refuses full capture of the whole session
+  (the fail-closed choice).
+- Part payloads count toward the payload-size probe, the row-length probe, the
+  change marker, and the clockless freshness aggregate, so a part-only edit is
+  visible to preview bounds and re-harvest decisions.
+- Part data stored as a blob reference is not hydrated. The reader keeps the
+  reference payload verbatim, matching the current inline-content behavior;
+  upstream runs `SessionBlob.hydrate` after `withParts`.
