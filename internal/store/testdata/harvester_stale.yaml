@@ -64,9 +64,3 @@ managed_opencode_adapter_cases:
       - {name: no_capture_5, id: '77777777-7777-4777-8777-777777777777', version: 5, no_capture_row: true}
       - {name: origin_zero_5, id: '88888888-8888-4888-8888-888888888888', version: 5, transcript_origin: 0}
     expected: [no_capture_4]
-incomplete_new_cases:
-  - name: running_incomplete_new_excluded
-    sessions:
-      - {name: running_opencode, id: '66666666-6666-4666-8666-666666666666', version: 0, completeness: incomplete_new, transcript_origin: 2}
-      - {name: complete_zero_index, id: '77777777-7777-4777-8777-777777777777', version: 0, completeness: complete, transcript_origin: 2}
-    expected: [complete_zero_index]

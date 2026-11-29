@@ -137,13 +137,6 @@ func buildListStaleIndexSessionsQuery(targets map[ingest.Harness]ingest.Harveste
 			condition += " AND " + clause
 			args = append(args, clauseArgs...)
 		}
-		// An active incomplete_new generation intentionally leaves
-		// sessions.index_version at 0 until the session settles; any real
-		// source change enters through discovery rather than stale-index
-		// selection.
-		incompleteClause, incompleteArg := activeIncompleteNewClause("s")
-		condition += " AND " + incompleteClause
-		args = append(args, incompleteArg)
 		conditions = append(conditions, condition+")")
 	}
 	predicate, narrowedArgs := narrowedSessionPredicate("s", scope)

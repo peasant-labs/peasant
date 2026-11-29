@@ -35,17 +35,6 @@ type harvesterStaleFixtures struct {
 	} `yaml:"writes"`
 	ManagedOpenCodeCases        []managedOpenCodeCase `yaml:"managed_opencode_cases"`
 	ManagedOpenCodeAdapterCases []managedOpenCodeCase `yaml:"managed_opencode_adapter_cases"`
-	IncompleteNewCases          []struct {
-		Name     string `yaml:"name"`
-		Sessions []struct {
-			Name             string           `yaml:"name"`
-			ID               ingest.SessionID `yaml:"id"`
-			Version          int              `yaml:"version"`
-			Completeness     string           `yaml:"completeness"`
-			TranscriptOrigin int              `yaml:"transcript_origin"`
-		} `yaml:"sessions"`
-		Expected []string `yaml:"expected"`
-	} `yaml:"incomplete_new_cases"`
 }
 
 type managedOpenCodeCase struct {
@@ -90,15 +79,7 @@ func loadHarvesterStaleFixtures(t *testing.T) harvesterStaleFixtures {
 			}
 		}
 	}
-	for _, fixture := range fixtures.IncompleteNewCases {
-		names[fixture.Name] = true
-		for _, session := range fixture.Sessions {
-			if _, err := ingest.NewTranscriptOrigin(session.TranscriptOrigin); err != nil {
-				t.Fatalf("harvester stale fixture %q invalid transcript_origin %d: %v", fixture.Name, session.TranscriptOrigin, err)
-			}
-		}
-	}
-	for _, name := range []string{"bump_only_opencode", "baseline_preserves_current", "explicit_claude_scope", "no_registered_indexers", "refuse_older_parser", "preserve_equal_parser", "advance_current_parser", "legacy_sorts_ahead_of_current_at_21", "legacy_behind_baseline_selected", "unknown_origin_settles_at_baseline", "current_at_managed_target_settles", "adapter_legacy_settles_at_baseline_5_current_needs_6", "adapter_legacy_behind_baseline_selected", "adapter_unknown_origin_settles_at_baseline", "running_incomplete_new_excluded"} {
+	for _, name := range []string{"bump_only_opencode", "baseline_preserves_current", "explicit_claude_scope", "no_registered_indexers", "refuse_older_parser", "preserve_equal_parser", "advance_current_parser", "legacy_sorts_ahead_of_current_at_21", "legacy_behind_baseline_selected", "unknown_origin_settles_at_baseline", "current_at_managed_target_settles", "adapter_legacy_settles_at_baseline_5_current_needs_6", "adapter_legacy_behind_baseline_selected", "adapter_unknown_origin_settles_at_baseline"} {
 		if !names[name] {
 			t.Fatalf("missing required harvester store fixture %q", name)
 		}
@@ -269,77 +250,6 @@ func TestStore_ListStaleAdapterSessions_ManagedOpenCodeOrigin(t *testing.T) {
 			slices.Sort(expected)
 			if !slices.Equal(got, expected) {
 				t.Fatalf("stale adapter sessions = %v, want %v", got, expected)
-			}
-		})
-	}
-}
-
-func TestStore_ListStaleIndexSessions_IncompleteNew(t *testing.T) {
-	t.Parallel()
-	fixtures := loadHarvesterStaleFixtures(t)
-	targets := ingest.GenerationTargets(ingest.HarvesterVersionRegistry)
-	for _, fixture := range fixtures.IncompleteNewCases {
-		t.Run(fixture.Name, func(t *testing.T) {
-			t.Parallel()
-			s := openTestStore(t)
-			ctx := context.Background()
-			byID := make(map[ingest.SessionID]string, len(fixture.Sessions))
-			conn, err := s.Pool().Take(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer s.Pool().Put(conn)
-			for _, session := range fixture.Sessions {
-				entry := makeStoreEntry(t, string(session.ID), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "fixture-project", ingest.HarnessOpenCode, 1700000000000, 0, 0)
-				if err := s.InsertSessions(ctx, []ingest.StoreEntry{entry}); err != nil {
-					t.Fatal(err)
-				}
-				genID := "gen_" + session.Name
-				digest := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-				if err := sqlitex.ExecuteTransient(conn, `INSERT INTO session_generations(session_id, generation_id, schema_version, harness, model, version, ts_start, ts_end, source_format, project_hash, project_name, host_slug, content_hash, metadata_hash, redaction_applied, completeness, source_evidence_digest, index_format_version, candidate_digest, installed_at_ms) VALUES (?, ?, 9, 'opencode', 'm', 'v', 1, 2, 'opencode_sqlite', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'fixture-project', 'host', ?, ?, 0, ?, ?, 2, ?, 1)`, &sqlitex.ExecOptions{
-					Args: []any{string(session.ID), genID, digest, digest, session.Completeness, digest, digest},
-				}); err != nil {
-					t.Fatal(err)
-				}
-				if err := sqlitex.ExecuteTransient(conn, `UPDATE sessions SET index_version = ?, active_generation_id = ?, artifact_hash = ? WHERE session_id = ?`, &sqlitex.ExecOptions{
-					Args: []any{session.Version, genID, digest, string(session.ID)},
-				}); err != nil {
-					t.Fatal(err)
-				}
-				if err := sqlitex.ExecuteTransient(conn, `INSERT INTO session_content_captures(session_id, status, source_authority, transcript_origin, capture_format, entry_count, content_row_count, full_capture_sha256, captured_at_ms, publication_capture_revision) VALUES (?, 'incomplete', 'new_ingest', ?, 'preview_only', 0, 0, NULL, 1, 1)`, &sqlitex.ExecOptions{
-					Args: []any{string(session.ID), session.TranscriptOrigin},
-				}); err != nil {
-					t.Fatal(err)
-				}
-				byID[session.ID] = session.Name
-			}
-			expected := append([]string(nil), fixture.Expected...)
-			slices.Sort(expected)
-
-			staleIDs, err := s.ListStaleIndexSessions(ctx, targets, ingest.AllStoredSessions())
-			if err != nil {
-				t.Fatal(err)
-			}
-			gotStale := make([]string, 0, len(staleIDs))
-			for _, id := range staleIDs {
-				gotStale = append(gotStale, byID[id])
-			}
-			slices.Sort(gotStale)
-			if !slices.Equal(gotStale, expected) {
-				t.Fatalf("stale index sessions = %v, want %v", gotStale, expected)
-			}
-
-			repairIDs, err := s.ListSessionsNeedingRepair(ctx, targets, ingest.AllStoredSessions())
-			if err != nil {
-				t.Fatal(err)
-			}
-			gotRepair := make([]string, 0, len(repairIDs))
-			for _, id := range repairIDs {
-				gotRepair = append(gotRepair, byID[id])
-			}
-			slices.Sort(gotRepair)
-			if !slices.Equal(gotRepair, expected) {
-				t.Fatalf("repair sessions = %v, want %v", gotRepair, expected)
 			}
 		})
 	}

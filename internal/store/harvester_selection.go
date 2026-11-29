@@ -7,9 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
-	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	sqlite "github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 )
 
@@ -122,11 +121,6 @@ func (s *Store) ListStaleAdapterSessions(ctx context.Context, targets map[ingest
 // buildListSessionsNeedingRepairQuery renders the crash-repair work list for
 // the given targets and scope. Production and its query-plan guard call the
 // same builder.
-func activeIncompleteNewClause(alias string) (string, any) {
-	return `NOT (` + alias + `.active_generation_id IS NOT NULL AND EXISTS (SELECT 1 FROM session_generations g WHERE g.session_id = ` + alias + `.session_id AND g.generation_id = ` + alias + `.active_generation_id AND g.completeness = ?))`,
-		string(indexformat.GenerationCompletenessIncompleteNew)
-}
-
 func buildListSessionsNeedingRepairQuery(targets map[ingest.Harness]ingest.HarvesterVersions, scope ingest.StoreScope) (string, []any, error) {
 	if len(targets) == 0 {
 		return "", nil, nil
@@ -156,22 +150,18 @@ func buildListSessionsNeedingRepairQuery(targets map[ingest.Harness]ingest.Harve
 	// input proof is churn. The publication arm keeps LISTING unchanged: the
 	// pending binding is a real fact in the inventory and in readiness, and the
 	// PARSE decision is what short-circuits for a known-settled attempt.
-	// Likewise, an active incomplete_new generation intentionally leaves
-	// indexed_input_hash NULL until the session settles.
 	artifactSettle := ""
 	if len(settleTerms) > 0 {
 		artifactSettle = " AND NOT (" + strings.Join(settleTerms, " OR ") + ")"
 		args = append(args, settleArgs...)
 	}
-	incompleteClause, incompleteArg := activeIncompleteNewClause("s")
-	args = append(args, incompleteArg)
 	predicate, narrowedArgs := narrowedSessionPredicate("s", scope)
 	args = append(args, narrowedArgs...)
 	query := `SELECT s.session_id FROM sessions s
 WHERE s.model_harness IN (` + strings.Join(harnessPlaceholders, ",") + `)
  AND s.schema_version <= ?
  AND (
-   (s.artifact_hash IS NOT NULL AND s.indexed_input_hash IS NULL` + artifactSettle + ` AND ` + incompleteClause + `)
+   (s.artifact_hash IS NOT NULL AND s.indexed_input_hash IS NULL` + artifactSettle + `)
    OR (s.publication_capture_revision > 0
        AND s.indexed_publication_capture_revision <> s.publication_capture_revision
        AND s.cwd_provenance_kind != 'not_recovered'
