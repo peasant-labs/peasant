@@ -115,19 +115,6 @@ func (p *Pipeline) rollUpChildSessionCommits(ctx context.Context, results []Sess
 // pullChildCommitsIntoParent merges the commit projections of the stored
 // children of one session into that session's own projection.
 func (p *Pipeline) pullChildCommitsIntoParent(ctx context.Context, family SessionCommitFamilyStore, parentID SessionID) {
-	children, err := family.ChildCommitSessions(ctx, parentID)
-	if err != nil {
-		p.reportSessionDiagnostic(parentID, DiagnosticEntry{
-			ErrorType:   "child_commit_rollup_failed",
-			Location:    string(parentID),
-			Message:     "child commit roll-up could not list the stored children of session " + string(parentID) + ": " + err.Error(),
-			Remediation: "Restore database access and re-run 'peasant open --session " + string(parentID) + "'. The children's commits stay recorded on the child sessions.",
-		})
-		return
-	}
-	if len(children) == 0 {
-		return
-	}
 	known, err := family.ListSessionCommits(ctx, parentID)
 	if err != nil {
 		p.reportSessionDiagnostic(parentID, DiagnosticEntry{
@@ -142,14 +129,34 @@ func (p *Pipeline) pullChildCommitsIntoParent(ctx context.Context, family Sessio
 	for _, commit := range known {
 		knownHashes[commit.Hash] = struct{}{}
 	}
+	missing, _ := p.collectChildCommitsForParent(ctx, family, parentID, knownHashes)
+	p.mergeRolledUpCommits(ctx, family, parentID, missing)
+}
+
+func (p *Pipeline) collectChildCommitsForParent(ctx context.Context, family SessionCommitFamilyStore, parentID SessionID, knownHashes map[string]struct{}) (missing []CommitInfo, complete bool) {
+	children, err := family.ChildCommitSessions(ctx, parentID)
+	if err != nil {
+		p.reportSessionDiagnostic(parentID, DiagnosticEntry{
+			ErrorType:   "child_commit_rollup_failed",
+			Location:    string(parentID),
+			Message:     "child commit roll-up could not list the stored children of session " + string(parentID) + ": " + err.Error(),
+			Remediation: "Restore database access and re-run 'peasant open --session " + string(parentID) + "'. The children's commits stay recorded on the child sessions.",
+		})
+		return nil, false
+	}
+	if len(children) == 0 {
+		return nil, true
+	}
 	parentRemote := p.storedSessionRemote(ctx, family, parentID)
-	missing := make([]CommitInfo, 0, len(children))
+	complete = true
+	missing = make([]CommitInfo, 0, len(children))
 	for _, child := range children {
 		if child.SessionID == parentID {
 			continue
 		}
 		childCommits, err := family.ListSessionCommits(ctx, child.SessionID)
 		if err != nil {
+			complete = false
 			p.reportSessionDiagnostic(parentID, DiagnosticEntry{
 				ErrorType:   "child_commit_rollup_failed",
 				Location:    string(child.SessionID),
@@ -160,7 +167,7 @@ func (p *Pipeline) pullChildCommitsIntoParent(ctx context.Context, family Sessio
 		}
 		missing = appendMissingChildCommits(missing, knownHashes, childCommits, child.Remote, parentRemote)
 	}
-	p.mergeRolledUpCommits(ctx, family, parentID, missing)
+	return missing, complete
 }
 
 // pushSessionCommitsIntoParent merges one installed child session's commits

@@ -149,6 +149,7 @@ cases:
           - '{"sessionId":"55555555-5555-4555-8555-555555555555","agentId":"c1c1c1c1c1c1c1c1c","isSidechain":true,"type":"user","cwd":"@repo-b@","timestamp":"@ts@","message":{"role":"user","content":"fix the bug in the worktree"}}'
           - '{"sessionId":"55555555-5555-4555-8555-555555555555","agentId":"c1c1c1c1c1c1c1c1c","isSidechain":true,"type":"assistant","cwd":"@repo-b@","timestamp":"@ts@","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_0001","name":"Bash","input":{"command":"git add -A && git commit -m \"fix the bug in the worktree\""}}]}}'
     refresh_session: 55555555-5555-4555-8555-555555555555
+    expect_refresh_projection_writes: 0
     expect:
       - id: 55555555-5555-4555-8555-555555555555
         remote: https://git.example.com/org/repo-parent.git

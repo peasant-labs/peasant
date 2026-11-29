@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
@@ -39,9 +40,10 @@ type commitDirectoryCase struct {
 	Files                   []commitDirectoryFile        `yaml:"files"`
 	ClearStoredRemote       bool                         `yaml:"clear_stored_remote"`
 	RefreshSession          string                       `yaml:"refresh_session"`
-	DowngradeAdapterVersion bool                         `yaml:"downgrade_adapter_version"`
-	RoutineHarvest          bool                         `yaml:"routine_harvest"`
-	Expect                  []commitDirectoryExpectation `yaml:"expect"`
+	DowngradeAdapterVersion       bool                         `yaml:"downgrade_adapter_version"`
+	RoutineHarvest                bool                         `yaml:"routine_harvest"`
+	ExpectRefreshProjectionWrites *int                         `yaml:"expect_refresh_projection_writes"`
+	Expect                        []commitDirectoryExpectation `yaml:"expect"`
 }
 
 type commitDirectoryRepository struct {
@@ -174,6 +176,16 @@ type commitDirectoryGitResolver struct {
 
 func (commitDirectoryGitResolver) UserEmail(context.Context) (string, error) {
 	return testutil.TestEmail, nil
+}
+
+type countingCommitProjectionStore struct {
+	*store.Store
+	writes int
+}
+
+func (s *countingCommitProjectionStore) WriteSessionCommitProjection(ctx context.Context, id ingest.SessionID, commits []ingest.CommitInfo, preserveExisting bool) error {
+	s.writes++
+	return s.Store.WriteSessionCommitProjection(ctx, id, commits, preserveExisting)
 }
 
 // through the pipeline into a real store for each fixture case: a session run
@@ -355,8 +367,9 @@ func TestPipeline_CommitDirectoryAttribution(t *testing.T) {
 				refreshCfg.Force = false
 				refreshCfg.Scope = &scope
 				refreshCfg.RefreshCommits = true
+				refreshStore := &countingCommitProjectionStore{Store: database}
 				refreshPipeline, err := newTestPipeline(fs, &commitDirectoryGitResolver{}, adapters, refreshCfg,
-					ingest.WithStore(database), ingest.WithMetricsStore(database),
+					ingest.WithStore(refreshStore), ingest.WithMetricsStore(database),
 					ingest.WithGitDiffAnalyzer(ingest.NewExecGitDiffAnalyzer()),
 					ingest.WithCommitTranscriptReader(memFSTranscriptReader{fs: fs}),
 					ingest.WithIndexers(ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{})))
@@ -374,6 +387,9 @@ func TestPipeline_CommitDirectoryAttribution(t *testing.T) {
 					if session.Error != nil {
 						t.Errorf("refresh session %s failed: %v", session.SessionID, session.Error)
 					}
+				}
+				if fixture.ExpectRefreshProjectionWrites != nil && refreshStore.writes != *fixture.ExpectRefreshProjectionWrites {
+					t.Errorf("refresh WriteSessionCommitProjection calls = %d, want %d", refreshStore.writes, *fixture.ExpectRefreshProjectionWrites)
 				}
 			}
 

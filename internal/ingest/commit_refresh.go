@@ -127,12 +127,25 @@ func (p *Pipeline) refreshOneUnchangedCommit(ctx context.Context, session Discov
 	}
 	preserve := len(diags) > 0
 	write := func() {
-		p.persistRefreshedCommits(ctx, session.SessionID, commits, preserve)
-		if family, ok := p.store.(SessionCommitFamilyStore); ok {
-			p.pullChildCommitsIntoParent(ctx, family, session.SessionID)
-			if parentID != nil && *parentID != session.SessionID {
-				p.pushSessionCommitsIntoParent(ctx, family, session.SessionID, *parentID)
+		merged := commits
+		refreshPreserve := preserve
+		family, isFamily := p.store.(SessionCommitFamilyStore)
+		if isFamily {
+			knownHashes := make(map[string]struct{}, len(commits))
+			for _, c := range commits {
+				knownHashes[c.Hash] = struct{}{}
 			}
+			childMissing, complete := p.collectChildCommitsForParent(ctx, family, session.SessionID, knownHashes)
+			if !complete {
+				refreshPreserve = true
+			}
+			if len(childMissing) > 0 {
+				merged = append(append([]CommitInfo(nil), commits...), childMissing...)
+			}
+		}
+		p.persistRefreshedCommits(ctx, session.SessionID, merged, refreshPreserve)
+		if isFamily && parentID != nil && *parentID != session.SessionID {
+			p.pushSessionCommitsIntoParent(ctx, family, session.SessionID, *parentID)
 		}
 	}
 	if lane != nil {
