@@ -38,8 +38,9 @@ const (
 	// v0.23.0 refused it under the old 128 MiB limit. A Windows release asset is
 	// the bare executable, downloaded under the archive limit, so the archive
 	// limit must be at least the binary limit.
-	upgradeArchiveLimit = 512 << 20
-	upgradeBinaryLimit  = 512 << 20
+	upgradeArchiveLimit   = 512 << 20
+	upgradeBinaryLimit    = 512 << 20
+	upgradeChecksumsLimit = 1 << 20
 )
 
 type upgradeInstallKind int
@@ -329,7 +330,7 @@ func runUpgradeCommand(ctx context.Context, out io.Writer, in io.Reader, opts up
 		return nil
 	}
 
-	checksums, err := downloadUpgradeBytes(ctx, deps.HTTPClient, checksumsAsset.BrowserDownloadURL, upgradeArchiveLimit)
+	checksums, err := downloadUpgradeBytes(ctx, deps.HTTPClient, checksumsAsset.BrowserDownloadURL, upgradeChecksumsLimit)
 	if err != nil {
 		return upgradeActionableError(
 			"checksums.txt could not be downloaded",
