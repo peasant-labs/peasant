@@ -62,6 +62,7 @@ cases:
     h2:
       stale_before: true
       transcript_reads: 3
+      meta_reads: 5
       parses: 1
       indexed: 1
       native_captures: 0
@@ -71,6 +72,7 @@ cases:
     h3:
       run: true
       transcript_reads: 0
+      meta_reads: 2
       parses: 0
       indexed: 0
       native_captures: 1
@@ -98,6 +100,7 @@ cases:
     h3:
       run: true
       transcript_reads: 0
+      meta_reads: 1
       parses: 1
       indexed: 1
       native_captures: 1

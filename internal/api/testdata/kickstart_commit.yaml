@@ -444,6 +444,8 @@ cases:
       - ws: {client: tab, subscribe: true}
       - wsEvents:
           client: tab
+          skip:
+            - {kind: scan, session: "{full}"}
           events:
             - {kind: session, session: "{full}"}
       - call: GET /api/v1/kickstart/sessions/{full}
@@ -462,6 +464,8 @@ cases:
       - releaseIngest: true
       - wsEvents:
           client: tab
+          skip:
+            - {kind: scan, session: "{full}"}
           optional:
             - {kind: session, session: "{full}"}
           events:

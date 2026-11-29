@@ -1,0 +1,11 @@
+# Required cases in vendor_hash_contract.yaml.
+requiredNames:
+  - go-mod-pr-is-blocking
+  - go-sum-pr-is-blocking
+  - flake-nix-pr-is-blocking
+  - go-mod-and-sum-pr-is-blocking
+  - unrelated-go-pr-is-advisory
+  - dependabot-npm-pr-is-advisory
+  - docs-only-pr-is-advisory
+  - release-merge-group-is-blocking
+  - ordinary-merge-group-gomod-sets-gomod

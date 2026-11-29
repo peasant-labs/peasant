@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/peasant-labs/peasant/internal/testutil"
 )
 
 func TestOwnedCodeDoesNotImportStdlibRegexp(t *testing.T) {
@@ -28,7 +30,7 @@ func TestOwnedCodeDoesNotImportStdlibRegexp(t *testing.T) {
 			// Generated assets, dependencies, linked worktrees and hidden
 			// metadata are not module source. All other directories, including
 			// scripts and testdata, are scanned irrespective of build tags.
-			if rel != "." && (strings.HasPrefix(entry.Name(), ".") ||
+			if rel != "." && (testutil.GoToolIgnoresDir(entry.Name()) ||
 				entry.Name() == "node_modules" || entry.Name() == "vendor" ||
 				rel == "web/out" || rel == "dist" || rel == "bin" ||
 				rel == "result" || rel == "worktree" || rel == "review-capture") {

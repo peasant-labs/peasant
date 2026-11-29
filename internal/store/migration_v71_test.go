@@ -629,7 +629,7 @@ func TestMigrationV71FreshSchema(t *testing.T) {
 	}
 	defer db.pool.Put(conn)
 
-	if got, want := CurrentSchemaVersion(), 83; got != want {
+	if got, want := CurrentSchemaVersion(), 84; got != want {
 		t.Fatalf("CurrentSchemaVersion() = %d, want %d", got, want)
 	}
 	var version int
@@ -638,8 +638,8 @@ func TestMigrationV71FreshSchema(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("read the fresh store's user_version: %v", err)
 	}
-	if version != 83 {
-		t.Fatalf("fresh user_version = %d, want 83", version)
+	if version != 84 {
+		t.Fatalf("fresh user_version = %d, want 84", version)
 	}
 
 	for _, name := range []string{"claude_teammate_spawns", "codex_rollout_catalog"} {

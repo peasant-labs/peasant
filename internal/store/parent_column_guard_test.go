@@ -210,6 +210,7 @@ func parseParentColumnSites(t *testing.T, root string) []parsedParentColumnSite 
 			}
 			if info.IsDir() {
 				name := info.Name()
+				// Mirrors testutil.GoToolIgnoresDir (store internal tests cannot import testutil).
 				if path != base && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "testdata" || name == "node_modules") {
 					return filepath.SkipDir
 				}

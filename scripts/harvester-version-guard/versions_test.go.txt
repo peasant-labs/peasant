@@ -9,5 +9,16 @@ func parserVersions() map[string]versions {
 		target := ingest.HarvesterVersionRegistry[harness]
 		result[string(harness)] = versions{target.AdapterVersion, target.IndexerVersion}
 	}
+	// A store that can persist a managed generation indexes a harness with its
+	// GenerationRepairTargets entry through the indexer's BuildGeneration, so
+	// that lane is declared beside the baseline and compared on its own. The
+	// OpenCode lane reads a SQLite snapshot through the pipeline's per-attempt
+	// access, which the probe does not wire; its native corpus stays on the
+	// adapter comparison.
+	for harness, target := range ingest.GenerationRepairTargets {
+		if _, ok := result[string(harness)]; ok && string(harness) != "opencode" {
+			result[string(harness)+guardGenerationSuffix] = versions{target.AdapterVersion, target.IndexerVersion}
+		}
+	}
 	return result
 }

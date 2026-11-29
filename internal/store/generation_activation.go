@@ -56,6 +56,9 @@ type GenerationActivation struct {
 	// ArtifactIdentity is the pair identity this parse consumed, established
 	// when the captured state records none.
 	ArtifactIdentity *string
+	// incompleteIndexerVersion preserves the caller's producer revision for
+	// incomplete_new settle tracking while IndexerVersion is zeroed.
+	incompleteIndexerVersion int
 }
 
 // ActivateGeneration is the production V2 activation entry point (design
@@ -89,6 +92,7 @@ func (s *Store) ActivateGeneration(ctx context.Context, activation GenerationAct
 	}
 	sessionID := activation.Generation.Generation.Metadata.SessionID
 	if activation.Generation.Generation.Completeness == indexformat.GenerationCompletenessIncompleteNew {
+		activation.incompleteIndexerVersion = activation.IndexerVersion
 		activation.IndexerVersion = 0
 		activation.IndexedAtMs = 0
 		activation.IndexedInputHash = nil

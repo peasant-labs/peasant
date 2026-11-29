@@ -57,7 +57,7 @@ type openCodeLegacyStaleHarvestSpec struct {
 	Run              bool   `yaml:"run"`
 	StaleBefore      bool   `yaml:"stale_before"`
 	TranscriptReads  int    `yaml:"transcript_reads"`
-	MetaReads        int    `yaml:"meta_reads"`
+	MetaReads        *int   `yaml:"meta_reads"`
 	Parses           int    `yaml:"parses"`
 	Indexed          int    `yaml:"indexed"`
 	NativeCaptures   int    `yaml:"native_captures"`
@@ -88,6 +88,9 @@ func loadOpenCodeLegacyStaleIndexFixture(t *testing.T) openCodeLegacyStaleIndexF
 			t.Fatalf("%s fixture case %q names an unknown store %q, migration %q or migrate_before %q",
 				openCodeLegacyStaleIndexFixtureName, c.Name, c.StoreMode, c.MigrationMode, c.MigrateBefore)
 		}
+		if c.H2.MetaReads == nil {
+			t.Fatalf("%s fixture case %q missing required h2.meta_reads", openCodeLegacyStaleIndexFixtureName, c.Name)
+		}
 		if _, err := ingest.NewTranscriptOrigin(c.H2.TranscriptOrigin); err != nil {
 			t.Fatalf("%s fixture case %q invalid h2.transcript_origin %d: %v", openCodeLegacyStaleIndexFixtureName, c.Name, c.H2.TranscriptOrigin, err)
 		}
@@ -97,6 +100,9 @@ func loadOpenCodeLegacyStaleIndexFixture(t *testing.T) openCodeLegacyStaleIndexF
 			}
 		}
 		if c.H3.Run {
+			if c.H3.MetaReads == nil {
+				t.Fatalf("%s fixture case %q missing required h3.meta_reads", openCodeLegacyStaleIndexFixtureName, c.Name)
+			}
 			if _, err := ingest.NewTranscriptOrigin(c.H3.TranscriptOrigin); err != nil {
 				t.Fatalf("%s fixture case %q invalid h3.transcript_origin %d: %v", openCodeLegacyStaleIndexFixtureName, c.Name, c.H3.TranscriptOrigin, err)
 			}
@@ -133,7 +139,13 @@ func (a *countingOpenCodeAdapter) MaterializeTranscriptWithCursor(ctx context.Co
 	return a.OpenCodeAdapter.MaterializeTranscriptWithCursor(ctx, session)
 }
 
-func runLegacyStaleHarvest(t testing.TB, h *openCodeV2SwitchHarness, fs ingest.FileSystem) (*ingest.PipelineResult, int) {
+type legacyStaleHarvestStore interface {
+	ingest.SessionStore
+	ingest.MetricsStore
+	ingest.ManagedGenerationValidator
+}
+
+func runLegacyStaleHarvest(t testing.TB, h *openCodeV2SwitchHarness, s legacyStaleHarvestStore, fs ingest.FileSystem) (*ingest.PipelineResult, int) {
 	t.Helper()
 	cfg := makePipelineConfig(h.managedDir)
 	cfg.Sources = map[ingest.Harness]ingest.SourceConfig{
@@ -141,7 +153,7 @@ func runLegacyStaleHarvest(t testing.TB, h *openCodeV2SwitchHarness, fs ingest.F
 	}
 	cfg.StalenessThreshold = 0
 	if h.managed {
-		cfg.Validator = h.db
+		cfg.Validator = s
 	}
 	env := mountedCurrentEnvironment{
 		"OPENCODE_DB": h.nativeDBPath,
@@ -165,8 +177,8 @@ func runLegacyStaleHarvest(t testing.TB, h *openCodeV2SwitchHarness, fs ingest.F
 		},
 	}
 	opts := []ingest.PipelineOption{
-		ingest.WithStore(h.db),
-		ingest.WithMetricsStore(h.db),
+		ingest.WithStore(s),
+		ingest.WithMetricsStore(s),
 		ingest.WithSalt(h.db.InstallationSalt()),
 		ingest.WithIndexers(ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{})),
 		ingest.WithLogger(h.db),
@@ -228,7 +240,7 @@ func assertLegacyStaleHarvest(t *testing.T, label string, h *openCodeV2SwitchHar
 	}
 
 	fs.ResetCounts()
-	res, nativeCaptures := runLegacyStaleHarvest(t, h, fs)
+	res, nativeCaptures := runLegacyStaleHarvest(t, h, h.db, fs)
 	transcriptReads := countManagedTranscriptReads(fs, h.managedDir)
 	metaReads := countManagedMetadataReads(fs, h.managedDir)
 	parses := routeParses(res)
@@ -238,8 +250,11 @@ func assertLegacyStaleHarvest(t *testing.T, label string, h *openCodeV2SwitchHar
 	if transcriptReads != spec.TranscriptReads {
 		t.Fatalf("%s managed transcript reads = %d, want %d", label, transcriptReads, spec.TranscriptReads)
 	}
-	if spec.MetaReads > 0 && metaReads != spec.MetaReads {
-		t.Fatalf("%s managed metadata reads = %d, want %d", label, metaReads, spec.MetaReads)
+	if spec.MetaReads == nil {
+		t.Fatalf("%s missing required meta_reads", label)
+	}
+	if metaReads != *spec.MetaReads {
+		t.Fatalf("%s managed metadata reads = %d, want %d", label, metaReads, *spec.MetaReads)
 	}
 	if parses != spec.Parses {
 		t.Fatalf("%s parses = %d, want %d", label, parses, spec.Parses)
@@ -292,7 +307,7 @@ func TestOpenCodeLegacyStaleIndex(t *testing.T) {
 				migrateSessionToV2(t, h.nativeDBPath, h.repoDir, string(sid), tc.MigrationMode, 1)
 			}
 
-			h1Res, h1Captures := runLegacyStaleHarvest(t, h, countingFS)
+			h1Res, h1Captures := runLegacyStaleHarvest(t, h, h.db, countingFS)
 			if h1Res.Summary.Indexed != 1 || h1Captures != 1 {
 				t.Fatalf("harvest 1 indexed=%d captures=%d, want 1 and 1", h1Res.Summary.Indexed, h1Captures)
 			}

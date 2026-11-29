@@ -158,7 +158,12 @@ c.status,c.failure_code,
 s.latest_attempt_artifact_hash,s.latest_attempt_indexer_version,
 (SELECT g.adapter_version FROM session_generations g
   WHERE g.session_id = s.session_id AND g.generation_id = s.latest_attempt_generation_id),
-COALESCE(s.active_generation_id,'')
+COALESCE(s.active_generation_id,''),
+s.incomplete_artifact_hash,s.incomplete_indexer_version,
+(SELECT g.completeness FROM session_generations g
+  WHERE g.session_id = s.session_id AND g.generation_id = s.active_generation_id AND s.incomplete_artifact_hash IS NOT NULL),
+(SELECT g.adapter_version FROM session_generations g
+  WHERE g.session_id = s.session_id AND g.generation_id = s.active_generation_id AND s.incomplete_artifact_hash IS NOT NULL)
 FROM sessions s
 LEFT JOIN session_publication_metadata p ON p.session_id = s.session_id
 LEFT JOIN session_content_captures c ON c.session_id = s.session_id
@@ -223,6 +228,25 @@ WHERE s.session_id = ?`, &sqlitex.ExecOptions{
 			if stmt.ColumnType(13) != sqlite.TypeNull {
 				version := stmt.ColumnInt(13)
 				state.LatestAttemptAdapterVersion = &version
+			}
+			if stmt.ColumnType(15) != sqlite.TypeNull {
+				hash := stmt.ColumnText(15)
+				state.IncompleteArtifactHash = &hash
+			}
+			if stmt.ColumnType(16) != sqlite.TypeNull {
+				version := stmt.ColumnInt(16)
+				state.IncompleteIndexerVersion = &version
+			}
+			if stmt.ColumnType(17) != sqlite.TypeNull {
+				completeness, compErr := indexformat.NewGenerationCompleteness(stmt.ColumnText(17))
+				if compErr != nil {
+					return fmt.Errorf("stored active generation completeness for session %s is not recognized: %w; indexing was refused before replacement; restore valid generation state", sessionID, compErr)
+				}
+				state.ActiveGenerationCompleteness = completeness
+			}
+			if stmt.ColumnType(18) != sqlite.TypeNull {
+				version := stmt.ColumnInt(18)
+				state.ActiveGenerationAdapterVersion = &version
 			}
 			return nil
 		},

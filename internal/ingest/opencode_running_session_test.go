@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/api"
@@ -230,12 +231,27 @@ func (e runningOpenCodeEnv) LookupEnv(key string) (string, bool) {
 	return v, ok
 }
 
+type syncWarnBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncWarnBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncWarnBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 func runRunningOpenCodeHarvest(t *testing.T, db *store.Store, sourceDir, nativeDBPath, managedDir string) (*ingest.PipelineResult, string) {
 	t.Helper()
-	var warnBuf bytes.Buffer
-	prevLogger := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&warnBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
-	defer slog.SetDefault(prevLogger)
+	var warnBuf syncWarnBuffer
+	warnLogger := slog.New(slog.NewJSONHandler(&warnBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
 	fs := &ingest.OSFileSystem{}
 	cfg := makePipelineConfig(managedDir)
@@ -266,6 +282,7 @@ func runRunningOpenCodeHarvest(t *testing.T, db *store.Store, sourceDir, nativeD
 		ingest.WithIndexers(ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{})),
 		ingest.WithLogger(db),
 		ingest.WithIndexLogger(db),
+		ingest.WithSlogLogger(warnLogger),
 	}
 	p, err := newTestPipeline(fs, testutil.DefaultGitResolver(), adapters, cfg, opts...)
 	if err != nil {
@@ -370,9 +387,11 @@ func assertNoRecoveryDiagnostics(t *testing.T, res *ingest.PipelineResult, warnL
 }
 
 func TestOpenCodeRunningSessionRecovery(t *testing.T) {
+	t.Parallel()
 	fixture := loadOpenCodeRunningSessionFixture(t)
 	for _, testCase := range fixture.Cases {
 		t.Run(testCase.Name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			repoDir := filepath.Join(root, "repo")
 			sourceDir := filepath.Join(root, "native")
