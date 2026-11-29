@@ -13,8 +13,8 @@ import { render, screen, act } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseStrictYAML, requireExactFields, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
-import { WebSocketProvider, useChannel } from '@/contexts/WebSocketContext';
-import { ChannelTopic, AnnotationAxis, subscribe as mkSub } from '@/types/messages';
+import { WebSocketProvider, useChannel, useConnectionState } from '@/contexts/WebSocketContext';
+import { ChannelTopic, AnnotationAxis, MessageType, subscribe as mkSub } from '@/types/messages';
 import type { ChannelName, SubscriptionMessage } from '@/types/messages';
 import { formatByteSize, frameByteLength, MAX_EVIDENCE_DETAIL, MAX_FRAME_BYTES } from '@/lib/faults';
 import { MockWebSocket } from '@/test/mockWebSocket';
@@ -789,5 +789,40 @@ describe('WebSocketContext store keying', () => {
     await act(async () => ws.simulateOpen());
     expect(screen.getByTestId('connection-fault')).toBeEmptyDOMElement();
     expect(screen.getByTestId('channel-fault')).toHaveTextContent('the server refused the dashboard read');
+  });
+
+  it('captures serverVersion from the connected frame and preserves it when a connected frame omits version', async () => {
+    function VersionConsumer() {
+      const { connected, serverVersion } = useConnectionState();
+      return (
+        <>
+          <div data-testid="connected">{String(connected)}</div>
+          <div data-testid="server-version">{serverVersion ?? ''}</div>
+        </>
+      );
+    }
+
+    render(
+      <WebSocketProvider>
+        <VersionConsumer />
+      </WebSocketProvider>,
+    );
+
+    const ws = MockWebSocket.latest();
+    expect(screen.getByTestId('connected')).toHaveTextContent('false');
+    expect(screen.getByTestId('server-version')).toBeEmptyDOMElement();
+
+    await act(async () => ws.simulateOpen());
+    expect(screen.getByTestId('connected')).toHaveTextContent('true');
+    expect(screen.getByTestId('server-version')).toBeEmptyDOMElement();
+
+    await act(async () => ws.simulateMessage({ type: MessageType.Connected, version: '0.14.2' }));
+    expect(screen.getByTestId('server-version')).toHaveTextContent('0.14.2');
+
+    await act(async () => ws.simulateMessage({ type: MessageType.Connected }));
+    expect(screen.getByTestId('server-version')).toHaveTextContent('0.14.2');
+
+    await act(async () => ws.simulateMessage({ type: MessageType.Connected, version: '0.15.0' }));
+    expect(screen.getByTestId('server-version')).toHaveTextContent('0.15.0');
   });
 });

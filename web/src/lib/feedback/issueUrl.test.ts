@@ -101,6 +101,7 @@ interface ParsedUrlCase {
     readonly params?: Record<string, string>;
     readonly forbiddenParams?: readonly string[];
     readonly maxUrlLength?: number;
+    readonly titleEndsWith?: string;
     readonly problemMatchesBodySection?: boolean;
     readonly problemContains?: readonly string[];
     readonly problemExcludes?: readonly string[];
@@ -232,6 +233,7 @@ function loadFixture(): ParsedUrlCase[] {
         'params',
         'forbiddenParams',
         'maxUrlLength',
+        'titleEndsWith',
         'problemMatchesBodySection',
         'problemContains',
         'problemExcludes',
@@ -268,6 +270,7 @@ function loadFixture(): ParsedUrlCase[] {
             ? parseStringList(rawExpect.forbiddenParams, `${casePath}.expect.forbiddenParams`)
             : undefined,
         maxUrlLength: typeof rawExpect.maxUrlLength === 'number' ? rawExpect.maxUrlLength : undefined,
+        titleEndsWith: typeof rawExpect.titleEndsWith === 'string' ? rawExpect.titleEndsWith : undefined,
         problemMatchesBodySection: rawExpect.problemMatchesBodySection === true,
         problemContains:
           rawExpect.problemContains !== undefined
@@ -328,6 +331,16 @@ describe('feedback issueUrl', () => {
     expect(`${parsed.origin}${parsed.pathname}`).toBe(DEFAULT_REPO_ISSUES_URL);
     expect(result.url.length).toBeLessThanOrEqual(testCase.expect.maxUrlLength ?? MAX_ISSUE_URL_LENGTH);
     expect(parsed.searchParams.get('body')).toBe(result.body);
+    expect(() => encodeURIComponent(result.body)).not.toThrow();
+    expect(result.url).not.toContain('%EF%BF%BD');
+    expect(parsed.searchParams.get('title') ?? '').not.toContain('\uFFFD');
+    expect(parsed.searchParams.get(IssueFormFieldId.Problem.wire) ?? '').not.toContain('\uFFFD');
+
+    if (testCase.expect.titleEndsWith) {
+      const actualTitle = parsed.searchParams.get('title') ?? '';
+      expect(actualTitle.endsWith(testCase.expect.titleEndsWith)).toBe(true);
+      expect(actualTitle.length).toBeLessThan(testCase.input.title.length);
+    }
 
     if (testCase.expect.params) {
       for (const [key, value] of Object.entries(testCase.expect.params)) {

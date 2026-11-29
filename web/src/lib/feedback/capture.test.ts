@@ -58,6 +58,76 @@ describe('capture', () => {
     expect(document.querySelector('style[data-feedback-widget="mask-style"]')).toBeNull();
   });
 
+  it('waits two animation frames before loading snapdom and inserts mask style before waiting', async () => {
+    const target = document.createElement('div');
+    target.getBoundingClientRect = () => makeBox(100, 40);
+    document.body.appendChild(target);
+
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+
+    const blob = new Blob(['el-png'], { type: 'image/png' });
+    let stylePresentAtSnapdom = false;
+    const snapdomMock: SnapdomFn = vi.fn(async () => {
+      stylePresentAtSnapdom = document.querySelector('style[data-feedback-widget="mask-style"]') !== null;
+      return {
+        meta: { w0: 100, h0: 40, targetW: 100, targetH: 40 },
+        toBlob: async () => blob,
+      };
+    });
+    const loadSnapdom = vi.fn(async () => snapdomMock);
+
+    const capturePromise = captureFeedbackArtifacts(
+      { elements: [{ id: 1, el: target }], capturePage: false, maskMode: MaskMode.Masked },
+      { loadSnapdom },
+    );
+
+    await Promise.resolve();
+    expect(document.querySelector('style[data-feedback-widget="mask-style"]')).not.toBeNull();
+    expect(rafQueue).toHaveLength(1);
+    expect(loadSnapdom).not.toHaveBeenCalled();
+
+    // First frame: still waiting for the second paint frame before capturing.
+    rafQueue.shift()!(16);
+    await Promise.resolve();
+    expect(document.querySelector('style[data-feedback-widget="mask-style"]')).not.toBeNull();
+    expect(rafQueue).toHaveLength(1);
+    expect(loadSnapdom).not.toHaveBeenCalled();
+
+    // Second frame: capture proceeds under the mask stylesheet, then removes it.
+    rafQueue.shift()!(32);
+    const result = await capturePromise;
+
+    expect(loadSnapdom).toHaveBeenCalledTimes(1);
+    expect(stylePresentAtSnapdom).toBe(true);
+    expect(document.querySelector('style[data-feedback-widget="mask-style"]')).toBeNull();
+    expect(result.errors).toEqual([]);
+    expect(result.captures).toHaveLength(1);
+  });
+
+  it('captures without hanging when window has no requestAnimationFrame', async () => {
+    const target = document.createElement('div');
+    target.getBoundingClientRect = () => makeBox(80, 30);
+    document.body.appendChild(target);
+
+    const snapdomMock: SnapdomFn = vi.fn(async () => ({
+      meta: { w0: 80, h0: 30, targetW: 80, targetH: 30 },
+      toBlob: async () => new Blob(['el-png'], { type: 'image/png' }),
+    }));
+
+    const result = await captureFeedbackArtifacts(
+      { elements: [{ id: 1, el: target }], capturePage: false, maskMode: MaskMode.Masked },
+      { loadSnapdom: async () => snapdomMock, win: {} as Window },
+    );
+
+    expect(document.querySelector('style[data-feedback-widget="mask-style"]')).toBeNull();
+    expect(result.errors).toEqual([]);
+    expect(result.captures).toHaveLength(1);
+  });
+
   it('captures elements and viewport-clipped page under mask style with monotonic ids then cleans up', async () => {
     const target1 = document.createElement('div');
     target1.className = 'card';

@@ -449,4 +449,205 @@ describe('FeedbackWidget', () => {
     expect(container.querySelector('[data-feedback-widget]')).toBeNull();
     expect(screen.queryByRole('button', { name: FeedbackLauncherLabels.Trigger })).toBeNull();
   });
+
+  it('ignores stale capture results and rejections when a capture effect is superseded', async () => {
+    const deferredResolvers: Array<{
+      resolve: (value: { captures: CaptureArtifact[]; errors: string[] }) => void;
+      reject: (reason?: unknown) => void;
+    }> = [];
+    captureMocks.captureFeedbackArtifacts.mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          deferredResolvers.push({ resolve, reject });
+        }),
+    );
+
+    render(<FeedbackWidget />);
+
+    fireEvent.click(screen.getByRole('button', { name: FeedbackLauncherLabels.Trigger }));
+    fireEvent.click(screen.getByRole('menuitem', { name: FeedbackKind.Problem.label }));
+    fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.CapturePage }));
+    fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
+
+    await waitFor(() => expect(deferredResolvers).toHaveLength(1));
+
+    // Disabling via ?fb=off cancels the in-flight capture effect; re-enabling starts a fresh capture.
+    act(() => {
+      window.history.replaceState({}, '', '/sessions/test-123?fb=off');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    act(() => {
+      window.history.replaceState({}, '', '/sessions/test-123');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+
+    await waitFor(() => expect(deferredResolvers).toHaveLength(2));
+
+    const staleArtifact: CaptureArtifact = {
+      id: 1,
+      kind: CaptureKind.Page,
+      elementId: null,
+      blob: new Blob(['stale'], { type: 'image/png' }),
+      width: 800,
+      height: 600,
+      maskMode: MaskMode.Masked,
+    };
+
+    // Resolving the superseded capture must not transition out of Capturing or open Compose.
+    await act(async () => {
+      deferredResolvers[0].resolve({ captures: [staleArtifact], errors: ['stale error'] });
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    const freshArtifact: CaptureArtifact = {
+      id: 1,
+      kind: CaptureKind.Page,
+      elementId: null,
+      blob: new Blob(['fresh'], { type: 'image/png' }),
+      width: 1280,
+      height: 720,
+      maskMode: MaskMode.Masked,
+    };
+
+    await act(async () => {
+      deferredResolvers[1].resolve({ captures: [freshArtifact], errors: [] });
+    });
+
+    expect(await screen.findByRole('dialog', { name: FeedbackKind.Problem.label })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(
+      screen.getByRole('img', { name: captureImageAlt(1, CaptureKind.Page.label, MaskMode.Masked.label) }),
+    ).toBeInTheDocument();
+  });
+
+  it('ignores a stale capture rejection after the capture effect is cancelled', async () => {
+    const deferredRejects: Array<(reason?: unknown) => void> = [];
+    const deferredResolves: Array<(value: { captures: CaptureArtifact[]; errors: string[] }) => void> = [];
+    captureMocks.captureFeedbackArtifacts.mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          deferredResolves.push(resolve);
+          deferredRejects.push(reject);
+        }),
+    );
+
+    render(<FeedbackWidget />);
+
+    fireEvent.click(screen.getByRole('button', { name: FeedbackLauncherLabels.Trigger }));
+    fireEvent.click(screen.getByRole('menuitem', { name: FeedbackKind.Problem.label }));
+    fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.CapturePage }));
+    fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
+
+    await waitFor(() => expect(deferredRejects).toHaveLength(1));
+
+    act(() => {
+      window.history.replaceState({}, '', '/sessions/test-123?fb=off');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    act(() => {
+      window.history.replaceState({}, '', '/sessions/test-123');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+
+    await waitFor(() => expect(deferredResolves).toHaveLength(2));
+
+    await act(async () => {
+      deferredRejects[0](new Error('stale rejection'));
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await act(async () => {
+      deferredResolves[1]({ captures: [], errors: [] });
+    });
+
+    expect(await screen.findByRole('dialog', { name: FeedbackKind.Problem.label })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('shows capture error alert in compose when capture reports errors or rejects', async () => {
+    const pageArtifact: CaptureArtifact = {
+      id: 1,
+      kind: CaptureKind.Page,
+      elementId: null,
+      blob: new Blob(['page'], { type: 'image/png' }),
+      width: 1024,
+      height: 768,
+      maskMode: MaskMode.Masked,
+    };
+
+    captureMocks.captureFeedbackArtifacts.mockResolvedValueOnce({
+      captures: [pageArtifact],
+      errors: ['Element capture failed: tainted canvas'],
+    });
+
+    const { unmount } = render(<FeedbackWidget />);
+
+    fireEvent.click(screen.getByRole('button', { name: FeedbackLauncherLabels.Trigger }));
+    fireEvent.click(screen.getByRole('menuitem', { name: FeedbackKind.Problem.label }));
+    fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.CapturePage }));
+    fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Element capture failed: tainted canvas');
+    expect(
+      await screen.findByRole('img', { name: captureImageAlt(1, CaptureKind.Page.label, MaskMode.Masked.label) }),
+    ).toBeInTheDocument();
+
+    unmount();
+
+    captureMocks.captureFeedbackArtifacts.mockRejectedValueOnce(new Error('SnapDOM chunk failed'));
+    render(<FeedbackWidget />);
+
+    fireEvent.click(screen.getByRole('button', { name: FeedbackLauncherLabels.Trigger }));
+    fireEvent.click(screen.getByRole('menuitem', { name: FeedbackKind.Problem.label }));
+    fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.CapturePage }));
+    fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('SnapDOM chunk failed');
+    expect(screen.queryByRole('img')).toBeNull();
+  });
+
+  it('shows failed clipboard outcome in submitted dialog when clipboard write rejects on submit or retry', async () => {
+    const pageBlob = new Blob(['page-png'], { type: 'image/png' });
+    const pageArtifact: CaptureArtifact = {
+      id: 1,
+      kind: CaptureKind.Page,
+      elementId: null,
+      blob: pageBlob,
+      width: 1280,
+      height: 720,
+      maskMode: MaskMode.Masked,
+    };
+    captureMocks.captureFeedbackArtifacts.mockResolvedValue({ captures: [pageArtifact], errors: [] });
+    captureMocks.copyPngToClipboard.mockRejectedValueOnce(new Error('Clipboard write blocked'));
+    window.open = vi.fn(() => ({}) as Window) as unknown as typeof window.open;
+
+    render(<FeedbackWidget />);
+
+    fireEvent.click(screen.getByRole('button', { name: FeedbackLauncherLabels.Trigger }));
+    fireEvent.click(screen.getByRole('menuitem', { name: FeedbackKind.Problem.label }));
+    fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.CapturePage }));
+    fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
+
+    await screen.findByRole('img', {
+      name: captureImageAlt(1, CaptureKind.Page.label, MaskMode.Masked.label),
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.OpenIssue }));
+
+    expect(await screen.findByRole('dialog', { name: ComposeFeedbackLabels.SubmittedTitle })).toBeInTheDocument();
+    expect(screen.getByText(ClipboardOutcome.Failed.label)).toBeInTheDocument();
+    expect(screen.queryByText(ComposeFeedbackLabels.OnClipboard)).toBeNull();
+
+    // Retry copy succeeds, then a second retry rejects -> outcome returns to Failed.
+    captureMocks.copyPngToClipboard.mockResolvedValueOnce(ClipboardOutcome.Copied);
+    fireEvent.click(screen.getByRole('button', { name: copyCaptureAriaLabel(1, CaptureKind.Page.label) }));
+    expect(await screen.findByText(ClipboardOutcome.Copied.label)).toBeInTheDocument();
+    expect(screen.getByText(ComposeFeedbackLabels.OnClipboard)).toBeInTheDocument();
+
+    captureMocks.copyPngToClipboard.mockRejectedValueOnce(new Error('Clipboard lost focus'));
+    fireEvent.click(screen.getByRole('button', { name: copyCaptureAriaLabel(1, CaptureKind.Page.label) }));
+    expect(await screen.findByText(ClipboardOutcome.Failed.label)).toBeInTheDocument();
+    expect(screen.queryByText(ComposeFeedbackLabels.OnClipboard)).toBeNull();
+  });
 });
