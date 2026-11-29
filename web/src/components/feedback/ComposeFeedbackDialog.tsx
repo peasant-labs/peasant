@@ -183,11 +183,13 @@ function ComposeFeedbackFooter({
 
 function ComposeFeedbackView({
   compose,
+  captures,
   previews,
   confirmingUnmask,
   onSetConfirmingUnmask,
 }: {
   readonly compose: ComposeFeedbackViewProps;
+  readonly captures: readonly CaptureArtifact[];
   readonly previews: readonly CapturePreviewEntry[];
   readonly confirmingUnmask: boolean;
   onSetConfirmingUnmask(value: boolean): void;
@@ -269,7 +271,7 @@ function ComposeFeedbackView({
           </div>
         </div>
 
-        {previews.length > 0 && (
+        {captures.length > 0 && (
           <>
             <div className="fbw-unmask-bar">
               <Chip
@@ -333,28 +335,31 @@ function ComposeFeedbackView({
             )}
 
             <div className="fbw-captures-grid">
-              {previews.map((entry, index) => {
+              {captures.map((capture, index) => {
                 const imageNumber = index + 1;
+                const previewUrl = previews.find((entry) => entry.artifact.id === capture.id)?.url;
                 return (
-                  <div key={entry.artifact.id} className="fbw-capture-card">
-                    <img
-                      src={entry.url}
-                      alt={captureImageAlt(imageNumber, entry.artifact.kind.label, entry.artifact.maskMode.label)}
-                      className="fbw-capture-img"
-                    />
+                  <div key={capture.id} className="fbw-capture-card">
+                    {previewUrl && (
+                      <img
+                        src={previewUrl}
+                        alt={captureImageAlt(imageNumber, capture.kind.label, capture.maskMode.label)}
+                        className="fbw-capture-img"
+                      />
+                    )}
                     <div className="fbw-capture-meta">
                       <span className="fbw-capture-index">{captureIndexLabel(imageNumber)}</span>
-                      <span className="fbw-capture-label">{entry.artifact.kind.label}</span>
+                      <span className="fbw-capture-label">{capture.kind.label}</span>
                       <span className="fbw-capture-dims tnum">
-                        {entry.artifact.width}×{entry.artifact.height}
+                        {capture.width}×{capture.height}
                       </span>
                       <Button
                         type="button"
                         variant="ghost"
                         size="sm"
                         icon={Trash2}
-                        aria-label={removeCaptureAriaLabel(imageNumber, entry.artifact.kind.label)}
-                        onClick={() => compose.onRemoveCapture(entry.artifact.id)}
+                        aria-label={removeCaptureAriaLabel(imageNumber, capture.kind.label)}
+                        onClick={() => compose.onRemoveCapture(capture.id)}
                       >
                         {ComposeFeedbackLabels.Remove}
                       </Button>
@@ -556,6 +561,7 @@ export function ComposeFeedbackDialog(props: ComposeFeedbackDialogProps): ReactE
       ) : (
         <ComposeFeedbackView
           compose={props.compose}
+          captures={captures}
           previews={previews}
           confirmingUnmask={confirmingUnmask}
           onSetConfirmingUnmask={setConfirmingUnmask}

@@ -7,6 +7,7 @@ import { ElementPickerOverlay } from '@/components/feedback/ElementPickerOverlay
 import { FeedbackLauncher } from '@/components/feedback/FeedbackLauncher';
 import { useConnectionState } from '@/contexts/WebSocketContext';
 import { useTheme } from '@/hooks/useTheme';
+import { parseTheme } from '@/lib/theme';
 import { captureFeedbackArtifacts, copyPngToClipboard, downloadPngBlob } from '@/lib/feedback/capture';
 import { createBrowserPickerAdapter, feedbackDisabled } from '@/lib/feedback/domTarget';
 import { buildGitHubIssueUrl } from '@/lib/feedback/issueUrl';
@@ -17,20 +18,19 @@ import {
   ClipboardOutcome,
   FeedbackEventType,
   FeedbackStep,
-  FeedbackTheme,
   MaskMode,
   PendingCaptureKind,
   type CaptureArtifact,
   type CaptureElementTarget,
   type FeedbackContextInfo,
   type FeedbackKind,
+  type FeedbackTheme,
   type PickedElementDraft,
 } from '@/lib/feedback/types';
 
 function readFeedbackContext(theme: FeedbackTheme, serverVersion: string | null): FeedbackContextInfo {
   const domTheme = typeof document !== 'undefined' ? document.documentElement.dataset.theme : undefined;
-  const resolvedTheme: FeedbackTheme =
-    domTheme === FeedbackTheme.Light || domTheme === FeedbackTheme.Dark ? domTheme : theme;
+  const resolvedTheme: FeedbackTheme = parseTheme(domTheme) ?? theme;
   return {
     route: typeof window !== 'undefined' ? window.location.pathname : '/',
     viewport: {
@@ -349,6 +349,7 @@ export function FeedbackWidget(): ReactElement | null {
         onCancel={handlePickCancel}
       />
 
+      {/* Keep one tree position while open so preview object URLs survive compose → submitted; they are revoked when it closes. */}
       {state.step === FeedbackStep.Submitted ? (
         <ComposeFeedbackDialog
           open={composeOpen}

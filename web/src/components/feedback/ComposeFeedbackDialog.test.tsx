@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import {
   parseStrictYAML,
@@ -365,17 +365,17 @@ function makeSubmittedProps(
 
 describe('ComposeFeedbackDialog', () => {
   let nextUrlId = 0;
-  let createObjectURLSpy: ReturnType<typeof vi.fn>;
-  let revokeObjectURLSpy: ReturnType<typeof vi.fn>;
+  let createObjectURLSpy: Mock<typeof URL.createObjectURL>;
+  let revokeObjectURLSpy: Mock<typeof URL.revokeObjectURL>;
   const origCreate = URL.createObjectURL;
   const origRevoke = URL.revokeObjectURL;
 
   beforeEach(() => {
     nextUrlId = 0;
-    createObjectURLSpy = vi.fn(() => `blob:test-capture-${++nextUrlId}`);
-    revokeObjectURLSpy = vi.fn();
-    URL.createObjectURL = createObjectURLSpy as unknown as typeof URL.createObjectURL;
-    URL.revokeObjectURL = revokeObjectURLSpy as unknown as typeof URL.revokeObjectURL;
+    createObjectURLSpy = vi.fn<typeof URL.createObjectURL>(() => `blob:test-capture-${++nextUrlId}`);
+    revokeObjectURLSpy = vi.fn<typeof URL.revokeObjectURL>();
+    URL.createObjectURL = createObjectURLSpy;
+    URL.revokeObjectURL = revokeObjectURLSpy;
   });
 
   afterEach(() => {
@@ -645,6 +645,46 @@ describe('ComposeFeedbackDialog', () => {
 
     unmount();
     expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:test-capture-2');
+  });
+
+  it('shows unmask bar and capture controls when captures exist without preview URLs, then renders preview once ready', () => {
+    Object.defineProperty(URL, 'createObjectURL', { value: undefined, configurable: true, writable: true });
+    const capture = makeCapture(10, CaptureKind.Element, 1);
+    const props = makeComposeProps({
+      captures: [capture],
+    });
+
+    const { rerender } = render(<ComposeFeedbackDialog {...props} />);
+
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.getByText(MaskMode.Masked.label)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: ComposeFeedbackLabels.UnmaskTranscript })).toBeInTheDocument();
+    expect(screen.getByText(captureIndexLabel(1))).toBeInTheDocument();
+    expect(screen.getByText(CaptureKind.Element.label)).toBeInTheDocument();
+    expect(screen.getByText(`${capture.width}×${capture.height}`)).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: removeCaptureAriaLabel(1, CaptureKind.Element.label) }),
+    );
+    expect(props.compose.onRemoveCapture).toHaveBeenCalledWith(10);
+
+    URL.createObjectURL = createObjectURLSpy;
+    const nextCapture = makeCapture(11, CaptureKind.Element, 1);
+    rerender(
+      <ComposeFeedbackDialog
+        {...makeComposeProps({
+          open: props.open,
+          onClose: props.onClose,
+          compose: props.compose,
+          captures: [nextCapture],
+        })}
+      />,
+    );
+
+    const img = screen.getByRole('img', {
+      name: captureImageAlt(1, CaptureKind.Element.label, MaskMode.Masked.label),
+    });
+    expect(img).toHaveAttribute('src', 'blob:test-capture-1');
   });
 
   it('renders notices, title updates, picker reopen, and back action', () => {

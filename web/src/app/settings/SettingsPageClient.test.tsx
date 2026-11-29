@@ -701,13 +701,13 @@ describe('SettingKeyRow non-text masking fail-safe', () => {
     expect(isInsideMaskedElement(select, MaskMode.Unmasked)).toBe(true);
   });
 
-  it('accepts read-only Boolean and Choice settings written without as const and masks only their value', () => {
+  it('accepts read-only Boolean and Choice settings and masks only their value', () => {
     const readOnlyBoolean = {
       key: 'push.autoPublishIntent',
       kind: LocalSettingKind.Boolean,
       value: true,
       effective: true,
-      editable: false,
+      editable: false as const,
       inPeasantConfig: true,
     };
     const readOnlyChoice = {
@@ -716,7 +716,7 @@ describe('SettingKeyRow non-text masking fail-safe', () => {
       value: 'dark',
       effective: 'dark',
       options: ['dark', 'light'],
-      editable: false,
+      editable: false as const,
       inPeasantConfig: true,
     };
 
@@ -751,6 +751,23 @@ describe('SettingKeyRow non-text masking fail-safe', () => {
       editable: true as const,
       inPeasantConfig: true,
     };
+    const inferredBoolean = {
+      key: 'push.autoPublishIntent',
+      kind: LocalSettingKind.Boolean,
+      value: true,
+      effective: true,
+      editable: true,
+      inPeasantConfig: true,
+    };
+    const inferredChoice = {
+      key: 'display.theme',
+      kind: LocalSettingKind.Choice,
+      value: 'dark',
+      effective: 'dark',
+      options: ['dark', 'light'],
+      editable: true,
+      inPeasantConfig: true,
+    };
     const _booleanElement = (
       <SettingKeyRow
         setting={staticBoolean}
@@ -767,7 +784,25 @@ describe('SettingKeyRow non-text masking fail-safe', () => {
         maskCategory={MaskCategory.SensitiveInputs}
       />
     );
+    const _inferredBooleanElement = (
+      <SettingKeyRow
+        setting={inferredBoolean}
+        onSaved={() => {}}
+        // @ts-expect-error maskCategory is disallowed when Boolean editable is widened without as const
+        maskCategory={MaskCategory.SensitiveInputs}
+      />
+    );
+    const _inferredChoiceElement = (
+      <SettingKeyRow
+        setting={inferredChoice}
+        onSaved={() => {}}
+        // @ts-expect-error maskCategory is disallowed when Choice editable is widened without as const
+        maskCategory={MaskCategory.SensitiveInputs}
+      />
+    );
     expect(_booleanElement).toBeTruthy();
     expect(_choiceElement).toBeTruthy();
+    expect(_inferredBooleanElement).toBeTruthy();
+    expect(_inferredChoiceElement).toBeTruthy();
   });
 });

@@ -15,9 +15,10 @@ export type OnSettingSaved = (saved: LocalSetting) => void;
 
 type NonTextSettingKind = typeof LocalSettingKind.Boolean | typeof LocalSettingKind.Choice;
 
+/** Fails closed on inferred `editable: boolean`; static read-only non-text literals need `editable: false as const` or `LocalSetting`. */
 type SupportsMaskCategory<S extends LocalSetting> =
   [Exclude<S['kind'], NonTextSettingKind>] extends [never]
-    ? false extends S['editable']
+    ? S extends { editable: false }
       ? MaskCategory
       : never
     : MaskCategory;

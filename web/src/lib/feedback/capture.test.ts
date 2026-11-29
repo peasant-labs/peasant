@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parseTheme } from '@/lib/theme';
 import {
   parseStrictYAML,
   requireExactRequiredFields,
@@ -19,9 +20,9 @@ import {
   ALL_CLIPBOARD_OUTCOMES,
   CaptureKind,
   ClipboardOutcome,
-  FeedbackTheme,
   MaskCategory,
   MaskMode,
+  type FeedbackTheme,
 } from './types';
 
 const FIXTURE_PATH = 'src/lib/feedback/testdata/capture_cases.yaml';
@@ -85,22 +86,31 @@ function loadFixture(): { backgroundCases: BackgroundCase[]; clipboardCases: Cli
   );
   requireExactRequiredFields(root, ['backgroundCases', 'clipboardCases'], 'capture_cases');
 
-  const backgroundCases = loadInventory(root, 'backgroundCases').map((row, index) => {
+  const backgroundCases = loadInventory(root, 'backgroundCases').map((row, index): BackgroundCase => {
     requireExactRequiredFields(
       row,
       ['name', 'bodyBg', 'htmlBg', 'canvasVar', 'theme', 'expectedBackground'],
       `backgroundCases[${index}]`,
     );
+    const theme = typeof row.theme === 'string' ? parseTheme(row.theme) : null;
     if (
+      typeof row.name !== 'string' ||
       typeof row.bodyBg !== 'string' ||
       typeof row.htmlBg !== 'string' ||
       typeof row.canvasVar !== 'string' ||
-      (row.theme !== FeedbackTheme.Dark && row.theme !== FeedbackTheme.Light) ||
+      !theme ||
       typeof row.expectedBackground !== 'string'
     ) {
       throw new Error(`backgroundCases[${index}] has invalid field types`);
     }
-    return row as unknown as BackgroundCase;
+    return {
+      name: row.name,
+      bodyBg: row.bodyBg,
+      htmlBg: row.htmlBg,
+      canvasVar: row.canvasVar,
+      theme,
+      expectedBackground: row.expectedBackground,
+    };
   });
 
   const clipboardCases = loadInventory(root, 'clipboardCases').map((row, index) => {
@@ -176,6 +186,7 @@ describe('capture', () => {
     URL.createObjectURL = originalCreateObjectURL;
     URL.revokeObjectURL = originalRevokeObjectURL;
     globalThis.ClipboardItem = originalClipboardItem;
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -445,7 +456,7 @@ describe('capture', () => {
     });
 
     const outcomePromise = copyPngToClipboard(blob, {
-      navigator: { clipboard: { write } as unknown as Clipboard },
+      navigator: { clipboard: { write } },
       isSecureContext: true,
     });
     expect(writeCalledSync).toBe(true);
@@ -453,6 +464,25 @@ describe('capture', () => {
     expect(receivedItems).toHaveLength(1);
     await expect(receivedItems[0]['image/png']).resolves.toBe(blob);
     await expect(outcomePromise).resolves.toBe(ClipboardOutcome.Copied);
+  });
+
+  it('defaults explicit undefined navigator option to the global navigator', async () => {
+    const blob = new Blob(['png-bytes'], { type: 'image/png' });
+    class FakeClipboardItem {
+      constructor(public readonly items: Record<string, unknown>) {}
+    }
+    vi.stubGlobal('ClipboardItem', FakeClipboardItem);
+
+    const write = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { clipboard: { write } });
+
+    const outcome = await copyPngToClipboard(blob, {
+      navigator: undefined,
+      isSecureContext: true,
+    });
+
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(outcome).toBe(ClipboardOutcome.Copied);
   });
 
   it.each(FIXTURE.clipboardCases)('clipboard: $name', async (c) => {
@@ -478,7 +508,7 @@ describe('capture', () => {
     });
 
     const outcome = await copyPngToClipboard(blob, {
-      navigator: c.hasClipboard ? { clipboard: { write } as unknown as Clipboard } : undefined,
+      navigator: c.hasClipboard ? { clipboard: { write } } : {},
       isSecureContext: c.isSecureContext,
     });
 
