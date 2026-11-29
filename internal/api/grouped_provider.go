@@ -51,13 +51,14 @@ func (p *StoreDataProvider) GroupedCandidates(ctx context.Context, filters Group
 	}
 }
 
-// indexedGroupedRows keeps only the rows whose entries were indexed. A row
-// without a completed index pass has no transcript to open, so it never enters a
-// grouped candidate set or its counts.
+// indexedGroupedRows keeps only the rows whose entries are viewable (completed
+// an index pass or hold an active managed generation). A row without either
+// has no transcript to open, so it never enters a grouped candidate set or its
+// counts.
 func indexedGroupedRows(rows []store.SessionRow) []store.SessionRow {
 	indexed := make([]store.SessionRow, 0, len(rows))
 	for i := range rows {
-		if rows[i].IndexedAt == nil {
+		if !rows[i].Viewable() {
 			continue
 		}
 		indexed = append(indexed, rows[i])
@@ -119,7 +120,7 @@ func (p *StoreDataProvider) groupedSearchRows(ctx context.Context, query string,
 	}
 	byID := make(map[string]store.SessionRow, len(fetched))
 	for i := range fetched {
-		if fetched[i].IndexedAt == nil {
+		if !fetched[i].Viewable() {
 			continue
 		}
 		byID[fetched[i].SessionID] = fetched[i]

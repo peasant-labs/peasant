@@ -130,14 +130,16 @@ func (p *StoreDataProvider) SessionSummaries(ctx context.Context) ([]SessionSumm
 
 	visibleRows := make([]store.SessionRow, 0, len(rows))
 	for i := range rows {
-		// A session that has not completed an index pass has a metrics row (so a
-		// turn count exists) but no entries yet, so opening it would show no
-		// turns. Withhold it from every discovery list until it is viewable. This
-		// is a discovery gate, not access control: SessionSummariesByID (the
-		// deep-link path) deliberately does not apply it, so a held identifier
-		// still resolves. Counts derive from this same visible set, so the list
-		// and its "N sessions" total cannot disagree.
-		if rows[i].IndexedAt == nil {
+		// A session that has neither completed an index pass nor activated a
+		// managed generation has a metrics row (so a turn count exists) but no
+		// entries yet, so opening it would show no turns. Withhold it from
+		// every discovery list until it is viewable; a session with an active
+		// managed generation (including incomplete_new) is viewable via its
+		// settled prefix preview. This is a discovery gate, not access control:
+		// SessionSummariesByID (the deep-link path) deliberately does not apply
+		// it, so a held identifier still resolves. Counts derive from this same
+		// visible set, so the list and its "N sessions" total cannot disagree.
+		if !rows[i].Viewable() {
 			continue
 		}
 		visible, err := p.discoverableSessionRow(&rows[i])
