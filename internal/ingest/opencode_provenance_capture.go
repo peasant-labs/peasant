@@ -759,7 +759,7 @@ func (idx *OpenCodeIndexer) BuildGeneration(ctx context.Context, in GenerationBu
 	if err != nil {
 		return GenerationCandidate{}, sanitizeOpenCodeRefusal(in.Session.SessionID.String(), "persist prior evidence", "the prior document for the validated candidate could not be encoded", "correct the capture or the allocator and retry; no candidate was produced", err)
 	}
-	return GenerationCandidate{Result: built, Blobs: content, PriorEvidence: priorEvidence}, nil
+	return GenerationCandidate{Result: built, Blobs: content, PriorEvidence: priorEvidence, IncompleteSettle: IncompleteSettleAllowed}, nil
 }
 
 // openCodeMetadataHalfMutationForTest is nil in production. A test sets it to

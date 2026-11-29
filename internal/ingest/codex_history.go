@@ -367,6 +367,7 @@ type CodexCapturedHistory struct {
 	PhysicalSourceID string
 	Mode             CodexHistoryMode
 	Completeness     indexformat.GenerationCompleteness
+	IncompleteSettle IncompleteSettlePolicy
 	Nodes            []CodexCapturedNode
 	Segments         []indexformat.ContextSegment
 	CapturedSegments []CodexCapturedSegment
@@ -741,6 +742,13 @@ func WithCodexNativePointerStore(store CodexNativePointerStore) CodexFileSourceO
 	return func(s *CodexFileSource) { s.pointerStore = store }
 }
 
+// WithCodexSessionsRoot sets the fallback native sessions root used when a
+// session is re-indexed from a non-native path (such as a stored managed
+// transcript copy).
+func WithCodexSessionsRoot(root string) CodexFileSourceOption {
+	return func(s *CodexFileSource) { s.sessionsRoot = root }
+}
+
 // CodexFileSource is the production read-only source. It resolves the stable
 // session_meta.id and exactly one current pointer before any diff, in the
 // ratified order: a native live-writer pointer when the read-only source
@@ -754,6 +762,7 @@ func WithCodexNativePointerStore(store CodexNativePointerStore) CodexFileSourceO
 type CodexFileSource struct {
 	fs           FileSystem
 	pointerStore CodexNativePointerStore
+	sessionsRoot string
 }
 
 // NewCodexFileSource creates the production read-only Codex source over fs.
@@ -864,8 +873,8 @@ func (s *CodexFileSource) nativePointerStoreFor(session DiscoveredSession) Codex
 	if s.pointerStore != nil {
 		return s.pointerStore
 	}
-	sessionsRoot := codexSessionsRoot(session.SourcePath.String())
-	if filepath.Base(sessionsRoot) != "sessions" {
+	sessionsRoot, ok := s.resolveSessionsRoot(session.SourcePath.String())
+	if !ok {
 		return nil
 	}
 	home := filepath.Dir(sessionsRoot)
@@ -1315,12 +1324,24 @@ func (s *CodexFileSource) scanThreadCandidates(ctx context.Context, pointer, sta
 	return candidates
 }
 
+func (s *CodexFileSource) resolveSessionsRoot(pointer string) (string, bool) {
+	root := codexSessionsRoot(pointer)
+	isSessions := func(p string) bool { return filepath.Base(p) == "sessions" }
+	if isSessions(root) {
+		return root, true
+	}
+	if s.sessionsRoot != "" {
+		return s.sessionsRoot, isSessions(s.sessionsRoot)
+	}
+	return root, false
+}
+
 // scanThreadIndex maps native session_meta.id to every rollout path that
 // claims it, oldest path first, over the native sessions tree that contains
 // pointer. The scan is read-only and bounded to header reads.
 func (s *CodexFileSource) scanThreadIndex(ctx context.Context, pointer string) map[string][]string {
 	index := map[string][]string{}
-	root := codexSessionsRoot(pointer)
+	root, _ := s.resolveSessionsRoot(pointer)
 	_ = s.fs.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()

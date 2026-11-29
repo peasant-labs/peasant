@@ -80,7 +80,9 @@ func (s *Store) ActivateGenerationBatch(ctx context.Context, activations []Gener
 			continue
 		}
 		if a.Generation.Generation.Completeness == indexformat.GenerationCompletenessIncompleteNew {
-			a.incompleteIndexerVersion = a.IndexerVersion
+			if a.IncompleteSettle != ingest.IncompleteSettleRetryRequired {
+				a.incompleteIndexerVersion = a.IndexerVersion
+			}
 			a.IndexerVersion, a.IndexedAtMs, a.IndexedInputHash = 0, 0, nil
 		}
 		if a.Prepared == nil || !a.Prepared.claim(sid, id) {

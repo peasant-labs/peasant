@@ -7,6 +7,24 @@ import (
 	"github.com/peasant-labs/schema"
 )
 
+// IncompleteSettlePolicy records whether an incomplete_new generation may
+// settle on an unchanged source. Only incompleteness caused by the session's
+// own source (such as an unsettled OpenCode row, an unproven fork boundary, or
+// a Codex copied prefix not yet persisted) may settle; a read or proof failure
+// of another file must retry on the next harvest even when the session's own
+// source is unchanged.
+type IncompleteSettlePolicy uint8
+
+const (
+	// IncompleteSettleAllowed permits recording the unchanged-source settle
+	// stamp when the generation's completeness is incomplete_new.
+	IncompleteSettleAllowed IncompleteSettlePolicy = iota
+	// IncompleteSettleRetryRequired skips the unchanged-source settle stamp so
+	// the next harvest re-parses the session even if its own source is
+	// unchanged.
+	IncompleteSettleRetryRequired
+)
+
 // GenerationCandidate is one validated managed generation plus the full
 // captured bytes its content records address and the opaque prior evidence a
 // reopen needs. A harness indexer produces it; only the maintenance activation
@@ -20,8 +38,9 @@ type GenerationCandidate struct {
 	// PriorEvidence is the harness-owned, activation-persisted document a
 	// later candidate reloads to reuse identities and retained prefixes. Nil
 	// means the generation alone carries the reusable evidence.
-	PriorEvidence []byte
-	Diagnostics   []DiagnosticEntry
+	PriorEvidence    []byte
+	Diagnostics      []DiagnosticEntry
+	IncompleteSettle IncompleteSettlePolicy
 }
 
 // GenerationBuilder is implemented by a harness indexer that can produce a
@@ -140,7 +159,8 @@ type GenerationActivation struct {
 	// --force, Reindex) that deliberately replaces full read authority with a
 	// preview. It exempts the last-good preview-over-full refusal on the same
 	// principle as a format conversion; accidental previews stay refused.
-	ExplicitRebuild bool
+	ExplicitRebuild  bool
+	IncompleteSettle IncompleteSettlePolicy
 	// Capture is the publication-capture agreement this activation records in
 	// the same transaction as the generation install, from the metadata
 	// snapshot and the provenance kind the pipeline certifies. Nil records no
