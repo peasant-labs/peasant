@@ -971,11 +971,10 @@ jobs:
   # web change catches a stale anchor in the PR that moves the code.
   web-transcript-position-mutations:
     name: web transcript-position mutations
-    if: >-
-      github.event_name != 'pull_request' ||
-      !startsWith(github.event.pull_request.title, 'release(') ||
-      github.workflow == 'Release PR'
-    needs: determine-runner
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.inherit != 'true'
+    needs: [changes, determine-runner, web-pnpm-build]
+    permissions:
+      contents: read
     runs-on: ${{ fromJson(needs.determine-runner.outputs.runner) }}
     timeout-minutes: 20
     steps:
@@ -1135,7 +1134,7 @@ jobs:
   # always traces back to a run where make check ran.
   merge-gate:
     name: merge-gate
-    needs: [changes, determine-runner, post-merge-evidence, check, check-arm64, harvester-version-guard, cgo0, third-party-notices, web-lockfiles-in-sync, web-pnpm-build, home-phone-gate, windows, release-content, vendor-hash, schema-parity, e2e, release-validate]
+    needs: [changes, determine-runner, post-merge-evidence, check, check-arm64, harvester-version-guard, cgo0, third-party-notices, web-lockfiles-in-sync, web-pnpm-build, web-transcript-position-mutations, home-phone-gate, windows, release-content, vendor-hash, schema-parity, e2e, release-validate]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1152,7 +1151,7 @@ jobs:
           RELEASE_ONLY: ${{ needs.changes.outputs.release_only }}
           INHERIT: ${{ needs.changes.outputs.inherit }}
           POST_MERGE_SKIP: ${{ needs.post-merge-evidence.outputs.skip }}
-          INHERITED_JOBS: check harvester-version-guard third-party-notices web-lockfiles-in-sync web-pnpm-build home-phone-gate windows schema-parity
+          INHERITED_JOBS: check harvester-version-guard third-party-notices web-lockfiles-in-sync web-pnpm-build web-transcript-position-mutations home-phone-gate windows schema-parity
           RELEASE_JOBS: release-content vendor-hash check-arm64 cgo0 e2e release-validate
         run: |
           set -euo pipefail
