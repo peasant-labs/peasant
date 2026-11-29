@@ -48,15 +48,6 @@ const (
 // String returns the rule identifier.
 func (r Rule) String() string { return string(r) }
 
-// ScreenRules is the closed set of screen finding rules.
-var ScreenRules = []Rule{
-	RuleExactlyOnce,
-	RulePartitionContainment,
-	RuleRegisteredLiveness,
-	RuleUnregisteredLiveness,
-	RuleListingFailure,
-}
-
 // Finding is one screen result with actionable detail.
 type Finding struct {
 	Rule     string
@@ -92,7 +83,8 @@ type ScreenInput struct {
 	Streams map[PassMode]map[string][]teststream.Record
 }
 
-// Screen applies the four exactly-once rules over the merged passes.
+// Screen checks for listing failures and applies the four exactly-once rules
+// over the merged passes:
 //
 //  1. exactly-once: a test that ran in more than one pass is a double-run.
 //  2. partition containment: a partition member must not run in the race pass.
@@ -160,19 +152,9 @@ func Screen(in ScreenInput) []Finding {
 
 	// Listing failures: a package whose `go test -list` failed produces one
 	// listing-failure finding, rather than missing-registered findings per test.
-	failedListingDirs := map[string]bool{}
-	for _, lf := range in.Plan.ListingFailures {
-		dir := lf.Dir
-		if dir == "" && in.Plan.ModulePath != "" && lf.Package != "" {
-			dir = resolveListingDir(in.Plan.ModulePath, lf.Package)
-		}
-		if dir != "" {
-			failedListingDirs[dir] = true
-		}
-		if lf.Package != "" {
-			failedListingDirs[lf.Package] = true
-		}
-		findings = append(findings, listingFailureFinding(lf, dir))
+	resolvedFailures, failedListingDirs := collectFailedListingDirs(in.Plan.ModulePath, in.Plan.ListingFailures)
+	for _, lf := range resolvedFailures {
+		findings = append(findings, listingFailureFinding(lf))
 	}
 
 	var partitionEntries, protectedEntries []Entry
@@ -311,18 +293,8 @@ func Screen(in ScreenInput) []Finding {
 	return findings
 }
 
-func listingFailureFinding(lf ListingFailure, resolvedDir string) Finding {
-	pkgDesc := lf.Package
-	if resolvedDir != "" && resolvedDir != lf.Package {
-		if pkgDesc != "" {
-			pkgDesc = fmt.Sprintf("%s (%s)", resolvedDir, lf.Package)
-		} else {
-			pkgDesc = resolvedDir
-		}
-	}
-	if pkgDesc == "" {
-		pkgDesc = "<unknown>"
-	}
+func listingFailureFinding(lf ListingFailure) Finding {
+	pkgDesc := lf.DisplayPackage()
 	cmdDesc := lf.Command
 	if cmdDesc == "" {
 		cmdDesc = "go test -list .* -json"
@@ -335,10 +307,10 @@ func listingFailureFinding(lf ListingFailure, resolvedDir string) Finding {
 		why += " with no stderr output"
 	}
 	target := lf.Package
-	if resolvedDir == "." {
+	if lf.Dir == "." {
 		target = "."
-	} else if resolvedDir != "" {
-		target = "./" + strings.TrimPrefix(resolvedDir, "./")
+	} else if lf.Dir != "" {
+		target = "./" + strings.TrimPrefix(lf.Dir, "./")
 	}
 	if target == "" {
 		target = "./..."

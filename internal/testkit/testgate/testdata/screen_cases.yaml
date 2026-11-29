@@ -69,6 +69,8 @@ cases:
         - { package: good, test: TestGood, class: single-threaded-bytes }
         - { package: broken, test: TestBrokenOne, class: single-threaded-bytes }
         - { package: broken, test: TestBrokenTwo, class: single-threaded-bytes }
+      protected:
+        - { package: broken, test: TestBrokenProtected, class: single-threaded-bytes }
     events:
       - { package: example.com/m/good, test: TestGood }
     want_rules: { listing-failure: FAIL }

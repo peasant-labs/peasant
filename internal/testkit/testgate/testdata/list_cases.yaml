@@ -5,14 +5,36 @@
 # test preservation for good packages, and error surfacing when go test -list
 # exits non-zero. required_names is the deletion-protection manifest.
 required_names:
+  - clean-exit-zero
   - partial-build-fail
   - test-file-compile-fail
   - setup-missing-import-fail
   - fail-output-line-only
+  - init-panic-before-fail
   - build-fail-without-fail-event
+  - stderr-and-build-output-combined
   - fatal-non-json-stderr
 
 cases:
+  - name: clean-exit-zero
+    module_path: example.com/m
+    exit_code: 0
+    stdout: |
+      {"Action":"start","Package":"example.com/m/alpha"}
+      {"Action":"output","Package":"example.com/m/alpha","Output":"TestAlpha\n"}
+      {"Action":"pass","Package":"example.com/m/alpha"}
+      {"Action":"start","Package":"example.com/m/beta"}
+      {"Action":"output","Package":"example.com/m/beta","Output":"TestBeta\nExampleBeta\n"}
+      {"Action":"pass","Package":"example.com/m/beta"}
+      {"Action":"start","Package":"example.com/m/notest"}
+      {"Action":"output","Package":"example.com/m/notest","Output":"?   \texample.com/m/notest\t[no test files]\n"}
+      {"Action":"skip","Package":"example.com/m/notest"}
+    stderr: ""
+    want_tests:
+      example.com/m/alpha: [TestAlpha]
+      example.com/m/beta: [ExampleBeta, TestBeta]
+    want_failures: []
+    want_err_contains: []
   - name: partial-build-fail
     module_path: example.com/m
     exit_code: 1
@@ -87,6 +109,23 @@ cases:
         stderr_contains: ["compiler failure on stderr"]
     want_err_contains: ["exit status 1", "compiler failure on stderr"]
 
+  - name: init-panic-before-fail
+    module_path: example.com/m
+    exit_code: 1
+    stdout: |
+      {"Action":"start","Package":"example.com/m/panicky"}
+      {"Action":"output","Package":"example.com/m/panicky","Output":"panic: bad init state\n"}
+      {"Action":"output","Package":"example.com/m/panicky","Output":"goroutine 1 [running]:\nexample.com/m/panicky.init.0()\n"}
+      {"Action":"output","Package":"example.com/m/panicky","Output":"FAIL\texample.com/m/panicky\t0.001s\n"}
+      {"Action":"fail","Package":"example.com/m/panicky"}
+    stderr: ""
+    want_tests: {}
+    want_failures:
+      - package: example.com/m/panicky
+        dir: panicky
+        stderr_contains: ["panic: bad init state", "panicky.init.0"]
+    want_err_contains: ["exit status 1", "panic: bad init state"]
+
   - name: build-fail-without-fail-event
     module_path: example.com/m
     exit_code: 1
@@ -100,6 +139,21 @@ cases:
         dir: bad
         stderr_contains: ["syntax error"]
     want_err_contains: ["exit status 1", "syntax error"]
+
+  - name: stderr-and-build-output-combined
+    module_path: example.com/m
+    exit_code: 1
+    stdout: |
+      {"ImportPath":"example.com/m/bad","Action":"build-output","Output":"bad/bad.go:2:9: undefined: brokenSym\n"}
+      {"ImportPath":"example.com/m/bad","Action":"build-fail"}
+      {"Action":"fail","Package":"example.com/m/bad","FailedBuild":"example.com/m/bad"}
+    stderr: "go: warning on process stderr\n"
+    want_tests: {}
+    want_failures:
+      - package: example.com/m/bad
+        dir: bad
+        stderr_contains: ["undefined: brokenSym", "warning on process stderr"]
+    want_err_contains: ["exit status 1", "warning on process stderr", "undefined: brokenSym"]
 
   - name: fatal-non-json-stderr
     module_path: example.com/m

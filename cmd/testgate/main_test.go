@@ -614,6 +614,27 @@ protected: []
 			t.Fatalf("report finding[0] = %+v, want listing-failure FAIL", rep.Findings[0])
 		}
 	})
+
+	t.Run("broken-go-mod-run", func(t *testing.T) {
+		fatalMod := t.TempDir()
+		writeTempFile(t, fatalMod, "go.mod", "module example.com/fatalmod\nbogus directive\n")
+		writeTempFile(t, fatalMod, "pkg/pkg_test.go", "package pkg\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) {}\n")
+		writeTempFile(t, fatalMod, "no-race-partition.yaml", "version: 1\npartition: []\nprotected: []\n")
+
+		cmd := exec.Command(bin, "run", "-race=false", "-out", filepath.Join(t.TempDir(), "out"))
+		cmd.Dir = fatalMod
+		out, err := cmd.CombinedOutput()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+			t.Fatalf("broken go.mod run exit = %v, want exit 2\n%s", err, out)
+		}
+		text := string(out)
+		for _, want := range []string{"plan failed", "go test -list", "exit status 1", "go.mod"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("broken go.mod run output missing %q:\n%s", want, text)
+			}
+		}
+	})
 }
 
 func writeTempFile(t *testing.T, root, rel, content string) {

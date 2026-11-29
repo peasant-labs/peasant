@@ -28,14 +28,27 @@ type ListingFailure struct {
 	Stderr   string
 }
 
+// DisplayPackage returns "dir (package)" when both are set and distinct, or
+// whichever identifier is available.
+func (f ListingFailure) DisplayPackage() string {
+	if f.Dir != "" && f.Dir != f.Package {
+		if f.Package != "" {
+			return fmt.Sprintf("%s (%s)", f.Dir, f.Package)
+		}
+		return f.Dir
+	}
+	if f.Package != "" {
+		return f.Package
+	}
+	return "<unknown>"
+}
+
 // ListingResult is the typed outcome of `go test -list -json`.
 type ListingResult struct {
 	Tests    map[string][]string
 	Failures []ListingFailure
 	Wall     time.Duration
-	Command  string
 	ExitCode int
-	Stderr   string
 }
 
 // ListingError reports a non-zero exit or execution failure from `go test -list`.
@@ -294,8 +307,7 @@ func parseListOutput(root, cmdStr string, stdout []byte, stderr string, exitCode
 	byPkg := map[string]map[string]bool{}
 	buildOutput := map[string]*tailBuffer{}
 	buildFailed := map[string]bool{}
-	failOutputPkgs := map[string]bool{}
-	pkgFailLines := map[string][]string{}
+	pkgNonTestOutput := map[string]*tailBuffer{}
 	failedPkgs := map[string]bool{}
 	failedBuildOf := map[string]string{}
 
@@ -311,12 +323,7 @@ func parseListOutput(root, cmdStr string, stdout []byte, stderr string, exitCode
 			if e.ImportPath == "" || e.Output == "" {
 				continue
 			}
-			tb := buildOutput[e.ImportPath]
-			if tb == nil {
-				tb = &tailBuffer{limit: maxListingStderrBytes}
-				buildOutput[e.ImportPath] = tb
-			}
-			_, _ = tb.Write([]byte(e.Output))
+			appendTail(buildOutput, e.ImportPath, e.Output)
 		case listActionBuildFail:
 			if e.ImportPath != "" {
 				buildFailed[e.ImportPath] = true
@@ -332,9 +339,11 @@ func parseListOutput(root, cmdStr string, stdout []byte, stderr string, exitCode
 						byPkg[e.Package] = map[string]bool{}
 					}
 					byPkg[e.Package][name] = true
-				} else if name == "FAIL" || strings.HasPrefix(name, "FAIL\t") || strings.HasPrefix(name, "FAIL ") {
-					failOutputPkgs[e.Package] = true
-					pkgFailLines[e.Package] = append(pkgFailLines[e.Package], name)
+				} else if name != "" {
+					appendTail(pkgNonTestOutput, e.Package, name+"\n")
+					if name == "FAIL" || strings.HasPrefix(name, "FAIL\t") || strings.HasPrefix(name, "FAIL ") {
+						failedPkgs[e.Package] = true
+					}
 				}
 			}
 		case listActionFail:
@@ -348,19 +357,12 @@ func parseListOutput(root, cmdStr string, stdout []byte, stderr string, exitCode
 	}
 
 	coveredBuilds := map[string]bool{}
-	allFailedPkgs := map[string]bool{}
 	for pkg := range failedPkgs {
-		allFailedPkgs[pkg] = true
 		coveredBuilds[pkg] = true
 		coveredBuilds[pkg+" ["+pkg+".test]"] = true
 		if fb := failedBuildOf[pkg]; fb != "" {
 			coveredBuilds[fb] = true
 		}
-	}
-	for pkg := range failOutputPkgs {
-		allFailedPkgs[pkg] = true
-		coveredBuilds[pkg] = true
-		coveredBuilds[pkg+" ["+pkg+".test]"] = true
 	}
 
 	buildFallbackImport := map[string]string{}
@@ -369,16 +371,17 @@ func parseListOutput(root, cmdStr string, stdout []byte, stderr string, exitCode
 			continue
 		}
 		pkg := normalizeBuildImportPath(imp)
-		if !allFailedPkgs[pkg] {
-			allFailedPkgs[pkg] = true
+		if !failedPkgs[pkg] {
+			failedPkgs[pkg] = true
 			buildFallbackImport[pkg] = imp
 		}
 	}
 
+	procStderr := boundText(stderr, maxListingStderrBytes)
 	var failures []ListingFailure
-	for _, pkg := range sortedKeys(allFailedPkgs) {
+	for _, pkg := range sortedKeys(failedPkgs) {
 		delete(byPkg, pkg)
-		pkgErr := resolvePkgListingStderr(pkg, failedBuildOf[pkg], buildFallbackImport[pkg], buildOutput, pkgFailLines, stderr)
+		pkgErr := resolvePkgListingStderr(pkg, failedBuildOf[pkg], buildFallbackImport[pkg], buildOutput, pkgNonTestOutput, procStderr)
 		failures = append(failures, ListingFailure{
 			Package:  pkg,
 			Dir:      resolveListingDir(modulePath, pkg),
@@ -401,17 +404,21 @@ func parseListOutput(root, cmdStr string, stdout []byte, stderr string, exitCode
 	res := ListingResult{
 		Tests:    tests,
 		Failures: failures,
-		Command:  cmdStr,
 		ExitCode: exitCode,
-		Stderr:   stderr,
 	}
 
 	if runErr != nil || exitCode != 0 {
-		errStderr := stderr
-		if errStderr == "" && len(failures) > 0 {
-			errStderr = combineFailureStderr(failures)
+		errStderr := procStderr
+		if len(failures) > 0 {
+			combined := combineFailureStderr(failures)
+			if combined != "" {
+				if errStderr == "" {
+					errStderr = combined
+				} else if !strings.Contains(errStderr, combined) {
+					errStderr = boundText(errStderr+"\n"+combined, maxListingStderrBytes)
+				}
+			}
 		}
-		res.Stderr = errStderr
 		return res, &ListingError{
 			Command:  cmdStr,
 			ExitCode: exitCode,
@@ -423,6 +430,15 @@ func parseListOutput(root, cmdStr string, stdout []byte, stderr string, exitCode
 	return res, nil
 }
 
+func appendTail(m map[string]*tailBuffer, key, text string) {
+	tb := m[key]
+	if tb == nil {
+		tb = &tailBuffer{limit: maxListingStderrBytes}
+		m[key] = tb
+	}
+	_, _ = tb.Write([]byte(text))
+}
+
 func normalizeBuildImportPath(imp string) string {
 	if idx := strings.Index(imp, " ["); idx > 0 {
 		return imp[:idx]
@@ -430,7 +446,7 @@ func normalizeBuildImportPath(imp string) string {
 	return imp
 }
 
-func resolvePkgListingStderr(pkg, failedBuild, fallbackImp string, buildOutput map[string]*tailBuffer, pkgFailLines map[string][]string, procStderr string) string {
+func resolvePkgListingStderr(pkg, failedBuild, fallbackImp string, buildOutput, pkgNonTestOutput map[string]*tailBuffer, procStderr string) string {
 	candidates := []string{
 		failedBuild,
 		fallbackImp,
@@ -449,8 +465,8 @@ func resolvePkgListingStderr(pkg, failedBuild, fallbackImp string, buildOutput m
 			}
 		}
 	}
-	if msg == "" && len(pkgFailLines[pkg]) > 0 {
-		msg = strings.Join(pkgFailLines[pkg], "\n")
+	if msg == "" && pkgNonTestOutput[pkg] != nil {
+		msg = pkgNonTestOutput[pkg].String()
 	}
 	if procStderr != "" {
 		if msg == "" {
@@ -540,19 +556,8 @@ func BuildPlanFromListing(root string, modulePath string, listing ListingResult,
 	}
 
 	plan := &Plan{ModulePath: modulePath, ListWall: listing.Wall}
-	failedDirs := map[string]bool{}
-	for _, f := range listing.Failures {
-		if f.Dir == "" {
-			f.Dir = resolveListingDir(modulePath, f.Package)
-		}
-		if f.Dir != "" {
-			failedDirs[f.Dir] = true
-		}
-		if f.Package != "" {
-			failedDirs[f.Package] = true
-		}
-		plan.ListingFailures = append(plan.ListingFailures, f)
-	}
+	resolved, failedDirs := collectFailedListingDirs(modulePath, listing.Failures)
+	plan.ListingFailures = resolved
 	sort.Slice(plan.ListingFailures, func(i, j int) bool {
 		if plan.ListingFailures[i].Package != plan.ListingFailures[j].Package {
 			return plan.ListingFailures[i].Package < plan.ListingFailures[j].Package
@@ -598,6 +603,24 @@ func BuildPlanFromListing(root string, modulePath string, listing ListingResult,
 	}
 	sort.Strings(plan.MissingRegistered)
 	return plan, nil
+}
+
+func collectFailedListingDirs(modulePath string, failures []ListingFailure) ([]ListingFailure, map[string]bool) {
+	failedDirs := map[string]bool{}
+	resolved := make([]ListingFailure, 0, len(failures))
+	for _, f := range failures {
+		if f.Dir == "" && f.Package != "" {
+			f.Dir = resolveListingDir(modulePath, f.Package)
+		}
+		if f.Dir != "" {
+			failedDirs[f.Dir] = true
+		}
+		if f.Package != "" {
+			failedDirs[f.Package] = true
+		}
+		resolved = append(resolved, f)
+	}
+	return resolved, failedDirs
 }
 
 // PackageDir converts an import path to its repo-relative directory.

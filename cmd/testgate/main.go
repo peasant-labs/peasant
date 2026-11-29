@@ -330,7 +330,6 @@ func planForRun(root string, reg testgate.Registry, patterns []string, subset bo
 	if err != nil {
 		return nil, 0, err
 	}
-	plan.ListWall = listing.Wall
 	return plan, total, nil
 }
 
@@ -360,18 +359,20 @@ func formatListingFailures(failures []testgate.ListingFailure) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "go test -list failed for %d package(s):", len(failures))
 	for _, f := range failures {
-		pkg := f.Package
-		if f.Dir != "" && f.Dir != f.Package {
-			pkg = fmt.Sprintf("%s (%s)", f.Dir, f.Package)
-		}
-		fmt.Fprintf(&b, "\n    %s [%s, exit status %d]", pkg, f.Command, f.ExitCode)
-		if f.Stderr != "" {
-			for _, line := range strings.Split(strings.TrimSpace(f.Stderr), "\n") {
-				fmt.Fprintf(&b, "\n      %s", line)
-			}
-		}
+		fmt.Fprintf(&b, "\n    %s [%s, exit status %d]", f.DisplayPackage(), f.Command, f.ExitCode)
+		writeIndentedLines(&b, "      ", f.Stderr)
 	}
 	return b.String()
+}
+
+func writeIndentedLines(w io.Writer, indent, text string) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return
+	}
+	for _, line := range strings.Split(trimmed, "\n") {
+		fmt.Fprintf(w, "\n%s%s", indent, line)
+	}
 }
 
 // printSubsetHeader names the subset before any result, so a reader cannot
@@ -413,16 +414,9 @@ func printPlan(plan *testgate.Plan, race bool) {
 	if len(plan.ListingFailures) > 0 {
 		fmt.Println("  LISTING FAILURES (go test -list failed):")
 		for _, f := range plan.ListingFailures {
-			pkg := f.Package
-			if f.Dir != "" && f.Dir != f.Package {
-				pkg = fmt.Sprintf("%s (%s)", f.Dir, f.Package)
-			}
-			fmt.Printf("    %s (%s, exit status %d)\n", pkg, f.Command, f.ExitCode)
-			if f.Stderr != "" {
-				for _, line := range strings.Split(strings.TrimSpace(f.Stderr), "\n") {
-					fmt.Printf("      %s\n", line)
-				}
-			}
+			fmt.Printf("    %s (%s, exit status %d)", f.DisplayPackage(), f.Command, f.ExitCode)
+			writeIndentedLines(os.Stdout, "      ", f.Stderr)
+			fmt.Println()
 		}
 	}
 	if len(plan.MissingRegistered) > 0 {
@@ -574,7 +568,7 @@ func runGate(root string, reg testgate.Registry, outDir string, concurrency int,
 	fmt.Println()
 	fmt.Println("=== screen ===")
 	if len(findings) == 0 {
-		fmt.Println("all four rules passed: every test ran exactly once across the passes")
+		fmt.Println("all screen rules passed: no listing failures, and every test ran exactly once across the passes")
 	} else {
 		for _, f := range findings {
 			fmt.Print(f.Render())

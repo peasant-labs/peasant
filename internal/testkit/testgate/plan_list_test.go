@@ -3,6 +3,7 @@ package testgate
 import (
 	"bytes"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -89,6 +90,9 @@ func TestListTests_CasesFromFixture(t *testing.T) {
 			}
 
 			res, err := listTestsWithRunner(root, nil, runner)
+			if res.ExitCode != tc.ExitCode {
+				t.Fatalf("res.ExitCode = %d, want %d", res.ExitCode, tc.ExitCode)
+			}
 			wantTests := tc.WantTests
 			if wantTests == nil {
 				wantTests = map[string][]string{}
@@ -107,6 +111,9 @@ func TestListTests_CasesFromFixture(t *testing.T) {
 				if got.Dir != wf.Dir {
 					t.Fatalf("failure[%d].Dir = %q, want %q", i, got.Dir, wf.Dir)
 				}
+				if !strings.Contains(got.Command, "go test -list") {
+					t.Fatalf("failure[%d].Command = %q, want go test -list", i, got.Command)
+				}
 				if got.ExitCode != tc.ExitCode {
 					t.Fatalf("failure[%d].ExitCode = %d, want %d", i, got.ExitCode, tc.ExitCode)
 				}
@@ -123,6 +130,12 @@ func TestListTests_CasesFromFixture(t *testing.T) {
 				var listErr *ListingError
 				if !errors.As(err, &listErr) {
 					t.Fatalf("error = %T, want *ListingError", err)
+				}
+				if !strings.Contains(listErr.Command, "go test -list") {
+					t.Fatalf("listErr.Command = %q, want go test -list", listErr.Command)
+				}
+				if listErr.ExitCode != tc.ExitCode {
+					t.Fatalf("listErr.ExitCode = %d, want %d", listErr.ExitCode, tc.ExitCode)
 				}
 				for _, sub := range tc.WantErrContains {
 					if !strings.Contains(err.Error(), sub) {
@@ -206,27 +219,132 @@ func TestListTests_FatalBrokenGoMod(t *testing.T) {
 	}
 }
 
-func TestListTests_BoundedStderr(t *testing.T) {
-	big := strings.Repeat("noisy-stderr-line\n", 8000) + "FINAL_ERROR_TAIL_LINE\n"
-	runner := func(_ string, _ []string) ([]byte, string, int, error) {
-		tb := &tailBuffer{limit: maxListingStderrBytes}
-		_, _ = tb.Write([]byte(big))
-		return nil, tb.String(), 1, errors.New("exit status 1")
+func TestListTestsResult_CleanTemporaryModule(t *testing.T) {
+	root := t.TempDir()
+	writeModuleFile(t, root, "go.mod", "module example.com/cleanmod\n\ngo 1.26\n")
+	writeModuleFile(t, root, "alpha/alpha_test.go", "package alpha\n\nimport \"testing\"\n\nfunc TestAlphaOne(t *testing.T) {}\nfunc FuzzAlpha(f *testing.F) {}\n")
+	writeModuleFile(t, root, "beta/beta_test.go", "package beta\n\nimport \"testing\"\n\nfunc TestBetaOne(t *testing.T) {}\n")
+
+	res, err := ListTestsResult(root, nil)
+	if err != nil {
+		t.Fatalf("ListTestsResult on clean module returned err: %v", err)
 	}
-	_, err := listTestsWithRunner("", nil, runner)
-	var listErr *ListingError
-	if !errors.As(err, &listErr) {
-		t.Fatalf("error = %T, want *ListingError", err)
+	if res.ExitCode != 0 {
+		t.Fatalf("res.ExitCode = %d, want 0", res.ExitCode)
 	}
-	if !strings.HasPrefix(listErr.Stderr, "... (truncated)\n") {
-		t.Fatalf("expected truncation prefix, got prefix %q", listErr.Stderr[:min(40, len(listErr.Stderr))])
+	if len(res.Failures) != 0 {
+		t.Fatalf("res.Failures = %#v, want empty", res.Failures)
 	}
-	if !strings.Contains(listErr.Stderr, "FINAL_ERROR_TAIL_LINE") {
-		t.Fatalf("bounded stderr lost the tail line")
+	if res.Wall <= 0 {
+		t.Fatalf("res.Wall = %v, want > 0", res.Wall)
 	}
-	if len(listErr.Stderr) > maxListingStderrBytes+len("... (truncated)\n") {
-		t.Fatalf("bounded stderr length = %d, exceeds limit %d", len(listErr.Stderr), maxListingStderrBytes)
+	want := map[string][]string{
+		"example.com/cleanmod/alpha": {"FuzzAlpha", "TestAlphaOne"},
+		"example.com/cleanmod/beta":  {"TestBetaOne"},
 	}
+	if !reflect.DeepEqual(res.Tests, want) {
+		t.Fatalf("res.Tests = %#v, want %#v", res.Tests, want)
+	}
+}
+
+func TestListTests_ProductionStderrBounds(t *testing.T) {
+	maxWithPrefix := maxListingStderrBytes + len("... (truncated)\n")
+
+	t.Run("raw-process-stderr", func(t *testing.T) {
+		raw := strings.Repeat("noisy-stderr-line\n", 8000) + "FINAL_ERROR_TAIL_LINE\n"
+		if len(raw) <= maxListingStderrBytes {
+			t.Fatalf("test fixture must exceed %d bytes", maxListingStderrBytes)
+		}
+		runner := func(_ string, _ []string) ([]byte, string, int, error) {
+			return nil, raw, 1, errors.New("exit status 1")
+		}
+		_, err := listTestsWithRunner("", nil, runner)
+		var listErr *ListingError
+		if !errors.As(err, &listErr) {
+			t.Fatalf("error = %T, want *ListingError", err)
+		}
+		if !strings.HasPrefix(listErr.Stderr, "... (truncated)\n") {
+			t.Fatalf("expected truncation prefix, got prefix %q", listErr.Stderr[:min(40, len(listErr.Stderr))])
+		}
+		if !strings.Contains(listErr.Stderr, "FINAL_ERROR_TAIL_LINE") {
+			t.Fatalf("bounded stderr lost the tail line")
+		}
+		if len(listErr.Stderr) > maxWithPrefix {
+			t.Fatalf("bounded stderr length = %d, exceeds limit %d", len(listErr.Stderr), maxWithPrefix)
+		}
+	})
+
+	t.Run("oversized-build-output-json", func(t *testing.T) {
+		root := t.TempDir()
+		writeModuleFile(t, root, "go.mod", "module example.com/m\n\ngo 1.26\n")
+
+		var stdout bytes.Buffer
+		enc := json.NewEncoder(&stdout)
+		chunk := strings.Repeat("bad/bad.go:1:1: oversized compiler error line\n", 200)
+		for i := 0; i < 16; i++ {
+			_ = enc.Encode(listEvent{Action: listActionBuildOutput, ImportPath: "example.com/m/bad", Output: chunk})
+		}
+		_ = enc.Encode(listEvent{Action: listActionBuildOutput, ImportPath: "example.com/m/bad", Output: "FINAL_BUILD_TAIL_LINE\n"})
+		_ = enc.Encode(listEvent{Action: listActionBuildFail, ImportPath: "example.com/m/bad"})
+		_ = enc.Encode(listEvent{Action: listActionFail, Package: "example.com/m/bad", FailedBuild: "example.com/m/bad"})
+
+		runner := func(_ string, _ []string) ([]byte, string, int, error) {
+			return stdout.Bytes(), "", 1, errors.New("exit status 1")
+		}
+
+		res, err := listTestsWithRunner(root, nil, runner)
+		var listErr *ListingError
+		if !errors.As(err, &listErr) {
+			t.Fatalf("error = %T, want *ListingError", err)
+		}
+		if len(res.Failures) != 1 {
+			t.Fatalf("Failures = %#v, want 1 failure", res.Failures)
+		}
+		gotPkgStderr := res.Failures[0].Stderr
+		if len(gotPkgStderr) > maxWithPrefix {
+			t.Fatalf("failure.Stderr length = %d, exceeds limit %d", len(gotPkgStderr), maxWithPrefix)
+		}
+		if !strings.HasPrefix(gotPkgStderr, "... (truncated)\n") {
+			t.Fatalf("failure.Stderr missing truncation prefix, got %q", gotPkgStderr[:min(40, len(gotPkgStderr))])
+		}
+		if !strings.Contains(gotPkgStderr, "FINAL_BUILD_TAIL_LINE") {
+			t.Fatalf("failure.Stderr lost FINAL_BUILD_TAIL_LINE")
+		}
+		if len(listErr.Stderr) > maxWithPrefix {
+			t.Fatalf("listErr.Stderr length = %d, exceeds limit %d", len(listErr.Stderr), maxWithPrefix)
+		}
+	})
+
+	t.Run("oversized-combined-build-and-proc-stderr", func(t *testing.T) {
+		root := t.TempDir()
+		writeModuleFile(t, root, "go.mod", "module example.com/m\n\ngo 1.26\n")
+
+		var stdout bytes.Buffer
+		enc := json.NewEncoder(&stdout)
+		_ = enc.Encode(listEvent{Action: listActionBuildOutput, ImportPath: "example.com/m/bad", Output: strings.Repeat("build-err\n", 5000)})
+		_ = enc.Encode(listEvent{Action: listActionBuildFail, ImportPath: "example.com/m/bad"})
+		_ = enc.Encode(listEvent{Action: listActionFail, Package: "example.com/m/bad", FailedBuild: "example.com/m/bad"})
+
+		rawStderr := strings.Repeat("proc-stderr-noise\n", 5000) + "FINAL_PROC_TAIL_LINE\n"
+		runner := func(_ string, _ []string) ([]byte, string, int, error) {
+			return stdout.Bytes(), rawStderr, 1, errors.New("exit status 1")
+		}
+
+		res, err := listTestsWithRunner(root, nil, runner)
+		var listErr *ListingError
+		if !errors.As(err, &listErr) {
+			t.Fatalf("error = %T, want *ListingError", err)
+		}
+		if len(res.Failures[0].Stderr) > maxWithPrefix {
+			t.Fatalf("combined failure.Stderr length = %d, exceeds limit %d", len(res.Failures[0].Stderr), maxWithPrefix)
+		}
+		if len(listErr.Stderr) > maxWithPrefix {
+			t.Fatalf("combined listErr.Stderr length = %d, exceeds limit %d", len(listErr.Stderr), maxWithPrefix)
+		}
+		if !strings.Contains(listErr.Stderr, "FINAL_PROC_TAIL_LINE") {
+			t.Fatalf("combined listErr.Stderr lost FINAL_PROC_TAIL_LINE")
+		}
+	})
 }
 
 func writeModuleFile(t *testing.T, root, rel, content string) {
