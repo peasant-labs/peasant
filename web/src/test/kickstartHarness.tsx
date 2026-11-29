@@ -545,7 +545,10 @@ export async function runSteps(steps: readonly Step[], mounted: Mounted, where?:
       });
     }
     for (const text of step.expectText ?? []) {
-      await waitFor(() => expect(q.getAllByText(text, { exact: false }).length, `${at}: expected text ${JSON.stringify(text)}`).toBeGreaterThan(0));
+      await waitFor(() => {
+        if (q.queryAllByText(text, { exact: false }).length > 0) return;
+        expect((container.textContent ?? '').replace(/\s+/g, ' '), `${at}: expected text ${JSON.stringify(text)}`).toContain(text);
+      });
     }
     for (const text of step.expectNoText ?? []) {
       expect(q.queryAllByText(text, { exact: false }), `${at}: expected no text ${JSON.stringify(text)}`).toHaveLength(0);

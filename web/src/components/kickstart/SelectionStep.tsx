@@ -9,6 +9,8 @@ import { scanPercent, selectedIds } from '@/lib/kickstart/view';
 import { KickstartScanState } from '@/lib/kickstart/values';
 import { ExampleLines } from './PrivacyStep';
 import PreviewSlot, { PreviewSlotContent } from './PreviewSlot';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 
 // The transcript viewer is large; it loads the first time a session row is previewed.
 const SessionPreview = lazy(() => import('./SessionPreview'));
@@ -124,7 +126,7 @@ export function SelectionStep({ field, api }: { field: KickstartField; api: Kick
         <p className="ks-help" role="status">
           <span className="ks-num">{countFormat.format(scan.droppedSelections)}</span> saved{' '}
           {scan.droppedSelections === 1 ? 'choice is' : 'choices are'} no longer on disk
-          {scan.droppedLabels.length > 0 ? `: ${scan.droppedLabels.join(', ')}` : ''}.
+          {scan.droppedLabels.length > 0 && <>: <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{scan.droppedLabels.join(', ')}</span></>}.
         </p>
       )}
       {scan !== null && scan.lockedNodes > 0 && (
@@ -154,11 +156,11 @@ export function SelectionStep({ field, api }: { field: KickstartField; api: Kick
               <span>peasant found no recorded sessions on this computer. scan again after you use an agent.</span>
             </FeedbackPanel>
           ) : (
-            <div className="ks-tree">
+            <div className="ks-tree" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
               <SelectionTree nodes={rows} value={selection.ids} onSelectionChange={onSelectionChange} onPreview={setHighlighted} previewId={highlighted} ariaLabel="sessions to import" />
             </div>
           )}
-          <div className="ks-preview">
+          <div className="ks-preview" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
             {highlighted === null && (
               <PreviewSlot content={PreviewSlotContent.State}>
                 <p className="ks-help">click a title to read the start of it. previewing does not select it. use its checkbox to import it.</p>

@@ -45,7 +45,7 @@ env:
   #      the fail-closed assertion in this workflow turns that into a red gate.
   # Bump this ref and the schema module pin together; keep release-e2e.yml and
   # internal/e2e/testdata/workflows/e2e_contract.yaml in lockstep.
-  VILLAGE_REF: 1b78974649af33da6689d8d345d2a2156091ab68
+  VILLAGE_REF: d3f48576865153f1f888d50f205c4828c9dd8288
 
 permissions:
   contents: read
@@ -68,7 +68,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: peasant-labs/infra
-          ref: 7d2a604afe5b50a3dcc20df06f02e85c2a0d4027
+          ref: db8f1938e9a67a40914c2ab0a232ebc2243adaac
           path: infra-tool
           sparse-checkout: tools/release
           persist-credentials: false

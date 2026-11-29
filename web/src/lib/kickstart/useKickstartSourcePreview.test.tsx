@@ -40,10 +40,16 @@ interface PreviewStep {
   expectHighlight?: string;
   expectSessionMeta?: { reads?: string[]; lacks?: string[] };
   expectTurnLabels?: Record<string, string>;
+  expectUserTurnsRail?: string[];
   expectNoticeTone?: { tone: PreviewNoticeTone; text: string; readAgainInside?: boolean };
   expectStateInPane?: string;
   expectPreviewColumn?: PreviewColumnCheck;
-  expectMinimap?: { bands: number };
+  expectMinimap?: {
+    bands: number;
+    hollowTail?: boolean;
+    loadedPercent?: number;
+    ariaValueTextIncludes?: string;
+  };
 }
 /** What the preview column holds: the viewer alone, or one state in the viewer's slot. */
 interface PreviewColumnCheck {
@@ -64,6 +70,7 @@ const PREVIEW_KEYS = Object.freeze({
   expectHighlight: true,
   expectSessionMeta: true,
   expectTurnLabels: true,
+  expectUserTurnsRail: true,
   expectNoticeTone: true,
   expectStateInPane: true,
   expectPreviewColumn: true,
@@ -91,6 +98,8 @@ const Timeline = Object.freeze({
   Pinned: '.txn-sticky',
   Minimap: '.txn-minimap',
   Band: '.txn-minimap-seg',
+  Loaded: '.txn-minimap-loaded',
+  HollowTail: '.txn-minimap-tail',
   SegmentTicks: '.txn-scrub',
 });
 const CASE_KEYS = ['name', 'stream', 'steps', 'server', 'fakeTimers'];
@@ -246,6 +255,28 @@ async function runPreviewStep(step: PreviewStep, spec: StreamSpec, state: Conver
     }));
     await waitFor(() => expect(read(), `${at}: the turn numbers drawn`).toEqual(want));
   }
+  if (step.expectUserTurnsRail !== undefined) {
+    const expand = mounted.container.querySelector<HTMLButtonElement>('[data-preview-session] [aria-label="expand user turns outline"]');
+    if (expand !== null) {
+      await act(async () => {
+        fireEvent.click(expand);
+      });
+    }
+    const readRail = () => [...mounted.container.querySelectorAll('[data-preview-session] .txn-rail-left .txn-rail-turns .txn-rail-turn-top b')]
+      .map((node) => (node.textContent ?? '').replace(/\s+/g, ''));
+    await waitFor(() => expect(readRail(), `${at}: user turns rail labels`).toEqual(step.expectUserTurnsRail));
+    const labels = readRail();
+    expect(new Set(labels).size, `${at}: user turns rail has no repeated label`).toBe(labels.length);
+    const numbers = labels.map((label) => {
+      const match = /^#(\d+)$/.exec(label);
+      if (!match) throw new Error(`${at}: unexpected user turns rail label ${label}`);
+      return Number(match[1]);
+    });
+    expect(
+      numbers.every((value, idx) => idx === 0 || value > numbers[idx - 1]),
+      `${at}: user turns rail labels strictly ascending (saw ${labels.join(', ')})`,
+    ).toBe(true);
+  }
   if (step.expectNoticeTone !== undefined) {
     const { tone, text, readAgainInside } = step.expectNoticeTone;
     const pane = mounted.container.querySelector('[data-preview-session]') ?? mounted.container;
@@ -271,7 +302,7 @@ async function runPreviewStep(step: PreviewStep, spec: StreamSpec, state: Conver
     }
   }
   if (step.expectMinimap !== undefined) {
-    const { bands } = step.expectMinimap;
+    const { bands, hollowTail, loadedPercent, ariaValueTextIncludes } = step.expectMinimap;
     // The timeline pins once the trace scrolls past its header.
     await scrollToEnd(mounted, at);
     const pinned = await waitFor(() => {
@@ -284,6 +315,19 @@ async function runPreviewStep(step: PreviewStep, spec: StreamSpec, state: Conver
     expect(sliders.length, `${at}: the pinned timeline is one slider`).toBe(1);
     expect(sliders[0]!.matches(Timeline.Minimap), `${at}: the slider is the minimap (class ${sliders[0]!.className})`).toBe(true);
     expect(sliders[0]!.getAttribute('aria-valuemax'), `${at}: the minimap spans the loaded turns`).toBe(String(bands - 1));
+    if (hollowTail !== undefined) {
+      const tailEl = pinned.querySelector(Timeline.HollowTail);
+      if (hollowTail) expect(tailEl, `${at}: the minimap draws a hollow tail`).not.toBeNull();
+      else expect(tailEl, `${at}: the minimap omits the hollow tail`).toBeNull();
+    }
+    if (loadedPercent !== undefined) {
+      const loadedEl = pinned.querySelector<HTMLElement>(Timeline.Loaded);
+      expect(loadedEl, `${at}: the minimap draws the loaded portion`).not.toBeNull();
+      expect(loadedEl!.style.width, `${at}: loaded percentage width`).toBe(`${loadedPercent}%`);
+    }
+    if (ariaValueTextIncludes !== undefined) {
+      expect(sliders[0]!.getAttribute('aria-valuetext') ?? '', `${at}: minimap aria-valuetext`).toContain(ariaValueTextIncludes);
+    }
     expect(pinned.querySelector(Timeline.SegmentTicks), `${at}: a preview draws no segment ticks`).toBeNull();
     expect((pinned.textContent ?? '').trim(), `${at}: the pinned timeline carries no caption`).toBe('');
   }

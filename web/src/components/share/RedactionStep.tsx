@@ -16,6 +16,8 @@ import {
   type RedactionCacheUpdate,
 } from '@/lib/share/redactionScan';
 import type { SetShareFooterActions } from '@/components/share/footer-actions';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 
 // ---------------------------------------------------------------------------
 // Redaction pipeline — the shared local scan (lib/share/redactionScan). Its
@@ -209,17 +211,19 @@ export function RedactionStep({
           </p>
         </section>
       ) : (
-        <RedactionReview
-          className="w-full"
-          level={redactionLevel}
-          availableLevels={SELECTABLE_REDACTION_LEVELS}
-          onLevel={handleLevelChange}
-          matches={matches}
-          onToggle={handleToggle}
-          scanned={scannedCount}
-          total={sessionCount}
-          failure={reviewError ?? false}
-        />
+        <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>
+          <RedactionReview
+            className="w-full"
+            level={redactionLevel}
+            availableLevels={SELECTABLE_REDACTION_LEVELS}
+            onLevel={handleLevelChange}
+            matches={matches}
+            onToggle={handleToggle}
+            scanned={scannedCount}
+            total={sessionCount}
+            failure={reviewError ?? false}
+          />
+        </div>
       )}
     </div>
   );

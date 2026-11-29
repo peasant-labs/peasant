@@ -22,6 +22,8 @@ describe('VillageAccountRow — who this computer is signed in as', () => {
   it('adds the address of any other server as a quiet second detail', () => {
     render(<VillageAccountRow auth={signedIn('http://127.0.0.1:3001')} onLoggedOut={() => undefined} />);
     expect(screen.getByText(/signed in to peasant online with github/)).toBeInTheDocument();
-    expect(screen.getByText(/server: 127\.0\.0\.1:3001/)).toHaveClass('stg-muted');
+    const server = screen.getByText(/127\.0\.0\.1:3001/).closest('.stg-server');
+    expect(server).toHaveClass('stg-muted');
+    expect(server).toHaveTextContent('server: 127.0.0.1:3001');
   });
 });

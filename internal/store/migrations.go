@@ -293,6 +293,8 @@ var migrationV24 = createSessionCommands + ";\n" +
 // migrationV80 adds the missing-publication-capture outcome. See schema_v80.go.
 // migrationV81 separates source-unavailability diagnostics by lane. See schema_v81.go.
 // migrationV82 lets a generation name the generation whose parsed rows it reads. See schema_v82.go.
+// migrationV83 adds the permanent local owner, the append-only claim log, and
+// nullable current owner pointers on sessions and annotations. See schema_v83.go.
 
 // dbSchema is the sqlitemigration schema applied on Open().
 var dbSchema = sqlitemigration.Schema{
@@ -380,6 +382,7 @@ var dbSchema = sqlitemigration.Schema{
 		migrationV81,
 		migrationV82,
 		migrationV83,
+		migrationV84,
 	},
 	// V16 rebuilds annotation tables with new FKs; disable FK checking during
 	// the migration transaction so renamed/recreated tables don't cause violations.
@@ -456,6 +459,7 @@ var dbSchema = sqlitemigration.Schema{
 		nil,                        // V80: add one run-outcome reason
 		{DisableForeignKeys: true}, // V81: rebuild source-unavailability evidence by diagnostic lane
 		nil,                        // V82: one nullable column on session_generations (no rebuild; FKs stay on)
-		nil,                        // V83: one nullable repository column on the two commit projections (no rebuild; FKs stay on)
+		nil,                        // V83: local owner, append-only claim log, owner pointers (additive, no FK on pointers)
+		nil,                        // V84: one nullable repository column on the two commit projections (no rebuild; FKs stay on)
 	},
 }

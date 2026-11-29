@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 
 /** The accessible name of the selection step's preview column. */
 export const PREVIEW_REGION_LABEL = 'session preview';
@@ -31,6 +33,7 @@ export default function PreviewSlot({ content, children }: PreviewSlotProps) {
     <section
       className={isViewer ? 'ks-session-preview' : 'ks-session-preview ks-session-preview-state'}
       aria-label={PREVIEW_REGION_LABEL}
+      {...feedbackMaskProps(MaskCategory.TranscriptContent)}
       data-preview-session={isViewer ? true : undefined}
       data-preview-pane-state={isViewer ? undefined : true}
     >

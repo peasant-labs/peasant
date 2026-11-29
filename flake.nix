@@ -48,10 +48,14 @@
       # Set to null to use the default Go version from nixpkgs
       goAttr = null;
 
-      # Vendor hash for buildGoModule. Recompute when go.mod/go.sum changes:
-      # set this to nixpkgs.lib.fakeHash, run `nix build`, copy the reported `got:`
-      # hash back here.
-      vendorHash = "sha256-yNMvBl0XNx6IIjNc1FmtuKpimpgThZmICbqhIciBBq0=";
+      # Vendor hash for buildGoModule. The package builds with proxyVendor, so
+      # the hash covers the module graph in go.mod and go.sum and nothing else:
+      # a new first-party import of a package from an already-required module
+      # cannot drift it. (Without proxyVendor, `go mod vendor` copies only the
+      # imported packages.) TestFlakeVendorsTheWholeModuleGraph guards this.
+      # Recompute when go.mod/go.sum changes: set this to nixpkgs.lib.fakeHash,
+      # run `nix build`, copy the reported `got:` hash back here.
+      vendorHash = "sha256-Ahe00wwC5Q5FSk67AR94EQjstcgvvtpmfiHFBm/xACM=";
 
       # Extra CLI tools available in the dev shell
       devTools = pkgs: with pkgs; [
@@ -131,6 +135,9 @@
               inherit pname version;
               src = ./.;
               inherit vendorHash;
+              # Vendor the whole go.mod/go.sum graph, not only the packages
+              # first-party code imports; see vendorHash above.
+              proxyVendor = true;
 
               # Build ONLY the peasant CLI. The default `./...` enumeration would
               # also build the dev/CI-only command cmd/gen-mock-redactions,

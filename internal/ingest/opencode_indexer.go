@@ -386,6 +386,11 @@ type openCodeIndexMsg struct {
 	Content    json.RawMessage `json:"content"`
 	CacheRead  int             `json:"cache_read"`
 	CacheWrite int             `json:"cache_write"`
+	// Extra is the adapter-owned extension object a managed message may carry,
+	// such as a provider-native compaction's marker, model, kept-message count,
+	// cost and tokens. It is copied into the stored entry beside the values the
+	// indexer derives itself.
+	Extra json.RawMessage `json:"extra"`
 }
 
 func (message openCodeIndexMsg) semanticCWD() string {
@@ -1311,6 +1316,21 @@ type partInspection struct {
 // Returns nil if no extra fields are present.
 func buildExtraJSON(msg *openCodeIndexMsg) *string {
 	extra := make(map[string]any)
+	// A managed message may carry an adapter-owned extension object. Copy it
+	// first so the values this indexer derives from the message always win, and
+	// never let it overwrite a projection-reserved key.
+	if len(msg.Extra) > 0 {
+		var supplied map[string]any
+		if err := json.Unmarshal(msg.Extra, &supplied); err == nil {
+			for key, value := range supplied {
+				switch key {
+				case "retainedUnknown", "omittedRecord", "model_id":
+					continue
+				}
+				extra[key] = value
+			}
+		}
+	}
 
 	if msg.Tokens != nil && msg.Tokens.Reasoning > 0 {
 		extra["tokens_reasoning"] = msg.Tokens.Reasoning
