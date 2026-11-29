@@ -373,7 +373,7 @@ func seedOpenCodeOracleGitRepo(t *testing.T, repoDir string, commitDate string) 
 	commit("oracle commit", "oracle commit\n", commitDate)
 }
 
-func buildOpenCodeGoldenSeed(t *testing.T, root, corpus string) openCodeGoldenSeed {
+func buildOpenCodeGoldenSeed(t *testing.T, root, corpus string, seedGitRepo bool) openCodeGoldenSeed {
 	t.Helper()
 	dir := filepath.Join(root, corpus)
 	repoDir := filepath.Join(dir, "repo")
@@ -384,7 +384,9 @@ func buildOpenCodeGoldenSeed(t *testing.T, root, corpus string) openCodeGoldenSe
 	mustMkdir(t, peasantDBDir)
 	mustMkdir(t, managedDir)
 
-	seedOpenCodeOracleGitRepo(t, repoDir, openCodeOracleCommitDate)
+	if seedGitRepo {
+		seedOpenCodeOracleGitRepo(t, repoDir, openCodeOracleCommitDate)
+	}
 	createOpenCodeOracleNativeDB(t, nativeDBPath, repoDir, corpus)
 
 	db := openManagedRefreshPipelineStore(t, filepath.Join(peasantDBDir, "peasant.db"), managedDir)
@@ -788,7 +790,8 @@ func openCodeOracleGenerationStats(t *testing.T, db *store.Store) map[string]str
 func runOpenCodeOracleCase(t *testing.T, c openCodeOracleCase) oracleObservation {
 	t.Helper()
 	corpus := openCodeOracleCorpus(c.Corpus)
-	seed := buildOpenCodeGoldenSeed(t, t.TempDir(), corpus)
+	seedGitRepo := c.inventory != nil && c.inventory.Field == "Git.Commits"
+	seed := buildOpenCodeGoldenSeed(t, t.TempDir(), corpus, seedGitRepo)
 
 	// Fork V: validator + settle/reference enabled.
 	vFork := openOpenCodeOracleFork(t, seed)
@@ -842,7 +845,7 @@ func runOpenCodeOracleCase(t *testing.T, c openCodeOracleCase) oracleObservation
 	}
 
 	// Fork P: plain parse (DisableRefreshSkips = true).
-	pFork := openOpenCodeOracleFork(t, buildOpenCodeGoldenSeed(t, t.TempDir(), corpus))
+	pFork := openOpenCodeOracleFork(t, buildOpenCodeGoldenSeed(t, t.TempDir(), corpus, seedGitRepo))
 	pGit := &openCodeOracleGitResolver{
 		remote:   openCodeOracleDefaultRemote,
 		branch:   openCodeOracleDefaultBranch,

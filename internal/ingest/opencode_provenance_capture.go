@@ -651,8 +651,19 @@ func (idx *OpenCodeIndexer) openCodeCandidateMetadata(
 	if in.OpenCode == nil {
 		return openCodeCandidateMetadataResult{}, &OpenCodeSnapshotError{SessionID: session.SessionID.String(), Step: "resolve candidate configuration", Reason: "the candidate path misses its recorded-source access", Recovery: "wire the recorded-source access before requesting a generation"}
 	}
-	if idReq == openCodeGenerationIDRequired && in.GenerationID == "" {
-		return openCodeCandidateMetadataResult{}, &OpenCodeSnapshotError{SessionID: session.SessionID.String(), Step: "resolve candidate configuration", Reason: "the candidate path misses its generation identity", Recovery: "assign the installed generation identity before requesting a generation"}
+	switch idReq {
+	case openCodeGenerationIDRequired:
+		if in.GenerationID == "" {
+			return openCodeCandidateMetadataResult{}, &OpenCodeSnapshotError{SessionID: session.SessionID.String(), Step: "resolve candidate configuration", Reason: "the candidate path misses its generation identity", Recovery: "assign the installed generation identity before requesting a generation"}
+		}
+	case openCodeGenerationIDOptional:
+	default:
+		return openCodeCandidateMetadataResult{}, &OpenCodeSnapshotError{
+			SessionID: session.SessionID.String(),
+			Step:      "resolve candidate configuration",
+			Reason:    fmt.Sprintf("unknown generation-ID requirement %d", idReq),
+			Recovery:  "pass openCodeGenerationIDRequired or openCodeGenerationIDOptional",
+		}
 	}
 	snapshot, err := in.OpenCode.Snapshot(ctx, recordedSourceLocator(in.RecordedMetadata))
 	if err != nil {
