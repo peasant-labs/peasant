@@ -3,9 +3,10 @@ package peasant
 import (
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
 	"testing"
+
+	regexp "github.com/wasilibs/go-re2"
 )
 
 // TestFlakeVendorsTheWholeModuleGraph keeps the Nix vendorHash a function of
