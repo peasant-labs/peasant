@@ -1,5 +1,14 @@
 # Running OpenCode session recovery and detail serving expectations.
 # The required case names live in opencode_running_session.manifest.yaml.
+#
+# running_state is what the first harvest stores while the last assistant
+# message has not settled. Every case that starts from a running source asserts
+# it after the first harvest.
+running_state:
+  capture_status: incomplete
+  capture_format: preview_only
+  index_version: 0
+  index_format_version: 2
 cases:
   - name: running-session-is-quiet
     session_id: ses_01999999999999999999999901
@@ -52,15 +61,15 @@ cases:
 
   - name: format2-complete-generation-not-backfilled
     session_id: ses_01999999999999999999999904
-    title: Format 2 complete generation skipped by format 1 backfill
+    title: Format 2 session not listed for format 1 recovery
     harvest_count: 2
-    settle_on_second_harvest: true
+    settle_on_second_harvest: false
     simulate_incomplete_capture: true
     expected_capture_status: incomplete
     expected_capture_format: full
     expected_index_version_zero: false
     expected_index_format_version: 2
-    expected_incomplete_listed: true
+    expected_incomplete_listed: false
     expected_detail_served: false
     expected_detail_partial: false
     expected_detail_turn_count: 0

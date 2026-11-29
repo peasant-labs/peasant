@@ -43,8 +43,18 @@ type openCodeRunningSessionCase struct {
 	ExpectedExportTurnCount    int    `yaml:"expected_export_turn_count"`
 }
 
+// openCodeRunningState is what a harvest stores for a session whose last
+// assistant message has not settled.
+type openCodeRunningState struct {
+	CaptureStatus      string `yaml:"capture_status"`
+	CaptureFormat      string `yaml:"capture_format"`
+	IndexVersion       int    `yaml:"index_version"`
+	IndexFormatVersion int    `yaml:"index_format_version"`
+}
+
 type openCodeRunningSessionFixture struct {
-	Cases []openCodeRunningSessionCase `yaml:"cases"`
+	RunningState openCodeRunningState         `yaml:"running_state"`
+	Cases        []openCodeRunningSessionCase `yaml:"cases"`
 }
 
 const openCodeRunningSessionFixtureName = "opencode running session"
@@ -395,23 +405,22 @@ func TestOpenCodeRunningSessionRecovery(t *testing.T) {
 				assertNoRecoveryDiagnostics(t, res, warnLog)
 				state = readStoredSessionState(t, peasantDBPath, testCase.SessionID)
 
-				if harvest == 1 && !testCase.SettleOnSecondHarvest {
-					wantStatus, err := ingest.NewContentCaptureStatus(testCase.ExpectedCaptureStatus)
+				if harvest == 1 && !testCase.SimulateIncompleteCapture {
+					// The source is still running at the first harvest.
+					running := fixture.RunningState
+					wantStatus, err := ingest.NewContentCaptureStatus(running.CaptureStatus)
 					if err != nil {
 						t.Fatal(err)
 					}
-					wantFormat, err := ingest.NewContentCaptureFormat(testCase.ExpectedCaptureFormat)
+					wantFormat, err := ingest.NewContentCaptureFormat(running.CaptureFormat)
 					if err != nil {
 						t.Fatal(err)
 					}
 					if state.captureStatus != wantStatus || state.captureFormat != wantFormat {
-						t.Fatalf("harvest %d capture = (%s, %s), want (%s, %s)", harvest, state.captureStatus, state.captureFormat, wantStatus, wantFormat)
+						t.Fatalf("harvest 1 capture = (%s, %s), want the running state (%s, %s)", state.captureStatus, state.captureFormat, wantStatus, wantFormat)
 					}
-					if testCase.ExpectedIndexVersionZero && state.indexVersion != 0 {
-						t.Fatalf("harvest %d index_version = %d, want 0", harvest, state.indexVersion)
-					}
-					if state.indexFormatVersion != testCase.ExpectedIndexFormatVersion {
-						t.Fatalf("harvest %d index_format_version = %d, want %d", harvest, state.indexFormatVersion, testCase.ExpectedIndexFormatVersion)
+					if state.indexVersion != running.IndexVersion || state.indexFormatVersion != running.IndexFormatVersion {
+						t.Fatalf("harvest 1 index_version = %d, index_format_version = %d, want the running state %d, %d", state.indexVersion, state.indexFormatVersion, running.IndexVersion, running.IndexFormatVersion)
 					}
 				}
 			}

@@ -195,6 +195,10 @@ func (s *Store) GetSessionContentCapture(ctx context.Context, id ingest.SessionI
 	return readCapture(conn, id)
 }
 
+// contentRecoveryIndexFormat is the one index format stored-content recovery
+// writes.
+const contentRecoveryIndexFormat = 1
+
 // buildListContentCaptureIncompleteSessionsQuery renders one content-recovery
 // page for the given cursor, limit and scope. Production and its query-plan
 // guard call the same builder.
@@ -206,7 +210,10 @@ func buildListContentCaptureIncompleteSessionsQuery(after ingest.SessionID, limi
 	// eligible harnesses are the ones this build can harvest: content is
 	// recovered by parsing the session again with this build's code for its
 	// harness, so a stored row of a harness this build cannot harvest can
-	// never be recovered here.
+	// never be recovered here. Recovery writes index format 1 only, and the
+	// store refuses that for a session already stored at a newer format, such
+	// as a managed generation of a session that is still running; those rows
+	// are excluded the same way.
 	harvestable := ingest.HarvestableHarnesses()
 	placeholders := make([]string, 0, len(harvestable))
 	args := make([]any, 0, len(harvestable)+3)
@@ -217,9 +224,8 @@ func buildListContentCaptureIncompleteSessionsQuery(after ingest.SessionID, limi
 	}
 	predicate, narrowedArgs := narrowedSessionPredicate("s", scope)
 	args = append(args, narrowedArgs...)
-	args = append(args, string(indexformat.GenerationCompletenessIncompleteNew))
-	args = append(args, limit)
-	return `SELECT s.session_id,s.model_harness,s.start_ms FROM sessions s LEFT JOIN session_content_captures c ON c.session_id=s.session_id LEFT JOIN session_generations g ON g.session_id=s.session_id AND g.generation_id=s.active_generation_id WHERE s.session_id>? AND s.model_harness IN (` + strings.Join(placeholders, ",") + `)` + predicate + ` AND (c.status IS NULL OR c.status!='complete') AND NOT (COALESCE(s.index_format_version,0)>=2 AND COALESCE(g.completeness,'')=?) ORDER BY s.session_id LIMIT ?`, args
+	args = append(args, contentRecoveryIndexFormat, limit)
+	return `SELECT s.session_id,s.model_harness,s.start_ms FROM sessions s LEFT JOIN session_content_captures c ON c.session_id=s.session_id WHERE s.session_id>? AND s.model_harness IN (` + strings.Join(placeholders, ",") + `)` + predicate + ` AND (c.status IS NULL OR c.status!='complete') AND COALESCE(s.index_format_version,0)<=? ORDER BY s.session_id LIMIT ?`, args
 }
 
 // After is an exclusive keyset cursor. Failed targets cannot starve later ones.
