@@ -310,6 +310,30 @@
   fallback: reindex-stored
   reason: indexer_behind
   lane: stored-index
+- id: codex-indexer-23
+  harness: codex
+  kind: transcript-indexer
+  from: 22
+  to: 23
+  change_scope: index-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
+- id: codex-indexer-24-managed
+  harness: codex
+  kind: transcript-indexer
+  from: 23
+  to: 24
+  change_scope: index-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
 - id: codex-format-1
   harness: codex
   kind: index-format

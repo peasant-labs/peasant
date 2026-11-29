@@ -16,10 +16,10 @@ remain errors, not successful unknown-kind captures.
 - **Namespace** separates discriminator domains. Equal record and block names
   are not the same key. **Match** is literal unless explicitly marked prefix.
 - **Status** is the closed set below, listed with what this build declares.
-  **represented** (interpreted entries or owning-entry state) — 286 rows;
+  **represented** (interpreted entries or owning-entry state) — 287 rows;
   **tracked-only** (stored non-conversation evidence outside interpreted
   transcript entries) — 5 rows; **ignored-control** (no row; the capture
-  accounts for the kind and can still certify complete) — 82 rows;
+  accounts for the kind and can still certify complete) — 83 rows;
   **retained-unknown** (complete redacted evidence without interpretation) — 0
   rows, declared by no kind in this build, and the unseen-valid-kind fallback of
   every harness; **refused** (an explicit known-unsupported disposition that
@@ -144,11 +144,11 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | native-generation | content_block | `tool_reference` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `content_capture.go captureContentBlockKinds; claude_indexer.go decomposeClaudeContentBlocks` |
 | native-generation | content_block | `image` | literal | represented | yes | textual media marker |  | `content_capture.go captureContentBlockKinds; claude_indexer.go decomposeClaudeContentBlocks` |
 
-## codex (adapter 3, indexer 19)
+## codex (adapter 3, indexer 23)
 
 Baseline index format: 1.
 
-Managed generation: adapter 4, indexer 22, index format 2.
+Managed generation: adapter 4, indexer 24, index format 2.
 
 Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted evidence and mark partial interpretation. Payload: complete raw JSON and source coordinates in retainedUnknown. Source: `internal/ingest/retained_unknown.go NewRetainedUnknown`.
 
@@ -170,6 +170,7 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | retained-format-1 | event | `sub_agent_activity` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go codexStrictEventMsgKinds; content_capture.go CodexIndexer.IndexTranscriptBytesForCapture` |
 | retained-format-1 | event | `patch_apply_end` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go codexStrictEventMsgKinds; content_capture.go CodexIndexer.IndexTranscriptBytesForCapture` |
 | retained-format-1 | event | `thread_settings_applied` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go codexStrictEventMsgKinds; content_capture.go CodexIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | event | `context_compacted` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `content_capture.go codexStrictEventMsgKinds; content_capture.go CodexIndexer.IndexTranscriptBytesForCapture` |
 | retained-format-1 | event | `web_search_end` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go codexStrictEventMsgKinds; content_capture.go CodexIndexer.IndexTranscriptBytesForCapture` |
 | retained-format-1 | response_item | `message` | literal | represented | yes | session entries |  | `content_capture.go codexStrictResponsePayloadKinds; content_capture.go CodexIndexer.IndexTranscriptBytesForCapture` |
 | retained-format-1 | response_item | `reasoning` | literal | represented | yes | session entries |  | `content_capture.go codexStrictResponsePayloadKinds; content_capture.go CodexIndexer.IndexTranscriptBytesForCapture` |
@@ -203,6 +204,7 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | native-generation | event | `sub_agent_activity` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `codex_history_replay.go codexNativeEventDispatch; codex_history_replay.go codexReplayState.replayEventMessage; codex_history_replay.go codexNativeOnlyEventTypes; content_capture.go codexStrictEventMsgKinds` |
 | native-generation | event | `patch_apply_end` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `codex_history_replay.go codexNativeEventDispatch; codex_history_replay.go codexReplayState.replayEventMessage; codex_history_replay.go codexNativeOnlyEventTypes; content_capture.go codexStrictEventMsgKinds` |
 | native-generation | event | `thread_settings_applied` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `codex_history_replay.go codexNativeEventDispatch; codex_history_replay.go codexReplayState.replayEventMessage; codex_history_replay.go codexNativeOnlyEventTypes; content_capture.go codexStrictEventMsgKinds` |
+| native-generation | event | `context_compacted` | literal | represented | no | state on owning entry; no independent row |  | `codex_history_replay.go codexNativeEventDispatch; codex_history_replay.go codexReplayState.replayEventMessage; codex_history_replay.go codexNativeOnlyEventTypes; content_capture.go codexStrictEventMsgKinds` |
 | native-generation | event | `web_search_end` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `codex_history_replay.go codexNativeEventDispatch; codex_history_replay.go codexReplayState.replayEventMessage; codex_history_replay.go codexNativeOnlyEventTypes; content_capture.go codexStrictEventMsgKinds` |
 | native-generation | response_item | `message` | literal | represented | yes | session entries |  | `codex_history_replay.go codexResponseNativeType` |
 | native-generation | response_item | `agent_message` | literal | represented | yes | session entries |  | `codex_history_replay.go codexResponseNativeType` |

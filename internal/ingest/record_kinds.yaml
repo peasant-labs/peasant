@@ -312,9 +312,9 @@ harnesses:
           - &tool {kind: toolCall, status: represented, preview: no, payload: tool name and arguments}
   codex:
     adapter_version: 3
-    indexer_version: 19
+    indexer_version: 23
     index_version: 1
-    native_versions: {adapter_version: 4, indexer_version: 22, index_version: 2}
+    native_versions: {adapter_version: 4, indexer_version: 24, index_version: 2}
     fallback: &fallback
       status: retained-unknown
       preview: no
@@ -350,6 +350,7 @@ harnesses:
           - {<<: *control, kind: sub_agent_activity}
           - {<<: *control, kind: patch_apply_end}
           - {<<: *control, kind: thread_settings_applied}
+          - {<<: *ignored, kind: context_compacted}
           - {<<: *control, kind: web_search_end}
       - context: retained-format-1
         namespace: response_item
@@ -418,6 +419,7 @@ harnesses:
           - {<<: *control, kind: sub_agent_activity}
           - {<<: *control, kind: patch_apply_end}
           - {<<: *control, kind: thread_settings_applied}
+          - {<<: *structural, kind: context_compacted}
           - {<<: *control, kind: web_search_end}
       - context: native-generation
         namespace: response_item

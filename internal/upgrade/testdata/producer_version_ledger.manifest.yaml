@@ -25,6 +25,8 @@ requiredNames:
   - codex-adapter-4-managed
   - codex-indexer-19
   - codex-indexer-22-managed
+  - codex-indexer-23
+  - codex-indexer-24-managed
   - codex-format-1
   - codex-format-2-managed
   - cursor-adapter-1
