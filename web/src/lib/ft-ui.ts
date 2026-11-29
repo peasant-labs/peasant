@@ -883,7 +883,6 @@ export interface SelectProps extends Omit<SelectHTMLAttributes<HTMLSelectElement
 }
 export const Select = FtSelect as unknown as ComponentType<SelectProps>;
 
-/** One column of a DataTable; `render` draws the cell from the whole row. */
 export type {
   DataAttributes,
   SavedView,
@@ -894,6 +893,7 @@ export type {
 export { ColumnAlign, groupKeysFor };
 export const TranscriptLibraryTable = FtTranscriptLibraryTable;
 
+/** One column of a DataTable; `render` draws the cell from the whole row. */
 export interface DataTableColumn<Row> {
   key: string;
   label: ReactNode;
