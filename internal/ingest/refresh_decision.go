@@ -204,6 +204,10 @@ type refreshEvidence struct {
 	// LatestAttemptSettled reports a latest attempt that already consumed the
 	// current pair under this build's targets.
 	LatestAttemptSettled bool
+	// RepresentationUpgraded reports that discovery selected a newer canonical
+	// representation (such as OpenCode current SQLite) than the stored capture
+	// origin records.
+	RepresentationUpgraded bool
 }
 
 // RefreshEvidence is the evidence consumed by the canonical refresh decision.
@@ -241,7 +245,7 @@ func decideRefresh(in refreshEvidence) (decision RefreshDecision) {
 		return RefreshDecision{Reason: RefreshReasonNew, Lane: RefreshLaneNative}
 	case in.PairMissing:
 		return RefreshDecision{Reason: RefreshReasonPairMissing, Lane: RefreshLaneNative}
-	case in.SourceChanged, in.StructuralMismatch:
+	case in.SourceChanged, in.StructuralMismatch, in.RepresentationUpgraded:
 		return RefreshDecision{Reason: RefreshReasonSourceChanged, Lane: RefreshLaneNative}
 	case in.SourceClockMoved:
 		return RefreshDecision{Reason: RefreshReasonSourceCompare, Lane: RefreshLaneNative}

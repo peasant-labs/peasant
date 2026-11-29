@@ -185,3 +185,86 @@ func TestDecideRefreshAdapterMatrix(t *testing.T) {
 		})
 	}
 }
+
+func assertDecideRefresh(t *testing.T, name string, in ingest.RefreshEvidence, want ingest.RefreshDecision) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) {
+		got := ingest.DecideRefresh(in)
+		if got != want {
+			t.Fatalf("DecideRefresh() = %+v, want %+v", got, want)
+		}
+	})
+}
+
+func TestDecideRefreshRepresentationUpgradedPrecedence(t *testing.T) {
+	wantUpgrade := ingest.RefreshDecision{Reason: ingest.RefreshReasonSourceChanged, Lane: ingest.RefreshLaneNative}
+
+	assertDecideRefresh(t, "wins-over-none", ingest.RefreshEvidence{
+		StoredRow:              true,
+		IndexProofPresent:      true,
+		RepresentationUpgraded: true,
+	}, wantUpgrade)
+
+	assertDecideRefresh(t, "wins-over-indexer-behind", ingest.RefreshEvidence{
+		StoredRow:              true,
+		IndexProofPresent:      true,
+		IndexerVersion:         21,
+		IndexerTarget:          22,
+		RepresentationUpgraded: true,
+	}, wantUpgrade)
+
+	assertDecideRefresh(t, "wins-over-adapter-behind", ingest.RefreshEvidence{
+		StoredRow:              true,
+		IndexProofPresent:      true,
+		AdapterVersion:         5,
+		AdapterTarget:          6,
+		RepresentationUpgraded: true,
+	}, wantUpgrade)
+
+	assertDecideRefresh(t, "wins-over-latest-attempt-settled", ingest.RefreshEvidence{
+		StoredRow:              true,
+		IndexProofPresent:      true,
+		LatestAttemptSettled:   true,
+		RepresentationUpgraded: true,
+	}, wantUpgrade)
+
+	assertDecideRefresh(t, "wins-over-permanent-refusal", ingest.RefreshEvidence{
+		StoredRow:              true,
+		PermanentRefusal:       true,
+		IndexerVersion:         21,
+		IndexerTarget:          22,
+		RepresentationUpgraded: true,
+	}, wantUpgrade)
+
+	assertDecideRefresh(t, "wins-over-source-clock-moved", ingest.RefreshEvidence{
+		StoredRow:              true,
+		IndexProofPresent:      true,
+		SourceClockMoved:       true,
+		RepresentationUpgraded: true,
+	}, wantUpgrade)
+
+	assertDecideRefresh(t, "wins-over-source-compare-pending", ingest.RefreshEvidence{
+		StoredRow:              true,
+		IndexProofPresent:      true,
+		SourceComparePending:   true,
+		RepresentationUpgraded: true,
+	}, wantUpgrade)
+
+	assertDecideRefresh(t, "yields-to-forced", ingest.RefreshEvidence{
+		Forced:                 true,
+		StoredRow:              true,
+		IndexProofPresent:      true,
+		RepresentationUpgraded: true,
+	}, ingest.RefreshDecision{Reason: ingest.RefreshReasonForced, Lane: ingest.RefreshLaneNative})
+
+	assertDecideRefresh(t, "yields-to-new", ingest.RefreshEvidence{
+		StoredRow:              false,
+		RepresentationUpgraded: true,
+	}, ingest.RefreshDecision{Reason: ingest.RefreshReasonNew, Lane: ingest.RefreshLaneNative})
+
+	assertDecideRefresh(t, "yields-to-pair-missing", ingest.RefreshEvidence{
+		StoredRow:              true,
+		PairMissing:            true,
+		RepresentationUpgraded: true,
+	}, ingest.RefreshDecision{Reason: ingest.RefreshReasonPairMissing, Lane: ingest.RefreshLaneNative})
+}
