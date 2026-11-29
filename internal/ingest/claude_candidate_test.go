@@ -179,6 +179,9 @@ func claudeProducerInput(t *testing.T, row claudeProducerCase) (*ingest.ClaudeIn
 		}
 		row.Transcript = strings.ReplaceAll(row.Transcript, "{{OVERSIZED_PRESERVED_MESSAGES}}", strings.Join(ids, ","))
 	}
+	if strings.Contains(row.Transcript, "{{OVERSIZED_CONTROL_PADDING}}") {
+		row.Transcript = strings.ReplaceAll(row.Transcript, "{{OVERSIZED_CONTROL_PADDING}}", strings.Repeat("A", 300*1024))
+	}
 	sessionID := row.RecordedSessionID
 	if sessionID == "" {
 		sessionID = testutil.TestSessionUUID

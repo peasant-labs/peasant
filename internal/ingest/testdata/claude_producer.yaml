@@ -888,3 +888,15 @@ cases:
       - "claude:99d59925-36bc-424c-a789-8be54d9702ba:cb2"
     entries:
       - {depth: 0, role: system, entryType: system, partType: compact-boundary, parentIndex: -1, toolCallIDFromIndex: -1, preview: "Context compacted (auto): 120000 -> 40000 tokens in 3200ms", extraContains: "cumulativeDroppedTokens", extraNotContains: "preservedMessages", provenance: {origin: system_control, actor: harness, delivery: system_lifecycle, ownership: local, evidence: native_typed, inputModality: none}}
+
+  - name: compaction-boundary-oversized-identity-fallback
+    transcript: |
+      {"type":"system","uuid":"cb3","sessionId":"99d59925-36bc-424c-a789-8be54d9702ba","subtype":"compact_boundary","padding":"{{OVERSIZED_CONTROL_PADDING}}","compactMetadata":{"trigger":"auto","preTokens":120000,"postTokens":40000,"durationMs":3200,"cumulativeDroppedTokens":80000,"preservedMessages":["m1","m2"]}}
+    completeness: complete
+    turnCount: 0
+    inputSubmissionCount: 0
+    titleRefCount: 0
+    keys:
+      - "claude:99d59925-36bc-424c-a789-8be54d9702ba:cb3"
+    entries:
+      - {depth: 0, role: system, entryType: system, partType: compact-boundary, parentIndex: -1, toolCallIDFromIndex: -1, preview: "Context compacted (auto): 120000 -> 40000 tokens in 3200ms", extraContains: "cumulativeDroppedTokens", extraNotContains: "padding", provenance: {origin: system_control, actor: harness, delivery: system_lifecycle, ownership: local, evidence: native_typed, inputModality: none}}
