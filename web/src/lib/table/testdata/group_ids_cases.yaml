@@ -1,0 +1,37 @@
+requiredNames:
+  - project-group-matches
+  - project-group-with-colon-in-key-matches
+  - other-grouping-does-not-match
+  - wire-prefix-without-separator-does-not-match
+  - longer-wire-sharing-prefix-does-not-match
+  - bare-wire-does-not-match
+  - ungrouped-id-does-not-match
+cases:
+  - name: project-group-matches
+    groupId: 'project:abc123'
+    wire: project
+    expected: true
+  - name: project-group-with-colon-in-key-matches
+    groupId: 'project:abc:def'
+    wire: project
+    expected: true
+  - name: other-grouping-does-not-match
+    groupId: 'none:abc123'
+    wire: project
+    expected: false
+  - name: wire-prefix-without-separator-does-not-match
+    groupId: 'projectabc123'
+    wire: project
+    expected: false
+  - name: longer-wire-sharing-prefix-does-not-match
+    groupId: 'project_v2:abc123'
+    wire: project
+    expected: false
+  - name: bare-wire-does-not-match
+    groupId: project
+    wire: project
+    expected: false
+  - name: ungrouped-id-does-not-match
+    groupId: ''
+    wire: project
+    expected: false

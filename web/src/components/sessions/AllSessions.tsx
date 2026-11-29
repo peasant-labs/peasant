@@ -4,13 +4,14 @@ import { displayedTurnCount } from '@/lib/sessions/displayedTurnCount';
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { SearchIcon } from 'lucide-react';
-import { Input, ProviderName } from '@/lib/ft-ui';
-import { closed } from '@peasant-labs/fairtrade/closed-value';
 import {
   ColumnAlign,
+  Input,
+  ProviderName,
   TranscriptLibraryTable,
   type TranscriptLibraryColumn,
-} from '@peasant-labs/fairtrade/ui';
+} from '@/lib/ft-ui';
+import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { formatTokens } from '@/lib/sessions/columns';
 import { displayProject } from '@/lib/quality/utils';
 import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
