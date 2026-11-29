@@ -17,6 +17,8 @@ import { cn } from '@/lib/utils';
 import { reviewHref, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { MINUS, formatRelative, plural, shortHash } from './format';
 import { openChangeLifecycle, type LifecycleBadge } from './signals';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import {
   buildChangeGraph,
   type ChangeGraph as Graph,
@@ -182,7 +184,7 @@ export function ChangeGraph({
           and the violations indicator. This capability is kept from the original
           ChangeGraph; CommitGraph covers the lane + dot + merge visualization. */}
       {openChanges.length > 0 && (
-        <div className="border border-rule bg-surface">
+        <div className="border border-rule bg-surface" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
           <div className="px-5 py-2 border-b border-rule">
             <span className="v2-eyebrow">open lines of work</span>
           </div>
@@ -203,7 +205,7 @@ export function ChangeGraph({
       {/* CommitGraph — ft-ui lane visualization. Tip rows give the lane/temporal
           context for each open branch (fork point, session sparkle, time chip).
           Clicking a tip row navigates to the branch detail, same as TipCard. */}
-      <div className="border border-rule bg-surface">
+      <div className="border border-rule bg-surface" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
         <CommitGraph
           commits={commits}
           onSelect={handleSelect}

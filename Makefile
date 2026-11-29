@@ -1,8 +1,11 @@
 # Run release-validate's per-distribution snapshot matrix on release pull
 # requests before a tag is minted.
-.PHONY: build run clean web web-stub fmt fmt-check lint check dev docs docs-cli-check docs-open e2e e2e-schema-parity demo nix-vendor-hash guided-screenshots guided-screenshots-test origin-audit origin-audit-test
+.PHONY: build run clean web web-stub fmt fmt-check lint check dev docs docs-cli-check docs-open e2e e2e-schema-parity demo nix-vendor-hash guided-screenshots guided-screenshots-test origin-audit origin-audit-test check-unstring unstring-update
 
 VERSION ?=
+
+# Static guard against stringly-typed values, pinned to the published tool.
+UNSTRING ?= go run github.com/peasant-labs/infra/unstring/cmd/unstring@v0.4.0
 
 define build_peasant_cli
 set -e; \
@@ -28,7 +31,7 @@ RACE ?= 0
 GORACE_FLAG := $(if $(filter 0,$(RACE)),,-race)
 
 # Wall-clock start of `make check`, stamped immediately at parse time so the
-# gate's pre-test wall includes the fmt/lint/ast-grep/release-guard steps that
+# gate's pre-test wall includes the fmt/lint/ast-grep steps that
 # run before the test passes. `cmd/testgate run` reads it and reports
 # `test-start - CHECK_START_NS` as the pre-test wall, separate from the test
 # wall. `:=` forces the stamp now, before the prerequisites run.
@@ -78,13 +81,7 @@ web-stub:
 	@touch web/out/.gitkeep
 
 fmt-check:
-	@unformatted=$$(git ls-files -z -- '*.go' | xargs -0 "$$(go env GOROOT)/bin/gofmt" -l -e) || { \
-		echo "gofmt could not read every Go file (see errors above)"; exit 1; }; \
-	if [ -n "$$unformatted" ]; then \
-		echo "Go files not gofmt-clean (run make fmt):"; \
-		echo "$$unformatted"; \
-		exit 1; \
-	fi
+	@./scripts/check-gofmt.sh
 
 fmt:
 	@formatted=$$(go fmt ./...); \
@@ -103,19 +100,19 @@ check: fmt-check lint docs-cli-check
 	@set -e; \
 	export CHECK_START_NS="$(CHECK_START_NS)"; \
 	ast-grep scan --error=unused-suppression --config sgconfig.yml .; \
-	go test -tags=astgrep $(GORACE_FLAG) ./internal/tui/gates/...; \
+	$(UNSTRING) check; \
+	go test -tags=astgrep $(GORACE_FLAG) ./internal/tui/gates/... ./internal/testkit/astgreprules/...; \
 	go test -tags=projection_negative_seed -run '^(TestThinkingSeedNegativeFailsOnlyDesignatedCases|TestModelProjectionNegativeFailsOnlyDesignatedCase)$$' ./internal/transcript/; \
 	go test -tags=projection_negative_scope -run '^(TestThinkingSeedNegativeFailsOnlyDesignatedCases|TestModelProjectionNegativeFailsOnlyDesignatedCase)$$' ./internal/transcript/; \
-	go run github.com/peasant-labs/schema/cmd/release-guard check-workflow --policy .github/release-guard.policy.yml --release .github/workflows/release.yml; \
+	go test -tags=skipbudget -run '^(TestMeasurementCasesAreOneClosedSet|TestSmokeSamplesRunInChildProcesses|TestSampleFlagsRoundTripThroughTheFlagSet)$$' ./cmd/skip-budget/; \
 	go run ./cmd/testgate run -race=$(RACE)
 	# The gate above replaces the single `go test` pass. It computes the run
 	# plan from `go test -list`, runs a race pass and a no-race pass (or one
 	# no-race pass when RACE=0), merges the streams, and applies the
-	# exactly-once screen. The key grep gate (internal/tui/gates/astrules/,
-	# enforced by keys_astgrep_test.go) runs as a pre-test step above because it
-	# is gated behind the "astgrep" build tag, so a plain `go test` never depends
-	# on the ast-grep binary; ast-grep is already a hard `make check` dependency
-	# via the untagged scan.
+	# exactly-once screen. The ast-grep gate and rule tests run as a pre-test
+	# step above because they are gated behind the "astgrep" build tag, so a
+	# plain `go test` never depends on the ast-grep binary; ast-grep is already
+	# a hard `make check` dependency via the untagged scan.
 	#
 	# That untagged scan runs with --error=unused-suppression: its config loads
 	# every ast-grep/ rule, so a suppression that no longer suppresses the code
@@ -130,10 +127,28 @@ check: fmt-check lint docs-cli-check
 	# internal/api exceed Go's 10m default under race, so the gate sets
 	# -timeout=0 and lets the job's own budget apply.
 
+.PHONY: check-workflows
+check-workflows:
+	@set -eu; \
+	pin=$$(awk '/repository: peasant-labs\/infra/ { found=1; next } found && /ref:/ { print $$2; exit }' .github/workflows/title-guard.yml); \
+	printf '%s\n' "$$pin" | grep -Eq '^[0-9a-f]{40}$$'; \
+	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	git init -q "$$tmp/infra"; \
+	git -C "$$tmp/infra" fetch -q --depth=1 https://github.com/peasant-labs/infra.git "$$pin"; \
+	git -C "$$tmp/infra" checkout -q --detach FETCH_HEAD; \
+	GOWORK=off go build -C "$$tmp/infra/tools/release" -o "$$tmp/release-intent" ./cmd/release-intent; \
+	"$$tmp/release-intent" check-workflows --policy .github/release-queue.policy.yml --dir .github/workflows
+
 # Explicit revisions keep the expensive cross-revision check out of ordinary builds.
 .PHONY: check-harvester-versions
 check-harvester-versions:
 	go run ./scripts/harvester-version-guard -base "$(BASE)" -candidate "$(or $(CANDIDATE),HEAD)"
+
+check-unstring:
+	$(UNSTRING) check
+
+unstring-update:
+	$(UNSTRING) update
 
 # The audited SQLite driver is part of the main module and its normal test plan.
 .PHONY: sqlite-connection-test module-install-check
@@ -215,8 +230,8 @@ guided-screenshots-test:
 # history. Runs the production sessionorigin.Classify rule over the
 # operator's OWN ~/.claude/projects and reports counts per deciding signal.
 # It writes nothing anywhere. The build tag keeps it, and its tests, out of
-# `go build ./...`, `make check`, and the shipped peasant binary -- same
-# footing as guided-screenshots above.
+# `go build ./...`, default tests, and the shipped peasant binary. The lint
+# step of `make check` vets it with its opt-in tag; it does not run its tests.
 origin-audit:
 	go run -tags=origin_audit ./cmd/peasant-origin-audit
 

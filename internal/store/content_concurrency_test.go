@@ -15,6 +15,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/testkit/testwait"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
 	"gopkg.in/yaml.v3"
 )
@@ -33,6 +34,8 @@ type contentConcurrencyCase struct {
 	CrossProcess bool   `yaml:"crossProcess"`
 	FirstText    string `yaml:"firstText,omitempty"`
 	NextText     string `yaml:"nextText,omitempty"`
+	// Path is the sweep path a sweep-writer case drives.
+	Path sweepPath `yaml:"path,omitempty"`
 }
 
 func loadContentConcurrencyFixture(t *testing.T) []contentConcurrencyCase {
@@ -96,6 +99,8 @@ func TestContentConcurrency(t *testing.T) {
 					t.Fatal("unknown sweep expectation")
 				}
 				runConcurrencySweepVsStage(t)
+			case "sweep-writer":
+				runConcurrencySweepVsWriter(t, c)
 			case "reclaim":
 				if c.Expect != "settled-no-orphans" {
 					t.Fatal("unknown reclaim expectation")
@@ -119,7 +124,8 @@ func TestContentConcurrency(t *testing.T) {
 }
 
 func runConcurrencySameCandidate(t *testing.T) {
-	s, _ := openGenerationStore(t)
+	s, root := openGenerationStore(t)
+	verifyGate := gateWriterBatchOpen(t, s, filepath.Join(filepath.Dir(root), "generations.db"))
 	ctx, cancel := context.WithCancel(testwait.Context(t))
 	var workers sync.WaitGroup
 	defer func() {
@@ -170,6 +176,7 @@ func runConcurrencySameCandidate(t *testing.T) {
 		}
 		dispositions[r.outcome.Disposition]++
 	}
+	verifyGate()
 	if dispositions[ingest.ActivationCommittedNow] != 1 || dispositions[ingest.ActivationAlreadyCommitted] != 1 || len(dispositions) != 2 {
 		t.Fatalf("same candidate dispositions = %v", dispositions)
 	}
@@ -179,6 +186,71 @@ func runConcurrencySameCandidate(t *testing.T) {
 	assertGCDigestsEqual(t, s, sid, "same-candidate", gcBodyDigests(t, sid, v2, blobs))
 	if readSweepFlag(t, s, sid) {
 		t.Fatal("same-candidate sweep left its flag set")
+	}
+}
+
+// gateWriterBatchOpen replaces the timing window behind the same-candidate
+// flake with a deterministic gate. When a writer opens its per-session batch
+// savepoint, a probe connection with no busy handler tries to take SQLite's
+// writer lock, standing in for the other harvest's post-commit delete. A
+// writer that already owns the lock refuses the probe and commits. A writer
+// that deferred the lock lets the probe in, and the probe holds the lock until
+// the test ends, so that writer's first write fails with database is locked.
+func gateWriterBatchOpen(t *testing.T, s *Store, dbPath string) func() {
+	t.Helper()
+	probe, err := sqlite.OpenConn(dbPath, sqlite.OpenReadWrite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.SetBusyTimeout(0)
+	var mu sync.Mutex
+	holding := false
+	hits, busy := 0, 0
+	var probeErr error
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if holding {
+			_ = sqlitex.ExecuteTransient(probe, "ROLLBACK", nil)
+		}
+		_ = probe.Close()
+	})
+	authorizer := sqlite.AuthorizeFunc(func(action sqlite.Action) sqlite.AuthResult {
+		if action.Type() != sqlite.OpSavepoint || action.Operation() != "BEGIN" || action.Savepoint() != "session_entry_batch_item" {
+			return sqlite.AuthResultOK
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		hits++
+		if !holding {
+			err := sqlitex.ExecuteTransient(probe, "BEGIN IMMEDIATE", nil)
+			switch {
+			case err == nil:
+				holding = true
+			case sqlite.ErrCode(err).ToPrimary() == sqlite.ResultBusy:
+				busy++
+			default:
+				probeErr = err
+			}
+		}
+		return sqlite.AuthResultOK
+	})
+	first := searchTakeConn(t, s)
+	second := searchTakeConn(t, s)
+	if err := first.SetAuthorizer(authorizer); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.SetAuthorizer(authorizer); err != nil {
+		t.Fatal(err)
+	}
+	s.pool.Put(first)
+	s.pool.Put(second)
+	return func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if hits == 0 || busy == 0 || probeErr != nil {
+			t.Fatalf("writer lock probe: authorizer hits=%d busy refusals=%d unexpected error=%v", hits, busy, probeErr)
+		}
 	}
 }
 
@@ -355,7 +427,7 @@ func runConcurrencyChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := Open(filepath.Join(filepath.Dir(root), "generations.db"), WithSkipMigrations(), WithPoolSize(2), WithIndexFormats(V2IndexFormat()), WithGenerationArtifacts(artifacts, locker))
+	s, err := Open(filepath.Join(filepath.Dir(root), "generations.db"), WithPoolSize(2), WithIndexFormats(V2IndexFormat()), WithGenerationArtifacts(artifacts, locker))
 	if err != nil {
 		t.Fatal(err)
 	}

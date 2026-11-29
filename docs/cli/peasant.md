@@ -27,7 +27,7 @@ peasant [flags]
 * [peasant kickstart](peasant_kickstart.md)	 - Run the first-time setup wizard
 * [peasant layout](peasant_layout.md)	 - Describe and capture the storage layout of tools Peasant does not ingest yet
 * [peasant metrics](peasant_metrics.md)	 - Manage session metrics
-* [peasant migrate](peasant_migrate.md)	 - Convert file-backed sessions to the harmonized content model
+* [peasant migrate](peasant_migrate.md)	 - Upgrade the store schema, then convert file-backed sessions to the harmonized content model
 * [peasant models](peasant_models.md)	 - Manage model reference data
 * [peasant open](peasant_open.md)	 - Record one session and open its transcript in the web dashboard
 * [peasant prune](peasant_prune.md)	 - Remove sessions from local store and database
@@ -36,6 +36,7 @@ peasant [flags]
 * [peasant service](peasant_service.md)	 - Run harvest on a schedule with a systemd user timer (Linux)
 * [peasant sessions](peasant_sessions.md)	 - Manage sessions
 * [peasant upgrade](peasant_upgrade.md)	 - Upgrade Peasant
+* [peasant user](peasant_user.md)	 - Inspect the local owner and claim local sessions
 * [peasant version](peasant_version.md)	 - Print the version
 * [peasant village](peasant_village.md)	 - Interact with peasant online
 * [peasant web](peasant_web.md)	 - Launch the web dashboard

@@ -551,12 +551,13 @@ Rule: `ast-grep/no-migrating-store-open-in-tests.yml`, auto-loaded through
 ignores `internal/store/migrations_test.go`, `internal/store/migration*_test.go`
 (the migration suite) and `internal/store/storetest/**` (the seam implementation).
 
-**Binary version matters.** The pinned devShell binary is ast-grep 0.45.0, which
-honours `// ast-grep-ignore: <rule-id> -- <reason>` (trailing reason text). The
-host's `/run/current-system/sw/bin/ast-grep` 0.42.1 does not: it treats the
-reason as part of the rule id, reports every suppression as unused, and fails
-the scan with one error per suppression. Run the scan inside the devShell
-(`nix develop`), as `make check` and CI do.
+**Binary version matters.** This measurement predates the move to ast-grep
+0.51.2, the current pinned devShell and CI version. It was taken on ast-grep
+0.45.0, which honours `// ast-grep-ignore: <rule-id> -- <reason>` (trailing
+reason text). The host's `/run/current-system/sw/bin/ast-grep` 0.42.1 does not:
+it treats the reason as part of the rule id, reports every suppression as
+unused, and fails the scan with one error per suppression. Run the scan inside
+the devShell (`nix develop`), as `make check` and CI do.
 
 ### Scan counts
 
@@ -945,3 +946,13 @@ No threshold gate: this is one serial pair on a shared box.
 L companion: 10.29 (before) -> 11.00 (after). Both columns were measured in this
 change's own worktree against the same benchmark file, so the only change
 between them is the fresh path itself.
+
+## Store open no longer migrates
+
+The sections above name the open option `store.WithSkipMigrations()` and the
+ast-grep rule `no-migrating-store-open-in-tests`. Both are gone: `store.Open`
+never changes the schema of a store that holds data, and `store.Upgrade` is
+the only function that applies migrations (`docs/store-upgrade.md`). The
+golden-copy conversions recorded above stand; their opens pass no skip
+option, because a golden copy is already current. The records above are
+history at their SHAs.
