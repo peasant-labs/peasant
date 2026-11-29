@@ -34,8 +34,12 @@ const (
 	upgradeReleasePageURL = "https://github.com/peasant-labs/peasant/releases"
 	upgradeHTTPTimeout    = 90 * time.Second
 	upgradeProbeTimeout   = 2 * time.Second
-	upgradeArchiveLimit   = 256 << 20
-	upgradeBinaryLimit    = 128 << 20
+	// The binary limit leaves room for growth: v0.24.0's binary is 143 MB, and
+	// v0.23.0 refused it under the old 128 MiB limit. A Windows release asset is
+	// the bare executable, downloaded under the archive limit, so the archive
+	// limit must be at least the binary limit.
+	upgradeArchiveLimit = 512 << 20
+	upgradeBinaryLimit  = 512 << 20
 )
 
 type upgradeInstallKind int
