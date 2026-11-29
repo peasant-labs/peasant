@@ -6,6 +6,7 @@ requiredNames:
   - third-party-notices
   - web-lockfiles-in-sync
   - web-pnpm-build
+  - web-transcript-position-mutations
   - home-phone-gate
   - windows
   - schema-parity
