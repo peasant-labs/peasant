@@ -105,7 +105,11 @@ function TaskRow({
           Grid `minmax(0, 1fr)` middle column (fairtrade's .gmp-task-row). */}
       <span className="flex min-w-0 items-center gap-1.5">
         <OutcomeChip outcome={task.outcome} />
-        <span className="min-w-0 flex-1 truncate text-[length:var(--fs-label)] text-ink" title={task.title}>
+        <span
+          className="min-w-0 flex-1 truncate text-[length:var(--fs-label)] text-ink"
+          title={task.title}
+          data-feedback-mask="transcript"
+        >
           {cleanSessionTitle(task.title ?? '') || `turn ${task.entryIndex}`}
         </span>
         {task.retryLoop && (
@@ -315,7 +319,10 @@ function AllConversations({
                     aria-label={`Open the conversation ${s.id}`}
                     className="block px-1 py-1.5 -mx-1 hover:bg-surface-hover transition-colors focus-mono cursor-pointer"
                   >
-                    <span className="block truncate text-[length:var(--fs-label)] text-ink">
+                    <span
+                      className="block truncate text-[length:var(--fs-label)] text-ink"
+                      data-feedback-mask={s.preview?.trim() ? 'transcript' : undefined}
+                    >
                       {summarizePrompt(s.preview) || s.id.slice(0, 8)}
                     </span>
                     <span className="mt-0.5 flex items-center gap-2 font-mono tabular-nums text-[length:var(--fs-label)] text-ink-4">
@@ -629,6 +636,7 @@ export function NodeRail({
                                     <span
                                       className="min-w-0 flex-1 truncate text-ink-2"
                                       title={name}
+                                      data-feedback-mask={session?.preview?.trim() ? 'transcript' : undefined}
                                     >
                                       {name}
                                     </span>

@@ -629,18 +629,17 @@ rules:
     internal/ingest/opencode_candidates.go: 1
     internal/ingest/opencode_candidates_test.go: 2
     internal/ingest/opencode_capture.go: 5
-    internal/ingest/opencode_current_projection.go: 19
+    internal/ingest/opencode_current_projection.go: 18
     internal/ingest/opencode_index_completion_test.go: 2
     internal/ingest/opencode_index_input_internal_test.go: 5
     internal/ingest/opencode_indexer.go: 16
     internal/ingest/opencode_indexer_v2_test.go: 3
     internal/ingest/opencode_native_rows_test.go: 2
     internal/ingest/opencode_payload_size_test.go: 2
-    internal/ingest/opencode_preview_bound_internal_test.go: 3
     internal/ingest/opencode_projection_internal_test.go: 11
     internal/ingest/opencode_projection_test.go: 2
     internal/ingest/opencode_provenance.go: 4
-    internal/ingest/opencode_provenance_decode.go: 17
+    internal/ingest/opencode_provenance_decode.go: 16
     internal/ingest/opencode_provenance_test.go: 6
     internal/ingest/opencode_session_authority_internal_test.go: 3
     internal/ingest/opencode_session_locator_test.go: 4

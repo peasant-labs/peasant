@@ -273,11 +273,11 @@ export function RootSessionList({
           </span>
         );
         const link = hash ? (
-          <Link href={transcriptHref(hash, row.id)} className="home-session-title focus-mono">
+          <Link href={transcriptHref(hash, row.id)} className="home-session-title focus-mono" data-feedback-mask="transcript">
             {title.text}
           </Link>
         ) : (
-          <span className="home-session-title">{title.text}</span>
+          <span className="home-session-title" data-feedback-mask="transcript">{title.text}</span>
         );
         // The recorded teammate identity is evidence the server read from the
         // parent transcript, so it rides under the title as one small line and

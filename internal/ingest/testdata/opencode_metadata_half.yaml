@@ -344,6 +344,8 @@ branches:
 outcomes:
   sqlite/empty-valid: both-refuse
   sqlite/legacy-message-part: both-refuse
+  sqlite/opencode-24-malformed-parts: both-refuse
+  sqlite/opencode-24-drop-after-budget: both-refuse
   sqlite/legacy-reader-pages: both-refuse
   sqlite/legacy-reader-wal: both-refuse
   sqlite/hybrid-catalog: both-refuse

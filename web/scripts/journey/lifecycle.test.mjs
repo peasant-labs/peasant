@@ -9,6 +9,7 @@ import { acquireLifecycle, bounded, ownedGroups, start } from './lib/owned-lifec
 import { seedConfiguredConfigHome, seedConfiguredSandbox } from './lib/configured-sandbox.mjs';
 
 const LIFECYCLE_CHILD = fileURLToPath(new URL('./lib/lifecycle-child.mjs', import.meta.url));
+const Mode = Object.freeze({ Environment: 'environment' });
 const f = parse(readFileSync(new URL('./testdata/lifecycle.yaml', import.meta.url), 'utf8'));
 assert.deepEqual(new Set(f.cases.map(c => c.name)), new Set(f.requiredNames));
 for (const row of f.cases) test(row.name, { timeout: 20000 }, async t => {
@@ -43,7 +44,7 @@ for (const row of f.cases) test(row.name, { timeout: 20000 }, async t => {
     child.child.stdin.write('acquire');
     return { ...child, ready };
   }
-  if (row.mode === 'environment') {
+  if (row.mode === Mode.Environment) {
     const life = await acquire(); cleanups.push(() => life.cleanup());
     // The variable is in this process's environment and not in the one the caller gives.
     process.env[row.inheritedOnly] = 'from-the-runner';

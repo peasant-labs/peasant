@@ -84,7 +84,7 @@ const SessionRow = memo(function SessionRow({ session, checked, disabled, setRow
   const rowRef = useCallback((element: HTMLDivElement | null) => setRowElement(`s:${session.id}`, element), [session.id, setRowElement]);
   return <div ref={rowRef} className="flex items-center gap-3 px-4 py-3">
     <Checkbox checked={checked} disabled={disabled} onChange={(nextChecked) => onToggle(session.id, nextChecked)} aria-label={`select session ${session.id}`} />
-    <div className="min-w-0"><div>{sessionPreviewTitle(session.preview, session.id)}</div><div className="font-mono text-xs text-ink-3 tabular-nums">{sessionMeta(session)} · {session.totalTokens.toLocaleString()} tokens</div></div>
+    <div className="min-w-0"><div data-feedback-mask={session.preview?.trim() ? 'transcript' : undefined}>{sessionPreviewTitle(session.preview, session.id)}</div><div className="font-mono text-xs text-ink-3 tabular-nums">{sessionMeta(session)} · {session.totalTokens.toLocaleString()} tokens</div></div>
   </div>;
 });
 

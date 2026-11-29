@@ -355,7 +355,11 @@ export function CommandPalette() {
                      i === activeIndex ? 'bg-surface-hover text-ink' : 'text-ink-2'
                    }`}
                  >
-                    <span data-testid="command-label" className="min-w-0 break-words">
+                    <span
+                      data-testid="command-label"
+                      data-feedback-mask={c.searchAnnotation ? 'transcript' : undefined}
+                      className="min-w-0 break-words"
+                    >
                       {c.label}
                     </span>
                    <span className="flex shrink-0 items-center justify-between gap-3 sm:ml-auto sm:justify-end">
