@@ -1,0 +1,21 @@
+# Directory names and whether the go tool ignores them (see go help packages:
+# directory and file names that begin with "." or "_" are ignored).
+cases:
+  - name: dot-prefixed-temporary-copy
+    dir: .sqlite-topology-181047724
+    ignored: true
+  - name: underscore-prefixed
+    dir: _scratch
+    ignored: true
+  - name: git-directory
+    dir: .git
+    ignored: true
+  - name: ordinary-package
+    dir: ingest
+    ignored: false
+  - name: testdata-is-not-dot-prefixed
+    dir: testdata
+    ignored: false
+  - name: dot-inside-the-name
+    dir: index.v2
+    ignored: false

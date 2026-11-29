@@ -24,6 +24,8 @@ var contentRecoveryHarnessesManifestYAML []byte
 type contentRecoverySession struct {
 	ID      string `yaml:"id"`
 	Harness string `yaml:"harness"`
+	// IndexFormat, when set, is the index format the session is stored at.
+	IndexFormat int `yaml:"index_format"`
 }
 
 type contentRecoveryHarnessCase struct {
@@ -96,6 +98,9 @@ func TestContentRecoveryWalkListsOnlyHarvestableHarnesses(t *testing.T) {
 				entry := makeStoreEntry(t, seeded.ID, hash, "github.com-test", harness, 1700000000000, 1, 1)
 				if err := s.InsertSessions(ctx, []ingest.StoreEntry{entry}); err != nil {
 					t.Fatalf("seed session %s with harness %q: %v", seeded.ID, seeded.Harness, err)
+				}
+				if seeded.IndexFormat != 0 {
+					referenceExec(t, s, `UPDATE sessions SET index_format_version = ? WHERE session_id = ?`, seeded.IndexFormat, seeded.ID)
 				}
 			}
 

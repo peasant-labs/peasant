@@ -194,6 +194,7 @@ import { VillageAccountRow } from '@/components/settings/VillageAccountRow';
 import { CustomPatterns } from '@/components/settings/CustomPatterns';
 import { AutoPublishRules } from '@/components/settings/AutoPublishRules';
 import { ConflictPane } from '@/components/kickstart/ConflictPane';
+import { useTranscriptPublish } from '@/components/session-detail/v2/publish/useTranscriptPublish';
 
 // -- Fixture loading -----------------------------------------------------------
 
@@ -3096,7 +3097,121 @@ const RENDERERS: Record<string, MountRenderer> = {
     expect(isInsideMaskedElement(container.querySelectorAll('dt')[1]!, MaskMode.Masked)).toBe(false);
     return screen.getByText((text) => text.includes(c.expectedText));
   },
+
+  'session-detail-publish-dialog-panel': async (c) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname === LocalRoute.GetSettings.pattern) {
+          return jsonResponse(loadSettingsResponse());
+        }
+        return jsonResponse({});
+      }),
+    );
+    function PublishDialogHost() {
+      const { dialog } = useTranscriptPublish({
+        sessionId: 'sess-publish-mask-1',
+        title: c.expectedText,
+        turns: [],
+        revision: '1',
+        coverage: { loadedSegments: 1, totalSegments: 1 },
+        loaded: true,
+        moreItems: [],
+        openOnArrival: true,
+        onArrivalHandled: () => {},
+      });
+      return <>{dialog}</>;
+    }
+    render(
+      <PublishProvider>
+        <PublishDialogHost />
+      </PublishProvider>,
+    );
+    const panel = await screen.findByRole('dialog');
+    expect(within(panel).getByText((text) => text.includes(c.expectedText))).toBeInTheDocument();
+    const scrim = document.querySelector('.dlg-overlay .scrim');
+    expect(scrim).not.toBeNull();
+    expect(isInsideMaskedElement(scrim!, MaskMode.Masked)).toBe(false);
+    return panel;
+  },
 };
+
+function makeGroupedPageResponse(params: {
+  page: number;
+  total: number;
+  projectName: string;
+  title: string;
+  sessionId: string;
+  nextItems?: unknown[];
+}) {
+  const item = {
+    kind: 'transcript',
+    transcript: {
+      title: params.title,
+      session: {
+        id: params.sessionId,
+        harness: Harness.Codex,
+        startTime: '2026-08-12T00:00:00Z',
+        durationMins: 2,
+        turnCount: 3,
+        totalTokens: 500,
+        toolCallCount: 0,
+        project: `/Users/alice/work/${params.projectName}`,
+        projectHash: ALPHA_HASH,
+      },
+      matches: [],
+    },
+    helperGroups: [],
+  };
+  return {
+    page: params.page,
+    perPage: 25,
+    total: params.total,
+    nextItems: params.nextItems ?? [],
+    revision: '0',
+    ordinarySessionTotal: params.total,
+    helperThreadTotal: 0,
+    items: [item],
+  };
+}
+
+function makeRootSyncRow(id: string, projectName: string, title = '') {
+  return {
+    sync: {
+      id,
+      harness: Harness.ClaudeCode,
+      hostSlug: '',
+      model: '',
+      previouslyPushed: false,
+      projectName: `/Users/alice/work/${projectName}`,
+      projectHash: ALPHA_HASH,
+      startTime: '2026-08-12T14:20:00.000Z',
+      durationMs: BigInt(60_000),
+      totalTokens: 1000,
+      turnCount: 2,
+      syncStatus: SyncStatus.New,
+    },
+    publication: { state: LocalPublicationState.Unpublished, autoPublish: false, outsideSelection: false, sessionId: id },
+    childCount: 0,
+    preview: title,
+    title,
+  };
+}
+
+function assertTableChromeNotMasked(container: HTMLElement): void {
+  const tableShell = container.querySelector('.libt');
+  expect(tableShell).not.toBeNull();
+  expect(tableShell!.closest(`[${FEEDBACK_MASK_ATTRIBUTE}]`)).toBeNull();
+  const table = container.querySelector('table.libt-table');
+  expect(table).not.toBeNull();
+  expect(table!.closest(`[${FEEDBACK_MASK_ATTRIBUTE}]`)).toBeNull();
+  const headers = container.querySelectorAll('thead th');
+  expect(headers.length).toBeGreaterThan(0);
+  for (const th of headers) {
+    expect(isInsideMaskedElement(th, MaskMode.Masked)).toBe(false);
+  }
+}
 
 const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
   'share-redaction-review-unmasked': async () => {
@@ -3196,6 +3311,276 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
       return root;
     });
     assertMaskedWithCategory(graphRoot, MaskCategory.TranscriptContent);
+  },
+
+  'grouped-sessions-group-continues': async () => {
+    const projectName = 'secret-grouped-continues-project';
+    const nextItem = makeGroupedPageResponse({
+      page: 2,
+      total: 30,
+      projectName,
+      title: 'Next page grouped session',
+      sessionId: 'grouped-next-1',
+    }).items[0];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse(
+          makeGroupedPageResponse({
+            page: 1,
+            total: 30,
+            projectName,
+            title: 'Page 1 grouped session',
+            sessionId: 'grouped-p1-1',
+            nextItems: [nextItem],
+          }),
+        ),
+      ),
+    );
+    const { container } = render(<GroupedSessionsSection variant="sessions" heading="grouped sessions" />);
+    const continuesRow = await waitFor(() => {
+      const el = container.querySelector('[data-row-kind="continues"]');
+      if (!el) throw new Error('grouped continues row not rendered');
+      return el;
+    });
+    expect(continuesRow.textContent).toContain(projectName);
+    assertMaskedWithCategory(continuesRow, MaskCategory.TranscriptContent);
+  },
+
+  'grouped-sessions-group-continuation': async () => {
+    const user = userEvent.setup();
+    const projectName = 'secret-grouped-cont-project';
+    const page1 = makeGroupedPageResponse({
+      page: 1,
+      total: 30,
+      projectName,
+      title: 'Page 1 grouped session',
+      sessionId: 'grouped-cont-p1',
+    });
+    const page2 = makeGroupedPageResponse({
+      page: 2,
+      total: 30,
+      projectName,
+      title: 'Page 2 grouped session',
+      sessionId: 'grouped-cont-p2',
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        return jsonResponse(url.searchParams.get('page') === '2' ? page2 : page1);
+      }),
+    );
+    const { container } = render(<GroupedSessionsSection variant="sessions" heading="grouped sessions" />);
+    await waitFor(() => {
+      if (!container.querySelector('[data-row-kind="group"]')) throw new Error('page 1 not rendered');
+    });
+    const pageButtons = container.querySelectorAll('.pgn-num');
+    expect(pageButtons.length).toBeGreaterThanOrEqual(2);
+    await user.click(pageButtons[1]!);
+    const continuationRow = await waitFor(() => {
+      const el = container.querySelector('[data-row-kind="continuation"]');
+      if (!el) throw new Error('grouped continuation row not rendered');
+      return el;
+    });
+    expect(continuationRow.textContent).toContain(projectName);
+    assertMaskedWithCategory(continuationRow, MaskCategory.TranscriptContent);
+  },
+
+  'grouped-sessions-no-whole-table-mask': async () => {
+    const projectName = 'secret-grouped-table-project';
+    const sessionTitle = 'Grouped table session title';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse(
+          makeGroupedPageResponse({
+            page: 1,
+            total: 30,
+            projectName,
+            title: sessionTitle,
+            sessionId: 'grouped-whole-1',
+          }),
+        ),
+      ),
+    );
+    const { container } = render(<GroupedSessionsSection variant="sessions" heading="grouped sessions" />);
+    const groupRow = await waitFor(() => {
+      const el = container.querySelector('[data-row-kind="group"]');
+      if (!el) throw new Error('grouped header row not rendered');
+      return el;
+    });
+    assertTableChromeNotMasked(container);
+    expect(isInsideMaskedElement(container.querySelector('.libt-footer')!, MaskMode.Masked)).toBe(false);
+    const dataRow = container.querySelector('[data-row-kind="row"]') as HTMLElement;
+    expect(dataRow).not.toBeNull();
+    const cells = dataRow.querySelectorAll('td');
+    expect(cells[2]?.textContent).toBe('codex');
+    expect(isInsideMaskedElement(cells[2]!, MaskMode.Masked)).toBe(false);
+    expect(isInsideMaskedElement(cells[3]!, MaskMode.Masked)).toBe(false);
+    expect(isInsideMaskedElement(cells[4]!, MaskMode.Masked)).toBe(false);
+    assertMaskedWithCategory(within(dataRow).getByText(sessionTitle), MaskCategory.TranscriptContent);
+    assertMaskedWithCategory(within(dataRow).getByText(projectName), MaskCategory.TranscriptContent);
+    assertMaskedWithCategory(groupRow, MaskCategory.TranscriptContent);
+  },
+
+  'home-root-session-group-continues': async () => {
+    const projectName = 'secret-root-continues-project';
+    const row = makeRootSyncRow('root-cont-1', projectName);
+    const nextRow = makeRootSyncRow('root-cont-2', projectName);
+    const { container } = render(
+      <RootSessionList
+        rows={[row]}
+        titles={new Map([['root-cont-1', 'Root page 1 session']])}
+        previews={new Map([['root-cont-1', 'Root page 1 session']])}
+        home={{
+          rootPage: { items: [row], nextItems: [nextRow], page: 1, perPage: PageSize.P25, total: 50, revision: '0' },
+          previousPage: null,
+          children: new Map(),
+          expanded: new Set(),
+          projects: [],
+          projectsLoading: false,
+          projectError: null,
+          projectFault: null,
+          loading: false,
+          refreshing: false,
+          error: null,
+          fault: null,
+          total: 50,
+          revision: '0',
+          loadProjects: vi.fn(async () => {}),
+          refresh: vi.fn(async () => {}),
+          retry: vi.fn(),
+          toggle: vi.fn(),
+          more: vi.fn(),
+          retryChild: vi.fn(),
+        }}
+        filter={LocalSyncPublicationFilter.All}
+        page={1}
+        pageSize={PageSize.P25}
+        viewState={{
+          groupBy: HomeGroupBy.Project,
+          visibleColumns: [HomeColumn.Session, HomeColumn.Project],
+          collapsed: [],
+        }}
+        total={50}
+        onViewStateChange={() => {}}
+        onPageChange={() => {}}
+        onPageSizeChange={() => {}}
+      />,
+    );
+    const continuesRow = container.querySelector('[data-row-kind="continues"]');
+    expect(continuesRow).not.toBeNull();
+    expect(continuesRow!.textContent).toContain(projectName);
+    assertMaskedWithCategory(continuesRow!, MaskCategory.TranscriptContent);
+  },
+
+  'home-root-session-group-continuation': async () => {
+    const projectName = 'secret-root-continuation-project';
+    const prevRow = makeRootSyncRow('root-prev-1', projectName);
+    const row = makeRootSyncRow('root-curr-1', projectName);
+    const { container } = render(
+      <RootSessionList
+        rows={[row]}
+        titles={new Map([['root-curr-1', 'Root page 2 session']])}
+        previews={new Map([['root-curr-1', 'Root page 2 session']])}
+        home={{
+          rootPage: { items: [row], nextItems: [], page: 2, perPage: PageSize.P25, total: 50, revision: '0' },
+          previousPage: { items: [prevRow], nextItems: [], page: 1, perPage: PageSize.P25, total: 50, revision: '0' },
+          children: new Map(),
+          expanded: new Set(),
+          projects: [],
+          projectsLoading: false,
+          projectError: null,
+          projectFault: null,
+          loading: false,
+          refreshing: false,
+          error: null,
+          fault: null,
+          total: 50,
+          revision: '0',
+          loadProjects: vi.fn(async () => {}),
+          refresh: vi.fn(async () => {}),
+          retry: vi.fn(),
+          toggle: vi.fn(),
+          more: vi.fn(),
+          retryChild: vi.fn(),
+        }}
+        filter={LocalSyncPublicationFilter.All}
+        page={2}
+        pageSize={PageSize.P25}
+        viewState={{
+          groupBy: HomeGroupBy.Project,
+          visibleColumns: [HomeColumn.Session, HomeColumn.Project],
+          collapsed: [],
+        }}
+        total={50}
+        onViewStateChange={() => {}}
+        onPageChange={() => {}}
+        onPageSizeChange={() => {}}
+      />,
+    );
+    const continuationRow = container.querySelector('[data-row-kind="continuation"]');
+    expect(continuationRow).not.toBeNull();
+    expect(continuationRow!.textContent).toContain(projectName);
+    assertMaskedWithCategory(continuationRow!, MaskCategory.TranscriptContent);
+  },
+
+  'home-root-session-no-whole-table-mask': async () => {
+    const projectName = 'secret-root-table-project';
+    const sessionTitle = 'Root table session title';
+    const row = makeRootSyncRow('root-whole-1', projectName);
+    const { container } = render(
+      <RootSessionList
+        rows={[row]}
+        titles={new Map([['root-whole-1', sessionTitle]])}
+        previews={new Map([['root-whole-1', sessionTitle]])}
+        home={{
+          rootPage: { items: [row], nextItems: [], page: 1, perPage: PageSize.P25, total: 50, revision: '0' },
+          previousPage: null,
+          children: new Map(),
+          expanded: new Set(),
+          projects: [],
+          projectsLoading: false,
+          projectError: null,
+          projectFault: null,
+          loading: false,
+          refreshing: false,
+          error: null,
+          fault: null,
+          total: 50,
+          revision: '0',
+          loadProjects: vi.fn(async () => {}),
+          refresh: vi.fn(async () => {}),
+          retry: vi.fn(),
+          toggle: vi.fn(),
+          more: vi.fn(),
+          retryChild: vi.fn(),
+        }}
+        filter={LocalSyncPublicationFilter.All}
+        page={1}
+        pageSize={PageSize.P25}
+        viewState={{
+          groupBy: HomeGroupBy.Project,
+          visibleColumns: [HomeColumn.Session, HomeColumn.Project, HomeColumn.Turns],
+          collapsed: [],
+        }}
+        total={50}
+        onViewStateChange={() => {}}
+        onPageChange={() => {}}
+        onPageSizeChange={() => {}}
+      />,
+    );
+    assertTableChromeNotMasked(container);
+    expect(isInsideMaskedElement(container.querySelector('.libt-footer')!, MaskMode.Masked)).toBe(false);
+    const dataRow = container.querySelector('[data-row-kind="row"]') as HTMLElement;
+    expect(dataRow).not.toBeNull();
+    const cells = dataRow.querySelectorAll('td');
+    expect(cells[2]?.textContent).toBe('2');
+    expect(isInsideMaskedElement(cells[2]!, MaskMode.Masked)).toBe(false);
+    assertMaskedWithCategory(within(dataRow).getByText(sessionTitle), MaskCategory.TranscriptContent);
+    assertMaskedWithCategory(within(dataRow).getByText(projectName), MaskCategory.TranscriptContent);
+    assertMaskedWithCategory(container.querySelector('[data-row-kind="group"]')!, MaskCategory.TranscriptContent);
   },
 };
 

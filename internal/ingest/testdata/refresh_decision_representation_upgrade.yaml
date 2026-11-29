@@ -1,0 +1,62 @@
+# Precedence of a representation upgrade in the refresh decision. Every case
+# sets RepresentationUpgraded; the other fields are the competing evidence.
+cases:
+  - name: wins-over-none
+    stored_row: true
+    index_proof_present: true
+    want_reason: source_changed
+    want_lane: native
+  - name: wins-over-indexer-behind
+    stored_row: true
+    index_proof_present: true
+    indexer_version: 21
+    indexer_target: 22
+    want_reason: source_changed
+    want_lane: native
+  - name: wins-over-adapter-behind
+    stored_row: true
+    index_proof_present: true
+    adapter_version: 5
+    adapter_target: 6
+    want_reason: source_changed
+    want_lane: native
+  - name: wins-over-latest-attempt-settled
+    stored_row: true
+    index_proof_present: true
+    latest_attempt_settled: true
+    want_reason: source_changed
+    want_lane: native
+  - name: wins-over-permanent-refusal
+    stored_row: true
+    permanent_refusal: true
+    indexer_version: 21
+    indexer_target: 22
+    want_reason: source_changed
+    want_lane: native
+  - name: wins-over-source-clock-moved
+    stored_row: true
+    index_proof_present: true
+    source_clock_moved: true
+    want_reason: source_changed
+    want_lane: native
+  - name: wins-over-source-compare-pending
+    stored_row: true
+    index_proof_present: true
+    source_compare_pending: true
+    want_reason: source_changed
+    want_lane: native
+  - name: yields-to-forced
+    forced: true
+    stored_row: true
+    index_proof_present: true
+    want_reason: forced
+    want_lane: native
+  - name: yields-to-new
+    stored_row: false
+    want_reason: new
+    want_lane: native
+  - name: yields-to-pair-missing
+    stored_row: true
+    pair_missing: true
+    want_reason: pair_missing
+    want_lane: native

@@ -4,6 +4,12 @@ dedicatedRequiredNames:
   - settings-output-base-path
   - kickstart-session-preview
   - session-detail-trajectory-graph
+  - grouped-sessions-group-continuation
+  - grouped-sessions-group-continues
+  - grouped-sessions-no-whole-table-mask
+  - home-root-session-group-continuation
+  - home-root-session-group-continues
+  - home-root-session-no-whole-table-mask
 requiredNames:
   - kickstart-privacy-example-lines
   - kickstart-preview-slot
@@ -102,6 +108,7 @@ requiredNames:
   - review-change-detail-unrecorded-commits-dormant
   - dev-visual-harness
   - dev-changes-harness
+  - session-detail-publish-dialog-panel
 cases:
   - name: kickstart-privacy-example-lines
     component: ExampleLines
@@ -588,3 +595,8 @@ cases:
     file: src/components/kickstart/ConflictPane.tsx
     category: sensitive-inputs
     expectedText: /Users/alice/secret-project
+  - name: session-detail-publish-dialog-panel
+    component: useTranscriptPublish (PublishDialog panelProps)
+    file: src/components/session-detail/v2/publish/useTranscriptPublish.tsx
+    category: sensitive-inputs
+    expectedText: Secret Publish Session Title

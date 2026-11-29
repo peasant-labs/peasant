@@ -892,7 +892,7 @@ s.project_hash,s.opaque_host_id,h.git_remote,s.publication_capture_revision,
 CASE WHEN ` + publicationBindingSQL + ` AND p.schema_version IN (` + strings.Join(schemaPlaceholders, ",") + `) THEN 1 ELSE 0 END,
 p.metadata_json,p.metadata_hash,p.content_hash,COALESCE(s.session_cwd,''),s.cwd_provenance_kind,s.source_fingerprint,
 c.status,c.full_capture_sha256,c.publication_capture_revision,COALESCE(c.failure_code,''),COALESCE(c.capture_format,''),s.adapter_version,
-s.index_version,s.indexed_input_hash
+s.index_version,s.indexed_input_hash,COALESCE(c.transcript_origin,0)
 FROM sessions s
 JOIN host_slugs h ON s.opaque_host_id = h.opaque_id
 LEFT JOIN session_publication_metadata p ON p.session_id=s.session_id
@@ -944,6 +944,10 @@ WHERE s.session_id IN (` +
 				hash := stmt.ColumnText(23)
 				indexedInputHash = &hash
 			}
+			transcriptOrigin, originErr := ingest.NewTranscriptOrigin(stmt.ColumnInt(24))
+			if originErr != nil {
+				return fmt.Errorf("bulk lookup session locations: stored transcript origin for session %s is not recognized: %w; restore valid capture state", id, originErr)
+			}
 			result[id] = ingest.SessionLocation{
 				ProjectHash:             projectHash,
 				OpaqueHostID:            stmt.ColumnText(6),
@@ -962,6 +966,7 @@ WHERE s.session_id IN (` +
 				ContentPublishable:      captureErr == nil && contentPublishable,
 				IndexerVersion:          stmt.ColumnInt(22),
 				IndexedInputHash:        indexedInputHash,
+				TranscriptOrigin:        transcriptOrigin,
 			}
 			return nil
 		},

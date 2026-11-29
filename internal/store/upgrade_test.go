@@ -978,12 +978,24 @@ func TestOnlyUpgradeCallsTheMigrationEngine(t *testing.T) {
 	root := filepath.Join("..", "..")
 	var callers []string
 	for _, tree := range []string{"cmd", "internal", "scripts", "web/scripts"} {
-		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry os.DirEntry, err error) error {
+		treeRoot := filepath.Join(root, tree)
+		if _, err := os.Stat(treeRoot); os.IsNotExist(err) {
+			// Only a tree this checkout does not have is skipped; an error
+			// inside a walked tree stays fatal, so the scan cannot pass by
+			// reading part of it.
+			continue
+		}
+		err := filepath.WalkDir(treeRoot, func(path string, entry os.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
 			if entry.IsDir() {
 				if entry.Name() == "node_modules" || entry.Name() == "testdata" {
+					return filepath.SkipDir
+				}
+				// The go tool ignores directories that start with "." or "_";
+				// other tests create and remove temporary package copies there.
+				if path != treeRoot && (strings.HasPrefix(entry.Name(), ".") || strings.HasPrefix(entry.Name(), "_")) {
 					return filepath.SkipDir
 				}
 				return nil
@@ -1007,7 +1019,7 @@ func TestOnlyUpgradeCallsTheMigrationEngine(t *testing.T) {
 			}
 			return nil
 		})
-		if err != nil && !os.IsNotExist(err) {
+		if err != nil {
 			t.Fatal(err)
 		}
 	}

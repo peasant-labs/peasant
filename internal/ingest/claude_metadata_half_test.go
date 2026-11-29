@@ -255,6 +255,9 @@ func TestClaudeTranscriptFixtureCorpusIsComplete(t *testing.T) {
 			if slices.Contains(corpusWalkSkippedDirs, entry.Name()) {
 				return filepath.SkipDir
 			}
+			if rel != "." && testutil.GoToolIgnoresDir(entry.Name()) {
+				return filepath.SkipDir
+			}
 			// A nested checkout (a git worktree inside this one) is another
 			// tree's fixtures, not this module's.
 			if rel != "." {

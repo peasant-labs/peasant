@@ -222,7 +222,7 @@ func (p *Pipeline) referenceManagedGeneration(ctx context.Context, input *Captur
 // revision takes the harness's target revision. The reference's seal and
 // catalog row then equal those a parse of the same input installs.
 func (p *Pipeline) referenceCandidate(session DiscoveredSession, candidate GenerationMetadataCandidate) GenerationMetadataCandidate {
-	target := p.versionTargets()[session.Harness]
+	target := p.sessionVersionTarget(session)
 	if candidate.Metadata.AdapterVersion == nil && target.AdapterVersion > 0 {
 		version := target.AdapterVersion
 		candidate.Metadata.AdapterVersion = &version

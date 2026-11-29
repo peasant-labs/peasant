@@ -34,6 +34,8 @@ builds:
       - goos: windows
         goarch: arm64
     mod_timestamp: "{{ .CommitTimestamp }}"
+    flags:
+      - -trimpath
     ldflags:
       - -s -w -X github.com/peasant-labs/peasant/internal/defaults.version={{ .Version }}
 

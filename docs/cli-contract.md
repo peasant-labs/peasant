@@ -243,11 +243,15 @@ Verdicts: `will_publish`, `will_update`, `unchanged`, `held`, `excluded`,
 `not_ready`, `unknown_session`, `failed`. Reasons: `not_in_store`,
 `outside_repository`, `harness_mismatch`, `branch_selection_excluded`,
 `needs_ingest`, `cohort_not_ready`, `latest_attempt_kept`,
-`unchanged_content`, `transcript_is_public`, `no_metrics`, `no_model_reply`.
+`unchanged_content`, `transcript_is_public`, `no_metrics`, `no_model_reply`,
+`too_large_to_publish`.
 Both sets are closed. `needs_ingest` names the forced harvest that re-indexes
 the session; `no_model_reply` is a session that never reached a model (it
 holds no assistant reply, only setup or local commands), so its source names
 no model, which peasant online requires, and no harvest can clear it.
+`too_large_to_publish` is a session whose transcript entries or content
+document is larger than the 64 MiB publication redaction input cap; its detail
+names the document's size and the cap, and no harvest can clear it.
 
 With a plan, the counts are the tally of the plan and nothing else. Every
 entry, each subagent session included, adds one to exactly one count, so the
@@ -281,7 +285,7 @@ resolves the names), or a `--collective` confirmation it cannot ask for. Under
 
 | command | follows |
 |---|---|
-| `export sessions` | `--sessions-from` (the earlier `--session-from-file` still works, unlisted), `--json` with `warnings`, `refused` and `refusal_reasons` counts in the document, and one stderr summary line for a run over more than one session, such as `2 of 3 sessions exported, 1 refused: 1 strict_capture_refused; peasant harvest index re-indexes 1 of them`. It exits 1 when it refuses any session, and the sessions it did export stay written |
+| `export sessions` | `--sessions-from` (the earlier `--session-from-file` still works, unlisted), `--json` with `warnings`, `refused` and `refusal_reasons` counts in the document, and one stderr summary line for a run over more than one session, such as `2 of 3 sessions exported, 1 refused: 1 strict_capture_refused; peasant harvest index re-indexes 1 of them`. It exits 1 when it refuses any session, and the sessions it did export stay written. `--stdout` with `--session` writes that one transcript document to stdout and nothing else, creating no file; a refusal writes nothing to stdout and exits 1, and only a failed stdout write can leave partial bytes, also with exit 1. It refuses `--sessions-from`, `--output-dir` and `--json` as usage errors |
 | `redact` | `--sessions-from` |
 | `sessions prompts` | `--json` with `warnings`, `empty_code` and `empty_reason`; a refused call exits 2 before the store opens |
 | `sessions search` | `--json` preserves the ranked search payload alongside `warnings`, `empty_code` and `empty_reason`; `--sessions-from`; invocation refusals exit 2 before the store opens |

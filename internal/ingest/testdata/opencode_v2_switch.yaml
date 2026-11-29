@@ -1,0 +1,171 @@
+# Each case seeds one OpenCode session from v1 tables, harvests it, applies
+# the store edits and the OpenCode migration mode, then harvests again.
+# expect_outcome_reason is the latest refresh outcome after the second harvest.
+# A session that must keep its stored copy writes no refresh outcome in the
+# second harvest, so its latest one is still "new" from the first.
+cases:
+  - name: migrated-with-fingerprint
+    store_mode: managed
+    migration_mode: inline
+    clear_fingerprint: false
+    delete_capture_row: false
+    force_origin_zero: false
+    third_harvest: none
+    expect_switched: true
+    expect_origin: 2
+    expect_index_version: 22
+    expect_outcome_reason: source_changed
+    expect_fingerprint_populated: true
+    expect_split_text: ""
+    expect_detail_text: "migrated v2 inline answer"
+
+  - name: migrated-without-fingerprint-managed
+    store_mode: managed
+    migration_mode: inline
+    clear_fingerprint: true
+    delete_capture_row: false
+    force_origin_zero: false
+    third_harvest: none
+    expect_switched: true
+    expect_origin: 2
+    expect_index_version: 22
+    expect_outcome_reason: source_changed
+    expect_fingerprint_populated: true
+    expect_split_text: ""
+    expect_detail_text: "migrated v2 inline answer"
+
+  - name: migrated-without-fingerprint-baseline
+    store_mode: baseline
+    migration_mode: inline
+    clear_fingerprint: true
+    delete_capture_row: false
+    force_origin_zero: false
+    third_harvest: none
+    expect_switched: true
+    expect_origin: 2
+    expect_index_version: 21
+    expect_outcome_reason: source_changed
+    expect_fingerprint_populated: true
+    expect_split_text: ""
+    expect_detail_text: "migrated v2 inline answer"
+
+  - name: control-only-current-keeps-legacy
+    store_mode: managed
+    migration_mode: control_only
+    clear_fingerprint: false
+    delete_capture_row: false
+    force_origin_zero: false
+    third_harvest: none
+    expect_switched: false
+    expect_origin: 1
+    expect_index_version: 21
+    expect_outcome_reason: new
+    expect_fingerprint_populated: true
+    expect_split_text: ""
+    expect_detail_text: "legacy v1 answer"
+
+  - name: unmigrated-v1-keeps-legacy
+    store_mode: managed
+    migration_mode: none
+    clear_fingerprint: false
+    delete_capture_row: false
+    force_origin_zero: false
+    third_harvest: none
+    expect_switched: false
+    expect_origin: 1
+    expect_index_version: 21
+    expect_outcome_reason: new
+    expect_fingerprint_populated: true
+    expect_split_text: ""
+    expect_detail_text: "legacy v1 answer"
+
+  - name: unmigrated-v1-in-hybrid-database-keeps-legacy
+    store_mode: baseline
+    hybrid_before_first_harvest: true
+    migration_mode: none
+    clear_fingerprint: false
+    delete_capture_row: false
+    force_origin_zero: false
+    third_harvest: none
+    expect_switched: false
+    expect_origin: 1
+    expect_index_version: 21
+    expect_outcome_reason: new
+    expect_fingerprint_populated: true
+    expect_split_text: ""
+    expect_detail_text: "legacy v1 answer"
+
+  - name: missing-content-capture-row
+    store_mode: managed
+    migration_mode: inline
+    clear_fingerprint: false
+    delete_capture_row: true
+    force_origin_zero: false
+    third_harvest: none
+    expect_switched: true
+    expect_origin: 2
+    expect_index_version: 22
+    expect_outcome_reason: source_changed
+    expect_fingerprint_populated: true
+    expect_split_text: ""
+    expect_detail_text: "migrated v2 inline answer"
+
+  - name: legacy-origin-zero-certificate
+    store_mode: managed
+    migration_mode: inline
+    clear_fingerprint: false
+    delete_capture_row: false
+    force_origin_zero: true
+    third_harvest: none
+    expect_switched: true
+    expect_origin: 2
+    expect_index_version: 22
+    expect_outcome_reason: source_changed
+    expect_fingerprint_populated: true
+    expect_split_text: ""
+    expect_detail_text: "migrated v2 inline answer"
+
+  - name: migrated-with-split-parts
+    store_mode: managed
+    migration_mode: split_parts
+    clear_fingerprint: false
+    delete_capture_row: false
+    force_origin_zero: false
+    third_harvest: none
+    expect_switched: true
+    expect_origin: 2
+    expect_index_version: 22
+    expect_outcome_reason: source_changed
+    expect_fingerprint_populated: true
+    expect_split_text: "running the synthetic split command"
+    expect_detail_text: "running the synthetic split command"
+
+  - name: post-switch-ordinary-harvest-settles
+    store_mode: managed
+    migration_mode: inline
+    clear_fingerprint: true
+    delete_capture_row: false
+    force_origin_zero: false
+    third_harvest: ordinary
+    expect_switched: true
+    expect_origin: 2
+    expect_index_version: 22
+    expect_outcome_reason: source_changed
+    expect_fingerprint_populated: true
+    expect_split_text: ""
+    expect_detail_text: "migrated v2 inline answer"
+
+  - name: post-switch-metadata-bump-settles
+    store_mode: managed
+    migration_mode: inline
+    clear_fingerprint: true
+    delete_capture_row: false
+    force_origin_zero: false
+    third_harvest: metadata_bump
+    expect_switched: true
+    expect_origin: 2
+    expect_index_version: 22
+    expect_outcome_reason: source_changed
+    expect_fingerprint_populated: true
+    expect_split_text: ""
+    expect_detail_text: "migrated v2 inline answer"

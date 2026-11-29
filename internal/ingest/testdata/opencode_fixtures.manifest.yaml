@@ -92,12 +92,16 @@ nonCorpusDocuments:
     reason: session authority test fixture
   - path: internal/ingest/testdata/opencode_session_locator.yaml
     reason: session locator test fixture
+  - path: internal/ingest/testdata/opencode_running_session.yaml
+    reason: running session stored-content recovery test fixture
   - path: internal/ingest/testdata/opencode_session_parts.yaml
     reason: split session part row test fixture
   - path: internal/ingest/testdata/opencode_session_record_columns.yaml
     reason: session record columns test fixture
   - path: internal/ingest/testdata/opencode_slice_continuation.yaml
     reason: slice continuation test fixture
+  - path: internal/ingest/testdata/opencode_v2_switch.yaml
+    reason: real-store temporal integration test fixture for OpenCode v1-to-v2 representation switch
   - path: internal/ingest/testdata/opencode_sqlite_current_reader.yaml
     reason: SQLite current reader test fixture
   - path: internal/ingest/testdata/opencode_sqlite_freshness.yaml

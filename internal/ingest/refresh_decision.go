@@ -204,6 +204,10 @@ type refreshEvidence struct {
 	// LatestAttemptSettled reports a latest attempt that already consumed the
 	// current pair under this build's targets.
 	LatestAttemptSettled bool
+	// RepresentationUpgraded reports that discovery selected a newer canonical
+	// representation (such as OpenCode current SQLite) than the stored capture
+	// origin records.
+	RepresentationUpgraded bool
 }
 
 // RefreshEvidence is the evidence consumed by the canonical refresh decision.
@@ -241,7 +245,7 @@ func decideRefresh(in refreshEvidence) (decision RefreshDecision) {
 		return RefreshDecision{Reason: RefreshReasonNew, Lane: RefreshLaneNative}
 	case in.PairMissing:
 		return RefreshDecision{Reason: RefreshReasonPairMissing, Lane: RefreshLaneNative}
-	case in.SourceChanged, in.StructuralMismatch:
+	case in.SourceChanged, in.StructuralMismatch, in.RepresentationUpgraded:
 		return RefreshDecision{Reason: RefreshReasonSourceChanged, Lane: RefreshLaneNative}
 	case in.SourceClockMoved:
 		return RefreshDecision{Reason: RefreshReasonSourceCompare, Lane: RefreshLaneNative}
@@ -415,6 +419,7 @@ func (p *Pipeline) refreshEvidenceForClassification(session DiscoveredSession, c
 	in.StoredRow = loc.IngestedMs != nil
 	in.PermanentRefusal = permanentCaptureRefusal(loc.ContentFailureCode)
 	in.IndexProofPresent = loc.IndexedInputHash != nil
+	in.RepresentationUpgraded = openCodeRepresentationUpgraded(session, loc)
 	in.SourceUnproven = captured == nil && loc.SourceEvidenceSupported && loc.IndexerVersion > 0 && loc.IndexedInputHash == nil
 	in.PublicationUnbound = loc.CaptureRevision > 0 && !loc.PublicationBound &&
 		!metadataNeedsNativeRefresh(loc.SchemaVersion)
@@ -450,6 +455,15 @@ func (p *Pipeline) refreshEvidenceForClassification(session DiscoveredSession, c
 		}
 	}
 	return in, true
+}
+
+// openCodeRepresentationUpgraded reports whether discovery selected OpenCode's
+// current SQLite representation for a stored session whose recorded capture
+// origin is not yet current SQLite.
+func openCodeRepresentationUpgraded(session DiscoveredSession, loc SessionLocation) bool {
+	return session.Harness == HarnessOpenCode &&
+		session.TranscriptOrigin == TranscriptOriginOpenCodeCurrentSQLite &&
+		loc.TranscriptOrigin != TranscriptOriginOpenCodeCurrentSQLite
 }
 
 // refreshEvidenceForLocation fills the facts held by the stored row itself.

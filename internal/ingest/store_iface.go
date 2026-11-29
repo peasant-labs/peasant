@@ -248,6 +248,9 @@ type SessionLocation struct {
 	// the write recorded no proof, so nothing anchors the stored result to the
 	// bytes it claims to describe.
 	IndexedInputHash *string
+	// TranscriptOrigin is the stored session_content_captures.transcript_origin
+	// (0 / TranscriptOriginFile when no capture row exists).
+	TranscriptOrigin TranscriptOrigin
 }
 
 // MetricSeedStore reads stored adapter statistics independently of computed
@@ -1076,13 +1079,17 @@ type SessionAnnotationWrite struct {
 
 // SessionAnnotationBatch is the prepared annotation work for one session.
 // Skipped means state proved the session current and no store flush is needed.
+// PreparationFailed means at least one result's write could not be prepared;
+// the remaining writes still flush best-effort, but the session's ANNOTATE
+// outcome is a preparation failure.
 type SessionAnnotationBatch struct {
-	SessionID SessionID
-	Writes    []SessionAnnotationWrite
-	RunState  *AnnotationRunState
-	Input     *MetricInput
-	Owners    []ClassifierAnnotationOwner
-	Skipped   bool
+	SessionID         SessionID
+	Writes            []SessionAnnotationWrite
+	RunState          *AnnotationRunState
+	Input             *MetricInput
+	Owners            []ClassifierAnnotationOwner
+	Skipped           bool
+	PreparationFailed bool
 }
 
 // ClassifierAnnotationOwner declares output responsibility even for empty results.
