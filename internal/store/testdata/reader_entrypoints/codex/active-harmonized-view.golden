@@ -32,7 +32,7 @@
     "RedactionRuleSetVersion": null,
     "RedactionAtMs": null,
     "RedactionContentHashAtRedact": null,
-    "AdapterVersion": 4,
+    "AdapterVersion": 5,
     "DiagnosticsPartial": null,
     "Completeness": "complete",
     "SourceEvidenceDigest": "6361dfd65443712dcbc75b7550eb22adf32bfe6de766663669ccc5b4621d12ca",

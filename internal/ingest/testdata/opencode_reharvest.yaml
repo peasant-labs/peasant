@@ -23,7 +23,7 @@ cases:
     want_lane: native
 
   - name: baseline-indexer-only-bump-stays-on-the-stored-index-lane
-    stored_adapter_version: 5
+    stored_adapter_version: 6
     stored_indexer_version: 20
     managed: false
     want_adapter_behind: false
@@ -32,7 +32,7 @@ cases:
     want_lane: stored-index
 
   - name: managed-indexer-only-bump-stays-on-the-stored-index-lane
-    stored_adapter_version: 6
+    stored_adapter_version: 7
     stored_indexer_version: 21
     managed: true
     want_adapter_behind: false

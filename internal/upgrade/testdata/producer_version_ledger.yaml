@@ -34,6 +34,18 @@
   fallback: parse
   reason: adapter_behind
   lane: stored-metadata
+- id: pi-adapter-4
+  harness: pi
+  kind: metadata-adapter
+  from: 3
+  to: 4
+  change_scope: metadata-only
+  input: stored-transcript
+  output_proof: [content-hash, metadata-context-digest]
+  precheck: adapter-context-equivalence
+  fallback: parse
+  reason: adapter_behind
+  lane: stored-metadata
 - id: pi-indexer-18
   harness: pi
   kind: transcript-indexer
@@ -190,6 +202,18 @@
   fallback: parse
   reason: adapter_behind_native_only
   lane: native
+- id: opencode-adapter-7-managed
+  harness: opencode
+  kind: metadata-adapter
+  from: 6
+  to: 7
+  change_scope: content-shape
+  input: native-source
+  output_proof: [content-hash, metadata-context-digest]
+  precheck: adapter-context-equivalence
+  fallback: parse
+  reason: adapter_behind_native_only
+  lane: native
 - id: opencode-indexer-19
   harness: opencode
   kind: transcript-indexer
@@ -286,6 +310,18 @@
   fallback: parse
   reason: adapter_behind
   lane: stored-metadata
+- id: codex-adapter-5-managed
+  harness: codex
+  kind: metadata-adapter
+  from: 4
+  to: 5
+  change_scope: metadata-only
+  input: stored-transcript
+  output_proof: [content-hash, metadata-context-digest]
+  precheck: adapter-context-equivalence
+  fallback: parse
+  reason: adapter_behind
+  lane: stored-metadata
 - id: codex-indexer-19
   harness: codex
   kind: transcript-indexer
@@ -346,6 +382,18 @@
   fallback: parse
   reason: adapter_behind
   lane: stored-metadata
+- id: cursor-adapter-2
+  harness: cursor
+  kind: metadata-adapter
+  from: 1
+  to: 2
+  change_scope: metadata-only
+  input: stored-transcript
+  output_proof: [content-hash, metadata-context-digest]
+  precheck: adapter-context-equivalence
+  fallback: parse
+  reason: adapter_behind
+  lane: stored-metadata
 - id: cursor-indexer-19
   harness: cursor
   kind: transcript-indexer
@@ -375,6 +423,18 @@
   kind: metadata-adapter
   from: 2
   to: 3
+  change_scope: metadata-only
+  input: native-source
+  output_proof: [content-hash, metadata-context-digest]
+  precheck: adapter-context-equivalence
+  fallback: parse
+  reason: adapter_behind_native_only
+  lane: native
+- id: strike-adapter-4
+  harness: strike
+  kind: metadata-adapter
+  from: 3
+  to: 4
   change_scope: metadata-only
   input: native-source
   output_proof: [content-hash, metadata-context-digest]
