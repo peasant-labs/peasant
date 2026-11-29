@@ -462,12 +462,12 @@ type IndexCoverageReader interface {
 // commits the producer and timestamp in the same atomic write.
 type SessionEntryWrite struct {
 	// CaptureRevision binds this index write to the captured publication metadata.
-	CaptureRevision    int64
-	Mode               SessionEntryWriteMode
-	RequireFullContent bool
-	ContentCapture     SessionContentCaptureWrite
-	SessionID          SessionID
-	Result             indexformat.Result
+	CaptureRevision          int64
+	Mode                     SessionEntryWriteMode
+	RequireFullContent       bool
+	ContentCapture           SessionContentCaptureWrite
+	SessionID                SessionID
+	Result                   indexformat.Result
 	IndexVersion             int
 	IndexerVersion           int
 	IncompleteIndexerVersion int
