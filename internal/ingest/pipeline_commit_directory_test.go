@@ -237,6 +237,9 @@ func TestPipeline_CommitDirectoryAttribution(t *testing.T) {
 					t.Errorf("session %s failed: %v", session.SessionID, session.Error)
 				}
 			}
+			for _, diag := range result.Diagnostics {
+				t.Errorf("unexpected diagnostic %s (%s): %s", diag.ErrorType, diag.Location, diag.Message)
+			}
 
 			if fixture.ClearStoredRemote {
 				if err := database.Close(); err != nil {

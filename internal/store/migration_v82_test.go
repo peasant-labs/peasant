@@ -275,6 +275,7 @@ func runV82CorpusPredecessor(t *testing.T) {
 			v82Exec(t, conn, `ALTER TABLE session_generations DROP COLUMN mapping_set_id`)
 			v82Exec(t, conn, `ALTER TABLE session_commits DROP COLUMN repository`)
 			v82Exec(t, conn, `ALTER TABLE session_generation_commits DROP COLUMN repository`)
+			v82Exec(t, conn, `DELETE FROM ingest_outcome_reasons WHERE id IN (174, 175)`)
 			// The corpus store is built at the current head, which also carries
 			// the later local-owner and commit-repository migrations. Remove those
 			// objects so the predecessor really is a schema-81 store.
