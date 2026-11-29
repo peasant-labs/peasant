@@ -70,6 +70,21 @@ const (
 	// MaxOpenCodeCurrentPageSize is the fixed upper bound for every current
 	// session message source page.
 	MaxOpenCodeCurrentPageSize = 128
+	// openCodeCurrentPartPageSize bounds each session_part query for one
+	// assistant message. A message's parts are read in pages of this size, so a
+	// session's part table is never loaded whole and one huge message still reads
+	// in bounded steps.
+	openCodeCurrentPartPageSize = 256
+	// MaxOpenCodeCurrentPartRowsPerMessagePage bounds the part rows one message
+	// page may carry. A completed message that exceeds the cap is kept whole and
+	// the page stops before the next row; when earlier messages have already
+	// spent the cap, a later assistant message is not read at all. Either way
+	// the page ends at a message boundary and resumes there. One message's own
+	// parts are always admitted, because a message is the slice unit.
+	MaxOpenCodeCurrentPartRowsPerMessagePage = 8192
+	// The assistant message discriminator this build interprets. The split part
+	// types come from the typed OpenCodeCurrentPartType closed set.
+	openCodeCurrentAssistantMessageType = "assistant"
 )
 
 // OpenCodeCurrentPageSize is a validated, positive current source page size.
@@ -85,6 +100,65 @@ func NewOpenCodeCurrentPageSize(value int) (OpenCodeCurrentPageSize, error) {
 
 // Value returns the validated integer page size.
 func (s OpenCodeCurrentPageSize) Value() int { return s.value }
+
+// OpenCodeCurrentPartType is a validated session_part type. It is the closed
+// set the split assistant part read interprets: text, reasoning, or tool.
+type OpenCodeCurrentPartType struct{ value string }
+
+var (
+	// OpenCodeCurrentPartTypeText is a text part.
+	OpenCodeCurrentPartTypeText = OpenCodeCurrentPartType{value: "text"}
+	// OpenCodeCurrentPartTypeReasoning is a reasoning part.
+	OpenCodeCurrentPartTypeReasoning = OpenCodeCurrentPartType{value: "reasoning"}
+	// OpenCodeCurrentPartTypeTool is a tool call part.
+	OpenCodeCurrentPartTypeTool = OpenCodeCurrentPartType{value: "tool"}
+)
+
+// AllOpenCodeCurrentPartTypes lists every part type the split-part read
+// interprets, in declaration order. A row outside this set is an accounted
+// omission.
+var AllOpenCodeCurrentPartTypes = []OpenCodeCurrentPartType{
+	OpenCodeCurrentPartTypeText,
+	OpenCodeCurrentPartTypeReasoning,
+	OpenCodeCurrentPartTypeTool,
+}
+
+// NewOpenCodeCurrentPartType validates one part type token. Only the declared
+// set is admitted; an unknown token is refused at the source boundary.
+func NewOpenCodeCurrentPartType(value string) (OpenCodeCurrentPartType, error) {
+	if err := validateOpenCodeCurrentToken("part type", value); err != nil {
+		return OpenCodeCurrentPartType{}, err
+	}
+	for _, partType := range AllOpenCodeCurrentPartTypes {
+		if partType.value == value {
+			return partType, nil
+		}
+	}
+	return OpenCodeCurrentPartType{}, fmt.Errorf("validate OpenCode current part type %q failed before projection: the type is outside the supported text/reasoning/tool closed set %v; upgrade Peasant for a newly supported part or repair the source row", value, openCodeCurrentPartTypeKinds())
+}
+
+// IsValid reports whether the part type is one of the declared values.
+func (partType OpenCodeCurrentPartType) IsValid() bool {
+	for _, declared := range AllOpenCodeCurrentPartTypes {
+		if declared == partType {
+			return true
+		}
+	}
+	return false
+}
+
+// String returns the validated part type.
+func (partType OpenCodeCurrentPartType) String() string { return partType.value }
+
+// openCodeCurrentPartTypeKinds is the closed set as strings, for the
+// record-kind vocabulary declaration.
+func openCodeCurrentPartTypeKinds() []string {
+	kinds := make([]string, len(AllOpenCodeCurrentPartTypes))
+	for index, partType := range AllOpenCodeCurrentPartTypes {
+		kinds[index] = partType.String()
+	}
+	return kinds
+}
 
 // OpenCodeCurrentSessionID is a validated current session identifier.
 type OpenCodeCurrentSessionID struct{ value string }
@@ -199,6 +273,9 @@ type OpenCodeCurrentPageRequest struct {
 }
 
 // OpenCodeCurrentMessageRow is one detached row from the materialized current projection.
+// Parts carries the split assistant content rows a 2.4.x store writes to
+// session_part, in ordinal order. A legacy row keeps its content inline in Data
+// and carries no parts, so both shapes decode through the same projection.
 type OpenCodeCurrentMessageRow struct {
 	ID          OpenCodeCurrentMessageID
 	SessionID   OpenCodeCurrentSessionID
@@ -207,12 +284,90 @@ type OpenCodeCurrentMessageRow struct {
 	TimeUpdated int64
 	Data        string
 	Seq         OpenCodeCurrentSeq
+	Parts       []OpenCodeCurrentPartRow
+}
+
+// OpenCodeCurrentPartRow is one detached session_part row for an assistant
+// message. The type column and the type field inside Data agree; Data is the
+// encoded assistant content part, with the type column's value filled in when
+// the stored object omitted it.
+type OpenCodeCurrentPartRow struct {
+	MessageID   OpenCodeCurrentMessageID
+	Ordinal     int64
+	Type        OpenCodeCurrentPartType
+	TimeCreated int64
+	TimeUpdated int64
+	Data        string
+}
+
+// OpenCodeCurrentPartDropReason is the closed set of reasons the source read
+// refuses one session_part row. A typed reason lets a test and a diagnostic
+// agree on the refusal without matching free text; Detail carries the
+// row-specific evidence.
+type OpenCodeCurrentPartDropReason struct{ value string }
+
+var (
+	OpenCodeCurrentPartDropTypeNotText        = OpenCodeCurrentPartDropReason{value: "type_column_not_text"}
+	OpenCodeCurrentPartDropTimeCreatedInvalid = OpenCodeCurrentPartDropReason{value: "time_created_not_integer"}
+	OpenCodeCurrentPartDropTimeUpdatedInvalid = OpenCodeCurrentPartDropReason{value: "time_updated_not_integer"}
+	OpenCodeCurrentPartDropDataNotText        = OpenCodeCurrentPartDropReason{value: "data_column_not_text"}
+	OpenCodeCurrentPartDropInvalidType        = OpenCodeCurrentPartDropReason{value: "type_token_invalid"}
+	OpenCodeCurrentPartDropUnsupportedType    = OpenCodeCurrentPartDropReason{value: "type_outside_closed_set"}
+	OpenCodeCurrentPartDropInvalidJSON        = OpenCodeCurrentPartDropReason{value: "data_not_valid_json"}
+	OpenCodeCurrentPartDropNotObject          = OpenCodeCurrentPartDropReason{value: "data_not_object"}
+	OpenCodeCurrentPartDropDataTypeNotString  = OpenCodeCurrentPartDropReason{value: "data_type_not_string"}
+	OpenCodeCurrentPartDropTypeMismatch       = OpenCodeCurrentPartDropReason{value: "type_column_mismatch"}
+	OpenCodeCurrentPartDropContentInvalid     = OpenCodeCurrentPartDropReason{value: "content_invalid"}
+)
+
+// AllOpenCodeCurrentPartDropReasons lists every declared refusal reason.
+var AllOpenCodeCurrentPartDropReasons = []OpenCodeCurrentPartDropReason{
+	OpenCodeCurrentPartDropTypeNotText,
+	OpenCodeCurrentPartDropTimeCreatedInvalid,
+	OpenCodeCurrentPartDropTimeUpdatedInvalid,
+	OpenCodeCurrentPartDropDataNotText,
+	OpenCodeCurrentPartDropInvalidType,
+	OpenCodeCurrentPartDropUnsupportedType,
+	OpenCodeCurrentPartDropInvalidJSON,
+	OpenCodeCurrentPartDropNotObject,
+	OpenCodeCurrentPartDropDataTypeNotString,
+	OpenCodeCurrentPartDropTypeMismatch,
+	OpenCodeCurrentPartDropContentInvalid,
+}
+
+// String returns the reason token.
+func (reason OpenCodeCurrentPartDropReason) String() string { return reason.value }
+
+// IsValid reports whether the reason is one of the declared values.
+func (reason OpenCodeCurrentPartDropReason) IsValid() bool {
+	for _, declared := range AllOpenCodeCurrentPartDropReasons {
+		if declared == reason {
+			return true
+		}
+	}
+	return false
+}
+
+// OpenCodeCurrentPartDrop records one session_part row the source could not
+// hand to the projection. The row is retained in the source but omitted from
+// the projection as an accounted omission: the caller records a diagnostic and
+// does not certify the capture complete. Type is the raw type token when the
+// row named a readable one; otherwise it is empty and the diagnostic says
+// unknown.
+type OpenCodeCurrentPartDrop struct {
+	MessageID OpenCodeRawRowIdentifier
+	Ordinal   int64
+	Type      string
+	Code      OpenCodeGraphDiagnosticCode
+	Reason    OpenCodeCurrentPartDropReason
+	Detail    string
 }
 
 // OpenCodeCurrentPage is a detached bounded current message page.
 type OpenCodeCurrentPage struct {
-	Messages []OpenCodeCurrentMessageRow
-	Next     *OpenCodeCurrentCursor
+	Messages     []OpenCodeCurrentMessageRow
+	DroppedParts []OpenCodeCurrentPartDrop
+	Next         *OpenCodeCurrentCursor
 }
 
 // OpenCodeLegacyPageSize is a validated, positive legacy source page size.

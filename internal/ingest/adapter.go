@@ -56,6 +56,27 @@ func AdapterDeclaresChangeScope(adapter SourceAdapter) bool {
 	return !ok || !withholder.WithholdsChangeScope()
 }
 
+// ContentChangingDeclaration is an optional adapter declaration. A registered
+// adapter declares the metadata-only change scope by default: its revision
+// bump changes metadata derived from an unchanged transcript. An adapter that
+// implements this interface and returns true declares that a revision bump
+// changes the content it materializes, not only its metadata. A
+// content-changing adapter bump cannot be repaired by the stored-metadata
+// lane, so the declaration table records the content-shape scope and the
+// refresh decision sends an adapter-behind session to the full native step.
+type ContentChangingDeclaration interface {
+	DeclaresContentChange() bool
+}
+
+// AdapterDeclaresContentChange reports whether an adapter declares that its
+// revision changes materialized content. It is the one reading of the
+// declaration: the refresh decision's evidence and the upgrade planner's
+// declaration table both call it.
+func AdapterDeclaresContentChange(adapter SourceAdapter) bool {
+	declaration, ok := adapter.(ContentChangingDeclaration)
+	return ok && declaration.DeclaresContentChange()
+}
+
 // DiscoveryProgress reports the number of source files enumerated and built
 // by a Discover call. The total precedes every advance; an advance includes a
 // source that disappeared or was rejected while it was being built. An adapter
@@ -346,6 +367,8 @@ type SourceConfig struct {
 
 // DiscoveredSession represents a session found during discovery.
 type DiscoveredSession struct {
+	// openCodeRecognition is transient evidence from stored-session lookup.
+	openCodeRecognition *openCodeProjectionRecognition
 	// ContentOmitted is carried from stored metadata when ingestion removed
 	// source records. A filtered artifact cannot certify a complete capture.
 	ContentOmitted bool

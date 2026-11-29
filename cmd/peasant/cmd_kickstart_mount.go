@@ -342,9 +342,20 @@ func openKickstartStoreWithError(cmd *cobra.Command, ownedRoot string) (*store.S
 		return nil, func() {}, err
 	}
 	// The mount only reads. Kickstart upgraded the store before discovery,
-	// so this open finds a current store and writes nothing; a store that is
-	// still behind is refused by Open without a change.
-	db, err := store.Open(dbPath, options...)
+	// so this open finds a current store and writes nothing, not even the
+	// local owner the ordinary writable open would bootstrap. The store still
+	// needs its attachment reader, which the read-only open does not build, so
+	// the writable open is kept with the owner bootstrap suppressed. A store
+	// that is still behind is refused with the same actionable error as the
+	// other entry points.
+	version, err := store.SchemaVersionAt(dbPath)
+	if err != nil {
+		return nil, func() {}, fmt.Errorf("read the schema version of %s before the kickstart mount: %w; no files were changed", dbPath, err)
+	}
+	if head := store.CurrentSchemaVersion(); version < head {
+		return nil, func() {}, &store.SchemaBehindError{DBPath: dbPath, From: version, To: head}
+	}
+	db, err := store.Open(dbPath, append(options, store.WithSkipLocalOwnerBootstrap())...)
 	if err != nil {
 		return nil, func() {}, err
 	}
@@ -432,9 +443,11 @@ func kickstartPreviewWithRoot(
 			return session.Turns, true, nil
 		}
 	}
-	// The reader materializes a SQLite-discovered session through the same
-	// adapter dependencies the discovery path uses, so the preview reads one
-	// session's rows rather than the whole provider database.
+	// The reader opens one shared source preview capture per session, under
+	// the terminal's own capture options, and materializes a SQLite-discovered
+	// session through the same adapter dependencies the discovery path uses, so
+	// the preview reads one session's rows rather than the whole provider
+	// database.
 	sourceTurns := kickstart.NewSourceTurns(&ingest.OSFileSystem{}, sessions,
 		kickstart.WithSourceTurnsGitResolver(&ingest.ExecGitResolver{}),
 		kickstart.WithSourceTurnsSalt(salt.Salt{}))
@@ -484,6 +497,10 @@ func kickstartPreviewWithRoot(
 	}
 	opts := []kickstart.ListingPreviewOption{
 		kickstart.WithSessionPreviewNotice(notice),
+		// Why a harness preview ended before its session did - the source
+		// cap, an oversized record, a changed transcript - or that the session
+		// grew. A session the store answered has no capture, so it says nothing.
+		kickstart.WithSessionPreviewEndNotice(sourceTurns.EndNotice),
 		kickstart.WithSessionFirstTurns(firstTurns),
 		// The scrolled continuation. A session the store already answered has no
 		// harness read behind it, so it reports nothing more and the pane offers

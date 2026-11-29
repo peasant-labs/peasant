@@ -36,6 +36,8 @@ import { groupChangedFiles, summarizeChange, type FileWithConversations } from '
 import { ChangeTreemap, fileRowAnchor } from './ChangeTreemap';
 import { buildChangeRecap } from './changeRecap';
 import { mapViolationToDatum, mapWireToDatum } from '@/app/map/lib/mapData';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 
 type ChangeSession = DecodedChangeDetailPayload['work'][number];
 type TaskSummary = ChangeSession['tasks'][number];
@@ -267,7 +269,7 @@ export function ChangeDetail({
               <span className="text-ink-2">removed (dashed)</span> ·{' '}
               <span className="text-ink-2">highlighted = touched by the hovered conversation</span>
             </div>
-            <div className="h-[440px] border-t border-rule">
+            <div className="h-[440px] border-t border-rule" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
               <MapCanvas
                 nodes={payload.slice.nodes.map(mapWireToDatum)}
                 structureEdges={structureEdges}
@@ -644,7 +646,7 @@ function ConversationPeek({
   return (
     // No tint: the top border alone sets the peek apart, so the
     // conversation block reads cleanly on the row's own surface.
-    <div className="border-t border-rule bg-surface px-5 py-2.5">
+    <div className="border-t border-rule bg-surface px-5 py-2.5" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
       <ul className="flex flex-col gap-2.5">
         {sessions.map((s) => {
           // The requests in this conversation that edited THIS file (the rest of
@@ -749,7 +751,7 @@ function WorkSection({
               Saved updates with no AI conversation captured — likely written by
               hand, or recorded outside this tool.
             </p>
-            <ul className="flex flex-col gap-1.5">
+            <ul className="flex flex-col gap-1.5" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
               {payload.unrecordedCommits.map((c) => (
                 <li key={c.hash} className="flex items-center gap-2">
                   <span className="font-mono text-xs text-ink-3 shrink-0">{shortHash(c.hash)}</span>
@@ -853,6 +855,7 @@ function WorkSession({
   return (
     <div
       data-testid={`work-session-${session.sessionId}`}
+      {...feedbackMaskProps(MaskCategory.TranscriptContent)}
       onMouseEnter={() => onHighlight(editedFiles)}
       onMouseLeave={() => onHighlight(null)}
       // React's onFocus/onBlur propagate from the focusable children (task
