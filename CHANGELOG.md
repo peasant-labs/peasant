@@ -6,6 +6,23 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.24.0] - 2026-11-29
+
+- preview a raw session while choosing sessions to import (#1144)
+- install a context change by referencing the existing parsed generation (#1179)
+- store every agent reply as one entry with its thinking and tool calls as children (#1094)
+- preview review follow-ups and skip nested worktrees in the import boundary test (#1186)
+- settle and reference OpenCode context-only refreshes without a parse (#1198)
+- ingest OpenCode 2.4 split assistant parts (#1184)
+- send the preview byte extent and served turn numbers, and draw the hollow minimap tail (#1196)
+- add an in-app feedback button that opens a pre-filled GitHub issue (#1191)
+- mask feedback captures at mount points and always mask the redaction review (#1206)
+- local owner identity and claim log (#951)
+- mask paths, branch names and settings data in feedback captures (#1210)
+- feedback button tests for risky paths and review cleanups (#1212)
+- feedback button polish from the final review (#1214)
+- report a completed shutdown as stopped in web stop (#1211)
+
 ## [0.23.0] - 2026-11-21
 
 - settle a context-only change after validating it instead of parsing (#1149)
