@@ -11,6 +11,8 @@ requiredNames:
   - claude-indexer-25
   - claude-indexer-26-managed
   - claude-indexer-27-managed
+  - claude-indexer-28-managed
+  - claude-indexer-29-managed
   - claude-format-1
   - claude-format-2-managed
   - opencode-adapter-4
@@ -28,6 +30,8 @@ requiredNames:
   - codex-adapter-5-managed
   - codex-indexer-19
   - codex-indexer-22-managed
+  - codex-indexer-23
+  - codex-indexer-24-managed
   - codex-format-1
   - codex-format-2-managed
   - cursor-adapter-1
@@ -52,3 +56,4 @@ requiredNames:
   - store-schema-82
   - store-schema-83
   - store-schema-84
+  - store-schema-85

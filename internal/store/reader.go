@@ -85,6 +85,12 @@ type SessionRow struct {
 	// control (a deep link still resolves the session, see SessionSummariesByID).
 	IndexedAt *int64
 
+	// HasActiveGeneration reports whether sessions.active_generation_id is
+	// populated. A session with an active managed generation (including
+	// incomplete_new) has materialized entries and a servable transcript preview
+	// even while IndexedAt remains nil until the generation settles.
+	HasActiveGeneration bool
+
 	// SessionOrigin is who drove the session (sessionorigin.User / Agent /
 	// Unknown, stored as its wire token) — the sessions.session_origin column
 	// written at ingest. Consumers that need the typed value parse it through
@@ -261,7 +267,8 @@ var (
     s.session_origin,
     s.indexed_at,
     s.thinking_level, s.thinking_level_raw, s.thinking_level_history,
-    ` + sqlSessionConversationTurnCount + `
+    ` + sqlSessionConversationTurnCount + `,
+    s.active_generation_id IS NOT NULL
 FROM sessions s
 JOIN session_metrics m ON s.session_id = m.session_id
 JOIN projects p ON s.project_hash = p.project_hash
@@ -358,6 +365,7 @@ func sqlSessionDetailByIDQuery(latestAttemptCounts bool) string {
     s.indexed_at,
     s.thinking_level, s.thinking_level_raw, s.thinking_level_history,
     ` + conversationTurnCount + `,
+    s.active_generation_id IS NOT NULL,
     h.git_remote, s.pushed_at, COALESCE(p.canonical_cwd, '')
 FROM sessions s
 JOIN session_metrics m ON s.session_id = m.session_id
@@ -373,6 +381,12 @@ type ChildSessionRow struct {
 	StartMs         int64
 	ProjectName     string
 	CanonicalRemote string // "" when the project has no recorded git remote
+}
+
+// Viewable reports whether the session has indexed entries or an active
+// managed generation that can be opened and served.
+func (r SessionRow) Viewable() bool {
+	return r.IndexedAt != nil || r.HasActiveGeneration
 }
 
 // ---------------------------------------------------------------------------
@@ -1468,18 +1482,18 @@ func scanSessionDetailRow(stmt *sqlite.Stmt) SessionDetailRow {
 	row := SessionDetailRow{
 		SessionRow: scanSessionRow(stmt),
 	}
-	// Column 38: h.git_remote (nullable)
-	if stmt.ColumnType(38) != sqlite.TypeNull {
-		v := stmt.ColumnText(38)
+	// Column 39: h.git_remote (nullable)
+	if stmt.ColumnType(39) != sqlite.TypeNull {
+		v := stmt.ColumnText(39)
 		row.GitRemote = &v
 	}
-	// Column 39: s.pushed_at (nullable)
-	if stmt.ColumnType(39) != sqlite.TypeNull {
-		v := stmt.ColumnInt64(39)
+	// Column 40: s.pushed_at (nullable)
+	if stmt.ColumnType(40) != sqlite.TypeNull {
+		v := stmt.ColumnInt64(40)
 		row.PushedAt = &v
 	}
-	// Column 40: p.canonical_cwd (V23+: was project_path)
-	row.ProjectPath = stmt.ColumnText(40)
+	// Column 41: p.canonical_cwd (V23+: was project_path)
+	row.ProjectPath = stmt.ColumnText(41)
 	return row
 }
 
@@ -1606,6 +1620,9 @@ func scanSessionRow(stmt *sqlite.Stmt) SessionRow {
 			row.ThinkingLevelHistory = nil
 		}
 	}
+
+	// Column 38: s.active_generation_id IS NOT NULL
+	row.HasActiveGeneration = stmt.ColumnInt(38) == 1
 
 	return row
 }

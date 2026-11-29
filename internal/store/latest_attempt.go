@@ -60,16 +60,38 @@ func latestAttemptSettledSQL(alias string) string {
     )`
 }
 
+// incompleteActiveSettledSQL builds the settle fragment for an incomplete_new
+// active generation: it has settled when its pair, producer revision, and
+// active generation adapter revision all match the current facts.
+func incompleteActiveSettledSQL(alias string) string {
+	return alias + `.active_generation_id IS NOT NULL
+    AND ` + alias + `.incomplete_artifact_hash IS NOT NULL
+    AND ` + alias + `.incomplete_artifact_hash = ` + alias + `.artifact_hash
+    AND ` + alias + `.incomplete_indexer_version IS NOT NULL
+    AND ` + alias + `.incomplete_indexer_version >= ?
+    AND EXISTS (
+        SELECT 1 FROM session_generations g
+        WHERE g.session_id = ` + alias + `.session_id
+          AND g.generation_id = ` + alias + `.active_generation_id
+          AND g.completeness = 'incomplete_new'
+          AND g.adapter_version IS NOT NULL
+          AND g.adapter_version >= ?
+    )`
+}
+
 // latestAttemptSettleFragment returns the bare settle fragment for one
-// harness alias and the arguments it binds (the producer target, then the
-// adapter target), or ok=false when the harness's targets cannot express a
-// settle decision. A target that cannot settle must never hide work: the caller
-// keeps listing the session, which is the pre-latest-attempt behavior.
+// harness alias and the arguments it binds (covering both a settled latest
+// attempt and a settled incomplete_new active generation), or ok=false when
+// the harness's targets cannot express a settle decision. A caller that cannot
+// settle must never hide work: the caller keeps listing the session, which is
+// the pre-latest-attempt behavior.
 func latestAttemptSettleFragment(alias string, target ingest.HarvesterVersions) (string, []any, bool) {
 	if target.IndexerVersion < 1 || target.AdapterVersion < 1 {
 		return "", nil, false
 	}
-	return latestAttemptSettledSQL(alias), []any{target.IndexerVersion, target.AdapterVersion}, true
+	fragment := "((" + latestAttemptSettledSQL(alias) + ") OR (" + incompleteActiveSettledSQL(alias) + "))"
+	args := []any{target.IndexerVersion, target.AdapterVersion, target.IndexerVersion, target.AdapterVersion}
+	return fragment, args, true
 }
 
 // latestAttemptSettledClause returns the settle NOT clause for one harness

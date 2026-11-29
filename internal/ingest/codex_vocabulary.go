@@ -42,6 +42,7 @@ var codexVocabulary = recordKindAdapterVocabulary{
 				recordKindLiteral(codexEventSubAgentActivity, indexformat.OutcomeControl),
 				recordKindLiteral(codexEventPatchApplyEnd, indexformat.OutcomeControl),
 				recordKindLiteral(codexEventThreadSettingsApplied, indexformat.OutcomeControl),
+				recordKindLiteral(codexEventContextCompacted, indexformat.OutcomeIgnored),
 				recordKindLiteral(codexEventWebSearchEnd, indexformat.OutcomeControl),
 			},
 			Production: func() recordKindProductionSet {
@@ -152,6 +153,7 @@ var codexVocabulary = recordKindAdapterVocabulary{
 				recordKindLiteral(codexEventSubAgentActivity, indexformat.OutcomeControl),
 				recordKindLiteral(codexEventPatchApplyEnd, indexformat.OutcomeControl),
 				recordKindLiteral(codexEventThreadSettingsApplied, indexformat.OutcomeControl),
+				recordKindLiteral(codexEventContextCompacted, indexformat.OutcomeIgnored),
 				recordKindLiteral(codexEventWebSearchEnd, indexformat.OutcomeControl),
 			},
 			Production: func() recordKindProductionSet {

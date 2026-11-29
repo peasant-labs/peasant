@@ -1,65 +1,163 @@
-package store_test
+package store
 
 import (
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/peasant-labs/peasant/internal/indexformat"
+	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
+	"github.com/peasant-labs/schema"
 )
 
-// TestMigrationV84Applies verifies that migration v84 adds the nullable
-// repository column to both commit projections and nothing else. Absent or
-// empty means the commit belongs to the session's own git_remote, which is
-// every existing row's state, so the migration writes no row and needs no
-// backfill.
-func TestMigrationV84Applies(t *testing.T) {
-	t.Parallel()
-	s := openTestStore(t)
-	conn := takeConn(t, s.PoolForTest())
-	defer s.PoolForTest().Put(conn)
-
-	for _, table := range []string{"session_commits", "session_generation_commits"} {
-		column := queryInt(t, conn, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name='repository' AND type='TEXT' AND "notnull"=0 AND dflt_value IS NULL AND pk=0`, table)
-		if column != 1 {
-			t.Errorf("%s has no nullable TEXT repository column without a default", table)
-		}
-	}
-
-	// The column adds no index: a session's commits are read by session_id,
-	// which the existing primary key and indexes already serve.
-	indexCount := queryInt(t, conn, `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name LIKE '%repository%'`)
-	if indexCount != 0 {
-		t.Errorf("migration v84 created %d repository indexes, want none", indexCount)
-	}
-
-	uv := queryInt(t, conn, `PRAGMA user_version`)
-	if uv < 84 {
-		t.Errorf("user_version: expected >= 84, got %d", uv)
-	}
-
-	// An existing-shape row reads back with an empty repository.
-	if err := sqlitex.ExecuteTransient(conn, `INSERT INTO projects(project_hash, canonical_cwd) VALUES ('v84-project', '/synthetic/v84')`, nil); err != nil {
-		t.Fatalf("insert project sentinel: %v", err)
-	}
-	if err := sqlitex.ExecuteTransient(conn, `INSERT INTO host_slugs(opaque_id, host_slug) VALUES ('v84-host', 'v84-host')`, nil); err != nil {
-		t.Fatalf("insert host slug sentinel: %v", err)
-	}
-	if err := sqlitex.ExecuteTransient(conn, `INSERT INTO sessions(session_id, model_harness, model_id, opaque_host_id, project_hash, start_ms, end_ms, ingested_ms, source_path, source_format, schema_version)
-VALUES ('v84-commits', 'claude-code', 'm', 'v84-host', 'v84-project', 1, 2, 3, '/s.jsonl', 'jsonl', 11)`, nil); err != nil {
-		t.Fatalf("insert session sentinel: %v", err)
-	}
-	if err := sqlitex.ExecuteTransient(conn, `INSERT INTO session_commits(session_id, commit_hash, message) VALUES ('v84-commits', 'v84hash', 'subject')`, nil); err != nil {
-		t.Fatalf("insert commit sentinel: %v", err)
-	}
-	err := sqlitex.ExecuteTransient(conn, `SELECT commit_hash, COALESCE(repository, '') FROM session_commits WHERE session_id = 'v84-commits'`, &sqlitex.ExecOptions{
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			if stmt.ColumnText(0) != "v84hash" || stmt.ColumnText(1) != "" {
-				t.Errorf("legacy row reads back hash %q repository %q, want v84hash and empty", stmt.ColumnText(0), stmt.ColumnText(1))
-			}
-			return nil
-		},
-	})
+func TestMigrationV84IncompleteSettleColumns(t *testing.T) {
+	ctx := t.Context()
+	root := filepath.Join(t.TempDir(), "artifacts")
+	artifacts, err := NewOSGenerationArtifactStore(root)
 	if err != nil {
-		t.Fatalf("read commit sentinel: %v", err)
+		t.Fatal(err)
+	}
+	locks, err := NewFileSessionLocker(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(t.TempDir(), "v84.db")
+	db, err := Open(dbPath, WithIndexFormats(V2IndexFormat()), WithGenerationArtifacts(artifacts, locks))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer db.Close()
+
+	sid := "84848484-8484-4848-8484-848484848401"
+	projectHash := strings.Repeat("a", 64)
+	artifactHash := strings.Repeat("b", 64)
+	parsedID, err := schema.NewSessionID(sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsedProject, err := schema.NewProjectHash(projectHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingested := int64(2500)
+	if err := db.InsertSessions(ctx, []ingest.StoreEntry{{
+		Metadata: &ingest.UnifiedMetadata{
+			SessionID:     parsedID,
+			ModelHarness:  ingest.HarnessOpenCode,
+			Model:         "synthetic-model",
+			HostSlug:      "fixture-host",
+			SchemaVersion: ingest.CurrentSchemaVersion,
+			Timestamp:     ingest.TimestampInfo{Start: 1000, End: 2000, Ingested: &ingested},
+			Project:       ingest.ProjectInfo{Name: "repo", Hash: parsedProject, FilePath: "/tmp/repo"},
+			Source:        ingest.SourceInfo{Format: ingest.SourceFormatJSON, FilePath: "/tmp/opencode.db"},
+		},
+	}}); err != nil {
+		t.Fatalf("insert session: %v", err)
+	}
+
+	conn, err := db.Pool().Take(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlitex.ExecuteTransient(conn, `UPDATE sessions SET artifact_hash = ? WHERE session_id = ?`, &sqlitex.ExecOptions{Args: []any{artifactHash, sid}}); err != nil {
+		db.Pool().Put(conn)
+		t.Fatal(err)
+	}
+	// CHECK constraints reject malformed hash and non-positive producer revision.
+	if err := sqlitex.ExecuteTransient(conn, `UPDATE sessions SET incomplete_artifact_hash = 'bad' WHERE session_id = ?`, &sqlitex.ExecOptions{Args: []any{sid}}); err == nil {
+		db.Pool().Put(conn)
+		t.Fatal("expected CHECK failure for malformed incomplete_artifact_hash")
+	}
+	if err := sqlitex.ExecuteTransient(conn, `UPDATE sessions SET incomplete_indexer_version = 0 WHERE session_id = ?`, &sqlitex.ExecOptions{Args: []any{sid}}); err == nil {
+		db.Pool().Put(conn)
+		t.Fatal("expected CHECK failure for non-positive incomplete_indexer_version")
+	}
+	db.Pool().Put(conn)
+
+	// Activating incomplete_new records settle columns while leaving index_version=0 and indexed_at=NULL.
+	gen1, blobs1 := buildIncompleteGeneration(t, parsedID, "gen-v84-incomplete", "prefix", "in", "out")
+	adapterVer := 6
+	gen1.Generation.Metadata.AdapterVersion = &adapterVer
+	if _, err := db.ActivateGeneration(ctx, GenerationActivation{
+		Generation:     gen1,
+		Blobs:          blobs1,
+		IndexerVersion: 22,
+		IndexedAtMs:    1000,
+	}); err != nil {
+		t.Fatalf("activate incomplete_new: %v", err)
+	}
+	state1, err := db.ReadIndexState(ctx, ingest.SessionID(sid))
+	if err != nil || state1 == nil {
+		t.Fatalf("ReadIndexState after incomplete_new: %v", err)
+	}
+	if state1.IndexerVersion != 0 || state1.IndexedAt != nil {
+		t.Fatalf("incomplete_new stamped index_version=%d indexed_at=%v, want 0 and nil", state1.IndexerVersion, state1.IndexedAt)
+	}
+	if state1.IncompleteArtifactHash == nil || *state1.IncompleteArtifactHash != artifactHash {
+		t.Fatalf("IncompleteArtifactHash = %v, want %q", state1.IncompleteArtifactHash, artifactHash)
+	}
+	if state1.IncompleteIndexerVersion == nil || *state1.IncompleteIndexerVersion != 22 {
+		t.Fatalf("IncompleteIndexerVersion = %v, want 22", state1.IncompleteIndexerVersion)
+	}
+
+	// Activating complete clears incomplete settle columns.
+	gen2, blobs2 := buildIncompleteGeneration(t, parsedID, "gen-v84-complete", "full", "in", "out")
+	gen2.Generation.Completeness = indexformat.GenerationCompletenessComplete
+	gen2.Generation.Metadata.AdapterVersion = &adapterVer
+	subCount := int64(1)
+	gen2.Generation.Metadata.Stats.InputSubmissionCount = &subCount
+	if _, err := db.ActivateGeneration(ctx, GenerationActivation{
+		Generation:     gen2,
+		Blobs:          blobs2,
+		IndexerVersion: 22,
+		IndexedAtMs:    2000,
+	}); err != nil {
+		t.Fatalf("activate complete: %v", err)
+	}
+	state2, err := db.ReadIndexState(ctx, ingest.SessionID(sid))
+	if err != nil || state2 == nil {
+		t.Fatalf("ReadIndexState after complete: %v", err)
+	}
+	if state2.IncompleteArtifactHash != nil || state2.IncompleteIndexerVersion != nil {
+		t.Fatalf("complete generation left incomplete settle columns: hash=%v version=%v", state2.IncompleteArtifactHash, state2.IncompleteIndexerVersion)
+	}
+}
+
+// TestMigrationV84UpgradeFromV78 proves an older V78 store upgrades cleanly
+// through V84, with V84 adding the incomplete settle columns and CHECK
+// constraints.
+func TestMigrationV84UpgradeFromV78(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "v78.db")
+	conn, err := sqlite.OpenConn(dbPath, sqlite.OpenReadWrite, sqlite.OpenCreate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close db: %v", err)
+		}
+	}()
+
+	if err := migrateFrozenSchema(t, conn, 78); err != nil {
+		t.Fatalf("seed V78 schema: %v", err)
+	}
+	preCols := v83Columns(t, conn, "sessions")
+	if slices.Contains(preCols, "incomplete_artifact_hash") || slices.Contains(preCols, "incomplete_indexer_version") {
+		t.Fatalf("V78 sessions unexpectedly contains V84 columns: %v", preCols)
+	}
+
+	if err := migrateFrozenSchema(t, conn, CurrentSchemaVersion()); err != nil {
+		t.Fatalf("upgrade V78 store through V84: %v", err)
+	}
+	if got := v83UserVersion(t, conn); got != CurrentSchemaVersion() {
+		t.Fatalf("upgraded user_version = %d, want %d", got, CurrentSchemaVersion())
+	}
+	postCols := v83Columns(t, conn, "sessions")
+	if !slices.Contains(postCols, "incomplete_artifact_hash") || !slices.Contains(postCols, "incomplete_indexer_version") {
+		t.Fatalf("upgraded sessions missing V84 columns: %v", postCols)
 	}
 }

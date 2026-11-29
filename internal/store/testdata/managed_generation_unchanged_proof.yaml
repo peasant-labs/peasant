@@ -72,6 +72,8 @@ readColumns:
   - sessions.active_generation_id
   - sessions.artifact_hash
   - sessions.cwd_provenance_kind
+  - sessions.incomplete_artifact_hash
+  - sessions.incomplete_indexer_version
   - sessions.index_format_version
   - sessions.index_version
   - sessions.indexed_at

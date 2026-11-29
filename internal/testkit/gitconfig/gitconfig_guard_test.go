@@ -69,7 +69,7 @@ func scanGitIsolation(root string) (gitIsolationReport, error) {
 				return nil
 			}
 			name := d.Name()
-			if name == testdataDirName || name == "node_modules" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+			if name == testdataDirName || name == "node_modules" || testutil.GoToolIgnoresDir(name) {
 				return filepath.SkipDir
 			}
 			if _, statErr := os.Stat(filepath.Join(p, "go.mod")); statErr == nil {

@@ -88,8 +88,8 @@ func loadMigrationV82Cases(t *testing.T) []migrationV82Case {
 }
 
 func TestMigrationV82AddsTheMappingSetColumn(t *testing.T) {
-	if store.MappingSetSchemaVersionForTest != 82 || store.CurrentSchemaVersion() != 84 {
-		t.Fatalf("the mapping-set migration is %d and the head is %d; this test pins them at 82 and 84", store.MappingSetSchemaVersionForTest, store.CurrentSchemaVersion())
+	if store.MappingSetSchemaVersionForTest != 82 || store.CurrentSchemaVersion() != 85 {
+		t.Fatalf("the mapping-set migration is %d and the head is %d; this test pins them at 82 and 85", store.MappingSetSchemaVersionForTest, store.CurrentSchemaVersion())
 	}
 	for _, c := range loadMigrationV82Cases(t) {
 		t.Run(c.Name, func(t *testing.T) {
@@ -111,8 +111,8 @@ func TestMigrationV82AddsTheMappingSetColumn(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if plan.From != 81 || plan.To != 84 || len(plan.Steps) != 3 {
-					t.Fatalf("plan = %+v, want the mapping-set step, the owner step, then the commit-repository step from 81 to 84", plan)
+				if plan.From != 81 || plan.To != 85 || len(plan.Steps) != 4 {
+					t.Fatalf("plan = %+v, want the mapping-set, owner, incomplete-settle, and commit-repository steps from 81 to 85", plan)
 				}
 				step := plan.Steps[0]
 				quick := step.Cost == store.UpgradeCostQuick && !plan.HasLongStep()
@@ -285,6 +285,8 @@ func runV82CorpusPredecessor(t *testing.T) {
 			v82Exec(t, conn, `DROP TABLE IF EXISTS owner_claims`)
 			v82Exec(t, conn, `DROP TABLE IF EXISTS local_owner`)
 			v82Exec(t, conn, `ALTER TABLE sessions DROP COLUMN owner_claim_id`)
+			v82Exec(t, conn, `ALTER TABLE sessions DROP COLUMN incomplete_artifact_hash`)
+			v82Exec(t, conn, `ALTER TABLE sessions DROP COLUMN incomplete_indexer_version`)
 			v82Exec(t, conn, `ALTER TABLE annotations DROP COLUMN owner_claim_id`)
 			v82Exec(t, conn, `PRAGMA user_version = 81`)
 			if err := conn.Close(); err != nil {

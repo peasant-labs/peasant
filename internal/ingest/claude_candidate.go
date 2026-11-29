@@ -464,6 +464,10 @@ func claudeCarrierBlock(recordKey string, entry schema.SessionEntry, hasToolResu
 	block.ObservedModel = observedModel
 	block.Extra = extra
 	block.RawByteLength = entry.RawByteLength
+	if entry.Provenance != nil {
+		prov := *entry.Provenance
+		block.Provenance = &prov
+	}
 	claudeAssignContent(&block, entry)
 	if err := claudeAssignSubmission(&block, entry, !hasToolResultContent); err != nil {
 		return ClassifiedBlock{}, err

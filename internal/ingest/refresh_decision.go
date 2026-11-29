@@ -374,8 +374,12 @@ func (p *Pipeline) adapterDeclaresChangeScope(harness Harness) bool {
 // adapter declares. Every site that decides an adapter refresh calls it, so
 // none can leave the declaration at its zero value.
 func (p *Pipeline) withAdapterEvidence(in refreshEvidence, harness Harness, version int, present bool) refreshEvidence {
+	return p.withAdapterEvidenceForTarget(in, harness, version, present, p.versionTargets()[harness].AdapterVersion)
+}
+
+func (p *Pipeline) withAdapterEvidenceForTarget(in refreshEvidence, harness Harness, version int, present bool, adapterTarget int) refreshEvidence {
 	in.AdapterVersion = version
-	in.AdapterTarget = p.versionTargets()[harness].AdapterVersion
+	in.AdapterTarget = adapterTarget
 	in.AdapterStampPresent = present
 	in.AdapterCanExtract = p.adapterSupportsStoredExtraction(harness)
 	in.AdapterUndeclared = !p.adapterDeclaresChangeScope(harness)
@@ -468,9 +472,11 @@ func openCodeRepresentationUpgraded(session DiscoveredSession, loc SessionLocati
 
 // refreshEvidenceForLocation fills the facts held by the stored row itself.
 func (p *Pipeline) refreshEvidenceForLocation(session DiscoveredSession, loc SessionLocation, metadata *UnifiedMetadata) refreshEvidence {
-	target := p.versionTargets()[session.Harness]
+	storedSession := session
+	storedSession.TranscriptOrigin = loc.TranscriptOrigin
+	target := p.sessionVersionTarget(storedSession)
 	version, present := storedAdapterEvidence(loc, true, metadata)
-	return p.withAdapterEvidence(refreshEvidence{
+	return p.withAdapterEvidenceForTarget(refreshEvidence{
 		StoredRow:             loc.IngestedMs != nil,
 		Forced:                p.config.Force,
 		MetadataSchemaOld:     metadataNeedsNativeRefresh(loc.SchemaVersion),
@@ -481,7 +487,7 @@ func (p *Pipeline) refreshEvidenceForLocation(session DiscoveredSession, loc Ses
 		IndexerTarget:     target.IndexerVersion,
 		IndexProofPresent: loc.IndexedInputHash != nil,
 		PermanentRefusal:  permanentCaptureRefusal(loc.ContentFailureCode),
-	}, session.Harness, version, present)
+	}, session.Harness, version, present, target.AdapterVersion)
 }
 
 // storedMetadataForDecision reads the saved metadata half of the pair without
@@ -645,7 +651,7 @@ func (p *Pipeline) refreshDecisionForIndexState(state *SessionIndexState, target
 		ContentPending: state.ContentStatus != ContentCaptureComplete &&
 			p.certifiesContent(state.Harness) && !permanentRefusalIsSettled(state, target),
 		PublicationUnbound:   state.PublicationCaptureRevision > 0 && !state.PublicationBound && bindsPublication,
-		LatestAttemptSettled: !p.config.Reindex && latestAttemptPreviewSettles(state, target),
+		LatestAttemptSettled: !p.config.Reindex && (latestAttemptPreviewSettles(state, target) || incompleteActivePreviewSettles(state, target)),
 	}
 	return decideRefresh(in)
 }

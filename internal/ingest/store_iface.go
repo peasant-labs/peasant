@@ -465,15 +465,16 @@ type IndexCoverageReader interface {
 // commits the producer and timestamp in the same atomic write.
 type SessionEntryWrite struct {
 	// CaptureRevision binds this index write to the captured publication metadata.
-	CaptureRevision    int64
-	Mode               SessionEntryWriteMode
-	RequireFullContent bool
-	ContentCapture     SessionContentCaptureWrite
-	SessionID          SessionID
-	Result             indexformat.Result
-	IndexVersion       int
-	IndexerVersion     int
-	IndexedAtMs        int64
+	CaptureRevision          int64
+	Mode                     SessionEntryWriteMode
+	RequireFullContent       bool
+	ContentCapture           SessionContentCaptureWrite
+	SessionID                SessionID
+	Result                   indexformat.Result
+	IndexVersion             int
+	IndexerVersion           int
+	IncompleteIndexerVersion int
+	IndexedAtMs              int64
 	// ExpectedState is the SQL snapshot captured before parsing. A nil value
 	// selects an unproven legacy write, which cannot retain an input proof.
 	ExpectedState *SessionIndexState
@@ -544,6 +545,21 @@ type SessionIndexState struct {
 	// latest attempt's generation row, or nil when no attempt
 	// exists or the row carries none.
 	LatestAttemptAdapterVersion *int
+	// IncompleteArtifactHash is the pair identity recorded when an
+	// incomplete_new generation became the active authority, or nil when none
+	// is settled.
+	IncompleteArtifactHash *string
+	// IncompleteIndexerVersion is the producer revision recorded when an
+	// incomplete_new generation became the active authority, or nil when none
+	// is settled.
+	IncompleteIndexerVersion *int
+	// ActiveGenerationCompleteness is the completeness of the active
+	// generation row, or empty when no active generation exists.
+	ActiveGenerationCompleteness indexformat.GenerationCompleteness
+	// ActiveGenerationAdapterVersion is the adapter revision recorded on the
+	// active generation row, or nil when no active generation exists or the
+	// row carries none.
+	ActiveGenerationAdapterVersion *int
 }
 
 // Completed reports whether this snapshot is a finished index, the only stored

@@ -1,0 +1,12 @@
+cases:
+  - name: running-last-assistant-unsettled
+    session_id: ses_3cd91f52effeXd3QAJ54jR101
+    settled_user_text: running session settled user prompt
+    settled_assistant_text: running session settled assistant reply
+    running_tool_name: bash
+    running_tool_input: '{"command":"sleep 10"}'
+    settled_tool_output: done
+    want_first_status: incomplete
+    want_first_format: preview_only
+    want_settled_status: complete
+    want_settled_format: full

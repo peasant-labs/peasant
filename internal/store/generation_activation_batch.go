@@ -80,6 +80,7 @@ func (s *Store) ActivateGenerationBatch(ctx context.Context, activations []Gener
 			continue
 		}
 		if a.Generation.Generation.Completeness == indexformat.GenerationCompletenessIncompleteNew {
+			a.incompleteIndexerVersion = a.IndexerVersion
 			a.IndexerVersion, a.IndexedAtMs, a.IndexedInputHash = 0, 0, nil
 		}
 		if a.Prepared == nil || !a.Prepared.claim(sid, id) {
@@ -169,7 +170,8 @@ func generationActivationWrite(a GenerationActivation) ingest.SessionEntryWrite 
 	return ingest.SessionEntryWrite{
 		SessionID: v2.Generation.Metadata.SessionID, Result: v2, IndexVersion: 2, Mode: mode,
 		RequireFullContent: captureRequiresFullContent(a.ContentCapture), ContentCapture: a.ContentCapture,
-		IndexerVersion: a.IndexerVersion, IndexedAtMs: a.IndexedAtMs, ExpectedState: a.ExpectedState,
+		IndexerVersion: a.IndexerVersion, IncompleteIndexerVersion: a.incompleteIndexerVersion,
+		IndexedAtMs: a.IndexedAtMs, ExpectedState: a.ExpectedState,
 		CaptureRevision: a.CaptureRevision, IndexedInputHash: a.IndexedInputHash,
 		ArtifactIdentity: a.ArtifactIdentity, PublicationCapture: a.Capture,
 	}

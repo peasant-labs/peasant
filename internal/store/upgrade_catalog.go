@@ -163,7 +163,8 @@ var upgradeStepCatalog = map[int]upgradeCatalogEntry{
 	81:                     {stampEffect: StampEffectNone, title: "separate source diagnostic lanes", cost: UpgradeCostScalesWithRows},
 	82:                     {stampEffect: StampEffectNone, title: "let a generation reference another generation's parsed rows", cost: UpgradeCostQuick},
 	83:                     {stampEffect: StampEffectNone, title: "add the local owner and the append-only claim log", cost: UpgradeCostQuick},
-	84:                     {stampEffect: StampEffectNone, title: "record the repository a session commit belongs to", cost: UpgradeCostQuick},
+	84:                     {stampEffect: StampEffectNone, title: "record incomplete active generation settle state", cost: UpgradeCostQuick},
+	85:                     {stampEffect: StampEffectNone, title: "record the repository a session commit belongs to", cost: UpgradeCostQuick},
 }
 
 // upgradeRecountCatalogEntry describes one recount a migration can leave

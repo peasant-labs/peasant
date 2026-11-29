@@ -24,6 +24,7 @@ const (
 	codexEventPatchApplyEnd         = "patch_apply_end"
 	codexEventThreadSettingsApplied = "thread_settings_applied"
 	codexEventWebSearchEnd          = "web_search_end"
+	codexEventContextCompacted      = "context_compacted"
 )
 
 // codexRolloutControlKinds and codexEventControlKinds are the one census of the
@@ -113,6 +114,17 @@ func codexControlPayload(kind string, raw json.RawMessage) *string {
 		return nil
 	}
 	delete(payload, "type")
+	if kind == CodexTypeCompacted {
+		if historyRaw, ok := payload["replacement_history"]; ok {
+			if count, present, malformed := codexArrayState(historyRaw); present && !malformed {
+				if encodedCount, err := json.Marshal(count); err == nil {
+					payload["kept_message_count"] = encodedCount
+				}
+			}
+		}
+		delete(payload, "replacement_history")
+		delete(payload, "replacement_history_metadata")
+	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		return nil

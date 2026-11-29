@@ -566,3 +566,35 @@ func TestResolveStoredTargetsIgnoresSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionSummariesIncludesIncompleteNew(t *testing.T) {
+	ctx := t.Context()
+	previewID := "45454545-4545-4545-4545-454545454559"
+	projectHash := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+	root := filepath.Join(t.TempDir(), "artifacts")
+	artifacts, err := store.NewOSGenerationArtifactStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locks, err := store.NewFileSessionLocker(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := storetest.OpenWith(t, store.WithIndexFormats(store.V2IndexFormat()), store.WithGenerationArtifacts(artifacts, locks))
+	entry := makeStoreEntry(t, previewID, projectHash, "github.com-example", defaults.HarnessOpenCode, 1705276800000, 1000, 500, "preview-project", 10, 5, 60000)
+	if err := db.InsertSessions(ctx, []ingest.StoreEntry{entry}); err != nil {
+		t.Fatalf("seed session: %v", err)
+	}
+	activateMountedCandidate(t, db, schema.SessionID(previewID), "gen-preview-summary", "incomplete_new",
+		[]string{"settled prefix prose"})
+
+	provider := api.NewStoreDataProvider(db, sessionvisibility.New(config.SelectionConfig{Mode: config.SelectionModeAll}))
+	summaries, err := provider.SessionSummaries(ctx)
+	if err != nil {
+		t.Fatalf("SessionSummaries: %v", err)
+	}
+	if len(summaries) != 1 || summaries[0].ID != previewID {
+		t.Fatalf("SessionSummaries = %+v, want [%s]", summaries, previewID)
+	}
+}

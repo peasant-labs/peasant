@@ -18,9 +18,9 @@ type HarvesterVersions struct {
 // 1 is the relational representation, not that parser revision.
 var HarvesterVersionRegistry = map[Harness]HarvesterVersions{
 	HarnessPi:         {AdapterVersion: 4, IndexerVersion: 18, IndexVersion: 1},
-	HarnessClaudeCode: {AdapterVersion: 6, IndexerVersion: 26, IndexVersion: 1},
+	HarnessClaudeCode: {AdapterVersion: 6, IndexerVersion: 28, IndexVersion: 1},
 	HarnessOpenCode:   {AdapterVersion: 6, IndexerVersion: 21, IndexVersion: 1},
-	HarnessCodex:      {AdapterVersion: 4, IndexerVersion: 19, IndexVersion: 1},
+	HarnessCodex:      {AdapterVersion: 4, IndexerVersion: 23, IndexVersion: 1},
 	HarnessCursor:     {AdapterVersion: 2, IndexerVersion: 19, IndexVersion: 1},
 	HarnessStrike:     {AdapterVersion: 4, IndexerVersion: 18, IndexVersion: 1},
 }
@@ -33,8 +33,8 @@ var HarvesterVersionRegistry = map[Harness]HarvesterVersions{
 // baseline, so the managed-generation path is never advertised before its writer and reader
 // exist. When a harness is absent from the baseline it is also absent here.
 var GenerationRepairTargets = map[Harness]HarvesterVersions{
-	HarnessClaudeCode: {AdapterVersion: 6, IndexerVersion: 27, IndexVersion: 2},
-	HarnessCodex:      {AdapterVersion: 5, IndexerVersion: 22, IndexVersion: 2},
+	HarnessClaudeCode: {AdapterVersion: 6, IndexerVersion: 29, IndexVersion: 2},
+	HarnessCodex:      {AdapterVersion: 5, IndexerVersion: 24, IndexVersion: 2},
 	HarnessOpenCode:   {AdapterVersion: 7, IndexerVersion: 22, IndexVersion: 2},
 }
 
@@ -46,10 +46,19 @@ var GenerationRepairTargets = map[Harness]HarvesterVersions{
 // instead of failing the managed-generation lane. A harness without a declared native
 // target is always served by its stored path.
 func generationTargetApplicable(session DiscoveredSession) bool {
-	if session.Harness != HarnessOpenCode {
-		return true
+	origin, limited := GenerationTargetOrigin(session.Harness)
+	return !limited || session.TranscriptOrigin == origin
+}
+
+// GenerationTargetOrigin reports the stored transcript origin that a harness's
+// managed-generation target is limited to. limited is false when the target
+// applies to every origin. A session of any other origin keeps the baseline
+// target. The store's stale-index selection reads the same rule.
+func GenerationTargetOrigin(harness Harness) (origin TranscriptOrigin, limited bool) {
+	if harness == HarnessOpenCode {
+		return TranscriptOriginOpenCodeCurrentSQLite, true
 	}
-	return session.TranscriptOrigin == TranscriptOriginOpenCodeCurrentSQLite
+	return TranscriptOriginFile, false
 }
 
 // GenerationTargets overlays the managed-generation targets on a baseline

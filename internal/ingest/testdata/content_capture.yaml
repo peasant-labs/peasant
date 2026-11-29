@@ -81,6 +81,7 @@ required_names:
   - codex-control-patch-apply-end
   - codex-control-thread-settings-applied
   - codex-control-compacted
+  - codex-control-compacted-replacement-history
   - codex-control-web-search-end
   - codex-control-web-search-end-oversized-preview
   - codex-control-world-state-malformed
@@ -354,6 +355,17 @@ cases:
     want_extra_keys: [summary]
     want_extra_members:
       summary: synthetic summary
+  - name: codex-control-compacted-replacement-history
+    harness: codex
+    control: true
+    source: '{"type":"compacted","payload":{"message":"","replacement_history":[{"type":"message","role":"user","content":[{"type":"input_text","text":"earlier"}]},{"type":"compaction","encrypted_content":"gAAAAABsecret"}],"replacement_history_metadata":[{"model":"gpt-5"},{"model":"gpt-5"}]}}'
+    want_part_type: compacted
+    want_role: system
+    want_preview: "Context compacted"
+    want_extra_keys: [kept_message_count, message]
+    want_extra_members:
+      kept_message_count: "2"
+    want_extra_absent: [replacement_history, replacement_history_metadata]
   - name: codex-control-web-search-end
     harness: codex
     control: true

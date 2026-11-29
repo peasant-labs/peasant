@@ -54,6 +54,10 @@ func TestScopedStatementsQueryPlans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	managedIndexSQL, managedIndexArgs, err := buildListStaleIndexSessionsQuery(ingest.GenerationTargets(ingest.HarvesterVersionRegistry), narrow)
+	if err != nil {
+		t.Fatal(err)
+	}
 	repairSQL, repairArgs, err := buildListSessionsNeedingRepairQuery(targets, narrow)
 	if err != nil {
 		t.Fatal(err)
@@ -97,6 +101,7 @@ func TestScopedStatementsQueryPlans(t *testing.T) {
 		},
 		{name: "stale_adapter", sql: adapterSQL, args: adapterArgs},
 		{name: "stale_index", sql: indexSQL, args: indexArgs},
+		{name: "stale_index_managed", sql: managedIndexSQL, args: managedIndexArgs},
 		{name: "repair", sql: repairSQL, args: repairArgs},
 		{name: "content_incomplete", sql: contentSQL, args: contentArgs},
 		{

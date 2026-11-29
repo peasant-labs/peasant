@@ -1170,7 +1170,13 @@ CREATE TABLE sessions (
     latest_attempt_stats_json IS NULL OR json_valid(latest_attempt_stats_json)
 ), parent_state TEXT NOT NULL DEFAULT 'root'
   CHECK (parent_state IN ('root','resolved','unresolved')), resolved_parent_id TEXT
-  CHECK ((parent_state = 'resolved') = (resolved_parent_id IS NOT NULL)), owner_claim_id TEXT) STRICT;
+  CHECK ((parent_state = 'resolved') = (resolved_parent_id IS NOT NULL)), owner_claim_id TEXT, incomplete_artifact_hash TEXT CHECK (
+    incomplete_artifact_hash IS NULL OR (
+        length(incomplete_artifact_hash) = 64 AND incomplete_artifact_hash NOT GLOB '*[^0-9a-f]*'
+    )
+), incomplete_indexer_version INTEGER CHECK (
+    incomplete_indexer_version IS NULL OR incomplete_indexer_version > 0
+)) STRICT;
 
 CREATE TABLE store_state (
   id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -2112,7 +2118,8 @@ AFTER UPDATE OF parent_id, model_harness, model_id, opaque_host_id,
   thinking_level_history, latest_attempt_generation_id,
   latest_attempt_artifact_hash, latest_attempt_indexer_version,
   latest_attempt_failure_code, latest_attempt_failure_message,
-  latest_attempt_captured_at_ms, latest_attempt_stats_json, owner_claim_id ON sessions
+  latest_attempt_captured_at_ms, latest_attempt_stats_json, owner_claim_id,
+  incomplete_artifact_hash, incomplete_indexer_version ON sessions
 BEGIN
   UPDATE sessions
    SET parent_state = CASE
@@ -2372,4 +2379,4 @@ DELETE FROM "session_search_fts_data";
 INSERT INTO "session_search_fts_data" ("id", "block") VALUES (1, X'000000000000');
 INSERT INTO "session_search_fts_data" ("id", "block") VALUES (10, X'00000000000000');
 
-PRAGMA user_version = 84;
+PRAGMA user_version = 85;

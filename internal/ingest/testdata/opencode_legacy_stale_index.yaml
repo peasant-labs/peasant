@@ -1,0 +1,110 @@
+# Each case seeds one legacy v1 OpenCode session, runs an initial harvest,
+# applies optional store/source updates, and measures managed-tree reads,
+# native captures, parses, and stale-index selection on subsequent harvests.
+cases:
+  - name: managed-unmigrated-settles
+    store_mode: managed
+    migration_mode: none
+    migrate_before: none
+    clock_offset_ms: 0
+    set_index_version_after_h1: 0
+    h2:
+      stale_before: false
+      transcript_reads: 0
+      meta_reads: 2
+      parses: 0
+      indexed: 0
+      native_captures: 1
+      stale_after: false
+      index_version: 21
+      transcript_origin: 1
+
+  - name: managed-control-only-settles
+    store_mode: managed
+    migration_mode: control_only
+    migrate_before: h1
+    clock_offset_ms: 0
+    set_index_version_after_h1: 0
+    h2:
+      stale_before: false
+      transcript_reads: 0
+      meta_reads: 2
+      parses: 0
+      indexed: 0
+      native_captures: 1
+      stale_after: false
+      index_version: 21
+      transcript_origin: 1
+
+  - name: managed-unmigrated-later-clock
+    store_mode: managed
+    migration_mode: none
+    migrate_before: none
+    clock_offset_ms: 5000
+    set_index_version_after_h1: 0
+    h2:
+      stale_before: false
+      transcript_reads: 0
+      meta_reads: 2
+      parses: 0
+      indexed: 0
+      native_captures: 1
+      stale_after: false
+      index_version: 21
+      transcript_origin: 1
+
+  - name: legacy-behind-baseline-reindexes
+    store_mode: managed
+    migration_mode: none
+    migrate_before: none
+    clock_offset_ms: 0
+    set_index_version_after_h1: 20
+    h2:
+      stale_before: true
+      transcript_reads: 3
+      meta_reads: 5
+      parses: 1
+      indexed: 1
+      native_captures: 0
+      stale_after: false
+      index_version: 21
+      transcript_origin: 1
+    h3:
+      run: true
+      transcript_reads: 0
+      meta_reads: 2
+      parses: 0
+      indexed: 0
+      native_captures: 1
+      stale_after: false
+      index_version: 21
+      transcript_origin: 1
+      outcome_reason: indexer_behind
+
+  - name: managed-unmigrated-then-migrated-switches
+    store_mode: managed
+    migration_mode: inline
+    migrate_before: h3
+    clock_offset_ms: 0
+    set_index_version_after_h1: 0
+    h2:
+      stale_before: false
+      transcript_reads: 0
+      meta_reads: 2
+      parses: 0
+      indexed: 0
+      native_captures: 1
+      stale_after: false
+      index_version: 21
+      transcript_origin: 1
+    h3:
+      run: true
+      transcript_reads: 0
+      meta_reads: 1
+      parses: 1
+      indexed: 1
+      native_captures: 1
+      stale_after: false
+      index_version: 22
+      transcript_origin: 2
+      outcome_reason: source_changed

@@ -29,15 +29,15 @@ required_names:
   - adapter-without-harvester-versions
 cases:
   - name: store-migration-without-a-ledger-row
-    registry: {store_schema: 84}
-    ledger: {drop_rows: [store-schema-84]}
-    error_contains: "store-schema chain ends at 83 but the registry declares 84"
+    registry: {store_schema: 85}
+    ledger: {drop_rows: [store-schema-85]}
+    error_contains: "store-schema chain ends at 84 but the registry declares 85"
   - name: indexer-bump-without-a-ledger-row
     registry: {set_baseline: {harness: pi, adapter: 4, indexer: 19, format: 1}}
     error_contains: "transcript-indexer/pi chain ends at 18 but the registry declares 19"
   - name: managed-target-without-a-ledger-row
-    registry: {set_managed: {harness: codex, adapter: 5, indexer: 23, format: 2}}
-    error_contains: "transcript-indexer/codex chain ends at 22 but the registry declares 23"
+    registry: {set_managed: {harness: codex, adapter: 5, indexer: 25, format: 2}}
+    error_contains: "transcript-indexer/codex chain ends at 24 but the registry declares 25"
   - name: baseline-checkpoint-off-the-chain
     registry: {set_baseline: {harness: claude-code, adapter: 4, indexer: 23, format: 1}}
     error_contains: "transcript-indexer/claude-code registry version 23 is absent"
