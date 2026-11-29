@@ -73,11 +73,26 @@ const SessionDetailDocumentCapBytes int = 128 << 20
 // second literal, so the publication scan cannot drift from the served cap.
 const PushTranscriptDocumentCapBytes int = SessionDetailDocumentCapBytes
 
+// PullServedBlobCapBytes is the largest transcript blob a pull reads from
+// peasant online. A served blob is a published transcript document, so it
+// aliases the publication cap: a larger response is not a transcript Peasant
+// could have published, and the pull refuses it instead of buffering it.
+const PullServedBlobCapBytes int = PushTranscriptDocumentCapBytes
+
 // PushMetadataDocumentCapBytes mirrors schema's authoritative publish metadata
 // raw-document policy across mapping, redaction output and preflight input.
 // Like the transcript publication scan, it aliases the contract document cap
 // stated once above rather than repeating the value.
 const PushMetadataDocumentCapBytes int = SessionDetailDocumentCapBytes
+
+// PushRedactionInputCapBytes is the largest entries or transcript content
+// document the publication redaction seams materialize. Each seam holds the
+// document several times over (raw, decoded, re-encoded and read back), so it
+// stays below the contract document cap as a memory guard. Because it is also
+// below ServedDetailDocumentBudgetBytes, a session peasant commits can exceed
+// it; publication refuses that session before redaction as too large to
+// publish, naming its size and this cap.
+const PushRedactionInputCapBytes int = 64 << 20
 
 // ServedDetailDocumentMarginBytes is the headroom peasant keeps below the
 // contract cap for transcript-envelope overhead and redaction growth.

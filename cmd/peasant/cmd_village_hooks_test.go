@@ -17,7 +17,6 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/githooks"
-	"github.com/peasant-labs/peasant/internal/testkit/executable"
 	"gopkg.in/yaml.v3"
 )
 
@@ -281,6 +280,7 @@ func TestVillageHooks_RefusesUnownedHookAndPrintsManualSection(t *testing.T) {
 	t.Parallel()
 	repo := hooksTestRepo(t)
 	path := hooksSlotPath(t, repo, githooks.EventPostCommit)
+	// Data: install and uninstall read this hook and must leave it alone.
 	existing := "#!/bin/sh\n# composed by the user\nmake lint || exit 1\nexit 0\n"
 	// not executed: install and uninstall inspect and preserve the foreign hook.
 	// ast-grep-ignore: no-unsafe-executable-write -- foreign hook refusal fixture.
@@ -644,16 +644,24 @@ func hooksGit(t *testing.T, dir, binDir string, args ...string) string {
 	return string(out)
 }
 
-// hooksStubPeasant writes an executable `peasant` that records its arguments and
-// exits with exitCode, standing in for a real upload.
+// hooksStubPeasant links an executable `peasant` to the recording stub the
+// githooks tests own, which records its arguments and exits with exitCode,
+// standing in for a real upload.
+const recordingPeasantStubPath = "../../internal/githooks/testdata/recording-peasant.sh"
+
 func hooksStubPeasant(t *testing.T, exitCode int) (binDir, logPath string) {
 	t.Helper()
 	binDir = t.TempDir()
 	logPath = filepath.Join(binDir, "invocations.log")
-	quoted := "'" + strings.ReplaceAll(logPath, "'", `'\''`) + "'"
-	stub := "#!/bin/sh\nprintf '%s\\n' \"$@\" >> " + quoted + "\nexit " + strconv.Itoa(exitCode) + "\n"
-	if err := executable.Write(filepath.Join(binDir, "peasant"), []byte(stub), 0o755); err != nil {
-		t.Fatalf("write peasant stub: %v", err)
+	stub, err := filepath.Abs(filepath.FromSlash(recordingPeasantStubPath))
+	if err != nil {
+		t.Fatalf("resolve peasant stub: %v", err)
+	}
+	if err := os.Symlink(stub, filepath.Join(binDir, "peasant")); err != nil {
+		t.Fatalf("link peasant stub: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "exit-code"), []byte(strconv.Itoa(exitCode)+"\n"), 0o644); err != nil {
+		t.Fatalf("write stub exit code: %v", err)
 	}
 	if err := os.WriteFile(logPath, nil, 0o644); err != nil {
 		t.Fatalf("create stub log: %v", err)
