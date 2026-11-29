@@ -37,6 +37,7 @@ jobs:
       actions: read
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      gomod: ${{ steps.diff.outputs.gomod }}
       release: ${{ steps.entry.outputs.release }}
       release_candidate: ${{ steps.entry.outputs.candidate }}
       release_only: ${{ steps.inherit.outputs.release_only || 'false' }}
@@ -191,18 +192,25 @@ jobs:
           set -euo pipefail
           if [ "$EVENT" = workflow_dispatch ] || [ "$RELEASE" = true ] || [ -z "$BASE" ] || [[ "$BASE" =~ ^0+$ ]]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "gomod=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git fetch --no-tags origin "$BASE" "$HEAD"
           code=false
+          gomod=false
           git diff --name-only -z "$BASE" "$HEAD" > "$RUNNER_TEMP/changed-paths"
           while IFS= read -r -d '' file; do
             case "$file" in
-              *.go|*/testdata/*|go.mod|go.sum|third_party/zombiezen-sqlite/*|internal/sqliteforkaudit/*|scripts/vet-go.sh|scripts/check-module-install/*|scripts/release-group-entry|Makefile|sgconfig.yml|.unstring.yaml|.unstring-baseline.yaml|ast-grep/*|internal/tui/gates/astrules/*|flake.nix|flake.lock|.gitignore|web/*|.github/workflows/*|.github/release-queue.policy.yml|.github/release-intent.yaml|.goreleaser.yml|scripts/install-goreleaser|scripts/goreleaser-v2.17.1-homebrew.patch|scripts/update-nix-vendor-hash.sh|scripts/gen-third-party-notices.sh|scripts/check-dep-licenses.sh|THIRD_PARTY_NOTICES|scripts/release-e2e/*)
+              go.mod|go.sum|flake.nix)
+                code=true
+                gomod=true
+                ;;
+              *.go|*/testdata/*|third_party/zombiezen-sqlite/*|internal/sqliteforkaudit/*|scripts/vet-go.sh|scripts/check-module-install/*|scripts/release-group-entry|Makefile|sgconfig.yml|.unstring.yaml|.unstring-baseline.yaml|ast-grep/*|internal/tui/gates/astrules/*|flake.lock|.gitignore|web/*|.github/workflows/*|.github/release-queue.policy.yml|.github/release-intent.yaml|.goreleaser.yml|scripts/install-goreleaser|scripts/goreleaser-v2.17.1-homebrew.patch|scripts/update-nix-vendor-hash.sh|scripts/gen-third-party-notices.sh|scripts/check-dep-licenses.sh|THIRD_PARTY_NOTICES|scripts/release-e2e/*)
                 code=true ;;
             esac
           done < "$RUNNER_TEMP/changed-paths"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "gomod=$gomod" >> "$GITHUB_OUTPUT"
 
   release-content:
     needs: changes
@@ -253,7 +261,7 @@ jobs:
           persist-credentials: false
       - uses: DeterminateSystems/nix-installer-action@33c9ab3ef95cd57c164d9d6eb1f9a46338538d41
       - name: Check vendor hash
-        continue-on-error: ${{ needs.changes.outputs.release != 'true' }}
+        continue-on-error: ${{ needs.changes.outputs.release != 'true' && needs.changes.outputs.gomod != 'true' }}
         run: |
           set -euo pipefail
           make nix-vendor-hash
