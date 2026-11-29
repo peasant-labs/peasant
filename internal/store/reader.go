@@ -235,6 +235,7 @@ var (
 	// from the captured stats row; sessions without one keep the legacy
 	// metrics columns. Input tokens stay on the analysis record everywhere:
 	// they are peak context usage, not the harness-reported total.
+	// The SQL duration division mirrors ingest.DurationMsToMinutes.
 	//
 	// Column 29 is the logical-parent rule, not the raw cache: a child whose
 	// generation carries started_by evidence answers its target even while the
@@ -310,6 +311,7 @@ func sqlSessionDetailByIDQuery(latestAttemptCounts bool) string {
 	turnAuthority := sqlSessionTurnCount
 	toolAuthority := "CASE WHEN s.active_generation_id IS NOT NULL THEN c.tool_call_count ELSE m.tool_calls END"
 	outAuthority := "CASE WHEN s.active_generation_id IS NOT NULL THEN c.tokens_out ELSE m.output_tokens END"
+	// SQL duration divisions mirror ingest.DurationMsToMinutes.
 	durationAuthority := "CASE WHEN s.active_generation_id IS NOT NULL THEN CAST(c.duration_ms AS REAL) / 60000.0 ELSE m.duration_minutes END"
 	latestAttemptExpr := func(key, fallback string) string {
 		if !latestAttemptCounts {
@@ -514,6 +516,11 @@ type IngestedSessionRow struct {
 	SchemaVersion int
 }
 
+// knownSessionsReuseFloor is the first version whose harness names and other
+// values selected by sqlAllIngestedSessions survive the remaining migrations.
+// Version 33 renamed the legacy harness values in that query's result.
+const knownSessionsReuseFloor = 33
+
 // sqlAllIngestedSessions reads every session with the dimension values a
 // re-scan reuses. The metrics join is LEFT because a session can outlive its
 // metrics row (prune deletes the metrics row before the session row), and a
@@ -550,8 +557,12 @@ func (s *Store) AllIngestedSessions(ctx context.Context) ([]IngestedSessionRow, 
 	}
 	defer s.pool.Put(conn)
 
+	return allIngestedSessionsOnConn(conn)
+}
+
+func allIngestedSessionsOnConn(conn *sqlite.Conn) ([]IngestedSessionRow, error) {
 	var rows []IngestedSessionRow
-	err = sqlitex.ExecuteTransient(conn, sqlAllIngestedSessions, &sqlitex.ExecOptions{
+	err := sqlitex.ExecuteTransient(conn, sqlAllIngestedSessions, &sqlitex.ExecOptions{
 		ResultFunc: func(stmt *sqlite.Stmt) error {
 			rows = append(rows, IngestedSessionRow{
 				SessionID:     stmt.ColumnText(0),
@@ -874,7 +885,8 @@ WHERE s.session_id IN (` +
 				return parseErr
 			}
 			readiness := ingest.PublicationNeedsIngest
-			eligible, captureErr := publicationContentEligible(stmt, 16, stmt.ColumnInt64(8))
+			contentPublishable, contentRevision, captureErr := publicationContentCertificate(stmt, 16)
+			eligible := publicationContentBound(contentPublishable, contentRevision, stmt.ColumnInt64(8))
 			if stmt.ColumnInt(9) == 1 && publicationLocationSnapshotValid(stmt) && captureErr == nil && eligible {
 				readiness = ingest.PublicationReady
 			}
@@ -909,6 +921,7 @@ WHERE s.session_id IN (` +
 				OpaqueHostID:            stmt.ColumnText(6),
 				GitRemote:               nullableColumnText(stmt, 7),
 				CaptureRevision:         stmt.ColumnInt64(8),
+				PublicationBound:        stmt.ColumnInt(9) == 1,
 				PublicationReadiness:    readiness,
 				HostSlug:                stmt.ColumnText(1),
 				ParentID:                stmt.ColumnText(2),
@@ -918,6 +931,7 @@ WHERE s.session_id IN (` +
 				SourceFingerprint:       sourceFingerprint,
 				SourceEvidenceSupported: true,
 				ContentFailureCode:      failureCode,
+				ContentPublishable:      captureErr == nil && contentPublishable,
 				IndexerVersion:          stmt.ColumnInt(22),
 				IndexedInputHash:        indexedInputHash,
 			}
@@ -941,6 +955,10 @@ WHERE s.session_id IN (` +
 //
 // Tag filtering (f.Tag) uses SQLite json_each() over the sessions.tags JSON array.
 func buildSessionListFilterWhere(f SessionListFilter) (conditions []string, args []any) {
+	return buildSessionListFilterWhereForSchema(f, true)
+}
+
+func buildSessionListFilterWhereForSchema(f SessionListFilter, hasMappingSet bool) (conditions []string, args []any) {
 	// Exact session id — the most selective filter (primary key).
 	if f.SessionID != nil {
 		conditions = append(conditions, "s.session_id = ?")
@@ -1001,7 +1019,7 @@ func buildSessionListFilterWhere(f SessionListFilter) (conditions []string, args
 
 	// Workflow facets: every named facet must hold.
 	for _, facet := range f.Facets {
-		conditions = append(conditions, sessionFacetSQL(facet))
+		conditions = append(conditions, sessionFacetSQL(facet, hasMappingSet))
 	}
 
 	// Turn bounds read the turns column a row shows, which prints a missing
@@ -1026,7 +1044,14 @@ func (s *Store) ListSessionsFiltered(ctx context.Context, f SessionListFilter) (
 	}
 	defer s.pool.Put(conn)
 
-	conditions, args := buildSessionListFilterWhere(f)
+	hasMappingSet := true
+	if len(f.Facets) > 0 {
+		hasMappingSet, err = mappingSetColumnOnConn(conn)
+		if err != nil {
+			return nil, fmt.Errorf("store: ListSessionsFiltered inspect schema: %w", err)
+		}
+	}
+	conditions, args := buildSessionListFilterWhereForSchema(f, hasMappingSet)
 
 	// Build ORDER BY clause.
 	sortCol := sortFieldToColumn(f.SortField)
@@ -1069,7 +1094,14 @@ func (s *Store) CountSessionsFiltered(ctx context.Context, f SessionListFilter) 
 	}
 	defer s.pool.Put(conn)
 
-	conditions, args := buildSessionListFilterWhere(f)
+	hasMappingSet := true
+	if len(f.Facets) > 0 {
+		hasMappingSet, err = mappingSetColumnOnConn(conn)
+		if err != nil {
+			return 0, fmt.Errorf("store: CountSessionsFiltered inspect schema: %w", err)
+		}
+	}
+	conditions, args := buildSessionListFilterWhereForSchema(f, hasMappingSet)
 
 	// COUNT(*) over the same JOIN as sqlAllSessions. We omit session_metrics columns
 	// because COUNT only needs the FK join for WHERE predicates that reference metric cols.

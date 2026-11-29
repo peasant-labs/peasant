@@ -1,0 +1,6 @@
+cases:
+  - {name: legacy-claude, input: claude, unknown: false}
+  - {name: legacy-gemini, input: gemini, unknown: true}
+  - {name: canonical, input: claude-code, unknown: false}
+  - {name: unrecognized, input: unknown-harness, unknown: true}
+requiredNames: [legacy-claude, legacy-gemini, canonical, unrecognized]
