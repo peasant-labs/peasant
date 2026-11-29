@@ -46,7 +46,7 @@ rules:
     web/scripts/visual/inspect-feedback-shoot.mjs: 2
     web/scripts/visual/peasant-shoot.mjs: 2
     web/scripts/visual/probe-peasant.mjs: 1
-    web/scripts/visual/publish-states-shoot.mjs: 14
+    web/scripts/visual/publish-states-shoot.mjs: 13
     web/scripts/visual/root-page-visual.mjs: 18
     web/scripts/visual/search-share-visual.mjs: 11
     web/scripts/visual/shell-chrome-manifest.mjs: 3

@@ -33,6 +33,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join, relative, resolve } from 'node:path'
+import { LocalRoute } from '@peasant-labs/schema/local-api'
 import { SurfaceGate } from './surface-gate.mjs'
 import { applyDeterminism } from './determinism.mjs'
 import { SHELL_DEFAULT_SESSION, SMOKE_MOCKS, SMOKE_THEMES } from './smoke-surfaces.mjs'
@@ -120,7 +121,7 @@ async function assertServedChunk(chunkPath) {
  * the session metadata only, with an empty turn list.
  */
 async function sessionTurns() {
-  const base = `${ORIGIN}/api/v1/sessions/${encodeURIComponent(SESSION)}/transcript/segments`
+  const base = `${ORIGIN}${LocalRoute.GetSessionTranscriptSegments.path({ id: SESSION })}`
   const read = async (url, what) => {
     const response = await fetch(url).catch((error) => { throw fail('reading the mock session', `${what} could not be fetched: ${error.message}`) })
     const body = await response.json().catch(() => null)
