@@ -1,0 +1,309 @@
+package ingest_test
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/testutil"
+)
+
+//go:embed testdata/commit_directory_attribution.yaml
+var commitDirectoryAttributionYAML []byte
+
+// commitDirectoryRoot is the Claude source path every fixture tree is written
+// under.
+const commitDirectoryRoot = "/claude"
+
+// commitDirectoryFixtures is the per-directory commit attribution family. See
+// the YAML header for the shape.
+type commitDirectoryFixtures struct {
+	RequiredNames []string              `yaml:"required_names"`
+	Cases         []commitDirectoryCase `yaml:"cases"`
+}
+
+type commitDirectoryCase struct {
+	Name         string                       `yaml:"name"`
+	Repositories []commitDirectoryRepository  `yaml:"repositories"`
+	Files        []commitDirectoryFile        `yaml:"files"`
+	Expect       []commitDirectoryExpectation `yaml:"expect"`
+}
+
+type commitDirectoryRepository struct {
+	Name          string `yaml:"name"`
+	Remote        string `yaml:"remote"`
+	CommitMessage string `yaml:"commit_message"`
+}
+
+type commitDirectoryFile struct {
+	Path  string   `yaml:"path"`
+	Lines []string `yaml:"lines"`
+}
+
+type commitDirectoryCommitExpectation struct {
+	Message    string `yaml:"message"`
+	Repository string `yaml:"repository"`
+}
+
+type commitDirectoryExpectation struct {
+	ID           string                             `yaml:"id"`
+	Remote       string                             `yaml:"remote"`
+	Commits      []commitDirectoryCommitExpectation `yaml:"commits"`
+	Associations []string                           `yaml:"associations"`
+}
+
+func loadCommitDirectoryFixtures(t *testing.T) []commitDirectoryCase {
+	t.Helper()
+	var fixtures commitDirectoryFixtures
+	if err := testutil.DecodeFixtureYAML(commitDirectoryAttributionYAML, &fixtures); err != nil {
+		t.Fatalf("decode commit directory attribution fixtures: %v", err)
+	}
+	present := make(map[string]bool, len(fixtures.Cases))
+	for _, fixture := range fixtures.Cases {
+		if present[fixture.Name] {
+			t.Fatalf("duplicate commit directory attribution case %q", fixture.Name)
+		}
+		present[fixture.Name] = true
+		if len(fixture.Expect) == 0 {
+			t.Fatalf("commit directory attribution case %q has no expectations", fixture.Name)
+		}
+	}
+	if err := testutil.RequireFixtureNames("commit directory attribution", "case", fixtures.RequiredNames, present); err != nil {
+		t.Fatal(err)
+	}
+	return fixtures.Cases
+}
+
+// buildCommitDirectoryWorkspace creates the case's workspace directory and one
+// real git repository per fixture repository, each with its origin remote and
+// one commit, and returns the commit hash of each repository by message.
+func buildCommitDirectoryWorkspace(t *testing.T, fixture commitDirectoryCase) (string, map[string]string, map[string]string) {
+	t.Helper()
+	base := t.TempDir()
+	workspace := filepath.Join(base, "workspace")
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	paths := make(map[string]string, len(fixture.Repositories))
+	hashes := make(map[string]string, len(fixture.Repositories))
+	for _, repository := range fixture.Repositories {
+		repoPath := filepath.Join(base, repository.Name)
+		if err := os.MkdirAll(repoPath, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mustGitCmd(t, repoPath, "git", "init", "-q", "-b", "main")
+		mustGitCmd(t, repoPath, "git", "config", "user.email", testutil.TestEmail)
+		mustGitCmd(t, repoPath, "git", "config", "user.name", "Test User")
+		mustGitCmd(t, repoPath, "git", "config", "commit.gpgsign", "false")
+		mustGitCmd(t, repoPath, "git", "remote", "add", "origin", repository.Remote)
+		work := filepath.Join(repoPath, "work.txt")
+		if err := os.WriteFile(work, []byte("initial\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mustGitCmd(t, repoPath, "git", "add", "work.txt")
+		mustGitCmd(t, repoPath, "git", "commit", "-q", "-m", "initial")
+		// Commit detection reads modified files (--diff-filter=M), so the
+		// fixture commit modifies a tracked file instead of adding one.
+		if err := os.WriteFile(work, []byte(repository.CommitMessage+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mustGitCmd(t, repoPath, "git", "add", "work.txt")
+		mustGitCmd(t, repoPath, "git", "commit", "-q", "-m", repository.CommitMessage)
+		out, err := exec.Command("git", "-C", repoPath, "rev-parse", "HEAD").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths[repository.Name] = repoPath
+		hashes[repository.CommitMessage] = strings.TrimSpace(string(out))
+	}
+	return workspace, paths, hashes
+}
+
+// expandCommitDirectoryLines substitutes the workspace directory, the named
+// repositories, and the session timestamp into the fixture's transcript lines.
+func expandCommitDirectoryLines(t *testing.T, lines []string, workspace string, repos map[string]string, timestamp string) []string {
+	t.Helper()
+	expanded := make([]string, 0, len(lines))
+	for _, line := range lines {
+		line = strings.ReplaceAll(line, "@workspace@", workspace)
+		line = strings.ReplaceAll(line, "@ts@", timestamp)
+		for name, path := range repos {
+			line = strings.ReplaceAll(line, "@"+name+"@", path)
+		}
+		if strings.Contains(line, "@") {
+			t.Fatalf("transcript line still holds an unsubstituted placeholder: %s", line)
+		}
+		expanded = append(expanded, line)
+	}
+	return expanded
+}
+
+// TestPipeline_CommitDirectoryAttribution runs the production Claude adapter
+// memFSTranscriptReader serves the fixture transcripts the pipeline discovers
+// in the MemFS, standing in for the bounded reader production points at real
+// transcript files. Without it the commit detector cannot read a MemFS path
+// and falls back to timestamp-only detection, never reaching the per-directory
+// evidence this test exercises.
+type memFSTranscriptReader struct {
+	fs *testutil.MemFS
+}
+
+func (r memFSTranscriptReader) ReadTranscript(_ context.Context, path string) ([]byte, error) {
+	return r.fs.ReadFile(path)
+}
+
+// through the pipeline into a real store for each fixture case: a session run
+// from a workspace root whose git-commit evidence lives in another directory,
+// a subagent session whose commit must roll up to its parent, and a workspace
+// session with no commit evidence at all. After the harvest every expected
+// session holds exactly the expected remote, commit projection, and durable
+// associations.
+func TestPipeline_CommitDirectoryAttribution(t *testing.T) {
+	t.Parallel()
+	for _, fixture := range loadCommitDirectoryFixtures(t) {
+		t.Run(fixture.Name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			workspace, repos, hashes := buildCommitDirectoryWorkspace(t, fixture)
+			timestamp := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
+
+			fs := testutil.NewMemFS()
+			for _, file := range fixture.Files {
+				path := commitDirectoryRoot + "/" + file.Path
+				lines := expandCommitDirectoryLines(t, file.Lines, workspace, repos, timestamp)
+				if err := fs.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+					t.Fatalf("write fixture transcript %q: %v", file.Path, err)
+				}
+				fs.ModTimes[path] = time.Now().Add(-2 * time.Hour)
+			}
+
+			dir := t.TempDir()
+			database := openEvidenceStore(t, filepath.Join(dir, "peasant.db"))
+			outputDir := filepath.Join(dir, "peasant-sync")
+			cfg := ingest.PipelineConfig{
+				Sources: map[ingest.Harness]ingest.SourceConfig{
+					ingest.HarnessClaudeCode: {Paths: []ingest.ResolvedPath{commitDirectoryRoot}, Enabled: true},
+				},
+				OutputDir:          ingest.ResolvedPath(outputDir),
+				StalenessThreshold: time.Minute,
+				Force:              true,
+			}
+			adapters := map[ingest.Harness]ingest.AdapterFactory{
+				ingest.HarnessClaudeCode: ingest.DefaultAdapterRegistry[ingest.HarnessClaudeCode],
+			}
+			// The resolver and the diff analyzer are the real ones, so every
+			// git answer (the session remote, the working directory of a
+			// git-commit command, the commit log) is read from the real
+			// repositories this test built.
+			pipeline, err := newTestPipeline(fs, &ingest.ExecGitResolver{}, adapters, cfg,
+				ingest.WithStore(database), ingest.WithMetricsStore(database),
+				ingest.WithGitDiffAnalyzer(ingest.NewExecGitDiffAnalyzer()),
+				ingest.WithCommitTranscriptReader(memFSTranscriptReader{fs: fs}),
+				ingest.WithIndexers(ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{})))
+			if err != nil {
+				t.Fatalf("NewPipeline: %v", err)
+			}
+			result, err := pipeline.Run(ctx)
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if result.Summary.StoreError != nil {
+				t.Fatalf("store error: %v", result.Summary.StoreError)
+			}
+			for _, session := range result.Sessions {
+				if session.Error != nil {
+					t.Errorf("session %s failed: %v", session.SessionID, session.Error)
+				}
+			}
+
+			for _, want := range fixture.Expect {
+				t.Run(want.ID, func(t *testing.T) {
+					sessionID := ingest.SessionID(want.ID)
+
+					// The stored metadata's remote: the session's own git
+					// remote, including the single-repository adoption.
+					var meta ingest.UnifiedMetadata
+					data, err := database.ReadStoredMetadata(ctx, sessionID)
+					if err != nil || len(data) == 0 {
+						t.Fatalf("read stored metadata for session %s: %v", want.ID, err)
+					}
+					if err := json.Unmarshal(data, &meta); err != nil {
+						t.Fatal(err)
+					}
+					gotRemote := ""
+					if meta.Git.Remote != nil {
+						gotRemote = *meta.Git.Remote
+					}
+					if gotRemote != want.Remote {
+						t.Errorf("stored git remote = %q, want %q", gotRemote, want.Remote)
+					}
+
+					// The stored commit projection, per commit: subject and
+					// the repository it was recorded against.
+					commits, err := database.ListSessionCommits(ctx, sessionID)
+					if err != nil {
+						t.Fatalf("list stored commits for session %s: %v", want.ID, err)
+					}
+					gotCommits := make([]commitDirectoryCommitExpectation, 0, len(commits))
+					for _, commit := range commits {
+						gotCommits = append(gotCommits, commitDirectoryCommitExpectation{
+							Message:    commit.Message,
+							Repository: commit.Repository,
+						})
+					}
+					if !slices.EqualFunc(gotCommits, want.Commits, func(a, b commitDirectoryCommitExpectation) bool {
+						return a.Message == b.Message && a.Repository == b.Repository
+					}) {
+						t.Errorf("stored commits = %+v, want %+v", gotCommits, want.Commits)
+					}
+
+					// The durable associations, named by commit message.
+					associations, err := database.ListCurrentSessionCommitAssociations(ctx, sessionID)
+					if err != nil {
+						t.Fatalf("list associations for session %s: %v", want.ID, err)
+					}
+					gotAssociations := make([]string, 0, len(associations))
+					for _, association := range associations {
+						if err := association.ID.Validate(); err != nil {
+							t.Fatal(err)
+						}
+						message := ""
+						for subject, hash := range hashes {
+							if hash == association.ObservedCommitHash {
+								message = subject
+							}
+						}
+						gotAssociations = append(gotAssociations, message)
+					}
+					slices.Sort(gotAssociations)
+					wantAssociations := slices.Clone(want.Associations)
+					slices.Sort(wantAssociations)
+					if !slices.Equal(gotAssociations, wantAssociations) {
+						t.Errorf("stored associations = %v, want %v", gotAssociations, wantAssociations)
+					}
+
+					// The hashes the projection holds are the ones the
+					// fixture's repositories produced.
+					for _, commit := range commits {
+						wantHash, ok := hashes[commit.Message]
+						if !ok {
+							t.Errorf("stored commit %q is not one the fixture committed", commit.Message)
+							continue
+						}
+						if commit.Hash != wantHash {
+							t.Errorf("commit %q hash = %s, want %s", commit.Message, commit.Hash, wantHash)
+						}
+					}
+				})
+			}
+		})
+	}
+}
