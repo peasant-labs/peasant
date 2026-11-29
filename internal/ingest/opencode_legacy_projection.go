@@ -3,6 +3,7 @@ package ingest
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -192,6 +193,7 @@ func (a *OpenCodeAdapter) materializeTranscriptInput(ctx context.Context, sessio
 		}
 		var projection openCodeCurrentProjection
 		var unknown map[string]int
+		var partOmissions []openCodeCurrentPartOmission
 		eventSeqObserved := false
 		if err := a.withOpenCodeMaterializationSource(ctx, session.SourcePath.String(), captureCursor, func(source OpenCodeSQLiteSource) error {
 			var readErr error
@@ -199,7 +201,7 @@ func (a *OpenCodeAdapter) materializeTranscriptInput(ctx context.Context, sessio
 			if readErr != nil {
 				return readErr
 			}
-			projection, unknown, _, readErr = readOpenCodeCurrentProjectionCore(ctx, source, currentID, pageSize, 0, OpenCodePayloadSize{})
+			projection, unknown, partOmissions, _, readErr = readOpenCodeCurrentProjectionCoreWithOmissions(ctx, source, currentID, pageSize, 0, OpenCodePayloadSize{})
 			if readErr != nil {
 				return readErr
 			}
@@ -207,7 +209,7 @@ func (a *OpenCodeAdapter) materializeTranscriptInput(ctx context.Context, sessio
 		}); err != nil {
 			return MaterializedTranscript{}, nil, fmt.Errorf("materialize current OpenCode SQLite session %q failed while reading one captured source view: %w; no managed state was written; retry after the source is readable", session.SessionID, err)
 		}
-		metadata, data, err := a.finishCurrentManagedProjection(ctx, session, projection, unknown)
+		metadata, data, err := a.finishCurrentManagedProjection(ctx, session, projection, unknown, partOmissions)
 		if err != nil {
 			return MaterializedTranscript{}, nil, err
 		}
@@ -1037,6 +1039,29 @@ func recognizeManagedOpenCodeProjection(data []byte, sessionID SessionID) (Trans
 		return candidate.origin, nil
 	}
 	return TranscriptOriginFile, nil
+}
+
+// openCodeProjectionRecognition records successful recognition of exact bytes
+// for one session. It owns no source buffers or decoded messages.
+type openCodeProjectionRecognition struct {
+	sessionID SessionID
+	digest    [sha256.Size]byte
+	origin    TranscriptOrigin
+}
+
+func captureOpenCodeProjectionRecognition(data []byte, sessionID SessionID) (*openCodeProjectionRecognition, error) {
+	origin, err := recognizeManagedOpenCodeProjection(data, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return &openCodeProjectionRecognition{sessionID: sessionID, digest: sha256.Sum256(data), origin: origin}, nil
+}
+
+func (r *openCodeProjectionRecognition) recognize(data []byte, sessionID SessionID) (TranscriptOrigin, error) {
+	if r != nil && r.sessionID == sessionID && r.digest == sha256.Sum256(data) {
+		return r.origin, nil
+	}
+	return recognizeManagedOpenCodeProjection(data, sessionID)
 }
 
 func managedOpenCodeFormatMarker(data []byte) string {

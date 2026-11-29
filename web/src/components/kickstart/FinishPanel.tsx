@@ -5,6 +5,8 @@ import { Button, Spinner } from '@/lib/ft-ui';
 import type { KickstartCopy } from '@/lib/kickstart/copy';
 import type { KickstartCommitted, KickstartIngest } from '@/lib/kickstart/model';
 import { KickstartIngestState } from '@/lib/kickstart/values';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 
 const countFormat = new Intl.NumberFormat('en-US');
 
@@ -34,7 +36,7 @@ export function FinishPanel({
         {copy.saved}
       </h2>
       <p className="ks-intro">
-        saved to <code>{committed.configPath}</code>. nothing was published and no hook was installed.
+        saved to <code {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{committed.configPath}</code>. nothing was published and no hook was installed.
       </p>
 
       <div className="ks-scan" role="status">

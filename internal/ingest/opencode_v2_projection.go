@@ -290,13 +290,16 @@ type openCodeV2ShellOutput struct {
 }
 type openCodeV2Compaction struct {
 	openCodeCurrentBase
-	Status        openCodeV2CompactionStatus   `json:"status"`
-	Reason        string                       `json:"reason"`
-	Summary       string                       `json:"summary,omitempty"`
-	Recent        string                       `json:"recent,omitempty"`
-	Model         *openCodeCurrentModel        `json:"model,omitempty"`
-	ProviderState map[string]json.RawMessage   `json:"providerState,omitempty"`
-	Error         *openCodeCurrentUnknownError `json:"error,omitempty"`
+	Status          openCodeV2CompactionStatus   `json:"status"`
+	Reason          string                       `json:"reason"`
+	Summary         string                       `json:"summary,omitempty"`
+	Recent          string                       `json:"recent,omitempty"`
+	Model           *openCodeCurrentModel        `json:"model,omitempty"`
+	Native          map[string]json.RawMessage   `json:"native,omitempty"`
+	ProviderContext map[string]json.RawMessage   `json:"providerContext,omitempty"`
+	Cost            *float64                     `json:"cost,omitempty"`
+	Tokens          *openCodeCurrentTokens       `json:"tokens,omitempty"`
+	Error           *openCodeCurrentUnknownError `json:"error,omitempty"`
 }
 
 func normalizeOpenCodeV2ShellState(value openCodeCurrentShell, fields map[string]json.RawMessage) (openCodeCurrentToolState, error) {
@@ -369,13 +372,16 @@ func normalizeOpenCodeV2StructuralRow(row OpenCodeCurrentMessageRow, raw []byte,
 		}
 		switch value.Status {
 		case openCodeV2CompactionRunning, openCodeV2CompactionCompleted:
-			if err := requireOpenCodeCurrentObjectFields(fields, "summary", "recent"); err != nil {
+			// Upstream requires the summary key on both settled and running rows.
+			// The kept text is optional: newer rows carry it in metadata.recent,
+			// and only the older shape carries a top-level recent.
+			if err := requireOpenCodeCurrentObjectFields(fields, "summary"); err != nil {
 				return nil, err
 			}
 			if value.Error != nil {
 				return nil, errors.New("native successful compaction cannot carry error")
 			}
-			if value.Status == openCodeV2CompactionRunning && (value.Model != nil || value.ProviderState != nil) {
+			if value.Status == openCodeV2CompactionRunning && (value.Model != nil || value.Native != nil || value.ProviderContext != nil) {
 				return nil, errors.New("native running compaction cannot carry completed metadata")
 			}
 		case openCodeV2CompactionFailed:
@@ -385,14 +391,25 @@ func normalizeOpenCodeV2StructuralRow(row OpenCodeCurrentMessageRow, raw []byte,
 			if err := validateOpenCodeV2Error(value.Error); err != nil {
 				return nil, err
 			}
-			if fields["summary"] != nil || fields["recent"] != nil || fields["model"] != nil || fields["providerState"] != nil {
+			if fields["summary"] != nil || fields["recent"] != nil || fields["model"] != nil || fields["native"] != nil || fields["providerContext"] != nil {
 				return nil, errors.New("native failed compaction cannot carry summary or completed metadata")
 			}
 			value.Summary = value.Error.Message
 		default:
 			return nil, fmt.Errorf("native compaction status %q is unsupported", value.Status)
 		}
-		return json.Marshal(openCodeCurrentCompaction{openCodeCurrentBase: value.openCodeCurrentBase, Reason: value.Reason, Summary: value.Summary, Recent: value.Recent})
+		return json.Marshal(openCodeCurrentCompaction{
+			openCodeCurrentBase: value.openCodeCurrentBase,
+			Status:              value.Status,
+			Reason:              value.Reason,
+			Summary:             value.Summary,
+			Recent:              value.Recent,
+			Model:               value.Model,
+			Native:              value.Native,
+			ProviderContext:     value.ProviderContext,
+			Cost:                value.Cost,
+			Tokens:              value.Tokens,
+		})
 	}
 	return raw, nil
 }
