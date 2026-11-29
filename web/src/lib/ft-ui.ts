@@ -891,6 +891,9 @@ export type {
   TranscriptLibraryTableProps,
 };
 export { ColumnAlign, groupKeysFor };
+
+/** An empty `data-*` attribute map, for a row or panel that carries no consumer attributes. */
+export const NO_DATA_ATTRIBUTES: DataAttributes = Object.freeze({});
 export const TranscriptLibraryTable = FtTranscriptLibraryTable;
 
 /** One column of a DataTable; `render` draws the cell from the whole row. */

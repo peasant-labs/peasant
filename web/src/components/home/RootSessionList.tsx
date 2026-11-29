@@ -14,6 +14,7 @@ import {
   ProviderName,
   PublishStateLabel,
   SessionGroupDisclosure,
+  NO_DATA_ATTRIBUTES,
   TranscriptLibraryTable,
   type SavedView,
   type TranscriptLibraryColumn,
@@ -35,7 +36,7 @@ import {
 import { formatMinutes } from '@/lib/home/rootStats';
 import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
 import { displayProject } from '@/lib/quality/utils';
-import { groupLabelOf, isGroupIn, NO_DATA_ATTRIBUTES, qualifiedGroupId } from '@/lib/table/groupIds';
+import { groupLabelOf, isGroupIn, qualifiedGroupId } from '@/lib/table/groupIds';
 import { formatRelative } from '@/app/review/[[...segments]]/format';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';

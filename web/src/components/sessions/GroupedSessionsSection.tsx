@@ -6,6 +6,7 @@ import {
   ColumnAlign,
   FeedbackPanel,
   groupKeysFor,
+  NO_DATA_ATTRIBUTES,
   TranscriptLibraryTable,
   type TranscriptLibraryColumn,
 } from '@/lib/ft-ui';
@@ -15,7 +16,7 @@ import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { displayProject } from '@/lib/quality/utils';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
-import { groupLabelOf, isGroupIn, NO_DATA_ATTRIBUTES, qualifiedGroupId } from '@/lib/table/groupIds';
+import { groupLabelOf, isGroupIn, qualifiedGroupId } from '@/lib/table/groupIds';
 import {
   assertGroupedProjectScope,
   fetchGroupedLocalSearch,
