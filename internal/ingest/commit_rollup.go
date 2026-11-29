@@ -178,6 +178,19 @@ func (p *Pipeline) pullChildCommitsIntoParent(ctx context.Context, family Sessio
 // skipped silently: when that parent is installed by a later harvest, the
 // parent side of this pass pulls the child's commits.
 func (p *Pipeline) pushSessionCommitsIntoParent(ctx context.Context, family SessionCommitFamilyStore, childID, parentID SessionID) {
+	parentMetaData, err := family.ReadStoredMetadata(ctx, parentID)
+	if err != nil {
+		p.reportSessionDiagnostic(childID, DiagnosticEntry{
+			ErrorType:   "child_commit_rollup_failed",
+			Location:    string(childID),
+			Message:     "child commit roll-up could not read stored parent session " + string(parentID) + ": " + err.Error(),
+			Remediation: "Restore database access and re-run 'peasant open --session " + string(parentID) + "'.",
+		})
+		return
+	}
+	if len(parentMetaData) == 0 {
+		return
+	}
 	children, err := family.ChildCommitSessions(ctx, parentID)
 	if err != nil {
 		// The parent's family cannot be read; without it the child's canonical
@@ -218,7 +231,7 @@ func (p *Pipeline) pushSessionCommitsIntoParent(ctx context.Context, family Sess
 	if err != nil || len(own) == 0 {
 		return
 	}
-	parentRemote := p.storedSessionRemote(ctx, family, parentID)
+	parentRemote := remoteFromMetadataJSON(parentMetaData)
 	missing := make([]CommitInfo, 0, len(own))
 	for _, commit := range own {
 		if _, recorded := knownHashes[commit.Hash]; recorded {
@@ -257,6 +270,10 @@ func (p *Pipeline) storedSessionRemote(ctx context.Context, family StoredMetadat
 	if err != nil || len(data) == 0 {
 		return ""
 	}
+	return remoteFromMetadataJSON(data)
+}
+
+func remoteFromMetadataJSON(data []byte) string {
 	var meta UnifiedMetadata
 	if err := json.Unmarshal(data, &meta); err != nil {
 		return ""

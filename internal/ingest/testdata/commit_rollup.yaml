@@ -1,0 +1,21 @@
+required_names:
+  - child-before-parent-skips-push
+cases:
+  - name: child-before-parent-skips-push
+    sessions:
+      - id: child-1
+        parent_id: missing-parent
+        remote: https://git.example.com/org/repo-b.git
+        commits:
+          - hash: "1111111111111111111111111111111111111111"
+            message: child before parent
+    installed:
+      - id: child-1
+        parent_id: missing-parent
+    expect:
+      - id: child-1
+        commits:
+          - hash: "1111111111111111111111111111111111111111"
+            repository: ""
+    expect_write_calls: 0
+    expect_diagnostics: []
