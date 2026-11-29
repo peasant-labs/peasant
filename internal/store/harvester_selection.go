@@ -54,8 +54,9 @@ func buildListStaleAdapterSessionsQuery(targets map[ingest.Harness]ingest.Harves
 				// The managed-generation target applies only to sessions stored
 				// from one origin; a session of any other origin settles at the
 				// baseline adapter target.
-				condition += "(COALESCE(s.adapter_version, 1) < ? OR (COALESCE(s.adapter_version, 1) < ? AND EXISTS (SELECT 1 FROM session_content_captures c WHERE c.session_id = s.session_id AND c.transcript_origin = ?)))"
-				args = append(args, baseline.AdapterVersion, adapter, int(origin))
+				clause, clauseArgs := originLimitedVersionClause("COALESCE(s.adapter_version, 1)", baseline.AdapterVersion, adapter, origin)
+				condition += clause
+				args = append(args, clauseArgs...)
 			} else {
 				condition += "COALESCE(s.adapter_version, 1) < ?"
 				args = append(args, adapter)
@@ -82,6 +83,11 @@ func buildListStaleAdapterSessionsQuery(targets map[ingest.Harness]ingest.Harves
 		return "", nil, err
 	}
 	return "SELECT s.session_id FROM sessions s WHERE " + where + " ORDER BY s.session_id", args, nil
+}
+
+func originLimitedVersionClause(column string, baselineTarget, target int, origin ingest.TranscriptOrigin) (string, []any) {
+	return "(" + column + " < ? OR (" + column + " < ? AND EXISTS (SELECT 1 FROM session_content_captures c WHERE c.session_id = s.session_id AND c.transcript_origin = ?)))",
+		[]any{baselineTarget, target, int(origin)}
 }
 
 // ListStaleAdapterSessions selects the sessions whose stored adapter revision
