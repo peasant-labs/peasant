@@ -174,7 +174,6 @@ function makeBox(width: number, height: number): DOMRect {
 describe('capture', () => {
   const originalCreateObjectURL = URL.createObjectURL;
   const originalRevokeObjectURL = URL.revokeObjectURL;
-  const originalClipboardItem = globalThis.ClipboardItem;
 
   afterEach(() => {
     document.head.innerHTML = '';
@@ -185,7 +184,6 @@ describe('capture', () => {
     delete document.documentElement.dataset.theme;
     URL.createObjectURL = originalCreateObjectURL;
     URL.revokeObjectURL = originalRevokeObjectURL;
-    globalThis.ClipboardItem = originalClipboardItem;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
