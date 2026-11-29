@@ -439,7 +439,8 @@ type claudeIndexLine struct {
 	// agent rendered, usage-limit notices, local-command caveats. It is the
 	// authoritative signal — content sniffing can only ever chase the subset of
 	// shapes someone has already seen.
-	IsMeta     bool            `json:"isMeta"`
+	IsMeta           bool            `json:"isMeta"`
+	IsCompactSummary bool            `json:"isCompactSummary"`
 	Timestamp  json.RawMessage `json:"timestamp"`
 	StopReason string          `json:"stop_reason"`
 	Content    json.RawMessage `json:"content"` // Top-level content (system entries use this, not message.content)
@@ -661,6 +662,11 @@ func claudeLineEntry(sessionID SessionID, index int, raw []byte, fullContent boo
 		entry.Role = RoleSystem
 		entry.EntryType = EntryTypeSystem
 	}
+	if line.IsCompactSummary {
+		entry.Role = RoleSystem
+		entry.EntryType = EntryTypeSystem
+		entry.Provenance = claudeGeneratedSummaryProvenance()
+	}
 
 	if entry.Role == RoleUser && textToCheck != "" {
 		if isSystemInjectedContent(textToCheck) {
@@ -727,6 +733,9 @@ func claudeLineEntry(sessionID SessionID, index int, raw []byte, fullContent boo
 		if extra != nil {
 			entry.Extra = extra
 		}
+		if *partType == ClaudeCompactBoundaryLabel {
+			entry.Provenance = claudeSystemControlProvenance()
+		}
 		if controlPreview != nil && (entry.ContentPreview == nil || *partType == ClaudeCompactBoundaryLabel) {
 			// A generated control preview obeys the same bound as every other
 			// preview. The full-content path keeps it whole for export and
@@ -764,6 +773,28 @@ func claudeLineEntry(sessionID SessionID, index int, raw []byte, fullContent boo
 	}
 
 	return entry, true
+}
+
+func claudeGeneratedSummaryProvenance() *schema.ContentProvenance {
+	return &schema.ContentProvenance{
+		Origin:        schema.ContentOriginGeneratedSummary,
+		Actor:         schema.ActorOriginHarness,
+		Delivery:      schema.DeliveryOriginSystemLifecycle,
+		Ownership:     schema.ContentOwnershipLocal,
+		Evidence:      schema.EvidenceNativeTyped,
+		InputModality: schema.InputModalityText,
+	}
+}
+
+func claudeSystemControlProvenance() *schema.ContentProvenance {
+	return &schema.ContentProvenance{
+		Origin:        schema.ContentOriginSystemControl,
+		Actor:         schema.ActorOriginHarness,
+		Delivery:      schema.DeliveryOriginSystemLifecycle,
+		Ownership:     schema.ContentOwnershipLocal,
+		Evidence:      schema.EvidenceNativeTyped,
+		InputModality: schema.InputModalityNone,
+	}
 }
 
 // claudeFullBlock is a content block with full JSON for depth=1 decomposition.

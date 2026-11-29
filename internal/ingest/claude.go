@@ -128,7 +128,8 @@ type claudeJSONLLine struct {
 	// IsMeta is Claude Code's marker for a user-role record the harness
 	// injected. The indexer reclassifies it as system (claudeIndexLine.IsMeta),
 	// so discovery must not take a title from it either.
-	IsMeta    bool   `json:"isMeta"`
+	IsMeta           bool   `json:"isMeta"`
+	IsCompactSummary bool   `json:"isCompactSummary"`
 	AgentID   string `json:"agentId"`
 	UUID      string `json:"uuid"`
 	Timestamp string `json:"timestamp"`
@@ -1096,7 +1097,7 @@ func applyClaudeHints(hints *claudeSessionHints, raw []byte) {
 	// leaves the hint empty and the next user line becomes the candidate. An
 	// isMeta record is never a candidate: the harness wrote it, whatever its
 	// text, and the indexer stores it as a system entry.
-	if hints.title == "" && line.Type == claudeRecordTypeUser && line.Message.Role == "user" && !line.IsMeta {
+	if hints.title == "" && line.Type == claudeRecordTypeUser && line.Message.Role == "user" && !line.IsMeta && !line.IsCompactSummary {
 		if text := extractTextFromContent(line.Message.Content); text != "" {
 			hints.title = simpleTitle(text, defaults.HarnessClaudeCode)
 		}

@@ -189,8 +189,17 @@ func claudeControlRetainedPayload(kind string, payload map[string]json.RawMessag
 	if err != nil {
 		return nil
 	}
+	rawBytes := len(encoded)
+	if kind == ClaudeCompactBoundaryLabel && len(encoded) > claudeControlPayloadLimit {
+		if trimmed, changed := claudeCompactPayloadWithoutPreservedMessages(payload); changed {
+			if trimmedEncoded, err := json.Marshal(trimmed); err == nil {
+				payload = trimmed
+				encoded = trimmedEncoded
+			}
+		}
+	}
 	if len(encoded) > claudeControlPayloadLimit || ScanRawEvidenceDocument(encoded, "extra") != nil {
-		encoded, err = claudeControlIdentity(kind, payload, len(encoded))
+		encoded, err = claudeControlIdentity(kind, payload, rawBytes)
 		if err != nil {
 			return nil
 		}
@@ -213,8 +222,58 @@ func claudeControlIdentity(kind string, payload map[string]json.RawMessage, rawB
 			}
 		}
 	}
+	if kind == ClaudeCompactBoundaryLabel {
+		if facts, ok := claudeCompactBoundaryFacts(payload); ok {
+			if encoded, err := json.Marshal(facts); err == nil && len(encoded) <= 1024 && ScanRawEvidenceDocument(encoded, "extra") == nil {
+				identity["compactMetadata"] = encoded
+			}
+		}
+	}
 	identity["rawBytes"] = json.RawMessage(strconv.Itoa(rawBytes))
 	return json.Marshal(identity)
+}
+
+type claudeCompactFacts struct {
+	Trigger                 string `json:"trigger,omitempty"`
+	PreTokens               *int   `json:"preTokens,omitempty"`
+	PostTokens              *int   `json:"postTokens,omitempty"`
+	DurationMs              *int   `json:"durationMs,omitempty"`
+	CumulativeDroppedTokens *int   `json:"cumulativeDroppedTokens,omitempty"`
+}
+
+func claudeCompactBoundaryFacts(payload map[string]json.RawMessage) (claudeCompactFacts, bool) {
+	raw, ok := payload["compactMetadata"]
+	if !ok {
+		return claudeCompactFacts{}, false
+	}
+	var facts claudeCompactFacts
+	if json.Unmarshal(raw, &facts) != nil {
+		return claudeCompactFacts{}, false
+	}
+	if facts.Trigger == "" && facts.PreTokens == nil && facts.PostTokens == nil && facts.DurationMs == nil && facts.CumulativeDroppedTokens == nil {
+		return claudeCompactFacts{}, false
+	}
+	return facts, true
+}
+
+func claudeCompactPayloadWithoutPreservedMessages(payload map[string]json.RawMessage) (map[string]json.RawMessage, bool) {
+	raw, ok := payload["compactMetadata"]
+	if !ok {
+		return payload, false
+	}
+	var meta map[string]json.RawMessage
+	if json.Unmarshal(raw, &meta) != nil {
+		return payload, false
+	}
+	if _, hasPreserved := meta["preservedMessages"]; !hasPreserved {
+		return payload, false
+	}
+	delete(meta, "preservedMessages")
+	encoded, err := json.Marshal(meta)
+	if err != nil {
+		return payload, false
+	}
+	return claudePayloadWithField(payload, "compactMetadata", encoded), true
 }
 
 // claudeAttachmentType returns an attachment's own kind: the nested attachment
