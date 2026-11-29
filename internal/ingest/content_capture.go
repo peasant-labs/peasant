@@ -301,7 +301,7 @@ func captureContentOmitted(meta *UnifiedMetadata) bool {
 		return false
 	}
 	for _, diagnostic := range meta.Diagnostics.Warnings {
-		if diagnostic.ErrorType == "record_too_large" || diagnostic.ErrorType == string(OpenCodeUnknownPartType) || diagnostic.ErrorType == string(OpenCodeGraphOrphanPartDropped) {
+		if diagnostic.ErrorType == "record_too_large" || diagnostic.ErrorType == string(OpenCodeUnknownPartType) || diagnostic.ErrorType == string(OpenCodeMalformedPartRow) || diagnostic.ErrorType == string(OpenCodeGraphOrphanPartDropped) {
 			return true
 		}
 	}

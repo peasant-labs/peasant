@@ -21,6 +21,32 @@ import (
 //go:embed probe_test.go.txt
 var probe []byte
 
+// The probe's parserVersions, in the form for a revision with per-harness
+// registration (internal/ingest/harvester_versions.go) and in the form for an
+// older revision without it; versionProbe picks one per archived tree.
+var (
+	//go:embed versions_test.go.txt
+	versionsProbe []byte
+	//go:embed versions_legacy_test.go.txt
+	legacyVersionsProbe []byte
+)
+
+// versionProbe returns the parserVersions source for the revision archived at
+// tree. This is the sole historical bridge: before per-harness registration,
+// adapter baseline 1 and CurrentIndexVersion described these same parsers.
+func versionProbe(tree string) ([]byte, error) {
+	registry := filepath.Join(tree, "internal", "ingest", "harvester_versions.go")
+	_, err := os.Stat(registry)
+	switch {
+	case err == nil:
+		return versionsProbe, nil
+	case os.IsNotExist(err):
+		return legacyVersionsProbe, nil
+	default:
+		return nil, fmt.Errorf("cannot tell which version registry the archived revision at %s uses: stat %s: %w; the guard compares nothing until it can read the archive, so check the temporary directory's permissions and retry", tree, registry, err)
+	}
+}
+
 type versions struct{ AdapterVersion, IndexerVersion int }
 type snapshot struct {
 	Versions       map[string]versions
@@ -100,18 +126,23 @@ func run(base, candidate string) error {
 	if err := os.CopyFS(builder, os.DirFS(filepath.Join(candidateTree, "internal/ingest/testfixture"))); err != nil {
 		return err
 	}
-	// The shared builder returns database paths, never driver Conn/Stmt types.
-	// Older production keeps its original imports and module graph; only the
-	// candidate builder's otherwise-absent package support is supplied.
-	for _, tree := range []string{baseTree, candidateTree} {
-		if err := supplyFixtureDriver(tree, candidateTree); err != nil {
-			return err
-		}
-	}
 	nativeCorpora := make(map[string][]byte)
 	for _, corpus := range []string{baseTree, candidateTree} {
 		nativeCorpora[corpus], err = os.ReadFile(filepath.Join(corpus, "internal/ingest/testfixture/testdata/opencode_sqlite.yaml"))
 		if err != nil {
+			return err
+		}
+	}
+	// Install the same fixture builder before resolving its dependencies in
+	// either tree. Each corpus is saved above before the overlay is applied.
+	for _, tree := range []string{baseTree, candidateTree} {
+		if err := installFixtureBuilder(tree, builder, nativeCorpora[tree]); err != nil {
+			return err
+		}
+		// The shared builder returns paths, never driver Conn/Stmt types. Older
+		// production keeps its driver and module graph; only otherwise-absent
+		// package support is supplied.
+		if err := supplyFixtureDriver(tree, candidateTree); err != nil {
 			return err
 		}
 	}
@@ -179,12 +210,13 @@ func run(base, candidate string) error {
 }
 
 const (
-	fixtureDriverPath = "third_party/zombiezen-sqlite"
-	corpusEnv         = "PEASANT_GUARD_CORPUS"
-	fallbackCorpusEnv = "PEASANT_GUARD_FALLBACK_CORPUS"
-	observedNativeEnv = "PEASANT_GUARD_OBSERVED_NATIVE"
-	outputEnv         = "PEASANT_GUARD_OUTPUT"
-	nativeRootEnv     = "PEASANT_GUARD_NATIVE"
+	fixtureDriverPath       = "third_party/zombiezen-sqlite"
+	fixtureDriverImportPath = "github.com/peasant-labs/peasant/" + fixtureDriverPath
+	corpusEnv               = "PEASANT_GUARD_CORPUS"
+	fallbackCorpusEnv       = "PEASANT_GUARD_FALLBACK_CORPUS"
+	observedNativeEnv       = "PEASANT_GUARD_OBSERVED_NATIVE"
+	outputEnv               = "PEASANT_GUARD_OUTPUT"
+	nativeRootEnv           = "PEASANT_GUARD_NATIVE"
 )
 
 func fixtureDriverFiles(root string) (map[string][]byte, error) {
@@ -216,6 +248,35 @@ func fixtureDriverFiles(root string) (map[string][]byte, error) {
 	return files, err
 }
 
+// fixtureDriverPackages asks Go for the fixture builder's transitive driver
+// dependencies in this tree. The comparison must fail closed if the graph
+// cannot be resolved, rather than assume that an unfamiliar package is unused.
+func fixtureDriverPackages(tree string) (map[string]bool, error) {
+	out, err := command(tree, "go", "list", "-mod=readonly", "-deps", "-f", "{{.ImportPath}}", "./internal/ingest/testfixture")
+	if err != nil {
+		return nil, fmt.Errorf("resolve shared fixture builder dependencies in %s: %w", filepath.Base(tree), err)
+	}
+	packages := make(map[string]bool)
+	for _, path := range strings.Fields(string(out)) {
+		if path == fixtureDriverImportPath {
+			packages["."] = true
+		} else if relative, ok := strings.CutPrefix(path, fixtureDriverImportPath+"/"); ok {
+			packages[relative] = true
+		}
+	}
+	return packages, nil
+}
+
+func fixtureDriverPackageFiles(files map[string][]byte, packages map[string]bool) map[string][]byte {
+	selected := make(map[string][]byte)
+	for name, data := range files {
+		if name == "LICENSE" || packages[filepath.ToSlash(filepath.Dir(name))] {
+			selected[name] = data
+		}
+	}
+	return selected
+}
+
 func supplyFixtureDriver(tree, candidateTree string) error {
 	source := filepath.Join(candidateTree, fixtureDriverPath)
 	if _, err := os.Stat(source); os.IsNotExist(err) {
@@ -230,13 +291,31 @@ func supplyFixtureDriver(tree, candidateTree string) error {
 	if _, ok := files["sqlite.go"]; !ok {
 		return fmt.Errorf("shared fixture driver lacks sqlite.go")
 	}
+	if tree == candidateTree {
+		return nil
+	}
 	destination := filepath.Join(tree, fixtureDriverPath)
 	if _, err := os.Stat(destination); err == nil {
 		existing, err := fixtureDriverFiles(destination)
 		if err != nil {
 			return err
 		}
-		if !reflect.DeepEqual(existing, files) {
+		// The builder is compiled separately with each tree. Compare every
+		// source file of the union of their actual driver dependency packages,
+		// but leave unrelated packages (such as migrations) historical. Never
+		// overwrite any part of an existing production driver.
+		required, err := fixtureDriverPackages(tree)
+		if err != nil {
+			return err
+		}
+		candidateRequired, err := fixtureDriverPackages(candidateTree)
+		if err != nil {
+			return err
+		}
+		for name := range candidateRequired {
+			required[name] = true
+		}
+		if !reflect.DeepEqual(fixtureDriverPackageFiles(existing, required), fixtureDriverPackageFiles(files, required)) {
 			return fmt.Errorf("cannot replace historical production driver with shared fixture support in %s", filepath.Base(tree))
 		}
 		return nil
@@ -273,9 +352,8 @@ func unobservedNative(names, observed []string) []string {
 	return missing
 }
 
-func capture(tree, corpus, fallbackCorpus, temp, builder string, nativeCorpus []byte, observedNames string, nativeRoot string) (snapshot, error) {
-	var result snapshot
-	err := filepath.WalkDir(builder, func(path string, entry fs.DirEntry, walkErr error) error {
+func installFixtureBuilder(tree, builder string, nativeCorpus []byte) error {
+	return filepath.WalkDir(builder, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -299,7 +377,11 @@ func capture(tree, corpus, fallbackCorpus, temp, builder string, nativeCorpus []
 		}
 		return os.WriteFile(target, data, 0600)
 	})
-	if err != nil {
+}
+
+func capture(tree, corpus, fallbackCorpus, temp, builder string, nativeCorpus []byte, observedNames string, nativeRoot string) (snapshot, error) {
+	var result snapshot
+	if err := installFixtureBuilder(tree, builder, nativeCorpus); err != nil {
 		return result, err
 	}
 	probeDir := filepath.Join(tree, "internal", "ingest")
@@ -309,42 +391,11 @@ func capture(tree, corpus, fallbackCorpus, temp, builder string, nativeCorpus []
 	if err := os.WriteFile(filepath.Join(probeDir, "harvester_guard_probe_test.go"), probe, 0600); err != nil {
 		return result, err
 	}
-	// This is the sole historical bridge: before per-harness registration,
-	// adapter baseline 1 and CurrentIndexVersion described these same parsers.
-	versionSource := `package ingest_test
-import "github.com/peasant-labs/peasant/internal/ingest"
-func parserVersions() map[string]versions {
- result := make(map[string]versions)
- for harness := range ingest.DefaultAdapterRegistry {
-  target := ingest.HarvesterVersionRegistry[harness]
-  result[string(harness)] = versions{target.AdapterVersion, target.IndexerVersion}
- }
- GENERATION_TARGETS
- return result
-}`
-	// A store that can persist a managed generation indexes a harness with its
-	// GenerationRepairTargets entry through the indexer's BuildGeneration, so
-	// that lane is declared beside the baseline and compared on its own. The
-	// OpenCode lane reads a SQLite snapshot through the pipeline's per-attempt
-	// access, which the probe does not wire; its native corpus stays on the
-	// adapter comparison.
-	generationTargets := ` for harness, target := range ingest.GenerationRepairTargets {
-  if _, ok := result[string(harness)]; ok && string(harness) != "opencode" {
-   result[string(harness)+guardGenerationSuffix] = versions{target.AdapterVersion, target.IndexerVersion}
-  }
- }`
-	registry, err := os.ReadFile(filepath.Join(tree, "internal/ingest/harvester_versions.go"))
-	if os.IsNotExist(err) {
-		versionSource = strings.Replace(versionSource, "target := ingest.HarvesterVersionRegistry[harness]", "", 1)
-		versionSource = strings.Replace(versionSource, "target.AdapterVersion, target.IndexerVersion", "1, ingest.CurrentIndexVersion", 1)
-	} else if err != nil {
+	versionSource, err := versionProbe(tree)
+	if err != nil {
 		return result, err
 	}
-	if !bytes.Contains(registry, []byte("var GenerationRepairTargets")) {
-		generationTargets = ""
-	}
-	versionSource = strings.Replace(versionSource, "GENERATION_TARGETS", generationTargets, 1)
-	if err := os.WriteFile(filepath.Join(probeDir, "harvester_guard_versions_test.go"), []byte(versionSource), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(probeDir, "harvester_guard_versions_test.go"), versionSource, 0600); err != nil {
 		return result, err
 	}
 	output := filepath.Join(temp, "snapshot.json")
