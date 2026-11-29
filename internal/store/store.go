@@ -50,6 +50,23 @@ func resolvePoolSize(optPoolSize int) int {
 	return DefaultPoolSize
 }
 
+// BlobReadCount returns the total number of immutable content blob reads
+// executed by this Store instance since open or the last ResetBlobReadCount.
+func (s *Store) BlobReadCount() int64 {
+	if s == nil {
+		return 0
+	}
+	return s.blobReads.Load()
+}
+
+// ResetBlobReadCount resets the content blob read counter to zero.
+func (s *Store) ResetBlobReadCount() {
+	if s == nil {
+		return
+	}
+	s.blobReads.Store(0)
+}
+
 // AllTableNamesFromDB retrieves the list of tables from the database.
 func AllTableNamesFromDB(s *Store) ([]string, error) {
 	conn, err := s.pool.Take(context.Background())
@@ -271,6 +288,7 @@ type Store struct {
 	salt                salt.Salt
 	annotationWriteMu   sync.Mutex
 	closed              atomic.Bool
+	blobReads           atomic.Int64
 	// sessionMembershipChunk is the per-store seam described in
 	// index_coverage.go. Production leaves it nil, and SessionsWithoutEntries
 	// then runs the real SQLite query.

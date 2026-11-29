@@ -102,3 +102,5 @@ require (
 )
 
 tool github.com/peasant-labs/schema/cmd/release-guard
+
+replace github.com/peasant-labs/schema => ../../schema/peasant-1258--feat--progressive-timeline-reads

@@ -220,8 +220,10 @@ func (s *Store) ReadFullContent(ctx context.Context, sessionID schema.SessionID,
 		return nil, err
 	}
 	if harmonized {
+		s.blobReads.Add(1)
 		return readHarmonizedContentOnConn(conn, sessionID, generationID, record)
 	}
+	s.blobReads.Add(1)
 	return s.generationArtifacts.ReadBlob(ctx, sessionID, generationID, record)
 }
 
