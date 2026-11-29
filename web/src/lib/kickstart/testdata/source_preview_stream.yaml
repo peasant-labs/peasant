@@ -93,6 +93,30 @@ streams:
       - - {role: assistant, displayNumber: "1a", text: "synthetic-marker-oscar: the same reply."}
         - {role: user, displayNumber: "2", text: "synthetic-marker-papa: second prompt."}
         - {role: assistant, displayNumber: "2a", text: "synthetic-marker-quebec: second reply."}
+  # Four segments with served displayNumber on every turn so the raw preview
+  # shows continuous session-wide numbering across several segments.
+  several-segments:
+    setupSession: ses-selection
+    sessionId: 0f5e6b1c-1111-4222-8333-944455559999
+    captureId: DDDDDDDDDDDDDDDDDDDDDA
+    revision: "12"
+    segments:
+      - - {role: user, displayNumber: "1", text: "synthetic-marker-romeo: segment zero first prompt."}
+        - {role: assistant, displayNumber: "1a", text: "synthetic-marker-sierra: segment zero first reply."}
+        - {role: user, displayNumber: "2", text: "synthetic-marker-tango: segment zero second prompt."}
+        - {role: assistant, displayNumber: "2a", text: "synthetic-marker-uniform: segment zero second reply."}
+      - - {role: user, displayNumber: "3", text: "synthetic-marker-victor: segment one first prompt."}
+        - {role: assistant, displayNumber: "3a", text: "synthetic-marker-whiskey: segment one first reply."}
+        - {role: user, displayNumber: "4", text: "synthetic-marker-xray: segment one second prompt."}
+        - {role: assistant, displayNumber: "4a", text: "synthetic-marker-yankee: segment one second reply."}
+      - - {role: user, displayNumber: "5", text: "synthetic-marker-zulu: segment two first prompt."}
+        - {role: assistant, displayNumber: "5a", text: "synthetic-marker-amber: segment two first reply."}
+        - {role: user, displayNumber: "6", text: "synthetic-marker-birch: segment two second prompt."}
+        - {role: assistant, displayNumber: "6a", text: "synthetic-marker-cedar: segment two second reply."}
+      - - {role: user, displayNumber: "7", text: "synthetic-marker-delta: segment three first prompt."}
+        - {role: assistant, displayNumber: "7a", text: "synthetic-marker-ember: segment three first reply."}
+        - {role: user, displayNumber: "8", text: "synthetic-marker-flint: segment three second prompt."}
+        - {role: assistant, displayNumber: "8a", text: "synthetic-marker-grove: segment three second reply."}
 requiredNames:
   - title-click-opens-a-capture
   - first-segment-paints-without-a-click
@@ -125,6 +149,7 @@ requiredNames:
   - header-shows-no-unmeasured-figure-while-open
   - header-shows-no-unmeasured-figure-when-complete
   - turn-labels-continue-across-loaded-segments
+  - turn-labels-continue-across-several-segments
   - earlier-labels-stable-when-a-segment-appends
   - earlier-labels-stable-when-a-boundary-turn-repeats
   - turn-labels-unnumbered-segment-falls-back-to-fairtrade
@@ -494,6 +519,39 @@ cases:
       - click: load more of this session
       - serve: {segment: 1}
       - expectTurnLabels: {"0": "#1", "1": "#1a", "8": "#5", "9": "#5a", "10": "#6", "11": "#6a", "12": "#6b"}
+
+  # Holding several segments preserves the session-wide served labels across all
+  # segments and keeps the user turns rail strictly ascending.
+  - name: turn-labels-continue-across-several-segments
+    stream: several-segments
+    steps:
+      - click: preview fix the ledger rounding
+      - serve: {opened: true}
+      - serve: {segment: 0}
+      - click: load more of this session
+      - serve: {segment: 1}
+      - click: load more of this session
+      - serve: {segment: 2}
+      - click: load more of this session
+      - serve: {segment: 3, final: end}
+      - expectTurnLabels:
+          "0": "#1"
+          "1": "#1a"
+          "2": "#2"
+          "3": "#2a"
+          "4": "#3"
+          "5": "#3a"
+          "6": "#4"
+          "7": "#4a"
+          "8": "#5"
+          "9": "#5a"
+          "10": "#6"
+          "11": "#6a"
+          "12": "#7"
+          "13": "#7a"
+          "14": "#8"
+          "15": "#8a"
+      - expectUserTurnsRail: ["#1", "#2", "#3", "#4", "#5", "#6", "#7", "#8"]
 
   # Loading a segment never renumbers a turn already on screen.
   - name: earlier-labels-stable-when-a-segment-appends
