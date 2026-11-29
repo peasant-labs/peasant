@@ -132,7 +132,7 @@ func TestPipelineStoresOnlyAcquiredOpenCodeCursor(t *testing.T) {
 			if !reflect.DeepEqual(legacyMeta, materialized.Metadata) || !bytes.Equal(legacyTranscript, materialized.Transcript) {
 				t.Fatal("cursor acquisition changed frozen materialization output")
 			}
-			database, err := store.Open(storetest.CopyGoldenDB(t), store.WithSkipMigrations())
+			database, err := store.Open(storetest.CopyGoldenDB(t))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -198,7 +198,7 @@ func TestPipelineStoresOnlyAcquiredOpenCodeCursor(t *testing.T) {
 				}
 				warned := false
 				for _, diagnostic := range second.Diagnostics {
-					if diagnostic.ErrorType == "adapter_refresh_unavailable" && strings.Contains(diagnostic.Message, "changed after discovery") && diagnostic.Location != "" && diagnostic.Remediation != "" {
+					if diagnostic.ErrorType == ingest.OutcomeReasonAdapterRefreshUnavailable.Code() && strings.Contains(diagnostic.Message, "changed after discovery") && diagnostic.Location != "" && diagnostic.Remediation != "" {
 						warned = true
 					}
 				}
