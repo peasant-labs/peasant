@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
@@ -111,20 +113,64 @@ func (s *Store) SearchState(ctx context.Context) (SearchState, error) {
 // re-tokenizes the union view and clears the needs_rebuild flag, so search
 // is trusted again. FTS5 cannot remove postings by rowid without the
 // original values, so the rebuild is whole-index, never per-row.
-func (s *Store) RebuildSearchIndex(ctx context.Context) error {
+//
+// The rebuild is one FTS5 statement, which cannot report a count part way
+// through. A batched form (delete-all, then ranged inserts from the union
+// view) was measured on a synthetic 20.7 MB corpus: 1.64x the one-statement
+// rebuild at 512-row pages and 1.22x at 16384-row pages, slower in every
+// paired run. The accepted fallback keeps this statement and reports an
+// uncounted step rather than a fraction the store cannot know.
+//
+// progress, when non-nil, is called once with (0, 0) before the rebuild so a
+// caller can announce the uncounted step. It is called on the calling
+// goroutine.
+func (s *Store) RebuildSearchIndex(ctx context.Context, progress func(done, of int64)) error {
 	conn, err := s.pool.Take(ctx)
 	if err != nil {
 		return fmt.Errorf("store: take connection to rebuild the search index: %w", err)
 	}
 	defer s.pool.Put(conn)
-	txnErr := error(nil)
-	endFn := sqlitex.Transaction(conn)
-	defer endFn(&txnErr)
-	if err := rebuildSearchIndexOnConn(conn); err != nil {
-		txnErr = err
-		return txnErr
+	// Pool.Take arms the connection's interrupt from the take context. SQLite
+	// can abort the rebuild statement when that fires, and the aborted
+	// statement can make its own ROLLBACK fail. The rebuild therefore checks
+	// the context at its boundaries (before the statement, and before the
+	// caller's transaction commits) instead of interrupting the statement.
+	conn.SetInterrupt(nil)
+	if progress != nil {
+		progress(0, 0)
 	}
-	return nil
+	err = runSearchRebuildTransaction(ctx, conn, func() error {
+		if seam := s.searchRebuildSeam; seam != nil {
+			if err := seam(conn); err != nil {
+				return err
+			}
+		}
+		return rebuildSearchIndexOnConn(ctx, conn)
+	})
+	if err != nil && ctx.Err() != nil {
+		return fmt.Errorf("store: rebuild the search index: %w; the index is unchanged and search still refuses", ctx.Err())
+	}
+	return err
+}
+
+// runSearchRebuildTransaction runs the rebuild inside one transaction and
+// returns the transaction's error, including a COMMIT failure. The deferred
+// end function reports a failed COMMIT by writing into its error argument,
+// so the caller must return that variable: returning a separate nil would
+// report a rolled-back rebuild as a success. A cancellation that arrives
+// before the commit rolls the transaction back.
+func runSearchRebuildTransaction(ctx context.Context, conn *sqlite.Conn, rebuild func() error) (err error) {
+	endFn, err := beginWrite(conn, "rebuild the search index")
+	if err != nil {
+		return fmt.Errorf("%w; the index is unchanged and search still refuses", err)
+	}
+	defer func() {
+		if err == nil {
+			err = ctx.Err()
+		}
+		endFn(&err)
+	}()
+	return rebuild()
 }
 
 // EnsureSearchIndexHealthy runs the index-health gate every writer-lane entry
@@ -132,6 +178,18 @@ func (s *Store) RebuildSearchIndex(ctx context.Context) error {
 // whole index and clears the flag, so the flag keeps the state crash-safe.
 // It reports whether it rebuilt.
 func (s *Store) EnsureSearchIndexHealthy(ctx context.Context) (bool, error) {
+	return s.EnsureSearchIndexHealthyWithProgress(ctx, nil)
+}
+
+// EnsureSearchIndexHealthyWithProgress is EnsureSearchIndexHealthy with the
+// rebuild reported as upgrade step events: one step_started, a progress event
+// with no count, and one step_finished, carrying how much the store's
+// write-ahead log grew between the first and last event. The one-statement
+// rebuild cannot report a text-position count, so the step's unit is
+// UpgradeUnitNone and no fraction is claimed. Events arrive in order on the
+// calling goroutine. A rebuild that fails or is cancelled sends no
+// step_finished. progress may be nil.
+func (s *Store) EnsureSearchIndexHealthyWithProgress(ctx context.Context, progress func(UpgradeEvent)) (bool, error) {
 	state, err := s.SearchState(ctx)
 	if err != nil {
 		return false, err
@@ -139,23 +197,149 @@ func (s *Store) EnsureSearchIndexHealthy(ctx context.Context) (bool, error) {
 	if !state.NeedsRebuild {
 		return false, nil
 	}
-	if err := s.RebuildSearchIndex(ctx); err != nil {
+	step := searchRebuildStep()
+	started := time.Now()
+	// The path is read once, before the rebuild holds the pool's only
+	// connection. Events then measure the log with a file stat, never a
+	// second connection: a nested Take on a one-connection pool would wait on
+	// the rebuild that is asking for the measurement.
+	walPath, walMeasured := s.walPath(ctx)
+	startWAL := int64(0)
+	if walMeasured {
+		startWAL = walFileBytes(walPath)
+	}
+	report := func(kind UpgradeEventKind) {
+		if progress == nil {
+			return
+		}
+		event := UpgradeEvent{Kind: kind, Step: step, Index: 1, Total: 1, Elapsed: time.Since(started)}
+		if walMeasured {
+			event.WALBytes = max(0, walFileBytes(walPath)-startWAL)
+		}
+		progress(event)
+	}
+	report(UpgradeEventStepStarted)
+	if err := s.RebuildSearchIndex(ctx, func(int64, int64) { report(UpgradeEventStepProgress) }); err != nil {
 		return false, err
 	}
+	report(UpgradeEventStepFinished)
 	return true, nil
+}
+
+// walPath reads the store's database file path from the connection's own
+// database list. It reports false for an in-memory or unknown database, so a
+// caller never claims a measured log that does not exist.
+func (s *Store) walPath(ctx context.Context) (string, bool) {
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return "", false
+	}
+	path := dbMainFileOnConn(conn)
+	s.pool.Put(conn)
+	if path == "" {
+		return "", false
+	}
+	return path, true
+}
+
+// searchRebuildStep is the standalone whole-index rebuild a writer-lane entry
+// point runs when the health flag is set. It is not a schema step and cannot
+// report a text-position count, so it is long and uncounted: a surface shows
+// its elapsed time and the write-ahead log's growth rather than a fraction.
+func searchRebuildStep() UpgradeStep {
+	return UpgradeStep{
+		Kind:   UpgradeStepSearch,
+		Title:  "rebuild the search index",
+		Cost:   UpgradeCostScalesWithText,
+		Counts: UpgradeUnitNone,
+	}
 }
 
 // rebuildSearchIndexOnConn runs the whole-index rebuild on the caller's
 // connection: it re-tokenizes the union view and clears the needs_rebuild
 // flag. Callers already inside a transaction (prune, the sweep) run it
 // inline; RebuildSearchIndex wraps it in its own transaction. This is the
-// one home for the rebuild statements.
-func rebuildSearchIndexOnConn(conn *sqlite.Conn) error {
+// one home for the rebuild statements. A cancelled context stops before the
+// statement or before the flag clear, and the caller's transaction rolls the
+// whole rebuild back.
+func rebuildSearchIndexOnConn(ctx context.Context, conn *sqlite.Conn) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("store: rebuild the search index: %w; the index is unchanged and search still refuses", err)
+	}
+	// The wider postings budget and its removal commit with the rebuild in
+	// the caller's transaction, so the store keeps no trace of either.
+	if err := widenSearchRebuildHashOnConn(conn); err != nil {
+		return err
+	}
 	if err := sqlitex.Execute(conn, `INSERT INTO session_search_fts(session_search_fts) VALUES('rebuild')`, nil); err != nil {
 		return fmt.Errorf("store: rebuild the search index over the union view: %w; the index is unchanged and search still refuses; free disk space and retry", err)
 	}
+	if err := restoreSearchRebuildHashOnConn(conn); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("store: rebuild the search index: %w; the index is unchanged and search still refuses", err)
+	}
 	if err := sqlitex.Execute(conn, `UPDATE session_search_state SET needs_rebuild = 0 WHERE id = 1`, nil); err != nil {
 		return fmt.Errorf("store: clear the search rebuild flag after the rebuild: %w; the index was rebuilt but search still refuses; retry the flag clear", err)
+	}
+	return nil
+}
+
+// fts5DefaultHashBytes is FTS5's own in-memory postings budget
+// (FTS5_DEFAULT_HASHSIZE in the bundled SQLite): the pending postings size
+// at which it writes them to a new segment. It is the budget every write
+// except a whole-index rebuild uses.
+const fts5DefaultHashBytes = 1 << 20
+
+// searchHashConfigKey is the FTS5 configuration option that sets the
+// in-memory postings budget.
+const searchHashConfigKey = "hashsize"
+
+// widenSearchRebuildHashOnConn raises the union search index's in-memory
+// postings budget to defaults.SearchRebuildHashBytes for the whole-index
+// rebuild that follows on this connection. With FTS5's default budget a
+// rebuild writes a segment per megabyte of postings and merges those
+// segments again and again while it runs; a wider budget writes fewer,
+// larger segments and merges each posting fewer times. The postings, and so
+// every search result and rank, are the same. FTS5 keeps the option in the
+// index's _config table, so restoreSearchRebuildHashOnConn must follow.
+func widenSearchRebuildHashOnConn(conn *sqlite.Conn) error {
+	if err := sqlitex.ExecuteTransient(conn, `INSERT INTO session_search_fts(session_search_fts, rank) VALUES(?, ?)`, &sqlitex.ExecOptions{
+		Args: []any{searchHashConfigKey, defaults.SearchRebuildHashBytes},
+	}); err != nil {
+		return fmt.Errorf("store: raise the search index's postings budget to %d bytes before its rebuild: %w; the index is unchanged; retry, and if it fails again check that the database is writable", defaults.SearchRebuildHashBytes, err)
+	}
+	return nil
+}
+
+// restoreSearchRebuildHashOnConn returns the union search index to FTS5's
+// default postings budget and removes the stored option, so the store holds
+// the configuration it had before widenSearchRebuildHashOnConn (Peasant
+// stores no budget otherwise). Setting the default first makes every
+// connection, this one included, reload FTS5's configuration; deleting the
+// row then leaves the index on the built-in default. A store with no stored
+// budget is left untouched.
+func restoreSearchRebuildHashOnConn(conn *sqlite.Conn) error {
+	stored := false
+	if err := sqlitex.ExecuteTransient(conn, `SELECT 1 FROM session_search_fts_config WHERE k = ?`, &sqlitex.ExecOptions{
+		Args:       []any{searchHashConfigKey},
+		ResultFunc: func(*sqlite.Stmt) error { stored = true; return nil },
+	}); err != nil {
+		return fmt.Errorf("store: read the search index's stored postings budget after its rebuild: %w; the rebuild is not committed; retry", err)
+	}
+	if !stored {
+		return nil
+	}
+	if err := sqlitex.ExecuteTransient(conn, `INSERT INTO session_search_fts(session_search_fts, rank) VALUES(?, ?)`, &sqlitex.ExecOptions{
+		Args: []any{searchHashConfigKey, fts5DefaultHashBytes},
+	}); err != nil {
+		return fmt.Errorf("store: return the search index's postings budget to the default after its rebuild: %w; the rebuild is not committed; retry", err)
+	}
+	if err := sqlitex.ExecuteTransient(conn, `DELETE FROM session_search_fts_config WHERE k = ?`, &sqlitex.ExecOptions{
+		Args: []any{searchHashConfigKey},
+	}); err != nil {
+		return fmt.Errorf("store: remove the search index's stored postings budget after its rebuild: %w; the rebuild is not committed; retry", err)
 	}
 	return nil
 }
@@ -233,7 +417,7 @@ WHERE session_search_fts MATCH ?
       AND EXISTS (
         SELECT 1 FROM sessions s2
         JOIN session_generations g ON g.session_id = s2.session_id AND g.generation_id = s2.active_generation_id
-        JOIN session_generation_entries m ON m.session_id = b.session_id AND m.generation_id = g.generation_id AND m.partition_id = 0 AND m.body_digest = b.body_digest
+        JOIN session_generation_entries m ON m.session_id = b.session_id AND m.generation_id = %s AND m.partition_id = 0 AND m.body_digest = b.body_digest
         WHERE s2.session_id = b.session_id
       )
       AND NOT (
@@ -245,7 +429,7 @@ WHERE session_search_fts MATCH ?
           FROM session_generation_entries pm
           JOIN session_entry_bodies pb ON pb.session_id = pm.session_id AND pb.body_digest = pm.body_digest
           WHERE pm.session_id = b.session_id
-            AND pm.generation_id = (SELECT active_generation_id FROM sessions WHERE session_id = b.session_id)
+            AND pm.generation_id = %s
             AND pm.partition_id = 0
             AND pm.entry_index = b.parent_index
         )
@@ -253,6 +437,13 @@ WHERE session_search_fts MATCH ?
     )
   )%s
 %s`
+
+const (
+	searchActiveGenPre82    = `g.generation_id`
+	searchActiveGenSchema82 = `COALESCE(g.mapping_set_id, g.generation_id)`
+	searchParentGenPre82    = `(SELECT active_generation_id FROM sessions WHERE session_id = b.session_id)`
+	searchParentGenSchema82 = `(SELECT COALESCE(g2.mapping_set_id, s3.active_generation_id) FROM sessions s3 LEFT JOIN session_generations g2 ON g2.session_id = s3.session_id AND g2.generation_id = s3.active_generation_id WHERE s3.session_id = b.session_id)`
+)
 
 const searchRankedTail = "ORDER BY rank, f.session_id, f.entry_index\nLIMIT ? OFFSET ?"
 
@@ -264,25 +455,51 @@ func searchFilterSQL(filters SearchFilters) (string, []any) {
 	return "\n  AND (" + strings.Join(conditions, " AND ") + ")", args
 }
 
-func renderUnifiedSearchSQL(filters SearchFilters, columns, tail string) (string, []any) {
+func renderUnifiedSearchSQL(filters SearchFilters, columns, tail string, hasMappingSet bool) (string, []any) {
+	activeGen, parentGen := searchActiveGenPre82, searchParentGenPre82
+	if hasMappingSet {
+		activeGen, parentGen = searchActiveGenSchema82, searchParentGenSchema82
+	}
 	predicate, args := searchFilterSQL(filters)
 	return fmt.Sprintf(unifiedSearchSQLTemplate, columns,
-		BodyRowIDBase, BodyRowIDBase, BodyRowIDBase, BodyRowIDBase, predicate, tail), args
+		BodyRowIDBase, BodyRowIDBase, BodyRowIDBase, BodyRowIDBase,
+		activeGen, parentGen, predicate, tail), args
 }
 
 func unifiedSearchSQL(filters SearchFilters) (string, []any) {
-	return renderUnifiedSearchSQL(filters, unifiedSearchColumns, searchRankedTail)
+	return renderUnifiedSearchSQL(filters, unifiedSearchColumns, searchRankedTail, true)
 }
 
 func unifiedSearchExistsSQL(filters SearchFilters) (string, []any) {
-	return renderUnifiedSearchSQL(filters, " 1", "LIMIT 1")
+	return renderUnifiedSearchSQL(filters, " 1", "LIMIT 1", true)
+}
+
+func unifiedSearchSQLOnConn(conn *sqlite.Conn, filters SearchFilters) (string, []any, error) {
+	hasMappingSet, err := mappingSetColumnOnConn(conn)
+	if err != nil {
+		return "", nil, err
+	}
+	query, args := renderUnifiedSearchSQL(filters, unifiedSearchColumns, searchRankedTail, hasMappingSet)
+	return query, args, nil
+}
+
+func unifiedSearchExistsSQLOnConn(conn *sqlite.Conn, filters SearchFilters) (string, []any, error) {
+	hasMappingSet, err := mappingSetColumnOnConn(conn)
+	if err != nil {
+		return "", nil, err
+	}
+	query, args := renderUnifiedSearchSQL(filters, " 1", "LIMIT 1", hasMappingSet)
+	return query, args, nil
 }
 
 // searchUnifiedOnConn runs the consolidated-index query on the caller's
 // connection. The caller checks the rebuild flag first: while it is set
 // search refuses instead of serving postings that may be stale.
 func searchUnifiedOnConn(conn *sqlite.Conn, match string, limit, offset int, filters SearchFilters) ([]UnifiedSearchHit, error) {
-	query, args := unifiedSearchSQL(filters)
+	query, args, err := unifiedSearchSQLOnConn(conn, filters)
+	if err != nil {
+		return nil, fmt.Errorf("store: search the consolidated index for %q at offset %d with limit %d: %w", match, offset, limit, err)
+	}
 	args = append(append([]any{match}, args...), limit, offset)
 	var hits []UnifiedSearchHit
 	if err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
@@ -475,7 +692,10 @@ func SearchMatchesAnyOnConn(conn *sqlite.Conn, match string, filters SearchFilte
 		return false, fmt.Errorf("store: check for search matches for %q: no search index exists; run `peasant harvest index` to build one", match)
 	}
 	if unified {
-		query, args := unifiedSearchExistsSQL(filters)
+		query, args, err := unifiedSearchExistsSQLOnConn(conn, filters)
+		if err != nil {
+			return false, fmt.Errorf("store: check for search matches for %q: %w", match, err)
+		}
 		found, err := searchExistsOnConn(conn, query, append([]any{match}, args...))
 		if err != nil || found {
 			return found, err
