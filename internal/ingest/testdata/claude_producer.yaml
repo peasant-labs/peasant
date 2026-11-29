@@ -887,7 +887,7 @@ cases:
     keys:
       - "claude:99d59925-36bc-424c-a789-8be54d9702ba:cb2"
     entries:
-      - {depth: 0, role: system, entryType: system, partType: compact-boundary, parentIndex: -1, toolCallIDFromIndex: -1, preview: "Context compacted (auto): 120000 -> 40000 tokens in 3200ms", extraContains: "cumulativeDroppedTokens", extraNotContains: "preservedMessages", provenance: {origin: system_control, actor: harness, delivery: system_lifecycle, ownership: local, evidence: native_typed, inputModality: none}}
+      - {depth: 0, role: system, entryType: system, partType: compact-boundary, parentIndex: -1, toolCallIDFromIndex: -1, preview: "Context compacted (auto): 120000 -> 40000 tokens in 3200ms", extraContains: "cumulativeDroppedTokens", extraNotContains: "rawBytes", provenance: {origin: system_control, actor: harness, delivery: system_lifecycle, ownership: local, evidence: native_typed, inputModality: none}}
 
   - name: compaction-boundary-oversized-identity-fallback
     transcript: |
