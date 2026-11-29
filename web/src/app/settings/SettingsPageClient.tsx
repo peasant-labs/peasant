@@ -30,6 +30,8 @@ import { AutoPublishRules, type CollectiveNames } from '@/components/settings/Au
 import { RedactionCategories } from '@/components/settings/RedactionCategories';
 import { onlineCollectivesHref } from '@/lib/village/links';
 import { KickstartOrigin, SELECTION_ROUTE, kickstartHref } from '@/lib/kickstart/entry';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import './settings.css';
 
 /** The glyph each settings section leads with in the section bar. */
@@ -310,7 +312,7 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
         rows: harnesses.map((harness) => (
           <div key={harness} className="stg-source">
             {row(`sources.${harness}.enabled`, { label: isHarness(harness) ? <ProviderName harness={harness} /> : harness, help: '' })}
-            {row(`sources.${harness}.paths`, { label: `${harness} folders`, help: 'separate folders with commas. empty uses the default.' })}
+            {row(`sources.${harness}.paths`, { label: `${harness} folders`, help: 'separate folders with commas. empty uses the default.', maskCategory: MaskCategory.SensitiveInputs })}
           </div>
         )),
       };
@@ -330,13 +332,13 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
       return {
         rows: [
           row('display.theme'),
-          row('user.email'),
+          row('user.email', { maskCategory: MaskCategory.SensitiveInputs }),
           row('village.url'),
           row('push.method'),
           row('push.sources'),
           row('push.concurrency', concurrency ? { help: `empty uses half your cpu cores: ${describeValue(concurrency)} on this computer.` } : {}),
           row('output.stalenessThresholdSec'),
-          basePath ? <ReadOnlyRow key="base-path" keys={[basePath.key]} label="import folder" value={describeValue(basePath)} help={basePath.description} /> : null,
+          basePath ? <ReadOnlyRow key="base-path" keys={[basePath.key]} label="import folder" value={<span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{describeValue(basePath)}</span>} help={basePath.description} /> : null,
           mock.length > 0 ? (
             <ReadOnlyRow
               key="mock"

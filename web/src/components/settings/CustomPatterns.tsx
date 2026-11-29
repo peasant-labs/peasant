@@ -5,6 +5,8 @@ import { ArrowRight, CircleCheck, CircleX, Loader, MoreHorizontal, Plus } from '
 import type { LocalSetting } from '@peasant-labs/schema';
 import { Button, Input, Menu, Select } from '@/lib/ft-ui';
 import { updateSetting } from '@/lib/api/settings';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import type { OnSettingSaved } from './SettingKeyRow';
 
 /** One entry of redaction.custom_patterns, as config.yaml holds it. */
@@ -79,6 +81,7 @@ export function CustomPatterns({ setting, onSaved }: { setting: LocalSetting; on
     value: editing?.draft[name] ?? '',
     onChange: (event: { target: { value: string } }) => setEditing((current) => current && { ...current, draft: { ...current.draft, [name]: event.target.value } }),
     disabled: busy,
+    ...feedbackMaskProps(MaskCategory.SensitiveInputs),
   });
 
   return (
@@ -96,12 +99,12 @@ export function CustomPatterns({ setting, onSaved }: { setting: LocalSetting; on
         <ul className="stg-patterns" aria-label="your own patterns">
           {patterns.map((pattern, index) => (
             <li key={`${pattern.id}-${index}`} className="stg-pattern">
-              <span className="stg-pattern-id">{pattern.id}</span>
+              <span className="stg-pattern-id" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{pattern.id}</span>
               <span className="stg-pattern-category">{pattern.category}</span>
               <span className="stg-pattern-rule">
-                <code className="stg-code">{pattern.pattern}</code>
+                <code className="stg-code" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{pattern.pattern}</code>
                 <ArrowRight className="stg-pattern-arrow" role="img" aria-label="becomes" />
-                {pattern.replacement ? <code className="stg-code">{pattern.replacement}</code> : <span className="stg-muted">removed</span>}
+                {pattern.replacement ? <code className="stg-code" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{pattern.replacement}</code> : <span className="stg-muted">removed</span>}
               </span>
               {setting.editable && (
                 <Menu

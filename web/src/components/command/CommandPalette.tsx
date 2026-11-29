@@ -372,7 +372,7 @@ export function CommandPalette() {
                          data-testid="search-annotation"
                          className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-snug text-ink-3"
                        >
-                         <span className="break-all">{c.searchAnnotation.discovery.locationLabel}</span>
+                         <span className="break-all" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{c.searchAnnotation.discovery.locationLabel}</span>
                          <span aria-hidden="true">·</span>
                          <span>{c.searchAnnotation.discovery.branch || 'no branch'}</span>
                          <span aria-hidden="true">·</span>

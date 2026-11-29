@@ -412,7 +412,7 @@ export function SessionPicker({
                const locationKey = locationNodeKey(project.key, location.repositoryLocationId);
                const locationIds = selectionIndex.eligibleIds.get(locationKey) ?? [];
               return <section key={location.repositoryLocationId} className="share-node" aria-label={`repository location ${location.locationLabel}`}>
-               <h3 ref={setRowRef(locationKey)} className="px-4 py-2 font-mono text-sm text-ink-2 flex items-center gap-3"><TriStateCheckbox {...selectionState(locationKey)} onChange={() => toggleDescendants(locationIds)} label={`select repository location ${location.locationLabel}`} />repository location · {location.locationLabel}</h3>
+               <h3 ref={setRowRef(locationKey)} className="px-4 py-2 font-mono text-sm text-ink-2 flex items-center gap-3"><TriStateCheckbox {...selectionState(locationKey)} onChange={() => toggleDescendants(locationIds)} label={`select repository location ${location.locationLabel}`} /><span>repository location · <span {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{location.locationLabel}</span></span></h3>
               <div className="share-subtree">
               {location.branches.map((branch) => {
                  const branchKey = branchNodeKey(project.key, location.repositoryLocationId, branch.branch);

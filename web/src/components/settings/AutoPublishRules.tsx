@@ -15,6 +15,8 @@ import { installAutoPublishRule, removeAutoPublishRule, saveAutoPublishRule } fr
 import { shellQuote } from '@/lib/settings/shell';
 import { StatusLine, type BlockStatus } from './CustomPatterns';
 import { DocsLink } from '@/components/DocsLink';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 
 /** The collectives this computer's Village account can see, by identifier. null: not signed in or not read. */
 export type CollectiveNames = ReadonlyMap<string, string> | null;
@@ -109,7 +111,7 @@ function sharedLabels(repositories: readonly { label?: string }[]): Set<string> 
 function RepositoryName({ repository, shared }: { repository: { path: string; label?: string }; shared: ReadonlySet<string> }) {
   const showPath = repository.label !== undefined && repository.label !== '' && shared.has(repository.label);
   return (
-    <span className="stg-repo-id" title={repository.path}>
+    <span className="stg-repo-id" title={repository.path} {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>
       <span className="stg-repo-name">{repositoryName(repository)}</span>
       {showPath && <span className="stg-repo-path">{repository.path}</span>}
     </span>
@@ -146,10 +148,10 @@ function Remedy({ hook }: { hook: AutoPublishHook }) {
   if (!hook.remedy) return null;
   return (
     <div className="stg-remedy">
-      <p className="stg-remedy-text">{hook.remedy.message}</p>
+      <p className="stg-remedy-text" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{hook.remedy.message}</p>
       {hook.remedy.snippet && (
         <div className="stg-snippet">
-          <pre className="stg-snippet-code"><code>{hook.remedy.snippet}</code></pre>
+          <pre className="stg-snippet-code" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}><code>{hook.remedy.snippet}</code></pre>
           <CopyIconButton value={hook.remedy.snippet} label={`copy the ${hook.event} section`} />
         </div>
       )}
@@ -218,14 +220,14 @@ function InstallPreview({ operations, rules, collectives }: {
       <ul className="stg-install-steps">
         {[...steps.entries()].map(([key, step]) => (
           <li key={key} className="stg-install-step">
-            {eventWords(step.event)}, publishes to {collectiveWords(step.to, collectives)}, private
+            {eventWords(step.event)}, publishes to <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{collectiveWords(step.to, collectives)}</span>, private
           </li>
         ))}
       </ul>
       <p className="stg-note">the managed hook always exits 0, so a failed upload never blocks the push or commit.</p>
       {operations.map((operation) => (
         <p key={`${operation.ruleId}-${operation.path}`} className="stg-note">
-          remove it with <code className="stg-command">{uninstallCommand(operation.path, operation.events)}</code>.
+          remove it with <code className="stg-command" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{uninstallCommand(operation.path, operation.events)}</code>.
         </p>
       ))}
       {[...remedies.entries()].map(([key, hook]) => <Remedy key={key} hook={hook} />)}
@@ -336,7 +338,7 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
   const [formStatus, setFormStatus] = useState<BlockStatus>({ state: 'idle' });
   const [listStatus, setListStatus] = useState<BlockStatus>({ state: 'idle' });
   const [switchPending, setSwitchPending] = useState(false);
-  const [removalNote, setRemovalNote] = useState<string | null>(null);
+  const [removalNote, setRemovalNote] = useState<{ match: string; kept: number } | null>(null);
   const [install, setInstall] = useState<{ running: boolean; done: number; total: number; outcomes: InstallOutcome[] } | null>(null);
   // Rule and install responses describe the whole rules snapshot captured by
   // their action. Serialize mutations so a late response cannot restore consent
@@ -397,9 +399,7 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
       onRulesChange(rules.filter((existing) => existing.id !== rule.id));
       setListStatus({ state: 'settled' });
       const kept = removed.repositories.filter((repository) => repository.hooks.some((hook) => hook.status === AutoPublishHookStatus.Installed)).length;
-      setRemovalNote(kept === 0
-        ? `removed ${rule.match}.`
-        : `removed ${rule.match}. its hook stays in ${kept} ${kept === 1 ? 'repository' : 'repositories'} as files. rule-required hooks publish only if another active binding covers the repository and event. separately installed terminal hooks keep their own consent.`);
+      setRemovalNote({ match: rule.match, kept });
     } catch (failure) {
       setListStatus({ state: 'failed', error: failure instanceof Error ? failure.message : String(failure) });
     }
@@ -470,8 +470,8 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
             return (
               <div key={rule.id} className="stg-rule" data-rule-id={rule.id}>
                 <SettingRow
-                  label={rule.match}
-                  help={`${kindWords(rule.kind)}, ${rule.events.length === 0 ? 'paused, publishes nothing' : `publishes to ${collectiveWords(rule.collectives, collectives)} ${rule.events.map(eventWords).join(' and ')}`}`}
+                  label={<span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{rule.match}</span>}
+                  help={<>{kindWords(rule.kind)}, {rule.events.length === 0 ? 'paused, publishes nothing' : <>publishes to <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{collectiveWords(rule.collectives, collectives)}</span> {rule.events.map(eventWords).join(' and ')}</>}</>}
                   control="switch"
                   value={rule.events.length > 0}
                   disabled={busy}
@@ -506,7 +506,12 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
         </div>
       )}
       <StatusLine status={listStatus} settledWord="saved" />
-      {removalNote && <p className="stg-note" role="status">{removalNote}</p>}
+      {removalNote && (
+        <p className="stg-note" role="status">
+          removed <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{removalNote.match}</span>.
+          {removalNote.kept > 0 && ` its hook stays in ${removalNote.kept} ${removalNote.kept === 1 ? 'repository' : 'repositories'} as files. rule-required hooks publish only if another active binding covers the repository and event. separately installed terminal hooks keep their own consent.`}
+        </p>
+      )}
 
       {(pending.length > 0 || install) && (
         <section className="stg-install" aria-labelledby="stg-install-title">
@@ -524,7 +529,7 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
                   return (
                     <li key={first.path} className="stg-repo">
                       <RepositoryName repository={first} shared={sharedLabels(pending)} />
-                      <span className="stg-repo-state">for {matches.join(', ')}</span>
+                      <span className="stg-repo-state">for <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{matches.join(', ')}</span></span>
                       <InstallPreview operations={operations} rules={rules} collectives={collectives} />
                     </li>
                   );
@@ -537,7 +542,7 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
                 </Button>
                 {install?.running && (
                   <span className="stg-progress" aria-live="polite">
-                    {currentOperation ? `installing ${repositoryName(currentOperation)} (${currentOperation.events.map(eventWords).join(' and ')}) ` : 'installing '}
+                    {currentOperation ? <>installing <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{repositoryName(currentOperation)}</span> ({currentOperation.events.map(eventWords).join(' and ')}) </> : 'installing '}
                     <span className="tnum">{install.done + 1}</span> of <span className="tnum">{install.total}</span>
                   </span>
                 )}
@@ -593,6 +598,7 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
                 value={draft.match}
                 onChange={(event) => setDraft({ ...draft, match: event.target.value })}
                 disabled={busy}
+                {...feedbackMaskProps(MaskCategory.SensitiveInputs)}
               />
             </div>
           </div>
@@ -625,7 +631,7 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
                 checked={draft.collectives.includes(id)}
                 onChange={(checked) => setDraft({ ...draft, collectives: checked ? [...draft.collectives, id] : draft.collectives.filter((existing) => existing !== id) })}
               >
-                {name}
+                <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{name}</span>
               </Checkbox>
             ))}
           </fieldset>

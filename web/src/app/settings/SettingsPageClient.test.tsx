@@ -578,7 +578,8 @@ describe('auto-publish rules', () => {
     serve('PUT', '/api/v1/settings/auto-publish/acme-work', (body) => answer(200, { ...rule, ...(body as object), repositories: [{ ...rule.repositories[0], hooks: [] }] }));
     await mountPage('automatic-publishing');
     const item = document.querySelector<HTMLElement>('[data-rule-id="acme-work"]')!;
-    await within(item).findByText(/publishes to Acme Platform on git push/);
+    await within(item).findByText('Acme Platform');
+    expect(item).toHaveTextContent(/publishes to Acme Platform on git push/);
     fireEvent.click(within(item).getByRole('switch'));
     await within(document.querySelector<HTMLElement>('[data-rule-id="acme-work"]')!).findByText(/paused, publishes nothing/);
     expect(mutations().map(({ method, path, body }) => ({ method, path, body }))).toEqual([

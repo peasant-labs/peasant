@@ -2,20 +2,25 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, relative, resolve } from 'node:path';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
+  AutoPublishEvent,
+  AutoPublishHookStatus,
+  AutoPublishRuleKind,
   ChangeBinding,
   ChannelTopic,
   DiffLineKind,
   Harness,
   LocalKickstartPreviewContinuation,
   LocalPublicationState,
+  LocalSettingKind,
   LocalSyncPublicationFilter,
   PageSize,
   RedactionCategoryLabel,
   Role,
   SyncStatus,
+  type AutoPublishRule,
 } from '@peasant-labs/schema';
 import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { SelectionNodeState } from '@peasant-labs/fairtrade/ui';
@@ -28,14 +33,24 @@ import {
 import { FEEDBACK_MASK_ATTRIBUTE, isInsideMaskedElement } from '@/lib/feedback/masking';
 import { ALL_MASK_CATEGORIES, MaskCategory, MaskMode } from '@/lib/feedback/types';
 import { SelectionNodeKind } from '@/lib/ft-ui';
-import { KickstartDiffLineType, KickstartFieldKind, KickstartLineKind } from '@/lib/kickstart/values';
+import { kickstartCopy } from '@/lib/kickstart/copy';
+import type { KickstartSession } from '@/lib/kickstart/model';
+import {
+  KickstartDiffLineType,
+  KickstartFieldKind,
+  KickstartLineKind,
+  KickstartScanState,
+  KickstartScope,
+  KickstartStopKind,
+} from '@/lib/kickstart/values';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { PublishProvider } from '@/contexts/PublishContext';
 import { DEFAULT_REDACTION_LEVEL } from '@/lib/share/redactions';
 import { buildFrame } from '@/test/fixtures/sourcePreviewStream';
 import { REDACTION_STEP_MATCH, REDACTION_STEP_SESSION } from '@/test/fixtures/redaction-step';
+import { loadSettingsResponse } from '@/test/fixtures/settings';
 import { strikeMountedWebFixture } from '@/test/fixtures/strikeMountedWeb';
-import { makeCommitRef, makeSession as makeMapSession, makeTask, NODE_DETAIL, PROJECT_HASH as MAP_PROJECT_HASH } from '@/app/map/lib/test-fixtures';
+import { GRAPH, makeCommitRef, makeSession as makeMapSession, makeTask, NODE_DETAIL, PROJECT_HASH as MAP_PROJECT_HASH, REVIEW, TASKS } from '@/app/map/lib/test-fixtures';
 import { CHANGE_DETAIL_PAYLOAD, REVIEW_LIST_PAYLOAD } from '@/app/review/[[...segments]]/test-fixtures';
 import type { SessionPullRequest } from '@/lib/api/session-extras';
 import type { LocalSessionListItem } from '@/lib/api/grouped';
@@ -163,6 +178,14 @@ import { DiffView as ReviewDiffView } from '@/app/review/[[...segments]]/DiffVie
 import { ChangeDetail as LegacyChangeDetail } from '@/app/review/[[...segments]]/ChangeDetail';
 import VisualHarnessPage from '@/app/dev/visual-harness/page';
 import ChangesHarnessPage from '@/app/dev/changes-harness/page';
+import { MapShell } from '@/app/map/[[...segments]]/MapPageClient';
+import { ProjectPicker } from '@/components/picker/ProjectPicker';
+import { TimeStrip } from '@/components/map/TimeStrip';
+import { AnalyticsPageClient } from '@/app/analytics/AnalyticsPageClient';
+import SettingsPageClient from '@/app/settings/SettingsPageClient';
+import { CustomPatterns } from '@/components/settings/CustomPatterns';
+import { AutoPublishRules } from '@/components/settings/AutoPublishRules';
+import { ConflictPane } from '@/components/kickstart/ConflictPane';
 
 // -- Fixture loading -----------------------------------------------------------
 
@@ -519,6 +542,40 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.getByText(c.expectedText);
   },
 
+  'share-session-picker-location': async (c) => {
+    const { container } = render(
+      <SessionPicker
+        sessions={[
+          {
+            id: 'share-sess-loc-1',
+            provider: Harness.ClaudeCode,
+            projectName: 'alpha-project',
+            projectHash: ALPHA_HASH,
+            hostSlug: 'local',
+            startTime: '2026-08-12T00:00:00Z',
+            durationMins: 5,
+            totalTokens: 1200,
+            conversationTurns: 3,
+            model: 'claude',
+            shareStatus: 'new',
+            preview: 'Session preview',
+            locationLabel: c.expectedText,
+            repositoryLocationId: 'loc-1',
+            branch: 'main',
+          },
+        ]}
+        selectedIds={new Set()}
+        onSelectionChange={() => {}}
+        onNext={() => {}}
+        onFooterActionsChange={() => {}}
+      />,
+    );
+    const locationHeading = container.querySelector('h3');
+    expect(locationHeading).not.toBeNull();
+    expect(isInsideMaskedElement(locationHeading!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
   'share-helper-group-tree': async (c) => {
     const user = userEvent.setup();
     const view = render(
@@ -688,7 +745,7 @@ const RENDERERS: Record<string, MountRenderer> = {
               model: '',
               previouslyPushed: false,
               projectName: 'alpha-project',
-              projectHash: ALPHA_HASH,
+              projectHash: '' as ProjectHash,
               startTime: '2026-08-12T14:20:00.000Z',
               durationMs: BigInt(60_000),
               totalTokens: 1000,
@@ -736,6 +793,7 @@ const RENDERERS: Record<string, MountRenderer> = {
         onPageSizeChange={() => {}}
       />,
     );
+    expect(screen.queryByRole('link', { name: c.expectedText })).toBeNull();
     return screen.getByText(c.expectedText);
   },
 
@@ -751,7 +809,7 @@ const RENDERERS: Record<string, MountRenderer> = {
               model: '',
               previouslyPushed: false,
               projectName: 'alpha-project',
-              projectHash: ALPHA_HASH,
+              projectHash: '' as ProjectHash,
               startTime: '2026-08-12T14:20:00.000Z',
               durationMs: BigInt(60_000),
               totalTokens: 1000,
@@ -800,6 +858,7 @@ const RENDERERS: Record<string, MountRenderer> = {
         onPageSizeChange={() => {}}
       />,
     );
+    expect(screen.queryByRole('link', { name: c.expectedText })).toBeNull();
     return screen.getByText(c.expectedText);
   },
 
@@ -872,6 +931,47 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.findByText((text) => text.includes(c.expectedText));
   },
 
+  'home-choice-menu-path': async (c) => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (!url.searchParams.has('page') && url.pathname === LocalRoute.ListSyncSessionsGrouped.pattern) {
+          return jsonResponse({
+            projects: [{ projectHash: ALPHA_HASH, projectName: c.expectedText }],
+          });
+        }
+        if (url.pathname === LocalRoute.ListPublications.pattern) {
+          return jsonResponse({ publications: [] });
+        }
+        return jsonResponse({
+          page: 1,
+          perPage: 25,
+          total: 0,
+          items: [],
+          nextItems: [],
+          revision: '0',
+          projects: [],
+        });
+      }),
+    );
+    const { container } = render(
+      <PublishProvider>
+        <HomePage />
+      </PublishProvider>,
+    );
+    const filtersBtn = await waitFor(() => {
+      const btn = container.querySelector('.home-filters-menu button');
+      if (!btn) throw new Error('filters button not rendered');
+      return btn;
+    });
+    await user.click(filtersBtn);
+    const pathEl = await screen.findByText(c.expectedText);
+    expect(pathEl.className).toContain('choice-menu-path');
+    return pathEl;
+  },
+
   'command-palette-search-hit': async (c) => {
     vi.stubGlobal(
       'fetch',
@@ -940,6 +1040,74 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.findByText(c.expectedText);
   },
 
+  'command-palette-location': async (c) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname === LocalRoute.SearchMessages.pattern) {
+          return jsonResponse({
+            page: 1,
+            perPage: 25,
+            total: 1,
+            nextItems: [],
+            revision: '0',
+            ordinarySessionTotal: 1,
+            helperThreadTotal: 0,
+            items: [
+              {
+                kind: 'transcript',
+                transcript: {
+                  session: {
+                    id: 'cmd-loc-1',
+                    harness: Harness.Codex,
+                    startTime: '2026-08-12T00:00:00Z',
+                    durationMins: 1,
+                    turnCount: 1,
+                    totalTokens: 10,
+                    toolCallCount: 0,
+                    project: 'alpha-project',
+                    projectHash: ALPHA_HASH,
+                  },
+                  matches: [
+                    {
+                      entryIndex: 0,
+                      project: 'alpha-project',
+                      projectHash: ALPHA_HASH,
+                      role: Role.User,
+                      score: 1,
+                      sessionId: 'cmd-loc-1',
+                      snippet: 'Palette location hit',
+                    },
+                  ],
+                },
+                helperGroups: [],
+              },
+            ],
+          });
+        }
+        return jsonResponse({
+          items: [
+            {
+              sessionId: 'cmd-loc-1',
+              locationLabel: c.expectedText,
+              repositoryLocationId: 'loc-1',
+              branch: 'main',
+              selectionStatus: 'selected',
+            },
+          ],
+        });
+      }),
+    );
+    render(<CommandPalette />);
+    act(() => {
+      window.dispatchEvent(new Event(OPEN_COMMAND_PALETTE_EVENT));
+    });
+    const input = await screen.findByRole('combobox');
+    fireEvent.change(input, { target: { value: 'Palette' } });
+    return screen.findByText(c.expectedText);
+  },
+
   'map-rail-task-title': async (c) => {
     render(
       <ProjectRail
@@ -948,6 +1116,28 @@ const RENDERERS: Record<string, MountRenderer> = {
         sessions={[]}
         coverage={null}
         recentTasks={[makeTask({ title: c.expectedText, sessionId: 'map-sess-1', entryIndex: 1 })]}
+        recentTasksError={null}
+        nowMs={Date.now()}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'map-rail-task-modules': async (c) => {
+    render(
+      <ProjectRail
+        projectHash={MAP_PROJECT_HASH}
+        projectName="alpha-project"
+        sessions={[]}
+        coverage={null}
+        recentTasks={[
+          makeTask({
+            title: 'Task title',
+            editedFiles: [`${c.expectedText}/file.go`],
+            sessionId: 'map-sess-mod-1',
+            entryIndex: 1,
+          }),
+        ]}
         recentTasksError={null}
         nowMs={Date.now()}
       />,
@@ -984,6 +1174,100 @@ const RENDERERS: Record<string, MountRenderer> = {
         error={null}
         sessions={[]}
         coupling={[]}
+        onSelectNode={() => {}}
+        onClose={() => {}}
+        nowMs={Date.now()}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'map-rail-node-leaf': async (c) => {
+    render(
+      <NodeRail
+        projectHash={MAP_PROJECT_HASH}
+        projectName="alpha-project"
+        nodeId={`internal/${c.expectedText}`}
+        detail={{
+          ...NODE_DETAIL,
+          path: `internal/${c.expectedText}`,
+          shapedBy: [],
+          recentCommits: [],
+        }}
+        error={null}
+        sessions={[]}
+        coupling={[]}
+        onSelectNode={() => {}}
+        onClose={() => {}}
+        nowMs={Date.now()}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'map-rail-node-path': async (c) => {
+    render(
+      <NodeRail
+        projectHash={MAP_PROJECT_HASH}
+        projectName="alpha-project"
+        nodeId={c.expectedText}
+        detail={{
+          ...NODE_DETAIL,
+          path: c.expectedText,
+          shapedBy: [],
+          recentCommits: [],
+        }}
+        error={null}
+        sessions={[]}
+        coupling={[]}
+        onSelectNode={() => {}}
+        onClose={() => {}}
+        nowMs={Date.now()}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'map-rail-connection-path': async (c) => {
+    render(
+      <NodeRail
+        projectHash={MAP_PROJECT_HASH}
+        projectName="alpha-project"
+        nodeId="internal/ingest"
+        detail={{
+          ...NODE_DETAIL,
+          dependsOn: [c.expectedText],
+          usedBy: [],
+          shapedBy: [],
+          recentCommits: [],
+        }}
+        error={null}
+        sessions={[]}
+        coupling={[]}
+        onSelectNode={() => {}}
+        onClose={() => {}}
+        nowMs={Date.now()}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'map-rail-coupling-path': async (c) => {
+    render(
+      <NodeRail
+        projectHash={MAP_PROJECT_HASH}
+        projectName="alpha-project"
+        nodeId="internal/ingest"
+        detail={{
+          ...NODE_DETAIL,
+          dependsOn: [],
+          usedBy: [],
+          shapedBy: [],
+          recentCommits: [],
+        }}
+        error={null}
+        sessions={[]}
+        coupling={[{ id: c.expectedText, taskCount: 3 }]}
         onSelectNode={() => {}}
         onClose={() => {}}
         nowMs={Date.now()}
@@ -1245,6 +1529,33 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.getByText(c.expectedText);
   },
 
+  'review-change-graph-open-lines-dormant': async (c) => {
+    render(
+      <ChangeGraph
+        projectHash={ALPHA_HASH}
+        projectName="alpha-project"
+        payload={{
+          ...REVIEW_LIST_PAYLOAD,
+          changes: [
+            {
+              branch: c.expectedText,
+              aheadCount: 2,
+              behindCount: 0,
+              filesChanged: 3,
+              sessionCount: 1,
+              taskCount: 2,
+              newEdges: 0,
+              removedEdges: 0,
+              violations: 0,
+              merged: false,
+            },
+          ],
+        }}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
   'review-diff-view-dormant': async (c) => {
     render(
       <ReviewDiffView
@@ -1286,6 +1597,84 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.getByText(c.expectedText);
   },
 
+  'review-change-detail-structure-dormant': async (c) => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <LegacyChangeDetail
+        projectHash={ALPHA_HASH}
+        projectName="alpha-project"
+        branch="feat/x"
+        payload={CHANGE_DETAIL_PAYLOAD}
+      />,
+    );
+    const toggle = container.querySelector('#review-structure button[aria-expanded]');
+    expect(toggle).not.toBeNull();
+    await user.click(toggle!);
+    return screen.getByRole('application', { name: c.expectedText });
+  },
+
+  'review-change-detail-conversation-peek-dormant': async (c) => {
+    const { container } = render(
+      <LegacyChangeDetail
+        projectHash={ALPHA_HASH}
+        projectName="alpha-project"
+        branch="feat/x"
+        payload={{
+          ...CHANGE_DETAIL_PAYLOAD,
+          files: [{ path: 'src/peek-file.ts', status: 'M', linesAdded: 4, linesRemoved: 1 }],
+          work: [
+            {
+              sessionId: 'peek-sess-1',
+              title: 'Conversation peek session',
+              harness: Harness.ClaudeCode,
+              binding: ChangeBinding.Bound,
+              tasks: [
+                {
+                  sessionId: 'peek-sess-1',
+                  entryIndex: 1,
+                  title: c.expectedText,
+                  editedFiles: ['src/peek-file.ts'],
+                  readCount: 0,
+                  readFiles: [],
+                  retryLoop: false,
+                  labels: [],
+                },
+              ],
+            },
+          ],
+        }}
+      />,
+    );
+    const filesSection = container.querySelector<HTMLElement>('#review-files')!;
+    expect(filesSection).not.toBeNull();
+    return within(filesSection).getByText(c.expectedText);
+  },
+
+  'review-change-detail-unrecorded-commits-dormant': async (c) => {
+    const { container } = render(
+      <LegacyChangeDetail
+        projectHash={ALPHA_HASH}
+        projectName="alpha-project"
+        branch="feat/x"
+        payload={{
+          ...CHANGE_DETAIL_PAYLOAD,
+          unrecordedCommits: [
+            {
+              hash: 'abc1234def567890',
+              subject: c.expectedText,
+              hasSession: false,
+              sessionIds: [],
+              associations: [],
+            },
+          ],
+        }}
+      />,
+    );
+    const workSection = container.querySelector<HTMLElement>('#review-work')!;
+    expect(workSection).not.toBeNull();
+    return within(workSection).getByText(c.expectedText);
+  },
+
   'dev-visual-harness': async (c) => {
     render(<VisualHarnessPage />);
     const matches = await screen.findAllByText((text) => text.includes(c.expectedText));
@@ -1295,6 +1684,613 @@ const RENDERERS: Record<string, MountRenderer> = {
   'dev-changes-harness': async (c) => {
     render(<ChangesHarnessPage />);
     return screen.findByText(c.expectedText);
+  },
+
+  'map-page-composition': async (c) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname.endsWith('/tasks')) {
+          return jsonResponse(TASKS);
+        }
+        if (url.pathname.includes('/review/')) {
+          return jsonResponse(REVIEW);
+        }
+        return jsonResponse({ ...GRAPH, generatedAtMs: Number(GRAPH.generatedAtMs) });
+      }),
+    );
+    render(<MapShell projectHash={MAP_PROJECT_HASH} projectName="secret-project" />);
+    return screen.findByLabelText(c.expectedText);
+  },
+
+  'project-picker-name-linked': async (c) => {
+    render(
+      <ProjectPicker
+        destination="map"
+        rows={[
+          {
+            name: c.expectedText,
+            hash: ALPHA_HASH,
+            sessions: 3,
+            recordedFiles: 2,
+            totalFiles: 5,
+            lastWorkMs: Date.now() - 60_000,
+            openChanges: 1,
+          },
+        ]}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'project-picker-name-unlinked': async (c) => {
+    const { container } = render(
+      <ProjectPicker
+        destination="map"
+        rows={[
+          {
+            name: c.expectedText,
+            hash: null,
+            sessions: 1,
+            recordedFiles: null,
+            totalFiles: null,
+            lastWorkMs: null,
+            openChanges: null,
+          },
+        ]}
+      />,
+    );
+    const unavailableEl = container.querySelector('.opacity-60 span > span:nth-child(2)');
+    expect(unavailableEl).not.toBeNull();
+    expect(isInsideMaskedElement(unavailableEl!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'timestrip-default-branch': async (c) => {
+    render(
+      <TimeStrip
+        days={[{ date: '2026-08-12', sessions: 2 }]}
+        defaultBranch={c.expectedText}
+        branches={[{ name: 'feat/other', aheadCount: 1 }]}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'timestrip-branch-chip': async (c) => {
+    render(
+      <TimeStrip
+        days={[{ date: '2026-08-12', sessions: 2 }]}
+        defaultBranch="main"
+        branches={[{ name: c.expectedText, aheadCount: 3 }]}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'analytics-project-key': async (c) => {
+    envState.wsChannel = (sub) => {
+      const topic = (sub as { topic?: string })?.topic;
+      if (topic === ChannelTopic.Quality) {
+        return {
+          sessions: [
+            {
+              id: 'analytics-sess-1',
+              date: '2026-08-12T10:00:00Z',
+              project: c.expectedText,
+              durationMinutes: 15,
+              totalTokens: 1200,
+              turnCount: 4,
+              toolCalls: 2,
+              outcome: 'resolved',
+            },
+          ],
+        };
+      }
+      return { sessions: [] };
+    };
+    render(<AnalyticsPageClient />);
+    return screen.findByText(c.expectedText);
+  },
+
+  'settings-user-email': async (c) => {
+    const response = loadSettingsResponse();
+    const emailSetting = response.settings.find((s) => s.key === 'user.email')!;
+    emailSetting.value = c.expectedText;
+    emailSetting.effective = c.expectedText;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname === LocalRoute.GetSyncAuth.pattern) return jsonResponse({ authenticated: false });
+        return jsonResponse(response);
+      }),
+    );
+    const { container } = render(<SettingsPageClient section="advanced" />);
+    const valueEl = await screen.findByText(c.expectedText);
+    const row = container.querySelector('[data-setting-keys="user.email"]')!;
+    expect(isInsideMaskedElement(row.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+    expect(isInsideMaskedElement(row.querySelector('.srow-edit')!, MaskMode.Masked)).toBe(false);
+    return valueEl;
+  },
+
+  'settings-source-paths': async (c) => {
+    const response = loadSettingsResponse();
+    const pathsSetting = response.settings.find((s) => s.key === 'sources.claude-code.paths')!;
+    pathsSetting.value = [c.expectedText];
+    pathsSetting.effective = [c.expectedText];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname === LocalRoute.GetSyncAuth.pattern) return jsonResponse({ authenticated: false });
+        return jsonResponse(response);
+      }),
+    );
+    const { container } = render(<SettingsPageClient section="sources" />);
+    const valueEl = await screen.findByText(c.expectedText);
+    const row = container.querySelector('[data-setting-keys="sources.claude-code.paths"]')!;
+    expect(isInsideMaskedElement(row.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+    expect(isInsideMaskedElement(row.querySelector('.srow-edit')!, MaskMode.Masked)).toBe(false);
+    return valueEl;
+  },
+
+  'settings-output-base-path': async (c) => {
+    const response = loadSettingsResponse();
+    const basePathSetting = response.settings.find((s) => s.key === 'output.basePath')!;
+    basePathSetting.value = c.expectedText;
+    basePathSetting.effective = c.expectedText;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname === LocalRoute.GetSyncAuth.pattern) return jsonResponse({ authenticated: false });
+        return jsonResponse(response);
+      }),
+    );
+    const { container } = render(<SettingsPageClient section="advanced" />);
+    const valueEl = await screen.findByText(c.expectedText);
+    const row = container.querySelector('[data-setting-keys="output.basePath"]')!;
+    expect(isInsideMaskedElement(row.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+    return valueEl;
+  },
+
+  'settings-custom-pattern-id': async (c) => {
+    const { container } = render(
+      <CustomPatterns
+        setting={{
+          key: 'redaction.custom_patterns',
+          kind: LocalSettingKind.Structured,
+          value: [{ id: c.expectedText, category: 'secrets', pattern: 'tok_[0-9]+', replacement: '<TOK>' }],
+          effective: [{ id: c.expectedText, category: 'secrets', pattern: 'tok_[0-9]+', replacement: '<TOK>' }],
+          editable: true,
+          inPeasantConfig: true,
+        }}
+        onSaved={() => {}}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelector('.stg-block-head .srow-label')!, MaskMode.Masked)).toBe(false);
+    expect(isInsideMaskedElement(container.querySelector('.stg-block-head button')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'settings-custom-pattern-regex': async (c) => {
+    render(
+      <CustomPatterns
+        setting={{
+          key: 'redaction.custom_patterns',
+          kind: LocalSettingKind.Structured,
+          value: [{ id: 'pat-1', category: 'secrets', pattern: c.expectedText, replacement: '<TOK>' }],
+          effective: [{ id: 'pat-1', category: 'secrets', pattern: c.expectedText, replacement: '<TOK>' }],
+          editable: true,
+          inPeasantConfig: true,
+        }}
+        onSaved={() => {}}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'settings-custom-pattern-replacement': async (c) => {
+    render(
+      <CustomPatterns
+        setting={{
+          key: 'redaction.custom_patterns',
+          kind: LocalSettingKind.Structured,
+          value: [{ id: 'pat-1', category: 'secrets', pattern: 'tok_[0-9]+', replacement: c.expectedText }],
+          effective: [{ id: 'pat-1', category: 'secrets', pattern: 'tok_[0-9]+', replacement: c.expectedText }],
+          editable: true,
+          inPeasantConfig: true,
+        }}
+        onSaved={() => {}}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'settings-custom-pattern-input': async (c) => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <CustomPatterns
+        setting={{
+          key: 'redaction.custom_patterns',
+          kind: LocalSettingKind.Structured,
+          value: [],
+          effective: [],
+          editable: true,
+          inPeasantConfig: true,
+        }}
+        onSaved={() => {}}
+      />,
+    );
+    await user.click(container.querySelector('.stg-block-head button')!);
+    const input = container.querySelector('.stg-form input')!;
+    fireEvent.change(input, { target: { value: c.expectedText } });
+    expect(isInsideMaskedElement(container.querySelector('.stg-form button[type="submit"]')!, MaskMode.Masked)).toBe(false);
+    return screen.getByDisplayValue(c.expectedText);
+  },
+
+  'auto-publish-repo-name': async (c) => {
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: '~/work/**',
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [
+        {
+          path: '/home/alice/secret-repo',
+          label: `github:${c.expectedText}`,
+          hooks: [{ event: AutoPublishEvent.PrePush, status: AutoPublishHookStatus.Installed }],
+        },
+      ],
+    };
+    const { container } = render(
+      <AutoPublishRules rules={[rule]} onRulesChange={() => {}} collectives={null} signedIn={false} />,
+    );
+    const details = container.querySelector('details.stg-rule-repos');
+    if (details) (details as HTMLDetailsElement).open = true;
+    return screen.getByText(c.expectedText);
+  },
+
+  'auto-publish-remedy-message': async (c) => {
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: '~/work/**',
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [
+        {
+          path: '/home/alice/secret-repo',
+          label: 'github:acme/repo',
+          hooks: [
+            {
+              event: AutoPublishEvent.PrePush,
+              status: AutoPublishHookStatus.Blocked,
+              remedy: { message: c.expectedText, snippet: 'peasant village push' },
+            },
+          ],
+        },
+      ],
+    };
+    const { container } = render(
+      <AutoPublishRules rules={[rule]} onRulesChange={() => {}} collectives={null} signedIn={false} />,
+    );
+    const details = container.querySelector('details.stg-rule-repos');
+    if (details) (details as HTMLDetailsElement).open = true;
+    return screen.getByText(c.expectedText);
+  },
+
+  'auto-publish-remedy-snippet': async (c) => {
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: '~/work/**',
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [
+        {
+          path: '/home/alice/secret-repo',
+          label: 'github:acme/repo',
+          hooks: [
+            {
+              event: AutoPublishEvent.PrePush,
+              status: AutoPublishHookStatus.Blocked,
+              remedy: { message: 'blocked hook', snippet: `peasant village push ${c.expectedText}` },
+            },
+          ],
+        },
+      ],
+    };
+    const { container } = render(
+      <AutoPublishRules rules={[rule]} onRulesChange={() => {}} collectives={null} signedIn={false} />,
+    );
+    const details = container.querySelector('details.stg-rule-repos');
+    if (details) (details as HTMLDetailsElement).open = true;
+    expect(isInsideMaskedElement(container.querySelector('.stg-snippet button')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText((text) => text.includes(c.expectedText));
+  },
+
+  'auto-publish-install-preview-collectives': async (c) => {
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: '~/work/**',
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [
+        {
+          path: '/home/alice/secret-repo',
+          hooks: [{ event: AutoPublishEvent.PrePush, status: AutoPublishHookStatus.Absent }],
+        },
+      ],
+    };
+    const { container } = render(
+      <AutoPublishRules
+        rules={[rule]}
+        onRulesChange={() => {}}
+        collectives={new Map([['col-1', c.expectedText]])}
+        signedIn
+      />,
+    );
+    const preview = container.querySelector<HTMLDetailsElement>('details.stg-install-preview')!;
+    preview.open = true;
+    return within(preview).getByText(c.expectedText);
+  },
+
+  'auto-publish-install-preview-uninstall': async (c) => {
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: '~/work/**',
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [
+        {
+          path: '/home/alice/secret-repo',
+          hooks: [{ event: AutoPublishEvent.PrePush, status: AutoPublishHookStatus.Absent }],
+        },
+      ],
+    };
+    const { container } = render(
+      <AutoPublishRules rules={[rule]} onRulesChange={() => {}} collectives={null} signedIn={false} />,
+    );
+    const preview = container.querySelector<HTMLDetailsElement>('details.stg-install-preview')!;
+    preview.open = true;
+    return within(preview).getByText(c.expectedText);
+  },
+
+  'auto-publish-rule-match': async (c) => {
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: c.expectedText,
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [],
+    };
+    render(<AutoPublishRules rules={[rule]} onRulesChange={() => {}} collectives={null} signedIn={false} />);
+    expect(isInsideMaskedElement(screen.getByRole('switch'), MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'auto-publish-rule-collectives': async (c) => {
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: '~/work/**',
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [],
+    };
+    render(
+      <AutoPublishRules
+        rules={[rule]}
+        onRulesChange={() => {}}
+        collectives={new Map([['col-1', c.expectedText]])}
+        signedIn
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'auto-publish-removal-note': async (c) => {
+    const user = userEvent.setup();
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: c.expectedText,
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [],
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse({ id: 'rule-1', repositories: [] })),
+    );
+    const { container } = render(
+      <AutoPublishRules rules={[rule]} onRulesChange={() => {}} collectives={null} signedIn={false} />,
+    );
+    await user.click(container.querySelector('.stg-rule-foot button')!);
+    const menuItems = await screen.findAllByRole('menuitem');
+    await user.click(menuItems[menuItems.length - 1]);
+    const status = await screen.findByRole('status');
+    return within(status).getByText(c.expectedText);
+  },
+
+  'auto-publish-pending-matches': async (c) => {
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: c.expectedText,
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [
+        {
+          path: '/home/alice/secret-repo',
+          hooks: [{ event: AutoPublishEvent.PrePush, status: AutoPublishHookStatus.Absent }],
+        },
+      ],
+    };
+    const { container } = render(
+      <AutoPublishRules rules={[rule]} onRulesChange={() => {}} collectives={null} signedIn={false} />,
+    );
+    const pendingList = container.querySelector<HTMLElement>('.stg-install ul.stg-repos')!;
+    expect(pendingList).not.toBeNull();
+    return within(pendingList).getByText(c.expectedText);
+  },
+
+  'auto-publish-installing-repo': async (c) => {
+    const user = userEvent.setup();
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: '~/work/**',
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [
+        {
+          path: '/home/alice/secret-repo',
+          label: `github:${c.expectedText}`,
+          hooks: [{ event: AutoPublishEvent.PrePush, status: AutoPublishHookStatus.Absent }],
+        },
+      ],
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>(() => {})),
+    );
+    const { container } = render(
+      <AutoPublishRules rules={[rule]} onRulesChange={() => {}} collectives={null} signedIn={false} />,
+    );
+    await user.click(container.querySelector('.stg-install-actions button')!);
+    const progress = document.querySelector('.stg-progress') as HTMLElement;
+    expect(progress).not.toBeNull();
+    return within(progress).findByText(c.expectedText);
+  },
+
+  'auto-publish-draft-match-input': async (c) => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <AutoPublishRules rules={[]} onRulesChange={() => {}} collectives={null} signedIn={false} />,
+    );
+    await user.click(container.querySelector('.stg-add button')!);
+    const input = container.querySelector('.stg-form input')!;
+    fireEvent.change(input, { target: { value: c.expectedText } });
+    return screen.getByDisplayValue(c.expectedText);
+  },
+
+  'auto-publish-draft-collective-name': async (c) => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <AutoPublishRules
+        rules={[]}
+        onRulesChange={() => {}}
+        collectives={new Map([['col-1', c.expectedText]])}
+        signedIn
+      />,
+    );
+    await user.click(container.querySelector('.stg-add button')!);
+    expect(isInsideMaskedElement(container.querySelector('.stg-form button[type="submit"]')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'kickstart-conflict-scalar': async (c) => {
+    const session: KickstartSession = {
+      id: 'ks-1',
+      scope: KickstartScope.Full,
+      revision: 1,
+      openedAt: '2026-08-12T00:00:00Z',
+      stops: [
+        {
+          key: 'identity',
+          kind: KickstartStopKind.Config,
+          title: 'Identity',
+          visible: true,
+          intro: null,
+          hints: [],
+          fields: [],
+          summary: null,
+          diff: null,
+        },
+      ],
+      connect: { offered: false, afterStop: null, prompt: null, skip: null },
+      scan: {
+        state: KickstartScanState.Done,
+        phase: null,
+        notice: null,
+        done: 0,
+        total: 0,
+        error: null,
+        lockedNodes: 0,
+        droppedSelections: 0,
+        droppedLabels: [],
+      },
+      village: { connected: false, url: null, userId: null },
+      conflicts: [],
+    };
+    const { container } = render(
+      <ConflictPane
+        copy={kickstartCopy(KickstartScope.Full)}
+        session={session}
+        rows={[
+          {
+            field: 'user.email',
+            stop: 'identity',
+            label: 'your email',
+            mine: c.expectedText,
+            theirs: 'other@acme.internal',
+          },
+        ]}
+        resolve={() => {}}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelector('dt')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'kickstart-conflict-structured': async (c) => {
+    const session: KickstartSession = {
+      id: 'ks-1',
+      scope: KickstartScope.Full,
+      revision: 1,
+      openedAt: '2026-08-12T00:00:00Z',
+      stops: [],
+      connect: { offered: false, afterStop: null, prompt: null, skip: null },
+      scan: {
+        state: KickstartScanState.Done,
+        phase: null,
+        notice: null,
+        done: 0,
+        total: 0,
+        error: null,
+        lockedNodes: 0,
+        droppedSelections: 0,
+        droppedLabels: [],
+      },
+      village: { connected: false, url: null, userId: null },
+      conflicts: [],
+    };
+    const { container } = render(
+      <ConflictPane
+        copy={kickstartCopy(KickstartScope.Full)}
+        session={session}
+        rows={[
+          {
+            field: 'sources.claude-code.paths',
+            stop: 'sources',
+            label: 'claude-code folders',
+            mine: [c.expectedText],
+            theirs: ['/Users/other/project'],
+          },
+        ]}
+        resolve={() => {}}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelectorAll('dt')[1]!, MaskMode.Masked)).toBe(false);
+    return screen.getByText((text) => text.includes(c.expectedText));
   },
 };
 
@@ -1332,18 +2328,26 @@ describe('feedback mask mount points', () => {
 
   it('covers every non-test file using feedbackMaskProps in the mount-point fixture', () => {
     const srcRoot = resolve(process.cwd(), 'src');
-    const filesUsingHelper = collectSourceFiles(srcRoot)
-      .filter((fullPath) => {
-        const rel = relative(process.cwd(), fullPath).replaceAll('\\', '/');
-        if (rel === 'src/lib/feedback/masking.ts') return false;
-        return readFileSync(fullPath, 'utf8').includes('feedbackMaskProps(');
-      })
-      .map((fullPath) => `src/${relative(srcRoot, fullPath).replaceAll('\\', '/')}`)
-      .sort();
+    const callCountsByFile = new Map<string, number>();
+    for (const fullPath of collectSourceFiles(srcRoot)) {
+      const rel = relative(process.cwd(), fullPath).replaceAll('\\', '/');
+      if (rel === 'src/lib/feedback/masking.ts') continue;
+      const matches = readFileSync(fullPath, 'utf8').match(/feedbackMaskProps\(/g);
+      if (!matches || matches.length === 0) continue;
+      callCountsByFile.set(`src/${relative(srcRoot, fullPath).replaceAll('\\', '/')}`, matches.length);
+    }
 
-    const declaredFiles = new Set(MOUNT_POINTS.map((c) => c.file));
-    for (const file of filesUsingHelper) {
-      expect(declaredFiles.has(file), `${file} uses feedbackMaskProps without a mount-point case`).toBe(true);
+    const declaredCountsByFile = new Map<string, number>();
+    for (const c of MOUNT_POINTS) {
+      declaredCountsByFile.set(c.file, (declaredCountsByFile.get(c.file) ?? 0) + 1);
+    }
+
+    for (const [file, callCount] of [...callCountsByFile.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+      const declaredCount = declaredCountsByFile.get(file) ?? 0;
+      expect(
+        declaredCount,
+        `${file} has ${callCount} feedbackMaskProps( call site(s) but only ${declaredCount} mount-point case(s)`,
+      ).toBeGreaterThanOrEqual(callCount);
     }
 
     const rendererNames = new Set(Object.keys(RENDERERS));
@@ -1360,8 +2364,9 @@ describe('feedback mask mount points', () => {
   it('keeps RedactionReview (.rdx-code) on /share masked in MaskMode.Unmasked', async () => {
     const redactionCase = MOUNT_POINTS.find((c) => c.name === 'share-redaction-review')!;
     const el = await RENDERERS['share-redaction-review'](redactionCase);
-    const codeBlock = el.closest('.rdx-code') ?? el;
-    expect(isInsideMaskedElement(codeBlock, MaskMode.Masked)).toBe(true);
-    expect(isInsideMaskedElement(codeBlock, MaskMode.Unmasked)).toBe(true);
+    const codeBlock = el.closest('.rdx-code');
+    expect(codeBlock).not.toBeNull();
+    expect(isInsideMaskedElement(codeBlock!, MaskMode.Masked)).toBe(true);
+    expect(isInsideMaskedElement(codeBlock!, MaskMode.Unmasked)).toBe(true);
   });
 });

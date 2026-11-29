@@ -1,10 +1,12 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useState, type ReactNode } from 'react';
 import { LocalSettingKind, type LocalSetting } from '@peasant-labs/schema';
 import { SettingRow } from '@/lib/ft-ui';
 import { updateSetting } from '@/lib/api/settings';
 import { copyOf, describeValue, optionLabel, overridden, shownValue } from '@/lib/settings/catalog';
+import { FEEDBACK_MASK_ATTRIBUTE, feedbackMaskProps, type FeedbackMaskProps } from '@/lib/feedback/masking';
+import type { MaskCategory } from '@/lib/feedback/types';
 
 /** Called with the row the server saved, so the page shows what applies now. */
 export type OnSettingSaved = (saved: LocalSetting) => void;
@@ -18,6 +20,8 @@ interface SettingKeyRowProps {
   help?: ReactNode;
   /** Every key the row shows, when it shows more than its own. */
   keys?: readonly string[];
+  /** Masks the user's rendered value (and input) without masking the row's label or buttons. */
+  maskCategory?: MaskCategory;
 }
 
 /** The text a text control shows for a value. */
@@ -84,29 +88,50 @@ export function ReadOnlyRow({ label, value, help, keys, action }: {
  * field that saves on `save`. Each change is one PATCH. A refused change puts
  * the previous value back and shows the server's reason.
  */
-export function SettingKeyRow({ setting, onSaved, label, help, keys }: SettingKeyRowProps) {
+export function SettingKeyRow({ setting, onSaved, label, help, keys, maskCategory }: SettingKeyRowProps) {
   // Remounts the row when a save lands on the value it already showed (a
   // cleared field whose default applies again), so the field shows it.
   const [resync, setResync] = useState(0);
+  const rowId = useId();
+  const maskAttrs = maskCategory ? feedbackMaskProps(maskCategory) : null;
   const copy = copyOf(setting.key);
   const rowKeys = (keys ?? [setting.key]).join(' ');
   const shown = shownValue(setting);
   const rowLabel = label ?? copy.label;
-  const rowHelp = help ?? helpOf(setting, copy.help);
+  const rowHelp = help ?? helpOf(setting, copy.help, maskAttrs);
 
-  if (!setting.editable || setting.kind === LocalSettingKind.Structured) {
+  const isReadOnly = !setting.editable || setting.kind === LocalSettingKind.Structured;
+  const control = setting.kind === LocalSettingKind.Boolean ? 'switch' : setting.kind === LocalSettingKind.Choice ? 'select' : 'text';
+  const value = control === 'switch' ? Boolean(shown) : control === 'select' ? String(shown ?? '') : textOf(setting, shown);
+
+  useLayoutEffect(() => {
+    if (isReadOnly || !maskAttrs) return;
+    const host = document.getElementById(rowId);
+    if (!host) return;
+    const wire = maskAttrs[FEEDBACK_MASK_ATTRIBUTE];
+    const sync = () => {
+      for (const node of host.querySelectorAll('.srow-text-value, .srow-input')) {
+        node.setAttribute(FEEDBACK_MASK_ATTRIBUTE, wire);
+      }
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(host, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [isReadOnly, maskAttrs, resync, rowId, value]);
+
+  if (isReadOnly) {
+    const described = describeValue(setting);
     return (
       <ReadOnlyRow
         keys={keys ?? [setting.key]}
         label={rowLabel}
-        value={describeValue(setting)}
+        value={maskAttrs ? <span {...maskAttrs}>{described}</span> : described}
         help={help ?? setting.description ?? copy.help}
       />
     );
   }
 
-  const control = setting.kind === LocalSettingKind.Boolean ? 'switch' : setting.kind === LocalSettingKind.Choice ? 'select' : 'text';
-  const value = control === 'switch' ? Boolean(shown) : control === 'select' ? String(shown ?? '') : textOf(setting, shown);
   const options = (setting.options ?? []).map((option) => ({ value: option, label: optionLabel(setting.key, option) }));
 
   const commit = async (next: boolean | string) => {
@@ -120,6 +145,7 @@ export function SettingKeyRow({ setting, onSaved, label, help, keys }: SettingKe
   return (
     <SettingRow
       key={resync}
+      {...(maskAttrs ? { id: rowId } : {})}
       data-setting-keys={rowKeys}
       label={control === 'text' && typeof rowLabel !== 'string' ? copy.label : rowLabel}
       help={rowHelp}
@@ -134,8 +160,9 @@ export function SettingKeyRow({ setting, onSaved, label, help, keys }: SettingKe
 }
 
 /** The help under a key: the catalog's words, and what applies when the file says otherwise. */
-function helpOf(setting: LocalSetting, help: string | undefined): ReactNode {
+function helpOf(setting: LocalSetting, help: string | undefined, maskAttrs: FeedbackMaskProps | null): ReactNode {
   if (!overridden(setting)) return help;
   const note = `config.yaml says ${JSON.stringify(setting.value)}; ${describeValue(setting)} applies.`;
-  return help ? `${help} ${note}` : note;
+  const maskedNote = maskAttrs ? <span {...maskAttrs}>{note}</span> : note;
+  return help ? <>{help} {maskedNote}</> : maskedNote;
 }

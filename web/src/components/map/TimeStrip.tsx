@@ -2,6 +2,8 @@
 
 import { useMemo } from 'react';
 import { cn } from '@/lib/utils';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import { INTENSITY_BG, quantizeLevel } from './intensity';
 
 export interface TimeStripDay {
@@ -142,7 +144,12 @@ export function TimeStrip({
       {/* Branches — the future sits at the right edge, beyond "now". */}
       <div className="flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
         {defaultBranch && (
-          <span className="max-w-full font-mono text-[length:var(--fs-label)] text-ink-3 [overflow-wrap:anywhere]">{defaultBranch}</span>
+          <span
+            className="max-w-full font-mono text-[length:var(--fs-label)] text-ink-3 [overflow-wrap:anywhere]"
+            {...feedbackMaskProps(MaskCategory.TranscriptContent)}
+          >
+            {defaultBranch}
+          </span>
         )}
         {shownBranches.map((b) => (
           <button
@@ -152,7 +159,7 @@ export function TimeStrip({
             className="max-w-full border border-rule px-2 py-0.5 text-left font-mono tabular-nums text-[length:var(--fs-label)] text-ink-2 [overflow-wrap:anywhere] hover:bg-surface-hover focus-mono cursor-pointer"
             onClick={() => onBranchClick?.(b.name)}
           >
-            {b.name}
+            <span {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{b.name}</span>
             {b.aheadCount !== undefined && b.aheadCount > 0 ? ` +${b.aheadCount}` : ''}
           </button>
         ))}

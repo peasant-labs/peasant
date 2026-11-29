@@ -122,6 +122,7 @@ function TaskRow({
         <span
           className="min-w-0 truncate font-mono text-[length:var(--fs-label)] text-ink-3"
           title={modules.join(' · ')}
+          {...(modules.length > 0 ? feedbackMaskProps(MaskCategory.TranscriptContent) : {})}
         >
           {modules.join(' · ')}
         </span>
@@ -424,7 +425,7 @@ function ConnectionList({
               className="-mx-1 flex w-full px-1 py-1 text-left hover:bg-surface-hover transition-colors focus-mono cursor-pointer"
               onClick={() => onSelectNode(id)}
             >
-              <span className="min-w-0 truncate font-mono text-[length:var(--fs-label)] text-ink-2" title={id}>
+              <span className="min-w-0 truncate font-mono text-[length:var(--fs-label)] text-ink-2" title={id} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
                 {id}
               </span>
             </button>
@@ -489,9 +490,9 @@ export function NodeRail({
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             {/* The leaf name (was the panel title) stays prominent in the section body. */}
-            <p className="text-sm font-medium text-ink mb-0.5">{nodeLeaf(nodeId)}</p>
+            <p className="text-sm font-medium text-ink mb-0.5" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{nodeLeaf(nodeId)}</p>
             {/* Full path: rs-sec-body already sets overflow-wrap:anywhere for long paths. */}
-            <p className="font-mono text-[length:var(--fs-label)] text-ink-2" title={detail ? detail.path : nodeId}>
+            <p className="font-mono text-[length:var(--fs-label)] text-ink-2" title={detail ? detail.path : nodeId} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
               {detail ? detail.path : nodeId}
             </p>
             {detail?.language && (
@@ -676,7 +677,7 @@ export function NodeRail({
                   className="-mx-1 flex w-full items-baseline justify-between gap-2 px-1 py-1.5 text-left hover:bg-surface-hover transition-colors focus-mono cursor-pointer"
                   onClick={() => onSelectNode(c.id)}
                 >
-                  <span className="min-w-0 truncate font-mono text-[length:var(--fs-label)] text-ink-2" title={c.id}>
+                  <span className="min-w-0 truncate font-mono text-[length:var(--fs-label)] text-ink-2" title={c.id} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
                     {c.id}
                   </span>
                   <span className="shrink-0 font-mono tabular-nums text-[length:var(--fs-label)] text-ink-4">

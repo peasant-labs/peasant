@@ -76,7 +76,7 @@ function projectChoice(value: string, projectName: string): ChoiceItem {
     value,
     name,
     keepCase: true,
-    label: name === projectName ? name : <span className="choice-menu-project"><span>{name}</span><span className="choice-menu-path" title={projectName}>{projectName}</span></span>,
+    label: name === projectName ? name : <span className="choice-menu-project"><span>{name}</span><span className="choice-menu-path" title={projectName} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{projectName}</span></span>,
   };
 }
 
