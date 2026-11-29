@@ -224,7 +224,7 @@ func claudeControlIdentity(kind string, payload map[string]json.RawMessage, rawB
 	}
 	if kind == ClaudeCompactBoundaryLabel {
 		if facts, ok := claudeCompactBoundaryFacts(payload); ok {
-			if encoded, err := json.Marshal(facts); err == nil && len(encoded) <= 1024 && ScanRawEvidenceDocument(encoded, "extra") == nil {
+			if encoded, err := json.Marshal(facts); err == nil && len(encoded) <= claudeCompactFactsLimit && ScanRawEvidenceDocument(encoded, "extra") == nil {
 				identity["compactMetadata"] = encoded
 			}
 		}
@@ -232,6 +232,8 @@ func claudeControlIdentity(kind string, payload map[string]json.RawMessage, rawB
 	identity["rawBytes"] = json.RawMessage(strconv.Itoa(rawBytes))
 	return json.Marshal(identity)
 }
+
+const claudeCompactFactsLimit = 1024
 
 type claudeCompactFacts struct {
 	Trigger                 string `json:"trigger,omitempty"`
