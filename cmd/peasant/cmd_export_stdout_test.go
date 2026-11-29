@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/clicontract"
+	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/schema"
 	"gopkg.in/yaml.v3"
 )
@@ -19,13 +20,27 @@ import (
 //go:embed testdata/export_stdout.yaml
 var exportStdoutYAML []byte
 
+type exportStdoutSessionShape string
+
+const (
+	exportStdoutSessionMissing exportStdoutSessionShape = "missing"
+)
+
+type exportStdoutOutcome string
+
+const (
+	exportStdoutOutcomeExported exportStdoutOutcome = "exported"
+	exportStdoutOutcomeRefused  exportStdoutOutcome = "refused"
+	exportStdoutOutcomeUsage    exportStdoutOutcome = "usage"
+)
+
 type exportStdoutCase struct {
-	Name       string   `yaml:"name"`
-	Session    string   `yaml:"session"`
-	Args       []string `yaml:"args"`
-	Outcome    string   `yaml:"outcome"`
-	WantStderr string   `yaml:"wantStderr"`
-	WantError  string   `yaml:"wantError"`
+	Name       string                   `yaml:"name"`
+	Session    exportStdoutSessionShape `yaml:"session"`
+	Args       []string                 `yaml:"args"`
+	Outcome    exportStdoutOutcome      `yaml:"outcome"`
+	WantStderr string                   `yaml:"wantStderr"`
+	WantError  string                   `yaml:"wantError"`
 }
 
 // TestExportSessionsStdout drives the real command with --stdout over one
@@ -55,10 +70,10 @@ func TestExportSessionsStdout(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			id := "bbbbbbbb-bbbb-4bbb-8bbb-000000000880"
-			if c.Session != "missing" {
+			if c.Session != exportStdoutSessionMissing {
 				seedUploadableSession(t, dir, id)
 				seedEntryCarrying(t, dir, id, "the stored body")
-				seedRefusedCapture(t, dir, id, c.Session)
+				seedRefusedCapture(t, dir, id, string(c.Session))
 			}
 			list := filepath.Join(dir, "ids.txt")
 			if err := os.WriteFile(list, []byte(id+"\n"), 0o600); err != nil {
@@ -81,7 +96,7 @@ func TestExportSessionsStdout(t *testing.T) {
 				t.Fatalf("--stdout wrote files: before %v, after %v", before, after)
 			}
 			switch c.Outcome {
-			case "exported":
+			case exportStdoutOutcomeExported:
 				if err != nil {
 					t.Fatalf("export failed: %v\nstderr:\n%s", err, stderr)
 				}
@@ -89,7 +104,7 @@ func TestExportSessionsStdout(t *testing.T) {
 					t.Fatalf("a successful --stdout export wrote stderr:\n%s", stderr)
 				}
 				assertStdoutIsTheFileTranscript(t, dir, id, c.Args, stdout)
-			case "refused":
+			case exportStdoutOutcomeRefused:
 				if err == nil || !strings.Contains(err.Error(), "all 1 session(s) failed to export") {
 					t.Fatalf("export error = %v, want the refusal", err)
 				}
@@ -103,7 +118,7 @@ func TestExportSessionsStdout(t *testing.T) {
 				if want := expand.Replace(c.WantStderr); !strings.Contains(stderr, want) {
 					t.Fatalf("stderr lacks %q:\n%s", want, stderr)
 				}
-			case "usage":
+			case exportStdoutOutcomeUsage:
 				var usage *clicontract.UsageError
 				if !errors.As(err, &usage) || !strings.Contains(err.Error(), c.WantError) {
 					t.Fatalf("export error = %v, want a usage error carrying %q", err, c.WantError)
@@ -170,7 +185,7 @@ func jsonFilesUnder(t *testing.T, dir string) []string {
 		if err != nil {
 			return err
 		}
-		if !entry.IsDir() && strings.HasSuffix(path, ".json") {
+		if !entry.IsDir() && strings.HasSuffix(path, ".json") && entry.Name() != store.LocalOwnerFileName {
 			found = append(found, path)
 		}
 		return nil
