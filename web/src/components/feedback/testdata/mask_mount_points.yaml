@@ -1,36 +1,105 @@
+dedicatedRequiredNames:
+  - share-redaction-review-unmasked
+  - village.url
+  - settings-output-base-path
+  - kickstart-session-preview
+  - session-detail-trajectory-graph
 requiredNames:
   - kickstart-privacy-example-lines
   - kickstart-preview-slot
   - kickstart-selection-tree
   - kickstart-selection-preview
-  - kickstart-session-preview
+  - kickstart-selection-dropped-labels
+  - kickstart-finish-config-path
   - kickstart-config-diff
   - redaction-diff-view-context
   - redaction-diff-view-summary
   - share-redaction-review
   - share-session-picker-title
+  - share-session-picker-location
+  - share-session-picker-project
+  - share-session-picker-branch
   - share-helper-group-tree
   - grouped-sessions-helper-row
+  - grouped-sessions-project-cell
+  - grouped-sessions-group-header
   - all-sessions-row-title
+  - all-sessions-row-project
   - home-root-session-title-link
   - home-root-session-title-static
   - home-root-session-teammate
+  - home-root-session-project
+  - home-root-session-group-header
   - home-search-snippet
+  - home-choice-menu-name
+  - home-choice-menu-path
   - command-palette-search-hit
+  - command-palette-location
+  - command-palette-branch
+  - breadcrumbs-project-crumb
+  - map-rail-project-name
   - map-rail-task-title
+  - map-rail-task-modules
   - map-rail-all-conversations
   - map-rail-task-labels
+  - map-rail-node-leaf
+  - map-rail-node-path
+  - map-rail-connection-path
+  - map-rail-coupling-path
+  - map-rail-commit-hash
   - map-rail-commit-subject
   - map-rail-commit-session-preview
+  - map-page-composition
+  - map-page-at-commit
+  - map-page-heading
+  - project-picker-name-linked
+  - project-picker-name-unlinked
+  - timestrip-default-branch
+  - timestrip-branch-chip
+  - analytics-project-key
+  - settings-user-email
+  - settings-source-paths
+  - settings-readonly-masked
+  - settings-overridden-help
+  - settings-masked-text-error
+  - settings-non-text-masked
+  - settings-village-username
+  - settings-village-other-server
+  - settings-village-read-error
+  - settings-village-logout-error
+  - settings-custom-pattern-id
+  - settings-custom-pattern-regex
+  - settings-custom-pattern-replacement
+  - settings-custom-pattern-input
+  - settings-custom-pattern-error
+  - auto-publish-repo-name
+  - auto-publish-remedy-message
+  - auto-publish-remedy-snippet
+  - auto-publish-install-preview-collectives
+  - auto-publish-install-preview-uninstall
+  - auto-publish-rule-match
+  - auto-publish-rule-collectives
+  - auto-publish-removal-note
+  - auto-publish-pending-matches
+  - auto-publish-installing-repo
+  - auto-publish-install-error
+  - auto-publish-draft-match-input
+  - auto-publish-collectives-error
+  - auto-publish-draft-collective-name
+  - kickstart-conflict-scalar
+  - kickstart-conflict-structured
   - review-surface-changes
   - review-surface-change-detail
   - session-detail-transcript-viewer
-  - session-detail-trajectory-graph
   - session-detail-scope-chip
   - session-detail-detected-prs
   - review-change-graph-dormant
+  - review-change-graph-open-lines-dormant
   - review-diff-view-dormant
   - review-change-detail-dormant
+  - review-change-detail-structure-dormant
+  - review-change-detail-conversation-peek-dormant
+  - review-change-detail-unrecorded-commits-dormant
   - dev-visual-harness
   - dev-changes-harness
 cases:
@@ -54,11 +123,16 @@ cases:
     file: src/components/kickstart/SelectionStep.tsx
     category: transcript-content
     expectedText: click a title to read the start of it
-  - name: kickstart-session-preview
-    component: SessionPreview (TranscriptViewer)
-    file: src/components/kickstart/SessionPreview.tsx
-    category: transcript-content
-    expectedText: Streamed raw user prompt
+  - name: kickstart-selection-dropped-labels
+    component: SelectionStep (scan.droppedLabels)
+    file: src/components/kickstart/SelectionStep.tsx
+    category: sensitive-inputs
+    expectedText: secret-dropped-repo
+  - name: kickstart-finish-config-path
+    component: FinishPanel (committed.configPath)
+    file: src/components/kickstart/FinishPanel.tsx
+    category: sensitive-inputs
+    expectedText: /Users/alice/.config/peasant/config.yaml
   - name: kickstart-config-diff
     component: ConfigDiff (DiffView)
     file: src/components/kickstart/ConfigDiff.tsx
@@ -84,6 +158,21 @@ cases:
     file: src/components/share/SessionPicker.tsx
     category: transcript-content
     expectedText: Refactor oauth callback handler
+  - name: share-session-picker-location
+    component: SessionPicker (location label)
+    file: src/components/share/SessionPicker.tsx
+    category: transcript-content
+    expectedText: private-worktree-alpha
+  - name: share-session-picker-project
+    component: SessionPicker (project heading)
+    file: src/components/share/SessionPicker.tsx
+    category: transcript-content
+    expectedText: secret-picker-project
+  - name: share-session-picker-branch
+    component: SessionPicker (branch heading)
+    file: src/components/share/SessionPicker.tsx
+    category: transcript-content
+    expectedText: feat/secret-picker-branch
   - name: share-helper-group-tree
     component: HelperGroupTree (HelperGroup + HelperThreadRow)
     file: src/components/share/HelperGroupTree.tsx
@@ -94,11 +183,26 @@ cases:
     file: src/components/sessions/GroupedSessionRows.tsx
     category: transcript-content
     expectedText: Grouped owner session prompt
+  - name: grouped-sessions-project-cell
+    component: GroupedSessionsSection (project cell)
+    file: src/components/sessions/GroupedSessionsSection.tsx
+    category: transcript-content
+    expectedText: secret-grouped-project
+  - name: grouped-sessions-group-header
+    component: GroupedSessionsSection (project group header)
+    file: src/components/sessions/GroupedSessionsSection.tsx
+    category: transcript-content
+    expectedText: secret-grouped-header-project
   - name: all-sessions-row-title
     component: AllSessions (SessionCell)
     file: src/components/sessions/AllSessions.tsx
     category: transcript-content
     expectedText: Audit credentials in env file
+  - name: all-sessions-row-project
+    component: AllSessions (project cell)
+    file: src/components/sessions/AllSessions.tsx
+    category: transcript-content
+    expectedText: secret-all-sessions-project
   - name: home-root-session-title-link
     component: RootSessionList (link title)
     file: src/components/home/RootSessionList.tsx
@@ -114,21 +218,66 @@ cases:
     file: src/components/home/RootSessionList.tsx
     category: transcript-content
     expectedText: teammate alice · core-infra
+  - name: home-root-session-project
+    component: RootSessionList (project cell)
+    file: src/components/home/RootSessionList.tsx
+    category: transcript-content
+    expectedText: secret-root-project
+  - name: home-root-session-group-header
+    component: RootSessionList (project group header)
+    file: src/components/home/RootSessionList.tsx
+    category: transcript-content
+    expectedText: secret-root-header-project
   - name: home-search-snippet
     component: HomePage (SearchDetail)
     file: src/app/page.tsx
     category: transcript-content
     expectedText: Matched private transcript snippet
+  - name: home-choice-menu-name
+    component: HomePage (projectChoice display name)
+    file: src/app/page.tsx
+    category: transcript-content
+    expectedText: secret-plain-project
+  - name: home-choice-menu-path
+    component: HomePage (projectChoice .choice-menu-path)
+    file: src/app/page.tsx
+    category: transcript-content
+    expectedText: /Users/alice/work/secret-repo
   - name: command-palette-search-hit
     component: CommandPalette (search hit)
     file: src/components/command/CommandPalette.tsx
     category: transcript-content
     expectedText: Palette matched prompt snippet
+  - name: command-palette-location
+    component: CommandPalette (search annotation locationLabel)
+    file: src/components/command/CommandPalette.tsx
+    category: transcript-content
+    expectedText: alpha-workspace
+  - name: command-palette-branch
+    component: CommandPalette (search annotation branch)
+    file: src/components/command/CommandPalette.tsx
+    category: transcript-content
+    expectedText: feat/palette-secret-branch
+  - name: breadcrumbs-project-crumb
+    component: Breadcrumbs (masked crumb)
+    file: src/components/Breadcrumbs.tsx
+    category: transcript-content
+    expectedText: secret-crumb-project
+  - name: map-rail-project-name
+    component: ProjectRail (project name)
+    file: src/app/map/[[...segments]]/MapRail.tsx
+    category: transcript-content
+    expectedText: secret-rail-project
   - name: map-rail-task-title
     component: ProjectRail (TaskRow title)
     file: src/app/map/[[...segments]]/MapRail.tsx
     category: transcript-content
     expectedText: Map task prompt title
+  - name: map-rail-task-modules
+    component: ProjectRail (TaskRow modules)
+    file: src/app/map/[[...segments]]/MapRail.tsx
+    category: transcript-content
+    expectedText: internal/secret-mod
   - name: map-rail-all-conversations
     component: ProjectRail (AllConversations)
     file: src/app/map/[[...segments]]/MapRail.tsx
@@ -139,6 +288,31 @@ cases:
     file: src/app/map/[[...segments]]/MapRail.tsx
     category: transcript-content
     expectedText: private-task-label
+  - name: map-rail-node-leaf
+    component: NodeRail (node leaf)
+    file: src/app/map/[[...segments]]/MapRail.tsx
+    category: transcript-content
+    expectedText: secret-leaf
+  - name: map-rail-node-path
+    component: NodeRail (node path)
+    file: src/app/map/[[...segments]]/MapRail.tsx
+    category: transcript-content
+    expectedText: internal/secret-pkg
+  - name: map-rail-connection-path
+    component: NodeRail (ConnectionList path)
+    file: src/app/map/[[...segments]]/MapRail.tsx
+    category: transcript-content
+    expectedText: internal/secret-dep
+  - name: map-rail-coupling-path
+    component: NodeRail (coupling path)
+    file: src/app/map/[[...segments]]/MapRail.tsx
+    category: transcript-content
+    expectedText: internal/secret-coupled
+  - name: map-rail-commit-hash
+    component: NodeRail (commit hash)
+    file: src/app/map/[[...segments]]/MapRail.tsx
+    category: transcript-content
+    expectedText: deadbee
   - name: map-rail-commit-subject
     component: NodeRail (commit message)
     file: src/app/map/[[...segments]]/MapRail.tsx
@@ -164,11 +338,6 @@ cases:
     file: src/components/session-detail/v2/SessionDetailV2.tsx
     category: transcript-content
     expectedText: The Strike transcript is mounted through the shared viewer.
-  - name: session-detail-trajectory-graph
-    component: SessionDetailV2 (TrajectoryGraph)
-    file: src/components/session-detail/v2/SessionDetailV2.tsx
-    category: transcript-content
-    expectedText: Render deferred Strike sessions in Peasant
   - name: session-detail-scope-chip
     component: SessionDetailV2 (ScopeChipRow)
     file: src/components/session-detail/v2/SessionDetailV2.tsx
@@ -184,16 +353,36 @@ cases:
     file: src/app/review/[[...segments]]/ChangeGraph.tsx
     category: transcript-content
     expectedText: feat(web) land the graph gutter
+  - name: review-change-graph-open-lines-dormant
+    component: ChangeGraph (TipCard open lines)
+    file: src/app/review/[[...segments]]/ChangeGraph.tsx
+    category: transcript-content
+    expectedText: feat/open-branch-tip
   - name: review-diff-view-dormant
     component: DiffView
     file: src/app/review/[[...segments]]/DiffView.tsx
     category: transcript-content
     expectedText: const privateKey = "abc"
   - name: review-change-detail-dormant
-    component: ChangeDetail (WorkSection + MapCanvas + ConversationPeek)
+    component: ChangeDetail (WorkSession)
     file: src/app/review/[[...segments]]/ChangeDetail.tsx
     category: transcript-content
     expectedText: Dormant detail session title
+  - name: review-change-detail-structure-dormant
+    component: ChangeDetail (MapCanvas structure impact)
+    file: src/app/review/[[...segments]]/ChangeDetail.tsx
+    category: transcript-content
+    expectedText: Changed slice of alpha-project on feat/x
+  - name: review-change-detail-conversation-peek-dormant
+    component: ChangeDetail (ConversationPeek)
+    file: src/app/review/[[...segments]]/ChangeDetail.tsx
+    category: transcript-content
+    expectedText: Peeked file task title
+  - name: review-change-detail-unrecorded-commits-dormant
+    component: ChangeDetail (WorkSection unrecordedCommits)
+    file: src/app/review/[[...segments]]/ChangeDetail.tsx
+    category: transcript-content
+    expectedText: hand-written commit without transcript
   - name: dev-visual-harness
     component: VisualHarnessPage (TranscriptViewer)
     file: src/app/dev/visual-harness/page.tsx
@@ -204,3 +393,198 @@ cases:
     file: src/app/dev/changes-harness/page.tsx
     category: transcript-content
     expectedText: squarify the treemap layout
+  - name: map-page-composition
+    component: MapShell (CodeMapComposition)
+    file: src/app/map/[[...segments]]/MapPageClient.tsx
+    category: transcript-content
+    expectedText: Code map of secret-project
+  - name: map-page-at-commit
+    component: MapShell (scrubbed atCommit)
+    file: src/app/map/[[...segments]]/MapPageClient.tsx
+    category: transcript-content
+    expectedText: deadc0de
+  - name: map-page-heading
+    component: MapPageClient (h1 project heading)
+    file: src/app/map/[[...segments]]/MapPageClient.tsx
+    category: transcript-content
+    expectedText: alpha-project
+  - name: project-picker-name-linked
+    component: ProjectPicker (linked project row)
+    file: src/components/picker/ProjectPicker.tsx
+    category: transcript-content
+    expectedText: secret-linked-repo
+  - name: project-picker-name-unlinked
+    component: ProjectPicker (unlinked project row)
+    file: src/components/picker/ProjectPicker.tsx
+    category: transcript-content
+    expectedText: secret-unlinked-repo
+  - name: timestrip-default-branch
+    component: TimeStrip (defaultBranch)
+    file: src/components/map/TimeStrip.tsx
+    category: transcript-content
+    expectedText: secret-main-line
+  - name: timestrip-branch-chip
+    component: TimeStrip (branch chip)
+    file: src/components/map/TimeStrip.tsx
+    category: transcript-content
+    expectedText: feat/secret-branch
+  - name: analytics-project-key
+    component: AnalyticsPageClient (ProjectOverview projectKey)
+    file: src/app/analytics/AnalyticsPageClient.tsx
+    category: transcript-content
+    expectedText: secret-analytics-project
+  - name: settings-user-email
+    component: SettingKeyRow via SettingsPageClient (user.email display)
+    file: src/components/settings/SettingKeyRow.tsx
+    category: sensitive-inputs
+    expectedText: alice@secret-acme.internal
+  - name: settings-source-paths
+    component: SettingKeyRow via SettingsPageClient (sources.claude-code.paths edit input)
+    file: src/components/settings/SettingKeyRow.tsx
+    category: sensitive-inputs
+    expectedText: /Users/alice/.secret-claude
+  - name: settings-readonly-masked
+    component: SettingKeyRow (ReadOnlyRow branch)
+    file: src/components/settings/SettingKeyRow.tsx
+    category: sensitive-inputs
+    expectedText: /Users/alice/.secret-readonly
+  - name: settings-overridden-help
+    component: SettingKeyRow (overridden helpOf branch)
+    file: src/components/settings/SettingKeyRow.tsx
+    category: sensitive-inputs
+    expectedText: secret-override@acme.internal
+  - name: settings-masked-text-error
+    component: SettingKeyRow (MaskedTextSettingRow .srow-error)
+    file: src/components/settings/SettingKeyRow.tsx
+    category: sensitive-inputs
+    expectedText: secret-pattern-error /Users/alice/bad
+  - name: settings-non-text-masked
+    component: SettingKeyRow (non-text fallback wrapper)
+    file: src/components/settings/SettingKeyRow.tsx
+    category: sensitive-inputs
+    expectedText: dark
+  - name: settings-village-username
+    component: VillageAccountRow (@username)
+    file: src/components/settings/VillageAccountRow.tsx
+    category: sensitive-inputs
+    expectedText: "@secret-alice"
+  - name: settings-village-other-server
+    component: VillageAccountRow (otherServer)
+    file: src/components/settings/VillageAccountRow.tsx
+    category: sensitive-inputs
+    expectedText: village.secret.internal
+  - name: settings-village-read-error
+    component: VillageAccountRow (readError)
+    file: src/components/settings/VillageAccountRow.tsx
+    category: sensitive-inputs
+    expectedText: failed reading /home/alice/.config/peasant
+  - name: settings-village-logout-error
+    component: VillageAccountRow (logout error)
+    file: src/components/settings/VillageAccountRow.tsx
+    category: sensitive-inputs
+    expectedText: failed revoking token at https://village.secret.internal
+  - name: settings-custom-pattern-id
+    component: CustomPatterns (pattern id)
+    file: src/components/settings/CustomPatterns.tsx
+    category: sensitive-inputs
+    expectedText: secret-acme-token-id
+  - name: settings-custom-pattern-regex
+    component: CustomPatterns (pattern regex)
+    file: src/components/settings/CustomPatterns.tsx
+    category: sensitive-inputs
+    expectedText: acme_[a-z0-9]{16}
+  - name: settings-custom-pattern-replacement
+    component: CustomPatterns (pattern replacement)
+    file: src/components/settings/CustomPatterns.tsx
+    category: sensitive-inputs
+    expectedText: <ACME_SECRET_TOKEN>
+  - name: settings-custom-pattern-input
+    component: CustomPatterns (edit form input)
+    file: src/components/settings/CustomPatterns.tsx
+    category: sensitive-inputs
+    expectedText: draft-secret-pattern-id
+  - name: settings-custom-pattern-error
+    component: CustomPatterns (StatusLine .srow-error)
+    file: src/components/settings/CustomPatterns.tsx
+    category: sensitive-inputs
+    expectedText: invalid regex for /home/alice/secret
+  - name: auto-publish-repo-name
+    component: AutoPublishRules (RepositoryName)
+    file: src/components/settings/AutoPublishRules.tsx
+    category: sensitive-inputs
+    expectedText: github.com/acme/secret-repo
+  - name: auto-publish-remedy-message
+    component: AutoPublishRules (Remedy message)
+    file: src/components/settings/AutoPublishRules.tsx
+    category: sensitive-inputs
+    expectedText: hook already at /home/alice/secret-repo/.git/hooks/pre-push
+  - name: auto-publish-remedy-snippet
+    component: AutoPublishRules (Remedy snippet)
+    file: src/components/settings/AutoPublishRules.tsx
+    category: sensitive-inputs
+    expectedText: --repository /home/alice/secret-repo
+  - name: auto-publish-install-preview-collectives
+    component: AutoPublishRules (InstallPreview collectives)
+    file: src/components/settings/AutoPublishRules.tsx
+    category: sensitive-inputs
+    expectedText: Secret Collective Alpha
+  - name: auto-publish-install-preview-uninstall
+    component: AutoPublishRules (InstallPreview uninstall command)
+    file: src/components/settings/AutoPublishRules.tsx
+    category: sensitive-inputs
+    expectedText: peasant village hooks uninstall --dir '/home/alice/secret-repo' --event pre-push
+  - name: auto-publish-rule-match
+    component: AutoPublishRules (rule match label)
+    file: src/components/settings/AutoPublishRules.tsx
+    category: sensitive-inputs
+    expectedText: ~/work/secret-org/**
+  - name: auto-publish-rule-collectives
+    component: AutoPublishRules (rule collectives help)
+    file: src/components/settings/AutoPublishRules.tsx
+    category: sensitive-inputs
+    expectedText: Secret Collective Beta
+  - name: auto-publish-removal-note
+    component: AutoPublishRules (removal note)
+    file: src/components/settings/AutoPublishRules.tsx
+    category: sensitive-inputs
+    expectedText: ~/work/removed-secret/**
+  - name: auto-publish-pending-matches
+    component: AutoPublishRules (pending install matches)
+    file: src/components/settings/AutoPublishRules.tsx
+    category: sensitive-inputs
+    expectedText: ~/work/pending-secret/**
+  - name: auto-publish-installing-repo
+    component: AutoPublishRules (installing progress repository)
+    file: src/components/settings/AutoPublishRules.tsx
+    category: sensitive-inputs
+    expectedText: acme/installing-secret
+  - name: auto-publish-install-error
+    component: AutoPublishRules (install entry.error)
+    file: src/components/settings/AutoPublishRules.tsx
+    category: sensitive-inputs
+    expectedText: hook install failed at /home/alice/secret-repo
+  - name: auto-publish-draft-match-input
+    component: AutoPublishRules (draft match input)
+    file: src/components/settings/AutoPublishRules.tsx
+    category: sensitive-inputs
+    expectedText: ~/work/draft-secret/**
+  - name: auto-publish-collectives-error
+    component: AutoPublishRules (collectivesError)
+    file: src/components/settings/AutoPublishRules.tsx
+    category: sensitive-inputs
+    expectedText: secret-village.internal refused connection
+  - name: auto-publish-draft-collective-name
+    component: AutoPublishRules (draft collective checkbox label)
+    file: src/components/settings/AutoPublishRules.tsx
+    category: sensitive-inputs
+    expectedText: Secret Collective Gamma
+  - name: kickstart-conflict-scalar
+    component: ConflictPane (scalar side)
+    file: src/components/kickstart/ConflictPane.tsx
+    category: sensitive-inputs
+    expectedText: alice@secret-conflict.internal
+  - name: kickstart-conflict-structured
+    component: ConflictPane (structured side)
+    file: src/components/kickstart/ConflictPane.tsx
+    category: sensitive-inputs
+    expectedText: /Users/alice/secret-project

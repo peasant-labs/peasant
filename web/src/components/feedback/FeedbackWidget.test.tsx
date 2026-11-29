@@ -430,8 +430,10 @@ describe('FeedbackWidget', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.PickElement }));
     fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
 
-    fireEvent.click(firstEl);
-    fireEvent.click(secondEl);
+    act(() => {
+      firstEl.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      secondEl.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
 
     await screen.findByRole('img', {
       name: captureImageAlt(1, CaptureKind.Element.label, MaskMode.Masked.label),

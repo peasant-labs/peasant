@@ -2,20 +2,26 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, relative, resolve } from 'node:path';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
+  AutoPublishEvent,
+  AutoPublishHookStatus,
+  AutoPublishRuleKind,
   ChangeBinding,
   ChannelTopic,
   DiffLineKind,
   Harness,
   LocalKickstartPreviewContinuation,
   LocalPublicationState,
+  LocalSettingKind,
   LocalSyncPublicationFilter,
   PageSize,
   RedactionCategoryLabel,
   Role,
   SyncStatus,
+  type AutoPublishRule,
+  type LocalSetting,
 } from '@peasant-labs/schema';
 import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { SelectionNodeState } from '@peasant-labs/fairtrade/ui';
@@ -28,14 +34,26 @@ import {
 import { FEEDBACK_MASK_ATTRIBUTE, isInsideMaskedElement } from '@/lib/feedback/masking';
 import { ALL_MASK_CATEGORIES, MaskCategory, MaskMode } from '@/lib/feedback/types';
 import { SelectionNodeKind } from '@/lib/ft-ui';
-import { KickstartDiffLineType, KickstartFieldKind, KickstartLineKind } from '@/lib/kickstart/values';
+import { kickstartCopy } from '@/lib/kickstart/copy';
+import type { KickstartSession } from '@/lib/kickstart/model';
+import {
+  KickstartDiffLineType,
+  KickstartFieldKind,
+  KickstartIngestState,
+  KickstartLineKind,
+  KickstartScanState,
+  KickstartScope,
+  KickstartStopKind,
+} from '@/lib/kickstart/values';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { PublishProvider } from '@/contexts/PublishContext';
 import { DEFAULT_REDACTION_LEVEL } from '@/lib/share/redactions';
 import { buildFrame } from '@/test/fixtures/sourcePreviewStream';
+import { displayProject } from '@/lib/quality/utils';
 import { REDACTION_STEP_MATCH, REDACTION_STEP_SESSION } from '@/test/fixtures/redaction-step';
+import { loadSettingsResponse } from '@/test/fixtures/settings';
 import { strikeMountedWebFixture } from '@/test/fixtures/strikeMountedWeb';
-import { makeCommitRef, makeSession as makeMapSession, makeTask, NODE_DETAIL, PROJECT_HASH as MAP_PROJECT_HASH } from '@/app/map/lib/test-fixtures';
+import { GRAPH, makeCommitRef, makeSession as makeMapSession, makeTask, NODE_DETAIL, PROJECT_HASH as MAP_PROJECT_HASH, REVIEW, TASKS } from '@/app/map/lib/test-fixtures';
 import { CHANGE_DETAIL_PAYLOAD, REVIEW_LIST_PAYLOAD } from '@/app/review/[[...segments]]/test-fixtures';
 import type { SessionPullRequest } from '@/lib/api/session-extras';
 import type { LocalSessionListItem } from '@/lib/api/grouped';
@@ -143,17 +161,20 @@ import { ExampleLines } from '@/components/kickstart/PrivacyStep';
 import PreviewSlot, { PreviewSlotContent } from '@/components/kickstart/PreviewSlot';
 import { SelectionStep } from '@/components/kickstart/SelectionStep';
 import SessionPreview from '@/components/kickstart/SessionPreview';
+import { FinishPanel } from '@/components/kickstart/FinishPanel';
 import { ConfigDiff } from '@/components/kickstart/ConfigDiff';
 import { RedactionDiffView } from '@/components/session-detail/RedactionDiffView';
 import { RedactionStep } from '@/components/share/RedactionStep';
 import { SessionPicker } from '@/components/share/SessionPicker';
 import { HelperGroupTree } from '@/components/share/HelperGroupTree';
 import { GroupedItemCell } from '@/components/sessions/GroupedSessionRows';
+import { GroupedSessionsSection } from '@/components/sessions/GroupedSessionsSection';
 import { AllSessions } from '@/components/sessions/AllSessions';
 import { RootSessionList } from '@/components/home/RootSessionList';
 import { HomeColumn, HomeGroupBy } from '@/components/home/homeColumns';
 import HomePage from '@/app/page';
 import { CommandPalette, OPEN_COMMAND_PALETTE_EVENT } from '@/components/command/CommandPalette';
+import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { NodeRail, ProjectRail } from '@/app/map/[[...segments]]/MapRail';
 import { ReviewSurface } from '@/app/review/[[...segments]]/ReviewSurface';
 import { SessionDetailV2 } from '@/components/session-detail/v2/SessionDetailV2';
@@ -163,6 +184,16 @@ import { DiffView as ReviewDiffView } from '@/app/review/[[...segments]]/DiffVie
 import { ChangeDetail as LegacyChangeDetail } from '@/app/review/[[...segments]]/ChangeDetail';
 import VisualHarnessPage from '@/app/dev/visual-harness/page';
 import ChangesHarnessPage from '@/app/dev/changes-harness/page';
+import { MapPageClient, MapShell } from '@/app/map/[[...segments]]/MapPageClient';
+import { ProjectPicker } from '@/components/picker/ProjectPicker';
+import { TimeStrip } from '@/components/map/TimeStrip';
+import { AnalyticsPageClient } from '@/app/analytics/AnalyticsPageClient';
+import SettingsPageClient from '@/app/settings/SettingsPageClient';
+import { SettingKeyRow } from '@/components/settings/SettingKeyRow';
+import { VillageAccountRow } from '@/components/settings/VillageAccountRow';
+import { CustomPatterns } from '@/components/settings/CustomPatterns';
+import { AutoPublishRules } from '@/components/settings/AutoPublishRules';
+import { ConflictPane } from '@/components/kickstart/ConflictPane';
 
 // -- Fixture loading -----------------------------------------------------------
 
@@ -181,21 +212,29 @@ interface MountPointCase {
   readonly expectedText: string;
 }
 
-function loadMountPointCases(): MountPointCase[] {
+function requireUniqueStringList(value: unknown, label: string): readonly string[] {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.some((n) => typeof n !== 'string' || n.length === 0) ||
+    new Set(value).size !== value.length
+  ) {
+    throw new Error(`${label} must be unique non-empty strings`);
+  }
+  return value as string[];
+}
+
+function loadMountPointFixture(): {
+  cases: MountPointCase[];
+  dedicatedRequiredNames: readonly string[];
+} {
   const root = requireRecord(
     parseStrictYAML(readFileSync(resolve(process.cwd(), FIXTURE_PATH), 'utf8'), 'mask_mount_points'),
     'mask_mount_points',
   );
-  requireExactRequiredFields(root, ['requiredNames', 'cases'], 'mask_mount_points');
-  const requiredNames = root.requiredNames;
-  if (
-    !Array.isArray(requiredNames) ||
-    requiredNames.length === 0 ||
-    requiredNames.some((n) => typeof n !== 'string' || n.length === 0) ||
-    new Set(requiredNames).size !== requiredNames.length
-  ) {
-    throw new Error('mask_mount_points.requiredNames must be unique non-empty strings');
-  }
+  requireExactRequiredFields(root, ['dedicatedRequiredNames', 'requiredNames', 'cases'], 'mask_mount_points');
+  const dedicatedRequiredNames = requireUniqueStringList(root.dedicatedRequiredNames, 'mask_mount_points.dedicatedRequiredNames');
+  const requiredNames = requireUniqueStringList(root.requiredNames, 'mask_mount_points.requiredNames');
   if (!Array.isArray(root.cases) || root.cases.length === 0) {
     throw new Error('mask_mount_points.cases must be a non-empty array');
   }
@@ -203,15 +242,15 @@ function loadMountPointCases(): MountPointCase[] {
   requireUniqueNames(rows, 'mask_mount_points.cases');
 
   const names = rows.map((row) => row.name as string);
-  const missing = (requiredNames as string[]).filter((name) => !names.includes(name));
-  const undeclared = names.filter((name) => !(requiredNames as string[]).includes(name));
+  const missing = requiredNames.filter((name) => !names.includes(name));
+  const undeclared = names.filter((name) => !requiredNames.includes(name));
   if (missing.length > 0 || undeclared.length > 0) {
     throw new Error(
       `mask_mount_points cases mismatch requiredNames (missing: ${missing.join(', ') || 'none'}; undeclared: ${undeclared.join(', ') || 'none'})`,
     );
   }
 
-  return rows.map((row, index) => {
+  const cases = rows.map((row, index) => {
     requireExactRequiredFields(row, ['name', 'component', 'file', 'category', 'expectedText'], `mask_mount_points.cases[${index}]`);
     const category = typeof row.category === 'string' ? CATEGORY_BY_WIRE[row.category] : undefined;
     if (!category || typeof row.component !== 'string' || typeof row.file !== 'string' || typeof row.expectedText !== 'string') {
@@ -225,9 +264,10 @@ function loadMountPointCases(): MountPointCase[] {
       expectedText: row.expectedText,
     };
   });
+  return { cases, dedicatedRequiredNames };
 }
 
-const MOUNT_POINTS = loadMountPointCases();
+const { cases: MOUNT_POINTS, dedicatedRequiredNames: DEDICATED_REQUIRED_NAMES } = loadMountPointFixture();
 const ALPHA_HASH = 'a'.repeat(64) as ProjectHash;
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -387,18 +427,89 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.getByText((text) => text.includes(c.expectedText));
   },
 
-  'kickstart-session-preview': async (c) => {
-    envState.previewLines = [c.expectedText];
-    render(
-      <SessionPreview
-        sessionId="setup-1"
-        nodeId="node-1"
-        label="Raw preview title"
-        scanGeneration={0}
+  'kickstart-selection-dropped-labels': async (c) => {
+    const { container } = render(
+      <SelectionStep
+        field={{
+          key: 'selection',
+          kind: KickstartFieldKind.Tree,
+          label: 'sessions to import',
+          description: null,
+          value: [],
+          options: [],
+          example: [],
+          refusal: null,
+        }}
+        api={{
+          session: null,
+          opening: false,
+          openError: null,
+          scan: {
+            state: KickstartScanState.Done,
+            phase: null,
+            notice: null,
+            done: 1,
+            total: 1,
+            error: null,
+            lockedNodes: 0,
+            droppedSelections: 1,
+            droppedLabels: [c.expectedText],
+          },
+          ingest: null,
+          tree: { nodes: [] },
+          treeLoading: false,
+          treeError: null,
+          ending: null,
+          overwritten: [],
+          refusal: [],
+          committing: false,
+          commitError: null,
+          importError: null,
+          answerError: null,
+          pending: 0,
+          answer: vi.fn(async () => true),
+          selectIds: vi.fn(async () => true),
+          resolve: vi.fn(async () => true),
+          answerConnect: vi.fn(async () => true),
+          commit: vi.fn(async () => {}),
+          rescan: vi.fn(async () => {}),
+          reloadTree: vi.fn(async () => {}),
+          importNow: vi.fn(async () => {}),
+          reopen: vi.fn(async () => {}),
+          dismissOverwritten: vi.fn(),
+        }}
       />,
     );
-    const matches = await screen.findAllByText((text) => text.includes(c.expectedText));
-    return matches[matches.length - 1];
+    const status = container.querySelector('[role="status"]')!;
+    expect(status).not.toBeNull();
+    expect(isInsideMaskedElement(status, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'kickstart-finish-config-path': async (c) => {
+    const idleIngest = {
+      state: KickstartIngestState.Idle,
+      new: 0,
+      updated: 0,
+      note: null,
+      error: null,
+    };
+    const { container } = render(
+      <FinishPanel
+        copy={kickstartCopy(KickstartScope.Full)}
+        committed={{
+          configPath: c.expectedText,
+          diagnostics: [],
+          nextSteps: [],
+          ingest: idleIngest,
+        }}
+        ingest={idleIngest}
+        importNow={() => {}}
+        error={null}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelector('.ks-intro')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
   },
 
   'kickstart-config-diff': async (c) => {
@@ -519,6 +630,109 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.getByText(c.expectedText);
   },
 
+  'share-session-picker-location': async (c) => {
+    const { container } = render(
+      <SessionPicker
+        sessions={[
+          {
+            id: 'share-sess-loc-1',
+            provider: Harness.ClaudeCode,
+            projectName: 'alpha-project',
+            projectHash: ALPHA_HASH,
+            hostSlug: 'local',
+            startTime: '2026-08-12T00:00:00Z',
+            durationMins: 5,
+            totalTokens: 1200,
+            conversationTurns: 3,
+            model: 'claude',
+            shareStatus: 'new',
+            preview: 'Session preview',
+            locationLabel: c.expectedText,
+            repositoryLocationId: 'loc-1',
+            branch: '',
+          },
+        ]}
+        selectedIds={new Set()}
+        onSelectionChange={() => {}}
+        onNext={() => {}}
+        onFooterActionsChange={() => {}}
+      />,
+    );
+    const locationHeading = container.querySelector('h3');
+    expect(locationHeading).not.toBeNull();
+    expect(isInsideMaskedElement(locationHeading!, MaskMode.Masked)).toBe(false);
+    expect(isInsideMaskedElement(container.querySelector('h4')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'share-session-picker-project': async (c) => {
+    const { container } = render(
+      <SessionPicker
+        sessions={[
+          {
+            id: 'share-sess-proj-1',
+            provider: Harness.ClaudeCode,
+            projectName: c.expectedText,
+            projectHash: ALPHA_HASH,
+            hostSlug: 'local',
+            startTime: '2026-08-12T00:00:00Z',
+            durationMins: 5,
+            totalTokens: 1200,
+            conversationTurns: 3,
+            model: 'claude',
+            shareStatus: 'new',
+            preview: 'Session preview',
+            locationLabel: 'workspace',
+            repositoryLocationId: 'loc-1',
+            branch: 'main',
+          },
+        ]}
+        selectedIds={new Set()}
+        onSelectionChange={() => {}}
+        onNext={() => {}}
+        onFooterActionsChange={() => {}}
+      />,
+    );
+    const projectHeading = container.querySelector('h2')!;
+    expect(projectHeading).not.toBeNull();
+    expect(isInsideMaskedElement(projectHeading.querySelector('input[type="checkbox"]')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'share-session-picker-branch': async (c) => {
+    const { container } = render(
+      <SessionPicker
+        sessions={[
+          {
+            id: 'share-sess-br-1',
+            provider: Harness.ClaudeCode,
+            projectName: 'alpha-project',
+            projectHash: ALPHA_HASH,
+            hostSlug: 'local',
+            startTime: '2026-08-12T00:00:00Z',
+            durationMins: 5,
+            totalTokens: 1200,
+            conversationTurns: 3,
+            model: 'claude',
+            shareStatus: 'new',
+            preview: 'Session preview',
+            locationLabel: 'workspace',
+            repositoryLocationId: 'loc-1',
+            branch: c.expectedText,
+          },
+        ]}
+        selectedIds={new Set()}
+        onSelectionChange={() => {}}
+        onNext={() => {}}
+        onFooterActionsChange={() => {}}
+      />,
+    );
+    const branchHeading = container.querySelector('h4')!;
+    expect(branchHeading).not.toBeNull();
+    expect(isInsideMaskedElement(branchHeading, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
   'share-helper-group-tree': async (c) => {
     const user = userEvent.setup();
     const view = render(
@@ -588,6 +802,99 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.getByText(c.expectedText);
   },
 
+  'grouped-sessions-project-cell': async (c) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({
+          page: 1,
+          perPage: 25,
+          total: 1,
+          nextItems: [],
+          revision: '0',
+          ordinarySessionTotal: 1,
+          helperThreadTotal: 0,
+          items: [
+            {
+              kind: 'transcript',
+              transcript: {
+                title: 'Grouped project session',
+                session: {
+                  id: 'grouped-proj-1',
+                  harness: Harness.Codex,
+                  startTime: '2026-08-12T00:00:00Z',
+                  durationMins: 2,
+                  turnCount: 3,
+                  totalTokens: 500,
+                  toolCallCount: 0,
+                  project: `/Users/alice/work/${c.expectedText}`,
+                  projectHash: ALPHA_HASH,
+                },
+                matches: [],
+              },
+              helperGroups: [],
+            },
+          ],
+        }),
+      ),
+    );
+    const { container } = render(<GroupedSessionsSection variant="sessions" heading="grouped sessions" />);
+    const cell = await waitFor(() => {
+      const el = container.querySelector('td .home-project');
+      if (!el) throw new Error('grouped project cell not rendered');
+      return el;
+    });
+    expect(cell.textContent).toBe(c.expectedText);
+    expect(isInsideMaskedElement(container.querySelector('h2')!, MaskMode.Masked)).toBe(false);
+    return cell;
+  },
+
+  'grouped-sessions-group-header': async (c) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({
+          page: 1,
+          perPage: 25,
+          total: 1,
+          nextItems: [],
+          revision: '0',
+          ordinarySessionTotal: 1,
+          helperThreadTotal: 0,
+          items: [
+            {
+              kind: 'transcript',
+              transcript: {
+                title: 'Grouped header session',
+                session: {
+                  id: 'grouped-hdr-1',
+                  harness: Harness.Codex,
+                  startTime: '2026-08-12T00:00:00Z',
+                  durationMins: 2,
+                  turnCount: 3,
+                  totalTokens: 500,
+                  toolCallCount: 0,
+                  project: `/Users/alice/work/${c.expectedText}`,
+                  projectHash: ALPHA_HASH,
+                },
+                matches: [],
+              },
+              helperGroups: [],
+            },
+          ],
+        }),
+      ),
+    );
+    const { container } = render(<GroupedSessionsSection variant="sessions" heading="grouped sessions" />);
+    const groupRow = await waitFor(() => {
+      const el = container.querySelector('[data-row-kind="group"]');
+      if (!el) throw new Error('grouped header row not rendered');
+      return el;
+    });
+    expect(isInsideMaskedElement(container.querySelector('h2')!, MaskMode.Masked)).toBe(false);
+    return within(groupRow as HTMLElement).getByText(c.expectedText);
+  },
+
   'all-sessions-row-title': async (c) => {
     render(
       <AllSessions
@@ -607,6 +914,29 @@ const RENDERERS: Record<string, MountRenderer> = {
         ]}
       />,
     );
+    return screen.getByText(c.expectedText);
+  },
+
+  'all-sessions-row-project': async (c) => {
+    const { container } = render(
+      <AllSessions
+        sessions={[
+          {
+            id: 'all-sess-proj-1',
+            harness: Harness.ClaudeCode,
+            startTime: '2026-08-12T14:20:00.000Z',
+            durationMins: 4,
+            toolCallCount: 0,
+            totalTokens: 1000,
+            turnCount: 2,
+            project: `/Users/alice/work/${c.expectedText}`,
+            projectHash: ALPHA_HASH,
+            preview: 'Session preview',
+          },
+        ]}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelectorAll('thead th')[1]!, MaskMode.Masked)).toBe(false);
     return screen.getByText(c.expectedText);
   },
 
@@ -688,7 +1018,7 @@ const RENDERERS: Record<string, MountRenderer> = {
               model: '',
               previouslyPushed: false,
               projectName: 'alpha-project',
-              projectHash: ALPHA_HASH,
+              projectHash: '' as ProjectHash,
               startTime: '2026-08-12T14:20:00.000Z',
               durationMs: BigInt(60_000),
               totalTokens: 1000,
@@ -736,6 +1066,7 @@ const RENDERERS: Record<string, MountRenderer> = {
         onPageSizeChange={() => {}}
       />,
     );
+    expect(screen.queryByRole('link', { name: c.expectedText })).toBeNull();
     return screen.getByText(c.expectedText);
   },
 
@@ -751,7 +1082,7 @@ const RENDERERS: Record<string, MountRenderer> = {
               model: '',
               previouslyPushed: false,
               projectName: 'alpha-project',
-              projectHash: ALPHA_HASH,
+              projectHash: '' as ProjectHash,
               startTime: '2026-08-12T14:20:00.000Z',
               durationMs: BigInt(60_000),
               totalTokens: 1000,
@@ -800,7 +1131,137 @@ const RENDERERS: Record<string, MountRenderer> = {
         onPageSizeChange={() => {}}
       />,
     );
+    expect(screen.queryByRole('link', { name: c.expectedText })).toBeNull();
     return screen.getByText(c.expectedText);
+  },
+
+  'home-root-session-project': async (c) => {
+    const { container } = render(
+      <RootSessionList
+        rows={[
+          {
+            sync: {
+              id: 'root-proj-1',
+              harness: Harness.ClaudeCode,
+              hostSlug: '',
+              model: '',
+              previouslyPushed: false,
+              projectName: `/Users/alice/work/${c.expectedText}`,
+              projectHash: ALPHA_HASH,
+              startTime: '2026-08-12T14:20:00.000Z',
+              durationMs: BigInt(60_000),
+              totalTokens: 1000,
+              turnCount: 2,
+              syncStatus: SyncStatus.New,
+            },
+            publication: { state: LocalPublicationState.Unpublished, autoPublish: false, outsideSelection: false, sessionId: 'root-proj-1' },
+          },
+        ]}
+        titles={new Map([['root-proj-1', 'Project cell session']])}
+        previews={new Map([['root-proj-1', 'Project cell session']])}
+        home={{
+          rootPage: null,
+          previousPage: null,
+          children: new Map(),
+          expanded: new Set(),
+          projects: [],
+          projectsLoading: false,
+          projectError: null,
+          projectFault: null,
+          loading: false,
+          refreshing: false,
+          error: null,
+          fault: null,
+          total: 1,
+          revision: '0',
+          loadProjects: vi.fn(async () => {}),
+          refresh: vi.fn(async () => {}),
+          retry: vi.fn(),
+          toggle: vi.fn(),
+          more: vi.fn(),
+          retryChild: vi.fn(),
+        }}
+        filter={LocalSyncPublicationFilter.All}
+        page={1}
+        pageSize={PageSize.P25}
+        viewState={{
+          groupBy: HomeGroupBy.None,
+          visibleColumns: [HomeColumn.Session, HomeColumn.Project],
+          collapsed: [],
+        }}
+        total={1}
+        onViewStateChange={() => {}}
+        onPageChange={() => {}}
+        onPageSizeChange={() => {}}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelectorAll('thead th')[1]!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'home-root-session-group-header': async (c) => {
+    const { container } = render(
+      <RootSessionList
+        rows={[
+          {
+            sync: {
+              id: 'root-hdr-1',
+              harness: Harness.ClaudeCode,
+              hostSlug: '',
+              model: '',
+              previouslyPushed: false,
+              projectName: `/Users/alice/work/${c.expectedText}`,
+              projectHash: ALPHA_HASH,
+              startTime: '2026-08-12T14:20:00.000Z',
+              durationMs: BigInt(60_000),
+              totalTokens: 1000,
+              turnCount: 2,
+              syncStatus: SyncStatus.New,
+            },
+            publication: { state: LocalPublicationState.Unpublished, autoPublish: false, outsideSelection: false, sessionId: 'root-hdr-1' },
+          },
+        ]}
+        titles={new Map([['root-hdr-1', 'Group header session']])}
+        previews={new Map([['root-hdr-1', 'Group header session']])}
+        home={{
+          rootPage: null,
+          previousPage: null,
+          children: new Map(),
+          expanded: new Set(),
+          projects: [],
+          projectsLoading: false,
+          projectError: null,
+          projectFault: null,
+          loading: false,
+          refreshing: false,
+          error: null,
+          fault: null,
+          total: 1,
+          revision: '0',
+          loadProjects: vi.fn(async () => {}),
+          refresh: vi.fn(async () => {}),
+          retry: vi.fn(),
+          toggle: vi.fn(),
+          more: vi.fn(),
+          retryChild: vi.fn(),
+        }}
+        filter={LocalSyncPublicationFilter.All}
+        page={1}
+        pageSize={PageSize.P25}
+        viewState={{
+          groupBy: HomeGroupBy.Project,
+          visibleColumns: [HomeColumn.Session, HomeColumn.Project],
+          collapsed: [],
+        }}
+        total={1}
+        onViewStateChange={() => {}}
+        onPageChange={() => {}}
+        onPageSizeChange={() => {}}
+      />,
+    );
+    const groupRow = container.querySelector('[data-row-kind="group"]') as HTMLElement | null;
+    expect(groupRow).not.toBeNull();
+    return within(groupRow!).getByText(c.expectedText);
   },
 
   'home-search-snippet': async (c) => {
@@ -872,6 +1333,91 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.findByText((text) => text.includes(c.expectedText));
   },
 
+  'home-choice-menu-name': async (c) => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (!url.searchParams.has('page') && url.pathname === LocalRoute.ListSyncSessionsGrouped.pattern) {
+          return jsonResponse({
+            projects: [{ projectHash: ALPHA_HASH, projectName: c.expectedText }],
+          });
+        }
+        if (url.pathname === LocalRoute.ListPublications.pattern) {
+          return jsonResponse({ publications: [] });
+        }
+        return jsonResponse({
+          page: 1,
+          perPage: 25,
+          total: 0,
+          items: [],
+          nextItems: [],
+          revision: '0',
+          projects: [],
+        });
+      }),
+    );
+    const { container } = render(
+      <PublishProvider>
+        <HomePage />
+      </PublishProvider>,
+    );
+    const filtersBtn = await waitFor(() => {
+      const btn = container.querySelector('.home-filters-menu button');
+      if (!btn) throw new Error('filters button not rendered');
+      return btn;
+    });
+    await user.click(filtersBtn);
+    const projectRadioRows = container.querySelectorAll('[role="menuitemradio"]');
+    const allProjectsRow = [...projectRadioRows].find((node) => node.getAttribute('aria-label') === null);
+    expect(allProjectsRow).not.toBeUndefined();
+    expect(isInsideMaskedElement(allProjectsRow!, MaskMode.Masked)).toBe(false);
+    return screen.findByText(c.expectedText);
+  },
+
+  'home-choice-menu-path': async (c) => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (!url.searchParams.has('page') && url.pathname === LocalRoute.ListSyncSessionsGrouped.pattern) {
+          return jsonResponse({
+            projects: [{ projectHash: ALPHA_HASH, projectName: c.expectedText }],
+          });
+        }
+        if (url.pathname === LocalRoute.ListPublications.pattern) {
+          return jsonResponse({ publications: [] });
+        }
+        return jsonResponse({
+          page: 1,
+          perPage: 25,
+          total: 0,
+          items: [],
+          nextItems: [],
+          revision: '0',
+          projects: [],
+        });
+      }),
+    );
+    const { container } = render(
+      <PublishProvider>
+        <HomePage />
+      </PublishProvider>,
+    );
+    const filtersBtn = await waitFor(() => {
+      const btn = container.querySelector('.home-filters-menu button');
+      if (!btn) throw new Error('filters button not rendered');
+      return btn;
+    });
+    await user.click(filtersBtn);
+    const pathEl = await screen.findByText(c.expectedText);
+    expect(pathEl.className).toContain('choice-menu-path');
+    assertMaskedWithCategory(screen.getByText(displayProject(c.expectedText)), c.category);
+    return pathEl;
+  },
+
   'command-palette-search-hit': async (c) => {
     vi.stubGlobal(
       'fetch',
@@ -940,6 +1486,178 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.findByText(c.expectedText);
   },
 
+  'command-palette-location': async (c) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname === LocalRoute.SearchMessages.pattern) {
+          return jsonResponse({
+            page: 1,
+            perPage: 25,
+            total: 1,
+            nextItems: [],
+            revision: '0',
+            ordinarySessionTotal: 1,
+            helperThreadTotal: 0,
+            items: [
+              {
+                kind: 'transcript',
+                transcript: {
+                  session: {
+                    id: 'cmd-loc-1',
+                    harness: Harness.Codex,
+                    startTime: '2026-08-12T00:00:00Z',
+                    durationMins: 1,
+                    turnCount: 1,
+                    totalTokens: 10,
+                    toolCallCount: 0,
+                    project: 'alpha-project',
+                    projectHash: ALPHA_HASH,
+                  },
+                  matches: [
+                    {
+                      entryIndex: 0,
+                      project: 'alpha-project',
+                      projectHash: ALPHA_HASH,
+                      role: Role.User,
+                      score: 1,
+                      sessionId: 'cmd-loc-1',
+                      snippet: 'Palette location hit',
+                    },
+                  ],
+                },
+                helperGroups: [],
+              },
+            ],
+          });
+        }
+        return jsonResponse({
+          items: [
+            {
+              sessionId: 'cmd-loc-1',
+              locationLabel: c.expectedText,
+              repositoryLocationId: 'loc-1',
+              branch: '',
+              selectionStatus: 'selected',
+            },
+          ],
+        });
+      }),
+    );
+    render(<CommandPalette />);
+    act(() => {
+      window.dispatchEvent(new Event(OPEN_COMMAND_PALETTE_EVENT));
+    });
+    const input = await screen.findByRole('combobox');
+    fireEvent.change(input, { target: { value: 'Palette' } });
+    const locEl = await screen.findByText(c.expectedText);
+    const annotation = locEl.parentElement!;
+    expect(isInsideMaskedElement(annotation.querySelectorAll('span')[2]!, MaskMode.Masked)).toBe(false);
+    return locEl;
+  },
+
+  'command-palette-branch': async (c) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname === LocalRoute.SearchMessages.pattern) {
+          return jsonResponse({
+            page: 1,
+            perPage: 25,
+            total: 1,
+            nextItems: [],
+            revision: '0',
+            ordinarySessionTotal: 1,
+            helperThreadTotal: 0,
+            items: [
+              {
+                kind: 'transcript',
+                transcript: {
+                  session: {
+                    id: 'cmd-br-1',
+                    harness: Harness.Codex,
+                    startTime: '2026-08-12T00:00:00Z',
+                    durationMins: 1,
+                    turnCount: 1,
+                    totalTokens: 10,
+                    toolCallCount: 0,
+                    project: 'alpha-project',
+                    projectHash: ALPHA_HASH,
+                  },
+                  matches: [
+                    {
+                      entryIndex: 0,
+                      project: 'alpha-project',
+                      projectHash: ALPHA_HASH,
+                      role: Role.User,
+                      score: 1,
+                      sessionId: 'cmd-br-1',
+                      snippet: 'Palette branch hit',
+                    },
+                  ],
+                },
+                helperGroups: [],
+              },
+            ],
+          });
+        }
+        return jsonResponse({
+          items: [
+            {
+              sessionId: 'cmd-br-1',
+              locationLabel: 'alpha-workspace',
+              repositoryLocationId: 'loc-1',
+              branch: c.expectedText,
+              selectionStatus: 'selected',
+            },
+          ],
+        });
+      }),
+    );
+    render(<CommandPalette />);
+    act(() => {
+      window.dispatchEvent(new Event(OPEN_COMMAND_PALETTE_EVENT));
+    });
+    const input = await screen.findByRole('combobox');
+    fireEvent.change(input, { target: { value: 'Palette' } });
+    return screen.findByText(c.expectedText);
+  },
+
+  'breadcrumbs-project-crumb': async (c) => {
+    const { container } = render(
+      <Breadcrumbs
+        items={[
+          { label: 'home', href: '/' },
+          { label: 'linked-secret', href: '/map/1', maskCategory: MaskCategory.TranscriptContent },
+          { label: c.expectedText, maskCategory: MaskCategory.TranscriptContent },
+        ]}
+      />,
+    );
+    const links = container.querySelectorAll('nav a');
+    expect(isInsideMaskedElement(links[0]!, MaskMode.Masked)).toBe(false);
+    assertMaskedWithCategory(links[1]!, c.category);
+    return screen.getByText(c.expectedText);
+  },
+
+  'map-rail-project-name': async (c) => {
+    const { container } = render(
+      <ProjectRail
+        projectHash={MAP_PROJECT_HASH}
+        projectName={c.expectedText}
+        sessions={[]}
+        coverage={null}
+        recentTasks={[]}
+        recentTasksError={null}
+        nowMs={Date.now()}
+      />,
+    );
+    const paragraphs = container.querySelectorAll('p');
+    expect(isInsideMaskedElement(paragraphs[1]!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
   'map-rail-task-title': async (c) => {
     render(
       <ProjectRail
@@ -948,6 +1666,28 @@ const RENDERERS: Record<string, MountRenderer> = {
         sessions={[]}
         coverage={null}
         recentTasks={[makeTask({ title: c.expectedText, sessionId: 'map-sess-1', entryIndex: 1 })]}
+        recentTasksError={null}
+        nowMs={Date.now()}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'map-rail-task-modules': async (c) => {
+    render(
+      <ProjectRail
+        projectHash={MAP_PROJECT_HASH}
+        projectName="alpha-project"
+        sessions={[]}
+        coverage={null}
+        recentTasks={[
+          makeTask({
+            title: 'Task title',
+            editedFiles: [`${c.expectedText}/file.go`],
+            sessionId: 'map-sess-mod-1',
+            entryIndex: 1,
+          }),
+        ]}
         recentTasksError={null}
         nowMs={Date.now()}
       />,
@@ -980,6 +1720,122 @@ const RENDERERS: Record<string, MountRenderer> = {
           ...NODE_DETAIL,
           shapedBy: [makeTask({ title: 'Map node task', labels: [c.expectedText], sessionId: 'map-sess-2' })],
           recentCommits: [],
+        }}
+        error={null}
+        sessions={[]}
+        coupling={[]}
+        onSelectNode={() => {}}
+        onClose={() => {}}
+        nowMs={Date.now()}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'map-rail-node-leaf': async (c) => {
+    render(
+      <NodeRail
+        projectHash={MAP_PROJECT_HASH}
+        projectName="alpha-project"
+        nodeId={`internal/${c.expectedText}`}
+        detail={{
+          ...NODE_DETAIL,
+          path: `internal/${c.expectedText}`,
+          shapedBy: [],
+          recentCommits: [],
+        }}
+        error={null}
+        sessions={[]}
+        coupling={[]}
+        onSelectNode={() => {}}
+        onClose={() => {}}
+        nowMs={Date.now()}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'map-rail-node-path': async (c) => {
+    render(
+      <NodeRail
+        projectHash={MAP_PROJECT_HASH}
+        projectName="alpha-project"
+        nodeId={c.expectedText}
+        detail={{
+          ...NODE_DETAIL,
+          path: c.expectedText,
+          shapedBy: [],
+          recentCommits: [],
+        }}
+        error={null}
+        sessions={[]}
+        coupling={[]}
+        onSelectNode={() => {}}
+        onClose={() => {}}
+        nowMs={Date.now()}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'map-rail-connection-path': async (c) => {
+    render(
+      <NodeRail
+        projectHash={MAP_PROJECT_HASH}
+        projectName="alpha-project"
+        nodeId="internal/ingest"
+        detail={{
+          ...NODE_DETAIL,
+          dependsOn: [c.expectedText],
+          usedBy: [],
+          shapedBy: [],
+          recentCommits: [],
+        }}
+        error={null}
+        sessions={[]}
+        coupling={[]}
+        onSelectNode={() => {}}
+        onClose={() => {}}
+        nowMs={Date.now()}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'map-rail-coupling-path': async (c) => {
+    render(
+      <NodeRail
+        projectHash={MAP_PROJECT_HASH}
+        projectName="alpha-project"
+        nodeId="internal/ingest"
+        detail={{
+          ...NODE_DETAIL,
+          dependsOn: [],
+          usedBy: [],
+          shapedBy: [],
+          recentCommits: [],
+        }}
+        error={null}
+        sessions={[]}
+        coupling={[{ id: c.expectedText, taskCount: 3 }]}
+        onSelectNode={() => {}}
+        onClose={() => {}}
+        nowMs={Date.now()}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'map-rail-commit-hash': async (c) => {
+    render(
+      <NodeRail
+        projectHash={MAP_PROJECT_HASH}
+        projectName="alpha-project"
+        nodeId="internal/ingest"
+        detail={{
+          ...NODE_DETAIL,
+          shapedBy: [],
+          recentCommits: [makeCommitRef(c.expectedText, 'commit msg', Date.now(), [])],
         }}
         error={null}
         sessions={[]}
@@ -1154,39 +2010,6 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.findByText((text) => text.includes(c.expectedText));
   },
 
-  'session-detail-trajectory-graph': async (c) => {
-    const user = userEvent.setup();
-    envState.wsChannel = (sub) => {
-      const topic = (sub as { topic?: string })?.topic;
-      return topic === ChannelTopic.SessionDetail ? strikeMountedWebFixture.sessionDetail : { sessions: null };
-    };
-    const routeQuery = parseTranscriptRouteQuery(new URLSearchParams())!;
-    const view = render(
-      <PublishProvider>
-        <SessionDetailV2
-          sessionId={strikeMountedWebFixture.sessionDetail.id}
-          projectHash={strikeMountedWebFixture.projectHash}
-          projectName={strikeMountedWebFixture.projectName}
-          routeQuery={routeQuery}
-        />
-      </PublishProvider>,
-    );
-    const graphToggle = await waitFor(() => {
-      const toggle = view.container.querySelectorAll('.txn-viewtoggle button')[1];
-      if (!toggle) throw new Error('graph toggle not rendered');
-      return toggle;
-    });
-    await user.click(graphToggle);
-    const graphNodeText = await waitFor(() => {
-      const graphRoot = view.container.querySelector('.tb-graph');
-      if (!graphRoot) throw new Error('graph view did not mount');
-      const hit = [...graphRoot.querySelectorAll('*')].find((node) => node.textContent?.includes(c.expectedText));
-      if (!hit) throw new Error('graph node text not rendered');
-      return hit;
-    });
-    return graphNodeText;
-  },
-
   'session-detail-scope-chip': async (c) => {
     envState.wsChannel = (sub) => {
       const topic = (sub as { topic?: string })?.topic;
@@ -1245,6 +2068,33 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.getByText(c.expectedText);
   },
 
+  'review-change-graph-open-lines-dormant': async (c) => {
+    render(
+      <ChangeGraph
+        projectHash={ALPHA_HASH}
+        projectName="alpha-project"
+        payload={{
+          ...REVIEW_LIST_PAYLOAD,
+          changes: [
+            {
+              branch: c.expectedText,
+              aheadCount: 2,
+              behindCount: 0,
+              filesChanged: 3,
+              sessionCount: 1,
+              taskCount: 2,
+              newEdges: 0,
+              removedEdges: 0,
+              violations: 0,
+              merged: false,
+            },
+          ],
+        }}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
   'review-diff-view-dormant': async (c) => {
     render(
       <ReviewDiffView
@@ -1286,6 +2136,84 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.getByText(c.expectedText);
   },
 
+  'review-change-detail-structure-dormant': async (c) => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <LegacyChangeDetail
+        projectHash={ALPHA_HASH}
+        projectName="alpha-project"
+        branch="feat/x"
+        payload={CHANGE_DETAIL_PAYLOAD}
+      />,
+    );
+    const toggle = container.querySelector('#review-structure button[aria-expanded]');
+    expect(toggle).not.toBeNull();
+    await user.click(toggle!);
+    return screen.getByRole('application', { name: c.expectedText });
+  },
+
+  'review-change-detail-conversation-peek-dormant': async (c) => {
+    const { container } = render(
+      <LegacyChangeDetail
+        projectHash={ALPHA_HASH}
+        projectName="alpha-project"
+        branch="feat/x"
+        payload={{
+          ...CHANGE_DETAIL_PAYLOAD,
+          files: [{ path: 'src/peek-file.ts', status: 'M', linesAdded: 4, linesRemoved: 1 }],
+          work: [
+            {
+              sessionId: 'peek-sess-1',
+              title: 'Conversation peek session',
+              harness: Harness.ClaudeCode,
+              binding: ChangeBinding.Bound,
+              tasks: [
+                {
+                  sessionId: 'peek-sess-1',
+                  entryIndex: 1,
+                  title: c.expectedText,
+                  editedFiles: ['src/peek-file.ts'],
+                  readCount: 0,
+                  readFiles: [],
+                  retryLoop: false,
+                  labels: [],
+                },
+              ],
+            },
+          ],
+        }}
+      />,
+    );
+    const filesSection = container.querySelector<HTMLElement>('#review-files')!;
+    expect(filesSection).not.toBeNull();
+    return within(filesSection).getByText(c.expectedText);
+  },
+
+  'review-change-detail-unrecorded-commits-dormant': async (c) => {
+    const { container } = render(
+      <LegacyChangeDetail
+        projectHash={ALPHA_HASH}
+        projectName="alpha-project"
+        branch="feat/x"
+        payload={{
+          ...CHANGE_DETAIL_PAYLOAD,
+          unrecordedCommits: [
+            {
+              hash: 'abc1234def567890',
+              subject: c.expectedText,
+              hasSession: false,
+              sessionIds: [],
+              associations: [],
+            },
+          ],
+        }}
+      />,
+    );
+    const workSection = container.querySelector<HTMLElement>('#review-work')!;
+    expect(workSection).not.toBeNull();
+    return within(workSection).getByText(c.expectedText);
+  },
+
   'dev-visual-harness': async (c) => {
     render(<VisualHarnessPage />);
     const matches = await screen.findAllByText((text) => text.includes(c.expectedText));
@@ -1295,6 +2223,979 @@ const RENDERERS: Record<string, MountRenderer> = {
   'dev-changes-harness': async (c) => {
     render(<ChangesHarnessPage />);
     return screen.findByText(c.expectedText);
+  },
+
+  'map-page-composition': async (c) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname.endsWith('/tasks')) {
+          return jsonResponse(TASKS);
+        }
+        if (url.pathname.includes('/review/')) {
+          return jsonResponse(REVIEW);
+        }
+        return jsonResponse({ ...GRAPH, generatedAtMs: Number(GRAPH.generatedAtMs) });
+      }),
+    );
+    render(<MapShell projectHash={MAP_PROJECT_HASH} projectName="secret-project" />);
+    return screen.findByLabelText(c.expectedText);
+  },
+
+  'map-page-at-commit': async (c) => {
+    const user = userEvent.setup();
+    envState.wsChannel = () => ({
+      sessions: [
+        makeMapSession({
+          id: 'map-commit-sess',
+          projectHash: MAP_PROJECT_HASH,
+          startTime: new Date().toISOString(),
+        }),
+      ],
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname.endsWith('/tasks')) {
+          return jsonResponse(TASKS);
+        }
+        if (url.pathname.includes('/review/')) {
+          return jsonResponse({
+            ...REVIEW,
+            recentCommits: [makeCommitRef(`${c.expectedText}9999`, 'scrubbed commit', Date.now() - 86_400_000, [])],
+          });
+        }
+        return jsonResponse({ ...GRAPH, generatedAtMs: Number(GRAPH.generatedAtMs), atCommit: `${c.expectedText}9999` });
+      }),
+    );
+    const { container } = render(<MapShell projectHash={MAP_PROJECT_HASH} projectName="secret-project" />);
+    const scrubButtons = await waitFor(() => {
+      const btns = container.querySelectorAll<HTMLButtonElement>('[aria-label^="Session activity:"] button');
+      if (btns.length === 0) throw new Error('scrub buttons not rendered');
+      return btns;
+    });
+    await user.click(scrubButtons[0]);
+    return screen.findByText(c.expectedText);
+  },
+
+  'map-page-heading': async (c) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname.endsWith('/tasks')) {
+          return jsonResponse(TASKS);
+        }
+        if (url.pathname.includes('/review/')) {
+          return jsonResponse(REVIEW);
+        }
+        return jsonResponse({ ...GRAPH, generatedAtMs: Number(GRAPH.generatedAtMs) });
+      }),
+    );
+    const { container } = render(<MapPageClient projectHash={MAP_PROJECT_HASH} />);
+    const heading = await screen.findByRole('heading', { level: 1, name: c.expectedText });
+    const nav = container.querySelector('nav.crumb')!;
+    expect(nav).not.toBeNull();
+    const links = nav.querySelectorAll('a');
+    expect(isInsideMaskedElement(links[0]!, MaskMode.Masked)).toBe(false);
+    expect(isInsideMaskedElement(links[1]!, MaskMode.Masked)).toBe(false);
+    assertMaskedWithCategory(within(nav as HTMLElement).getByText(c.expectedText), c.category);
+    return heading;
+  },
+
+  'project-picker-name-linked': async (c) => {
+    render(
+      <ProjectPicker
+        destination="map"
+        rows={[
+          {
+            name: c.expectedText,
+            hash: ALPHA_HASH,
+            sessions: 3,
+            recordedFiles: 2,
+            totalFiles: 5,
+            lastWorkMs: Date.now() - 60_000,
+            openChanges: 1,
+          },
+        ]}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'project-picker-name-unlinked': async (c) => {
+    const { container } = render(
+      <ProjectPicker
+        destination="map"
+        rows={[
+          {
+            name: c.expectedText,
+            hash: null,
+            sessions: 1,
+            recordedFiles: null,
+            totalFiles: null,
+            lastWorkMs: null,
+            openChanges: null,
+          },
+        ]}
+      />,
+    );
+    const unavailableEl = container.querySelector('.opacity-60 span > span:nth-child(2)');
+    expect(unavailableEl).not.toBeNull();
+    expect(isInsideMaskedElement(unavailableEl!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'timestrip-default-branch': async (c) => {
+    render(
+      <TimeStrip
+        days={[{ date: '2026-08-12', sessions: 2 }]}
+        defaultBranch={c.expectedText}
+        branches={[{ name: 'feat/other', aheadCount: 1 }]}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'timestrip-branch-chip': async (c) => {
+    render(
+      <TimeStrip
+        days={[{ date: '2026-08-12', sessions: 2 }]}
+        defaultBranch="main"
+        branches={[{ name: c.expectedText, aheadCount: 3 }]}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'analytics-project-key': async (c) => {
+    envState.wsChannel = (sub) => {
+      const topic = (sub as { topic?: string })?.topic;
+      if (topic === ChannelTopic.Quality) {
+        return {
+          sessions: [
+            {
+              id: 'analytics-sess-1',
+              date: '2026-08-12T10:00:00Z',
+              project: c.expectedText,
+              durationMinutes: 15,
+              totalTokens: 1200,
+              turnCount: 4,
+              toolCalls: 2,
+              outcome: 'resolved',
+            },
+          ],
+        };
+      }
+      return { sessions: [] };
+    };
+    render(<AnalyticsPageClient />);
+    return screen.findByText(c.expectedText);
+  },
+
+  'settings-user-email': async (c) => {
+    const response = loadSettingsResponse();
+    const emailSetting = response.settings.find((s) => s.key === 'user.email')!;
+    emailSetting.value = c.expectedText;
+    emailSetting.effective = c.expectedText;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname === LocalRoute.GetSyncAuth.pattern) return jsonResponse({ authenticated: false });
+        return jsonResponse(response);
+      }),
+    );
+    const { container } = render(<SettingsPageClient section="advanced" />);
+    const valueEl = await screen.findByText(c.expectedText);
+    const row = container.querySelector('[data-setting-keys="user.email"]')!;
+    expect(isInsideMaskedElement(row.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+    expect(isInsideMaskedElement(row.querySelector('.srow-edit')!, MaskMode.Masked)).toBe(false);
+    return valueEl;
+  },
+
+  'settings-source-paths': async (c) => {
+    const user = userEvent.setup();
+    const response = loadSettingsResponse();
+    const pathsSetting = response.settings.find((s) => s.key === 'sources.claude-code.paths')!;
+    pathsSetting.value = [c.expectedText];
+    pathsSetting.effective = [c.expectedText];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname === LocalRoute.GetSyncAuth.pattern) return jsonResponse({ authenticated: false });
+        return jsonResponse(response);
+      }),
+    );
+    const { container } = render(<SettingsPageClient section="sources" />);
+    const row = await waitFor(() => {
+      const found = container.querySelector('[data-setting-keys="sources.claude-code.paths"]');
+      if (!found) throw new Error('sources.claude-code.paths row not rendered');
+      return found;
+    });
+    expect(isInsideMaskedElement(row.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+    await user.click(row.querySelector('.srow-edit')!);
+    const input = row.querySelector<HTMLInputElement>('.srow-input')!;
+    expect(input).not.toBeNull();
+    expect(input.value).toBe(c.expectedText);
+    expect(isInsideMaskedElement(row.querySelector('.srow-save')!, MaskMode.Masked)).toBe(false);
+    expect(isInsideMaskedElement(row.querySelector('.srow-cancel')!, MaskMode.Masked)).toBe(false);
+    return input;
+  },
+
+  'settings-readonly-masked': async (c) => {
+    const { container } = render(
+      <SettingKeyRow
+        setting={{
+          key: 'sources.claude-code.paths',
+          kind: LocalSettingKind.StringList,
+          value: [c.expectedText],
+          effective: [c.expectedText],
+          editable: false,
+          inPeasantConfig: true,
+        }}
+        onSaved={() => {}}
+        maskCategory={MaskCategory.SensitiveInputs}
+      />,
+    );
+    const row = container.querySelector('[data-setting-keys="sources.claude-code.paths"]')!;
+    expect(isInsideMaskedElement(row.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'settings-overridden-help': async (c) => {
+    const { container } = render(
+      <SettingKeyRow
+        setting={{
+          key: 'user.email',
+          kind: LocalSettingKind.String,
+          value: c.expectedText,
+          effective: 'effective@acme.internal',
+          editable: true,
+          inPeasantConfig: true,
+        }}
+        onSaved={() => {}}
+        maskCategory={MaskCategory.SensitiveInputs}
+      />,
+    );
+    const row = container.querySelector('[data-setting-keys="user.email"]')!;
+    expect(isInsideMaskedElement(row.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+    expect(isInsideMaskedElement(row.querySelector('.srow-help')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText((text) => text.includes(`config.yaml says "${c.expectedText}"`));
+  },
+
+  'settings-masked-text-error': async (c) => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse({ error: c.expectedText }, 400)),
+    );
+    const { container } = render(
+      <SettingKeyRow
+        setting={{
+          key: 'user.email',
+          kind: LocalSettingKind.String,
+          value: 'alice@acme.internal',
+          effective: 'alice@acme.internal',
+          editable: true,
+          inPeasantConfig: true,
+        }}
+        onSaved={() => {}}
+        maskCategory={MaskCategory.SensitiveInputs}
+      />,
+    );
+    const row = container.querySelector('[data-setting-keys="user.email"]')!;
+    await user.click(row.querySelector('.srow-edit')!);
+    fireEvent.change(row.querySelector('.srow-input')!, { target: { value: 'bad-value' } });
+    await user.click(row.querySelector('.srow-save')!);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(c.expectedText);
+    expect(isInsideMaskedElement(row.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+    expect(isInsideMaskedElement(row.querySelector('.srow-status')!, MaskMode.Masked)).toBe(false);
+    return alert;
+  },
+
+  'settings-non-text-masked': async (c) => {
+    const setting: LocalSetting = {
+      key: 'display.theme',
+      kind: LocalSettingKind.Choice,
+      value: c.expectedText,
+      effective: c.expectedText,
+      options: [c.expectedText, 'light'],
+      editable: true,
+      inPeasantConfig: true,
+    };
+    const { container } = render(
+      <SettingKeyRow setting={setting} onSaved={() => {}} maskCategory={MaskCategory.SensitiveInputs} />,
+    );
+    const select = container.querySelector<HTMLSelectElement>('select')!;
+    expect(select.value).toBe(c.expectedText);
+    return select;
+  },
+
+  'settings-village-username': async (c) => {
+    const { container } = render(
+      <VillageAccountRow
+        auth={{ authenticated: true, username: c.expectedText.slice(1) }}
+        onLoggedOut={() => {}}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'settings-village-other-server': async (c) => {
+    const { container } = render(
+      <VillageAccountRow
+        auth={{ authenticated: true, username: 'alice-dev', villageUrl: `https://${c.expectedText}` }}
+        onLoggedOut={() => {}}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelector('.stg-server')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'settings-village-read-error': async (c) => {
+    const { container } = render(
+      <VillageAccountRow auth={null} readError={c.expectedText} onRetry={() => {}} onLoggedOut={() => {}} />,
+    );
+    expect(isInsideMaskedElement(container.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+    return screen.getByRole('alert');
+  },
+
+  'settings-village-logout-error': async (c) => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse({ error: c.expectedText }, 500)),
+    );
+    const { container } = render(
+      <VillageAccountRow auth={{ authenticated: true, username: 'alice-dev' }} onLoggedOut={() => {}} />,
+    );
+    await user.click(container.querySelector('.srow-control button')!);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(c.expectedText);
+    expect(isInsideMaskedElement(container.querySelector('.srow-status')!, MaskMode.Masked)).toBe(false);
+    return alert;
+  },
+
+  'settings-custom-pattern-id': async (c) => {
+    const { container } = render(
+      <CustomPatterns
+        setting={{
+          key: 'redaction.custom_patterns',
+          kind: LocalSettingKind.Structured,
+          value: [{ id: c.expectedText, category: 'secrets', pattern: 'tok_[0-9]+', replacement: '<TOK>' }],
+          effective: [{ id: c.expectedText, category: 'secrets', pattern: 'tok_[0-9]+', replacement: '<TOK>' }],
+          editable: true,
+          inPeasantConfig: true,
+        }}
+        onSaved={() => {}}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelector('.stg-block-head .srow-label')!, MaskMode.Masked)).toBe(false);
+    expect(isInsideMaskedElement(container.querySelector('.stg-block-head button')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'settings-custom-pattern-regex': async (c) => {
+    render(
+      <CustomPatterns
+        setting={{
+          key: 'redaction.custom_patterns',
+          kind: LocalSettingKind.Structured,
+          value: [{ id: 'pat-1', category: 'secrets', pattern: c.expectedText, replacement: '<TOK>' }],
+          effective: [{ id: 'pat-1', category: 'secrets', pattern: c.expectedText, replacement: '<TOK>' }],
+          editable: true,
+          inPeasantConfig: true,
+        }}
+        onSaved={() => {}}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'settings-custom-pattern-replacement': async (c) => {
+    render(
+      <CustomPatterns
+        setting={{
+          key: 'redaction.custom_patterns',
+          kind: LocalSettingKind.Structured,
+          value: [{ id: 'pat-1', category: 'secrets', pattern: 'tok_[0-9]+', replacement: c.expectedText }],
+          effective: [{ id: 'pat-1', category: 'secrets', pattern: 'tok_[0-9]+', replacement: c.expectedText }],
+          editable: true,
+          inPeasantConfig: true,
+        }}
+        onSaved={() => {}}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'settings-custom-pattern-input': async (c) => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <CustomPatterns
+        setting={{
+          key: 'redaction.custom_patterns',
+          kind: LocalSettingKind.Structured,
+          value: [],
+          effective: [],
+          editable: true,
+          inPeasantConfig: true,
+        }}
+        onSaved={() => {}}
+      />,
+    );
+    await user.click(container.querySelector('.stg-block-head button')!);
+    const inputs = container.querySelectorAll('.stg-form input');
+    expect(inputs).toHaveLength(3);
+    for (const fieldInput of inputs) {
+      assertMaskedWithCategory(fieldInput, c.category);
+    }
+    fireEvent.change(inputs[0], { target: { value: c.expectedText } });
+    expect(isInsideMaskedElement(container.querySelector('.stg-form button[type="submit"]')!, MaskMode.Masked)).toBe(false);
+    return screen.getByDisplayValue(c.expectedText);
+  },
+
+  'settings-custom-pattern-error': async (c) => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse({ error: c.expectedText }, 400)),
+    );
+    const { container } = render(
+      <CustomPatterns
+        setting={{
+          key: 'redaction.custom_patterns',
+          kind: LocalSettingKind.Structured,
+          value: [],
+          effective: [],
+          editable: true,
+          inPeasantConfig: true,
+        }}
+        onSaved={() => {}}
+      />,
+    );
+    await user.click(container.querySelector('.stg-block-head button')!);
+    const inputs = container.querySelectorAll('.stg-form input');
+    fireEvent.change(inputs[0], { target: { value: 'pat-1' } });
+    fireEvent.change(inputs[1], { target: { value: '[a-z' } });
+    await user.click(container.querySelector('.stg-form button[type="submit"]')!);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(c.expectedText);
+    expect(isInsideMaskedElement(container.querySelector('.stg-status-line .srow-status')!, MaskMode.Masked)).toBe(false);
+    return alert;
+  },
+
+  'auto-publish-repo-name': async (c) => {
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: '~/work/**',
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [
+        {
+          path: '/home/alice/secret-repo',
+          label: `github:${c.expectedText}`,
+          hooks: [{ event: AutoPublishEvent.PrePush, status: AutoPublishHookStatus.Installed }],
+        },
+      ],
+    };
+    const { container } = render(
+      <AutoPublishRules rules={[rule]} onRulesChange={() => {}} collectives={null} signedIn={false} />,
+    );
+    const details = container.querySelector('details.stg-rule-repos');
+    if (details) (details as HTMLDetailsElement).open = true;
+    return screen.getByText(c.expectedText);
+  },
+
+  'auto-publish-remedy-message': async (c) => {
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: '~/work/**',
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [
+        {
+          path: '/home/alice/secret-repo',
+          label: 'github:acme/repo',
+          hooks: [
+            {
+              event: AutoPublishEvent.PrePush,
+              status: AutoPublishHookStatus.Blocked,
+              remedy: { message: c.expectedText, snippet: 'peasant village push' },
+            },
+          ],
+        },
+      ],
+    };
+    const { container } = render(
+      <AutoPublishRules rules={[rule]} onRulesChange={() => {}} collectives={null} signedIn={false} />,
+    );
+    const details = container.querySelector('details.stg-rule-repos');
+    if (details) (details as HTMLDetailsElement).open = true;
+    return screen.getByText(c.expectedText);
+  },
+
+  'auto-publish-remedy-snippet': async (c) => {
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: '~/work/**',
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [
+        {
+          path: '/home/alice/secret-repo',
+          label: 'github:acme/repo',
+          hooks: [
+            {
+              event: AutoPublishEvent.PrePush,
+              status: AutoPublishHookStatus.Blocked,
+              remedy: { message: 'blocked hook', snippet: `peasant village push ${c.expectedText}` },
+            },
+          ],
+        },
+      ],
+    };
+    const { container } = render(
+      <AutoPublishRules rules={[rule]} onRulesChange={() => {}} collectives={null} signedIn={false} />,
+    );
+    const details = container.querySelector('details.stg-rule-repos');
+    if (details) (details as HTMLDetailsElement).open = true;
+    expect(isInsideMaskedElement(container.querySelector('.stg-snippet button')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText((text) => text.includes(c.expectedText));
+  },
+
+  'auto-publish-install-preview-collectives': async (c) => {
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: '~/work/**',
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [
+        {
+          path: '/home/alice/secret-repo',
+          hooks: [{ event: AutoPublishEvent.PrePush, status: AutoPublishHookStatus.Absent }],
+        },
+      ],
+    };
+    const { container } = render(
+      <AutoPublishRules
+        rules={[rule]}
+        onRulesChange={() => {}}
+        collectives={new Map([['col-1', c.expectedText]])}
+        signedIn
+      />,
+    );
+    const preview = container.querySelector<HTMLDetailsElement>('details.stg-install-preview')!;
+    preview.open = true;
+    return within(preview).getByText(c.expectedText);
+  },
+
+  'auto-publish-install-preview-uninstall': async (c) => {
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: '~/work/**',
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [
+        {
+          path: '/home/alice/secret-repo',
+          hooks: [{ event: AutoPublishEvent.PrePush, status: AutoPublishHookStatus.Absent }],
+        },
+      ],
+    };
+    const { container } = render(
+      <AutoPublishRules rules={[rule]} onRulesChange={() => {}} collectives={null} signedIn={false} />,
+    );
+    const preview = container.querySelector<HTMLDetailsElement>('details.stg-install-preview')!;
+    preview.open = true;
+    return within(preview).getByText(c.expectedText);
+  },
+
+  'auto-publish-rule-match': async (c) => {
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: c.expectedText,
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [],
+    };
+    render(<AutoPublishRules rules={[rule]} onRulesChange={() => {}} collectives={null} signedIn={false} />);
+    expect(isInsideMaskedElement(screen.getByRole('switch'), MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'auto-publish-rule-collectives': async (c) => {
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: '~/work/**',
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [],
+    };
+    render(
+      <AutoPublishRules
+        rules={[rule]}
+        onRulesChange={() => {}}
+        collectives={new Map([['col-1', c.expectedText]])}
+        signedIn
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'auto-publish-removal-note': async (c) => {
+    const user = userEvent.setup();
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: c.expectedText,
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [],
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse({ id: 'rule-1', repositories: [] })),
+    );
+    const { container } = render(
+      <AutoPublishRules rules={[rule]} onRulesChange={() => {}} collectives={null} signedIn={false} />,
+    );
+    await user.click(container.querySelector('.stg-rule-foot button')!);
+    const menuItems = await screen.findAllByRole('menuitem');
+    await user.click(menuItems[menuItems.length - 1]);
+    const status = await screen.findByRole('status');
+    return within(status).getByText(c.expectedText);
+  },
+
+  'auto-publish-pending-matches': async (c) => {
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: c.expectedText,
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [
+        {
+          path: '/home/alice/secret-repo',
+          hooks: [{ event: AutoPublishEvent.PrePush, status: AutoPublishHookStatus.Absent }],
+        },
+      ],
+    };
+    const { container } = render(
+      <AutoPublishRules rules={[rule]} onRulesChange={() => {}} collectives={null} signedIn={false} />,
+    );
+    const pendingList = container.querySelector<HTMLElement>('.stg-install ul.stg-repos')!;
+    expect(pendingList).not.toBeNull();
+    return within(pendingList).getByText(c.expectedText);
+  },
+
+  'auto-publish-installing-repo': async (c) => {
+    const user = userEvent.setup();
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: '~/work/**',
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [
+        {
+          path: '/home/alice/secret-repo',
+          label: `github:${c.expectedText}`,
+          hooks: [{ event: AutoPublishEvent.PrePush, status: AutoPublishHookStatus.Absent }],
+        },
+      ],
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>(() => {})),
+    );
+    const { container } = render(
+      <AutoPublishRules rules={[rule]} onRulesChange={() => {}} collectives={null} signedIn={false} />,
+    );
+    await user.click(container.querySelector('.stg-install-actions button')!);
+    const progress = document.querySelector('.stg-progress') as HTMLElement;
+    expect(progress).not.toBeNull();
+    return within(progress).findByText(c.expectedText);
+  },
+
+  'auto-publish-install-error': async (c) => {
+    const user = userEvent.setup();
+    const rule: AutoPublishRule = {
+      id: 'rule-1',
+      kind: AutoPublishRuleKind.Folder,
+      match: '~/work/**',
+      events: [AutoPublishEvent.PrePush],
+      collectives: ['col-1'],
+      repositories: [
+        {
+          path: '/home/alice/secret-repo',
+          label: 'github:acme/repo',
+          hooks: [{ event: AutoPublishEvent.PrePush, status: AutoPublishHookStatus.Absent }],
+        },
+      ],
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse({ error: c.expectedText }, 500)),
+    );
+    const { container } = render(
+      <AutoPublishRules rules={[rule]} onRulesChange={() => {}} collectives={null} signedIn={false} />,
+    );
+    await user.click(container.querySelector('.stg-install-actions button')!);
+    return screen.findByText(c.expectedText);
+  },
+
+  'auto-publish-draft-match-input': async (c) => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <AutoPublishRules rules={[]} onRulesChange={() => {}} collectives={null} signedIn={false} />,
+    );
+    await user.click(container.querySelector('.stg-add button')!);
+    const input = container.querySelector('.stg-form input')!;
+    fireEvent.change(input, { target: { value: c.expectedText } });
+    return screen.getByDisplayValue(c.expectedText);
+  },
+
+  'auto-publish-collectives-error': async (c) => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <AutoPublishRules
+        rules={[]}
+        onRulesChange={() => {}}
+        collectives={null}
+        collectivesError={c.expectedText}
+        signedIn
+      />,
+    );
+    await user.click(container.querySelector('.stg-add button')!);
+    const alert = screen.getByRole('alert');
+    expect(isInsideMaskedElement(alert, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'auto-publish-draft-collective-name': async (c) => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <AutoPublishRules
+        rules={[]}
+        onRulesChange={() => {}}
+        collectives={new Map([['col-1', c.expectedText]])}
+        signedIn
+      />,
+    );
+    await user.click(container.querySelector('.stg-add button')!);
+    expect(isInsideMaskedElement(container.querySelector('.stg-form button[type="submit"]')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'kickstart-conflict-scalar': async (c) => {
+    const session: KickstartSession = {
+      id: 'ks-1',
+      scope: KickstartScope.Full,
+      revision: 1,
+      openedAt: '2026-08-12T00:00:00Z',
+      stops: [
+        {
+          key: 'identity',
+          kind: KickstartStopKind.Config,
+          title: 'Identity',
+          visible: true,
+          intro: null,
+          hints: [],
+          fields: [],
+          summary: null,
+          diff: null,
+        },
+      ],
+      connect: { offered: false, afterStop: null, prompt: null, skip: null },
+      scan: {
+        state: KickstartScanState.Done,
+        phase: null,
+        notice: null,
+        done: 0,
+        total: 0,
+        error: null,
+        lockedNodes: 0,
+        droppedSelections: 0,
+        droppedLabels: [],
+      },
+      village: { connected: false, url: null, userId: null },
+      conflicts: [],
+    };
+    const { container } = render(
+      <ConflictPane
+        copy={kickstartCopy(KickstartScope.Full)}
+        session={session}
+        rows={[
+          {
+            field: 'user.email',
+            stop: 'identity',
+            label: 'your email',
+            mine: c.expectedText,
+            theirs: 'other@acme.internal',
+          },
+        ]}
+        resolve={() => {}}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelector('dt')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'kickstart-conflict-structured': async (c) => {
+    const session: KickstartSession = {
+      id: 'ks-1',
+      scope: KickstartScope.Full,
+      revision: 1,
+      openedAt: '2026-08-12T00:00:00Z',
+      stops: [],
+      connect: { offered: false, afterStop: null, prompt: null, skip: null },
+      scan: {
+        state: KickstartScanState.Done,
+        phase: null,
+        notice: null,
+        done: 0,
+        total: 0,
+        error: null,
+        lockedNodes: 0,
+        droppedSelections: 0,
+        droppedLabels: [],
+      },
+      village: { connected: false, url: null, userId: null },
+      conflicts: [],
+    };
+    const { container } = render(
+      <ConflictPane
+        copy={kickstartCopy(KickstartScope.Full)}
+        session={session}
+        rows={[
+          {
+            field: 'sources.claude-code.paths',
+            stop: 'sources',
+            label: 'claude-code folders',
+            mine: [c.expectedText],
+            theirs: ['/Users/other/project'],
+          },
+        ]}
+        resolve={() => {}}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelectorAll('dt')[1]!, MaskMode.Masked)).toBe(false);
+    return screen.getByText((text) => text.includes(c.expectedText));
+  },
+};
+
+const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
+  'share-redaction-review-unmasked': async () => {
+    const redactionCase = MOUNT_POINTS.find((c) => c.name === 'share-redaction-review')!;
+    const el = await RENDERERS['share-redaction-review'](redactionCase);
+    const codeBlock = el.closest('.rdx-code');
+    expect(codeBlock).not.toBeNull();
+    expect(isInsideMaskedElement(codeBlock!, MaskMode.Masked)).toBe(true);
+    expect(isInsideMaskedElement(codeBlock!, MaskMode.Unmasked)).toBe(true);
+  },
+
+  'village.url': async () => {
+    const secretUrl = 'https://village.secret.internal';
+    const response = loadSettingsResponse();
+    const villageUrlSetting = response.settings.find((s) => s.key === 'village.url')!;
+    villageUrlSetting.value = secretUrl;
+    villageUrlSetting.effective = secretUrl;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname === LocalRoute.GetSyncAuth.pattern) return jsonResponse({ authenticated: false });
+        return jsonResponse(response);
+      }),
+    );
+    const { container } = render(<SettingsPageClient section="advanced" />);
+    const valueEl = await screen.findByText(secretUrl);
+    const row = container.querySelector('[data-setting-keys="village.url"]')!;
+    expect(isInsideMaskedElement(row.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+    assertMaskedWithCategory(valueEl, MaskCategory.SensitiveInputs);
+  },
+
+  'settings-output-base-path': async () => {
+    const secretBasePath = '/Users/alice/.local/share/peasant-secret';
+    const response = loadSettingsResponse();
+    const basePathSetting = response.settings.find((s) => s.key === 'output.basePath')!;
+    basePathSetting.value = secretBasePath;
+    basePathSetting.effective = secretBasePath;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname === LocalRoute.GetSyncAuth.pattern) return jsonResponse({ authenticated: false });
+        return jsonResponse(response);
+      }),
+    );
+    const { container } = render(<SettingsPageClient section="advanced" />);
+    const valueEl = await screen.findByText(secretBasePath);
+    const row = container.querySelector('[data-setting-keys="output.basePath"]')!;
+    expect(isInsideMaskedElement(row.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+    assertMaskedWithCategory(valueEl, MaskCategory.SensitiveInputs);
+  },
+
+  'kickstart-session-preview': async () => {
+    envState.previewLines = ['Streamed raw user prompt'];
+    render(
+      <SessionPreview
+        sessionId="setup-1"
+        nodeId="node-1"
+        label="Raw preview title"
+        scanGeneration={0}
+      />,
+    );
+    const matches = await screen.findAllByText((text) => text.includes(envState.previewLines[0]));
+    assertMaskedWithCategory(matches[matches.length - 1], MaskCategory.TranscriptContent);
+  },
+
+  'session-detail-trajectory-graph': async () => {
+    const user = userEvent.setup();
+    envState.wsChannel = (sub) => {
+      const topic = (sub as { topic?: string })?.topic;
+      return topic === ChannelTopic.SessionDetail ? strikeMountedWebFixture.sessionDetail : { sessions: null };
+    };
+    const routeQuery = parseTranscriptRouteQuery(new URLSearchParams())!;
+    const view = render(
+      <PublishProvider>
+        <SessionDetailV2
+          sessionId={strikeMountedWebFixture.sessionDetail.id}
+          projectHash={strikeMountedWebFixture.projectHash}
+          projectName={strikeMountedWebFixture.projectName}
+          routeQuery={routeQuery}
+        />
+      </PublishProvider>,
+    );
+    const graphToggle = await waitFor(() => {
+      const toggle = view.container.querySelectorAll('.txn-viewtoggle button')[1];
+      if (!toggle) throw new Error('graph toggle not rendered');
+      return toggle;
+    });
+    await user.click(graphToggle);
+    const expectedTitle = strikeMountedWebFixture.sessionDetail.turns![0]!.content;
+    const graphRoot = await waitFor(() => {
+      const root = view.container.querySelector('.tb-graph');
+      if (!root || !root.textContent?.includes(expectedTitle)) {
+        throw new Error('graph node text not rendered');
+      }
+      return root;
+    });
+    assertMaskedWithCategory(graphRoot, MaskCategory.TranscriptContent);
   },
 };
 
@@ -1332,24 +3233,36 @@ describe('feedback mask mount points', () => {
 
   it('covers every non-test file using feedbackMaskProps in the mount-point fixture', () => {
     const srcRoot = resolve(process.cwd(), 'src');
-    const filesUsingHelper = collectSourceFiles(srcRoot)
-      .filter((fullPath) => {
-        const rel = relative(process.cwd(), fullPath).replaceAll('\\', '/');
-        if (rel === 'src/lib/feedback/masking.ts') return false;
-        return readFileSync(fullPath, 'utf8').includes('feedbackMaskProps(');
-      })
-      .map((fullPath) => `src/${relative(srcRoot, fullPath).replaceAll('\\', '/')}`)
-      .sort();
+    const callCountsByFile = new Map<string, number>();
+    for (const fullPath of collectSourceFiles(srcRoot)) {
+      const rel = relative(process.cwd(), fullPath).replaceAll('\\', '/');
+      if (rel === 'src/lib/feedback/masking.ts') continue;
+      const matches = readFileSync(fullPath, 'utf8').match(/feedbackMaskProps\(/g);
+      if (!matches || matches.length === 0) continue;
+      callCountsByFile.set(`src/${relative(srcRoot, fullPath).replaceAll('\\', '/')}`, matches.length);
+    }
 
-    const declaredFiles = new Set(MOUNT_POINTS.map((c) => c.file));
-    for (const file of filesUsingHelper) {
-      expect(declaredFiles.has(file), `${file} uses feedbackMaskProps without a mount-point case`).toBe(true);
+    const declaredCountsByFile = new Map<string, number>();
+    for (const c of MOUNT_POINTS) {
+      declaredCountsByFile.set(c.file, (declaredCountsByFile.get(c.file) ?? 0) + 1);
+    }
+
+    const allFiles = new Set([...callCountsByFile.keys(), ...declaredCountsByFile.keys()]);
+    for (const file of [...allFiles].sort((a, b) => a.localeCompare(b))) {
+      const callCount = callCountsByFile.get(file) ?? 0;
+      const declaredCount = declaredCountsByFile.get(file) ?? 0;
+      expect(
+        declaredCount,
+        `${file} has ${callCount} feedbackMaskProps( call site(s) but ${declaredCount} mount-point case(s)`,
+      ).toBe(callCount);
     }
 
     const rendererNames = new Set(Object.keys(RENDERERS));
     for (const c of MOUNT_POINTS) {
       expect(rendererNames.has(c.name), `missing renderer for ${c.name}`).toBe(true);
     }
+
+    expect([...Object.keys(DEDICATED_TESTS)].sort()).toEqual([...DEDICATED_REQUIRED_NAMES].sort());
   });
 
   it.each(MOUNT_POINTS)('$name ($file)', async (c) => {
@@ -1357,11 +3270,7 @@ describe('feedback mask mount points', () => {
     assertMaskedWithCategory(el, c.category);
   });
 
-  it('keeps RedactionReview (.rdx-code) on /share masked in MaskMode.Unmasked', async () => {
-    const redactionCase = MOUNT_POINTS.find((c) => c.name === 'share-redaction-review')!;
-    const el = await RENDERERS['share-redaction-review'](redactionCase);
-    const codeBlock = el.closest('.rdx-code') ?? el;
-    expect(isInsideMaskedElement(codeBlock, MaskMode.Masked)).toBe(true);
-    expect(isInsideMaskedElement(codeBlock, MaskMode.Unmasked)).toBe(true);
+  it.each(DEDICATED_REQUIRED_NAMES)('dedicated: %s', async (name) => {
+    await DEDICATED_TESTS[name]();
   });
 });

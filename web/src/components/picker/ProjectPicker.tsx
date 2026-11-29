@@ -15,6 +15,8 @@ import {
   resolveProjectHash,
 } from "@/app/review/[[...segments]]/sessions";
 import { mapHref, parseProjectHash, reviewHref, sessionsHref } from "@/lib/navigation/projectRoutes";
+import { feedbackMaskProps } from "@/lib/feedback/masking";
+import { MaskCategory } from "@/lib/feedback/types";
 
 /**
  * The ONE project picker, shared by Home (`/`) and the Map picker (`/map`).
@@ -278,7 +280,7 @@ export function ProjectPicker({
                   <span id={`coverage-${row.hash ?? row.name.replace(/[^a-z0-9]+/gi, '-')}`} className="sr-only">
                     {coverageAccessibleName(row)}
                   </span>
-                  <span className={NAME_CELL}>
+                  <span className={NAME_CELL} {...feedbackMaskProps(MaskCategory.TranscriptContent, !home)}>
                     <span className="block font-medium text-ink [overflow-wrap:anywhere]">{primary}</span>
                     {showPath && (
                       <span className="block font-mono text-[length:var(--fs-label)] text-ink-3 truncate" title={row.name}>
@@ -316,7 +318,12 @@ export function ProjectPicker({
                   aria-label={`${primary} cannot be opened because its project identity is unavailable`}
                 >
                   <span className={NAME_CELL}>
-                    <span className="block font-medium text-ink [overflow-wrap:anywhere]">{primary}</span>
+                    <span
+                      className="block font-medium text-ink [overflow-wrap:anywhere]"
+                      {...feedbackMaskProps(MaskCategory.TranscriptContent, !home)}
+                    >
+                      {primary}
+                    </span>
                     <span className="block font-mono text-[length:var(--fs-label)] text-ink-3">project identity unavailable</span>
                   </span>
                   <span className={STAT_CELL} aria-label={coverageAccessibleName(row)}>

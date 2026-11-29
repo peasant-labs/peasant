@@ -9,8 +9,8 @@ import {
   type SnapdomCaptureOptions,
   type SnapdomFn,
 } from './capture';
-import { FEEDBACK_EXCLUDE_SELECTORS } from './masking';
-import { CaptureKind, ClipboardOutcome, MaskMode } from './types';
+import { FEEDBACK_EXCLUDE_SELECTORS, FEEDBACK_MASK_ATTRIBUTE } from './masking';
+import { CaptureKind, ClipboardOutcome, MaskCategory, MaskMode } from './types';
 
 function makeBox(width: number, height: number): DOMRect {
   return {
@@ -122,7 +122,7 @@ describe('capture', () => {
     expect(calls).toHaveLength(3);
     expect(calls[0].el).toBe(target1);
     expect(calls[0].stylePresent).toBe(true);
-    expect(calls[0].styleText).toContain('[data-feedback-mask="transcript-content"]');
+    expect(calls[0].styleText).toContain(`[${FEEDBACK_MASK_ATTRIBUTE}="${MaskCategory.TranscriptContent.wire}"]`);
     expect(calls[0].options?.exclude).toEqual([...FEEDBACK_EXCLUDE_SELECTORS]);
     expect(calls[0].options?.clip).toBeUndefined();
 

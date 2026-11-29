@@ -359,7 +359,7 @@ export function CommandPalette() {
                  >
                     <span
                       data-testid="command-label"
-                      {...(c.searchAnnotation ? feedbackMaskProps(MaskCategory.TranscriptContent) : {})}
+                      {...feedbackMaskProps(MaskCategory.TranscriptContent, Boolean(c.searchAnnotation))}
                       className="min-w-0 break-words"
                     >
                       {c.label}
@@ -372,9 +372,9 @@ export function CommandPalette() {
                          data-testid="search-annotation"
                          className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-snug text-ink-3"
                        >
-                         <span className="break-all">{c.searchAnnotation.discovery.locationLabel}</span>
+                         <span className="break-all" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{c.searchAnnotation.discovery.locationLabel}</span>
                          <span aria-hidden="true">·</span>
-                         <span>{c.searchAnnotation.discovery.branch || 'no branch'}</span>
+                         <span {...feedbackMaskProps(MaskCategory.TranscriptContent, Boolean(c.searchAnnotation.discovery.branch))}>{c.searchAnnotation.discovery.branch || 'no branch'}</span>
                          <span aria-hidden="true">·</span>
                          <span>{c.searchAnnotation.discovery.selectionStatus}</span>
                        </span>

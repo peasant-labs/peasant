@@ -34,6 +34,8 @@ import { subscribe, type SessionsPayload } from '@/types/messages';
 import { displayProject } from '@/lib/quality/utils';
 import { adaptCodeMap } from '@/lib/adapters/map';
 import { Skeleton as SkeletonBox } from '@/lib/skeleton';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import { NodeRail, ProjectRail } from './MapRail';
 import {
   commitAtOrBefore,
@@ -442,30 +444,32 @@ export function MapShell({
           timestrip grouping (a peasant-specific ordering call the demo's own
           composition doesn't need, since it has no page-level TimeStrip sibling
           competing for that same "right under the canvas" position). */}
-      <CodeMapComposition
-        payload={codeMapPayload ?? undefined}
-        state={mapState}
-        onStateChange={setMapState}
-        highlightedIds={highlightedIds}
-        height={480}
-        ariaLabel={`Code map of ${displayProject(projectName)}`}
-        rail={rail}
-        sheetTitle={
-          mapState.selectedId
-            ? (mapState.selectedId.split('/').filter(Boolean).pop() ?? mapState.selectedId)
-            : displayProject(projectName)
-        }
-        canvasSlot={codeMapPayload ? undefined : (
-          <div data-testid="map-canvas-region" className="relative h-[480px]">
-            {canvasBody}
-          </div>
-        )}
-        legend={false}
-        // Peasant measures line counts only for code it parsed. With no parsed
-        // language every node's count is an unmeasured 0, so the navigator
-        // states none rather than "0 lines".
-        lineCounts={graph && graph.parsedLanguages.length === 0 ? 'unknown' : 'measured'}
-      />
+      <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
+        <CodeMapComposition
+          payload={codeMapPayload ?? undefined}
+          state={mapState}
+          onStateChange={setMapState}
+          highlightedIds={highlightedIds}
+          height={480}
+          ariaLabel={`Code map of ${displayProject(projectName)}`}
+          rail={rail}
+          sheetTitle={
+            mapState.selectedId
+              ? (mapState.selectedId.split('/').filter(Boolean).pop() ?? mapState.selectedId)
+              : displayProject(projectName)
+          }
+          canvasSlot={codeMapPayload ? undefined : (
+            <div data-testid="map-canvas-region" className="relative h-[480px]">
+              {canvasBody}
+            </div>
+          )}
+          legend={false}
+          // Peasant measures line counts only for code it parsed. With no parsed
+          // language every node's count is an unmeasured 0, so the navigator
+          // states none rather than "0 lines".
+          lineCounts={graph && graph.parsedLanguages.length === 0 ? 'unknown' : 'measured'}
+        />
+      </div>
 
       {/* While scrubbed, say which point in history the map shows + a way
           back to now. The graph payload's atCommit confirms the server honored
@@ -477,7 +481,7 @@ export function MapShell({
           {graph?.atCommit ? (
             <>
               {' '}(commit{' '}
-              <span className="font-mono">{graph.atCommit.slice(0, 8)}</span>)
+              <span className="font-mono" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{graph.atCommit.slice(0, 8)}</span>)
             </>
           ) : null}
           .{' '}
@@ -531,10 +535,10 @@ export function MapPageClient({ projectHash, projectName: requestedProjectName }
   const cleanName = displayProject(projectName);
   return (
     <div className="asb-page animate-fade-up">
-      <Breadcrumbs items={[{ label: 'home', href: '/' }, { label: 'map', href: '/map' }, { label: cleanName }]} />
+      <Breadcrumbs items={[{ label: 'home', href: '/' }, { label: 'map', href: '/map' }, { label: cleanName, maskCategory: MaskCategory.TranscriptContent }]} />
 
       <div className="flex items-center gap-2">
-        <h1 className="iu-page-title iu-page-title-content page-title">
+        <h1 className="iu-page-title iu-page-title-content page-title" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
           {cleanName}
         </h1>
         <DocsLink topic="codeMap" variant="icon">how to read the code map</DocsLink>

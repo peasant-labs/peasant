@@ -122,6 +122,7 @@ function TaskRow({
         <span
           className="min-w-0 truncate font-mono text-[length:var(--fs-label)] text-ink-3"
           title={modules.join(' · ')}
+          {...feedbackMaskProps(MaskCategory.TranscriptContent, modules.length > 0)}
         >
           {modules.join(' · ')}
         </span>
@@ -196,7 +197,7 @@ export function ProjectRail({
     <>
       {/* Identity: ft-ui section header "Project" (CSS renders mono-lowercase) + project name + session count. */}
       <RailSection title="Project" icon={FolderOpen}>
-        <p className="text-sm font-medium text-ink">{displayProject(projectName)}</p>
+        <p className="text-sm font-medium text-ink" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{displayProject(projectName)}</p>
         <p className="mt-0.5 font-mono tabular-nums text-[length:var(--fs-label)] text-ink-3">
           {sessions.length} session{sessions.length !== 1 ? 's' : ''}
         </p>
@@ -323,7 +324,7 @@ function AllConversations({
                   >
                     <span
                       className="block truncate text-[length:var(--fs-label)] text-ink"
-                      {...(s.preview?.trim() ? feedbackMaskProps(MaskCategory.TranscriptContent) : {})}
+                      {...feedbackMaskProps(MaskCategory.TranscriptContent, Boolean(s.preview?.trim()))}
                     >
                       {summarizePrompt(s.preview) || s.id.slice(0, 8)}
                     </span>
@@ -424,7 +425,7 @@ function ConnectionList({
               className="-mx-1 flex w-full px-1 py-1 text-left hover:bg-surface-hover transition-colors focus-mono cursor-pointer"
               onClick={() => onSelectNode(id)}
             >
-              <span className="min-w-0 truncate font-mono text-[length:var(--fs-label)] text-ink-2" title={id}>
+              <span className="min-w-0 truncate font-mono text-[length:var(--fs-label)] text-ink-2" title={id} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
                 {id}
               </span>
             </button>
@@ -489,9 +490,9 @@ export function NodeRail({
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             {/* The leaf name (was the panel title) stays prominent in the section body. */}
-            <p className="text-sm font-medium text-ink mb-0.5">{nodeLeaf(nodeId)}</p>
+            <p className="text-sm font-medium text-ink mb-0.5" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{nodeLeaf(nodeId)}</p>
             {/* Full path: rs-sec-body already sets overflow-wrap:anywhere for long paths. */}
-            <p className="font-mono text-[length:var(--fs-label)] text-ink-2" title={detail ? detail.path : nodeId}>
+            <p className="font-mono text-[length:var(--fs-label)] text-ink-2" title={detail ? detail.path : nodeId} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
               {detail ? detail.path : nodeId}
             </p>
             {detail?.language && (
@@ -589,7 +590,7 @@ export function NodeRail({
                         {/* min-w-0 on the row itself: see the matching note on
                             TaskRow above; same overflow-past-the-rail bug. */}
                         <span className="flex min-w-0 items-center gap-1.5">
-                          <span className="shrink-0 font-mono text-[length:var(--fs-label)] text-ink-3">
+                          <span className="shrink-0 font-mono text-[length:var(--fs-label)] text-ink-3" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
                             {row.commit.hash.slice(0, 7)}
                           </span>
                           <span
@@ -639,7 +640,7 @@ export function NodeRail({
                                     <span
                                       className="min-w-0 flex-1 truncate text-ink-2"
                                       title={name}
-                                      {...(session?.preview?.trim() ? feedbackMaskProps(MaskCategory.TranscriptContent) : {})}
+                                      {...feedbackMaskProps(MaskCategory.TranscriptContent, Boolean(session?.preview?.trim()))}
                                     >
                                       {name}
                                     </span>
@@ -676,7 +677,7 @@ export function NodeRail({
                   className="-mx-1 flex w-full items-baseline justify-between gap-2 px-1 py-1.5 text-left hover:bg-surface-hover transition-colors focus-mono cursor-pointer"
                   onClick={() => onSelectNode(c.id)}
                 >
-                  <span className="min-w-0 truncate font-mono text-[length:var(--fs-label)] text-ink-2" title={c.id}>
+                  <span className="min-w-0 truncate font-mono text-[length:var(--fs-label)] text-ink-2" title={c.id} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
                     {c.id}
                   </span>
                   <span className="shrink-0 font-mono tabular-nums text-[length:var(--fs-label)] text-ink-4">
