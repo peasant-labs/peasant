@@ -135,6 +135,8 @@ github.com/peasant-labs/schema v0.63.0 h1:s5VbyPPDG+2WzpcT/Fbh55rVjrG3e1qsh3cjj2
 github.com/peasant-labs/schema v0.63.0/go.mod h1:Y9aoLyYsAibp7KDbYdMX7eQRck9WzTRumhOQ5b28cPk=
 github.com/peasant-labs/schema v0.65.0 h1:ikA3sk84Lk4J+gY5dB2OebFYyZaXe1qT7RkAgBVKt5g=
 github.com/peasant-labs/schema v0.65.0/go.mod h1:Y9aoLyYsAibp7KDbYdMX7eQRck9WzTRumhOQ5b28cPk=
+github.com/peasant-labs/schema v0.66.1 h1:eIKNx+8qezC0kxt9pEVkZZLAVKxDW4qYOl/KpPBqPyc=
+github.com/peasant-labs/schema v0.66.1/go.mod h1:Y9aoLyYsAibp7KDbYdMX7eQRck9WzTRumhOQ5b28cPk=
 github.com/philhofer/fwd v1.2.0 h1:e6DnBTl7vGY+Gz322/ASL4Gyp1FspeMvx1RNDoToZuM=
 github.com/philhofer/fwd v1.2.0/go.mod h1:RqIHx9QI14HlwKwm98g9Re5prTQ6LdeRQn+gXJFxsJM=
 github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=
