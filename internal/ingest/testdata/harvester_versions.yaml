@@ -13,9 +13,9 @@ cases:
     adapter: 1
     adapterOverrides: {claude-code: 5, codex: 3, pi: 3, opencode: 5, strike: 3}
     indexer: 15
-    indexerOverrides: {claude-code: 28, codex: 23, cursor: 19, strike: 18, opencode: 21, pi: 18}
+    indexerOverrides: {claude-code: 30, codex: 23, cursor: 19, strike: 18, opencode: 21, pi: 18}
     nativeTargets:
-      claude-code: {adapter_version: 5, indexer_version: 29, index_version: 2}
+      claude-code: {adapter_version: 5, indexer_version: 31, index_version: 2}
       codex: {adapter_version: 4, indexer_version: 24, index_version: 2}
       opencode: {adapter_version: 6, indexer_version: 22, index_version: 2}
     index: 1
