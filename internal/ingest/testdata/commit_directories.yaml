@@ -1,10 +1,38 @@
 required_names:
+  - cd-then-commit-in-one-command
+  - quoted-cd-directory
+  - dash-c-form-with-global-options
+  - cd-without-a-commit-is-not-evidence
+  - git-dash-c-option-is-not-the-directory-form
+  - directory-is-taken-once
   - subshell-cd-commit
   - tilde-directory-resolves-against-home
   - other-directory-validates-commits
   - parent-directory-repo-not-adopted
   - dedupes-commit-across-main-and-worktree-dir
 command_cases:
+  - name: cd-then-commit-in-one-command
+    line: '{"command":"cd /srv/repo && git add -A && git commit -m \"work\""} unlocking'
+    want:
+      - /srv/repo
+  - name: quoted-cd-directory
+    line: '{"command":"cd \"/srv/my repo\" && git commit -m work"}'
+    want:
+      - /srv/my repo
+  - name: dash-c-form-with-global-options
+    line: '{"command":"git -C /srv/repo -c core.quotePath=false commit -m work"}'
+    want:
+      - /srv/repo
+  - name: cd-without-a-commit-is-not-evidence
+    line: '{"command":"cd /srv/repo && git status"}'
+    want: []
+  - name: git-dash-c-option-is-not-the-directory-form
+    line: '{"command":"git -c commit.gpgsign=false commit -m work"}'
+    want: []
+  - name: directory-is-taken-once
+    line: '{"command":"cd /srv/repo && git commit -m a"} {"command":"git -C /srv/repo commit -m b"}'
+    want:
+      - /srv/repo
   - name: subshell-cd-commit
     line: '{"command":"(cd /srv/repo && git commit -m work)"}'
     want:
