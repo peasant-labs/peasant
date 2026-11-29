@@ -17,20 +17,26 @@ import {
   ClipboardOutcome,
   FeedbackEventType,
   FeedbackStep,
-  FeedbackTheme,
   MaskMode,
   PendingCaptureKind,
   type CaptureArtifact,
   type CaptureElementTarget,
   type FeedbackContextInfo,
   type FeedbackKind,
+  type FeedbackTheme,
   type PickedElementDraft,
 } from '@/lib/feedback/types';
+
+const THEME_BY_ATTR: Readonly<Record<FeedbackTheme, FeedbackTheme>> = Object.freeze({
+  light: 'light',
+  dark: 'dark',
+});
+const THEME_ATTR_LOOKUP: ReadonlyMap<string, FeedbackTheme> = new Map(Object.entries(THEME_BY_ATTR));
 
 function readFeedbackContext(theme: FeedbackTheme, serverVersion: string | null): FeedbackContextInfo {
   const domTheme = typeof document !== 'undefined' ? document.documentElement.dataset.theme : undefined;
   const resolvedTheme: FeedbackTheme =
-    domTheme === FeedbackTheme.Light || domTheme === FeedbackTheme.Dark ? domTheme : theme;
+    (domTheme !== undefined ? THEME_ATTR_LOOKUP.get(domTheme) : undefined) ?? theme;
   return {
     route: typeof window !== 'undefined' ? window.location.pathname : '/',
     viewport: {
@@ -349,6 +355,7 @@ export function FeedbackWidget(): ReactElement | null {
         onCancel={handlePickCancel}
       />
 
+      {/* Keep mounted while closed so preview object URLs stay alive across the submitted step. */}
       {state.step === FeedbackStep.Submitted ? (
         <ComposeFeedbackDialog
           open={composeOpen}

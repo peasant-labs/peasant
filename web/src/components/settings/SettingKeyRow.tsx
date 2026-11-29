@@ -17,7 +17,7 @@ type NonTextSettingKind = typeof LocalSettingKind.Boolean | typeof LocalSettingK
 
 type SupportsMaskCategory<S extends LocalSetting> =
   [Exclude<S['kind'], NonTextSettingKind>] extends [never]
-    ? false extends S['editable']
+    ? S extends { editable: false }
       ? MaskCategory
       : never
     : MaskCategory;

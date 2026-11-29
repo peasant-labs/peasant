@@ -6,9 +6,9 @@ import {
   ALL_FEEDBACK_KINDS,
   ALL_ISSUE_FORM_FIELD_IDS,
   FeedbackKind,
-  FeedbackTheme,
   IssueFormFieldId,
   type FeedbackContextInfo,
+  type FeedbackTheme,
   type IssueDraftInput,
   type PickedElementInfo,
 } from './types';
@@ -45,6 +45,7 @@ const REQUIRED_CASES = [
   'omits-all-elements-when-single-element-exceeds-cap',
   'drops-details-block-when-omission-note-exceeds-cap',
   'shrinks-title-when-without-details-exceeds-cap',
+  'drops-title-when-truncation-suffix-exceeds-cap',
   'avoids-splitting-surrogate-pair-when-truncating-snippet',
   'avoids-splitting-surrogate-pair-when-truncating-title',
 ] as const;
@@ -82,18 +83,24 @@ function parseElements(raw: unknown, path: string): PickedElementInfo[] {
   });
 }
 
+const VALID_THEMES: ReadonlyMap<string, FeedbackTheme> = new Map<FeedbackTheme, FeedbackTheme>([
+  ['light', 'light'],
+  ['dark', 'dark'],
+]);
+
 function parseContext(raw: unknown, path: string): FeedbackContextInfo {
   const row = requireRecord(raw, path);
   requireExactRequiredFields(row, ['route', 'viewport', 'theme', 'appVersion', 'userAgent'], path);
   const viewport = requireRecord(row.viewport, `${path}.viewport`);
   requireExactRequiredFields(viewport, ['width', 'height'], `${path}.viewport`);
-  if (row.theme !== FeedbackTheme.Light && row.theme !== FeedbackTheme.Dark) {
-    throw new Error(`${path}.theme must be "${FeedbackTheme.Light}" or "${FeedbackTheme.Dark}"`);
+  const theme = typeof row.theme === 'string' ? VALID_THEMES.get(row.theme) : undefined;
+  if (!theme) {
+    throw new Error(`${path}.theme must be a supported theme`);
   }
   return {
     route: String(row.route),
     viewport: { width: Number(viewport.width), height: Number(viewport.height) },
-    theme: row.theme,
+    theme,
     appVersion: String(row.appVersion),
     userAgent: String(row.userAgent),
   };
@@ -486,7 +493,7 @@ describe('feedback issueUrl', () => {
       context: {
         route: '/sessions/abc',
         viewport: { width: 1280, height: 800 },
-        theme: FeedbackTheme.Dark,
+        theme: 'dark',
         appVersion: '0.14.0',
         userAgent: 'TestUA',
       },
@@ -505,6 +512,12 @@ describe('feedback issueUrl', () => {
     const ultraTiny = buildGitHubIssueUrl(input, DEFAULT_REPO_ISSUES_URL, 20);
     expect(ultraTiny.truncated).toBe(true);
     expect(ultraTiny.url.length).toBeLessThanOrEqual(20);
+
+    const surrogateBase = 'https://ex.test/😀';
+    const surrogateCap = buildGitHubIssueUrl(input, surrogateBase, surrogateBase.length - 1);
+    expect(surrogateCap.truncated).toBe(true);
+    expect(surrogateCap.url).toBe('https://ex.test/');
+    expect(surrogateCap.url).not.toContain('\uFFFD');
   });
 
   it('form-ids-and-labels-match', () => {

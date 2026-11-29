@@ -19,12 +19,14 @@ import {
   ALL_CLIPBOARD_OUTCOMES,
   CaptureKind,
   ClipboardOutcome,
-  FeedbackTheme,
   MaskCategory,
   MaskMode,
+  type FeedbackTheme,
 } from './types';
 
 const FIXTURE_PATH = 'src/lib/feedback/testdata/capture_cases.yaml';
+
+const VALID_THEMES: ReadonlySet<string> = new Set<FeedbackTheme>(['light', 'dark']);
 
 const OUTCOME_BY_WIRE: Readonly<Record<string, ClipboardOutcome>> = Object.fromEntries(
   ALL_CLIPBOARD_OUTCOMES.map((member) => [member.wire, member]),
@@ -95,7 +97,8 @@ function loadFixture(): { backgroundCases: BackgroundCase[]; clipboardCases: Cli
       typeof row.bodyBg !== 'string' ||
       typeof row.htmlBg !== 'string' ||
       typeof row.canvasVar !== 'string' ||
-      (row.theme !== FeedbackTheme.Dark && row.theme !== FeedbackTheme.Light) ||
+      typeof row.theme !== 'string' ||
+      !VALID_THEMES.has(row.theme) ||
       typeof row.expectedBackground !== 'string'
     ) {
       throw new Error(`backgroundCases[${index}] has invalid field types`);
@@ -176,6 +179,7 @@ describe('capture', () => {
     URL.createObjectURL = originalCreateObjectURL;
     URL.revokeObjectURL = originalRevokeObjectURL;
     globalThis.ClipboardItem = originalClipboardItem;
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -445,7 +449,7 @@ describe('capture', () => {
     });
 
     const outcomePromise = copyPngToClipboard(blob, {
-      navigator: { clipboard: { write } as unknown as Clipboard },
+      navigator: { clipboard: { write } },
       isSecureContext: true,
     });
     expect(writeCalledSync).toBe(true);
@@ -453,6 +457,25 @@ describe('capture', () => {
     expect(receivedItems).toHaveLength(1);
     await expect(receivedItems[0]['image/png']).resolves.toBe(blob);
     await expect(outcomePromise).resolves.toBe(ClipboardOutcome.Copied);
+  });
+
+  it('defaults explicit undefined navigator option to the global navigator', async () => {
+    const blob = new Blob(['png-bytes'], { type: 'image/png' });
+    class FakeClipboardItem {
+      constructor(public readonly items: Record<string, unknown>) {}
+    }
+    globalThis.ClipboardItem = FakeClipboardItem as unknown as typeof ClipboardItem;
+
+    const write = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { clipboard: { write } });
+
+    const outcome = await copyPngToClipboard(blob, {
+      navigator: undefined,
+      isSecureContext: true,
+    });
+
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(outcome).toBe(ClipboardOutcome.Copied);
   });
 
   it.each(FIXTURE.clipboardCases)('clipboard: $name', async (c) => {
@@ -478,7 +501,7 @@ describe('capture', () => {
     });
 
     const outcome = await copyPngToClipboard(blob, {
-      navigator: c.hasClipboard ? { clipboard: { write } as unknown as Clipboard } : undefined,
+      navigator: c.hasClipboard ? { clipboard: { write } } : {},
       isSecureContext: c.isSecureContext,
     });
 

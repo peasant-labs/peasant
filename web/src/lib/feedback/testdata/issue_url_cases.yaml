@@ -499,6 +499,42 @@ cases:
         - "peasant version: 1.0.0"
         - "route: /s"
 
+  - name: drops-title-when-truncation-suffix-exceeds-cap
+    maxLength: 1190
+    input:
+      kind: problem
+      title: "Title that cannot even fit the truncation suffix"
+      elements:
+        - id: 1
+          selector: "main > button.first"
+          label: "button.first"
+          section: "toolbar"
+          textSnippet: "First element snippet"
+          box: { top: 20, left: 30, width: 100, height: 32 }
+      imageCount: 1
+      context:
+        route: "/s"
+        viewport: { width: 800, height: 600 }
+        theme: dark
+        appVersion: "1.0.0"
+        userAgent: "UA"
+    expect:
+      template: "in-app-problem.yml"
+      truncated: true
+      maxUrlLength: 1190
+      params:
+        title: ""
+      problemMatchesBodySection: true
+      problemContains:
+        - "<!-- paste image 1 -->"
+      problemExcludes:
+        - "<details>"
+      bodyExcludes:
+        - "<details>"
+      environmentContains:
+        - "peasant version: 1.0.0"
+        - "route: /s"
+
   - name: avoids-splitting-surrogate-pair-when-truncating-snippet
     maxLength: 1900
     input:

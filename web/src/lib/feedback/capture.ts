@@ -2,10 +2,10 @@ import { buildMaskStyleCss, FEEDBACK_EXCLUDE_SELECTORS } from './masking';
 import {
   CaptureKind,
   ClipboardOutcome,
-  FeedbackTheme,
   type CaptureArtifact,
   type CaptureBatchResult,
   type CaptureRequest,
+  type FeedbackTheme,
 } from './types';
 
 const MASK_STYLE_ATTR = 'data-feedback-widget';
@@ -17,6 +17,12 @@ const OBJECT_URL_REVOKE_DELAY_MS = 1000;
 const MIN_ELEMENT_CAPTURE_DPR = 2;
 const DEFAULT_DARK_BACKGROUND = '#0b0b0a';
 const DEFAULT_LIGHT_BACKGROUND = '#fbfaf7';
+
+const DEFAULT_BACKGROUND_BY_THEME: Readonly<Record<FeedbackTheme, string>> = Object.freeze({
+  light: DEFAULT_LIGHT_BACKGROUND,
+  dark: DEFAULT_DARK_BACKGROUND,
+});
+const DEFAULT_BACKGROUND_LOOKUP: ReadonlyMap<string, string> = new Map(Object.entries(DEFAULT_BACKGROUND_BY_THEME));
 
 const CssColorKeyword = Object.freeze({
   Transparent: 'transparent',
@@ -144,7 +150,8 @@ export function resolveOpaqueBackgroundColor(doc: Document, win?: Window): strin
     }
   }
 
-  return doc.documentElement?.dataset?.theme === FeedbackTheme.Light ? DEFAULT_LIGHT_BACKGROUND : DEFAULT_DARK_BACKGROUND;
+  const domTheme = doc.documentElement?.dataset?.theme;
+  return (domTheme !== undefined ? DEFAULT_BACKGROUND_LOOKUP.get(domTheme) : undefined) ?? DEFAULT_DARK_BACKGROUND;
 }
 
 /**
@@ -295,8 +302,14 @@ function tryDownloadFallback(blob: Blob, doc?: Document): ClipboardOutcome {
   }
 }
 
+export interface CopyPngNavigator {
+  readonly clipboard?: {
+    readonly write?: (items: ClipboardItem[]) => Promise<void>;
+  };
+}
+
 export interface CopyPngOptions {
-  readonly navigator?: Pick<Navigator, 'clipboard'>;
+  readonly navigator?: CopyPngNavigator;
   readonly isSecureContext?: boolean;
   readonly doc?: Document;
 }
@@ -311,9 +324,10 @@ export async function copyPngToClipboard(
   blob: Blob,
   options: CopyPngOptions = {},
 ): Promise<ClipboardOutcome> {
-  const nav = 'navigator' in options ? options.navigator : typeof navigator !== 'undefined' ? navigator : undefined;
+  const nav: CopyPngNavigator | undefined =
+    options.navigator ?? (typeof navigator !== 'undefined' ? navigator : undefined);
   const isSecure = options.isSecureContext ?? (typeof window !== 'undefined' ? window.isSecureContext : false);
-  const doc = options.doc;
+  const doc = options.doc ?? (typeof document !== 'undefined' ? document : undefined);
 
   if (!isSecure || !nav?.clipboard || typeof nav.clipboard.write !== 'function' || typeof ClipboardItem === 'undefined') {
     return tryDownloadFallback(blob, doc);

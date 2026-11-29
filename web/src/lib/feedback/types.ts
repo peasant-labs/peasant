@@ -16,6 +16,7 @@
  */
 
 import { closed } from '@peasant-labs/fairtrade/closed-value';
+import type { Theme } from '@/hooks/useTheme';
 
 export const MAX_PICKED_ELEMENTS = 5;
 
@@ -194,11 +195,7 @@ export interface PickedElementInfo {
 export type PickedElementDraft = Omit<PickedElementInfo, 'id'>;
 
 /** Supported display themes for feedback context and capture fallbacks. */
-export const FeedbackTheme = Object.freeze({
-  Light: 'light',
-  Dark: 'dark',
-} as const);
-export type FeedbackTheme = (typeof FeedbackTheme)[keyof typeof FeedbackTheme];
+export type FeedbackTheme = Theme;
 
 /** Auto-attached context. The user sees every field before anything leaves the app. */
 export interface FeedbackContextInfo {

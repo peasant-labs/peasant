@@ -297,7 +297,7 @@ export function buildGitHubIssueUrl(
       ? minimalUrl
       : baseUrl.length <= maxLength
         ? baseUrl
-        : minimalUrl.slice(0, Math.max(0, maxLength));
+        : sliceCodeUnitSafe(minimalUrl, maxLength);
 
   return { url: cappedUrl, body: withoutDetails.payload, template, truncated: true };
 }
