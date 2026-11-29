@@ -1,6 +1,7 @@
 package testgate
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/testkit/teststream"
@@ -152,5 +153,75 @@ func TestScreen_NoBaseline(t *testing.T) {
 	second := Screen(in)
 	if len(first) != len(second) {
 		t.Fatalf("screen is not deterministic: %d vs %d findings", len(first), len(second))
+	}
+}
+
+// BuildPlanFromListing + Screen must emit one listing-failure finding for a
+// registered package whose listing failed (even when it has multiple registered
+// tests), while preserving registered-liveness for a package that listed.
+func TestScreen_BuildPlanFromListingSuppressesMissingForFailedPackage(t *testing.T) {
+	reg := Registry{
+		Version: 1,
+		Partition: []Entry{
+			{Package: "good", Test: "TestGood", Class: ClassSingleThreadedBytes},
+			{Package: "good", Test: "TestRenamed", Class: ClassSingleThreadedBytes},
+			{Package: "broken", Test: "TestBrokenA", Class: ClassSingleThreadedBytes},
+			{Package: "broken", Test: "TestBrokenB", Class: ClassSingleThreadedBytes},
+		},
+	}
+	listing := ListingResult{
+		Tests: map[string][]string{
+			"example.com/m/good": {"TestGood"},
+		},
+		Failures: []ListingFailure{
+			{
+				Package:  "example.com/m/broken",
+				Dir:      "broken",
+				Command:  "go test -list .* -json ./...",
+				ExitCode: 1,
+				Stderr:   "broken/broken.go:4:2: undefined: missingSym",
+			},
+		},
+	}
+	plan, err := BuildPlanFromListing("", "example.com/m", listing, reg)
+	if err != nil {
+		t.Fatalf("BuildPlanFromListing: %v", err)
+	}
+	if len(plan.MissingRegistered) != 1 || plan.MissingRegistered[0] != "good/TestRenamed" {
+		t.Fatalf("MissingRegistered = %v, want [good/TestRenamed]", plan.MissingRegistered)
+	}
+	findings := Screen(ScreenInput{
+		Plan:     plan,
+		Registry: reg,
+		Race:     false,
+		Streams: map[PassMode]map[string][]teststream.Record{
+			ModeNoRace: {
+				"example.com/m/good": {{Package: "example.com/m/good", Test: "TestGood"}},
+			},
+		},
+	})
+	if len(findings) != 3 {
+		t.Fatalf("got %d findings, want 3 (%s)", len(findings), renderFindings(findings))
+	}
+	var listingCount, livenessCount int
+	for _, f := range findings {
+		switch f.Rule {
+		case RuleListingFailure.String():
+			listingCount++
+			rendered := f.Render()
+			if !strings.Contains(rendered, "broken") || !strings.Contains(rendered, "undefined: missingSym") {
+				t.Fatalf("listing-failure finding missing package or stderr:\n%s", rendered)
+			}
+		case RuleRegisteredLiveness.String():
+			livenessCount++
+			if !strings.Contains(f.What, "good/TestRenamed") {
+				t.Fatalf("unexpected registered-liveness finding: %s", f.Render())
+			}
+		default:
+			t.Fatalf("unexpected finding rule %q: %s", f.Rule, f.Render())
+		}
+	}
+	if listingCount != 1 || livenessCount != 2 {
+		t.Fatalf("counts listing=%d liveness=%d, want 1 and 2", listingCount, livenessCount)
 	}
 }

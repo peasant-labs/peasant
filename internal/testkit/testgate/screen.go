@@ -26,6 +26,37 @@ func (s Severity) String() string {
 	return "REPORT"
 }
 
+// Rule names a screen rule in the closed set of finding kinds.
+type Rule string
+
+const (
+	// RuleExactlyOnce flags a test that ran in more than one pass.
+	RuleExactlyOnce Rule = "exactly-once"
+	// RulePartitionContainment flags a partition member that ran in the race pass.
+	RulePartitionContainment Rule = "partition-containment"
+	// RuleRegisteredLiveness flags a registered package with no events, a
+	// registered test that did not run, or a registered test missing from a
+	// package that listed.
+	RuleRegisteredLiveness Rule = "registered-liveness"
+	// RuleUnregisteredLiveness reports an unregistered planned package with no
+	// events.
+	RuleUnregisteredLiveness Rule = "unregistered-liveness"
+	// RuleListingFailure flags a package whose `go test -list` failed.
+	RuleListingFailure Rule = "listing-failure"
+)
+
+// String returns the rule identifier.
+func (r Rule) String() string { return string(r) }
+
+// ScreenRules is the closed set of screen finding rules.
+var ScreenRules = []Rule{
+	RuleExactlyOnce,
+	RulePartitionContainment,
+	RuleRegisteredLiveness,
+	RuleUnregisteredLiveness,
+	RuleListingFailure,
+}
+
 // Finding is one screen result with actionable detail.
 type Finding struct {
 	Rule     string
@@ -127,6 +158,23 @@ func Screen(in ScreenInput) []Finding {
 		}
 	}
 
+	// Listing failures: a package whose `go test -list` failed produces one
+	// listing-failure finding, rather than missing-registered findings per test.
+	failedListingDirs := map[string]bool{}
+	for _, lf := range in.Plan.ListingFailures {
+		dir := lf.Dir
+		if dir == "" && in.Plan.ModulePath != "" && lf.Package != "" {
+			dir = resolveListingDir(in.Plan.ModulePath, lf.Package)
+		}
+		if dir != "" {
+			failedListingDirs[dir] = true
+		}
+		if lf.Package != "" {
+			failedListingDirs[lf.Package] = true
+		}
+		findings = append(findings, listingFailureFinding(lf, dir))
+	}
+
 	var partitionEntries, protectedEntries []Entry
 	partitionEntries = append(partitionEntries, in.Registry.Partition...)
 	protectedEntries = append(protectedEntries, in.Registry.Protected...)
@@ -136,7 +184,7 @@ func Screen(in ScreenInput) []Finding {
 		for _, test := range sortedKeys(ranCount[pkg]) {
 			if ranCount[pkg][test] > 1 {
 				findings = append(findings, Finding{
-					Rule:     "exactly-once",
+					Rule:     RuleExactlyOnce.String(),
 					Severity: SeverityFail,
 					What:     fmt.Sprintf("%s/%s ran %d times across the gate's passes", pkg, test, ranCount[pkg][test]),
 					Why:      "each test must run exactly once across the race and no-race passes",
@@ -154,7 +202,7 @@ func Screen(in ScreenInput) []Finding {
 		for _, e := range partitionEntries {
 			if passRan[ModeRace][pkgKey(e.Package)][e.Test] {
 				findings = append(findings, Finding{
-					Rule:     "partition-containment",
+					Rule:     RulePartitionContainment.String(),
 					Severity: SeverityFail,
 					What:     fmt.Sprintf("partition member %s/%s ran in the race pass", e.Package, e.Test),
 					Why:      "a no-race partition member must be excluded from the race pass; running it there defeats the partition",
@@ -169,12 +217,12 @@ func Screen(in ScreenInput) []Finding {
 
 	// Rule 3 — registered liveness, scoped to the planned packages.
 	for _, dir := range registeredPackages(in.Registry) {
-		if !plannedDirs[dir] {
+		if !plannedDirs[dir] || failedListingDirs[dir] {
 			continue
 		}
 		if eventCount[pkgKey(dir)] == 0 {
 			findings = append(findings, Finding{
-				Rule:     "registered-liveness",
+				Rule:     RuleRegisteredLiveness.String(),
 				Severity: SeverityFail,
 				What:     fmt.Sprintf("registered package %s produced no test events", dir),
 				Why:      "a registered package must run; a missing package means it was misregistered or it crashed before emitting events",
@@ -186,12 +234,12 @@ func Screen(in ScreenInput) []Finding {
 		}
 	}
 	for _, e := range partitionEntries {
-		if !plannedDirs[e.Package] {
+		if !plannedDirs[e.Package] || failedListingDirs[e.Package] {
 			continue
 		}
 		if ranCount[pkgKey(e.Package)][e.Test] == 0 {
 			findings = append(findings, Finding{
-				Rule:     "registered-liveness",
+				Rule:     RuleRegisteredLiveness.String(),
 				Severity: SeverityFail,
 				What:     fmt.Sprintf("partition member %s/%s did not run", e.Package, e.Test),
 				Why:      "a partition member is moved out of the race pass, not dropped; it must run in the no-race pass",
@@ -203,7 +251,7 @@ func Screen(in ScreenInput) []Finding {
 		}
 	}
 	for _, e := range protectedEntries {
-		if !plannedDirs[e.Package] {
+		if !plannedDirs[e.Package] || failedListingDirs[e.Package] {
 			continue
 		}
 		ranInPass := false
@@ -214,7 +262,7 @@ func Screen(in ScreenInput) []Finding {
 		}
 		if !ranInPass {
 			findings = append(findings, Finding{
-				Rule:     "registered-liveness",
+				Rule:     RuleRegisteredLiveness.String(),
 				Severity: SeverityFail,
 				What:     fmt.Sprintf("protected test %s/%s did not run", e.Package, e.Test),
 				Why:      "a protected test is pinned into the gate's pass and must keep running there",
@@ -226,8 +274,11 @@ func Screen(in ScreenInput) []Finding {
 		}
 	}
 	for _, missing := range in.Plan.MissingRegistered {
+		if failedListingDirs[missingPackageDir(missing)] {
+			continue
+		}
 		findings = append(findings, Finding{
-			Rule:     "registered-liveness",
+			Rule:     RuleRegisteredLiveness.String(),
 			Severity: SeverityFail,
 			What:     fmt.Sprintf("registered test %s is not listed by go test -list", missing),
 			Why:      "the registry names a test the package no longer declares",
@@ -245,7 +296,7 @@ func Screen(in ScreenInput) []Finding {
 		}
 		if eventCount[p.ImportPath] == 0 {
 			findings = append(findings, Finding{
-				Rule:     "unregistered-liveness",
+				Rule:     RuleUnregisteredLiveness.String(),
 				Severity: SeverityReport,
 				What:     fmt.Sprintf("unregistered package %s produced no test events", p.ImportPath),
 				Why:      "the package was planned to run tests but emitted none; it is not registered, so this is reported, not failed",
@@ -258,6 +309,58 @@ func Screen(in ScreenInput) []Finding {
 	}
 
 	return findings
+}
+
+func listingFailureFinding(lf ListingFailure, resolvedDir string) Finding {
+	pkgDesc := lf.Package
+	if resolvedDir != "" && resolvedDir != lf.Package {
+		if pkgDesc != "" {
+			pkgDesc = fmt.Sprintf("%s (%s)", resolvedDir, lf.Package)
+		} else {
+			pkgDesc = resolvedDir
+		}
+	}
+	if pkgDesc == "" {
+		pkgDesc = "<unknown>"
+	}
+	cmdDesc := lf.Command
+	if cmdDesc == "" {
+		cmdDesc = "go test -list .* -json"
+	}
+	why := fmt.Sprintf("command %q exited with status %d", cmdDesc, lf.ExitCode)
+	excerpt := strings.TrimSpace(lf.Stderr)
+	if excerpt != "" {
+		why += ":\n" + excerpt
+	} else {
+		why += " with no stderr output"
+	}
+	target := lf.Package
+	if resolvedDir == "." {
+		target = "."
+	} else if resolvedDir != "" {
+		target = "./" + strings.TrimPrefix(resolvedDir, "./")
+	}
+	if target == "" {
+		target = "./..."
+	}
+	return Finding{
+		Rule:     RuleListingFailure.String(),
+		Severity: SeverityFail,
+		What:     fmt.Sprintf("go test -list failed for package %s (exit status %d)", pkgDesc, lf.ExitCode),
+		Why:      why,
+		Where:    fmt.Sprintf("package %s", pkgDesc),
+		When:     "computing the run plan",
+		Means:    "the package failed to compile or load during test discovery, so its tests could not be listed",
+		Fix:      fmt.Sprintf("fix the build or setup error in %s and re-run `go test -list .* %s`", target, target),
+	}
+}
+
+func missingPackageDir(missing string) string {
+	idx := strings.LastIndex(missing, "/")
+	if idx <= 0 {
+		return ""
+	}
+	return missing[:idx]
 }
 
 // Fail reports whether any finding fails the gate.

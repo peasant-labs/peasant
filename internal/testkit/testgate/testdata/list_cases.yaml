@@ -1,0 +1,111 @@
+# Per-package go test -list -json parsing cases.
+#
+# Each case feeds synthetic stdout (JSON event lines) and stderr plus an exit
+# code into listTestsWithRunner, proving per-package failure detection, partial
+# test preservation for good packages, and error surfacing when go test -list
+# exits non-zero. required_names is the deletion-protection manifest.
+required_names:
+  - partial-build-fail
+  - test-file-compile-fail
+  - setup-missing-import-fail
+  - fail-output-line-only
+  - build-fail-without-fail-event
+  - fatal-non-json-stderr
+
+cases:
+  - name: partial-build-fail
+    module_path: example.com/m
+    exit_code: 1
+    stdout: |
+      {"ImportPath":"example.com/m/bad","Action":"build-output","Output":"# example.com/m/bad\n"}
+      {"ImportPath":"example.com/m/bad","Action":"build-output","Output":"bad/bad.go:2:9: undefined: brokenSym\n"}
+      {"ImportPath":"example.com/m/bad","Action":"build-fail"}
+      {"Action":"start","Package":"example.com/m/bad"}
+      {"Action":"output","Package":"example.com/m/bad","Output":"FAIL\texample.com/m/bad [build failed]\n"}
+      {"Action":"fail","Package":"example.com/m/bad","FailedBuild":"example.com/m/bad"}
+      {"Action":"start","Package":"example.com/m/good"}
+      {"Action":"output","Package":"example.com/m/good","Output":"TestGood\nBenchmarkGood\n"}
+      {"Action":"output","Package":"example.com/m/good","Output":"ok  \texample.com/m/good\t0.001s\n"}
+      {"Action":"pass","Package":"example.com/m/good"}
+    stderr: ""
+    want_tests:
+      example.com/m/good: [BenchmarkGood, TestGood]
+    want_failures:
+      - package: example.com/m/bad
+        dir: bad
+        stderr_contains: ["undefined: brokenSym"]
+    want_err_contains: ["go test -list", "exit status 1", "undefined: brokenSym"]
+
+  - name: test-file-compile-fail
+    module_path: example.com/m
+    exit_code: 1
+    stdout: |
+      {"ImportPath":"example.com/m/badtest [example.com/m/badtest.test]","Action":"build-output","Output":"# example.com/m/badtest [example.com/m/badtest.test]\n"}
+      {"ImportPath":"example.com/m/badtest [example.com/m/badtest.test]","Action":"build-output","Output":"badtest/bad_test.go:3:2: undefined: badTestSym\n"}
+      {"ImportPath":"example.com/m/badtest [example.com/m/badtest.test]","Action":"build-fail"}
+      {"Action":"start","Package":"example.com/m/badtest"}
+      {"Action":"output","Package":"example.com/m/badtest","Output":"FAIL\texample.com/m/badtest [build failed]\n"}
+      {"Action":"fail","Package":"example.com/m/badtest","FailedBuild":"example.com/m/badtest [example.com/m/badtest.test]"}
+    stderr: ""
+    want_tests: {}
+    want_failures:
+      - package: example.com/m/badtest
+        dir: badtest
+        stderr_contains: ["badtest/bad_test.go:3:2", "undefined: badTestSym"]
+    want_err_contains: ["exit status 1", "badtest"]
+
+  - name: setup-missing-import-fail
+    module_path: example.com/m
+    exit_code: 1
+    stdout: |
+      {"ImportPath":"example.com/missing/dep","Action":"build-output","Output":"# example.com/m/usesdep\n"}
+      {"ImportPath":"example.com/missing/dep","Action":"build-output","Output":"usesdep/u_test.go:2:8: no required module provides package example.com/missing/dep\n"}
+      {"ImportPath":"example.com/missing/dep","Action":"build-fail"}
+      {"Action":"start","Package":"example.com/m/usesdep"}
+      {"Action":"output","Package":"example.com/m/usesdep","Output":"FAIL\texample.com/m/usesdep [setup failed]\n"}
+      {"Action":"fail","Package":"example.com/m/usesdep","FailedBuild":"example.com/missing/dep"}
+    stderr: ""
+    want_tests: {}
+    want_failures:
+      - package: example.com/m/usesdep
+        dir: usesdep
+        stderr_contains: ["no required module provides package example.com/missing/dep"]
+    want_err_contains: ["usesdep", "no required module provides package"]
+
+  - name: fail-output-line-only
+    module_path: example.com/m
+    exit_code: 1
+    stdout: |
+      {"Action":"output","Package":"example.com/m/good","Output":"TestGood\n"}
+      {"Action":"output","Package":"example.com/m/bad","Output":"FAIL\texample.com/m/bad [build failed]\n"}
+    stderr: "compiler failure on stderr\n"
+    want_tests:
+      example.com/m/good: [TestGood]
+    want_failures:
+      - package: example.com/m/bad
+        dir: bad
+        stderr_contains: ["compiler failure on stderr"]
+    want_err_contains: ["exit status 1", "compiler failure on stderr"]
+
+  - name: build-fail-without-fail-event
+    module_path: example.com/m
+    exit_code: 1
+    stdout: |
+      {"ImportPath":"example.com/m/bad [example.com/m/bad.test]","Action":"build-output","Output":"bad/b_test.go:5:1: syntax error\n"}
+      {"ImportPath":"example.com/m/bad [example.com/m/bad.test]","Action":"build-fail"}
+    stderr: ""
+    want_tests: {}
+    want_failures:
+      - package: example.com/m/bad
+        dir: bad
+        stderr_contains: ["syntax error"]
+    want_err_contains: ["exit status 1", "syntax error"]
+
+  - name: fatal-non-json-stderr
+    module_path: example.com/m
+    exit_code: 1
+    stdout: ""
+    stderr: "go: errors parsing go.mod:\ngo.mod:3: unknown directive: invalid\n"
+    want_tests: {}
+    want_failures: []
+    want_err_contains: ["go test -list", "exit status 1", "unknown directive: invalid"]
