@@ -448,7 +448,7 @@ describe('capture', () => {
         receivedItems.push(items);
       }
     }
-    globalThis.ClipboardItem = FakeClipboardItem as unknown as typeof ClipboardItem;
+    vi.stubGlobal('ClipboardItem', FakeClipboardItem);
 
     let writeCalledSync = false;
     const write = vi.fn(async () => {
@@ -490,7 +490,7 @@ describe('capture', () => {
     class FakeClipboardItem {
       constructor(public readonly items: Record<string, unknown>) {}
     }
-    globalThis.ClipboardItem = FakeClipboardItem as unknown as typeof ClipboardItem;
+    vi.stubGlobal('ClipboardItem', FakeClipboardItem);
 
     if (c.downloadThrows) {
       URL.createObjectURL = vi.fn(() => {
