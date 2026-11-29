@@ -226,6 +226,9 @@ jobs:
           "$RUNNER_TEMP/goreleaser-bin/goreleaser" release --clean --skip=publish
           printf '%s\n' "$PEASANT_RELEASE_HEADER" > "dist/${RELEASE_NOTES}"
 
+      - name: Check release binary sizes
+        run: ./scripts/check-release-binary-size dist
+
       - name: Stage the bare Windows binary at its checksum name
         run: |
           set -euo pipefail

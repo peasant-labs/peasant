@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  printf 'usage: %s <dist-dir>\n' "${0##*/}" >&2
+}
+
+if [[ $# -ne 1 ]]; then
+  usage
+  exit 2
+fi
+
+dist_dir="$1"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd -- "${script_dir}/.." && pwd)"
+limit_file="${repo_root}/cmd/peasant/cmd_upgrade.go"
+
+if [[ ! -f "${limit_file}" ]]; then
+  printf 'error: limit source %s not found; expected oldestSupportedUpgraderBinaryLimit there\n' "${limit_file}" >&2
+  exit 1
+fi
+
+limit_expr="$(awk -F= '/^[[:space:]]*oldestSupportedUpgraderBinaryLimit[[:space:]]*=/{ gsub(/[[:space:]]/, "", $2); print $2; exit }' "${limit_file}")"
+if [[ -z "${limit_expr}" || ! "${limit_expr}" =~ ^[0-9]+(\<\<[0-9]+)?$ ]]; then
+  printf 'error: could not parse oldestSupportedUpgraderBinaryLimit from %s (got %q)\n' "${limit_file}" "${limit_expr}" >&2
+  exit 1
+fi
+
+limit_bytes=$((limit_expr))
+if (( limit_bytes <= 0 )); then
+  printf 'error: parsed non-positive binary size limit (%d) from %s\n' "${limit_bytes}" "${limit_file}" >&2
+  exit 1
+fi
+
+if [[ ! -d "${dist_dir}" ]]; then
+  printf 'error: goreleaser dist directory %s does not exist; run goreleaser build before checking binary sizes\n' "${dist_dir}" >&2
+  exit 1
+fi
+
+binaries=()
+while IFS= read -r bin; do
+  binaries+=("${bin}")
+done < <(find "${dist_dir}" -type f \( -name 'peasant' -o -name 'peasant.exe' \) | LC_ALL=C sort)
+
+if [[ ${#binaries[@]} -eq 0 ]]; then
+  printf 'error: no built peasant binaries (peasant or peasant.exe) found under %s\n' "${dist_dir}" >&2
+  printf 'why: release artifacts must be verified against the oldest supported upgrader binary limit (%d bytes)\n' "${limit_bytes}" >&2
+  printf 'fix: run goreleaser build before check-release-binary-size and pass its dist directory\n' >&2
+  exit 1
+fi
+
+file_size_bytes() {
+  local path="$1"
+  stat -c%s "${path}" 2>/dev/null || stat -f%z "${path}"
+}
+
+format_mib() {
+  local bytes="$1"
+  awk -v b="${bytes}" 'BEGIN { printf "%.2f MiB", b / 1048576 }'
+}
+
+limit_mib="$(format_mib "${limit_bytes}")"
+oversized=0
+
+for bin in "${binaries[@]}"; do
+  size_bytes="$(file_size_bytes "${bin}")"
+  size_mib="$(format_mib "${size_bytes}")"
+  if (( size_bytes > limit_bytes )); then
+    printf 'error: release binary %s is %d bytes (%s), which exceeds the oldest supported upgrader limit of %d bytes (%s)\n' \
+      "${bin}" "${size_bytes}" "${size_mib}" "${limit_bytes}" "${limit_mib}" >&2
+    printf 'why: older peasant upgrade (such as v0.23.0) refuses any binary over %d bytes (%s), breaking self-upgrade from released versions\n' \
+      "${limit_bytes}" "${limit_mib}" >&2
+    printf 'fix: reduce the built binary size (for example, trim embedded assets or large generated dependencies) before releasing\n' >&2
+    oversized=1
+  else
+    printf 'ok: %s is %d bytes (%s) <= %d bytes (%s)\n' \
+      "${bin}" "${size_bytes}" "${size_mib}" "${limit_bytes}" "${limit_mib}"
+  fi
+done
+
+if (( oversized != 0 )); then
+  exit 1
+fi
+
+printf 'release binary size check passed: %d binary(ies) within %d bytes (%s)\n' \
+  "${#binaries[@]}" "${limit_bytes}" "${limit_mib}"
