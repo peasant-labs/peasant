@@ -1,0 +1,74 @@
+requiredNames:
+  - eof_then_gone_with_live_pid
+  - eof_then_gone_with_exited_pid
+  - eof_then_gone_with_no_pid_file
+  - eof_but_port_still_served_stale_pid
+  - conn_refused_already_gone
+  - conn_refused_genuinely_stale_pid
+
+cases:
+  - name: eof_then_gone_with_live_pid
+    httpMode: eof_and_close
+    writePidFile: true
+    isServer: false
+    processGone: false
+    portStillServed: false
+    wantErr: false
+    wantOutput: Peasant web dashboard stopped
+    wantPidRemoved: true
+    wantSignalled: false
+
+  - name: eof_then_gone_with_exited_pid
+    httpMode: eof_and_close
+    writePidFile: true
+    isServer: false
+    processGone: true
+    portStillServed: false
+    wantErr: false
+    wantOutput: Peasant web dashboard stopped
+    wantPidRemoved: true
+    wantSignalled: false
+
+  - name: eof_then_gone_with_no_pid_file
+    httpMode: eof_and_close
+    writePidFile: false
+    isServer: false
+    processGone: false
+    portStillServed: false
+    wantErr: false
+    wantOutput: Peasant web dashboard stopped
+    wantPidRemoved: true
+    wantSignalled: false
+
+  - name: eof_but_port_still_served_stale_pid
+    httpMode: eof_and_close
+    writePidFile: true
+    isServer: false
+    processGone: false
+    portStillServed: true
+    wantErr: true
+    wantErrSubstr: stale PID file
+    wantPidRemoved: true
+    wantSignalled: false
+
+  - name: conn_refused_already_gone
+    httpMode: conn_refused
+    writePidFile: true
+    isServer: false
+    processGone: true
+    portStillServed: false
+    wantErr: false
+    wantOutput: Peasant web dashboard is already stopped
+    wantPidRemoved: true
+    wantSignalled: false
+
+  - name: conn_refused_genuinely_stale_pid
+    httpMode: conn_refused
+    writePidFile: true
+    isServer: false
+    processGone: false
+    portStillServed: false
+    wantErr: true
+    wantErrSubstr: stale PID file
+    wantPidRemoved: true
+    wantSignalled: false

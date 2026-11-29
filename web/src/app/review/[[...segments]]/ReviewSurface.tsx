@@ -13,9 +13,11 @@ import {
 } from '@/lib/adapters/changes';
 import type { ReviewListPayload } from '@peasant-labs/schema';
 import { mapHref, returnLocation as makeReturnLocation, type ProjectHash, type ReturnLocation } from '@/lib/navigation/projectRoutes';
-import { useProjectIdentity } from '@/lib/navigation/useProjectIdentity';
+import { ProjectIdentityPhase, useProjectIdentity } from '@/lib/navigation/useProjectIdentity';
 import { ProjectIdentityProblem } from '@/components/ProjectIdentityProblem';
 import { discoveryErrorMessage } from '@/lib/selectionGuidance';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import { resolveTimelineNavigation } from './timelineNavigation';
 
 /** A fetch's three observable phases. `error` carries a message for the actionable state. */
@@ -59,7 +61,7 @@ export function ReviewSurface({
   const router = useRouter();
   const identity = useProjectIdentity(projectHash ?? projectName ?? null);
   const requestedIdentity = projectHash ?? projectName ?? null;
-  const readyIdentity = identity.state.phase === 'ready' && identity.state.requestedIdentity === requestedIdentity
+  const readyIdentity = identity.state.phase === ProjectIdentityPhase.Ready && identity.state.requestedIdentity === requestedIdentity
     ? identity.state
     : null;
   const effectiveHash = readyIdentity?.projectHash ?? null;
@@ -148,10 +150,10 @@ export function ReviewSurface({
   // Keep this after all hooks so retry/error rendering never changes hook order,
   // and before list/detail rendering so downstream REST state cannot hide a 404
   // or transient identity failure.
-  if (requestedIdentity && identity.state.phase === 'resolving') {
+  if (requestedIdentity && identity.state.phase === ProjectIdentityPhase.Resolving) {
     return <ReviewState label="resolving project…" />;
   }
-  if (requestedIdentity && (identity.state.phase === 'missing' || identity.state.phase === 'error')) {
+  if (requestedIdentity && (identity.state.phase === ProjectIdentityPhase.Missing || identity.state.phase === ProjectIdentityPhase.Error)) {
     return <ProjectIdentityProblem state={identity.state} onRetry={identity.retry} />;
   }
 
@@ -181,47 +183,49 @@ export function ReviewSurface({
     const payload = adaptChangeDetail(detail, filesChanged);
     const shareSessionIds = [...new Set(payload.work.map((ws) => ws.sessionId))];
     return (
-      <ChangeDetail
-        payload={payload}
-        headerActions={Object.keys(diffErrors).length > 0
-          ? <Button variant="secondary" size="sm" onClick={retryDiffs}>retry file diffs</Button>
-          : undefined}
-        getDiff={(f) => {
-          const scope = diffRequests.current;
-          if (!scope || scope.projectHash !== effectiveHash || scope.branch !== branch) return null;
-          if (f.path in diffErrors) {
-            // error sentinel: a valid (empty) diff shape carrying `error`, which the
-            // lifted surface renders as an error row instead of a spinner.
-            return {
-              branch,
-              file: f.path,
-              oldPath: f.oldPath ?? null,
-              status: f.status,
-              binary: false,
-              truncated: false,
-              hunks: [],
-              error: diffErrors[f.path] || 'couldn’t load this file’s diff.',
-            };
+      <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
+        <ChangeDetail
+          payload={payload}
+          headerActions={Object.keys(diffErrors).length > 0
+            ? <Button variant="secondary" size="sm" onClick={retryDiffs}>retry file diffs</Button>
+            : undefined}
+          getDiff={(f) => {
+            const scope = diffRequests.current;
+            if (!scope || scope.projectHash !== effectiveHash || scope.branch !== branch) return null;
+            if (f.path in diffErrors) {
+              // error sentinel: a valid (empty) diff shape carrying `error`, which the
+              // lifted surface renders as an error row instead of a spinner.
+              return {
+                branch,
+                file: f.path,
+                oldPath: f.oldPath ?? null,
+                status: f.status,
+                binary: false,
+                truncated: false,
+                hunks: [],
+                error: diffErrors[f.path] || 'couldn’t load this file’s diff.',
+              };
+            }
+            if (!(f.path in diffCache)) requestDiff(f.path);
+            return diffCache[f.path] ?? null;
+          }}
+          onOpenMap={() =>
+            effectiveHash && router.push(effectiveReturn?.href ?? mapHref(effectiveHash))
           }
-          if (!(f.path in diffCache)) requestDiff(f.path);
-          return diffCache[f.path] ?? null;
-        }}
-        onOpenMap={() =>
-          effectiveHash && router.push(effectiveReturn?.href ?? mapHref(effectiveHash))
-        }
-        onCopyRecap={() => {
-          // copy a concise text recap to the clipboard (best-effort; no-op if the
-          // clipboard API is unavailable, e.g. a non-secure context).
-          void navigator.clipboard?.writeText(buildRecap(detail, filesChanged));
-        }}
-        onShare={() => {
-          router.push(
-            shareSessionIds.length > 0
-              ? `/share?sessions=${shareSessionIds.map(encodeURIComponent).join(',')}`
-              : '/share',
-          );
-        }}
-      />
+          onCopyRecap={() => {
+            // copy a concise text recap to the clipboard (best-effort; no-op if the
+            // clipboard API is unavailable, e.g. a non-secure context).
+            void navigator.clipboard?.writeText(buildRecap(detail, filesChanged));
+          }}
+          onShare={() => {
+            router.push(
+              shareSessionIds.length > 0
+                ? `/share?sessions=${shareSessionIds.map(encodeURIComponent).join(',')}`
+                : '/share',
+            );
+          }}
+        />
+      </div>
     );
   }
 
@@ -239,24 +243,26 @@ export function ReviewSurface({
   if (reviewState.phase !== 'ready') return <ReviewState label="loading changes…" />;
   const review = reviewState.data;
   return (
-    <Changes
-      payload={adaptChanges(review)}
-      projectLabel={displayProject(effectiveProject)}
-      onNavigate={(action) => {
-        const command = resolveTimelineNavigation(action, {
-          projectHash: effectiveHash,
-          defaultBranch: review.defaultBranch,
-          returnLocation: effectiveReturn,
-          pagination: {
-            cursorAvailable: false,
-            handlerAvailable: false,
-          },
-        });
-        if (command.kind === 'navigate') {
-          router.push(command.href);
-        }
-      }}
-    />
+    <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
+      <Changes
+        payload={adaptChanges(review)}
+        projectLabel={displayProject(effectiveProject)}
+        onNavigate={(action) => {
+          const command = resolveTimelineNavigation(action, {
+            projectHash: effectiveHash,
+            defaultBranch: review.defaultBranch,
+            returnLocation: effectiveReturn,
+            pagination: {
+              cursorAvailable: false,
+              handlerAvailable: false,
+            },
+          });
+          if (command.kind === 'navigate') {
+            router.push(command.href);
+          }
+        }}
+      />
+    </div>
   );
 }
 

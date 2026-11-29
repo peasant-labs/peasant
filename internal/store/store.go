@@ -289,9 +289,38 @@ type Store struct {
 	writeConfig ingest.WriteConfig
 	// attachmentDir is the content-addressed image directory beside the database.
 	attachmentDir string
+	// dbPath is the analytics database file this store opened. It anchors the
+	// owner permanence file beside it across a database rebuild.
+	dbPath string
+	// claimBatchSize bounds one claim-pointer transaction. Production uses
+	// claimUpdateBatchSize; a store-internal test lowers it to prove the loop.
+	claimBatchSize int
+	// claimBatchSeam is a nil production hook a store-internal test sets to
+	// interrupt a claim after a bounded batch, proving the next run resumes.
+	claimBatchSeam func(table string, batch, changed int) error
 	// attachments is the one file-and-row store for this database. Put, GC, and
 	// prune share its lock. It is constructed in Open and never replaced.
 	attachments *attachments.Store
+	// poolSize is the connection count of pool; the read-slot cap of the
+	// context validator is derived from it.
+	poolSize int
+	// refreshReadSlots is the semaphore of the read-only refresh work (see
+	// acquireRefreshReadSlot), made on first use.
+	refreshReadSlotsOnce sync.Once
+	refreshReadSlots     chan struct{}
+	// refreshReadSlotSeam is a nil production hook a test sets to observe a
+	// caller waiting for a read slot and to hold one once taken, so the slot
+	// cap is observed through a wake source instead of a sleep.
+	refreshReadSlotSeam func(ctx context.Context, stage refreshReadSlotStage)
+	// settleValidatedMutation is nil in production. A test sets it to remove
+	// one write from this store's validated settles; only a settle that
+	// carries a validated answer reads it, and no production file assigns it
+	// (a source guard enforces that).
+	settleValidatedMutation func() unchangedSettleMutation
+	// referenceInstallSeam is zero in production. A test sets it to observe
+	// the reference install's connection or to add a read inside its
+	// transaction.
+	referenceInstallSeam referenceInstallSeam
 }
 
 // InstallationSalt returns the salt used by ingestion to derive canonical,
@@ -324,6 +353,10 @@ type openOptions struct {
 	// log for the life of the pool. It exists so a test can count commits by
 	// reading the log, and is never set on a production open.
 	walAutocheckpointDisabled bool
+	// skipLocalOwnerBootstrap suppresses the owner row/file bootstrap. It is
+	// used only to build the pristine test template; production opens always
+	// create or adopt the owner.
+	skipLocalOwnerBootstrap bool
 	// writeConfig carries the write.* budgets the staging and activation
 	// lanes enforce. Nil means the shipped defaults at the host's worker
 	// count; the pipeline passes its resolved configuration so the store
@@ -354,6 +387,13 @@ func WithImmutableReadOnly() OpenOption {
 // (WithDefaults applied); a nil option keeps the shipped defaults.
 func WithWriteConfig(cfg ingest.WriteConfig) OpenOption {
 	return func(o *openOptions) { o.writeConfig = &cfg }
+}
+
+// WithSkipLocalOwnerBootstrap suppresses the local owner row/file bootstrap.
+// It exists only for a pristine test template; production opens always create
+// or adopt the owner when the store opens.
+func WithSkipLocalOwnerBootstrap() OpenOption {
+	return func(o *openOptions) { o.skipLocalOwnerBootstrap = true }
 }
 
 // WithPoolSize sets the SQLite connection-pool size for this Open. Use a small
@@ -577,7 +617,31 @@ func newStoreOnPool(pool *sqlitex.Pool, dbPath string, o openOptions, formats ma
 		return nil, fmt.Errorf("store: load installation salt: %w", err)
 	}
 
-	opened := &Store{pool: pool, salt: s, indexFormats: formats, indexConversions: conversions, generationArtifacts: o.generationArtifacts, sessionLocker: o.sessionLocker, attachmentDir: AttachmentDir(dbPath)}
+	if !o.skipLocalOwnerBootstrap {
+		// A skip-migrations open may point at a pre-V83 database (a migration
+		// fixture that seeds an old version), and Open never migrates. Only
+		// bootstrap once the owner table exists; an explicit Upgrade creates the
+		// owner row and file itself.
+		version, err := readUserVersion(pool)
+		if err != nil {
+			_ = pool.Close()
+			return nil, fmt.Errorf("store: read the schema version for the local owner: %w", err)
+		}
+		if version >= localOwnerSchemaVersion {
+			conn, err := pool.Take(context.Background())
+			if err != nil {
+				_ = pool.Close()
+				return nil, fmt.Errorf("store: take connection for the local owner: %w", err)
+			}
+			_, ownerErr := bootstrapLocalOwnerOnConn(conn, LocalOwnerFilePath(dbPath), time.Now().UnixMilli())
+			pool.Put(conn)
+			if ownerErr != nil {
+				_ = pool.Close()
+				return nil, fmt.Errorf("store: create or adopt the local owner: %w", ownerErr)
+			}
+		}
+	}
+	opened := &Store{pool: pool, salt: s, indexFormats: formats, indexConversions: conversions, generationArtifacts: o.generationArtifacts, sessionLocker: o.sessionLocker, attachmentDir: AttachmentDir(dbPath), dbPath: dbPath, claimBatchSize: claimUpdateBatchSize, poolSize: resolvePoolSize(o.poolSize)}
 	opened.attachments = attachments.New(opened.attachmentDir, attachmentRows{opened}, attachments.Hooks{})
 	opened.writeConfig = resolveStoreWriteConfig(o.writeConfig)
 	return opened, nil
