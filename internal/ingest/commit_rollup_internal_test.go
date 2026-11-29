@@ -20,12 +20,14 @@ type commitRollupFixtures struct {
 }
 
 type commitRollupCase struct {
-	Name              string                    `yaml:"name"`
-	Sessions          []commitRollupSessionSeed `yaml:"sessions"`
-	Installed         []commitRollupInstalled   `yaml:"installed"`
-	Expect            []commitRollupExpect      `yaml:"expect"`
-	ExpectWriteCalls  *int                      `yaml:"expect_write_calls"`
-	ExpectDiagnostics []string                  `yaml:"expect_diagnostics"`
+	Name                     string                    `yaml:"name"`
+	Sessions                 []commitRollupSessionSeed `yaml:"sessions"`
+	Installed                []commitRollupInstalled   `yaml:"installed"`
+	FailListCommits          []string                  `yaml:"fail_list_commits"`
+	FailChildCommitSessions  bool                      `yaml:"fail_child_commit_sessions"`
+	Expect                   []commitRollupExpect      `yaml:"expect"`
+	ExpectWriteCalls         *int                      `yaml:"expect_write_calls"`
+	ExpectDiagnostics        []string                  `yaml:"expect_diagnostics"`
 }
 
 type commitRollupSessionSeed struct {
@@ -53,9 +55,11 @@ type commitRollupExpect struct {
 
 type rollupTestStore struct {
 	SessionStore
-	sessions   map[SessionID]commitRollupSessionSeed
-	commits    map[SessionID][]CommitInfo
-	writeCalls int
+	sessions                map[SessionID]commitRollupSessionSeed
+	commits                 map[SessionID][]CommitInfo
+	failListCommits         map[SessionID]bool
+	failChildCommitSessions bool
+	writeCalls              int
 }
 
 var _ SessionCommitFamilyStore = (*rollupTestStore)(nil)
@@ -104,6 +108,9 @@ func (s *rollupTestStore) ReadStoredMetadata(_ context.Context, sid SessionID) (
 }
 
 func (s *rollupTestStore) ChildCommitSessions(_ context.Context, parentID SessionID) ([]ChildCommitSession, error) {
+	if s.failChildCommitSessions && parentID == "parent-1" {
+		return nil, errors.New("synthetic child list failure")
+	}
 	var children []ChildCommitSession
 	for id, seed := range s.sessions {
 		if SessionID(seed.ParentID) == parentID {
@@ -117,6 +124,9 @@ func (s *rollupTestStore) ChildCommitSessions(_ context.Context, parentID Sessio
 }
 
 func (s *rollupTestStore) ListSessionCommits(_ context.Context, sid SessionID) ([]CommitInfo, error) {
+	if s.failListCommits[sid] {
+		return nil, errors.New("synthetic commit read failure")
+	}
 	return slices.Clone(s.commits[sid]), nil
 }
 
@@ -158,6 +168,13 @@ func TestRollUpChildSessionCommits(t *testing.T) {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
 			store := newRollupTestStore(c.Sessions)
+			store.failChildCommitSessions = c.FailChildCommitSessions
+			if len(c.FailListCommits) > 0 {
+				store.failListCommits = make(map[SessionID]bool, len(c.FailListCommits))
+				for _, id := range c.FailListCommits {
+					store.failListCommits[SessionID(id)] = true
+				}
+			}
 			p := &Pipeline{store: store}
 			results := make([]SessionResult, 0, len(c.Installed))
 			for _, inst := range c.Installed {

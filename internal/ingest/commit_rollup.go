@@ -188,25 +188,7 @@ func (p *Pipeline) pushSessionCommitsIntoParent(ctx context.Context, family Sess
 	if len(parentMetaData) == 0 {
 		return
 	}
-	children, err := family.ChildCommitSessions(ctx, parentID)
-	if err != nil {
-		// The parent's family cannot be read; without it the child's canonical
-		// repository is unknown and the merge is skipped. Reported, not fatal.
-		p.reportSessionDiagnostic(childID, DiagnosticEntry{
-			ErrorType:   "child_commit_rollup_failed",
-			Location:    string(childID),
-			Message:     "child commit roll-up could not list the stored family of parent session " + string(parentID) + ": " + err.Error(),
-			Remediation: "Restore database access and re-run 'peasant open --session " + string(parentID) + "'.",
-		})
-		return
-	}
-	childRemote := ""
-	for _, child := range children {
-		if child.SessionID == childID {
-			childRemote = child.Remote
-			break
-		}
-	}
+	childRemote := p.storedSessionRemote(ctx, family, childID)
 	known, err := family.ListSessionCommits(ctx, parentID)
 	if err != nil {
 		p.reportSessionDiagnostic(childID, DiagnosticEntry{
@@ -222,7 +204,16 @@ func (p *Pipeline) pushSessionCommitsIntoParent(ctx context.Context, family Sess
 		knownHashes[commit.Hash] = struct{}{}
 	}
 	own, err := family.ListSessionCommits(ctx, childID)
-	if err != nil || len(own) == 0 {
+	if err != nil {
+		p.reportSessionDiagnostic(childID, DiagnosticEntry{
+			ErrorType:   "child_commit_rollup_failed",
+			Location:    string(childID),
+			Message:     "child commit roll-up could not read the recorded commits of child session " + string(childID) + ": " + err.Error(),
+			Remediation: "Restore database access and re-run 'peasant open --session " + string(parentID) + "'.",
+		})
+		return
+	}
+	if len(own) == 0 {
 		return
 	}
 	parentRemote := remoteFromMetadataJSON(parentMetaData)
