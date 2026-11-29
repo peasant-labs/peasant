@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/peasant-labs/peasant/internal/testkit/executable"
 )
 
 const webServerStandInEnv = "PEASANT_TEST_WEB_SERVER_STAND_IN"
@@ -98,6 +100,30 @@ func assertNotSignalled(t *testing.T, what string, cmd *exec.Cmd, exited <-chan 
 	}
 }
 
+// TestStopWebTreatsAnAlreadyGoneServerAsStopped covers the race where the
+// HTTP shutdown request reaches a server that exits before the response is
+// read. The PID is gone, so stop must report success and remove the file
+// instead of calling it a stale PID.
+func TestStopWebTreatsAnAlreadyGoneServerAsStopped(t *testing.T) {
+	t.Parallel()
+	port := freePort(t)
+	cmd := exec.Command("sleep", "1")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	writePIDFile(t, port, pid)
+	if err := stopWeb(port); err != nil {
+		t.Fatalf("stopWeb after the server exited = %v, want nil", err)
+	}
+	if _, statErr := os.Stat(pidFilePath(port)); !os.IsNotExist(statErr) {
+		t.Fatalf("PID file still exists after the already-stopped stop (stat err %v)", statErr)
+	}
+}
+
 // TestStopWebLeavesAnUnrelatedProcessAlone guards #671: a stale PID file that
 // names some other process (here `sleep`) must not get it signalled. The file
 // is removed and the error says it was stale. Ports are per test, so the
@@ -119,27 +145,42 @@ func TestStopWebLeavesAnUnrelatedProcessAlone(t *testing.T) {
 	}
 }
 
+const programWithServerArgsFixture = "testdata/program_with_server_args.sh"
+
 // TestStopWebLeavesAnotherProgramWithServerArgsAlone is the #714 review repro:
 // a different executable started with the server's own trailing arguments
-// (`python3 -c … web start --foreground --port P`) must not be signalled.
+// (`sh program_with_server_args.sh web start --foreground --port P`) must not
+// be signalled. The program is a real file; it blocks on a pipe this test holds
+// open, so it starts no child that could outlive the test.
 func TestStopWebLeavesAnotherProgramWithServerArgsAlone(t *testing.T) {
 	t.Parallel()
-	python, err := exec.LookPath("python3")
+	shell, err := exec.LookPath("sh")
 	if err != nil {
-		t.Skip("python3 not installed")
+		t.Skip("sh not installed")
 	}
+	program, err := filepath.Abs(programWithServerArgsFixture)
+	if err != nil {
+		t.Fatalf("resolve fixture %s: %v", programWithServerArgsFixture, err)
+	}
+	stdin, hold, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = hold.Close() })
 	port := freePort(t)
-	cmd := exec.Command(python, "-c", "import time; time.sleep(300)", "web", "start", "--foreground", "--port", strconv.Itoa(port))
+	cmd := exec.Command(shell, program, "web", "start", "--foreground", "--port", strconv.Itoa(port))
+	cmd.Stdin = stdin
 	exited := startChild(t, cmd)
+	_ = stdin.Close()
 	writePIDFile(t, port, cmd.Process.Pid)
 	deadline := time.Now().Add(10 * time.Second)
-	for !commandLineShows(cmd.Process.Pid, "time.sleep") {
+	for !commandLineShows(cmd.Process.Pid, "program_with_server_args.sh web start --foreground --port "+strconv.Itoa(port)) {
 		if time.Now().After(deadline) {
-			t.Fatal("python3 stand-in never started")
+			t.Fatal("the program with the server's arguments never started")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	assertNotSignalled(t, "python3 with the server's arguments", cmd, exited, stopWeb(port))
+	assertNotSignalled(t, "another program with the server's arguments", cmd, exited, stopWeb(port))
 }
 
 // procCmdlineRoot is the kernel's process view. A test points it at an empty
@@ -194,7 +235,7 @@ func TestStopWebLeavesSameNamedExecutableAtAnotherPathAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := filepath.Join(t.TempDir(), filepath.Base(self))
-	if err := os.WriteFile(other, data, 0o755); err != nil {
+	if err := executable.Write(other, data, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	port := freePort(t)

@@ -591,7 +591,8 @@ func truncateVillageDatabase(t *testing.T, db *sql.DB) {
 				'collective_invitations', 'user_notification_emails',
 				'user_daily_quotas', 'integrity_flag_tombstones',
 				'transcript_content_rewrites', 'transcript_integrity_attempts',
-				'transcript_integrity_inherited_flags', 'transcript_integrity_results'
+				'transcript_integrity_inherited_flags', 'transcript_integrity_results',
+				'transcript_content_repairs', 'transcript_retraction_audiences'
 			];
 			preserved_tables text[] := ARRAY[
 				'schema_migrations', 'licenses', 'governance_event_types'

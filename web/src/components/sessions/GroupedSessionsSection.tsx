@@ -2,18 +2,21 @@
 
 import { displayedTurnCount } from '@/lib/sessions/displayedTurnCount';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { FeedbackPanel } from '@/lib/ft-ui';
+import {
+  ColumnAlign,
+  FeedbackPanel,
+  groupKeysFor,
+  NO_DATA_ATTRIBUTES,
+  TranscriptLibraryTable,
+  type TranscriptLibraryColumn,
+} from '@/lib/ft-ui';
 import { SkeletonList } from '@/lib/skeleton';
 import { PageSize } from '@peasant-labs/schema';
 import { closed } from '@peasant-labs/fairtrade/closed-value';
-import {
-  ColumnAlign,
-  groupKeysFor,
-  TranscriptLibraryTable,
-  type TranscriptLibraryColumn,
-} from '@peasant-labs/fairtrade/ui';
 import { displayProject } from '@/lib/quality/utils';
-import { groupLabelOf, qualifiedGroupId } from '@/lib/table/groupIds';
+import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
+import { groupLabelOf, isGroupIn, qualifiedGroupId } from '@/lib/table/groupIds';
 import {
   assertGroupedProjectScope,
   fetchGroupedLocalSearch,
@@ -208,7 +211,11 @@ export function GroupedSessionsSection({
       align: ColumnAlign.Start,
       render: (row) => {
         const project = row.item.transcript?.session.project;
-        return <span className="home-project">{project ? displayProject(project) : '—'}</span>;
+        return (
+          <span className="home-project" {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(project))}>
+            {project ? displayProject(project) : '—'}
+          </span>
+        );
       },
     },
     {
@@ -249,6 +256,8 @@ export function GroupedSessionsSection({
 
   if (payload === null) return null;
 
+  const groupBy: GroupedGroupBy = GroupedGroupBy.Project;
+
   return (
     <section className="flex flex-col gap-2 w-full max-w-none mx-0 px-0" data-grouped-sessions-section="true">
       {heading && (
@@ -271,10 +280,15 @@ export function GroupedSessionsSection({
           rows={rows}
           rowKey={(row) => row.id}
           columns={columns}
-          groupBy={GroupedGroupBy.Project}
+          groupBy={groupBy}
           groupByOptions={[GroupedGroupBy.Project]}
           groupKeys={(row) => itemProjectKeys(row.item)}
           groupLabel={(id) => groupLabelOf(id, GroupedGroupBy.Project, projectLabels)}
+          groupHeaderProps={(groupId) =>
+            isGroupIn(groupId, GroupedGroupBy.Project)
+              ? feedbackMaskProps(MaskCategory.TranscriptContent)
+              : NO_DATA_ATTRIBUTES
+          }
           nextGroupKeys={payload.nextItems.length > 0 ? groupKeysFor(payload.nextItems, itemProjectKeys) : null}
           continuedGroupKeys={previous ? groupKeysFor(previous.items, itemProjectKeys) : null}
           page={{ index: payload.page, size: payload.perPage, total: payload.total }}
