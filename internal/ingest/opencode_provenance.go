@@ -119,6 +119,18 @@ type OpenCodeProvenanceMessage struct {
 	// Compaction payload (NativeType compaction).
 	CompactionSummary   string
 	CompactionCompleted bool
+	// CompactionNotice marks a short system notice written in place of a
+	// blank row: a provider-native compaction whose encrypted checkpoint is
+	// never stored, or a completed compaction with no summary text. A notice
+	// keeps system-control provenance rather than pretending to be a generated
+	// summary.
+	CompactionNotice bool
+	// CompactionNative marks a provider-native compaction notice.
+	CompactionNative bool
+	// CompactionExtra is the extra object a provider-native notice carries: the
+	// native marker, model, kept-message count, cost, and tokens. The encrypted
+	// checkpoint is never part of it.
+	CompactionExtra string
 	// SystemText carries synthetic, system, skill, and control prose.
 	SystemText string
 	// AllPartsSynthetic marks a legacy or semantic message whose every part
@@ -251,10 +263,10 @@ func classifyOpenCodeTypedMessage(msg OpenCodeProvenanceMessage, attr OpenCodeMe
 		// context like the other system prose.
 		return singleOpenCodeBlock(msg, attr, schema.RoleSystem, schema.EntryTypeSystem, msg.SystemText, openCodeHarnessContext())
 	case "compaction":
-		if msg.CompactionCompleted {
+		if msg.CompactionCompleted && !msg.CompactionNotice {
 			return singleOpenCodeBlock(msg, attr, schema.RoleSystem, schema.EntryTypeSystem, msg.CompactionSummary, openCodeGeneratedSummary())
 		}
-		return singleOpenCodeBlock(msg, attr, schema.RoleSystem, schema.EntryTypeSystem, msg.CompactionSummary, openCodeSystemControl())
+		return singleOpenCodeBlockWithExtra(msg, attr, schema.RoleSystem, schema.EntryTypeSystem, msg.CompactionSummary, openCodeSystemControl(), msg.CompactionExtra)
 	case "agent-switched", "model-switched":
 		return singleOpenCodeBlock(msg, attr, schema.RoleSystem, schema.EntryTypeSystem, msg.SystemText, openCodeSystemControl())
 	case "assistant":
@@ -882,6 +894,13 @@ func openCodeHistoricalContext(evidence schema.EvidenceKind) *schema.ContentProv
 // singleOpenCodeBlock emits one block, applying the fork-history attribution
 // overlay so inherited and uncertain copies keep the caller's ownership.
 func singleOpenCodeBlock(msg OpenCodeProvenanceMessage, attr OpenCodeMessageAttribution, role schema.Role, entryType schema.EntryType, content string, provenance *schema.ContentProvenance) ([]ClassifiedBlock, error) {
+	return singleOpenCodeBlockWithExtra(msg, attr, role, entryType, content, provenance, "")
+}
+
+// singleOpenCodeBlockWithExtra is singleOpenCodeBlock with the adapter-owned
+// entry extra a provider-native compaction notice carries. The extra is a JSON
+// object the shared projection keeps verbatim beside the values it owns.
+func singleOpenCodeBlockWithExtra(msg OpenCodeProvenanceMessage, attr OpenCodeMessageAttribution, role schema.Role, entryType schema.EntryType, content string, provenance *schema.ContentProvenance, extra string) ([]ClassifiedBlock, error) {
 	key, err := openCodeNativeKey(msg.Shape, msg.MessageID, "text")
 	if err != nil {
 		return nil, err
@@ -896,6 +915,7 @@ func singleOpenCodeBlock(msg OpenCodeProvenanceMessage, attr OpenCodeMessageAttr
 		EntryType:   entryType,
 		Content:     content,
 		Provenance:  provenance,
+		Extra:       extra,
 		TimestampMs: nonEmptyTimestamp(msg.TimeCreated),
 	}}
 	if attr.UncertainCopy {

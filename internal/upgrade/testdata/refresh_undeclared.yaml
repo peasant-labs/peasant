@@ -6,11 +6,16 @@
 # unknown harness, which stays undecided. The decision these cases name is the
 # one ingest.DecideRefresh makes, so a run takes the same lane.
 #
-# storedLaneScopes pins the declaration each stored lane rests on; every
-# registered producer of that kind must declare that scope.
+# storedLaneScopes pins the declaration each stored lane rests on; a
+# registered producer of that kind declares the pinned scope, and the
+# contentChangingAdapters list names the adapters whose revision changes
+# materialized content, so their declaration is content-shape and the full
+# native step repairs them instead of the stored-metadata lane.
 storedLaneScopes:
   - {lane: stored-metadata, kind: metadata-adapter, scope: metadata-only}
+  - {lane: native, kind: metadata-adapter, scope: content-shape}
   - {lane: stored-index, kind: transcript-indexer, scope: index-only}
+contentChangingAdapters: [opencode]
 cases:
   - name: declared-adapter-keeps-its-stored-lane
     adapterOffset: -1
