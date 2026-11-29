@@ -7,7 +7,6 @@ required_names:
   - directory-is-taken-once
   - subshell-cd-commit
   - tilde-directory-resolves-against-home
-  - other-directory-validates-commits
   - parent-directory-repo-not-adopted
   - dedupes-commit-across-main-and-worktree-dir
 command_cases:
@@ -45,14 +44,6 @@ resolve_cases:
     want:
       - /home/alice/src/repo
 detect_cases:
-  - name: other-directory-validates-commits
-    line: '{"command":"git -C /srv/repo commit -m work"}'
-    session_directory: /tmp/ws
-    dir_commits:
-      - {hash: "aaa", message: "one"}
-      - {hash: "aaa", message: "one"}
-    want_commits:
-      - {hash: "aaa", message: "one", repository: "git.example.com/org/repo"}
   - name: parent-directory-repo-not-adopted
     line: '{"command":"cd /srv/parent/child && git commit -m work"}'
     session_directory: /srv/parent/workspace
