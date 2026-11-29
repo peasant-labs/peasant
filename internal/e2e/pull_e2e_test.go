@@ -118,13 +118,9 @@ func TestPullRoundTripE2E(t *testing.T) {
 	assertDBUnderSandbox(t, harnessOptions{assert: true}, user1Dirs.root, user1DB)
 	associationFixture := loadAssociationRoundTripFixture(t)
 	ingestedDB := user1DB + ".ingested-fixture"
-	if err := os.Rename(user1DB, ingestedDB); err != nil {
-		t.Fatalf("move ingested fixture database aside before constructing V39 bridge: %v", err)
-	}
+	moveSQLiteDatabase(t, user1DB, ingestedDB)
 	buildV39LegacyFixture(t, user1DB, ingestedDB, associationFixture)
-	if err := os.Remove(ingestedDB); err != nil {
-		t.Fatalf("remove temporary current-schema ingest fixture database: %v", err)
-	}
+	removeSQLiteDatabase(t, ingestedDB)
 	assertV39AssociationFixture(t, user1DB, associationFixture)
 
 	runPeasant(t, peasantBin, user1XDG, "migrate", "--schema-only", "--confirm")
