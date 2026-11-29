@@ -34,3 +34,6 @@ requiredNames:
   - graph-context-from-independent-anchor
   - graph-purpose-variants
   - graph-no-evidence-omitted
+  - compaction-empty-message-with-replacement-history
+  - compaction-non-empty-message
+  - compaction-event-without-compacted-record

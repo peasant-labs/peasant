@@ -11,6 +11,7 @@ required_names:
   - user mirror dispatches nothing
   - agent mirror dispatches nothing
   - reasoning mirror dispatches nothing
+  - context compacted dispatches nothing
   - sub-agent activity emits control
   - patch apply end emits control
   - thread settings applied emits control
@@ -32,6 +33,7 @@ cases:
     want:
       - agent_message
       - agent_reasoning
+      - context_compacted
       - item_completed
       - item_started
       - patch_apply_end
@@ -70,6 +72,9 @@ cases:
     want_diagnostics: []
   - name: reasoning mirror dispatches nothing
     event: agent_reasoning
+    want_diagnostics: []
+  - name: context compacted dispatches nothing
+    event: context_compacted
     want_diagnostics: []
   - name: sub-agent activity emits control
     event: sub_agent_activity

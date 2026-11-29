@@ -44,3 +44,8 @@ requiredNames:
   - raw-byte-length-per-line
   - raw-byte-length-retained-unknown
   - harness-version-after-leading-records
+  - compaction-summary-legacy-user
+  - compaction-summary-current
+  - compaction-boundary-provenance
+  - compaction-boundary-oversized-facts
+  - compaction-boundary-oversized-identity-fallback
