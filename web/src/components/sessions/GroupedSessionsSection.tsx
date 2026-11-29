@@ -255,6 +255,9 @@ export function GroupedSessionsSection({
 
   if (payload === null) return null;
 
+  const groupBy: GroupedGroupBy = GroupedGroupBy.Project;
+  const groupedByProject = groupBy === GroupedGroupBy.Project;
+
   return (
     <section className="flex flex-col gap-2 w-full max-w-none mx-0 px-0" data-grouped-sessions-section="true">
       {heading && (
@@ -272,22 +275,24 @@ export function GroupedSessionsSection({
         </div>
       )}
       {rows.length === 0 ? emptyState ?? null : (
-        <TranscriptLibraryTable<GroupedRow, GroupedGroupBy, GroupedColumn>
-          caption={heading ?? 'grouped sessions'}
-          rows={rows}
-          rowKey={(row) => row.id}
-          columns={columns}
-          groupBy={GroupedGroupBy.Project}
-          groupByOptions={[GroupedGroupBy.Project]}
-          groupKeys={(row) => itemProjectKeys(row.item)}
-          groupLabel={(id) => groupLabelOf(id, GroupedGroupBy.Project, projectLabels)}
-          nextGroupKeys={payload.nextItems.length > 0 ? groupKeysFor(payload.nextItems, itemProjectKeys) : null}
-          continuedGroupKeys={previous ? groupKeysFor(previous.items, itemProjectKeys) : null}
-          page={{ index: payload.page, size: payload.perPage, total: payload.total }}
-          viewState={null}
-          onPageChange={setPage}
-          onPageSizeChange={(size) => { setPageSize(size); setPage(1); }}
-        />
+        <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent, groupedByProject)}>
+          <TranscriptLibraryTable<GroupedRow, GroupedGroupBy, GroupedColumn>
+            caption={heading ?? 'grouped sessions'}
+            rows={rows}
+            rowKey={(row) => row.id}
+            columns={columns}
+            groupBy={groupBy}
+            groupByOptions={[GroupedGroupBy.Project]}
+            groupKeys={(row) => itemProjectKeys(row.item)}
+            groupLabel={(id) => groupLabelOf(id, GroupedGroupBy.Project, projectLabels)}
+            nextGroupKeys={payload.nextItems.length > 0 ? groupKeysFor(payload.nextItems, itemProjectKeys) : null}
+            continuedGroupKeys={previous ? groupKeysFor(previous.items, itemProjectKeys) : null}
+            page={{ index: payload.page, size: payload.perPage, total: payload.total }}
+            viewState={null}
+            onPageChange={setPage}
+            onPageSizeChange={(size) => { setPageSize(size); setPage(1); }}
+          />
+        </div>
       )}
     </section>
   );

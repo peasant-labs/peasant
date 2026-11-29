@@ -4,7 +4,7 @@ import { useId, useRef, useState, type ReactNode } from 'react';
 import { CircleCheck, CircleX, Loader, Pencil } from 'lucide-react';
 import { LocalSettingKind, type LocalSetting } from '@peasant-labs/schema';
 import { closed } from '@peasant-labs/fairtrade/closed-value';
-import { SettingRow } from '@/lib/ft-ui';
+import { SETTING_ROW_STATES, SettingRow } from '@/lib/ft-ui';
 import { updateSetting } from '@/lib/api/settings';
 import { copyOf, describeValue, optionLabel, overridden, shownValue } from '@/lib/settings/catalog';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
@@ -13,8 +13,21 @@ import type { MaskCategory } from '@/lib/feedback/types';
 /** Called with the row the server saved, so the page shows what applies now. */
 export type OnSettingSaved = (saved: LocalSetting) => void;
 
-interface SettingKeyRowProps {
-  setting: LocalSetting;
+type SupportsMaskCategory<S extends LocalSetting> =
+  S extends { editable: false }
+    ? MaskCategory
+    : Extract<
+          S['kind'],
+          | typeof LocalSettingKind.Integer
+          | typeof LocalSettingKind.String
+          | typeof LocalSettingKind.StringList
+          | typeof LocalSettingKind.Structured
+        > extends never
+      ? never
+      : MaskCategory;
+
+interface SettingKeyRowProps<S extends LocalSetting = LocalSetting> {
+  setting: S;
   onSaved: OnSettingSaved;
   /** Replaces the catalog label, for a row that leads with a provider mark. */
   label?: ReactNode;
@@ -23,16 +36,18 @@ interface SettingKeyRowProps {
   /** Every key the row shows, when it shows more than its own. */
   keys?: readonly string[];
   /** Masks the user's rendered value (and input) without masking the row's label or buttons. */
-  maskCategory?: MaskCategory;
+  maskCategory?: SupportsMaskCategory<S>;
 }
 
 const STACKED_TEXT_THRESHOLD = 40;
 
+const [IDLE_STATE, PENDING_STATE, SETTLED_STATE, FAILED_STATE] = SETTING_ROW_STATES;
+
 const RowStatus = Object.freeze({
-  Idle: closed('idle', 'idle'),
-  Pending: closed('pending', 'saving'),
-  Settled: closed('settled', 'saved'),
-  Failed: closed('failed', 'not saved'),
+  Idle: closed(IDLE_STATE, 'idle'),
+  Pending: closed(PENDING_STATE, 'saving'),
+  Settled: closed(SETTLED_STATE, 'saved'),
+  Failed: closed(FAILED_STATE, 'not saved'),
 } as const);
 type RowStatus = (typeof RowStatus)[keyof typeof RowStatus];
 
@@ -161,7 +176,7 @@ function MaskedTextSettingRow({ settingKeys, label, help, value, onCommit, maskC
           <span className="srow-label" id={`${id}-label`}>{label}</span>
         </span>
         {help && <span className="srow-help" id={`${id}-help`}>{help}</span>}
-        {status === RowStatus.Failed && <span className="srow-error" role="alert">{error}</span>}
+        {status === RowStatus.Failed && <span className="srow-error" role="alert" {...feedbackMaskProps(maskCategory)}>{error}</span>}
       </div>
       <div className="srow-control">
         {editing ? (
@@ -225,7 +240,14 @@ function MaskedTextSettingRow({ settingKeys, label, help, value, onCommit, maskC
  * field that saves on `save`. Each change is one PATCH. A refused change puts
  * the previous value back and shows the server's reason.
  */
-export function SettingKeyRow({ setting, onSaved, label, help, keys, maskCategory }: SettingKeyRowProps) {
+export function SettingKeyRow<S extends LocalSetting = LocalSetting>({
+  setting,
+  onSaved,
+  label,
+  help,
+  keys,
+  maskCategory,
+}: SettingKeyRowProps<S>) {
   // Remounts the row when a save lands on the value it already showed (a
   // cleared field whose default applies again), so the field shows it.
   const [resync, setResync] = useState(0);
@@ -261,10 +283,7 @@ export function SettingKeyRow({ setting, onSaved, label, help, keys, maskCategor
     }
   };
 
-  if (maskCategory) {
-    if (control !== 'text') {
-      throw new Error(`SettingKeyRow: maskCategory is only supported on text or read-only settings, not ${control} (${setting.key})`);
-    }
+  if (maskCategory && control === 'text') {
     const textLabel = typeof rowLabel === 'string' ? rowLabel : copy.label;
     return (
       <MaskedTextSettingRow
@@ -279,7 +298,7 @@ export function SettingKeyRow({ setting, onSaved, label, help, keys, maskCategor
     );
   }
 
-  return (
+  const row = (
     <SettingRow
       key={resync}
       data-setting-keys={rowKeys}
@@ -293,6 +312,17 @@ export function SettingKeyRow({ setting, onSaved, label, help, keys, maskCategor
       onCommit={commit}
     />
   );
+
+  // Server-fetched settings carry a runtime kind; wrap non-text controls safely instead of throwing.
+  if (maskCategory) {
+    return (
+      <div style={{ display: 'contents' }} {...feedbackMaskProps(maskCategory)}>
+        {row}
+      </div>
+    );
+  }
+
+  return row;
 }
 
 /** The help under a key: the catalog's words, and what applies when the file says otherwise. */

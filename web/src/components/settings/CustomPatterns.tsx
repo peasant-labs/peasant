@@ -167,7 +167,7 @@ export function StatusLine({ status, settledWord, pendingWord = 'saving', failed
         {status.state === 'settled' && <><CircleCheck className="srow-status-icon" aria-hidden="true" /><span>{settledWord}</span></>}
         {status.state === 'failed' && <><CircleX className="srow-status-icon" aria-hidden="true" /><span>{failedWord}</span></>}
       </span>
-      {status.state === 'failed' && <span className="srow-error" role="alert">{status.error}</span>}
+      {status.state === 'failed' && <span className="srow-error" role="alert" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{status.error}</span>}
     </div>
   );
 }

@@ -91,7 +91,7 @@ import {
   SettingRow,
   SettingGroup,
   SettingsLayout as FtSettingsLayout,
-  SETTING_ROW_STATES,
+  SETTING_ROW_STATES as FT_SETTING_ROW_STATES,
   CopyIconButton,
   CommandBlock,
   Menu as FtMenu,
@@ -250,7 +250,13 @@ export { DiffView, Progress, SelectionNodeKind, SelectionTree, Spinner, StepWiza
 
 // The settings page parts. Their declared props cover these call-sites; a row's
 // `data-*` attributes pass through to its element at runtime.
-export { SettingRow, SettingGroup, SETTING_ROW_STATES, CopyIconButton, CommandBlock };
+export const SETTING_ROW_STATES = FT_SETTING_ROW_STATES as readonly [
+  'idle',
+  'pending',
+  'settled',
+  'failed',
+];
+export { SettingRow, SettingGroup, CopyIconButton, CommandBlock };
 
 /**
  * A single-color real brand mark for a harness (never a generic glyph);

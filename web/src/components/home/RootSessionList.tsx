@@ -370,23 +370,25 @@ export function RootSessionList({
       ) : visible.length === 0 ? (
         <p className="home-empty">{current > 1 ? 'no sessions on this page.' : EMPTY_FILTER_COPY[filter]}</p>
       ) : (
-        <TranscriptLibraryTable<SessionListRow, HomeGroupBy, HomeColumn>
-          caption="sessions on this computer"
-          rows={renderRows}
-          rowKey={(row) => row.id}
-          columns={columns}
-          groupBy={viewState.groupBy}
-          groupByOptions={ALL_HOME_GROUP_BYS}
-          groupKeys={groupKeys}
-          groupLabel={(id) => groupLabelOf(id, viewState.groupBy, projectLabels)}
-          nextGroupKeys={nextGroupKeys}
-          continuedGroupKeys={continuedGroupKeys}
-          page={{ index: home.rootPage?.page ?? current, size: home.rootPage?.perPage ?? pageSize, total: home.rootPage?.total ?? total }}
-          viewState={viewState}
-          onViewStateChange={onViewStateChange}
-          onPageChange={onPageChange}
-          onPageSizeChange={onPageSizeChange}
-        />
+        <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent, grouped)}>
+          <TranscriptLibraryTable<SessionListRow, HomeGroupBy, HomeColumn>
+            caption="sessions on this computer"
+            rows={renderRows}
+            rowKey={(row) => row.id}
+            columns={columns}
+            groupBy={viewState.groupBy}
+            groupByOptions={ALL_HOME_GROUP_BYS}
+            groupKeys={groupKeys}
+            groupLabel={(id) => groupLabelOf(id, viewState.groupBy, projectLabels)}
+            nextGroupKeys={nextGroupKeys}
+            continuedGroupKeys={continuedGroupKeys}
+            page={{ index: home.rootPage?.page ?? current, size: home.rootPage?.perPage ?? pageSize, total: home.rootPage?.total ?? total }}
+            viewState={viewState}
+            onViewStateChange={onViewStateChange}
+            onPageChange={onPageChange}
+            onPageSizeChange={onPageSizeChange}
+          />
+        </div>
       )}
     </section>
   );

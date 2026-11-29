@@ -102,3 +102,47 @@ cssCases:
         - '[data-turn]'
         - '.txn-title'
         - '.txn-body'
+
+propsCases:
+  requiredNames:
+    - transcript-content-default
+    - sensitive-inputs-default
+    - transcript-content-enabled
+    - sensitive-inputs-enabled
+    - transcript-content-disabled
+    - sensitive-inputs-disabled
+    - undefined-category-enabled
+    - undefined-category-disabled
+  cases:
+    - name: transcript-content-default
+      category: transcript-content
+      enabled: null
+      expectedWire: transcript-content
+    - name: sensitive-inputs-default
+      category: sensitive-inputs
+      enabled: null
+      expectedWire: sensitive-inputs
+    - name: transcript-content-enabled
+      category: transcript-content
+      enabled: true
+      expectedWire: transcript-content
+    - name: sensitive-inputs-enabled
+      category: sensitive-inputs
+      enabled: true
+      expectedWire: sensitive-inputs
+    - name: transcript-content-disabled
+      category: transcript-content
+      enabled: false
+      expectedWire: null
+    - name: sensitive-inputs-disabled
+      category: sensitive-inputs
+      enabled: false
+      expectedWire: null
+    - name: undefined-category-enabled
+      category: null
+      enabled: true
+      expectedWire: null
+    - name: undefined-category-disabled
+      category: null
+      enabled: false
+      expectedWire: null

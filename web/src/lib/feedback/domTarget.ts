@@ -166,21 +166,15 @@ function isSelectableElement(el: Element): boolean {
   return !isIgnoredFeedbackElement(el) && !isDisplayContents(el);
 }
 
-function firstSelectableDescendant(root: Element): Element | null {
-  for (let child = root.firstElementChild; child; child = child.nextElementSibling) {
+function selectableDescendant(root: Element, forward: boolean): Element | null {
+  for (
+    let child = forward ? root.firstElementChild : root.lastElementChild;
+    child;
+    child = forward ? child.nextElementSibling : child.previousElementSibling
+  ) {
     if (child.closest(IGNORED_CHROME_SELECTOR) !== null) continue;
     if (!isPageRootElement(child) && !isDisplayContents(child)) return child;
-    const nested = firstSelectableDescendant(child);
-    if (nested) return nested;
-  }
-  return null;
-}
-
-function lastSelectableDescendant(root: Element): Element | null {
-  for (let child = root.lastElementChild; child; child = child.previousElementSibling) {
-    if (child.closest(IGNORED_CHROME_SELECTOR) !== null) continue;
-    if (!isPageRootElement(child) && !isDisplayContents(child)) return child;
-    const nested = lastSelectableDescendant(child);
+    const nested = selectableDescendant(child, forward);
     if (nested) return nested;
   }
   return null;
@@ -195,7 +189,7 @@ function stepSibling(current: Element, forward: boolean): Element | null {
         if (!isPageRootElement(sibling) && !isDisplayContents(sibling)) {
           return sibling;
         }
-        const descendant = forward ? firstSelectableDescendant(sibling) : lastSelectableDescendant(sibling);
+        const descendant = selectableDescendant(sibling, forward);
         if (descendant) return descendant;
       }
       sibling = forward ? sibling.nextElementSibling : sibling.previousElementSibling;
@@ -231,7 +225,7 @@ export function stepDomTarget(current: Element | null, direction: PickerDirectio
 
     case PickerDirection.Child: {
       const root = current ?? targetDoc.body;
-      return root ? firstSelectableDescendant(root) : null;
+      return root ? selectableDescendant(root, true) : null;
     }
 
     case PickerDirection.NextSibling:

@@ -1,3 +1,9 @@
+dedicatedRequiredNames:
+  - share-redaction-review-unmasked
+  - village.url
+  - settings-output-base-path
+  - kickstart-session-preview
+  - session-detail-trajectory-graph
 requiredNames:
   - kickstart-privacy-example-lines
   - kickstart-preview-slot
@@ -16,12 +22,14 @@ requiredNames:
   - share-helper-group-tree
   - grouped-sessions-helper-row
   - grouped-sessions-project-cell
+  - grouped-sessions-group-header
   - all-sessions-row-title
   - all-sessions-row-project
   - home-root-session-title-link
   - home-root-session-title-static
   - home-root-session-teammate
   - home-root-session-project
+  - home-root-session-group-header
   - home-search-snippet
   - home-choice-menu-name
   - home-choice-menu-path
@@ -38,6 +46,7 @@ requiredNames:
   - map-rail-node-path
   - map-rail-connection-path
   - map-rail-coupling-path
+  - map-rail-commit-hash
   - map-rail-commit-subject
   - map-rail-commit-session-preview
   - map-page-composition
@@ -52,13 +61,17 @@ requiredNames:
   - settings-source-paths
   - settings-readonly-masked
   - settings-overridden-help
-  - settings-output-base-path
+  - settings-masked-text-error
+  - settings-non-text-masked
   - settings-village-username
   - settings-village-other-server
+  - settings-village-read-error
+  - settings-village-logout-error
   - settings-custom-pattern-id
   - settings-custom-pattern-regex
   - settings-custom-pattern-replacement
   - settings-custom-pattern-input
+  - settings-custom-pattern-error
   - auto-publish-repo-name
   - auto-publish-remedy-message
   - auto-publish-remedy-snippet
@@ -175,6 +188,11 @@ cases:
     file: src/components/sessions/GroupedSessionsSection.tsx
     category: transcript-content
     expectedText: secret-grouped-project
+  - name: grouped-sessions-group-header
+    component: GroupedSessionsSection (project group header)
+    file: src/components/sessions/GroupedSessionsSection.tsx
+    category: transcript-content
+    expectedText: secret-grouped-header-project
   - name: all-sessions-row-title
     component: AllSessions (SessionCell)
     file: src/components/sessions/AllSessions.tsx
@@ -205,6 +223,11 @@ cases:
     file: src/components/home/RootSessionList.tsx
     category: transcript-content
     expectedText: secret-root-project
+  - name: home-root-session-group-header
+    component: RootSessionList (project group header)
+    file: src/components/home/RootSessionList.tsx
+    category: transcript-content
+    expectedText: secret-root-header-project
   - name: home-search-snippet
     component: HomePage (SearchDetail)
     file: src/app/page.tsx
@@ -285,6 +308,11 @@ cases:
     file: src/app/map/[[...segments]]/MapRail.tsx
     category: transcript-content
     expectedText: internal/secret-coupled
+  - name: map-rail-commit-hash
+    component: NodeRail (commit hash)
+    file: src/app/map/[[...segments]]/MapRail.tsx
+    category: transcript-content
+    expectedText: deadbee
   - name: map-rail-commit-subject
     component: NodeRail (commit message)
     file: src/app/map/[[...segments]]/MapRail.tsx
@@ -425,11 +453,16 @@ cases:
     file: src/components/settings/SettingKeyRow.tsx
     category: sensitive-inputs
     expectedText: secret-override@acme.internal
-  - name: settings-output-base-path
-    component: SettingsPageClient (output.basePath)
-    file: src/app/settings/SettingsPageClient.tsx
+  - name: settings-masked-text-error
+    component: SettingKeyRow (MaskedTextSettingRow .srow-error)
+    file: src/components/settings/SettingKeyRow.tsx
     category: sensitive-inputs
-    expectedText: /Users/alice/.local/share/peasant-secret
+    expectedText: secret-pattern-error /Users/alice/bad
+  - name: settings-non-text-masked
+    component: SettingKeyRow (non-text fallback wrapper)
+    file: src/components/settings/SettingKeyRow.tsx
+    category: sensitive-inputs
+    expectedText: dark
   - name: settings-village-username
     component: VillageAccountRow (@username)
     file: src/components/settings/VillageAccountRow.tsx
@@ -440,6 +473,16 @@ cases:
     file: src/components/settings/VillageAccountRow.tsx
     category: sensitive-inputs
     expectedText: village.secret.internal
+  - name: settings-village-read-error
+    component: VillageAccountRow (readError)
+    file: src/components/settings/VillageAccountRow.tsx
+    category: sensitive-inputs
+    expectedText: failed reading /home/alice/.config/peasant
+  - name: settings-village-logout-error
+    component: VillageAccountRow (logout error)
+    file: src/components/settings/VillageAccountRow.tsx
+    category: sensitive-inputs
+    expectedText: failed revoking token at https://village.secret.internal
   - name: settings-custom-pattern-id
     component: CustomPatterns (pattern id)
     file: src/components/settings/CustomPatterns.tsx
@@ -460,6 +503,11 @@ cases:
     file: src/components/settings/CustomPatterns.tsx
     category: sensitive-inputs
     expectedText: draft-secret-pattern-id
+  - name: settings-custom-pattern-error
+    component: CustomPatterns (StatusLine .srow-error)
+    file: src/components/settings/CustomPatterns.tsx
+    category: sensitive-inputs
+    expectedText: invalid regex for /home/alice/secret
   - name: auto-publish-repo-name
     component: AutoPublishRules (RepositoryName)
     file: src/components/settings/AutoPublishRules.tsx

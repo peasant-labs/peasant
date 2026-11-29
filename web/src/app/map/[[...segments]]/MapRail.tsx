@@ -590,7 +590,7 @@ export function NodeRail({
                         {/* min-w-0 on the row itself: see the matching note on
                             TaskRow above; same overflow-past-the-rail bug. */}
                         <span className="flex min-w-0 items-center gap-1.5">
-                          <span className="shrink-0 font-mono text-[length:var(--fs-label)] text-ink-3">
+                          <span className="shrink-0 font-mono text-[length:var(--fs-label)] text-ink-3" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
                             {row.commit.hash.slice(0, 7)}
                           </span>
                           <span

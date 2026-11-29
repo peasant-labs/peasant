@@ -30,7 +30,6 @@ import { AutoPublishRules, type CollectiveNames } from '@/components/settings/Au
 import { RedactionCategories } from '@/components/settings/RedactionCategories';
 import { onlineCollectivesHref } from '@/lib/village/links';
 import { KickstartOrigin, SELECTION_ROUTE, kickstartHref } from '@/lib/kickstart/entry';
-import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import './settings.css';
 
@@ -338,7 +337,7 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
           row('push.sources'),
           row('push.concurrency', concurrency ? { help: `empty uses half your cpu cores: ${describeValue(concurrency)} on this computer.` } : {}),
           row('output.stalenessThresholdSec'),
-          basePath ? <ReadOnlyRow key="base-path" keys={[basePath.key]} label="import folder" value={<span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{describeValue(basePath)}</span>} help={basePath.description} /> : null,
+          basePath ? <ReadOnlyRow key="base-path" keys={[basePath.key]} label="import folder" value={describeValue(basePath)} help={basePath.description} maskCategory={MaskCategory.SensitiveInputs} /> : null,
           mock.length > 0 ? (
             <ReadOnlyRow
               key="mock"

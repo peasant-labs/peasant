@@ -21,6 +21,7 @@ import {
   Role,
   SyncStatus,
   type AutoPublishRule,
+  type LocalSetting,
 } from '@peasant-labs/schema';
 import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { SelectionNodeState } from '@peasant-labs/fairtrade/ui';
@@ -211,21 +212,29 @@ interface MountPointCase {
   readonly expectedText: string;
 }
 
-function loadMountPointCases(): MountPointCase[] {
+function requireUniqueStringList(value: unknown, label: string): readonly string[] {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.some((n) => typeof n !== 'string' || n.length === 0) ||
+    new Set(value).size !== value.length
+  ) {
+    throw new Error(`${label} must be unique non-empty strings`);
+  }
+  return value as string[];
+}
+
+function loadMountPointFixture(): {
+  cases: MountPointCase[];
+  dedicatedRequiredNames: readonly string[];
+} {
   const root = requireRecord(
     parseStrictYAML(readFileSync(resolve(process.cwd(), FIXTURE_PATH), 'utf8'), 'mask_mount_points'),
     'mask_mount_points',
   );
-  requireExactRequiredFields(root, ['requiredNames', 'cases'], 'mask_mount_points');
-  const requiredNames = root.requiredNames;
-  if (
-    !Array.isArray(requiredNames) ||
-    requiredNames.length === 0 ||
-    requiredNames.some((n) => typeof n !== 'string' || n.length === 0) ||
-    new Set(requiredNames).size !== requiredNames.length
-  ) {
-    throw new Error('mask_mount_points.requiredNames must be unique non-empty strings');
-  }
+  requireExactRequiredFields(root, ['dedicatedRequiredNames', 'requiredNames', 'cases'], 'mask_mount_points');
+  const dedicatedRequiredNames = requireUniqueStringList(root.dedicatedRequiredNames, 'mask_mount_points.dedicatedRequiredNames');
+  const requiredNames = requireUniqueStringList(root.requiredNames, 'mask_mount_points.requiredNames');
   if (!Array.isArray(root.cases) || root.cases.length === 0) {
     throw new Error('mask_mount_points.cases must be a non-empty array');
   }
@@ -233,15 +242,15 @@ function loadMountPointCases(): MountPointCase[] {
   requireUniqueNames(rows, 'mask_mount_points.cases');
 
   const names = rows.map((row) => row.name as string);
-  const missing = (requiredNames as string[]).filter((name) => !names.includes(name));
-  const undeclared = names.filter((name) => !(requiredNames as string[]).includes(name));
+  const missing = requiredNames.filter((name) => !names.includes(name));
+  const undeclared = names.filter((name) => !requiredNames.includes(name));
   if (missing.length > 0 || undeclared.length > 0) {
     throw new Error(
       `mask_mount_points cases mismatch requiredNames (missing: ${missing.join(', ') || 'none'}; undeclared: ${undeclared.join(', ') || 'none'})`,
     );
   }
 
-  return rows.map((row, index) => {
+  const cases = rows.map((row, index) => {
     requireExactRequiredFields(row, ['name', 'component', 'file', 'category', 'expectedText'], `mask_mount_points.cases[${index}]`);
     const category = typeof row.category === 'string' ? CATEGORY_BY_WIRE[row.category] : undefined;
     if (!category || typeof row.component !== 'string' || typeof row.file !== 'string' || typeof row.expectedText !== 'string') {
@@ -255,9 +264,10 @@ function loadMountPointCases(): MountPointCase[] {
       expectedText: row.expectedText,
     };
   });
+  return { cases, dedicatedRequiredNames };
 }
 
-const MOUNT_POINTS = loadMountPointCases();
+const { cases: MOUNT_POINTS, dedicatedRequiredNames: DEDICATED_REQUIRED_NAMES } = loadMountPointFixture();
 const ALPHA_HASH = 'a'.repeat(64) as ProjectHash;
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -835,8 +845,54 @@ const RENDERERS: Record<string, MountRenderer> = {
       return el;
     });
     expect(cell.textContent).toBe(c.expectedText);
-    expect(isInsideMaskedElement(container.querySelectorAll('thead th')[1]!, MaskMode.Masked)).toBe(false);
+    expect(isInsideMaskedElement(container.querySelector('h2')!, MaskMode.Masked)).toBe(false);
     return cell;
+  },
+
+  'grouped-sessions-group-header': async (c) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({
+          page: 1,
+          perPage: 25,
+          total: 1,
+          nextItems: [],
+          revision: '0',
+          ordinarySessionTotal: 1,
+          helperThreadTotal: 0,
+          items: [
+            {
+              kind: 'transcript',
+              transcript: {
+                title: 'Grouped header session',
+                session: {
+                  id: 'grouped-hdr-1',
+                  harness: Harness.Codex,
+                  startTime: '2026-08-12T00:00:00Z',
+                  durationMins: 2,
+                  turnCount: 3,
+                  totalTokens: 500,
+                  toolCallCount: 0,
+                  project: `/Users/alice/work/${c.expectedText}`,
+                  projectHash: ALPHA_HASH,
+                },
+                matches: [],
+              },
+              helperGroups: [],
+            },
+          ],
+        }),
+      ),
+    );
+    const { container } = render(<GroupedSessionsSection variant="sessions" heading="grouped sessions" />);
+    const groupRow = await waitFor(() => {
+      const el = container.querySelector('[data-row-kind="group"]');
+      if (!el) throw new Error('grouped header row not rendered');
+      return el;
+    });
+    expect(isInsideMaskedElement(container.querySelector('h2')!, MaskMode.Masked)).toBe(false);
+    return within(groupRow as HTMLElement).getByText(c.expectedText);
   },
 
   'all-sessions-row-title': async (c) => {
@@ -1141,6 +1197,71 @@ const RENDERERS: Record<string, MountRenderer> = {
     );
     expect(isInsideMaskedElement(container.querySelectorAll('thead th')[1]!, MaskMode.Masked)).toBe(false);
     return screen.getByText(c.expectedText);
+  },
+
+  'home-root-session-group-header': async (c) => {
+    const { container } = render(
+      <RootSessionList
+        rows={[
+          {
+            sync: {
+              id: 'root-hdr-1',
+              harness: Harness.ClaudeCode,
+              hostSlug: '',
+              model: '',
+              previouslyPushed: false,
+              projectName: `/Users/alice/work/${c.expectedText}`,
+              projectHash: ALPHA_HASH,
+              startTime: '2026-08-12T14:20:00.000Z',
+              durationMs: BigInt(60_000),
+              totalTokens: 1000,
+              turnCount: 2,
+              syncStatus: SyncStatus.New,
+            },
+            publication: { state: LocalPublicationState.Unpublished, autoPublish: false, outsideSelection: false, sessionId: 'root-hdr-1' },
+          },
+        ]}
+        titles={new Map([['root-hdr-1', 'Group header session']])}
+        previews={new Map([['root-hdr-1', 'Group header session']])}
+        home={{
+          rootPage: null,
+          previousPage: null,
+          children: new Map(),
+          expanded: new Set(),
+          projects: [],
+          projectsLoading: false,
+          projectError: null,
+          projectFault: null,
+          loading: false,
+          refreshing: false,
+          error: null,
+          fault: null,
+          total: 1,
+          revision: '0',
+          loadProjects: vi.fn(async () => {}),
+          refresh: vi.fn(async () => {}),
+          retry: vi.fn(),
+          toggle: vi.fn(),
+          more: vi.fn(),
+          retryChild: vi.fn(),
+        }}
+        filter={LocalSyncPublicationFilter.All}
+        page={1}
+        pageSize={PageSize.P25}
+        viewState={{
+          groupBy: HomeGroupBy.Project,
+          visibleColumns: [HomeColumn.Session, HomeColumn.Project],
+          collapsed: [],
+        }}
+        total={1}
+        onViewStateChange={() => {}}
+        onPageChange={() => {}}
+        onPageSizeChange={() => {}}
+      />,
+    );
+    const groupRow = container.querySelector('[data-row-kind="group"]') as HTMLElement | null;
+    expect(groupRow).not.toBeNull();
+    return within(groupRow!).getByText(c.expectedText);
   },
 
   'home-search-snippet': async (c) => {
@@ -1697,6 +1818,28 @@ const RENDERERS: Record<string, MountRenderer> = {
         error={null}
         sessions={[]}
         coupling={[{ id: c.expectedText, taskCount: 3 }]}
+        onSelectNode={() => {}}
+        onClose={() => {}}
+        nowMs={Date.now()}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'map-rail-commit-hash': async (c) => {
+    render(
+      <NodeRail
+        projectHash={MAP_PROJECT_HASH}
+        projectName="alpha-project"
+        nodeId="internal/ingest"
+        detail={{
+          ...NODE_DETAIL,
+          shapedBy: [],
+          recentCommits: [makeCommitRef(c.expectedText, 'commit msg', Date.now(), [])],
+        }}
+        error={null}
+        sessions={[]}
+        coupling={[]}
         onSelectNode={() => {}}
         onClose={() => {}}
         nowMs={Date.now()}
@@ -2344,24 +2487,53 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.getByText((text) => text.includes(`config.yaml says "${c.expectedText}"`));
   },
 
-  'settings-output-base-path': async (c) => {
-    const response = loadSettingsResponse();
-    const basePathSetting = response.settings.find((s) => s.key === 'output.basePath')!;
-    basePathSetting.value = c.expectedText;
-    basePathSetting.effective = c.expectedText;
+  'settings-masked-text-error': async (c) => {
+    const user = userEvent.setup();
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = new URL(String(input), 'http://localhost');
-        if (url.pathname === LocalRoute.GetSyncAuth.pattern) return jsonResponse({ authenticated: false });
-        return jsonResponse(response);
-      }),
+      vi.fn(async () => jsonResponse({ error: c.expectedText }, 400)),
     );
-    const { container } = render(<SettingsPageClient section="advanced" />);
-    const valueEl = await screen.findByText(c.expectedText);
-    const row = container.querySelector('[data-setting-keys="output.basePath"]')!;
+    const { container } = render(
+      <SettingKeyRow
+        setting={{
+          key: 'user.email',
+          kind: LocalSettingKind.String,
+          value: 'alice@acme.internal',
+          effective: 'alice@acme.internal',
+          editable: true,
+          inPeasantConfig: true,
+        }}
+        onSaved={() => {}}
+        maskCategory={MaskCategory.SensitiveInputs}
+      />,
+    );
+    const row = container.querySelector('[data-setting-keys="user.email"]')!;
+    await user.click(row.querySelector('.srow-edit')!);
+    fireEvent.change(row.querySelector('.srow-input')!, { target: { value: 'bad-value' } });
+    await user.click(row.querySelector('.srow-save')!);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(c.expectedText);
     expect(isInsideMaskedElement(row.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
-    return valueEl;
+    expect(isInsideMaskedElement(row.querySelector('.srow-status')!, MaskMode.Masked)).toBe(false);
+    return alert;
+  },
+
+  'settings-non-text-masked': async (c) => {
+    const setting: LocalSetting = {
+      key: 'display.theme',
+      kind: LocalSettingKind.Choice,
+      value: c.expectedText,
+      effective: c.expectedText,
+      options: [c.expectedText, 'light'],
+      editable: true,
+      inPeasantConfig: true,
+    };
+    const { container } = render(
+      <SettingKeyRow setting={setting} onSaved={() => {}} maskCategory={MaskCategory.SensitiveInputs} />,
+    );
+    const select = container.querySelector<HTMLSelectElement>('select')!;
+    expect(select.value).toBe(c.expectedText);
+    return select;
   },
 
   'settings-village-username': async (c) => {
@@ -2384,6 +2556,30 @@ const RENDERERS: Record<string, MountRenderer> = {
     );
     expect(isInsideMaskedElement(container.querySelector('.stg-server')!, MaskMode.Masked)).toBe(false);
     return screen.getByText(c.expectedText);
+  },
+
+  'settings-village-read-error': async (c) => {
+    const { container } = render(
+      <VillageAccountRow auth={null} readError={c.expectedText} onRetry={() => {}} onLoggedOut={() => {}} />,
+    );
+    expect(isInsideMaskedElement(container.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+    return screen.getByRole('alert');
+  },
+
+  'settings-village-logout-error': async (c) => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse({ error: c.expectedText }, 500)),
+    );
+    const { container } = render(
+      <VillageAccountRow auth={{ authenticated: true, username: 'alice-dev' }} onLoggedOut={() => {}} />,
+    );
+    await user.click(container.querySelector('.srow-control button')!);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(c.expectedText);
+    expect(isInsideMaskedElement(container.querySelector('.srow-status')!, MaskMode.Masked)).toBe(false);
+    return alert;
   },
 
   'settings-custom-pattern-id': async (c) => {
@@ -2463,6 +2659,36 @@ const RENDERERS: Record<string, MountRenderer> = {
     fireEvent.change(inputs[0], { target: { value: c.expectedText } });
     expect(isInsideMaskedElement(container.querySelector('.stg-form button[type="submit"]')!, MaskMode.Masked)).toBe(false);
     return screen.getByDisplayValue(c.expectedText);
+  },
+
+  'settings-custom-pattern-error': async (c) => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse({ error: c.expectedText }, 400)),
+    );
+    const { container } = render(
+      <CustomPatterns
+        setting={{
+          key: 'redaction.custom_patterns',
+          kind: LocalSettingKind.Structured,
+          value: [],
+          effective: [],
+          editable: true,
+          inPeasantConfig: true,
+        }}
+        onSaved={() => {}}
+      />,
+    );
+    await user.click(container.querySelector('.stg-block-head button')!);
+    const inputs = container.querySelectorAll('.stg-form input');
+    fireEvent.change(inputs[0], { target: { value: 'pat-1' } });
+    fireEvent.change(inputs[1], { target: { value: '[a-z' } });
+    await user.click(container.querySelector('.stg-form button[type="submit"]')!);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(c.expectedText);
+    expect(isInsideMaskedElement(container.querySelector('.stg-status-line .srow-status')!, MaskMode.Masked)).toBe(false);
+    return alert;
   },
 
   'auto-publish-repo-name': async (c) => {
@@ -2872,6 +3098,107 @@ const RENDERERS: Record<string, MountRenderer> = {
   },
 };
 
+const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
+  'share-redaction-review-unmasked': async () => {
+    const redactionCase = MOUNT_POINTS.find((c) => c.name === 'share-redaction-review')!;
+    const el = await RENDERERS['share-redaction-review'](redactionCase);
+    const codeBlock = el.closest('.rdx-code');
+    expect(codeBlock).not.toBeNull();
+    expect(isInsideMaskedElement(codeBlock!, MaskMode.Masked)).toBe(true);
+    expect(isInsideMaskedElement(codeBlock!, MaskMode.Unmasked)).toBe(true);
+  },
+
+  'village.url': async () => {
+    const secretUrl = 'https://village.secret.internal';
+    const response = loadSettingsResponse();
+    const villageUrlSetting = response.settings.find((s) => s.key === 'village.url')!;
+    villageUrlSetting.value = secretUrl;
+    villageUrlSetting.effective = secretUrl;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname === LocalRoute.GetSyncAuth.pattern) return jsonResponse({ authenticated: false });
+        return jsonResponse(response);
+      }),
+    );
+    const { container } = render(<SettingsPageClient section="advanced" />);
+    const valueEl = await screen.findByText(secretUrl);
+    const row = container.querySelector('[data-setting-keys="village.url"]')!;
+    expect(isInsideMaskedElement(row.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+    assertMaskedWithCategory(valueEl, MaskCategory.SensitiveInputs);
+  },
+
+  'settings-output-base-path': async () => {
+    const secretBasePath = '/Users/alice/.local/share/peasant-secret';
+    const response = loadSettingsResponse();
+    const basePathSetting = response.settings.find((s) => s.key === 'output.basePath')!;
+    basePathSetting.value = secretBasePath;
+    basePathSetting.effective = secretBasePath;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname === LocalRoute.GetSyncAuth.pattern) return jsonResponse({ authenticated: false });
+        return jsonResponse(response);
+      }),
+    );
+    const { container } = render(<SettingsPageClient section="advanced" />);
+    const valueEl = await screen.findByText(secretBasePath);
+    const row = container.querySelector('[data-setting-keys="output.basePath"]')!;
+    expect(isInsideMaskedElement(row.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
+    assertMaskedWithCategory(valueEl, MaskCategory.SensitiveInputs);
+  },
+
+  'kickstart-session-preview': async () => {
+    envState.previewLines = ['Streamed raw user prompt'];
+    render(
+      <SessionPreview
+        sessionId="setup-1"
+        nodeId="node-1"
+        label="Raw preview title"
+        scanGeneration={0}
+      />,
+    );
+    const matches = await screen.findAllByText((text) => text.includes(envState.previewLines[0]));
+    assertMaskedWithCategory(matches[matches.length - 1], MaskCategory.TranscriptContent);
+  },
+
+  'session-detail-trajectory-graph': async () => {
+    const user = userEvent.setup();
+    envState.wsChannel = (sub) => {
+      const topic = (sub as { topic?: string })?.topic;
+      return topic === ChannelTopic.SessionDetail ? strikeMountedWebFixture.sessionDetail : { sessions: null };
+    };
+    const routeQuery = parseTranscriptRouteQuery(new URLSearchParams())!;
+    const view = render(
+      <PublishProvider>
+        <SessionDetailV2
+          sessionId={strikeMountedWebFixture.sessionDetail.id}
+          projectHash={strikeMountedWebFixture.projectHash}
+          projectName={strikeMountedWebFixture.projectName}
+          routeQuery={routeQuery}
+        />
+      </PublishProvider>,
+    );
+    const graphToggle = await waitFor(() => {
+      const toggle = view.container.querySelectorAll('.txn-viewtoggle button')[1];
+      if (!toggle) throw new Error('graph toggle not rendered');
+      return toggle;
+    });
+    await user.click(graphToggle);
+    const expectedTitle = strikeMountedWebFixture.sessionDetail.turns![0]!.content;
+    const graphRoot = await waitFor(() => {
+      const root = view.container.querySelector('.tb-graph');
+      if (!root || !root.textContent?.includes(expectedTitle)) {
+        throw new Error('graph node text not rendered');
+      }
+      return root;
+    });
+    assertMaskedWithCategory(graphRoot, MaskCategory.TranscriptContent);
+  },
+};
+
 describe('feedback mask mount points', () => {
   beforeEach(() => {
     envState.searchParams = new URLSearchParams();
@@ -2934,6 +3261,8 @@ describe('feedback mask mount points', () => {
     for (const c of MOUNT_POINTS) {
       expect(rendererNames.has(c.name), `missing renderer for ${c.name}`).toBe(true);
     }
+
+    expect([...Object.keys(DEDICATED_TESTS)].sort()).toEqual([...DEDICATED_REQUIRED_NAMES].sort());
   });
 
   it.each(MOUNT_POINTS)('$name ($file)', async (c) => {
@@ -2941,81 +3270,7 @@ describe('feedback mask mount points', () => {
     assertMaskedWithCategory(el, c.category);
   });
 
-  it('keeps RedactionReview (.rdx-code) on /share masked in MaskMode.Unmasked', async () => {
-    const redactionCase = MOUNT_POINTS.find((c) => c.name === 'share-redaction-review')!;
-    const el = await RENDERERS['share-redaction-review'](redactionCase);
-    const codeBlock = el.closest('.rdx-code');
-    expect(codeBlock).not.toBeNull();
-    expect(isInsideMaskedElement(codeBlock!, MaskMode.Masked)).toBe(true);
-    expect(isInsideMaskedElement(codeBlock!, MaskMode.Unmasked)).toBe(true);
-  });
-
-  it('masks village.url in SettingsPageClient as SensitiveInputs', async () => {
-    const secretUrl = 'https://village.secret.internal';
-    const response = loadSettingsResponse();
-    const villageUrlSetting = response.settings.find((s) => s.key === 'village.url')!;
-    villageUrlSetting.value = secretUrl;
-    villageUrlSetting.effective = secretUrl;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = new URL(String(input), 'http://localhost');
-        if (url.pathname === LocalRoute.GetSyncAuth.pattern) return jsonResponse({ authenticated: false });
-        return jsonResponse(response);
-      }),
-    );
-    const { container } = render(<SettingsPageClient section="advanced" />);
-    const valueEl = await screen.findByText(secretUrl);
-    const row = container.querySelector('[data-setting-keys="village.url"]')!;
-    expect(isInsideMaskedElement(row.querySelector('.srow-label')!, MaskMode.Masked)).toBe(false);
-    assertMaskedWithCategory(valueEl, MaskCategory.SensitiveInputs);
-  });
-
-  it('masks streamed SessionPreview content via PreviewSlot', async () => {
-    envState.previewLines = ['Streamed raw user prompt'];
-    render(
-      <SessionPreview
-        sessionId="setup-1"
-        nodeId="node-1"
-        label="Raw preview title"
-        scanGeneration={0}
-      />,
-    );
-    const matches = await screen.findAllByText((text) => text.includes(envState.previewLines[0]));
-    assertMaskedWithCategory(matches[matches.length - 1], MaskCategory.TranscriptContent);
-  });
-
-  it('masks TrajectoryGraph inside SessionDetailV2', async () => {
-    const user = userEvent.setup();
-    envState.wsChannel = (sub) => {
-      const topic = (sub as { topic?: string })?.topic;
-      return topic === ChannelTopic.SessionDetail ? strikeMountedWebFixture.sessionDetail : { sessions: null };
-    };
-    const routeQuery = parseTranscriptRouteQuery(new URLSearchParams())!;
-    const view = render(
-      <PublishProvider>
-        <SessionDetailV2
-          sessionId={strikeMountedWebFixture.sessionDetail.id}
-          projectHash={strikeMountedWebFixture.projectHash}
-          projectName={strikeMountedWebFixture.projectName}
-          routeQuery={routeQuery}
-        />
-      </PublishProvider>,
-    );
-    const graphToggle = await waitFor(() => {
-      const toggle = view.container.querySelectorAll('.txn-viewtoggle button')[1];
-      if (!toggle) throw new Error('graph toggle not rendered');
-      return toggle;
-    });
-    await user.click(graphToggle);
-    const expectedTitle = strikeMountedWebFixture.sessionDetail.turns![0]!.content;
-    const graphRoot = await waitFor(() => {
-      const root = view.container.querySelector('.tb-graph');
-      if (!root || !root.textContent?.includes(expectedTitle)) {
-        throw new Error('graph node text not rendered');
-      }
-      return root;
-    });
-    assertMaskedWithCategory(graphRoot, MaskCategory.TranscriptContent);
+  it.each(DEDICATED_REQUIRED_NAMES)('dedicated: %s', async (name) => {
+    await DEDICATED_TESTS[name]();
   });
 });

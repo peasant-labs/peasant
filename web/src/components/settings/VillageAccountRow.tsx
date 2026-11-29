@@ -68,8 +68,8 @@ export function VillageAccountRow({ auth, readError, onRetry, onLoggedOut }: {
       <span className="srow-text-col">
         <span className="srow-label">{label}</span>
         <span className="srow-help">{help}</span>
-        {readError && <span className="srow-error" role="alert">{readError}</span>}
-        {status === 'failed' && <span className="srow-error" role="alert">{error}</span>}
+        {readError && <span className="srow-error" role="alert" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{readError}</span>}
+        {status === 'failed' && <span className="srow-error" role="alert" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{error}</span>}
       </span>
       {readError && onRetry && <Button variant="secondary" size="sm" onClick={onRetry}>retry sign-in</Button>}
       {signedIn && (
