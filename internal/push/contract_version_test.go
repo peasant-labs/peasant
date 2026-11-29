@@ -8,9 +8,9 @@ import (
 
 // These versions identify the contract generations exposed by Peasant's schema
 // module pin. Update them with the pin after reviewing compatibility surfaces.
-const wantVillageAPIVersion = "0.45.0"
-const wantPeasantLocalAPIVersion = "0.41.0"
-const wantTypesVersion = "0.55.0"
+const wantVillageAPIVersion = "0.47.0"
+const wantPeasantLocalAPIVersion = "0.43.0"
+const wantTypesVersion = "0.57.0"
 
 // TestPinnedContractVersion_MatchesExpected fails if the schema module peasant
 // depends on reports a different contract version than expected.

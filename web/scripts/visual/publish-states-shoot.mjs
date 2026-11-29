@@ -340,9 +340,11 @@ function automaticVisualCase(automatic) {
   const entry = { ...base, name: `${automatic.name}-${AUTOMATIC_STAGE}`, automatic, steps: ['open'], expect: structuredClone(base.expect) }
   if (AUTOMATIC_STAGE === 'result') {
     const published = fixture.cases.find((entry) => entry.name === 'published-done')
+    const automaticExpect = 'automatic'
+    const isAutomatic = automatic.expect === automaticExpect
     entry.expect.request = structuredClone(published.expect.request)
-    entry.expect.bar = automatic.expect === 'automatic' ? { state: 'auto-publish', text: `auto-publish on · ${published.expect.request.add.join(', ')}`, action: 'manage' } : structuredClone(published.expect.bar)
-    entry.expect.popup = automatic.expect === 'automatic' ? structuredClone(published.expect.popup) : { heading: base.expect.popup.heading, texts: ['the transcript was published', automatic.expect], primary: null }
+    entry.expect.bar = isAutomatic ? { state: 'auto-publish', text: `auto-publish on · ${published.expect.request.add.join(', ')}`, action: 'manage' } : structuredClone(published.expect.bar)
+    entry.expect.popup = isAutomatic ? structuredClone(published.expect.popup) : { heading: base.expect.popup.heading, texts: ['the transcript was published', automatic.expect], primary: null }
   }
   return entry
 }

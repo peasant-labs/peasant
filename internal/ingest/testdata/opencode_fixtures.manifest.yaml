@@ -94,6 +94,8 @@ nonCorpusDocuments:
     reason: session authority test fixture
   - path: internal/ingest/testdata/opencode_session_locator.yaml
     reason: session locator test fixture
+  - path: internal/ingest/testdata/opencode_running_session.yaml
+    reason: running session stored-content recovery test fixture
   - path: internal/ingest/testdata/opencode_session_parts.yaml
     reason: split session part row test fixture
   - path: internal/ingest/testdata/opencode_session_record_columns.yaml
