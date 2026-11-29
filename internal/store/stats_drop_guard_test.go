@@ -69,6 +69,7 @@ func TestDeprecatedStatsColumnsGuarded(t *testing.T) {
 			// The go tool ignores directories that start with "." or "_", so
 			// no production package lives there. Other tests create and remove
 			// temporary package copies under such names while this walk runs.
+			// Mirrors testutil.GoToolIgnoresDir (store internal tests cannot import testutil).
 			if path != root && (strings.HasPrefix(info.Name(), ".") || strings.HasPrefix(info.Name(), "_")) {
 				return filepath.SkipDir
 			}
