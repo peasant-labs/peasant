@@ -169,7 +169,11 @@ func TestEveryDriverHasOneTest(t *testing.T) {
 	root := testutil.ModuleRoot(t)
 	calls := map[string]int{}
 	for _, dir := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry os.DirEntry, err error) error {
+		treeRoot := filepath.Join(root, dir)
+		err := filepath.WalkDir(treeRoot, func(path string, entry os.DirEntry, err error) error {
+			if err == nil && entry.IsDir() && path != treeRoot && testutil.GoToolIgnoresDir(entry.Name()) {
+				return filepath.SkipDir
+			}
 			if err != nil || entry.IsDir() || !strings.HasSuffix(path, "_test.go") {
 				return err
 			}
