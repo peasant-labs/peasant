@@ -235,6 +235,10 @@ type kickstartWSRead struct {
 	// relative to Events (for example a subscription snapshot racing with a
 	// pre-subscribe broadcast).
 	Optional []kickstartEventSpec `yaml:"optional"`
+	// Skip lists event patterns that may arrive zero or more times in any
+	// position relative to Events (for example interleaved scan progress
+	// events from a scan running around subscribe).
+	Skip []kickstartEventSpec `yaml:"skip"`
 }
 
 func decodeKickstartScript(t *testing.T, data []byte) kickstartScript {
@@ -1079,6 +1083,8 @@ func (w *kickstartWorld) wsRead(index int, read kickstartWSRead) {
 			event := testwait.Receive(w.t, client.events, fmt.Sprintf("kickstart event %d for client %s", i+1, read.Client))
 			if ok, why := w.eventMatches(event, spec); ok {
 				break
+			} else if w.matchesAnyEvent(event, read.Skip) {
+				continue
 			} else if matched, next := w.matchOptionalEvent(event, remaining); matched {
 				remaining = next
 			} else {
@@ -1086,6 +1092,15 @@ func (w *kickstartWorld) wsRead(index int, read kickstartWSRead) {
 			}
 		}
 	}
+}
+
+func (w *kickstartWorld) matchesAnyEvent(event schema.LocalKickstartEvent, specs []kickstartEventSpec) bool {
+	for _, spec := range specs {
+		if ok, _ := w.eventMatches(event, spec); ok {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *kickstartWorld) matchOptionalEvent(event schema.LocalKickstartEvent, specs []kickstartEventSpec) (bool, []kickstartEventSpec) {
