@@ -525,6 +525,19 @@ func TestKickstartPreviewStream(t *testing.T) {
 				}
 				return event
 			}
+			waitPreviews := func() {
+				t.Helper()
+				done := make(chan struct{})
+				go func() {
+					hub.previews.wg.Wait()
+					close(done)
+				}()
+				select {
+				case <-done:
+				case <-ctx.Done():
+					t.Fatal("preview workers did not finish before deadline")
+				}
+			}
 			if tc.Operation == "missing-source" {
 				event := read()
 				if event.Kind != schema.LocalKickstartPreviewClosed || event.Code != schema.LocalKickstartErrorPreviewUnreadable {
@@ -534,6 +547,7 @@ func TestKickstartPreviewStream(t *testing.T) {
 					t.Fatal("preview error or log disclosed source content or path")
 				}
 				if len(tc.Logs) > 0 {
+					waitPreviews()
 					checkLogs("")
 				}
 				return
@@ -590,6 +604,7 @@ func TestKickstartPreviewStream(t *testing.T) {
 			}
 			defer func() {
 				if !t.Failed() && len(tc.Logs) > 0 {
+					waitPreviews()
 					checkLogs(state.CaptureID)
 				}
 			}()
