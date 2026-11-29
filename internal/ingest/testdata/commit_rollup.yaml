@@ -1,5 +1,8 @@
 required_names:
   - child-before-parent-skips-push
+  - empty-remote-child-with-commit-repository-rolls-up
+  - empty-remote-child-push-with-commit-repository-rolls-up
+  - empty-remote-child-without-commit-repository-skipped
 cases:
   - name: child-before-parent-skips-push
     sessions:
@@ -17,5 +20,69 @@ cases:
         commits:
           - hash: "1111111111111111111111111111111111111111"
             repository: ""
+    expect_write_calls: 0
+    expect_diagnostics: []
+
+  - name: empty-remote-child-with-commit-repository-rolls-up
+    sessions:
+      - id: parent-1
+        remote: ""
+      - id: child-1
+        parent_id: parent-1
+        remote: ""
+        commits:
+          - hash: "2222222222222222222222222222222222222222"
+            message: workspace root child commit
+            repository: git.example.com/org/repo-b
+    installed:
+      - id: parent-1
+    expect:
+      - id: parent-1
+        commits:
+          - hash: "2222222222222222222222222222222222222222"
+            repository: git.example.com/org/repo-b
+    expect_write_calls: 1
+    expect_diagnostics: []
+
+  - name: empty-remote-child-push-with-commit-repository-rolls-up
+    sessions:
+      - id: parent-1
+        remote: ""
+      - id: child-1
+        parent_id: parent-1
+        remote: ""
+        commits:
+          - hash: "2222222222222222222222222222222222222222"
+            message: workspace root child commit
+            repository: git.example.com/org/repo-b
+    installed:
+      - id: child-1
+        parent_id: parent-1
+    expect:
+      - id: parent-1
+        commits:
+          - hash: "2222222222222222222222222222222222222222"
+            repository: git.example.com/org/repo-b
+    expect_write_calls: 1
+    expect_diagnostics: []
+
+  - name: empty-remote-child-without-commit-repository-skipped
+    sessions:
+      - id: parent-1
+        remote: ""
+      - id: child-1
+        parent_id: parent-1
+        remote: ""
+        commits:
+          - hash: "3333333333333333333333333333333333333333"
+            message: unattributed commit
+            repository: ""
+    installed:
+      - id: parent-1
+      - id: child-1
+        parent_id: parent-1
+    expect:
+      - id: parent-1
+        commits: []
     expect_write_calls: 0
     expect_diagnostics: []

@@ -145,7 +145,7 @@ func (p *Pipeline) pullChildCommitsIntoParent(ctx context.Context, family Sessio
 	parentRemote := p.storedSessionRemote(ctx, family, parentID)
 	missing := make([]CommitInfo, 0, len(children))
 	for _, child := range children {
-		if child.SessionID == parentID || child.Remote == "" {
+		if child.SessionID == parentID {
 			continue
 		}
 		childCommits, err := family.ListSessionCommits(ctx, child.SessionID)
@@ -158,17 +158,7 @@ func (p *Pipeline) pullChildCommitsIntoParent(ctx context.Context, family Sessio
 			})
 			continue
 		}
-		for _, commit := range childCommits {
-			if _, recorded := knownHashes[commit.Hash]; recorded {
-				continue
-			}
-			if commit.Repository == "" &&
-				(parentRemote == "" || NormalizeRemoteForMatch(child.Remote) != NormalizeRemoteForMatch(parentRemote)) {
-				commit.Repository = child.Remote
-			}
-			knownHashes[commit.Hash] = struct{}{}
-			missing = append(missing, commit)
-		}
+		missing = appendMissingChildCommits(missing, knownHashes, childCommits, child.Remote, parentRemote)
 	}
 	p.mergeRolledUpCommits(ctx, family, parentID, missing)
 }
@@ -210,9 +200,6 @@ func (p *Pipeline) pushSessionCommitsIntoParent(ctx context.Context, family Sess
 			break
 		}
 	}
-	if childRemote == "" {
-		return
-	}
 	known, err := family.ListSessionCommits(ctx, parentID)
 	if err != nil {
 		p.reportSessionDiagnostic(childID, DiagnosticEntry{
@@ -232,18 +219,27 @@ func (p *Pipeline) pushSessionCommitsIntoParent(ctx context.Context, family Sess
 		return
 	}
 	parentRemote := remoteFromMetadataJSON(parentMetaData)
-	missing := make([]CommitInfo, 0, len(own))
-	for _, commit := range own {
+	missing := appendMissingChildCommits(make([]CommitInfo, 0, len(own)), knownHashes, own, childRemote, parentRemote)
+	p.mergeRolledUpCommits(ctx, family, parentID, missing)
+}
+
+func appendMissingChildCommits(missing []CommitInfo, knownHashes map[string]struct{}, commits []CommitInfo, childRemote, parentRemote string) []CommitInfo {
+	for _, commit := range commits {
 		if _, recorded := knownHashes[commit.Hash]; recorded {
 			continue
 		}
-		if commit.Repository == "" &&
-			(parentRemote == "" || NormalizeRemoteForMatch(childRemote) != NormalizeRemoteForMatch(parentRemote)) {
-			commit.Repository = childRemote
+		if commit.Repository == "" {
+			if childRemote == "" {
+				continue
+			}
+			if parentRemote == "" || NormalizeRemoteForMatch(childRemote) != NormalizeRemoteForMatch(parentRemote) {
+				commit.Repository = childRemote
+			}
 		}
+		knownHashes[commit.Hash] = struct{}{}
 		missing = append(missing, commit)
 	}
-	p.mergeRolledUpCommits(ctx, family, parentID, missing)
+	return missing
 }
 
 // mergeRolledUpCommits applies one roll-up merge, reporting a diagnostic when
