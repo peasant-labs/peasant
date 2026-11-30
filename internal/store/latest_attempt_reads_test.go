@@ -607,6 +607,91 @@ VALUES (7, `+strconv.Itoa(int(ingest.CurrentSchemaVersion))+`, '{"seed":true}', 
 	assertSelected("repair publication arm (settled)", ids, true)
 }
 
+// TestIncompleteActiveSettledSQLInvalidation proves all three invalidation arms
+// of incompleteActiveSettledSQL: while an incomplete_new active generation is
+// settled, none of the selection surfaces list it; changing the source artifact
+// hash, bumping the indexer target, or bumping the adapter target re-selects it
+// on every surface.
+func TestIncompleteActiveSettledSQLInvalidation(t *testing.T) {
+	s, _ := openGenerationStore(t)
+	ctx := context.Background()
+	sid := schema.SessionID("77778888-9999-4000-8111-222233334444")
+	parsedID := ingest.SessionID(sid)
+	seedGenerationSession(t, s, string(sid))
+
+	artifactHash := strings.Repeat("a", 64)
+	execGenerationSQL(t, s, `UPDATE sessions SET model_harness = 'claude-code', artifact_hash = '`+artifactHash+`' WHERE session_id = '`+string(sid)+`';`)
+
+	gen, blobs := buildIncompleteGeneration(t, parsedID, "gen-incomplete-inval", "prefix", "in", "out")
+	adapterVer := 6
+	gen.Generation.Metadata.AdapterVersion = &adapterVer
+	if _, err := s.ActivateGeneration(ctx, GenerationActivation{
+		Generation:       gen,
+		Blobs:            blobs,
+		IndexerVersion:   22,
+		IndexedAtMs:      1000,
+		IncompleteSettle: ingest.IncompleteSettleAllowed,
+	}); err != nil {
+		t.Fatalf("activate incomplete_new: %v", err)
+	}
+	// Reset adapter_version behind the target so the adapter arm matches and
+	// only the incompleteActiveSettledSQL clause hides the settled session.
+	execGenerationSQL(t, s, `UPDATE sessions SET adapter_version = 1 WHERE session_id = '`+string(sid)+`';`)
+
+	assertSelected := func(label string, ids []ingest.SessionID, want bool) {
+		t.Helper()
+		got := false
+		for _, id := range ids {
+			if id == parsedID {
+				got = true
+			}
+		}
+		if got != want {
+			t.Fatalf("%s selected=%v, want %v (ids=%v)", label, got, want, ids)
+		}
+	}
+
+	settled := map[ingest.Harness]ingest.HarvesterVersions{
+		ingest.HarnessClaudeCode: {IndexerVersion: 22, AdapterVersion: 6},
+	}
+	indexerBumped := map[ingest.Harness]ingest.HarvesterVersions{
+		ingest.HarnessClaudeCode: {IndexerVersion: 23, AdapterVersion: 6},
+	}
+	adapterBumped := map[ingest.Harness]ingest.HarvesterVersions{
+		ingest.HarnessClaudeCode: {IndexerVersion: 22, AdapterVersion: 7},
+	}
+
+	assertAllSurfaces := func(label string, targets map[ingest.Harness]ingest.HarvesterVersions, want bool) {
+		t.Helper()
+		ids, err := s.ListStaleIndexSessions(ctx, targets, ingest.AllStoredSessions())
+		if err != nil {
+			t.Fatalf("%s ListStaleIndexSessions: %v", label, err)
+		}
+		assertSelected(label+" ListStaleIndexSessions", ids, want)
+
+		ids, err = s.ListStaleAdapterSessions(ctx, targets, nil, ingest.AllStoredSessions())
+		if err != nil {
+			t.Fatalf("%s ListStaleAdapterSessions: %v", label, err)
+		}
+		assertSelected(label+" ListStaleAdapterSessions", ids, want)
+
+		ids, err = s.ListSessionsNeedingRepair(ctx, targets, ingest.AllStoredSessions())
+		if err != nil {
+			t.Fatalf("%s ListSessionsNeedingRepair: %v", label, err)
+		}
+		assertSelected(label+" ListSessionsNeedingRepair", ids, want)
+	}
+
+	assertAllSurfaces("settled", settled, false)
+	assertAllSurfaces("indexer_bumped", indexerBumped, true)
+	assertAllSurfaces("adapter_bumped", adapterBumped, true)
+
+	// Source artifact changed: re-selected even at the settled target versions.
+	changedHash := strings.Repeat("b", 64)
+	execGenerationSQL(t, s, `UPDATE sessions SET artifact_hash = '`+changedHash+`' WHERE session_id = '`+string(sid)+`';`)
+	assertAllSurfaces("source_artifact_changed", settled, true)
+}
+
 // TestLatestAttemptStaleAttemptStillServesItsOwnContent proves the stale-attempt
 // read: with the latest-attempt pointer's pair identity differing from the session's
 // current artifact hash, the attempt is still the actual last attempted
