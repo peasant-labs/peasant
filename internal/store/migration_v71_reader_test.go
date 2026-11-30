@@ -9,7 +9,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/salt"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
-	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitemigration"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 )
 
@@ -24,6 +23,7 @@ const (
 // row is proof_version 0 with default facts. The discovered parent must be the
 // owner the transcript proves, not the layout parent those defaults would leave.
 func TestMigrationV71UnparseableSkeletonIsRemined(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	project := filepath.Join(root, "-workspace")
@@ -98,6 +98,7 @@ func TestMigrationV71UnparseableSkeletonIsRemined(t *testing.T) {
 // the previous writer stored, including empty coordinates, not a hand-built
 // omitempty encoding of a short list.
 func TestMigrationV71BackfillsOldWriterSkeleton(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	records := v71OldWriterRecords()
 	if len(records) < 10 {
@@ -226,15 +227,7 @@ func writeV71Line(t *testing.T, path, body string) {
 
 func openV70(t *testing.T, dbPath string) *sqlite.Conn {
 	t.Helper()
-	conn, err := sqlite.OpenConn(dbPath, sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := sqlitemigration.Migrate(t.Context(), conn, frozenSchema(70)); err != nil {
-		conn.Close()
-		t.Fatal(err)
-	}
-	return conn
+	return openCachedSchemaConn(t, dbPath, 70, false, true)
 }
 
 func openMigrated(t *testing.T, dbPath string) *Store {

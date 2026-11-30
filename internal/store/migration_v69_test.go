@@ -76,14 +76,8 @@ func loadSourceUnavailabilityUpsertSteps(t *testing.T) []sourceUnavailabilityUps
 
 func TestMigrationV69WidensSourceUnavailabilityCause(t *testing.T) {
 	t.Parallel()
-	conn, err := sqlite.OpenConn(filepath.Join(t.TempDir(), "upgrade.db"), sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, filepath.Join(t.TempDir(), "upgrade.db"), 68, false, true)
 	defer conn.Close()
-	if err := sqlitemigration.Migrate(t.Context(), conn, frozenSchema(68)); err != nil {
-		t.Fatal(err)
-	}
 	if err := sqlitex.ExecuteScript(conn, `
 INSERT INTO host_slugs(opaque_id, host_slug) VALUES('cause-host','cause-host');
 INSERT INTO projects(project_hash) VALUES('cause-project');

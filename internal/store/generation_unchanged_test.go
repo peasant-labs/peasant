@@ -412,6 +412,7 @@ func TestManagedGenerationUnchangedSettleRefusesMovedPointer(t *testing.T) {
 }
 
 func TestManagedGenerationUnchangedProof(t *testing.T) {
+	t.Parallel()
 	for _, tc := range LoadUnchangedProofFixtures(t).Cases {
 		t.Run(tc.Name, func(t *testing.T) {
 			s, p := unchangedProofSetup(t)

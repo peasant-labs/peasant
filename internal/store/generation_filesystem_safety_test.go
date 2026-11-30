@@ -71,6 +71,7 @@ func loadFilesystemSafetyFixture(t *testing.T) filesystemSafetyFixture {
 // unrelated files survive cleanup, and that no diagnostic exposes the private
 // root path.
 func TestGenerationFilesystemSafety(t *testing.T) {
+	t.Parallel()
 	fixture := loadFilesystemSafetyFixture(t)
 	id, err := schema.NewSessionID(fixture.Session.ID)
 	if err != nil {

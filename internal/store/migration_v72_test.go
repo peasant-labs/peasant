@@ -11,7 +11,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/sessionorigin"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
-	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitemigration"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"gopkg.in/yaml.v3"
 )
@@ -50,6 +49,7 @@ type v71Fixture struct {
 }
 
 func TestMigrationV72CompactIdentityFacts(t *testing.T) {
+	t.Parallel()
 	var fixture v71Fixture
 	decoder := yaml.NewDecoder(bytes.NewReader(v71IdentityFactsYAML))
 	decoder.KnownFields(true)
@@ -80,14 +80,7 @@ func TestMigrationV72CompactIdentityFacts(t *testing.T) {
 	}
 
 	dbPath := filepath.Join(t.TempDir(), "identity-facts.db")
-	conn, err := sqlite.OpenConn(dbPath, sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := sqlitemigration.Migrate(t.Context(), conn, frozenSchema(71)); err != nil {
-		conn.Close()
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, dbPath, 71, false, true)
 	for _, row := range fixture.Rows {
 		raw := row.RecordsJSON
 		if raw == "" {
@@ -98,7 +91,7 @@ func TestMigrationV72CompactIdentityFacts(t *testing.T) {
 			}
 			raw = string(encoded)
 		}
-		err = sqlitex.ExecuteTransient(conn, `INSERT INTO claude_transcript_evidence
+		err := sqlitex.ExecuteTransient(conn, `INSERT INTO claude_transcript_evidence
 			(source_path, scope, mod_time_unix_nano, size_bytes, has_conversation, spawns_json, title, branch, cwd, origin,
 			 proof_version, native_agent_id, native_agent_valid, content_digest, identity_records_json)
 			VALUES (?, ?, 1, 1, 1, '[]', '', '', '', 'unknown', ?, ?, ?, '', ?)`, &sqlitex.ExecOptions{

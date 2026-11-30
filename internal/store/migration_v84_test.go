@@ -8,7 +8,6 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
-	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
 )
@@ -133,19 +132,13 @@ func TestMigrationV84IncompleteSettleColumns(t *testing.T) {
 func TestMigrationV84UpgradeFromV78(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "v78.db")
-	conn, err := sqlite.OpenConn(dbPath, sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, dbPath, 78, false, true)
 	defer func() {
 		if err := conn.Close(); err != nil {
 			t.Errorf("close db: %v", err)
 		}
 	}()
 
-	if err := migrateFrozenSchema(t, conn, 78); err != nil {
-		t.Fatalf("seed V78 schema: %v", err)
-	}
 	preCols := v83Columns(t, conn, "sessions")
 	if slices.Contains(preCols, "incomplete_artifact_hash") || slices.Contains(preCols, "incomplete_indexer_version") {
 		t.Fatalf("V78 sessions unexpectedly contains V84 columns: %v", preCols)

@@ -227,6 +227,7 @@ func validationRequest(p ManagedGenerationUnchangedProof, candidate *ingest.Gene
 // TestManagedGenerationContextValidation drives the validator and the
 // validated settle through the cases of validation_terms.yaml.
 func TestManagedGenerationContextValidation(t *testing.T) {
+	t.Parallel()
 	cases := loadValidationTermsCases(t)
 	shared := LoadUnchangedProofFixtures(t).Cases
 	for _, c := range cases {

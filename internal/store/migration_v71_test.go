@@ -25,7 +25,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/sessionorigin"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
-	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitemigration"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"gopkg.in/yaml.v3"
 )
@@ -226,15 +225,7 @@ func loadV70DerivedLookupsFixture(t *testing.T) v70Fixture {
 // evidence rows through raw SQL, the way a store installed before V70 exists.
 func seedV69WithEvidence(t *testing.T, dbPath string, fixture v70Fixture) {
 	t.Helper()
-	ctx := t.Context()
-	conn, err := sqlite.OpenConn(dbPath, sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatalf("open the V69 seed database: %v", err)
-	}
-	if err := sqlitemigration.Migrate(ctx, conn, frozenSchema(69)); err != nil {
-		_ = conn.Close()
-		t.Fatalf("migrate the seed database to V69: %v", err)
-	}
+	conn := openCachedSchemaConn(t, dbPath, 69, false, true)
 	for _, evidence := range fixture.Evidence {
 		spawns := make([]claudeSpawnRow, 0, len(evidence.Spawns))
 		for _, spawn := range evidence.Spawns {

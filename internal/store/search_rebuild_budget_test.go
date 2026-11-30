@@ -124,19 +124,22 @@ func containsValue[T comparable](set []T, value T) bool {
 func TestSearchRebuildBudget(t *testing.T) {
 	t.Parallel()
 	fixture := loadSearchRebuildBudgetFixture(t)
+	basePath := filepath.Join(t.TempDir(), "base-budget.db")
+	baseConn := openMigrationV76Store(t, basePath, "delete", false)
+	removeBodySentinel(t, baseConn)
+	seedSearchRebuildFillerSession(t, baseConn)
+	seedSearchRebuildFiller(t, baseConn, searchRebuildFillerSession, fixture.Filler.Rows, fixture.Filler.RowBytes, fixture.Filler.Vocabulary)
+	configBefore := searchConfigRows(t, baseConn)
+	if err := baseConn.Close(); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range fixture.Cases {
+		c := c
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			path := filepath.Join(dir, "budget.db")
-			conn := openMigrationV76Store(t, path, "delete", false)
-			removeBodySentinel(t, conn)
-			seedSearchRebuildFillerSession(t, conn)
-			seedSearchRebuildFiller(t, conn, searchRebuildFillerSession, fixture.Filler.Rows, fixture.Filler.RowBytes, fixture.Filler.Vocabulary)
-			configBefore := searchConfigRows(t, conn)
-			if err := conn.Close(); err != nil {
-				t.Fatal(err)
-			}
+			copySQLiteFile(t, basePath, path)
 
 			switch c.Entry {
 			case searchRebuildEntryRepairStep:

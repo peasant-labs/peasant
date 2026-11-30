@@ -81,14 +81,8 @@ func LoadMigrationV79Fixtures(t *testing.T) migrationV79Fixtures {
 // given number of audit runs.
 func openMigrationV79Store(t *testing.T, runs int) *sqlite.Conn {
 	t.Helper()
-	conn, err := sqlite.OpenConn(filepath.Join(t.TempDir(), "audit.db"), sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, filepath.Join(t.TempDir(), "audit.db"), 78, false, true)
 	t.Cleanup(func() { conn.Close() })
-	if err := sqlitemigration.Migrate(t.Context(), conn, frozenSchema(78)); err != nil {
-		t.Fatal(err)
-	}
 	if err := sqlitex.ExecuteTransient(conn, `PRAGMA foreign_keys=ON;`, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +127,7 @@ func readMigratedOutcomeRows(t *testing.T, conn *sqlite.Conn) map[int64]migrated
 }
 
 func TestMigrationV79OutcomeReasons(t *testing.T) {
+	t.Parallel()
 	fixtures := LoadMigrationV79Fixtures(t)
 	byName := make(map[string]migrationV79Row, len(fixtures.Rows))
 	for _, row := range fixtures.Rows {

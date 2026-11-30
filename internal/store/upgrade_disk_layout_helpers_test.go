@@ -142,10 +142,7 @@ func buildLayoutStore(t testing.TB, path string, spec layoutStoreSpec) layoutSto
 	textRows := spec.Sessions * spec.TextEntriesPerSession
 	shortRows := spec.Sessions * spec.RowEntriesPerSession
 	rowsWritten, shortWritten := 0, 0
-	conn, err := sqlite.OpenConn(path, sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, path, 74, true, true)
 	defer func() {
 		if err := conn.Close(); err != nil {
 			t.Fatal(err)
@@ -157,8 +154,6 @@ func buildLayoutStore(t testing.TB, path string, spec layoutStoreSpec) layoutSto
 			t.Fatalf("%s: %v", strings.TrimSpace(query), err)
 		}
 	}
-	exec(`PRAGMA journal_mode = WAL`)
-	migrateTo(t, conn, 74)
 	if spec.Layout == entryTextInBodies {
 		// The converted store ran the search consolidation: the entry
 		// triggers feed the union index and the retired index is gone.

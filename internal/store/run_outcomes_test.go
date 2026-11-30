@@ -223,14 +223,8 @@ func LoadRunOutcomeFixtures(t *testing.T) []ingest.RunOutcome {
 
 func TestMigrationV64RunOutcomes(t *testing.T) {
 	t.Parallel()
-	conn, err := sqlite.OpenConn(filepath.Join(t.TempDir(), "audit.db"), sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, filepath.Join(t.TempDir(), "audit.db"), 63, false, true)
 	defer conn.Close()
-	if err := sqlitemigration.Migrate(t.Context(), conn, frozenSchema(63)); err != nil {
-		t.Fatal(err)
-	}
 	if err := sqlitex.ExecuteScript(conn, `INSERT INTO ingest_log(started_at, sessions_error) VALUES(1,1);`, nil); err != nil {
 		t.Fatal(err)
 	}

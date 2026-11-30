@@ -88,11 +88,14 @@ func loadMigrationV82Cases(t *testing.T) []migrationV82Case {
 }
 
 func TestMigrationV82AddsTheMappingSetColumn(t *testing.T) {
+	t.Parallel()
 	if store.MappingSetSchemaVersionForTest != 82 || store.CurrentSchemaVersion() != 85 {
 		t.Fatalf("the mapping-set migration is %d and the head is %d; this test pins them at 82 and 85", store.MappingSetSchemaVersionForTest, store.CurrentSchemaVersion())
 	}
 	for _, c := range loadMigrationV82Cases(t) {
+		c := c
 		t.Run(c.Name, func(t *testing.T) {
+			t.Parallel()
 			switch c.Kind {
 			case v82KindSeededPredecessor:
 				runV82SeededPredecessor(t, c)

@@ -13,7 +13,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
-	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitemigration"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
 	"gopkg.in/yaml.v3"
@@ -103,9 +102,17 @@ func assertStatsPresence(t *testing.T, got CapturedStats, want v62ExpectedStats,
 	}
 }
 
+// TestStatsOverflowFamily stays sequential relative to other top-level tests
+// because cases with Damage set swap the process-global migrateShadowSeam hook.
+// Non-damage subtests own isolated t.TempDir() databases and run in parallel
+// after the sequential damage subtests finish and restore the hook.
 func TestStatsOverflowFamily(t *testing.T) {
 	for _, c := range LoadStatsOverflowFixtures(t) {
+		c := c
 		t.Run(c.Name, func(t *testing.T) {
+			if c.Damage == "" {
+				t.Parallel()
+			}
 			runStatsOverflowCase(t, c)
 		})
 	}
@@ -119,14 +126,7 @@ func runStatsOverflowCase(t *testing.T, c statsOverflowCase) {
 		t.Fatal(err)
 	}
 	genID := "gen_stats_raw"
-	conn, err := sqlite.OpenConn(filepath.Join(dir, "generations.db"), sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	predecessor := sqlitemigration.Schema{Migrations: dbSchema.Migrations[:61], MigrationOptions: dbSchema.MigrationOptions[:61]}
-	if err := sqlitemigration.Migrate(t.Context(), conn, predecessor); err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, filepath.Join(dir, "generations.db"), 61, false, true)
 	seedV62Predecessor(t, conn, v62Fixtures{StatsCases: []v62StatsCase{{SessionID: string(sid), ActiveGeneration: &genID, Generations: []v62GenerationSeed{{ID: genID, MetadataJSON: `{"stats":` + c.StatsJSON + `}`, InstalledAtMs: 1}}}}})
 	if err := conn.Close(); err != nil {
 		t.Fatal(err)

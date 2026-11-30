@@ -350,10 +350,13 @@ func assertScanReuseEquivalence(t *testing.T, dir string, surface ReadSurface, f
 }
 
 func TestScanReuseFloors(t *testing.T) {
+	t.Parallel()
 	fixture := loadScanReuseFixtures(t)
 	root := scanReuseTestDir(t)
 	for _, c := range fixture.Cases {
+		c := c
 		t.Run(c.Name, func(t *testing.T) {
+			t.Parallel()
 			dir := filepath.Join(root, c.Name)
 			if err := os.Mkdir(dir, 0700); err != nil {
 				t.Fatal(err)

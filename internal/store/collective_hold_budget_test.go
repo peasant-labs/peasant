@@ -154,6 +154,7 @@ func TestNameExpiredObservationHold(t *testing.T) {
 // cannot observe the note; it reports that explicitly below instead of a wrong
 // assertion. A configured app can use this budget.
 func TestObservationTransactionNamesExpiredHoldBudget(t *testing.T) {
+	t.Parallel()
 	s, err := Open(filepath.Join(t.TempDir(), "observations.db"), WithWriteConfig(ingest.WriteConfig{HoldTarget: holdBudgetHold}))
 	if err != nil {
 		t.Fatal(err)

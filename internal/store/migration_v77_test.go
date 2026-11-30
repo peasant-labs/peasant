@@ -144,13 +144,7 @@ func loadTurnCountRecountFixture(t *testing.T) turnCountRecountFixture {
 func seedTurnCountRecountStore(t *testing.T, fixture turnCountRecountFixture, version int) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "upgrade.db")
-	conn, err := sqlite.OpenConn(path, sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := sqlitemigration.Migrate(t.Context(), conn, frozenSchema(version)); err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, path, version, false, true)
 	legacy := conversationTurnCountMigrationFixture{}
 	var seeded []turnCountRecountSession
 	for _, session := range fixture.Sessions {

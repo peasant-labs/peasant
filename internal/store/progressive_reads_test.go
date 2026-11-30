@@ -63,6 +63,7 @@ type metadataOnlyReadsCase struct {
 }
 
 func TestMetadataOnlyProgressiveReads(t *testing.T) {
+	t.Parallel()
 	var fixture metadataOnlyReadsFixture
 	if err := yaml.Unmarshal(metadataOnlyReadsYAML, &fixture); err != nil {
 		t.Fatalf("decode metadata_only_reads.yaml: %v", err)

@@ -22,14 +22,7 @@ const (
 func TestMigrationV83AddsLocalOwnerAndClaimLog(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "v78.db")
-	conn, err := sqlite.OpenConn(path, sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := migrateFrozenSchema(t, conn, 78); err != nil {
-		conn.Close()
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, path, 78, false, true)
 	seedV83Predecessor(t, conn)
 
 	tables := []struct {
