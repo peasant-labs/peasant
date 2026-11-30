@@ -1,0 +1,278 @@
+package api_test
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/peasant-labs/peasant/internal/api"
+	"github.com/peasant-labs/peasant/internal/config"
+	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/salt"
+	"github.com/peasant-labs/peasant/internal/sessionvisibility"
+	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/schema"
+	"github.com/peasant-labs/schema/route"
+	"gopkg.in/yaml.v3"
+)
+
+//go:embed testdata/claude_subagent_outline.yaml
+var claudeSubagentOutlineYAML []byte
+
+//go:embed testdata/claude_subagent_outline.manifest.yaml
+var claudeSubagentOutlineManifestYAML []byte
+
+type claudeSubagentOutlineManifest struct {
+	RequiredNames []string `yaml:"requiredNames"`
+}
+
+type claudeSubagentOutlineFixture struct {
+	Cases []claudeSubagentOutlineCase `yaml:"cases"`
+}
+
+type claudeSubagentOutlineCase struct {
+	Name              string `yaml:"name"`
+	ParentSessionID   string `yaml:"parent_session_id"`
+	AgentID           string `yaml:"agent_id"`
+	ChildSessionID    string `yaml:"child_session_id"`
+	ToolUseID         string `yaml:"tool_use_id"`
+	ToolName          string `yaml:"tool_name"`
+	ProjectDir        string `yaml:"project_dir"`
+	ProjectSlug       string `yaml:"project_slug"`
+	UserPrompt        string `yaml:"user_prompt"`
+	ChildPrompt       string `yaml:"child_prompt"`
+	ChildReply        string `yaml:"child_reply"`
+	ToolResultSummary string `yaml:"tool_result_summary"`
+}
+
+func loadClaudeSubagentOutlineFixture(t *testing.T) []claudeSubagentOutlineCase {
+	t.Helper()
+	var manifest claudeSubagentOutlineManifest
+	if err := yaml.Unmarshal(claudeSubagentOutlineManifestYAML, &manifest); err != nil {
+		t.Fatalf("unmarshal manifest: %v", err)
+	}
+	var fixture claudeSubagentOutlineFixture
+	if err := yaml.Unmarshal(claudeSubagentOutlineYAML, &fixture); err != nil {
+		t.Fatalf("unmarshal fixture: %v", err)
+	}
+	present := make(map[string]bool, len(fixture.Cases))
+	for _, tc := range fixture.Cases {
+		present[tc.Name] = true
+	}
+	for _, req := range manifest.RequiredNames {
+		if !present[req] {
+			t.Fatalf("fixture missing required case %q", req)
+		}
+	}
+	return fixture.Cases
+}
+
+// TestClaudeSubagentOutlineRealIngest exercises a real-shaped Claude Code
+// parent JSONL (Agent tool_use + tool_result with toolUseResult.agentId and
+// agentId text) + subagents/agent-<id>.jsonl through ingest.ClaudeAdapter,
+// store activation, and GET /api/v1/sessions/{id}/transcript/outline +
+// /children.
+func TestClaudeSubagentOutlineRealIngest(t *testing.T) {
+	cases := loadClaudeSubagentOutlineFixture(t)
+	for _, tc := range cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			runClaudeSubagentOutlineCase(t, tc)
+		})
+	}
+}
+
+func runClaudeSubagentOutlineCase(t *testing.T, tc claudeSubagentOutlineCase) {
+	t.Helper()
+
+	root := t.TempDir()
+	claudeProjects := filepath.Join(root, "claude", "projects", tc.ProjectSlug)
+	subagentsDir := filepath.Join(claudeProjects, tc.ParentSessionID, "subagents")
+	if err := os.MkdirAll(subagentsDir, 0o755); err != nil {
+		t.Fatalf("mkdir subagents: %v", err)
+	}
+
+	parentPath := filepath.Join(claudeProjects, tc.ParentSessionID+".jsonl")
+	childPath := filepath.Join(subagentsDir, tc.ChildSessionID+".jsonl")
+
+	parentLines := []string{
+		fmt.Sprintf(`{"type":"user","uuid":"u-1","parentUuid":null,"isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:00:00.000Z","message":{"role":"user","content":%q}}`,
+			tc.ProjectDir, tc.ParentSessionID, tc.UserPrompt),
+		fmt.Sprintf(`{"type":"assistant","uuid":"a-1","parentUuid":"u-1","isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:00:05.000Z","message":{"id":"msg_01","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Launching an explorer agent."},{"type":"tool_use","id":%q,"name":%q,"input":{"description":"Explore outline join","prompt":%q}}],"stop_reason":"tool_use","usage":{"input_tokens":120,"output_tokens":45}}}`,
+			tc.ProjectDir, tc.ParentSessionID, tc.ToolUseID, tc.ToolName, tc.ChildPrompt),
+		fmt.Sprintf(`{"type":"user","uuid":"u-2","parentUuid":"a-1","isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:01:00.000Z","toolUseResult":{"status":"completed","agentId":%q,"totalTokens":500,"totalToolUseCount":2},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":%q,"content":[{"type":"text","text":%q},{"type":"text","text":"agentId: %s (for resuming to continue this agent's work if needed)\n<usage>total_tokens: 500\ntool_uses: 2\nduration_ms: 55000</usage>"}]}]}}`,
+			tc.ProjectDir, tc.ParentSessionID, tc.AgentID, tc.ToolUseID, tc.ToolResultSummary, tc.AgentID),
+		fmt.Sprintf(`{"type":"assistant","uuid":"a-2","parentUuid":"u-2","isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:01:05.000Z","message":{"id":"msg_02","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"The agent finished exploring."}],"stop_reason":"end_turn","usage":{"input_tokens":200,"output_tokens":30}}}`,
+			tc.ProjectDir, tc.ParentSessionID),
+	}
+	if err := os.WriteFile(parentPath, []byte(strings.Join(parentLines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatalf("write parent jsonl: %v", err)
+	}
+
+	childLines := []string{
+		fmt.Sprintf(`{"type":"user","uuid":"cu-1","parentUuid":null,"isSidechain":true,"cwd":%q,"sessionId":%q,"agentId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:00:06.000Z","message":{"role":"user","content":%q}}`,
+			tc.ProjectDir, tc.ParentSessionID, tc.AgentID, tc.ChildPrompt),
+		fmt.Sprintf(`{"type":"assistant","uuid":"ca-1","parentUuid":"cu-1","isSidechain":true,"cwd":%q,"sessionId":%q,"agentId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:00:55.000Z","message":{"id":"cmsg_01","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":%q}],"stop_reason":"end_turn","usage":{"input_tokens":300,"output_tokens":50}}}`,
+			tc.ProjectDir, tc.ParentSessionID, tc.AgentID, tc.ChildReply),
+	}
+	if err := os.WriteFile(childPath, []byte(strings.Join(childLines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatalf("write child jsonl: %v", err)
+	}
+
+	adapter := ingest.NewClaudeAdapter(&ingest.OSFileSystem{}, testutil.DefaultGitResolver(), salt.Salt{})
+	ctx := context.Background()
+	discovered, err := adapter.Discover(ctx, ingest.SourceConfig{
+		Paths: []ingest.ResolvedPath{ingest.ResolvedPath(filepath.Join(root, "claude", "projects"))},
+	})
+	if err != nil {
+		t.Fatalf("Discover: %v", err)
+	}
+	if len(discovered) != 2 {
+		t.Fatalf("Discover len = %d, want 2 (parent + child)", len(discovered))
+	}
+
+	dbPath := filepath.Join(root, "peasant.db")
+	managedBase := filepath.Join(root, "managed")
+	storeOpts, err := store.ManagedGenerationOptions(managedBase)
+	if err != nil {
+		t.Fatalf("ManagedGenerationOptions: %v", err)
+	}
+	db, err := store.Open(dbPath, storeOpts...)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	var storeEntries []ingest.StoreEntry
+	var parentDisc ingest.DiscoveredSession
+	var parentMeta *ingest.UnifiedMetadata
+	for _, d := range discovered {
+		meta, metaErr := adapter.ExtractMetadata(ctx, d)
+		if metaErr != nil {
+			t.Fatalf("ExtractMetadata(%s): %v", d.SessionID, metaErr)
+		}
+		entry := ingest.StoreEntry{
+			Metadata: meta,
+			Session:  d,
+		}
+		if d.ParentUUID != nil {
+			parent := *d.ParentUUID
+			entry.SchedulingParentID = &parent
+			entry.SchedulingParentResolved = true
+		}
+		storeEntries = append(storeEntries, entry)
+		if string(d.SessionID) == tc.ParentSessionID {
+			parentDisc = d
+			parentMeta = meta
+		}
+	}
+	if parentMeta == nil {
+		t.Fatalf("parent session %s not discovered", tc.ParentSessionID)
+	}
+	if err := db.InsertSessions(ctx, storeEntries); err != nil {
+		t.Fatalf("InsertSessions: %v", err)
+	}
+
+	// Index parent content through the production ClaudeIndexer and activate generation.
+	parentRaw, err := os.ReadFile(parentPath)
+	if err != nil {
+		t.Fatalf("read parent jsonl: %v", err)
+	}
+	indexer := ingest.NewClaudeIndexer(&ingest.OSFileSystem{})
+	candidate, err := indexer.BuildGeneration(ctx, ingest.GenerationBuildInput{
+		Session:            parentDisc,
+		GenerationID:       "g-real-claude-subagent",
+		RecordedMetadata:   parentMeta,
+		CapturedTranscript: parentRaw,
+		Allocator:          ingest.RandomRefAllocator{},
+	})
+	if err != nil {
+		t.Fatalf("BuildGeneration: %v", err)
+	}
+	assessment, err := ingest.AssessCapture(ingest.CaptureFacts{
+		Harness:       defaults.HarnessClaudeCode,
+		Result:        candidate.Result,
+		Policy:        ingest.CaptureFreshCandidate,
+		Authoritative: true,
+	})
+	if err != nil {
+		t.Fatalf("AssessCapture: %v", err)
+	}
+	capture, err := assessment.ContentCapture(ingest.ContentSourceNewIngest, ingest.TranscriptOriginFile, 1)
+	if err != nil {
+		t.Fatalf("ContentCapture: %v", err)
+	}
+	outcome, err := db.ActivateGenerationCandidate(ctx, ingest.GenerationActivation{
+		Generation:     candidate.Result,
+		Blobs:          candidate.Blobs,
+		PriorEvidence:  candidate.PriorEvidence,
+		IndexerVersion: 1,
+		IndexedAtMs:    1,
+		ContentCapture: capture,
+	})
+	if err != nil || outcome.Disposition != ingest.ActivationCommittedNow {
+		t.Fatalf("ActivateGenerationCandidate: outcome=%+v err=%v", outcome, err)
+	}
+
+	// Mount real server and verify GET /transcript/outline + GET /children.
+	prov := api.NewStoreDataProvider(db, sessionvisibility.Browsing(), managedBase)
+	hub := api.NewHub(prov)
+	srvCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	cfg := config.BaseConfig()
+	cfg.Output.BasePath = managedBase
+	srv := api.NewServer(api.ServerConfig{
+		Port:       0,
+		Store:      db,
+		Config:     cfg,
+		ConfigHome: filepath.Join(root, "config"),
+		Provider:   prov,
+		Hub:        hub,
+	})
+	if err := srv.Listen(srvCtx); err != nil {
+		t.Fatalf("srv.Listen: %v", err)
+	}
+	go func() { _ = srv.Serve(srvCtx) }()
+	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
+
+	addr := srv.Addr().String()
+	outlinePath, err := route.LocalGetSessionTranscriptOutlinePath(tc.ParentSessionID)
+	if err != nil {
+		t.Fatalf("LocalGetSessionTranscriptOutlinePath: %v", err)
+	}
+	outlineBody := fetchHTTPBody(t, "http://"+addr+outlinePath)
+	var outline schema.TranscriptPageOutline
+	if err := json.Unmarshal(outlineBody, &outline); err != nil {
+		t.Fatalf("unmarshal outline: %v", err)
+	}
+	if err := outline.Validate(); err != nil {
+		t.Fatalf("outline.Validate: %v", err)
+	}
+
+	var matchedStubs []schema.TurnOutlineSubagentStub
+	for _, row := range outline.Rows {
+		if len(row.SubagentStubs) > 0 {
+			matchedStubs = append(matchedStubs, row.SubagentStubs...)
+		}
+	}
+	if len(matchedStubs) != 1 || string(matchedStubs[0].SubagentSessionID) != tc.ChildSessionID {
+		t.Fatalf("outline subagentStubs = %+v, want [{SubagentSessionID:%q}] across %d rows",
+			matchedStubs, tc.ChildSessionID, len(outline.Rows))
+	}
+
+	childrenPath, err := route.LocalListSessionChildrenPath(tc.ParentSessionID)
+	if err != nil {
+		t.Fatalf("LocalListSessionChildrenPath: %v", err)
+	}
+	childrenPage := fetchChildSessionsPage(t, "http://"+addr+childrenPath+"?page=1&perPage=25")
+	if childrenPage.Total != 1 || len(childrenPage.Items) != 1 || string(childrenPage.Items[0].ID) != tc.ChildSessionID {
+		t.Fatalf("children page = %+v, want 1 child %q", childrenPage, tc.ChildSessionID)
+	}
+}

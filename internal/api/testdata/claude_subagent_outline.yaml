@@ -1,0 +1,13 @@
+cases:
+  - name: claude_agent_tool_use_and_result_attaches_subagent_stub_on_outline
+    parent_session_id: "812adb74-641b-4fa0-9aa9-c427e828d15a"
+    agent_id: "aa3457ccdbe02972e"
+    child_session_id: "agent-aa3457ccdbe02972e"
+    tool_use_id: "toolu_01XsU7odAgV8eYVMjDV2MQ4W"
+    tool_name: "Agent"
+    project_dir: "/work/repo"
+    project_slug: "-work-repo"
+    user_prompt: "Explore the codebase for subagent links."
+    child_prompt: "Inspect internal/store/progressive_reads.go."
+    child_reply: "Found the outline join."
+    tool_result_summary: "Found the outline join in internal/store/progressive_reads.go."
