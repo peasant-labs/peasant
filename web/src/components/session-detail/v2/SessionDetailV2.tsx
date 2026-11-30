@@ -52,6 +52,7 @@ import { useEntryLabels } from './lib/useEntryLabels';
 import { relationshipLinkHref } from './lib/relationshipLink';
 import { useTranscriptReadingState } from './lib/useTranscriptReadingState';
 import { toTranscriptGitContext } from './lib/transcriptGit';
+import { extractToolCallSubagentStubs } from './lib/extractToolCallSubagentStubs';
 import {
   clearScopeQuery,
   originCrumb,
@@ -136,45 +137,6 @@ function segmentList(
   if (Array.isArray(segments)) return segments;
   if (segments instanceof Map) return [...segments.values()];
   return Object.values(segments);
-}
-
-const SUBAGENT_TOOL_NAMES = new Set(['agent', 'task', 'spawn_agent']);
-const RE_SUBAGENT_OUTPUT_IDS = [
-  /agentId:\s*([A-Za-z0-9_-]+)/g,
-  /"agent_id"\s*:\s*"([A-Za-z0-9_-]+)"/g,
-  /task_id:\s*([A-Za-z0-9_-]+)/g,
-];
-
-function extractToolCallSubagentStubs(
-  toolCalls: readonly ToolCallVM[] | undefined,
-  childrenMap: ReadonlyMap<string, SubagentChildDetailVM>,
-): TurnOutlineSubagentStub[] {
-  if (!toolCalls || toolCalls.length === 0 || childrenMap.size === 0) return [];
-  const stubs: TurnOutlineSubagentStub[] = [];
-  const seen = new Set<string>();
-  for (const tc of toolCalls) {
-    if (!SUBAGENT_TOOL_NAMES.has(tc.name.trim().toLowerCase())) continue;
-    const output = typeof tc.output === 'string' ? tc.output : '';
-    if (!output) continue;
-    for (const pattern of RE_SUBAGENT_OUTPUT_IDS) {
-      pattern.lastIndex = 0;
-      let match: RegExpExecArray | null;
-      while ((match = pattern.exec(output)) !== null) {
-        const raw = match[1];
-        if (!raw) continue;
-        const resolved = childrenMap.has(raw)
-          ? raw
-          : childrenMap.has(`agent-${raw}`)
-            ? `agent-${raw}`
-            : null;
-        if (resolved && !seen.has(resolved)) {
-          seen.add(resolved);
-          stubs.push({ subagentSessionId: resolved });
-        }
-      }
-    }
-  }
-  return stubs;
 }
 
 const attachmentUrl = (ref: string) => `/api/v1/attachments/${encodeURIComponent(ref)}`;
