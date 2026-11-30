@@ -74,11 +74,11 @@ func TestIncompleteActivePreviewSettles(t *testing.T) {
 			artifactHash := tc.ArtifactHash
 			incompleteHash := tc.IncompleteArtifactHash
 			state := &SessionIndexState{
-				ActiveGenerationID:           tc.ActiveGenerationID,
-				ActiveGenerationCompleteness: completeness,
-				ArtifactHash:                 &artifactHash,
-				IncompleteArtifactHash:       &incompleteHash,
-				IncompleteIndexerVersion:     tc.IncompleteIndexerVersion,
+				ActiveGenerationID:             tc.ActiveGenerationID,
+				ActiveGenerationCompleteness:   completeness,
+				ArtifactHash:                   &artifactHash,
+				IncompleteArtifactHash:         &incompleteHash,
+				IncompleteIndexerVersion:       tc.IncompleteIndexerVersion,
 				ActiveGenerationAdapterVersion: tc.ActiveAdapterVersion,
 			}
 			target := HarvesterVersions{
