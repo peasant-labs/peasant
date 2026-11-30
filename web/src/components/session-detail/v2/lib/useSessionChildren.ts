@@ -31,6 +31,7 @@ export interface UseSessionChildrenResult {
   total: number;
   hasMore: boolean;
   loading: boolean;
+  settled: boolean;
   error: string | null;
   loadMore: () => void;
 }
@@ -163,27 +164,59 @@ export function useSessionChildren({
     [apiBaseUrl, fetchImpl, sessionId],
   );
 
-  // Reset and fetch page 1 once first paint has landed (`enabled === true`).
+  // Reset and schedule page 1 strictly after the browser has painted page 1
+  // (double requestAnimationFrame) once both first paint and representation
+  // identity are ready, so /children fires once and never before first paint.
   useEffect(() => {
     activeKeyRef.current = key;
     controllerRef.current?.abort();
     controllerRef.current = null;
     inFlightPageRef.current = null;
 
-    if (!enabled || childSessionCount === 0) {
+    if (!enabled || representation === '' || childSessionCount === 0) {
       setState(emptyState(key));
       return () => {
         controllerRef.current?.abort();
       };
     }
 
-    fetchPage(1, key);
+    let cancelled = false;
+    let raf1 = 0;
+    let raf2 = 0;
+    const schedule = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+      ? (cb: () => void) => {
+          raf1 = window.requestAnimationFrame(() => {
+            if (cancelled) return;
+            raf2 = window.requestAnimationFrame(() => {
+              if (!cancelled) cb();
+            });
+          });
+        }
+      : (cb: () => void) => {
+          const timer = setTimeout(() => {
+            if (!cancelled) cb();
+          }, 0);
+          raf1 = timer as unknown as number;
+        };
+
+    schedule(() => {
+      if (cancelled || activeKeyRef.current !== key) return;
+      fetchPage(1, key);
+    });
+
     return () => {
+      cancelled = true;
+      if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        if (raf1) window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      } else if (raf1) {
+        clearTimeout(raf1);
+      }
       controllerRef.current?.abort();
       controllerRef.current = null;
       inFlightPageRef.current = null;
     };
-  }, [key, enabled, childSessionCount, fetchPage]);
+  }, [key, enabled, representation, childSessionCount, fetchPage]);
 
   const current = state.key === key ? state : emptyState(key);
 
@@ -219,6 +252,7 @@ export function useSessionChildren({
     total: current.total,
     hasMore: current.hasMore,
     loading: current.loading,
+    settled: current.page > 0 || current.error !== null,
     error: current.error,
     loadMore,
   };

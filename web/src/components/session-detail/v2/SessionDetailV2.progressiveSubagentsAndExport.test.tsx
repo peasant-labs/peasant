@@ -463,7 +463,7 @@ describe('SessionDetailV2 progressive subagents and Download JSON (progressive_s
     await waitFor(() => {
       expect(view.container.querySelectorAll('[data-child-detail="true"]').length).toBeGreaterThanOrEqual(2);
     });
-    expect(childrenRequests.some((u) => u.includes('page=1') && u.includes('perPage=25'))).toBe(true);
+    expect(childrenRequests.filter((u) => u.includes('page=1') && u.includes('perPage=25')).length).toBe(1);
     expect(view.getAllByText(child1Title).length).toBeGreaterThanOrEqual(1);
     expect(view.getAllByText(child2Title).length).toBeGreaterThanOrEqual(1);
     const firstLink = view.container.querySelector('a.txn-child-link') as HTMLAnchorElement | null;

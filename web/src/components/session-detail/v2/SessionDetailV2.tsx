@@ -138,6 +138,45 @@ function segmentList(
   return Object.values(segments);
 }
 
+const SUBAGENT_TOOL_NAMES = new Set(['agent', 'task', 'spawn_agent']);
+const RE_SUBAGENT_OUTPUT_IDS = [
+  /agentId:\s*([A-Za-z0-9_-]+)/g,
+  /"agent_id"\s*:\s*"([A-Za-z0-9_-]+)"/g,
+  /task_id:\s*([A-Za-z0-9_-]+)/g,
+];
+
+function extractToolCallSubagentStubs(
+  toolCalls: readonly ToolCallVM[] | undefined,
+  childrenMap: ReadonlyMap<string, SubagentChildDetailVM>,
+): TurnOutlineSubagentStub[] {
+  if (!toolCalls || toolCalls.length === 0 || childrenMap.size === 0) return [];
+  const stubs: TurnOutlineSubagentStub[] = [];
+  const seen = new Set<string>();
+  for (const tc of toolCalls) {
+    if (!SUBAGENT_TOOL_NAMES.has(tc.name.trim().toLowerCase())) continue;
+    const output = typeof tc.output === 'string' ? tc.output : '';
+    if (!output) continue;
+    for (const pattern of RE_SUBAGENT_OUTPUT_IDS) {
+      pattern.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = pattern.exec(output)) !== null) {
+        const raw = match[1];
+        if (!raw) continue;
+        const resolved = childrenMap.has(raw)
+          ? raw
+          : childrenMap.has(`agent-${raw}`)
+            ? `agent-${raw}`
+            : null;
+        if (resolved && !seen.has(resolved)) {
+          seen.add(resolved);
+          stubs.push({ subagentSessionId: resolved });
+        }
+      }
+    }
+  }
+  return stubs;
+}
+
 const attachmentUrl = (ref: string) => `/api/v1/attachments/${encodeURIComponent(ref)}`;
 const LazyTrajectoryGraph = lazy(() => import('./LazyTrajectoryGraph'));
 
@@ -641,7 +680,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     sessionId,
     projectHash,
     representation: childrenRepresentation,
-    enabled: hasPositionedRows,
+    enabled: hasPositionedRows && childrenRepresentation !== '',
     childSessionCount: detail?.childSessionCount,
     onOpenChild: openChildSession,
   });
@@ -659,11 +698,15 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
   } = positioned.viewerProps;
 
   const enrichedPositionedSpread = useMemo<PositionedViewerSpread>(() => {
-    if (!outlineSubagentStubs || outlineSubagentStubs.size === 0 || !positionedSpread.segments) {
+    if (!positionedSpread.segments) {
       return positionedSpread;
     }
     const childrenMap = sessionChildren.childDetailsBySessionId;
-    const childrenPending = sessionChildren.loading;
+    const hasOutlineStubs = Boolean(outlineSubagentStubs && outlineSubagentStubs.size > 0);
+    if (!hasOutlineStubs && childrenMap.size === 0) {
+      return positionedSpread;
+    }
+    const childrenAwaitingFirstPage = !sessionChildren.settled || sessionChildren.loading;
     const attachStubs = (seg: SegmentVM): SegmentVM => {
       let changed = false;
       const turns = seg.turns.map((turn) => {
@@ -671,14 +714,22 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
         if (typeof pos !== 'number' || (turn.subagentStubs && turn.subagentStubs.length > 0)) {
           return turn;
         }
-        const stubs = outlineSubagentStubs.get(pos);
-        if (!stubs || stubs.length === 0) return turn;
-        const activeStubs = childrenPending
-          ? stubs
-          : stubs.filter((stub) => childrenMap.has(stub.subagentSessionId));
-        if (activeStubs.length === 0) return turn;
-        changed = true;
-        return { ...turn, subagentStubs: activeStubs };
+        const outlineStubs = outlineSubagentStubs?.get(pos);
+        if (outlineStubs && outlineStubs.length > 0) {
+          const activeStubs = childrenAwaitingFirstPage || sessionChildren.hasMore
+            ? outlineStubs
+            : outlineStubs.filter((stub) => childrenMap.has(stub.subagentSessionId));
+          if (activeStubs.length > 0) {
+            changed = true;
+            return { ...turn, subagentStubs: activeStubs };
+          }
+        }
+        const inferredStubs = extractToolCallSubagentStubs(turn.toolCalls, childrenMap);
+        if (inferredStubs.length > 0) {
+          changed = true;
+          return { ...turn, subagentStubs: inferredStubs };
+        }
+        return turn;
       });
       return changed ? { ...seg, turns } : seg;
     };
@@ -694,7 +745,14 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     const next: Record<number, SegmentVM> = {};
     for (const [k, seg] of Object.entries(rawSegs)) next[Number(k)] = attachStubs(seg);
     return { ...positionedSpread, segments: next };
-  }, [outlineSubagentStubs, positionedSpread, sessionChildren.childDetailsBySessionId, sessionChildren.loading]);
+  }, [
+    outlineSubagentStubs,
+    positionedSpread,
+    sessionChildren.childDetailsBySessionId,
+    sessionChildren.hasMore,
+    sessionChildren.loading,
+    sessionChildren.settled,
+  ]);
 
   const directoryEmpty = seenEmptyDirectoryFor === sessionId || Boolean(
     directoryRevision
