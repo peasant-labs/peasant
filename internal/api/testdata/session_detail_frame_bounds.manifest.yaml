@@ -1,0 +1,3 @@
+requiredNames:
+  - large-retained-unknown-and-earlier-history-bounded
+  - oversize-frame-logs-member-sizes-without-values

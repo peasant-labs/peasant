@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -293,29 +294,89 @@ func (h *Hub) HandleUpgrade(w http.ResponseWriter, r *http.Request) {
 	slog.Info("ws: client disconnected", "remote", r.RemoteAddr)
 }
 
-// sessionDetailFrame serves the session_detail frame without turn content.
-// The released viewer reads the directory and segments, so this frame keeps
-// the session metadata, title, medians, revision, and navigation, and sends
-// turns as an empty list. Earlier-history sections remain available to the
-// viewer, and the durable read is not mutated. Attachment-bearing
-// native metadata is omitted for the same reason: the contract resolves those
-// records against the frame's turns, and a frame with no turns cannot name
-// the turn they attach to. A session-level record, whose attachment is
-// absent, stays.
+// sessionDetailFrame serves the session_detail frame without turn content or
+// retained-unknown records so the opening WebSocket frame stays within the
+// browser's 8 MiB limit. The released viewer reads the directory and segments,
+// and loads earlier-history turns on demand via GET /api/v1/sessions/{id}.
+// This frame keeps session metadata, title, medians, revision, navigation,
+// childSessions, earlierHistory sections in order with their state and empty
+// turns, and session-level native metadata. Attachment-bearing native metadata
+// and section-level nativeMetadata are omitted because they attach to turns
+// not present in the frame. If retainedUnknown had records, they are omitted
+// and diagnostics.partial is set to true; the durable read and export are not
+// mutated.
 func sessionDetailFrame(sub ChannelSubscription, detail *schema.SessionDetailReadPayload) ServerMessage {
 	if detail == nil {
 		return ServerMessage{Type: MsgSessionDetail}
 	}
-	if header := SessionDetailHeaderPayloadFromRead(detail); header != nil {
+	served := *detail
+	served.Turns = []schema.TurnDetail{}
+	served.NativeMetadata = sessionLevelNativeMetadata(detail.NativeMetadata)
+	// Keep section order and state with empty turns: route disclosure IDs use their index.
+	served.EarlierHistory = emptyEarlierHistoryTurns(detail.EarlierHistory)
+	if len(detail.RetainedUnknown) > 0 {
+		served.RetainedUnknown = nil
+		served.Diagnostics = &schema.InterpretationDiagnostics{Partial: true}
+	}
+	if header := SessionDetailHeaderPayloadFromRead(&served); header != nil {
 		if err := header.Validate(); err != nil {
 			slog.Error("session detail header projection is invalid; serving metadata with empty turns", "session_id", sub.ID, "err", err)
 		}
 	}
-	served := *detail
-	served.Turns = []schema.TurnDetail{}
-	served.NativeMetadata = sessionLevelNativeMetadata(detail.NativeMetadata)
-	// Keep section order and empty sections: route disclosure IDs use their index.
 	return ServerMessage{Type: MsgSessionDetail, Data: &served}
+}
+
+// emptyEarlierHistoryTurns copies earlier-history sections in order, keeping
+// their state while emptying turns and dropping section-level native metadata.
+func emptyEarlierHistoryTurns(sections []schema.EarlierHistorySection) []schema.EarlierHistorySection {
+	if len(sections) == 0 {
+		return nil
+	}
+	out := make([]schema.EarlierHistorySection, len(sections))
+	for i, sec := range sections {
+		out[i] = schema.EarlierHistorySection{
+			State: sec.State,
+			Turns: []schema.TurnDetail{},
+		}
+	}
+	return out
+}
+
+// warnIfOversizedSessionDetailFrame measures the encoded session_detail frame
+// and logs one structured warning if it still exceeds defaults.WebSocketFrameCapBytes.
+// Only top-level data member byte lengths and aggregate counts are logged;
+// never values, text, ids, or paths.
+func warnIfOversizedSessionDetailFrame(msg ServerMessage) {
+	encoded, err := json.Marshal(msg)
+	if err != nil || len(encoded) <= defaults.WebSocketFrameCapBytes {
+		return
+	}
+	memberBytes := map[string]int{}
+	if msg.Data != nil {
+		if dataRaw, err := json.Marshal(msg.Data); err == nil {
+			var members map[string]json.RawMessage
+			if err := json.Unmarshal(dataRaw, &members); err == nil {
+				for k, v := range members {
+					memberBytes[k] = len(v)
+				}
+			}
+		}
+	}
+	counts := map[string]int{}
+	if detail, ok := msg.Data.(*schema.SessionDetailReadPayload); ok && detail != nil {
+		counts["turns"] = len(detail.Turns)
+		counts["earlierHistory"] = len(detail.EarlierHistory)
+		counts["childSessions"] = len(detail.ChildSessions)
+		counts["relationships"] = len(detail.Relationships)
+		counts["nativeMetadata"] = len(detail.NativeMetadata)
+		counts["retainedUnknown"] = len(detail.RetainedUnknown)
+	}
+	slog.Warn("ws: session_detail frame exceeds browser limit",
+		"frame_bytes", len(encoded),
+		"limit_bytes", defaults.WebSocketFrameCapBytes,
+		"data_member_bytes", memberBytes,
+		"counts", counts,
+	)
 }
 
 // sessionLevelNativeMetadata keeps records that do not name a turn. An empty
@@ -384,11 +445,14 @@ func (h *Hub) sendSnapshots(ctx context.Context, conn *Conn, subs []ChannelSubsc
 			} else if len(refs) > 0 {
 				detail.ChildSessions = refs
 			}
-			// The frame that ships is metadata only: an empty turn list, no
-			// earlier-history sections, and session-level native metadata.
+			// The frame that ships is metadata only: an empty turn list,
+			// earlier-history sections with empty turns (loaded on demand),
+			// session-level native metadata, child sessions, and no
+			// retained-unknown records (marking diagnostics.partial when omitted).
 			// Turn content is the directory and segment reads. A header
 			// projection fault is logged and does not drop this frame.
 			msg = sessionDetailFrame(sub, detail)
+			warnIfOversizedSessionDetailFrame(msg)
 		case TopicKickstart:
 			// One session snapshot per live session id, never a map of sessions.
 			if source := h.kickstartSource(); source != nil {
