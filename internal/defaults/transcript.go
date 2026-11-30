@@ -61,6 +61,10 @@ const TranscriptWindowSpanMinimum = schema.TranscriptWindowSpanMinimum
 // Each boundary measures its own payload bytes; oversized entries remain whole.
 const TranscriptContinuationReadBytes int64 = 8 << 20
 
+// WebSocketFrameCapBytes mirrors the browser's 8 MiB raw WebSocket frame scan
+// limit in @peasant-labs/schema (parseServerMessageRaw).
+const WebSocketFrameCapBytes int = 8 << 20
+
 // SessionDetailDocumentCapBytes mirrors the wire contract's session_detail and
 // transcript document policy (schema sessionDetailRawPolicy and
 // transcriptRawPolicy, both unexported there). Peasant may not exceed it on any

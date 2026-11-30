@@ -1480,15 +1480,16 @@ func TestSessionDetailFrameDropsTurnAttachments(t *testing.T) {
 			t.Fatal("the attachment-bearing record survived on a frame with no turns")
 		}
 	}
-	if len(decoded.EarlierHistory) != 1 || len(decoded.EarlierHistory[0].Turns) != 1 || decoded.EarlierHistory[0].Turns[0].Content != "kept" {
-		t.Fatalf("earlier history = %+v, want retained turn", decoded.EarlierHistory)
+	if len(decoded.EarlierHistory) != 1 || decoded.EarlierHistory[0].State != schema.EarlierHistoryUncertainMigrated || len(decoded.EarlierHistory[0].Turns) != 0 {
+		t.Fatalf("earlier history = %+v, want 1 section with state %q and empty turns", decoded.EarlierHistory, schema.EarlierHistoryUncertainMigrated)
 	}
 	if len(read.Turns) != 1 || len(read.NativeMetadata) != 2 || len(read.EarlierHistory[0].Turns) != 1 {
 		t.Fatal("building the frame mutated the durable read")
 	}
 }
 
-// TestSessionDetailFrameRetainsEarlierHistory preserves populated sections.
+// TestSessionDetailFrameRetainsEarlierHistory preserves sections in order with
+// their state and empty turns while leaving the durable read unmutated.
 func TestSessionDetailFrameRetainsEarlierHistory(t *testing.T) {
 	t.Parallel()
 	read := &schema.SessionDetailReadPayload{SessionDetailPayload: schema.SessionDetailPayload{
@@ -1511,8 +1512,12 @@ func TestSessionDetailFrameRetainsEarlierHistory(t *testing.T) {
 	if len(decoded.Turns) != 0 {
 		t.Fatalf("frame turns = %d, want none", len(decoded.Turns))
 	}
-	if len(decoded.EarlierHistory) != 2 || len(decoded.EarlierHistory[0].Turns) != 0 || decoded.EarlierHistory[1].Turns[0].Content != "kept" {
-		t.Fatalf("earlier history = %+v, want both sections in original order", decoded.EarlierHistory)
+	if len(decoded.EarlierHistory) != 2 ||
+		decoded.EarlierHistory[0].State != schema.EarlierHistoryUncertainMigrated ||
+		decoded.EarlierHistory[1].State != schema.EarlierHistoryUncertainUnresolved ||
+		len(decoded.EarlierHistory[0].Turns) != 0 ||
+		len(decoded.EarlierHistory[1].Turns) != 0 {
+		t.Fatalf("earlier history = %+v, want both sections in original order with empty turns", decoded.EarlierHistory)
 	}
 	if len(read.EarlierHistory) != 2 || len(read.EarlierHistory[1].Turns) != 1 {
 		t.Fatal("building the frame mutated the durable earlier history")
