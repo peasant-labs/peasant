@@ -35,7 +35,6 @@ export function ProjectsRouter() {
 }
 
 function ProjectsRouterMounted() {
-  const [initialRead, setInitialRead] = useState<PositionedInitialRead | null>(null);
   const claimedSessionRef = useRef<string | null>(null);
   const pathname = usePathname();
   const router = useRouter();
@@ -46,6 +45,12 @@ function ProjectsRouterMounted() {
   const query = parseTranscriptRouteQuery(searchParams ?? '');
   const isViewer = route.kind === ProjectRouteKind.Canonical || route.kind === ProjectRouteKind.Legacy;
   const earlySessionId = isViewer && query ? route.sessionId : null;
+
+  const [initialRead, setInitialRead] = useState<PositionedInitialRead | null>(
+    () => (earlySessionId ? adoptPositionedBootRead(earlySessionId) : null),
+  );
+  const initialReadRef = useRef(initialRead);
+  initialReadRef.current = initialRead;
 
   const markPositionedMount = useCallback((sessionId: string) => {
     claimedSessionRef.current = sessionId;
@@ -58,6 +63,13 @@ function ProjectsRouterMounted() {
     if (!earlySessionId) {
       setInitialRead(null);
       return;
+    }
+    const existing = initialReadRef.current;
+    if (existing?.sessionId === earlySessionId) {
+      return () => {
+        existing.abort();
+        setInitialRead((current) => (current === existing ? null : current));
+      };
     }
     if (claimedSessionRef.current === earlySessionId) {
       setInitialRead(null);
