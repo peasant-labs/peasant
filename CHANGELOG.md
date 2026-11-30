@@ -6,6 +6,11 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.26.0] - 2026-11-30
+
+- record commits per repository directory and roll child commits up (#1202)
+- retry a Codex session whose parent rollout could not be read (#1274)
+
 ## [0.25.0] - 2026-11-29
 
 - raise the upgrade size limits to 512 MiB (#1220)
