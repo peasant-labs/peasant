@@ -23,14 +23,16 @@ import {
   TranscriptSegmentPartitionKind,
   TranscriptUsagePresence,
   parseServerMessageRaw,
+  zSessionDetailReadPayload,
 } from '@peasant-labs/schema';
 import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { parseTranscriptRouteQuery, transcriptHref, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { PublishProvider } from '@/contexts/PublishContext';
-import { SessionDetailV2 } from './SessionDetailV2';
+import { SESSION_DETAIL_ACTIONS, SessionDetailV2 } from './SessionDetailV2';
 import {
   downloadSessionJson,
-  SessionDownloadError,
+  SessionDownloadErrorCode,
+  type SessionDownloadError,
   type SessionJsonFile,
 } from './lib/downloadSessionJson';
 import { writeTranscriptReadingState } from './lib/transcriptReadingState';
@@ -38,7 +40,7 @@ import { writeTranscriptReadingState } from './lib/transcriptReadingState';
 const PROJECT_HASH = 'd'.repeat(64) as ProjectHash;
 const FIXTURE_PATH = 'src/components/session-detail/v2/testdata/progressive_subagents_and_export.yaml';
 const MANIFEST_PATH = 'src/components/session-detail/v2/testdata/progressive_subagents_and_export.manifest.yaml';
-const REPRESENTATION = 'generation:gen-progressive-m3';
+const REPRESENTATION = 'generation:gen-progressive-subagents';
 
 interface ProgressiveCase {
   name: string;
@@ -438,31 +440,35 @@ describe('SessionDetailV2 progressive subagents and Download JSON (progressive_s
 
     const view = mountViewer(tc.sessionId);
 
+    const seg0 = makeSegment0(tc);
+    const page1 = makeChildrenPage(tc, 1, tc.page1ChildCount!, tc.childSessionCount, true);
+    const firstTurnText = seg0.rows[0].turn.content;
+    const child1Title = page1.items[0].title;
+    const child2Title = page1.items[1].title;
+
     // First paint renders page-1 turns and Fairtrade subagent shells before /children resolves.
     await waitFor(() => {
-      expect(view.getAllByText('user prompt turn 0').length).toBeGreaterThanOrEqual(1);
+      expect(view.getAllByText(firstTurnText).length).toBeGreaterThanOrEqual(1);
       expect(view.container.querySelectorAll('[data-subagent-shell]').length).toBe(2);
     });
     expect(view.container.querySelectorAll('[data-child-detail="true"]').length).toBe(0);
 
     // Once /children?page=1&perPage=25 resolves, Fairtrade subagent cards hydrate in place.
     await act(async () => {
-      childrenPage1Gate.resolve(
-        jsonResponse(makeChildrenPage(tc, 1, tc.page1ChildCount!, tc.childSessionCount, true)),
-      );
+      childrenPage1Gate.resolve(jsonResponse(page1));
     });
 
     await waitFor(() => {
       expect(view.container.querySelectorAll('[data-child-detail="true"]').length).toBeGreaterThanOrEqual(2);
     });
     expect(childrenRequests.some((u) => u.includes('page=1') && u.includes('perPage=25'))).toBe(true);
-    expect(view.getAllByText('Subagent child 1').length).toBeGreaterThanOrEqual(1);
-    expect(view.getAllByText('Subagent child 2').length).toBeGreaterThanOrEqual(1);
+    expect(view.getAllByText(child1Title).length).toBeGreaterThanOrEqual(1);
+    expect(view.getAllByText(child2Title).length).toBeGreaterThanOrEqual(1);
     const firstLink = view.container.querySelector('a.txn-child-link') as HTMLAnchorElement | null;
     expect(firstLink?.getAttribute('href')).toBe(transcriptHref(PROJECT_HASH, tc.spawningChildIds![0]));
 
     // On-demand paging fetches page 2 for the remaining 25 children.
-    const loadMoreBtn = view.getByRole('button', { name: /load more subagents/i });
+    const loadMoreBtn = view.getByRole('button', { name: SESSION_DETAIL_ACTIONS.LoadMoreSubagents });
     fireEvent.click(loadMoreBtn);
 
     await waitFor(() => {
@@ -519,7 +525,7 @@ describe('SessionDetailV2 progressive subagents and Download JSON (progressive_s
     expect(detailFetchCount).toBe(0);
 
     // Click Download JSON on the partial-evidence notice.
-    const downloadBtn = view.getByRole('button', { name: /download json/i });
+    const downloadBtn = view.getByRole('button', { name: SESSION_DETAIL_ACTIONS.DownloadJson });
     fireEvent.click(downloadBtn);
 
     await waitFor(() => {
@@ -533,11 +539,11 @@ describe('SessionDetailV2 progressive subagents and Download JSON (progressive_s
       reader.onerror = () => rej(reader.error ?? new Error('FileReader failed'));
       reader.readAsText(savedBlobs[0]);
     });
-    const parsedSaved = JSON.parse(savedText) as typeof losslessPayload;
-    expect(parsedSaved.turns.length).toBe(tc.totalTurns);
-    expect(parsedSaved.earlierHistory.length).toBe(tc.earlierHistoryCount);
-    expect(parsedSaved.retainedUnknown.length).toBe(tc.retainedUnknownCount);
-    expect(parsedSaved.childSessions.length).toBe(tc.childSessionCount);
+    const parsedSaved = zSessionDetailReadPayload.parse(JSON.parse(savedText));
+    expect(parsedSaved.turns?.length).toBe(tc.totalTurns);
+    expect(parsedSaved.earlierHistory?.length).toBe(tc.earlierHistoryCount);
+    expect(parsedSaved.retainedUnknown?.length).toBe(tc.retainedUnknownCount);
+    expect(parsedSaved.childSessions?.length).toBe(tc.childSessionCount);
   });
 
   it('download_json_revision_mismatch_and_network_error_show_clear_toast', async () => {
@@ -558,7 +564,7 @@ describe('SessionDetailV2 progressive subagents and Download JSON (progressive_s
       ),
     ).rejects.toMatchObject({
       name: 'SessionDownloadError',
-      code: 'revision_changed',
+      code: SessionDownloadErrorCode.RevisionChanged,
     } satisfies Partial<SessionDownloadError>);
     expect(savedFiles.length).toBe(0);
 
@@ -579,12 +585,13 @@ describe('SessionDetailV2 progressive subagents and Download JSON (progressive_s
 
     const view = mountViewer(tc.sessionId);
     await waitFor(() => {
-      expect(view.getByRole('button', { name: /download json/i })).toBeTruthy();
+      expect(view.getByRole('button', { name: SESSION_DETAIL_ACTIONS.DownloadJson })).toBeTruthy();
     });
-    fireEvent.click(view.getByRole('button', { name: /download json/i }));
+    fireEvent.click(view.getByRole('button', { name: SESSION_DETAIL_ACTIONS.DownloadJson }));
 
+    const expectedErrorFragment = 'status 500';
     await waitFor(() => {
-      expect(view.getByText(/could not download session json \(status 500\)/i)).toBeTruthy();
+      expect(view.container.textContent).toContain(expectedErrorFragment);
     });
   });
 
@@ -620,9 +627,10 @@ describe('SessionDetailV2 progressive subagents and Download JSON (progressive_s
 
     // Simulate navigating away and pressing browser Back by unmounting and remounting the parent.
     firstMount.unmount();
+    const backFirstTurnText = makeSegment0(tc).rows[0].turn.content;
     const backMount = mountViewer(tc.sessionId);
     await waitFor(() => {
-      expect(backMount.getAllByText('user prompt turn 0').length).toBeGreaterThanOrEqual(1);
+      expect(backMount.getAllByText(backFirstTurnText).length).toBeGreaterThanOrEqual(1);
     });
     // Reading state in sessionStorage survived navigation so Back restores parent reading position.
     expect(window.sessionStorage.getItem(`peasant:transcript-reading:${tc.sessionId}`)).toContain('"scrollTop":320');

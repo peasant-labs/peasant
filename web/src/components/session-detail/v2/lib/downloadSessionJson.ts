@@ -11,11 +11,15 @@ export interface SessionDownloadEpoch {
   isCurrent(): boolean;
 }
 
+export const SessionDownloadErrorCode = Object.freeze({
+  HttpError: 'http_error',
+  NetworkError: 'network_error',
+  InvalidPayload: 'invalid_payload',
+  RevisionChanged: 'revision_changed',
+} as const);
+
 export type SessionDownloadErrorCode =
-  | 'http_error'
-  | 'network_error'
-  | 'invalid_payload'
-  | 'revision_changed';
+  (typeof SessionDownloadErrorCode)[keyof typeof SessionDownloadErrorCode];
 
 export class SessionDownloadError extends Error {
   readonly code: SessionDownloadErrorCode;
@@ -100,7 +104,7 @@ export async function downloadSessionJson(
       return { status: 'aborted' };
     }
     throw new SessionDownloadError(
-      'network_error',
+      SessionDownloadErrorCode.NetworkError,
       error instanceof Error && error.message
         ? `could not download session json: ${error.message}`
         : 'could not reach the local server to download session json; check that peasant web is running and try again.',
@@ -112,7 +116,7 @@ export async function downloadSessionJson(
       return { status: 'aborted' };
     }
     throw new SessionDownloadError(
-      'http_error',
+      SessionDownloadErrorCode.HttpError,
       `could not download session json (status ${response.status}); try again.`,
       response.status,
     );
@@ -126,7 +130,7 @@ export async function downloadSessionJson(
       return { status: 'aborted' };
     }
     throw new SessionDownloadError(
-      'network_error',
+      SessionDownloadErrorCode.NetworkError,
       error instanceof Error && error.message
         ? `could not read session json: ${error.message}`
         : 'interrupted while reading session json; try again.',
@@ -142,14 +146,14 @@ export async function downloadSessionJson(
     parsed = JSON.parse(text);
   } catch {
     throw new SessionDownloadError(
-      'invalid_payload',
+      SessionDownloadErrorCode.InvalidPayload,
       'the server returned unreadable session json; reload the page and try again.',
     );
   }
 
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw new SessionDownloadError(
-      'invalid_payload',
+      SessionDownloadErrorCode.InvalidPayload,
       'the server returned an unexpected session json shape; reload the page and try again.',
     );
   }
@@ -160,7 +164,7 @@ export async function downloadSessionJson(
   const expectedRevision = request.expectedRevision ?? '';
   if (expectedRevision !== '' && fetchedRevision !== '' && fetchedRevision !== expectedRevision) {
     throw new SessionDownloadError(
-      'revision_changed',
+      SessionDownloadErrorCode.RevisionChanged,
       'this session changed while downloading; reload the page and try again.',
     );
   }

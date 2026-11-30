@@ -79,6 +79,12 @@ import { MaskCategory } from '@/lib/feedback/types';
  */
 export const UNTITLED_SESSION_TITLE = 'Untitled session';
 
+/** Shared button/menu labels for progressive subagent paging and JSON download. */
+export const SESSION_DETAIL_ACTIONS = Object.freeze({
+  DownloadJson: 'download json',
+  LoadMoreSubagents: 'load more subagents',
+} as const);
+
 interface SessionDetailV2Props {
   sessionId: string;
   projectHash: ProjectHash;
@@ -325,7 +331,7 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery,
 
   const moreItems = useMemo<MenuItem[]>(() => [
     { label: 'copy link', icon: LinkIcon, onSelect: copyLink },
-    { label: 'download json', icon: Download, onSelect: downloadJson, disabled: downloadingJson },
+    { label: SESSION_DETAIL_ACTIONS.DownloadJson, icon: Download, onSelect: downloadJson, disabled: downloadingJson },
   ], [copyLink, downloadJson, downloadingJson]);
 
   const dropPublishRequest = useCallback(() => {
@@ -746,7 +752,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
             this session includes additional raw records not shown inline; use download json for the complete lossless file.
             {' '}
             <Button variant="secondary" size="sm" onClick={downloadJson} disabled={downloadingJson}>
-              download json
+              {SESSION_DETAIL_ACTIONS.DownloadJson}
             </Button>
           </FeedbackPanel>
         </div>
@@ -762,7 +768,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
             onClick={sessionChildren.loadMore}
             disabled={sessionChildren.loading}
           >
-            {sessionChildren.loading ? 'loading subagents…' : 'load more subagents'}
+            {sessionChildren.loading ? 'loading subagents…' : SESSION_DETAIL_ACTIONS.LoadMoreSubagents}
           </Button>
         </div>
       )}
@@ -983,7 +989,7 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
             this session includes additional raw records not shown inline; use download json for the complete lossless file.
             {' '}
             <Button variant="secondary" size="sm" onClick={downloadJson} disabled={downloadingJson}>
-              download json
+              {SESSION_DETAIL_ACTIONS.DownloadJson}
             </Button>
           </FeedbackPanel>
         </div>
