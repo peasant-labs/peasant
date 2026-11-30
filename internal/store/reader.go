@@ -292,11 +292,11 @@ ORDER BY s.start_ms ASC`
 )
 
 // sqlSessionDetailByID extends sqlAllSessions with extra columns for the detail
-// view. Columns 0-37 are the sqlAllSessions shape (scanned by scanSessionRow),
-// including column 33 s.indexed_at, columns 34-36 the thinking level and
-// column 37 the conversation turn count;
-// column 38 is h.git_remote (nullable, from the host_slugs JOIN on opaque_id);
-// column 39 is s.pushed_at (nullable); and column 40 is p.canonical_cwd (the
+// view. Columns 0-38 are the sqlAllSessions shape (scanned by scanSessionRow),
+// including column 33 s.indexed_at, columns 34-36 the thinking level,
+// column 37 the conversation turn count, and column 38 active_generation_id;
+// column 39 is h.git_remote (nullable, from the host_slugs JOIN on opaque_id);
+// column 40 is s.pushed_at (nullable); and column 41 is p.canonical_cwd (the
 // project working dir).
 var sqlSessionDetailByID = sqlSessionDetailByIDQuery(false)
 
@@ -1475,9 +1475,9 @@ func TruncateToRunes(s string, maxRunes int) string {
 // ---------------------------------------------------------------------------
 
 // scanSessionDetailRow reads a SessionDetailRow from the current statement.
-// Columns 0-37 are scanned by scanSessionRow (33 = s.indexed_at, 34-36 = the
-// thinking level, 37 = the conversation turn count); columns 38-40 are the
-// extra detail fields.
+// Columns 0-38 are scanned by scanSessionRow (33 = s.indexed_at, 34-36 = the
+// thinking level, 37 = the conversation turn count, 38 = active_generation_id);
+// columns 39-41 are the extra detail fields.
 func scanSessionDetailRow(stmt *sqlite.Stmt) SessionDetailRow {
 	row := SessionDetailRow{
 		SessionRow: scanSessionRow(stmt),
