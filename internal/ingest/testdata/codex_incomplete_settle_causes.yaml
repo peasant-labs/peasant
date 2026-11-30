@@ -1,18 +1,13 @@
 cases:
   - name: derivation-incomplete
     files:
-      sessions/2024/01/02/rollout-2024-01-02T00-00-00-20202020-2020-4020-8020-202020202020.jsonl: |
-        {"timestamp":"2024-01-02T00:00:00Z","type":"session_meta","payload":{"id":"20202020-2020-4020-8020-202020202020","history_mode":"paginated","history":[{"thread_id":"30303030-3030-4030-8030-303030303030","mode":"paginated","start":0,"end_exclusive":2}]}}
-        {"timestamp":"2024-01-02T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","id":"cycle-a","content":[{"type":"input_text","text":"cycle a"}]}}
-      sessions/2024/01/03/rollout-2024-01-03T00-00-00-30303030-3030-4030-8030-303030303030.jsonl: |
-        {"timestamp":"2024-01-03T00:00:00Z","type":"session_meta","payload":{"id":"30303030-3030-4030-8030-303030303030","history_mode":"paginated","history":[{"thread_id":"20202020-2020-4020-8020-202020202020","mode":"paginated","start":0,"end_exclusive":2}]}}
-        {"timestamp":"2024-01-03T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","id":"cycle-b","content":[{"type":"input_text","text":"cycle b"}]}}
-      sessions/2024/01/04/rollout-2024-01-04T00-00-00-40404040-4040-4040-8040-404040404040.jsonl: |
-        {"timestamp":"2024-01-04T00:00:00Z","type":"session_meta","payload":{"id":"40404040-4040-4040-8040-404040404040","history_mode":"paginated","history":[{"thread_id":"30303030-3030-4030-8030-303030303030","mode":"paginated","start":0,"end_exclusive":2}]}}
-        {"timestamp":"2024-01-04T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","id":"own1","content":[{"type":"input_text","text":"nested cycle own"}]}}
-    sessionFile: sessions/2024/01/04/rollout-2024-01-04T00-00-00-40404040-4040-4040-8040-404040404040.jsonl
+      sessions/2024/01/02/rollout-2024-01-02T00-00-00-40404040-4040-4040-8040-404040404040.jsonl: |
+        {"timestamp":"2024-01-02T00:00:00Z","type":"session_meta","payload":{"id":"40404040-4040-4040-8040-404040404040","history_mode":"paginated","subagent_history_start_ordinal":-1}}
+        {"timestamp":"2024-01-02T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","id":"own1","content":[{"type":"input_text","text":"negative copy boundary"}]}}
+    sessionFile: sessions/2024/01/02/rollout-2024-01-02T00-00-00-40404040-4040-4040-8040-404040404040.jsonl
     sessionID: 40404040-4040-4040-8040-404040404040
     expectedPolicy: retry_required
+    expectedDiagnostic: codex_copy_boundary_malformed
 
   - name: segment-read-failure
     files:
