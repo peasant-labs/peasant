@@ -36,14 +36,21 @@ const (
 	testStorageModeV2 testStorageMode = "v2"
 )
 
+type metadataOnlyChildSeed struct {
+	ID      string `yaml:"id"`
+	StartMs int64  `yaml:"start_ms"`
+}
+
 type metadataOnlyReadsCase struct {
-	Name                      string          `yaml:"name"`
-	Harness                   string          `yaml:"harness"`
-	Mode                      testStorageMode `yaml:"mode"`
-	EarlierState              string          `yaml:"earlier_state"`
-	EarlierTurns              int             `yaml:"earlier_turns"`
-	TurnCount                 int             `yaml:"turn_count"`
-	ChildCount                int             `yaml:"child_count"`
+	Name                      string                  `yaml:"name"`
+	Harness                   string                  `yaml:"harness"`
+	Mode                      testStorageMode         `yaml:"mode"`
+	EarlierState              string                  `yaml:"earlier_state"`
+	EarlierTurns              int                     `yaml:"earlier_turns"`
+	TurnCount                 int                     `yaml:"turn_count"`
+	ChildCount                int                     `yaml:"child_count"`
+	Children                  []metadataOnlyChildSeed `yaml:"children"`
+	WantChildOrder            []string                `yaml:"want_child_order"`
 	DiagnosticsPartial        bool            `yaml:"diagnostics_partial"`
 	CompactionAt              int             `yaml:"compaction_at"`
 	SubagentAt                int             `yaml:"subagent_at"`
@@ -141,8 +148,12 @@ func TestMetadataOnlyProgressiveReads(t *testing.T) {
 			if tc.DiagnosticsPartial && (header.Diagnostics == nil || !header.Diagnostics.Partial) {
 				t.Fatalf("expected header.Diagnostics.Partial == true, got %+v", header.Diagnostics)
 			}
-			if header.ChildSessionCount == nil || *header.ChildSessionCount != tc.ChildCount {
-				t.Fatalf("header.ChildSessionCount = %v, want %d", header.ChildSessionCount, tc.ChildCount)
+			wantChildCount := tc.ChildCount
+			if len(tc.Children) > 0 {
+				wantChildCount = len(tc.Children)
+			}
+			if header.ChildSessionCount == nil || *header.ChildSessionCount != wantChildCount {
+				t.Fatalf("header.ChildSessionCount = %v, want %d", header.ChildSessionCount, wantChildCount)
 			}
 
 			outline, err := s.ReadFirstPageTurnOutlines(ctx, sid, tc.OutlineLimit)
@@ -259,6 +270,25 @@ func TestMetadataOnlyProgressiveReads(t *testing.T) {
 			if tc.CheckPageOverflow {
 				if _, err := s.ListChildSessionsPage(ctx, sid, math.MaxInt/2, 25); err == nil {
 					t.Fatalf("ListChildSessionsPage(page=MaxInt/2) succeeded; expected overflow rejection error")
+				}
+			}
+
+			if len(tc.WantChildOrder) > 0 {
+				page, err := s.ListChildSessionsPage(ctx, sid, 1, 25)
+				if err != nil {
+					t.Fatalf("ListChildSessionsPage: %v", err)
+				}
+				if page.Total != len(tc.WantChildOrder) || page.HasMore || len(page.Items) != len(tc.WantChildOrder) {
+					t.Fatalf("ListChildSessionsPage = %+v, want %d items with HasMore=false", page, len(tc.WantChildOrder))
+				}
+				gotOrder := make([]string, len(page.Items))
+				for i, item := range page.Items {
+					gotOrder[i] = string(item.ID)
+				}
+				for i, wantID := range tc.WantChildOrder {
+					if gotOrder[i] != wantID {
+						t.Fatalf("child order = %v, want %v (mismatch at index %d: got %q, want %q)", gotOrder, tc.WantChildOrder, i, gotOrder[i], wantID)
+					}
 				}
 			}
 
@@ -781,13 +811,23 @@ VALUES(?, ?, 0, 0, ?, ?, ?)`, string(sid), i, len(text), h, []byte(text))
 		}
 	}
 
-	for i := 0; i < tc.ChildCount; i++ {
-		childID := fmt.Sprintf("agent-%06x", i+1)
-		exec(`INSERT INTO sessions(session_id, parent_id, project_hash, opaque_host_id, model_harness, model_id, start_ms, end_ms, ingested_ms, source_path, source_format, indexed_at)
+	if len(tc.Children) > 0 {
+		for _, child := range tc.Children {
+			exec(`INSERT INTO sessions(session_id, parent_id, project_hash, opaque_host_id, model_harness, model_id, start_ms, end_ms, ingested_ms, source_path, source_format, indexed_at)
 VALUES(?, ?, ?, 'host-1', ?, 'claude-opus-4-6', ?, ?, 1764000060000, '/tmp/child.jsonl', 'jsonl', 1764000060000)`,
-			childID, string(sid), projHash, tc.Harness, int64(1764000000000+i*100), int64(1764000030000+i*100))
-		exec(`INSERT INTO session_captured_stats(session_id, turn_count, conversation_turn_count, tool_call_count, tokens_in, tokens_out, duration_ms, source, updated_at_ms)
+				child.ID, string(sid), projHash, tc.Harness, child.StartMs, child.StartMs+30000)
+			exec(`INSERT INTO session_captured_stats(session_id, turn_count, conversation_turn_count, tool_call_count, tokens_in, tokens_out, duration_ms, source, updated_at_ms)
+VALUES(?, 4, 4, 0, 10, 10, 30000, 'derived', 1764000060000)`, child.ID)
+		}
+	} else {
+		for i := 0; i < tc.ChildCount; i++ {
+			childID := fmt.Sprintf("agent-%06x", i+1)
+			exec(`INSERT INTO sessions(session_id, parent_id, project_hash, opaque_host_id, model_harness, model_id, start_ms, end_ms, ingested_ms, source_path, source_format, indexed_at)
+VALUES(?, ?, ?, 'host-1', ?, 'claude-opus-4-6', ?, ?, 1764000060000, '/tmp/child.jsonl', 'jsonl', 1764000060000)`,
+				childID, string(sid), projHash, tc.Harness, int64(1764000000000+i*100), int64(1764000030000+i*100))
+			exec(`INSERT INTO session_captured_stats(session_id, turn_count, conversation_turn_count, tool_call_count, tokens_in, tokens_out, duration_ms, source, updated_at_ms)
 VALUES(?, 4, 4, 0, 10, 10, 30000, 'derived', 1764000060000)`, childID)
+		}
 	}
 	return seededMain
 }
