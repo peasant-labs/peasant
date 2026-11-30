@@ -76,6 +76,7 @@ func loadContentEnospcMigrationCases(t *testing.T) []contentEnospcMigrationCase 
 // real SQLITE_FULL at each migration step leaves the old state intact
 // with orphans flagged, and the error carries the actionable parts.
 func TestContentMigrationENOSPC(t *testing.T) {
+	t.Parallel()
 	for _, c := range loadContentEnospcMigrationCases(t) {
 		if c.Owner == "harvest" {
 			// The loader validates its route; TestContentHarvestENOSPC executes it.

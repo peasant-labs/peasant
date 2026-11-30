@@ -9,7 +9,6 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
-	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitemigration"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"gopkg.in/yaml.v3"
 )
@@ -46,15 +45,9 @@ func TestMigrationV51UpgradesLegacyWithoutInventingMetadata(t *testing.T) {
 	}
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "legacy.db")
-	conn, err := sqlite.OpenConn(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, path, 50, false, true)
+	var err error
 	if err = preparePragmas(conn); err != nil {
-		t.Fatal(err)
-	}
-	frozen := sqlitemigration.Schema{Migrations: dbSchema.Migrations[:50], MigrationOptions: dbSchema.MigrationOptions[:50]}
-	if err = sqlitemigration.Migrate(ctx, conn, frozen); err != nil {
 		t.Fatal(err)
 	}
 	if err = sqlitex.ExecuteScript(conn, fixture.LegacySeed, nil); err != nil {

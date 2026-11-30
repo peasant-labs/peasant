@@ -156,6 +156,7 @@ observe_full_read_manifest(preview_is_full) AS preview_is_full, chunk_count FROM
 }
 
 func TestFullReaderBudgetAndLinearVerification(t *testing.T) {
+	t.Parallel()
 	for _, f := range loadFullReadFixtures(t, fullReadBudgetYAML).Cases {
 		t.Run(f.Name, func(t *testing.T) {
 			s, id, want, _ := seedFullRead(t, f.Entries, f.Bytes)

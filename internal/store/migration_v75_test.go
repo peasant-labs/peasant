@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
-	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitemigration"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 )
 
@@ -16,13 +15,7 @@ import (
 func TestMigrationV75AdmitsImageAttachments(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "v74.db")
-	conn, err := sqlite.OpenConn(path, sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := sqlitemigration.Migrate(t.Context(), conn, frozenSchema(74)); err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, path, 74, false, true)
 	if err := sqlitex.ExecuteScript(conn, `
 INSERT INTO host_slugs(opaque_id, host_slug) VALUES('image-host', 'image-host');
 INSERT INTO projects(project_hash) VALUES('image-project');

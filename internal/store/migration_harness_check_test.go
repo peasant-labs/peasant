@@ -148,18 +148,12 @@ INSERT OR IGNORE INTO projects(project_hash,canonical_cwd) VALUES('check-project
 // migrations to it.
 func openFrozenConn(t *testing.T, name string, n int) *sqlite.Conn {
 	t.Helper()
-	conn, err := sqlite.OpenConn(filepath.Join(t.TempDir(), name), sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatalf("open %s: %v", name, err)
-	}
+	conn := openCachedSchemaConn(t, filepath.Join(t.TempDir(), name), n, false, true)
 	t.Cleanup(func() {
 		if err := conn.Close(); err != nil {
 			t.Errorf("close %s: %v", name, err)
 		}
 	})
-	if err := migrateFrozenSchema(t, conn, n); err != nil {
-		t.Fatalf("migrate %s to schema %d: %v", name, n, err)
-	}
 	return conn
 }
 

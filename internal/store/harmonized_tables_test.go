@@ -10,7 +10,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
-	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitemigration"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"gopkg.in/yaml.v3"
 )
@@ -96,14 +95,8 @@ type harmonizedProbeDB struct {
 
 func openHarmonizedProbeDB(t *testing.T) *harmonizedProbeDB {
 	t.Helper()
-	conn, err := sqlite.OpenConn(filepath.Join(t.TempDir(), "harmonized-tables.db"), sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, filepath.Join(t.TempDir(), "harmonized-tables.db"), len(dbSchema.Migrations), false, true)
 	t.Cleanup(func() { _ = conn.Close() })
-	if err := sqlitemigration.Migrate(t.Context(), conn, dbSchema); err != nil {
-		t.Fatalf("migrate to head: %v", err)
-	}
 	db := &harmonizedProbeDB{conn: conn, session: "s-tables"}
 	execHarmonized(t, conn, `
 INSERT INTO host_slugs(opaque_id, host_slug) VALUES('tables-host','tables-host');

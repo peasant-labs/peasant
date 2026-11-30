@@ -108,19 +108,8 @@ func TestMigrationV67CheckMatrix(t *testing.T) {
 	t.Parallel()
 	fixture := loadV67Fixture(t)
 	ctx := t.Context()
-	conn, err := sqlite.OpenConn(filepath.Join(t.TempDir(), "v67.db"), sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, filepath.Join(t.TempDir(), "v67.db"), 66, false, true)
 	defer conn.Close()
-
-	predecessor := sqlitemigration.Schema{
-		Migrations:       dbSchema.Migrations[:66],
-		MigrationOptions: dbSchema.MigrationOptions[:66],
-	}
-	if err := sqlitemigration.Migrate(ctx, conn, predecessor); err != nil {
-		t.Fatalf("migrate to V66: %v", err)
-	}
 	if err := sqlitex.ExecuteScript(conn, `
 INSERT INTO host_slugs(opaque_id, host_slug) VALUES('h','h');
 INSERT INTO projects(project_hash, canonical_cwd) VALUES('p','/synthetic/v67');

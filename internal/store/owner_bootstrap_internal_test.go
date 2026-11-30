@@ -17,17 +17,7 @@ func TestOwnerCreatedAfterUpgradeFromV81(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "v81.db")
-	conn, err := sqlite.OpenConn(path, sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := migrateFrozenSchema(t, conn, 81); err != nil {
-		_ = conn.Close()
-		t.Fatal(err)
-	}
-	if err := conn.Close(); err != nil {
-		t.Fatal(err)
-	}
+	writeCachedSchemaDB(t, path, 81, false)
 	if _, err := os.Stat(LocalOwnerFilePath(path)); !os.IsNotExist(err) {
 		t.Fatalf("the V81 store already has an owner file: %v", err)
 	}

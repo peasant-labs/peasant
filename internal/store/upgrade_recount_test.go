@@ -32,6 +32,10 @@ func buildRecountOwedStore(t *testing.T, fixture turnCountRecountFixture, versio
 	}
 	// WAL mode, like every store peasant writes, so a refused Open has no
 	// journal mode to switch and can leave the file byte for byte.
+	if err := sqlitex.ExecuteTransient(conn, "PRAGMA synchronous = OFF", nil); err != nil {
+		_ = conn.Close()
+		t.Fatal(err)
+	}
 	if err := sqlitex.ExecuteTransient(conn, "PRAGMA journal_mode = WAL", nil); err != nil {
 		_ = conn.Close()
 		t.Fatal(err)

@@ -20,7 +20,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/filelock"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
-	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitemigration"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"gopkg.in/yaml.v3"
 )
@@ -104,21 +103,12 @@ func LoadStoreUpgradeFixtures() ([]storeUpgradeCase, error) {
 // file is checkpointed and has no sidecar.
 func buildBehindStore(t *testing.T, path string, from int, seed func(*sqlite.Conn)) {
 	t.Helper()
-	conn, err := sqlite.OpenConn(path, sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
+	if seed == nil {
+		writeCachedSchemaDB(t, path, from, true)
+		return
 	}
-	if err := sqlitex.ExecuteTransient(conn, "PRAGMA journal_mode = WAL", nil); err != nil {
-		_ = conn.Close()
-		t.Fatal(err)
-	}
-	if err := sqlitemigration.Migrate(t.Context(), conn, frozenSchema(from)); err != nil {
-		_ = conn.Close()
-		t.Fatal(err)
-	}
-	if seed != nil {
-		seed(conn)
-	}
+	conn := openCachedSchemaConn(t, path, from, true, true)
+	seed(conn)
 	if err := conn.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -189,13 +179,34 @@ func TestStoreUpgrade(t *testing.T) {
 		"recount-in-order":         runUpgradeRecountInOrderCase,
 		"recount-done-in-order":    runUpgradeRecountDoneInOrderCase,
 	}
+	// Subtests whose drivers inspect or stub package-level state
+	// (migrateFreeBytes, baselineApplicationTotal) or rely on wall-clock lock
+	// contention timing (run-lock) run sequentially before any parallel subtest
+	// starts. Every other case owns an isolated t.TempDir() database and runs
+	// in parallel with its siblings while TestStoreUpgrade itself stays
+	// sequential relative to other top-level tests.
+	sequentialKinds := map[string]bool{
+		"fresh":                true,
+		"run-lock":             true,
+		"disk-insufficient":    true,
+		"disk-unknown":         true,
+		"disk-session-keys":    true,
+		"disk-index-inventory": true,
+		"disk-basis-fallback":  true,
+	}
 	for _, c := range cases {
 		c := c
 		driver, ok := drivers[c.Kind]
 		if !ok {
 			t.Fatalf("store_upgrade.yaml: case %q has kind %q with no driver", c.Name, c.Kind)
 		}
-		t.Run(c.Name, func(t *testing.T) { driver(t, c) })
+		parallel := !sequentialKinds[c.Kind]
+		t.Run(c.Name, func(t *testing.T) {
+			if parallel {
+				t.Parallel()
+			}
+			driver(t, c)
+		})
 	}
 }
 

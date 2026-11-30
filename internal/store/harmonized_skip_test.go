@@ -170,6 +170,7 @@ func countSessionGenerations(t *testing.T, s *Store, sid schema.SessionID) int {
 // bookkeeping, read-invisible provenance advances without a new
 // generation, and every visible change writes.
 func TestHarmonizedSkip(t *testing.T) {
+	t.Parallel()
 	sid, err := schema.NewSessionID("d4d4d4d4-d4d4-44d4-84d4-d4d4d4d4d4d4")
 	if err != nil {
 		t.Fatal(err)

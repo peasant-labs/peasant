@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitemigration"
 	"gopkg.in/yaml.v3"
 )
@@ -131,19 +130,8 @@ func runContentMigrationStatsCase(t *testing.T, c v62StatsCase) {
 	t.Helper()
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "content-migration.db")
-	conn, err := sqlite.OpenConn(dbPath, sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, dbPath, 61, false, true)
 	defer conn.Close()
-
-	predecessor := sqlitemigration.Schema{
-		Migrations:       dbSchema.Migrations[:61],
-		MigrationOptions: dbSchema.MigrationOptions[:61],
-	}
-	if err := sqlitemigration.Migrate(ctx, conn, predecessor); err != nil {
-		t.Fatalf("migrate to V61: %v", err)
-	}
 
 	seed := v62Fixtures{StatsCases: []v62StatsCase{c}}
 	seedV62Predecessor(t, conn, seed)

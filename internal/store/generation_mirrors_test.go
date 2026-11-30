@@ -115,6 +115,7 @@ func buildMirrorGeneration(t *testing.T, sid schema.SessionID, genID, text strin
 // typed fixture, and an unknown case fails rather than doing nothing, so
 // deleting a runner branch cannot leave the manifest guard green.
 func TestGenerationMirrors(t *testing.T) {
+	t.Parallel()
 	fixture := loadMirrorsFixture(t)
 	id, err := schema.NewSessionID(fixture.Session.ID)
 	if err != nil {

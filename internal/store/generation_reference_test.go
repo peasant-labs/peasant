@@ -282,6 +282,7 @@ func referenceStoreState(t *testing.T, db *store.Store, sid schema.SessionID) []
 }
 
 func TestGenerationReference(t *testing.T) {
+	t.Parallel()
 	fixture := loadGenerationReferenceFixture(t)
 	for _, c := range fixture.Cases {
 		t.Run(c.Name, func(t *testing.T) {
@@ -702,6 +703,7 @@ func assertReferenceRefusal(t *testing.T, err error, reason ingest.ReferenceRefu
 }
 
 func TestGenerationReferenceRefusals(t *testing.T) {
+	t.Parallel()
 	fixture := loadGenerationReferenceFixture(t)
 	for _, c := range loadGenerationReferenceRefusals(t) {
 		t.Run(c.Name, func(t *testing.T) {

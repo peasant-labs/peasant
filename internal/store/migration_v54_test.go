@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
-	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitemigration"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"gopkg.in/yaml.v3"
 )
@@ -63,15 +62,8 @@ func TestMigrationV54PreservesIndexProducerHistory(t *testing.T) {
 	t.Parallel()
 	cases := loadIndexFormatMigrationFixtures(t)
 	path := filepath.Join(t.TempDir(), "legacy.db")
-	conn, err := sqlite.OpenConn(path, sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, path, 53, false, true)
 	defer conn.Close()
-	frozen := sqlitemigration.Schema{Migrations: dbSchema.Migrations[:53], MigrationOptions: dbSchema.MigrationOptions[:53]}
-	if err := sqlitemigration.Migrate(t.Context(), conn, frozen); err != nil {
-		t.Fatal(err)
-	}
 	if err := sqlitex.ExecuteScript(conn, `
 INSERT INTO projects (project_hash) VALUES ('format-project');
 INSERT INTO host_slugs (opaque_id, host_slug) VALUES ('format-host', 'fixture-host');

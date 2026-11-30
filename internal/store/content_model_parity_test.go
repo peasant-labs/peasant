@@ -42,6 +42,7 @@ func TestContentModelParityFixtureManifest(t *testing.T) {
 // turn). Exact equality on the whole payload remains; only the count fields
 // moved.
 func TestContentModelParity(t *testing.T) {
+	t.Parallel()
 	for _, c := range LoadContentModelParityFixtures(t) {
 		t.Run(c.Name, func(t *testing.T) {
 			raw, err := contentParityFixtures.ReadFile("testdata/content_model_parity_goldens/" + c.Name + ".json")

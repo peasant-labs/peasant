@@ -13,7 +13,6 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
-	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitemigration"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"gopkg.in/yaml.v3"
 )
@@ -190,13 +189,7 @@ func TestMigrationV74BackfillsConversationTurnCounts(t *testing.T) {
 	t.Parallel()
 	fixture := loadConversationTurnCountMigrationFixture(t)
 	path := filepath.Join(t.TempDir(), "upgrade.db")
-	conn, err := sqlite.OpenConn(path, sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := sqlitemigration.Migrate(t.Context(), conn, frozenSchema(73)); err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, path, 73, false, true)
 	seedConversationTurnCountSessions(t, conn, fixture)
 	if err := conn.Close(); err != nil {
 		t.Fatal(err)

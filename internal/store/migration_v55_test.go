@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
-	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitemigration"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"gopkg.in/yaml.v3"
 )
@@ -44,15 +43,8 @@ func TestMigrationV55DoesNotInventRetainedEvidence(t *testing.T) {
 	}
 	seen := make(map[string]bool)
 	path := filepath.Join(t.TempDir(), "legacy.db")
-	conn, err := sqlite.OpenConn(path, sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, path, 54, false, true)
 	defer conn.Close()
-	frozen := sqlitemigration.Schema{Migrations: dbSchema.Migrations[:54], MigrationOptions: dbSchema.MigrationOptions[:54]}
-	if err := sqlitemigration.Migrate(t.Context(), conn, frozen); err != nil {
-		t.Fatal(err)
-	}
 	if err := sqlitex.ExecuteScript(conn, `INSERT INTO projects (project_hash) VALUES ('artifact-project');
 INSERT INTO host_slugs (opaque_id, host_slug) VALUES ('artifact-host', 'fixture-host');`, nil); err != nil {
 		t.Fatal(err)

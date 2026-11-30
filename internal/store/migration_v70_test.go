@@ -163,14 +163,8 @@ const schemaSlotBeforeV70 = 69
 // holds.
 func openPredecessorConn(t *testing.T) *sqlite.Conn {
 	t.Helper()
-	conn, err := sqlite.OpenConn(filepath.Join(t.TempDir(), "v70.db"), sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatalf("open predecessor database: %v", err)
-	}
+	conn := openCachedSchemaConn(t, filepath.Join(t.TempDir(), "v70.db"), schemaSlotBeforeV70, false, true)
 	t.Cleanup(func() { _ = conn.Close() })
-	if err := sqlitemigration.Migrate(context.Background(), conn, frozenSchema(schemaSlotBeforeV70)); err != nil {
-		t.Fatalf("migrate predecessor schema: %v", err)
-	}
 	return conn
 }
 
