@@ -508,6 +508,17 @@ func (s *Store) ReadFirstPageTurnOutlines(ctx context.Context, id ingest.Session
 		return schema.TranscriptPageOutline{}, err
 	}
 
+	var harness schema.Harness
+	if err := sqlitex.ExecuteTransient(conn, `SELECT model_harness FROM sessions WHERE session_id = ?`, &sqlitex.ExecOptions{
+		Args: []any{string(id)},
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			harness = schema.Harness(stmt.ColumnText(0))
+			return nil
+		},
+	}); err != nil {
+		return schema.TranscriptPageOutline{}, fmt.Errorf("store: read session harness for outline %s: %w", id, err)
+	}
+
 	activeGen, harmonized, err := harmonizedActiveOnConn(conn, schema.SessionID(id))
 	if err != nil {
 		return schema.TranscriptPageOutline{}, err
@@ -550,7 +561,7 @@ func (s *Store) ReadFirstPageTurnOutlines(ctx context.Context, id ingest.Session
 	batchSize := max((limit+1)*4, 128)
 	rows := make([]schema.TurnOutlineRow, 0, limit)
 	hasMore := false
-	taskNum, subNum := 0, 0
+	var numberState ingest.PartitionNumberState
 
 	for _, partID := range partitionOrder {
 		if len(rows) >= limit && hasMore {
@@ -576,13 +587,13 @@ func (s *Store) ReadFirstPageTurnOutlines(ctx context.Context, id ingest.Session
 			afterEntryIndex = batch[len(batch)-1].entry.EntryIndex
 
 			// Snapshot numbering state while probing whether we have enough folded rows.
-			probeTask, probeSub := taskNum, subNum
-			folded = foldStructuralPartition(raw, facts, hasMigratedPrefix && partID == 0, &probeTask, &probeSub, len(rows))
+			probeState := numberState
+			folded = foldStructuralPartition(raw, facts, harness, hasMigratedPrefix && partID == 0, &probeState, len(rows))
 			if len(rows)+len(folded) >= limit+2 {
 				break
 			}
 		}
-		folded = foldStructuralPartition(raw, facts, hasMigratedPrefix && partID == 0, &taskNum, &subNum, len(rows))
+		folded = foldStructuralPartition(raw, facts, harness, hasMigratedPrefix && partID == 0, &numberState, len(rows))
 		for i := range folded {
 			if len(rows) == limit {
 				hasMore = true
@@ -661,14 +672,14 @@ func (s *Store) ReadPartitionCutMetadata(ctx context.Context, id ingest.SessionI
 		// Build ONE main timeline: uncertain_migrated prefix + partition 0.
 		hasMigrated := len(migratedIDs) > 0
 		partitionOrder := append(append([]int(nil), migratedIDs...), 0)
-		taskNum, subNum := 0, 0
+		var numberState ingest.PartitionNumberState
 		mainRows := make([]PartitionCutRow, 0)
 		for _, pid := range partitionOrder {
 			partEntries, err := readAllStructuralEntriesOnConn(conn, schema.SessionID(id), activeGen, true, pid)
 			if err != nil {
 				return PartitionCutMetadata{}, err
 			}
-			folded := foldStructuralPartition(partEntries, facts, hasMigrated && pid == 0, &taskNum, &subNum, len(mainRows))
+			folded := foldStructuralPartition(partEntries, facts, meta.Harness, hasMigrated && pid == 0, &numberState, len(mainRows))
 			for _, f := range folded {
 				mainRows = append(mainRows, foldedTurnToCutRow(f))
 			}
@@ -681,8 +692,8 @@ func (s *Store) ReadPartitionCutMetadata(ctx context.Context, id ingest.SessionI
 			if err != nil {
 				return PartitionCutMetadata{}, err
 			}
-			histTask, histSub := 0, 0
-			folded := foldStructuralPartition(histEntries, facts, false, &histTask, &histSub, 0)
+			var histNumbers ingest.PartitionNumberState
+			folded := foldStructuralPartition(histEntries, facts, meta.Harness, false, &histNumbers, 0)
 			histRows := make([]PartitionCutRow, len(folded))
 			for i, f := range folded {
 				histRows[i] = foldedTurnToCutRow(f)
@@ -702,8 +713,8 @@ func (s *Store) ReadPartitionCutMetadata(ctx context.Context, id ingest.SessionI
 	if err != nil {
 		return PartitionCutMetadata{}, err
 	}
-	taskNum, subNum := 0, 0
-	folded := foldStructuralPartition(v1Entries, facts, false, &taskNum, &subNum, 0)
+	var numberState ingest.PartitionNumberState
+	folded := foldStructuralPartition(v1Entries, facts, meta.Harness, false, &numberState, 0)
 	mainRows := make([]PartitionCutRow, len(folded))
 	for i, f := range folded {
 		mainRows[i] = foldedTurnToCutRow(f)
@@ -1015,13 +1026,15 @@ ORDER BY e.entry_index`
 
 // foldStructuralPartition folds one partition's structural entries through
 // ingest.EntriesToTurnsWithImages — the exact same fold rule as full
-// transcript projection — and assigns continuous positions, display numbers,
+// transcript projection — and assigns continuous positions, display numbers
+// from the shared schema.CookTranscriptRows rule (ingest.PartitionNumberState),
 // entry spans, and zero-blob byte lengths.
 func foldStructuralPartition(
 	raw []structuralEntryRow,
 	facts map[string]ingest.ImageFacts,
+	harness schema.Harness,
 	markResumeBoundary bool,
-	taskNum, subNum *int,
+	numberState *ingest.PartitionNumberState,
 	basePos int,
 ) []foldedStructuralTurn {
 	if len(raw) == 0 {
@@ -1039,18 +1052,16 @@ func foldStructuralPartition(
 		return nil
 	}
 
+	displayNumbers, hasNumbers := numberState.NextSegment(turns, harness)
+
 	keptPosByEntryIndex := make(map[int]int, len(turns))
 	folded := make([]foldedStructuralTurn, len(turns))
 	for i, turn := range turns {
 		r := rawByEntryIndex[turn.Index]
 		pos := basePos + i
-		hasProse := strings.TrimSpace(turn.Content) != ""
-		startsTask := turn.Role == schema.RoleUser && turn.Depth == 0 && hasProse
-		if pos == 0 || startsTask {
-			*taskNum++
-			*subNum = 0
-		} else {
-			*subNum++
+		displayNum := ""
+		if hasNumbers && i < len(displayNumbers) {
+			displayNum = displayNumbers[i]
 		}
 		ft := foldedStructuralTurn{
 			partitionID:     r.partitionID,
@@ -1059,7 +1070,7 @@ func foldStructuralPartition(
 			lastEntryIndex:  turn.Index,
 			entryCount:      1,
 			byteLength:      r.byteLength,
-			displayNumber:   ingest.FormatDisplayNumber(*taskNum, *subNum),
+			displayNumber:   displayNum,
 			turn:            turn,
 			entry:           r.entry,
 		}
