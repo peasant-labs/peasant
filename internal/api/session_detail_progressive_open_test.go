@@ -307,6 +307,20 @@ func runSessionDetailProgressiveOpenCase(t *testing.T, tc sessionDetailProgressi
 	if len(httpDetail.RetainedUnknown) != tc.RetainedCount {
 		t.Fatalf("lossless detail retainedUnknown = %d, want %d", len(httpDetail.RetainedUnknown), tc.RetainedCount)
 	}
+	if tc.RetainedCount > 0 {
+		type retainedPayload struct {
+			Idx  int    `json:"idx"`
+			Blob string `json:"blob"`
+		}
+		wantRetained0, err := json.Marshal(retainedPayload{Idx: 0, Blob: strings.Repeat("x", tc.RetainedPayloadBytes)})
+		if err != nil {
+			t.Fatalf("marshal expected retainedUnknown[0] payload: %v", err)
+		}
+		if httpDetail.RetainedUnknown[0].Payload != string(wantRetained0) {
+			t.Fatalf("lossless detail retainedUnknown[0].payload mismatch: got %d bytes, want %d bytes",
+				len(httpDetail.RetainedUnknown[0].Payload), len(wantRetained0))
+		}
+	}
 	if len(httpDetail.ChildSessions) != tc.ChildSessionCount {
 		t.Fatalf("lossless detail childSessions = %d, want %d", len(httpDetail.ChildSessions), tc.ChildSessionCount)
 	}
@@ -333,6 +347,12 @@ func runSessionDetailProgressiveOpenCase(t *testing.T, tc sessionDetailProgressi
 
 	if len(httpDetail.Turns) != 2 {
 		t.Fatalf("lossless detail turns = %d, want 2", len(httpDetail.Turns))
+	}
+	if httpDetail.Turns[0].Content != "open the large session progressively" {
+		t.Fatalf("lossless detail turns[0].content = %q, want %q", httpDetail.Turns[0].Content, "open the large session progressively")
+	}
+	if httpDetail.Turns[1].Content != "ready" {
+		t.Fatalf("lossless detail turns[1].content = %q, want %q", httpDetail.Turns[1].Content, "ready")
 	}
 
 	// 4. Progressive v=2 outline + segment 0 endpoints succeed on the same session.
