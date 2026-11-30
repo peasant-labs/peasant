@@ -113,7 +113,6 @@ rules:
     web/src/components/session-detail/v2/SessionDetailV2.qualityMedianBridge.test.tsx: 2
     web/src/components/session-detail/v2/SessionDetailV2.realViewer.test.tsx: 4
     web/src/components/session-detail/v2/SessionDetailV2.schemaContract.test.tsx: 12
-    web/src/components/session-detail/v2/SessionDetailV2.segments.test.tsx: 8
     web/src/components/session-detail/v2/SessionDetailV2.sessionExtras.test.tsx: 7
     web/src/components/session-detail/v2/SessionDetailV2.strike.test.tsx: 1
     web/src/components/session-detail/v2/SessionDetailV2.test.tsx: 12
@@ -217,7 +216,6 @@ rules:
     web/src/components/session-detail/v2/SessionDetailV2.lineage.test.tsx: 3
     web/src/components/session-detail/v2/SessionDetailV2.notIndexed.test.tsx: 2
     web/src/components/session-detail/v2/SessionDetailV2.realViewer.test.tsx: 11
-    web/src/components/session-detail/v2/SessionDetailV2.segments.test.tsx: 20
     web/src/components/session-detail/v2/SessionDetailV2.sessionExtras.test.tsx: 8
     web/src/components/session-detail/v2/SessionDetailV2.strike.test.tsx: 2
     web/src/components/session-detail/v2/SessionDetailV2.test.tsx: 19
@@ -296,7 +294,6 @@ rules:
     web/src/components/session-detail/v2/SessionDetailV2.qualityMedianBridge.test.tsx: 2
     web/src/components/session-detail/v2/SessionDetailV2.realViewer.test.tsx: 4
     web/src/components/session-detail/v2/SessionDetailV2.schemaContract.test.tsx: 2
-    web/src/components/session-detail/v2/SessionDetailV2.segments.test.tsx: 8
     web/src/components/session-detail/v2/SessionDetailV2.sessionExtras.test.tsx: 1
     web/src/components/session-detail/v2/SessionDetailV2.test.tsx: 2
     web/src/components/session-detail/v2/lib/scopeTurns.test.ts: 2
@@ -389,10 +386,7 @@ rules:
     web/src/components/dev/DevAnnotateOverlay.test.tsx: 1
     web/src/components/dev/DevAnnotateOverlay.tsx: 1
     web/src/components/session-detail/v2/SessionDetailV2.realViewer.test.tsx: 1
-    web/src/components/session-detail/v2/SessionDetailV2.segments.test.tsx: 2
     web/src/components/session-detail/v2/SessionDetailV2.tsx: 1
-    web/src/components/session-detail/v2/lib/transcriptSegments.ts: 3
-    web/src/components/session-detail/v2/lib/useEarlierHistory.ts: 1
     web/src/components/session-detail/v2/publish/manualPublishWithoutPreference.test.tsx: 2
     web/src/components/sessions/GroupedLocalSessions.test.tsx: 8
     web/src/components/sessions/GroupedSessionsSection.test.tsx: 11
@@ -1226,7 +1220,6 @@ rules:
     web/src/app/share/ShareWizardClient.mounted.test.tsx: 1
     web/src/app/share/publishPopupStates.mounted.test.tsx: 1
     web/src/components/session-detail/v2/SessionDetailV2.notIndexed.test.tsx: 1
-    web/src/components/session-detail/v2/SessionDetailV2.segments.test.tsx: 4
     web/src/contexts/ServerCapabilitiesContext.test.tsx: 2
     web/src/contexts/WebSocketContext.tsx: 1
     web/src/lib/api/annotations.ts: 1
@@ -1278,7 +1271,6 @@ rules:
     web/src/components/session-detail/v2/SessionDetailV2.faultPlacement.test.tsx: 8
     web/src/components/session-detail/v2/SessionDetailV2.notIndexed.test.tsx: 2
     web/src/components/session-detail/v2/SessionDetailV2.schemaContract.test.tsx: 1
-    web/src/components/session-detail/v2/SessionDetailV2.segments.test.tsx: 2
     web/src/components/session-detail/v2/SessionDetailV2.test.tsx: 9
     web/src/contexts/__tests__/WebSocketContext.test.tsx: 67
     web/src/hooks/useTheme.test.tsx: 7

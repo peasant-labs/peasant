@@ -12,8 +12,8 @@ importers:
         specifier: 0.7.0
         version: 0.7.0(@types/react@19.2.17)(@xyflow/react@12.11.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(immer@11.1.8)(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-is@18.3.1)(react@19.2.7)(redux@5.0.1)(supports-color@7.2.0)
       '@peasant-labs/schema':
-        specifier: 0.65.0
-        version: 0.65.0
+        specifier: 0.67.0
+        version: 0.67.0
       '@xyflow/react':
         specifier: ^12.10.1
         version: 12.11.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(immer@11.1.8)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
@@ -723,10 +723,6 @@ packages:
     peerDependenciesMeta:
       '@xyflow/react':
         optional: true
-
-  '@peasant-labs/schema@0.65.0':
-    resolution: {integrity: sha512-hyEfRGqT8BxpRBjjsjYutClg9fF5IIjz7NatG2KlewHkyfUhoKV6KRS0zdYiWS4cM8HFmBfFqXGjNEVnDHkbFQ==}
-    engines: {node: '>=26'}
 
   '@peasant-labs/schema@0.67.0':
     resolution: {integrity: sha512-2oYUXmCpH7vnf72jZj/RIKFV/ubnYdzcLOQ2vA6E7RgUA/1dnyrxav4USvwfdtAeqjNbXwNHXutLJsbCdxw8wQ==}
@@ -3568,11 +3564,6 @@ snapshots:
       - react-is
       - redux
       - supports-color
-
-  '@peasant-labs/schema@0.65.0':
-    dependencies:
-      yaml: 2.9.0
-      zod: 4.4.3
 
   '@peasant-labs/schema@0.67.0':
     dependencies:

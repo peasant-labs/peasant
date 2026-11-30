@@ -1,5 +1,6 @@
 import type { PositionedHostResponse, PositionedReadTransport, PositionedTarget } from '@peasant-labs/fairtrade/ui';
 import {
+  LocalRoute,
   TranscriptReadTransportKind,
   TranscriptSegmentPartitionKind,
   zTranscriptSegmentPartition,
@@ -116,14 +117,13 @@ export function peasantPositionedTransport(
   const now = options.now ?? Date.now;
   const fetchFn: FetchFn = options.fetchImpl ?? ((input, init) => fetch(input, init));
   const apiBase = options.apiBaseUrl ?? getApiBaseUrl();
-  const base = `${apiBase}/api/v1/sessions/${encodeURIComponent(sessionId)}/transcript`;
 
   let prefetchedSegment0: Promise<PositionedHostResponse> | null = null;
 
-  async function request(path: string, signal: AbortSignal, query?: URLSearchParams): Promise<PositionedHostResponse> {
+  async function request(path: string, method: string, signal: AbortSignal, query?: URLSearchParams): Promise<PositionedHostResponse> {
     const qs = query && query.toString() ? `?${query.toString()}` : '';
-    const response = await fetchFn(`${base}${path}${qs}`, {
-      method: 'GET',
+    const response = await fetchFn(`${apiBase}${path}${qs}`, {
+      method,
       cache: 'no-store',
       signal,
     });
@@ -165,17 +165,32 @@ export function peasantPositionedTransport(
           v: '2',
           partition: TranscriptSegmentPartitionKind.Main,
         });
-        prefetchedSegment0 = request('/segments/0', signal, segQuery).catch(() => ({
+        prefetchedSegment0 = request(
+          LocalRoute.GetSessionTranscriptSegment.path({ id: sessionId, index: 0 }),
+          LocalRoute.GetSessionTranscriptSegment.method,
+          signal,
+          segQuery,
+        ).catch(() => ({
           status: 0,
           body: undefined,
         }));
       }
-      return request('/outline', signal, query);
+      return request(
+        LocalRoute.GetSessionTranscriptOutline.path({ id: sessionId }),
+        LocalRoute.GetSessionTranscriptOutline.method,
+        signal,
+        query,
+      );
     },
     directory: async (raw, signal) => {
       const { fields, query, partitionKind } = params(raw);
       if (typeof fields.page === 'number') query.set('page', String(fields.page));
-      const res = await request('/segments', signal, query);
+      const res = await request(
+        LocalRoute.GetSessionTranscriptSegments.path({ id: sessionId }),
+        LocalRoute.GetSessionTranscriptSegments.method,
+        signal,
+        query,
+      );
       if (
         res.status === 200
         && partitionKind === TranscriptSegmentPartitionKind.Main
@@ -208,12 +223,22 @@ export function peasantPositionedTransport(
           }
         }
       }
-      return request(`/segments/${fields.index}`, signal, query);
+      return request(
+        LocalRoute.GetSessionTranscriptSegment.path({ id: sessionId, index: fields.index }),
+        LocalRoute.GetSessionTranscriptSegment.method,
+        signal,
+        query,
+      );
     },
     window: (raw, signal) => {
       const { fields, query } = params(raw);
       if (typeof fields.turn === 'number') query.set('anchor', String(fields.turn));
-      return request('/window', signal, query);
+      return request(
+        LocalRoute.GetSessionTranscriptWindow.path({ id: sessionId }),
+        LocalRoute.GetSessionTranscriptWindow.method,
+        signal,
+        query,
+      );
     },
   };
 }
