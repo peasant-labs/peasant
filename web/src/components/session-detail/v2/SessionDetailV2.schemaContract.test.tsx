@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -275,7 +275,7 @@ describe('mounted canonical schema contract', () => {
   });
 
   for (const fixture of fixtureSet.cases) {
-    it(fixture.name, () => {
+    it(fixture.name, async () => {
       channelData = buildPayload(fixture);
       render(<TestDetail />);
 
@@ -284,7 +284,9 @@ describe('mounted canonical schema contract', () => {
       expect(viewer).toHaveAttribute('data-turn-count', String(fixture.expectedTurnCount));
       expect(captures.analytics.at(-1)?.options?.medians).toBeUndefined();
       expect(captures.annotated.at(-1)).toHaveLength(fixture.expectedTurnCount);
-      expect(captures.graphs.at(-1)?.provider).toBe(fixture.harness);
+      await waitFor(() => {
+        expect(captures.graphs.at(-1)?.provider).toBe(fixture.harness);
+      });
       // No per-turn files-read panel: the adapter passes no turn panel slot, so
       // the tool rows and the viewer's Files tab are the only file surfaces.
       expect(captures.viewerProps.at(-1)).not.toHaveProperty('renderTurnPanel');
