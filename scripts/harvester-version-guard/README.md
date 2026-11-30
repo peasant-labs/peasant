@@ -59,7 +59,8 @@ The probe fixes filesystem/Git context and fallback source clocks, removes only
 metadata serialization/producer bookkeeping, capture-time `ingested`, and their
 derived hashes, and normalizes synthetic SQLite temporary paths. A generation
 candidate's incomplete-settle policy is compared only when it is not the default
-`IncompleteSettleAllowed`, which is what a build without the field did. Extracted
+`IncompleteSettleAllowed` (numeric `0` on pre-unset revisions, `"allowed"` once
+`String()` is implemented), which is what a build without the field did. Extracted
 timestamps, model, context, statistics, transcript materialization and entry
 fields remain compared. Diagnostic error wording alone is not a behavior bump.
 

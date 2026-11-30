@@ -5587,10 +5587,18 @@ func (p *Pipeline) readSessionMetadata(hostDir string, sid SessionID, logPrefix 
 		return nil, readErr
 	}
 
-	// Look up OriginalRoot from config source paths for this provider.
+	// Look up OriginalRoot from config source paths for this provider,
+	// matching the recorded source path when multiple roots are configured.
 	var originalRoot ResolvedPath
 	if cfg, ok := p.config.Sources[Harness(meta.ModelHarness)]; ok && len(cfg.Paths) > 0 {
-		originalRoot = cfg.Paths[0]
+		if meta.Source.FilePath != "" {
+			if matched, found := codexEnumeratedRoot(cfg, ResolvedPath(meta.Source.FilePath)); found {
+				originalRoot = matched
+			}
+		}
+		if originalRoot == "" {
+			originalRoot = cfg.Paths[0]
+		}
 	}
 
 	ds := DiscoveredSession{

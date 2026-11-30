@@ -1,0 +1,68 @@
+cases:
+  - name: derivation-incomplete
+    files:
+      sessions/2024/01/02/rollout-2024-01-02T00-00-00-20202020-2020-4020-8020-202020202020.jsonl: |
+        {"timestamp":"2024-01-02T00:00:00Z","type":"session_meta","payload":{"id":"20202020-2020-4020-8020-202020202020","history_mode":"paginated","history":[{"thread_id":"30303030-3030-4030-8030-303030303030","mode":"paginated","start":0,"end_exclusive":2}]}}
+        {"timestamp":"2024-01-02T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","id":"cycle-a","content":[{"type":"input_text","text":"cycle a"}]}}
+      sessions/2024/01/03/rollout-2024-01-03T00-00-00-30303030-3030-4030-8030-303030303030.jsonl: |
+        {"timestamp":"2024-01-03T00:00:00Z","type":"session_meta","payload":{"id":"30303030-3030-4030-8030-303030303030","history_mode":"paginated","history":[{"thread_id":"20202020-2020-4020-8020-202020202020","mode":"paginated","start":0,"end_exclusive":2}]}}
+        {"timestamp":"2024-01-03T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","id":"cycle-b","content":[{"type":"input_text","text":"cycle b"}]}}
+      sessions/2024/01/04/rollout-2024-01-04T00-00-00-40404040-4040-4040-8040-404040404040.jsonl: |
+        {"timestamp":"2024-01-04T00:00:00Z","type":"session_meta","payload":{"id":"40404040-4040-4040-8040-404040404040","history_mode":"paginated","history":[{"thread_id":"30303030-3030-4030-8030-303030303030","mode":"paginated","start":0,"end_exclusive":2}]}}
+        {"timestamp":"2024-01-04T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","id":"own1","content":[{"type":"input_text","text":"nested cycle own"}]}}
+    sessionFile: sessions/2024/01/04/rollout-2024-01-04T00-00-00-40404040-4040-4040-8040-404040404040.jsonl
+    sessionID: 40404040-4040-4040-8040-404040404040
+    expectedPolicy: retry_required
+
+  - name: segment-read-failure
+    files:
+      sessions/2024/01/02/rollout-2024-01-02T00-00-00-51515151-5151-4151-8151-515151515151.jsonl: |
+        {"timestamp":"2024-01-02T00:00:00Z","type":"session_meta","payload":{"id":"51515151-5151-4151-8151-515151515151","history_mode":"paginated","history":[{"thread_id":"52525252-5252-4252-8252-525252525252","mode":"paginated","start":0,"end_exclusive":2}]}}
+        {"timestamp":"2024-01-02T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","id":"u1","content":[{"type":"input_text","text":"missing parent"}]}}
+    sessionFile: sessions/2024/01/02/rollout-2024-01-02T00-00-00-51515151-5151-4151-8151-515151515151.jsonl
+    sessionID: 51515151-5151-4151-8151-515151515151
+    expectedPolicy: retry_required
+    expectedDiagnostic: codex_reference_unavailable
+
+  - name: proof-failure
+    files:
+      sessions/2024/01/02/rollout-2024-01-02T00-00-00-61616161-6161-4161-8161-616161616161.jsonl: |
+        {"timestamp":"2024-01-02T00:00:00Z","type":"session_meta","payload":{"id":"61616161-6161-4161-8161-616161616161","history_mode":"legacy"}}
+        {"timestamp":"2024-01-02T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","id":"p1","content":[{"type":"input_text","text":"legacy parent"}]}}
+      sessions/2024/01/03/rollout-2024-01-03T00-00-00-62626262-6262-4262-8262-626262626262.jsonl: |
+        {"timestamp":"2024-01-03T00:00:00Z","type":"session_meta","payload":{"id":"62626262-6262-4262-8262-626262626262","history_mode":"paginated","history":[{"thread_id":"61616161-6161-4161-8161-616161616161","mode":"legacy","start":0,"end_exclusive":2}]}}
+        {"timestamp":"2024-01-03T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","id":"c1","content":[{"type":"input_text","text":"paginated child"}]}}
+    sessionFile: sessions/2024/01/03/rollout-2024-01-03T00-00-00-62626262-6262-4262-8262-626262626262.jsonl
+    sessionID: 62626262-6262-4262-8262-626262626262
+    expectedPolicy: retry_required
+    expectedDiagnostic: codex_reference_mode_unsupported
+
+  - name: misaligned-compaction-state
+    files:
+      sessions/2024/01/02/rollout-2024-01-02T00-00-00-71717171-7171-4171-8171-717171717171.jsonl: |
+        {"timestamp":"2024-01-02T00:00:00Z","type":"session_meta","payload":{"id":"71717171-7171-4171-8171-717171717171","history_mode":"paginated"}}
+        {"timestamp":"2024-01-02T00:00:01Z","type":"compacted","payload":{"message":"compacted summary","replacement_history":[{"type":"message","role":"user","content":[{"type":"input_text","text":"one"}]}],"replacement_history_metadata":[{"id":"m1"},{"id":"m2"}]}}
+    sessionFile: sessions/2024/01/02/rollout-2024-01-02T00-00-00-71717171-7171-4171-8171-717171717171.jsonl
+    sessionID: 71717171-7171-4171-8171-717171717171
+    expectedPolicy: retry_required
+    expectedDiagnostic: codex_checkpoint_metadata_misaligned
+
+  - name: unknown-history-mode
+    files:
+      sessions/2024/01/02/rollout-2024-01-02T00-00-00-81818181-8181-4181-8181-818181818181.jsonl: |
+        {"timestamp":"2024-01-02T00:00:00Z","type":"session_meta","payload":{"id":"81818181-8181-4181-8181-818181818181","history_mode":"future_unknown_mode"}}
+        {"timestamp":"2024-01-02T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","id":"u1","content":[{"type":"input_text","text":"unknown mode"}]}}
+    sessionFile: sessions/2024/01/02/rollout-2024-01-02T00-00-00-81818181-8181-4181-8181-818181818181.jsonl
+    sessionID: 81818181-8181-4181-8181-818181818181
+    expectedPolicy: allowed
+    expectedDiagnostic: codex_history_mode_unsupported
+
+  - name: copied-prefix-not-yet-written
+    files:
+      sessions/2024/01/02/rollout-2024-01-02T00-00-00-91919191-9191-4191-8191-919191919191.jsonl: |
+        {"timestamp":"2024-01-02T00:00:00Z","type":"session_meta","payload":{"id":"91919191-9191-4191-8191-919191919191","history_mode":"paginated","forked_from_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","subagent_history_start_ordinal":10}}
+        {"timestamp":"2024-01-02T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","id":"c1","content":[{"type":"input_text","text":"partial copied prefix"}]}}
+    sessionFile: sessions/2024/01/02/rollout-2024-01-02T00-00-00-91919191-9191-4191-8191-919191919191.jsonl
+    sessionID: 91919191-9191-4191-8191-919191919191
+    expectedPolicy: allowed
+    expectedDiagnostic: codex_copied_prefix_incomplete

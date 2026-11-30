@@ -62,6 +62,22 @@ type GenerationActivation struct {
 	incompleteIndexerVersion int
 }
 
+// normalizeIncompleteActivation clears settled index stamps for an
+// incomplete_new generation and preserves the producer revision for
+// unchanged-source settle tracking only when IncompleteSettleAllowed is
+// explicitly set. Unset or unknown policies default to retry-required.
+func normalizeIncompleteActivation(activation *GenerationActivation) {
+	if activation.Generation.Generation.Completeness != indexformat.GenerationCompletenessIncompleteNew {
+		return
+	}
+	if activation.IncompleteSettle == ingest.IncompleteSettleAllowed {
+		activation.incompleteIndexerVersion = activation.IndexerVersion
+	}
+	activation.IndexerVersion = 0
+	activation.IndexedAtMs = 0
+	activation.IndexedInputHash = nil
+}
+
 // ActivateGeneration is the production V2 activation entry point (design
 // §4.1): prepare without a lock (P1–P4), compare with the active
 // generation (P5) with repair bypass, stage objects without a lock
@@ -92,14 +108,7 @@ func (s *Store) ActivateGeneration(ctx context.Context, activation GenerationAct
 		return notCommitted(err)
 	}
 	sessionID := activation.Generation.Generation.Metadata.SessionID
-	if activation.Generation.Generation.Completeness == indexformat.GenerationCompletenessIncompleteNew {
-		if activation.IncompleteSettle != ingest.IncompleteSettleRetryRequired {
-			activation.incompleteIndexerVersion = activation.IndexerVersion
-		}
-		activation.IndexerVersion = 0
-		activation.IndexedAtMs = 0
-		activation.IndexedInputHash = nil
-	}
+	normalizeIncompleteActivation(&activation)
 	prepared, err := prepareHarmonizedCandidate(sessionID, activation.Generation.Generation, activation.Blobs)
 	if err != nil {
 		return notCommitted(err)

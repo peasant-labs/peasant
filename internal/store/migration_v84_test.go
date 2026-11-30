@@ -82,10 +82,11 @@ func TestMigrationV84IncompleteSettleColumns(t *testing.T) {
 	adapterVer := 6
 	gen1.Generation.Metadata.AdapterVersion = &adapterVer
 	if _, err := db.ActivateGeneration(ctx, GenerationActivation{
-		Generation:     gen1,
-		Blobs:          blobs1,
-		IndexerVersion: 22,
-		IndexedAtMs:    1000,
+		Generation:       gen1,
+		Blobs:            blobs1,
+		IndexerVersion:   22,
+		IndexedAtMs:      1000,
+		IncompleteSettle: ingest.IncompleteSettleAllowed,
 	}); err != nil {
 		t.Fatalf("activate incomplete_new: %v", err)
 	}
