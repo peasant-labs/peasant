@@ -99,7 +99,7 @@ func runClaudeSubagentOutlineCase(t *testing.T, tc claudeSubagentOutlineCase) {
 	t.Helper()
 
 	root := t.TempDir()
-	claudeProjects := filepath.Join(root, "claude", "projects", tc.ProjectSlug)
+	claudeProjects := filepath.Join(root, ".claude", "projects", tc.ProjectSlug)
 	subagentsDir := filepath.Join(claudeProjects, tc.ParentSessionID, "subagents")
 	if err := os.MkdirAll(subagentsDir, 0o755); err != nil {
 		t.Fatalf("mkdir subagents: %v", err)
@@ -145,7 +145,7 @@ func runClaudeSubagentOutlineCase(t *testing.T, tc claudeSubagentOutlineCase) {
 	adapter := ingest.NewClaudeAdapter(&ingest.OSFileSystem{}, testutil.DefaultGitResolver(), salt.Salt{})
 	ctx := context.Background()
 	discovered, err := adapter.Discover(ctx, ingest.SourceConfig{
-		Paths: []ingest.ResolvedPath{ingest.ResolvedPath(filepath.Join(root, "claude", "projects"))},
+		Paths: []ingest.ResolvedPath{ingest.ResolvedPath(filepath.Join(root, ".claude", "projects"))},
 	})
 	if err != nil {
 		t.Fatalf("Discover: %v", err)
