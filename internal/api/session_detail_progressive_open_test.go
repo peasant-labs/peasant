@@ -348,11 +348,11 @@ func runSessionDetailProgressiveOpenCase(t *testing.T, tc sessionDetailProgressi
 	if len(httpDetail.Turns) != 2 {
 		t.Fatalf("lossless detail turns = %d, want 2", len(httpDetail.Turns))
 	}
-	if httpDetail.Turns[0].Content != "open the large session progressively" {
-		t.Fatalf("lossless detail turns[0].content = %q, want %q", httpDetail.Turns[0].Content, "open the large session progressively")
+	if httpDetail.Turns[0].Content != progressiveOpenUserText {
+		t.Fatalf("lossless detail turns[0].content = %q, want %q", httpDetail.Turns[0].Content, progressiveOpenUserText)
 	}
-	if httpDetail.Turns[1].Content != "ready" {
-		t.Fatalf("lossless detail turns[1].content = %q, want %q", httpDetail.Turns[1].Content, "ready")
+	if httpDetail.Turns[1].Content != progressiveOpenAssistantText {
+		t.Fatalf("lossless detail turns[1].content = %q, want %q", httpDetail.Turns[1].Content, progressiveOpenAssistantText)
 	}
 
 	// 4. Progressive v=2 outline + segment 0 endpoints succeed on the same session.
@@ -441,10 +441,15 @@ func piMessageExtra(t *testing.T, sid schema.SessionID, harness schema.Harness, 
 	return extra
 }
 
+const (
+	progressiveOpenUserText      = "open the large session progressively"
+	progressiveOpenAssistantText = "ready"
+)
+
 func buildProgressiveOpenV2(t *testing.T, sid schema.SessionID, harness schema.Harness, tc sessionDetailProgressiveOpenCase) (indexformat.V2, map[schema.SourceEntryRef][]byte) {
 	t.Helper()
-	userText := "open the large session progressively"
-	assistantText := "ready"
+	userText := progressiveOpenUserText
+	assistantText := progressiveOpenAssistantText
 	mainEntries := []schema.SessionEntry{
 		{
 			SessionID:      sid,
