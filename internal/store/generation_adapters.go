@@ -121,6 +121,7 @@ func storeGenerationActivation(activation ingest.GenerationActivation) Generatio
 		IndexedInputHash: activation.IndexedInputHash,
 		ArtifactIdentity: activation.ArtifactIdentity,
 		ExplicitRebuild:  activation.ExplicitRebuild,
+		IncompleteSettle: activation.IncompleteSettle,
 		Capture:          activation.Capture,
 	}
 }

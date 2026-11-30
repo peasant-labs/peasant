@@ -353,6 +353,7 @@ func (p *Pipeline) prepareGenerationResult(result indexParseResult, outcome Inde
 		IndexedInputHash: &result.input.inputHash,
 		ArtifactIdentity: artifactIdentity,
 		ExplicitRebuild:  explicit,
+		IncompleteSettle: candidate.IncompleteSettle,
 		Capture:          managedActivationCapture(result.input, im.session, generation.Generation.Completeness),
 	}
 	return generationCommit{

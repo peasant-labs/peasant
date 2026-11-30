@@ -555,6 +555,7 @@ func replayCodexHistory(ctx context.Context, source CodexReadOnlySource, authori
 	}
 
 	completeness := indexformat.GenerationCompletenessComplete
+	incompleteSettle := IncompleteSettleAllowed
 	if mode == CodexHistoryModeUnsupported {
 		completeness = indexformat.GenerationCompletenessIncompleteNew
 		diagnostics = append(diagnostics, DiagnosticEntry{
@@ -566,10 +567,12 @@ func replayCodexHistory(ctx context.Context, source CodexReadOnlySource, authori
 	}
 	if authority.DerivationIncomplete {
 		completeness = indexformat.GenerationCompletenessIncompleteNew
+		incompleteSettle = IncompleteSettleRetryRequired
 	}
 	for _, segment := range decoded {
 		if segment.readFailed || segment.proofFailed {
 			completeness = indexformat.GenerationCompletenessIncompleteNew
+			incompleteSettle = IncompleteSettleRetryRequired
 			continue
 		}
 		if segment.isCurrent && segment.descriptor.CopyBoundary != nil {
@@ -587,6 +590,7 @@ func replayCodexHistory(ctx context.Context, source CodexReadOnlySource, authori
 
 	if state.incomplete {
 		completeness = indexformat.GenerationCompletenessIncompleteNew
+		incompleteSettle = IncompleteSettleRetryRequired
 	}
 
 	state.diagnostics = append(diagnostics, state.diagnostics...)
@@ -597,6 +601,7 @@ func replayCodexHistory(ctx context.Context, source CodexReadOnlySource, authori
 		PhysicalSourceID: authority.PhysicalSourceID,
 		Mode:             mode,
 		Completeness:     completeness,
+		IncompleteSettle: incompleteSettle,
 		Nodes:            state.nodes,
 		Correlations:     state.correlations,
 		Controls:         state.controls,

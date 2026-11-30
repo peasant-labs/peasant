@@ -35,7 +35,8 @@ type GenerationActivation struct {
 	// --force, Reindex) that deliberately replaces full read authority with a
 	// preview. It exempts the last-good preview-over-full refusal on the same
 	// principle as a format conversion; accidental previews stay refused.
-	ExplicitRebuild bool
+	ExplicitRebuild  bool
+	IncompleteSettle ingest.IncompleteSettlePolicy
 	// PriorEvidence is the opaque activation-owned document the commit
 	// persists beside the generation row. Nil leaves prior evidence absent;
 	// the committed generation rows still supply aliases.
@@ -92,7 +93,9 @@ func (s *Store) ActivateGeneration(ctx context.Context, activation GenerationAct
 	}
 	sessionID := activation.Generation.Generation.Metadata.SessionID
 	if activation.Generation.Generation.Completeness == indexformat.GenerationCompletenessIncompleteNew {
-		activation.incompleteIndexerVersion = activation.IndexerVersion
+		if activation.IncompleteSettle != ingest.IncompleteSettleRetryRequired {
+			activation.incompleteIndexerVersion = activation.IndexerVersion
+		}
 		activation.IndexerVersion = 0
 		activation.IndexedAtMs = 0
 		activation.IndexedInputHash = nil

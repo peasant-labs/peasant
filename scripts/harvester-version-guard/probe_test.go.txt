@@ -538,6 +538,12 @@ func guardBuildGeneration(t *testing.T, indexer any, session ingest.DiscoveredSe
 	}
 	// Diagnostic wording is not persisted parser behavior.
 	delete(candidate, "Diagnostics")
+	// A build without the incomplete-settle policy recorded the settle stamp
+	// for every incomplete generation, which is IncompleteSettleAllowed (0).
+	// Only a different policy is a behavior change.
+	if policy, ok := candidate["IncompleteSettle"].(float64); ok && policy == 0 {
+		delete(candidate, "IncompleteSettle")
+	}
 	if result, ok := candidate["Result"].(map[string]any); ok {
 		if generation, ok := result["Generation"].(map[string]any); ok {
 			if recorded, ok := generation["Metadata"].(map[string]any); ok {
