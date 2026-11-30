@@ -6,6 +6,19 @@ cases:
         {"timestamp":"2024-01-02T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","id":"own1","content":[{"type":"input_text","text":"negative copy boundary"}]}}
     sessionFile: sessions/2024/01/02/rollout-2024-01-02T00-00-00-40404040-4040-4040-8040-404040404040.jsonl
     sessionID: 40404040-4040-4040-8040-404040404040
+    expectedPolicy: allowed
+    expectedDiagnostic: codex_copy_boundary_malformed
+
+  - name: cross-file-derivation
+    files:
+      sessions/2024/01/02/rollout-2024-01-02T00-00-00-a1a1a1a1-a1a1-41a1-81a1-a1a1a1a1a1a1.jsonl: |
+        {"timestamp":"2024-01-02T00:00:00Z","type":"session_meta","payload":{"id":"a1a1a1a1-a1a1-41a1-81a1-a1a1a1a1a1a1","history_mode":"paginated","subagent_history_start_ordinal":-1}}
+        {"timestamp":"2024-01-02T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","id":"p1","content":[{"type":"input_text","text":"malformed parent"}]}}
+      sessions/2024/01/03/rollout-2024-01-03T00-00-00-b2b2b2b2-b2b2-42b2-82b2-b2b2b2b2b2b2.jsonl: |
+        {"timestamp":"2024-01-03T00:00:00Z","type":"session_meta","payload":{"id":"b2b2b2b2-b2b2-42b2-82b2-b2b2b2b2b2b2","history_mode":"paginated","history":[{"thread_id":"a1a1a1a1-a1a1-41a1-81a1-a1a1a1a1a1a1","mode":"paginated","start":0,"end_exclusive":2}]}}
+        {"timestamp":"2024-01-03T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","id":"c1","content":[{"type":"input_text","text":"child of malformed parent"}]}}
+    sessionFile: sessions/2024/01/03/rollout-2024-01-03T00-00-00-b2b2b2b2-b2b2-42b2-82b2-b2b2b2b2b2b2.jsonl
+    sessionID: b2b2b2b2-b2b2-42b2-82b2-b2b2b2b2b2b2
     expectedPolicy: retry_required
     expectedDiagnostic: codex_copy_boundary_malformed
 
@@ -61,3 +74,26 @@ cases:
     sessionID: 91919191-9191-4191-8191-919191919191
     expectedPolicy: allowed
     expectedDiagnostic: codex_copied_prefix_incomplete
+
+  - name: own-and-cross-file-derivation
+    files:
+      sessions/2024/01/02/rollout-2024-01-02T00-00-00-d1d1d1d1-d1d1-41d1-81d1-d1d1d1d1d1d1.jsonl: |
+        {"timestamp":"2024-01-02T00:00:00Z","type":"session_meta","payload":{"id":"d1d1d1d1-d1d1-41d1-81d1-d1d1d1d1d1d1","history_mode":"paginated","history":"oops"}}
+        {"timestamp":"2024-01-02T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","id":"p1","content":[{"type":"input_text","text":"malformed parent history"}]}}
+      sessions/2024/01/03/rollout-2024-01-03T00-00-00-c1c1c1c1-c1c1-41c1-81c1-c1c1c1c1c1c1.jsonl: |
+        {"timestamp":"2024-01-03T00:00:00Z","type":"session_meta","payload":{"id":"c1c1c1c1-c1c1-41c1-81c1-c1c1c1c1c1c1","history_mode":"paginated","subagent_history_start_ordinal":-1,"history":[{"thread_id":"d1d1d1d1-d1d1-41d1-81d1-d1d1d1d1d1d1","mode":"paginated","start":0,"end_exclusive":2}]}}
+        {"timestamp":"2024-01-03T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","id":"u1","content":[{"type":"input_text","text":"negative copy boundary and incomplete parent"}]}}
+    sessionFile: sessions/2024/01/03/rollout-2024-01-03T00-00-00-c1c1c1c1-c1c1-41c1-81c1-c1c1c1c1c1c1.jsonl
+    sessionID: c1c1c1c1-c1c1-41c1-81c1-c1c1c1c1c1c1
+    expectedPolicy: retry_required
+    expectedDiagnostic: codex_history_envelope_malformed
+
+  - name: malformed-history-envelope
+    files:
+      sessions/2024/01/02/rollout-2024-01-02T00-00-00-e1e1e1e1-e1e1-41e1-81e1-e1e1e1e1e1e1.jsonl: |
+        {"timestamp":"2024-01-02T00:00:00Z","type":"session_meta","payload":{"id":"e1e1e1e1-e1e1-41e1-81e1-e1e1e1e1e1e1","history_mode":"paginated","history":"oops"}}
+        {"timestamp":"2024-01-02T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","id":"u1","content":[{"type":"input_text","text":"malformed history envelope"}]}}
+    sessionFile: sessions/2024/01/02/rollout-2024-01-02T00-00-00-e1e1e1e1-e1e1-41e1-81e1-e1e1e1e1e1e1.jsonl
+    sessionID: e1e1e1e1-e1e1-41e1-81e1-e1e1e1e1e1e1
+    expectedPolicy: allowed
+    expectedDiagnostic: codex_history_envelope_malformed

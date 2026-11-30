@@ -171,7 +171,15 @@ func TestEmbeddedProbePinsIncompleteSettleStripping(t *testing.T) {
 	if !bytes.Contains(probe, []byte(`func guardStripDefaultIncompleteSettle(`)) {
 		t.Fatal("embedded probe no longer defines guardStripDefaultIncompleteSettle")
 	}
-	for _, required := range []string{`name == "allowed"`, `case 0:`, `candidate["IncompleteSettle"] = "retry_required"`, `delete(candidate, "IncompleteSettle")`} {
+	for _, required := range []string{
+		`name == "allowed"`,
+		`name == "unset"`,
+		`guardIsIncompleteNewCandidate(candidate)`,
+		`case 0:`,
+		`case 1:`,
+		`candidate["IncompleteSettle"] = "retry_required"`,
+		`delete(candidate, "IncompleteSettle")`,
+	} {
 		if !bytes.Contains(probe, []byte(required)) {
 			t.Fatalf("guardStripDefaultIncompleteSettle missing %s", required)
 		}
@@ -188,13 +196,13 @@ func TestCompareTreatsUnsetAndRetryIncompleteSettleAsChanges(t *testing.T) {
 	if failures := compare(base, base); len(failures) != 0 {
 		t.Fatalf("stripped default policy failed compare: %v", failures)
 	}
-	for _, nonDefault := range []int{0, 2} {
+	for _, nonDefault := range []string{"unset", "retry_required"} {
 		candidate := snapshot{
 			Versions: map[string]versions{codexGen: {AdapterVersion: 4, IndexerVersion: 24}},
-			Outputs:  map[string]json.RawMessage{name: json.RawMessage(`{"Failed":false,"Output":{"IncompleteSettle":` + strconv.Itoa(nonDefault) + `,"Result":{}}}`)},
+			Outputs:  map[string]json.RawMessage{name: json.RawMessage(`{"Failed":false,"Output":{"IncompleteSettle":` + strconv.Quote(nonDefault) + `,"Result":{}}}`)},
 		}
 		if failures := compare(base, candidate); len(failures) != 1 {
-			t.Fatalf("non-default IncompleteSettle=%d was not flagged by compare: %v", nonDefault, failures)
+			t.Fatalf("non-default IncompleteSettle=%q was not flagged by compare: %v", nonDefault, failures)
 		}
 	}
 }
