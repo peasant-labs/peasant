@@ -132,10 +132,10 @@ export function peasantPositionedTransport(
     return { status: response.status, body: value, ...(seconds === undefined ? {} : { retryAfterSeconds: seconds }) };
   }
 
-  function params(raw: object): { fields: RequestFields; query: URLSearchParams; partitionKind: string } {
+  function params(raw: object): { fields: RequestFields; query: URLSearchParams; partitionKind: TranscriptSegmentPartitionKind } {
     const fields: RequestFields = raw;
     const query = new URLSearchParams({ v: '2' });
-    let partitionKind: string = TranscriptSegmentPartitionKind.Main;
+    let partitionKind: TranscriptSegmentPartitionKind = TranscriptSegmentPartitionKind.Main;
     if (fields.partition !== undefined) {
       const partition = zTranscriptSegmentPartition.parse(fields.partition);
       partitionKind = partition.kind;

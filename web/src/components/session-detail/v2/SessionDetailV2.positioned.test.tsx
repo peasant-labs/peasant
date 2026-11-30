@@ -24,15 +24,12 @@ import {
 } from '@peasant-labs/schema';
 import { LocalRoute } from '@peasant-labs/schema/local-api';
 import {
-  createPositionedReader,
-  PositionedLanding,
   PositionedReadFailureKind,
   TurnContentState,
 } from '@peasant-labs/fairtrade/ui';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { PublishProvider } from '@/contexts/PublishContext';
 import { SessionDetailV2 } from './SessionDetailV2';
-import { peasantPositionedTarget, peasantPositionedTransport } from './lib/positionedTransport';
 
 const PROJECT_HASH = 'c'.repeat(64) as ProjectHash;
 const FIXTURE_PATH = 'src/components/session-detail/v2/testdata/positioned_reader.yaml';
@@ -71,11 +68,12 @@ function loadFixture(): PositionedReaderFixture {
   const fixture = parse(readFileSync(resolve(process.cwd(), FIXTURE_PATH), 'utf8')) as PositionedReaderFixture;
   const names = fixture.cases.map((entry) => entry.name);
   if (
-    fixture.requiredNames.length !== names.length
+    new Set(fixture.requiredNames).size !== fixture.requiredNames.length
+    || fixture.requiredNames.length !== names.length
     || new Set(names).size !== names.length
     || fixture.requiredNames.some((name) => !names.includes(name))
   ) {
-    throw new Error('positioned_reader.yaml cases and requiredNames manifest must match exactly');
+    throw new Error('positioned_reader.yaml cases and requiredNames manifest must match exactly and have unique names');
   }
   return fixture;
 }
@@ -360,6 +358,20 @@ function mountSession(tc: PositionedReaderCase, search = '') {
   );
 }
 
+function renderedTurnSequence(container: HTMLElement): {
+  nodes: HTMLElement[];
+  turns: number[];
+  displayNumbers: string[];
+} {
+  const nodes = [...container.querySelectorAll<HTMLElement>('article[data-turn]')];
+  const turns = nodes.map((node) => Number(node.dataset.turn));
+  const displayNumbers = nodes.map((node) => {
+    const heading = node.querySelector('.txn-turn-heading')?.textContent ?? '';
+    return heading.match(/\bturn\s+([1-9][0-9]*[a-z]*)\b/i)?.[1] ?? '';
+  });
+  return { nodes, turns, displayNumbers };
+}
+
 function assertNeverFetchedWholeSession(recordedUrls: string[], sessionId: string) {
   const wholeSessionPath = LocalRoute.GetSession.path({ id: sessionId });
   const wholeSessionHits = recordedUrls.filter((raw) => {
@@ -421,22 +433,36 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
 
     const view = mountSession(tc);
 
-    // Before segment 0 resolves, 2A outline paints loading turn shells and compaction boundary.
+    // Before segment 0 resolves, 2A outline paints loading turn shells in exact
+    // order with display numbers, compaction boundary, and subagent shell.
     await waitFor(() => {
-      expect(view.container.querySelectorAll(`[data-content-state="${TurnContentState.Loading}"]`).length).toBeGreaterThan(0);
+      expect(view.container.querySelectorAll(`article[data-turn][data-content-state="${TurnContentState.Loading}"]`).length).toBe(tc.turnsPerSegment);
     });
-    expect(view.container.querySelector('[data-compaction]')).not.toBeNull();
+    const before = renderedTurnSequence(view.container);
+    expect(before.turns).toEqual([0, 1, 2, 3]);
+    expect(before.displayNumbers).toEqual(tc.expectedDisplayNumbers);
+    expect(view.container.querySelector(`article[data-turn="${tc.compactionAt}"] [data-compaction]`)).not.toBeNull();
+    expect(view.container.querySelector(`article[data-turn="${tc.subagentAt}"] [data-subagent-shell="agent-a1b2c3"]`)).not.toBeNull();
     // Both outline and segment 0 were requested in parallel at mount.
     expect(recordedUrls.some((u) => u.includes(LocalRoute.GetSessionTranscriptOutline.path({ id: tc.sessionId })))).toBe(true);
     expect(recordedUrls.some((u) => u.includes(LocalRoute.GetSessionTranscriptSegment.path({ id: tc.sessionId, index: 0 })))).toBe(true);
 
-    // Release 2B segment 0 and confirm loading shells upgrade in place with ready content.
+    // Release 2B segment 0 and confirm loading shells upgrade in place with
+    // identical DOM nodes, turn order, display numbers, and subagent card.
     await act(async () => { seg0Gate.resolve(); });
     await waitFor(() => {
       expect(view.container.querySelectorAll(`[data-content-state="${TurnContentState.Loading}"]`).length).toBe(0);
       expect(view.container.textContent).toContain('segment 0 turn 0 content');
     });
-    expect(view.container.querySelector('[data-compaction]')).not.toBeNull();
+    const after = renderedTurnSequence(view.container);
+    expect(after.turns).toEqual([0, 1, 2, 3]);
+    expect(after.displayNumbers).toEqual(tc.expectedDisplayNumbers);
+    expect(after.nodes.length).toBe(before.nodes.length);
+    for (let i = 0; i < before.nodes.length; i++) {
+      expect(after.nodes[i]).toBe(before.nodes[i]);
+    }
+    expect(view.container.querySelector(`article[data-turn="${tc.compactionAt}"] [data-compaction]`)).not.toBeNull();
+    expect(view.container.querySelector(`article[data-turn="${tc.subagentAt}"]`)?.textContent).toContain('Task');
     assertNeverFetchedWholeSession(recordedUrls, tc.sessionId);
   });
 
@@ -444,6 +470,34 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
     const tc = byName.get('fast_2b_segment_0_renders_directly_without_skeleton_flash')!;
     const outlineGate = deferred();
     const recordedUrls: string[] = [];
+    const observedLoadingNodes: Element[] = [];
+
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.type === 'attributes' && record.target instanceof Element) {
+          if (record.target.getAttribute('data-content-state') === TurnContentState.Loading) {
+            observedLoadingNodes.push(record.target);
+          }
+        }
+        if (record.type === 'childList') {
+          for (const added of record.addedNodes) {
+            if (!(added instanceof Element)) continue;
+            if (added.getAttribute('data-content-state') === TurnContentState.Loading) {
+              observedLoadingNodes.push(added);
+            }
+            for (const nested of added.querySelectorAll(`[data-content-state="${TurnContentState.Loading}"]`)) {
+              observedLoadingNodes.push(nested);
+            }
+          }
+        }
+      }
+    });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-content-state'],
+    });
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -476,13 +530,17 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
       return Response.json({ error: 'unexpected' }, { status: 404 });
     }));
 
-    const view = mountSession(tc);
-    await waitFor(() => {
-      expect(view.container.textContent).toContain('segment 0 turn 0 content');
-    });
-    expect(view.container.querySelectorAll(`[data-content-state="${TurnContentState.Loading}"]`).length).toBe(0);
-    await act(async () => { outlineGate.resolve(); });
-    assertNeverFetchedWholeSession(recordedUrls, tc.sessionId);
+    try {
+      const view = mountSession(tc);
+      await waitFor(() => {
+        expect(view.container.textContent).toContain('segment 0 turn 0 content');
+      });
+      await act(async () => { outlineGate.resolve(); });
+      expect(observedLoadingNodes).toHaveLength(0);
+      assertNeverFetchedWholeSession(recordedUrls, tc.sessionId);
+    } finally {
+      observer.disconnect();
+    }
   });
 
   it('codex_resume_renders_inline_provenance_marker_with_no_earlier_button', async () => {
@@ -634,37 +692,66 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
       return Response.json({ error: 'unexpected' }, { status: 404 });
     }));
 
-    const view = mountSession(tc, `?turn=${tc.requestedTurn}`);
-    await waitFor(() => {
-      expect(view.container.textContent).toContain(`segment ${tc.targetSegment} turn ${tc.requestedTurn} content`);
+    // Give the stream and target row realistic geometry so TranscriptScrollHandle
+    // sees row 420 off-screen and scrolls the stream to bring it into view.
+    const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.classList.contains('txn-stream')) {
+        return { top: 0, bottom: 600, left: 0, right: 800, width: 800, height: 600, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      }
+      const turnAttr = this.getAttribute('data-turn');
+      if (turnAttr !== null) {
+        const stream = this.closest('.txn-stream');
+        const scrollTop = stream ? stream.scrollTop : 0;
+        const top = Number(turnAttr) * 10 - scrollTop;
+        return { top, bottom: top + 80, left: 0, right: 800, width: 800, height: 80, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+      }
+      return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
     });
 
-    // Only W_d (segment 0) and W_t (segment 21) were fetched for the deep link.
-    const mainSegmentOrdinals = new Set<number>();
-    for (const raw of recordedUrls) {
-      const u = new URL(raw, 'http://localhost');
-      if (u.searchParams.get('partition') === TranscriptSegmentPartitionKind.History) continue;
-      const m = u.pathname.match(/\/transcript\/segments\/(\d+)$/);
-      if (m) mainSegmentOrdinals.add(Number(m[1]));
-    }
-    expect([...mainSegmentOrdinals].sort((a, b) => a - b)).toEqual([0, tc.targetSegment!]);
-
-    // Also open fork history and confirm still zero whole-session GETs.
-    const historyToggle = view.container.querySelector<HTMLButtonElement>('button.txn-earlier-toggle');
-    if (historyToggle) {
-      fireEvent.click(historyToggle);
+    try {
+      const view = mountSession(tc, `?turn=${tc.requestedTurn}`);
       await waitFor(() => {
-        expect(view.container.textContent).toContain('parent history turn 0');
+        expect(view.container.textContent).toContain(`segment ${tc.targetSegment} turn ${tc.requestedTurn} content`);
       });
+
+      // Verify the mounted viewer actually landed on turn 420 and scrolled it into view.
+      await waitFor(() => {
+        const stream = view.container.querySelector<HTMLElement>('.txn-stream');
+        const targetRow = view.container.querySelector<HTMLElement>(`article[data-turn="${tc.requestedTurn}"]`);
+        expect(stream).not.toBeNull();
+        expect(targetRow).not.toBeNull();
+        expect(stream!.scrollTop).toBe(tc.requestedTurn! * 10);
+      });
+
+      // Only W_d (segment 0) and W_t (segment 21) were fetched for the deep link.
+      const mainSegmentOrdinals = new Set<number>();
+      for (const raw of recordedUrls) {
+        const u = new URL(raw, 'http://localhost');
+        if (u.searchParams.get('partition') === TranscriptSegmentPartitionKind.History) continue;
+        const m = u.pathname.match(/\/transcript\/segments\/(\d+)$/);
+        if (m) mainSegmentOrdinals.add(Number(m[1]));
+      }
+      expect([...mainSegmentOrdinals].sort((a, b) => a - b)).toEqual([0, tc.targetSegment!]);
+
+      // Also open fork history and confirm still zero whole-session GETs.
+      const historyToggle = view.container.querySelector<HTMLButtonElement>('button.txn-earlier-toggle');
+      if (historyToggle) {
+        fireEvent.click(historyToggle);
+        await waitFor(() => {
+          expect(view.container.textContent).toContain('parent history turn 0');
+        });
+      }
+      assertNeverFetchedWholeSession(recordedUrls, tc.sessionId);
+    } finally {
+      rectSpy.mockRestore();
     }
-    assertNeverFetchedWholeSession(recordedUrls, tc.sessionId);
   });
 
   it('residency_evicts_oldest_segments_and_keeps_pinned', async () => {
     const tc = byName.get('residency_evicts_oldest_segments_and_keeps_pinned')!;
     const recordedUrls: string[] = [];
 
-    const mockFetch: typeof fetch = async (input) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       recordedUrls.push(url);
       const parsed = new URL(url, 'http://localhost');
@@ -694,31 +781,45 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
         });
       }
       return Response.json({ error: 'unexpected' }, { status: 404 });
-    };
+    }));
 
-    const transport = peasantPositionedTransport(tc.sessionId, { fetchImpl: mockFetch, apiBaseUrl: '' });
-    const reader = createPositionedReader({
-      transport,
-      target: peasantPositionedTarget(tc.sessionId, undefined),
-      landing: PositionedLanding.Snapped,
+    const view = mountSession(tc);
+    await waitFor(() => {
+      expect(view.container.querySelector('article[data-turn="0"]')).not.toBeNull();
     });
-    await reader.start();
-    reader.setPins({ focus: [tc.pinnedSegment!] });
 
+    // Focus/select turn 0 in segment 0 so the mounted reader pins segment 0 via onActiveTurnChange.
+    const turn0Card = view.container.querySelector<HTMLElement>('article[data-turn="0"] .txn-turn')
+      ?? view.container.querySelector<HTMLElement>('article[data-turn="0"]')!;
+    fireEvent.click(turn0Card);
+
+    const residentSegments = () => new Set(
+      [...view.container.querySelectorAll<HTMLElement>('article[data-turn]')].map((el) =>
+        Math.floor(Number(el.dataset.turn) / tc.turnsPerSegment),
+      ),
+    );
+
+    // Page sequentially through segments 1..26 via the mounted viewer's trailing segment boundary button.
     for (let seg = 1; seg <= tc.pageThroughSegment!; seg++) {
-      await reader.loadSegment(seg);
-      const snap = reader.getSnapshot();
-      expect(snap.segments.size).toBeLessThanOrEqual(tc.maxResidentSegments!);
-      expect(snap.segments.has(tc.pinnedSegment!)).toBe(true);
+      const boundaryButtons = view.container.querySelectorAll<HTMLButtonElement>('[data-segment-boundary] button');
+      const loadNext = boundaryButtons[boundaryButtons.length - 1];
+      if (!loadNext) throw new Error(`expected trailing segment boundary button before loading segment ${seg}`);
+      fireEvent.click(loadNext);
+      const expectedFirstTurn = seg * tc.turnsPerSegment;
+      await waitFor(() => {
+        expect(view.container.querySelector(`article[data-turn="${expectedFirstTurn}"]`)).not.toBeNull();
+      });
+      const resident = residentSegments();
+      expect(resident.size).toBeLessThanOrEqual(tc.maxResidentSegments!);
+      expect(resident.has(tc.pinnedSegment!)).toBe(true);
     }
 
-    const finalSnap = reader.getSnapshot();
-    expect(finalSnap.segments.size).toBeLessThanOrEqual(tc.maxResidentSegments!);
-    expect(finalSnap.segments.has(tc.pinnedSegment!)).toBe(true);
-    expect(finalSnap.segments.has(tc.pageThroughSegment!)).toBe(true);
-    // Oldest unpinned segment (e.g. segment 2) was evicted to stay within residency budget.
-    expect(finalSnap.segments.has(2)).toBe(false);
-    reader.dispose();
+    const finalResident = residentSegments();
+    expect(finalResident.size).toBeLessThanOrEqual(tc.maxResidentSegments!);
+    expect(finalResident.has(tc.pinnedSegment!)).toBe(true);
+    expect(finalResident.has(tc.pageThroughSegment!)).toBe(true);
+    // Oldest unpinned segment (segment 2) was evicted to stay within the 24-segment residency budget.
+    expect(finalResident.has(2)).toBe(false);
     assertNeverFetchedWholeSession(recordedUrls, tc.sessionId);
   });
 
