@@ -212,6 +212,10 @@ func TestScopedStatementsQueryPlans(t *testing.T) {
 var forbiddenScanTargets = map[string]string{
 	"s":                             "sessions",
 	"sessions":                      "sessions",
+	"c":                             "session_content_captures",
+	"session_content_captures":      "session_content_captures",
+	"g":                             "session_generations",
+	"session_generations":           "session_generations",
 	"r":                             "session_relationship_evidence",
 	"session_relationship_evidence": "session_relationship_evidence",
 	"claude_transcript_evidence":    "claude_transcript_evidence",

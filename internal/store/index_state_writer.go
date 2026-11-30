@@ -123,7 +123,7 @@ func buildListStaleIndexSessionsQuery(targets map[ingest.Harness]ingest.Harveste
 				// The managed-generation target applies only to sessions stored
 				// from one origin; a session of any other origin settles at the
 				// baseline indexer target.
-				clause, clauseArgs := originLimitedVersionClause("s.index_version", baseline.IndexerVersion, version, origin)
+				clause, clauseArgs := originLimitedVersionClause("s", "s.index_version", baseline.IndexerVersion, version, origin)
 				condition += clause
 				args = append(args, clauseArgs...)
 			} else {
