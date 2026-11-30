@@ -1331,7 +1331,7 @@ cases:
 
   - name: attachment-enrichment-survives-layout
     steps:
-      - allocator: [e_old, e_u1, e_a1, e_call1, e_result1, s_u1]
+      - allocator: [e_old, e_old2, e_u1, e_a1, e_call1, e_result1, s_u1]
         capture:
           id: gen-attach
           sessionId: sess_attach
@@ -1355,6 +1355,14 @@ cases:
               observedModel: codex-old-observe
               nativeAttachments:
                 - {id: meta-old1, kind: pi.custom.data, sourceType: pi.custom, customType: fixture, data: '{"note":"earlier"}'}
+            - nativeKey: old2
+              section: {earlier: true, index: 1}
+              role: system
+              entryType: system
+              depth: 0
+              content: compact boundary
+              nativeAttachments:
+                - {id: meta-old-turn, kind: claude-code.compaction.details, sourceType: claude-code.compaction, data: '{"trigger":"auto","preTokens":50000}'}
             - nativeKey: u1
               submissionKey: accept-attach
               section: {index: 0}
@@ -1415,8 +1423,10 @@ cases:
             - state: uncertain_migrated
               entries:
                 - {nativeKey: old1, index: 0, ref: e_old, role: assistant, entryType: text, depth: 0, content: old answer, tokensIn: 10, tokensOut: 5, observedModel: codex-old-observe}
+                - {nativeKey: old2, index: 1, ref: e_old2, role: system, entryType: system, depth: 0, content: compact boundary}
               nativeMetadata:
                 - {id: meta-old1, kind: pi.custom.data, sourceType: pi.custom, entryRef: e_old, customType: fixture, data: '{"note":"earlier"}'}
+                - {id: meta-old-turn, kind: claude-code.compaction.details, sourceType: claude-code.compaction, entryRef: e_old2, data: '{"trigger":"auto","preTokens":50000}', attachmentTurnIndex: 1}
 
   - name: count-lifecycle-accepted
     steps:
