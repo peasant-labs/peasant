@@ -360,13 +360,13 @@ func runMigrateSearchConsolidationFull(t *testing.T) {
 	}
 	emptySearchIndex(t, s)
 	restore := capMigratePages(t, s, 0)
-	consolidated, err := s.migrateConsolidateSearch(context.Background())
+	consolidation, err := s.migrateConsolidateSearch(context.Background())
 	restore()
-	if err == nil && !consolidated {
-		t.Fatalf("consolidation skipped under the cap (want SQLITE_FULL): the retired index state is unexpected")
+	if err == nil && consolidation != SearchConsolidationConsolidated {
+		t.Fatalf("consolidation did not run under the cap (got %q, want SQLITE_FULL): the retired index state is unexpected", consolidation)
 	}
 	assertMigrateFullError(t, err)
-	if consolidated {
+	if consolidation == SearchConsolidationConsolidated {
 		t.Fatal("consolidation reported success under SQLITE_FULL")
 	}
 	check, err := s.pool.Take(context.Background())
@@ -378,9 +378,9 @@ func runMigrateSearchConsolidationFull(t *testing.T) {
 		t.Fatal("the old index is gone after a failed consolidation; the transaction must roll back")
 	}
 	assertSearchIndexMatchesNothing(t, s, "after the failed rebuild")
-	consolidated, err = s.migrateConsolidateSearch(context.Background())
-	if err != nil || !consolidated {
-		t.Fatalf("consolidate after lifting the cap = %v, err = %v; want success", consolidated, err)
+	consolidation, err = s.migrateConsolidateSearch(context.Background())
+	if err != nil || consolidation != SearchConsolidationConsolidated {
+		t.Fatalf("consolidate after lifting the cap = %q, err = %v; want consolidated", consolidation, err)
 	}
 }
 

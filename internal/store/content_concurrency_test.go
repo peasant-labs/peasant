@@ -357,9 +357,9 @@ func runConcurrencyConsolidation(t *testing.T) {
 	}
 	s.pool.Put(first)
 	s.pool.Put(second)
-	consolidated, err := s.migrateConsolidateSearch(t.Context())
-	if err != nil || !consolidated || !entered {
-		t.Fatalf("consolidation interleave: consolidated=%v entered=%v error=%v", consolidated, entered, err)
+	consolidation, err := s.migrateConsolidateSearch(t.Context())
+	if err != nil || consolidation != SearchConsolidationConsolidated || !entered {
+		t.Fatalf("consolidation interleave: consolidation=%q entered=%v error=%v", consolidation, entered, err)
 	}
 	if err := testwait.Receive(t, done, "harvest after consolidation commit"); err != nil {
 		t.Fatal(err)

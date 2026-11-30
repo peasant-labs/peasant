@@ -1,0 +1,42 @@
+cases:
+  - name: post-v76-first-pass-text
+    secondPass: false
+    json: false
+    textContains:
+      - 'converted 1 session(s)'
+      - 'search index already consolidated: nothing to do'
+      - 'ready for the next release: all five retirement preconditions hold'
+    textExcludes:
+      - 'search index not yet consolidated'
+      - 're-run peasant migrate --confirm to resume'
+  - name: post-v76-second-pass-text
+    secondPass: true
+    json: false
+    textContains:
+      - 'converted 0 session(s), rolled back 0, marked 0, skipped 0, 0 B freed'
+      - 'search index already consolidated: nothing to do'
+      - 'ready for the next release: all five retirement preconditions hold'
+    textExcludes:
+      - 'search index not yet consolidated'
+      - 're-run peasant migrate --confirm to resume'
+  - name: post-v76-first-pass-json
+    secondPass: false
+    json: true
+    wantSearchConsolidated: true
+    wantSearchConsolidation: already_consolidated
+    textContains:
+      - '"search_consolidated":true'
+      - '"search_consolidation":"already_consolidated"'
+    textExcludes:
+      - 're-run peasant migrate --confirm to resume'
+  - name: post-v76-second-pass-json
+    secondPass: true
+    json: true
+    wantSearchConsolidated: true
+    wantSearchConsolidation: already_consolidated
+    textContains:
+      - '"converted":0'
+      - '"search_consolidated":true'
+      - '"search_consolidation":"already_consolidated"'
+    textExcludes:
+      - 're-run peasant migrate --confirm to resume'

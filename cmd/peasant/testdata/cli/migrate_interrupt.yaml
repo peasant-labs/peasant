@@ -2,7 +2,7 @@ cases:
   - name: canceled-context-partial-json
     mode: context
     json: true
-    textContains: ['"converted":1', '"search_consolidated":false']
+    textContains: ['"converted":1', '"search_consolidated":false', '"search_consolidation":"not_run"']
   - name: sigint-partial-text
     mode: sigint
-    textContains: ['converted 1 session(s)', 'search index']
+    textContains: ['converted 1 session(s)', 'search index not yet consolidated: re-run peasant migrate --confirm to resume']
