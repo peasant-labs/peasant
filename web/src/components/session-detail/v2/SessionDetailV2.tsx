@@ -662,6 +662,8 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     if (!outlineSubagentStubs || outlineSubagentStubs.size === 0 || !positionedSpread.segments) {
       return positionedSpread;
     }
+    const childrenMap = sessionChildren.childDetailsBySessionId;
+    const childrenPending = sessionChildren.loading;
     const attachStubs = (seg: SegmentVM): SegmentVM => {
       let changed = false;
       const turns = seg.turns.map((turn) => {
@@ -671,8 +673,12 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
         }
         const stubs = outlineSubagentStubs.get(pos);
         if (!stubs || stubs.length === 0) return turn;
+        const activeStubs = childrenPending
+          ? stubs
+          : stubs.filter((stub) => childrenMap.has(stub.subagentSessionId));
+        if (activeStubs.length === 0) return turn;
         changed = true;
-        return { ...turn, subagentStubs: stubs };
+        return { ...turn, subagentStubs: activeStubs };
       });
       return changed ? { ...seg, turns } : seg;
     };
@@ -688,7 +694,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     const next: Record<number, SegmentVM> = {};
     for (const [k, seg] of Object.entries(rawSegs)) next[Number(k)] = attachStubs(seg);
     return { ...positionedSpread, segments: next };
-  }, [outlineSubagentStubs, positionedSpread]);
+  }, [outlineSubagentStubs, positionedSpread, sessionChildren.childDetailsBySessionId, sessionChildren.loading]);
 
   const directoryEmpty = seenEmptyDirectoryFor === sessionId || Boolean(
     directoryRevision
