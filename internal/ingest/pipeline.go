@@ -4389,18 +4389,7 @@ func (p *Pipeline) processNativeSessionWithMeta(ctx context.Context, entry DiffE
 		}
 
 		if repoPath != "" && meta.Timestamp.End != 0 {
-			// When no user email is configured, the detector returns the window
-			// unfiltered by author and records a missing_user_email diagnostic.
-			// Git failures become diagnostics inside CommitDetector.LayeredDetection.
-			// UserEmail with a short timeout: git config reads ~/.gitconfig and
-			// should complete in milliseconds. A 2-second cap guards against
-			// hangs caused by locked config files or slow/network filesystems.
-			emailCtx, emailCancel := context.WithTimeout(ctx, 2*time.Second)
-			userEmail, _ := p.git.UserEmail(emailCtx)
-			emailCancel()
 			reader := p.commitTranscriptReader
-			sessionStart := time.UnixMilli(meta.Timestamp.Start)
-			sessionEnd := time.UnixMilli(meta.Timestamp.End)
 			// File origins use the provider transcript. The capture already
 			// holds its bytes, so command validation parses those instead of
 			// reading the source again. Current SQLite uses only the
@@ -4416,28 +4405,8 @@ func (p *Pipeline) processNativeSessionWithMeta(ctx context.Context, entry DiffE
 			} else if session.TranscriptOrigin == TranscriptOriginOpenCodeCurrentSQLite {
 				transcriptPath = stagedTranscriptPath
 			}
-			detector := newCommitDetectorWithReader(p.gitAnalyzer, userEmail, reader)
-			// Detection also names the working directory each git-commit
-			// command ran in and records commits per repository, from the
-			// same transcript the layered command validation reads.
-			sessionRemote := ""
-			if meta.Git.Remote != nil {
-				sessionRemote = *meta.Git.Remote
-			}
-			commits, adoptedRemote, diags := detectCommitsAcrossRepositories(
-				ctx, detector, p.git, repoPath, sessionRemote, meta.CWD,
-				sessionStart, sessionEnd, transcriptPath,
-			)
+			_, diags := p.detectSessionCommitsAcrossLanes(ctx, meta, repoPath, transcriptPath, reader, true)
 			commitCaptureComplete = len(diags) == 0
-			meta.Git.Commits = commits
-			// A session run from a directory with no remote whose evidence
-			// places its work in exactly one repository records that
-			// repository as its own; commits stop carrying it because the
-			// enclosing metadata now defines it.
-			if adoptedRemote != "" {
-				meta.Git.Remote = &adoptedRemote
-			}
-			meta.Diagnostics.Warnings = append(meta.Diagnostics.Warnings, diags...)
 		}
 		// Sessions with End == 0 are active (still running). Commit detection is
 		// skipped silently — this is expected, not an error condition.

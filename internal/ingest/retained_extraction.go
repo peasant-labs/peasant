@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/schema"
@@ -47,31 +46,11 @@ func (p *Pipeline) processRetainedSession(ctx context.Context, session Discovere
 	}
 	if p.gitAnalyzer != nil {
 		if repoPath := storedCommitRepoPath(*metadata); repoPath != "" && metadata.Timestamp.End > 0 {
-			userEmail := ""
-			if p.git != nil {
-				emailCtx, emailCancel := context.WithTimeout(ctx, commitRefreshEmailTimeout)
-				userEmail, _ = p.git.UserEmail(emailCtx)
-				emailCancel()
-			}
-			detector := newCommitDetectorWithReader(p.gitAnalyzer, userEmail, capturedTranscriptReader{data: original.Transcript})
-			sessionRemote := ""
-			if metadata.Git.Remote != nil {
-				sessionRemote = *metadata.Git.Remote
-			}
 			transcriptPath := string(session.SessionID)
 			if session.SourcePath.String() != "" {
 				transcriptPath = session.SourcePath.String()
 			}
-			commits, adoptedRemote, diags := detectCommitsAcrossRepositories(
-				ctx, detector, p.git, repoPath, sessionRemote, metadata.CWD,
-				time.UnixMilli(metadata.Timestamp.Start), time.UnixMilli(metadata.Timestamp.End),
-				transcriptPath,
-			)
-			metadata.Git.Commits = commits
-			if adoptedRemote != "" {
-				metadata.Git.Remote = &adoptedRemote
-			}
-			metadata.Diagnostics.Warnings = append(metadata.Diagnostics.Warnings, diags...)
+			p.detectSessionCommitsAcrossLanes(ctx, metadata, repoPath, transcriptPath, capturedTranscriptReader{data: original.Transcript}, true)
 		}
 	}
 	version := p.versionTargets()[session.Harness].AdapterVersion

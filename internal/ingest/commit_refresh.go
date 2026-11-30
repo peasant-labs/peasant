@@ -78,12 +78,6 @@ func (p *Pipeline) refreshOneUnchangedCommit(ctx context.Context, session Discov
 		return
 	}
 
-	userEmail := ""
-	if p.git != nil {
-		emailCtx, cancel := context.WithTimeout(ctx, commitRefreshEmailTimeout)
-		userEmail, _ = p.git.UserEmail(emailCtx)
-		cancel()
-	}
 	reader := p.commitTranscriptReader
 	if len(transcript) > 0 {
 		// The worker already read this transcript to prove the session
@@ -93,31 +87,7 @@ func (p *Pipeline) refreshOneUnchangedCommit(ctx context.Context, session Discov
 			transcriptPath = string(session.SessionID)
 		}
 	}
-	detector := newCommitDetectorWithReader(p.gitAnalyzer, userEmail, reader)
-	// Detection runs across every repository the transcript's git commands
-	// name, the same as the extraction path. The refreshed projection adopts
-	// only the commit records: the stored metadata's remote is an extraction
-	// decision and is not rewritten here.
-	sessionRemote := ""
-	if meta.Git.Remote != nil {
-		sessionRemote = *meta.Git.Remote
-	}
-	commits, adoptedRemote, diags := detectCommitsAcrossRepositories(
-		ctx, detector, p.git, repoPath, sessionRemote, meta.CWD,
-		time.UnixMilli(meta.Timestamp.Start), time.UnixMilli(meta.Timestamp.End),
-		transcriptPath,
-	)
-	if adoptedRemote != "" {
-		// Detection clears CommitInfo.Repository when it adopts a single
-		// repository for an empty-remote session, expecting the extraction
-		// path to write adoptedRemote to the session's metadata. Refresh does
-		// not rewrite session metadata, so keep the repository on each commit.
-		for i := range commits {
-			if commits[i].Repository == "" {
-				commits[i].Repository = adoptedRemote
-			}
-		}
-	}
+	commits, diags := p.detectSessionCommitsAcrossLanes(ctx, &meta, repoPath, transcriptPath, reader, false)
 	for _, diagnostic := range diags {
 		p.reportSessionDiagnostic(session.SessionID, diagnostic)
 	}
