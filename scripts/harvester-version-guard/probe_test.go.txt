@@ -555,13 +555,26 @@ func guardBuildGeneration(t *testing.T, indexer any, session ingest.DiscoveredSe
 	return candidate, nil
 }
 
+func guardIsIncompleteNewCandidate(candidate map[string]any) bool {
+	result, ok := candidate["Result"].(map[string]any)
+	if !ok {
+		return false
+	}
+	generation, ok := result["Generation"].(map[string]any)
+	if !ok {
+		return false
+	}
+	completeness, _ := generation["Completeness"].(string)
+	return completeness == "incomplete_new"
+}
+
 func guardStripDefaultIncompleteSettle(raw reflect.Value, candidate map[string]any) {
 	field := raw.FieldByName("IncompleteSettle")
 	if !field.IsValid() {
 		return
 	}
 	if stringer, ok := field.Interface().(fmt.Stringer); ok {
-		if stringer.String() == "allowed" {
+		if stringer.String() == "allowed" || (stringer.String() == "unset" && !guardIsIncompleteNewCandidate(candidate)) {
 			delete(candidate, "IncompleteSettle")
 		}
 		return
