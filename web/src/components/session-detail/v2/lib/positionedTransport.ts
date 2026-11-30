@@ -3,6 +3,7 @@ import {
   TranscriptReadTransportKind,
   TranscriptSegmentPartitionKind,
   zTranscriptSegmentPartition,
+  type TurnOutlineSubagentStub,
 } from '@peasant-labs/schema';
 import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { getApiBaseUrl } from '@/lib/api/base';
@@ -291,6 +292,25 @@ if (typeof window !== 'undefined') {
  * when Segment 0 settles. When the route already started those two reads via
  * `startPositionedInitialRead`, both calls adopt the in-flight promises.
  */
+function extractOutlineSubagentStubs(body: unknown): Map<number, TurnOutlineSubagentStub[]> {
+  const stubsByPos = new Map<number, TurnOutlineSubagentStub[]>();
+  if (typeof body !== 'object' || body === null) return stubsByPos;
+  const rows = (body as { rows?: unknown }).rows;
+  if (!Array.isArray(rows)) return stubsByPos;
+  for (const row of rows) {
+    if (typeof row !== 'object' || row === null) continue;
+    const pos = (row as { position?: unknown }).position;
+    const stubs = (row as { subagentStubs?: unknown }).subagentStubs;
+    if (typeof pos !== 'number' || !Array.isArray(stubs) || stubs.length === 0) continue;
+    const valid = stubs.filter(
+      (s): s is TurnOutlineSubagentStub =>
+        typeof s === 'object' && s !== null && typeof (s as { subagentSessionId?: unknown }).subagentSessionId === 'string',
+    );
+    if (valid.length > 0) stubsByPos.set(pos, valid);
+  }
+  return stubsByPos;
+}
+
 export function peasantPositionedTransport(
   sessionId: string,
   options: {
@@ -298,6 +318,7 @@ export function peasantPositionedTransport(
     fetchImpl?: FetchFn;
     apiBaseUrl?: string;
     onEmptyDirectory?: () => void;
+    onOutlineSubagentStubs?: (stubsByPosition: ReadonlyMap<number, TurnOutlineSubagentStub[]>) => void;
     initialRead?: PositionedInitialRead | null;
   } = {},
 ): PositionedReadTransport {
@@ -338,12 +359,19 @@ export function peasantPositionedTransport(
       if (typeof fields.representation === 'string') {
         query.set('representation', fields.representation);
       }
+      const notifyOutlineStubs = (res: PositionedHostResponse): PositionedHostResponse => {
+        if (res.status === 200 && options.onOutlineSubagentStubs) {
+          const stubs = extractOutlineSubagentStubs(res.body);
+          if (stubs.size > 0) options.onOutlineSubagentStubs(stubs);
+        }
+        return res;
+      };
       if (fields.representation === undefined && query.toString() === '' && initialRead !== null) {
         const earlyOutline = initialRead.consumeOutline(signal);
         if (earlyOutline !== null) {
           const prefetched = await earlyOutline;
           if (!signal.aborted && prefetched.status !== 0) {
-            return prefetched;
+            return notifyOutlineStubs(prefetched);
           }
         }
       }
@@ -364,12 +392,12 @@ export function peasantPositionedTransport(
           body: undefined,
         }));
       }
-      return request(
+      return notifyOutlineStubs(await request(
         LocalRoute.GetSessionTranscriptOutline.path({ id: sessionId }),
         LocalRoute.GetSessionTranscriptOutline.method,
         signal,
         query,
-      );
+      ));
     },
     directory: async (raw, signal) => {
       const { fields, query, partitionKind } = params(raw);
