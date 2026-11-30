@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"go/ast"
 	"go/parser"
+	"go/printer"
 	"go/token"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -156,7 +159,8 @@ func TestUnobservedNativeUsesProcessedNames(t *testing.T) {
 }
 
 func TestEmbeddedProbePinsIncompleteSettleStripping(t *testing.T) {
-	file, err := parser.ParseFile(token.NewFileSet(), "probe_test.go", probe, 0)
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "probe_test.go", probe, 0)
 	if err != nil {
 		t.Fatalf("parse embedded probe: %v", err)
 	}
@@ -168,13 +172,157 @@ func TestEmbeddedProbePinsIncompleteSettleStripping(t *testing.T) {
 			return true
 		})
 	}
-	if !bytes.Contains(probe, []byte(`func guardStripDefaultIncompleteSettle(`)) {
-		t.Fatal("embedded probe no longer defines guardStripDefaultIncompleteSettle")
+
+	var extracted bytes.Buffer
+	found := map[string]bool{
+		"guardIsIncompleteNewCandidate":     false,
+		"guardStripDefaultIncompleteSettle": false,
 	}
-	for _, required := range []string{`stringer.String() == "allowed"`, `policy == 0`, `delete(candidate, "IncompleteSettle")`} {
-		if !bytes.Contains(probe, []byte(required)) {
-			t.Fatalf("guardStripDefaultIncompleteSettle missing %s", required)
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil {
+			continue
 		}
+		if _, wanted := found[fn.Name.Name]; !wanted {
+			continue
+		}
+		found[fn.Name.Name] = true
+		if err := printer.Fprint(&extracted, fset, fn); err != nil {
+			t.Fatalf("print %s: %v", fn.Name.Name, err)
+		}
+		extracted.WriteString("\n\n")
+	}
+	for name, ok := range found {
+		if !ok {
+			t.Fatalf("embedded probe no longer defines %s", name)
+		}
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module probeharness\n\ngo 1.26\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	harness := `package probeharness
+
+import (
+	"fmt"
+	"reflect"
+	"testing"
+)
+
+type stringerPolicy uint8
+
+func (p stringerPolicy) String() string {
+	switch p {
+	case 0:
+		return "unset"
+	case 1:
+		return "allowed"
+	case 2:
+		return "retry_required"
+	default:
+		return "unknown"
+	}
+}
+
+type legacyPolicy uint8
+
+` + extracted.String() + `
+
+func TestStripRule(t *testing.T) {
+	makeCandidate := func(completeness string, policy any) map[string]any {
+		return map[string]any{
+			"IncompleteSettle": policy,
+			"Result": map[string]any{
+				"Generation": map[string]any{
+					"Completeness": completeness,
+				},
+			},
+		}
+	}
+	cases := []struct {
+		name         string
+		raw          any
+		completeness string
+		jsonPolicy   any
+		wantPresent  bool
+		wantPolicy   any
+	}{
+		{
+			name:         "complete-unset",
+			raw:          struct{ IncompleteSettle stringerPolicy }{IncompleteSettle: 0},
+			completeness: "complete",
+			jsonPolicy:   float64(0),
+			wantPresent:  false,
+		},
+		{
+			name:         "incomplete-unset",
+			raw:          struct{ IncompleteSettle stringerPolicy }{IncompleteSettle: 0},
+			completeness: "incomplete_new",
+			jsonPolicy:   float64(0),
+			wantPresent:  true,
+			wantPolicy:   "unset",
+		},
+		{
+			name:         "complete-allowed",
+			raw:          struct{ IncompleteSettle stringerPolicy }{IncompleteSettle: 1},
+			completeness: "complete",
+			jsonPolicy:   float64(1),
+			wantPresent:  false,
+		},
+		{
+			name:         "incomplete-allowed",
+			raw:          struct{ IncompleteSettle stringerPolicy }{IncompleteSettle: 1},
+			completeness: "incomplete_new",
+			jsonPolicy:   float64(1),
+			wantPresent:  false,
+		},
+		{
+			name:         "retry-required",
+			raw:          struct{ IncompleteSettle stringerPolicy }{IncompleteSettle: 2},
+			completeness: "incomplete_new",
+			jsonPolicy:   float64(2),
+			wantPresent:  true,
+			wantPolicy:   "retry_required",
+		},
+		{
+			name:         "legacy-numeric-0",
+			raw:          struct{ IncompleteSettle legacyPolicy }{IncompleteSettle: 0},
+			completeness: "incomplete_new",
+			jsonPolicy:   float64(0),
+			wantPresent:  false,
+		},
+		{
+			name:         "legacy-numeric-1",
+			raw:          struct{ IncompleteSettle legacyPolicy }{IncompleteSettle: 1},
+			completeness: "incomplete_new",
+			jsonPolicy:   float64(1),
+			wantPresent:  true,
+			wantPolicy:   "retry_required",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := makeCandidate(tc.completeness, tc.jsonPolicy)
+			guardStripDefaultIncompleteSettle(reflect.ValueOf(tc.raw), candidate)
+			got, present := candidate["IncompleteSettle"]
+			if present != tc.wantPresent {
+				t.Fatalf("IncompleteSettle present = %v (value=%v), want %v", present, got, tc.wantPresent)
+			}
+			if tc.wantPresent && got != tc.wantPolicy {
+				t.Fatalf("IncompleteSettle = %v, want %v", got, tc.wantPolicy)
+			}
+		})
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "strip_test.go"), []byte(harness), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "test", "-count=1", ".")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("extracted guardStripDefaultIncompleteSettle test failed: %v\n%s", err, out)
 	}
 }
 

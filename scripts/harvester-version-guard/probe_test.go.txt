@@ -574,13 +574,23 @@ func guardStripDefaultIncompleteSettle(raw reflect.Value, candidate map[string]a
 		return
 	}
 	if stringer, ok := field.Interface().(fmt.Stringer); ok {
-		if stringer.String() == "allowed" || (stringer.String() == "unset" && !guardIsIncompleteNewCandidate(candidate)) {
+		name := stringer.String()
+		if name == "allowed" || (name == "unset" && !guardIsIncompleteNewCandidate(candidate)) {
 			delete(candidate, "IncompleteSettle")
+			return
 		}
+		candidate["IncompleteSettle"] = name
 		return
 	}
-	if policy, ok := candidate["IncompleteSettle"].(float64); ok && policy == 0 {
+	policy, ok := candidate["IncompleteSettle"].(float64)
+	if !ok {
+		return
+	}
+	switch policy {
+	case 0:
 		delete(candidate, "IncompleteSettle")
+	case 1:
+		candidate["IncompleteSettle"] = "retry_required"
 	}
 }
 
