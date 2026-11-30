@@ -7,6 +7,7 @@ requiredNames:
   - stale-response-after-revision
   - missing-section
   - truncated-turn-limitation
+  - empty-turn-frame-sections
 cases:
   - name: mount-does-not-read
     segmentCase: mount-segment-zero
@@ -40,6 +41,10 @@ cases:
     segmentCase: per-field-bound
     actions: [limitation]
     reads: 0
+  - name: empty-turn-frame-sections
+    segmentCase: mount-segment-zero
+    actions: [empty-sections-mounted, load, disclose]
+    reads: 1
 history:
   content: synthetic earlier history content
   label: ownership unresolved

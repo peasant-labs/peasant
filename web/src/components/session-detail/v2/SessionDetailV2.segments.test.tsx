@@ -650,7 +650,15 @@ describe('explicit earlier history on the mounted transcript', () => {
       if (!plan) throw new Error(`missing segment case ${testCase.segmentCase}`);
       activeCase = plan;
       revision = plan.revision;
-      channelData = detail(plan);
+      channelData = testCase.name === 'empty-turn-frame-sections'
+        ? {
+            ...detail(plan),
+            earlierHistory: [
+              { state: EarlierHistoryState.UncertainMigrated, turns: [] },
+              { state: EarlierHistoryState.UncertainUnresolved, turns: [] },
+            ],
+          }
+        : detail(plan);
       let durableReads = 0;
       let fail = false;
       let releaseRead: (() => void) | undefined;
@@ -733,6 +741,16 @@ describe('explicit earlier history on the mounted transcript', () => {
           expect(view.getAllByText(/this turn's text is truncated/)).toHaveLength(1);
           expect(view.queryByText(/transcript page cannot load more/)).toBeNull();
           expect(view.queryByRole('button', { name: 'load this turn in full' })).toBeNull();
+        } else if (action === 'empty-sections-mounted') {
+          // unstring-allow: copy-query-literal — asserts the empty-section history button
+          expect(view.getByRole('button', { name: 'show earlier history' })).toBeEnabled();
+          const sec0 = view.container.querySelector('[data-earlier-section="earlier-0"]');
+          const sec1 = view.container.querySelector('[data-earlier-section="earlier-1"]');
+          if (!sec0 || !sec1) throw new Error('missing earlier-history sections');
+          expect(sec0.compareDocumentPosition(sec1) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+          expect(sec0).toHaveTextContent('0');
+          expect(sec1).toHaveTextContent('0');
+          expect(sec1).toHaveTextContent(historyFixture.history.label);
         }
       }
       expect(durableReads).toBe(testCase.reads);

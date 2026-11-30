@@ -7,3 +7,4 @@ requiredNames:
   - stale-response-after-revision
   - missing-section
   - truncated-turn-limitation
+  - empty-turn-frame-sections
