@@ -150,8 +150,12 @@ func runClaudeSubagentOutlineCase(t *testing.T, tc claudeSubagentOutlineCase) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	var storeEntries []ingest.StoreEntry
-	var parentDisc ingest.DiscoveredSession
-	var parentMeta *ingest.UnifiedMetadata
+	type discoveredRecord struct {
+		disc ingest.DiscoveredSession
+		meta *ingest.UnifiedMetadata
+	}
+	var records []discoveredRecord
+	var parentFound bool
 	for _, d := range discovered {
 		meta, metaErr := adapter.ExtractMetadata(ctx, d)
 		if metaErr != nil {
@@ -167,57 +171,62 @@ func runClaudeSubagentOutlineCase(t *testing.T, tc claudeSubagentOutlineCase) {
 			entry.SchedulingParentResolved = true
 		}
 		storeEntries = append(storeEntries, entry)
+		records = append(records, discoveredRecord{disc: d, meta: meta})
 		if string(d.SessionID) == tc.ParentSessionID {
-			parentDisc = d
-			parentMeta = meta
+			parentFound = true
 		}
 	}
-	if parentMeta == nil {
+	if !parentFound {
 		t.Fatalf("parent session %s not discovered", tc.ParentSessionID)
 	}
 	if err := db.InsertSessions(ctx, storeEntries); err != nil {
 		t.Fatalf("InsertSessions: %v", err)
 	}
 
-	// Index parent content through the production ClaudeIndexer and activate generation.
-	parentRaw, err := os.ReadFile(parentPath)
-	if err != nil {
-		t.Fatalf("read parent jsonl: %v", err)
-	}
+	// Index both parent and child through the production ClaudeIndexer and
+	// activate their generations, matching real Claude Code ingest (populating
+	// sessions.parent_id, session_relationship_evidence, and
+	// session_generation_subagents).
 	indexer := ingest.NewClaudeIndexer(&ingest.OSFileSystem{})
-	candidate, err := indexer.BuildGeneration(ctx, ingest.GenerationBuildInput{
-		Session:            parentDisc,
-		GenerationID:       "g-real-claude-subagent",
-		RecordedMetadata:   parentMeta,
-		CapturedTranscript: parentRaw,
-		Allocator:          ingest.RandomRefAllocator{},
-	})
-	if err != nil {
-		t.Fatalf("BuildGeneration: %v", err)
-	}
-	assessment, err := ingest.AssessCapture(ingest.CaptureFacts{
-		Harness:       defaults.HarnessClaudeCode,
-		Result:        candidate.Result,
-		Policy:        ingest.CaptureFreshCandidate,
-		Authoritative: true,
-	})
-	if err != nil {
-		t.Fatalf("AssessCapture: %v", err)
-	}
-	capture, err := assessment.ContentCapture(ingest.ContentSourceNewIngest, ingest.TranscriptOriginFile, 1)
-	if err != nil {
-		t.Fatalf("ContentCapture: %v", err)
-	}
-	outcome, err := db.ActivateGenerationCandidate(ctx, ingest.GenerationActivation{
-		Generation:     candidate.Result,
-		Blobs:          candidate.Blobs,
-		PriorEvidence:  candidate.PriorEvidence,
-		IndexerVersion: 1,
-		IndexedAtMs:    1,
-		ContentCapture: capture,
-	})
-	if err != nil || outcome.Disposition != ingest.ActivationCommittedNow {
-		t.Fatalf("ActivateGenerationCandidate: outcome=%+v err=%v", outcome, err)
+	for _, rec := range records {
+		raw, err := os.ReadFile(string(rec.disc.SourcePath))
+		if err != nil {
+			t.Fatalf("read jsonl %s: %v", rec.disc.SourcePath, err)
+		}
+		candidate, err := indexer.BuildGeneration(ctx, ingest.GenerationBuildInput{
+			Session:            rec.disc,
+			GenerationID:       "g-real-claude-" + string(rec.disc.SessionID),
+			RecordedMetadata:   rec.meta,
+			CapturedTranscript: raw,
+			Allocator:          ingest.RandomRefAllocator{},
+		})
+		if err != nil {
+			t.Fatalf("BuildGeneration(%s): %v", rec.disc.SessionID, err)
+		}
+		assessment, err := ingest.AssessCapture(ingest.CaptureFacts{
+			Harness:       defaults.HarnessClaudeCode,
+			Result:        candidate.Result,
+			Policy:        ingest.CaptureFreshCandidate,
+			Authoritative: true,
+		})
+		if err != nil {
+			t.Fatalf("AssessCapture(%s): %v", rec.disc.SessionID, err)
+		}
+		capture, err := assessment.ContentCapture(ingest.ContentSourceNewIngest, ingest.TranscriptOriginFile, 1)
+		if err != nil {
+			t.Fatalf("ContentCapture(%s): %v", rec.disc.SessionID, err)
+		}
+		outcome, err := db.ActivateGenerationCandidate(ctx, ingest.GenerationActivation{
+			Generation:     candidate.Result,
+			Blobs:          candidate.Blobs,
+			PriorEvidence:  candidate.PriorEvidence,
+			IndexerVersion: 1,
+			IndexedAtMs:    1,
+			ContentCapture: capture,
+		})
+		if err != nil || outcome.Disposition != ingest.ActivationCommittedNow {
+			t.Fatalf("ActivateGenerationCandidate(%s): outcome=%+v err=%v", rec.disc.SessionID, outcome, err)
+		}
 	}
 
 	// Mount real server and verify GET /transcript/outline + GET /children.
@@ -274,5 +283,23 @@ func runClaudeSubagentOutlineCase(t *testing.T, tc claudeSubagentOutlineCase) {
 	childrenPage := fetchChildSessionsPage(t, "http://"+addr+childrenPath+"?page=1&perPage=25")
 	if childrenPage.Total != 1 || len(childrenPage.Items) != 1 || string(childrenPage.Items[0].ID) != tc.ChildSessionID {
 		t.Fatalf("children page = %+v, want 1 child %q", childrenPage, tc.ChildSessionID)
+	}
+
+	// Lossless GET /api/v1/sessions/{id} (also used by Download JSON) must carry
+	// every stored child session ref for real Claude Code ingest.
+	detailPath, err := route.LocalGetSessionPath(tc.ParentSessionID)
+	if err != nil {
+		t.Fatalf("LocalGetSessionPath: %v", err)
+	}
+	detailBody := fetchHTTPBody(t, "http://"+addr+detailPath)
+	var detail schema.SessionDetailReadPayload
+	if err := json.Unmarshal(detailBody, &detail); err != nil {
+		t.Fatalf("unmarshal lossless detail: %v", err)
+	}
+	if err := detail.Validate(); err != nil {
+		t.Fatalf("lossless detail validation failed: %v", err)
+	}
+	if len(detail.ChildSessions) != 1 || detail.ChildSessions[0].ID != tc.ChildSessionID {
+		t.Fatalf("lossless detail childSessions = %+v, want 1 child %q", detail.ChildSessions, tc.ChildSessionID)
 	}
 }

@@ -290,7 +290,7 @@ func runSessionDetailProgressiveOpenCase(t *testing.T, tc sessionDetailProgressi
 		}
 	}
 
-	// 3. Lossless GET /api/v1/sessions/{id} preserves all turns, earlierHistory, retainedUnknown, and nativeMetadata.
+	// 3. Lossless GET /api/v1/sessions/{id} preserves all turns, earlierHistory, retainedUnknown, childSessions, and nativeMetadata.
 	detailPath, err := route.LocalGetSessionPath(tc.SessionID)
 	if err != nil {
 		t.Fatalf("LocalGetSessionPath: %v", err)
@@ -306,6 +306,18 @@ func runSessionDetailProgressiveOpenCase(t *testing.T, tc sessionDetailProgressi
 	}
 	if len(httpDetail.RetainedUnknown) != tc.RetainedCount {
 		t.Fatalf("lossless detail retainedUnknown = %d, want %d", len(httpDetail.RetainedUnknown), tc.RetainedCount)
+	}
+	if len(httpDetail.ChildSessions) != tc.ChildSessionCount {
+		t.Fatalf("lossless detail childSessions = %d, want %d", len(httpDetail.ChildSessions), tc.ChildSessionCount)
+	}
+	gotChildIDs := make(map[string]bool, len(httpDetail.ChildSessions))
+	for _, ref := range httpDetail.ChildSessions {
+		gotChildIDs[ref.ID] = true
+	}
+	for _, wantID := range childIDs {
+		if !gotChildIDs[wantID] {
+			t.Fatalf("lossless detail childSessions missing child %q", wantID)
+		}
 	}
 	if len(httpDetail.EarlierHistory) != len(tc.EarlierSections) {
 		t.Fatalf("lossless detail earlierHistory = %d, want %d", len(httpDetail.EarlierHistory), len(tc.EarlierSections))

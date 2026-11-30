@@ -84,6 +84,17 @@ func (p *StoreDataProvider) DetailReadPayload(ctx context.Context, id string) (*
 		return nil, fmt.Errorf("store adapter: detail read teammate evidence for session %s: %w", id, err)
 	}
 	read.Teammate = teammateFor(teammates, id)
+	// Attach every stored child (subagent) session reference on the lossless
+	// local read so GET /api/v1/sessions/{id} and Download JSON carry them even
+	// though the opening session_detail WebSocket frame omits childSessions.
+	// Publication builds from DetailPayload directly and is untouched.
+	childRefs, err := p.ChildSessionsForParent(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("store adapter: detail read child sessions for session %s: %w", id, err)
+	}
+	if len(childRefs) > 0 {
+		read.ChildSessions = childRefs
+	}
 	// Only the local addition is checked here. The composite payload validator
 	// belongs to the contract tests: re-walking every turn on a served read
 	// would pay for a check the durable detail already passed.
@@ -194,10 +205,8 @@ func (p *StoreDataProvider) DetailHeaderPayload(ctx context.Context, id string) 
 			if len(detail.RetainedUnknown) > 0 {
 				header.Diagnostics = &schema.InterpretationDiagnostics{Partial: true}
 			}
-			if refs, childErr := p.ChildSessionsForParent(ctx, id); childErr == nil {
-				count := len(refs)
-				header.ChildSessionCount = &count
-			}
+			count := len(detail.ChildSessions)
+			header.ChildSessionCount = &count
 		}
 		return header, detail.NativeMetadata, nil
 	}
