@@ -1,10 +1,9 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Copy, Link as LinkIcon, X } from 'lucide-react';
-import { TrajectoryGraph } from '@peasant-labs/fairtrade/graph';
 // The demo's drop-in composite + its one wire→view adapter, plus the shared
 // transcript helpers, all render the SAME composite as the demo.
 import {
@@ -35,7 +34,6 @@ import {
 import type { UnverifiedPullRequestSource } from '@peasant-labs/schema';
 import { useTheme } from '@/hooks/useTheme';
 import { useSessionExtras } from '@/hooks/useSessionExtras';
-import '@xyflow/react/dist/style.css';
 import { Button, FeedbackPanel, Skeleton, type MenuItem } from '@/lib/ft-ui';
 import { useChannel } from '@/contexts/WebSocketContext';
 import { isRetryableConnectionFault } from '@/lib/faults';
@@ -130,6 +128,7 @@ function segmentList(
 }
 
 const attachmentUrl = (ref: string) => `/api/v1/attachments/${encodeURIComponent(ref)}`;
+const LazyTrajectoryGraph = lazy(() => import('./LazyTrajectoryGraph'));
 
 /**
  * Renders Fairtrade's drop-in `TranscriptViewer` composite. Production sessions
@@ -624,11 +623,13 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     ? { kind: 'tool-call', ...sourcePosition }
     : positioned.viewerProps.initialPosition ?? undefined;
 
-  const phases = detectPhases(loadedWireTurns);
-  const annotations = annotateTranscript(loadedWireTurns);
-  const toolVMsByTurn = new Map<number, ToolCallVM[]>(
-    loadedSegments.flatMap((seg) => seg.turns.map((t) => [t.index, t.toolCalls ?? []] as [number, ToolCallVM[]])),
-  );
+  const computeGraphData = () => ({
+    phases: detectPhases(loadedWireTurns),
+    annotations: annotateTranscript(loadedWireTurns),
+    toolVMsByTurn: new Map<number, ToolCallVM[]>(
+      loadedSegments.flatMap((seg) => seg.turns.map((t) => [t.index, t.toolCalls ?? []] as [number, ToolCallVM[]])),
+    ),
+  });
 
   const {
     viewModel: _positionedVM,
@@ -654,9 +655,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
       copyMarkdown={copyMarkdown}
       selectSource={selectSource}
       graphTurns={loadedWireTurns}
-      toolVMsByTurn={toolVMsByTurn}
-      phases={phases}
-      annotations={annotations}
+      computeGraphData={computeGraphData}
       provider={detail?.harness ?? vm.session?.harness}
     />
   );
@@ -867,9 +866,7 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
       copyMarkdown={copyMarkdown}
       selectSource={selectSource}
       graphTurns={displayTurns ?? turns}
-      toolVMsByTurn={toolVMsByTurn}
-      phases={phases}
-      annotations={annotations}
+      computeGraphData={() => ({ toolVMsByTurn, phases, annotations })}
       provider={detail.harness}
     />
   );
@@ -888,9 +885,11 @@ interface SessionDetailViewerBodyProps extends SharedSessionState {
   copyMarkdown: () => void;
   selectSource: (source: UnverifiedPullRequestSource) => void;
   graphTurns: TurnDetail[];
-  toolVMsByTurn: Map<number, ToolCallVM[]>;
-  phases: ReturnType<typeof detectPhases>;
-  annotations: ReturnType<typeof annotateTranscript>;
+  computeGraphData: () => {
+    toolVMsByTurn: Map<number, ToolCallVM[]>;
+    phases: ReturnType<typeof detectPhases>;
+    annotations: ReturnType<typeof annotateTranscript>;
+  };
   provider: TranscriptViewModel['session']['harness'];
 }
 
@@ -933,9 +932,7 @@ function SessionDetailViewerBody({
   copyMarkdown,
   selectSource,
   graphTurns,
-  toolVMsByTurn,
-  phases,
-  annotations,
+  computeGraphData,
   provider,
 }: SessionDetailViewerBodyProps) {
   const searchParams = useSearchParams();
@@ -1028,17 +1025,22 @@ function SessionDetailViewerBody({
             showOutcome={false}
             showSearchTrigger
             footer={{ hints: true, progress: true }}
-            graphSlot={() => (
-              <TrajectoryGraph
-                turns={graphTurns}
-                toolVMsByTurn={toolVMsByTurn}
-                filteredTurns={graphTurns}
-                phases={phases}
-                annotations={annotations}
-                searchMatches={[]}
-                provider={provider}
-              />
-            )}
+            graphSlot={() => {
+              const { toolVMsByTurn, phases, annotations } = computeGraphData();
+              return (
+                <Suspense fallback={<Skeleton className="h-[min(72vh,760px)] min-h-[480px]" />}>
+                  <LazyTrajectoryGraph
+                    turns={graphTurns}
+                    toolVMsByTurn={toolVMsByTurn}
+                    filteredTurns={graphTurns}
+                    phases={phases}
+                    annotations={annotations}
+                    searchMatches={[]}
+                    provider={provider}
+                  />
+                </Suspense>
+              );
+            }}
             renderTurnActions={(turn) => (
               <span className="inline-flex items-center gap-1.5">
                 {(labelsByEntry.get(turn.index) ?? []).map((label) => (
