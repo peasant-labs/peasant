@@ -186,11 +186,9 @@ func (c *countingCodexIndexer) IndexTranscriptBytesForCapture(ctx context.Contex
 	return c.CodexIndexer.IndexTranscriptBytesForCapture(ctx, session, data)
 }
 
-// TestCodexOwnFileDerivationSettlesPipeline verifies that when a Codex
-// session's own session_meta is malformed (subagent_history_start_ordinal < 0),
-// an unchanged second harvest settles without re-parsing or re-indexing.
-func TestCodexOwnFileDerivationSettlesPipeline(t *testing.T) {
-	tc := codexIncompleteSettleCauseByName(t, "derivation-incomplete")
+func setupCodexSettleCausePipeline(t *testing.T, caseName string) (codexIncompleteSettleCauseCase, *store.Store, func(label string) (*ingest.PipelineResult, int64)) {
+	t.Helper()
+	tc := codexIncompleteSettleCauseByName(t, caseName)
 
 	root := t.TempDir()
 	codexRoot := filepath.Join(root, "sessions")
@@ -249,6 +247,15 @@ func TestCodexOwnFileDerivationSettlesPipeline(t *testing.T) {
 		}
 		return res, counter.parses.Load()
 	}
+
+	return tc, db, runHarvest
+}
+
+// TestCodexOwnFileDerivationSettlesPipeline verifies that when a Codex
+// session's own session_meta is malformed (subagent_history_start_ordinal < 0),
+// an unchanged second harvest settles without re-parsing or re-indexing.
+func TestCodexOwnFileDerivationSettlesPipeline(t *testing.T) {
+	tc, db, runHarvest := setupCodexSettleCausePipeline(t, "derivation-incomplete")
 
 	res1, parses1 := runHarvest("harvest-1")
 	if res1.Summary.New != 1 || res1.Summary.Indexed != 1 {
@@ -281,65 +288,7 @@ func TestCodexOwnFileDerivationSettlesPipeline(t *testing.T) {
 // with malformed session_meta), an unchanged second harvest still re-parses
 // and re-indexes the child.
 func TestCodexCrossFileDerivationRetriesPipeline(t *testing.T) {
-	tc := codexIncompleteSettleCauseByName(t, "cross-file-derivation")
-
-	root := t.TempDir()
-	codexRoot := filepath.Join(root, "sessions")
-	peasantDBDir := filepath.Join(root, "peasant-db")
-	managedDir := filepath.Join(root, "managed")
-	mustMkdir(t, codexRoot)
-	mustMkdir(t, peasantDBDir)
-	mustMkdir(t, managedDir)
-
-	for relPath, content := range tc.Files {
-		fullPath := filepath.Join(root, filepath.FromSlash(relPath))
-		mustMkdir(t, filepath.Dir(fullPath))
-		if err := os.WriteFile(fullPath, []byte(content), 0o600); err != nil {
-			t.Fatalf("write rollout %s: %v", relPath, err)
-		}
-	}
-
-	db := openManagedRefreshPipelineStore(t, filepath.Join(peasantDBDir, "peasant.db"), managedDir)
-
-	runHarvest := func(label string) (*ingest.PipelineResult, int64) {
-		t.Helper()
-		fs := &ingest.OSFileSystem{}
-		cfg := makePipelineConfig(managedDir)
-		cfg.Validator = db
-		cfg.Sources = map[ingest.Harness]ingest.SourceConfig{
-			ingest.HarnessCodex: {
-				Paths:   []ingest.ResolvedPath{ingest.ResolvedPath(codexRoot)},
-				Enabled: true,
-			},
-		}
-		cfg.StalenessThreshold = 0
-		adapters := map[ingest.Harness]ingest.AdapterFactory{
-			ingest.HarnessCodex: func(f ingest.FileSystem, g ingest.GitResolver, s salt.Salt) ingest.SourceAdapter {
-				return ingest.NewCodexAdapter(f, g, s)
-			},
-		}
-		indexers := ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{})
-		counter := &countingCodexIndexer{CodexIndexer: indexers[ingest.HarnessCodex].(*ingest.CodexIndexer)}
-		indexers[ingest.HarnessCodex] = counter
-		versions := ingest.GenerationTargets(ingest.HarvesterVersionRegistry)
-		p, err := newTestPipeline(fs, testutil.DefaultGitResolver(), adapters, cfg,
-			ingest.WithStore(db),
-			ingest.WithMetricsStore(db),
-			ingest.WithSalt(db.InstallationSalt()),
-			ingest.WithIndexers(indexers),
-			ingest.WithLogger(db),
-			ingest.WithIndexLogger(db),
-			ingest.WithHarvesterVersions(versions),
-		)
-		if err != nil {
-			t.Fatalf("%s: build pipeline: %v", label, err)
-		}
-		res, err := p.Run(t.Context())
-		if err != nil {
-			t.Fatalf("%s: run pipeline: %v", label, err)
-		}
-		return res, counter.parses.Load()
-	}
+	tc, db, runHarvest := setupCodexSettleCausePipeline(t, "cross-file-derivation")
 
 	res1, parses1 := runHarvest("harvest-1")
 	if res1.Summary.New != 2 || res1.Summary.Indexed != 2 {
