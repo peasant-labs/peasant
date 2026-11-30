@@ -7,6 +7,9 @@ required_names:
   - paged_child_sessions_order_and_validation
   - session_scoped_representation_coherence_ignores_unrelated_writes
   - v1_endpoints_and_full_durable_read_remain_byte_compatible
+  - claude_folded_tool_wrappers_and_represented_text_hydrate_200
+  - unknown_session_returns_404_across_all_progressive_endpoints
+  - bad_params_and_out_of_range_indices_return_400_and_404
 
 cases:
   - name: header_outline_and_directory_open_zero_content_blobs
@@ -59,3 +62,20 @@ cases:
     harness: claude-code
     mode: v1
     turn_count: 6
+
+  - name: claude_folded_tool_wrappers_and_represented_text_hydrate_200
+    harness: claude-code
+    mode: v2
+    turn_count: 3
+    folded_tool_pattern: true
+
+  - name: unknown_session_returns_404_across_all_progressive_endpoints
+    harness: claude-code
+    mode: v2
+    turn_count: 2
+
+  - name: bad_params_and_out_of_range_indices_return_400_and_404
+    harness: claude-code
+    mode: v2
+    turn_count: 6
+    child_count: 4

@@ -139,6 +139,16 @@ func cutPositionedPartition(rows []store.PartitionCutRow, budget int) ([]schema.
 	return refs, convTurns
 }
 
+func countConversationTurns(rows []store.PartitionCutRow) int {
+	count := 0
+	for i := range rows {
+		if schema.IsConversationTurn(rows[i].Role, rows[i].EntryType, rows[i].Depth) {
+			count++
+		}
+	}
+	return count
+}
+
 func selectPartitionRows(meta store.PartitionCutMetadata, part schema.TranscriptSegmentPartition) ([]store.PartitionCutRow, bool) {
 	if part.Kind == schema.TranscriptPartitionMain {
 		return meta.MainRows, true
@@ -178,20 +188,48 @@ func writeProgressiveStoreError(w http.ResponseWriter, operation string, err err
 		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("%s failed because the requested session was not found in the local store; verify the session identifier and retry", operation))
 		return
 	}
+	if errors.Is(err, store.ErrInvalidPage) {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("%s failed because the requested page is outside valid bounds; send a valid one-based page and retry", operation))
+		return
+	}
 	writeTranscriptReadError(w, operation, err)
 }
 
-func (s *Server) handlePositionedSegments(w http.ResponseWriter, r *http.Request, id ingest.SessionID) {
+type loadedPositionedPartition struct {
+	ps   progressiveTranscriptStore
+	meta store.PartitionCutMetadata
+	part schema.TranscriptSegmentPartition
+	rows []store.PartitionCutRow
+}
+
+func (s *Server) loadPositionedPartition(w http.ResponseWriter, r *http.Request, id ingest.SessionID, unavailableMsg, loadOp string) (loadedPositionedPartition, bool) {
 	ps := s.progressiveStore()
 	if ps == nil {
 		w.Header().Set("Retry-After", "1")
-		writeJSONError(w, http.StatusServiceUnavailable, "the positioned transcript read is unavailable because this server started without a SQLite store; start peasant web against a store and retry")
-		return
+		writeJSONError(w, http.StatusServiceUnavailable, unavailableMsg)
+		return loadedPositionedPartition{}, false
 	}
 	part, ok := parsePositionedPartition(w, r)
 	if !ok {
-		return
+		return loadedPositionedPartition{}, false
 	}
+	meta, err := ps.ReadPartitionCutMetadata(r.Context(), id)
+	if err != nil {
+		writeProgressiveStoreError(w, loadOp, err)
+		return loadedPositionedPartition{}, false
+	}
+	if !checkSessionRepresentation(w, r, meta.Representation) {
+		return loadedPositionedPartition{}, false
+	}
+	rows, found := selectPartitionRows(meta, part)
+	if !found {
+		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("session %s has no history section %d; read directory.history on partition=main to list available sections", id, *part.SectionIndex))
+		return loadedPositionedPartition{}, false
+	}
+	return loadedPositionedPartition{ps: ps, meta: meta, part: part, rows: rows}, true
+}
+
+func (s *Server) handlePositionedSegments(w http.ResponseWriter, r *http.Request, id ingest.SessionID) {
 	page := 1
 	if raw := r.URL.Query().Get("page"); raw != "" {
 		parsed, err := strconv.Atoi(raw)
@@ -201,33 +239,26 @@ func (s *Server) handlePositionedSegments(w http.ResponseWriter, r *http.Request
 		}
 		page = parsed
 	}
-
-	meta, err := ps.ReadPartitionCutMetadata(r.Context(), id)
-	if err != nil {
-		writeProgressiveStoreError(w, "load positioned transcript directory", err)
-		return
-	}
-	if !checkSessionRepresentation(w, r, meta.Representation) {
-		return
-	}
-	rows, found := selectPartitionRows(meta, part)
-	if !found {
-		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("session %s has no history section %d; read directory.history on partition=main to list available sections", id, *part.SectionIndex))
+	loaded, ok := s.loadPositionedPartition(
+		w, r, id,
+		"the positioned transcript read is unavailable because this server started without a SQLite store; start peasant web against a store and retry",
+		"load positioned transcript directory",
+	)
+	if !ok {
 		return
 	}
 
-	refs, totalConv := cutPositionedPartition(rows, defaults.TranscriptSegmentBudgetBytes)
+	refs, totalConv := cutPositionedPartition(loaded.rows, defaults.TranscriptSegmentBudgetBytes)
 	dir := schema.PositionedDirectory{
-		Context:      buildPositionedContext(meta, len(rows), len(refs), totalConv),
-		Partition:    part,
+		Context:      buildPositionedContext(loaded.meta, len(loaded.rows), len(refs), totalConv),
+		Partition:    loaded.part,
 		UsagePresent: schema.TranscriptUsageUnknown,
 		Segments:     refs,
 	}
-	if part.Kind == schema.TranscriptPartitionMain && len(meta.History) > 0 {
-		history := make([]schema.TranscriptHistorySection, len(meta.History))
-		for i, sec := range meta.History {
-			_, histConv := cutPositionedPartition(sec.Rows, defaults.TranscriptSegmentBudgetBytes)
-			c := histConv
+	if loaded.part.Kind == schema.TranscriptPartitionMain && len(loaded.meta.History) > 0 {
+		history := make([]schema.TranscriptHistorySection, len(loaded.meta.History))
+		for i, sec := range loaded.meta.History {
+			c := countConversationTurns(sec.Rows)
 			history[i] = schema.TranscriptHistorySection{
 				Index:                  sec.SectionIndex,
 				State:                  string(sec.State),
@@ -255,35 +286,20 @@ func (s *Server) handlePositionedSegments(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handlePositionedSegment(w http.ResponseWriter, r *http.Request, id ingest.SessionID) {
-	ps := s.progressiveStore()
-	if ps == nil {
-		w.Header().Set("Retry-After", "1")
-		writeJSONError(w, http.StatusServiceUnavailable, "the positioned transcript segment read is unavailable because this server started without a SQLite store; start peasant web against a store and retry")
-		return
-	}
 	index, err := strconv.Atoi(r.PathValue("index"))
 	if err != nil || index < 0 {
 		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("the transcript segment index %q is not a nonnegative ordinal; use an index from the directory", r.PathValue("index")))
 		return
 	}
-	part, ok := parsePositionedPartition(w, r)
+	loaded, ok := s.loadPositionedPartition(
+		w, r, id,
+		"the positioned transcript segment read is unavailable because this server started without a SQLite store; start peasant web against a store and retry",
+		"load positioned transcript segment metadata",
+	)
 	if !ok {
 		return
 	}
-
-	meta, err := ps.ReadPartitionCutMetadata(r.Context(), id)
-	if err != nil {
-		writeProgressiveStoreError(w, "load positioned transcript segment metadata", err)
-		return
-	}
-	if !checkSessionRepresentation(w, r, meta.Representation) {
-		return
-	}
-	rows, found := selectPartitionRows(meta, part)
-	if !found {
-		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("session %s has no history section %d; read directory.history on partition=main to list available sections", id, *part.SectionIndex))
-		return
-	}
+	ps, meta, part, rows := loaded.ps, loaded.meta, loaded.part, loaded.rows
 	refs, totalConv := cutPositionedPartition(rows, defaults.TranscriptSegmentBudgetBytes)
 	if index >= len(refs) {
 		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("session %s has no positioned segment %d (totalSegments=%d); reload the directory and request an existing ordinal", id, index, len(refs)))
@@ -405,16 +421,6 @@ func (s *Server) handlePositionedSegment(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Server) handlePositionedWindow(w http.ResponseWriter, r *http.Request, id ingest.SessionID) {
-	ps := s.progressiveStore()
-	if ps == nil {
-		w.Header().Set("Retry-After", "1")
-		writeJSONError(w, http.StatusServiceUnavailable, "the positioned transcript window read is unavailable because this server started without a SQLite store; start peasant web against a store and retry")
-		return
-	}
-	part, ok := parsePositionedPartition(w, r)
-	if !ok {
-		return
-	}
 	q := r.URL.Query()
 	var requestedAnchor *int
 	rawAnchor := q.Get("anchor")
@@ -439,19 +445,15 @@ func (s *Server) handlePositionedWindow(w http.ResponseWriter, r *http.Request, 
 		span = parsed
 	}
 
-	meta, err := ps.ReadPartitionCutMetadata(r.Context(), id)
-	if err != nil {
-		writeProgressiveStoreError(w, "load positioned transcript window metadata", err)
+	loaded, ok := s.loadPositionedPartition(
+		w, r, id,
+		"the positioned transcript window read is unavailable because this server started without a SQLite store; start peasant web against a store and retry",
+		"load positioned transcript window metadata",
+	)
+	if !ok {
 		return
 	}
-	if !checkSessionRepresentation(w, r, meta.Representation) {
-		return
-	}
-	rows, found := selectPartitionRows(meta, part)
-	if !found {
-		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("session %s has no history section %d; read directory.history on partition=main to list available sections", id, *part.SectionIndex))
-		return
-	}
+	meta, part, rows := loaded.meta, loaded.part, loaded.rows
 	refs, totalConv := cutPositionedPartition(rows, defaults.TranscriptSegmentBudgetBytes)
 	windowTurns := make([]schema.PositionedWindowTurn, len(rows))
 	for i, row := range rows {
