@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,19 +38,25 @@ type claudeSubagentOutlineFixture struct {
 	Cases []claudeSubagentOutlineCase `yaml:"cases"`
 }
 
-type claudeSubagentOutlineCase struct {
-	Name              string `yaml:"name"`
-	ParentSessionID   string `yaml:"parent_session_id"`
+type claudeSubagentSpawn struct {
 	AgentID           string `yaml:"agent_id"`
 	ChildSessionID    string `yaml:"child_session_id"`
 	ToolUseID         string `yaml:"tool_use_id"`
 	ToolName          string `yaml:"tool_name"`
-	ProjectDir        string `yaml:"project_dir"`
-	ProjectSlug       string `yaml:"project_slug"`
 	UserPrompt        string `yaml:"user_prompt"`
 	ChildPrompt       string `yaml:"child_prompt"`
 	ChildReply        string `yaml:"child_reply"`
 	ToolResultSummary string `yaml:"tool_result_summary"`
+	AssistantFollowup string `yaml:"assistant_followup"`
+	ExpectedPosition  int    `yaml:"expected_position"`
+}
+
+type claudeSubagentOutlineCase struct {
+	Name            string                `yaml:"name"`
+	ParentSessionID string                `yaml:"parent_session_id"`
+	ProjectDir      string                `yaml:"project_dir"`
+	ProjectSlug     string                `yaml:"project_slug"`
+	Spawns          []claudeSubagentSpawn `yaml:"spawns"`
 }
 
 func loadClaudeSubagentOutlineFixture(t *testing.T) []claudeSubagentOutlineCase {
@@ -99,30 +106,40 @@ func runClaudeSubagentOutlineCase(t *testing.T, tc claudeSubagentOutlineCase) {
 	}
 
 	parentPath := filepath.Join(claudeProjects, tc.ParentSessionID+".jsonl")
-	childPath := filepath.Join(subagentsDir, tc.ChildSessionID+".jsonl")
 
-	parentLines := []string{
-		fmt.Sprintf(`{"type":"user","uuid":"u-1","parentUuid":null,"isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:00:00.000Z","message":{"role":"user","content":%q}}`,
-			tc.ProjectDir, tc.ParentSessionID, tc.UserPrompt),
-		fmt.Sprintf(`{"type":"assistant","uuid":"a-1","parentUuid":"u-1","isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:00:05.000Z","message":{"id":"msg_01","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Launching an explorer agent."},{"type":"tool_use","id":%q,"name":%q,"input":{"description":"Explore outline join","prompt":%q}}],"stop_reason":"tool_use","usage":{"input_tokens":120,"output_tokens":45}}}`,
-			tc.ProjectDir, tc.ParentSessionID, tc.ToolUseID, tc.ToolName, tc.ChildPrompt),
-		fmt.Sprintf(`{"type":"user","uuid":"u-2","parentUuid":"a-1","isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:01:00.000Z","toolUseResult":{"status":"completed","agentId":%q,"totalTokens":500,"totalToolUseCount":2},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":%q,"content":[{"type":"text","text":%q},{"type":"text","text":"agentId: %s (for resuming to continue this agent's work if needed)\n<usage>total_tokens: 500\ntool_uses: 2\nduration_ms: 55000</usage>"}]}]}}`,
-			tc.ProjectDir, tc.ParentSessionID, tc.AgentID, tc.ToolUseID, tc.ToolResultSummary, tc.AgentID),
-		fmt.Sprintf(`{"type":"assistant","uuid":"a-2","parentUuid":"u-2","isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:01:05.000Z","message":{"id":"msg_02","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"The agent finished exploring."}],"stop_reason":"end_turn","usage":{"input_tokens":200,"output_tokens":30}}}`,
-			tc.ProjectDir, tc.ParentSessionID),
+	var parentLines []string
+	prevUUID := "null"
+	for i, sp := range tc.Spawns {
+		baseMin := i * 2
+		u1 := fmt.Sprintf("u-%d-1", i+1)
+		a1 := fmt.Sprintf("a-%d-1", i+1)
+		u2 := fmt.Sprintf("u-%d-2", i+1)
+		a2 := fmt.Sprintf("a-%d-2", i+1)
+		parentLines = append(parentLines,
+			fmt.Sprintf(`{"type":"user","uuid":%q,"parentUuid":%s,"isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:%02d:00.000Z","message":{"role":"user","content":%q}}`,
+				u1, prevUUID, tc.ProjectDir, tc.ParentSessionID, baseMin, sp.UserPrompt),
+			fmt.Sprintf(`{"type":"assistant","uuid":%q,"parentUuid":%q,"isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:%02d:05.000Z","message":{"id":"msg_%d_01","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Launching an explorer agent."},{"type":"tool_use","id":%q,"name":%q,"input":{"description":"Explore outline join","prompt":%q}}],"stop_reason":"tool_use","usage":{"input_tokens":120,"output_tokens":45}}}`,
+				a1, u1, tc.ProjectDir, tc.ParentSessionID, baseMin, i+1, sp.ToolUseID, sp.ToolName, sp.ChildPrompt),
+			fmt.Sprintf(`{"type":"user","uuid":%q,"parentUuid":%q,"isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:%02d:00.000Z","toolUseResult":{"status":"completed","agentId":%q,"totalTokens":500,"totalToolUseCount":2},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":%q,"content":[{"type":"text","text":%q},{"type":"text","text":"agentId: %s (for resuming to continue this agent's work if needed)\n<usage>total_tokens: 500\ntool_uses: 2\nduration_ms: 55000</usage>"}]}]}}`,
+				u2, a1, tc.ProjectDir, tc.ParentSessionID, baseMin+1, sp.AgentID, sp.ToolUseID, sp.ToolResultSummary, sp.AgentID),
+			fmt.Sprintf(`{"type":"assistant","uuid":%q,"parentUuid":%q,"isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:%02d:05.000Z","message":{"id":"msg_%d_02","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":%q}],"stop_reason":"end_turn","usage":{"input_tokens":200,"output_tokens":30}}}`,
+				a2, u2, tc.ProjectDir, tc.ParentSessionID, baseMin+1, i+1, sp.AssistantFollowup),
+		)
+		prevUUID = fmt.Sprintf("%q", a2)
+
+		childPath := filepath.Join(subagentsDir, sp.ChildSessionID+".jsonl")
+		childLines := []string{
+			fmt.Sprintf(`{"type":"user","uuid":"cu-%d-1","parentUuid":null,"isSidechain":true,"cwd":%q,"sessionId":%q,"agentId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:%02d:06.000Z","message":{"role":"user","content":%q}}`,
+				i+1, tc.ProjectDir, tc.ParentSessionID, sp.AgentID, baseMin, sp.ChildPrompt),
+			fmt.Sprintf(`{"type":"assistant","uuid":"ca-%d-1","parentUuid":"cu-%d-1","isSidechain":true,"cwd":%q,"sessionId":%q,"agentId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:%02d:55.000Z","message":{"id":"cmsg_%d_01","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":%q}],"stop_reason":"end_turn","usage":{"input_tokens":300,"output_tokens":50}}}`,
+				i+1, i+1, tc.ProjectDir, tc.ParentSessionID, sp.AgentID, baseMin, i+1, sp.ChildReply),
+		}
+		if err := os.WriteFile(childPath, []byte(strings.Join(childLines, "\n")+"\n"), 0o644); err != nil {
+			t.Fatalf("write child jsonl %s: %v", sp.ChildSessionID, err)
+		}
 	}
 	if err := os.WriteFile(parentPath, []byte(strings.Join(parentLines, "\n")+"\n"), 0o644); err != nil {
 		t.Fatalf("write parent jsonl: %v", err)
-	}
-
-	childLines := []string{
-		fmt.Sprintf(`{"type":"user","uuid":"cu-1","parentUuid":null,"isSidechain":true,"cwd":%q,"sessionId":%q,"agentId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:00:06.000Z","message":{"role":"user","content":%q}}`,
-			tc.ProjectDir, tc.ParentSessionID, tc.AgentID, tc.ChildPrompt),
-		fmt.Sprintf(`{"type":"assistant","uuid":"ca-1","parentUuid":"cu-1","isSidechain":true,"cwd":%q,"sessionId":%q,"agentId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:00:55.000Z","message":{"id":"cmsg_01","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":%q}],"stop_reason":"end_turn","usage":{"input_tokens":300,"output_tokens":50}}}`,
-			tc.ProjectDir, tc.ParentSessionID, tc.AgentID, tc.ChildReply),
-	}
-	if err := os.WriteFile(childPath, []byte(strings.Join(childLines, "\n")+"\n"), 0o644); err != nil {
-		t.Fatalf("write child jsonl: %v", err)
 	}
 
 	adapter := ingest.NewClaudeAdapter(&ingest.OSFileSystem{}, testutil.DefaultGitResolver(), salt.Salt{})
@@ -133,8 +150,9 @@ func runClaudeSubagentOutlineCase(t *testing.T, tc claudeSubagentOutlineCase) {
 	if err != nil {
 		t.Fatalf("Discover: %v", err)
 	}
-	if len(discovered) != 2 {
-		t.Fatalf("Discover len = %d, want 2 (parent + child)", len(discovered))
+	wantDiscovered := 1 + len(tc.Spawns)
+	if len(discovered) != wantDiscovered {
+		t.Fatalf("Discover len = %d, want %d (parent + %d children)", len(discovered), wantDiscovered, len(tc.Spawns))
 	}
 
 	dbPath := filepath.Join(root, "peasant.db")
@@ -265,15 +283,45 @@ func runClaudeSubagentOutlineCase(t *testing.T, tc claudeSubagentOutlineCase) {
 		t.Fatalf("outline.Validate: %v", err)
 	}
 
-	var matchedStubs []schema.TurnOutlineSubagentStub
-	for _, row := range outline.Rows {
-		if len(row.SubagentStubs) > 0 {
-			matchedStubs = append(matchedStubs, row.SubagentStubs...)
-		}
+	expectedByPos := make(map[int]claudeSubagentSpawn, len(tc.Spawns))
+	wantChildIDs := make([]string, 0, len(tc.Spawns))
+	for _, sp := range tc.Spawns {
+		expectedByPos[sp.ExpectedPosition] = sp
+		wantChildIDs = append(wantChildIDs, sp.ChildSessionID)
 	}
-	if len(matchedStubs) != 1 || string(matchedStubs[0].SubagentSessionID) != tc.ChildSessionID {
-		t.Fatalf("outline subagentStubs = %+v, want [{SubagentSessionID:%q}] across %d rows",
-			matchedStubs, tc.ChildSessionID, len(outline.Rows))
+
+	matchedPositions := make(map[int]bool, len(tc.Spawns))
+	for _, row := range outline.Rows {
+		if row.Role == schema.RoleUser {
+			if len(row.SubagentStubs) != 0 {
+				t.Fatalf("user row at position %d unexpectedly owns subagentStubs = %+v", row.Position, row.SubagentStubs)
+			}
+			continue
+		}
+		sp, expected := expectedByPos[row.Position]
+		if !expected {
+			if len(row.SubagentStubs) != 0 {
+				t.Fatalf("non-spawning row at position %d (role=%q, toolNames=%v) unexpectedly owns subagentStubs = %+v",
+					row.Position, row.Role, row.ToolNames, row.SubagentStubs)
+			}
+			continue
+		}
+		if row.Role != schema.RoleAssistant {
+			t.Fatalf("spawning row at position %d has role = %q, want %q", row.Position, row.Role, schema.RoleAssistant)
+		}
+		wantTools := []string{sp.ToolName}
+		if !slices.Equal(row.ToolNames, wantTools) {
+			t.Fatalf("spawning row at position %d has toolNames = %v, want %v", row.Position, row.ToolNames, wantTools)
+		}
+		if len(row.SubagentStubs) != 1 || string(row.SubagentStubs[0].SubagentSessionID) != sp.ChildSessionID {
+			t.Fatalf("spawning row at position %d has subagentStubs = %+v, want [{SubagentSessionID:%q}]",
+				row.Position, row.SubagentStubs, sp.ChildSessionID)
+		}
+		matchedPositions[row.Position] = true
+	}
+	if len(matchedPositions) != len(tc.Spawns) {
+		t.Fatalf("matched spawning positions = %v, want %d spawns across %d outline rows",
+			matchedPositions, len(tc.Spawns), len(outline.Rows))
 	}
 
 	childrenPath, err := route.LocalListSessionChildrenPath(tc.ParentSessionID)
@@ -281,8 +329,15 @@ func runClaudeSubagentOutlineCase(t *testing.T, tc claudeSubagentOutlineCase) {
 		t.Fatalf("LocalListSessionChildrenPath: %v", err)
 	}
 	childrenPage := fetchChildSessionsPage(t, "http://"+addr+childrenPath+"?page=1&perPage=25")
-	if childrenPage.Total != 1 || len(childrenPage.Items) != 1 || string(childrenPage.Items[0].ID) != tc.ChildSessionID {
-		t.Fatalf("children page = %+v, want 1 child %q", childrenPage, tc.ChildSessionID)
+	if childrenPage.Total != len(tc.Spawns) || len(childrenPage.Items) != len(tc.Spawns) {
+		t.Fatalf("children page = %+v, want %d children %v", childrenPage, len(tc.Spawns), wantChildIDs)
+	}
+	gotPageIDs := make([]string, len(childrenPage.Items))
+	for i, item := range childrenPage.Items {
+		gotPageIDs[i] = string(item.ID)
+	}
+	if !slices.Equal(gotPageIDs, wantChildIDs) {
+		t.Fatalf("children page IDs = %v, want %v", gotPageIDs, wantChildIDs)
 	}
 
 	// Lossless GET /api/v1/sessions/{id} (also used by Download JSON) must carry
@@ -299,7 +354,11 @@ func runClaudeSubagentOutlineCase(t *testing.T, tc claudeSubagentOutlineCase) {
 	if err := detail.Validate(); err != nil {
 		t.Fatalf("lossless detail validation failed: %v", err)
 	}
-	if len(detail.ChildSessions) != 1 || detail.ChildSessions[0].ID != tc.ChildSessionID {
-		t.Fatalf("lossless detail childSessions = %+v, want 1 child %q", detail.ChildSessions, tc.ChildSessionID)
+	gotDetailIDs := make([]string, len(detail.ChildSessions))
+	for i, ref := range detail.ChildSessions {
+		gotDetailIDs[i] = ref.ID
+	}
+	if !slices.Equal(gotDetailIDs, wantChildIDs) {
+		t.Fatalf("lossless detail childSessions IDs = %v, want %v", gotDetailIDs, wantChildIDs)
 	}
 }
