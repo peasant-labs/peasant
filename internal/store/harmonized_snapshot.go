@@ -846,6 +846,21 @@ WHERE m.session_id = ? AND m.generation_id = ? AND m.source_entry_ref = ? AND m.
 	return row, nil
 }
 
+// verifyHarmonizedContentRow re-verifies the stored body digest against the
+// recomputed canonical text and checks the content-field byte length against
+// expectedLen. Both readHarmonizedContentOnConn and ReadSessionPartitionEntries
+// share this single verification path.
+func verifyHarmonizedContentRow(sessionID schema.SessionID, row EntryRecord, expectedLen int64) ([]byte, error) {
+	if err := verifySnapshotBody(row); err != nil {
+		return nil, err
+	}
+	field := harmonizedContentField(entryFromRow(row))
+	if int64(len(field)) != expectedLen {
+		return nil, fmt.Errorf("store: entry at index %d for session %s fails length verification (%d against %d); no partial transcript was emitted; run harvest verify --content and re-index the session to repair", row.EntryIndex, sessionID, len(field), expectedLen)
+	}
+	return []byte(field), nil
+}
+
 // readHarmonizedContentOnConn serves one entry's content-field bytes after
 // re-verifying the stored body digest against the recomputed canonical text.
 // A column altered under the stored digest refuses here, so a full read never
@@ -858,14 +873,7 @@ func readHarmonizedContentOnConn(conn *sqlite.Conn, sessionID schema.SessionID, 
 	if err != nil {
 		return nil, err
 	}
-	if err := verifySnapshotBody(row); err != nil {
-		return nil, err
-	}
-	field := harmonizedContentField(entryFromRow(row))
-	if int64(len(field)) != record.ByteLength {
-		return nil, fmt.Errorf("store: entry at index %d for session %s fails length verification (%d against %d); no partial transcript was emitted; run harvest verify --content and re-index the session to repair", row.EntryIndex, sessionID, len(field), record.ByteLength)
-	}
-	return []byte(field), nil
+	return verifyHarmonizedContentRow(sessionID, row, record.ByteLength)
 }
 
 // WithHarmonizedSessionSnapshot is the harmonized side of the one read

@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
@@ -680,7 +679,7 @@ func (s *Store) ReadFirstPageTurnOutlines(ctx context.Context, id ingest.Session
 		var folded []foldedStructuralTurn
 		moreInPart := true
 		for moreInPart {
-			batch, more, qErr := readStructuralEntriesBatchOnConn(conn, schema.SessionID(id), activeGen, harmonized, partID, afterEntryIndex, batchSize)
+			batch, more, qErr := readStructuralEntriesOnConn(conn, schema.SessionID(id), activeGen, harmonized, partID, afterEntryIndex, batchSize)
 			if qErr != nil {
 				return schema.TranscriptPageOutline{}, qErr
 			}
@@ -789,7 +788,7 @@ func (s *Store) ReadPartitionCutMetadata(ctx context.Context, id ingest.SessionI
 		var numberState ingest.PartitionNumberState
 		mainRows := make([]PartitionCutRow, 0)
 		for _, pid := range partitionOrder {
-			partEntries, err := readAllStructuralEntriesOnConn(conn, schema.SessionID(id), activeGen, true, pid)
+			partEntries, _, err := readStructuralEntriesOnConn(conn, schema.SessionID(id), activeGen, true, pid, -1, 0)
 			if err != nil {
 				return PartitionCutMetadata{}, err
 			}
@@ -802,7 +801,7 @@ func (s *Store) ReadPartitionCutMetadata(ctx context.Context, id ingest.SessionI
 
 		// Build on-demand history sections for uncertain_unresolved (OpenCode forks).
 		for idx, sec := range unresolvedSections {
-			histEntries, err := readAllStructuralEntriesOnConn(conn, schema.SessionID(id), activeGen, true, sec.partitionID)
+			histEntries, _, err := readStructuralEntriesOnConn(conn, schema.SessionID(id), activeGen, true, sec.partitionID, -1, 0)
 			if err != nil {
 				return PartitionCutMetadata{}, err
 			}
@@ -823,7 +822,7 @@ func (s *Store) ReadPartitionCutMetadata(ctx context.Context, id ingest.SessionI
 	}
 
 	// Legacy V1 session: partition 0 only from session_entries LEFT JOIN session_entry_full_content.
-	v1Entries, err := readAllStructuralEntriesOnConn(conn, schema.SessionID(id), "", false, 0)
+	v1Entries, _, err := readStructuralEntriesOnConn(conn, schema.SessionID(id), "", false, 0, -1, 0)
 	if err != nil {
 		return PartitionCutMetadata{}, err
 	}
@@ -839,7 +838,7 @@ func (s *Store) ReadPartitionCutMetadata(ctx context.Context, id ingest.SessionI
 
 // ReadSessionPartitionEntries hydrates only the stored entries in
 // [fromEntryIndex, toEntryIndex] for the given partition, verifying harmonized
-// bodies through readHarmonizedContentOnConn / verifySnapshotBody and opening
+// bodies through verifyHarmonizedContentRow / verifySnapshotBody and opening
 // content blobs strictly for those entries.
 func (s *Store) ReadSessionPartitionEntries(ctx context.Context, id ingest.SessionID, partitionID, fromEntryIndex, toEntryIndex int) ([]schema.SessionEntry, error) {
 	conn, err := s.pool.Take(ctx)
@@ -913,15 +912,14 @@ ORDER BY m.entry_index`
 		for _, mb := range bodies {
 			entry := entryFromRow(mb.row)
 			if entry.SourceEntryRef != "" {
+				if mb.row.BodyDigest == "" {
+					return nil, fmt.Errorf("store: harmonized content record for ref %q carries no integrity digest; no bytes were served; re-index the session to repair its refs", entry.SourceEntryRef)
+				}
 				expectedLen := int64(len(harmonizedContentField(entry)))
 				if mb.hasContentRecord {
 					expectedLen = mb.contentByteLength
 				}
-				if _, err := readHarmonizedContentOnConn(conn, schema.SessionID(id), activeGen, indexformat.ContentRecord{
-					Ref:        entry.SourceEntryRef,
-					Digest:     mb.row.BodyDigest,
-					ByteLength: expectedLen,
-				}); err != nil {
+				if _, err := verifyHarmonizedContentRow(schema.SessionID(id), mb.row, expectedLen); err != nil {
 					return nil, err
 				}
 				s.blobReads.Add(1)
@@ -1047,7 +1045,11 @@ func scanStructuralEntryRow(stmt *sqlite.Stmt, sessionID schema.SessionID, parti
 	}
 }
 
-func readStructuralEntriesBatchOnConn(conn *sqlite.Conn, sessionID schema.SessionID, generationID string, harmonized bool, partitionID int, afterEntryIndex int, batchSize int) ([]structuralEntryRow, bool, error) {
+// readStructuralEntriesOnConn reads structural metadata rows for one partition
+// without touching content blobs. When batchSize > 0, it performs keyset
+// pagination after afterEntryIndex and reports whether more rows remain; when
+// batchSize <= 0, it reads every row in the partition.
+func readStructuralEntriesOnConn(conn *sqlite.Conn, sessionID schema.SessionID, generationID string, harmonized bool, partitionID int, afterEntryIndex int, batchSize int) ([]structuralEntryRow, bool, error) {
 	var query string
 	var args []any
 	if harmonized {
@@ -1063,27 +1065,40 @@ LEFT JOIN session_generation_content gc
   ON gc.session_id = m.session_id AND gc.generation_id = m.generation_id AND gc.source_entry_ref = m.source_entry_ref
 LEFT JOIN session_content c
   ON c.session_id = gc.session_id AND c.digest = gc.digest
-WHERE m.session_id = ? AND m.generation_id = ? AND m.partition_id = ? AND m.entry_index > ?
-ORDER BY m.entry_index
-LIMIT ?`
-		args = []any{string(sessionID), rowsID, partitionID, afterEntryIndex, batchSize + 1}
+WHERE m.session_id = ? AND m.generation_id = ? AND m.partition_id = ?`
+		args = []any{string(sessionID), rowsID, partitionID}
+		if batchSize > 0 {
+			query += ` AND m.entry_index > ?`
+			args = append(args, afterEntryIndex)
+		}
+		query += ` ORDER BY m.entry_index`
 	} else {
 		query = `SELECT` + sqlStructuralV1Cols + `
 FROM session_entries e
 LEFT JOIN session_entry_full_content f
   ON f.session_id = e.session_id AND f.entry_index = e.entry_index
-WHERE e.session_id = ? AND e.entry_index > ?
-ORDER BY e.entry_index
-LIMIT ?`
-		args = []any{string(sessionID), afterEntryIndex, batchSize + 1}
+WHERE e.session_id = ?`
+		args = []any{string(sessionID)}
+		if batchSize > 0 {
+			query += ` AND e.entry_index > ?`
+			args = append(args, afterEntryIndex)
+		}
+		query += ` ORDER BY e.entry_index`
+	}
+	if batchSize > 0 {
+		query += ` LIMIT ?`
+		args = append(args, batchSize+1)
 	}
 
-	entries := make([]structuralEntryRow, 0, min(batchSize, 256))
+	var entries []structuralEntryRow
+	if batchSize > 0 {
+		entries = make([]structuralEntryRow, 0, min(batchSize, 256))
+	}
 	more := false
 	if err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
 		Args: args,
 		ResultFunc: func(stmt *sqlite.Stmt) error {
-			if len(entries) >= batchSize {
+			if batchSize > 0 && len(entries) >= batchSize {
 				more = true
 				return nil
 			}
@@ -1091,51 +1106,9 @@ LIMIT ?`
 			return nil
 		},
 	}); err != nil {
-		return nil, false, fmt.Errorf("store: read structural outline entries for %s: %w", sessionID, err)
+		return nil, false, fmt.Errorf("store: read structural entries for %s: %w", sessionID, err)
 	}
 	return entries, more, nil
-}
-
-func readAllStructuralEntriesOnConn(conn *sqlite.Conn, sessionID schema.SessionID, generationID string, harmonized bool, partitionID int) ([]structuralEntryRow, error) {
-	var query string
-	var args []any
-	if harmonized {
-		rowsID, err := rowsGenerationIDOnConn(conn, sessionID, generationID)
-		if err != nil {
-			return nil, err
-		}
-		query = `SELECT` + sqlStructuralHarmonizedCols + `
-FROM session_generation_entries m
-JOIN session_entry_bodies b
-  ON b.session_id = m.session_id AND b.body_digest = m.body_digest
-LEFT JOIN session_generation_content gc
-  ON gc.session_id = m.session_id AND gc.generation_id = m.generation_id AND gc.source_entry_ref = m.source_entry_ref
-LEFT JOIN session_content c
-  ON c.session_id = gc.session_id AND c.digest = gc.digest
-WHERE m.session_id = ? AND m.generation_id = ? AND m.partition_id = ?
-ORDER BY m.entry_index`
-		args = []any{string(sessionID), rowsID, partitionID}
-	} else {
-		query = `SELECT` + sqlStructuralV1Cols + `
-FROM session_entries e
-LEFT JOIN session_entry_full_content f
-  ON f.session_id = e.session_id AND f.entry_index = e.entry_index
-WHERE e.session_id = ?
-ORDER BY e.entry_index`
-		args = []any{string(sessionID)}
-	}
-
-	var entries []structuralEntryRow
-	if err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
-		Args: args,
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			entries = append(entries, scanStructuralEntryRow(stmt, sessionID, partitionID))
-			return nil
-		},
-	}); err != nil {
-		return nil, fmt.Errorf("store: read structural cut metadata for %s: %w", sessionID, err)
-	}
-	return entries, nil
 }
 
 // foldStructuralPartition folds one partition's structural entries through
