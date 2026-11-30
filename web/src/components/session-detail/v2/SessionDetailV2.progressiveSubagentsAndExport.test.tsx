@@ -356,13 +356,15 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function mountViewer(sessionId: string) {
+  const routeQuery = parseTranscriptRouteQuery(new URLSearchParams(''));
+  if (!routeQuery) throw new Error('route query must parse');
   return render(
     <PublishProvider>
       <SessionDetailV2
         sessionId={sessionId}
         projectHash={PROJECT_HASH}
         projectName="peasant"
-        routeQuery={parseTranscriptRouteQuery(new URLSearchParams(''))}
+        routeQuery={routeQuery}
       />
     </PublishProvider>,
   );
