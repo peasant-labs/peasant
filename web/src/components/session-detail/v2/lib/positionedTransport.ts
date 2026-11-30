@@ -1,10 +1,10 @@
 import type { PositionedHostResponse, PositionedReadTransport, PositionedTarget } from '@peasant-labs/fairtrade/ui';
 import {
-  LocalRoute,
   TranscriptReadTransportKind,
   TranscriptSegmentPartitionKind,
   zTranscriptSegmentPartition,
 } from '@peasant-labs/schema';
+import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { getApiBaseUrl } from '@/lib/api/base';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
