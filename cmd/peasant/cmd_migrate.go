@@ -431,6 +431,10 @@ func writeMigratePlanSessions(out io.Writer, sessions []schema.SessionID) {
 // the search consolidation, the retirement evaluation, and the offline
 // VACUUM reminder.
 func writeMigrateResult(cmd *cobra.Command, result store.MigrateResult, jsonOutput bool, dbPath string) error {
+	consolidation := result.SearchConsolidation
+	if consolidation == "" {
+		consolidation = store.SearchConsolidationNotRun
+	}
 	if jsonOutput {
 		rollbacks := make([]map[string]any, 0, len(result.Rollbacks))
 		for _, rollback := range result.Rollbacks {
@@ -453,19 +457,20 @@ func writeMigrateResult(cmd *cobra.Command, result store.MigrateResult, jsonOutp
 			preconditions = append(preconditions, entry)
 		}
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{
-			"converted":           result.Converted,
-			"rolled_back":         result.RolledBack,
-			"marked":              result.Marked,
-			"skipped":             result.Skipped,
-			"bytes_freed":         result.BytesFreed,
-			"stats_overflow_keys": result.StatsOverflowKeys,
-			"rollbacks":           rollbacks,
-			"warnings":            result.Warnings,
-			"search_consolidated": result.SearchConsolidated,
-			"preconditions":       preconditions,
-			"ready_for_release":   result.ReadyForNextRelease,
-			"database":            dbPath,
-			"vacuum":              "offline: sqlite3 " + dbPath + " 'VACUUM;'",
+			"converted":            result.Converted,
+			"rolled_back":          result.RolledBack,
+			"marked":               result.Marked,
+			"skipped":              result.Skipped,
+			"bytes_freed":          result.BytesFreed,
+			"stats_overflow_keys":  result.StatsOverflowKeys,
+			"rollbacks":            rollbacks,
+			"warnings":             result.Warnings,
+			"search_consolidated":  consolidation.Consolidated(),
+			"search_consolidation": consolidation.String(),
+			"preconditions":        preconditions,
+			"ready_for_release":    result.ReadyForNextRelease,
+			"database":             dbPath,
+			"vacuum":               "offline: sqlite3 " + dbPath + " 'VACUUM;'",
 		})
 	}
 
@@ -479,9 +484,12 @@ func writeMigrateResult(cmd *cobra.Command, result store.MigrateResult, jsonOutp
 	for _, warning := range result.Warnings {
 		fmt.Fprintf(cmd.OutOrStderr(), "warning: %s\n", warning)
 	}
-	if result.SearchConsolidated {
+	switch consolidation {
+	case store.SearchConsolidationConsolidated:
 		fmt.Fprintln(out, "search index consolidated: triggers retargeted, index rebuilt, retired index dropped")
-	} else {
+	case store.SearchConsolidationAlreadyConsolidated:
+		fmt.Fprintln(out, "search index already consolidated: nothing to do")
+	case store.SearchConsolidationNotRun:
 		fmt.Fprintln(out, "search index not yet consolidated: re-run peasant migrate --confirm to resume")
 	}
 	if len(result.Preconditions) > 0 {

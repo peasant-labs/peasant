@@ -4,6 +4,7 @@ required_names:
   - migration-phase-range
   - retirement-precondition-set
   - migrate-outcome-set
+  - search-consolidation-set
 digests:
   name: digest-shape
   accept:
@@ -50,3 +51,8 @@ migrate_outcomes:
   accept: ["converted", "rolled_back", "marked", "skipped"]
   reject: ["", "CONVERTED", "rolled-back", "rolled back", "pending"]
   closed_set: ["converted", "rolled_back", "marked", "skipped"]
+search_consolidations:
+  name: search-consolidation-set
+  accept: ["consolidated", "already_consolidated", "not_run"]
+  reject: ["", "CONSOLIDATED", "already-consolidated", "skipped", "true", "false"]
+  closed_set: ["consolidated", "already_consolidated", "not_run"]

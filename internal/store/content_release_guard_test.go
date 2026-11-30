@@ -175,12 +175,12 @@ func runReleaseGuardCase(t *testing.T, c contentReleaseGuardCase) {
 		if outcome != MigrateOutcomeConverted {
 			t.Fatalf("MigrateSession outcome = %q, want converted", outcome)
 		}
-		if consolidated, err := s.migrateConsolidateSearch(ctx); err != nil || !consolidated {
-			t.Fatalf("consolidate after conversion: consolidated=%v err=%v; want the retired index dropped", consolidated, err)
+		if consolidation, err := s.migrateConsolidateSearch(ctx); err != nil || consolidation != SearchConsolidationConsolidated {
+			t.Fatalf("consolidate after conversion: consolidation=%q err=%v; want the retired index dropped", consolidation, err)
 		}
 	} else if c.Consolidate {
-		if consolidated, err := s.migrateConsolidateSearch(ctx); err != nil || !consolidated {
-			t.Fatalf("consolidate search: consolidated=%v err=%v; want the retired index dropped", consolidated, err)
+		if consolidation, err := s.migrateConsolidateSearch(ctx); err != nil || consolidation != SearchConsolidationConsolidated {
+			t.Fatalf("consolidate search: consolidation=%q err=%v; want the retired index dropped", consolidation, err)
 		}
 	}
 	if c.WantDualIndex {
@@ -197,8 +197,8 @@ func runReleaseGuardCase(t *testing.T, c contentReleaseGuardCase) {
 		t.Fatalf("unknown drop disposition %q", c.Drop)
 	}
 	if c.ThenConsolidate {
-		if consolidated, err := s.migrateConsolidateSearch(ctx); err != nil || !consolidated {
-			t.Fatalf("consolidate a fresh install: consolidated=%v err=%v; want the retired index dropped", consolidated, err)
+		if consolidation, err := s.migrateConsolidateSearch(ctx); err != nil || consolidation != SearchConsolidationConsolidated {
+			t.Fatalf("consolidate a fresh install: consolidation=%q err=%v; want the retired index dropped", consolidation, err)
 		}
 		assertReleaseGuardAllPassed(t, s)
 		if err := s.DropRetiredProjectionTables(ctx); err != nil {

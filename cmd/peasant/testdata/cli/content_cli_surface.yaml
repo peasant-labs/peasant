@@ -20,7 +20,7 @@ cases:
   - name: migrate-json
     command: migrate
     flags: [json]
-    jsonKeys: [converted, rolled_back, marked, skipped, bytes_freed, rollbacks, warnings, search_consolidated, preconditions, ready_for_release, database, vacuum]
+    jsonKeys: [converted, rolled_back, marked, skipped, bytes_freed, rollbacks, warnings, search_consolidated, search_consolidation, preconditions, ready_for_release, database, vacuum]
   - name: harvest-verify-content
     command: harvest verify
     flags: [verbose, content, repair]

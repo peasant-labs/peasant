@@ -1360,8 +1360,8 @@ func runMigrateConsolidateCase(t *testing.T, c contentMigrationCase) {
 	if result.Converted != 1 {
 		t.Fatalf("converted = %d; want 1", result.Converted)
 	}
-	if result.SearchConsolidated {
-		t.Fatal("search consolidation ran during migrate; V76 already consolidates at open")
+	if result.SearchConsolidation != SearchConsolidationAlreadyConsolidated {
+		t.Fatalf("search consolidation = %q; want already_consolidated (V76 already consolidates at open)", result.SearchConsolidation)
 	}
 	conn, err := s.pool.Take(context.Background())
 	if err != nil {
@@ -1410,8 +1410,8 @@ func runMigrateConsolidateCase(t *testing.T, c contentMigrationCase) {
 		if err != nil {
 			t.Fatalf("second Migrate: %v", err)
 		}
-		if again.Converted != 0 || again.SearchConsolidated {
-			t.Fatalf("second pass converted %d and consolidated %v; want no work", again.Converted, again.SearchConsolidated)
+		if again.Converted != 0 || again.SearchConsolidation != SearchConsolidationAlreadyConsolidated {
+			t.Fatalf("second pass converted %d and search consolidation = %q; want 0 and already_consolidated", again.Converted, again.SearchConsolidation)
 		}
 	}
 }
@@ -1607,5 +1607,31 @@ func TestPlanMigrationSamplesMismatches(t *testing.T) {
 	}
 	if plan.SampledMismatchedRefs == 0 {
 		t.Fatal("sampled mismatched refs = 0; want the divergent ref counted")
+	}
+}
+
+// TestMigrateConsolidateSearchMissingTableWithUntargetedTrigger proves Phase 3
+// evaluates searchConsolidatedOnConn rather than only checking whether
+// session_entries_fts is absent: when the retired table is absent but
+// session_entries_ai does not target session_search_fts, Phase 3 repairs the
+// triggers and rebuilds instead of reporting already_consolidated.
+func TestMigrateConsolidateSearchMissingTableWithUntargetedTrigger(t *testing.T) {
+	s, _ := openGenerationStore(t)
+	execMigrateSQL(t, s, `DROP TRIGGER IF EXISTS session_entries_ai`)
+
+	consolidation, err := s.migrateConsolidateSearch(context.Background())
+	if err != nil {
+		t.Fatalf("migrateConsolidateSearch: %v", err)
+	}
+	if consolidation != SearchConsolidationConsolidated {
+		t.Fatalf("consolidation = %q; want consolidated", consolidation)
+	}
+
+	consolidation, err = s.migrateConsolidateSearch(context.Background())
+	if err != nil {
+		t.Fatalf("second migrateConsolidateSearch: %v", err)
+	}
+	if consolidation != SearchConsolidationAlreadyConsolidated {
+		t.Fatalf("second consolidation = %q; want already_consolidated", consolidation)
 	}
 }

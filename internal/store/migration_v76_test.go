@@ -22,6 +22,8 @@ var migrationV76SearchTriggersYAML []byte
 //go:embed testdata/migration_v76_search_triggers.manifest.yaml
 var migrationV76SearchTriggersManifestYAML []byte
 
+const v76WindowConsolidated = "consolidated"
+
 // migrationV76SearchCase is one V76 repair case: the chain under test (full
 // runs V75 then V76, v75 caps the chain at V75 to pin the defect V76 repairs),
 // the needs_rebuild preset and the flag V76 must leave (the rebuild branch
@@ -582,7 +584,7 @@ func applyMigrationV76Window(t *testing.T, conn *sqlite.Conn, window string) {
 		}); err != nil {
 			t.Fatalf("update-count-changed window: %v", err)
 		}
-	case "consolidated":
+	case v76WindowConsolidated:
 		// A 0.16.1 store consolidated after reaching v75: the retired index
 		// is gone and the triggers already target the union index. v76 must
 		// open it with no error, no notice, and no residue.
@@ -931,7 +933,7 @@ func assertMigrationV76OpenHealed(t *testing.T, s *Store, c migrationV76OpenCase
 		removeBodySentinel(t, conn)
 		assertPostOpenBodyIndexed(t, conn)
 	}
-	if c.Window == "consolidated" {
+	if c.Window == v76WindowConsolidated {
 		// A 0.16.1 store consolidated after v75 opens with no error and no
 		// notice: the latch records consolidated, skips the rebuild, and the
 		// targeted insert is a no-op over the already-current union. The
