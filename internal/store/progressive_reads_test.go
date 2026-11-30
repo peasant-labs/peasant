@@ -51,24 +51,24 @@ type metadataOnlyReadsCase struct {
 	ChildCount                int                     `yaml:"child_count"`
 	Children                  []metadataOnlyChildSeed `yaml:"children"`
 	WantChildOrder            []string                `yaml:"want_child_order"`
-	DiagnosticsPartial        bool            `yaml:"diagnostics_partial"`
-	CompactionAt              int             `yaml:"compaction_at"`
-	SubagentAt                int             `yaml:"subagent_at"`
-	OutlineLimit              int             `yaml:"outline_limit"`
-	FoldedToolPattern         bool            `yaml:"folded_tool_pattern"`
-	HeavyFoldingToolsPerReply int             `yaml:"heavy_folding_tools_per_reply"`
-	EmptyAndDuplicateTurns    bool            `yaml:"empty_and_duplicate_turns"`
-	VerifyBodyIntegrity       bool            `yaml:"verify_body_integrity"`
-	VerifyRelationshipNav     bool            `yaml:"verify_relationship_nav"`
-	CheckUnknownSession       bool            `yaml:"check_unknown_session"`
-	CheckPageOverflow         bool            `yaml:"check_page_overflow"`
-	ExpectHeaderError         bool            `yaml:"expect_header_error"`
-	WantHeaderErrorContains   string          `yaml:"want_header_error_contains"`
-	WantBlobReads             int64           `yaml:"want_blob_reads"`
-	WantMainRows              int             `yaml:"want_main_rows"`
-	WantHistorySections       int             `yaml:"want_history_sections"`
-	WantHistoryRows           int             `yaml:"want_history_rows"`
-	WantResumeBoundaryPos     int             `yaml:"want_resume_boundary_pos"`
+	DiagnosticsPartial        bool                    `yaml:"diagnostics_partial"`
+	CompactionAt              int                     `yaml:"compaction_at"`
+	SubagentAt                int                     `yaml:"subagent_at"`
+	OutlineLimit              int                     `yaml:"outline_limit"`
+	FoldedToolPattern         bool                    `yaml:"folded_tool_pattern"`
+	HeavyFoldingToolsPerReply int                     `yaml:"heavy_folding_tools_per_reply"`
+	EmptyAndDuplicateTurns    bool                    `yaml:"empty_and_duplicate_turns"`
+	VerifyBodyIntegrity       bool                    `yaml:"verify_body_integrity"`
+	VerifyRelationshipNav     bool                    `yaml:"verify_relationship_nav"`
+	CheckUnknownSession       bool                    `yaml:"check_unknown_session"`
+	CheckPageOverflow         bool                    `yaml:"check_page_overflow"`
+	ExpectHeaderError         bool                    `yaml:"expect_header_error"`
+	WantHeaderErrorContains   string                  `yaml:"want_header_error_contains"`
+	WantBlobReads             int64                   `yaml:"want_blob_reads"`
+	WantMainRows              int                     `yaml:"want_main_rows"`
+	WantHistorySections       int                     `yaml:"want_history_sections"`
+	WantHistoryRows           int                     `yaml:"want_history_rows"`
+	WantResumeBoundaryPos     int                     `yaml:"want_resume_boundary_pos"`
 }
 
 func TestMetadataOnlyProgressiveReads(t *testing.T) {
