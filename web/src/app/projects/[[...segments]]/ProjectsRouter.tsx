@@ -60,6 +60,9 @@ function ProjectsRouterMounted() {
   // client navigation) in parallel with project-resolve. Paint still waits for
   // the route gates below.
   useEffect(() => {
+    if (claimedSessionRef.current !== earlySessionId) {
+      claimedSessionRef.current = null;
+    }
     if (!earlySessionId) {
       setInitialRead(null);
       return;

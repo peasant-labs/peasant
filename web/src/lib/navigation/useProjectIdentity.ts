@@ -72,14 +72,14 @@ export function useProjectIdentity(requestedIdentity: string | null): {
   retry: () => void;
 } {
   const [revision, setRevision] = useState(0);
-  const adoptedBootRef = useRef<string | null>(null);
+  const adoptedBootRef = useRef<{ identity: string; revision: number } | null>(null);
   const [state, setState] = useState<ProjectIdentityState>(() => {
     if (!requestedIdentity) {
       return { phase: ProjectIdentityPhase.Missing, requestedIdentity: '', message: 'No project identity was provided. Pick a project and retry.' };
     }
     if (bootResolution && bootResolution.identity === requestedIdentity && bootResolution.settled) {
       const settled = bootResolution.settled;
-      adoptedBootRef.current = requestedIdentity;
+      adoptedBootRef.current = { identity: requestedIdentity, revision: 0 };
       return settled.ok
         ? stateFromPayload(requestedIdentity, settled.payload)
         : stateFromError(requestedIdentity, settled.error);
@@ -89,13 +89,17 @@ export function useProjectIdentity(requestedIdentity: string | null): {
   const request = useRef(0);
 
   useEffect(() => {
-    if (revision === 0 && requestedIdentity && adoptedBootRef.current === requestedIdentity) {
+    if (
+      requestedIdentity
+      && adoptedBootRef.current?.identity === requestedIdentity
+      && adoptedBootRef.current.revision === revision
+    ) {
       if (bootResolution?.identity === requestedIdentity) {
         bootResolution = null;
       }
-      adoptedBootRef.current = null;
       return;
     }
+    adoptedBootRef.current = null;
     const generation = ++request.current;
     if (!requestedIdentity) {
       setState({ phase: ProjectIdentityPhase.Missing, requestedIdentity: '', message: 'No project identity was provided. Pick a project and retry.' });

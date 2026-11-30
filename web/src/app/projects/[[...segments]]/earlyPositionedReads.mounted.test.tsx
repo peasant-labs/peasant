@@ -22,7 +22,7 @@ import {
 import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { ProjectsRouter } from './ProjectsRouter';
 import { PublishProvider } from '@/contexts/PublishContext';
-import { primePositionedBootRead } from '@/components/session-detail/v2/lib/positionedTransport';
+import { adoptPositionedBootRead, primePositionedBootRead } from '@/components/session-detail/v2/lib/positionedTransport';
 import type { ProjectHash } from '@/lib/navigation/projectRoutes';
 
 /**
@@ -217,7 +217,7 @@ function buildSegment0(sessionId: string) {
           role: Role.User,
           entryType: EntryType.Text,
           depth: 0,
-          content: 'first prompt',
+          content: `first prompt (${sessionId})`,
           timestamp: '2026-08-28T09:00:00Z',
           toolCalls: [],
           provenance: {
@@ -242,7 +242,7 @@ function buildSegment0(sessionId: string) {
           role: Role.Assistant,
           entryType: EntryType.Text,
           depth: 0,
-          content: 'first reply',
+          content: `first reply (${sessionId})`,
           timestamp: '2026-08-28T09:00:10Z',
           toolCalls: [],
           provenance: {
@@ -287,6 +287,7 @@ describe('ProjectsRouter early parallel positioned reads', () => {
 
   afterEach(() => {
     onUseRouter = null;
+    adoptPositionedBootRead('');
     cleanup();
     vi.restoreAllMocks();
   });
@@ -519,5 +520,188 @@ describe('ProjectsRouter early parallel positioned reads', () => {
     expect(routerCalls).toBeGreaterThanOrEqual(4);
     expect(requestedUrls.filter((u) => new URL(u, 'http://localhost:3000').pathname === outlinePath)).toHaveLength(1);
     expect(requestedUrls.filter((u) => new URL(u, 'http://localhost:3000').pathname === segment0Path)).toHaveLength(1);
+  });
+
+  it('aborts a boot read primed for another session and renders only the routed session', async () => {
+    const requestedUrls: string[] = [];
+    const signalsBySession = new Map<string, AbortSignal[]>();
+    const resolvePath = LocalRoute.ResolveProject.path();
+    const sessionAOutline = LocalRoute.GetSessionTranscriptOutline.path({ id: SESSION_ID });
+    const sessionASegment0 = LocalRoute.GetSessionTranscriptSegment.path({ id: SESSION_ID, index: 0 });
+    const sessionBOutline = LocalRoute.GetSessionTranscriptOutline.path({ id: OTHER_SESSION_ID });
+    const sessionBSegment0 = LocalRoute.GetSessionTranscriptSegment.path({ id: OTHER_SESSION_ID, index: 0 });
+    const sessionBDirectory = LocalRoute.GetSessionTranscriptSegments.path({ id: OTHER_SESSION_ID });
+    const sessionBWindow = LocalRoute.GetSessionTranscriptWindow.path({ id: OTHER_SESSION_ID });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const parsed = new URL(url, 'http://localhost:3000');
+      requestedUrls.push(url);
+      if (parsed.pathname === resolvePath) {
+        return Promise.resolve(jsonResponse({ project: 'alpha-project', projectHash: PROJECT_HASH }));
+      }
+      if (parsed.pathname === sessionAOutline || parsed.pathname === sessionASegment0) {
+        const list = signalsBySession.get(SESSION_ID) ?? [];
+        if (init?.signal) list.push(init.signal);
+        signalsBySession.set(SESSION_ID, list);
+        return new Promise<Response>(() => {});
+      }
+      if (parsed.pathname === sessionBOutline) return Promise.resolve(jsonResponse(buildOutline(OTHER_SESSION_ID)));
+      if (parsed.pathname === sessionBSegment0) return Promise.resolve(jsonResponse(buildSegment0(OTHER_SESSION_ID)));
+      if (parsed.pathname === sessionBDirectory) return Promise.resolve(jsonResponse(buildDirectory(OTHER_SESSION_ID)));
+      if (parsed.pathname === sessionBWindow) return Promise.resolve(jsonResponse(buildWindow(OTHER_SESSION_ID)));
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+
+    // Prime boot read for SESSION_ID, then mount ProjectsRouter on OTHER_SESSION_ID.
+    const boot = primePositionedBootRead(`/projects/${PROJECT_HASH}/${SESSION_ID}`, '');
+    expect(boot?.sessionId).toBe(SESSION_ID);
+    expect(signalsBySession.get(SESSION_ID)?.length).toBe(2);
+
+    pathname = `/projects/${PROJECT_HASH}/${OTHER_SESSION_ID}`;
+    const { container } = render(
+      <PublishProvider>
+        <ProjectsRouter />
+      </PublishProvider>,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('article[data-turn]').length).toBe(2);
+      expect(container.textContent).toContain(`first prompt (${OTHER_SESSION_ID})`);
+    });
+
+    expect(signalsBySession.get(SESSION_ID)!.every((s) => s.aborted)).toBe(true);
+    expect(container.textContent).toContain(`first reply (${OTHER_SESSION_ID})`);
+    expect(container.textContent).not.toContain(SESSION_ID);
+    expect(requestedUrls.filter((u) => new URL(u, 'http://localhost:3000').pathname === sessionBOutline)).toHaveLength(1);
+    expect(requestedUrls.filter((u) => new URL(u, 'http://localhost:3000').pathname === sessionBSegment0)).toHaveLength(1);
+  });
+
+  it('fetches and renders the new session when navigating from a mounted SessionDetailV2 to another session', async () => {
+    const requestedUrls: string[] = [];
+    const resolvePath = LocalRoute.ResolveProject.path();
+    const routesFor = (sid: string) => ({
+      outline: LocalRoute.GetSessionTranscriptOutline.path({ id: sid }),
+      segment0: LocalRoute.GetSessionTranscriptSegment.path({ id: sid, index: 0 }),
+      directory: LocalRoute.GetSessionTranscriptSegments.path({ id: sid }),
+      window: LocalRoute.GetSessionTranscriptWindow.path({ id: sid }),
+    });
+    const sessionARoutes = routesFor(SESSION_ID);
+    const sessionBRoutes = routesFor(OTHER_SESSION_ID);
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const parsed = new URL(url, 'http://localhost:3000');
+      requestedUrls.push(url);
+      if (parsed.pathname === resolvePath) {
+        return Promise.resolve(jsonResponse({ project: 'alpha-project', projectHash: PROJECT_HASH }));
+      }
+      if (parsed.pathname === sessionARoutes.outline) return Promise.resolve(jsonResponse(buildOutline(SESSION_ID)));
+      if (parsed.pathname === sessionARoutes.segment0) return Promise.resolve(jsonResponse(buildSegment0(SESSION_ID)));
+      if (parsed.pathname === sessionARoutes.directory) return Promise.resolve(jsonResponse(buildDirectory(SESSION_ID)));
+      if (parsed.pathname === sessionARoutes.window) return Promise.resolve(jsonResponse(buildWindow(SESSION_ID)));
+      if (parsed.pathname === sessionBRoutes.outline) return Promise.resolve(jsonResponse(buildOutline(OTHER_SESSION_ID)));
+      if (parsed.pathname === sessionBRoutes.segment0) return Promise.resolve(jsonResponse(buildSegment0(OTHER_SESSION_ID)));
+      if (parsed.pathname === sessionBRoutes.directory) return Promise.resolve(jsonResponse(buildDirectory(OTHER_SESSION_ID)));
+      if (parsed.pathname === sessionBRoutes.window) return Promise.resolve(jsonResponse(buildWindow(OTHER_SESSION_ID)));
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+
+    const { container, rerender } = render(
+      <PublishProvider>
+        <ProjectsRouter />
+      </PublishProvider>,
+    );
+
+    await waitFor(() => {
+      expect(container.textContent).toContain(`first prompt (${SESSION_ID})`);
+    });
+
+    pathname = `/projects/${PROJECT_HASH}/${OTHER_SESSION_ID}`;
+    rerender(
+      <PublishProvider>
+        <ProjectsRouter />
+      </PublishProvider>,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('article[data-turn]').length).toBe(2);
+      expect(container.textContent).toContain(`first prompt (${OTHER_SESSION_ID})`);
+    });
+
+    expect(container.textContent).toContain(`first reply (${OTHER_SESSION_ID})`);
+    expect(container.textContent).not.toContain(SESSION_ID);
+    expect(requestedUrls.filter((u) => new URL(u, 'http://localhost:3000').pathname === sessionBRoutes.outline)).toHaveLength(1);
+    expect(requestedUrls.filter((u) => new URL(u, 'http://localhost:3000').pathname === sessionBRoutes.segment0)).toHaveLength(1);
+  });
+
+  it('restarts early positioned reads when returning to a session after visiting another route', async () => {
+    const requestedUrls: string[] = [];
+    const resolvePath = LocalRoute.ResolveProject.path();
+    const outlinePath = LocalRoute.GetSessionTranscriptOutline.path({ id: SESSION_ID });
+    const segment0Path = LocalRoute.GetSessionTranscriptSegment.path({ id: SESSION_ID, index: 0 });
+    const directoryPath = LocalRoute.GetSessionTranscriptSegments.path({ id: SESSION_ID });
+    const windowPath = LocalRoute.GetSessionTranscriptWindow.path({ id: SESSION_ID });
+    let resolveGate = deferred<Response>();
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const parsed = new URL(url, 'http://localhost:3000');
+      requestedUrls.push(url);
+      if (parsed.pathname === resolvePath) return resolveGate.promise;
+      if (parsed.pathname === outlinePath) return Promise.resolve(jsonResponse(buildOutline(SESSION_ID)));
+      if (parsed.pathname === segment0Path) return Promise.resolve(jsonResponse(buildSegment0(SESSION_ID)));
+      if (parsed.pathname === directoryPath) return Promise.resolve(jsonResponse(buildDirectory(SESSION_ID)));
+      if (parsed.pathname === windowPath) return Promise.resolve(jsonResponse(buildWindow(SESSION_ID)));
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+
+    const { container, rerender } = render(
+      <PublishProvider>
+        <ProjectsRouter />
+      </PublishProvider>,
+    );
+
+    resolveGate.resolve(jsonResponse({ project: 'alpha-project', projectHash: PROJECT_HASH }));
+    await waitFor(() => {
+      expect(container.textContent).toContain(`first prompt (${SESSION_ID})`);
+    });
+    expect(requestedUrls.filter((u) => new URL(u, 'http://localhost:3000').pathname === outlinePath)).toHaveLength(1);
+    expect(requestedUrls.filter((u) => new URL(u, 'http://localhost:3000').pathname === segment0Path)).toHaveLength(1);
+
+    // Navigate away to a non-viewer route so claimedSessionRef resets.
+    pathname = '/projects';
+    rerender(
+      <PublishProvider>
+        <ProjectsRouter />
+      </PublishProvider>,
+    );
+    await waitFor(() => {
+      expect(container.querySelector('article[data-turn]')).toBeNull();
+    });
+
+    // Return to SESSION_ID with project-resolve held pending: early outline +
+    // segment-0 reads must start again before resolve settles.
+    resolveGate = deferred<Response>();
+    pathname = `/projects/${PROJECT_HASH}/${SESSION_ID}`;
+    rerender(
+      <PublishProvider>
+        <ProjectsRouter />
+      </PublishProvider>,
+    );
+
+    await waitFor(() => {
+      expect(requestedUrls.filter((u) => new URL(u, 'http://localhost:3000').pathname === outlinePath)).toHaveLength(2);
+      expect(requestedUrls.filter((u) => new URL(u, 'http://localhost:3000').pathname === segment0Path)).toHaveLength(2);
+    });
+
+    resolveGate.resolve(jsonResponse({ project: 'alpha-project', projectHash: PROJECT_HASH }));
+    await waitFor(() => {
+      expect(container.textContent).toContain(`first prompt (${SESSION_ID})`);
+    });
+
+    // Adopted without duplicating the second visit's reads.
+    expect(requestedUrls.filter((u) => new URL(u, 'http://localhost:3000').pathname === outlinePath)).toHaveLength(2);
+    expect(requestedUrls.filter((u) => new URL(u, 'http://localhost:3000').pathname === segment0Path)).toHaveLength(2);
   });
 });
