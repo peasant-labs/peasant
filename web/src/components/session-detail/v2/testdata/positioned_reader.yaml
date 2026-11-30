@@ -1,0 +1,88 @@
+requiredNames:
+  - first_paint_2a_outline_then_2b_segment_0_preserves_order_and_styling
+  - fast_2b_segment_0_renders_directly_without_skeleton_flash
+  - codex_resume_renders_inline_provenance_marker_with_no_earlier_button
+  - opencode_fork_opens_at_fork_turn_and_loads_parent_history_on_click
+  - never_fetches_whole_session_on_mount_scroll_jump_or_fork_load
+  - residency_evicts_oldest_segments_and_keeps_pinned
+  - stale_representation_409_and_retryable_503_states
+
+cases:
+  - name: first_paint_2a_outline_then_2b_segment_0_preserves_order_and_styling
+    sessionId: "11111111-1111-4111-8111-111111111101"
+    harness: claude-code
+    totalSegments: 2
+    turnsPerSegment: 4
+    deferSegment0: true
+    compactionAt: 2
+    subagentAt: 1
+    expectedDisplayNumbers:
+      - "1"
+      - "1a"
+      - "1b"
+      - "2"
+
+  - name: fast_2b_segment_0_renders_directly_without_skeleton_flash
+    sessionId: "11111111-1111-4111-8111-111111111102"
+    harness: claude-code
+    totalSegments: 2
+    turnsPerSegment: 4
+    deferOutline: true
+    expectedDisplayNumbers:
+      - "1"
+      - "1a"
+      - "2"
+      - "2a"
+
+  - name: codex_resume_renders_inline_provenance_marker_with_no_earlier_button
+    sessionId: "11111111-1111-4111-8111-111111111103"
+    harness: codex
+    totalSegments: 1
+    turnsPerSegment: 6
+    resumeBoundaryAt: 2
+    expectedDisplayNumbers:
+      - "1"
+      - "1a"
+      - "2"
+      - "2a"
+      - "3"
+      - "3a"
+
+  - name: opencode_fork_opens_at_fork_turn_and_loads_parent_history_on_click
+    sessionId: "11111111-1111-4111-8111-111111111104"
+    harness: opencode
+    totalSegments: 1
+    turnsPerSegment: 4
+    historySectionTurns: 2
+    historyState: uncertain_unresolved
+    expectedDisplayNumbers:
+      - "1"
+      - "1a"
+      - "2"
+      - "2a"
+
+  - name: never_fetches_whole_session_on_mount_scroll_jump_or_fork_load
+    sessionId: "11111111-1111-4111-8111-111111111105"
+    harness: opencode
+    totalSegments: 25
+    turnsPerSegment: 20
+    requestedTurn: 420
+    targetSegment: 21
+    historySectionTurns: 2
+    historyState: uncertain_unresolved
+
+  - name: residency_evicts_oldest_segments_and_keeps_pinned
+    sessionId: "11111111-1111-4111-8111-111111111106"
+    harness: claude-code
+    totalSegments: 30
+    turnsPerSegment: 2
+    pinnedSegment: 0
+    pageThroughSegment: 26
+    maxResidentSegments: 24
+
+  - name: stale_representation_409_and_retryable_503_states
+    sessionId: "11111111-1111-4111-8111-111111111107"
+    harness: claude-code
+    totalSegments: 3
+    turnsPerSegment: 2
+    retryAfterSeconds: 2

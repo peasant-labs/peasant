@@ -14,7 +14,7 @@ import { Button, Skeleton } from '@/lib/ft-ui';
 import { useTheme } from '@/hooks/useTheme';
 import { useKickstartSourcePreview } from '@/lib/kickstart/useKickstartSourcePreview';
 import { PreviewNoticeTone, READ_AGAIN } from '@/lib/kickstart/sourcePreview';
-import { cookSegment } from '@/components/session-detail/v2/lib/transcriptSegments';
+import { cookSegment } from './cookPreviewSegment';
 import ErrorCard from '@/components/ErrorCard';
 import PreviewSlot, { PreviewSlotContent } from './PreviewSlot';
 

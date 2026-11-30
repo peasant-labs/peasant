@@ -50,6 +50,7 @@ type metadataOnlyReadsCase struct {
 	OutlineLimit              int             `yaml:"outline_limit"`
 	FoldedToolPattern         bool            `yaml:"folded_tool_pattern"`
 	HeavyFoldingToolsPerReply int             `yaml:"heavy_folding_tools_per_reply"`
+	EmptyAndDuplicateTurns    bool            `yaml:"empty_and_duplicate_turns"`
 	VerifyBodyIntegrity       bool            `yaml:"verify_body_integrity"`
 	VerifyRelationshipNav     bool            `yaml:"verify_relationship_nav"`
 	CheckUnknownSession       bool            `yaml:"check_unknown_session"`
@@ -182,19 +183,30 @@ func TestMetadataOnlyProgressiveReads(t *testing.T) {
 				t.Fatalf("BlobReadCount = %d, want %d (zero blob reads)", got, tc.WantBlobReads)
 			}
 
-			// Differential assertion: structural fold (cut + outline) must match ingest.EntriesToTurns.
-			if tc.FoldedToolPattern || tc.HeavyFoldingToolsPerReply > 0 {
+			// Differential assertion: structural fold (cut + outline) must match ingest.EntriesToTurns
+			// and ingest.PartitionDisplayNumbers (the shared CookTranscriptRows rule).
+			if tc.FoldedToolPattern || tc.HeavyFoldingToolsPerReply > 0 || tc.EmptyAndDuplicateTurns {
 				expectedTurns := ingest.EntriesToTurns(seededEntries)
 				if len(cut.MainRows) != len(expectedTurns) {
 					t.Fatalf("differential fold mismatch: len(cut.MainRows)=%d != len(EntriesToTurns)=%d", len(cut.MainRows), len(expectedTurns))
+				}
+				wantNumbers, ok := ingest.PartitionDisplayNumbers(expectedTurns, schema.Harness(tc.Harness))
+				if !ok || len(wantNumbers) != len(expectedTurns) {
+					t.Fatalf("PartitionDisplayNumbers ok=%t len=%d want %d", ok, len(wantNumbers), len(expectedTurns))
 				}
 				for i, turn := range expectedTurns {
 					if cut.MainRows[i].RecordedIndex != turn.Index {
 						t.Fatalf("differential cut row %d RecordedIndex=%d != EntriesToTurns[%d].Index=%d", i, cut.MainRows[i].RecordedIndex, i, turn.Index)
 					}
+					if cut.MainRows[i].DisplayNumber != wantNumbers[i] {
+						t.Fatalf("differential cut row %d DisplayNumber=%q != PartitionDisplayNumbers[%d]=%q", i, cut.MainRows[i].DisplayNumber, i, wantNumbers[i])
+					}
 					if i < len(outline.Rows) {
 						if outline.Rows[i].RecordedIndex == nil || *outline.Rows[i].RecordedIndex != turn.Index {
 							t.Fatalf("differential outline row %d RecordedIndex=%v != EntriesToTurns[%d].Index=%d", i, outline.Rows[i].RecordedIndex, i, turn.Index)
+						}
+						if outline.Rows[i].DisplayNumber != wantNumbers[i] {
+							t.Fatalf("differential outline row %d DisplayNumber=%q != PartitionDisplayNumbers[%d]=%q", i, outline.Rows[i].DisplayNumber, i, wantNumbers[i])
 						}
 					}
 				}
@@ -331,6 +343,25 @@ VALUES(?, ?, 1, ?, ?, ?, ?)`, string(sid), genID, string(schema.SessionRelations
 
 		bodyID := int64(store.BodyRowIDBase)
 		insertEntry := func(partID int, e schema.SessionEntry) {
+			if e.Provenance != nil && e.Provenance.Origin != "" {
+				p := *e.Provenance
+				if p.Actor == "" {
+					p.Actor = schema.ActorOriginUnknown
+				}
+				if p.Delivery == "" {
+					p.Delivery = schema.DeliveryOriginUnknown
+				}
+				if p.Ownership == "" {
+					p.Ownership = schema.ContentOwnershipLocal
+				}
+				if p.Evidence == "" {
+					p.Evidence = schema.EvidenceNativeTyped
+				}
+				if p.InputModality == "" {
+					p.InputModality = schema.InputModalityNone
+				}
+				e.Provenance = &p
+			}
 			bodyID++
 			digest := canonicalBodyDigest(t, e)
 			var tsVal any
@@ -377,9 +408,14 @@ VALUES(?, ?, 1, ?, ?, ?, ?)`, string(sid), genID, string(schema.SessionRelations
 			if e.PartType != nil {
 				partTypeVal = *e.PartType
 			}
-			var provOriginVal any
+			var provOriginVal, provActorVal, provDeliveryVal, provOwnershipVal, provEvidenceVal, provModalityVal any
 			if e.Provenance != nil && e.Provenance.Origin != "" {
 				provOriginVal = string(e.Provenance.Origin)
+				provActorVal = string(e.Provenance.Actor)
+				provDeliveryVal = string(e.Provenance.Delivery)
+				provOwnershipVal = string(e.Provenance.Ownership)
+				provEvidenceVal = string(e.Provenance.Evidence)
+				provModalityVal = string(e.Provenance.InputModality)
 			}
 			hasToolUseInt := 0
 			if e.HasToolUse {
@@ -393,12 +429,12 @@ VALUES(?, ?, 1, ?, ?, ?, ?)`, string(sid), genID, string(schema.SessionRelations
 			if e.IsError {
 				isErrorInt = 1
 			}
-			exec(`INSERT INTO session_entry_bodies(body_id, session_id, body_digest, entry_index, harness, entry_type, role, timestamp_ms, content_preview, has_tool_use, tool_kind, tool_names_csv, has_thinking, is_error, raw_byte_length, tool_call_id, entry_id, depth, parent_index, tool_input, tool_output, part_type, source_entry_ref, prov_origin)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			exec(`INSERT INTO session_entry_bodies(body_id, session_id, body_digest, entry_index, harness, entry_type, role, timestamp_ms, content_preview, has_tool_use, tool_kind, tool_names_csv, has_thinking, is_error, raw_byte_length, tool_call_id, entry_id, depth, parent_index, tool_input, tool_output, part_type, source_entry_ref, prov_origin, prov_actor, prov_delivery, prov_ownership, prov_evidence, prov_input_modality)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				bodyID, string(sid), digest, e.EntryIndex, string(e.Harness), string(e.EntryType), string(e.Role),
 				tsVal, previewVal, hasToolUseInt, toolKindVal, toolNamesVal, hasThinkingInt, isErrorInt,
 				rawLenVal, toolCallIDVal, entryIDVal, e.Depth, parentIdxVal, toolInputVal, toolOutputVal,
-				partTypeVal, string(e.SourceEntryRef), provOriginVal)
+				partTypeVal, string(e.SourceEntryRef), provOriginVal, provActorVal, provDeliveryVal, provOwnershipVal, provEvidenceVal, provModalityVal)
 			exec(`INSERT INTO session_generation_entries(session_id, generation_id, partition_id, entry_index, source_entry_ref, body_digest)
 VALUES(?, ?, ?, ?, ?, ?)`, string(sid), genID, partID, e.EntryIndex, string(e.SourceEntryRef), digest)
 
@@ -471,6 +507,38 @@ VALUES(?, ?, ?, ?, ?, ?)`, string(sid), genID, partID, e.EntryIndex, string(e.So
 		}
 
 		switch {
+		case tc.EmptyAndDuplicateTurns:
+			specs := []struct {
+				role   schema.Role
+				text   string
+				origin schema.ContentOrigin
+			}{
+				{schema.RoleUser, "First user prompt with enough text", schema.ContentOriginSubmittedInput},
+				{schema.RoleAssistant, "   ", schema.ContentOriginAgentOutput},
+				{schema.RoleAssistant, "Working on the first task now", schema.ContentOriginAgentOutput},
+				{schema.RoleAssistant, "Working on the first task now", schema.ContentOriginAgentOutput},
+				{schema.RoleSystem, "ok", schema.ContentOriginAgentOutput},
+				{schema.RoleUser, "Second user prompt with enough text", schema.ContentOriginSubmittedInput},
+				{schema.RoleUser, "Second user prompt with enough text", schema.ContentOriginSubmittedInput},
+				{schema.RoleAssistant, "Finished the second task cleanly", schema.ContentOriginAgentOutput},
+			}
+			for i, sp := range specs {
+				rawLen := len(sp.text)
+				insertEntry(0, schema.SessionEntry{
+					SessionID:      schema.SessionID(sid),
+					EntryIndex:     i,
+					Harness:        schema.Harness(tc.Harness),
+					EntryType:      schema.EntryTypeText,
+					Role:           sp.role,
+					TimestampMs:    int64Ptr(int64(1764000000000 + i*1000)),
+					ContentPreview: strPtr(sp.text),
+					RawByteLength:  intPtr(rawLen),
+					EntryID:        strPtr(fmt.Sprintf("entry-%d", i)),
+					Depth:          0,
+					SourceEntryRef: schema.SourceEntryRef(fmt.Sprintf("ref-0-%d", i)),
+					Provenance:     &schema.ContentProvenance{Origin: sp.origin},
+				})
+			}
 		case tc.FoldedToolPattern:
 			// 0: depth-0 user prompt (kept)
 			insertEntry(0, schema.SessionEntry{

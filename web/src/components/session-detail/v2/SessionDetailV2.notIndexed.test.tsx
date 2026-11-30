@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  Harness,
+  SegmentedReadAPIVersion,
+  TranscriptNativePresence,
+  TranscriptReadTransportKind,
+  TranscriptReadValidation,
+  TranscriptSegmentPartitionKind,
+  TranscriptUsagePresence,
+} from '@peasant-labs/schema';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { PublishProvider } from '@/contexts/PublishContext';
 import { SessionDetailV2 } from './SessionDetailV2';
@@ -10,7 +19,7 @@ import { SessionDetailV2 } from './SessionDetailV2';
 // the session again when the re-index lands.
 
 const PROJECT_HASH = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' as ProjectHash;
-const SESSION_ID = 'sess-not-indexed';
+const SESSION_ID = 'sess_notIndexed';
 
 let sessionDetailData: unknown;
 const refreshDetail = vi.fn();
@@ -82,10 +91,21 @@ beforeEach(() => {
     const url = String(input);
     if (url.includes('/transcript/segments') && !/\/transcript\/segments\/\d+/.test(url)) {
       return Response.json({
-        sessionId: SESSION_ID,
-        revision: '1',
-        totalTurns: 0,
-        totalSegments: 0,
+        context: {
+          transport: { kind: TranscriptReadTransportKind.LocalSession, sessionId: SESSION_ID },
+          contentSessionId: SESSION_ID,
+          protocolVersion: SegmentedReadAPIVersion,
+          revision: '1',
+          representation: 'v1:empty',
+          harness: Harness.ClaudeCode,
+          totalTurns: 0,
+          totalSegments: 0,
+          totalConversationTurns: 0,
+          validation: TranscriptReadValidation.ServedLegacy,
+          nativePresence: TranscriptNativePresence.Absent,
+        },
+        partition: { kind: TranscriptSegmentPartitionKind.Main },
+        usagePresent: TranscriptUsagePresence.Empty,
         segments: [],
       });
     }

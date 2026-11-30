@@ -10,6 +10,7 @@ required_names:
   - header_relationship_navigation_fails_closed_on_unknown_target_state
   - unknown_session_returns_err_session_not_found
   - child_sessions_page_overflow_rejected
+  - display_numbers_match_shared_cook_rule_on_empty_and_duplicate_turns
 
 cases:
   - name: header_outline_and_directory_open_zero_content_blobs
@@ -122,4 +123,14 @@ cases:
     check_page_overflow: true
     want_blob_reads: 0
     want_main_rows: 2
+    want_history_sections: 0
+
+  - name: display_numbers_match_shared_cook_rule_on_empty_and_duplicate_turns
+    harness: claude-code
+    mode: v2
+    turn_count: 8
+    outline_limit: 10
+    empty_and_duplicate_turns: true
+    want_blob_reads: 0
+    want_main_rows: 8
     want_history_sections: 0

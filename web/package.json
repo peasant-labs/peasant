@@ -21,7 +21,6 @@
     "journey:collective-observations": "node scripts/journey/run-collective-observations.mjs",
     "test:journey:mutations": "OBSERVATIONS_MUTANTS=1 node scripts/journey/run-collective-observations.mjs",
     "test:transcript-position:mutations": "node scripts/transcript-position.mutations.mjs",
-    "test:transcript-segments:mutations": "node scripts/transcript-segments.mutations.mjs",
     "test:contract-boundary:mutations": "node scripts/contract-boundary.mutations.mjs",
     "test:provider-build-provenance": "node scripts/provider-build-provenance-guidance.test.mjs && node scripts/provider-build-provenance.mjs",
     "test:watch": "vitest",
@@ -48,8 +47,8 @@
     "test:directive-guard": "node scripts/test-directive-prologue.mjs"
   },
   "dependencies": {
-    "@peasant-labs/fairtrade": "0.5.0",
-    "@peasant-labs/schema": "0.65.0",
+    "@peasant-labs/fairtrade": "0.7.0",
+    "@peasant-labs/schema": "0.67.0",
     "@xyflow/react": "^12.10.1",
     "@zumer/snapdom": "3.8.3",
     "clsx": "^2.1.1",

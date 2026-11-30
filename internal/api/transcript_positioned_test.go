@@ -488,6 +488,25 @@ VALUES(?, ?, 2, ?, 'claude-opus-4-6', '1.0', 1764000000000, 1764000060000, 'json
 
 		bodyID := int64(store.BodyRowIDBase)
 		insertEntry := func(partID int, e schema.SessionEntry) {
+			if e.Provenance != nil && e.Provenance.Origin != "" {
+				p := *e.Provenance
+				if p.Actor == "" {
+					p.Actor = schema.ActorOriginUnknown
+				}
+				if p.Delivery == "" {
+					p.Delivery = schema.DeliveryOriginUnknown
+				}
+				if p.Ownership == "" {
+					p.Ownership = schema.ContentOwnershipLocal
+				}
+				if p.Evidence == "" {
+					p.Evidence = schema.EvidenceNativeTyped
+				}
+				if p.InputModality == "" {
+					p.InputModality = schema.InputModalityNone
+				}
+				e.Provenance = &p
+			}
 			bodyID++
 			encoded, mErr := json.Marshal(e)
 			if mErr != nil {
@@ -496,7 +515,8 @@ VALUES(?, ?, 2, ?, 'claude-opus-4-6', '1.0', 1764000000000, 1764000060000, 'json
 			sum := sha256.Sum256(encoded)
 			digest := hex.EncodeToString(sum[:])
 
-			var tsVal, previewVal, toolKindVal, toolNamesVal, rawLenVal, toolCallIDVal, entryIDVal, parentIdxVal, toolInputVal, toolOutputVal, partTypeVal, provOriginVal any
+			var tsVal, previewVal, toolKindVal, toolNamesVal, rawLenVal, toolCallIDVal, entryIDVal, parentIdxVal, toolInputVal, toolOutputVal, partTypeVal any
+			var provOriginVal, provActorVal, provDeliveryVal, provOwnershipVal, provEvidenceVal, provModalityVal any
 			if e.TimestampMs != nil {
 				tsVal = *e.TimestampMs
 			}
@@ -532,16 +552,22 @@ VALUES(?, ?, 2, ?, 'claude-opus-4-6', '1.0', 1764000000000, 1764000060000, 'json
 			}
 			if e.Provenance != nil && e.Provenance.Origin != "" {
 				provOriginVal = string(e.Provenance.Origin)
+				provActorVal = string(e.Provenance.Actor)
+				provDeliveryVal = string(e.Provenance.Delivery)
+				provOwnershipVal = string(e.Provenance.Ownership)
+				provEvidenceVal = string(e.Provenance.Evidence)
+				provModalityVal = string(e.Provenance.InputModality)
 			}
 			hasToolUseInt := 0
 			if e.HasToolUse {
 				hasToolUseInt = 1
 			}
-			exec(`INSERT INTO session_entry_bodies(body_id, session_id, body_digest, entry_index, harness, entry_type, role, timestamp_ms, content_preview, has_tool_use, tool_kind, tool_names_csv, has_thinking, is_error, raw_byte_length, tool_call_id, entry_id, depth, parent_index, tool_input, tool_output, part_type, source_entry_ref, prov_origin)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			exec(`INSERT INTO session_entry_bodies(body_id, session_id, body_digest, entry_index, harness, entry_type, role, timestamp_ms, content_preview, has_tool_use, tool_kind, tool_names_csv, has_thinking, is_error, raw_byte_length, tool_call_id, entry_id, depth, parent_index, tool_input, tool_output, part_type, source_entry_ref, prov_origin, prov_actor, prov_delivery, prov_ownership, prov_evidence, prov_input_modality)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				bodyID, string(sid), digest, e.EntryIndex, string(e.Harness), string(e.EntryType), string(e.Role),
 				tsVal, previewVal, hasToolUseInt, toolKindVal, toolNamesVal, rawLenVal, toolCallIDVal, entryIDVal,
-				e.Depth, parentIdxVal, toolInputVal, toolOutputVal, partTypeVal, string(e.SourceEntryRef), provOriginVal)
+				e.Depth, parentIdxVal, toolInputVal, toolOutputVal, partTypeVal, string(e.SourceEntryRef),
+				provOriginVal, provActorVal, provDeliveryVal, provOwnershipVal, provEvidenceVal, provModalityVal)
 			exec(`INSERT INTO session_generation_entries(session_id, generation_id, partition_id, entry_index, source_entry_ref, body_digest)
 VALUES(?, ?, ?, ?, ?, ?)`, string(sid), genID, partID, e.EntryIndex, string(e.SourceEntryRef), digest)
 

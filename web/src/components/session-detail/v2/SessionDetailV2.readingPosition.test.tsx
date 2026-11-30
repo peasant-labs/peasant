@@ -1,5 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import {
+  EntryType,
+  Harness,
+  Role,
+  SegmentedReadAPIVersion,
+  TranscriptNativePresence,
+  TranscriptReadTransportKind,
+  TranscriptReadValidation,
+  TranscriptRecordedIndexState,
+  TranscriptSegmentPartitionKind,
+  TranscriptUsagePresence,
+} from '@peasant-labs/schema';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { PublishProvider } from '@/contexts/PublishContext';
 import { SessionDetailV2 } from './SessionDetailV2';
@@ -18,7 +30,7 @@ import { readTranscriptReadingState } from './lib/transcriptReadingState';
  */
 
 const PROJECT_HASH = 'b'.repeat(64) as ProjectHash;
-const SESSION_ID = 'sess-reading-position';
+const SESSION_ID = 'sess_readingPosition';
 const REVISION = '3';
 const TURN_COUNT = 6;
 const SCROLLED_TO = 432;
@@ -77,47 +89,96 @@ function frame() {
   };
 }
 
-function turnWire(index: number) {
+const REPRESENTATION = 'generation:gen-reading-position';
+
+function positionedContext() {
   return {
-    index,
-    role: index % 2 === 0 ? 'user' : 'assistant',
-    entryType: 'text',
-    depth: 0,
-    content: `turn ${index}`,
-    timestamp: '2026-07-15T08:00:00Z',
-    toolCalls: [],
-    truncated: false,
-    byteLength: 32,
+    transport: { kind: TranscriptReadTransportKind.LocalSession, sessionId: SESSION_ID },
+    contentSessionId: SESSION_ID,
+    protocolVersion: SegmentedReadAPIVersion,
+    revision: REVISION,
+    representation: REPRESENTATION,
+    harness: Harness.ClaudeCode,
+    totalTurns: TURN_COUNT,
+    totalSegments: 1,
+    totalConversationTurns: TURN_COUNT,
+    validation: TranscriptReadValidation.ServedLegacy,
+    nativePresence: TranscriptNativePresence.Absent,
+  };
+}
+
+function segmentRowWire(index: number) {
+  return {
+    position: index,
+    recordedIndexState: TranscriptRecordedIndexState.Present,
+    recordedIndex: index,
+    displayNumber: index % 2 === 0 ? String(Math.floor(index / 2) + 1) : `${Math.floor(index / 2) + 1}a`,
+    turn: {
+      index,
+      role: index % 2 === 0 ? Role.User : Role.Assistant,
+      entryType: EntryType.Text,
+      depth: 0,
+      content: `turn ${index}`,
+      timestamp: '2026-07-15T08:00:00Z',
+      toolCalls: [],
+      truncated: false,
+      byteLength: 32,
+    },
   };
 }
 
 async function answer(input: RequestInfo | URL): Promise<Response> {
   const url = String(input);
+  if (url.includes('/transcript/outline')) {
+    await segmentsHeld;
+    return Response.json({ error: 'outline deferred' }, { status: 404 });
+  }
   const segment = url.match(/\/transcript\/segments\/(\d+)/);
   if (segment) {
     // The segment read stays pending until the test releases it, so the page
     // renders its loading skeleton first, as it does against a real server.
     await segmentsHeld;
     if (Number(segment[1]) !== 0) return Response.json({ error: `segment ${segment[1]} is not served` }, { status: 404 });
-    const turns = turnIndexes.map(turnWire);
+    const rows = turnIndexes.map(segmentRowWire);
     return Response.json({
+      context: positionedContext(),
+      partition: { kind: TranscriptSegmentPartitionKind.Main },
       index: 0,
-      revision: REVISION,
-      firstTurn: 0,
-      lastTurn: TURN_COUNT - 1,
-      byteLength: turns.length * 32,
+      rows,
+      byteLength: rows.length * 32,
       hasOlder: false,
       hasNewer: false,
-      turns,
+    });
+  }
+  if (url.includes('/transcript/window')) {
+    return Response.json({
+      context: positionedContext(),
+      partition: { kind: TranscriptSegmentPartitionKind.Main },
+      anchorPosition: 0,
+      anchorTurn: 0,
+      anchorSegment: 0,
+      span: 10,
+      firstPosition: 0,
+      lastPosition: TURN_COUNT - 1,
+      segments: [0],
+      hasOlder: false,
+      hasNewer: false,
     });
   }
   if (url.includes('/transcript/segments')) {
     return Response.json({
-      sessionId: SESSION_ID,
-      revision: REVISION,
-      totalTurns: TURN_COUNT,
-      totalSegments: 1,
-      segments: [{ index: 0, firstTurn: 0, lastTurn: TURN_COUNT - 1, byteLength: TURN_COUNT * 32 }],
+      context: positionedContext(),
+      partition: { kind: TranscriptSegmentPartitionKind.Main },
+      usagePresent: TranscriptUsagePresence.Empty,
+      segments: [{
+        index: 0,
+        sourceFirstPosition: 0,
+        sourceLastPosition: TURN_COUNT - 1,
+        firstTurn: 0,
+        lastTurn: TURN_COUNT - 1,
+        byteLength: TURN_COUNT * 32,
+        conversationTurns: { before: 0, count: TURN_COUNT },
+      }],
     });
   }
   return Response.json({ error: 'not a transcript read' }, { status: 404 });
