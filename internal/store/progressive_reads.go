@@ -276,7 +276,7 @@ func (s *Store) ReadSessionDetailHeader(ctx context.Context, id ingest.SessionID
 	}
 	if harmonized {
 		var diagPartial bool
-		if err := sqlitex.ExecuteTransient(conn, `SELECT COALESCE(root_session_id, ''), COALESCE(purpose, ''), COALESCE(diagnostics_partial, 0) FROM session_generations WHERE session_id = ? AND generation_id = ?`, &sqlitex.ExecOptions{
+		if err := sqlitex.ExecuteTransient(conn, `SELECT COALESCE(root_session_id, ''), COALESCE(purpose, ''), COALESCE(diagnostics_partial, 0), ts_start, ts_end, COALESCE(model, '') FROM session_generations WHERE session_id = ? AND generation_id = ?`, &sqlitex.ExecOptions{
 			Args: []any{string(id), activeGen},
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				if root := stmt.ColumnText(0); root != "" {
@@ -287,6 +287,15 @@ func (s *Store) ReadSessionDetailHeader(ctx context.Context, id ingest.SessionID
 					header.Purpose = schema.SessionPurpose(purpose)
 				}
 				diagPartial = stmt.ColumnInt(2) == 1
+				if tsStart := stmt.ColumnInt64(3); tsStart > 0 {
+					header.StartTime = time.UnixMilli(tsStart).UTC()
+				}
+				if tsEnd := stmt.ColumnInt64(4); tsEnd > 0 {
+					header.EndTime = time.UnixMilli(tsEnd).UTC()
+				}
+				if model := stmt.ColumnText(5); model != "" {
+					header.Model = model
+				}
 				return nil
 			},
 		}); err != nil {
@@ -361,6 +370,74 @@ func (s *Store) ReadSessionDetailHeader(ctx context.Context, id ingest.SessionID
 	}
 
 	return payload, nil
+}
+
+// HasActiveHarmonizedGeneration reports whether the session currently has an
+// active harmonized v2 generation (PK lookup only, zero blob reads).
+func (s *Store) HasActiveHarmonizedGeneration(ctx context.Context, id ingest.SessionID) (bool, error) {
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return false, fmt.Errorf("store: check harmonized generation take connection: %w", err)
+	}
+	defer s.pool.Put(conn)
+	_, harmonized, err := harmonizedActiveOnConn(conn, schema.SessionID(id))
+	return harmonized, err
+}
+
+// ReadSessionLevelNativeMetadata returns the ordered, attachment-free native
+// metadata records for the active harmonized main partition of a session.
+// It queries session_section_native_metadata by primary-key prefix with zero
+// content blob reads, returning nil when the session has no harmonized
+// generation or no session-level records.
+func (s *Store) ReadSessionLevelNativeMetadata(ctx context.Context, id ingest.SessionID) ([]schema.NativeMetadataRecord, error) {
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store: read session-level native metadata take connection: %w", err)
+	}
+	defer s.pool.Put(conn)
+
+	activeGen, harmonized, err := harmonizedActiveOnConn(conn, schema.SessionID(id))
+	if err != nil {
+		return nil, err
+	}
+	if !harmonized {
+		return nil, nil
+	}
+
+	var records []schema.NativeMetadataRecord
+	err = sqlitex.ExecuteTransient(conn, `SELECT native_id, kind, source_entry_ref, source_type, source_message_role, custom_type, data
+FROM session_section_native_metadata
+WHERE session_id = ? AND generation_id = ? AND partition_id = 0
+  AND attachment_turn_index IS NULL AND attachment_tool_call_id IS NULL
+ORDER BY ordinal`, &sqlitex.ExecOptions{
+		Args: []any{string(id), activeGen},
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			record := schema.NativeMetadataRecord{
+				ID:   stmt.ColumnText(0),
+				Kind: schema.NativeMetadataKind(stmt.ColumnText(1)),
+				Source: schema.NativeSourceRef{
+					EntryRef:   schema.SourceEntryRef(stmt.ColumnText(2)),
+					SourceType: schema.NativeMetadataSourceType(stmt.ColumnText(3)),
+				},
+				CustomType: stmt.ColumnText(5),
+			}
+			if stmt.ColumnType(4) != sqlite.TypeNull {
+				record.Source.MessageRole = schema.NativePiMessageRole(stmt.ColumnText(4))
+			}
+			if stmt.ColumnType(6) != sqlite.TypeNull {
+				record.Data = append([]byte(nil), stmt.ColumnText(6)...)
+			}
+			records = append(records, record)
+			return nil
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store: read session-level native metadata for %s: %w", id, err)
+	}
+	if len(records) == 0 {
+		return nil, nil
+	}
+	return records, nil
 }
 
 // ListChildSessionsPage returns one bounded page of child (subagent) session

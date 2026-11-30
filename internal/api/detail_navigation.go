@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/transcript"
 	"github.com/peasant-labs/schema"
@@ -156,6 +158,110 @@ type detailReadProvider interface {
 type storedTargetResolver interface {
 	ResolveStoredTargets(ctx context.Context, ids []string) ([]StoredTarget, error)
 }
+
+// detailHeaderProvider is implemented by providers that can serve the
+// metadata-only session detail header directly without hydrating content blobs.
+type detailHeaderProvider interface {
+	DetailHeaderPayload(ctx context.Context, id string) (*schema.SessionDetailHeaderPayload, []schema.NativeMetadataRecord, error)
+}
+
+// DetailHeaderPayload builds the metadata-only opening header for one stored
+// session using Store.ReadSessionDetailHeader (zero content blob reads) plus
+// the cached personal-medians baseline and attachment-free session-level native
+// metadata.
+func (p *StoreDataProvider) DetailHeaderPayload(ctx context.Context, id string) (*schema.SessionDetailHeaderPayload, []schema.NativeMetadataRecord, error) {
+	sid, err := ingest.NewSessionID(id)
+	if err != nil {
+		return nil, nil, fmt.Errorf("store adapter: session %s: %w", id, ErrSessionNotFound)
+	}
+	harmonized, err := p.store.HasActiveHarmonizedGeneration(ctx, sid)
+	if err != nil {
+		return nil, nil, fmt.Errorf("store adapter: check harmonized generation for session %s: %w", id, err)
+	}
+	if !harmonized {
+		detail, err := p.DetailReadPayload(ctx, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		header := SessionDetailHeaderPayloadFromRead(detail)
+		if header != nil {
+			header.Title = detail.Title
+			header.Medians = detail.Medians
+			header.Revision = detail.Revision
+			header.EarlierHistory = nil
+			header.ChildSessions = nil
+			header.RetainedUnknown = nil
+			if len(detail.RetainedUnknown) > 0 {
+				header.Diagnostics = &schema.InterpretationDiagnostics{Partial: true}
+			}
+			if refs, childErr := p.ChildSessionsForParent(ctx, id); childErr == nil {
+				count := len(refs)
+				header.ChildSessionCount = &count
+			}
+		}
+		return header, detail.NativeMetadata, nil
+	}
+	header, err := p.store.ReadSessionDetailHeader(ctx, sid)
+	if err != nil {
+		if errors.Is(err, store.ErrSessionNotFound) {
+			return nil, nil, fmt.Errorf("store adapter: session %s: %w", id, ErrSessionNotFound)
+		}
+		return nil, nil, fmt.Errorf("store adapter: detail header for session %s: %w", id, err)
+	}
+	if header.Revision != "" {
+		medians, err := p.personalMediansAt(ctx, header.Revision)
+		if err != nil {
+			return nil, nil, fmt.Errorf("store adapter: detail header medians for session %s: %w", id, err)
+		}
+		header.Medians = readPayloadMedians(medians)
+	}
+	sessionNative, err := p.store.ReadSessionLevelNativeMetadata(ctx, sid)
+	if err != nil {
+		return nil, nil, fmt.Errorf("store adapter: detail header native metadata for session %s: %w", id, err)
+	}
+	if err := header.Teammate.Validate(); err != nil {
+		return nil, nil, fmt.Errorf("store adapter: local detail header for session %s carries an invalid teammate identity: %w", id, err)
+	}
+	return header, sessionNative, nil
+}
+
+// SessionDetailHeaderForProvider loads the metadata-only opening header for a
+// session_detail WebSocket frame. Store-backed providers serve it via
+// ReadSessionDetailHeader with zero content blob reads; non-store providers
+// (such as mock providers in tests) project from SessionDetailReadForProvider.
+func SessionDetailHeaderForProvider(ctx context.Context, provider DataProvider, id string) (*schema.SessionDetailHeaderPayload, []schema.NativeMetadataRecord, error) {
+	if headerProv, ok := provider.(detailHeaderProvider); ok {
+		return headerProv.DetailHeaderPayload(ctx, id)
+	}
+	detail, err := SessionDetailReadForProvider(ctx, provider, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	header := SessionDetailHeaderPayloadFromRead(detail)
+	if header != nil {
+		header.Title = detail.Title
+		header.Medians = detail.Medians
+		header.Revision = detail.Revision
+		header.EarlierHistory = nil
+		header.ChildSessions = nil
+		header.RetainedUnknown = nil
+		if len(detail.RetainedUnknown) > 0 {
+			header.Diagnostics = &schema.InterpretationDiagnostics{Partial: true}
+		}
+		refs, childErr := provider.ChildSessionsForParent(ctx, id)
+		if childErr == nil {
+			count := len(refs)
+			header.ChildSessionCount = &count
+		}
+	}
+	return header, detail.NativeMetadata, nil
+}
+
+// Compile-time interface guards.
+var (
+	_ detailHeaderProvider = (*StoreDataProvider)(nil)
+	_ detailHeaderProvider = (*ProgressiveProvider)(nil)
+)
 
 // SessionDetailReadForProvider loads one flat local detail read payload. A
 // provider that can resolve navigation (the generation-backed store, and the

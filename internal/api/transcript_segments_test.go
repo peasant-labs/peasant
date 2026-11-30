@@ -1406,9 +1406,9 @@ func TestSessionDetailFrameSurvivesInvalidHeader(t *testing.T) {
 	if message.Type != MsgSessionDetail {
 		t.Fatalf("message type = %q, want %q", message.Type, MsgSessionDetail)
 	}
-	served, ok := message.Data.(*schema.SessionDetailReadPayload)
-	if !ok || served == read {
-		t.Fatal("the frame must be a copy of the read, so emptying turns cannot mutate the durable payload")
+	served, ok := message.Data.(*sessionDetailOpeningFrame)
+	if !ok || served == nil {
+		t.Fatalf("frame data type = %T, want *sessionDetailOpeningFrame", message.Data)
 	}
 	if len(served.Turns) != 0 {
 		t.Fatalf("frame turns = %d, want none; turn content is served by the segment read", len(served.Turns))
@@ -1480,30 +1480,64 @@ func TestSessionDetailFrameDropsTurnAttachments(t *testing.T) {
 			t.Fatal("the attachment-bearing record survived on a frame with no turns")
 		}
 	}
-	if len(decoded.EarlierHistory) != 1 || decoded.EarlierHistory[0].State != schema.EarlierHistoryUncertainMigrated || len(decoded.EarlierHistory[0].Turns) != 0 {
-		t.Fatalf("earlier history = %+v, want 1 section with state %q and empty turns", decoded.EarlierHistory, schema.EarlierHistoryUncertainMigrated)
+	if len(decoded.EarlierHistory) != 0 {
+		t.Fatalf("earlier history = %+v, want omitted on metadata-only frame", decoded.EarlierHistory)
 	}
 	if len(read.Turns) != 1 || len(read.NativeMetadata) != 2 || len(read.EarlierHistory[0].Turns) != 1 {
 		t.Fatal("building the frame mutated the durable read")
 	}
 }
 
-// TestSessionDetailFrameRetainsEarlierHistory preserves sections in order with
-// their state and empty turns while leaving the durable read unmutated.
-func TestSessionDetailFrameRetainsEarlierHistory(t *testing.T) {
+// TestSessionDetailFrameMetadataOnlyContract verifies the opening session_detail
+// frame carries turns: [], diagnostics.partial, and childSessionCount while
+// omitting earlierHistory, retainedUnknown, and childSessions, without mutating
+// the durable read.
+func TestSessionDetailFrameMetadataOnlyContract(t *testing.T) {
 	t.Parallel()
-	read := &schema.SessionDetailReadPayload{SessionDetailPayload: schema.SessionDetailPayload{
-		ID:      "45454545-4545-4545-4545-454545454546",
-		Harness: schema.HarnessClaudeCode,
-		EarlierHistory: []schema.EarlierHistorySection{
-			{State: schema.EarlierHistoryUncertainMigrated, Turns: []schema.TurnDetail{}},
-			{State: schema.EarlierHistoryUncertainUnresolved, Turns: []schema.TurnDetail{{Index: 4, Role: schema.RoleUser, Content: "kept"}}},
+	read := &schema.SessionDetailReadPayload{
+		SessionDetailPayload: schema.SessionDetailPayload{
+			ID:      "45454545-4545-4545-4545-454545454546",
+			Harness: schema.HarnessClaudeCode,
+			Turns:   []schema.TurnDetail{{Index: 0, Role: schema.RoleUser, Content: "hello"}},
+			EarlierHistory: []schema.EarlierHistorySection{
+				{State: schema.EarlierHistoryUncertainMigrated, Turns: []schema.TurnDetail{}},
+				{State: schema.EarlierHistoryUncertainUnresolved, Turns: []schema.TurnDetail{{Index: 4, Role: schema.RoleUser, Content: "kept"}}},
+			},
+			ChildSessions: []schema.ChildSessionRef{
+				{ID: "45454545-4545-4545-4545-454545454547", Project: "project-a"},
+				{ID: "45454545-4545-4545-4545-454545454548", Project: "project-a"},
+			},
+			RetainedUnknown: []schema.RetainedUnknownRecord{{
+				SourceRef:   "source-0",
+				RecordIndex: 1,
+				Position:    1,
+				Pointer:     "/0",
+				Namespace:   "record",
+				Kind:        "custom_event",
+				Payload:     `{"x":1}`,
+			}},
+			Diagnostics: &schema.InterpretationDiagnostics{Partial: true},
 		},
-	}}
+		Title:    "Progressive test session",
+		Revision: "42",
+	}
 	message := sessionDetailFrame(ChannelSubscription{Topic: TopicSessionDetail, ID: read.ID}, read)
 	raw, err := json.Marshal(message.Data)
 	if err != nil {
 		t.Fatalf("marshal frame: %v", err)
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &keys); err != nil {
+		t.Fatalf("unmarshal frame keys: %v", err)
+	}
+	for _, omitted := range []string{"earlierHistory", "retainedUnknown", "childSessions"} {
+		if _, exists := keys[omitted]; exists {
+			t.Fatalf("metadata-only frame unexpectedly included %q", omitted)
+		}
+	}
+	var childCount int
+	if err := json.Unmarshal(keys["childSessionCount"], &childCount); err != nil || childCount != 2 {
+		t.Fatalf("childSessionCount = %s (err=%v), want 2", string(keys["childSessionCount"]), err)
 	}
 	decoded, err := schema.DecodeSessionDetailPayloadRaw(raw)
 	if err != nil {
@@ -1512,15 +1546,11 @@ func TestSessionDetailFrameRetainsEarlierHistory(t *testing.T) {
 	if len(decoded.Turns) != 0 {
 		t.Fatalf("frame turns = %d, want none", len(decoded.Turns))
 	}
-	if len(decoded.EarlierHistory) != 2 ||
-		decoded.EarlierHistory[0].State != schema.EarlierHistoryUncertainMigrated ||
-		decoded.EarlierHistory[1].State != schema.EarlierHistoryUncertainUnresolved ||
-		len(decoded.EarlierHistory[0].Turns) != 0 ||
-		len(decoded.EarlierHistory[1].Turns) != 0 {
-		t.Fatalf("earlier history = %+v, want both sections in original order with empty turns", decoded.EarlierHistory)
+	if decoded.Diagnostics == nil || !decoded.Diagnostics.Partial {
+		t.Fatalf("diagnostics = %+v, want partial=true", decoded.Diagnostics)
 	}
-	if len(read.EarlierHistory) != 2 || len(read.EarlierHistory[1].Turns) != 1 {
-		t.Fatal("building the frame mutated the durable earlier history")
+	if len(read.Turns) != 1 || len(read.EarlierHistory) != 2 || len(read.EarlierHistory[1].Turns) != 1 || len(read.ChildSessions) != 2 || len(read.RetainedUnknown) != 1 {
+		t.Fatal("building the frame mutated the durable read")
 	}
 }
 

@@ -184,6 +184,17 @@ func (p *ProgressiveProvider) DetailReadPayload(ctx context.Context, id string) 
 	return SessionDetailReadForProvider(ctx, prov, id)
 }
 
+// DetailHeaderPayload forwards the metadata-only opening header read to the
+// provider backing the sessions section, keeping WebSocket session_detail
+// snapshots off the full blob-hydrating read path.
+func (p *ProgressiveProvider) DetailHeaderPayload(ctx context.Context, id string) (*schema.SessionDetailHeaderPayload, []schema.NativeMetadataRecord, error) {
+	prov, err := p.getProvider(defaults.MockSections.Sessions)
+	if err != nil {
+		return nil, nil, err
+	}
+	return SessionDetailHeaderForProvider(ctx, prov, id)
+}
+
 func (p *ProgressiveProvider) ProjectSummaries(ctx context.Context) (*codemap.ProjectSummariesResult, error) {
 	prov, err := p.getProvider(defaults.MockSections.Map)
 	if err != nil {

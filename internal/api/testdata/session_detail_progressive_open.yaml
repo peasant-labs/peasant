@@ -1,0 +1,69 @@
+cases:
+  - name: retained_unknown_27_7_mib_stress_session_opens_without_8mib_refusal
+    session_id: "99999999-9999-4999-8999-999999999901"
+    harness: "claude-code"
+    retained_count: 930
+    retained_payload_bytes: 31200
+    child_session_count: 50
+    earlier_sections:
+      - state: "uncertain_migrated"
+        turn_count: 4
+      - state: "uncertain_unresolved"
+        turn_count: 3
+    max_ws_frame_bytes: 65536
+    expect_diagnostics_partial: true
+    expect_children_page_1: 25
+    expect_children_page_2: 25
+
+  - name: zero_data_loss_across_export_and_durable_http_claude_code
+    session_id: "99999999-9999-4999-8999-999999999911"
+    harness: "claude-code"
+    retained_count: 4
+    retained_payload_bytes: 256
+    child_session_count: 3
+    earlier_sections:
+      - state: "uncertain_migrated"
+        turn_count: 2
+    max_ws_frame_bytes: 65536
+    expect_diagnostics_partial: true
+    expect_children_page_1: 3
+
+  - name: zero_data_loss_across_export_and_durable_http_codex
+    session_id: "99999999-9999-4999-8999-999999999912"
+    harness: "codex"
+    retained_count: 2
+    retained_payload_bytes: 256
+    child_session_count: 2
+    earlier_sections:
+      - state: "uncertain_unresolved"
+        turn_count: 2
+    max_ws_frame_bytes: 65536
+    expect_diagnostics_partial: true
+    expect_children_page_1: 2
+
+  - name: zero_data_loss_across_export_and_durable_http_opencode
+    session_id: "99999999-9999-4999-8999-999999999913"
+    harness: "opencode"
+    retained_count: 2
+    retained_payload_bytes: 256
+    child_session_count: 1
+    earlier_sections:
+      - state: "uncertain_migrated"
+        turn_count: 1
+    max_ws_frame_bytes: 65536
+    expect_diagnostics_partial: true
+    expect_children_page_1: 1
+
+  - name: zero_data_loss_across_export_and_durable_http_pi
+    session_id: "99999999-9999-4999-8999-999999999914"
+    harness: "pi"
+    retained_count: 2
+    retained_payload_bytes: 256
+    child_session_count: 1
+    include_session_native_metadata: true
+    earlier_sections:
+      - state: "uncertain_migrated"
+        turn_count: 1
+    max_ws_frame_bytes: 65536
+    expect_diagnostics_partial: true
+    expect_children_page_1: 1

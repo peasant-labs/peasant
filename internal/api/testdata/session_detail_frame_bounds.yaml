@@ -18,8 +18,7 @@ cases:
     expect_oversize_warning: false
   - name: oversize-frame-logs-member-sizes-without-values
     session_id: "88888888-8888-4888-8888-888888888801"
-    child_session_count: 1500
-    child_title_bytes: 6144
+    title_bytes: 8600000
     canary_value: "CANARY_SECRET_VALUE_DO_NOT_LOG"
     expect_frame_under_limit: false
     expect_diagnostics_partial: false

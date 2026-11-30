@@ -294,52 +294,104 @@ func (h *Hub) HandleUpgrade(w http.ResponseWriter, r *http.Request) {
 	slog.Info("ws: client disconnected", "remote", r.RemoteAddr)
 }
 
-// sessionDetailFrame serves the session_detail frame without turn content or
-// retained-unknown records so the opening WebSocket frame stays within the
-// browser's 8 MiB limit. The released viewer reads the directory and segments,
-// and loads earlier-history turns on demand via GET /api/v1/sessions/{id}.
-// This frame keeps session metadata, title, medians, revision, navigation,
-// childSessions, earlierHistory sections in order with their state and empty
-// turns, and session-level native metadata. Attachment-bearing native metadata
-// and section-level nativeMetadata are omitted because they attach to turns
-// not present in the frame. If retainedUnknown had records, they are omitted
-// and diagnostics.partial is set to true; the durable read and export are not
-// mutated.
+// sessionDetailOpeningFrame is the wire body for the WebSocket session_detail
+// snapshot: session-level metadata, turns: [], diagnostics.partial, and
+// childSessionCount, with earlierHistory, retainedUnknown, and childSessions
+// omitted so opening any session stays a few KiB.
+type sessionDetailOpeningFrame struct {
+	schema.SessionDetailReadPayload
+	ChildSessionCount *int `json:"childSessionCount,omitempty"`
+}
+
+// sessionDetailFrameFromHeader builds the metadata-only opening session_detail
+// WebSocket frame from ReadSessionDetailHeader without hydrating content blobs.
+// Turn content, earlier-history turns, retained-unknown records, and child
+// session lists are omitted; the dashboard reads turns and earlier history via
+// v=2 positioned endpoints, child sessions via /children, and lossless full
+// evidence via GET /api/v1/sessions/{id}.
+func sessionDetailFrameFromHeader(sub ChannelSubscription, header *schema.SessionDetailHeaderPayload, sessionNative []schema.NativeMetadataRecord) ServerMessage {
+	if header == nil {
+		return ServerMessage{Type: MsgSessionDetail}
+	}
+	h := header.SessionDetailHeader
+	served := &sessionDetailOpeningFrame{
+		SessionDetailReadPayload: schema.SessionDetailReadPayload{
+			SessionDetailPayload: schema.SessionDetailPayload{
+				SchemaVersion:         h.SchemaVersion,
+				ID:                    h.ID,
+				Harness:               h.Harness,
+				StartTime:             h.StartTime,
+				EndTime:               h.EndTime,
+				DurationMins:          h.DurationMins,
+				TotalTokens:           h.TotalTokens,
+				TokensIn:              h.TokensIn,
+				TokensOut:             h.TokensOut,
+				TurnCount:             h.TurnCount,
+				InputSubmissionCount:  h.InputSubmissionCount,
+				ConversationTurnCount: h.ConversationTurnCount,
+				ToolCallCount:         h.ToolCallCount,
+				Turns:                 []schema.TurnDetail{},
+				Source:                h.Source,
+				Status:                h.Status,
+				Project:               h.Project,
+				Model:                 h.Model,
+				ThinkingLevel:         h.ThinkingLevel,
+				ThinkingLevelRaw:      h.ThinkingLevelRaw,
+				ThinkingLevelHistory:  h.ThinkingLevelHistory,
+				WorkingDirectory:      h.WorkingDirectory,
+				GitBranch:             h.GitBranch,
+				GitRemote:             h.GitRemote,
+				ParentSessionID:       h.ParentSessionID,
+				RootSessionID:         h.RootSessionID,
+				Purpose:               h.Purpose,
+				Relationships:         h.Relationships,
+				Outcome:               h.Outcome,
+				SessionOrigin:         h.SessionOrigin,
+				Scorecard:             h.Scorecard,
+				NativeMetadata:        sessionLevelNativeMetadata(sessionNative),
+				Diagnostics:           h.Diagnostics,
+			},
+			Title:                  header.Title,
+			Medians:                header.Medians,
+			Revision:               header.Revision,
+			RelationshipNavigation: header.RelationshipNavigation,
+			Teammate:               header.Teammate,
+		},
+		ChildSessionCount: header.ChildSessionCount,
+	}
+	if err := header.Validate(); err != nil {
+		slog.Error("session detail header projection is invalid; serving metadata with empty turns", "session_id", sub.ID, "err", err)
+	}
+	return ServerMessage{Type: MsgSessionDetail, Data: served}
+}
+
+// sessionDetailFrame builds the metadata-only opening session_detail WebSocket
+// frame from a full SessionDetailReadPayload (used by non-store providers and
+// unit tests). Turns are emptied, earlierHistory, retainedUnknown, and
+// childSessions are omitted, session-level nativeMetadata is kept, and
+// diagnostics.partial is set when retainedUnknown was present. The input read
+// is never mutated.
 func sessionDetailFrame(sub ChannelSubscription, detail *schema.SessionDetailReadPayload) ServerMessage {
 	if detail == nil {
 		return ServerMessage{Type: MsgSessionDetail}
 	}
-	served := *detail
-	served.Turns = []schema.TurnDetail{}
-	served.NativeMetadata = sessionLevelNativeMetadata(detail.NativeMetadata)
-	// Keep section order and state with empty turns: route disclosure IDs use their index.
-	served.EarlierHistory = emptyEarlierHistoryTurns(detail.EarlierHistory)
-	if len(detail.RetainedUnknown) > 0 {
-		served.RetainedUnknown = nil
-		served.Diagnostics = &schema.InterpretationDiagnostics{Partial: true}
-	}
-	if header := SessionDetailHeaderPayloadFromRead(&served); header != nil {
-		if err := header.Validate(); err != nil {
-			slog.Error("session detail header projection is invalid; serving metadata with empty turns", "session_id", sub.ID, "err", err)
+	header := SessionDetailHeaderPayloadFromRead(detail)
+	if header != nil {
+		header.Title = detail.Title
+		header.Medians = detail.Medians
+		header.Revision = detail.Revision
+		header.EarlierHistory = nil
+		header.ChildSessions = nil
+		header.RetainedUnknown = nil
+		if len(detail.ChildSessions) > 0 {
+			count := len(detail.ChildSessions)
+			header.ChildSessionCount = &count
+		}
+		if len(detail.RetainedUnknown) > 0 {
+			header.Diagnostics = &schema.InterpretationDiagnostics{Partial: true}
 		}
 	}
-	return ServerMessage{Type: MsgSessionDetail, Data: &served}
-}
-
-// emptyEarlierHistoryTurns copies earlier-history sections in order, keeping
-// their state while emptying turns and dropping section-level native metadata.
-func emptyEarlierHistoryTurns(sections []schema.EarlierHistorySection) []schema.EarlierHistorySection {
-	if len(sections) == 0 {
-		return nil
-	}
-	out := make([]schema.EarlierHistorySection, len(sections))
-	for i, sec := range sections {
-		out[i] = schema.EarlierHistorySection{
-			State: sec.State,
-			Turns: []schema.TurnDetail{},
-		}
-	}
-	return out
+	return sessionDetailFrameFromHeader(sub, header, detail.NativeMetadata)
 }
 
 // warnIfOversizedSessionDetailFrame measures the encoded session_detail frame
@@ -363,13 +415,28 @@ func warnIfOversizedSessionDetailFrame(msg ServerMessage) {
 		}
 	}
 	counts := map[string]int{}
-	if detail, ok := msg.Data.(*schema.SessionDetailReadPayload); ok && detail != nil {
-		counts["turns"] = len(detail.Turns)
-		counts["earlierHistory"] = len(detail.EarlierHistory)
-		counts["childSessions"] = len(detail.ChildSessions)
-		counts["relationships"] = len(detail.Relationships)
-		counts["nativeMetadata"] = len(detail.NativeMetadata)
-		counts["retainedUnknown"] = len(detail.RetainedUnknown)
+	switch detail := msg.Data.(type) {
+	case *sessionDetailOpeningFrame:
+		if detail != nil {
+			counts["turns"] = len(detail.Turns)
+			counts["earlierHistory"] = len(detail.EarlierHistory)
+			counts["childSessions"] = len(detail.ChildSessions)
+			counts["relationships"] = len(detail.Relationships)
+			counts["nativeMetadata"] = len(detail.NativeMetadata)
+			counts["retainedUnknown"] = len(detail.RetainedUnknown)
+			if detail.ChildSessionCount != nil {
+				counts["childSessionCount"] = *detail.ChildSessionCount
+			}
+		}
+	case *schema.SessionDetailReadPayload:
+		if detail != nil {
+			counts["turns"] = len(detail.Turns)
+			counts["earlierHistory"] = len(detail.EarlierHistory)
+			counts["childSessions"] = len(detail.ChildSessions)
+			counts["relationships"] = len(detail.Relationships)
+			counts["nativeMetadata"] = len(detail.NativeMetadata)
+			counts["retainedUnknown"] = len(detail.RetainedUnknown)
+		}
 	}
 	slog.Warn("ws: session_detail frame exceeds browser limit",
 		"frame_bytes", len(encoded),
@@ -434,24 +501,18 @@ func (h *Hub) sendSnapshots(ctx context.Context, conn *Conn, subs []ChannelSubsc
 				msg = ServerMessage{Type: MsgQuality, Data: &QualityPayload{Sessions: sessions}}
 			}
 		case TopicSessionDetail:
-			detail, detailErr := SessionDetailReadForProvider(ctx, h.provider, sub.ID)
-			if detailErr != nil {
-				conn.Send(topicError(sub, "failed to load session detail", detailErr))
+			header, sessionNative, headerErr := SessionDetailHeaderForProvider(ctx, h.provider, sub.ID)
+			if headerErr != nil {
+				conn.Send(topicError(sub, "failed to load session detail", headerErr))
 				continue
 			}
-			refs, childErr := h.provider.ChildSessionsForParent(ctx, sub.ID)
-			if childErr != nil {
-				slog.Error("failed to load child sessions", "parent_id", sub.ID, "err", childErr)
-			} else if len(refs) > 0 {
-				detail.ChildSessions = refs
-			}
-			// The frame that ships is metadata only: an empty turn list,
-			// earlier-history sections with empty turns (loaded on demand),
-			// session-level native metadata, child sessions, and no
-			// retained-unknown records (marking diagnostics.partial when omitted).
-			// Turn content is the directory and segment reads. A header
-			// projection fault is logged and does not drop this frame.
-			msg = sessionDetailFrame(sub, detail)
+			// The opening session_detail frame is metadata only: turns: [],
+			// session-level native metadata, diagnostics.partial, and
+			// childSessionCount, with earlierHistory, retainedUnknown, and
+			// childSessions omitted. Turns and earlier history load via v=2
+			// positioned endpoints, child sessions via /children, and lossless
+			// full evidence via GET /api/v1/sessions/{id}.
+			msg = sessionDetailFrameFromHeader(sub, header, sessionNative)
 			warnIfOversizedSessionDetailFrame(msg)
 		case TopicKickstart:
 			// One session snapshot per live session id, never a map of sessions.

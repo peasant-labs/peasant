@@ -1,0 +1,6 @@
+requiredNames:
+  - retained_unknown_27_7_mib_stress_session_opens_without_8mib_refusal
+  - zero_data_loss_across_export_and_durable_http_claude_code
+  - zero_data_loss_across_export_and_durable_http_codex
+  - zero_data_loss_across_export_and_durable_http_opencode
+  - zero_data_loss_across_export_and_durable_http_pi
