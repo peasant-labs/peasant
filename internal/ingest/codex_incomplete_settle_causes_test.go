@@ -28,7 +28,8 @@ type codexIncompleteSettleCauseCase struct {
 	ExpectedDiagnostic string            `yaml:"expectedDiagnostic"`
 }
 
-func TestCodexIncompleteSettleCauses(t *testing.T) {
+func loadCodexIncompleteSettleCauseCases(t *testing.T) []codexIncompleteSettleCauseCase {
+	t.Helper()
 	var fixture struct {
 		Cases []codexIncompleteSettleCauseCase `yaml:"cases"`
 	}
@@ -46,8 +47,24 @@ func TestCodexIncompleteSettleCauses(t *testing.T) {
 	if err := testutil.ValidateRequiredNames(manifest, names, "codex incomplete settle causes"); err != nil {
 		t.Fatal(err)
 	}
+	return fixture.Cases
+}
 
-	for _, tc := range fixture.Cases {
+func codexIncompleteSettleCauseByName(t *testing.T, name string) codexIncompleteSettleCauseCase {
+	t.Helper()
+	for _, tc := range loadCodexIncompleteSettleCauseCases(t) {
+		if tc.Name == name {
+			return tc
+		}
+	}
+	t.Fatalf("codex incomplete settle cause %q not found in fixture", name)
+	return codexIncompleteSettleCauseCase{}
+}
+
+func TestCodexIncompleteSettleCauses(t *testing.T) {
+	cases := loadCodexIncompleteSettleCauseCases(t)
+
+	for _, tc := range cases {
 		t.Run(tc.Name, func(t *testing.T) {
 			wantPolicy, err := ingest.NewIncompleteSettlePolicy(tc.ExpectedPolicy)
 			if err != nil {

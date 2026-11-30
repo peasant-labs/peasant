@@ -565,7 +565,13 @@ func replayCodexHistory(ctx context.Context, source CodexReadOnlySource, authori
 			Remediation: "Upgrade Peasant to a build that recognizes this Codex history mode; the capture stays incomplete and no legacy fallback was applied.",
 		})
 	}
-	if authority.DerivationIncomplete {
+	switch authority.DerivationIncomplete {
+	case CodexDerivationComplete:
+	case CodexDerivationIncompleteOwnFile:
+		completeness = indexformat.GenerationCompletenessIncompleteNew
+	case CodexDerivationIncompleteCrossFile:
+		fallthrough
+	default:
 		completeness = indexformat.GenerationCompletenessIncompleteNew
 		incompleteSettle = IncompleteSettleRetryRequired
 	}
