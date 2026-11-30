@@ -356,7 +356,7 @@ func (s *Store) ListChildSessionsPage(ctx context.Context, parentID ingest.Sessi
 	offset := (page - 1) * perPage
 	items := make([]schema.ChildSessionSummary, 0)
 	query := `SELECT s.session_id, COALESCE(m.title, ''), s.model_harness, COALESCE(s.model_id, ''),
-    COALESCE(m.outcome, ''), s.start_ms, s.end_ms, COALESCE(m.turn_count, st.turn_count, 0), COALESCE(p.canonical_cwd, p.project_hash, '')
+    COALESCE(m.outcome, ''), s.start_ms, s.end_ms, COALESCE(st.turn_count, 0), COALESCE(p.canonical_cwd, p.project_hash, '')
 FROM sessions s
 LEFT JOIN session_metrics m ON m.session_id = s.session_id
 LEFT JOIN session_captured_stats st ON st.session_id = s.session_id

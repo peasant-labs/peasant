@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -32,18 +33,25 @@ type transcriptPositionedFixture struct {
 	Cases         []transcriptPositionedCase `yaml:"cases"`
 }
 
+type testStorageMode string
+
+const (
+	testStorageModeV1 testStorageMode = "v1"
+	testStorageModeV2 testStorageMode = "v2"
+)
+
 type transcriptPositionedCase struct {
-	Name               string `yaml:"name"`
-	Harness            string `yaml:"harness"`
-	Mode               string `yaml:"mode"`
-	EarlierState       string `yaml:"earlier_state"`
-	EarlierTurns       int    `yaml:"earlier_turns"`
-	TurnCount          int    `yaml:"turn_count"`
-	ChildCount         int    `yaml:"child_count"`
-	DiagnosticsPartial bool   `yaml:"diagnostics_partial"`
-	CompactionAt       int    `yaml:"compaction_at"`
-	OutlineLimit       int    `yaml:"outline_limit"`
-	LargeTurnBytes     int    `yaml:"large_turn_bytes"`
+	Name               string          `yaml:"name"`
+	Harness            string          `yaml:"harness"`
+	Mode               testStorageMode `yaml:"mode"`
+	EarlierState       string          `yaml:"earlier_state"`
+	EarlierTurns       int             `yaml:"earlier_turns"`
+	TurnCount          int             `yaml:"turn_count"`
+	ChildCount         int             `yaml:"child_count"`
+	DiagnosticsPartial bool            `yaml:"diagnostics_partial"`
+	CompactionAt       int             `yaml:"compaction_at"`
+	OutlineLimit       int             `yaml:"outline_limit"`
+	LargeTurnBytes     int             `yaml:"large_turn_bytes"`
 }
 
 func TestTranscriptPositionedHTTP(t *testing.T) {
@@ -164,7 +172,7 @@ func TestTranscriptPositionedHTTP(t *testing.T) {
 				if err := seg.Validate(); err != nil {
 					t.Fatalf("seg.Validate: %v", err)
 				}
-				if len(seg.Rows) <= tc.CompactionAt || seg.Rows[0].DisplayNumber != "1" || seg.Rows[tc.CompactionAt].DisplayNumber == "" {
+				if len(seg.Rows) <= tc.CompactionAt || seg.Rows[0].DisplayNumber != strconv.Itoa(1) || seg.Rows[tc.CompactionAt].DisplayNumber == "" {
 					t.Fatalf("unexpected display numbers across compaction boundary")
 				}
 
@@ -193,7 +201,7 @@ func TestTranscriptPositionedHTTP(t *testing.T) {
 				if seg.Rows[tc.EarlierTurns].ResumeBoundary != schema.EarlierHistoryUncertainMigrated {
 					t.Fatalf("row[%d].ResumeBoundary = %q, want uncertain_migrated", tc.EarlierTurns, seg.Rows[tc.EarlierTurns].ResumeBoundary)
 				}
-				if seg.Rows[0].DisplayNumber != "1" {
+				if seg.Rows[0].DisplayNumber != strconv.Itoa(1) {
 					t.Fatalf("row[0].DisplayNumber = %q, want 1", seg.Rows[0].DisplayNumber)
 				}
 
@@ -341,7 +349,7 @@ func seedAPITestSession(t *testing.T, dbPath string, sid ingest.SessionID, tc tr
 	genID := "gen-test-001"
 	activeGen := any(genID)
 	indexFmt := 2
-	if tc.Mode == "v1" {
+	if tc.Mode == testStorageModeV1 {
 		activeGen = nil
 		indexFmt = 1
 	}
@@ -353,7 +361,7 @@ VALUES(?, ?, ?, 0, 100, 50, 60000, 'derived', 1764000060000)`, string(sid), tc.T
 	exec(`INSERT INTO session_metrics(session_id, turn_count, title, total_tokens, input_tokens, output_tokens, tool_calls, duration_minutes)
 VALUES(?, ?, 'Test session', 150, 100, 50, 0, 1.0)`, string(sid), tc.TurnCount)
 
-	if tc.Mode == "v2" {
+	if tc.Mode == testStorageModeV2 {
 		diagPartial := 0
 		if tc.DiagnosticsPartial {
 			diagPartial = 1
@@ -367,17 +375,17 @@ VALUES(?, ?, 2, ?, 'claude-opus-4-6', '1.0', 1764000000000, 1764000060000, 'json
 		insertPart := func(partID, count int) {
 			for i := 0; i < count; i++ {
 				bodyID++
-				role := "user"
+				role := schema.RoleUser
 				if i%2 == 1 {
-					role = "assistant"
+					role = schema.RoleAssistant
 				}
-				provOrigin := "submitted_input"
-				if role == "assistant" {
-					provOrigin = "agent_output"
+				provOrigin := schema.ContentOriginSubmittedInput
+				if role == schema.RoleAssistant {
+					provOrigin = schema.ContentOriginAgentOutput
 				}
 				if partID == 0 && tc.CompactionAt > 0 && i == tc.CompactionAt {
-					role = "system"
-					provOrigin = "generated_summary"
+					role = schema.RoleSystem
+					provOrigin = schema.ContentOriginGeneratedSummary
 				}
 				text := fmt.Sprintf("turn-%d-%d content body", partID, i)
 				if tc.LargeTurnBytes > 0 {
@@ -392,7 +400,7 @@ VALUES(?, ?, 2, ?, 'claude-opus-4-6', '1.0', 1764000000000, 1764000060000, 'json
 				ref := fmt.Sprintf("ref-%d-%d", partID, i)
 				exec(`INSERT INTO session_entry_bodies(body_id, session_id, body_digest, entry_index, harness, entry_type, role, timestamp_ms, content_preview, has_tool_use, has_thinking, is_error, raw_byte_length, entry_id, depth, source_entry_ref, prov_origin)
 VALUES(?, ?, ?, ?, ?, 'text', ?, ?, ?, 0, 0, 0, ?, ?, 0, ?, ?)`,
-					bodyID, string(sid), digest, i, tc.Harness, role, int64(1764000000000+i*1000), preview, len(text), fmt.Sprintf("entry-%d", i), ref, provOrigin)
+					bodyID, string(sid), digest, i, tc.Harness, string(role), int64(1764000000000+i*1000), preview, len(text), fmt.Sprintf("entry-%d", i), ref, string(provOrigin))
 				exec(`INSERT INTO session_generation_entries(session_id, generation_id, partition_id, entry_index, source_entry_ref, body_digest)
 VALUES(?, ?, ?, ?, ?, ?)`, string(sid), genID, partID, i, ref, digest)
 				contentSum := sha256.Sum256([]byte(text))

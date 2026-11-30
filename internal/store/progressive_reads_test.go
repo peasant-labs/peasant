@@ -26,23 +26,30 @@ type metadataOnlyReadsFixture struct {
 	Cases         []metadataOnlyReadsCase `yaml:"cases"`
 }
 
+type testStorageMode string
+
+const (
+	testStorageModeV1 testStorageMode = "v1"
+	testStorageModeV2 testStorageMode = "v2"
+)
+
 type metadataOnlyReadsCase struct {
-	Name                  string `yaml:"name"`
-	Harness               string `yaml:"harness"`
-	Mode                  string `yaml:"mode"`
-	EarlierState          string `yaml:"earlier_state"`
-	EarlierTurns          int    `yaml:"earlier_turns"`
-	TurnCount             int    `yaml:"turn_count"`
-	ChildCount            int    `yaml:"child_count"`
-	DiagnosticsPartial    bool   `yaml:"diagnostics_partial"`
-	CompactionAt          int    `yaml:"compaction_at"`
-	SubagentAt            int    `yaml:"subagent_at"`
-	OutlineLimit          int    `yaml:"outline_limit"`
-	WantBlobReads         int64  `yaml:"want_blob_reads"`
-	WantMainRows          int    `yaml:"want_main_rows"`
-	WantHistorySections   int    `yaml:"want_history_sections"`
-	WantHistoryRows       int    `yaml:"want_history_rows"`
-	WantResumeBoundaryPos int    `yaml:"want_resume_boundary_pos"`
+	Name                  string          `yaml:"name"`
+	Harness               string          `yaml:"harness"`
+	Mode                  testStorageMode `yaml:"mode"`
+	EarlierState          string          `yaml:"earlier_state"`
+	EarlierTurns          int             `yaml:"earlier_turns"`
+	TurnCount             int             `yaml:"turn_count"`
+	ChildCount            int             `yaml:"child_count"`
+	DiagnosticsPartial    bool            `yaml:"diagnostics_partial"`
+	CompactionAt          int             `yaml:"compaction_at"`
+	SubagentAt            int             `yaml:"subagent_at"`
+	OutlineLimit          int             `yaml:"outline_limit"`
+	WantBlobReads         int64           `yaml:"want_blob_reads"`
+	WantMainRows          int             `yaml:"want_main_rows"`
+	WantHistorySections   int             `yaml:"want_history_sections"`
+	WantHistoryRows       int             `yaml:"want_history_rows"`
+	WantResumeBoundaryPos int             `yaml:"want_resume_boundary_pos"`
 }
 
 func TestMetadataOnlyProgressiveReads(t *testing.T) {
@@ -186,7 +193,7 @@ func seedProgressiveTestSession(t *testing.T, dbPath string, sid ingest.SessionI
 	exec(`INSERT OR IGNORE INTO projects(project_hash, canonical_cwd, canonical_remote) VALUES(?, '/repo/peasant', 'github.com/peasant-labs/peasant')`, projHash)
 	genID := "gen-test-001"
 	activeGen := any(genID)
-	if tc.Mode == "v1" {
+	if tc.Mode == testStorageModeV1 {
 		activeGen = nil
 	}
 	exec(`INSERT INTO sessions(session_id, project_hash, opaque_host_id, model_harness, model_id, start_ms, end_ms, ingested_ms, source_path, source_format, active_generation_id, session_entries_hash, indexed_at)
@@ -197,7 +204,7 @@ VALUES(?, ?, ?, 0, 100, 50, 60000, 'derived', 1764000060000)`, string(sid), tc.T
 	exec(`INSERT INTO session_metrics(session_id, turn_count, title, total_tokens, input_tokens, output_tokens, tool_calls, duration_minutes)
 VALUES(?, ?, 'Test session', 150, 100, 50, 0, 1.0)`, string(sid), tc.TurnCount)
 
-	if tc.Mode == "v2" {
+	if tc.Mode == testStorageModeV2 {
 		diagPartial := 0
 		if tc.DiagnosticsPartial {
 			diagPartial = 1
@@ -216,17 +223,17 @@ VALUES(?, ?, 2, ?, 'claude-opus-4-6', '1.0', 1764000000000, 1764000060000, 'json
 		insertPart := func(partID, count int) {
 			for i := 0; i < count; i++ {
 				bodyID++
-				role := "user"
+				role := schema.RoleUser
 				if i%2 == 1 {
-					role = "assistant"
+					role = schema.RoleAssistant
 				}
-				provOrigin := "submitted_input"
-				if role == "assistant" {
-					provOrigin = "agent_output"
+				provOrigin := schema.ContentOriginSubmittedInput
+				if role == schema.RoleAssistant {
+					provOrigin = schema.ContentOriginAgentOutput
 				}
 				if partID == 0 && tc.CompactionAt > 0 && i == tc.CompactionAt {
-					role = "system"
-					provOrigin = "generated_summary"
+					role = schema.RoleSystem
+					provOrigin = schema.ContentOriginGeneratedSummary
 				}
 				text := fmt.Sprintf("turn-%d-%d content body", partID, i)
 				sum := sha256.Sum256([]byte(fmt.Sprintf("%d:%d:%s", partID, i, text)))
@@ -234,7 +241,7 @@ VALUES(?, ?, 2, ?, 'claude-opus-4-6', '1.0', 1764000000000, 1764000060000, 'json
 				ref := fmt.Sprintf("ref-%d-%d", partID, i)
 				exec(`INSERT INTO session_entry_bodies(body_id, session_id, body_digest, entry_index, harness, entry_type, role, timestamp_ms, content_preview, has_tool_use, has_thinking, is_error, raw_byte_length, entry_id, depth, source_entry_ref, prov_origin)
 VALUES(?, ?, ?, ?, ?, 'text', ?, ?, ?, 0, 0, 0, ?, ?, 0, ?, ?)`,
-					bodyID, string(sid), digest, i, tc.Harness, role, int64(1764000000000+i*1000), text, len(text), fmt.Sprintf("entry-%d", i), ref, provOrigin)
+					bodyID, string(sid), digest, i, tc.Harness, string(role), int64(1764000000000+i*1000), text, len(text), fmt.Sprintf("entry-%d", i), ref, string(provOrigin))
 				exec(`INSERT INTO session_generation_entries(session_id, generation_id, partition_id, entry_index, source_entry_ref, body_digest)
 VALUES(?, ?, ?, ?, ?, ?)`, string(sid), genID, partID, i, ref, digest)
 				contentSum := sha256.Sum256([]byte(text))

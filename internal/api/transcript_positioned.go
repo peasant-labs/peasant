@@ -45,11 +45,12 @@ func (s *Server) progressiveStore() progressiveTranscriptStore {
 // writes 400 Bad Request and returns (0, false).
 func transcriptProtocolVersion(w http.ResponseWriter, r *http.Request) (int, bool) {
 	raw := r.URL.Query().Get("v")
-	if raw == "" || raw == "1" {
+	if raw == "" {
 		return 1, true
 	}
-	if raw == "2" {
-		return 2, true
+	parsed, err := strconv.Atoi(raw)
+	if err == nil && (parsed == 1 || parsed == 2) {
+		return parsed, true
 	}
 	writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("the transcript protocol selector v=%q is not supported; no transcript read was served; omit v or send v=1 or v=2", raw))
 	return 0, false
