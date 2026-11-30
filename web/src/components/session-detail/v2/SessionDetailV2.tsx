@@ -63,7 +63,7 @@ import {
   turnsToMarkdown,
   type CrumbItem,
 } from './lib/scopeTurns';
-import { peasantPositionedTarget, peasantPositionedTransport } from './lib/positionedTransport';
+import { peasantPositionedTarget, peasantPositionedTransport, type PositionedInitialRead } from './lib/positionedTransport';
 import { TurnLabelPopover } from './canvas/TurnLabelPopover';
 import { DetectedPullRequests } from './panels/DetectedPullRequests';
 import { useTranscriptPublish } from './publish/useTranscriptPublish';
@@ -83,6 +83,8 @@ interface SessionDetailV2Props {
   projectHash: ProjectHash;
   projectName: string;
   routeQuery: TranscriptRouteQuery;
+  initialRead?: PositionedInitialRead | null;
+  onPositionedMount?: (sessionId: string) => void;
 }
 
 /**
@@ -138,16 +140,6 @@ const attachmentUrl = (ref: string) => `/api/v1/attachments/${encodeURIComponent
  * directly through `adaptTranscript`.
  */
 export function SessionDetailV2(props: SessionDetailV2Props) {
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  if (!mounted) {
-    return <SessionDetailSkeleton />;
-  }
-
   return (
     <Suspense fallback={<SessionDetailSkeleton />}>
       <ToastProvider placement="top-right" max={1} duration={1800}>
@@ -162,6 +154,8 @@ interface SharedSessionState {
   projectHash: ProjectHash;
   projectName: string;
   routeQuery: TranscriptRouteQuery;
+  initialRead?: PositionedInitialRead | null;
+  onPositionedMount?: (sessionId: string) => void;
   detail: SessionDetailWire | null;
   turns: TurnDetail[];
   detailFault: ReturnType<typeof useChannel<SessionDetailWire>>['channelFault'];
@@ -194,7 +188,7 @@ interface SharedSessionState {
   setSearch: (query: string) => void;
 }
 
-function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery }: SessionDetailV2Props) {
+function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery, initialRead, onPositionedMount }: SessionDetailV2Props) {
   const toast = useToast();
   const [filters, setFilters] = useState<TranscriptFilters>(readTranscriptFilters);
   const changeFilters = useCallback((next: TranscriptFilters) => {
@@ -293,6 +287,8 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery 
     projectHash,
     projectName,
     routeQuery,
+    initialRead,
+    onPositionedMount,
     detail: detail ?? null,
     turns,
     detailFault,
@@ -345,6 +341,8 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     projectHash,
     projectName,
     routeQuery,
+    initialRead,
+    onPositionedMount,
     detail,
     detailFault,
     connectionFault,
@@ -361,9 +359,15 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
   const toast = useToast();
   const requestedTurn = routeQuery.turn;
 
+  const initialReadRef = useRef(initialRead);
+  useEffect(() => {
+    onPositionedMount?.(sessionId);
+  }, [onPositionedMount, sessionId]);
+
   const [seenEmptyDirectoryFor, setSeenEmptyDirectoryFor] = useState<string | null>(null);
   const transport = useMemo(
     () => peasantPositionedTransport(sessionId, {
+      initialRead: initialReadRef.current,
       onEmptyDirectory: () => setSeenEmptyDirectoryFor(sessionId),
     }),
     [sessionId],

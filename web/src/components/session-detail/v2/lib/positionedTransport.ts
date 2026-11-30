@@ -93,6 +93,130 @@ function bodyRepresentation(body: unknown): string | undefined {
   return typeof rep === 'string' ? rep : undefined;
 }
 
+function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+async function fetchPositioned(
+  fetchFn: FetchFn,
+  apiBase: string,
+  now: () => number,
+  path: string,
+  method: string,
+  signal: AbortSignal,
+  query?: URLSearchParams,
+): Promise<PositionedHostResponse> {
+  const qs = query && query.toString() ? `?${query.toString()}` : '';
+  const response = await fetchFn(`${apiBase}${path}${qs}`, {
+    method,
+    cache: 'no-store',
+    signal,
+  });
+  const value: unknown = await response.json().catch(() => undefined);
+  const seconds = retryAfterSeconds(response.headers.get('Retry-After'), now);
+  return { status: response.status, body: value, ...(seconds === undefined ? {} : { retryAfterSeconds: seconds }) };
+}
+
+/**
+ * A single-session, one-shot handle for the initial parallel `outline` +
+ * `segments/0?v=2` reads started as soon as the route supplies `sessionId`.
+ * Not a cache: each promise is consumed at most once by the matching
+ * `peasantPositionedTransport(sessionId)` and aborted on session change or
+ * unmount.
+ */
+export interface PositionedInitialRead {
+  readonly sessionId: string;
+  consumeOutline(signal: AbortSignal): Promise<PositionedHostResponse> | null;
+  consumeSegment0(signal: AbortSignal): Promise<PositionedHostResponse> | null;
+  abort(): void;
+}
+
+/**
+ * Starts the initial `outline` and `segments/0?v=2&partition=main` requests in
+ * parallel for `sessionId` before app-level route gates (such as
+ * `projects/resolve`) finish. Call `abort()` on session change or unmount.
+ */
+export function startPositionedInitialRead(
+  sessionId: string,
+  options: {
+    now?: () => number;
+    fetchImpl?: FetchFn;
+    apiBaseUrl?: string;
+  } = {},
+): PositionedInitialRead {
+  const now = options.now ?? Date.now;
+  const fetchFn: FetchFn = options.fetchImpl ?? ((input, init) => fetch(input, init));
+  const apiBase = options.apiBaseUrl ?? getApiBaseUrl();
+  const controller = new AbortController();
+
+  const segQuery = new URLSearchParams({
+    v: '2',
+    partition: TranscriptSegmentPartitionKind.Main,
+  });
+
+  let outlinePromise: Promise<PositionedHostResponse> | null = fetchPositioned(
+    fetchFn,
+    apiBase,
+    now,
+    LocalRoute.GetSessionTranscriptOutline.path({ id: sessionId }),
+    LocalRoute.GetSessionTranscriptOutline.method,
+    controller.signal,
+  ).catch(() => ({
+    status: 0,
+    body: undefined,
+  }));
+
+  let segment0Promise: Promise<PositionedHostResponse> | null = fetchPositioned(
+    fetchFn,
+    apiBase,
+    now,
+    LocalRoute.GetSessionTranscriptSegment.path({ id: sessionId, index: 0 }),
+    LocalRoute.GetSessionTranscriptSegment.method,
+    controller.signal,
+    segQuery,
+  ).catch(() => ({
+    status: 0,
+    body: undefined,
+  }));
+
+  return {
+    sessionId,
+    consumeOutline(signal: AbortSignal) {
+      if (outlinePromise === null || controller.signal.aborted) return null;
+      const pending = outlinePromise;
+      outlinePromise = null;
+      return raceWithSignal(pending, signal);
+    },
+    consumeSegment0(signal: AbortSignal) {
+      if (segment0Promise === null || controller.signal.aborted) return null;
+      const pending = segment0Promise;
+      segment0Promise = null;
+      return raceWithSignal(pending, signal);
+    },
+    abort() {
+      outlinePromise = null;
+      segment0Promise = null;
+      controller.abort();
+    },
+  };
+}
+
 /**
  * HTTP-only positioned read transport for Peasant's local v=2 transcript API.
  * Response validation, status interpretation (200/400/404/409/410/503), and
@@ -103,7 +227,8 @@ function bodyRepresentation(body: unknown): string | undefined {
  * if Segment 0 wins the race, it is handed straight to the subsequent
  * `segment({ partition: main, index: 0 })` read with zero extra round-trip; if
  * the outline wins first, styled loading turn shells paint and upgrade in place
- * when Segment 0 settles.
+ * when Segment 0 settles. When the route already started those two reads via
+ * `startPositionedInitialRead`, both calls adopt the in-flight promises.
  */
 export function peasantPositionedTransport(
   sessionId: string,
@@ -112,24 +237,18 @@ export function peasantPositionedTransport(
     fetchImpl?: FetchFn;
     apiBaseUrl?: string;
     onEmptyDirectory?: () => void;
+    initialRead?: PositionedInitialRead | null;
   } = {},
 ): PositionedReadTransport {
   const now = options.now ?? Date.now;
   const fetchFn: FetchFn = options.fetchImpl ?? ((input, init) => fetch(input, init));
   const apiBase = options.apiBaseUrl ?? getApiBaseUrl();
+  const initialRead = options.initialRead?.sessionId === sessionId ? options.initialRead : null;
 
   let prefetchedSegment0: Promise<PositionedHostResponse> | null = null;
 
-  async function request(path: string, method: string, signal: AbortSignal, query?: URLSearchParams): Promise<PositionedHostResponse> {
-    const qs = query && query.toString() ? `?${query.toString()}` : '';
-    const response = await fetchFn(`${apiBase}${path}${qs}`, {
-      method,
-      cache: 'no-store',
-      signal,
-    });
-    const value: unknown = await response.json().catch(() => undefined);
-    const seconds = retryAfterSeconds(response.headers.get('Retry-After'), now);
-    return { status: response.status, body: value, ...(seconds === undefined ? {} : { retryAfterSeconds: seconds }) };
+  function request(path: string, method: string, signal: AbortSignal, query?: URLSearchParams): Promise<PositionedHostResponse> {
+    return fetchPositioned(fetchFn, apiBase, now, path, method, signal, query);
   }
 
   function params(raw: object): { fields: RequestFields; query: URLSearchParams; partitionKind: TranscriptSegmentPartitionKind } {
@@ -149,7 +268,7 @@ export function peasantPositionedTransport(
   }
 
   return {
-    outline: (raw, signal) => {
+    outline: async (raw, signal) => {
       const fields: RequestFields = raw;
       const query = new URLSearchParams();
       if (typeof fields.limit === 'number' && Number.isSafeInteger(fields.limit) && fields.limit > 0) {
@@ -158,9 +277,18 @@ export function peasantPositionedTransport(
       if (typeof fields.representation === 'string') {
         query.set('representation', fields.representation);
       }
+      if (fields.representation === undefined && query.toString() === '' && initialRead !== null) {
+        const earlyOutline = initialRead.consumeOutline(signal);
+        if (earlyOutline !== null) {
+          const prefetched = await earlyOutline;
+          if (!signal.aborted && prefetched.status !== 0) {
+            return prefetched;
+          }
+        }
+      }
       // Launch Segment 0 in parallel with the outline on initial mount so the
       // faster of the two drives first paint without waiting for a second RTT.
-      if (fields.representation === undefined && prefetchedSegment0 === null) {
+      if (fields.representation === undefined && initialRead === null && prefetchedSegment0 === null) {
         const segQuery = new URLSearchParams({
           v: '2',
           partition: TranscriptSegmentPartitionKind.Main,
@@ -210,16 +338,24 @@ export function peasantPositionedTransport(
       if (
         fields.index === 0
         && partitionKind === TranscriptSegmentPartitionKind.Main
-        && prefetchedSegment0 !== null
       ) {
-        const pending = prefetchedSegment0;
-        prefetchedSegment0 = null;
-        const prefetched = await pending;
-        if (!signal.aborted && prefetched.status === 200) {
-          const requestedRep = typeof fields.representation === 'string' ? fields.representation : undefined;
-          const gotRep = bodyRepresentation(prefetched.body);
-          if (requestedRep === undefined || gotRep === requestedRep) {
-            return prefetched;
+        const pending = initialRead !== null
+          ? initialRead.consumeSegment0(signal)
+          : prefetchedSegment0 !== null
+            ? (() => {
+                const p = prefetchedSegment0;
+                prefetchedSegment0 = null;
+                return p;
+              })()
+            : null;
+        if (pending !== null) {
+          const prefetched = await pending;
+          if (!signal.aborted && prefetched.status === 200) {
+            const requestedRep = typeof fields.representation === 'string' ? fields.representation : undefined;
+            const gotRep = bodyRepresentation(prefetched.body);
+            if (requestedRep === undefined || gotRep === requestedRep) {
+              return prefetched;
+            }
           }
         }
       }
