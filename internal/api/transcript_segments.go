@@ -308,6 +308,18 @@ func (p *segmentProducer) buildCount() int {
 // index, one ref per segment with the cut's scalars.
 func (s *Server) handleTranscriptSegments(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
+	version, versionOK := transcriptProtocolVersion(w, r)
+	if !versionOK {
+		return
+	}
+	if version == 2 {
+		id, ok := transcriptSessionID(w, r)
+		if !ok {
+			return
+		}
+		s.handlePositionedSegments(w, r, id)
+		return
+	}
 	if s.segments == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "the transcript segment read is unavailable because this server started without a stored-session reader; no directory was served; start peasant web against a store and retry")
 		return
@@ -349,6 +361,18 @@ func (s *Server) handleTranscriptSegments(w http.ResponseWriter, r *http.Request
 // with a 409, because a short segment would silently move every later boundary.
 func (s *Server) handleTranscriptSegment(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
+	version, versionOK := transcriptProtocolVersion(w, r)
+	if !versionOK {
+		return
+	}
+	if version == 2 {
+		id, ok := transcriptSessionID(w, r)
+		if !ok {
+			return
+		}
+		s.handlePositionedSegment(w, r, id)
+		return
+	}
 	if s.segments == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "the transcript segment read is unavailable because this server started without a stored-session reader; no segment was served; start peasant web against a store and retry")
 		return
@@ -486,6 +510,18 @@ func (s *Server) handleTranscriptSegment(w http.ResponseWriter, r *http.Request)
 // window response can grow with the transcript.
 func (s *Server) handleTranscriptWindow(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
+	version, versionOK := transcriptProtocolVersion(w, r)
+	if !versionOK {
+		return
+	}
+	if version == 2 {
+		id, ok := transcriptSessionID(w, r)
+		if !ok {
+			return
+		}
+		s.handlePositionedWindow(w, r, id)
+		return
+	}
 	if s.segments == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "the transcript window read is unavailable because this server started without a stored-session reader; no window was served; start peasant web against a store and retry")
 		return

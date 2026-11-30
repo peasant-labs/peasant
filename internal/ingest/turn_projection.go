@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,6 +54,25 @@ func FoldEntries(entries []schema.SessionEntry, evidence map[int]PiExtra) []Turn
 // FoldEntriesWithImages joins attachment rows while folding.
 func FoldEntriesWithImages(entries []schema.SessionEntry, evidence map[int]PiExtra, facts map[string]ImageFacts) []Turn {
 	return foldEntries(entries, evidence, facts)
+}
+
+// FormatDisplayNumber renders a 1-based task number and 0-based sub-turn index
+// as "1", "1a", ..., "1z", "1aa", etc. Shared by the transcript segment builder
+// and progressive store reads so every surface computes identical display numbers.
+func FormatDisplayNumber(task, sub int) string {
+	label := strconv.Itoa(task)
+	if sub <= 0 {
+		return label
+	}
+	var buf [32]byte
+	i := len(buf)
+	for n := sub; n > 0; {
+		n--
+		i--
+		buf[i] = byte('a' + n%26)
+		n /= 26
+	}
+	return label + string(buf[i:])
 }
 
 // ConversationTurnCount counts the folded turns that are conversation turns

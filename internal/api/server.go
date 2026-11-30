@@ -31,6 +31,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/observationinventory"
 	"github.com/peasant-labs/peasant/internal/store"
 	schema "github.com/peasant-labs/schema"
+	schemaroute "github.com/peasant-labs/schema/route"
 )
 
 // Package-local response bodies.
@@ -232,6 +233,8 @@ func (s *Server) Listen(ctx context.Context) error {
 	mux.HandleFunc("GET "+defaults.RouteSessionTranscriptSegments.String(), s.handleTranscriptSegments)
 	mux.HandleFunc("GET "+defaults.RouteSessionTranscriptSegment.String(), s.handleTranscriptSegment)
 	mux.HandleFunc("GET "+defaults.RouteSessionTranscriptWindow.String(), s.handleTranscriptWindow)
+	mux.HandleFunc(schemaroute.LocalGetSessionTranscriptOutline.MuxPattern(), s.handleTranscriptOutline)
+	mux.HandleFunc(schemaroute.LocalListSessionChildren.MuxPattern(), s.handleSessionChildren)
 	mux.HandleFunc("GET /api/v1/annotations/review-sessions", s.handleReviewSessions)
 	mux.HandleFunc("POST "+defaults.RouteLocalFeedback.String(), s.handleLocalFeedback)
 

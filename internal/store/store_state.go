@@ -23,6 +23,10 @@ func (s *Store) Revision(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("store: take a connection to read the store revision: %w; no page revision was read; restore database access and retry", err)
 	}
 	defer s.pool.Put(conn)
+	return readRevisionOnConn(conn)
+}
+
+func readRevisionOnConn(conn *sqlite.Conn) (string, error) {
 	var revision int64
 	if err := sqlitex.ExecuteTransient(conn, `SELECT revision FROM store_state WHERE id = 1`, &sqlitex.ExecOptions{
 		ResultFunc: func(stmt *sqlite.Stmt) error {
