@@ -79,7 +79,6 @@ export function useProjectIdentity(requestedIdentity: string | null): {
     }
     if (bootResolution && bootResolution.identity === requestedIdentity && bootResolution.settled) {
       const settled = bootResolution.settled;
-      bootResolution = null;
       adoptedBootRef.current = requestedIdentity;
       return settled.ok
         ? stateFromPayload(requestedIdentity, settled.payload)
@@ -91,6 +90,9 @@ export function useProjectIdentity(requestedIdentity: string | null): {
 
   useEffect(() => {
     if (revision === 0 && requestedIdentity && adoptedBootRef.current === requestedIdentity) {
+      if (bootResolution?.identity === requestedIdentity) {
+        bootResolution = null;
+      }
       adoptedBootRef.current = null;
       return;
     }

@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -44,6 +45,7 @@ const REPRESENTATION = 'generation:gen-early-v1';
 
 let pathname = `/projects/${PROJECT_HASH}/${SESSION_ID}`;
 let search = '';
+let onUseRouter: (() => void) | null = null;
 
 const CHANNEL_DATA = {
   id: SESSION_ID,
@@ -72,7 +74,10 @@ vi.mock('@/lib/share/publishing', async (importOriginal) => ({
 vi.mock('next/navigation', () => ({
   usePathname: () => pathname,
   useSearchParams: () => new URLSearchParams(search),
-  useRouter: () => ROUTER_MOCK,
+  useRouter: () => {
+    onUseRouter?.();
+    return ROUTER_MOCK;
+  },
 }));
 vi.mock('@/contexts/WebSocketContext', () => ({
   useChannel: () => ({
@@ -276,10 +281,12 @@ describe('ProjectsRouter early parallel positioned reads', () => {
   beforeEach(() => {
     pathname = `/projects/${PROJECT_HASH}/${SESSION_ID}`;
     search = '';
+    onUseRouter = null;
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
+    onUseRouter = null;
     cleanup();
     vi.restoreAllMocks();
   });
@@ -446,6 +453,70 @@ describe('ProjectsRouter early parallel positioned reads', () => {
       expect(container.querySelectorAll('article[data-turn]').length).toBe(2);
     });
 
+    expect(requestedUrls.filter((u) => new URL(u, 'http://localhost:3000').pathname === outlinePath)).toHaveLength(1);
+    expect(requestedUrls.filter((u) => new URL(u, 'http://localhost:3000').pathname === segment0Path)).toHaveLength(1);
+  });
+
+  it('adopts a module-eval boot read without duplicate fetches when React discards the first uncommitted render pass', async () => {
+    const resolveGate = deferred<Response>();
+    const requestedUrls: string[] = [];
+    const outlineBody = buildOutline(SESSION_ID);
+    const segment0Body = buildSegment0(SESSION_ID);
+    const directoryBody = buildDirectory(SESSION_ID);
+    const windowBody = buildWindow(SESSION_ID);
+    const resolvePath = LocalRoute.ResolveProject.path();
+    const outlinePath = LocalRoute.GetSessionTranscriptOutline.path({ id: SESSION_ID });
+    const segment0Path = LocalRoute.GetSessionTranscriptSegment.path({ id: SESSION_ID, index: 0 });
+    const directoryPath = LocalRoute.GetSessionTranscriptSegments.path({ id: SESSION_ID });
+    const windowPath = LocalRoute.GetSessionTranscriptWindow.path({ id: SESSION_ID });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const parsed = new URL(url, 'http://localhost:3000');
+      requestedUrls.push(url);
+      if (parsed.pathname === resolvePath) return resolveGate.promise;
+      if (parsed.pathname === outlinePath) return Promise.resolve(jsonResponse(outlineBody));
+      if (parsed.pathname === segment0Path) return Promise.resolve(jsonResponse(segment0Body));
+      if (parsed.pathname === directoryPath) return Promise.resolve(jsonResponse(directoryBody));
+      if (parsed.pathname === windowPath) return Promise.resolve(jsonResponse(windowBody));
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+
+    // Simulate client module evaluation BEFORE React renders/hydrates.
+    const boot = primePositionedBootRead(pathname, search);
+    expect(boot?.sessionId).toBe(SESSION_ID);
+
+    // Simulate React discarding ProjectsRouterMounted's first render pass
+    // before commit (as happens under Suspense / concurrent rendering in the
+    // built app): call #1 is ProjectsRouterMounted itself (whose useState
+    // initializer runs right after), call #2 is its child ResolvedProjectViewer
+    // which suspends once so the outer Suspense boundary discards and retries
+    // ProjectsRouterMounted before any useEffect commits.
+    let routerCalls = 0;
+    const suspenseGate = deferred<void>();
+    onUseRouter = () => {
+      routerCalls += 1;
+      if (routerCalls === 2) {
+        queueMicrotask(() => suspenseGate.resolve());
+        throw suspenseGate.promise;
+      }
+    };
+
+    const { container } = render(
+      <PublishProvider>
+        <Suspense fallback={null}>
+          <ProjectsRouter />
+        </Suspense>
+      </PublishProvider>,
+    );
+
+    resolveGate.resolve(jsonResponse({ project: 'alpha-project', projectHash: PROJECT_HASH }));
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('article[data-turn]').length).toBe(2);
+    });
+
+    expect(routerCalls).toBeGreaterThanOrEqual(4);
     expect(requestedUrls.filter((u) => new URL(u, 'http://localhost:3000').pathname === outlinePath)).toHaveLength(1);
     expect(requestedUrls.filter((u) => new URL(u, 'http://localhost:3000').pathname === segment0Path)).toHaveLength(1);
   });

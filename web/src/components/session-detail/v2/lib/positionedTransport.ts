@@ -248,6 +248,17 @@ export function primePositionedBootRead(
 }
 
 /**
+ * Non-destructively peeks at the module-eval boot read for `sessionId`.
+ * Render phases (including React StrictMode and discarded concurrent or
+ * Suspense renders) may invoke `useState` initializers more than once before
+ * commit, so render code must peek here and transfer ownership via
+ * `adoptPositionedBootRead` in an effect.
+ */
+export function peekPositionedBootRead(sessionId: string): PositionedInitialRead | null {
+  return bootInitialRead?.sessionId === sessionId ? bootInitialRead : null;
+}
+
+/**
  * Transfers ownership of the module-eval boot read to the mounted router for
  * `sessionId`, clearing the module slot so it can never be reused across
  * sessions. If a boot read exists for a different session, it is aborted.

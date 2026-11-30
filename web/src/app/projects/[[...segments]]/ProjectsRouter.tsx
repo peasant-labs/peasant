@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Skeleton } from '@/lib/ft-ui';
 import { SessionDetailV2 } from '@/components/session-detail/v2/SessionDetailV2';
-import { adoptPositionedBootRead, startPositionedInitialRead, type PositionedInitialRead } from '@/components/session-detail/v2/lib/positionedTransport';
+import { adoptPositionedBootRead, peekPositionedBootRead, startPositionedInitialRead, type PositionedInitialRead } from '@/components/session-detail/v2/lib/positionedTransport';
 import { formatMapRouteState, mapHref, parseMapRouteState, parseProjectDetailRoute, parseTranscriptRoute, parseTranscriptRouteQuery, transcriptHref, type ProjectHash, type TranscriptHrefOptions, type TranscriptRouteQuery } from '@/lib/navigation/projectRoutes';
 import { ProjectIdentityPhase, useProjectIdentity } from '@/lib/navigation/useProjectIdentity';
 import { ProjectIdentityProblem } from '@/components/ProjectIdentityProblem';
@@ -47,7 +47,7 @@ function ProjectsRouterMounted() {
   const earlySessionId = isViewer && query ? route.sessionId : null;
 
   const [initialRead, setInitialRead] = useState<PositionedInitialRead | null>(
-    () => (earlySessionId ? adoptPositionedBootRead(earlySessionId) : null),
+    () => (earlySessionId ? peekPositionedBootRead(earlySessionId) : null),
   );
   const initialReadRef = useRef(initialRead);
   initialReadRef.current = initialRead;
@@ -66,6 +66,7 @@ function ProjectsRouterMounted() {
     }
     const existing = initialReadRef.current;
     if (existing?.sessionId === earlySessionId) {
+      adoptPositionedBootRead(earlySessionId);
       return () => {
         existing.abort();
         setInitialRead((current) => (current === existing ? null : current));
