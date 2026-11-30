@@ -375,23 +375,12 @@ func sessionDetailFrame(sub ChannelSubscription, detail *schema.SessionDetailRea
 	if detail == nil {
 		return ServerMessage{Type: MsgSessionDetail}
 	}
-	header := SessionDetailHeaderPayloadFromRead(detail)
-	if header != nil {
-		header.Title = detail.Title
-		header.Medians = detail.Medians
-		header.Revision = detail.Revision
-		header.EarlierHistory = nil
-		header.ChildSessions = nil
-		header.RetainedUnknown = nil
-		if len(detail.ChildSessions) > 0 {
-			count := len(detail.ChildSessions)
-			header.ChildSessionCount = &count
-		}
-		if len(detail.RetainedUnknown) > 0 {
-			header.Diagnostics = &schema.InterpretationDiagnostics{Partial: true}
-		}
+	var childCount *int
+	if len(detail.ChildSessions) > 0 {
+		count := len(detail.ChildSessions)
+		childCount = &count
 	}
-	return sessionDetailFrameFromHeader(sub, header, detail.NativeMetadata)
+	return sessionDetailFrameFromHeader(sub, metadataOnlyHeaderFromRead(detail, childCount), detail.NativeMetadata)
 }
 
 // warnIfOversizedSessionDetailFrame measures the encoded session_detail frame

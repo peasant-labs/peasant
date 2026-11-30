@@ -194,21 +194,8 @@ func (p *StoreDataProvider) DetailHeaderPayload(ctx context.Context, id string) 
 		if err != nil {
 			return nil, nil, err
 		}
-		header := SessionDetailHeaderPayloadFromRead(detail)
-		if header != nil {
-			header.Title = detail.Title
-			header.Medians = detail.Medians
-			header.Revision = detail.Revision
-			header.EarlierHistory = nil
-			header.ChildSessions = nil
-			header.RetainedUnknown = nil
-			if len(detail.RetainedUnknown) > 0 {
-				header.Diagnostics = &schema.InterpretationDiagnostics{Partial: true}
-			}
-			count := len(detail.ChildSessions)
-			header.ChildSessionCount = &count
-		}
-		return header, detail.NativeMetadata, nil
+		count := len(detail.ChildSessions)
+		return metadataOnlyHeaderFromRead(detail, &count), detail.NativeMetadata, nil
 	}
 	header, err := p.store.ReadSessionDetailHeader(ctx, sid)
 	if err != nil {
@@ -246,24 +233,35 @@ func SessionDetailHeaderForProvider(ctx context.Context, provider DataProvider, 
 	if err != nil {
 		return nil, nil, err
 	}
-	header := SessionDetailHeaderPayloadFromRead(detail)
-	if header != nil {
-		header.Title = detail.Title
-		header.Medians = detail.Medians
-		header.Revision = detail.Revision
-		header.EarlierHistory = nil
-		header.ChildSessions = nil
-		header.RetainedUnknown = nil
-		if len(detail.RetainedUnknown) > 0 {
-			header.Diagnostics = &schema.InterpretationDiagnostics{Partial: true}
-		}
-		refs, childErr := provider.ChildSessionsForParent(ctx, id)
-		if childErr == nil {
-			count := len(refs)
-			header.ChildSessionCount = &count
-		}
+	var childCount *int
+	if refs, childErr := provider.ChildSessionsForParent(ctx, id); childErr == nil {
+		count := len(refs)
+		childCount = &count
 	}
-	return header, detail.NativeMetadata, nil
+	return metadataOnlyHeaderFromRead(detail, childCount), detail.NativeMetadata, nil
+}
+
+// metadataOnlyHeaderFromRead projects a full local read payload onto the
+// metadata-only opening header for a session_detail WebSocket frame: Title,
+// Medians, and Revision are carried; EarlierHistory, ChildSessions, and
+// RetainedUnknown are cleared (marking Diagnostics.Partial when RetainedUnknown
+// was omitted); and childCount (when non-nil) sets ChildSessionCount.
+func metadataOnlyHeaderFromRead(detail *schema.SessionDetailReadPayload, childCount *int) *schema.SessionDetailHeaderPayload {
+	header := SessionDetailHeaderPayloadFromRead(detail)
+	if header == nil {
+		return nil
+	}
+	header.Title = detail.Title
+	header.Medians = detail.Medians
+	header.Revision = detail.Revision
+	header.EarlierHistory = nil
+	header.ChildSessions = nil
+	header.RetainedUnknown = nil
+	if len(detail.RetainedUnknown) > 0 {
+		header.Diagnostics = &schema.InterpretationDiagnostics{Partial: true}
+	}
+	header.ChildSessionCount = childCount
+	return header
 }
 
 // Compile-time interface guards.
