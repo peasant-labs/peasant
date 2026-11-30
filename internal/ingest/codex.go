@@ -507,7 +507,7 @@ func (a *CodexAdapter) DiscoverSessionAt(ctx context.Context, cfg SourceConfig, 
 		return LocatedBuild{}, codexSourceGoneError(at.Path, at.ID)
 	}
 
-	root, ok := codexEnumeratedRoot(cfg, at.Path)
+	root, ok := enumeratedSourceRoot(cfg, at.Path)
 	if !ok {
 		return LocatedBuild{}, fmt.Errorf(
 			"ingest: the located Codex path %q lies outside every configured Codex source root; a located source must be attributed to the root the full walk would have found it under, or the member would carry a different OriginalRoot than discovery gives it; where: ingest.CodexAdapter.DiscoverSessionAt in internal/ingest/codex.go; when: resolving the source root of the located path; impact: nothing was read and no member was built; fix: restore the recorded source under a configured Codex source path, or update the configured paths so the recorded location is inside one",
@@ -601,7 +601,7 @@ func (a *CodexAdapter) codexStoredChildMember(cfg SourceConfig, child StoredSess
 		member.Unreadable = UnreadableSourceGone
 		return member
 	}
-	root, ok := codexEnumeratedRoot(cfg, child.Path)
+	root, ok := enumeratedSourceRoot(cfg, child.Path)
 	if !ok {
 		member.Unreadable = UnreadableSourceFailed
 		member.Detail = firstLineOr("the recorded path is outside every configured codex source root", "the source cannot be attributed to a configured root")
@@ -628,13 +628,11 @@ func (a *CodexAdapter) codexStoredChildMember(cfg SourceConfig, child StoredSess
 	return member
 }
 
-// codexEnumeratedRoot returns the configured source root that holds path,
+// enumeratedSourceRoot returns the configured source root that holds path,
 // preferring the deepest one. A path can be inside more than one configured
-// root — a user may configure both the Codex home and its sessions tree — but
-// only the deepest root admits it at the four-segment depth the layout gives a
-// rollout, so the deepest containing root is the one the full walk would have
-// attributed it to.
-func codexEnumeratedRoot(cfg SourceConfig, path ResolvedPath) (ResolvedPath, bool) {
+// root — for example, a harness home and its sessions tree — and the deepest
+// containing root is the one the full walk attributes it to.
+func enumeratedSourceRoot(cfg SourceConfig, path ResolvedPath) (ResolvedPath, bool) {
 	var best ResolvedPath
 	found := false
 	for _, root := range cfg.Paths {
