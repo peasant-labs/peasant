@@ -453,7 +453,6 @@ func (s *Store) ReadFirstPageTurnOutlines(ctx context.Context, id ingest.Session
 				parentUUID := stmt.ColumnText(1)
 				stubsByParent[parentUUID] = append(stubsByParent[parentUUID], schema.TurnOutlineSubagentStub{
 					SubagentSessionID: subID,
-					ParentUUID:        parentUUID,
 				})
 				return nil
 			},
