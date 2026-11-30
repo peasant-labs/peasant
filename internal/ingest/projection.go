@@ -1207,18 +1207,24 @@ func attachProjectionNativeMetadata(partitions *projectionPartitions, resolved [
 		}
 		return byRef
 	}
-	mainTurnIndex := turnIndexByRef(partitions.main.Entries)
+	var mainTurnIndex map[schema.SourceEntryRef]int
 	earlierTurnIndex := make([]map[schema.SourceEntryRef]int, len(partitions.earlier))
-	for i := range partitions.earlier {
-		earlierTurnIndex[i] = turnIndexByRef(partitions.earlier[i].Content.Entries)
+	turnIndexForSection := func(section int) map[schema.SourceEntryRef]int {
+		if section == 0 {
+			if mainTurnIndex == nil {
+				mainTurnIndex = turnIndexByRef(partitions.main.Entries)
+			}
+			return mainTurnIndex
+		}
+		idx := section - 1
+		if earlierTurnIndex[idx] == nil {
+			earlierTurnIndex[idx] = turnIndexByRef(partitions.earlier[idx].Content.Entries)
+		}
+		return earlierTurnIndex[idx]
 	}
 	for _, rb := range resolved {
 		if rb.dropped || rb.inherited || len(rb.block.NativeAttachments) == 0 {
 			continue
-		}
-		byRef := mainTurnIndex
-		if rb.section > 0 {
-			byRef = earlierTurnIndex[rb.section-1]
 		}
 		for j := range rb.block.NativeAttachments {
 			supplied := rb.block.NativeAttachments[j]
@@ -1242,7 +1248,7 @@ func attachProjectionNativeMetadata(partitions *projectionPartitions, resolved [
 				}
 				record.Attachment = &schema.NativeAttachmentRef{ToolCallID: toolID}
 			} else if supplied.Kind != schema.NativeMetadataPiCustomData {
-				turnIdx, ok := byRef[rb.ref]
+				turnIdx, ok := turnIndexForSection(rb.section)[rb.ref]
 				if !ok {
 					return fmt.Errorf("ingest.BuildGeneration: native key %q native attachment %q has no folded turn in its partition", rb.block.NativeKey, supplied.ID)
 				}
