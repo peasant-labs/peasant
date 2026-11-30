@@ -312,15 +312,18 @@ func (s *Store) ReadSessionDetailHeader(ctx context.Context, id ingest.SessionID
 		header.Relationships = relationships
 
 		// Read earlier-history section states only (zero entries scanned).
+		// Fail closed on any missing or unknown state, matching the other readers.
 		var earlierStates []schema.EarlierHistoryState
-		if err := sqlitex.ExecuteTransient(conn, `SELECT COALESCE(earlier_state, '') FROM session_projection_sections WHERE session_id = ? AND generation_id = ? AND partition_id > 0 ORDER BY partition_id`, &sqlitex.ExecOptions{
+		if err := sqlitex.ExecuteTransient(conn, `SELECT partition_id, COALESCE(earlier_state, '') FROM session_projection_sections WHERE session_id = ? AND generation_id = ? AND partition_id > 0 ORDER BY partition_id`, &sqlitex.ExecOptions{
 			Args: []any{string(id), activeGen},
 			ResultFunc: func(stmt *sqlite.Stmt) error {
-				if raw := stmt.ColumnText(0); raw != "" {
-					if st, stErr := schema.NewEarlierHistoryState(raw); stErr == nil {
-						earlierStates = append(earlierStates, st)
-					}
+				pid := stmt.ColumnInt(0)
+				raw := stmt.ColumnText(1)
+				st, stErr := schema.NewEarlierHistoryState(raw)
+				if stErr != nil {
+					return fmt.Errorf("earlier partition %d of generation %s carries invalid earlier_state %q: %w; no header was served; re-index or repair the stored generation before reading", pid, activeGen, raw, stErr)
 				}
+				earlierStates = append(earlierStates, st)
 				return nil
 			},
 		}); err != nil {

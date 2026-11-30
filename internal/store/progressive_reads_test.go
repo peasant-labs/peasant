@@ -55,6 +55,8 @@ type metadataOnlyReadsCase struct {
 	VerifyRelationshipNav     bool            `yaml:"verify_relationship_nav"`
 	CheckUnknownSession       bool            `yaml:"check_unknown_session"`
 	CheckPageOverflow         bool            `yaml:"check_page_overflow"`
+	ExpectHeaderError         bool            `yaml:"expect_header_error"`
+	WantHeaderErrorContains   string          `yaml:"want_header_error_contains"`
 	WantBlobReads             int64           `yaml:"want_blob_reads"`
 	WantMainRows              int             `yaml:"want_main_rows"`
 	WantHistorySections       int             `yaml:"want_history_sections"`
@@ -115,6 +117,18 @@ func TestMetadataOnlyProgressiveReads(t *testing.T) {
 			s.ResetBlobReadCount()
 
 			header, err := s.ReadSessionDetailHeader(ctx, sid)
+			if tc.ExpectHeaderError {
+				if err == nil {
+					t.Fatalf("ReadSessionDetailHeader succeeded; expected fail-closed error containing %q", tc.WantHeaderErrorContains)
+				}
+				if tc.WantHeaderErrorContains != "" && !strings.Contains(err.Error(), tc.WantHeaderErrorContains) {
+					t.Fatalf("ReadSessionDetailHeader error = %q, want substring %q", err.Error(), tc.WantHeaderErrorContains)
+				}
+				if got := s.BlobReadCount(); got != tc.WantBlobReads {
+					t.Fatalf("BlobReadCount = %d, want %d (zero blob reads)", got, tc.WantBlobReads)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("ReadSessionDetailHeader: %v", err)
 			}
