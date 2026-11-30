@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Copy, Link as LinkIcon, X } from 'lucide-react';
@@ -30,6 +30,7 @@ import {
   type TranscriptInitialPosition,
   type TranscriptScrollHandle,
   type TranscriptTab,
+  type TranscriptViewModel,
 } from '@peasant-labs/fairtrade/ui';
 import type { UnverifiedPullRequestSource } from '@peasant-labs/schema';
 import { useTheme } from '@/hooks/useTheme';
@@ -103,6 +104,10 @@ type EarlierHistoryOpen = Record<string, boolean>;
 
 const FILTER_INTENT_KEY = 'peasant.transcript.filter-intent';
 type TranscriptFilters = NonNullable<React.ComponentProps<typeof TranscriptViewer>['filters']>;
+type PositionedViewerSpread = Omit<
+  ReturnType<typeof usePositionedTranscript>['viewerProps'],
+  'viewModel' | 'initialPosition' | 'earlierHistoryOpen' | 'onEarlierHistoryOpenChange' | 'onActiveTurnChange'
+>;
 
 function readTranscriptFilters(): TranscriptFilters {
   try {
@@ -158,6 +163,7 @@ interface SharedSessionState {
   projectName: string;
   routeQuery: TranscriptRouteQuery;
   detail: SessionDetailWire | null;
+  turns: TurnDetail[];
   detailFault: ReturnType<typeof useChannel<SessionDetailWire>>['channelFault'];
   connectionFault: ReturnType<typeof useChannel<SessionDetailWire>>['connectionFault'];
   refreshDetail: () => void;
@@ -181,6 +187,11 @@ interface SharedSessionState {
   moreItems: MenuItem[];
   dropPublishRequest: () => void;
   theme: ReturnType<typeof useTheme>['theme'];
+  transcriptHostRef: (el: HTMLElement | null) => void;
+  activeTurn: number | undefined;
+  setActiveTurn: (turn: number | undefined) => void;
+  search: string;
+  setSearch: (query: string) => void;
 }
 
 function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery }: SessionDetailV2Props) {
@@ -204,6 +215,9 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery 
   const { data: detail, channelFault: detailFault, connectionFault, refresh: refreshDetail } = useChannel<SessionDetailWire>(
     subscribe.sessionDetail(sessionId),
   );
+  // The canonical wire permits `null` for an empty turn collection. Normalize
+  // once at the mounted app boundary so every view/filter sees one stable list.
+  const turns = useMemo(() => detail?.turns ?? [], [detail?.turns]);
   const { commits: sessionCommits, pullRequests, unverifiedPullRequests } = useSessionExtras(sessionId);
 
   const searchParams = useSearchParams();
@@ -213,6 +227,15 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery 
   const [activeTab, setActiveTab] = useState<TranscriptTab>('trace');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const { entryTypes, labelsByEntry, addLabel } = useEntryLabels(sessionId);
+  const requestedTurn = routeQuery.turn;
+
+  const {
+    hostRef: transcriptHostRef,
+    activeTurn,
+    setActiveTurn,
+    search,
+    setSearch,
+  } = useTranscriptReadingState(sessionId, requestedTurn == null);
 
   const navigateToRelationship = useCallback(
     (entry: SessionRelationshipNavigation) => {
@@ -271,6 +294,7 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery 
     projectName,
     routeQuery,
     detail: detail ?? null,
+    turns,
     detailFault,
     connectionFault,
     refreshDetail,
@@ -294,9 +318,14 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery 
     moreItems,
     dropPublishRequest,
     theme,
+    transcriptHostRef,
+    activeTurn,
+    setActiveTurn,
+    search,
+    setSearch,
   };
 
-  const useInline = detail != null && ((detail.turns?.length ?? 0) > 0 || detail.turnCount === 0);
+  const useInline = detail != null && (turns.length > 0 || detail.turnCount === 0);
   if (useInline) {
     return <SessionDetailV2Inline {...shared} detail={detail} />;
   }
@@ -321,28 +350,15 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     connectionFault,
     refreshDetail,
     sessionCommits,
-    pullRequests,
-    unverifiedPullRequests,
-    filters,
-    changeFilters,
-    activeTab,
     setActiveTab,
-    filtersOpen,
-    setFiltersOpen,
-    entryTypes,
-    labelsByEntry,
-    addLabel,
     sessionTitle,
     breadcrumb,
-    navigateToRelationship,
-    copyLink,
     moreItems,
     dropPublishRequest,
-    theme,
+    setActiveTurn,
   } = props;
 
   const toast = useToast();
-  const searchParams = useSearchParams();
   const requestedTurn = routeQuery.turn;
 
   const [seenEmptyDirectoryFor, setSeenEmptyDirectoryFor] = useState<string | null>(null);
@@ -447,7 +463,6 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     setSourcePosition({ ...source, requestKey: `source:${sourceSequence.current}` });
   }, [setActiveTab]);
 
-  // Extract loaded turns for host-only actions (copy markdown, publish, graph).
   const loadedWireTurns = useMemo<TurnDetail[]>(() => {
     const out: TurnDetail[] = [];
     for (const seg of loadedSegments) {
@@ -507,23 +522,13 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     onReindexed: readSessionAgain,
   });
 
-  const {
-    hostRef: transcriptHostRef,
-    activeTurn,
-    setActiveTurn,
-    search,
-    setSearch,
-  } = useTranscriptReadingState(sessionId, requestedTurn == null);
-
   const positionedOnActiveTurn = positioned.viewerProps.onActiveTurnChange;
   const handleActiveTurnChange = useCallback((turnIndex: number) => {
     positionedOnActiveTurn?.(turnIndex);
     setActiveTurn(turnIndex);
   }, [positionedOnActiveTurn, setActiveTurn]);
 
-  // Enhance positioned viewModel with host title and optional commit
-  // metadata while preserving Fairtrade's earlierHistory, tasks, and segments.
-  const viewModel = useMemo(() => {
+  const vm = useMemo<TranscriptViewModel>(() => {
     const base = positioned.viewerProps.viewModel;
     const gitCommits: CommitVM[] | undefined = sessionCommits.length > 0
       ? sessionCommits.map((commit) => ({
@@ -551,7 +556,6 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     && directoryTotalSegments === 0,
   );
 
-  // If WS errored and positioned reader has nothing to show, surface the fault.
   if (!detail && detailFault && !hasPositionedRows) {
     return (
       <div className="asb-page">
@@ -565,7 +569,6 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     );
   }
 
-  // Recorded session with zero indexed segments.
   if (detail != null && detail.turnCount > 0 && directoryEmpty) {
     return (
       <SessionNotIndexed
@@ -577,9 +580,6 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     );
   }
 
-  // Keep the outer skeleton while neither outline nor segment rows nor a
-  // positioned failure exist yet (or while WS has not delivered a header and
-  // no positioned rows have painted yet).
   if (!hasPositionedRows && (!detail || (!positionedFailure && positionedStatus === PositionedReadStatus.Loading))) {
     return (
       <SessionDetailSkeleton
@@ -589,11 +589,6 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
       />
     );
   }
-
-  const viewerCallbacks = {
-    onCopyLink: copyLink,
-    onNavigateRelationship: navigateToRelationship,
-  };
 
   const teammate = detail?.teammate;
   const parentSessionId = detail?.parentSessionId;
@@ -625,126 +620,41 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     ? { kind: 'tool-call', ...sourcePosition }
     : positioned.viewerProps.initialPosition ?? undefined;
 
-  const headerActions = publish.bar;
-  const utilityActions = (
-    <>
-      <button type="button" className="btn btn-ghost btn-sm" onClick={copyMarkdown} aria-label="copy transcript">
-        <Copy size={14} aria-hidden="true" />
-      </button>
-      {publish.utilities}
-    </>
-  );
-
   const phases = detectPhases(loadedWireTurns);
   const annotations = annotateTranscript(loadedWireTurns);
   const toolVMsByTurn = new Map<number, ToolCallVM[]>(
     loadedSegments.flatMap((seg) => seg.turns.map((t) => [t.index, t.toolCalls ?? []] as [number, ToolCallVM[]])),
   );
 
+  const {
+    viewModel: _positionedVM,
+    initialPosition: _positionedInitPos,
+    earlierHistoryOpen: positionedEarlierOpen,
+    onEarlierHistoryOpenChange: positionedEarlierChange,
+    onActiveTurnChange: _positionedActiveChange,
+    ...positionedSpread
+  } = positioned.viewerProps;
+
   return (
-    <>
-      <div
-        ref={transcriptHostRef}
-        data-tour="transcript-view"
-        className={[
-          'flex h-full min-h-0 flex-col',
-          activeTab === 'highlights' ? '' : 'txn-hints-hidden',
-        ]
-          .filter(Boolean)
-          .join(' ')}
-      >
-        {detailFault && (
-          <div>
-            <FeedbackPanel variant="error" title="transcript update unavailable">
-              {detailFault.message}
-              {' '}
-              <Button variant="secondary" size="sm" onClick={refreshDetail}>try again</Button>
-            </FeedbackPanel>
-          </div>
-        )}
-        <TranscriptMaskFrame>
-          <TranscriptViewer
-            ref={scrollHandleRef}
-            {...positioned.viewerProps}
-            headingLevel={1}
-            viewModel={viewModel}
-            filters={filters}
-            onFiltersChange={changeFilters}
-            attachmentUrl={attachmentUrl}
-            theme={theme}
-            activeTab={activeTab}
-            onTabChange={setActiveTab}
-            rightRailOpen={filtersOpen}
-            onRightRailOpenChange={setFiltersOpen}
-            capabilities={{
-              canEdit: false,
-              canLabel: entryTypes.length > 0,
-              canContribute: false,
-              canChangeVisibility: false,
-              canExport: false,
-            }}
-            callbacks={viewerCallbacks}
-            activeTurn={requestedTurn == null ? activeTurn : undefined}
-            onActiveTurnChange={handleActiveTurnChange}
-            search={search}
-            onSearchChange={setSearch}
-            breadcrumbContext={breadcrumb.slice(0, -1)}
-            LinkComponent={Link}
-            initialPosition={initialPosition}
-            anchorHref={(turnIndex) => {
-              const params = new URLSearchParams(searchParams);
-              params.set(TurnParam, String(turnIndex));
-              const base = transcriptHref(projectHash, detail?.id ?? sessionId);
-              return `${base}${params.toString() ? `?${params.toString()}` : ''}`;
-            }}
-            streamPrelude={streamPrelude}
-            headerActions={headerActions}
-            utilityActions={utilityActions}
-            pullRequests={
-              unverifiedPullRequests !== undefined ? (
-                <UnverifiedPullRequests pullRequests={unverifiedPullRequests} onSourceSelect={selectSource} />
-              ) : pullRequests.length > 0 ? (
-                <DetectedPullRequests pullRequests={pullRequests} />
-              ) : undefined
-            }
-            showTail={false}
-            showOutcome={false}
-            showSearchTrigger
-            footer={{ hints: true, progress: true }}
-            graphSlot={() => (
-              <TrajectoryGraph
-                turns={loadedWireTurns}
-                toolVMsByTurn={toolVMsByTurn}
-                filteredTurns={loadedWireTurns}
-                phases={phases}
-                annotations={annotations}
-                searchMatches={[]}
-                provider={detail?.harness ?? viewModel.session?.harness}
-              />
-            )}
-            renderTurnActions={(turn) => (
-              <span className="inline-flex items-center gap-1.5">
-                {(labelsByEntry.get(turn.index) ?? []).map((label) => (
-                  <span key={label.id || `${label.typeId}:${label.value}`} className="chip" title={label.typeName}>
-                    {label.value}
-                  </span>
-                ))}
-                {entryTypes.length > 0 && (
-                  <TurnLabelPopover
-                    sessionId={sessionId}
-                    entryIndex={turn.index}
-                    types={entryTypes}
-                    savedLabels={labelsByEntry.get(turn.index)}
-                    onSaved={addLabel}
-                  />
-                )}
-              </span>
-            )}
-          />
-        </TranscriptMaskFrame>
-      </div>
-      {publish.dialog}
-    </>
+    <SessionDetailViewerBody
+      {...props}
+      scrollHandleRef={scrollHandleRef}
+      positionedSpread={positionedSpread}
+      vm={vm}
+      historyDisclosure={positionedEarlierOpen}
+      onEarlierHistoryOpenChange={positionedEarlierChange}
+      onActiveTurnChange={handleActiveTurnChange}
+      targetPosition={initialPosition}
+      streamPrelude={streamPrelude}
+      publish={publish}
+      copyMarkdown={copyMarkdown}
+      selectSource={selectSource}
+      graphTurns={loadedWireTurns}
+      toolVMsByTurn={toolVMsByTurn}
+      phases={phases}
+      annotations={annotations}
+      provider={detail?.harness ?? vm.session?.harness}
+    />
   );
 }
 
@@ -758,28 +668,15 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
     projectHash,
     routeQuery,
     detail,
-    detailFault,
+    turns,
     refreshDetail,
     sessionCommits,
-    pullRequests,
-    unverifiedPullRequests,
-    filters,
-    changeFilters,
-    activeTab,
     setActiveTab,
-    filtersOpen,
-    setFiltersOpen,
-    entryTypes,
-    labelsByEntry,
-    addLabel,
     medians,
     sessionTitle,
-    breadcrumb,
-    navigateToRelationship,
-    copyLink,
     moreItems,
     dropPublishRequest,
-    theme,
+    setActiveTurn,
   } = props;
 
   const toast = useToast();
@@ -787,8 +684,6 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
   const pathname = usePathname();
   const router = useRouter();
   const scope = routeQuery;
-  const turns = useMemo(() => detail.turns ?? [], [detail.turns]);
-  const relationshipNavigation = detail.relationshipNavigation;
 
   const clearScope = useCallback(() => {
     router.replace(`${pathname}${clearScopeQuery(searchParams)}`);
@@ -887,14 +782,14 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
       medians,
     });
     const {
-      relationshipNavigation: nav,
+      relationshipNavigation,
       teammate: _teammate,
       title: _title,
       medians: _medians,
       revision: _revision,
       ...durableDetail
     } = detail;
-    const adapterOptions: AdaptTranscriptOptions = { relationshipNavigation: nav };
+    const adapterOptions: AdaptTranscriptOptions = { relationshipNavigation };
     const adapted = adaptTranscript(
       { ...durableDetail, turns: visibleTurns, gitContext: toTranscriptGitContext(sessionCommits) },
       undefined,
@@ -905,25 +800,12 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
       ...adapted,
       session: { ...adapted.session, title: sessionTitle ?? UNTITLED_SESSION_TITLE },
     };
-  }, [detail, displayTurns, medians, turns, sessionTitle, relationshipNavigation, sessionCommits]);
+  }, [detail, displayTurns, medians, turns, sessionTitle, sessionCommits]);
 
   const toolVMsByTurn = useMemo(
     () => new Map(vm.turns.map((turn) => [turn.index, turn.toolCalls])),
     [vm],
   );
-
-  const {
-    hostRef: transcriptHostRef,
-    activeTurn,
-    setActiveTurn,
-    search,
-    setSearch,
-  } = useTranscriptReadingState(sessionId, requestedTurn == null);
-
-  const viewerCallbacks = {
-    onCopyLink: copyLink,
-    onNavigateRelationship: navigateToRelationship,
-  };
 
   const teammate = detail.teammate;
   const parentSessionId = detail.parentSessionId;
@@ -968,6 +850,98 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
     </div>
   );
 
+  return (
+    <SessionDetailViewerBody
+      {...props}
+      vm={vm}
+      historyDisclosure={earlierHistoryOpen}
+      onEarlierHistoryOpenChange={setEarlierHistoryOpen}
+      onActiveTurnChange={setActiveTurn}
+      targetPosition={initialPosition}
+      streamPrelude={streamPrelude}
+      publish={publish}
+      copyMarkdown={copyMarkdown}
+      selectSource={selectSource}
+      graphTurns={displayTurns ?? turns}
+      toolVMsByTurn={toolVMsByTurn}
+      phases={phases}
+      annotations={annotations}
+      provider={detail.harness}
+    />
+  );
+}
+
+interface SessionDetailViewerBodyProps extends SharedSessionState {
+  scrollHandleRef?: React.RefObject<TranscriptScrollHandle | null>;
+  positionedSpread?: PositionedViewerSpread;
+  vm: TranscriptViewModel | null;
+  historyDisclosure?: EarlierHistoryOpen;
+  onEarlierHistoryOpenChange?: (open: EarlierHistoryOpen) => void;
+  onActiveTurnChange: (turnIndex: number) => void;
+  targetPosition: TranscriptInitialPosition | null | undefined;
+  streamPrelude: React.ReactNode;
+  publish: ReturnType<typeof useTranscriptPublish>;
+  copyMarkdown: () => void;
+  selectSource: (source: UnverifiedPullRequestSource) => void;
+  graphTurns: TurnDetail[];
+  toolVMsByTurn: Map<number, ToolCallVM[]>;
+  phases: ReturnType<typeof detectPhases>;
+  annotations: ReturnType<typeof annotateTranscript>;
+  provider: TranscriptViewModel['session']['harness'];
+}
+
+/** Single shared TranscriptViewer mount for both positioned v=2 and legacy inline frames. */
+function SessionDetailViewerBody({
+  sessionId,
+  projectHash,
+  routeQuery,
+  detail,
+  detailFault,
+  refreshDetail,
+  pullRequests,
+  unverifiedPullRequests,
+  filters,
+  changeFilters,
+  activeTab,
+  setActiveTab,
+  filtersOpen,
+  setFiltersOpen,
+  entryTypes,
+  labelsByEntry,
+  addLabel,
+  breadcrumb,
+  navigateToRelationship,
+  copyLink,
+  theme,
+  transcriptHostRef,
+  activeTurn,
+  search,
+  setSearch,
+  scrollHandleRef,
+  positionedSpread,
+  vm,
+  historyDisclosure: earlierHistoryOpen,
+  onEarlierHistoryOpenChange,
+  onActiveTurnChange,
+  targetPosition: initialPosition,
+  streamPrelude,
+  publish,
+  copyMarkdown,
+  selectSource,
+  graphTurns,
+  toolVMsByTurn,
+  phases,
+  annotations,
+  provider,
+}: SessionDetailViewerBodyProps) {
+  const searchParams = useSearchParams();
+  const requestedTurn = routeQuery.turn;
+
+  const viewerCallbacks = {
+    onCopyLink: copyLink,
+    onNavigateRelationship: navigateToRelationship,
+  };
+
   const headerActions = publish.bar;
   const utilityActions = (
     <>
@@ -999,10 +973,12 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
             </FeedbackPanel>
           </div>
         )}
-        <TranscriptMaskFrame>
+        <div className="flex-1 min-h-0" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
           <TranscriptViewer
+            ref={scrollHandleRef}
+            {...positionedSpread}
             headingLevel={1}
-            viewModel={vm}
+            viewModel={vm!}
             filters={filters}
             onFiltersChange={changeFilters}
             attachmentUrl={attachmentUrl}
@@ -1020,9 +996,9 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
             }}
             callbacks={viewerCallbacks}
             earlierHistoryOpen={earlierHistoryOpen}
-            onEarlierHistoryOpenChange={setEarlierHistoryOpen}
+            onEarlierHistoryOpenChange={onEarlierHistoryOpenChange}
             activeTurn={requestedTurn == null ? activeTurn : undefined}
-            onActiveTurnChange={setActiveTurn}
+            onActiveTurnChange={onActiveTurnChange}
             search={search}
             onSearchChange={setSearch}
             breadcrumbContext={breadcrumb.slice(0, -1)}
@@ -1031,7 +1007,7 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
             anchorHref={(turnIndex) => {
               const params = new URLSearchParams(searchParams);
               params.set(TurnParam, String(turnIndex));
-              const base = transcriptHref(projectHash, detail.id);
+              const base = transcriptHref(projectHash, detail?.id ?? sessionId);
               return `${base}${params.toString() ? `?${params.toString()}` : ''}`;
             }}
             streamPrelude={streamPrelude}
@@ -1050,13 +1026,13 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
             footer={{ hints: true, progress: true }}
             graphSlot={() => (
               <TrajectoryGraph
-                turns={displayTurns ?? turns}
+                turns={graphTurns}
                 toolVMsByTurn={toolVMsByTurn}
-                filteredTurns={displayTurns ?? turns}
+                filteredTurns={graphTurns}
                 phases={phases}
                 annotations={annotations}
                 searchMatches={[]}
-                provider={detail.harness}
+                provider={provider}
               />
             )}
             renderTurnActions={(turn) => (
@@ -1078,18 +1054,10 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
               </span>
             )}
           />
-        </TranscriptMaskFrame>
+        </div>
       </div>
       {publish.dialog}
     </>
-  );
-}
-
-function TranscriptMaskFrame({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="flex-1 min-h-0" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
-      {children}
-    </div>
   );
 }
 

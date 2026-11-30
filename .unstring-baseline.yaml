@@ -35,7 +35,6 @@ rules:
     web/scripts/journey/run-kickstart.mjs: 1
     web/scripts/journey/transcript-viewport.journey.mjs: 2
     web/scripts/lib/vitest-mutation-runner.mjs: 1
-    web/scripts/transcript-segments.mutations.mjs: 4
     web/scripts/visual/boot-peasant.mjs: 1
     web/scripts/visual/context-navigation-fixture.mjs: 4
     web/scripts/visual/context-navigation-shoot.mjs: 1
@@ -254,7 +253,6 @@ rules:
     web/scripts/journey/transcript-viewport.journey.mjs: 1
     web/scripts/provider-build-provenance-guidance.test.mjs: 1
     web/scripts/transcript-position.mutations.mjs: 5
-    web/scripts/transcript-segments.mutations.mjs: 1
     web/scripts/visual/context-navigation-fixture.mjs: 1
     web/scripts/visual/context-navigation-shoot.mjs: 2
     web/scripts/visual/full-app-smoke.mjs: 1
