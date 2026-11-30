@@ -32,6 +32,7 @@ type PartitionCutRow struct {
 	LastEntryIndex  int
 	EntryCount      int
 	RecordedIndex   int
+	EntryID         string
 	Role            schema.Role
 	EntryType       schema.EntryType
 	Depth           int
@@ -604,46 +605,9 @@ func (s *Store) ReadFirstPageTurnOutlines(ctx context.Context, id ingest.Session
 		return schema.TranscriptPageOutline{}, err
 	}
 
-	// Build subagent stub lookup by parent_uuid (for explicit entry-ID links)
-	// and a known-children lookup (for tool_call_id -> tool_result agentId links
-	// on Claude Code, Codex, and OpenCode sessions where parent_uuid holds the
-	// parent session ID rather than the spawning entry UUID).
-	stubsByParent := map[string][]schema.TurnOutlineSubagentStub{}
-	knownChildren := map[string]schema.SessionID{}
-	registerKnownChild := func(childSID schema.SessionID) {
-		rawID := string(childSID)
-		if rawID == "" {
-			return
-		}
-		knownChildren[rawID] = childSID
-		if bare, ok := strings.CutPrefix(rawID, "agent-"); ok && bare != "" {
-			knownChildren[bare] = childSID
-		}
-	}
-	if harmonized {
-		if err := sqlitex.ExecuteTransient(conn, `SELECT subagent_session_id, parent_uuid FROM session_generation_subagents WHERE session_id = ? AND generation_id = ? ORDER BY ordinal`, &sqlitex.ExecOptions{
-			Args: []any{string(id), activeGen},
-			ResultFunc: func(stmt *sqlite.Stmt) error {
-				subID := schema.SessionID(stmt.ColumnText(0))
-				parentUUID := stmt.ColumnText(1)
-				registerKnownChild(subID)
-				stubsByParent[parentUUID] = append(stubsByParent[parentUUID], schema.TurnOutlineSubagentStub{
-					SubagentSessionID: subID,
-				})
-				return nil
-			},
-		}); err != nil {
-			return schema.TranscriptPageOutline{}, fmt.Errorf("store: read subagent stubs for %s: %w", id, err)
-		}
-	}
-	if err := sqlitex.ExecuteTransient(conn, `SELECT s.session_id FROM sessions s WHERE `+LogicalParentSQL("s")+` = ?`, &sqlitex.ExecOptions{
-		Args: []any{string(id)},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			registerKnownChild(schema.SessionID(stmt.ColumnText(0)))
-			return nil
-		},
-	}); err != nil {
-		return schema.TranscriptPageOutline{}, fmt.Errorf("store: read child sessions for outline %s: %w", id, err)
+	stubsByParent, knownChildren, err := loadSubagentStubIndexOnConn(conn, schema.SessionID(id), activeGen, harmonized)
+	if err != nil {
+		return schema.TranscriptPageOutline{}, err
 	}
 
 	// Determine partition order for main timeline:
@@ -700,9 +664,10 @@ func (s *Store) ReadFirstPageTurnOutlines(ctx context.Context, id ingest.Session
 		folded = foldStructuralPartition(raw, facts, harness, hasMigratedPrefix && partID == 0, &numberState, len(rows))
 		take := min(len(folded), limit-len(rows))
 		var stubsByTurnPos map[int][]schema.TurnOutlineSubagentStub
-		if take > 0 && len(knownChildren) > 0 {
+		if take > 0 && (len(stubsByParent) > 0 || len(knownChildren) > 0) {
+			spans := foldedTurnsToStubSpans(folded[:take])
 			var stubErr error
-			stubsByTurnPos, stubErr = resolvePageSubagentStubsOnConn(conn, schema.SessionID(id), activeGen, harmonized, partID, raw, folded[:take], knownChildren)
+			stubsByTurnPos, stubErr = resolvePageSubagentStubsOnConn(conn, schema.SessionID(id), activeGen, harmonized, partID, raw, spans, stubsByParent, knownChildren)
 			if stubErr != nil {
 				return schema.TranscriptPageOutline{}, stubErr
 			}
@@ -712,7 +677,7 @@ func (s *Store) ReadFirstPageTurnOutlines(ctx context.Context, id ingest.Session
 				hasMore = true
 				break
 			}
-			rows = append(rows, foldedTurnToOutlineRow(folded[i], stubsByParent, stubsByTurnPos[folded[i].position]))
+			rows = append(rows, foldedTurnToOutlineRow(folded[i], stubsByTurnPos[folded[i].position]))
 		}
 		if moreInPart && len(rows) == limit {
 			hasMore = true
@@ -834,6 +799,90 @@ func (s *Store) ReadPartitionCutMetadata(ctx context.Context, id ingest.SessionI
 	}
 	meta.MainRows = mainRows
 	return meta, nil
+}
+
+// ReadSegmentSubagentStubs resolves verified subagent stubs for one segment's
+// positioned rows (main or history partition) using zero content blob reads
+// and SQL queries bounded to the requested rows.
+func (s *Store) ReadSegmentSubagentStubs(ctx context.Context, id ingest.SessionID, rows []PartitionCutRow) (map[int][]schema.TurnOutlineSubagentStub, error) {
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store: read segment subagent stubs take connection: %w", err)
+	}
+	defer s.pool.Put(conn)
+
+	if _, _, err := readSessionRepresentationOnConn(conn, schema.SessionID(id)); err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+
+	activeGen, harmonized, err := harmonizedActiveOnConn(conn, schema.SessionID(id))
+	if err != nil {
+		return nil, err
+	}
+
+	stubsByParent, knownChildren, err := loadSubagentStubIndexOnConn(conn, schema.SessionID(id), activeGen, harmonized)
+	if err != nil {
+		return nil, err
+	}
+	if len(stubsByParent) == 0 && len(knownChildren) == 0 {
+		return nil, nil
+	}
+
+	type partitionGroup struct {
+		partitionID int
+		spans       []subagentStubRowSpan
+	}
+	groups := make([]partitionGroup, 0, 2)
+	for _, r := range rows {
+		if !harmonized && r.PartitionID != 0 {
+			continue
+		}
+		span := subagentStubRowSpan{
+			position:        r.Position,
+			firstEntryIndex: r.FirstEntryIndex,
+			lastEntryIndex:  r.LastEntryIndex,
+			entryID:         r.EntryID,
+		}
+		if len(groups) == 0 || groups[len(groups)-1].partitionID != r.PartitionID {
+			groups = append(groups, partitionGroup{
+				partitionID: r.PartitionID,
+				spans:       []subagentStubRowSpan{span},
+			})
+		} else {
+			groups[len(groups)-1].spans = append(groups[len(groups)-1].spans, span)
+		}
+	}
+
+	var combined map[int][]schema.TurnOutlineSubagentStub
+	for _, grp := range groups {
+		partStubs, partErr := resolvePageSubagentStubsOnConn(
+			conn,
+			schema.SessionID(id),
+			activeGen,
+			harmonized,
+			grp.partitionID,
+			nil,
+			grp.spans,
+			stubsByParent,
+			knownChildren,
+		)
+		if partErr != nil {
+			return nil, partErr
+		}
+		if len(partStubs) == 0 {
+			continue
+		}
+		if combined == nil {
+			combined = make(map[int][]schema.TurnOutlineSubagentStub, len(partStubs))
+		}
+		for pos, stubs := range partStubs {
+			combined[pos] = append(combined[pos], stubs...)
+		}
+	}
+	return combined, nil
 }
 
 // ReadSessionPartitionEntries hydrates only the stored entries in
@@ -1204,6 +1253,10 @@ func foldStructuralPartition(
 }
 
 func foldedTurnToCutRow(f foldedStructuralTurn) PartitionCutRow {
+	var entryID string
+	if f.entry.EntryID != nil {
+		entryID = *f.entry.EntryID
+	}
 	return PartitionCutRow{
 		Position:        f.position,
 		PartitionID:     f.partitionID,
@@ -1211,6 +1264,7 @@ func foldedTurnToCutRow(f foldedStructuralTurn) PartitionCutRow {
 		LastEntryIndex:  f.lastEntryIndex,
 		EntryCount:      f.entryCount,
 		RecordedIndex:   f.turn.Index,
+		EntryID:         entryID,
 		Role:            f.turn.Role,
 		EntryType:       f.turn.EntryType,
 		Depth:           f.turn.Depth,
@@ -1223,7 +1277,6 @@ func foldedTurnToCutRow(f foldedStructuralTurn) PartitionCutRow {
 
 func foldedTurnToOutlineRow(
 	f foldedStructuralTurn,
-	stubsByParent map[string][]schema.TurnOutlineSubagentStub,
 	resolvedStubs []schema.TurnOutlineSubagentStub,
 ) schema.TurnOutlineRow {
 	recIdx := f.turn.Index
@@ -1265,25 +1318,8 @@ func foldedTurnToOutlineRow(
 			row.IsError = true
 		}
 	}
-	var combinedStubs []schema.TurnOutlineSubagentStub
-	seenStubs := map[schema.SessionID]bool{}
-	appendStub := func(stub schema.TurnOutlineSubagentStub) {
-		if stub.SubagentSessionID == "" || seenStubs[stub.SubagentSessionID] {
-			return
-		}
-		seenStubs[stub.SubagentSessionID] = true
-		combinedStubs = append(combinedStubs, stub)
-	}
-	if f.entry.EntryID != nil && *f.entry.EntryID != "" {
-		for _, stub := range stubsByParent[*f.entry.EntryID] {
-			appendStub(stub)
-		}
-	}
-	for _, stub := range resolvedStubs {
-		appendStub(stub)
-	}
-	if len(combinedStubs) > 0 {
-		row.SubagentStubs = combinedStubs
+	if len(resolvedStubs) > 0 {
+		row.SubagentStubs = resolvedStubs
 	}
 	return row
 }
@@ -1341,52 +1377,94 @@ func extractSubagentIDsFromToolOutput(output string, knownChildren map[string]sc
 	return found
 }
 
-// resolvePageSubagentStubsOnConn maps page-1 spawning tool_use entries
-// (Agent/Task/spawn_agent) to their stored child session IDs by reading only
-// the matching tool_result rows' inline tool_output for those specific
-// tool_call_ids (zero content blob reads).
-func resolvePageSubagentStubsOnConn(
+type subagentStubRowSpan struct {
+	position        int
+	firstEntryIndex int
+	lastEntryIndex  int
+	entryID         string
+}
+
+type spawningToolUseRow struct {
+	entryIndex   int
+	toolCallID   string
+	toolNamesCSV string
+}
+
+func foldedTurnsToStubSpans(turns []foldedStructuralTurn) []subagentStubRowSpan {
+	spans := make([]subagentStubRowSpan, len(turns))
+	for i, ft := range turns {
+		var entryID string
+		if ft.entry.EntryID != nil {
+			entryID = *ft.entry.EntryID
+		}
+		spans[i] = subagentStubRowSpan{
+			position:        ft.position,
+			firstEntryIndex: ft.firstEntryIndex,
+			lastEntryIndex:  ft.lastEntryIndex,
+			entryID:         entryID,
+		}
+	}
+	return spans
+}
+
+// loadSubagentStubIndexOnConn builds the explicit parent_uuid stub lookup
+// (from session_generation_subagents) and the verified known-children lookup
+// (from session_generation_subagents and stored child sessions) for a session.
+func loadSubagentStubIndexOnConn(
+	conn *sqlite.Conn,
+	sessionID schema.SessionID,
+	activeGen string,
+	harmonized bool,
+) (stubsByParent map[string][]schema.TurnOutlineSubagentStub, knownChildren map[string]schema.SessionID, err error) {
+	stubsByParent = map[string][]schema.TurnOutlineSubagentStub{}
+	knownChildren = map[string]schema.SessionID{}
+	registerKnownChild := func(childSID schema.SessionID) {
+		rawID := string(childSID)
+		if rawID == "" {
+			return
+		}
+		knownChildren[rawID] = childSID
+		if bare, ok := strings.CutPrefix(rawID, "agent-"); ok && bare != "" {
+			knownChildren[bare] = childSID
+		}
+	}
+	if harmonized {
+		if err := sqlitex.ExecuteTransient(conn, `SELECT subagent_session_id, parent_uuid FROM session_generation_subagents WHERE session_id = ? AND generation_id = ? ORDER BY ordinal`, &sqlitex.ExecOptions{
+			Args: []any{string(sessionID), activeGen},
+			ResultFunc: func(stmt *sqlite.Stmt) error {
+				subID := schema.SessionID(stmt.ColumnText(0))
+				parentUUID := stmt.ColumnText(1)
+				registerKnownChild(subID)
+				stubsByParent[parentUUID] = append(stubsByParent[parentUUID], schema.TurnOutlineSubagentStub{
+					SubagentSessionID: subID,
+				})
+				return nil
+			},
+		}); err != nil {
+			return nil, nil, fmt.Errorf("store: read subagent stubs for %s: %w", sessionID, err)
+		}
+	}
+	if err := sqlitex.ExecuteTransient(conn, `SELECT s.session_id FROM sessions s WHERE `+LogicalParentSQL("s")+` = ?`, &sqlitex.ExecOptions{
+		Args: []any{string(sessionID)},
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			registerKnownChild(schema.SessionID(stmt.ColumnText(0)))
+			return nil
+		},
+	}); err != nil {
+		return nil, nil, fmt.Errorf("store: read child sessions for %s: %w", sessionID, err)
+	}
+	return stubsByParent, knownChildren, nil
+}
+
+func readSpawningToolUsesInRangeOnConn(
 	conn *sqlite.Conn,
 	sessionID schema.SessionID,
 	generationID string,
 	harmonized bool,
 	partitionID int,
-	raw []structuralEntryRow,
-	pageTurns []foldedStructuralTurn,
-	knownChildren map[string]schema.SessionID,
-) (map[int][]schema.TurnOutlineSubagentStub, error) {
-	if len(pageTurns) == 0 || len(knownChildren) == 0 {
-		return nil, nil
-	}
-
-	// Collect spawning tool_call_ids owned by each page-1 turn.
-	turnPosByCallID := map[string]int{}
-	callIDs := make([]string, 0)
-	for _, ft := range pageTurns {
-		for _, r := range raw {
-			if r.entry.EntryIndex < ft.firstEntryIndex || r.entry.EntryIndex > ft.lastEntryIndex {
-				continue
-			}
-			if r.entry.EntryType != schema.EntryTypeToolUse || r.entry.ToolCallID == nil || *r.entry.ToolCallID == "" {
-				continue
-			}
-			if !isSubagentSpawningTool(r.entry.ToolNamesCSV) {
-				continue
-			}
-			cid := *r.entry.ToolCallID
-			if _, exists := turnPosByCallID[cid]; !exists {
-				turnPosByCallID[cid] = ft.position
-				callIDs = append(callIDs, cid)
-			}
-		}
-	}
-	if len(callIDs) == 0 {
-		return nil, nil
-	}
-
-	placeholders := strings.Repeat("?,", len(callIDs))
-	placeholders = placeholders[:len(placeholders)-1]
-
+	minEntryIndex int,
+	maxEntryIndex int,
+) ([]spawningToolUseRow, error) {
 	var query string
 	var args []any
 	if harmonized {
@@ -1394,7 +1472,164 @@ func resolvePageSubagentStubsOnConn(
 		if err != nil {
 			return nil, err
 		}
-		query = `SELECT b.tool_call_id, COALESCE(b.tool_output, '')
+		query = `SELECT m.entry_index, b.tool_call_id, COALESCE(b.tool_names_csv, '')
+FROM session_generation_entries m
+JOIN session_entry_bodies b
+  ON b.session_id = m.session_id AND b.body_digest = m.body_digest
+WHERE m.session_id = ? AND m.generation_id = ? AND m.partition_id = ?
+  AND m.entry_index >= ? AND m.entry_index <= ?
+  AND b.entry_type = 'tool_use'
+  AND b.tool_call_id IS NOT NULL AND b.tool_call_id != ''
+ORDER BY m.entry_index`
+		args = []any{string(sessionID), rowsID, partitionID, minEntryIndex, maxEntryIndex}
+	} else {
+		query = `SELECT entry_index, tool_call_id, COALESCE(tool_names_csv, '')
+FROM session_entries
+WHERE session_id = ?
+  AND entry_index >= ? AND entry_index <= ?
+  AND entry_type = 'tool_use'
+  AND tool_call_id IS NOT NULL AND tool_call_id != ''
+ORDER BY entry_index`
+		args = []any{string(sessionID), minEntryIndex, maxEntryIndex}
+	}
+	var out []spawningToolUseRow
+	if err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
+		Args: args,
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			csv := stmt.ColumnText(2)
+			if !isSubagentSpawningTool(&csv) {
+				return nil
+			}
+			out = append(out, spawningToolUseRow{
+				entryIndex:   stmt.ColumnInt(0),
+				toolCallID:   stmt.ColumnText(1),
+				toolNamesCSV: csv,
+			})
+			return nil
+		},
+	}); err != nil {
+		return nil, fmt.Errorf("store: read spawning tool_use entries for %s: %w", sessionID, err)
+	}
+	return out, nil
+}
+
+// resolvePageSubagentStubsOnConn maps any set of positioned rows in one
+// partition to their verified stored child session stubs. It merges explicit
+// session_generation_subagents.parent_uuid links with spawning tool_use
+// (Agent/Task/spawn_agent) -> tool_result inline tool_output matches against
+// knownChildren, with zero content blob reads and work bounded to rows.
+func resolvePageSubagentStubsOnConn(
+	conn *sqlite.Conn,
+	sessionID schema.SessionID,
+	generationID string,
+	harmonized bool,
+	partitionID int,
+	raw []structuralEntryRow,
+	rows []subagentStubRowSpan,
+	stubsByParent map[string][]schema.TurnOutlineSubagentStub,
+	knownChildren map[string]schema.SessionID,
+) (map[int][]schema.TurnOutlineSubagentStub, error) {
+	if len(rows) == 0 || (len(stubsByParent) == 0 && len(knownChildren) == 0) {
+		return nil, nil
+	}
+
+	result := map[int][]schema.TurnOutlineSubagentStub{}
+	seenByPos := map[int]map[schema.SessionID]bool{}
+	appendStub := func(pos int, stub schema.TurnOutlineSubagentStub) {
+		if stub.SubagentSessionID == "" {
+			return
+		}
+		seen := seenByPos[pos]
+		if seen == nil {
+			seen = map[schema.SessionID]bool{}
+			seenByPos[pos] = seen
+		}
+		if seen[stub.SubagentSessionID] {
+			return
+		}
+		seen[stub.SubagentSessionID] = true
+		result[pos] = append(result[pos], stub)
+	}
+
+	for _, row := range rows {
+		if row.entryID == "" {
+			continue
+		}
+		for _, stub := range stubsByParent[row.entryID] {
+			appendStub(row.position, stub)
+		}
+	}
+
+	if len(knownChildren) > 0 {
+		// Collect spawning tool_call_ids owned by each requested row.
+		turnPosByCallID := map[string]int{}
+		callIDs := make([]string, 0)
+		if raw != nil {
+			for _, row := range rows {
+				for _, r := range raw {
+					if r.entry.EntryIndex < row.firstEntryIndex || r.entry.EntryIndex > row.lastEntryIndex {
+						continue
+					}
+					if r.entry.EntryType != schema.EntryTypeToolUse || r.entry.ToolCallID == nil || *r.entry.ToolCallID == "" {
+						continue
+					}
+					if !isSubagentSpawningTool(r.entry.ToolNamesCSV) {
+						continue
+					}
+					cid := *r.entry.ToolCallID
+					if _, exists := turnPosByCallID[cid]; !exists {
+						turnPosByCallID[cid] = row.position
+						callIDs = append(callIDs, cid)
+					}
+				}
+			}
+		} else {
+			minEntry := rows[0].firstEntryIndex
+			maxEntry := rows[0].lastEntryIndex
+			for _, row := range rows[1:] {
+				if row.firstEntryIndex < minEntry {
+					minEntry = row.firstEntryIndex
+				}
+				if row.lastEntryIndex > maxEntry {
+					maxEntry = row.lastEntryIndex
+				}
+			}
+			toolUses, err := readSpawningToolUsesInRangeOnConn(conn, sessionID, generationID, harmonized, partitionID, minEntry, maxEntry)
+			if err != nil {
+				return nil, err
+			}
+			for _, row := range rows {
+				for _, tu := range toolUses {
+					if tu.entryIndex < row.firstEntryIndex || tu.entryIndex > row.lastEntryIndex {
+						continue
+					}
+					if _, exists := turnPosByCallID[tu.toolCallID]; !exists {
+						turnPosByCallID[tu.toolCallID] = row.position
+						callIDs = append(callIDs, tu.toolCallID)
+					}
+				}
+			}
+		}
+
+		if len(callIDs) > 0 {
+			var rowsID string
+			if harmonized {
+				var err error
+				rowsID, err = rowsGenerationIDOnConn(conn, sessionID, generationID)
+				if err != nil {
+					return nil, err
+				}
+			}
+			const maxSQLiteInChunk = 500
+			for start := 0; start < len(callIDs); start += maxSQLiteInChunk {
+				chunk := callIDs[start:min(start+maxSQLiteInChunk, len(callIDs))]
+				placeholders := strings.Repeat("?,", len(chunk))
+				placeholders = placeholders[:len(placeholders)-1]
+
+				var query string
+				var args []any
+				if harmonized {
+					query = `SELECT b.tool_call_id, COALESCE(b.tool_output, '')
 FROM session_generation_entries m
 JOIN session_entry_bodies b
   ON b.session_id = m.session_id AND b.body_digest = m.body_digest
@@ -1402,39 +1637,45 @@ WHERE m.session_id = ? AND m.generation_id = ? AND m.partition_id = ?
   AND b.entry_type = 'tool_result'
   AND b.tool_call_id IN (` + placeholders + `)
 ORDER BY m.entry_index`
-		args = make([]any, 0, 3+len(callIDs))
-		args = append(args, string(sessionID), rowsID, partitionID)
-	} else {
-		query = `SELECT tool_call_id, COALESCE(tool_output, '')
+					args = make([]any, 0, 3+len(chunk))
+					args = append(args, string(sessionID), rowsID, partitionID)
+				} else {
+					query = `SELECT tool_call_id, COALESCE(tool_output, '')
 FROM session_entries
 WHERE session_id = ? AND entry_type = 'tool_result' AND tool_call_id IN (` + placeholders + `)
 ORDER BY entry_index`
-		args = make([]any, 0, 1+len(callIDs))
-		args = append(args, string(sessionID))
-	}
-	for _, cid := range callIDs {
-		args = append(args, cid)
+					args = make([]any, 0, 1+len(chunk))
+					args = append(args, string(sessionID))
+				}
+				for _, cid := range chunk {
+					args = append(args, cid)
+				}
+
+				if err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
+					Args: args,
+					ResultFunc: func(stmt *sqlite.Stmt) error {
+						cid := stmt.ColumnText(0)
+						output := stmt.ColumnText(1)
+						turnPos, ok := turnPosByCallID[cid]
+						if !ok {
+							return nil
+						}
+						for _, childSID := range extractSubagentIDsFromToolOutput(output, knownChildren) {
+							appendStub(turnPos, schema.TurnOutlineSubagentStub{
+								SubagentSessionID: childSID,
+							})
+						}
+						return nil
+					},
+				}); err != nil {
+					return nil, fmt.Errorf("store: resolve subagent stubs for %s: %w", sessionID, err)
+				}
+			}
+		}
 	}
 
-	result := map[int][]schema.TurnOutlineSubagentStub{}
-	if err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
-		Args: args,
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			cid := stmt.ColumnText(0)
-			output := stmt.ColumnText(1)
-			turnPos, ok := turnPosByCallID[cid]
-			if !ok {
-				return nil
-			}
-			for _, childSID := range extractSubagentIDsFromToolOutput(output, knownChildren) {
-				result[turnPos] = append(result[turnPos], schema.TurnOutlineSubagentStub{
-					SubagentSessionID: childSID,
-				})
-			}
-			return nil
-		},
-	}); err != nil {
-		return nil, fmt.Errorf("store: resolve page-1 subagent stubs for %s: %w", sessionID, err)
+	if len(result) == 0 {
+		return nil, nil
 	}
 	return result, nil
 }

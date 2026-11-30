@@ -51,3 +51,15 @@ cases:
     spawningChildIds:
       - "b2222222-2222-4222-8222-000000000011"
     savedActiveTurn: 2
+
+  - name: later_segment_row_subagent_stubs_hydrate_without_outline_or_regex
+    sessionId: "a1111111-1111-4111-8111-111111111106"
+    harness: "claude-code"
+    revision: "106"
+    diagnosticsPartial: false
+    childSessionCount: 2
+    totalTurns: 8
+    page1ChildCount: 2
+    spawningChildIds:
+      - "agent-0000000000000001"
+      - "agent-0000000000000002"

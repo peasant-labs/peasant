@@ -171,6 +171,7 @@ function makeSegmentRows(tc: PositionedReaderCase, segIdx: number, isHistory = f
       recordedIndex: pos,
       displayNumber: label,
       ...(isResume ? { resumeBoundary: EarlierHistoryState.UncertainMigrated } : {}),
+      ...(isSubagent ? { subagentStubs: [{ subagentSessionId: 'agent-a1b2c3' }] } : {}),
       turn: {
         index: pos,
         role,

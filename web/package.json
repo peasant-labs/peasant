@@ -48,7 +48,7 @@
   },
   "dependencies": {
     "@peasant-labs/fairtrade": "0.7.1",
-    "@peasant-labs/schema": "0.67.0",
+    "@peasant-labs/schema": "0.68.0",
     "@xyflow/react": "^12.10.1",
     "@zumer/snapdom": "3.8.3",
     "clsx": "^2.1.1",

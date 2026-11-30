@@ -292,7 +292,7 @@ if (typeof window !== 'undefined') {
  * when Segment 0 settles. When the route already started those two reads via
  * `startPositionedInitialRead`, both calls adopt the in-flight promises.
  */
-function extractOutlineSubagentStubs(body: unknown): Map<number, TurnOutlineSubagentStub[]> {
+function extractRowSubagentStubs(body: unknown): Map<number, TurnOutlineSubagentStub[]> {
   const stubsByPos = new Map<number, TurnOutlineSubagentStub[]>();
   if (typeof body !== 'object' || body === null) return stubsByPos;
   const rows = (body as { rows?: unknown }).rows;
@@ -318,7 +318,7 @@ export function peasantPositionedTransport(
     fetchImpl?: FetchFn;
     apiBaseUrl?: string;
     onEmptyDirectory?: () => void;
-    onOutlineSubagentStubs?: (stubsByPosition: ReadonlyMap<number, TurnOutlineSubagentStub[]>) => void;
+    onRowSubagentStubs?: (stubsByPosition: ReadonlyMap<number, TurnOutlineSubagentStub[]>) => void;
     initialRead?: PositionedInitialRead | null;
   } = {},
 ): PositionedReadTransport {
@@ -331,6 +331,14 @@ export function peasantPositionedTransport(
 
   function request(path: string, method: string, signal: AbortSignal, query?: URLSearchParams): Promise<PositionedHostResponse> {
     return fetchPositioned(fetchFn, apiBase, now, path, method, signal, query);
+  }
+
+  function notifyRowStubs(res: PositionedHostResponse): PositionedHostResponse {
+    if (res.status === 200 && options.onRowSubagentStubs) {
+      const stubs = extractRowSubagentStubs(res.body);
+      if (stubs.size > 0) options.onRowSubagentStubs(stubs);
+    }
+    return res;
   }
 
   function params(raw: object): { fields: RequestFields; query: URLSearchParams; partitionKind: TranscriptSegmentPartitionKind } {
@@ -359,19 +367,12 @@ export function peasantPositionedTransport(
       if (typeof fields.representation === 'string') {
         query.set('representation', fields.representation);
       }
-      const notifyOutlineStubs = (res: PositionedHostResponse): PositionedHostResponse => {
-        if (res.status === 200 && options.onOutlineSubagentStubs) {
-          const stubs = extractOutlineSubagentStubs(res.body);
-          if (stubs.size > 0) options.onOutlineSubagentStubs(stubs);
-        }
-        return res;
-      };
       if (fields.representation === undefined && query.toString() === '' && initialRead !== null) {
         const earlyOutline = initialRead.consumeOutline(signal);
         if (earlyOutline !== null) {
           const prefetched = await earlyOutline;
           if (!signal.aborted && prefetched.status !== 0) {
-            return notifyOutlineStubs(prefetched);
+            return notifyRowStubs(prefetched);
           }
         }
       }
@@ -392,7 +393,7 @@ export function peasantPositionedTransport(
           body: undefined,
         }));
       }
-      return notifyOutlineStubs(await request(
+      return notifyRowStubs(await request(
         LocalRoute.GetSessionTranscriptOutline.path({ id: sessionId }),
         LocalRoute.GetSessionTranscriptOutline.method,
         signal,
@@ -424,6 +425,9 @@ export function peasantPositionedTransport(
       if (typeof fields.index !== 'number' || !Number.isSafeInteger(fields.index) || fields.index < 0) {
         throw new TypeError('Cannot read a transcript segment: its index must be a nonnegative integer.');
       }
+      const notifySegmentStubs = (res: PositionedHostResponse): PositionedHostResponse => (
+        partitionKind === TranscriptSegmentPartitionKind.Main ? notifyRowStubs(res) : res
+      );
       if (
         fields.index === 0
         && partitionKind === TranscriptSegmentPartitionKind.Main
@@ -443,17 +447,17 @@ export function peasantPositionedTransport(
             const requestedRep = typeof fields.representation === 'string' ? fields.representation : undefined;
             const gotRep = bodyRepresentation(prefetched.body);
             if (requestedRep === undefined || gotRep === requestedRep) {
-              return prefetched;
+              return notifySegmentStubs(prefetched);
             }
           }
         }
       }
-      return request(
+      return notifySegmentStubs(await request(
         LocalRoute.GetSessionTranscriptSegment.path({ id: sessionId, index: fields.index }),
         LocalRoute.GetSessionTranscriptSegment.method,
         signal,
         query,
-      );
+      ));
     },
     window: (raw, signal) => {
       const { fields, query } = params(raw);

@@ -223,6 +223,7 @@ function makeSegment0(tc: ProgressiveCase) {
         recordedIndex: pos,
         recordedIndexState: TranscriptRecordedIndexState.Present,
         displayNumber: isUser ? String(Math.floor(pos / 2) + 1) : `${Math.floor(pos / 2) + 1}a`,
+        ...(childId ? { subagentStubs: [{ subagentSessionId: childId }] } : {}),
         turn: {
           index: pos,
           role: isUser ? Role.User : Role.Assistant,
@@ -659,5 +660,125 @@ describe('SessionDetailV2 progressive subagents and Download JSON (progressive_s
     });
     // Reading state in sessionStorage survived navigation so Back restores parent reading position.
     expect(window.sessionStorage.getItem(`peasant:transcript-reading:${tc.sessionId}`)).toContain('"scrollTop":320');
+  });
+
+  it('later_segment_row_subagent_stubs_hydrate_without_outline_or_regex', async () => {
+    const tc = byName.get('later_segment_row_subagent_stubs_hydrate_without_outline_or_regex')!;
+    channelData = makeOpeningDetailFrame(tc);
+
+    const seg0ChildId = tc.spawningChildIds![0]!;
+    const seg1ChildId = tc.spawningChildIds![1]!;
+    const turnsPerSeg = 4;
+    const totalSegments = 2;
+    const multiContext = {
+      ...makeReadContext(tc),
+      totalSegments,
+    };
+
+    const makeMultiSegment = (segIdx: number) => ({
+      context: multiContext,
+      partition: { kind: TranscriptSegmentPartitionKind.Main },
+      index: segIdx,
+      byteLength: 512,
+      hasOlder: segIdx > 0,
+      hasNewer: segIdx < totalSegments - 1,
+      rows: Array.from({ length: turnsPerSeg }, (_, offset) => {
+        const pos = segIdx * turnsPerSeg + offset;
+        const isUser = pos % 2 === 0;
+        const stubChildId = pos === 1 ? seg0ChildId : pos === 5 ? seg1ChildId : undefined;
+        return {
+          position: pos,
+          recordedIndex: pos,
+          recordedIndexState: TranscriptRecordedIndexState.Present,
+          displayNumber: isUser ? String(Math.floor(pos / 2) + 1) : `${Math.floor(pos / 2) + 1}a`,
+          ...(stubChildId ? { subagentStubs: [{ subagentSessionId: stubChildId }] } : {}),
+          turn: {
+            index: pos,
+            role: isUser ? Role.User : Role.Assistant,
+            entryType: EntryType.Text,
+            depth: 0,
+            content: isUser ? `user prompt turn ${pos}` : `assistant response turn ${pos}`,
+            timestamp: `2026-11-29T10:${String(pos).padStart(2, '0')}:00Z`,
+            // Deliberately omit any agentId regex or tool-name hint from toolCalls
+            // so the card can only come from row.subagentStubs.
+            toolCalls: stubChildId
+              ? [{ id: `call-${pos}`, name: 'CustomOpaqueTool', arguments: '{}', result: 'completed without id text', isError: false }]
+              : [],
+            provenance: {
+              origin: isUser ? ContentOrigin.SubmittedInput : ContentOrigin.AgentOutput,
+              actor: ActorOrigin.Unknown,
+              delivery: DeliveryOrigin.Unknown,
+              ownership: ContentOwnership.Local,
+              evidence: EvidenceKind.NativeTyped,
+              inputModality: InputModality.None,
+            },
+            truncated: false,
+            byteLength: 64,
+          },
+        };
+      }),
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/transcript/outline')) {
+        // Outline only covers page 1 (positions 0..3); position 5 is NOT in outline.
+        const page1Outline = makeOutline({ ...tc, totalTurns: turnsPerSeg, spawningChildIds: [seg0ChildId] });
+        return jsonResponse({ ...page1Outline, hasMore: true });
+      }
+      if (url.includes('/transcript/window')) {
+        return jsonResponse({
+          context: multiContext,
+          partition: { kind: TranscriptSegmentPartitionKind.Main },
+          requestedAnchor: 5,
+          requestedPosition: 5,
+          anchorPosition: 5,
+          anchorTurn: 5,
+          anchorSegment: 1,
+          span: 10,
+          firstPosition: 4,
+          lastPosition: 7,
+          segments: [1],
+          hasOlder: true,
+          hasNewer: false,
+        });
+      }
+      if (url.includes('/transcript/segments/1')) return jsonResponse(makeMultiSegment(1));
+      if (url.includes('/transcript/segments/0')) return jsonResponse(makeMultiSegment(0));
+      if (url.includes('/transcript/segments')) {
+        return jsonResponse({
+          context: multiContext,
+          partition: { kind: TranscriptSegmentPartitionKind.Main },
+          usagePresent: TranscriptUsagePresence.Empty,
+          segments: [
+            { index: 0, sourceFirstPosition: 0, sourceLastPosition: 3, firstTurn: 0, lastTurn: 3, byteLength: 512, conversationTurns: { before: 0, count: 4 } },
+            { index: 1, sourceFirstPosition: 4, sourceLastPosition: 7, firstTurn: 4, lastTurn: 7, byteLength: 512, conversationTurns: { before: 4, count: 4 } },
+          ],
+        });
+      }
+      if (url.includes('/children')) return jsonResponse(makeChildrenPage(tc, 1, tc.page1ChildCount!, tc.childSessionCount, false));
+      if (url.includes('/commits')) return jsonResponse({ commits: [] });
+      if (url.includes('/pull-requests')) return jsonResponse({ pullRequests: [] });
+      return jsonResponse({}, 404);
+    });
+
+    const routeQuery = parseTranscriptRouteQuery(new URLSearchParams('turn=5'));
+    if (!routeQuery) throw new Error('route query must parse');
+    const view = render(
+      <PublishProvider>
+        <SessionDetailV2
+          sessionId={tc.sessionId}
+          projectHash={PROJECT_HASH}
+          projectName="peasant"
+          routeQuery={routeQuery}
+        />
+      </PublishProvider>,
+    );
+
+    const expectedHref = transcriptHref(PROJECT_HASH, seg1ChildId);
+    await waitFor(() => {
+      const links = [...view.container.querySelectorAll<HTMLAnchorElement>('a.txn-child-link')];
+      expect(links.some((a) => a.getAttribute('href') === expectedHref)).toBe(true);
+    });
   });
 });
