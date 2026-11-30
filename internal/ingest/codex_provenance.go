@@ -1500,28 +1500,12 @@ func (c *codexBlockClassifier) classifyCompactedSummary(node CodexCapturedNode, 
 	summaryText := firstNonEmpty(payload.Message, payload.Summary)
 
 	var content string
-	var provenance *schema.ContentProvenance
 	if summaryText == "" {
 		content = codexControlPreview(CodexTypeCompacted, nil)
-		provenance = &schema.ContentProvenance{
-			Origin:        schema.ContentOriginSystemControl,
-			Actor:         schema.ActorOriginHarness,
-			Delivery:      schema.DeliveryOriginSystemLifecycle,
-			Ownership:     ownership,
-			Evidence:      schema.EvidenceNativeTyped,
-			InputModality: schema.InputModalityNone,
-		}
 	} else {
 		content = summaryText
-		provenance = &schema.ContentProvenance{
-			Origin:        schema.ContentOriginGeneratedSummary,
-			Actor:         schema.ActorOriginHarness,
-			Delivery:      schema.DeliveryOriginSystemLifecycle,
-			Ownership:     ownership,
-			Evidence:      schema.EvidenceNativeTyped,
-			InputModality: schema.InputModalityText,
-		}
 	}
+	provenance := compactionLifecycleProvenance(ownership, summaryText != "")
 
 	var extra string
 	if keptCount, present, malformed := codexArrayState(payload.ReplacementHistory); present && !malformed {

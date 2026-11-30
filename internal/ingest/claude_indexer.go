@@ -665,7 +665,7 @@ func claudeLineEntry(sessionID SessionID, index int, raw []byte, fullContent boo
 	if line.IsCompactSummary {
 		entry.Role = RoleSystem
 		entry.EntryType = EntryTypeSystem
-		entry.Provenance = claudeGeneratedSummaryProvenance()
+		entry.Provenance = compactionLifecycleProvenance(schema.ContentOwnershipLocal, true)
 	}
 
 	if entry.Role == RoleUser && textToCheck != "" {
@@ -734,7 +734,7 @@ func claudeLineEntry(sessionID SessionID, index int, raw []byte, fullContent boo
 			entry.Extra = extra
 		}
 		if *partType == ClaudeCompactBoundaryLabel {
-			entry.Provenance = claudeSystemControlProvenance()
+			entry.Provenance = compactionLifecycleProvenance(schema.ContentOwnershipLocal, false)
 		}
 		if controlPreview != nil && (entry.ContentPreview == nil || *partType == ClaudeCompactBoundaryLabel) {
 			// A generated control preview obeys the same bound as every other
@@ -775,25 +775,20 @@ func claudeLineEntry(sessionID SessionID, index int, raw []byte, fullContent boo
 	return entry, true
 }
 
-func claudeGeneratedSummaryProvenance() *schema.ContentProvenance {
-	return &schema.ContentProvenance{
-		Origin:        schema.ContentOriginGeneratedSummary,
-		Actor:         schema.ActorOriginHarness,
-		Delivery:      schema.DeliveryOriginSystemLifecycle,
-		Ownership:     schema.ContentOwnershipLocal,
-		Evidence:      schema.EvidenceNativeTyped,
-		InputModality: schema.InputModalityText,
+func compactionLifecycleProvenance(ownership schema.ContentOwnership, hasSummary bool) *schema.ContentProvenance {
+	origin := schema.ContentOriginSystemControl
+	modality := schema.InputModalityNone
+	if hasSummary {
+		origin = schema.ContentOriginGeneratedSummary
+		modality = schema.InputModalityText
 	}
-}
-
-func claudeSystemControlProvenance() *schema.ContentProvenance {
 	return &schema.ContentProvenance{
-		Origin:        schema.ContentOriginSystemControl,
+		Origin:        origin,
 		Actor:         schema.ActorOriginHarness,
 		Delivery:      schema.DeliveryOriginSystemLifecycle,
-		Ownership:     schema.ContentOwnershipLocal,
+		Ownership:     ownership,
 		Evidence:      schema.EvidenceNativeTyped,
-		InputModality: schema.InputModalityNone,
+		InputModality: modality,
 	}
 }
 
