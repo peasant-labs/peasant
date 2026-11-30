@@ -297,6 +297,20 @@ const (
 	CodexDerivationIncompleteCrossFile
 )
 
+// String returns the canonical name of the derivation-incomplete cause.
+func (c CodexDerivationIncompleteCause) String() string {
+	switch c {
+	case CodexDerivationComplete:
+		return "complete"
+	case CodexDerivationIncompleteOwnFile:
+		return "own_file"
+	case CodexDerivationIncompleteCrossFile:
+		return "cross_file"
+	default:
+		return "unknown"
+	}
+}
+
 func (a *CodexSourceAuthority) markDerivationIncomplete(cause CodexDerivationIncompleteCause) {
 	if cause == CodexDerivationComplete {
 		return

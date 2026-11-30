@@ -119,3 +119,20 @@ func TestCodexIncompleteSettleCauses(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexDerivationIncompleteCauseString(t *testing.T) {
+	tests := []struct {
+		cause ingest.CodexDerivationIncompleteCause
+		want  string
+	}{
+		{ingest.CodexDerivationComplete, "complete"},
+		{ingest.CodexDerivationIncompleteOwnFile, "own_file"},
+		{ingest.CodexDerivationIncompleteCrossFile, "cross_file"},
+		{ingest.CodexDerivationIncompleteCause(99), "unknown"},
+	}
+	for _, tc := range tests {
+		if got := tc.cause.String(); got != tc.want {
+			t.Fatalf("CodexDerivationIncompleteCause(%d).String() = %q, want %q", tc.cause, got, tc.want)
+		}
+	}
+}
