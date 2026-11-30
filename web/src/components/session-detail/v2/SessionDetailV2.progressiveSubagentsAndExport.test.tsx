@@ -420,13 +420,18 @@ describe('SessionDetailV2 progressive subagents and Download JSON (progressive_s
     const tc = byName.get('many_subagents_session_hydrates_fairtrade_subagent_cards_after_first_paint')!;
     channelData = makeOpeningDetailFrame(tc);
 
+    const segment0Gate = deferred<Response>();
+    let segment0Requested = false;
     const childrenPage1Gate = deferred<Response>();
     const childrenRequests: string[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       if (url.includes('/transcript/outline')) return jsonResponse(makeOutline(tc));
       if (url.includes('/transcript/window')) return jsonResponse(makeWindow(tc));
-      if (url.includes('/transcript/segments/0')) return jsonResponse(makeSegment0(tc));
+      if (url.includes('/transcript/segments/0')) {
+        segment0Requested = true;
+        return segment0Gate.promise;
+      }
       if (url.includes('/transcript/segments')) return jsonResponse(makeDirectory(tc));
       if (url.includes('/children')) {
         childrenRequests.push(url);
@@ -448,12 +453,28 @@ describe('SessionDetailV2 progressive subagents and Download JSON (progressive_s
     const child1Title = page1.items[0].title;
     const child2Title = page1.items[1].title;
 
-    // First paint renders page-1 turns and Fairtrade subagent shells before /children resolves.
+    // While /transcript/segments/0 is pending, zero /children requests may fire.
+    await waitFor(() => {
+      expect(segment0Requested).toBe(true);
+    });
+    expect(childrenRequests).toHaveLength(0);
+
+    // Resolve segment 0 so first paint renders page-1 turns and Fairtrade subagent shells.
+    await act(async () => {
+      segment0Gate.resolve(jsonResponse(seg0));
+    });
+
     await waitFor(() => {
       expect(view.getAllByText(firstTurnText).length).toBeGreaterThanOrEqual(1);
       expect(view.container.querySelectorAll('[data-subagent-shell]').length).toBe(2);
     });
     expect(view.container.querySelectorAll('[data-child-detail="true"]').length).toBe(0);
+
+    // After first paint, exactly one /children?page=1&perPage=25 request fires.
+    await waitFor(() => {
+      expect(childrenRequests.filter((u) => u.includes('page=1') && u.includes('perPage=25')).length).toBe(1);
+    });
+    expect(childrenRequests).toHaveLength(1);
 
     // Once /children?page=1&perPage=25 resolves, Fairtrade subagent cards hydrate in place.
     await act(async () => {
@@ -541,7 +562,9 @@ describe('SessionDetailV2 progressive subagents and Download JSON (progressive_s
       reader.onerror = () => rej(reader.error ?? new Error('FileReader failed'));
       reader.readAsText(savedBlobs[0]);
     });
-    const parsedSaved = zSessionDetailReadPayload.parse(JSON.parse(savedText));
+    const parsedRaw = JSON.parse(savedText);
+    expect(parsedRaw).toEqual(losslessPayload);
+    const parsedSaved = zSessionDetailReadPayload.parse(parsedRaw);
     expect(parsedSaved.turns?.length).toBe(tc.totalTurns);
     expect(parsedSaved.earlierHistory?.length).toBe(tc.earlierHistoryCount);
     expect(parsedSaved.retainedUnknown?.length).toBe(tc.retainedUnknownCount);
