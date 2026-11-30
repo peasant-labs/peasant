@@ -6,6 +6,12 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.28.0] - 2026-11-30
+
+- open long sessions with Fairtrade's progressive reader (#1292)
+- open sessions from a metadata-only frame with progressive subagents and Download JSON (#1296)
+- close progressive-read review gaps and show compaction boundaries by default (#1298)
+
 ## [0.27.0] - 2026-11-30
 
 - serve Claude Code compaction details as native metadata (#1276)
