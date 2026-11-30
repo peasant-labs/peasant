@@ -58,7 +58,6 @@ requiredRouted:
   - codemap-sessions-for-project
   - cmd-annotate-research-root-filter
 requiredForeign:
-  - api-websocket-log-attribute
   - ingest-opencode-candidate
   - ingest-opencode-cursor-record
   - ingest-opencode-v2-cursor-record

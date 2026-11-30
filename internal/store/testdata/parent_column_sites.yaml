@@ -436,12 +436,6 @@ routed:
       the rule so a NULL cache never proves rootness.
 
 foreign:
-  - name: api-websocket-log-attribute
-    file: internal/api/websocket.go
-    declaration: Hub.sendSnapshots
-    literals: 1
-    class: non-column
-    reason: A log attribute key, not a database column.
   - name: ingest-opencode-candidate
     file: internal/ingest/opencode.go
     declaration: OpenCodeAdapter.discoverSQLiteCandidate
