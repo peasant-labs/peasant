@@ -58,11 +58,13 @@ existing Pi corpus files and their required-name manifest remain authoritative.
 The probe fixes filesystem/Git context and fallback source clocks, removes only
 metadata serialization/producer bookkeeping, capture-time `ingested`, and their
 derived hashes, and normalizes synthetic SQLite temporary paths. A generation
-candidate's incomplete-settle policy is compared only when it is not the default
-`IncompleteSettleAllowed` (numeric `0` on pre-unset revisions, `"allowed"` once
-`String()` is implemented), which is what a build without the field did. Extracted
-timestamps, model, context, statistics, transcript materialization and entry
-fields remain compared. Diagnostic error wording alone is not a behavior bump.
+candidate's incomplete-settle policy is normalized by name (`0` to `"allowed"`
+and `1` to `"retry_required"` on revisions without `String()`, and `String()`
+once implemented) and stripped when it is the default `"allowed"` (or `"unset"`
+on a non-`incomplete_new` candidate), so `retry_required` reads the same across
+revisions. Extracted timestamps, model, context, statistics, transcript
+materialization and entry fields remain compared. Diagnostic error wording alone
+is not a behavior bump.
 
 Compatibility bridges support the former global `CurrentIndexVersion` and
 adapter baseline 1, and the materializer's old tuple versus captured-struct

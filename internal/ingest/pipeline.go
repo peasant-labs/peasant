@@ -5592,7 +5592,7 @@ func (p *Pipeline) readSessionMetadata(hostDir string, sid SessionID, logPrefix 
 	var originalRoot ResolvedPath
 	if cfg, ok := p.config.Sources[Harness(meta.ModelHarness)]; ok && len(cfg.Paths) > 0 {
 		if meta.Source.FilePath != "" {
-			if matched, found := codexEnumeratedRoot(cfg, ResolvedPath(meta.Source.FilePath)); found {
+			if matched, found := enumeratedSourceRoot(cfg, ResolvedPath(meta.Source.FilePath)); found {
 				originalRoot = matched
 			}
 		}

@@ -171,7 +171,7 @@ func TestEmbeddedProbePinsIncompleteSettleStripping(t *testing.T) {
 	if !bytes.Contains(probe, []byte(`func guardStripDefaultIncompleteSettle(`)) {
 		t.Fatal("embedded probe no longer defines guardStripDefaultIncompleteSettle")
 	}
-	for _, required := range []string{`stringer.String() == "allowed"`, `policy == 0`, `delete(candidate, "IncompleteSettle")`} {
+	for _, required := range []string{`name == "allowed"`, `case 0:`, `candidate["IncompleteSettle"] = "retry_required"`, `delete(candidate, "IncompleteSettle")`} {
 		if !bytes.Contains(probe, []byte(required)) {
 			t.Fatalf("guardStripDefaultIncompleteSettle missing %s", required)
 		}
