@@ -1,12 +1,15 @@
 package ingest
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/peasant-labs/schema"
 )
 
 // claudeControlRecordTypes is the closed set of Claude record kinds whose
@@ -257,6 +260,83 @@ func claudeCompactBoundaryFacts(payload map[string]json.RawMessage) (claudeCompa
 		return claudeCompactFacts{}, false
 	}
 	return facts, true
+}
+
+// ClaudeCompactionDetailsDroppedErrorType names the diagnostic warning emitted
+// when a compact_boundary record carries compactMetadata whose trigger or bounds
+// cannot be represented as schema.ClaudeCodeCompactionDetails.
+const ClaudeCompactionDetailsDroppedErrorType = "claude_compaction_details_dropped"
+
+// claudeCompactionDetailsFromRaw validates one compactMetadata JSON object into
+// a serialized schema.ClaudeCodeCompactionDetails payload. Absent or JSON-null
+// metadata returns ("", false, nil). An unknown trigger or invalid numeric
+// bound drops the metadata and returns a diagnostic warning so ingest keeps the
+// boundary turn without fabricating or storing raw enum strings.
+func claudeCompactionDetailsFromRaw(raw json.RawMessage) (string, bool, *DiagnosticEntry) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", false, nil
+	}
+	var facts struct {
+		Trigger    string `json:"trigger"`
+		PreTokens  *int64 `json:"preTokens,omitempty"`
+		PostTokens *int64 `json:"postTokens,omitempty"`
+		DurationMs *int64 `json:"durationMs,omitempty"`
+	}
+	if err := json.Unmarshal(trimmed, &facts); err != nil {
+		return "", false, &DiagnosticEntry{
+			ErrorType:   ClaudeCompactionDetailsDroppedErrorType,
+			Location:    "Claude Code compact_boundary",
+			Message:     fmt.Sprintf("compactMetadata is malformed, so claude-code.compaction.details was dropped: %v", err),
+			Remediation: "No action is needed for ingest: the boundary turn is kept without compaction details.",
+		}
+	}
+	trigger, err := schema.NewClaudeCodeCompactionTrigger(facts.Trigger)
+	if err != nil {
+		return "", false, &DiagnosticEntry{
+			ErrorType:   ClaudeCompactionDetailsDroppedErrorType,
+			Location:    "Claude Code compact_boundary",
+			Message:     fmt.Sprintf("compactMetadata trigger %q is outside the closed set, so claude-code.compaction.details was dropped: %v", facts.Trigger, err),
+			Remediation: "No action is needed for ingest: the boundary turn is kept without compaction details. If Claude Code introduced a new trigger, update the schema closed set.",
+		}
+	}
+	details := schema.ClaudeCodeCompactionDetails{
+		Trigger:    trigger,
+		PreTokens:  facts.PreTokens,
+		PostTokens: facts.PostTokens,
+		DurationMs: facts.DurationMs,
+	}
+	if err := schema.ValidateClaudeCodeCompactionDetails(details); err != nil {
+		return "", false, &DiagnosticEntry{
+			ErrorType:   ClaudeCompactionDetailsDroppedErrorType,
+			Location:    "Claude Code compact_boundary",
+			Message:     fmt.Sprintf("compactMetadata failed validation, so claude-code.compaction.details was dropped: %v", err),
+			Remediation: "No action is needed for ingest: the boundary turn is kept without compaction details.",
+		}
+	}
+	encoded, err := json.Marshal(details)
+	if err != nil {
+		return "", false, nil
+	}
+	return string(encoded), true, nil
+}
+
+// claudeCompactionDetailsFromExtra extracts and validates compactMetadata from
+// a compact-boundary entry's retained Extra JSON.
+func claudeCompactionDetailsFromExtra(extra *string) (string, bool) {
+	if extra == nil || *extra == "" {
+		return "", false
+	}
+	var payload map[string]json.RawMessage
+	if json.Unmarshal([]byte(*extra), &payload) != nil {
+		return "", false
+	}
+	raw, ok := payload["compactMetadata"]
+	if !ok {
+		return "", false
+	}
+	encoded, ok, _ := claudeCompactionDetailsFromRaw(raw)
+	return encoded, ok
 }
 
 func claudeCompactPayloadWithoutPreservedMessages(payload map[string]json.RawMessage) (map[string]json.RawMessage, bool) {

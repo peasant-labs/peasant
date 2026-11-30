@@ -1,0 +1,38 @@
+cases:
+  - name: auto_with_full_facts
+    transcript: |
+      {"type":"user","uuid":"u1","sessionId":"99d59925-36bc-424c-a789-8be54d9702ba","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"start"}}
+      {"type":"system","uuid":"cb1","sessionId":"99d59925-36bc-424c-a789-8be54d9702ba","timestamp":"2026-01-01T00:00:05Z","subtype":"compact_boundary","compactMetadata":{"trigger":"auto","preTokens":120000,"postTokens":40000,"durationMs":3200,"cumulativeDroppedTokens":80000}}
+      {"type":"assistant","uuid":"a1","sessionId":"99d59925-36bc-424c-a789-8be54d9702ba","timestamp":"2026-01-01T00:00:10Z","message":{"role":"assistant","content":"resumed"}}
+    wantMetadata:
+      - kind: claude-code.compaction.details
+        sourceType: claude-code.compaction
+        turnIndex: 1
+        data: '{"trigger":"auto","preTokens":120000,"postTokens":40000,"durationMs":3200}'
+    wantWarningCount: 0
+
+  - name: manual_with_pre_tokens_only
+    transcript: |
+      {"type":"user","uuid":"u1","sessionId":"99d59925-36bc-424c-a789-8be54d9702ba","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"start"}}
+      {"type":"system","uuid":"cb1","sessionId":"99d59925-36bc-424c-a789-8be54d9702ba","timestamp":"2026-01-01T00:00:05Z","subtype":"compact_boundary","compactMetadata":{"trigger":"manual","preTokens":95000}}
+    wantMetadata:
+      - kind: claude-code.compaction.details
+        sourceType: claude-code.compaction
+        turnIndex: 1
+        data: '{"trigger":"manual","preTokens":95000}'
+    wantWarningCount: 0
+
+  - name: unknown_trigger_dropped
+    transcript: |
+      {"type":"user","uuid":"u1","sessionId":"99d59925-36bc-424c-a789-8be54d9702ba","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"start"}}
+      {"type":"system","uuid":"cb1","sessionId":"99d59925-36bc-424c-a789-8be54d9702ba","timestamp":"2026-01-01T00:00:05Z","subtype":"compact_boundary","compactMetadata":{"trigger":"scheduled","preTokens":50000}}
+    wantMetadata: []
+    wantWarningCount: 1
+    wantWarningContains: "scheduled"
+
+  - name: no_boundary_means_no_record
+    transcript: |
+      {"type":"user","uuid":"u1","sessionId":"99d59925-36bc-424c-a789-8be54d9702ba","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"hello"}}
+      {"type":"assistant","uuid":"a1","sessionId":"99d59925-36bc-424c-a789-8be54d9702ba","timestamp":"2026-01-01T00:00:05Z","message":{"role":"assistant","content":"hi"}}
+    wantMetadata: []
+    wantWarningCount: 0

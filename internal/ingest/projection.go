@@ -1197,9 +1197,28 @@ func attachProjectionNativeMetadata(partitions *projectionPartitions, resolved [
 		}
 		toolIDs[callKey{partition: rb.section, native: rb.block.ToolCallKey}] = string(rb.ref)
 	}
+	turnIndexByRef := func(entries []schema.SessionEntry) map[schema.SourceEntryRef]int {
+		turns := EntriesToTurns(entries)
+		byRef := make(map[schema.SourceEntryRef]int, len(turns))
+		for _, turn := range turns {
+			if turn.SourceEntryRef != "" {
+				byRef[schema.SourceEntryRef(turn.SourceEntryRef)] = turn.Index
+			}
+		}
+		return byRef
+	}
+	mainTurnIndex := turnIndexByRef(partitions.main.Entries)
+	earlierTurnIndex := make([]map[schema.SourceEntryRef]int, len(partitions.earlier))
+	for i := range partitions.earlier {
+		earlierTurnIndex[i] = turnIndexByRef(partitions.earlier[i].Content.Entries)
+	}
 	for _, rb := range resolved {
 		if rb.dropped || rb.inherited || len(rb.block.NativeAttachments) == 0 {
 			continue
+		}
+		byRef := mainTurnIndex
+		if rb.section > 0 {
+			byRef = earlierTurnIndex[rb.section-1]
 		}
 		for j := range rb.block.NativeAttachments {
 			supplied := rb.block.NativeAttachments[j]
@@ -1222,6 +1241,13 @@ func attachProjectionNativeMetadata(partitions *projectionPartitions, resolved [
 					return fmt.Errorf("ingest.BuildGeneration: native key %q native attachment %q names tool call %q with no tool_use in the same partition; the attachment would be split; supply the call block in its partition", rb.block.NativeKey, supplied.ID, supplied.AttachmentToolCallKey)
 				}
 				record.Attachment = &schema.NativeAttachmentRef{ToolCallID: toolID}
+			} else if supplied.Kind != schema.NativeMetadataPiCustomData {
+				turnIdx, ok := byRef[rb.ref]
+				if !ok {
+					return fmt.Errorf("ingest.BuildGeneration: native key %q native attachment %q has no folded turn in its partition", rb.block.NativeKey, supplied.ID)
+				}
+				idx := turnIdx
+				record.Attachment = &schema.NativeAttachmentRef{TurnIndex: &idx}
 			}
 			if rb.section == 0 {
 				partitions.main.NativeMetadata = append(partitions.main.NativeMetadata, record)

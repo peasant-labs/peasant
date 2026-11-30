@@ -123,6 +123,7 @@ type claudeJSONLLine struct {
 	SessionID string           `json:"sessionId"`
 	Version   string           `json:"version"`
 	Type      claudeRecordType `json:"type"`
+	Subtype   string           `json:"subtype"`
 	CWD       string           `json:"cwd"`
 	GitBranch string           `json:"gitBranch"`
 	// IsMeta is Claude Code's marker for a user-role record the harness
@@ -141,6 +142,7 @@ type claudeJSONLLine struct {
 	Effort           json.RawMessage `json:"effort"`
 	Attachment       json.RawMessage `json:"attachment"`
 	ThinkingMetadata json.RawMessage `json:"thinkingMetadata"`
+	CompactMetadata  json.RawMessage `json:"compactMetadata"`
 	Message          struct {
 		// ID is the API message id; the records of one message share it.
 		ID      string          `json:"id"`
@@ -173,6 +175,8 @@ const (
 	claudeRecordTypeUser claudeRecordType = "user"
 	// claudeRecordTypeAssistant marks an assistant record.
 	claudeRecordTypeAssistant claudeRecordType = "assistant"
+	// claudeRecordTypeSystem marks a system record.
+	claudeRecordTypeSystem claudeRecordType = "system"
 )
 
 // claudeContentBlockText names the content block that carries prose. A user
@@ -1365,6 +1369,13 @@ func parseClaudeTranscriptMetadataWithIdentity(data []byte, meta *UnifiedMetadat
 			mapping, diagnostic := levelState.governing(effort)
 			appendThinkingLevelDiagnostic(meta, diagnostic, lineNum)
 			applyThinkingLevelObservation(meta, mapping)
+		}
+		if line.Type == claudeRecordTypeSystem && line.Subtype == "compact_boundary" {
+			if _, _, diag := claudeCompactionDetailsFromRaw(line.CompactMetadata); diag != nil {
+				d := *diag
+				d.Location = fmt.Sprintf("line %d (%s)", lineNum, d.Location)
+				meta.Diagnostics.Warnings = append(meta.Diagnostics.Warnings, d)
+			}
 		}
 
 		// Count turns.

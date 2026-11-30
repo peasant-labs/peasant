@@ -1,0 +1,5 @@
+requiredNames:
+  - auto_with_full_facts
+  - manual_with_pre_tokens_only
+  - unknown_trigger_dropped
+  - no_boundary_means_no_record

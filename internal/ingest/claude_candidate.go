@@ -2,6 +2,8 @@ package ingest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -322,6 +324,11 @@ func claudeBoundKey(key string) (string, error) {
 	return key, nil
 }
 
+func claudeCompactionMetadataID(recordKey string) string {
+	sum := sha256.Sum256([]byte(recordKey + "\x00compaction"))
+	return "cc-meta-" + hex.EncodeToString(sum[:])
+}
+
 // claudeClassifiedBlocks converts the retained classification parse's entries
 // into the shared projection's blocks, assigning every record and block its
 // stable native key. The conversion reuses the exact V1 entry projection, so
@@ -467,6 +474,16 @@ func claudeCarrierBlock(recordKey string, entry schema.SessionEntry, hasToolResu
 	if entry.Provenance != nil {
 		prov := *entry.Provenance
 		block.Provenance = &prov
+	}
+	if entry.PartType != nil && *entry.PartType == ClaudeCompactBoundaryLabel {
+		if data, ok := claudeCompactionDetailsFromExtra(entry.Extra); ok {
+			block.NativeAttachments = append(block.NativeAttachments, ClassifiedNativeAttachment{
+				ID:         claudeCompactionMetadataID(recordKey),
+				Kind:       schema.NativeMetadataClaudeCodeCompactionDetails,
+				SourceType: schema.NativeSourceClaudeCodeCompaction,
+				Data:       data,
+			})
+		}
 	}
 	claudeAssignContent(&block, entry)
 	if err := claudeAssignSubmission(&block, entry, !hasToolResultContent); err != nil {
