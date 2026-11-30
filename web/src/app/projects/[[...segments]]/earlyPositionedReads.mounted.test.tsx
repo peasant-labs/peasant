@@ -21,6 +21,7 @@ import {
 import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { ProjectsRouter } from './ProjectsRouter';
 import { PublishProvider } from '@/contexts/PublishContext';
+import { primePositionedBootRead } from '@/components/session-detail/v2/lib/positionedTransport';
 import type { ProjectHash } from '@/lib/navigation/projectRoutes';
 
 /**
@@ -397,5 +398,55 @@ describe('ProjectsRouter early parallel positioned reads', () => {
       expect(signalsBySession.get(SESSION_ID)!.every((s) => s.aborted)).toBe(true);
       expect(signalsBySession.get(OTHER_SESSION_ID)?.length).toBe(2);
     });
+  });
+
+  it('adopts a pre-hydration module-eval boot read without duplicate requests', async () => {
+    const resolveGate = deferred<Response>();
+    const requestedUrls: string[] = [];
+    const outlineBody = buildOutline(SESSION_ID);
+    const segment0Body = buildSegment0(SESSION_ID);
+    const directoryBody = buildDirectory(SESSION_ID);
+    const windowBody = buildWindow(SESSION_ID);
+    const resolvePath = LocalRoute.ResolveProject.path();
+    const outlinePath = LocalRoute.GetSessionTranscriptOutline.path({ id: SESSION_ID });
+    const segment0Path = LocalRoute.GetSessionTranscriptSegment.path({ id: SESSION_ID, index: 0 });
+    const directoryPath = LocalRoute.GetSessionTranscriptSegments.path({ id: SESSION_ID });
+    const windowPath = LocalRoute.GetSessionTranscriptWindow.path({ id: SESSION_ID });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const parsed = new URL(url, 'http://localhost:3000');
+      requestedUrls.push(url);
+      if (parsed.pathname === resolvePath) return resolveGate.promise;
+      if (parsed.pathname === outlinePath) return Promise.resolve(jsonResponse(outlineBody));
+      if (parsed.pathname === segment0Path) return Promise.resolve(jsonResponse(segment0Body));
+      if (parsed.pathname === directoryPath) return Promise.resolve(jsonResponse(directoryBody));
+      if (parsed.pathname === windowPath) return Promise.resolve(jsonResponse(windowBody));
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+
+    // Simulate client module evaluation BEFORE React renders/hydrates.
+    const boot = primePositionedBootRead(pathname, search);
+    expect(boot?.sessionId).toBe(SESSION_ID);
+    expect(requestedUrls.some((u) => new URL(u, 'http://localhost:3000').pathname === outlinePath)).toBe(true);
+    expect(requestedUrls.some((u) => new URL(u, 'http://localhost:3000').pathname === segment0Path)).toBe(true);
+    expect(requestedUrls.some((u) => new URL(u, 'http://localhost:3000').pathname === resolvePath)).toBe(false);
+
+    const { container } = render(
+      <PublishProvider>
+        <ProjectsRouter />
+      </PublishProvider>,
+    );
+
+    // Paint remains held until project-resolve settles.
+    expect(container.querySelector('article[data-turn]')).toBeNull();
+    resolveGate.resolve(jsonResponse({ project: 'alpha-project', projectHash: PROJECT_HASH }));
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('article[data-turn]').length).toBe(2);
+    });
+
+    expect(requestedUrls.filter((u) => new URL(u, 'http://localhost:3000').pathname === outlinePath)).toHaveLength(1);
+    expect(requestedUrls.filter((u) => new URL(u, 'http://localhost:3000').pathname === segment0Path)).toHaveLength(1);
   });
 });

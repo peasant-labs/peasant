@@ -6,6 +6,7 @@ import {
 } from '@peasant-labs/schema';
 import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { getApiBaseUrl } from '@/lib/api/base';
+import { parseTranscriptRoute, parseTranscriptRouteQuery, ProjectRouteKind } from '@/lib/navigation/projectRoutes';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const SHORT_DAY = '(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)';
@@ -215,6 +216,55 @@ export function startPositionedInitialRead(
       controller.abort();
     },
   };
+}
+
+let bootInitialRead: PositionedInitialRead | null = null;
+
+/**
+ * Starts the initial parallel `outline` + `segments/0?v=2` reads from the
+ * current route URL before React hydration. Single-session, one-shot slot:
+ * never caches across sessions and aborts any prior unconsumed boot read.
+ */
+export function primePositionedBootRead(
+  pathname: string,
+  search: string,
+  options?: {
+    now?: () => number;
+    fetchImpl?: FetchFn;
+    apiBaseUrl?: string;
+  },
+): PositionedInitialRead | null {
+  const route = parseTranscriptRoute(pathname);
+  const isViewer = route.kind === ProjectRouteKind.Canonical || route.kind === ProjectRouteKind.Legacy;
+  if (!isViewer) return null;
+  const query = parseTranscriptRouteQuery(search);
+  if (!query) return null;
+  if (bootInitialRead?.sessionId === route.sessionId) {
+    return bootInitialRead;
+  }
+  bootInitialRead?.abort();
+  bootInitialRead = startPositionedInitialRead(route.sessionId, options);
+  return bootInitialRead;
+}
+
+/**
+ * Transfers ownership of the module-eval boot read to the mounted router for
+ * `sessionId`, clearing the module slot so it can never be reused across
+ * sessions. If a boot read exists for a different session, it is aborted.
+ */
+export function adoptPositionedBootRead(sessionId: string): PositionedInitialRead | null {
+  if (bootInitialRead === null) return null;
+  const current = bootInitialRead;
+  bootInitialRead = null;
+  if (current.sessionId === sessionId) {
+    return current;
+  }
+  current.abort();
+  return null;
+}
+
+if (typeof window !== 'undefined') {
+  primePositionedBootRead(window.location.pathname, window.location.search);
 }
 
 /**

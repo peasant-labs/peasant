@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Skeleton } from '@/lib/ft-ui';
 import { SessionDetailV2 } from '@/components/session-detail/v2/SessionDetailV2';
-import { startPositionedInitialRead, type PositionedInitialRead } from '@/components/session-detail/v2/lib/positionedTransport';
+import { adoptPositionedBootRead, startPositionedInitialRead, type PositionedInitialRead } from '@/components/session-detail/v2/lib/positionedTransport';
 import { formatMapRouteState, mapHref, parseMapRouteState, parseProjectDetailRoute, parseTranscriptRoute, parseTranscriptRouteQuery, transcriptHref, type ProjectHash, type TranscriptHrefOptions, type TranscriptRouteQuery } from '@/lib/navigation/projectRoutes';
 import { ProjectIdentityPhase, useProjectIdentity } from '@/lib/navigation/useProjectIdentity';
 import { ProjectIdentityProblem } from '@/components/ProjectIdentityProblem';
@@ -54,7 +54,7 @@ export function ProjectsRouter() {
       setInitialRead(null);
       return;
     }
-    const read = startPositionedInitialRead(earlySessionId);
+    const read = adoptPositionedBootRead(earlySessionId) ?? startPositionedInitialRead(earlySessionId);
     setInitialRead(read);
     return () => {
       read.abort();
