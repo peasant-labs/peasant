@@ -70,7 +70,13 @@ func (s *Store) ClaudeTeammates(ctx context.Context, sessionIDs []string) (map[s
 		return nil, fmt.Errorf("store: take connection for Claude teammate evidence: %w; no teammate identity was read; restore database access and retry", err)
 	}
 	defer s.pool.Put(conn)
+	return claudeTeammatesOnConn(conn, sessionIDs)
+}
 
+func claudeTeammatesOnConn(conn *sqlite.Conn, sessionIDs []string) (map[string]schema.SessionTeammate, error) {
+	if len(sessionIDs) == 0 {
+		return map[string]schema.SessionTeammate{}, nil
+	}
 	teammates := make(map[string]schema.SessionTeammate, len(sessionIDs))
 	for start := 0; start < len(sessionIDs); start += ClaudeTeammateReadBatchSize {
 		end := min(start+ClaudeTeammateReadBatchSize, len(sessionIDs))

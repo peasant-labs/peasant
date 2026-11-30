@@ -5,7 +5,10 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -34,22 +37,28 @@ const (
 )
 
 type metadataOnlyReadsCase struct {
-	Name                  string          `yaml:"name"`
-	Harness               string          `yaml:"harness"`
-	Mode                  testStorageMode `yaml:"mode"`
-	EarlierState          string          `yaml:"earlier_state"`
-	EarlierTurns          int             `yaml:"earlier_turns"`
-	TurnCount             int             `yaml:"turn_count"`
-	ChildCount            int             `yaml:"child_count"`
-	DiagnosticsPartial    bool            `yaml:"diagnostics_partial"`
-	CompactionAt          int             `yaml:"compaction_at"`
-	SubagentAt            int             `yaml:"subagent_at"`
-	OutlineLimit          int             `yaml:"outline_limit"`
-	WantBlobReads         int64           `yaml:"want_blob_reads"`
-	WantMainRows          int             `yaml:"want_main_rows"`
-	WantHistorySections   int             `yaml:"want_history_sections"`
-	WantHistoryRows       int             `yaml:"want_history_rows"`
-	WantResumeBoundaryPos int             `yaml:"want_resume_boundary_pos"`
+	Name                      string          `yaml:"name"`
+	Harness                   string          `yaml:"harness"`
+	Mode                      testStorageMode `yaml:"mode"`
+	EarlierState              string          `yaml:"earlier_state"`
+	EarlierTurns              int             `yaml:"earlier_turns"`
+	TurnCount                 int             `yaml:"turn_count"`
+	ChildCount                int             `yaml:"child_count"`
+	DiagnosticsPartial        bool            `yaml:"diagnostics_partial"`
+	CompactionAt              int             `yaml:"compaction_at"`
+	SubagentAt                int             `yaml:"subagent_at"`
+	OutlineLimit              int             `yaml:"outline_limit"`
+	FoldedToolPattern         bool            `yaml:"folded_tool_pattern"`
+	HeavyFoldingToolsPerReply int             `yaml:"heavy_folding_tools_per_reply"`
+	VerifyBodyIntegrity       bool            `yaml:"verify_body_integrity"`
+	VerifyRelationshipNav     bool            `yaml:"verify_relationship_nav"`
+	CheckUnknownSession       bool            `yaml:"check_unknown_session"`
+	CheckPageOverflow         bool            `yaml:"check_page_overflow"`
+	WantBlobReads             int64           `yaml:"want_blob_reads"`
+	WantMainRows              int             `yaml:"want_main_rows"`
+	WantHistorySections       int             `yaml:"want_history_sections"`
+	WantHistoryRows           int             `yaml:"want_history_rows"`
+	WantResumeBoundaryPos     int             `yaml:"want_resume_boundary_pos"`
 }
 
 func TestMetadataOnlyProgressiveReads(t *testing.T) {
@@ -78,7 +87,30 @@ func TestMetadataOnlyProgressiveReads(t *testing.T) {
 			defer func() { _ = s.Close() }()
 
 			sid := ingest.SessionID("99d59925-36bc-424c-a789-8be54d9702ba")
-			seedProgressiveTestSession(t, dbPath, sid, tc)
+			if tc.CheckUnknownSession {
+				unknown := ingest.SessionID("00000000-0000-4000-8000-000000000000")
+				if _, err := s.ReadSessionDetailHeader(ctx, unknown); !errors.Is(err, store.ErrSessionNotFound) {
+					t.Fatalf("ReadSessionDetailHeader(unknown) err = %v, want ErrSessionNotFound", err)
+				}
+				if _, err := s.ReadFirstPageTurnOutlines(ctx, unknown, 20); !errors.Is(err, store.ErrSessionNotFound) {
+					t.Fatalf("ReadFirstPageTurnOutlines(unknown) err = %v, want ErrSessionNotFound", err)
+				}
+				if _, err := s.ReadPartitionCutMetadata(ctx, unknown); !errors.Is(err, store.ErrSessionNotFound) {
+					t.Fatalf("ReadPartitionCutMetadata(unknown) err = %v, want ErrSessionNotFound", err)
+				}
+				if _, _, err := s.ReadSessionRepresentation(ctx, unknown); !errors.Is(err, store.ErrSessionNotFound) {
+					t.Fatalf("ReadSessionRepresentation(unknown) err = %v, want ErrSessionNotFound", err)
+				}
+				if _, err := s.ReadSessionPartitionEntries(ctx, unknown, 0, 0, 10); !errors.Is(err, store.ErrSessionNotFound) {
+					t.Fatalf("ReadSessionPartitionEntries(unknown) err = %v, want ErrSessionNotFound", err)
+				}
+				if _, err := s.ListChildSessionsPage(ctx, unknown, 1, 25); !errors.Is(err, store.ErrSessionNotFound) {
+					t.Fatalf("ListChildSessionsPage(unknown) err = %v, want ErrSessionNotFound", err)
+				}
+				return
+			}
+
+			seededEntries := seedProgressiveTestSession(t, dbPath, sid, tc)
 			s.ResetBlobReadCount()
 
 			header, err := s.ReadSessionDetailHeader(ctx, sid)
@@ -150,6 +182,60 @@ func TestMetadataOnlyProgressiveReads(t *testing.T) {
 				t.Fatalf("BlobReadCount = %d, want %d (zero blob reads)", got, tc.WantBlobReads)
 			}
 
+			// Differential assertion: structural fold (cut + outline) must match ingest.EntriesToTurns.
+			if tc.FoldedToolPattern || tc.HeavyFoldingToolsPerReply > 0 {
+				expectedTurns := ingest.EntriesToTurns(seededEntries)
+				if len(cut.MainRows) != len(expectedTurns) {
+					t.Fatalf("differential fold mismatch: len(cut.MainRows)=%d != len(EntriesToTurns)=%d", len(cut.MainRows), len(expectedTurns))
+				}
+				for i, turn := range expectedTurns {
+					if cut.MainRows[i].RecordedIndex != turn.Index {
+						t.Fatalf("differential cut row %d RecordedIndex=%d != EntriesToTurns[%d].Index=%d", i, cut.MainRows[i].RecordedIndex, i, turn.Index)
+					}
+					if i < len(outline.Rows) {
+						if outline.Rows[i].RecordedIndex == nil || *outline.Rows[i].RecordedIndex != turn.Index {
+							t.Fatalf("differential outline row %d RecordedIndex=%v != EntriesToTurns[%d].Index=%d", i, outline.Rows[i].RecordedIndex, i, turn.Index)
+						}
+					}
+				}
+			}
+
+			if tc.VerifyBodyIntegrity {
+				if _, err := s.ReadSessionPartitionEntries(ctx, sid, 0, 0, tc.TurnCount-1); err != nil {
+					t.Fatalf("ReadSessionPartitionEntries on untampered session failed: %v", err)
+				}
+				corruptSID := ingest.SessionID("88d59925-36bc-424c-a789-8be54d9702ba")
+				seedCorruptDigestSession(t, dbPath, corruptSID, tc.Harness)
+				if _, err := s.ReadSessionPartitionEntries(ctx, corruptSID, 0, 0, 0); err == nil {
+					t.Fatalf("ReadSessionPartitionEntries succeeded on mismatched body_digest; expected integrity verification failure")
+				}
+			}
+
+			if tc.VerifyRelationshipNav {
+				if len(header.RelationshipNavigation) != 2 {
+					t.Fatalf("expected 2 relationship navigation entries, got %+v", header.RelationshipNavigation)
+				}
+				if header.RelationshipNavigation[0].Status != schema.RelationshipNavigationResolved ||
+					header.RelationshipNavigation[1].Status != schema.RelationshipNavigationKnownUnavailable {
+					t.Fatalf("unexpected relationship navigation statuses: %+v", header.RelationshipNavigation)
+				}
+				if _, err := store.ResolveRelationshipNavigation([]schema.SessionRelationship{{
+					Kind:        schema.SessionRelationshipContextFrom,
+					TargetState: schema.RelationshipTargetState("corrupt_unknown_state"),
+					Evidence:    schema.EvidenceNativeTyped,
+				}}, func(ids []string) (map[string]bool, error) {
+					return map[string]bool{}, nil
+				}); err == nil {
+					t.Fatalf("ResolveRelationshipNavigation succeeded with unknown target_state; expected fail-closed error")
+				}
+			}
+
+			if tc.CheckPageOverflow {
+				if _, err := s.ListChildSessionsPage(ctx, sid, math.MaxInt/2, 25); err == nil {
+					t.Fatalf("ListChildSessionsPage(page=MaxInt/2) succeeded; expected overflow rejection error")
+				}
+			}
+
 			if tc.ChildCount == 60 {
 				p1, err := s.ListChildSessionsPage(ctx, sid, 1, 25)
 				if err != nil || len(p1.Items) != 25 || p1.Total != 60 || !p1.HasMore {
@@ -171,7 +257,17 @@ func TestMetadataOnlyProgressiveReads(t *testing.T) {
 	}
 }
 
-func seedProgressiveTestSession(t *testing.T, dbPath string, sid ingest.SessionID, tc metadataOnlyReadsCase) {
+func canonicalBodyDigest(t *testing.T, e schema.SessionEntry) string {
+	t.Helper()
+	encoded, err := json.Marshal(e)
+	if err != nil {
+		t.Fatalf("marshal entry for digest: %v", err)
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
+}
+
+func seedProgressiveTestSession(t *testing.T, dbPath string, sid ingest.SessionID, tc metadataOnlyReadsCase) []schema.SessionEntry {
 	t.Helper()
 	conn, err := sqlite.OpenConn(dbPath, sqlite.OpenReadWrite)
 	if err != nil {
@@ -204,6 +300,8 @@ VALUES(?, ?, ?, 0, 100, 50, 60000, 'derived', 1764000060000)`, string(sid), tc.T
 	exec(`INSERT INTO session_metrics(session_id, turn_count, title, total_tokens, input_tokens, output_tokens, tool_calls, duration_minutes)
 VALUES(?, ?, 'Test session', 150, 100, 50, 0, 1.0)`, string(sid), tc.TurnCount)
 
+	var seededMain []schema.SessionEntry
+
 	if tc.Mode == testStorageModeV2 {
 		diagPartial := 0
 		if tc.DiagnosticsPartial {
@@ -219,10 +317,123 @@ VALUES(?, ?, 2, ?, 'claude-opus-4-6', '1.0', 1764000000000, 1764000060000, 'json
 				string(sid), genID, fmt.Sprintf("entry-%d", tc.SubagentAt))
 		}
 
+		if tc.VerifyRelationshipNav {
+			targetExists := "11111111-1111-4111-8111-111111111111"
+			targetMissing := "22222222-2222-4222-8222-222222222222"
+			exec(`INSERT INTO sessions(session_id, project_hash, opaque_host_id, model_harness, model_id, start_ms, end_ms, ingested_ms, source_path, source_format, indexed_at)
+VALUES(?, ?, 'host-1', ?, 'claude-opus-4-6', 1764000000000, 1764000060000, 1764000060000, '/tmp/parent.jsonl', 'jsonl', 1764000060000)`,
+				targetExists, projHash, tc.Harness)
+			exec(`INSERT INTO session_relationship_evidence(session_id, generation_id, ordinal, kind, target_state, target_local_id, evidence)
+VALUES(?, ?, 0, ?, ?, ?, ?)`, string(sid), genID, string(schema.SessionRelationshipStartedBy), string(schema.RelationshipTargetKnown), targetExists, string(schema.EvidenceNativeTyped))
+			exec(`INSERT INTO session_relationship_evidence(session_id, generation_id, ordinal, kind, target_state, target_local_id, evidence)
+VALUES(?, ?, 1, ?, ?, ?, ?)`, string(sid), genID, string(schema.SessionRelationshipContextFrom), string(schema.RelationshipTargetKnown), targetMissing, string(schema.EvidenceNativeTyped))
+		}
+
 		bodyID := int64(store.BodyRowIDBase)
+		insertEntry := func(partID int, e schema.SessionEntry) {
+			bodyID++
+			digest := canonicalBodyDigest(t, e)
+			var tsVal any
+			if e.TimestampMs != nil {
+				tsVal = *e.TimestampMs
+			}
+			var previewVal any
+			if e.ContentPreview != nil {
+				previewVal = *e.ContentPreview
+			}
+			var toolKindVal any
+			if e.ToolKind != nil {
+				toolKindVal = string(*e.ToolKind)
+			}
+			var toolNamesVal any
+			if e.ToolNamesCSV != nil {
+				toolNamesVal = *e.ToolNamesCSV
+			}
+			var rawLenVal any
+			if e.RawByteLength != nil {
+				rawLenVal = *e.RawByteLength
+			}
+			var toolCallIDVal any
+			if e.ToolCallID != nil {
+				toolCallIDVal = *e.ToolCallID
+			}
+			var entryIDVal any
+			if e.EntryID != nil {
+				entryIDVal = *e.EntryID
+			}
+			var parentIdxVal any
+			if e.ParentIndex != nil {
+				parentIdxVal = *e.ParentIndex
+			}
+			var toolInputVal any
+			if e.ToolInput != nil {
+				toolInputVal = *e.ToolInput
+			}
+			var toolOutputVal any
+			if e.ToolOutput != nil {
+				toolOutputVal = *e.ToolOutput
+			}
+			var partTypeVal any
+			if e.PartType != nil {
+				partTypeVal = *e.PartType
+			}
+			var provOriginVal any
+			if e.Provenance != nil && e.Provenance.Origin != "" {
+				provOriginVal = string(e.Provenance.Origin)
+			}
+			hasToolUseInt := 0
+			if e.HasToolUse {
+				hasToolUseInt = 1
+			}
+			hasThinkingInt := 0
+			if e.HasThinking {
+				hasThinkingInt = 1
+			}
+			isErrorInt := 0
+			if e.IsError {
+				isErrorInt = 1
+			}
+			exec(`INSERT INTO session_entry_bodies(body_id, session_id, body_digest, entry_index, harness, entry_type, role, timestamp_ms, content_preview, has_tool_use, tool_kind, tool_names_csv, has_thinking, is_error, raw_byte_length, tool_call_id, entry_id, depth, parent_index, tool_input, tool_output, part_type, source_entry_ref, prov_origin)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				bodyID, string(sid), digest, e.EntryIndex, string(e.Harness), string(e.EntryType), string(e.Role),
+				tsVal, previewVal, hasToolUseInt, toolKindVal, toolNamesVal, hasThinkingInt, isErrorInt,
+				rawLenVal, toolCallIDVal, entryIDVal, e.Depth, parentIdxVal, toolInputVal, toolOutputVal,
+				partTypeVal, string(e.SourceEntryRef), provOriginVal)
+			exec(`INSERT INTO session_generation_entries(session_id, generation_id, partition_id, entry_index, source_entry_ref, body_digest)
+VALUES(?, ?, ?, ?, ?, ?)`, string(sid), genID, partID, e.EntryIndex, string(e.SourceEntryRef), digest)
+
+			contentField := ""
+			switch e.EntryType {
+			case schema.EntryTypeToolUse:
+				if e.ToolInput != nil {
+					contentField = *e.ToolInput
+				}
+			case schema.EntryTypeToolResult:
+				if e.ToolOutput != nil {
+					contentField = *e.ToolOutput
+				}
+			default:
+				if e.ContentPreview != nil {
+					contentField = *e.ContentPreview
+				}
+			}
+			contentSum := sha256.Sum256([]byte(contentField))
+			contentDigest := hex.EncodeToString(contentSum[:])
+			exec(`INSERT OR IGNORE INTO session_content(session_id, digest, byte_length) VALUES(?, ?, ?)`, string(sid), contentDigest, len(contentField))
+			exec(`INSERT OR IGNORE INTO session_content_chunks(session_id, digest, chunk_index, data) VALUES(?, ?, 0, ?)`, string(sid), contentDigest, []byte(contentField))
+			exec(`INSERT INTO session_generation_content(session_id, generation_id, source_entry_ref, digest) VALUES(?, ?, ?, ?)`, string(sid), genID, string(e.SourceEntryRef), contentDigest)
+			if partID == 0 {
+				seededMain = append(seededMain, e)
+			}
+		}
+
+		strPtr := func(v string) *string { return &v }
+		intPtr := func(v int) *int { return &v }
+		int64Ptr := func(v int64) *int64 { return &v }
+		kindPtr := func(v schema.ToolCallKind) *schema.ToolCallKind { return &v }
+
 		insertPart := func(partID, count int) {
 			for i := 0; i < count; i++ {
-				bodyID++
 				role := schema.RoleUser
 				if i%2 == 1 {
 					role = schema.RoleAssistant
@@ -236,19 +447,21 @@ VALUES(?, ?, 2, ?, 'claude-opus-4-6', '1.0', 1764000000000, 1764000060000, 'json
 					provOrigin = schema.ContentOriginGeneratedSummary
 				}
 				text := fmt.Sprintf("turn-%d-%d content body", partID, i)
-				sum := sha256.Sum256([]byte(fmt.Sprintf("%d:%d:%s", partID, i, text)))
-				digest := hex.EncodeToString(sum[:])
-				ref := fmt.Sprintf("ref-%d-%d", partID, i)
-				exec(`INSERT INTO session_entry_bodies(body_id, session_id, body_digest, entry_index, harness, entry_type, role, timestamp_ms, content_preview, has_tool_use, has_thinking, is_error, raw_byte_length, entry_id, depth, source_entry_ref, prov_origin)
-VALUES(?, ?, ?, ?, ?, 'text', ?, ?, ?, 0, 0, 0, ?, ?, 0, ?, ?)`,
-					bodyID, string(sid), digest, i, tc.Harness, string(role), int64(1764000000000+i*1000), text, len(text), fmt.Sprintf("entry-%d", i), ref, string(provOrigin))
-				exec(`INSERT INTO session_generation_entries(session_id, generation_id, partition_id, entry_index, source_entry_ref, body_digest)
-VALUES(?, ?, ?, ?, ?, ?)`, string(sid), genID, partID, i, ref, digest)
-				contentSum := sha256.Sum256([]byte(text))
-				contentDigest := hex.EncodeToString(contentSum[:])
-				exec(`INSERT OR IGNORE INTO session_content(session_id, digest, byte_length) VALUES(?, ?, ?)`, string(sid), contentDigest, len(text))
-				exec(`INSERT OR IGNORE INTO session_content_chunks(session_id, digest, chunk_index, data) VALUES(?, ?, 0, ?)`, string(sid), contentDigest, []byte(text))
-				exec(`INSERT INTO session_generation_content(session_id, generation_id, source_entry_ref, digest) VALUES(?, ?, ?, ?)`, string(sid), genID, ref, contentDigest)
+				rawLen := len(text)
+				insertEntry(partID, schema.SessionEntry{
+					SessionID:      schema.SessionID(sid),
+					EntryIndex:     i,
+					Harness:        schema.Harness(tc.Harness),
+					EntryType:      schema.EntryTypeText,
+					Role:           role,
+					TimestampMs:    int64Ptr(int64(1764000000000 + i*1000)),
+					ContentPreview: strPtr(text),
+					RawByteLength:  intPtr(rawLen),
+					EntryID:        strPtr(fmt.Sprintf("entry-%d", i)),
+					Depth:          0,
+					SourceEntryRef: schema.SourceEntryRef(fmt.Sprintf("ref-%d-%d", partID, i)),
+					Provenance:     &schema.ContentProvenance{Origin: provOrigin},
+				})
 			}
 		}
 
@@ -256,17 +469,227 @@ VALUES(?, ?, ?, ?, ?, ?)`, string(sid), genID, partID, i, ref, digest)
 			exec(`INSERT INTO session_projection_sections(session_id, generation_id, partition_id, earlier_state) VALUES(?, ?, 1, ?)`, string(sid), genID, tc.EarlierState)
 			insertPart(1, tc.EarlierTurns)
 		}
-		insertPart(0, tc.TurnCount)
+
+		switch {
+		case tc.FoldedToolPattern:
+			// 0: depth-0 user prompt (kept)
+			insertEntry(0, schema.SessionEntry{
+				SessionID:      schema.SessionID(sid),
+				EntryIndex:     0,
+				Harness:        schema.Harness(tc.Harness),
+				EntryType:      schema.EntryTypeText,
+				Role:           schema.RoleUser,
+				TimestampMs:    int64Ptr(1764000000000),
+				ContentPreview: strPtr("Please inspect the file"),
+				RawByteLength:  intPtr(23),
+				EntryID:        strPtr("entry-0"),
+				Depth:          0,
+				SourceEntryRef: "ref-0-0",
+				Provenance:     &schema.ContentProvenance{Origin: schema.ContentOriginSubmittedInput},
+			})
+			// 1: depth-0 assistant message with prose + tool_use child + representedClaudeTextBlock child (kept)
+			insertEntry(0, schema.SessionEntry{
+				SessionID:      schema.SessionID(sid),
+				EntryIndex:     1,
+				Harness:        schema.Harness(tc.Harness),
+				EntryType:      schema.EntryTypeText,
+				Role:           schema.RoleAssistant,
+				TimestampMs:    int64Ptr(1764000001000),
+				ContentPreview: strPtr("Checking the file now"),
+				HasToolUse:     true,
+				RawByteLength:  intPtr(21),
+				EntryID:        strPtr("entry-1"),
+				Depth:          0,
+				SourceEntryRef: "ref-0-1",
+				Provenance:     &schema.ContentProvenance{Origin: schema.ContentOriginAgentOutput},
+			})
+			// 2: depth-1 assistant text sibling matching parent's ContentPreview (representedClaudeTextBlock -> SUPPRESSED)
+			insertEntry(0, schema.SessionEntry{
+				SessionID:      schema.SessionID(sid),
+				EntryIndex:     2,
+				Harness:        schema.Harness(tc.Harness),
+				EntryType:      schema.EntryTypeText,
+				Role:           schema.RoleAssistant,
+				TimestampMs:    int64Ptr(1764000001001),
+				ContentPreview: strPtr("Checking the file now"),
+				RawByteLength:  intPtr(21),
+				Depth:          1,
+				ParentIndex:    intPtr(1),
+				PartType:       strPtr("text"),
+				SourceEntryRef: "ref-0-2",
+				Provenance:     &schema.ContentProvenance{Origin: schema.ContentOriginAgentOutput},
+			})
+			// 3: depth-1 assistant tool_use (FOLDED into 1)
+			insertEntry(0, schema.SessionEntry{
+				SessionID:      schema.SessionID(sid),
+				EntryIndex:     3,
+				Harness:        schema.Harness(tc.Harness),
+				EntryType:      schema.EntryTypeToolUse,
+				Role:           schema.RoleAssistant,
+				TimestampMs:    int64Ptr(1764000001002),
+				HasToolUse:     true,
+				ToolKind:       kindPtr(schema.ToolCallKindRead),
+				ToolNamesCSV:   strPtr("Read"),
+				ToolCallID:     strPtr("call-1"),
+				ToolInput:      strPtr(`{"file_path":"README.md"}`),
+				RawByteLength:  intPtr(25),
+				Depth:          1,
+				ParentIndex:    intPtr(1),
+				SourceEntryRef: "ref-0-3",
+				Provenance:     &schema.ContentProvenance{Origin: schema.ContentOriginAgentOutput},
+			})
+			// 4: depth-0 user wrapper of depth-1 tool_result (SUPPRESSED by foldEntries Pass 2)
+			insertEntry(0, schema.SessionEntry{
+				SessionID:      schema.SessionID(sid),
+				EntryIndex:     4,
+				Harness:        schema.Harness(tc.Harness),
+				EntryType:      schema.EntryTypeText,
+				Role:           schema.RoleUser,
+				TimestampMs:    int64Ptr(1764000002000),
+				ContentPreview: strPtr(""),
+				RawByteLength:  intPtr(2),
+				Depth:          0,
+				SourceEntryRef: "ref-0-4",
+				Provenance:     &schema.ContentProvenance{Origin: schema.ContentOriginSubmittedInput},
+			})
+			// 5: depth-1 user tool_result (FOLDED)
+			insertEntry(0, schema.SessionEntry{
+				SessionID:      schema.SessionID(sid),
+				EntryIndex:     5,
+				Harness:        schema.Harness(tc.Harness),
+				EntryType:      schema.EntryTypeToolResult,
+				Role:           schema.RoleUser,
+				TimestampMs:    int64Ptr(1764000002001),
+				ToolCallID:     strPtr("call-1"),
+				ToolOutput:     strPtr("README contents"),
+				RawByteLength:  intPtr(15),
+				Depth:          1,
+				ParentIndex:    intPtr(4),
+				SourceEntryRef: "ref-0-5",
+				Provenance:     &schema.ContentProvenance{Origin: schema.ContentOriginSubmittedInput},
+			})
+			// 6: depth-0 assistant final reply (kept)
+			insertEntry(0, schema.SessionEntry{
+				SessionID:      schema.SessionID(sid),
+				EntryIndex:     6,
+				Harness:        schema.Harness(tc.Harness),
+				EntryType:      schema.EntryTypeText,
+				Role:           schema.RoleAssistant,
+				TimestampMs:    int64Ptr(1764000003000),
+				ContentPreview: strPtr("All done."),
+				RawByteLength:  intPtr(9),
+				EntryID:        strPtr("entry-6"),
+				Depth:          0,
+				SourceEntryRef: "ref-0-6",
+				Provenance:     &schema.ContentProvenance{Origin: schema.ContentOriginAgentOutput},
+			})
+
+		case tc.HeavyFoldingToolsPerReply > 0:
+			idx := 0
+			for turn := 0; turn < tc.TurnCount; turn++ {
+				if turn%2 == 0 {
+					text := fmt.Sprintf("user turn %d", turn)
+					insertEntry(0, schema.SessionEntry{
+						SessionID:      schema.SessionID(sid),
+						EntryIndex:     idx,
+						Harness:        schema.Harness(tc.Harness),
+						EntryType:      schema.EntryTypeText,
+						Role:           schema.RoleUser,
+						TimestampMs:    int64Ptr(int64(1764000000000 + idx*100)),
+						ContentPreview: strPtr(text),
+						RawByteLength:  intPtr(len(text)),
+						Depth:          0,
+						SourceEntryRef: schema.SourceEntryRef(fmt.Sprintf("ref-0-%d", idx)),
+						Provenance:     &schema.ContentProvenance{Origin: schema.ContentOriginSubmittedInput},
+					})
+					idx++
+					continue
+				}
+				parentIdx := idx
+				text := fmt.Sprintf("assistant turn %d", turn)
+				insertEntry(0, schema.SessionEntry{
+					SessionID:      schema.SessionID(sid),
+					EntryIndex:     idx,
+					Harness:        schema.Harness(tc.Harness),
+					EntryType:      schema.EntryTypeText,
+					Role:           schema.RoleAssistant,
+					TimestampMs:    int64Ptr(int64(1764000000000 + idx*100)),
+					ContentPreview: strPtr(text),
+					HasToolUse:     true,
+					RawByteLength:  intPtr(len(text)),
+					Depth:          0,
+					SourceEntryRef: schema.SourceEntryRef(fmt.Sprintf("ref-0-%d", idx)),
+					Provenance:     &schema.ContentProvenance{Origin: schema.ContentOriginAgentOutput},
+				})
+				idx++
+				for k := 0; k < tc.HeavyFoldingToolsPerReply; k++ {
+					callID := fmt.Sprintf("call-%d-%d", turn, k)
+					insertEntry(0, schema.SessionEntry{
+						SessionID:      schema.SessionID(sid),
+						EntryIndex:     idx,
+						Harness:        schema.Harness(tc.Harness),
+						EntryType:      schema.EntryTypeToolUse,
+						Role:           schema.RoleAssistant,
+						TimestampMs:    int64Ptr(int64(1764000000000 + idx*100)),
+						HasToolUse:     true,
+						ToolKind:       kindPtr(schema.ToolCallKindRead),
+						ToolNamesCSV:   strPtr("Read"),
+						ToolCallID:     strPtr(callID),
+						ToolInput:      strPtr(`{"file_path":"a.go"}`),
+						RawByteLength:  intPtr(20),
+						Depth:          1,
+						ParentIndex:    intPtr(parentIdx),
+						SourceEntryRef: schema.SourceEntryRef(fmt.Sprintf("ref-0-%d", idx)),
+						Provenance:     &schema.ContentProvenance{Origin: schema.ContentOriginAgentOutput},
+					})
+					idx++
+					wrapperIdx := idx
+					insertEntry(0, schema.SessionEntry{
+						SessionID:      schema.SessionID(sid),
+						EntryIndex:     idx,
+						Harness:        schema.Harness(tc.Harness),
+						EntryType:      schema.EntryTypeText,
+						Role:           schema.RoleUser,
+						TimestampMs:    int64Ptr(int64(1764000000000 + idx*100)),
+						ContentPreview: strPtr(""),
+						RawByteLength:  intPtr(2),
+						Depth:          0,
+						SourceEntryRef: schema.SourceEntryRef(fmt.Sprintf("ref-0-%d", idx)),
+						Provenance:     &schema.ContentProvenance{Origin: schema.ContentOriginSubmittedInput},
+					})
+					idx++
+					insertEntry(0, schema.SessionEntry{
+						SessionID:      schema.SessionID(sid),
+						EntryIndex:     idx,
+						Harness:        schema.Harness(tc.Harness),
+						EntryType:      schema.EntryTypeToolResult,
+						Role:           schema.RoleUser,
+						TimestampMs:    int64Ptr(int64(1764000000000 + idx*100)),
+						ToolCallID:     strPtr(callID),
+						ToolOutput:     strPtr("ok"),
+						RawByteLength:  intPtr(2),
+						Depth:          1,
+						ParentIndex:    intPtr(wrapperIdx),
+						SourceEntryRef: schema.SourceEntryRef(fmt.Sprintf("ref-0-%d", idx)),
+						Provenance:     &schema.ContentProvenance{Origin: schema.ContentOriginSubmittedInput},
+					})
+					idx++
+				}
+			}
+
+		default:
+			insertPart(0, tc.TurnCount)
+		}
 	} else {
 		for i := 0; i < tc.TurnCount; i++ {
-			role := "user"
+			role := schema.RoleUser
 			if i%2 == 1 {
-				role = "assistant"
+				role = schema.RoleAssistant
 			}
 			text := fmt.Sprintf("v1-turn-%d content body", i)
 			exec(`INSERT INTO session_entries(session_id, entry_index, provider, entry_type, role, timestamp_ms, content_preview, has_tool_use, has_thinking, is_error, raw_byte_length, depth)
 VALUES(?, ?, ?, 'text', ?, ?, ?, 0, 0, 0, ?, 0)`,
-				string(sid), i, tc.Harness, role, int64(1764000000000+i*1000), text, len(text))
+				string(sid), i, tc.Harness, string(role), int64(1764000000000+i*1000), text, len(text))
 			sum := sha256.Sum256([]byte(text))
 			h := hex.EncodeToString(sum[:])
 			exec(`INSERT INTO session_entry_full_content(session_id, entry_index, full_byte_length, full_sha256, preview_byte_length, preview_sha256, preview_is_full, chunk_count, captured_at_ms)
@@ -284,4 +707,37 @@ VALUES(?, ?, ?, 'host-1', ?, 'claude-opus-4-6', ?, ?, 1764000060000, '/tmp/child
 		exec(`INSERT INTO session_captured_stats(session_id, turn_count, conversation_turn_count, tool_call_count, tokens_in, tokens_out, duration_ms, source, updated_at_ms)
 VALUES(?, 4, 4, 0, 10, 10, 30000, 'derived', 1764000060000)`, childID)
 	}
+	return seededMain
+}
+
+func seedCorruptDigestSession(t *testing.T, dbPath string, sid ingest.SessionID, harness string) {
+	t.Helper()
+	conn, err := sqlite.OpenConn(dbPath, sqlite.OpenReadWrite)
+	if err != nil {
+		t.Fatalf("open sqlite conn: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if err := sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: args}); err != nil {
+			t.Fatalf("sql %q failed: %v", q, err)
+		}
+	}
+	exec(`BEGIN`)
+	defer exec(`COMMIT`)
+	projHash := strings.Repeat("a", 64)
+	genID := "gen-corrupt-001"
+	badDigest := strings.Repeat("9", 64)
+	exec(`INSERT INTO sessions(session_id, project_hash, opaque_host_id, model_harness, model_id, start_ms, end_ms, ingested_ms, source_path, source_format, active_generation_id, session_entries_hash, indexed_at)
+VALUES(?, ?, 'host-1', ?, 'claude-opus-4-6', 1764000000000, 1764000060000, 1764000060000, '/tmp/corrupt.jsonl', 'jsonl', ?, ?, 1764000060000)`,
+		string(sid), projHash, harness, genID, strings.Repeat("c", 64))
+	exec(`INSERT INTO session_generations(session_id, generation_id, schema_version, harness, model, version, ts_start, ts_end, source_format, project_hash, project_name, host_slug, content_hash, metadata_hash, redaction_applied, diagnostics_partial, completeness, source_evidence_digest, index_format_version, candidate_digest, installed_at_ms)
+VALUES(?, ?, 2, ?, 'claude-opus-4-6', '1.0', 1764000000000, 1764000060000, 'jsonl', ?, 'peasant', 'local--repo', ?, ?, 1, 0, 'complete', ?, 2, ?, 1764000060000)`,
+		string(sid), genID, harness, projHash, strings.Repeat("c", 64), strings.Repeat("d", 64), strings.Repeat("e", 64), strings.Repeat("f", 64))
+	exec(`INSERT INTO session_projection_sections(session_id, generation_id, partition_id, earlier_state) VALUES(?, ?, 0, NULL)`, string(sid), genID)
+	exec(`INSERT INTO session_entry_bodies(body_id, session_id, body_digest, entry_index, harness, entry_type, role, timestamp_ms, content_preview, has_tool_use, has_thinking, is_error, raw_byte_length, depth, source_entry_ref)
+VALUES((SELECT COALESCE(MAX(body_id), 1000000000) + 1 FROM session_entry_bodies), ?, ?, 0, ?, 'text', 'user', 1764000000000, 'corrupt text', 0, 0, 0, 12, 0, 'ref-0-0')`,
+		string(sid), badDigest, harness)
+	exec(`INSERT INTO session_generation_entries(session_id, generation_id, partition_id, entry_index, source_entry_ref, body_digest)
+VALUES(?, ?, 0, 0, 'ref-0-0', ?)`, string(sid), genID, badDigest)
 }

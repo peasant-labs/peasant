@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
+	"math"
 	"strings"
 	"time"
 
+	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
@@ -16,6 +17,11 @@ import (
 
 // ErrSessionNotFound reports that no stored session exists for the requested ID.
 var ErrSessionNotFound = errors.New("session not found")
+
+// ErrInvalidPage reports that a requested pagination page is out of valid bounds.
+var ErrInvalidPage = errors.New("invalid page")
+
+const maxSafeJSONInt = 9007199254740991
 
 // PartitionCutRow describes one folded turn's structural metadata and zero-blob
 // byte length inside a served partition.
@@ -102,17 +108,109 @@ func readSessionRepresentationOnConn(conn *sqlite.Conn, id schema.SessionID) (re
 	return "v1:" + contentHash, rev, nil
 }
 
-func readRevisionOnConn(conn *sqlite.Conn) (string, error) {
-	var rev int64
-	if err := sqlitex.ExecuteTransient(conn, `SELECT revision FROM store_state WHERE id = 1`, &sqlitex.ExecOptions{
+// ResolveRelationshipNavigation maps durable session relationships to additive
+// read-only local navigation entries. It performs one batched lookup for all
+// linkable targets, fails closed on any target state outside the closed set,
+// and validates every emitted entry. Both Store.ReadSessionDetailHeader and
+// api.resolveRelationshipNavigation share this single implementation.
+func ResolveRelationshipNavigation(
+	relationships []schema.SessionRelationship,
+	lookup func(ids []string) (map[string]bool, error),
+) ([]schema.SessionRelationshipNavigation, error) {
+	linkable := make([]schema.SessionRelationship, 0, len(relationships))
+	for _, relationship := range relationships {
+		if knownRelationshipTarget(relationship.TargetState) && relationship.TargetLocalID != nil {
+			linkable = append(linkable, relationship)
+		}
+	}
+	found := make(map[string]bool, len(linkable))
+	if len(linkable) > 0 {
+		ids := make([]string, 0, len(linkable))
+		for _, relationship := range linkable {
+			ids = append(ids, string(*relationship.TargetLocalID))
+		}
+		resolved, err := lookup(ids)
+		if err != nil {
+			return nil, fmt.Errorf("resolve stored navigation targets for %d relationship(s): %w; relationship links are unavailable and no navigation was emitted",
+				len(linkable), err)
+		}
+		for id, present := range resolved {
+			if present {
+				found[id] = true
+			}
+		}
+	}
+
+	nav := make([]schema.SessionRelationshipNavigation, 0, len(relationships))
+	for _, relationship := range relationships {
+		entry := schema.SessionRelationshipNavigation{Kind: relationship.Kind}
+		switch {
+		case knownRelationshipTarget(relationship.TargetState):
+			if relationship.TargetLocalID != nil && found[string(*relationship.TargetLocalID)] {
+				localID := *relationship.TargetLocalID
+				entry.Status = schema.RelationshipNavigationResolved
+				entry.LocalID = &localID
+			} else {
+				entry.Status = schema.RelationshipNavigationKnownUnavailable
+			}
+		case relationship.TargetState == schema.RelationshipTargetConflictingCurrentNativeEvidence:
+			entry.Status = schema.RelationshipNavigationConflicting
+		case relationship.TargetState == schema.RelationshipTargetUnknown:
+			entry.Status = schema.RelationshipNavigationUnknown
+		case relationship.TargetState == schema.RelationshipTargetExplicitNone:
+			// explicit_none names no linkable target; nothing to navigate to.
+			continue
+		default:
+			return nil, fmt.Errorf("relationship %s carries target state %q outside the closed set; no navigation was emitted; repair the stored generation before reading its links",
+				relationship.Kind, relationship.TargetState)
+		}
+		if err := entry.Validate(); err != nil {
+			return nil, fmt.Errorf("emit navigation for %s relationship: %w; the link was withheld rather than routed to the wrong session",
+				relationship.Kind, err)
+		}
+		nav = append(nav, entry)
+	}
+	if len(nav) == 0 {
+		return nil, nil
+	}
+	return nav, nil
+}
+
+func knownRelationshipTarget(state schema.RelationshipTargetState) bool {
+	return state == schema.RelationshipTargetKnown || state == schema.RelationshipTargetKnownRetained
+}
+
+func lookupExistingSessionIDsOnConn(conn *sqlite.Conn, ids []string) (map[string]bool, error) {
+	found := make(map[string]bool, len(ids))
+	if len(ids) == 0 {
+		return found, nil
+	}
+	unique := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	placeholders := make([]string, len(unique))
+	args := make([]any, len(unique))
+	for i, id := range unique {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	query := `SELECT session_id FROM sessions WHERE session_id IN (` + strings.Join(placeholders, ", ") + `)`
+	if err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
+		Args: args,
 		ResultFunc: func(stmt *sqlite.Stmt) error {
-			rev = stmt.ColumnInt64(0)
+			found[stmt.ColumnText(0)] = true
 			return nil
 		},
 	}); err != nil {
-		return "", fmt.Errorf("store: read store revision: %w", err)
+		return nil, fmt.Errorf("store: lookup stored relationship targets: %w", err)
 	}
-	return strconv.FormatInt(rev, 10), nil
+	return found, nil
 }
 
 // ReadSessionDetailHeader builds a metadata-only SessionDetailHeaderPayload
@@ -235,10 +333,12 @@ func (s *Store) ReadSessionDetailHeader(ctx context.Context, id ingest.SessionID
 		return nil, fmt.Errorf("store: count child sessions for %s: %w", id, err)
 	}
 
-	// Resolve stored-target relationship navigation directly on conn.
-	nav, err := resolveHeaderRelationshipNavigationOnConn(conn, header.Relationships)
+	// Resolve stored-target relationship navigation via the single shared resolver (batched, fail-closed).
+	nav, err := ResolveRelationshipNavigation(header.Relationships, func(ids []string) (map[string]bool, error) {
+		return lookupExistingSessionIDsOnConn(conn, ids)
+	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("store: resolve header relationship navigation for %s: %w", id, err)
 	}
 
 	payload := &schema.SessionDetailHeaderPayload{
@@ -251,75 +351,31 @@ func (s *Store) ReadSessionDetailHeader(ctx context.Context, id ingest.SessionID
 		payload.Title = *detailRow.Title
 	}
 
-	// Teammate identity lookup (indexed, zero blob reads).
-	teammates, err := s.ClaudeTeammates(ctx, []string{string(id)})
-	if err == nil {
-		if tm, ok := teammates[string(id)]; ok {
-			payload.Teammate = &tm
-		}
+	// Teammate identity lookup on the same connection (never takes a second pooled conn).
+	teammates, err := claudeTeammatesOnConn(conn, []string{string(id)})
+	if err != nil {
+		return nil, fmt.Errorf("store: read header teammate identity for %s: %w", id, err)
+	}
+	if tm, ok := teammates[string(id)]; ok {
+		payload.Teammate = &tm
 	}
 
 	return payload, nil
-}
-
-func resolveHeaderRelationshipNavigationOnConn(conn *sqlite.Conn, relationships []schema.SessionRelationship) ([]schema.SessionRelationshipNavigation, error) {
-	if len(relationships) == 0 {
-		return nil, nil
-	}
-	nav := make([]schema.SessionRelationshipNavigation, 0, len(relationships))
-	for _, rel := range relationships {
-		entry := schema.SessionRelationshipNavigation{Kind: rel.Kind}
-		switch rel.TargetState {
-		case schema.RelationshipTargetKnown, schema.RelationshipTargetKnownRetained:
-			found := false
-			if rel.TargetLocalID != nil {
-				if err := sqlitex.ExecuteTransient(conn, `SELECT 1 FROM sessions WHERE session_id = ?`, &sqlitex.ExecOptions{
-					Args: []any{string(*rel.TargetLocalID)},
-					ResultFunc: func(stmt *sqlite.Stmt) error {
-						found = true
-						return nil
-					},
-				}); err != nil {
-					return nil, fmt.Errorf("store: resolve relationship target %s: %w", *rel.TargetLocalID, err)
-				}
-			}
-			if found && rel.TargetLocalID != nil {
-				target := *rel.TargetLocalID
-				entry.Status = schema.RelationshipNavigationResolved
-				entry.LocalID = &target
-			} else {
-				entry.Status = schema.RelationshipNavigationKnownUnavailable
-			}
-		case schema.RelationshipTargetConflictingCurrentNativeEvidence:
-			entry.Status = schema.RelationshipNavigationConflicting
-		case schema.RelationshipTargetUnknown:
-			entry.Status = schema.RelationshipNavigationUnknown
-		case schema.RelationshipTargetExplicitNone:
-			continue
-		default:
-			continue
-		}
-		nav = append(nav, entry)
-	}
-	if len(nav) == 0 {
-		return nil, nil
-	}
-	return nav, nil
 }
 
 // ListChildSessionsPage returns one bounded page of child (subagent) session
 // summaries for a stored parent session, ordered by start time ascending then
 // session ID ascending.
 func (s *Store) ListChildSessionsPage(ctx context.Context, parentID ingest.SessionID, page, perPage int) (schema.ChildSessionPage, error) {
-	if page < 1 {
-		return schema.ChildSessionPage{}, fmt.Errorf("store: list child sessions for %s: page %d must be >= 1", parentID, page)
-	}
 	if perPage == 0 {
 		perPage = int(schema.PageSize25)
 	}
 	ps := schema.PageSize(perPage)
 	if !ps.IsValid() {
 		return schema.ChildSessionPage{}, fmt.Errorf("store: list child sessions for %s: perPage %d is outside {25, 50, 100}", parentID, perPage)
+	}
+	if page < 1 || page > maxSafeJSONInt || page-1 > math.MaxInt/perPage {
+		return schema.ChildSessionPage{}, fmt.Errorf("store: list child sessions for %s: page %d is outside valid bounds: %w", parentID, page, ErrInvalidPage)
 	}
 
 	conn, err := s.pool.Take(ctx)
@@ -395,36 +451,50 @@ LIMIT ? OFFSET ?`
 	return result, nil
 }
 
-type rawStructuralEntry struct {
-	partitionID    int
-	entryIndex     int
-	role           schema.Role
-	entryType      schema.EntryType
-	depth          int
-	parentIndex    *int
-	timestampMs    int64
-	hasProse       bool
-	hasToolUse     bool
-	toolKind       schema.ToolCallKind
-	toolNamesCSV   string
-	hasThinking    bool
-	isError        bool
-	partType       string
-	provOrigin     string
-	entryID        string
-	byteLength     int
-	resumeBoundary bool
+type structuralEntryRow struct {
+	partitionID int
+	entry       schema.SessionEntry
+	byteLength  int
+}
+
+type foldedStructuralTurn struct {
+	partitionID     int
+	position        int
+	firstEntryIndex int
+	lastEntryIndex  int
+	entryCount      int
+	byteLength      int
+	displayNumber   string
+	resumeBoundary  schema.EarlierHistoryState
+	turn            ingest.Turn
+	entry           schema.SessionEntry
+}
+
+// loadImageFactsForFold reads attachment metadata before taking a pooled
+// connection so structural folds match segmentProducer.foldEntries without
+// holding two connections concurrently.
+func (s *Store) loadImageFactsForFold(ctx context.Context, id ingest.SessionID) (map[string]ingest.ImageFacts, error) {
+	if s.attachments == nil {
+		return nil, nil
+	}
+	return s.ImageFacts(ctx, id)
 }
 
 // ReadFirstPageTurnOutlines returns bounded page-1 structural turn outlines
-// using SQLite LIMIT queries over structural metadata columns only (zero
-// immutable content blob reads).
+// using keyset pagination over structural metadata columns only (zero immutable
+// content blob reads), folded through the same ingest.EntriesToTurnsWithImages
+// rule used by full transcript projection.
 func (s *Store) ReadFirstPageTurnOutlines(ctx context.Context, id ingest.SessionID, limit int) (schema.TranscriptPageOutline, error) {
 	if limit == 0 {
 		limit = schema.TranscriptOutlineLimitDefault
 	}
 	if limit < schema.TranscriptOutlineLimitMinimum || limit > schema.TranscriptOutlineLimitMaximum {
 		return schema.TranscriptPageOutline{}, fmt.Errorf("store: outline limit %d is outside %d..%d", limit, schema.TranscriptOutlineLimitMinimum, schema.TranscriptOutlineLimitMaximum)
+	}
+
+	facts, err := s.loadImageFactsForFold(ctx, id)
+	if err != nil {
+		return schema.TranscriptPageOutline{}, err
 	}
 
 	conn, err := s.pool.Take(ctx)
@@ -477,43 +547,48 @@ func (s *Store) ReadFirstPageTurnOutlines(ctx context.Context, id ingest.Session
 		}
 	}
 
-	// Bounded SQLite prefix fetch: fetch at most (limit+1)*4 raw entries per partition
-	// so folding depth-1 tool entries never scans a 100,000-row table.
-	entryLimit := (limit + 1) * 4
+	batchSize := max((limit+1)*4, 128)
 	rows := make([]schema.TurnOutlineRow, 0, limit)
 	hasMore := false
 	taskNum, subNum := 0, 0
-	resumeMarked := false
 
 	for _, partID := range partitionOrder {
 		if len(rows) >= limit && hasMore {
 			break
 		}
-		rawEntries, moreInPart, qErr := readStructuralEntriesPrefixOnConn(conn, schema.SessionID(id), activeGen, harmonized, partID, entryLimit)
-		if qErr != nil {
-			return schema.TranscriptPageOutline{}, qErr
-		}
-		folded := foldStructuralOutlineRows(rawEntries, stubsByParent)
-		for i := range folded {
-			if hasMigratedPrefix && partID == 0 && !resumeMarked {
-				folded[i].ResumeBoundary = true
-				resumeMarked = true
+		// Keyset pagination per partition until we have enough finalized folded
+		// turns (limit+2 across partitions so the trailing depth-0 entry's
+		// children are guaranteed present) or the partition ends.
+		var raw []structuralEntryRow
+		afterEntryIndex := -1
+		var folded []foldedStructuralTurn
+		moreInPart := true
+		for moreInPart {
+			batch, more, qErr := readStructuralEntriesBatchOnConn(conn, schema.SessionID(id), activeGen, harmonized, partID, afterEntryIndex, batchSize)
+			if qErr != nil {
+				return schema.TranscriptPageOutline{}, qErr
 			}
+			moreInPart = more
+			if len(batch) == 0 {
+				break
+			}
+			raw = append(raw, batch...)
+			afterEntryIndex = batch[len(batch)-1].entry.EntryIndex
+
+			// Snapshot numbering state while probing whether we have enough folded rows.
+			probeTask, probeSub := taskNum, subNum
+			folded = foldStructuralPartition(raw, facts, hasMigratedPrefix && partID == 0, &probeTask, &probeSub, len(rows))
+			if len(rows)+len(folded) >= limit+2 {
+				break
+			}
+		}
+		folded = foldStructuralPartition(raw, facts, hasMigratedPrefix && partID == 0, &taskNum, &subNum, len(rows))
+		for i := range folded {
 			if len(rows) == limit {
 				hasMore = true
 				break
 			}
-			pos := len(rows)
-			folded[i].Position = pos
-			startsTask := folded[i].Role == schema.RoleUser && folded[i].Depth == 0 && folded[i].HasProse
-			if pos == 0 || startsTask {
-				taskNum++
-				subNum = 0
-			} else {
-				subNum++
-			}
-			folded[i].DisplayNumber = formatStructuralDisplayNumber(taskNum, subNum)
-			rows = append(rows, folded[i])
+			rows = append(rows, foldedTurnToOutlineRow(folded[i], stubsByParent))
 		}
 		if moreInPart && len(rows) == limit {
 			hasMore = true
@@ -533,6 +608,11 @@ func (s *Store) ReadFirstPageTurnOutlines(ctx context.Context, id ingest.Session
 // byte lengths for every served partition of a session. Zero content blobs are
 // opened on disk or in chunk tables.
 func (s *Store) ReadPartitionCutMetadata(ctx context.Context, id ingest.SessionID) (PartitionCutMetadata, error) {
+	facts, err := s.loadImageFactsForFold(ctx, id)
+	if err != nil {
+		return PartitionCutMetadata{}, err
+	}
+
 	conn, err := s.pool.Take(ctx)
 	if err != nil {
 		return PartitionCutMetadata{}, fmt.Errorf("store: read partition cut metadata take connection: %w", err)
@@ -579,53 +659,63 @@ func (s *Store) ReadPartitionCutMetadata(ctx context.Context, id ingest.SessionI
 			return PartitionCutMetadata{}, secErr
 		}
 		// Build ONE main timeline: uncertain_migrated prefix + partition 0.
-		mainEntries := make([]rawStructuralEntry, 0)
 		hasMigrated := len(migratedIDs) > 0
-		for _, pid := range migratedIDs {
-			partEntries, err := readAllStructuralCutEntriesOnConn(conn, schema.SessionID(id), activeGen, true, pid)
+		partitionOrder := append(append([]int(nil), migratedIDs...), 0)
+		taskNum, subNum := 0, 0
+		mainRows := make([]PartitionCutRow, 0)
+		for _, pid := range partitionOrder {
+			partEntries, err := readAllStructuralEntriesOnConn(conn, schema.SessionID(id), activeGen, true, pid)
 			if err != nil {
 				return PartitionCutMetadata{}, err
 			}
-			mainEntries = append(mainEntries, partEntries...)
+			folded := foldStructuralPartition(partEntries, facts, hasMigrated && pid == 0, &taskNum, &subNum, len(mainRows))
+			for _, f := range folded {
+				mainRows = append(mainRows, foldedTurnToCutRow(f))
+			}
 		}
-		part0Entries, err := readAllStructuralCutEntriesOnConn(conn, schema.SessionID(id), activeGen, true, 0)
-		if err != nil {
-			return PartitionCutMetadata{}, err
-		}
-		if hasMigrated && len(part0Entries) > 0 {
-			part0Entries[0].resumeBoundary = true
-		}
-		mainEntries = append(mainEntries, part0Entries...)
-		meta.MainRows = foldStructuralCutRows(mainEntries)
+		meta.MainRows = mainRows
 
 		// Build on-demand history sections for uncertain_unresolved (OpenCode forks).
 		for idx, sec := range unresolvedSections {
-			histEntries, err := readAllStructuralCutEntriesOnConn(conn, schema.SessionID(id), activeGen, true, sec.partitionID)
+			histEntries, err := readAllStructuralEntriesOnConn(conn, schema.SessionID(id), activeGen, true, sec.partitionID)
 			if err != nil {
 				return PartitionCutMetadata{}, err
+			}
+			histTask, histSub := 0, 0
+			folded := foldStructuralPartition(histEntries, facts, false, &histTask, &histSub, 0)
+			histRows := make([]PartitionCutRow, len(folded))
+			for i, f := range folded {
+				histRows[i] = foldedTurnToCutRow(f)
 			}
 			meta.History = append(meta.History, PartitionHistoryMeta{
 				SectionIndex: idx,
 				PartitionID:  sec.partitionID,
 				State:        sec.state,
-				Rows:         foldStructuralCutRows(histEntries),
+				Rows:         histRows,
 			})
 		}
 		return meta, nil
 	}
 
 	// Legacy V1 session: partition 0 only from session_entries LEFT JOIN session_entry_full_content.
-	v1Entries, err := readAllStructuralCutEntriesOnConn(conn, schema.SessionID(id), "", false, 0)
+	v1Entries, err := readAllStructuralEntriesOnConn(conn, schema.SessionID(id), "", false, 0)
 	if err != nil {
 		return PartitionCutMetadata{}, err
 	}
-	meta.MainRows = foldStructuralCutRows(v1Entries)
+	taskNum, subNum := 0, 0
+	folded := foldStructuralPartition(v1Entries, facts, false, &taskNum, &subNum, 0)
+	mainRows := make([]PartitionCutRow, len(folded))
+	for i, f := range folded {
+		mainRows[i] = foldedTurnToCutRow(f)
+	}
+	meta.MainRows = mainRows
 	return meta, nil
 }
 
 // ReadSessionPartitionEntries hydrates only the stored entries in
-// [fromEntryIndex, toEntryIndex] for the given partition, opening content blobs
-// strictly for those entries.
+// [fromEntryIndex, toEntryIndex] for the given partition, verifying harmonized
+// bodies through readHarmonizedContentOnConn / verifySnapshotBody and opening
+// content blobs strictly for those entries.
 func (s *Store) ReadSessionPartitionEntries(ctx context.Context, id ingest.SessionID, partitionID, fromEntryIndex, toEntryIndex int) ([]schema.SessionEntry, error) {
 	conn, err := s.pool.Take(ctx)
 	if err != nil {
@@ -633,42 +723,89 @@ func (s *Store) ReadSessionPartitionEntries(ctx context.Context, id ingest.Sessi
 	}
 	defer s.pool.Put(conn)
 
+	// Fail closed with ErrSessionNotFound when the session does not exist.
+	if _, _, err := readSessionRepresentationOnConn(conn, schema.SessionID(id)); err != nil {
+		return nil, err
+	}
+
 	activeGen, harmonized, err := harmonizedActiveOnConn(conn, schema.SessionID(id))
 	if err != nil {
 		return nil, err
 	}
 	if harmonized {
-		var entries []schema.SessionEntry
-		query := `SELECT ` + sqlSelectBodyColumnsJoined + `
-FROM session_entry_bodies b
-JOIN session_generation_entries m
-  ON m.session_id = b.session_id AND m.body_digest = b.body_digest
+		rowsID, err := rowsGenerationIDOnConn(conn, schema.SessionID(id), activeGen)
+		if err != nil {
+			return nil, fmt.Errorf("store: resolve generation rows id for %s: %w", id, err)
+		}
+		type mappedBody struct {
+			row               EntryRecord
+			contentByteLength int64
+			hasContentRecord  bool
+		}
+		var bodies []mappedBody
+		query := `SELECT
+    b.body_id, b.session_id, b.body_digest, b.entry_index, b.harness, b.entry_type, b.role,
+    b.timestamp_ms, b.content_preview, b.tokens_in, b.tokens_out,
+    b.has_tool_use, b.tool_kind, b.tool_names_csv,
+    b.has_thinking, b.is_error, b.stop_reason, b.raw_byte_length,
+    b.tool_call_id, b.entry_id, b.parent_entry_id, b.depth, b.parent_index,
+    b.tool_input, b.tool_output,
+    b.model_id, b.tokens_reasoning, b.cache_read, b.cache_write,
+    b.extra, b.extra_verbatim, b.part_type, b.source_entry_ref,
+    b.prov_origin, b.prov_actor, b.prov_delivery, b.prov_ownership,
+    b.prov_evidence, b.prov_input_modality, b.prov_submission_ref,
+    c.byte_length
+FROM session_generation_entries m
+JOIN session_entry_bodies b
+  ON b.session_id = m.session_id AND b.body_digest = m.body_digest
+LEFT JOIN session_generation_content gc
+  ON gc.session_id = m.session_id AND gc.generation_id = m.generation_id AND gc.source_entry_ref = m.source_entry_ref
+LEFT JOIN session_content c
+  ON c.session_id = gc.session_id AND c.digest = gc.digest
 WHERE m.session_id = ? AND m.generation_id = ? AND m.partition_id = ?
   AND m.entry_index >= ? AND m.entry_index <= ?
 ORDER BY m.entry_index`
 		if err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
-			Args: []any{string(id), activeGen, partitionID, fromEntryIndex, toEntryIndex},
+			Args: []any{string(id), rowsID, partitionID, fromEntryIndex, toEntryIndex},
 			ResultFunc: func(stmt *sqlite.Stmt) error {
-				row := scanEntryRecord(stmt)
-				entry := entryFromRow(row)
-				entries = append(entries, entry)
+				row, scanErr := scanBodyRow(stmt, 0)
+				if scanErr != nil {
+					return scanErr
+				}
+				mb := mappedBody{row: row}
+				if stmt.ColumnType(40) != sqlite.TypeNull {
+					mb.hasContentRecord = true
+					mb.contentByteLength = stmt.ColumnInt64(40)
+				}
+				bodies = append(bodies, mb)
 				return nil
 			},
 		}); err != nil {
 			return nil, fmt.Errorf("store: read harmonized partition %d entries [%d..%d] for %s: %w", partitionID, fromEntryIndex, toEntryIndex, id, err)
 		}
-		// Hydrate full content from session_content_chunks when present for this slice only.
-		for i := range entries {
-			if entries[i].SourceEntryRef == "" {
-				continue
+
+		entries := make([]schema.SessionEntry, 0, len(bodies))
+		for _, mb := range bodies {
+			entry := entryFromRow(mb.row)
+			if entry.SourceEntryRef != "" {
+				expectedLen := int64(len(harmonizedContentField(entry)))
+				if mb.hasContentRecord {
+					expectedLen = mb.contentByteLength
+				}
+				if _, err := readHarmonizedContentOnConn(conn, schema.SessionID(id), activeGen, indexformat.ContentRecord{
+					Ref:        entry.SourceEntryRef,
+					Digest:     mb.row.BodyDigest,
+					ByteLength: expectedLen,
+				}); err != nil {
+					return nil, err
+				}
+				s.blobReads.Add(1)
+			} else {
+				if err := verifySnapshotBody(mb.row); err != nil {
+					return nil, err
+				}
 			}
-			hydrated, ok, hErr := s.readHarmonizedBlobForRefOnConn(conn, schema.SessionID(id), activeGen, entries[i].SourceEntryRef)
-			if hErr != nil {
-				return nil, hErr
-			}
-			if ok {
-				entries[i].ContentPreview = &hydrated
-			}
+			entries = append(entries, entry)
 		}
 		return entries, nil
 	}
@@ -702,42 +839,6 @@ ORDER BY m.entry_index`
 	return entries, nil
 }
 
-func (s *Store) readHarmonizedBlobForRefOnConn(conn *sqlite.Conn, sessionID schema.SessionID, generationID string, ref schema.SourceEntryRef) (string, bool, error) {
-	var digest string
-	if err := sqlitex.ExecuteTransient(conn, `SELECT digest FROM session_generation_content WHERE session_id = ? AND generation_id = ? AND source_entry_ref = ?`, &sqlitex.ExecOptions{
-		Args: []any{string(sessionID), generationID, string(ref)},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			digest = stmt.ColumnText(0)
-			return nil
-		},
-	}); err != nil {
-		return "", false, fmt.Errorf("store: lookup content digest for %s ref %s: %w", sessionID, ref, err)
-	}
-	if digest == "" {
-		return "", false, nil
-	}
-	var buf strings.Builder
-	var readAny bool
-	if err := sqlitex.ExecuteTransient(conn, `SELECT data FROM session_content_chunks WHERE session_id = ? AND digest = ? ORDER BY chunk_index`, &sqlitex.ExecOptions{
-		Args: []any{string(sessionID), digest},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			readAny = true
-			n := stmt.ColumnLen(0)
-			chunk := make([]byte, n)
-			stmt.ColumnBytes(0, chunk)
-			buf.Write(chunk)
-			return nil
-		},
-	}); err != nil {
-		return "", false, fmt.Errorf("store: read content chunks for %s digest %s: %w", sessionID, digest, err)
-	}
-	if !readAny {
-		return "", false, nil
-	}
-	s.blobReads.Add(1)
-	return buf.String(), true, nil
-}
-
 type unresolvedSectionSpec struct {
 	partitionID int
 	state       schema.EarlierHistoryState
@@ -766,70 +867,102 @@ func readProgressivePartitionsOnConn(conn *sqlite.Conn, sessionID schema.Session
 	return migratedIDs, unresolved, nil
 }
 
-func readStructuralEntriesPrefixOnConn(conn *sqlite.Conn, sessionID schema.SessionID, generationID string, harmonized bool, partitionID int, entryLimit int) ([]rawStructuralEntry, bool, error) {
+const sqlStructuralHarmonizedCols = `
+    m.entry_index, b.harness, b.entry_type, b.role, b.timestamp_ms, b.content_preview,
+    b.has_tool_use, b.tool_kind, b.tool_names_csv, b.has_thinking, b.is_error,
+    b.raw_byte_length, b.tool_call_id, b.entry_id, b.depth, b.parent_index,
+    b.extra, b.part_type, b.source_entry_ref,
+    b.prov_origin, b.prov_actor, b.prov_delivery, b.prov_ownership,
+    b.prov_evidence, b.prov_input_modality, b.prov_submission_ref,
+    COALESCE(c.byte_length, b.raw_byte_length, length(COALESCE(b.content_preview, '')), 0)`
+
+const sqlStructuralV1Cols = `
+    e.entry_index, e.provider, e.entry_type, e.role, e.timestamp_ms, e.content_preview,
+    e.has_tool_use, e.tool_kind, e.tool_names_csv, e.has_thinking, e.is_error,
+    e.raw_byte_length, e.tool_call_id, e.entry_id, e.depth, e.parent_index,
+    e.extra, e.part_type, '',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+    COALESCE(f.full_byte_length, e.raw_byte_length, length(COALESCE(e.content_preview, '')), 0)`
+
+func scanStructuralEntryRow(stmt *sqlite.Stmt, sessionID schema.SessionID, partitionID int) structuralEntryRow {
+	e := schema.SessionEntry{
+		SessionID:      sessionID,
+		EntryIndex:     stmt.ColumnInt(0),
+		Harness:        schema.Harness(stmt.ColumnText(1)),
+		EntryType:      schema.EntryType(stmt.ColumnText(2)),
+		Role:           schema.Role(stmt.ColumnText(3)),
+		TimestampMs:    nullableInt64Col(stmt, 4),
+		ContentPreview: nullableText(stmt, 5),
+		HasToolUse:     stmt.ColumnInt(6) == 1,
+		ToolNamesCSV:   nullableText(stmt, 8),
+		HasThinking:    stmt.ColumnInt(9) == 1,
+		IsError:        stmt.ColumnInt(10) == 1,
+		RawByteLength:  nullableIntCol(stmt, 11),
+		ToolCallID:     nullableText(stmt, 12),
+		EntryID:        nullableText(stmt, 13),
+		Depth:          stmt.ColumnInt(14),
+		ParentIndex:    nullableIntCol(stmt, 15),
+		Extra:          nullableText(stmt, 16),
+		PartType:       nullableText(stmt, 17),
+		SourceEntryRef: schema.SourceEntryRef(stmt.ColumnText(18)),
+		Provenance:     scanProvenance(stmt, 19),
+	}
+	if stmt.ColumnType(7) != sqlite.TypeNull {
+		kind := schema.ToolCallKind(stmt.ColumnText(7))
+		e.ToolKind = &kind
+	}
+	byteLen := stmt.ColumnInt(26)
+	if byteLen < 2 {
+		byteLen = 2 // minimum JSON string quotes ""
+	}
+	return structuralEntryRow{
+		partitionID: partitionID,
+		entry:       e,
+		byteLength:  byteLen,
+	}
+}
+
+func readStructuralEntriesBatchOnConn(conn *sqlite.Conn, sessionID schema.SessionID, generationID string, harmonized bool, partitionID int, afterEntryIndex int, batchSize int) ([]structuralEntryRow, bool, error) {
 	var query string
 	var args []any
 	if harmonized {
-		query = `SELECT m.entry_index, b.role, b.entry_type, b.depth, b.parent_index,
-    COALESCE(b.timestamp_ms, 0),
-    CASE WHEN b.content_preview IS NOT NULL AND b.content_preview != '' THEN 1 ELSE 0 END,
-    b.has_tool_use, COALESCE(b.tool_kind, ''), COALESCE(b.tool_names_csv, ''),
-    b.has_thinking, b.is_error, COALESCE(b.part_type, ''), COALESCE(b.prov_origin, ''),
-    COALESCE(b.entry_id, ''), COALESCE(b.raw_byte_length, 0)
+		rowsID, err := rowsGenerationIDOnConn(conn, sessionID, generationID)
+		if err != nil {
+			return nil, false, err
+		}
+		query = `SELECT` + sqlStructuralHarmonizedCols + `
 FROM session_generation_entries m
 JOIN session_entry_bodies b
   ON b.session_id = m.session_id AND b.body_digest = m.body_digest
-WHERE m.session_id = ? AND m.generation_id = ? AND m.partition_id = ?
+LEFT JOIN session_generation_content gc
+  ON gc.session_id = m.session_id AND gc.generation_id = m.generation_id AND gc.source_entry_ref = m.source_entry_ref
+LEFT JOIN session_content c
+  ON c.session_id = gc.session_id AND c.digest = gc.digest
+WHERE m.session_id = ? AND m.generation_id = ? AND m.partition_id = ? AND m.entry_index > ?
 ORDER BY m.entry_index
 LIMIT ?`
-		args = []any{string(sessionID), generationID, partitionID, entryLimit + 1}
+		args = []any{string(sessionID), rowsID, partitionID, afterEntryIndex, batchSize + 1}
 	} else {
-		query = `SELECT entry_index, role, entry_type, depth, parent_index,
-    COALESCE(timestamp_ms, 0),
-    CASE WHEN content_preview IS NOT NULL AND content_preview != '' THEN 1 ELSE 0 END,
-    has_tool_use, COALESCE(tool_kind, ''), COALESCE(tool_names_csv, ''),
-    has_thinking, is_error, COALESCE(part_type, ''), '',
-    COALESCE(entry_id, ''), COALESCE(raw_byte_length, 0)
-FROM session_entries
-WHERE session_id = ?
-ORDER BY entry_index
+		query = `SELECT` + sqlStructuralV1Cols + `
+FROM session_entries e
+LEFT JOIN session_entry_full_content f
+  ON f.session_id = e.session_id AND f.entry_index = e.entry_index
+WHERE e.session_id = ? AND e.entry_index > ?
+ORDER BY e.entry_index
 LIMIT ?`
-		args = []any{string(sessionID), entryLimit + 1}
+		args = []any{string(sessionID), afterEntryIndex, batchSize + 1}
 	}
 
-	entries := make([]rawStructuralEntry, 0, min(entryLimit, 256))
+	entries := make([]structuralEntryRow, 0, min(batchSize, 256))
 	more := false
 	if err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
 		Args: args,
 		ResultFunc: func(stmt *sqlite.Stmt) error {
-			if len(entries) >= entryLimit {
+			if len(entries) >= batchSize {
 				more = true
 				return nil
 			}
-			var parentIdx *int
-			if stmt.ColumnType(4) != sqlite.TypeNull {
-				p := stmt.ColumnInt(4)
-				parentIdx = &p
-			}
-			entries = append(entries, rawStructuralEntry{
-				partitionID:  partitionID,
-				entryIndex:   stmt.ColumnInt(0),
-				role:         schema.Role(stmt.ColumnText(1)),
-				entryType:    schema.EntryType(stmt.ColumnText(2)),
-				depth:        stmt.ColumnInt(3),
-				parentIndex:  parentIdx,
-				timestampMs:  stmt.ColumnInt64(5),
-				hasProse:     stmt.ColumnInt(6) == 1,
-				hasToolUse:   stmt.ColumnInt(7) == 1,
-				toolKind:     schema.ToolCallKind(stmt.ColumnText(8)),
-				toolNamesCSV: stmt.ColumnText(9),
-				hasThinking:  stmt.ColumnInt(10) == 1,
-				isError:      stmt.ColumnInt(11) == 1,
-				partType:     stmt.ColumnText(12),
-				provOrigin:   stmt.ColumnText(13),
-				entryID:      stmt.ColumnText(14),
-				byteLength:   stmt.ColumnInt(15),
-			})
+			entries = append(entries, scanStructuralEntryRow(stmt, sessionID, partitionID))
 			return nil
 		},
 	}); err != nil {
@@ -838,13 +971,15 @@ LIMIT ?`
 	return entries, more, nil
 }
 
-func readAllStructuralCutEntriesOnConn(conn *sqlite.Conn, sessionID schema.SessionID, generationID string, harmonized bool, partitionID int) ([]rawStructuralEntry, error) {
+func readAllStructuralEntriesOnConn(conn *sqlite.Conn, sessionID schema.SessionID, generationID string, harmonized bool, partitionID int) ([]structuralEntryRow, error) {
 	var query string
 	var args []any
 	if harmonized {
-		query = `SELECT m.entry_index, b.role, b.entry_type, b.depth, b.parent_index,
-    CASE WHEN b.content_preview IS NOT NULL AND b.content_preview != '' THEN 1 ELSE 0 END,
-    COALESCE(c.byte_length, b.raw_byte_length, length(COALESCE(b.content_preview, '')), 0)
+		rowsID, err := rowsGenerationIDOnConn(conn, sessionID, generationID)
+		if err != nil {
+			return nil, err
+		}
+		query = `SELECT` + sqlStructuralHarmonizedCols + `
 FROM session_generation_entries m
 JOIN session_entry_bodies b
   ON b.session_id = m.session_id AND b.body_digest = m.body_digest
@@ -854,11 +989,9 @@ LEFT JOIN session_content c
   ON c.session_id = gc.session_id AND c.digest = gc.digest
 WHERE m.session_id = ? AND m.generation_id = ? AND m.partition_id = ?
 ORDER BY m.entry_index`
-		args = []any{string(sessionID), generationID, partitionID}
+		args = []any{string(sessionID), rowsID, partitionID}
 	} else {
-		query = `SELECT e.entry_index, e.role, e.entry_type, e.depth, e.parent_index,
-    CASE WHEN e.content_preview IS NOT NULL AND e.content_preview != '' THEN 1 ELSE 0 END,
-    COALESCE(f.full_byte_length, e.raw_byte_length, length(COALESCE(e.content_preview, '')), 0)
+		query = `SELECT` + sqlStructuralV1Cols + `
 FROM session_entries e
 LEFT JOIN session_entry_full_content f
   ON f.session_id = e.session_id AND f.entry_index = e.entry_index
@@ -867,29 +1000,11 @@ ORDER BY e.entry_index`
 		args = []any{string(sessionID)}
 	}
 
-	var entries []rawStructuralEntry
+	var entries []structuralEntryRow
 	if err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
 		Args: args,
 		ResultFunc: func(stmt *sqlite.Stmt) error {
-			var parentIdx *int
-			if stmt.ColumnType(4) != sqlite.TypeNull {
-				p := stmt.ColumnInt(4)
-				parentIdx = &p
-			}
-			byteLen := stmt.ColumnInt(6)
-			if byteLen < 2 {
-				byteLen = 2 // minimum JSON string quotes ""
-			}
-			entries = append(entries, rawStructuralEntry{
-				partitionID: partitionID,
-				entryIndex:  stmt.ColumnInt(0),
-				role:        schema.Role(stmt.ColumnText(1)),
-				entryType:   schema.EntryType(stmt.ColumnText(2)),
-				depth:       stmt.ColumnInt(3),
-				parentIndex: parentIdx,
-				hasProse:    stmt.ColumnInt(5) == 1,
-				byteLength:  byteLen,
-			})
+			entries = append(entries, scanStructuralEntryRow(stmt, sessionID, partitionID))
 			return nil
 		},
 	}); err != nil {
@@ -898,131 +1013,162 @@ ORDER BY e.entry_index`
 	return entries, nil
 }
 
-func isFoldedToolChild(e rawStructuralEntry) bool {
-	if e.depth == 1 && e.parentIndex != nil && (e.entryType == schema.EntryTypeToolUse || e.entryType == schema.EntryTypeToolResult) {
-		return true
+// foldStructuralPartition folds one partition's structural entries through
+// ingest.EntriesToTurnsWithImages — the exact same fold rule as full
+// transcript projection — and assigns continuous positions, display numbers,
+// entry spans, and zero-blob byte lengths.
+func foldStructuralPartition(
+	raw []structuralEntryRow,
+	facts map[string]ingest.ImageFacts,
+	markResumeBoundary bool,
+	taskNum, subNum *int,
+	basePos int,
+) []foldedStructuralTurn {
+	if len(raw) == 0 {
+		return nil
 	}
-	if e.depth == 0 && e.entryType == schema.EntryTypeToolResult {
-		return true
+	entries := make([]schema.SessionEntry, len(raw))
+	rawByEntryIndex := make(map[int]structuralEntryRow, len(raw))
+	for i, r := range raw {
+		entries[i] = r.entry
+		rawByEntryIndex[r.entry.EntryIndex] = r
 	}
-	return false
-}
 
-func foldStructuralOutlineRows(entries []rawStructuralEntry, stubsByParent map[string][]schema.TurnOutlineSubagentStub) []schema.TurnOutlineRow {
-	rows := make([]schema.TurnOutlineRow, 0, len(entries))
-	byEntryIndex := make(map[int]int, len(entries))
-	for _, e := range entries {
-		if isFoldedToolChild(e) {
-			parentPos := -1
-			if e.parentIndex != nil {
-				if idx, ok := byEntryIndex[*e.parentIndex]; ok {
-					parentPos = idx
-				}
-			} else if len(rows) > 0 {
-				parentPos = len(rows) - 1
-			}
-			if parentPos >= 0 {
-				parent := &rows[parentPos]
-				if e.hasToolUse || e.entryType == schema.EntryTypeToolUse {
-					parent.HasToolUse = true
-				}
-				if parent.ToolKind == "" && e.toolKind.IsValid() {
-					parent.ToolKind = e.toolKind
-				}
-				if e.toolNamesCSV != "" {
-					parent.ToolNames = appendUniqueCSV(parent.ToolNames, e.toolNamesCSV)
-				}
-				if e.isError {
-					parent.IsError = true
-				}
-				continue
-			}
-		}
-		recIdx := e.entryIndex
-		row := schema.TurnOutlineRow{
-			RecordedIndexState: schema.TranscriptRecordedIndexPresent,
-			RecordedIndex:      &recIdx,
-			Role:               e.role,
-			EntryType:          e.entryType,
-			Depth:              e.depth,
-			ParentIndex:        e.parentIndex,
-			TimestampMs:        e.timestampMs,
-			HasProse:           e.hasProse,
-			HasToolUse:         e.hasToolUse || e.entryType == schema.EntryTypeToolUse,
-			HasThinking:        e.hasThinking || e.entryType == schema.EntryTypeThinking,
-			IsError:            e.isError || e.entryType == schema.EntryTypeError,
-			Compaction:         e.provOrigin == string(schema.ContentOriginGeneratedSummary),
-		}
-		if e.toolKind.IsValid() {
-			row.ToolKind = e.toolKind
-		}
-		if e.toolNamesCSV != "" {
-			row.ToolNames = appendUniqueCSV(nil, e.toolNamesCSV)
-		}
-		if e.entryID != "" {
-			if stubs := stubsByParent[e.entryID]; len(stubs) > 0 {
-				row.SubagentStubs = stubs
-			}
-		}
-		byEntryIndex[e.entryIndex] = len(rows)
-		rows = append(rows, row)
+	turns := ingest.EntriesToTurnsWithImages(entries, facts)
+	if len(turns) == 0 {
+		return nil
 	}
-	return rows
-}
 
-func foldStructuralCutRows(entries []rawStructuralEntry) []PartitionCutRow {
-	rows := make([]PartitionCutRow, 0, len(entries))
-	byKey := make(map[[2]int]int, len(entries))
-	taskNum, subNum := 0, 0
-	for _, e := range entries {
-		if isFoldedToolChild(e) {
-			parentPos := -1
-			if e.parentIndex != nil {
-				if idx, ok := byKey[[2]int{e.partitionID, *e.parentIndex}]; ok {
-					parentPos = idx
-				}
-			} else if len(rows) > 0 && rows[len(rows)-1].PartitionID == e.partitionID {
-				parentPos = len(rows) - 1
-			}
-			if parentPos >= 0 {
-				parent := &rows[parentPos]
-				if e.entryIndex > parent.LastEntryIndex {
-					parent.LastEntryIndex = e.entryIndex
-				}
-				parent.EntryCount++
-				parent.ByteLength += e.byteLength
-				continue
-			}
-		}
-		pos := len(rows)
-		startsTask := e.role == schema.RoleUser && e.depth == 0 && e.hasProse
+	keptPosByEntryIndex := make(map[int]int, len(turns))
+	folded := make([]foldedStructuralTurn, len(turns))
+	for i, turn := range turns {
+		r := rawByEntryIndex[turn.Index]
+		pos := basePos + i
+		hasProse := strings.TrimSpace(turn.Content) != ""
+		startsTask := turn.Role == schema.RoleUser && turn.Depth == 0 && hasProse
 		if pos == 0 || startsTask {
-			taskNum++
-			subNum = 0
+			*taskNum++
+			*subNum = 0
 		} else {
-			subNum++
+			*subNum++
 		}
-		row := PartitionCutRow{
-			Position:        pos,
-			PartitionID:     e.partitionID,
-			FirstEntryIndex: e.entryIndex,
-			LastEntryIndex:  e.entryIndex,
-			EntryCount:      1,
-			RecordedIndex:   e.entryIndex,
-			Role:            e.role,
-			EntryType:       e.entryType,
-			Depth:           e.depth,
-			HasProse:        e.hasProse,
-			ByteLength:      e.byteLength,
-			DisplayNumber:   formatStructuralDisplayNumber(taskNum, subNum),
+		ft := foldedStructuralTurn{
+			partitionID:     r.partitionID,
+			position:        pos,
+			firstEntryIndex: turn.Index,
+			lastEntryIndex:  turn.Index,
+			entryCount:      1,
+			byteLength:      r.byteLength,
+			displayNumber:   ingest.FormatDisplayNumber(*taskNum, *subNum),
+			turn:            turn,
+			entry:           r.entry,
 		}
-		if e.resumeBoundary {
-			row.ResumeBoundary = schema.EarlierHistoryUncertainMigrated
+		if markResumeBoundary && i == 0 {
+			ft.resumeBoundary = schema.EarlierHistoryUncertainMigrated
 		}
-		byKey[[2]int{e.partitionID, e.entryIndex}] = pos
-		rows = append(rows, row)
+		keptPosByEntryIndex[turn.Index] = i
+		folded[i] = ft
 	}
-	return rows
+
+	// Fold every suppressed entry's entry-index span and byte length into its
+	// owning surviving turn (parent by ParentIndex when present, otherwise the
+	// preceding surviving turn in the partition) so segment hydration slices
+	// [FirstEntryIndex, LastEntryIndex] always carry all folded children and
+	// tool_result wrappers.
+	lastKeptIdx := -1
+	for _, r := range raw {
+		if idx, kept := keptPosByEntryIndex[r.entry.EntryIndex]; kept {
+			lastKeptIdx = idx
+			continue
+		}
+		owner := -1
+		if r.entry.ParentIndex != nil {
+			if idx, ok := keptPosByEntryIndex[*r.entry.ParentIndex]; ok {
+				owner = idx
+			}
+		}
+		if owner < 0 {
+			owner = lastKeptIdx
+		}
+		if owner >= 0 {
+			target := &folded[owner]
+			if r.entry.EntryIndex < target.firstEntryIndex {
+				target.firstEntryIndex = r.entry.EntryIndex
+			}
+			if r.entry.EntryIndex > target.lastEntryIndex {
+				target.lastEntryIndex = r.entry.EntryIndex
+			}
+			target.entryCount++
+			target.byteLength += r.byteLength
+		}
+	}
+	return folded
+}
+
+func foldedTurnToCutRow(f foldedStructuralTurn) PartitionCutRow {
+	return PartitionCutRow{
+		Position:        f.position,
+		PartitionID:     f.partitionID,
+		FirstEntryIndex: f.firstEntryIndex,
+		LastEntryIndex:  f.lastEntryIndex,
+		EntryCount:      f.entryCount,
+		RecordedIndex:   f.turn.Index,
+		Role:            f.turn.Role,
+		EntryType:       f.turn.EntryType,
+		Depth:           f.turn.Depth,
+		HasProse:        strings.TrimSpace(f.turn.Content) != "",
+		ByteLength:      f.byteLength,
+		DisplayNumber:   f.displayNumber,
+		ResumeBoundary:  f.resumeBoundary,
+	}
+}
+
+func foldedTurnToOutlineRow(f foldedStructuralTurn, stubsByParent map[string][]schema.TurnOutlineSubagentStub) schema.TurnOutlineRow {
+	recIdx := f.turn.Index
+	var tsMs int64
+	if f.entry.TimestampMs != nil {
+		tsMs = *f.entry.TimestampMs
+	}
+	row := schema.TurnOutlineRow{
+		Position:           f.position,
+		RecordedIndexState: schema.TranscriptRecordedIndexPresent,
+		RecordedIndex:      &recIdx,
+		DisplayNumber:      f.displayNumber,
+		Role:               f.turn.Role,
+		EntryType:          f.turn.EntryType,
+		Depth:              f.turn.Depth,
+		ParentIndex:        f.turn.ParentIndex,
+		TimestampMs:        tsMs,
+		HasProse:           strings.TrimSpace(f.turn.Content) != "",
+		HasToolUse:         len(f.turn.ToolCalls) > 0 || f.entry.HasToolUse || f.turn.EntryType == schema.EntryTypeToolUse,
+		HasThinking:        f.turn.HasThinking || f.turn.EntryType == schema.EntryTypeThinking,
+		IsError:            f.entry.IsError || f.turn.EntryType == schema.EntryTypeError,
+		Compaction:         f.turn.Provenance != nil && f.turn.Provenance.Origin == schema.ContentOriginGeneratedSummary,
+		ResumeBoundary:     f.resumeBoundary != "",
+	}
+	if f.entry.ToolKind != nil && f.entry.ToolKind.IsValid() {
+		row.ToolKind = *f.entry.ToolKind
+	}
+	if f.entry.ToolNamesCSV != nil && *f.entry.ToolNamesCSV != "" {
+		row.ToolNames = appendUniqueCSV(row.ToolNames, *f.entry.ToolNamesCSV)
+	}
+	for _, tc := range f.turn.ToolCalls {
+		if row.ToolKind == "" && tc.ToolKind.IsValid() {
+			row.ToolKind = tc.ToolKind
+		}
+		if tc.Name != "" {
+			row.ToolNames = appendUniqueCSV(row.ToolNames, tc.Name)
+		}
+		if tc.IsError {
+			row.IsError = true
+		}
+	}
+	if f.entry.EntryID != nil && *f.entry.EntryID != "" {
+		if stubs := stubsByParent[*f.entry.EntryID]; len(stubs) > 0 {
+			row.SubagentStubs = stubs
+		}
+	}
+	return row
 }
 
 func appendUniqueCSV(dst []string, csv string) []string {
@@ -1043,21 +1189,4 @@ func appendUniqueCSV(dst []string, csv string) []string {
 		}
 	}
 	return dst
-}
-
-func formatStructuralDisplayNumber(task, sub int) string {
-	label := strconv.Itoa(task)
-	if sub <= 0 {
-		return label
-	}
-	var buf [32]byte
-	i := len(buf)
-	n := sub
-	for n > 0 {
-		n--
-		i--
-		buf[i] = byte('a' + n%26)
-		n /= 26
-	}
-	return label + string(buf[i:])
 }

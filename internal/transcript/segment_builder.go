@@ -407,19 +407,7 @@ func inheritsNextKeptDisplayNumber(turns []ingest.Turn, verdicts []schema.Cooked
 }
 
 func formatDisplayNumber(task, sub int) string {
-	label := strconv.Itoa(task)
-	if sub <= 0 {
-		return label
-	}
-	var buf [32]byte
-	i := len(buf)
-	for n := sub; n > 0; {
-		n--
-		i--
-		buf[i] = byte('a' + n%26)
-		n /= 26
-	}
-	return label + string(buf[i:])
+	return ingest.FormatDisplayNumber(task, sub)
 }
 
 func parseDisplayNumber(label string) (task, sub int, ok bool) {

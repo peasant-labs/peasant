@@ -4,6 +4,12 @@ required_names:
   - opencode_fork_keeps_unresolved_prefix_in_history_partition
   - paged_child_sessions_order_and_validation
   - v1_legacy_session_zero_blob_cut_and_representation
+  - claude_folded_tool_wrappers_and_represented_text_match_fold_entries
+  - heavy_folding_outline_keyset_pagination_fills_limit
+  - harmonized_partition_entry_hydration_verifies_body_integrity
+  - header_relationship_navigation_fails_closed_on_unknown_target_state
+  - unknown_session_returns_err_session_not_found
+  - child_sessions_page_overflow_rejected
 
 cases:
   - name: header_outline_and_directory_open_zero_content_blobs
@@ -60,4 +66,60 @@ cases:
     outline_limit: 10
     want_blob_reads: 0
     want_main_rows: 12
+    want_history_sections: 0
+
+  - name: claude_folded_tool_wrappers_and_represented_text_match_fold_entries
+    harness: claude-code
+    mode: v2
+    turn_count: 3
+    outline_limit: 10
+    folded_tool_pattern: true
+    want_blob_reads: 0
+    want_main_rows: 3
+    want_history_sections: 0
+
+  - name: heavy_folding_outline_keyset_pagination_fills_limit
+    harness: claude-code
+    mode: v2
+    turn_count: 12
+    outline_limit: 8
+    heavy_folding_tools_per_reply: 8
+    want_blob_reads: 0
+    want_main_rows: 12
+    want_history_sections: 0
+
+  - name: harmonized_partition_entry_hydration_verifies_body_integrity
+    harness: claude-code
+    mode: v2
+    turn_count: 4
+    outline_limit: 10
+    verify_body_integrity: true
+    want_blob_reads: 0
+    want_main_rows: 4
+    want_history_sections: 0
+
+  - name: header_relationship_navigation_fails_closed_on_unknown_target_state
+    harness: claude-code
+    mode: v2
+    turn_count: 2
+    outline_limit: 10
+    verify_relationship_nav: true
+    want_blob_reads: 0
+    want_main_rows: 2
+    want_history_sections: 0
+
+  - name: unknown_session_returns_err_session_not_found
+    harness: claude-code
+    mode: v2
+    check_unknown_session: true
+
+  - name: child_sessions_page_overflow_rejected
+    harness: claude-code
+    mode: v2
+    turn_count: 2
+    child_count: 4
+    outline_limit: 10
+    check_page_overflow: true
+    want_blob_reads: 0
+    want_main_rows: 2
     want_history_sections: 0
