@@ -54,6 +54,7 @@ type sessionDetailFrameBoundsCase struct {
 	ChildSessionIDs          []string                                 `yaml:"child_session_ids"`
 	ChildSessionCount        int                                      `yaml:"child_session_count"`
 	ChildTitleBytes          int                                      `yaml:"child_title_bytes"`
+	TitleBytes               int                                      `yaml:"title_bytes"`
 	CanaryValue              string                                   `yaml:"canary_value"`
 	ExpectFrameUnderLimit    bool                                     `yaml:"expect_frame_under_limit"`
 	ExpectDiagnosticsPartial bool                                     `yaml:"expect_diagnostics_partial"`
@@ -120,8 +121,12 @@ func runSessionDetailFrameBoundsCase(t *testing.T, tc sessionDetailFrameBoundsCa
 		t.Fatalf("NewSessionID: %v", err)
 	}
 
+	projectName := "project-bounds"
+	if tc.TitleBytes > 0 {
+		projectName = tc.CanaryValue + strings.Repeat("p", tc.TitleBytes)
+	}
 	parentEntry := makeStoreEntry(t, tc.SessionID, hash1, "github.com-test",
-		defaults.HarnessClaudeCode, day1Ms, 1000, 500, "project-bounds", 2, 1, 60000)
+		defaults.HarnessClaudeCode, day1Ms, 1000, 500, projectName, 2, 1, 60000)
 	entriesToInsert := []ingest.StoreEntry{parentEntry}
 	expectedChildCount := len(tc.ChildSessionIDs) + tc.ChildSessionCount
 	for i, childID := range tc.ChildSessionIDs {
@@ -290,37 +295,25 @@ func runSessionDetailFrameBoundsCase(t *testing.T, tc sessionDetailFrameBoundsCa
 		}
 	}
 
-	// Verify retainedUnknown omission and diagnostics.partial.
-	_, hasRetained := dataKeys["retainedUnknown"]
-	if hasRetained {
-		t.Fatalf("retainedUnknown should be absent from WebSocket frame")
+	// Verify retainedUnknown, earlierHistory, and childSessions are omitted from the opening WS frame.
+	for _, omitted := range []string{"retainedUnknown", "earlierHistory", "childSessions"} {
+		if _, exists := dataKeys[omitted]; exists {
+			t.Fatalf("%s should be absent from WebSocket frame", omitted)
+		}
 	}
 	if tc.ExpectDiagnosticsPartial {
 		if decoded.Diagnostics == nil || !decoded.Diagnostics.Partial {
 			t.Fatalf("frame diagnostics = %+v, want partial=true", decoded.Diagnostics)
 		}
 	}
-
-	// Verify earlierHistory sections keep order/state with empty turns.
-	if len(decoded.EarlierHistory) != len(tc.EarlierSections) {
-		t.Fatalf("frame earlierHistory len = %d, want %d", len(decoded.EarlierHistory), len(tc.EarlierSections))
+	var gotChildCount int
+	if rawCount, ok := dataKeys["childSessionCount"]; !ok {
+		t.Fatalf("childSessionCount missing from WebSocket frame")
+	} else if err := json.Unmarshal(rawCount, &gotChildCount); err != nil {
+		t.Fatalf("unmarshal childSessionCount: %v", err)
 	}
-	for i, wantSec := range tc.EarlierSections {
-		gotSec := decoded.EarlierHistory[i]
-		if string(gotSec.State) != wantSec.State {
-			t.Fatalf("earlierHistory[%d].state = %q, want %q", i, gotSec.State, wantSec.State)
-		}
-		if len(gotSec.Turns) != 0 {
-			t.Fatalf("earlierHistory[%d].turns len = %d, want 0", i, len(gotSec.Turns))
-		}
-		if len(gotSec.NativeMetadata) != 0 {
-			t.Fatalf("earlierHistory[%d].nativeMetadata len = %d, want 0", i, len(gotSec.NativeMetadata))
-		}
-	}
-
-	// Verify childSessions are intact on the frame.
-	if len(decoded.ChildSessions) != expectedChildCount {
-		t.Fatalf("frame childSessions len = %d, want %d", len(decoded.ChildSessions), expectedChildCount)
+	if gotChildCount != expectedChildCount {
+		t.Fatalf("frame childSessionCount = %d, want %d", gotChildCount, expectedChildCount)
 	}
 
 	// Verify GET /api/v1/sessions/{id} still returns full retainedUnknown and earlierHistory turns.
@@ -376,8 +369,8 @@ func runSessionDetailFrameBoundsCase(t *testing.T, tc sessionDetailFrameBoundsCa
 		if len(foundWarning.DataMemberBytes) == 0 {
 			t.Fatalf("data_member_bytes is empty, want top-level member byte lengths")
 		}
-		if csBytes := foundWarning.DataMemberBytes["childSessions"]; csBytes <= defaults.WebSocketFrameCapBytes {
-			t.Fatalf("data_member_bytes.childSessions = %d, want > %d", csBytes, defaults.WebSocketFrameCapBytes)
+		if projectBytes := foundWarning.DataMemberBytes["project"]; projectBytes <= defaults.WebSocketFrameCapBytes {
+			t.Fatalf("data_member_bytes.project = %d, want > %d", projectBytes, defaults.WebSocketFrameCapBytes)
 		}
 		if len(foundWarning.Counts) == 0 {
 			t.Fatalf("counts is empty, want aggregate counts")
@@ -498,6 +491,11 @@ func buildFrameBoundsV2(t *testing.T, sid schema.SessionID, tc sessionDetailFram
 	}
 
 	inputCount := int64(1)
+	var diag schema.DiagnosticsInfo
+	if tc.RetainedCount > 0 {
+		partial := true
+		diag.Partial = &partial
+	}
 	generation := indexformat.Generation{
 		ID:           "g-frame-bounds",
 		Completeness: indexformat.GenerationCompletenessComplete,
@@ -507,6 +505,7 @@ func buildFrameBoundsV2(t *testing.T, sid schema.SessionID, tc sessionDetailFram
 			ModelHarness:  defaults.HarnessClaudeCode,
 			Stats:         schema.SessionStats{TurnCount: 2, InputSubmissionCount: &inputCount},
 			Purpose:       schema.SessionPurposeInteraction,
+			Diagnostics:   diag,
 		},
 		Main: indexformat.Partition{
 			Entries: mainEntries,

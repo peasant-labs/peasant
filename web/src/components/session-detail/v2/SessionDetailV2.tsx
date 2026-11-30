@@ -3,7 +3,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Copy, Link as LinkIcon, X } from 'lucide-react';
+import { Copy, Download, Link as LinkIcon, X } from 'lucide-react';
 // The demo's drop-in composite + its one wire→view adapter, plus the shared
 // transcript helpers, all render the SAME composite as the demo.
 import {
@@ -25,13 +25,14 @@ import {
   type AdaptTranscriptOptions,
   type CommitVM,
   type SegmentVM,
+  type SubagentChildDetailVM,
   type ToolCallVM,
   type TranscriptInitialPosition,
   type TranscriptScrollHandle,
   type TranscriptTab,
   type TranscriptViewModel,
 } from '@peasant-labs/fairtrade/ui';
-import type { UnverifiedPullRequestSource } from '@peasant-labs/schema';
+import type { TurnOutlineSubagentStub, UnverifiedPullRequestSource } from '@peasant-labs/schema';
 import { useTheme } from '@/hooks/useTheme';
 import { useSessionExtras } from '@/hooks/useSessionExtras';
 import { Button, FeedbackPanel, Skeleton, type MenuItem } from '@/lib/ft-ui';
@@ -51,6 +52,7 @@ import { useEntryLabels } from './lib/useEntryLabels';
 import { relationshipLinkHref } from './lib/relationshipLink';
 import { useTranscriptReadingState } from './lib/useTranscriptReadingState';
 import { toTranscriptGitContext } from './lib/transcriptGit';
+import { extractToolCallSubagentStubs } from './lib/extractToolCallSubagentStubs';
 import {
   clearScopeQuery,
   originCrumb,
@@ -62,6 +64,8 @@ import {
   type CrumbItem,
 } from './lib/scopeTurns';
 import { peasantPositionedTarget, peasantPositionedTransport, type PositionedInitialRead } from './lib/positionedTransport';
+import { useSessionChildren } from './lib/useSessionChildren';
+import { downloadSessionJson } from './lib/downloadSessionJson';
 import { TurnLabelPopover } from './canvas/TurnLabelPopover';
 import { DetectedPullRequests } from './panels/DetectedPullRequests';
 import { useTranscriptPublish } from './publish/useTranscriptPublish';
@@ -75,6 +79,12 @@ import { MaskCategory } from '@/lib/feedback/types';
  * one from the first prompt — puts recorded harness markup in the heading.
  */
 export const UNTITLED_SESSION_TITLE = 'Untitled session';
+
+/** Shared button/menu labels for progressive subagent paging and JSON download. */
+export const SESSION_DETAIL_ACTIONS = Object.freeze({
+  DownloadJson: 'download json',
+  LoadMoreSubagents: 'load more subagents',
+} as const);
 
 interface SessionDetailV2Props {
   sessionId: string;
@@ -92,7 +102,9 @@ interface SessionDetailV2Props {
  * relationship navigation, and the recorded teammate identity.
  */
 type SessionDetailWire = SessionDetailPayload &
-  Pick<SessionDetailReadPayload, 'title' | 'medians' | 'revision' | 'relationshipNavigation' | 'teammate'>;
+  Pick<SessionDetailReadPayload, 'title' | 'medians' | 'revision' | 'relationshipNavigation' | 'teammate'> & {
+    childSessionCount?: number;
+  };
 
 type ScorecardMedians = {
   retryShare?: number;
@@ -177,6 +189,8 @@ interface SharedSessionState {
   breadcrumb: CrumbItem[];
   navigateToRelationship: (entry: SessionRelationshipNavigation) => void;
   copyLink: () => void;
+  downloadJson: () => void;
+  downloadingJson: boolean;
   moreItems: MenuItem[];
   dropPublishRequest: () => void;
   theme: ReturnType<typeof useTheme>['theme'];
@@ -260,9 +274,66 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery,
       .then(() => toast.ok('copied the link')).catch(() => undefined);
   }, [toast, projectHash, sessionId]);
 
+  const [downloadingJson, setDownloadingJson] = useState(false);
+  const downloadControllerRef = useRef<AbortController | null>(null);
+  const downloadEpochRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      downloadEpochRef.current += 1;
+      downloadControllerRef.current?.abort();
+      downloadControllerRef.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    downloadEpochRef.current += 1;
+    downloadControllerRef.current?.abort();
+    downloadControllerRef.current = null;
+    setDownloadingJson(false);
+  }, [sessionId]);
+
+  const expectedRevision = detail?.revision ?? '';
+  const downloadJson = useCallback(() => {
+    downloadControllerRef.current?.abort();
+    const controller = new AbortController();
+    downloadControllerRef.current = controller;
+    downloadEpochRef.current += 1;
+    const epochToken = downloadEpochRef.current;
+    setDownloadingJson(true);
+
+    void downloadSessionJson(
+      { sessionId, expectedRevision },
+      {
+        signal: controller.signal,
+        isCurrent: () => mountedRef.current && downloadEpochRef.current === epochToken,
+      },
+    )
+      .then((result) => {
+        if (!mountedRef.current || downloadEpochRef.current !== epochToken) return;
+        if (result.status === 'saved') {
+          toast.ok(`downloaded ${result.fileName}`);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!mountedRef.current || downloadEpochRef.current !== epochToken) return;
+        toast.err(error instanceof Error ? error.message : 'could not download session json');
+      })
+      .finally(() => {
+        if (downloadControllerRef.current === controller) {
+          downloadControllerRef.current = null;
+        }
+        if (mountedRef.current && downloadEpochRef.current === epochToken) {
+          setDownloadingJson(false);
+        }
+      });
+  }, [sessionId, expectedRevision, toast]);
+
   const moreItems = useMemo<MenuItem[]>(() => [
     { label: 'copy link', icon: LinkIcon, onSelect: copyLink },
-  ], [copyLink]);
+    { label: SESSION_DETAIL_ACTIONS.DownloadJson, icon: Download, onSelect: downloadJson, disabled: downloadingJson },
+  ], [copyLink, downloadJson, downloadingJson]);
 
   const dropPublishRequest = useCallback(() => {
     const next = new URLSearchParams(searchParams);
@@ -310,6 +381,8 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery,
     breadcrumb,
     navigateToRelationship,
     copyLink,
+    downloadJson,
+    downloadingJson,
     moreItems,
     dropPublishRequest,
     theme,
@@ -350,12 +423,15 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     setActiveTab,
     sessionTitle,
     breadcrumb,
+    downloadJson,
+    downloadingJson,
     moreItems,
     dropPublishRequest,
     setActiveTurn,
   } = props;
 
   const toast = useToast();
+  const router = useRouter();
   const requestedTurn = routeQuery.turn;
 
   const initialReadRef = useRef(initialRead);
@@ -364,10 +440,15 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
   }, [onPositionedMount, sessionId]);
 
   const [seenEmptyDirectoryFor, setSeenEmptyDirectoryFor] = useState<string | null>(null);
+  const [outlineSubagentStubsState, setOutlineSubagentStubsState] = useState<{
+    sessionId: string;
+    stubs: ReadonlyMap<number, TurnOutlineSubagentStub[]>;
+  } | null>(null);
   const transport = useMemo(
     () => peasantPositionedTransport(sessionId, {
       initialRead: initialReadRef.current,
       onEmptyDirectory: () => setSeenEmptyDirectoryFor(sessionId),
+      onOutlineSubagentStubs: (stubs) => setOutlineSubagentStubsState({ sessionId, stubs }),
     }),
     [sessionId],
   );
@@ -553,6 +634,88 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
   }, [positioned.viewerProps.viewModel, sessionTitle, sessionCommits]);
 
   const hasPositionedRows = loadedSegments.some((seg) => seg.turns.length > 0);
+  const openChildSession = useCallback((href: string) => {
+    router.push(href);
+  }, [router]);
+  const childrenRepresentation = directoryRevision ?? detail?.revision ?? '';
+  const sessionChildren = useSessionChildren({
+    sessionId,
+    projectHash,
+    representation: childrenRepresentation,
+    enabled: hasPositionedRows && childrenRepresentation !== '',
+    childSessionCount: detail?.childSessionCount,
+    onOpenChild: openChildSession,
+  });
+  const outlineSubagentStubs = outlineSubagentStubsState?.sessionId === sessionId
+    ? outlineSubagentStubsState.stubs
+    : undefined;
+
+  const {
+    viewModel: _positionedVM,
+    initialPosition: _positionedInitPos,
+    earlierHistoryOpen: positionedEarlierOpen,
+    onEarlierHistoryOpenChange: positionedEarlierChange,
+    onActiveTurnChange: _positionedActiveChange,
+    ...positionedSpread
+  } = positioned.viewerProps;
+
+  const enrichedPositionedSpread = useMemo<PositionedViewerSpread>(() => {
+    if (!positionedSpread.segments) {
+      return positionedSpread;
+    }
+    const childrenMap = sessionChildren.childDetailsBySessionId;
+    const hasOutlineStubs = Boolean(outlineSubagentStubs && outlineSubagentStubs.size > 0);
+    if (!hasOutlineStubs && childrenMap.size === 0) {
+      return positionedSpread;
+    }
+    const childrenAwaitingFirstPage = !sessionChildren.settled || sessionChildren.loading;
+    const attachStubs = (seg: SegmentVM): SegmentVM => {
+      let changed = false;
+      const turns = seg.turns.map((turn) => {
+        const pos = turn.position ?? turn.index;
+        if (typeof pos !== 'number' || (turn.subagentStubs && turn.subagentStubs.length > 0)) {
+          return turn;
+        }
+        const outlineStubs = outlineSubagentStubs?.get(pos);
+        if (outlineStubs && outlineStubs.length > 0) {
+          const activeStubs = childrenAwaitingFirstPage || sessionChildren.hasMore
+            ? outlineStubs
+            : outlineStubs.filter((stub) => childrenMap.has(stub.subagentSessionId));
+          if (activeStubs.length > 0) {
+            changed = true;
+            return { ...turn, subagentStubs: activeStubs };
+          }
+        }
+        const inferredStubs = extractToolCallSubagentStubs(turn.toolCalls, childrenMap);
+        if (inferredStubs.length > 0) {
+          changed = true;
+          return { ...turn, subagentStubs: inferredStubs };
+        }
+        return turn;
+      });
+      return changed ? { ...seg, turns } : seg;
+    };
+    const rawSegs = positionedSpread.segments;
+    if (Array.isArray(rawSegs)) {
+      return { ...positionedSpread, segments: rawSegs.map(attachStubs) };
+    }
+    if (rawSegs instanceof Map) {
+      const next = new Map<number, SegmentVM>();
+      for (const [k, seg] of rawSegs.entries()) next.set(k, attachStubs(seg));
+      return { ...positionedSpread, segments: next };
+    }
+    const next: Record<number, SegmentVM> = {};
+    for (const [k, seg] of Object.entries(rawSegs)) next[Number(k)] = attachStubs(seg);
+    return { ...positionedSpread, segments: next };
+  }, [
+    outlineSubagentStubs,
+    positionedSpread,
+    sessionChildren.childDetailsBySessionId,
+    sessionChildren.hasMore,
+    sessionChildren.loading,
+    sessionChildren.settled,
+  ]);
+
   const directoryEmpty = seenEmptyDirectoryFor === sessionId || Boolean(
     directoryRevision
     && directoryComplete
@@ -609,6 +772,32 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
           )}
         </p>
       )}
+      {detail?.diagnostics?.partial && (
+        <div role="status" data-partial-evidence-notice="true">
+          <FeedbackPanel variant="empty" title="partial transcript evidence">
+            this session includes additional raw records not shown inline; use download json for the complete lossless file.
+            {' '}
+            <Button variant="secondary" size="sm" onClick={downloadJson} disabled={downloadingJson}>
+              {SESSION_DETAIL_ACTIONS.DownloadJson}
+            </Button>
+          </FeedbackPanel>
+        </div>
+      )}
+      {sessionChildren.hasMore && (
+        <div className="flex items-center gap-2 font-mono text-[13px] text-ink-2" data-subagents-paging="true">
+          <span>
+            showing {sessionChildren.items.length} of {sessionChildren.total} subagents
+          </span>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={sessionChildren.loadMore}
+            disabled={sessionChildren.loading}
+          >
+            {sessionChildren.loading ? 'loading subagents…' : SESSION_DETAIL_ACTIONS.LoadMoreSubagents}
+          </Button>
+        </div>
+      )}
       {landing?.snapped && landing.requestedAnchor !== undefined && landing.anchorTurn !== undefined && (
         <div role="status">
           <FeedbackPanel variant="empty" title="opened the nearest user turn">
@@ -631,20 +820,11 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     ),
   });
 
-  const {
-    viewModel: _positionedVM,
-    initialPosition: _positionedInitPos,
-    earlierHistoryOpen: positionedEarlierOpen,
-    onEarlierHistoryOpenChange: positionedEarlierChange,
-    onActiveTurnChange: _positionedActiveChange,
-    ...positionedSpread
-  } = positioned.viewerProps;
-
   return (
     <SessionDetailViewerBody
       {...props}
       scrollHandleRef={scrollHandleRef}
-      positionedSpread={positionedSpread}
+      positionedSpread={enrichedPositionedSpread}
       vm={vm}
       historyDisclosure={positionedEarlierOpen}
       onEarlierHistoryOpenChange={positionedEarlierChange}
@@ -657,6 +837,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
       graphTurns={loadedWireTurns}
       computeGraphData={computeGraphData}
       provider={detail?.harness ?? vm.session?.harness}
+      childDetailsBySessionId={sessionChildren.childDetailsBySessionId}
     />
   );
 }
@@ -677,6 +858,8 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
     setActiveTab,
     medians,
     sessionTitle,
+    downloadJson,
+    downloadingJson,
     moreItems,
     dropPublishRequest,
     setActiveTurn,
@@ -826,6 +1009,17 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
           )}
         </p>
       )}
+      {detail.diagnostics?.partial && (
+        <div role="status" data-partial-evidence-notice="true">
+          <FeedbackPanel variant="empty" title="partial transcript evidence">
+            this session includes additional raw records not shown inline; use download json for the complete lossless file.
+            {' '}
+            <Button variant="secondary" size="sm" onClick={downloadJson} disabled={downloadingJson}>
+              {SESSION_DETAIL_ACTIONS.DownloadJson}
+            </Button>
+          </FeedbackPanel>
+        </div>
+      )}
       {filteringScope && scope.scope && (
         <ScopeChipRow
           label={scopeChipLabel(scope.scope, scope.scopeVal)}
@@ -891,6 +1085,7 @@ interface SessionDetailViewerBodyProps extends SharedSessionState {
     annotations: ReturnType<typeof annotateTranscript>;
   };
   provider: TranscriptViewModel['session']['harness'];
+  childDetailsBySessionId?: ReadonlyMap<string, SubagentChildDetailVM>;
 }
 
 /** Single shared TranscriptViewer mount for both positioned v=2 and legacy inline frames. */
@@ -934,6 +1129,7 @@ function SessionDetailViewerBody({
   graphTurns,
   computeGraphData,
   provider,
+  childDetailsBySessionId,
 }: SessionDetailViewerBodyProps) {
   const searchParams = useSearchParams();
   const requestedTurn = routeQuery.turn;
@@ -978,6 +1174,7 @@ function SessionDetailViewerBody({
           <TranscriptViewer
             ref={scrollHandleRef}
             {...positionedSpread}
+            childDetailsBySessionId={childDetailsBySessionId}
             headingLevel={1}
             viewModel={vm!}
             filters={filters}

@@ -1,0 +1,41 @@
+cases:
+  - name: claude_agent_tool_use_and_result_attaches_subagent_stub_on_outline
+    parent_session_id: "812adb74-641b-4fa0-9aa9-c427e828d15a"
+    project_dir: "/work/repo"
+    project_slug: "-work-repo"
+    spawns:
+      - agent_id: "aa3457ccdbe02972e"
+        child_session_id: "agent-aa3457ccdbe02972e"
+        tool_use_id: "toolu_01XsU7odAgV8eYVMjDV2MQ4W"
+        tool_name: "Agent"
+        user_prompt: "Explore the codebase for subagent links."
+        child_prompt: "Inspect internal/store/progressive_reads.go."
+        child_reply: "Found the outline join."
+        tool_result_summary: "Found the outline join in internal/store/progressive_reads.go."
+        assistant_followup: "The agent finished exploring."
+        expected_position: 1
+  - name: claude_multi_turn_two_agent_calls_attach_each_stub_to_own_spawning_turn
+    parent_session_id: "812adb74-641b-4fa0-9aa9-c427e828d15b"
+    project_dir: "/work/repo"
+    project_slug: "-work-repo"
+    spawns:
+      - agent_id: "bb112233445566778"
+        child_session_id: "agent-bb112233445566778"
+        tool_use_id: "toolu_01FirstAgentCall00000001"
+        tool_name: "Agent"
+        user_prompt: "First check the store layer."
+        child_prompt: "Audit internal/store/progressive_reads.go."
+        child_reply: "Store layer checked."
+        tool_result_summary: "Store layer verified."
+        assistant_followup: "Store audit complete."
+        expected_position: 1
+      - agent_id: "cc998877665544332"
+        child_session_id: "agent-cc998877665544332"
+        tool_use_id: "toolu_01SecondAgentCall0000002"
+        tool_name: "Agent"
+        user_prompt: "Now check the web adapter."
+        child_prompt: "Audit web/src/components/session-detail/v2."
+        child_reply: "Web adapter checked."
+        tool_result_summary: "Web adapter verified."
+        assistant_followup: "Web audit complete."
+        expected_position: 4
