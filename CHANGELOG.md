@@ -6,6 +6,16 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.27.0] - 2026-11-30
+
+- serve Claude Code compaction details as native metadata (#1276)
+- retry by default for an unset incomplete-settle policy, and cover every cause (#1277)
+- report an already consolidated search index instead of asking for a re-run (#1279)
+- roll child commits up through every parent level, with review follow-ups (#1283)
+- keep the opening session frame under the browser limit (#1285)
+- let a Codex session with a malformed own session_meta settle (#1284)
+- serve metadata-only and progressive timeline reads for long sessions (#1286)
+
 ## [0.26.0] - 2026-11-30
 
 - record commits per repository directory and roll child commits up (#1202)
