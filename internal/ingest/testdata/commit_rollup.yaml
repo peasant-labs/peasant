@@ -7,6 +7,8 @@ required_names:
   - self-parent-cycle-skipped
   - child-list-commits-error-reports-diagnostic
   - push-uses-stored-child-remote-without-listing-siblings
+  - grandchild-rolls-up-to-grandparent
+  - parent-cycle-stops-rollup
 cases:
   - name: child-before-parent-skips-push
     sessions:
@@ -178,5 +180,59 @@ cases:
         commits:
           - hash: "7777777777777777777777777777777777777777"
             repository: https://git.example.com/org/repo-b.git
+    expect_write_calls: 1
+    expect_diagnostics: []
+
+  - name: grandchild-rolls-up-to-grandparent
+    sessions:
+      - id: grandparent-1
+        remote: https://git.example.com/org/repo-a.git
+      - id: parent-1
+        parent_id: grandparent-1
+        remote: https://git.example.com/org/repo-a.git
+      - id: grandchild-1
+        parent_id: parent-1
+        remote: https://git.example.com/org/repo-b.git
+        commits:
+          - hash: "8888888888888888888888888888888888888888"
+            message: grandchild commit
+    installed:
+      - id: grandchild-1
+        parent_id: parent-1
+    expect:
+      - id: parent-1
+        commits:
+          - hash: "8888888888888888888888888888888888888888"
+            repository: https://git.example.com/org/repo-b.git
+      - id: grandparent-1
+        commits:
+          - hash: "8888888888888888888888888888888888888888"
+            repository: https://git.example.com/org/repo-b.git
+    expect_write_calls: 2
+    expect_diagnostics: []
+
+  - name: parent-cycle-stops-rollup
+    sessions:
+      - id: cycle-a
+        parent_id: cycle-b
+        remote: https://git.example.com/org/repo-a.git
+        commits:
+          - hash: "9999999999999999999999999999999999999999"
+            message: cycle commit
+      - id: cycle-b
+        parent_id: cycle-a
+        remote: https://git.example.com/org/repo-a.git
+    installed:
+      - id: cycle-a
+        parent_id: cycle-b
+    expect:
+      - id: cycle-a
+        commits:
+          - hash: "9999999999999999999999999999999999999999"
+            repository: ""
+      - id: cycle-b
+        commits:
+          - hash: "9999999999999999999999999999999999999999"
+            repository: ""
     expect_write_calls: 1
     expect_diagnostics: []
