@@ -1318,13 +1318,18 @@ var (
 	reOpenCodeTaskID = regexp.MustCompile(`task_id:\s*([A-Za-z0-9_-]+)`)
 )
 
+var subagentToolNames = map[string]bool{
+	"agent":       true,
+	"task":        true,
+	"spawn_agent": true,
+}
+
 func isSubagentSpawningTool(toolNamesCSV *string) bool {
 	if toolNamesCSV == nil || *toolNamesCSV == "" {
 		return false
 	}
 	for _, part := range strings.Split(*toolNamesCSV, ",") {
-		switch strings.ToLower(strings.TrimSpace(part)) {
-		case "agent", "task", "spawn_agent":
+		if subagentToolNames[strings.ToLower(strings.TrimSpace(part))] {
 			return true
 		}
 	}
