@@ -1,0 +1,7 @@
+requiredNames:
+  - single-unset
+  - single-allowed
+  - single-retry-required
+  - batch-unset
+  - batch-allowed
+  - batch-retry-required

@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/schema"
@@ -16,14 +17,46 @@ import (
 type IncompleteSettlePolicy uint8
 
 const (
+	// IncompleteSettleUnset is the zero value when a producer leaves the
+	// policy unset. The store treats unset as IncompleteSettleRetryRequired so
+	// an unconfigured producer never settles an incomplete generation.
+	IncompleteSettleUnset IncompleteSettlePolicy = iota
 	// IncompleteSettleAllowed permits recording the unchanged-source settle
 	// stamp when the generation's completeness is incomplete_new.
-	IncompleteSettleAllowed IncompleteSettlePolicy = iota
+	IncompleteSettleAllowed
 	// IncompleteSettleRetryRequired skips the unchanged-source settle stamp so
 	// the next harvest re-parses the session even if its own source is
 	// unchanged.
 	IncompleteSettleRetryRequired
 )
+
+// String returns the canonical name of the incomplete-settle policy.
+func (p IncompleteSettlePolicy) String() string {
+	switch p {
+	case IncompleteSettleUnset:
+		return "unset"
+	case IncompleteSettleAllowed:
+		return "allowed"
+	case IncompleteSettleRetryRequired:
+		return "retry_required"
+	default:
+		return "unknown"
+	}
+}
+
+// NewIncompleteSettlePolicy parses a named incomplete-settle policy.
+func NewIncompleteSettlePolicy(raw string) (IncompleteSettlePolicy, error) {
+	switch raw {
+	case "unset":
+		return IncompleteSettleUnset, nil
+	case "allowed":
+		return IncompleteSettleAllowed, nil
+	case "retry_required":
+		return IncompleteSettleRetryRequired, nil
+	default:
+		return IncompleteSettleUnset, fmt.Errorf("ingest: unknown incomplete-settle policy %q", raw)
+	}
+}
 
 // GenerationCandidate is one validated managed generation plus the full
 // captured bytes its content records address and the opaque prior evidence a

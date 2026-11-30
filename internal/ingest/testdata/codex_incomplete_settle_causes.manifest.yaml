@@ -1,0 +1,7 @@
+requiredNames:
+  - derivation-incomplete
+  - segment-read-failure
+  - proof-failure
+  - misaligned-compaction-state
+  - unknown-history-mode
+  - copied-prefix-not-yet-written

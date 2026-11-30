@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
 )
 
@@ -79,12 +78,7 @@ func (s *Store) ActivateGenerationBatch(ctx context.Context, activations []Gener
 			results[i].Outcome, results[i].Err = s.ActivateGeneration(ctx, a)
 			continue
 		}
-		if a.Generation.Generation.Completeness == indexformat.GenerationCompletenessIncompleteNew {
-			if a.IncompleteSettle != ingest.IncompleteSettleRetryRequired {
-				a.incompleteIndexerVersion = a.IndexerVersion
-			}
-			a.IndexerVersion, a.IndexedAtMs, a.IndexedInputHash = 0, 0, nil
-		}
+		normalizeIncompleteActivation(&a)
 		if a.Prepared == nil || !a.Prepared.claim(sid, id) {
 			unstaged = append(unstaged, p)
 		}

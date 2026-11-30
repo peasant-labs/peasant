@@ -154,3 +154,47 @@ func TestUnobservedNativeUsesProcessedNames(t *testing.T) {
 		t.Fatalf("a processed empty case was reported missing: %v", missing)
 	}
 }
+
+func TestEmbeddedProbePinsIncompleteSettleStripping(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "probe_test.go", probe, 0)
+	if err != nil {
+		t.Fatalf("parse embedded probe: %v", err)
+	}
+	for _, forbidden := range []string{"IncompleteSettleUnset", "IncompleteSettleAllowed", "IncompleteSettleRetryRequired"} {
+		ast.Inspect(file, func(node ast.Node) bool {
+			if ident, ok := node.(*ast.Ident); ok && ident.Name == forbidden {
+				t.Fatalf("embedded probe references %s; it must not name enum constants that older revisions lack", forbidden)
+			}
+			return true
+		})
+	}
+	if !bytes.Contains(probe, []byte(`func guardStripDefaultIncompleteSettle(`)) {
+		t.Fatal("embedded probe no longer defines guardStripDefaultIncompleteSettle")
+	}
+	for _, required := range []string{`stringer.String() == "allowed"`, `policy == 0`, `delete(candidate, "IncompleteSettle")`} {
+		if !bytes.Contains(probe, []byte(required)) {
+			t.Fatalf("guardStripDefaultIncompleteSettle missing %s", required)
+		}
+	}
+}
+
+func TestCompareTreatsUnsetAndRetryIncompleteSettleAsChanges(t *testing.T) {
+	codexGen := string(defaults.HarnessCodex) + "@generation"
+	name := codexGen + "/IndexerVersion/native/rollout.jsonl"
+	base := snapshot{
+		Versions: map[string]versions{codexGen: {AdapterVersion: 4, IndexerVersion: 24}},
+		Outputs:  map[string]json.RawMessage{name: json.RawMessage(`{"Failed":false,"Output":{"Result":{}}}`)},
+	}
+	if failures := compare(base, base); len(failures) != 0 {
+		t.Fatalf("stripped default policy failed compare: %v", failures)
+	}
+	for _, nonDefault := range []int{0, 2} {
+		candidate := snapshot{
+			Versions: map[string]versions{codexGen: {AdapterVersion: 4, IndexerVersion: 24}},
+			Outputs:  map[string]json.RawMessage{name: json.RawMessage(`{"Failed":false,"Output":{"IncompleteSettle":` + strconv.Itoa(nonDefault) + `,"Result":{}}}`)},
+		}
+		if failures := compare(base, candidate); len(failures) != 1 {
+			t.Fatalf("non-default IncompleteSettle=%d was not flagged by compare: %v", nonDefault, failures)
+		}
+	}
+}

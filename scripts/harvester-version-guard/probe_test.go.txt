@@ -539,11 +539,11 @@ func guardBuildGeneration(t *testing.T, indexer any, session ingest.DiscoveredSe
 	// Diagnostic wording is not persisted parser behavior.
 	delete(candidate, "Diagnostics")
 	// A build without the incomplete-settle policy recorded the settle stamp
-	// for every incomplete generation, which is IncompleteSettleAllowed (0).
-	// Only a different policy is a behavior change.
-	if policy, ok := candidate["IncompleteSettle"].(float64); ok && policy == 0 {
-		delete(candidate, "IncompleteSettle")
-	}
+	// for every incomplete generation, which is IncompleteSettleAllowed. Before
+	// the unset zero value was introduced, Allowed had numeric value 0; once
+	// IncompleteSettlePolicy implements fmt.Stringer, Allowed reports
+	// "allowed" (numeric value 1) while unset (0) behaves like retry_required.
+	guardStripDefaultIncompleteSettle(values[0], candidate)
 	if result, ok := candidate["Result"].(map[string]any); ok {
 		if generation, ok := result["Generation"].(map[string]any); ok {
 			if recorded, ok := generation["Metadata"].(map[string]any); ok {
@@ -553,6 +553,22 @@ func guardBuildGeneration(t *testing.T, indexer any, session ingest.DiscoveredSe
 		}
 	}
 	return candidate, nil
+}
+
+func guardStripDefaultIncompleteSettle(raw reflect.Value, candidate map[string]any) {
+	field := raw.FieldByName("IncompleteSettle")
+	if !field.IsValid() {
+		return
+	}
+	if stringer, ok := field.Interface().(fmt.Stringer); ok {
+		if stringer.String() == "allowed" {
+			delete(candidate, "IncompleteSettle")
+		}
+		return
+	}
+	if policy, ok := candidate["IncompleteSettle"].(float64); ok && policy == 0 {
+		delete(candidate, "IncompleteSettle")
+	}
 }
 
 // guardNormalizeCapturedRefs replaces random opaque CapturedRefs (such as
