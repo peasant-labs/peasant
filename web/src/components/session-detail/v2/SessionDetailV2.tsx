@@ -662,7 +662,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
             </FeedbackPanel>
           </div>
         )}
-        <div className="flex-1 min-h-0" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
+        <TranscriptMaskFrame>
           <TranscriptViewer
             ref={scrollHandleRef}
             {...positioned.viewerProps}
@@ -741,7 +741,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
               </span>
             )}
           />
-        </div>
+        </TranscriptMaskFrame>
       </div>
       {publish.dialog}
     </>
@@ -999,7 +999,7 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
             </FeedbackPanel>
           </div>
         )}
-        <div className="flex-1 min-h-0" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
+        <TranscriptMaskFrame>
           <TranscriptViewer
             headingLevel={1}
             viewModel={vm}
@@ -1078,10 +1078,18 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
               </span>
             )}
           />
-        </div>
+        </TranscriptMaskFrame>
       </div>
       {publish.dialog}
     </>
+  );
+}
+
+function TranscriptMaskFrame({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex-1 min-h-0" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
+      {children}
+    </div>
   );
 }
 
