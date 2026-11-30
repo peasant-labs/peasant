@@ -22,15 +22,24 @@ import { ProjectIdentityProblem } from '@/components/ProjectIdentityProblem';
  */
 export function ProjectsRouter() {
   const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  if (!mounted) {
+    return <ProjectsRouteSkeleton />;
+  }
+
+  return <ProjectsRouterMounted />;
+}
+
+function ProjectsRouterMounted() {
   const [initialRead, setInitialRead] = useState<PositionedInitialRead | null>(null);
   const claimedSessionRef = useRef<string | null>(null);
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   const route = parseTranscriptRoute(pathname);
   const detailRoute = parseProjectDetailRoute(pathname);
@@ -42,9 +51,9 @@ export function ProjectsRouter() {
     claimedSessionRef.current = sessionId;
   }, []);
 
-  // Start the parallel v=2 outline + segment-0 reads as soon as the route
-  // supplies sessionId, in parallel with app-level auth/health/capabilities
-  // and project-resolve. Paint still waits for the route gates below.
+  // Adopt the module-eval boot read (or start a fresh single-session read on
+  // client navigation) in parallel with project-resolve. Paint still waits for
+  // the route gates below.
   useEffect(() => {
     if (!earlySessionId) {
       setInitialRead(null);
@@ -63,15 +72,10 @@ export function ProjectsRouter() {
   }, [earlySessionId]);
 
   useEffect(() => {
-    if (!mounted) return;
     if (isViewer || detailRoute.kind === ProjectRouteKind.Legacy) return;
     if (detailRoute.kind === ProjectRouteKind.Canonical) router.replace(canonicalProjectDetailDestination(detailRoute.projectHash, searchParams?.toString() ?? ''));
     else if (route.kind === ProjectRouteKind.Missing) router.replace('/');
-  }, [detailRoute, isViewer, mounted, route, router, searchParams]);
-
-  if (!mounted) {
-    return <ProjectsRouteSkeleton />;
-  }
+  }, [detailRoute, isViewer, route, router, searchParams]);
 
   if (isViewer && !query) return <p role="alert">This transcript link contains malformed navigation state. Return Home and open the session again.</p>;
   if (route.kind === ProjectRouteKind.Canonical && query) return <ResolvedProjectViewer projectLabel={route.projectHash} sessionId={route.sessionId} query={query} canonical initialRead={initialRead} onPositionedMount={markPositionedMount} />;
