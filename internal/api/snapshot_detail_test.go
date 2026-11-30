@@ -597,4 +597,20 @@ func TestSessionSummariesIncludesIncompleteNew(t *testing.T) {
 	if len(summaries) != 1 || summaries[0].ID != previewID {
 		t.Fatalf("SessionSummaries = %+v, want [%s]", summaries, previewID)
 	}
+
+	groupedSessions, err := provider.GroupedCandidates(ctx, api.GroupedFilters{Variant: api.GroupedRouteSessions})
+	if err != nil {
+		t.Fatalf("GroupedCandidates(sessions): %v", err)
+	}
+	if len(groupedSessions) != 1 || groupedSessions[0].Summary.ID != previewID {
+		t.Fatalf("GroupedCandidates(sessions) = %+v, want [%s]", groupedSessions, previewID)
+	}
+
+	groupedSearch, err := provider.GroupedCandidates(ctx, api.GroupedFilters{Variant: api.GroupedRouteSearch, SearchQuery: "settled"})
+	if err != nil {
+		t.Fatalf("GroupedCandidates(search): %v", err)
+	}
+	if len(groupedSearch) != 1 || groupedSearch[0].Summary.ID != previewID {
+		t.Fatalf("GroupedCandidates(search) = %+v, want [%s]", groupedSearch, previewID)
+	}
 }

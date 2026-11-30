@@ -224,7 +224,9 @@ func TestOpenCodeRunningSessionRecoveryPipeline(t *testing.T) {
 
 			// Harvest 2: unchanged source must change nothing and log nothing new.
 			res2, logs2 := runHarvest("harvest-2")
-			if res2.Summary.New != 0 || res2.Summary.Updated != 0 || res2.Summary.Unchanged != 1 || res2.Summary.Indexed != 0 {
+			unchangedOnly := res2.Summary.New == 0 && res2.Summary.Updated == 0
+			noReindex := res2.Summary.Unchanged == 1 && res2.Summary.Indexed == 0
+			if !unchangedOnly || !noReindex {
 				t.Fatalf("harvest-2 summary = %+v, want New=0 Updated=0 Unchanged=1 Indexed=0", res2.Summary)
 			}
 			assertNoContentBackfillWarning(t, "harvest-2", res2, logs2)

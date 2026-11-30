@@ -365,3 +365,53 @@ func singleCommitRepository(commits []CommitInfo) (repository string, only bool)
 	}
 	return repository, repository != ""
 }
+
+// detectSessionCommitsAcrossLanes runs user-email lookup and per-directory
+// commit detection for one session across the native, retained-input, and
+// refresh lanes. When adoptOnMeta is true, detected commits, adopted remote,
+// and warnings are recorded on meta; when false (the refresh lane),
+// adoptedRemote is preserved on each commit with an empty Repository instead
+// of mutating meta.
+func (p *Pipeline) detectSessionCommitsAcrossLanes(
+	ctx context.Context,
+	meta *UnifiedMetadata,
+	repoPath string,
+	transcriptPath string,
+	reader CommitTranscriptReader,
+	adoptOnMeta bool,
+) ([]CommitInfo, []DiagnosticEntry) {
+	userEmail := ""
+	if p.git != nil {
+		emailCtx, emailCancel := context.WithTimeout(ctx, commitRefreshEmailTimeout)
+		userEmail, _ = p.git.UserEmail(emailCtx)
+		emailCancel()
+	}
+	detector := newCommitDetectorWithReader(p.gitAnalyzer, userEmail, reader)
+	sessionRemote := ""
+	if meta.Git.Remote != nil {
+		sessionRemote = *meta.Git.Remote
+	}
+	commits, adoptedRemote, diags := detectCommitsAcrossRepositories(
+		ctx, detector, p.git, repoPath, sessionRemote, meta.CWD,
+		time.UnixMilli(meta.Timestamp.Start), time.UnixMilli(meta.Timestamp.End),
+		transcriptPath,
+	)
+	if adoptOnMeta {
+		meta.Git.Commits = commits
+		if adoptedRemote != "" {
+			meta.Git.Remote = &adoptedRemote
+		}
+		meta.Diagnostics.Warnings = append(meta.Diagnostics.Warnings, diags...)
+	} else if adoptedRemote != "" {
+		// Detection clears CommitInfo.Repository when it adopts a single
+		// repository for an empty-remote session, expecting the extraction
+		// path to write adoptedRemote to the session's metadata. Refresh does
+		// not rewrite session metadata, so keep the repository on each commit.
+		for i := range commits {
+			if commits[i].Repository == "" {
+				commits[i].Repository = adoptedRemote
+			}
+		}
+	}
+	return commits, diags
+}
