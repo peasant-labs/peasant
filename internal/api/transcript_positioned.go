@@ -202,11 +202,32 @@ type loadedPositionedPartition struct {
 	rows []store.PartitionCutRow
 }
 
-func (s *Server) loadPositionedPartition(w http.ResponseWriter, r *http.Request, id ingest.SessionID, unavailableMsg, loadOp string) (loadedPositionedPartition, bool) {
+func (s *Server) requireProgressiveStore(w http.ResponseWriter, unavailableMsg string) (progressiveTranscriptStore, bool) {
 	ps := s.progressiveStore()
 	if ps == nil {
 		w.Header().Set("Retry-After", "1")
 		writeJSONError(w, http.StatusServiceUnavailable, unavailableMsg)
+		return nil, false
+	}
+	return ps, true
+}
+
+func (s *Server) prepareProgressiveSessionRequest(w http.ResponseWriter, r *http.Request, unavailableMsg string) (progressiveTranscriptStore, ingest.SessionID, bool) {
+	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
+	ps, ok := s.requireProgressiveStore(w, unavailableMsg)
+	if !ok {
+		return nil, "", false
+	}
+	id, ok := transcriptSessionID(w, r)
+	if !ok {
+		return nil, "", false
+	}
+	return ps, id, true
+}
+
+func (s *Server) loadPositionedPartition(w http.ResponseWriter, r *http.Request, id ingest.SessionID, unavailableMsg, loadOp string) (loadedPositionedPartition, bool) {
+	ps, ok := s.requireProgressiveStore(w, unavailableMsg)
+	if !ok {
 		return loadedPositionedPartition{}, false
 	}
 	part, ok := parsePositionedPartition(w, r)
@@ -487,14 +508,10 @@ func (s *Server) handlePositionedWindow(w http.ResponseWriter, r *http.Request, 
 // handleTranscriptOutline serves GET /api/v1/sessions/{id}/transcript/outline
 // returning bounded page-1 structural turn outlines with zero blob I/O.
 func (s *Server) handleTranscriptOutline(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
-	ps := s.progressiveStore()
-	if ps == nil {
-		w.Header().Set("Retry-After", "1")
-		writeJSONError(w, http.StatusServiceUnavailable, "the transcript outline read is unavailable because this server started without a SQLite store; start peasant web against a store and retry")
-		return
-	}
-	id, ok := transcriptSessionID(w, r)
+	ps, id, ok := s.prepareProgressiveSessionRequest(
+		w, r,
+		"the transcript outline read is unavailable because this server started without a SQLite store; start peasant web against a store and retry",
+	)
 	if !ok {
 		return
 	}
@@ -526,14 +543,10 @@ func (s *Server) handleTranscriptOutline(w http.ResponseWriter, r *http.Request)
 // handleSessionChildren serves GET /api/v1/sessions/{id}/children?page=1&perPage=25
 // returning paged child (subagent) session summaries for progressive subagent cards.
 func (s *Server) handleSessionChildren(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
-	ps := s.progressiveStore()
-	if ps == nil {
-		w.Header().Set("Retry-After", "1")
-		writeJSONError(w, http.StatusServiceUnavailable, "the child-sessions read is unavailable because this server started without a SQLite store; start peasant web against a store and retry")
-		return
-	}
-	id, ok := transcriptSessionID(w, r)
+	ps, id, ok := s.prepareProgressiveSessionRequest(
+		w, r,
+		"the child-sessions read is unavailable because this server started without a SQLite store; start peasant web against a store and retry",
+	)
 	if !ok {
 		return
 	}

@@ -11,14 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/coder/websocket"
-	"github.com/peasant-labs/peasant/internal/api"
-	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
-	"github.com/peasant-labs/peasant/internal/sessionvisibility"
-	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/schema"
 	"github.com/peasant-labs/schema/route"
 	"gopkg.in/yaml.v3"
@@ -92,18 +87,7 @@ func TestSessionDetailProgressiveOpen(t *testing.T) {
 func runSessionDetailProgressiveOpenCase(t *testing.T, tc sessionDetailProgressiveOpenCase) {
 	t.Helper()
 
-	root := t.TempDir()
-	dbPath := root + "/peasant.db"
-	managedBase := root + "/managed"
-	storeOpts, err := store.ManagedGenerationOptions(managedBase)
-	if err != nil {
-		t.Fatalf("ManagedGenerationOptions: %v", err)
-	}
-	db, err := store.Open(dbPath, storeOpts...)
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db, root, managedBase := openManagedSessionDetailTestStore(t)
 
 	ctx := context.Background()
 	sid, err := schema.NewSessionID(tc.SessionID)
@@ -151,97 +135,20 @@ func runSessionDetailProgressiveOpenCase(t *testing.T, tc sessionDetailProgressi
 	}
 
 	v2, blobs := buildProgressiveOpenV2(t, sid, harness, tc)
-	assessment, err := ingest.AssessCapture(ingest.CaptureFacts{
-		Harness:       harness,
-		Result:        v2,
-		Policy:        ingest.CaptureFreshCandidate,
-		Authoritative: true,
-	})
-	if err != nil {
-		t.Fatalf("AssessCapture: %v", err)
-	}
-	capture, err := assessment.ContentCapture(ingest.ContentSourceNewIngest, ingest.TranscriptOriginFile, 1)
-	if err != nil {
-		t.Fatalf("ContentCapture: %v", err)
-	}
-	outcome, err := db.ActivateGenerationCandidate(ctx, ingest.GenerationActivation{
-		Generation:     v2,
-		Blobs:          blobs,
-		IndexerVersion: 1,
-		IndexedAtMs:    1,
-		ContentCapture: capture,
-	})
-	if err != nil || outcome.Disposition != ingest.ActivationCommittedNow {
-		t.Fatalf("ActivateGenerationCandidate: outcome=%+v err=%v", outcome, err)
-	}
+	activateAuthoritativeV2Generation(t, ctx, db, harness, v2, blobs)
 
-	prov := api.NewStoreDataProvider(db, sessionvisibility.Browsing(), managedBase)
-	hub := api.NewHub(prov)
 	srvCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-
-	cfg := config.BaseConfig()
-	cfg.Output.BasePath = managedBase
-	srv := api.NewServer(api.ServerConfig{
-		Port:       0,
-		Store:      db,
-		Config:     cfg,
-		ConfigHome: root + "/config",
-		Provider:   prov,
-		Hub:        hub,
-	})
-	if err := srv.Listen(srvCtx); err != nil {
-		t.Fatalf("srv.Listen: %v", err)
-	}
-	go func() { _ = srv.Serve(srvCtx) }()
-	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
-
-	addr := srv.Addr().String()
+	addr := startSessionDetailTestServer(t, srvCtx, db, root, managedBase)
 
 	// 1. Real WebSocket subscribe for TopicSessionDetail.
-	conn, _, err := websocket.Dial(srvCtx, "ws://"+addr+defaults.RouteWS.String(), nil)
-	if err != nil {
-		t.Fatalf("websocket.Dial: %v", err)
-	}
-	defer conn.Close(websocket.StatusNormalClosure, "")
-	conn.SetReadLimit(int64(defaults.WebSocketFrameCapBytes))
-
-	if _, _, err := conn.Read(srvCtx); err != nil {
-		t.Fatalf("websocket.Read (connected): %v", err)
-	}
-	subMsg := api.ClientMessage{
-		Type:     api.MsgSubscribe,
-		Channels: []api.ChannelSubscription{{Topic: api.TopicSessionDetail, ID: tc.SessionID}},
-	}
-	if err := conn.Write(srvCtx, websocket.MessageText, mustMarshalJSON(subMsg)); err != nil {
-		t.Fatalf("websocket.Write: %v", err)
-	}
-	_, frameBytes, err := conn.Read(srvCtx)
-	if err != nil {
-		t.Fatalf("websocket.Read (session_detail): %v", err)
-	}
+	frameBytes, frameData, dataKeys := subscribeSessionDetailWSFrame(t, srvCtx, addr, tc.SessionID, int64(defaults.WebSocketFrameCapBytes))
 
 	t.Logf("case=%s opening_ws_frame_bytes=%d max_ws_frame_bytes=%d retained_count=%d child_count=%d",
 		tc.Name, len(frameBytes), tc.MaxWSFrameBytes, tc.RetainedCount, tc.ChildSessionCount)
 
 	if len(frameBytes) >= tc.MaxWSFrameBytes {
 		t.Fatalf("opening WS frame = %d bytes, want < %d bytes", len(frameBytes), tc.MaxWSFrameBytes)
-	}
-
-	var frame struct {
-		Type    api.MessageType `json:"type"`
-		Data    json.RawMessage `json:"data"`
-		Message string          `json:"message"`
-	}
-	if err := json.Unmarshal(frameBytes, &frame); err != nil {
-		t.Fatalf("unmarshal frame: %v", err)
-	}
-	if frame.Type != api.MsgSessionDetail {
-		t.Fatalf("frame type = %q (message=%q), want %q", frame.Type, frame.Message, api.MsgSessionDetail)
-	}
-	var dataKeys map[string]json.RawMessage
-	if err := json.Unmarshal(frame.Data, &dataKeys); err != nil {
-		t.Fatalf("unmarshal frame.Data keys: %v", err)
 	}
 	for _, omitted := range []string{"earlierHistory", "retainedUnknown", "childSessions"} {
 		if _, exists := dataKeys[omitted]; exists {
@@ -255,7 +162,7 @@ func runSessionDetailProgressiveOpenCase(t *testing.T, tc sessionDetailProgressi
 	if gotChildCount != tc.ChildSessionCount {
 		t.Fatalf("childSessionCount = %d, want %d", gotChildCount, tc.ChildSessionCount)
 	}
-	decodedWS, err := schema.DecodeSessionDetailPayloadRaw(frame.Data)
+	decodedWS, err := schema.DecodeSessionDetailPayloadRaw(frameData)
 	if err != nil {
 		t.Fatalf("opening WS frame failed schema validation: %v", err)
 	}

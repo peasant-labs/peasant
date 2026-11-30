@@ -393,14 +393,12 @@ func warnIfOversizedSessionDetailFrame(msg ServerMessage) {
 		return
 	}
 	memberBytes := map[string]int{}
-	if msg.Data != nil {
-		if dataRaw, err := json.Marshal(msg.Data); err == nil {
-			var members map[string]json.RawMessage
-			if err := json.Unmarshal(dataRaw, &members); err == nil {
-				for k, v := range members {
-					memberBytes[k] = len(v)
-				}
-			}
+	var envelope struct {
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(encoded, &envelope); err == nil {
+		for k, v := range envelope.Data {
+			memberBytes[k] = len(v)
 		}
 	}
 	counts := map[string]int{}

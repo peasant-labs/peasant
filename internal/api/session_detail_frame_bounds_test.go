@@ -20,6 +20,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/sessionvisibility"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/schema"
 	"github.com/peasant-labs/schema/route"
 	"gopkg.in/yaml.v3"
@@ -92,6 +93,115 @@ func TestSessionDetailFrameBounds(t *testing.T) {
 	}
 }
 
+func openManagedSessionDetailTestStore(t *testing.T) (*store.Store, string, string) {
+	t.Helper()
+	root := t.TempDir()
+	dbPath := root + "/peasant.db"
+	managedBase := root + "/managed"
+	storetest.CopyGoldenTo(t, dbPath)
+	storeOpts, err := store.ManagedGenerationOptions(managedBase)
+	if err != nil {
+		t.Fatalf("ManagedGenerationOptions: %v", err)
+	}
+	db, err := store.Open(dbPath, storeOpts...)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db, root, managedBase
+}
+
+func activateAuthoritativeV2Generation(t *testing.T, ctx context.Context, db *store.Store, harness schema.Harness, v2 indexformat.V2, blobs map[schema.SourceEntryRef][]byte) {
+	t.Helper()
+	assessment, err := ingest.AssessCapture(ingest.CaptureFacts{
+		Harness:       harness,
+		Result:        v2,
+		Policy:        ingest.CaptureFreshCandidate,
+		Authoritative: true,
+	})
+	if err != nil {
+		t.Fatalf("AssessCapture: %v", err)
+	}
+	capture, err := assessment.ContentCapture(ingest.ContentSourceNewIngest, ingest.TranscriptOriginFile, 1)
+	if err != nil {
+		t.Fatalf("ContentCapture: %v", err)
+	}
+	outcome, err := db.ActivateGenerationCandidate(ctx, ingest.GenerationActivation{
+		Generation:     v2,
+		Blobs:          blobs,
+		IndexerVersion: 1,
+		IndexedAtMs:    1,
+		ContentCapture: capture,
+	})
+	if err != nil || outcome.Disposition != ingest.ActivationCommittedNow {
+		t.Fatalf("ActivateGenerationCandidate: outcome=%+v err=%v", outcome, err)
+	}
+}
+
+func startSessionDetailTestServer(t *testing.T, ctx context.Context, db *store.Store, root, managedBase string) string {
+	t.Helper()
+	prov := api.NewStoreDataProvider(db, sessionvisibility.Browsing(), managedBase)
+	hub := api.NewHub(prov)
+	cfg := config.BaseConfig()
+	cfg.Output.BasePath = managedBase
+	srv := api.NewServer(api.ServerConfig{
+		Port:       0,
+		Store:      db,
+		Config:     cfg,
+		ConfigHome: root + "/config",
+		Provider:   prov,
+		Hub:        hub,
+	})
+	if err := srv.Listen(ctx); err != nil {
+		t.Fatalf("srv.Listen: %v", err)
+	}
+	go func() { _ = srv.Serve(ctx) }()
+	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
+	return srv.Addr().String()
+}
+
+func subscribeSessionDetailWSFrame(t *testing.T, ctx context.Context, addr, sessionID string, readLimit int64) ([]byte, json.RawMessage, map[string]json.RawMessage) {
+	t.Helper()
+	conn, _, err := websocket.Dial(ctx, "ws://"+addr+defaults.RouteWS.String(), nil)
+	if err != nil {
+		t.Fatalf("websocket.Dial: %v", err)
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "")
+	conn.SetReadLimit(readLimit)
+
+	if _, _, err := conn.Read(ctx); err != nil {
+		t.Fatalf("websocket.Read (connected): %v", err)
+	}
+	subMsg := api.ClientMessage{
+		Type:     api.MsgSubscribe,
+		Channels: []api.ChannelSubscription{{Topic: api.TopicSessionDetail, ID: sessionID}},
+	}
+	if err := conn.Write(ctx, websocket.MessageText, mustMarshalJSON(subMsg)); err != nil {
+		t.Fatalf("websocket.Write: %v", err)
+	}
+	_, frameBytes, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("websocket.Read (session_detail): %v", err)
+	}
+
+	var frame struct {
+		Type    api.MessageType `json:"type"`
+		Data    json.RawMessage `json:"data"`
+		Message string          `json:"message"`
+	}
+	if err := json.Unmarshal(frameBytes, &frame); err != nil {
+		t.Fatalf("json.Unmarshal frame: %v", err)
+	}
+	if frame.Type != api.MsgSessionDetail {
+		t.Fatalf("frame type = %q (message=%q), want %q", frame.Type, frame.Message, api.MsgSessionDetail)
+	}
+	var dataKeys map[string]json.RawMessage
+	if err := json.Unmarshal(frame.Data, &dataKeys); err != nil {
+		t.Fatalf("unmarshal frame.Data keys: %v", err)
+	}
+	return frameBytes, frame.Data, dataKeys
+}
+
 func runSessionDetailFrameBoundsCase(t *testing.T, tc sessionDetailFrameBoundsCase) {
 	t.Helper()
 
@@ -102,18 +212,7 @@ func runSessionDetailFrameBoundsCase(t *testing.T, tc sessionDetailFrameBoundsCa
 		t.Cleanup(func() { slog.SetDefault(prev) })
 	}
 
-	root := t.TempDir()
-	dbPath := root + "/peasant.db"
-	managedBase := root + "/managed"
-	storeOpts, err := store.ManagedGenerationOptions(managedBase)
-	if err != nil {
-		t.Fatalf("ManagedGenerationOptions: %v", err)
-	}
-	db, err := store.Open(dbPath, storeOpts...)
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db, root, managedBase := openManagedSessionDetailTestStore(t)
 
 	ctx := context.Background()
 	sid, err := schema.NewSessionID(tc.SessionID)
@@ -157,92 +256,15 @@ func runSessionDetailFrameBoundsCase(t *testing.T, tc sessionDetailFrameBoundsCa
 	}
 
 	v2, blobs := buildFrameBoundsV2(t, sid, tc)
-	assessment, err := ingest.AssessCapture(ingest.CaptureFacts{
-		Harness:       ingest.HarnessClaudeCode,
-		Result:        v2,
-		Policy:        ingest.CaptureFreshCandidate,
-		Authoritative: true,
-	})
-	if err != nil {
-		t.Fatalf("AssessCapture: %v", err)
-	}
-	capture, err := assessment.ContentCapture(ingest.ContentSourceNewIngest, ingest.TranscriptOriginFile, 1)
-	if err != nil {
-		t.Fatalf("ContentCapture: %v", err)
-	}
-	outcome, err := db.ActivateGenerationCandidate(ctx, ingest.GenerationActivation{
-		Generation:     v2,
-		Blobs:          blobs,
-		IndexerVersion: 1,
-		IndexedAtMs:    1,
-		ContentCapture: capture,
-	})
-	if err != nil || outcome.Disposition != ingest.ActivationCommittedNow {
-		t.Fatalf("ActivateGenerationCandidate: outcome=%+v err=%v", outcome, err)
-	}
+	activateAuthoritativeV2Generation(t, ctx, db, ingest.HarnessClaudeCode, v2, blobs)
 
-	prov := api.NewStoreDataProvider(db, sessionvisibility.Browsing(), managedBase)
-	hub := api.NewHub(prov)
 	srvCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-
-	cfg := config.BaseConfig()
-	cfg.Output.BasePath = managedBase
-	srv := api.NewServer(api.ServerConfig{
-		Port:       0,
-		Store:      db,
-		Config:     cfg,
-		ConfigHome: root + "/config",
-		Provider:   prov,
-		Hub:        hub,
-	})
-	if err := srv.Listen(srvCtx); err != nil {
-		t.Fatalf("srv.Listen: %v", err)
-	}
-	go func() { _ = srv.Serve(srvCtx) }()
-	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
-
-	addr := srv.Addr().String()
+	addr := startSessionDetailTestServer(t, srvCtx, db, root, managedBase)
 
 	// 1. Connect over WebSocket and receive the opening session_detail frame.
-	conn, _, err := websocket.Dial(srvCtx, "ws://"+addr+defaults.RouteWS.String(), nil)
-	if err != nil {
-		t.Fatalf("websocket.Dial: %v", err)
-	}
-	defer conn.Close(websocket.StatusNormalClosure, "")
-	conn.SetReadLimit(int64(defaults.SessionDetailDocumentCapBytes))
-
-	if _, _, err := conn.Read(srvCtx); err != nil {
-		t.Fatalf("websocket.Read (connected): %v", err)
-	}
-	subMsg := api.ClientMessage{
-		Type:     api.MsgSubscribe,
-		Channels: []api.ChannelSubscription{{Topic: api.TopicSessionDetail, ID: tc.SessionID}},
-	}
-	if err := conn.Write(srvCtx, websocket.MessageText, mustMarshalJSON(subMsg)); err != nil {
-		t.Fatalf("websocket.Write: %v", err)
-	}
-	_, frameBytes, err := conn.Read(srvCtx)
-	if err != nil {
-		t.Fatalf("websocket.Read (session_detail): %v", err)
-	}
-
-	var frame struct {
-		Type    api.MessageType `json:"type"`
-		Data    json.RawMessage `json:"data"`
-		Message string          `json:"message"`
-	}
-	if err := json.Unmarshal(frameBytes, &frame); err != nil {
-		t.Fatalf("json.Unmarshal frame: %v", err)
-	}
-	if frame.Type != api.MsgSessionDetail {
-		t.Fatalf("frame type = %q (message=%q), want %q", frame.Type, frame.Message, api.MsgSessionDetail)
-	}
-	var dataKeys map[string]json.RawMessage
-	if err := json.Unmarshal(frame.Data, &dataKeys); err != nil {
-		t.Fatalf("unmarshal frame.Data keys: %v", err)
-	}
-	decoded, err := schema.DecodeSessionDetailPayloadRaw(frame.Data)
+	frameBytes, frameData, dataKeys := subscribeSessionDetailWSFrame(t, srvCtx, addr, tc.SessionID, int64(defaults.SessionDetailDocumentCapBytes))
+	decoded, err := schema.DecodeSessionDetailPayloadRaw(frameData)
 	if err != nil {
 		t.Fatalf("frame data failed schema validation: %v", err)
 	}
@@ -305,6 +327,8 @@ func runSessionDetailFrameBoundsCase(t *testing.T, tc sessionDetailFrameBoundsCa
 		if decoded.Diagnostics == nil || !decoded.Diagnostics.Partial {
 			t.Fatalf("frame diagnostics = %+v, want partial=true", decoded.Diagnostics)
 		}
+	} else if decoded.Diagnostics != nil && decoded.Diagnostics.Partial {
+		t.Fatalf("frame diagnostics = %+v, want partial=false (or omitted)", decoded.Diagnostics)
 	}
 	var gotChildCount int
 	if rawCount, ok := dataKeys["childSessionCount"]; !ok {
@@ -366,14 +390,43 @@ func runSessionDetailFrameBoundsCase(t *testing.T, tc sessionDetailFrameBoundsCa
 		if foundWarning.Level != "WARN" {
 			t.Fatalf("warning level = %q, want WARN", foundWarning.Level)
 		}
-		if len(foundWarning.DataMemberBytes) == 0 {
-			t.Fatalf("data_member_bytes is empty, want top-level member byte lengths")
+		if foundWarning.FrameBytes != len(frameBytes) {
+			t.Fatalf("warning frame_bytes = %d, want %d", foundWarning.FrameBytes, len(frameBytes))
+		}
+		if foundWarning.LimitBytes != defaults.WebSocketFrameCapBytes {
+			t.Fatalf("warning limit_bytes = %d, want %d", foundWarning.LimitBytes, defaults.WebSocketFrameCapBytes)
+		}
+		if len(foundWarning.DataMemberBytes) != len(dataKeys) {
+			t.Fatalf("data_member_bytes has %d keys, want %d matching top-level frame members", len(foundWarning.DataMemberBytes), len(dataKeys))
+		}
+		for k, rawVal := range dataKeys {
+			gotBytes, ok := foundWarning.DataMemberBytes[k]
+			if !ok {
+				t.Fatalf("data_member_bytes missing top-level member %q", k)
+			}
+			if gotBytes != len(rawVal) {
+				t.Fatalf("data_member_bytes[%q] = %d, want %d", k, gotBytes, len(rawVal))
+			}
 		}
 		if projectBytes := foundWarning.DataMemberBytes["project"]; projectBytes <= defaults.WebSocketFrameCapBytes {
 			t.Fatalf("data_member_bytes.project = %d, want > %d", projectBytes, defaults.WebSocketFrameCapBytes)
 		}
-		if len(foundWarning.Counts) == 0 {
-			t.Fatalf("counts is empty, want aggregate counts")
+		wantCounts := map[string]int{
+			"turns":             0,
+			"earlierHistory":    0,
+			"childSessions":     0,
+			"relationships":     0,
+			"nativeMetadata":    0,
+			"retainedUnknown":   0,
+			"childSessionCount": expectedChildCount,
+		}
+		if len(foundWarning.Counts) != len(wantCounts) {
+			t.Fatalf("counts = %+v, want %+v", foundWarning.Counts, wantCounts)
+		}
+		for k, wantVal := range wantCounts {
+			if gotVal, ok := foundWarning.Counts[k]; !ok || gotVal != wantVal {
+				t.Fatalf("counts[%q] = %d (present=%t), want %d", k, gotVal, ok, wantVal)
+			}
 		}
 	}
 }
