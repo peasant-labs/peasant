@@ -6,6 +6,10 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.28.1] - 2026-12-01
+
+- serve subagent links on segment rows and load one lazy schema copy (#1300)
+
 ## [0.28.0] - 2026-11-30
 
 - open long sessions with Fairtrade's progressive reader (#1292)
