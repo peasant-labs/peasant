@@ -115,6 +115,9 @@ func TestMetadataOnlyProgressiveReads(t *testing.T) {
 				if _, err := s.ReadSessionPartitionEntries(ctx, unknown, 0, 0, 10); !errors.Is(err, store.ErrSessionNotFound) {
 					t.Fatalf("ReadSessionPartitionEntries(unknown) err = %v, want ErrSessionNotFound", err)
 				}
+				if _, err := s.ReadSegmentSubagentStubs(ctx, unknown, nil); !errors.Is(err, store.ErrSessionNotFound) {
+					t.Fatalf("ReadSegmentSubagentStubs(unknown) err = %v, want ErrSessionNotFound", err)
+				}
 				if _, err := s.ListChildSessionsPage(ctx, unknown, 1, 25); !errors.Is(err, store.ErrSessionNotFound) {
 					t.Fatalf("ListChildSessionsPage(unknown) err = %v, want ErrSessionNotFound", err)
 				}
@@ -203,6 +206,15 @@ func TestMetadataOnlyProgressiveReads(t *testing.T) {
 			if tc.WantResumeBoundaryPos > 0 {
 				if cut.MainRows[tc.WantResumeBoundaryPos].ResumeBoundary != schema.EarlierHistoryUncertainMigrated {
 					t.Fatalf("cut.MainRows[%d].ResumeBoundary = %q, want uncertain_migrated", tc.WantResumeBoundaryPos, cut.MainRows[tc.WantResumeBoundaryPos].ResumeBoundary)
+				}
+			}
+			if tc.SubagentAt > 0 && tc.SubagentAt < len(cut.MainRows) {
+				segStubs, stubErr := s.ReadSegmentSubagentStubs(ctx, sid, cut.MainRows[tc.SubagentAt:tc.SubagentAt+1])
+				if stubErr != nil {
+					t.Fatalf("ReadSegmentSubagentStubs: %v", stubErr)
+				}
+				if len(segStubs[tc.SubagentAt]) == 0 {
+					t.Fatalf("expected segment row %d to carry subagent stubs, got %+v", tc.SubagentAt, segStubs)
 				}
 			}
 			if got := s.BlobReadCount(); got != tc.WantBlobReads {

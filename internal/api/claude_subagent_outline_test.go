@@ -39,24 +39,29 @@ type claudeSubagentOutlineFixture struct {
 }
 
 type claudeSubagentSpawn struct {
-	AgentID           string `yaml:"agent_id"`
-	ChildSessionID    string `yaml:"child_session_id"`
-	ToolUseID         string `yaml:"tool_use_id"`
-	ToolName          string `yaml:"tool_name"`
-	UserPrompt        string `yaml:"user_prompt"`
-	ChildPrompt       string `yaml:"child_prompt"`
-	ChildReply        string `yaml:"child_reply"`
-	ToolResultSummary string `yaml:"tool_result_summary"`
-	AssistantFollowup string `yaml:"assistant_followup"`
-	ExpectedPosition  int    `yaml:"expected_position"`
+	AgentID            string `yaml:"agent_id"`
+	ChildSessionID     string `yaml:"child_session_id"`
+	ToolUseID          string `yaml:"tool_use_id"`
+	ToolName           string `yaml:"tool_name"`
+	UserPrompt         string `yaml:"user_prompt"`
+	ChildPrompt        string `yaml:"child_prompt"`
+	ChildReply         string `yaml:"child_reply"`
+	ToolResultSummary  string `yaml:"tool_result_summary"`
+	AssistantFollowup  string `yaml:"assistant_followup"`
+	ExpectedPosition   int    `yaml:"expected_position"`
+	ExpectedMinSegment int    `yaml:"expected_min_segment"`
+	ExpectedMaxSegment int    `yaml:"expected_max_segment"`
 }
 
 type claudeSubagentOutlineCase struct {
-	Name            string                `yaml:"name"`
-	ParentSessionID string                `yaml:"parent_session_id"`
-	ProjectDir      string                `yaml:"project_dir"`
-	ProjectSlug     string                `yaml:"project_slug"`
-	Spawns          []claudeSubagentSpawn `yaml:"spawns"`
+	Name                     string                `yaml:"name"`
+	ParentSessionID          string                `yaml:"parent_session_id"`
+	ProjectDir               string                `yaml:"project_dir"`
+	ProjectSlug              string                `yaml:"project_slug"`
+	MinSegments              int                   `yaml:"min_segments"`
+	FillerPairsBetweenSpawns int                   `yaml:"filler_pairs_between_spawns"`
+	FillerReplyBytes         int                   `yaml:"filler_reply_bytes"`
+	Spawns                   []claudeSubagentSpawn `yaml:"spawns"`
 }
 
 func loadClaudeSubagentOutlineFixture(t *testing.T) []claudeSubagentOutlineCase {
@@ -109,30 +114,60 @@ func runClaudeSubagentOutlineCase(t *testing.T, tc claudeSubagentOutlineCase) {
 
 	var parentLines []string
 	prevUUID := "null"
+	tsSec := 0
+	nextTimestamp := func() string {
+		h := 10 + tsSec/3600
+		m := (tsSec % 3600) / 60
+		s := tsSec % 60
+		tsSec += 10
+		return fmt.Sprintf("2026-11-29T%02d:%02d:%02d.000Z", h, m, s)
+	}
+	fillerBody := ""
+	if tc.FillerReplyBytes > 0 {
+		fillerBody = strings.Repeat("segment-budget-padding-line ", (tc.FillerReplyBytes/28)+1)[:tc.FillerReplyBytes]
+	}
 	for i, sp := range tc.Spawns {
-		baseMin := i * 2
+		if i > 0 && tc.FillerPairsBetweenSpawns > 0 {
+			for f := 0; f < tc.FillerPairsBetweenSpawns; f++ {
+				fu := fmt.Sprintf("fu-%d-%d", i, f+1)
+				fa := fmt.Sprintf("fa-%d-%d", i, f+1)
+				parentLines = append(parentLines,
+					fmt.Sprintf(`{"type":"user","uuid":%q,"parentUuid":%s,"isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":%q,"message":{"role":"user","content":%q}}`,
+						fu, prevUUID, tc.ProjectDir, tc.ParentSessionID, nextTimestamp(), fmt.Sprintf("Continue step %d.%d.", i, f+1)),
+					fmt.Sprintf(`{"type":"assistant","uuid":%q,"parentUuid":%q,"isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":%q,"message":{"id":"fmsg_%d_%d","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":%q}],"stop_reason":"end_turn","usage":{"input_tokens":100,"output_tokens":200}}}`,
+						fa, fu, tc.ProjectDir, tc.ParentSessionID, nextTimestamp(), i, f+1, fillerBody),
+				)
+				prevUUID = fmt.Sprintf("%q", fa)
+			}
+		}
 		u1 := fmt.Sprintf("u-%d-1", i+1)
 		a1 := fmt.Sprintf("a-%d-1", i+1)
 		u2 := fmt.Sprintf("u-%d-2", i+1)
 		a2 := fmt.Sprintf("a-%d-2", i+1)
+		tsU1 := nextTimestamp()
+		tsA1 := nextTimestamp()
+		tsChildStart := nextTimestamp()
+		tsChildEnd := nextTimestamp()
+		tsU2 := nextTimestamp()
+		tsA2 := nextTimestamp()
 		parentLines = append(parentLines,
-			fmt.Sprintf(`{"type":"user","uuid":%q,"parentUuid":%s,"isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:%02d:00.000Z","message":{"role":"user","content":%q}}`,
-				u1, prevUUID, tc.ProjectDir, tc.ParentSessionID, baseMin, sp.UserPrompt),
-			fmt.Sprintf(`{"type":"assistant","uuid":%q,"parentUuid":%q,"isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:%02d:05.000Z","message":{"id":"msg_%d_01","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Launching an explorer agent."},{"type":"tool_use","id":%q,"name":%q,"input":{"description":"Explore outline join","prompt":%q}}],"stop_reason":"tool_use","usage":{"input_tokens":120,"output_tokens":45}}}`,
-				a1, u1, tc.ProjectDir, tc.ParentSessionID, baseMin, i+1, sp.ToolUseID, sp.ToolName, sp.ChildPrompt),
-			fmt.Sprintf(`{"type":"user","uuid":%q,"parentUuid":%q,"isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:%02d:00.000Z","toolUseResult":{"status":"completed","agentId":%q,"totalTokens":500,"totalToolUseCount":2},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":%q,"content":[{"type":"text","text":%q},{"type":"text","text":"agentId: %s (for resuming to continue this agent's work if needed)\n<usage>total_tokens: 500\ntool_uses: 2\nduration_ms: 55000</usage>"}]}]}}`,
-				u2, a1, tc.ProjectDir, tc.ParentSessionID, baseMin+1, sp.AgentID, sp.ToolUseID, sp.ToolResultSummary, sp.AgentID),
-			fmt.Sprintf(`{"type":"assistant","uuid":%q,"parentUuid":%q,"isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:%02d:05.000Z","message":{"id":"msg_%d_02","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":%q}],"stop_reason":"end_turn","usage":{"input_tokens":200,"output_tokens":30}}}`,
-				a2, u2, tc.ProjectDir, tc.ParentSessionID, baseMin+1, i+1, sp.AssistantFollowup),
+			fmt.Sprintf(`{"type":"user","uuid":%q,"parentUuid":%s,"isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":%q,"message":{"role":"user","content":%q}}`,
+				u1, prevUUID, tc.ProjectDir, tc.ParentSessionID, tsU1, sp.UserPrompt),
+			fmt.Sprintf(`{"type":"assistant","uuid":%q,"parentUuid":%q,"isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":%q,"message":{"id":"msg_%d_01","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Launching an explorer agent."},{"type":"tool_use","id":%q,"name":%q,"input":{"description":"Explore outline join","prompt":%q}}],"stop_reason":"tool_use","usage":{"input_tokens":120,"output_tokens":45}}}`,
+				a1, u1, tc.ProjectDir, tc.ParentSessionID, tsA1, i+1, sp.ToolUseID, sp.ToolName, sp.ChildPrompt),
+			fmt.Sprintf(`{"type":"user","uuid":%q,"parentUuid":%q,"isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":%q,"toolUseResult":{"status":"completed","agentId":%q,"totalTokens":500,"totalToolUseCount":2},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":%q,"content":[{"type":"text","text":%q},{"type":"text","text":"agentId: %s (for resuming to continue this agent's work if needed)\n<usage>total_tokens: 500\ntool_uses: 2\nduration_ms: 55000</usage>"}]}]}}`,
+				u2, a1, tc.ProjectDir, tc.ParentSessionID, tsU2, sp.AgentID, sp.ToolUseID, sp.ToolResultSummary, sp.AgentID),
+			fmt.Sprintf(`{"type":"assistant","uuid":%q,"parentUuid":%q,"isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.0","timestamp":%q,"message":{"id":"msg_%d_02","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":%q}],"stop_reason":"end_turn","usage":{"input_tokens":200,"output_tokens":30}}}`,
+				a2, u2, tc.ProjectDir, tc.ParentSessionID, tsA2, i+1, sp.AssistantFollowup),
 		)
 		prevUUID = fmt.Sprintf("%q", a2)
 
 		childPath := filepath.Join(subagentsDir, sp.ChildSessionID+".jsonl")
 		childLines := []string{
-			fmt.Sprintf(`{"type":"user","uuid":"cu-%d-1","parentUuid":null,"isSidechain":true,"cwd":%q,"sessionId":%q,"agentId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:%02d:06.000Z","message":{"role":"user","content":%q}}`,
-				i+1, tc.ProjectDir, tc.ParentSessionID, sp.AgentID, baseMin, sp.ChildPrompt),
-			fmt.Sprintf(`{"type":"assistant","uuid":"ca-%d-1","parentUuid":"cu-%d-1","isSidechain":true,"cwd":%q,"sessionId":%q,"agentId":%q,"version":"2.1.0","timestamp":"2026-11-29T10:%02d:55.000Z","message":{"id":"cmsg_%d_01","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":%q}],"stop_reason":"end_turn","usage":{"input_tokens":300,"output_tokens":50}}}`,
-				i+1, i+1, tc.ProjectDir, tc.ParentSessionID, sp.AgentID, baseMin, i+1, sp.ChildReply),
+			fmt.Sprintf(`{"type":"user","uuid":"cu-%d-1","parentUuid":null,"isSidechain":true,"cwd":%q,"sessionId":%q,"agentId":%q,"version":"2.1.0","timestamp":%q,"message":{"role":"user","content":%q}}`,
+				i+1, tc.ProjectDir, tc.ParentSessionID, sp.AgentID, tsChildStart, sp.ChildPrompt),
+			fmt.Sprintf(`{"type":"assistant","uuid":"ca-%d-1","parentUuid":"cu-%d-1","isSidechain":true,"cwd":%q,"sessionId":%q,"agentId":%q,"version":"2.1.0","timestamp":%q,"message":{"id":"cmsg_%d_01","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":%q}],"stop_reason":"end_turn","usage":{"input_tokens":300,"output_tokens":50}}}`,
+				i+1, i+1, tc.ProjectDir, tc.ParentSessionID, sp.AgentID, tsChildEnd, i+1, sp.ChildReply),
 		}
 		if err := os.WriteFile(childPath, []byte(strings.Join(childLines, "\n")+"\n"), 0o644); err != nil {
 			t.Fatalf("write child jsonl %s: %v", sp.ChildSessionID, err)
@@ -291,6 +326,12 @@ func runClaudeSubagentOutlineCase(t *testing.T, tc claudeSubagentOutlineCase) {
 	}
 
 	matchedPositions := make(map[int]bool, len(tc.Spawns))
+	wantOutlineMatches := 0
+	for _, sp := range tc.Spawns {
+		if sp.ExpectedPosition < len(outline.Rows) {
+			wantOutlineMatches++
+		}
+	}
 	for _, row := range outline.Rows {
 		if row.Role == schema.RoleUser {
 			if len(row.SubagentStubs) != 0 {
@@ -319,9 +360,74 @@ func runClaudeSubagentOutlineCase(t *testing.T, tc claudeSubagentOutlineCase) {
 		}
 		matchedPositions[row.Position] = true
 	}
-	if len(matchedPositions) != len(tc.Spawns) {
-		t.Fatalf("matched spawning positions = %v, want %d spawns across %d outline rows",
-			matchedPositions, len(tc.Spawns), len(outline.Rows))
+	if len(matchedPositions) != wantOutlineMatches {
+		t.Fatalf("matched outline spawning positions = %v, want %d spawns across %d outline rows",
+			matchedPositions, wantOutlineMatches, len(outline.Rows))
+	}
+
+	// Verify HTTP v=2 positioned directory + every segment row carries the exact
+	// server-resolved subagentStubs (including segments past page 1).
+	dirPath, err := route.LocalGetSessionTranscriptSegmentsPath(tc.ParentSessionID)
+	if err != nil {
+		t.Fatalf("LocalGetSessionTranscriptSegmentsPath: %v", err)
+	}
+	dirBody := fetchHTTPBody(t, "http://"+addr+dirPath+"?v=2&partition=main")
+	var dir schema.PositionedDirectory
+	if err := json.Unmarshal(dirBody, &dir); err != nil {
+		t.Fatalf("unmarshal positioned directory: %v", err)
+	}
+	if err := dir.Validate(); err != nil {
+		t.Fatalf("positioned directory Validate: %v", err)
+	}
+	minSegments := max(tc.MinSegments, 1)
+	if len(dir.Segments) < minSegments {
+		t.Fatalf("positioned directory has %d segment(s), want at least %d", len(dir.Segments), minSegments)
+	}
+	matchedSegPos := make(map[int]int, len(tc.Spawns))
+	for _, ref := range dir.Segments {
+		segPath, pathErr := route.LocalGetSessionTranscriptSegmentPath(tc.ParentSessionID, ref.Index)
+		if pathErr != nil {
+			t.Fatalf("LocalGetSessionTranscriptSegmentPath(%d): %v", ref.Index, pathErr)
+		}
+		segBody := fetchHTTPBody(t, "http://"+addr+segPath+"?v=2&partition=main")
+		var seg schema.PositionedSegment
+		if err := json.Unmarshal(segBody, &seg); err != nil {
+			t.Fatalf("unmarshal positioned segment %d: %v", ref.Index, err)
+		}
+		if err := schema.ValidatePositionedSegmentBoundaries(seg, ref); err != nil {
+			t.Fatalf("ValidatePositionedSegmentBoundaries(%d): %v", ref.Index, err)
+		}
+		for _, row := range seg.Rows {
+			sp, expected := expectedByPos[row.Position]
+			if !expected {
+				if len(row.SubagentStubs) != 0 {
+					t.Fatalf("segment %d non-spawning row at position %d unexpectedly owns subagentStubs = %+v",
+						ref.Index, row.Position, row.SubagentStubs)
+				}
+				continue
+			}
+			if len(row.SubagentStubs) != 1 || string(row.SubagentStubs[0].SubagentSessionID) != sp.ChildSessionID {
+				t.Fatalf("segment %d spawning row at position %d has subagentStubs = %+v, want [{SubagentSessionID:%q}]",
+					ref.Index, row.Position, row.SubagentStubs, sp.ChildSessionID)
+			}
+			if sp.ExpectedMinSegment > 0 && ref.Index < sp.ExpectedMinSegment {
+				t.Fatalf("spawning row at position %d landed in segment %d, want >= %d",
+					row.Position, ref.Index, sp.ExpectedMinSegment)
+			}
+			if sp.ExpectedMaxSegment > 0 && ref.Index > sp.ExpectedMaxSegment {
+				t.Fatalf("spawning row at position %d landed in segment %d, want <= %d",
+					row.Position, ref.Index, sp.ExpectedMaxSegment)
+			}
+			if tc.MinSegments > 1 && sp.ExpectedMinSegment == 0 && sp.ExpectedMaxSegment == 0 && ref.Index != 0 {
+				t.Fatalf("page-1 spawning row at position %d landed in segment %d, want 0",
+					row.Position, ref.Index)
+			}
+			matchedSegPos[row.Position] = ref.Index
+		}
+	}
+	if len(matchedSegPos) != len(tc.Spawns) {
+		t.Fatalf("matched segment spawning positions = %v, want %d spawns across %d segment(s)",
+			matchedSegPos, len(tc.Spawns), len(dir.Segments))
 	}
 
 	childrenPath, err := route.LocalListSessionChildrenPath(tc.ParentSessionID)

@@ -23,6 +23,7 @@ type progressiveTranscriptStore interface {
 	ReadPartitionCutMetadata(context.Context, ingest.SessionID) (store.PartitionCutMetadata, error)
 	ReadSessionRepresentation(context.Context, ingest.SessionID) (string, string, error)
 	ReadSessionPartitionEntries(context.Context, ingest.SessionID, int, int, int) ([]schema.SessionEntry, error)
+	ReadSegmentSubagentStubs(context.Context, ingest.SessionID, []store.PartitionCutRow) (map[int][]schema.TurnOutlineSubagentStub, error)
 	ListChildSessionsPage(context.Context, ingest.SessionID, int, int) (schema.ChildSessionPage, error)
 }
 
@@ -375,6 +376,12 @@ func (s *Server) handlePositionedSegment(w http.ResponseWriter, r *http.Request,
 		hydratedTurns = append(hydratedTurns, folded...)
 	}
 
+	stubsByPos, stubErr := ps.ReadSegmentSubagentStubs(r.Context(), id, segMetaRows)
+	if stubErr != nil {
+		writeProgressiveStoreError(w, "resolve positioned transcript segment subagent stubs", stubErr)
+		return
+	}
+
 	// Re-check session-scoped representation after hydration so unrelated
 	// writes to other sessions never trigger 409, while a re-index of THIS
 	// session returns 409 Conflict.
@@ -415,6 +422,7 @@ func (s *Server) handlePositionedSegment(w http.ResponseWriter, r *http.Request,
 			RecordedIndex:      &recIdx,
 			DisplayNumber:      mr.DisplayNumber,
 			ResumeBoundary:     mr.ResumeBoundary,
+			SubagentStubs:      stubsByPos[mr.Position],
 			Turn:               servedTurn,
 		}
 		totalByteLength += bounded[i].ByteLength

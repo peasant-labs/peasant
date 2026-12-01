@@ -1,3 +1,4 @@
 requiredNames:
   - claude_agent_tool_use_and_result_attaches_subagent_stub_on_outline
   - claude_multi_turn_two_agent_calls_attach_each_stub_to_own_spawning_turn
+  - claude_multi_segment_subagents_on_page_1_and_later_segment_over_http_v2

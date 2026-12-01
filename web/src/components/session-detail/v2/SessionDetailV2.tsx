@@ -52,7 +52,6 @@ import { useEntryLabels } from './lib/useEntryLabels';
 import { relationshipLinkHref } from './lib/relationshipLink';
 import { useTranscriptReadingState } from './lib/useTranscriptReadingState';
 import { toTranscriptGitContext } from './lib/transcriptGit';
-import { extractToolCallSubagentStubs } from './lib/extractToolCallSubagentStubs';
 import {
   clearScopeQuery,
   originCrumb,
@@ -440,17 +439,40 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
   }, [onPositionedMount, sessionId]);
 
   const [seenEmptyDirectoryFor, setSeenEmptyDirectoryFor] = useState<string | null>(null);
-  const [outlineSubagentStubsState, setOutlineSubagentStubsState] = useState<{
+  const [rowSubagentStubsState, setRowSubagentStubsState] = useState<{
     sessionId: string;
     stubs: ReadonlyMap<number, TurnOutlineSubagentStub[]>;
   } | null>(null);
+  const mergeRowSubagentStubs = useCallback(
+    (incoming: ReadonlyMap<number, TurnOutlineSubagentStub[]>) => {
+      if (incoming.size === 0) return;
+      setRowSubagentStubsState((prev) => {
+        const sameSession = prev?.sessionId === sessionId;
+        const base = sameSession ? new Map(prev.stubs) : new Map<number, TurnOutlineSubagentStub[]>();
+        let changed = !sameSession;
+        for (const [pos, stubs] of incoming.entries()) {
+          const existing = base.get(pos);
+          if (
+            !existing
+            || existing.length !== stubs.length
+            || existing.some((stub, i) => stub.subagentSessionId !== stubs[i]?.subagentSessionId)
+          ) {
+            base.set(pos, stubs);
+            changed = true;
+          }
+        }
+        return changed ? { sessionId, stubs: base } : prev;
+      });
+    },
+    [sessionId],
+  );
   const transport = useMemo(
     () => peasantPositionedTransport(sessionId, {
       initialRead: initialReadRef.current,
       onEmptyDirectory: () => setSeenEmptyDirectoryFor(sessionId),
-      onOutlineSubagentStubs: (stubs) => setOutlineSubagentStubsState({ sessionId, stubs }),
+      onRowSubagentStubs: mergeRowSubagentStubs,
     }),
-    [sessionId],
+    [mergeRowSubagentStubs, sessionId],
   );
   const target = useMemo(() => peasantPositionedTarget(sessionId, requestedTurn), [sessionId, requestedTurn]);
 
@@ -646,8 +668,8 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     childSessionCount: detail?.childSessionCount,
     onOpenChild: openChildSession,
   });
-  const outlineSubagentStubs = outlineSubagentStubsState?.sessionId === sessionId
-    ? outlineSubagentStubsState.stubs
+  const rowSubagentStubs = rowSubagentStubsState?.sessionId === sessionId
+    ? rowSubagentStubsState.stubs
     : undefined;
 
   const {
@@ -664,8 +686,8 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
       return positionedSpread;
     }
     const childrenMap = sessionChildren.childDetailsBySessionId;
-    const hasOutlineStubs = Boolean(outlineSubagentStubs && outlineSubagentStubs.size > 0);
-    if (!hasOutlineStubs && childrenMap.size === 0) {
+    const hasRowStubs = Boolean(rowSubagentStubs && rowSubagentStubs.size > 0);
+    if (!hasRowStubs) {
       return positionedSpread;
     }
     const childrenAwaitingFirstPage = !sessionChildren.settled || sessionChildren.loading;
@@ -676,20 +698,15 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
         if (typeof pos !== 'number' || (turn.subagentStubs && turn.subagentStubs.length > 0)) {
           return turn;
         }
-        const outlineStubs = outlineSubagentStubs?.get(pos);
-        if (outlineStubs && outlineStubs.length > 0) {
+        const rowStubs = rowSubagentStubs?.get(pos);
+        if (rowStubs && rowStubs.length > 0) {
           const activeStubs = childrenAwaitingFirstPage || sessionChildren.hasMore
-            ? outlineStubs
-            : outlineStubs.filter((stub) => childrenMap.has(stub.subagentSessionId));
+            ? rowStubs
+            : rowStubs.filter((stub) => childrenMap.has(stub.subagentSessionId));
           if (activeStubs.length > 0) {
             changed = true;
             return { ...turn, subagentStubs: activeStubs };
           }
-        }
-        const inferredStubs = extractToolCallSubagentStubs(turn.toolCalls, childrenMap);
-        if (inferredStubs.length > 0) {
-          changed = true;
-          return { ...turn, subagentStubs: inferredStubs };
         }
         return turn;
       });
@@ -708,8 +725,8 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     for (const [k, seg] of Object.entries(rawSegs)) next[Number(k)] = attachStubs(seg);
     return { ...positionedSpread, segments: next };
   }, [
-    outlineSubagentStubs,
     positionedSpread,
+    rowSubagentStubs,
     sessionChildren.childDetailsBySessionId,
     sessionChildren.hasMore,
     sessionChildren.loading,

@@ -39,3 +39,35 @@ cases:
         tool_result_summary: "Web adapter verified."
         assistant_followup: "Web audit complete."
         expected_position: 4
+  - name: claude_multi_segment_subagents_on_page_1_and_later_segment_over_http_v2
+    parent_session_id: "812adb74-641b-4fa0-9aa9-c427e828d15c"
+    project_dir: "/work/repo"
+    project_slug: "-work-repo"
+    min_segments: 2
+    filler_pairs_between_spawns: 10
+    filler_reply_bytes: 131072
+    spawns:
+      - agent_id: "dd112233445566770"
+        child_session_id: "agent-dd112233445566770"
+        tool_use_id: "toolu_01Seg0AgentCall00000001"
+        tool_name: "Agent"
+        user_prompt: "Inspect page 1 segment 0."
+        child_prompt: "Audit segment 0 store path."
+        child_reply: "Segment 0 path verified."
+        tool_result_summary: "Segment 0 store path verified."
+        assistant_followup: "Page 1 subagent finished."
+        expected_position: 1
+        expected_min_segment: 0
+        expected_max_segment: 0
+      - agent_id: "ee998877665544331"
+        child_session_id: "agent-ee998877665544331"
+        tool_use_id: "toolu_01LaterSegAgentCall0002"
+        tool_name: "Agent"
+        user_prompt: "Inspect the later segment after long work."
+        child_prompt: "Audit later segment stub resolution."
+        child_reply: "Later segment verified."
+        tool_result_summary: "Later segment stub resolution verified."
+        assistant_followup: "Later segment subagent finished."
+        expected_position: 24
+        expected_min_segment: 1
+        expected_max_segment: 4
