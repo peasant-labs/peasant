@@ -47,7 +47,7 @@
     "test:directive-guard": "node scripts/test-directive-prologue.mjs"
   },
   "dependencies": {
-    "@peasant-labs/fairtrade": "0.7.2",
+    "@peasant-labs/fairtrade": "0.7.3",
     "@peasant-labs/schema": "0.68.0",
     "@xyflow/react": "^12.10.1",
     "@zumer/snapdom": "3.8.3",
