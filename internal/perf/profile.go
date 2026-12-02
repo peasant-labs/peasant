@@ -124,7 +124,9 @@ func (r Reducer) Reduce(events []Event) (ProfileSummary, error) {
 				return ProfileSummary{}, err
 			}
 			byStage[event.Stage] = append(byStage[event.Stage], event)
-			if event.Stage == StagePushRun && event.ParentSpanID == "" {
+			// Exactly one unparented whole-run span (push or pull) anchors the
+			// elapsed time every bottleneck share is divided by.
+			if isRunStage(event.Stage) && event.ParentSpanID == "" {
 				rootCount++
 				rootDurationMs = event.DurationMs
 			}
@@ -280,7 +282,35 @@ func applyRedactionCounter(redaction *RedactionMetrics, event Event, attrs map[s
 }
 
 func resourcesFromCounters(values map[CounterName]int64) ResourceMetrics {
-	return ResourceMetrics{DBReads: ptrIfPresent(values, CounterPushDBReads), HTTPRequests: ptrIfPresent(values, CounterPushHTTPRequests), HTTPRetries: ptrIfPresent(values, CounterPushHTTPRetries), PayloadBytes: ptrIfPresent(values, CounterPushPayloadBytes), ResponseBytes: ptrIfPresent(values, CounterPushResponseBytes), AllocBytes: nil, ConcurrencyHighWater: ptrIfPresent(values, CounterPushConcurrencyHighWater)}
+	return ResourceMetrics{
+		DBReads:      ptrIfPresent(values, CounterPushDBReads),
+		HTTPRequests: sumIfPresent(values, CounterPushHTTPRequests, CounterPullHTTPRequests),
+		HTTPRetries:  ptrIfPresent(values, CounterPushHTTPRetries),
+		PayloadBytes: ptrIfPresent(values, CounterPushPayloadBytes),
+		// Response bytes arrive from either surface's transport counter; a run
+		// records only one of them, so the sum is the run's own total.
+		ResponseBytes:        sumIfPresent(values, CounterPushResponseBytes, CounterPullResponseBytes),
+		AllocBytes:           nil,
+		ConcurrencyHighWater: ptrIfPresent(values, CounterPushConcurrencyHighWater),
+	}
+}
+
+// sumIfPresent adds the values of the named counters when any is present. Each
+// measured run records only one surface's counter set, so a present pair is
+// additive rather than double counting.
+func sumIfPresent(values map[CounterName]int64, names ...CounterName) *int64 {
+	var total int64
+	found := false
+	for _, name := range names {
+		if value, ok := values[name]; ok {
+			total += value
+			found = true
+		}
+	}
+	if !found {
+		return nil
+	}
+	return &total
 }
 
 func ptrIfPresent(values map[CounterName]int64, name CounterName) *int64 {
@@ -317,6 +347,12 @@ func percentileValue(values []int64, p int) int64 {
 	return values[rank-1]
 }
 
+// isRunStage reports whether a stage is a whole-command root span (push or
+// pull) rather than a measured child stage.
+func isRunStage(stage StageID) bool {
+	return stage == StagePushRun || stage == StagePullRun
+}
+
 func bottlenecks(stages []StageSummary, runDurationMs int64) []BottleneckSummary {
 	out := make([]BottleneckSummary, 0, len(stages))
 	if runDurationMs <= 0 {
@@ -325,7 +361,7 @@ func bottlenecks(stages []StageSummary, runDurationMs int64) []BottleneckSummary
 		return out
 	}
 	for _, stage := range stages {
-		if stage.Stage == StagePushRun {
+		if isRunStage(stage.Stage) {
 			continue
 		}
 		share := float64(stage.TotalMs) / float64(runDurationMs)

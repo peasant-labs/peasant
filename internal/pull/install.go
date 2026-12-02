@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/perf"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/village"
 	"github.com/peasant-labs/schema"
@@ -66,15 +67,15 @@ func syncContentPath(path string) error {
 	return errors.Join(file.Sync(), file.Close())
 }
 
-func (p *Pipeline) syncInstallMove(root, final string) error {
-	return errors.Join(p.syncInstall(root), p.syncInstall(filepath.Dir(final)))
+func (p *Pipeline) syncInstallMove(ctx context.Context, root, final string) error {
+	return errors.Join(p.syncBarrier(ctx, root), p.syncBarrier(ctx, filepath.Dir(final)))
 }
 
 // Flush entries beneath the established data anchor, including directories lock
 // setup may have created. Flush every parent in that bounded namespace, whether
 // this process or a peer created it; no racy creation/ownership census is needed.
 // Unchanged ancestors above the Store's data anchor require traversal only.
-func (p *Pipeline) syncInstallAncestors(path string) error {
+func (p *Pipeline) syncInstallAncestors(ctx context.Context, path string) error {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return err
@@ -89,7 +90,7 @@ func (p *Pipeline) syncInstallAncestors(path string) error {
 		return fmt.Errorf("pull installation: creation barriers must remain beneath the established data anchor")
 	}
 	for {
-		if err := p.syncInstall(abs); err != nil {
+		if err := p.syncBarrier(ctx, abs); err != nil {
 			return err
 		}
 		if abs == anchor {
@@ -144,7 +145,12 @@ func (p *Pipeline) updateMetadata(ctx context.Context, host string, id schema.Tr
 	return p.installContent(ctx, host, id, nil, meta, manifest, commit, false, true)
 }
 
-func (p *Pipeline) installContent(ctx context.Context, host string, id schema.TranscriptID, blob []byte, meta *schema.PullTranscriptInfo, manifest PullManifest, commit store.PullCommit, replaceInvalid, metadataOnly bool) error {
+func (p *Pipeline) installContent(ctx context.Context, host string, id schema.TranscriptID, blob []byte, meta *schema.PullTranscriptInfo, manifest PullManifest, commit store.PullCommit, replaceInvalid, metadataOnly bool) (err error) {
+	// INSTALL spans the staged write, the durability barriers, the journal, and
+	// the recovery it ends with (which carries its own RECOVER and DB-TX
+	// spans), so the install cost is readable as one number per transcript.
+	span, ctx := startStageSpan(ctx, perf.StagePullInstall)
+	defer func() { span.End(spanOutcome(err), nil) }()
 	root := p.installRoot(host, id)
 	if info, err := p.fs.Lstat(root); err == nil && (!info.IsDir() || info.Mode()&fs.ModeSymlink != 0) {
 		return installError(fmt.Errorf("owned install namespace is not a real directory; no files removed"))
@@ -159,7 +165,7 @@ func (p *Pipeline) installContent(ctx context.Context, host string, id schema.Tr
 	if err := p.fs.WriteFile(filepath.Join(stage, stageOwnerFilename), []byte(id.String()), defaults.PrivateFilePerm); err != nil {
 		return installError(errors.Join(err, p.fs.RemoveAll(stage)))
 	}
-	if err := p.syncInstall(filepath.Join(stage, stageOwnerFilename)); err != nil {
+	if err := p.syncBarrier(ctx, filepath.Join(stage, stageOwnerFilename)); err != nil {
 		return installError(err)
 	}
 	var stageErr error
@@ -181,21 +187,21 @@ func (p *Pipeline) installContent(ctx context.Context, host string, id schema.Tr
 		return installError(errors.Join(stageErr, p.fs.RemoveAll(stage)))
 	}
 	for _, file := range files {
-		if err := p.syncInstall(filepath.Join(stage, file)); err != nil {
+		if err := p.syncBarrier(ctx, filepath.Join(stage, file)); err != nil {
 			return installError(err)
 		}
 	}
-	if err := p.syncInstall(stage); err != nil {
+	if err := p.syncBarrier(ctx, stage); err != nil {
 		return installError(err)
 	}
-	if err := p.syncInstallMove(root, p.pullDir(host, id)); err != nil {
+	if err := p.syncInstallMove(ctx, root, p.pullDir(host, id)); err != nil {
 		return installError(err)
 	}
 	digestDir := stage
 	if metadataOnly {
 		digestDir = p.pullDir(host, id)
 	}
-	digest, err := p.contentDigestWithMetadata(digestDir, filepath.Join(stage, MetadataFilename), host, id)
+	digest, err := p.contentDigestWithMetadata(ctx, digestDir, filepath.Join(stage, MetadataFilename), host, id)
 	if err != nil {
 		return installError(err)
 	}
@@ -208,13 +214,13 @@ func (p *Pipeline) installContent(ctx context.Context, host string, id schema.Tr
 	if err := p.fs.WriteFile(journal+".tmp", data, defaults.PrivateFilePerm); err != nil {
 		return installError(err)
 	}
-	if err := p.syncInstall(journal + ".tmp"); err != nil {
+	if err := p.syncBarrier(ctx, journal+".tmp"); err != nil {
 		return installError(err)
 	}
 	if err := p.fs.Rename(journal+".tmp", journal); err != nil {
 		return installError(err)
 	}
-	if err := p.syncInstall(root); err != nil {
+	if err := p.syncBarrier(ctx, root); err != nil {
 		return installError(err)
 	}
 	return p.recoverInstall(ctx, host, id, replaceInvalid)
@@ -222,11 +228,11 @@ func (p *Pipeline) installContent(ctx context.Context, host string, id schema.Tr
 
 // contentDigest validates the complete file set and binds the journal to exact
 // bytes, including metadata/provenance. The transport's ETag remains separate.
-func (p *Pipeline) contentDigest(dir, host string, id schema.TranscriptID) (string, error) {
-	return p.contentDigestWithMetadata(dir, filepath.Join(dir, MetadataFilename), host, id)
+func (p *Pipeline) contentDigest(ctx context.Context, dir, host string, id schema.TranscriptID) (string, error) {
+	return p.contentDigestWithMetadata(ctx, dir, filepath.Join(dir, MetadataFilename), host, id)
 }
 
-func (p *Pipeline) contentDigestWithMetadata(dir, metadataPath, host string, id schema.TranscriptID) (string, error) {
+func (p *Pipeline) contentDigestWithMetadata(ctx context.Context, dir, metadataPath, host string, id schema.TranscriptID) (string, error) {
 	if err := p.validateDirectory(dir); err != nil {
 		return "", err
 	}
@@ -264,8 +270,11 @@ func (p *Pipeline) contentDigestWithMetadata(dir, metadataPath, host string, id 
 		manifest.LocalSessionID != meta.LocalID || manifest.ServedBlobHash == "" {
 		return "", fmt.Errorf("validate complete pull files: manifest, metadata or blob identity does not match transcript %s; retain files and re-pull with --force", id)
 	}
-	if schema.ComputeTranscriptHash(b) != manifest.ServedBlobHash {
+	if actual := schema.ComputeTranscriptHash(b); actual != manifest.ServedBlobHash {
+		countBlobHash(ctx, len(b))
 		return "", fmt.Errorf("validate complete pull files: blob checksum does not match manifest for transcript %s; previous content retained; retry with --force", id)
+	} else {
+		countBlobHash(ctx, len(b))
 	}
 	// Hash each component first so concatenation has an unambiguous boundary.
 	return schema.ComputeTranscriptHash([]byte(schema.ComputeTranscriptHash(m) + schema.ComputeTranscriptHash(b) + schema.ComputeTranscriptHash(d))), nil
@@ -282,7 +291,11 @@ func (p *Pipeline) exists(path string) (bool, error) {
 // recoverInstall is called with exclusive per-transcript OS ownership. It never
 // removes a prior directory until exact replacement bytes and index commit have
 // both been verified. Repeated index commits are idempotent store projections.
-func (p *Pipeline) recoverInstall(ctx context.Context, host string, id schema.TranscriptID, force bool) error {
+func (p *Pipeline) recoverInstall(ctx context.Context, host string, id schema.TranscriptID, force bool) (err error) {
+	// RECOVER spans validation, the atomic renames, and the journal cleanup; the
+	// index commit inside it records its own DB-TX span.
+	span, ctx := startStageSpan(ctx, perf.StagePullRecover)
+	defer func() { span.End(spanOutcome(err), nil) }()
 	root := p.installRoot(host, id)
 	if info, err := p.fs.Lstat(root); err == nil && (!info.IsDir() || info.Mode()&fs.ModeSymlink != 0) {
 		return installError(fmt.Errorf("owned recovery namespace is not a real directory; no files removed"))
@@ -338,7 +351,7 @@ func (p *Pipeline) recoverInstall(ctx context.Context, host string, id schema.Tr
 		return installError(err)
 	}
 	if staged {
-		digest, err := p.contentDigest(stage, host, id)
+		digest, err := p.contentDigest(ctx, stage, host, id)
 		if err != nil {
 			return installError(err)
 		}
@@ -356,7 +369,7 @@ func (p *Pipeline) recoverInstall(ctx context.Context, host string, id schema.Tr
 			if err := p.validateDirectory(final); err != nil {
 				return installError(err)
 			}
-			if _, err := p.contentDigest(final, host, id); err != nil && !j.ReplaceInvalid && !force {
+			if _, err := p.contentDigest(ctx, final, host, id); err != nil && !j.ReplaceInvalid && !force {
 				return installError(err)
 			}
 			previous, err := p.exists(backup)
@@ -369,24 +382,24 @@ func (p *Pipeline) recoverInstall(ctx context.Context, host string, id schema.Tr
 			if err := p.fs.Rename(final, backup); err != nil {
 				return installError(err)
 			}
-			if err := p.syncInstallMove(root, final); err != nil {
+			if err := p.syncInstallMove(ctx, root, final); err != nil {
 				return installError(err)
 			}
 		}
 		if err := p.fs.Rename(stage, final); err != nil {
 			return installError(err)
 		}
-		if err := p.syncInstallMove(root, final); err != nil {
+		if err := p.syncInstallMove(ctx, root, final); err != nil {
 			return installError(err)
 		}
 	}
-	if err := p.syncInstallMove(root, final); err != nil {
+	if err := p.syncInstallMove(ctx, root, final); err != nil {
 		return installError(err)
 	}
 	if err := p.validateStage(final, id); err != nil {
 		return installError(err)
 	}
-	digest, err := p.contentDigest(final, host, id)
+	digest, err := p.contentDigest(ctx, final, host, id)
 	if err != nil {
 		return installError(err)
 	}
@@ -396,19 +409,19 @@ func (p *Pipeline) recoverInstall(ctx context.Context, host string, id schema.Tr
 	if err := p.validateProjection(final, j.Commit, j.MetadataOnly); err != nil {
 		return installError(err)
 	}
-	if err := p.store.CommitPull(ctx, j.Commit); err != nil {
-		return installError(fmt.Errorf("project published files into database: %w", err))
+	if err := p.commitPullTx(ctx, j.Commit, "project published files into database"); err != nil {
+		return err
 	}
 	if err := p.fs.RemoveAll(backup); err != nil {
 		return installError(err)
 	}
-	if err := p.syncInstall(root); err != nil {
+	if err := p.syncBarrier(ctx, root); err != nil {
 		return installError(err)
 	}
 	if err := p.fs.Remove(journal); err != nil {
 		return installError(err)
 	}
-	if err := p.syncInstall(root); err != nil {
+	if err := p.syncBarrier(ctx, root); err != nil {
 		return installError(err)
 	}
 	return p.cleanAbandonedStages(root, id)
@@ -464,7 +477,7 @@ func (p *Pipeline) recoverMetadata(ctx context.Context, host string, id schema.T
 		return installError(err)
 	}
 	if staged {
-		digest, err := p.contentDigestWithMetadata(final, stagedMetadata, host, id)
+		digest, err := p.contentDigestWithMetadata(ctx, final, stagedMetadata, host, id)
 		if err != nil {
 			return installError(err)
 		}
@@ -479,30 +492,30 @@ func (p *Pipeline) recoverMetadata(ctx context.Context, host string, id schema.T
 		if err := p.fs.CopyFile(metadata, backup+".tmp", defaults.PrivateFilePerm); err != nil {
 			return installError(err)
 		}
-		if err := p.syncInstall(backup + ".tmp"); err != nil {
+		if err := p.syncBarrier(ctx, backup+".tmp"); err != nil {
 			return installError(err)
 		}
 		if err := p.fs.Rename(backup+".tmp", backup); err != nil {
 			return installError(err)
 		}
-		if err := p.syncInstall(root); err != nil {
+		if err := p.syncBarrier(ctx, root); err != nil {
 			return installError(err)
 		}
 		if err := p.fs.Rename(stagedMetadata, metadata); err != nil {
 			return installError(err)
 		}
 	}
-	if err := p.syncInstall(final); err != nil {
+	if err := p.syncBarrier(ctx, final); err != nil {
 		return installError(err)
 	}
 	if present, err := p.exists(stage); err != nil {
 		return installError(err)
 	} else if present {
-		if err := p.syncInstall(stage); err != nil {
+		if err := p.syncBarrier(ctx, stage); err != nil {
 			return installError(err)
 		}
 	}
-	digest, err := p.contentDigest(final, host, id)
+	digest, err := p.contentDigest(ctx, final, host, id)
 	if err != nil {
 		return installError(err)
 	}
@@ -512,19 +525,19 @@ func (p *Pipeline) recoverMetadata(ctx context.Context, host string, id schema.T
 	if err := p.validateProjection(final, j.Commit, true); err != nil {
 		return installError(err)
 	}
-	if err := p.store.CommitPull(ctx, j.Commit); err != nil {
-		return installError(fmt.Errorf("project published metadata into database: %w", err))
+	if err := p.commitPullTx(ctx, j.Commit, "project published metadata into database"); err != nil {
+		return err
 	}
 	if err := p.fs.RemoveAll(backup); err != nil {
 		return installError(err)
 	}
-	if err := p.syncInstall(root); err != nil {
+	if err := p.syncBarrier(ctx, root); err != nil {
 		return installError(err)
 	}
 	if err := p.fs.Remove(filepath.Join(root, "journal.json")); err != nil {
 		return installError(err)
 	}
-	if err := p.syncInstall(root); err != nil {
+	if err := p.syncBarrier(ctx, root); err != nil {
 		return installError(err)
 	}
 	return p.cleanAbandonedStages(root, id)

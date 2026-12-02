@@ -181,14 +181,14 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 			// Profile output paths are validated before any push work: a
 			// profile that cannot be written must refuse the run rather than
 			// publish and then report the evidence is missing.
-			if err := validateProfilePaths(profileOutput, profileTrace,
+			if err := validateProfilePaths("village push", "at startup, before credentials were loaded and before any session was read or uploaded", "nothing was uploaded", profileOutput, profileTrace,
 				cmd.Flags().Changed("profile-output"), cmd.Flags().Changed("profile-trace")); err != nil {
 				return err
 			}
 			var traceFile *profileTraceFile
 			if profileTrace != "" {
 				var err error
-				traceFile, err = openProfileTraceFile(profileTrace)
+				traceFile, err = openProfileTraceFile("village push", "nothing was uploaded", profileTrace)
 				if err != nil {
 					return err
 				}
@@ -965,7 +965,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 						fmt.Fprintf(cmd.ErrOrStderr(), "warning: write timing rollup: %v\n", rollupErr)
 					}
 					if !dryRun {
-						if logPath, logErr := writeTimingLog(timingCollector, stateDirOverride(cmd)); logErr != nil {
+						if logPath, logErr := writeTimingLog(timingCollector, stateDirOverride(cmd), "push"); logErr != nil {
 							fmt.Fprintf(cmd.ErrOrStderr(), "warning: write timing log: %v\n", logErr)
 						} else if logPath != "" {
 							fmt.Fprintf(cmd.ErrOrStderr(), "timing log written to %s\n", logPath)
@@ -2160,12 +2160,12 @@ func writePushErrorLog(result *push.PushResult, counts pushCounts, annSummary *p
 // the XDG state directory, returning the path. It mirrors writePushErrorLog's
 // location/permission convention. An empty collector produces an empty file
 // (header-less JSONL), which is harmless and keeps the path stable for tooling.
-func writeTimingLog(c *perf.Collector, stateDirOv string) (string, error) {
+func writeTimingLog(c *perf.Collector, stateDirOv, label string) (string, error) {
 	logDir := filepath.Join(defaults.ResolveStateDirPathWith(stateDirOv).String(), "logs")
 	if err := os.MkdirAll(logDir, defaults.PrivateDirPerm); err != nil {
 		return "", fmt.Errorf("create log directory %s: %w", logDir, err)
 	}
-	path := filepath.Join(logDir, fmt.Sprintf("push--timing--%s.jsonl", time.Now().Format("2006-01-02T15-04-05")))
+	path := filepath.Join(logDir, fmt.Sprintf("%s--timing--%s.jsonl", label, time.Now().Format("2006-01-02T15-04-05")))
 
 	var b bytes.Buffer
 	if err := perf.WriteJSONL(&b, c); err != nil {
@@ -2178,31 +2178,30 @@ func writeTimingLog(c *perf.Collector, stateDirOv string) (string, error) {
 }
 
 // validateProfilePaths checks the --profile-output / --profile-trace flag pair
-// before any push work starts. An unwritable profile path must refuse the run
+// before any village-contacting work starts (shared by push and pull). An unwritable profile path must refuse the run
 // rather than publish and then report the evidence is missing, so every failure
-// here precedes session reads and uploads. Temporary writability probes are
+// here precedes session reads and transfers. Temporary writability probes are
 // removed before returning.
-func validateProfilePaths(profileOutput, profileTrace string, outputChanged, traceChanged bool) error {
-	const where = "peasant village push flag validation"
-	const when = "at startup, before credentials were loaded and before any session was read or uploaded"
-	const impact = "Nothing was uploaded and no profile file was written."
+func validateProfilePaths(command, when, nothingDone string, profileOutput, profileTrace string, outputChanged, traceChanged bool) error {
+	where := command + " flag validation"
+	impact := strings.ToUpper(nothingDone[:1]) + nothingDone[1:] + " and no profile file was written."
 
 	// A trace sidecar is referenced from the JSON profile document, so it is
 	// only meaningful alongside --profile-output.
 	if strings.TrimSpace(profileTrace) != "" && strings.TrimSpace(profileOutput) == "" {
 		return fmt.Errorf(
-			"village push: --profile-trace %q was given without --profile-output\n"+
+			"%s: --profile-trace %q was given without --profile-output\n"+
 				"What went wrong: the JSONL trace is a sidecar referenced from the JSON v1 profile, so a trace file alone is not a complete profile.\n"+
 				"Why: --profile-trace only names the optional trace file; the profile document it belongs to is named by --profile-output.\n"+
 				"Where: %s.\n"+
 				"When: %s.\n"+
 				"Impact: %s\n"+
 				"Fix: add --profile-output <file> alongside --profile-trace, or drop --profile-trace to write only the JSON profile",
-			profileTrace, where, when, impact)
+			command, profileTrace, where, when, impact)
 	}
 	if outputChanged && strings.TrimSpace(profileOutput) == "" {
-		return fmt.Errorf(
-			"village push: --profile-output was given an empty value\n" +
+		return errors.New(
+			command + ": --profile-output was given an empty value\n" +
 				"What went wrong: an empty value names no file, so the profile would have nowhere to go.\n" +
 				"Why: the flag was passed explicitly with nothing after it (for example --profile-output \"\").\n" +
 				"Where: " + where + ".\n" +
@@ -2211,8 +2210,8 @@ func validateProfilePaths(profileOutput, profileTrace string, outputChanged, tra
 				"Fix: pass a writable file path such as --profile-output /tmp/opencode/push-profile.json, or drop the flag to run without profiling")
 	}
 	if traceChanged && strings.TrimSpace(profileTrace) == "" {
-		return fmt.Errorf(
-			"village push: --profile-trace was given an empty value\n" +
+		return errors.New(
+			command + ": --profile-trace was given an empty value\n" +
 				"What went wrong: an empty value names no file, so the trace would have nowhere to go.\n" +
 				"Why: the flag was passed explicitly with nothing after it (for example --profile-trace \"\").\n" +
 				"Where: " + where + ".\n" +
@@ -2223,20 +2222,20 @@ func validateProfilePaths(profileOutput, profileTrace string, outputChanged, tra
 	if strings.TrimSpace(profileOutput) == "" {
 		return nil
 	}
-	if err := checkProfilePathWritable("--profile-output", profileOutput, where, when, impact); err != nil {
+	if err := checkProfilePathWritable(command, nothingDone, "--profile-output", profileOutput, where, when, impact); err != nil {
 		return err
 	}
 	if strings.TrimSpace(profileTrace) == "" {
 		return nil
 	}
-	if err := checkProfilePathWritable("--profile-trace", profileTrace, where, when, impact); err != nil {
+	if err := checkProfilePathWritable(command, nothingDone, "--profile-trace", profileTrace, where, when, impact); err != nil {
 		return err
 	}
-	outputCanonical, err := canonicalProfilePath(profileOutput)
+	outputCanonical, err := canonicalProfilePath(command, nothingDone, profileOutput)
 	if err != nil {
 		return err
 	}
-	traceCanonical, err := canonicalProfilePath(profileTrace)
+	traceCanonical, err := canonicalProfilePath(command, nothingDone, profileTrace)
 	if err != nil {
 		return err
 	}
@@ -2244,27 +2243,27 @@ func validateProfilePaths(profileOutput, profileTrace string, outputChanged, tra
 	traceInfo, _ := os.Stat(profileTrace)
 	if outputCanonical == traceCanonical || (outputInfo != nil && traceInfo != nil && os.SameFile(outputInfo, traceInfo)) {
 		return fmt.Errorf(
-			"village push: --profile-output and --profile-trace name the same file %q\n"+
+			"%s: --profile-output and --profile-trace name the same file %q\n"+
 				"What went wrong: the JSON profile and the JSONL trace are different documents and cannot share one file.\n"+
 				"Why: both flags were given the same path, so writing the second document would destroy the first.\n"+
 				"Where: %s.\n"+
 				"When: %s.\n"+
 				"Impact: %s\n"+
 				"Fix: give the two documents different paths, for example --profile-output /tmp/opencode/push-profile.json --profile-trace /tmp/opencode/push-profile.jsonl",
-			profileOutput, where, when, impact)
+			command, profileOutput, where, when, impact)
 	}
 	return nil
 }
 
 // Resolve directory aliases as well as relative spellings without creating the
 // destination. The parent was checked for existence by checkProfilePathWritable.
-func canonicalProfilePath(path string) (string, error) {
+func canonicalProfilePath(command, nothingDone, path string) (string, error) {
 	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
 	if err == nil {
 		parent, err = filepath.Abs(parent)
 	}
 	if err != nil {
-		return "", fmt.Errorf("village push: profile destination could not be resolved during startup path validation: %w; nothing was uploaded; Fix: check the parent directory and retry", err)
+		return "", fmt.Errorf("%s: profile destination could not be resolved during startup path validation: %w; "+nothingDone+"; Fix: check the parent directory and retry", command, err)
 	}
 	return filepath.Join(parent, filepath.Base(path)), nil
 }
@@ -2272,63 +2271,63 @@ func canonicalProfilePath(path string) (string, error) {
 // checkProfilePathWritable proves a profile path can receive a file before the
 // run starts: the path must not be an existing directory, its parent directory
 // must exist, and a temporary file must be creatable there (then removed).
-func checkProfilePathWritable(flag, path, where, when, impact string) error {
+func checkProfilePathWritable(command, nothingDone, flag, path, where, when, impact string) error {
 	fix := fmt.Sprintf("pass a writable file path for %s (its parent directory must already exist), or drop the flag to run without profiling", flag)
 	if info, statErr := os.Lstat(path); statErr == nil {
 		if info.IsDir() {
 			return fmt.Errorf(
-				"village push: %s names %q, which is a directory\n"+
+				"%s: %s names %q, which is a directory\n"+
 					"What went wrong: the profile is one file, and a directory cannot be overwritten with it.\n"+
 					"Why: %s already exists as a directory.\n"+
 					"Where: %s.\n"+
 					"When: %s.\n"+
 					"Impact: %s\n"+
 					"Fix: %s",
-				flag, path, path, where, when, impact, fix)
+				command, flag, path, path, where, when, impact, fix)
 		}
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("village push: %s destination %q is not a regular file (symbolic links and special files are refused); Where: %s; When: %s; Impact: %s Fix: %s", flag, path, where, when, impact, fix)
+			return fmt.Errorf("%s: %s destination %q is not a regular file (symbolic links and special files are refused); Where: %s; When: %s; Impact: %s Fix: %s", command, flag, path, where, when, impact, fix)
 		}
 	} else if !os.IsNotExist(statErr) {
 		return fmt.Errorf(
-			"village push: %s path %q could not be checked: %v\n"+
+			"%s: %s path %q could not be checked: %v\n"+
 				"What went wrong: the profile destination could not even be inspected, so the run cannot promise to write it.\n"+
 				"Why: checking the path failed before any push work started.\n"+
 				"Where: %s.\n"+
 				"When: %s.\n"+
 				"Impact: %s\n"+
 				"Fix: %s",
-			flag, path, statErr, where, when, impact, fix)
+			command, flag, path, statErr, where, when, impact, fix)
 	}
 	parent := filepath.Dir(path)
 	if info, statErr := os.Stat(parent); statErr != nil || !info.IsDir() {
 		return fmt.Errorf(
-			"village push: %s names %q, whose parent directory %q does not exist\n"+
+			"%s: %s names %q, whose parent directory %q does not exist\n"+
 				"What went wrong: the profile file cannot be created because the directory it would live in is missing.\n"+
 				"Why: the run never creates parent directories for profile output, so a path under a missing directory can never be written.\n"+
 				"Where: %s.\n"+
 				"When: %s.\n"+
 				"Impact: %s\n"+
 				"Fix: create the directory first (for example mkdir -p %s), or %s",
-			flag, path, parent, where, when, impact, parent, fix)
+			command, flag, path, parent, where, when, impact, parent, fix)
 	}
 	probe, probeErr := os.CreateTemp(parent, ".profile-writable-*.tmp")
 	if probeErr != nil {
 		return fmt.Errorf(
-			"village push: %s names %q, which is not writable: %v\n"+
+			"%s: %s names %q, which is not writable: %v\n"+
 				"What went wrong: a probe file could not be created in the destination directory, so the profile could not be written there.\n"+
 				"Why: the destination directory refused the write (permissions or disk state).\n"+
 				"Where: %s.\n"+
 				"When: %s.\n"+
 				"Impact: %s\n"+
 				"Fix: %s",
-			flag, path, probeErr, where, when, impact, fix)
+			command, flag, path, probeErr, where, when, impact, fix)
 	}
 	probeName := probe.Name()
 	closeErr := probe.Close()
 	removeErr := os.Remove(probeName)
 	if err := errors.Join(closeErr, removeErr); err != nil {
-		return fmt.Errorf("village push: %s destination probe failed during startup path validation: %w; nothing was uploaded; Fix: check directory permissions and disk state, then retry", flag, err)
+		return fmt.Errorf("%s: %s destination probe failed during startup path validation: %w; "+nothingDone+"; Fix: check directory permissions and disk state, then retry", command, flag, err)
 	}
 	return nil
 }
@@ -2338,6 +2337,8 @@ func checkProfilePathWritable(flag, path, where, when, impact string) error {
 // sink under its mutex and finalized only after both push stages have joined.
 type profileTraceFile struct {
 	*os.File
+	command  string
+	noun     string
 	writeErr error
 }
 
@@ -2362,22 +2363,22 @@ func (f *profileTraceFile) finish(path string) error {
 		err = os.Rename(f.Name(), path)
 	}
 	if err != nil {
-		return fmt.Errorf("village push: profile trace could not be committed after the push stages: %w; trace evidence is unavailable, but the push result is unchanged; check --profile-trace directory permissions and disk space before the next run", err)
+		return fmt.Errorf("%s: profile trace could not be committed after the "+f.noun+" stages: %w; trace evidence is unavailable, but the "+f.noun+" result is unchanged; check --profile-trace directory permissions and disk space before the next run", f.command, err)
 	}
 	return nil
 }
 
 // A private temporary file prevents streaming through symlinks, truncating
 // existing content, or inheriting broad permissions from a previous trace.
-func openProfileTraceFile(path string) (*profileTraceFile, error) {
+func openProfileTraceFile(command, nothingDone, path string) (*profileTraceFile, error) {
 	f, err := os.CreateTemp(filepath.Dir(path), ".profile-trace-*.tmp")
 	if err != nil {
 		return nil, fmt.Errorf(
-			"village push: the profile trace file %q could not be opened: %v; "+
-				"nothing was uploaded; pass a writable --profile-trace path, or drop the flag to write only the JSON profile",
-			path, err)
+			"%s: the profile trace file %q could not be opened: %v; "+
+				nothingDone+"; pass a writable --profile-trace path, or drop the flag to write only the JSON profile",
+			command, path, err)
 	}
-	return &profileTraceFile{File: f}, nil
+	return &profileTraceFile{File: f, command: command, noun: strings.TrimPrefix(command, "village ")}, nil
 }
 
 // writePushProfile builds the JSON v1 profile document from the run collector
@@ -2387,6 +2388,25 @@ func openProfileTraceFile(path string) (*profileTraceFile, error) {
 // successful nor a successful push as failed. The summary goes to w (stderr),
 // so --json and --quiet stdout stay exactly what they are without profiling.
 func writePushProfile(w io.Writer, collector *perf.Collector, outputPath, tracePath string, run perf.ProfileRun, showSummary bool) {
+	writeCommandProfile(w, collector, outputPath, tracePath, run, showSummary, "village push", "push")
+}
+
+// writePullProfile is the pull twin of writePushProfile: same document, same
+// file convention, pull's own producer command and subject.
+func writePullProfile(w io.Writer, collector *perf.Collector, outputPath, tracePath string, run perf.ProfileRun, showSummary bool) {
+	writeCommandProfile(w, collector, outputPath, tracePath, run, showSummary, "village pull", "pull")
+}
+
+// isProfileRunStage reports whether a profile bottleneck stage is a
+// whole-command run wrapper (push or pull). It is not an actionable child
+// stage, so the human summary keeps the reducer's child ranking.
+func isProfileRunStage(stage perf.StageID) bool {
+	return stage == perf.StagePushRun || stage == perf.StagePullRun
+}
+
+// writeCommandProfile is the shared body of writePushProfile/writePullProfile;
+// subject is the short noun ("push" / "pull") used in the warnings.
+func writeCommandProfile(w io.Writer, collector *perf.Collector, outputPath, tracePath string, run perf.ProfileRun, showSummary bool, command, subject string) {
 	traceRef := ""
 	if strings.TrimSpace(tracePath) != "" {
 		// Even a basename can contain private project history. Keep an opaque
@@ -2394,14 +2414,14 @@ func writePushProfile(w io.Writer, collector *perf.Collector, outputPath, traceP
 		traceRef = "profile-trace"
 	}
 	doc, err := perf.BuildProfileDocument(collector,
-		perf.ProfileProducer{App: "peasant", Command: "village push", Version: defaults.Version.String()},
+		perf.ProfileProducer{App: "peasant", Command: command, Version: defaults.Version.String()},
 		run, traceRef)
 	if err != nil {
-		fmt.Fprintf(w, "warning: build push profile: %v\n", err)
+		fmt.Fprintf(w, "warning: build %s profile: %v\n", subject, err)
 		return
 	}
 	if err := perf.WriteProfileJSONFile(outputPath, doc); err != nil {
-		fmt.Fprintf(w, "warning: write push profile: %v\n", err)
+		fmt.Fprintf(w, "warning: write %s profile: %v\n", subject, err)
 		return
 	}
 	if showSummary {
@@ -2422,7 +2442,7 @@ func printProfileSummary(w io.Writer, profilePath string, doc perf.ProfileDocume
 	for _, bottleneck := range doc.Summaries.TopBottlenecks {
 		// The whole-run wrapper is not an actionable stage, even if a
 		// supplied summary includes it. Keep the reducer's child ranking.
-		if bottleneck.Stage == perf.StagePushRun {
+		if isProfileRunStage(bottleneck.Stage) {
 			continue
 		}
 		if !printed {

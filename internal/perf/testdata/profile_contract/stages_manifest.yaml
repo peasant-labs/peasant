@@ -15,3 +15,16 @@ requiredNames:
   - redaction.scan
   - redaction.rule.evaluate
   - redaction.apply
+  - pull.run
+  - pull.transcript
+  - pull.negotiate
+  - pull.list
+  - pull.skip-gate
+  - pull.lock
+  - pull.recover
+  - pull.diff
+  - pull.download
+  - pull.annotations
+  - pull.install
+  - pull.db-tx
+  - pull.observe
