@@ -1004,3 +1004,13 @@ textarea::placeholder {
 }
 .project-problem-details summary { cursor: pointer; width: fit-content; }
 .project-problem-details p { margin: var(--sp-2) 0 0; overflow-wrap: anywhere; }
+
+/* ============================================
+   LOCAL CLAIM PROMPT
+   ============================================ */
+/* The one-time web claim prompt in the page-notice slot: fairtrade's feedback
+   panel carries the question, the decision buttons sit under it, and a refused
+   decision reads as an alert line. */
+.local-claim-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: calc(var(--sp-2) * -1); }
+.local-claim-actions + .local-claim-error { margin-top: var(--sp-2); }
+.local-claim-error { color: var(--danger); }

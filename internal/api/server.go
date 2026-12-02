@@ -238,6 +238,12 @@ func (s *Server) Listen(ctx context.Context) error {
 	mux.HandleFunc("GET /api/v1/annotations/review-sessions", s.handleReviewSessions)
 	mux.HandleFunc("POST "+defaults.RouteLocalFeedback.String(), s.handleLocalFeedback)
 
+	// Local owner and claim routes: the web claim control's read, claim, and
+	// decline. The claim log stays store state; the prompt decision is shared
+	// with the sign-in prompt's decision file.
+	localOwner := &localOwnerHandler{store: s.cfg.Store, configHome: s.cfg.ConfigHome, stateHome: s.cfg.StateHome}
+	localOwner.register(mux)
+
 	// Map / Review routes plus the home-picker summary
 	mux.HandleFunc("GET "+defaults.RouteProjectsSummary.String(), s.handleProjectSummaries)
 	mux.HandleFunc("GET "+defaults.RouteProjectResolve.String(), s.handleProjectResolve)
