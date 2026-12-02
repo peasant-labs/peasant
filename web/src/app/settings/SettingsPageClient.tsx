@@ -4,9 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useEnter } from '@/lib/motion/enter';
 import Link from 'next/link';
 import { ExternalLink, EyeOff, Folder, Lock, Plug, Send, SlidersHorizontal, UserRound, type LucideIcon } from 'lucide-react';
-import { LocalSettingKind, isHarness, type AutoPublishRule, type LocalOwnerStatus, type LocalSetting, type LocalSettingsResponse, type SyncAuthResponse } from '@peasant-labs/schema';
+import { LocalSettingKind, isHarness, type AutoPublishRule, type LocalSetting, type LocalSettingsResponse, type SyncAuthResponse } from '@peasant-labs/schema';
 import { Button, FeedbackPanel, ProviderName, SettingGroup, SettingRow, SettingsLayout } from '@/lib/ft-ui';
-import { fetchLocalOwnerStatus } from '@/lib/api/localOwner';
+import { useLocalOwnerStatus } from '@/hooks/useLocalOwnerStatus';
 import { fetchSettings, fetchVillageAuth, fetchVillageCollectives, updateSetting } from '@/lib/api/settings';
 import {
   RETIRED_KEYS,
@@ -113,25 +113,17 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
   const [authError, setAuthError] = useState<string | null>(null);
   const [collectives, setCollectives] = useState<CollectiveNames>(null);
   const [collectivesError, setCollectivesError] = useState<string | null>(null);
-  const [ownership, setOwnership] = useState<LocalOwnerStatus | null>(null);
-  const [ownershipError, setOwnershipError] = useState<string | null>(null);
+  // The local owner status feeds the claim control. The read is shared with
+  // the app-wide prompt (one status read per page load); a claim or a decline
+  // asks for a fresh read.
+  const ownership = useLocalOwnerStatus();
+  // `read` is stable for the hook's whole life; the callbacks below depend on
+  // it (never on the whole read object) so a status update cannot re-run them.
+  const readOwnership = ownership.read;
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
     return () => { alive.current = false; };
-  }, []);
-
-  // The local owner status feeds the claim control. It is read with the auth,
-  // and again after a claim or a decline records its decision.
-  const readOwnership = useCallback(async () => {
-    setOwnership(null);
-    setOwnershipError(null);
-    try {
-      const status = await fetchLocalOwnerStatus();
-      if (alive.current) setOwnership(status);
-    } catch (failure) {
-      if (alive.current) setOwnershipError(messageOf(failure));
-    }
   }, []);
 
   const readAuth = useCallback(async () => {
@@ -139,7 +131,7 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
     setAuthError(null);
     setCollectives(null);
     setCollectivesError(null);
-    void readOwnership();
+    readOwnership();
     let signIn: SyncAuthResponse;
     try {
       signIn = await fetchVillageAuth();
@@ -235,7 +227,7 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
       return {
         rows: [
           <VillageAccountRow key="account" auth={auth} readError={authError} onRetry={() => { void readAuth(); }} onLoggedOut={onLoggedOut} />,
-          <LocalOwnershipRow key="ownership" status={ownership} readError={ownershipError} onRetry={() => { void readOwnership(); }} onChanged={readOwnership} />,
+          <LocalOwnershipRow key="ownership" status={ownership.status} readError={ownership.error} onRetry={() => readOwnership()} onChanged={() => readOwnership(true)} />,
           auth?.authenticated ? (
             <div key="collectives" className="srow">
               <span className="srow-text-col">

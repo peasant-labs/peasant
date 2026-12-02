@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DOCS } from '@/lib/docs';
 import { StrictMode } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { LocalSettingKind, type AutoPublishRule, type LocalOwnerStatus, type LocalSetting, type LocalSettingsResponse, type SyncAuthResponse } from '@peasant-labs/schema';
+import { LocalSettingKind, type AutoPublishRule, type LocalSetting, type LocalSettingsResponse, type SyncAuthResponse } from '@peasant-labs/schema';
+import { LOCAL_CLAIM_PRIMARY_LABEL } from '@/components/LocalClaimPrompt';
+import { LOCAL_OWNER_CLAIM_PATH, LOCAL_OWNER_STATUS_PATH } from '@/lib/api/localOwner';
+import { claimResultFor, dueLocalOwnerStatus, notApplicableLocalOwnerStatus, settledLocalOwnerStatus } from '@/test/fixtures/localOwner';
 import SettingsPageClient from './SettingsPageClient';
 import { SettingKeyRow } from '@/components/settings/SettingKeyRow';
 import { isInsideMaskedElement } from '@/lib/feedback/masking';
@@ -61,7 +64,7 @@ function mountServer({ settings, auth = { authenticated: false } }: { settings: 
   serve('GET', '/api/v1/sync/auth', () => answer(200, auth));
   // The claim control's read. The default answer is the signed-out one; a test
   // that needs the prompt or the ownership counts replaces this route.
-  serve('GET', '/api/v1/local-owner', () => answer(200, localOwnerStatusNotApplicable()));
+  serve('GET', LOCAL_OWNER_STATUS_PATH, () => answer(200, notApplicableLocalOwnerStatus()));
   serve('GET', '/api/v1/village/collectives', () => answer(200, {
     collectives: [
       { group: villageGroup('3f9c1a2b-0000-4000-8000-000000000001', 'Acme Platform') },
@@ -75,20 +78,10 @@ function mountServer({ settings, auth = { authenticated: false } }: { settings: 
     calls.push({ method, path: url.pathname, body });
     const route = routeFor(method, url.pathname);
     const reply = route ? await route(body, url.pathname) : answer(404, { error: `no route ${method} ${url.pathname}` });
-    return { ok: reply.status >= 200 && reply.status < 300, status: reply.status, text: async () => JSON.stringify(reply.body) };
+    // `text` serves the settings transport; `json` serves the shared
+    // validated Local API transport the claim controls read through.
+    return { ok: reply.status >= 200 && reply.status < 300, status: reply.status, text: async () => JSON.stringify(reply.body), json: async () => reply.body };
   }));
-}
-
-/** The signed-out local owner answer the page's claim control reads by default. */
-function localOwnerStatusNotApplicable(): LocalOwnerStatus {
-  const zero = { total: 0, unclaimed: 0, mine: 0, others: 0 };
-  return {
-    owner: { id: 'lo_test', createdAt: '2026-11-12T00:00:00Z' },
-    claims: [],
-    totalClaims: 0,
-    prompt: { state: 'not_applicable' },
-    ownership: { sessions: zero, annotations: zero },
-  };
 }
 
 function villageGroup(id: string, name: string) {  return {
@@ -301,45 +294,13 @@ describe('settings page writes', () => {
 describe('settings page village and projects', () => {
   it('mounts the local ownership claim control in the account section, with its controls while due', async () => {
     mountServer({ settings: loadSettingsResponse(), auth: { authenticated: true, username: 'alice-dev', villageUrl: 'https://api.village.peasantlabs.org' } });
-    const dueStatus = () => answer(200, {
-      owner: { id: 'lo_test', createdAt: '2026-11-12T00:00:00Z' },
-      claims: [],
-      totalClaims: 0,
-      prompt: { state: 'due', account: { villageUrl: 'https://api.village.peasantlabs.org', userId: '11111111-1111-4111-8111-111111111111' } },
-      ownership: {
-        sessions: { total: 3, unclaimed: 3, mine: 0, others: 0 },
-        annotations: { total: 1, unclaimed: 1, mine: 0, others: 0 },
-      },
-    });
-    const completedStatus = () => answer(200, {
-      owner: { id: 'lo_test', createdAt: '2026-11-12T00:00:00Z' },
-      claims: [{ id: 'clm_test', localOwnerId: 'lo_test', villageUrl: 'https://api.village.peasantlabs.org', userId: '11111111-1111-4111-8111-111111111111', username: 'alice-dev', source: 'manual', claimedAt: '2026-11-12T01:00:00Z' }],
-      totalClaims: 1,
-      prompt: { state: 'completed', account: { villageUrl: 'https://api.village.peasantlabs.org', userId: '11111111-1111-4111-8111-111111111111' }, decidedAt: '2026-11-12T01:00:00Z' },
-      ownership: {
-        sessions: { total: 3, unclaimed: 0, mine: 3, others: 0 },
-        annotations: { total: 1, unclaimed: 0, mine: 1, others: 0 },
-      },
-    });
+    const dueStatus = () => answer(200, dueLocalOwnerStatus({ total: 3, unclaimed: 3 }, { total: 1, unclaimed: 1 }));
+    const completedStatus = () => answer(200, settledLocalOwnerStatus('completed', { total: 3, unclaimed: 0 }, { total: 1, unclaimed: 0 }));
     let claimed = false;
-    serve('GET', '/api/v1/local-owner', () => (claimed ? completedStatus() : dueStatus()));
-    serve('POST', '/api/v1/local-owner/claim', () => {
+    serve('GET', LOCAL_OWNER_STATUS_PATH, () => (claimed ? completedStatus() : dueStatus()));
+    serve('POST', LOCAL_OWNER_CLAIM_PATH, () => {
       claimed = true;
-      return answer(200, {
-        status: {
-        owner: { id: 'lo_test', createdAt: '2026-11-12T00:00:00Z' },
-        claims: [{ id: 'clm_test', localOwnerId: 'lo_test', villageUrl: 'https://api.village.peasantlabs.org', userId: '11111111-1111-4111-8111-111111111111', username: 'alice-dev', source: 'manual', claimedAt: '2026-11-12T01:00:00Z' }],
-        totalClaims: 1,
-        prompt: { state: 'completed', account: { villageUrl: 'https://api.village.peasantlabs.org', userId: '11111111-1111-4111-8111-111111111111' }, decidedAt: '2026-11-12T01:00:00Z' },
-        ownership: {
-          sessions: { total: 3, unclaimed: 0, mine: 3, others: 0 },
-          annotations: { total: 1, unclaimed: 0, mine: 1, others: 0 },
-        },
-        },
-        claimed: 4,
-        alreadyClaimed: 0,
-        claimId: 'clm_test',
-      });
+      return answer(200, claimResultFor(settledLocalOwnerStatus('completed', { total: 3, unclaimed: 0 }, { total: 1, unclaimed: 0 }), 4));
     });
     await mountPage();
 
@@ -347,10 +308,10 @@ describe('settings page village and projects', () => {
     expect(row).not.toBeNull();
     expect(row).toHaveTextContent('3 sessions and 1 annotation are recorded here.');
     // The claim control is the one action that writes, and it stays available.
-    fireEvent.click(within(row).getByRole('button', { name: 'assign all of this to me' }));
-    await waitFor(() => expect(mutations()).toEqual([{ method: 'POST', path: '/api/v1/local-owner/claim', body: { all: false } }]));
+    fireEvent.click(within(row).getByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL }));
+    await waitFor(() => expect(mutations()).toEqual([{ method: 'POST', path: LOCAL_OWNER_CLAIM_PATH, body: { all: false } }]));
     await waitFor(() => expect(row).toHaveTextContent('you claimed this computer for your account; the claim control stays for later.'));
-    expect(within(row).getByRole('button', { name: 'assign all of this to me' })).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL })).toBeInTheDocument();
   });
 
   it('shows the sign-in and logs out through POST /api/v1/sync/logout', async () => {

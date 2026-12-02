@@ -1,9 +1,28 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { LocalOwnerPromptState, type LocalOwnerStatus } from '@peasant-labs/schema';
+import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { Button, FeedbackPanel } from '@/lib/ft-ui';
-import { claimLocalArtifacts, declineLocalOwnerPrompt, fetchLocalOwnerStatus } from '@/lib/api/localOwner';
+import { claimLocalArtifacts, declineLocalOwnerPrompt } from '@/lib/api/localOwner';
+import { useLocalOwnerStatus } from '@/hooks/useLocalOwnerStatus';
+
+/** The primary action's copy, shared by the prompt and the settings row: it
+ * claims what is still unclaimed, not what other accounts already own. */
+export const LOCAL_CLAIM_PRIMARY_LABEL = 'claim what\'s unclaimed';
+/** The decline control's copy, shared by the prompt and the settings row. */
+export const LOCAL_CLAIM_DECLINE_LABEL = 'not now';
+/** The prompt card's test id, shared with the shell gates. */
+export const LOCAL_CLAIM_PROMPT_TESTID = 'local-claim-prompt';
+
+// The decision in flight. A closed set next to its owner: a renamed or removed
+// member breaks this file at compile time instead of stranding a literal.
+const Pending = Object.freeze({
+  None: closed('none', 'nothing in flight'),
+  Claim: closed('claim', 'claiming'),
+  Decline: closed('decline', 'recording not now'),
+} as const);
+type Pending = (typeof Pending)[keyof typeof Pending];
 
 /**
  * The one-time web claim prompt, shown while the server computes the prompt as
@@ -13,49 +32,64 @@ import { claimLocalArtifacts, declineLocalOwnerPrompt, fetchLocalOwnerStatus } f
  * or a decline records the decision and the prompt never shows again for that
  * scope. Signed out the prompt is not_applicable and stays silent; the
  * settings account section keeps the claim control for later.
+ *
+ * The card renders in the shell's notice area at the top of the page column
+ * and writes its measured height to --app-notice-height while it shows (the
+ * mechanism the local offline notice uses), so the shell's full-height pages
+ * budget for it and the app stays within its viewport.
  */
 export function LocalClaimPrompt() {
-  const [status, setStatus] = useState<LocalOwnerStatus | null>(null);
+  const { status: readStatus } = useLocalOwnerStatus();
+  // The decision's own answer, until the next read confirms it from the server.
+  const [settled, setSettled] = useState<LocalOwnerStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState<'none' | 'claim' | 'decline'>('none');
+  const [pending, setPending] = useState<Pending>(Pending.None);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
     return () => { alive.current = false; };
   }, []);
 
-  const read = useCallback(async () => {
-    try {
-      const read_ = await fetchLocalOwnerStatus();
-      if (alive.current) {
-        setStatus(read_);
-        setError(null);
-      }
-    } catch (failure) {
-      // A prompt that cannot be read is never invented: the control stays in
-      // settings, and the next page load reads again.
-      if (alive.current) setError(failure instanceof Error ? failure.message : String(failure));
-    }
-  }, []);
+  const status = settled ?? readStatus;
+  const due = status !== null && status.prompt.state === LocalOwnerPromptState.Due;
 
-  useEffect(() => { void read(); }, [read]);
+  // Publish the card's height for the full-height pages under it, exactly as
+  // LocalOfflineNotice does. The two notices never show at once: the offline
+  // notice needs the app stopped, the prompt needs its status read.
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!due) return;
+    const element = ref.current;
+    if (!element) return;
+    const root = document.documentElement;
+    const publish = () => root.style.setProperty('--app-notice-height', `${element.getBoundingClientRect().height}px`);
+    publish();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(publish);
+    observer?.observe(element);
+    window.addEventListener('resize', publish);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', publish);
+      root.style.removeProperty('--app-notice-height');
+    };
+  }, [due]);
 
-  const decide = async (decision: 'claim' | 'decline') => {
+  const decide = useCallback(async (decision: Exclude<Pending, typeof Pending.None>) => {
     setPending(decision);
     setError(null);
     try {
-      const next = decision === 'decline' ? await declineLocalOwnerPrompt() : (await claimLocalArtifacts(false)).status;
+      const next = decision === Pending.Decline ? await declineLocalOwnerPrompt() : (await claimLocalArtifacts(false)).status;
       if (alive.current) {
-        setStatus(next);
-        setPending('none');
+        setSettled(next);
+        setPending(Pending.None);
       }
     } catch (failure) {
       if (alive.current) {
-        setPending('none');
+        setPending(Pending.None);
         setError(failure instanceof Error ? failure.message : String(failure));
       }
     }
-  };
+  }, []);
 
   // The prompt is the server's decision, not this component's: only a due
   // prompt renders, and any settled state removes it on the next read.
@@ -64,17 +98,17 @@ export function LocalClaimPrompt() {
   const unclaimedAnnotations = status.ownership.annotations.unclaimed;
 
   return (
-    <div role="status" data-testid="local-claim-prompt">
+    <div role="status" data-testid={LOCAL_CLAIM_PROMPT_TESTID} ref={ref}>
       <FeedbackPanel title="claim your local sessions and annotations?">
         {unclaimedSummary(unclaimedSessions, unclaimedAnnotations)} Your peasant online account is signed in on this
         computer; claiming records that what this computer recorded is yours.
       </FeedbackPanel>
       <div className="local-claim-actions">
-        <Button variant="primary" size="sm" onClick={() => { void decide('claim'); }} disabled={pending !== 'none'} loading={pending === 'claim'}>
-          assign all of this to me
+        <Button variant="primary" size="sm" onClick={() => { void decide(Pending.Claim); }} disabled={pending !== Pending.None} loading={pending === Pending.Claim}>
+          {LOCAL_CLAIM_PRIMARY_LABEL}
         </Button>
-        <Button variant="secondary" size="sm" onClick={() => { void decide('decline'); }} disabled={pending !== 'none'} loading={pending === 'decline'}>
-          not now
+        <Button variant="secondary" size="sm" onClick={() => { void decide(Pending.Decline); }} disabled={pending !== Pending.None} loading={pending === Pending.Decline}>
+          {LOCAL_CLAIM_DECLINE_LABEL}
         </Button>
       </div>
       {error && <p role="alert" className="local-claim-error">{error}</p>}

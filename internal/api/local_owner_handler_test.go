@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/store/storetest"
 	schema "github.com/peasant-labs/schema"
+	schemaroute "github.com/peasant-labs/schema/route"
 )
 
 // The local owner web routes: GET /api/v1/local-owner, POST
@@ -32,6 +34,14 @@ const (
 	localOwnerFixtureUserID = "11111111-1111-4111-8111-111111111111"
 	localOwnerFixtureURL    = "https://village.example/team"
 	localOwnerFixtureUser   = "alice"
+)
+
+// The three routes, taken from the schema contract's route members: a renamed
+// or moved path fails this test at compile time instead of 404ing at runtime.
+var (
+	localOwnerStatusPath  = schemaroute.LocalGetLocalOwnerStatus.Pattern()
+	localOwnerClaimPath   = schemaroute.LocalClaimLocalOwner.Pattern()
+	localOwnerDeclinePath = schemaroute.LocalDeclineLocalOwnerPrompt.Pattern()
 )
 
 // localOwnerFixtureCredentials returns the one signed-in account the tests use.
@@ -93,7 +103,7 @@ func startLocalOwnerServer(t *testing.T, credentials *auth.Credentials, stateHom
 // get performs GET /api/v1/local-owner?before=... and decodes the status.
 func (ts *localOwnerTestServer) get(t *testing.T, before string) (int, *schema.LocalOwnerStatus) {
 	t.Helper()
-	path := "/api/v1/local-owner"
+	path := localOwnerStatusPath
 	if before != "" {
 		path += "?before=" + url.QueryEscape(before)
 	}
@@ -139,7 +149,7 @@ func (ts *localOwnerTestServer) post(t *testing.T, path, body string) (int, []by
 func (ts *localOwnerTestServer) claim(t *testing.T, all bool) (int, *schema.LocalOwnerClaimResult, []byte) {
 	t.Helper()
 	body := fmt.Sprintf(`{"all":%t}`, all)
-	code, raw := ts.post(t, "/api/v1/local-owner/claim", body)
+	code, raw := ts.post(t, localOwnerClaimPath, body)
 	if code != http.StatusOK {
 		return code, nil, raw
 	}
@@ -156,7 +166,7 @@ func (ts *localOwnerTestServer) claim(t *testing.T, all bool) (int, *schema.Loca
 // decline posts the decline request and decodes the status answer.
 func (ts *localOwnerTestServer) decline(t *testing.T) (int, *schema.LocalOwnerStatus, []byte) {
 	t.Helper()
-	code, raw := ts.post(t, "/api/v1/local-owner/decline", "{}")
+	code, raw := ts.post(t, localOwnerDeclinePath, "{}")
 	if code != http.StatusOK {
 		return code, nil, raw
 	}
@@ -200,7 +210,7 @@ func TestLocalOwnerStatusSignedOutIsNotApplicable(t *testing.T) {
 
 	code, status := ts.get(t, "")
 	if code != http.StatusOK {
-		t.Fatalf("GET /api/v1/local-owner signed out: status %d, want 200", code)
+		t.Fatalf("GET %s signed out: status %d, want 200", localOwnerStatusPath, code)
 	}
 	if status.Prompt.State != schema.LocalOwnerPromptStateNotApplicable || status.Prompt.Account != nil {
 		t.Fatalf("prompt = %+v, want not_applicable without an account", status.Prompt)
@@ -222,7 +232,7 @@ func TestLocalOwnerStatusSignedInIsDue(t *testing.T) {
 
 	code, status := ts.get(t, "")
 	if code != http.StatusOK {
-		t.Fatalf("GET /api/v1/local-owner signed in: status %d, want 200", code)
+		t.Fatalf("GET %s signed in: status %d, want 200", localOwnerStatusPath, code)
 	}
 	if status.Prompt.State != schema.LocalOwnerPromptStateDue {
 		t.Fatalf("prompt state = %q, want due", status.Prompt.State)
@@ -276,7 +286,7 @@ func TestLocalOwnerDeclineRecordsNotNowAndCompletesNothing(t *testing.T) {
 
 func TestLocalOwnerDeclineSignedOutIsUnauthorized(t *testing.T) {
 	ts := startLocalOwnerServer(t, nil, t.TempDir())
-	code, raw := ts.post(t, "/api/v1/local-owner/decline", "{}")
+	code, raw := ts.post(t, localOwnerDeclinePath, "{}")
 	if code != http.StatusUnauthorized {
 		t.Fatalf("POST decline signed out: status %d, want 401 (%s)", code, errorOf(t, raw))
 	}
@@ -288,7 +298,7 @@ func TestLocalOwnerClaimClaimsUnclaimedAndCompletesPrompt(t *testing.T) {
 	ts.seedSession(t, "sess-claim-2")
 
 	// An earlier decline is replaced by the claim, per Round 3 Decision 3.
-	if code, raw := ts.post(t, "/api/v1/local-owner/decline", "{}"); code != http.StatusOK {
+	if code, raw := ts.post(t, localOwnerDeclinePath, "{}"); code != http.StatusOK {
 		t.Fatalf("POST decline: status %d (%s)", code, errorOf(t, raw))
 	}
 
@@ -364,7 +374,7 @@ func TestLocalOwnerClaimSignedOutIsUnauthorized(t *testing.T) {
 
 func TestLocalOwnerClaimUnparsableBodyIsBadRequest(t *testing.T) {
 	ts := startLocalOwnerServer(t, localOwnerFixtureCredentials(), t.TempDir())
-	code, raw := ts.post(t, "/api/v1/local-owner/claim", `{"all":"yes"}`)
+	code, raw := ts.post(t, localOwnerClaimPath, `{"all":"yes"}`)
 	if code != http.StatusBadRequest {
 		t.Fatalf("POST claim with a non-boolean all: status %d, want 400 (%s)", code, errorOf(t, raw))
 	}
@@ -402,7 +412,7 @@ func TestLocalOwnerOlderClaimPage(t *testing.T) {
 	}
 
 	// An unknown cursor is a 400, the one read failure the route declares.
-	resp, err := ts.client.Get(ts.base + "/api/v1/local-owner?before=clm_does_not_exist")
+	resp, err := ts.client.Get(ts.base + localOwnerStatusPath + "?before=clm_does_not_exist")
 	if err != nil {
 		t.Fatalf("GET with an unknown cursor: %v", err)
 	}
@@ -459,9 +469,9 @@ func TestLocalOwnerRoutesWithoutStoreAreUnavailable(t *testing.T) {
 		method string
 		path   string
 	}{
-		{http.MethodGet, "/api/v1/local-owner"},
-		{http.MethodPost, "/api/v1/local-owner/claim"},
-		{http.MethodPost, "/api/v1/local-owner/decline"},
+		{string(schemaroute.LocalGetLocalOwnerStatus.Method()), localOwnerStatusPath},
+		{string(schemaroute.LocalClaimLocalOwner.Method()), localOwnerClaimPath},
+		{string(schemaroute.LocalDeclineLocalOwnerPrompt.Method()), localOwnerDeclinePath},
 	}
 	for _, probe := range probes {
 		req, err := http.NewRequestWithContext(ctx, probe.method, base+probe.path, bytes.NewReader([]byte("{}")))
@@ -477,5 +487,96 @@ func TestLocalOwnerRoutesWithoutStoreAreUnavailable(t *testing.T) {
 		if resp.StatusCode != http.StatusServiceUnavailable {
 			t.Fatalf("%s %s without a store: status %d (%s), want 503", probe.method, probe.path, resp.StatusCode, raw)
 		}
+	}
+}
+
+func TestLocalOwnerEmptyBeforeCursorIsBadRequest(t *testing.T) {
+	ts := startLocalOwnerServer(t, localOwnerFixtureCredentials(), t.TempDir())
+	// The contract declares the before parameter minLength 1: an empty cursor
+	// is not the first page, it is a bad cursor.
+	resp, err := ts.client.Get(ts.base + localOwnerStatusPath + "?before=")
+	if err != nil {
+		t.Fatalf("GET with an empty cursor: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("GET with an empty before cursor: status %d (%s), want 400", resp.StatusCode, raw)
+	}
+}
+
+func TestLocalOwnerCorruptCredentialRefusesWithServerError(t *testing.T) {
+	ts := startLocalOwnerServer(t, localOwnerFixtureCredentials(), t.TempDir())
+	ts.seedSession(t, "sess-corrupt-1")
+	// Corrupt the saved credential. Neither control may answer 401: that
+	// reads as "sign in first", while a broken credential file needs repair.
+	credentialPath := filepath.Join(defaults.ResolveConfigDirPathWith(ts.configHome).String(), defaults.CredentialsFile.String())
+	if err := os.WriteFile(credentialPath, []byte("{not json"), 0o600); err != nil {
+		t.Fatalf("corrupt fixture credential: %v", err)
+	}
+	code, raw := ts.post(t, localOwnerClaimPath, `{"all":false}`)
+	if code != http.StatusInternalServerError {
+		t.Fatalf("POST claim with a corrupt credential: status %d (%s), want 500", code, errorOf(t, raw))
+	}
+	code, raw = ts.post(t, localOwnerDeclinePath, "{}")
+	if code != http.StatusInternalServerError {
+		t.Fatalf("POST decline with a corrupt credential: status %d (%s), want 500", code, errorOf(t, raw))
+	}
+}
+
+func TestLocalOwnerOwnershipCountsCoverAForeignClaim(t *testing.T) {
+	ts := startLocalOwnerServer(t, localOwnerFixtureCredentials(), t.TempDir())
+	ts.seedSession(t, "sess-counts-1")
+	ts.seedSession(t, "sess-counts-2")
+
+	// The signed-in account claims the two unclaimed sessions over HTTP.
+	code, result, raw := ts.claim(t, false)
+	if code != http.StatusOK {
+		t.Fatalf("POST claim: status %d (%s), want 200", code, errorOf(t, raw))
+	}
+	if result.Status.Ownership.Sessions.Mine != 2 || result.Status.Ownership.Sessions.Others != 0 {
+		t.Fatalf("session counts after the own claim = %+v, want both mine", result.Status.Ownership.Sessions)
+	}
+
+	// Another account claims two later sessions through the same store. The
+	// HTTP read must report them as others', never as mine or unclaimed.
+	ts.seedSession(t, "sess-counts-3")
+	ts.seedSession(t, "sess-counts-4")
+	otherHome := t.TempDir()
+	other := &auth.Credentials{
+		APIKey:     "other-key",
+		KeyID:      "other-key-id",
+		UserID:     "22222222-2222-4222-8222-222222222222",
+		Username:   "bob",
+		VillageURL: localOwnerFixtureURL,
+	}
+	if err := auth.SaveCredentialsFrom(other, otherHome); err != nil {
+		t.Fatalf("save the other account's fixture credentials: %v", err)
+	}
+	snapshot, err := auth.CaptureCredentials(context.Background(), otherHome)
+	if err != nil {
+		t.Fatalf("capture the other account's credentials: %v", err)
+	}
+	if _, err := ts.store.ClaimArtifacts(context.Background(), snapshot, false, store.ClaimSourceManual, 1763500000000); err != nil {
+		t.Fatalf("claim as the other account: %v", err)
+	}
+
+	code, status := ts.get(t, "")
+	if code != http.StatusOK {
+		t.Fatalf("GET after the foreign claim: status %d", code)
+	}
+	sessions := status.Ownership.Sessions
+	if sessions.Total != 4 || sessions.Unclaimed != 0 || sessions.Mine != 2 || sessions.Others != 2 {
+		t.Fatalf("session counts = %+v, want two mine and two others", sessions)
+	}
+	if sessions.Total != sessions.Unclaimed+sessions.Mine+sessions.Others {
+		t.Fatalf("session counts = %+v, break total = unclaimed + mine + others", sessions)
+	}
+	annotations := status.Ownership.Annotations
+	if annotations.Total != annotations.Unclaimed+annotations.Mine+annotations.Others {
+		t.Fatalf("annotation counts = %+v, break total = unclaimed + mine + others", annotations)
 	}
 }

@@ -4,97 +4,47 @@ import {
   type LocalOwnerClaimResult,
   type LocalOwnerStatus,
 } from '@peasant-labs/schema';
-import { getApiBaseUrl } from './base';
-import { SettingsRequestError } from './settings';
+import { LocalRoute } from '@peasant-labs/schema/local-api';
+import { decodeLocalAnswer, localRefusal, readLocalAnswer, type LocalContract } from './validated-local';
 
 /**
  * The local owner and claim calls the web claim controls make: read the owner
  * status, claim the local artifacts for the signed-in account, and decline the
  * one-time prompt. Every answer is checked against the Local API contract
  * before the page uses it; an answer that breaks it is an error, never a guess.
+ * The paths come from the schema contract's route members, so a renamed route
+ * fails here at compile time instead of 404ing at runtime.
  */
 
-const NO_DETAIL = 'the server gave no reason; retry, then check the peasant server log.';
-
-/** The reason a refused request names: an `{error}` envelope or the raw text. */
-function reasonOf(body: string): string {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(body);
-  } catch {
-    return body.trim() || NO_DETAIL;
-  }
-  if (parsed && typeof parsed === 'object' && typeof (parsed as { error?: unknown }).error === 'string') {
-    const text = ((parsed as { error: string }).error).trim();
-    if (text) return text;
-  }
-  return body.trim() || NO_DETAIL;
-}
-
-async function call<T>(path: string, parse: (body: unknown) => T, init?: RequestInit): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`${getApiBaseUrl()}${path}`, {
-      ...init,
-      headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
-    });
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new SettingsRequestError(path, 0, `peasant did not answer (${detail}). check that peasant is running, then retry.`);
-  }
-  const text = await response.text();
-  if (!response.ok) throw new SettingsRequestError(path, response.status, reasonOf(text));
-  let body: unknown;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    throw new SettingsRequestError(path, response.status, `peasant answered ${path} with something that is not JSON. retry; if it repeats, report it.`);
-  }
-  try {
-    return parse(body);
-  } catch (error) {
-    throw new SettingsRequestError(
-      path,
-      response.status,
-      `peasant's answer to ${path} breaks the Local API contract, so it is not shown: ${error instanceof Error ? error.message : String(error)}.`,
-    );
-  }
-}
-
 /** GET /api/v1/local-owner: the owner, the claim log, the prompt, the counts. */
-export function fetchLocalOwnerStatus(before?: string): Promise<LocalOwnerStatus> {
-  const suffix = before ? `?before=${encodeURIComponent(before)}` : '';
-  return call(`${LOCAL_OWNER_STATUS_PATH}${suffix}`, (body) => {
-    const parsed = zLocalOwnerStatus.safeParse(body);
-    if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? 'unknown shape');
-    return parsed.data;
-  });
+export const LOCAL_OWNER_STATUS_PATH = LocalRoute.GetLocalOwnerStatus.path();
+/** POST /api/v1/local-owner/claim: claim for the signed-in account. */
+export const LOCAL_OWNER_CLAIM_PATH = LocalRoute.ClaimLocalOwner.path();
+/** POST /api/v1/local-owner/decline: record "not now" for this account scope. */
+export const LOCAL_OWNER_DECLINE_PATH = LocalRoute.DeclineLocalOwnerPrompt.path();
+
+/** One validated call on the shared Local API transport: refuse, or decode. */
+async function localOwnerCall<T>(path: string, contract: LocalContract<T>, init?: RequestInit): Promise<T> {
+  const answer = await readLocalAnswer(path, init);
+  if (!answer.ok) throw localRefusal(path, answer);
+  return decodeLocalAnswer(path, answer, contract);
 }
 
-/** POST /api/v1/local-owner/claim: claim for the signed-in account. */
+/** The owner, the claim log, the prompt, and the ownership counts. */
+export function fetchLocalOwnerStatus(before?: string): Promise<LocalOwnerStatus> {
+  const path = before ? `${LOCAL_OWNER_STATUS_PATH}?before=${encodeURIComponent(before)}` : LOCAL_OWNER_STATUS_PATH;
+  return localOwnerCall(path, zLocalOwnerStatus);
+}
+
+/** Claim for the signed-in account: only-unclaimed by default, or everything. */
 export function claimLocalArtifacts(all: boolean): Promise<LocalOwnerClaimResult> {
-  return call(LOCAL_OWNER_CLAIM_PATH, (body) => {
-    const parsed = zLocalOwnerClaimResult.safeParse(body);
-    if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? 'unknown shape');
-    return parsed.data;
-  }, {
+  return localOwnerCall(LOCAL_OWNER_CLAIM_PATH, zLocalOwnerClaimResult, {
     method: 'POST',
     body: JSON.stringify({ all } satisfies { all: boolean }),
   });
 }
 
-/** POST /api/v1/local-owner/decline: record "not now" for this account scope. */
+/** Record "not now" for this account scope. The route declares no body. */
 export function declineLocalOwnerPrompt(): Promise<LocalOwnerStatus> {
-  return call(LOCAL_OWNER_DECLINE_PATH, (body) => {
-    const parsed = zLocalOwnerStatus.safeParse(body);
-    if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? 'unknown shape');
-    return parsed.data;
-  }, {
-    method: 'POST',
-    body: JSON.stringify({}),
-  });
+  return localOwnerCall(LOCAL_OWNER_DECLINE_PATH, zLocalOwnerStatus, { method: 'POST' });
 }
-
-export const LOCAL_OWNER_STATUS_PATH = '/api/v1/local-owner';
-export const LOCAL_OWNER_CLAIM_PATH = '/api/v1/local-owner/claim';
-export const LOCAL_OWNER_DECLINE_PATH = '/api/v1/local-owner/decline';

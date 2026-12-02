@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -747,5 +748,65 @@ func TestOwnerFileMismatchRefused(t *testing.T) {
 				t.Fatalf("mismatch error = %q, want it to name %q", err, want)
 			}
 		}
+	}
+}
+
+// TestOwnerClaimsRefuseUnknownAndForeignCursors proves the before-cursor
+// refusal is the exported sentinel: the GET route's 400 is classified with
+// errors.Is, so it survives any rewording of the store's human-readable
+// message. The foreign case is a cursor that resolves to another owner's
+// claim log: local_owner is a singleton (UNIQUE column plus trigger), so no
+// second owner row can ever exist in a live store; the fixture therefore
+// installs the foreign claim log the only way a live store could meet it — a
+// claim entry naming a local owner that is not this store's owner — and the
+// read must refuse the cursor all the same.
+func TestOwnerClaimsRefuseUnknownAndForeignCursors(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	if _, err := s.EnsureLocalOwner(ctx, 1000); err != nil {
+		t.Fatal(err)
+	}
+	// One connection carries the pragma and the insert: foreign_keys is a
+	// per-connection setting and a no-op inside a transaction.
+	conn, err := s.PoolForTest().Take(ctx)
+	if err != nil {
+		t.Fatalf("take connection: %v", err)
+	}
+	if err := sqlitex.ExecuteTransient(conn, `PRAGMA foreign_keys = OFF`, nil); err != nil {
+		t.Fatalf("release foreign keys: %v", err)
+	}
+	if err := sqlitex.ExecuteTransient(conn, `INSERT INTO owner_claims(id, local_owner_id, village_url, user_id, username_snapshot, claimed_at, source)
+VALUES('oc_foreign', 'lo_foreign', ?, ?, 'bob', 1500, 'manual')`, &sqlitex.ExecOptions{Args: []any{ownerTestVillageURL, ownerTestUserTwo}}); err != nil {
+		t.Fatalf("insert the foreign claim log: %v", err)
+	}
+	if err := sqlitex.ExecuteTransient(conn, `PRAGMA foreign_keys = ON`, nil); err != nil {
+		t.Fatalf("restore foreign keys: %v", err)
+	}
+	s.PoolForTest().Put(conn)
+
+	_, err = s.OwnerClaims(ctx, "oc_foreign")
+	if !errors.Is(err, store.ErrUnknownBeforeCursor) {
+		t.Fatalf("foreign before cursor error = %v, want ErrUnknownBeforeCursor", err)
+	}
+	// The prose stays for humans: it still names the cursor and the refusal.
+	if !strings.Contains(err.Error(), "oc_foreign") || !strings.Contains(err.Error(), "names no claim entry") {
+		t.Fatalf("foreign before cursor message = %q, want the cursor id and the human refusal", err)
+	}
+
+	_, err = s.OwnerClaims(ctx, "oc_missing_page_cursor")
+	if !errors.Is(err, store.ErrUnknownBeforeCursor) {
+		t.Fatalf("unknown before cursor error = %v, want ErrUnknownBeforeCursor", err)
+	}
+	if !strings.Contains(err.Error(), "oc_missing_page_cursor") {
+		t.Fatalf("unknown before cursor message = %q, want it to name the cursor", err)
+	}
+
+	// The owner's own cursor keeps resolving.
+	page, err := s.OwnerClaims(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Claims) != 0 {
+		t.Fatalf("claims = %+v, want none for the owner fixture", page.Claims)
 	}
 }

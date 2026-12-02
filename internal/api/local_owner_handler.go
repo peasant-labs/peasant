@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/auth"
@@ -194,12 +193,21 @@ func (h *localOwnerHandler) buildPrompt(ownerID string, scope schema.CollectiveO
 }
 
 // handleGetLocalOwnerStatus answers GET /api/v1/local-owner?before=<cursor>.
-// An unknown or foreign before cursor is a 400, per the route contract.
+// An empty cursor is a 400 (the contract declares the parameter minLength 1),
+// an unknown or foreign cursor is a 400, per the route contract.
 func (h *localOwnerHandler) handleGetLocalOwnerStatus(w http.ResponseWriter, r *http.Request) {
 	if !h.begin(w) {
 		return
 	}
-	status, err := h.buildLocalOwnerStatus(r.Context(), r.URL.Query().Get("before"))
+	before := ""
+	if r.URL.Query().Has("before") {
+		before = r.URL.Query().Get("before")
+		if before == "" {
+			writeAPIError(w, http.StatusBadRequest, "read the local owner status: the before cursor is empty; pass a nextBefore value from a previous page or drop the parameter", "local_owner_before_empty")
+			return
+		}
+	}
+	status, err := h.buildLocalOwnerStatus(r.Context(), before)
 	if err != nil {
 		writeLocalOwnerError(w, "read the local owner status", err)
 		return
@@ -275,16 +283,22 @@ func (h *localOwnerHandler) handleClaimLocalOwner(w http.ResponseWriter, r *http
 // handleDeclineLocalOwnerPrompt answers POST /api/v1/local-owner/decline. It
 // records "not now" for this local owner plus account scope, writes no claim
 // entry, and answers with the recomputed status. Signed out is a 401: the
-// prompt names no account without one.
+// prompt names no account without one. A corrupt credential file is a 500, the
+// same discrimination the claim route applies.
 func (h *localOwnerHandler) handleDeclineLocalOwnerPrompt(w http.ResponseWriter, r *http.Request) {
 	if !h.begin(w) {
 		return
 	}
-	creds, err := auth.LoadCredentialsFrom(h.configHome)
-	if err != nil || creds == nil || !creds.IsValid() {
+	snapshot, err := auth.CaptureCredentials(r.Context(), h.configHome)
+	if errors.Is(err, auth.ErrSignedOut) {
 		writeAPIError(w, http.StatusUnauthorized, "decline the local ownership prompt: this computer is signed out of peasant online; there is no account scope to decline for", "local_owner_signed_out")
 		return
 	}
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "decline the local ownership prompt: read the saved credential: "+err.Error()+"; the decision was not recorded", "local_owner_decline_failed")
+		return
+	}
+	creds := snapshot.Credentials()
 	base, err := auth.NormalizeVillageURL(creds.VillageURL)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "decline the local ownership prompt: normalize the saved Village URL: "+err.Error()+"; the decision was not recorded", "local_owner_decline_failed")
@@ -348,19 +362,9 @@ func writeLocalOwnerJSON(w http.ResponseWriter, body any) {
 // writeLocalOwnerError maps a read failure to the status the route declares:
 // a refused before cursor is a 400 and every other failure is a 500.
 func writeLocalOwnerError(w http.ResponseWriter, operation string, err error) {
-	if isUnknownBeforeCursor(err) {
+	if errors.Is(err, store.ErrUnknownBeforeCursor) {
 		writeAPIError(w, http.StatusBadRequest, operation+": "+err.Error(), "local_owner_before_unknown")
 		return
 	}
 	writeAPIError(w, http.StatusInternalServerError, operation+": "+err.Error(), "local_owner_read_failed")
-}
-
-// isUnknownBeforeCursor reports whether err is the store's unknown or foreign
-// before-cursor refusal, the one read failure the GET route declares as 400.
-func isUnknownBeforeCursor(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := err.Error()
-	return strings.Contains(message, "before cursor") && strings.Contains(message, "names no claim entry")
 }

@@ -1,33 +1,29 @@
 /**
  * The settings claim control, under the REAL API client: `fetch` is the one
  * dependency replaced, and every answer is the contract shape the server sends.
- * The claim control stays available after the prompt was declined or completed;
- * "not now" is offered only while the prompt is due.
+ * The claim and decline controls stay available after the prompt was declined
+ * or completed; while the prompt is due they are the prompt's own two actions.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrictMode } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { LocalOwnerStatus } from '@peasant-labs/schema';
-import { LocalOwnershipRow } from './LocalOwnershipRow';
+import { LocalOwnershipRow, LOCAL_CLAIM_ALL_LABEL, LOCAL_OWNERSHIP_LABEL, LOCAL_OWNERSHIP_SIGN_IN_HINT } from './LocalOwnershipRow';
+import { LOCAL_CLAIM_DECLINE_LABEL, LOCAL_CLAIM_PRIMARY_LABEL } from '@/components/LocalClaimPrompt';
+import { LOCAL_OWNER_CLAIM_PATH, LOCAL_OWNER_DECLINE_PATH } from '@/lib/api/localOwner';
+import { dueLocalOwnerStatus, notApplicableLocalOwnerStatus, settledLocalOwnerStatus } from '@/test/fixtures/localOwner';
+import type { LocalOwnerPromptState } from '@peasant-labs/schema';
 
-const ACCOUNT = { villageUrl: 'https://village.example/team', userId: '11111111-1111-4111-8111-111111111111' };
+type Counts = { total: number; unclaimed: number };
 
-function ownerStatus(state: LocalOwnerStatus['prompt']['state'], sessions = { total: 3, unclaimed: 2 }, annotations = { total: 1, unclaimed: 1 }): LocalOwnerStatus {
-  const prompt: LocalOwnerStatus['prompt'] = state === 'not_applicable'
-    ? { state }
-    : state === 'due'
-      ? { state, account: ACCOUNT }
-      : { state, account: ACCOUNT, decidedAt: '2026-11-12T01:00:00Z' };
-  return {
-    owner: { id: 'lo_fixture', createdAt: '2026-11-12T00:00:00Z' },
-    claims: [],
-    totalClaims: 0,
-    prompt,
-    ownership: {
-      sessions: { ...sessions, mine: sessions.total - sessions.unclaimed, others: 0 },
-      annotations: { ...annotations, mine: annotations.total - annotations.unclaimed, others: 0 },
-    },
-  };
+/** A settled status with this row's counts. */
+function settled(state: Exclude<LocalOwnerPromptState, typeof LocalOwnerPromptState.Due | typeof LocalOwnerPromptState.NotApplicable>, sessions: Counts = { total: 3, unclaimed: 2 }, annotations: Counts = { total: 1, unclaimed: 1 }): LocalOwnerStatus {
+  return settledLocalOwnerStatus(state, sessions, annotations);
+}
+
+/** The due status with this row's counts. */
+function due(sessions: Counts = { total: 3, unclaimed: 2 }, annotations: Counts = { total: 1, unclaimed: 1 }): LocalOwnerStatus {
+  return dueLocalOwnerStatus(sessions, annotations);
 }
 
 type Route = (body: unknown) => { status: number; body: unknown };
@@ -59,7 +55,7 @@ beforeEach(() => {
     return {
       ok: answer.status >= 200 && answer.status < 300,
       status: answer.status,
-      text: async () => JSON.stringify(answer.body),
+      json: async () => answer.body,
     };
   }));
 });
@@ -71,84 +67,99 @@ afterEach(() => {
 
 describe('LocalOwnershipRow', () => {
   it('reads the counts while the prompt is due and offers claim, claim everything, and not now', async () => {
-    current = ownerStatus('due');
+    current = due();
     mountRow();
 
-    const row = await screen.findByText('local ownership').then((node) => node.closest('[data-local-ownership]')!);
+    const row = await screen.findByText(LOCAL_OWNERSHIP_LABEL).then((node) => node.closest('[data-local-ownership]')!);
     expect(row).toHaveTextContent('3 sessions');
     expect(row).toHaveTextContent('2 sessions and 1 annotation still name no owner');
-    expect(screen.getByRole('button', { name: 'assign all of this to me' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'claim everything' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'not now' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: LOCAL_CLAIM_ALL_LABEL })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: LOCAL_CLAIM_DECLINE_LABEL })).toBeInTheDocument();
   });
 
   it('claims the unclaimed artifacts and reports the completed prompt', async () => {
-    current = ownerStatus('due');
-    const done = ownerStatus('completed');
-    serve('POST', '/api/v1/local-owner/claim', () => {
+    current = due();
+    const done = settled('completed');
+    serve('POST', LOCAL_OWNER_CLAIM_PATH, () => {
       current = done;
       return { status: 200, body: { status: done, claimed: 3, alreadyClaimed: 0, claimId: 'clm_fixture' } };
     });
     const onChanged = vi.fn();
     mountRow(onChanged);
 
-    fireEvent.click(screen.getByRole('button', { name: 'assign all of this to me' }));
+    fireEvent.click(screen.getByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL }));
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
-    expect(calls).toEqual([{ method: 'POST', path: '/api/v1/local-owner/claim', body: { all: false } }]);
+    expect(calls).toEqual([{ method: 'POST', path: LOCAL_OWNER_CLAIM_PATH, body: { all: false } }]);
   });
 
-  it('keeps the claim control after the prompt was declined or completed, and drops not now', async () => {
+  it('keeps the claim and decline controls after the prompt was declined or completed', async () => {
     for (const state of ['declined', 'completed'] as const) {
       cleanup();
-      current = ownerStatus(state);
+      current = settled(state);
       mountRow();
-      expect(screen.getByRole('button', { name: 'assign all of this to me' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'claim everything' })).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'not now' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: LOCAL_CLAIM_ALL_LABEL })).toBeInTheDocument();
+      // The decline control stays available in settings once the prompt has
+      // settled: "not now" can be recorded again at any time.
+      expect(screen.getByRole('button', { name: LOCAL_CLAIM_DECLINE_LABEL })).toBeInTheDocument();
     }
   });
 
+  it('records not now from a settled row without writing a claim entry', async () => {
+    current = settled('declined');
+    const again = settled('declined');
+    serve('POST', LOCAL_OWNER_DECLINE_PATH, () => {
+      current = again;
+      return { status: 200, body: again };
+    });
+    mountRow();
+
+    fireEvent.click(screen.getByRole('button', { name: LOCAL_CLAIM_DECLINE_LABEL }));
+    await waitFor(() => expect(calls).toEqual([{ method: 'POST', path: LOCAL_OWNER_DECLINE_PATH, body: undefined }]));
+  });
+
   it('claims everything only on the labelled control, never as the primary action', async () => {
-    current = ownerStatus('due');
-    const done = ownerStatus('completed', { total: 3, unclaimed: 0 }, { total: 1, unclaimed: 0 });
-    serve('POST', '/api/v1/local-owner/claim', (body) => {
+    current = due();
+    const done = settled('completed', { total: 3, unclaimed: 0 }, { total: 1, unclaimed: 0 });
+    serve('POST', LOCAL_OWNER_CLAIM_PATH, (body) => {
       expect((body as { all: boolean }).all).toBe(true);
       current = done;
       return { status: 200, body: { status: done, claimed: 2, alreadyClaimed: 2, claimId: 'clm_fixture' } };
     });
     mountRow();
 
-    fireEvent.click(screen.getByRole('button', { name: 'claim everything' }));
-    await waitFor(() => expect(calls).toEqual([{ method: 'POST', path: '/api/v1/local-owner/claim', body: { all: true } }]));
+    fireEvent.click(screen.getByRole('button', { name: LOCAL_CLAIM_ALL_LABEL }));
+    await waitFor(() => expect(calls).toEqual([{ method: 'POST', path: LOCAL_OWNER_CLAIM_PATH, body: { all: true } }]));
   });
 
   it('declines without writing a claim entry', async () => {
-    current = ownerStatus('due');
-    const declined = ownerStatus('declined');
-    serve('POST', '/api/v1/local-owner/decline', () => {
+    current = due();
+    const declined = settled('declined');
+    serve('POST', LOCAL_OWNER_DECLINE_PATH, () => {
       current = declined;
       return { status: 200, body: declined };
     });
     mountRow();
 
-    fireEvent.click(screen.getByRole('button', { name: 'not now' }));
-    await waitFor(() => expect(calls).toEqual([{ method: 'POST', path: '/api/v1/local-owner/decline', body: {} }]));
+    fireEvent.click(screen.getByRole('button', { name: LOCAL_CLAIM_DECLINE_LABEL }));
+    await waitFor(() => expect(calls).toEqual([{ method: 'POST', path: LOCAL_OWNER_DECLINE_PATH, body: undefined }]));
   });
 
   it('sends a signed-out reader to the sign-in row instead of the claim routes', () => {
-    current = ownerStatus('not_applicable');
+    current = notApplicableLocalOwnerStatus();
     mountRow();
-    expect(screen.getByText('sign in to claim them for your peasant online account.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'assign all of this to me' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'not now' })).not.toBeInTheDocument();
+    expect(screen.getByText(LOCAL_OWNERSHIP_SIGN_IN_HINT)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: LOCAL_CLAIM_DECLINE_LABEL })).not.toBeInTheDocument();
   });
 
   it('states a refused claim instead of pretending it was recorded', async () => {
-    current = ownerStatus('due');
-    serve('POST', '/api/v1/local-owner/claim', () => ({ status: 500, body: { error: 'the store refused the claim' } }));
+    current = due();
+    serve('POST', LOCAL_OWNER_CLAIM_PATH, () => ({ status: 500, body: { error: 'the store refused the claim' } }));
     mountRow();
 
-    fireEvent.click(screen.getByRole('button', { name: 'assign all of this to me' }));
+    fireEvent.click(screen.getByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL }));
     expect(await screen.findByRole('alert')).toHaveTextContent('the store refused the claim');
   });
 });
