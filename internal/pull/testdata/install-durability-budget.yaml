@@ -1,0 +1,39 @@
+requiredNames:
+  - cold-then-up-to-date
+  - cold-then-forced-repull
+# Derivation (measured 2026-12-02, revision 1bfc7140, local village over
+# loopback, scripts/profile-pull-copy.sh): before the run-wide durability
+# protocol the install path paid 20 fsyncs per forced re-pull and 18 per cold
+# install, of which 3 re-flushed the unchanged ancestor chain on every
+# transcript, 4 guarded rename states the install journal already recovers, and
+# 1 of the 5 blob digest passes re-hashed staged bytes the same process had just
+# verified. The bounds below are the post-fix protocol contract; the gate
+# asserts the invariants (one barrier per durability point, one ancestor-chain
+# flush per run), never a wall time.
+cases:
+  - name: cold-then-up-to-date
+    pulls: 2
+    forcedOn: []
+    # First pull: 3 ancestor-chain barriers + 9 install barriers (owner marker,
+    # 3 staged files, stage dir, 2 move barriers, journal file, journal dir) +
+    # 4 recovery barriers (2 move barriers, backup cleanup, journal cleanup) =
+    # 16. The already-current second pull installs nothing, repeats no barrier
+    # (the ancestor chain is flushed once per run) and takes none of its own.
+    maxBarriers: 16
+    # Cold install 2 (staged digest + published-set digest); the up-to-date
+    # check adds its stored-set digest.
+    maxBlobHashes: 3
+  - name: cold-then-forced-repull
+    pulls: 2
+    forcedOn: [1]
+    # Same barrier protocol as the cold case; --force skips no barrier.
+    maxBarriers: 29
+    # Cold install 2 + forced re-pull 4 (stored-set digest, staged digest,
+    # prior-set digest, published-set digest).
+    maxBlobHashes: 6
+# The ancestor chain above the pulls root has 3 directories and is flushed once
+# per run, whatever the transcript count.
+maxAncestorChainBarriers: 3
+# Exactly one barrier per staged file per content install: the staged bytes must
+# each reach durability before the journal names them.
+stagedFileBarriersPerInstall: 1

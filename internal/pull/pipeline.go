@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -94,6 +95,11 @@ type Pipeline struct {
 	syncInstall         func(string) error
 	associationObserver AssociationObserver
 	servedBlobCap       int64
+	// installMu guards ancestorsSynced. The bulk driver reuses one pipeline for
+	// every transcript in the run; the ancestor durability chain is a run-wide
+	// point, so its state must be safe if transcripts ever pull in parallel.
+	installMu       sync.Mutex
+	ancestorsSynced bool
 }
 
 // NewPipeline constructs a pull Pipeline from its dependencies. pullsRoot is the
@@ -283,7 +289,7 @@ func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts P
 	meta = readerMeta(meta)
 
 	if !opts.DryRun {
-		if err := p.recoverInstall(ctx, host, ref.ID, opts.Force); err != nil {
+		if err := p.recoverInstall(ctx, host, ref.ID, opts.Force, ""); err != nil {
 			return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host, PullDir: pullDir}, err
 		}
 	}

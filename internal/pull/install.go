@@ -75,7 +75,32 @@ func (p *Pipeline) syncInstallMove(ctx context.Context, root, final string) erro
 // setup may have created. Flush every parent in that bounded namespace, whether
 // this process or a peer created it; no racy creation/ownership census is needed.
 // Unchanged ancestors above the Store's data anchor require traversal only.
+//
+// The chain is a RUN-WIDE durability point, so it is flushed once per pipeline:
+// the first LOCK stage flushes every directory the run's MkdirAll calls could
+// have created, and a later transcript's MkdirAll then finds each ancestor
+// already present and adds no entry, so there is nothing new to make durable.
+// Measured on a four-transcript pull (2026-12-02, revision 1bfc7140, local
+// village over loopback): the per-transcript re-flush took 3 of the 20 fsyncs
+// each forced re-pull install paid and 3 of the 18 per cold install, and it
+// repeated a chain that had not changed since the first transcript's flush.
 func (p *Pipeline) syncInstallAncestors(ctx context.Context, path string) error {
+	p.installMu.Lock()
+	synced := p.ancestorsSynced
+	p.installMu.Unlock()
+	if synced {
+		return nil
+	}
+	if err := p.syncInstallAncestorsChain(ctx, path); err != nil {
+		return err
+	}
+	p.installMu.Lock()
+	p.ancestorsSynced = true
+	p.installMu.Unlock()
+	return nil
+}
+
+func (p *Pipeline) syncInstallAncestorsChain(ctx context.Context, path string) error {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return err
@@ -205,6 +230,15 @@ func (p *Pipeline) installContent(ctx context.Context, host string, id schema.Tr
 	if err != nil {
 		return installError(err)
 	}
+	// A content install's digest binds the staged bytes this call just wrote and
+	// verified; recovery may reuse it (same process, lock held). A metadata-only
+	// install's digest mixes the published blob with the staged metadata, which
+	// the metadata recovery path validates differently, so it carries no known
+	// digest.
+	stageDigest := digest
+	if metadataOnly {
+		stageDigest = ""
+	}
 	j := installJournal{Version: installJournalVersion, Stage: name, Digest: digest, Commit: commit, ReplaceInvalid: replaceInvalid, MetadataOnly: metadataOnly}
 	data, err := json.Marshal(j)
 	if err != nil {
@@ -223,7 +257,7 @@ func (p *Pipeline) installContent(ctx context.Context, host string, id schema.Tr
 	if err := p.syncBarrier(ctx, root); err != nil {
 		return installError(err)
 	}
-	return p.recoverInstall(ctx, host, id, replaceInvalid)
+	return p.recoverInstall(ctx, host, id, replaceInvalid, stageDigest)
 }
 
 // contentDigest validates the complete file set and binds the journal to exact
@@ -291,7 +325,16 @@ func (p *Pipeline) exists(path string) (bool, error) {
 // recoverInstall is called with exclusive per-transcript OS ownership. It never
 // removes a prior directory until exact replacement bytes and index commit have
 // both been verified. Repeated index commits are idempotent store projections.
-func (p *Pipeline) recoverInstall(ctx context.Context, host string, id schema.TranscriptID, force bool) (err error) {
+//
+// knownStageDigest carries the content digest the SAME pipeline run computed
+// over the staged bytes it just wrote and fsynced (installContent); an empty
+// value — every crash-recovery entry — makes recovery re-read and re-hash the
+// staged bytes itself, so a stage this process did not just verify is never
+// trusted. Measured (2026-12-02, revision 1bfc7140, local village over
+// loopback): the unconditionally repeated stage digest was 1 of the 5 blob
+// read+hash passes each forced re-pull install paid and 1 of 3 per cold
+// install, over bytes the same process had verified microseconds earlier.
+func (p *Pipeline) recoverInstall(ctx context.Context, host string, id schema.TranscriptID, force bool, knownStageDigest string) (err error) {
 	// RECOVER spans validation, the atomic renames, and the journal cleanup; the
 	// index commit inside it records its own DB-TX span.
 	span, ctx := startStageSpan(ctx, perf.StagePullRecover)
@@ -351,9 +394,12 @@ func (p *Pipeline) recoverInstall(ctx context.Context, host string, id schema.Tr
 		return installError(err)
 	}
 	if staged {
-		digest, err := p.contentDigest(ctx, stage, host, id)
-		if err != nil {
-			return installError(err)
+		digest := knownStageDigest
+		if digest == "" {
+			digest, err = p.contentDigest(ctx, stage, host, id)
+			if err != nil {
+				return installError(err)
+			}
 		}
 		if digest != j.Digest {
 			return installError(fmt.Errorf("staged file checksum differs from journal; previous content retained"))
@@ -382,9 +428,15 @@ func (p *Pipeline) recoverInstall(ctx context.Context, host string, id schema.Tr
 			if err := p.fs.Rename(final, backup); err != nil {
 				return installError(err)
 			}
-			if err := p.syncInstallMove(ctx, root, final); err != nil {
-				return installError(err)
-			}
+			// No barrier between this rename and the publish rename below: the
+			// journal stays authoritative until the final cleanup succeeds, and
+			// every intermediate state — either rename durable or lost — replays
+			// correctly from the journal (the stage is re-digested and renamed,
+			// or the published set is re-validated and the index re-committed
+			// idempotently). Measured (2026-12-02, revision 1bfc7140): this
+			// repeated barrier pair was 2 of the 20 fsyncs a forced re-pull
+			// install paid, and guarded no state the journal does not already
+			// recover.
 		}
 		if err := p.fs.Rename(stage, final); err != nil {
 			return installError(err)
@@ -392,8 +444,11 @@ func (p *Pipeline) recoverInstall(ctx context.Context, host string, id schema.Tr
 		if err := p.syncInstallMove(ctx, root, final); err != nil {
 			return installError(err)
 		}
-	}
-	if err := p.syncInstallMove(ctx, root, final); err != nil {
+	} else if err := p.syncInstallMove(ctx, root, final); err != nil {
+		// A crash-recovery entry (no staged copy left): a previous run's
+		// renames may not be durable yet, so flush them before the published
+		// set is validated and its index committed. When this run staged and
+		// renamed the copy itself, the barrier pair above already covers it.
 		return installError(err)
 	}
 	if err := p.validateStage(final, id); err != nil {
