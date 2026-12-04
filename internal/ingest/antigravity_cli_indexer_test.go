@@ -35,6 +35,11 @@ type antigravityCLIIndexerCase struct {
 	WantCaptureEntries    int      `yaml:"wantCaptureEntries"`
 	WantRoles             []string `yaml:"wantRoles"`
 	WantTypes             []string `yaml:"wantTypes"`
+	WantDepths            []int    `yaml:"wantDepths"`
+	WantParentIndices     []*int   `yaml:"wantParentIndices"`
+	WantToolCallIDs       []string `yaml:"wantToolCallIDs"`
+	WantToolKinds         []string `yaml:"wantToolKinds"`
+	WantToolInputsContain []string `yaml:"wantToolInputsContain"`
 	WantIsErrors          []bool   `yaml:"wantIsErrors"`
 	WantPreviews          []string `yaml:"wantPreviews"`
 	WantModelID           string   `yaml:"wantModelID"`
@@ -223,6 +228,49 @@ func assertAntigravityEntryShapes(t *testing.T, tc antigravityCLIIndexerCase, en
 	for i, wantType := range tc.WantTypes {
 		if string(entries[i].EntryType) != wantType {
 			t.Errorf("entry[%d].EntryType = %q, want %q", i, entries[i].EntryType, wantType)
+		}
+	}
+	for i, wantDepth := range tc.WantDepths {
+		if entries[i].Depth != wantDepth {
+			t.Errorf("entry[%d].Depth = %d, want %d", i, entries[i].Depth, wantDepth)
+		}
+	}
+	for i, wantParent := range tc.WantParentIndices {
+		switch {
+		case wantParent == nil && entries[i].ParentIndex != nil:
+			t.Errorf("entry[%d].ParentIndex = %d, want nil", i, *entries[i].ParentIndex)
+		case wantParent != nil && (entries[i].ParentIndex == nil || *entries[i].ParentIndex != *wantParent):
+			t.Errorf("entry[%d].ParentIndex = %v, want %d", i, entries[i].ParentIndex, *wantParent)
+		}
+	}
+	for i, wantCallID := range tc.WantToolCallIDs {
+		got := ""
+		if entries[i].ToolCallID != nil {
+			got = *entries[i].ToolCallID
+		}
+		if got != wantCallID {
+			t.Errorf("entry[%d].ToolCallID = %q, want %q", i, got, wantCallID)
+		}
+	}
+	for i, wantKind := range tc.WantToolKinds {
+		got := ""
+		if entries[i].ToolKind != nil {
+			got = string(*entries[i].ToolKind)
+		}
+		if got != wantKind {
+			t.Errorf("entry[%d].ToolKind = %q, want %q", i, got, wantKind)
+		}
+	}
+	for i, wantSub := range tc.WantToolInputsContain {
+		if wantSub == "" {
+			continue
+		}
+		got := ""
+		if entries[i].ToolInput != nil {
+			got = *entries[i].ToolInput
+		}
+		if !strings.Contains(got, wantSub) {
+			t.Errorf("entry[%d].ToolInput = %q, want substring %q", i, got, wantSub)
 		}
 	}
 	for i, wantErr := range tc.WantIsErrors {

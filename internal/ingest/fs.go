@@ -51,6 +51,19 @@ var _ fileHeaderReader = (*OSFileSystem)(nil)
 
 var _ sourcePrefixReader = (*OSFileSystem)(nil)
 
+// HostFileSystem is the OPTIONAL capability of a [FileSystem] backed directly
+// by host files rather than an in-memory tree. Adapters with auxiliary SQLite
+// sidecars check this capability before opening a database path directly so
+// in-memory tests never collide with host files sharing the same path.
+type HostFileSystem interface {
+	IsHostFileSystem() bool
+}
+
+// IsHostFileSystem implements [HostFileSystem] for OS-backed filesystems.
+func (f *OSFileSystem) IsHostFileSystem() bool { return true }
+
+var _ HostFileSystem = (*OSFileSystem)(nil)
+
 func (f capturedSourceFileSystem) ReadFile(path string) ([]byte, error) {
 	if path == f.path {
 		return append([]byte(nil), f.data...), nil

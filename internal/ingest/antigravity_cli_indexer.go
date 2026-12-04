@@ -301,18 +301,6 @@ func (i *AntigravityCLIIndexer) parse(
 		if completion != nil {
 			completion.line = lineNum
 		}
-		if at, omitted := parseOmittedRecordSentinel(raw); omitted {
-			entry, err := omissionPlaceholderEntry(session.SessionID, HarnessAntigravityCLI, assembly.nextIndex, at)
-			if err != nil {
-				return nil, nil, failStrict(lineNum, err)
-			}
-			assembly.entries = append(assembly.entries, entry)
-			assembly.nextIndex++
-			if completion != nil {
-				completion.recognized++
-			}
-			continue
-		}
 
 		if completion != nil {
 			if err := completion.record(raw); err != nil {

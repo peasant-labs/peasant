@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/peasant-labs/peasant/internal/antigravitydb"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/salt"
 	"github.com/peasant-labs/peasant/internal/store"
@@ -32,6 +33,9 @@ var antigravityCLICasesYAML []byte
 
 //go:embed testdata/antigravity_cli.manifest.yaml
 var antigravityCLIManifestYAML []byte
+
+//go:embed testdata/antigravity_cli_denied_sql.manifest.yaml
+var antigravityCLIDeniedSQLManifestYAML []byte
 
 type antigravityCLIFixtureSession struct {
 	ID             string `yaml:"id"`
@@ -91,6 +95,22 @@ func TestAntigravityCLIAdapterCases(t *testing.T) {
 		names = append(names, tc.Name)
 	}
 	if err := testutil.ValidateRequiredNames(manifest, names, "antigravity cli adapter"); err != nil {
+		t.Fatal(err)
+	}
+	deniedManifest, err := testutil.DecodeRequiredNamesManifest(antigravityCLIDeniedSQLManifestYAML, "antigravity cli denied SQL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deniedNames []string
+	seenDenied := make(map[string]bool, len(doc.DeniedSQLQueries))
+	for _, q := range doc.DeniedSQLQueries {
+		if q.Name == "" || seenDenied[q.Name] {
+			t.Fatalf("empty or duplicate deniedSQLQueries entry %q", q.Name)
+		}
+		seenDenied[q.Name] = true
+		deniedNames = append(deniedNames, q.Name)
+	}
+	if err := testutil.ValidateRequiredNames(deniedManifest, deniedNames, "antigravity cli denied SQL"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -168,6 +188,9 @@ func TestAntigravityCLIAdapterCases(t *testing.T) {
 			slices.Sort(wantIDs)
 			if !slices.Equal(gotIDs, wantIDs) {
 				t.Fatalf("discovered IDs = %v, want %v", gotIDs, wantIDs)
+			}
+			if len(sessions) == 0 {
+				return
 			}
 
 			first := sessions[0]
@@ -478,6 +501,9 @@ func TestAntigravityCLIReadOnlyWALStoreAndPipeline(t *testing.T) {
 		if metaErr != nil {
 			t.Fatalf("ExtractMetadata(%s): %v", ses.SessionID, metaErr)
 		}
+		if len(meta.Diagnostics.Warnings) != 0 {
+			t.Errorf("session %s unexpected warnings = %+v", ses.SessionID, meta.Diagnostics.Warnings)
+		}
 		if meta.Timestamp.End == 0 {
 			t.Errorf("session %s Timestamp.End = 0", ses.SessionID)
 		}
@@ -521,4 +547,211 @@ func TestAntigravityCLIReadOnlyWALStoreAndPipeline(t *testing.T) {
 	if !reflect.DeepEqual(before, after) {
 		t.Fatalf("read-only source store mutated or gained sidecars:\nbefore=%+v\nafter=%+v", before, after)
 	}
+}
+
+func TestAntigravityCLIAdapterEdgeCases(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("extract_metadata_nil_git_parent_uuid_and_zero_start_duration", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		sessionID := ingest.SessionID("11111111-1111-4111-8111-111111111111")
+		parentID := ingest.SessionID("22222222-2222-4222-8222-222222222222")
+		transcriptPath := filepath.Join(root, "brain", sessionID.String(), ".system_generated", "logs", "transcript.jsonl")
+		if err := os.MkdirAll(filepath.Dir(transcriptPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(transcriptPath, []byte(`{"type":"USER_INPUT","content":"no timestamps"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "conversation_summaries.db"), []byte("not-opened"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		adapter := ingest.NewAntigravityCLIAdapter(
+			&ingest.OSFileSystem{},
+			nil,
+			salt.Salt{},
+			ingest.WithAntigravityCLISummariesOpener(func(context.Context, string) (*antigravitydb.Reader, error) {
+				return nil, errors.New("synthetic open failure")
+			}),
+		)
+		meta, err := adapter.ExtractMetadata(ctx, ingest.DiscoveredSession{
+			SessionID:        sessionID,
+			Harness:          ingest.HarnessAntigravityCLI,
+			SourcePath:       ingest.ResolvedPath(transcriptPath),
+			OriginalRoot:     ingest.ResolvedPath(root),
+			SourceFormat:     ingest.SourceFormatJSONL,
+			TranscriptOrigin: ingest.TranscriptOriginFile,
+			CWD:              "/synthetic/project-without-git",
+			ParentUUID:       &parentID,
+			ModTime:          time.UnixMilli(1767323045000),
+		})
+		if err != nil {
+			t.Fatalf("ExtractMetadata with git==nil: %v", err)
+		}
+		if meta.ParentUUID == nil || *meta.ParentUUID != parentID {
+			t.Errorf("meta.ParentUUID = %v, want %q", meta.ParentUUID, parentID)
+		}
+		if meta.Stats.DurationMs != 0 {
+			t.Errorf("meta.Stats.DurationMs = %d, want 0 when Start was zero before clamp", meta.Stats.DurationMs)
+		}
+		if meta.Timestamp.Start != 1767323045000 || meta.Timestamp.End != 1767323045000 {
+			t.Errorf("timestamps = (%d, %d), want (1767323045000, 1767323045000)", meta.Timestamp.Start, meta.Timestamp.End)
+		}
+		if len(meta.Diagnostics.Warnings) != 1 || meta.Diagnostics.Warnings[0].ErrorType != "sqlite_read_warning" {
+			t.Errorf("warnings = %+v, want 1 sqlite_read_warning", meta.Diagnostics.Warnings)
+		}
+		if len(adapter.DiscoveryDiagnostics()) != 0 {
+			t.Errorf("ExtractMetadata leaked adapter.diagnostics: %+v", adapter.DiscoveryDiagnostics())
+		}
+	})
+
+	t.Run("extract_metadata_resolve_git_remote_worktree_and_repo_name", func(t *testing.T) {
+		t.Parallel()
+		mfs := testutil.NewMemFS()
+		sessionID := ingest.SessionID("11111111-1111-4111-8111-111111111111")
+		transcriptPath := "/mem/brain/" + sessionID.String() + "/.system_generated/logs/transcript.jsonl"
+		if err := mfs.WriteFile(transcriptPath, []byte(`{"type":"USER_INPUT","created_at":"2026-01-02T03:04:00Z","content":"hi"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git := &testutil.StubGitResolver{
+			Remote:             "https://github.com/peasant-labs/example-repo.git",
+			BranchName:         "feat/recorded",
+			TrackingBranchName: "origin/feat/recorded",
+			WorktreeDir:        "/synthetic/worktree-root",
+		}
+		adapter := ingest.NewAntigravityCLIAdapter(mfs, git, salt.Salt{})
+		meta, err := adapter.ExtractMetadata(ctx, ingest.DiscoveredSession{
+			SessionID:        sessionID,
+			Harness:          ingest.HarnessAntigravityCLI,
+			SourcePath:       ingest.ResolvedPath(transcriptPath),
+			OriginalRoot:     "/mem",
+			SourceFormat:     ingest.SourceFormatJSONL,
+			TranscriptOrigin: ingest.TranscriptOriginFile,
+			CWD:              "/synthetic/worktree-root/subdir",
+			Branch:           "feat/recorded",
+			ProjectName:      "subdir",
+		})
+		if err != nil {
+			t.Fatalf("ExtractMetadata: %v", err)
+		}
+		if meta.Git.Tracking == nil || *meta.Git.Tracking != "origin/feat/recorded" {
+			t.Errorf("meta.Git.Tracking = %v, want origin/feat/recorded", meta.Git.Tracking)
+		}
+		if meta.Git.Worktree == nil || *meta.Git.Worktree != "/synthetic/worktree-root" {
+			t.Errorf("meta.Git.Worktree = %v, want /synthetic/worktree-root", meta.Git.Worktree)
+		}
+		if meta.Project.FilePath != "/synthetic/worktree-root" {
+			t.Errorf("meta.Project.FilePath = %q, want /synthetic/worktree-root", meta.Project.FilePath)
+		}
+		if meta.Project.Name != "example-repo" {
+			t.Errorf("meta.Project.Name = %q, want example-repo (from RepoNameFromRemote)", meta.Project.Name)
+		}
+	})
+
+	t.Run("memfs_ignores_real_host_db_collision", func(t *testing.T) {
+		t.Parallel()
+		hostRoot := t.TempDir()
+		sessionID := ingest.SessionID("11111111-1111-4111-8111-111111111111")
+		hostDBPath := filepath.Join(hostRoot, "conversation_summaries.db")
+		rwConn, err := sqlite.OpenConn(hostDBPath, sqlite.OpenReadWrite|sqlite.OpenCreate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, stmt := range []string{
+			`CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, workspace_uris text NOT NULL)`,
+			`INSERT INTO conversation_summaries VALUES ('11111111-1111-4111-8111-111111111111', '["file:///host/secret-repo"]')`,
+		} {
+			if execErr := sqlitex.ExecuteTransient(rwConn, stmt, nil); execErr != nil {
+				_ = rwConn.Close()
+				t.Fatal(execErr)
+			}
+		}
+		if closeErr := rwConn.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		hostDBBytes, err := os.ReadFile(hostDBPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		mfs := testutil.NewMemFS()
+		transcriptPath := filepath.Join(hostRoot, "brain", sessionID.String(), ".system_generated", "logs", "transcript.jsonl")
+		if err := mfs.WriteFile(transcriptPath, []byte(`{"type":"USER_INPUT","content":"mem only"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := mfs.WriteFile(hostDBPath, hostDBBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		adapter := ingest.NewAntigravityCLIAdapter(mfs, testutil.NoGitResolver(), salt.Salt{})
+		sessions, err := adapter.Discover(ctx, ingest.SourceConfig{
+			Enabled: true,
+			Paths:   []ingest.ResolvedPath{ingest.ResolvedPath(hostRoot)},
+		})
+		if err != nil {
+			t.Fatalf("Discover: %v", err)
+		}
+		if len(sessions) != 1 {
+			t.Fatalf("len(sessions) = %d, want 1", len(sessions))
+		}
+		if sessions[0].CWD != "" {
+			t.Errorf("MemFS read host DB workspace URI %q, want empty", sessions[0].CWD)
+		}
+	})
+
+	t.Run("lookup_non_uuid_and_discover_session_at_isolated_warnings", func(t *testing.T) {
+		t.Parallel()
+		mfs := testutil.NewMemFS()
+		root := "/ag-mem"
+		cfg := ingest.SourceConfig{Enabled: true, Paths: []ingest.ResolvedPath{ingest.ResolvedPath(root)}}
+		validUUID := ingest.SessionID("11111111-1111-4111-8111-111111111111")
+		transcriptPath := root + "/brain/" + validUUID.String() + "/.system_generated/logs/transcript.jsonl"
+		if err := mfs.WriteFile(transcriptPath, []byte(`{"type":"USER_INPUT","content":"hi"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		badSubagent := root + "/brain/" + validUUID.String() + "/.system_generated/subagents/22222222-2222-4222-8222-222222222222.json"
+		if err := mfs.WriteFile(badSubagent, []byte(`{not-json`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		adapter := ingest.NewAntigravityCLIAdapter(
+			mfs,
+			testutil.NoGitResolver(),
+			salt.Salt{},
+			ingest.WithAntigravityCLISummariesOpener(func(context.Context, string) (*antigravitydb.Reader, error) {
+				return nil, errors.New("synthetic open failure")
+			}),
+		)
+		lookup, err := adapter.LookupSessionSources(ctx, cfg, ingest.SessionID("ses_nonuuid123"))
+		if err != nil {
+			t.Fatalf("LookupSessionSources(non-UUID): %v", err)
+		}
+		if len(lookup.Searched) != 0 || len(lookup.Sources) != 0 {
+			t.Errorf("non-UUID lookup = %+v, want empty Searched and Sources", lookup)
+		}
+
+		// Write a regular DB placeholder on MemFS so Stat passes and opener error fires.
+		if err := mfs.WriteFile(root+"/conversation_summaries.db", []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		located, err := adapter.DiscoverSessionAt(ctx, cfg, ingest.LocatedSource{
+			ID:   validUUID,
+			Path: ingest.ResolvedPath(transcriptPath),
+		})
+		if err != nil {
+			t.Fatalf("DiscoverSessionAt: %v", err)
+		}
+		if len(located.Members) != 1 || located.Members[0].Source == nil {
+			t.Fatalf("located.Members = %+v, want 1 built member", located.Members)
+		}
+		if len(located.Members[0].Source.DiscoveryWarnings) != 2 {
+			t.Errorf("DiscoveryWarnings = %+v, want 2 (sqlite_read_warning + subagent_read_warning)", located.Members[0].Source.DiscoveryWarnings)
+		}
+		if len(adapter.DiscoveryDiagnostics()) != 0 {
+			t.Errorf("DiscoverSessionAt mutated adapter.diagnostics: %+v", adapter.DiscoveryDiagnostics())
+		}
+	})
 }
