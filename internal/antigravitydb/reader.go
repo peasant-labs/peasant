@@ -1,5 +1,13 @@
 // Package antigravitydb provides a bounded, read-only SQLite reader for
 // Antigravity's optional conversation_summaries.db index database.
+//
+// The ingest package keeps every direct SQLite execution call site inside its
+// statically-inventoried OpenCode executor (opencode_candidates_test.go), so
+// Antigravity CLI summary enrichment lives in this dedicated internal package.
+// Connections open strictly read-only with mode=ro&immutable=1, enable and
+// verify PRAGMA query_only=ON, install a deny-by-default authorizer over
+// allowlisted non-prose metadata columns only, and omit raw filesystem paths
+// from returned error messages.
 package antigravitydb
 
 import (
@@ -60,7 +68,7 @@ func OpenConn(ctx context.Context, dbPath string, busyTimeout time.Duration) (*s
 
 	conn, err := sqlite.OpenConn(uri.String(), sqlite.OpenReadOnly|sqlite.OpenURI|sqlite.OpenPrivateCache)
 	if err != nil {
-		return nil, fmt.Errorf("open Antigravity CLI summaries database %q: %w", dbPath, err)
+		return nil, fmt.Errorf("antigravitydb.OpenConn: failed to open summaries database read-only (code %s)", sqlite.ErrCode(err))
 	}
 	if busyTimeout > 0 {
 		conn.SetBusyTimeout(busyTimeout)
@@ -70,11 +78,11 @@ func OpenConn(ctx context.Context, dbPath string, busyTimeout time.Duration) (*s
 
 	if err := sqlitex.ExecuteTransient(conn, "PRAGMA query_only = ON", nil); err != nil {
 		closeErr := conn.Close()
-		return nil, errors.Join(fmt.Errorf("enable PRAGMA query_only on %q: %w", dbPath, err), closeErr)
+		return nil, errors.Join(fmt.Errorf("antigravitydb.OpenConn: enable PRAGMA query_only: %w", err), closeErr)
 	}
 	if err := conn.SetAuthorizer(sqlite.AuthorizeFunc(authorizeSQLite)); err != nil {
 		closeErr := conn.Close()
-		return nil, errors.Join(fmt.Errorf("install SQLite authorizer on %q: %w", dbPath, err), closeErr)
+		return nil, errors.Join(fmt.Errorf("antigravitydb.OpenConn: install SQLite authorizer: %w", err), closeErr)
 	}
 	var queryOnly int64
 	if err := sqlitex.ExecuteTransient(conn, "PRAGMA query_only", &sqlitex.ExecOptions{
@@ -84,11 +92,11 @@ func OpenConn(ctx context.Context, dbPath string, busyTimeout time.Duration) (*s
 		},
 	}); err != nil {
 		closeErr := conn.Close()
-		return nil, errors.Join(fmt.Errorf("verify PRAGMA query_only on %q: %w", dbPath, err), closeErr)
+		return nil, errors.Join(fmt.Errorf("antigravitydb.OpenConn: verify PRAGMA query_only: %w", err), closeErr)
 	}
 	if queryOnly != 1 {
 		closeErr := conn.Close()
-		return nil, errors.Join(fmt.Errorf("PRAGMA query_only verified %d instead of 1 on %q", queryOnly, dbPath), closeErr)
+		return nil, errors.Join(fmt.Errorf("antigravitydb.OpenConn: PRAGMA query_only verified %d instead of 1", queryOnly), closeErr)
 	}
 	return conn, nil
 }
