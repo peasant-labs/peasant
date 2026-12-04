@@ -2,10 +2,10 @@ package pull
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 
 	"github.com/peasant-labs/peasant/internal/perf"
-	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/schema"
 )
 
@@ -22,25 +22,35 @@ import (
 // fsync count and the number of blob read+hash passes are the numbers the
 // install-cost question turns on.
 
-// startTranscriptSpan opens the per-transcript container span and returns the
-// span together with a context whose parent is that span, so every stage span
-// opened below groups under one transcript. With recording off the context is
-// returned unchanged.
-func startTranscriptSpan(ctx context.Context, id schema.TranscriptID) (perf.Span, context.Context) {
+// safeSubjectID never carries a raw transcript identifier into a profile.
+// Hashing preserves stable per-transcript grouping without exposing the id,
+// mirroring the push pipeline's session subject policy (the shared JSON v1
+// contract's subject-token rule).
+func safeSubjectID(id schema.TranscriptID) string {
+	return fmt.Sprintf("transcript:%x", sha256.Sum256([]byte(id.String())))
+}
+
+// TranscriptSpan opens the per-transcript container span and returns the span
+// together with a context whose parent is that span, so every stage span opened
+// below groups under one transcript. With recording off the context is returned
+// unchanged. The transcript id is carried only as the hashed safe subject.
+func TranscriptSpan(ctx context.Context, id schema.TranscriptID) (perf.Span, context.Context) {
 	rec := perf.RecorderFromContext(ctx)
 	if !rec.Enabled() {
 		return perf.Nop{}.StartSpan(perf.StagePullTranscript, nil), ctx
 	}
 	span := rec.StartSpan(perf.StagePullTranscript, perf.Attributes{
-		perf.AttrSafeSubjectID: "transcript:" + id.String(),
+		perf.AttrSafeSubjectID: safeSubjectID(id),
 	})
 	return span, perf.ContextWithParentSpan(ctx, span.ID())
 }
 
-// startStageSpan opens one stage span as a child of the context's current
-// parent and returns the span and a context re-rooted to the stage, so nested
-// stage spans (INSTALL over RECOVER over DB-TX) keep their ancestry.
-func startStageSpan(ctx context.Context, stage perf.StageID) (perf.Span, context.Context) {
+// StageSpan opens one stage span as a child of the context's current parent and
+// returns the span and a context re-rooted to the stage, so nested stage spans
+// (INSTALL over RECOVER over DB-TX) keep their ancestry. With recording off the
+// context is returned unchanged. Shared by the pipeline and the command's
+// collective driver, so both record identically shaped spans.
+func StageSpan(ctx context.Context, stage perf.StageID) (perf.Span, context.Context) {
 	rec := perf.RecorderFromContext(ctx)
 	if !rec.Enabled() {
 		return perf.Nop{}.StartSpan(stage, nil), ctx
@@ -51,7 +61,9 @@ func startStageSpan(ctx context.Context, stage perf.StageID) (perf.Span, context
 
 // countFsync records one durability barrier (an fsync) taken on the install
 // path before the barrier is actually taken, so a failed barrier is still
-// counted as attempted work.
+// counted as attempted work. Windows directory syncs are no-ops (no portable
+// directory flush), yet the barrier is still counted here: pull.fsyncs measures
+// durability points the protocol took, counted-as-attempted on Windows.
 func countFsync(ctx context.Context) {
 	perf.RecorderFromContext(ctx).Count(perf.CounterPullFsyncs, 1, perf.UnitCount, nil)
 }
@@ -73,8 +85,9 @@ func countTranscripts(ctx context.Context, pulled, upToDate, failed int64) {
 	rec.Count(perf.CounterPullTranscriptsFailed, failed, perf.UnitCount, nil)
 }
 
-// spanOutcome maps a stage's error to its recorded outcome.
-func spanOutcome(err error) perf.Outcome {
+// SpanOutcome maps a stage's error to its recorded outcome. Shared by the
+// pipeline and the command's collective driver, so both use one classification.
+func SpanOutcome(err error) perf.Outcome {
 	if err != nil {
 		return perf.OutcomeFailed
 	}
@@ -85,29 +98,8 @@ func spanOutcome(err error) perf.Outcome {
 // short-circuit result or fall through, under one stage span. A nil error with
 // a nil result means fall-through and is recorded as OK.
 func runStageResult(ctx context.Context, stage perf.StageID, body func(context.Context) (*PullResult, error)) (*PullResult, error) {
-	span, spanCtx := startStageSpan(ctx, stage)
+	span, spanCtx := StageSpan(ctx, stage)
 	result, err := body(spanCtx)
-	span.End(spanOutcome(err), nil)
+	span.End(SpanOutcome(err), nil)
 	return result, err
-}
-
-// syncBarrier takes one durability barrier on the install path and counts it
-// before the barrier runs, so a failed barrier is still counted as work the
-// pull attempted.
-func (p *Pipeline) syncBarrier(ctx context.Context, path string) error {
-	countFsync(ctx)
-	return p.syncInstall(path)
-}
-
-// commitPullTx projects one pull commit through the store in the single
-// CommitPull transaction, inside the DB-TX stage span. The error wrapping is
-// the install recovery prose both callers already reported.
-func (p *Pipeline) commitPullTx(ctx context.Context, commit store.PullCommit, action string) error {
-	span, spanCtx := startStageSpan(ctx, perf.StagePullDBTx)
-	err := p.store.CommitPull(spanCtx, commit)
-	span.End(spanOutcome(err), nil)
-	if err != nil {
-		return installError(fmt.Errorf("%s: %w", action, err))
-	}
-	return nil
 }

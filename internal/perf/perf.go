@@ -154,8 +154,10 @@ const (
 	// Pull counters. The http/response pair mirrors the push transport counters
 	// and is recorded by the same per-request transport when a pull command's
 	// recorder is active. fsyncs counts durability barriers taken on the pull
-	// install path; blob.hashes counts complete blob read+hash passes over
-	// transcript content, and blob.hash.bytes the bytes those passes consumed.
+	// install path, counted-as-attempted on Windows where directory syncs are
+	// no-ops (no portable directory flush exists); blob.hashes counts complete
+	// blob read+hash passes over transcript content, and blob.hash.bytes the
+	// bytes those passes consumed.
 	CounterPullTranscriptsListed   CounterName = "pull.transcripts.listed"
 	CounterPullTranscriptsPulled   CounterName = "pull.transcripts.pulled"
 	CounterPullTranscriptsUpToDate CounterName = "pull.transcripts.up_to_date"
@@ -320,10 +322,12 @@ func sanitizeAttributeValue(key AttributeKey, value string) (string, bool) {
 	switch key {
 	case AttrSafeSubjectID:
 		// A subject id is a locally typed identifier, never user text: push
-		// names sessions ("session:<id>"), pull names transcripts
-		// ("transcript:<uuid>"). Both prefixes are closed and the remainder
-		// must be a safe token, so anything else is redacted rather than
-		// echoed into a profile.
+		// names sessions ("session:<sha256(session id)>"), pull names
+		// transcripts ("transcript:<sha256(transcript id)>"). Both surfaces
+		// hash their identifier, so a shared profile cannot leak which
+		// sessions or transcripts a run touched. Both prefixes are closed and
+		// the remainder must be a safe token, so anything else is redacted
+		// rather than echoed into a profile.
 		if (strings.HasPrefix(value, "session:") || strings.HasPrefix(value, "transcript:")) && safeTokenRE.MatchString(value) {
 			return value, true
 		}

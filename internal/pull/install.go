@@ -71,6 +71,28 @@ func (p *Pipeline) syncInstallMove(ctx context.Context, root, final string) erro
 	return errors.Join(p.syncBarrier(ctx, root), p.syncBarrier(ctx, filepath.Dir(final)))
 }
 
+// syncBarrier takes one durability barrier on the install path and counts it
+// before the barrier runs, so a failed barrier is still counted as work the
+// pull attempted. It lives beside syncInstall because it is the counted form of
+// the same durability wrapper, not instrumentation-only code.
+func (p *Pipeline) syncBarrier(ctx context.Context, path string) error {
+	countFsync(ctx)
+	return p.syncInstall(path)
+}
+
+// commitPullTx projects one pull commit through the store in the single
+// CommitPull transaction, inside the DB-TX stage span. The error wrapping is
+// the install recovery prose both callers already reported.
+func (p *Pipeline) commitPullTx(ctx context.Context, commit store.PullCommit, action string) error {
+	span, spanCtx := StageSpan(ctx, perf.StagePullDBTx)
+	err := p.store.CommitPull(spanCtx, commit)
+	span.End(SpanOutcome(err), nil)
+	if err != nil {
+		return installError(fmt.Errorf("%s: %w", action, err))
+	}
+	return nil
+}
+
 // Flush entries beneath the established data anchor, including directories lock
 // setup may have created. Flush every parent in that bounded namespace, whether
 // this process or a peer created it; no racy creation/ownership census is needed.
@@ -174,8 +196,8 @@ func (p *Pipeline) installContent(ctx context.Context, host string, id schema.Tr
 	// INSTALL spans the staged write, the durability barriers, the journal, and
 	// the recovery it ends with (which carries its own RECOVER and DB-TX
 	// spans), so the install cost is readable as one number per transcript.
-	span, ctx := startStageSpan(ctx, perf.StagePullInstall)
-	defer func() { span.End(spanOutcome(err), nil) }()
+	span, ctx := StageSpan(ctx, perf.StagePullInstall)
+	defer func() { span.End(SpanOutcome(err), nil) }()
 	root := p.installRoot(host, id)
 	if info, err := p.fs.Lstat(root); err == nil && (!info.IsDir() || info.Mode()&fs.ModeSymlink != 0) {
 		return installError(fmt.Errorf("owned install namespace is not a real directory; no files removed"))
@@ -337,8 +359,8 @@ func (p *Pipeline) exists(path string) (bool, error) {
 func (p *Pipeline) recoverInstall(ctx context.Context, host string, id schema.TranscriptID, force bool, knownStageDigest string) (err error) {
 	// RECOVER spans validation, the atomic renames, and the journal cleanup; the
 	// index commit inside it records its own DB-TX span.
-	span, ctx := startStageSpan(ctx, perf.StagePullRecover)
-	defer func() { span.End(spanOutcome(err), nil) }()
+	span, ctx := StageSpan(ctx, perf.StagePullRecover)
+	defer func() { span.End(SpanOutcome(err), nil) }()
 	root := p.installRoot(host, id)
 	if info, err := p.fs.Lstat(root); err == nil && (!info.IsDir() || info.Mode()&fs.ModeSymlink != 0) {
 		return installError(fmt.Errorf("owned recovery namespace is not a real directory; no files removed"))

@@ -98,6 +98,12 @@ type Pipeline struct {
 	// installMu guards ancestorsSynced. The bulk driver reuses one pipeline for
 	// every transcript in the run; the ancestor durability chain is a run-wide
 	// point, so its state must be safe if transcripts ever pull in parallel.
+	//
+	// Precondition: one Pipeline serves ONE run against ONE village host. The
+	// ancestor flush is memoized once per Pipeline lifetime, so sharing a
+	// Pipeline across runs (or hosts pulling into per-host subtrees of the same
+	// root) could skip a flush a fresh run still owes. Callers construct a
+	// fresh Pipeline per run.
 	installMu       sync.Mutex
 	ancestorsSynced bool
 }
@@ -106,6 +112,11 @@ type Pipeline struct {
 // resolved village-pulls/ root directory (callers pass
 // defaults.ResolveVillagePullsDirPath()/...With(override) so the path honors the
 // XDG/--data-dir resolution).
+//
+// One Pipeline is one pull run against one village host: the run-wide ancestor
+// durability flush is memoized for the Pipeline's lifetime (see
+// ancestorsSynced), so a Pipeline must not be reused across runs or across
+// hosts. Construct a fresh Pipeline per run.
 func NewPipeline(reader VillageReader, fs ingest.FileSystem, st PullStore, clock Clock, creds Credentials, pullsRoot string, options ...PipelineOption) *Pipeline {
 	p := &Pipeline{
 		reader:        reader,
@@ -214,8 +225,8 @@ func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts P
 	// LAST: the observe defer below must land inside the transcript's measured
 	// window, because the bulk driver reports OBSERVE as part of each
 	// transcript's cost.
-	transcriptSpan, ctx := startTranscriptSpan(ctx, ref.ID)
-	defer func() { transcriptSpan.End(spanOutcome(pullErr), nil) }()
+	transcriptSpan, ctx := TranscriptSpan(ctx, ref.ID)
+	defer func() { transcriptSpan.End(SpanOutcome(pullErr), nil) }()
 	// Register before filesystem ownership: its release runs first, so optional
 	// network metadata never holds the content publication lock.
 	defer func() {
@@ -259,7 +270,7 @@ func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts P
 	if !opts.DryRun {
 		// LOCK covers creating the parent namespace, taking the cross-process
 		// content lock, and the ancestor creation barriers.
-		lockSpan, lockCtx := startStageSpan(ctx, perf.StagePullLock)
+		lockSpan, lockCtx := StageSpan(ctx, perf.StagePullLock)
 		if err := p.fs.MkdirAll(filepath.Dir(pullDir), defaults.PrivateDirPerm); err != nil {
 			lockSpan.End(perf.OutcomeFailed, nil)
 			return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host}, installError(err)
@@ -295,7 +306,7 @@ func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts P
 	}
 
 	// --- DIFF (manifest RAW hash vs server RAW hash) ---
-	diffSpan, diffCtx := startStageSpan(ctx, perf.StagePullDiff)
+	diffSpan, diffCtx := StageSpan(ctx, perf.StagePullDiff)
 	// Load the existing local manifest (if any). The stored ServedBlobHash is the
 	// RAW (unquoted) content-identity hash; meta.ContentHash from the village is
 	// also RAW — so this fast-path compares RAW-vs-RAW. A non-empty match (and not
@@ -522,7 +533,7 @@ func (p *Pipeline) ObservePulledAssociations(ctx context.Context, result *PullRe
 	}
 	// OBSERVE spans the optional association-metadata requests that complete a
 	// successful content pull, including an already-current transcript's.
-	observeSpan, observeCtx := startStageSpan(ctx, perf.StagePullObserve)
+	observeSpan, observeCtx := StageSpan(ctx, perf.StagePullObserve)
 	metadata, err := p.associationObserver.ObserveAssociations(observeCtx, result.Ref.ID)
 	degraded := false
 	if invalid := metadata.Validate(); invalid != nil || (err != nil && metadata.Warning == nil) {
@@ -547,7 +558,7 @@ func (p *Pipeline) ObservePulledAssociations(ctx context.Context, result *PullRe
 func (p *Pipeline) readAnnotations(ctx context.Context, id schema.TranscriptID, owner schema.VillagePublicOwner) (annotations []schema.PullAnnotation, status PullStatus, err error) {
 	// ANNOTATIONS covers the annotations GET and the schema-boundary validation
 	// of the fetched batch.
-	span, spanCtx := startStageSpan(ctx, perf.StagePullAnnotations)
+	span, spanCtx := StageSpan(ctx, perf.StagePullAnnotations)
 	defer func() {
 		if err != nil {
 			span.End(perf.OutcomeFailed, nil)
