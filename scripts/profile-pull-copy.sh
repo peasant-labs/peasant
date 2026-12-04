@@ -8,6 +8,9 @@
 # Usage:
 #   scripts/profile-pull-copy.sh --dry-run --profile-output /tmp/opencode/pull-profile.json --summary-output /tmp/opencode/pull-profile.summary.log
 #   scripts/profile-pull-copy.sh --work /tmp/opencode/peasant-pull-profile-run --profile-output /tmp/opencode/pull-profile.json --trace-output /tmp/opencode/pull-profile.jsonl --summary-output /tmp/opencode/pull-profile.summary.log -- bash -c 'go run ./cmd/peasant --data-dir "$PROFILE_WORK/data-home" --config-dir "$PROFILE_WORK/config-home" --state-dir "$PROFILE_WORK/state-home" village pull --collective "$PULL_COLLECTIVE" --profile-output "$PROFILE_JSON" --profile-trace "$PROFILE_TRACE"'
+#
+# The second example's $PULL_COLLECTIVE is NOT set by this harness: the caller's
+# command must export it (the collective name or UUID to pull) before running.
 
 set -uo pipefail
 
