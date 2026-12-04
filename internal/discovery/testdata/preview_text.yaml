@@ -26,6 +26,7 @@ requiredNames:
   - note-for-a-session-without-readable-turns
   - note-for-a-session-without-a-transcript-location
   - note-for-a-preview-shortened-without-a-size
+  - antigravity-cli-names-its-harness-and-worktree
 cases:
   - name: project-names-its-harness-remote-worktree-and-branches
     op: repository
@@ -193,3 +194,25 @@ cases:
     op: note
     note: shortened
     want: "preview shortened here. the full session ingests normally."
+
+  - name: antigravity-cli-names-its-harness-and-worktree
+    op: repository
+    context:
+      kind: project
+      project: github.com:acme/tool
+      harnesses: [antigravity-cli]
+      remotes: [github.com/acme/tool]
+      gitDirectories: [/work/tool]
+      clonePaths: [/work/tool]
+      branches: [main]
+      sessionCount: 1
+    lines:
+      - "project: github.com:acme/tool"
+      - "harness: antigravity cli"
+      - "remote: github.com/acme/tool"
+      - "git directory: /work/tool"
+      - "worktrees: 1"
+      - "  /work/tool"
+      - "branches: 1"
+      - "  main"
+      - "sessions: 1"

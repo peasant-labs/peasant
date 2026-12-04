@@ -1,4 +1,4 @@
-declaredRows: 8
+declaredRows: 9
 cases:
   - name: cross-harness-project-is-one-row
     pwd: /work/acme/tool
@@ -112,5 +112,17 @@ cases:
         gitRemote: https://github.com/acme/stop-all.git
         branch: main
         sessionId: cccccccc-cccc-4ccc-8ccc-cccccccccccc
+    wantProjects: 1
+    wantTracked: 1
+
+  - name: antigravity-cli-project-shows-in-project-select-and-tracks-remote
+    trackedRemote: https://github.com/acme/agy-app.git
+    userEmail: preserved@example.test
+    sessions:
+      - harness: antigravity-cli
+        projectName: agy-app
+        gitRemote: https://github.com/acme/agy-app.git
+        branch: main
+        sessionId: dddddddd-dddd-4ddd-8ddd-dddddddddddd
     wantProjects: 1
     wantTracked: 1

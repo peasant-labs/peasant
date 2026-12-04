@@ -1,16 +1,19 @@
 # Antigravity
 
 Antigravity ships as two products. Each keeps its own store under `~/.gemini`, and each has a
-capture-only layout in `internal/harnesslayout`:
+layout definition in `internal/harnesslayout`:
 
-| Product | Tool | Harness | Root |
-| --- | --- | --- | --- |
-| the command-line agent, `agy` | `antigravity-cli` | `antigravity-cli` | `{home}/.gemini/antigravity-cli` |
-| the desktop application | `antigravity-ide` | `antigravity-ide` | `{home}/.gemini/antigravity` |
+| Product | Tool | Harness | Root | Status |
+| --- | --- | --- | --- | --- |
+| the command-line agent, `agy` | `antigravity-cli` | `antigravity-cli` | `{home}/.gemini/antigravity-cli` | harvestable (`peasant harvest --harness antigravity-cli`) |
+| the desktop application | `antigravity-ide` | `antigravity-ide` | `{home}/.gemini/antigravity` | layout-only (not ingested) |
 
-Peasant does not ingest either product. A capture records roots, shape, and metadata only.
-`peasant harvest --harness antigravity-cli` and `--harness antigravity-ide` are refused as known
-harnesses without a harvester. The evidence for the split is in
+Peasant ingests `antigravity-cli` (discovering sessions under `brain/<uuid>/.system_generated/logs/`,
+linking subagents from `.system_generated/subagents/*.json`, enriching non-prose metadata via
+optional `conversation_summaries.db`, and indexing JSONL transcripts through the canonical store and
+`redact` title pipeline). `antigravity-ide` remains layout-only: `peasant harvest --harness
+antigravity-ide` is refused as a known harness without a harvester, and a layout capture records
+roots, shape, and metadata only. The evidence for the split is in
 [polyrepo#77](https://github.com/peasant-labs/polyrepo/issues/77).
 
 ## Observed on
@@ -90,8 +93,8 @@ sized, never read; `transcript.jsonl` and `transcript_full.jsonl` carry the shap
 ## The SQLite read guard
 
 The conversation bodies and the index hold conversation text in named columns and in the
-full-text tables. `antigravityOpen` is the only place the Antigravity code opens SQLite. It
-opens read-only with a busy timeout and installs a SQLite authorizer before it returns the
+full-text tables. For layout captures, `antigravityOpen` (`internal/harnesslayout/antigravity_core.go`)
+opens SQLite read-only with a busy timeout and installs a SQLite authorizer before it returns the
 connection:
 
 - A read of an entry on the deny list makes SQLite reject the whole statement
@@ -110,6 +113,28 @@ can hold conversation text, and says the fix: remove the column from the query, 
 guard. The capture of that session then fails and is listed under `failures`. A read of the
 full-text table is refused at the first read its module makes while the statement is prepared,
 which is `conversations_fts_config`.
+
+### Ingest enrichment guard (`internal/antigravitydb`)
+
+During `antigravity-cli` discovery and metadata extraction, `internal/antigravitydb` provides
+bounded read-only enrichment from `conversation_summaries.db` without exposing prose or
+full-text index content:
+
+- `OpenConn` constructs a `net/url.URL` `file:` URI with `mode=ro&immutable=1` and opens via
+  `sqlite.OpenReadOnly | sqlite.OpenURI | sqlite.OpenPrivateCache` with busy timeout support.
+- After opening, `OpenConn` sets and verifies `PRAGMA query_only = ON` and installs a
+  deny-by-default `sqlite.Authorizer` (`authorizeSQLite`) scoped to `main`:
+  - Only `OpSelect`, `OpFunction`, `PRAGMA query_only`, `PRAGMA table_info` (on
+    `conversation_summaries`), `sqlite_master` / `sqlite_schema` inspection (`name`, `type`,
+    `sql`), and five non-prose `conversation_summaries` columns (`conversation_id`,
+    `workspace_uris`, `parent_conversation_id`, `agent_name`, `last_modified_time`) are allowed.
+  - Reads of `title`, `preview`, `raw_summary`, `conversations_fts*` full-text tables, writes,
+    DDL, attached databases, and unapproved pragmas are denied (`sqlite.AuthResultDeny` /
+    `SQLITE_DENY`). Titles continue to be unwrapped strictly from transcript conversation text
+    through `redact`.
+- `OpenReader` and `Lookup` degrade gracefully when `conversation_summaries.db` is absent, lacks
+  a `conversation_summaries` table, or omits optional metadata columns discovered via
+  `PRAGMA table_info`.
 
 ## Outside both layouts
 

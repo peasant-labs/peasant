@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+
+	"github.com/peasant-labs/schema"
 )
 
 // RangeReadableFileSystem is the OPTIONAL capability of a [FileSystem] that can
@@ -340,10 +342,20 @@ func (i *StrikeIndexer) RecordsAreLines() bool { return true }
 // RecordsAreLines declares the Antigravity CLI record stream line-oriented.
 func (i *AntigravityCLIIndexer) RecordsAreLines() bool { return true }
 
+// PrefixTranscriptIndexer is the optional capability of a [LineOrientedTranscriptIndexer]
+// that can parse a strict prefix of a transcript without finalizing trailing
+// in-flight tool states that later lines in the file may settle.
+type PrefixTranscriptIndexer interface {
+	LineOrientedTranscriptIndexer
+	IndexTranscriptPrefixBytesForCapture(ctx context.Context, session DiscoveredSession, data []byte) (TranscriptCaptureResult, error)
+	IndexTranscriptPrefixBytes(ctx context.Context, session DiscoveredSession, data []byte) ([]schema.SessionEntry, error)
+}
+
 var (
 	_ LineOrientedTranscriptIndexer = (*ClaudeIndexer)(nil)
 	_ LineOrientedTranscriptIndexer = (*CursorIndexer)(nil)
 	_ LineOrientedTranscriptIndexer = (*CodexIndexer)(nil)
 	_ LineOrientedTranscriptIndexer = (*StrikeIndexer)(nil)
 	_ LineOrientedTranscriptIndexer = (*AntigravityCLIIndexer)(nil)
+	_ PrefixTranscriptIndexer       = (*AntigravityCLIIndexer)(nil)
 )

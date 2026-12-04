@@ -370,7 +370,7 @@ func (c *Capture) stepFileRanged(ctx context.Context) (Page, error) {
 	if err := ctx.Err(); err != nil {
 		return Page{}, captureError(CloseClosed, err, "")
 	}
-	entries, err := c.parse(ctx, c.loaded)
+	entries, err := c.parseLoaded(ctx, c.loaded, c.sourceMore)
 	if err != nil {
 		return Page{}, err
 	}
@@ -590,10 +590,14 @@ func (c *Capture) stepSQLiteBounded(ctx context.Context) (Page, error) {
 }
 
 func (c *Capture) parse(ctx context.Context, data []byte) ([]schema.SessionEntry, error) {
+	return c.parseLoaded(ctx, data, false)
+}
+
+func (c *Capture) parseLoaded(ctx context.Context, data []byte, strictPrefix bool) ([]schema.SessionEntry, error) {
 	if len(data) == 0 {
 		return nil, nil
 	}
-	entries, err := c.indexBytes(ctx, data)
+	entries, err := c.indexBytesWith(ctx, data, strictPrefix)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, captureError(CloseClosed, err, "")
@@ -608,7 +612,20 @@ func (c *Capture) parse(ctx context.Context, data []byte) ([]schema.SessionEntry
 // import would keep. A transcript that entry point refuses (a malformed record
 // it will not certify) is read through the tolerant compatibility parser
 // instead, and the capture is marked partial.
-func (c *Capture) indexBytes(ctx context.Context, data []byte) ([]schema.SessionEntry, error) {
+func (c *Capture) indexBytesWith(ctx context.Context, data []byte, strictPrefix bool) ([]schema.SessionEntry, error) {
+	if strictPrefix {
+		if prefixIndexer, ok := c.indexer.(ingest.PrefixTranscriptIndexer); ok {
+			result, err := prefixIndexer.IndexTranscriptPrefixBytesForCapture(ctx, c.session, data)
+			if err == nil {
+				return result.Entries, nil
+			}
+			if ctx.Err() != nil {
+				return nil, err
+			}
+			c.partial = true
+			return prefixIndexer.IndexTranscriptPrefixBytes(ctx, c.session, data)
+		}
+	}
 	if authoritative, ok := c.indexer.(ingest.AuthoritativeTranscriptIndexer); ok {
 		result, err := authoritative.IndexTranscriptBytesForCapture(ctx, c.session, data)
 		if err == nil {
