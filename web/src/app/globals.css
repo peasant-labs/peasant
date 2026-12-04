@@ -1011,14 +1011,21 @@ textarea::placeholder {
 /* The one-time web claim prompt in the page-notice slot: fairtrade's feedback
    panel carries the question, the decision buttons sit under it, and a refused
    decision reads as an alert line. */
-/* The card's copy alone is taller than 20rem on a phone, and the card budgets
-   the bounded working page under it through --app-notice-height. Left
-   uncapped it would leave that page's own scroll panels (the village history
-   panel its pager drives) a sliver no control can be used in, so the card
-   scrolls within a viewport share instead and pins its actions to its edge,
-   where they stay reachable. The published height is the capped height, so
-   the shell's viewport budget still holds exactly. */
-.local-claim-card { max-height: min(25dvh, 16rem); overflow-y: auto; }
+/* The card budgets the bounded working page under it through
+   --app-notice-height, so its height is the phone's scarcest share. The card
+   presents compactly: the copy is one sentence (the component's), the panel's
+   decorative icon drops and its padding tightens on a phone, and a cap keeps
+   a very short screen from giving the whole share to the card — there it
+   scrolls within the cap and pins its actions to its edge, where they stay
+   reachable. The published height is the capped height, so the shell's
+   viewport budget holds exactly, and the village page under it keeps its
+   pager reachable (village.css gives the history view a scrolling leaf floor
+   for exactly this case). */
+.local-claim-card { max-height: min(45dvh, 24rem); overflow-y: auto; }
+@media (width < 48rem) {
+  .local-claim-card .fb-panel { padding-block: var(--sp-3); }
+  .local-claim-card .fb-panel-ico { display: none; }
+}
 .local-claim-card .local-claim-actions {
   position: sticky;
   bottom: 0;

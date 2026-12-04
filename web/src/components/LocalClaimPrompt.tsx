@@ -102,8 +102,7 @@ export function LocalClaimPrompt() {
   return (
     <div role="status" data-testid={LOCAL_CLAIM_PROMPT_TESTID} className="local-claim-card" ref={ref}>
       <FeedbackPanel title="claim your local sessions and annotations?">
-        {unclaimedSummary(unclaimedSessions, unclaimedAnnotations)} Your peasant online account is signed in on this
-        computer; claiming records that what this computer recorded is yours.
+        {unclaimedSummary(unclaimedSessions, unclaimedAnnotations)}
       </FeedbackPanel>
       <div className="local-claim-actions">
         <Button variant="primary" size="sm" onClick={() => { void decide(Pending.Claim); }} disabled={pending !== Pending.None} loading={pending === Pending.Claim}>
@@ -118,11 +117,14 @@ export function LocalClaimPrompt() {
   );
 }
 
-/** The unclaimed artifacts, as the prompt's one opening sentence. */
+/** The unclaimed artifacts, as the card's one opening sentence. The card
+ * budgets the working page under it, so the copy says everything once and
+ * wraps to about three lines on a phone: the question carries the ask, this
+ * sentence carries what claiming does and to which account. */
 function unclaimedSummary(sessions: number, annotations: number): string {
   const parts: string[] = [];
   if (sessions > 0) parts.push(`${sessions} session${sessions === 1 ? '' : 's'}`);
   if (annotations > 0) parts.push(`${annotations} annotation${annotations === 1 ? '' : 's'}`);
-  if (parts.length === 0) return 'Nothing is recorded here yet; claiming still records the decision for this account.';
-  return `${parts.join(' and ')} here still name${parts.length === 1 && (sessions === 1 || annotations === 1) ? 's' : ''} no owner.`;
+  if (parts.length === 0) return 'Nothing is recorded here yet; claiming still records the decision for your signed-in peasant online account.';
+  return `${parts.join(' and ')} here still name${parts.length === 1 && (sessions === 1 || annotations === 1) ? 's' : ''} no owner; claiming records that what this computer recorded is yours.`;
 }
