@@ -153,6 +153,9 @@ func runAntigravityCLIScanCase(t *testing.T, ctx context.Context, tc antigravity
 	var workspaceDir string
 	var fs ingest.FileSystem
 	if tc.UseMemFS {
+		if tc.DBSetupSQL != "" {
+			t.Fatalf("case %q sets dbSetupSQL with useMemFS=true; SQLite sidecar setup requires OSFileSystem", tc.Name)
+		}
 		mem := testutil.NewMemFS()
 		fs = mem
 		workspaceDir = filepath.ToSlash(filepath.Join("/synthetic", tc.WorkspaceRel))

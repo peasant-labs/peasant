@@ -370,11 +370,11 @@ func (c *Capture) stepFileRanged(ctx context.Context) (Page, error) {
 	if err := ctx.Err(); err != nil {
 		return Page{}, captureError(CloseClosed, err, "")
 	}
-	entries, err := c.parseLoaded(ctx, c.loaded, c.sourceMore)
+	final := !c.sourceMore || cut != CutNone
+	entries, err := c.parseLoaded(ctx, c.loaded, !final)
 	if err != nil {
 		return Page{}, err
 	}
-	final := !c.sourceMore || cut != CutNone
 	page, err := c.fold(entries, final, true)
 	if err != nil {
 		return Page{}, err
