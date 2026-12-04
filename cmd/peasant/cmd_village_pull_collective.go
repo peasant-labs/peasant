@@ -137,10 +137,10 @@ func runVillageTranscriptsPullCollectives(ctx context.Context, cmd *cobra.Comman
 	// whole run instead of failing transcript by transcript. A village that
 	// predates the collectives filter advertises an older window here, which is
 	// what stops this CLI from over-pulling.
-	negotiateSpan, negotiateCtx := pullStageSpan(ctx, perf.StagePullNegotiate)
+	negotiateSpan, negotiateCtx := pull.StageSpan(ctx, perf.StagePullNegotiate)
 	envelope, err := client.NegotiatePull(negotiateCtx)
 	if err != nil {
-		negotiateSpan.End(spanOutcome(err), nil)
+		negotiateSpan.End(pull.SpanOutcome(err), nil)
 		if ctx.Err() != nil {
 			cmd.SilenceUsage = true
 			return collectivePullCancellationError(0, 0, names, flags.User, ctx.Err())
@@ -149,10 +149,10 @@ func runVillageTranscriptsPullCollectives(ctx context.Context, cmd *cobra.Comman
 	}
 	negotiateSpan.End(perf.OutcomeOK, nil)
 
-	listSpan, listCtx := pullStageSpan(ctx, perf.StagePullList)
+	listSpan, listCtx := pull.StageSpan(ctx, perf.StagePullList)
 	listed, err := collectCollectiveTranscripts(listCtx, client, collectives, flags.User)
 	if err != nil {
-		listSpan.End(spanOutcome(err), nil)
+		listSpan.End(pull.SpanOutcome(err), nil)
 		if ctx.Err() != nil {
 			cmd.SilenceUsage = true
 			return collectivePullCancellationError(0, 0, names, flags.User, ctx.Err())
@@ -193,10 +193,10 @@ func runVillageTranscriptsPullCollectives(ctx context.Context, cmd *cobra.Comman
 	// asked.
 	current := map[schema.TranscriptID]store.PulledTranscriptRow{}
 	if !flags.Force {
-		gateSpan, gateCtx := pullStageSpan(ctx, perf.StagePullSkipGate)
+		gateSpan, gateCtx := pull.StageSpan(ctx, perf.StagePullSkipGate)
 		current, err = currentHeldTranscripts(gateCtx, db, client, listed)
 		if err != nil {
-			gateSpan.End(spanOutcome(err), nil)
+			gateSpan.End(pull.SpanOutcome(err), nil)
 			if ctx.Err() != nil {
 				cmd.SilenceUsage = true
 				return collectivePullCancellationError(0, len(listed), names, flags.User, ctx.Err())
@@ -255,7 +255,7 @@ func runVillageTranscriptsPullCollectives(ctx context.Context, cmd *cobra.Comman
 			// Already current: the only work is the optional observe, so a
 			// transcript container span groups it under this transcript the
 			// same way the pipeline's own container span does.
-			transcriptSpan, transcriptCtx := pullTranscriptSpan(ctx, row.TranscriptID)
+			transcriptSpan, transcriptCtx := pull.TranscriptSpan(ctx, row.TranscriptID)
 			outcome := collectivePullOutcome{Ref: ref, Result: &pull.PullResult{
 				Ref:            ref,
 				Status:         pull.PullStatusUpToDate,

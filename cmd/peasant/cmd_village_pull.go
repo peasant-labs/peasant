@@ -170,7 +170,11 @@ succeed. Dry runs do not refresh metadata.`,
 			// than pull and then report the evidence is missing.
 			if err := validateProfilePaths("village pull",
 				"at startup, before credentials were loaded and before any transcript was read or pulled",
-				"nothing was pulled", profileOutput, profileTrace,
+				"nothing was pulled",
+				// Pre-capitalized by the caller: the validators must not
+				// capitalize by first byte, which mangles non-ASCII runes.
+				"Nothing was pulled and no profile file was written.",
+				profileOutput, profileTrace,
 				cmd.Flags().Changed("profile-output"), cmd.Flags().Changed("profile-trace")); err != nil {
 				return err
 			}
@@ -362,38 +366,10 @@ func pullSelectionMode(explicitRef bool, collectiveRefs []string, user string) s
 	}
 }
 
-// pullStageSpan opens one pull stage span as a child of the context's current
-// parent (the run span from the command, or a transcript span in the pipeline).
-// With recording off the context is returned unchanged and the span is Nop.
-func pullStageSpan(ctx context.Context, stage perf.StageID) (perf.Span, context.Context) {
-	rec := perf.RecorderFromContext(ctx)
-	if !rec.Enabled() {
-		return perf.Nop{}.StartSpan(stage, nil), ctx
-	}
-	span := rec.StartChildSpan(stage, perf.ParentSpanFromContext(ctx), nil)
-	return span, perf.ContextWithParentSpan(ctx, span.ID())
-}
-
-// spanOutcome maps a stage's error to its recorded outcome.
-func spanOutcome(err error) perf.Outcome {
-	if err != nil {
-		return perf.OutcomeFailed
-	}
-	return perf.OutcomeOK
-}
-
-// pullTranscriptSpan opens the per-transcript container span with the transcript
-// id as the safe subject, so skip-gate observe work attributes to its transcript.
-func pullTranscriptSpan(ctx context.Context, id schema.TranscriptID) (perf.Span, context.Context) {
-	rec := perf.RecorderFromContext(ctx)
-	if !rec.Enabled() {
-		return perf.Nop{}.StartSpan(perf.StagePullTranscript, nil), ctx
-	}
-	span := rec.StartSpan(perf.StagePullTranscript, perf.Attributes{
-		perf.AttrSafeSubjectID: "transcript:" + id.String(),
-	})
-	return span, perf.ContextWithParentSpan(ctx, span.ID())
-}
+// The pull stage/transcript span helpers and the error-to-outcome mapping are
+// the exported internal/pull helpers (pull.StageSpan, pull.TranscriptSpan,
+// pull.SpanOutcome): the pipeline and this command's collective driver record
+// identically shaped spans from one classification.
 
 // countSinglePullTranscript records the typed outcome of a single-transcript
 // pull, mirroring the per-transcript counting the bulk driver does.
