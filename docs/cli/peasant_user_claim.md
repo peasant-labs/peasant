@@ -14,6 +14,10 @@ entry, even when it finds nothing to move. A non-terminal run does not need
 --yes: only an interactive terminal asks for confirmation. Pulled transcripts
 and pulled annotations are foreign and are never claimed.
 
+This claim is the same explicit claim the web dashboard's "assign all of this
+to me" control records, and it completes the one-time ownership prompt for
+this local owner and account scope, replacing an earlier decline.
+
 ```
 peasant user claim [flags]
 ```

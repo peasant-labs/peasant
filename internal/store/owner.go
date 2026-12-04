@@ -249,7 +249,7 @@ func (s *Store) OwnerClaims(ctx context.Context, before string) (OwnerClaimsPage
 			return OwnerClaimsPage{}, fmt.Errorf("read owner claims: resolve the before cursor %q: %w; no ownership was changed; retry after repairing local store access", before, err)
 		}
 		if !found {
-			return OwnerClaimsPage{}, fmt.Errorf("read owner claims: the before cursor %q names no claim entry for this local owner; no ownership was changed; pass a nextBefore value from a previous page", before)
+			return OwnerClaimsPage{}, fmt.Errorf("read owner claims: the before cursor %q: %w; no ownership was changed; pass a nextBefore value from a previous page", before, ErrUnknownBeforeCursor)
 		}
 		args = append(args, rowid)
 	}
@@ -279,6 +279,12 @@ func (s *Store) OwnerClaims(ctx context.Context, before string) (OwnerClaimsPage
 	}
 	return page, nil
 }
+
+// ErrUnknownBeforeCursor reports a before cursor that names no claim entry for
+// this local owner. The Local API's GET route answers 400 for exactly this
+// refusal (unknown or foreign cursor alike), so callers classify it with
+// errors.Is; the wrapped message stays the human-readable prose.
+var ErrUnknownBeforeCursor = errors.New("the before cursor names no claim entry for this local owner")
 
 // OwnerClaimsPageSize bounds one claim-log read. The contract exposes the most
 // recent 100 entries; older entries remain in the append-only table.

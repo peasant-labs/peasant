@@ -31,3 +31,16 @@
   margin-block: var(--sp-3);
   max-width: var(--measure-prose);
 }
+
+/* The history view keeps its pager reachable on a phone. The view's fixed
+   overhead is tall there: the three category tabs wrap into stacked rows, and
+   with a notice budgeted above the frame (the offline notice, the one-time
+   claim prompt) fairtrade's own leaf — the per-category tabpanel that holds
+   the pager — would be squeezed to a sliver its scroll can never make usable
+   (measured at 12px on a 390x844 screen with the claim prompt due: every
+   pager click died to an intercepting ancestor). So the leaf keeps a usable
+   floor and the view scrolls inside the frame instead — the same
+   scroll-inside-the-bounded-frame mechanism the rest of the page already
+   uses. On a wide screen the view fits and neither rule does anything. */
+.vobs-history > .tabpanel { min-height: 12rem; }
+.vobs > .tabpanel:has(.vobs-history) { overflow-y: auto; }
