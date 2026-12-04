@@ -62,6 +62,9 @@ type antigravityCLIE2ECase struct {
 	Sessions        []antigravityCLIE2ESessionWant `yaml:"sessions"`
 }
 
+// TestAntigravityCLIHarvestE2E stays serial (no t.Parallel) because each subcase
+// mutates process-wide HOME and XDG_* variables via t.Setenv to verify real
+// default-directory decoy isolation end-to-end.
 func TestAntigravityCLIHarvestE2E(t *testing.T) {
 	var fixture struct {
 		Cases []antigravityCLIE2ECase `yaml:"cases"`

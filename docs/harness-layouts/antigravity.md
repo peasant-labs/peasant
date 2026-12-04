@@ -38,6 +38,7 @@ each declare what only that product writes.
 │   │   ├── logs/transcript_full.jsonl
 │   │   ├── logs/chunks/<log>/<n>.jsonl    the logs, cut into chunks
 │   │   ├── steps/<n>/output.txt           output of one step
+│   │   ├── subagents/<agent>.json         CLI subagent descriptor
 │   │   └── messages/                      desktop application only
 │   ├── .user_uploaded/                    not captured
 │   └── scratch/                           not captured
@@ -132,9 +133,10 @@ full-text index content:
     DDL, attached databases, and unapproved pragmas are denied (`sqlite.AuthResultDeny` /
     `SQLITE_DENY`). Titles continue to be unwrapped strictly from transcript conversation text
     through `redact`.
-- `OpenReader` and `Lookup` degrade gracefully when `conversation_summaries.db` is absent, lacks
-  a `conversation_summaries` table, or omits optional metadata columns discovered via
-  `PRAGMA table_info`.
+- `AntigravityCLIAdapter` skips opening `conversation_summaries.db` when the file is absent on
+  `a.fs`, while `OpenReader` returns an error if called on a missing path and `OpenReader` /
+  `Lookup` degrade gracefully when the `conversation_summaries` table is absent or omits optional
+  metadata columns discovered via `PRAGMA table_info`.
 
 ## Outside both layouts
 
