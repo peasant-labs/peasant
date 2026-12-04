@@ -35,7 +35,8 @@ const REQUIRED_CASES = [
   'body-feature-heading',
   'body-image-placeholders-numbered',
   'body-elements-collapsed',
-  'prefill-problem-matches-body-section',
+  'prefill-environment-matches-body-section',
+  'never-prefills-problem-or-body',
   'omits-details-when-no-elements',
   'never-emits-labels',
   'empty-title-falls-back-to-kind-label',
@@ -112,9 +113,7 @@ interface ParsedUrlCase {
     readonly forbiddenParams?: readonly string[];
     readonly maxUrlLength?: number;
     readonly titleEndsWith?: string;
-    readonly problemMatchesBodySection?: boolean;
-    readonly problemContains?: readonly string[];
-    readonly problemExcludes?: readonly string[];
+    readonly environmentMatchesBodySection?: boolean;
     readonly bodyStartsWith?: string;
     readonly bodyContains?: readonly string[];
     readonly bodyExcludes?: readonly string[];
@@ -247,9 +246,7 @@ function loadFixture(): ParsedUrlCase[] {
         'forbiddenParams',
         'maxUrlLength',
         'titleEndsWith',
-        'problemMatchesBodySection',
-        'problemContains',
-        'problemExcludes',
+        'environmentMatchesBodySection',
         'bodyStartsWith',
         'bodyContains',
         'bodyExcludes',
@@ -284,15 +281,7 @@ function loadFixture(): ParsedUrlCase[] {
             : undefined,
         maxUrlLength: typeof rawExpect.maxUrlLength === 'number' ? rawExpect.maxUrlLength : undefined,
         titleEndsWith: typeof rawExpect.titleEndsWith === 'string' ? rawExpect.titleEndsWith : undefined,
-        problemMatchesBodySection: rawExpect.problemMatchesBodySection === true,
-        problemContains:
-          rawExpect.problemContains !== undefined
-            ? parseStringList(rawExpect.problemContains, `${casePath}.expect.problemContains`)
-            : undefined,
-        problemExcludes:
-          rawExpect.problemExcludes !== undefined
-            ? parseStringList(rawExpect.problemExcludes, `${casePath}.expect.problemExcludes`)
-            : undefined,
+        environmentMatchesBodySection: rawExpect.environmentMatchesBodySection === true,
         bodyStartsWith: typeof rawExpect.bodyStartsWith === 'string' ? rawExpect.bodyStartsWith : undefined,
         bodyContains:
           rawExpect.bodyContains !== undefined
@@ -321,15 +310,13 @@ function loadFixture(): ParsedUrlCase[] {
   });
 }
 
-function extractProblemSectionFromBody(body: string): string {
-  const startMarker = `## ${IssueFormFieldId.Problem.label}\n\n`;
-  const endMarker = `\n\n## ${IssueFormFieldId.Expectations.label}`;
+function extractEnvironmentSectionFromBody(body: string): string {
+  const startMarker = `## ${IssueFormFieldId.Environment.label}\n\n`;
   const startIdx = body.indexOf(startMarker);
-  const endIdx = body.indexOf(endMarker);
-  if (startIdx === -1 || endIdx === -1 || endIdx <= startIdx) {
-    throw new Error('Body missing Problem Statement or Expectations section markers');
+  if (startIdx === -1) {
+    throw new Error('Body missing System Information section marker');
   }
-  return body.slice(startIdx + startMarker.length, endIdx);
+  return body.slice(startIdx + startMarker.length);
 }
 
 const fixtureCases = loadFixture();
@@ -343,11 +330,12 @@ describe('feedback issueUrl', () => {
     const parsed = new URL(result.url);
     expect(`${parsed.origin}${parsed.pathname}`).toBe(DEFAULT_REPO_ISSUES_URL);
     expect(result.url.length).toBeLessThanOrEqual(testCase.expect.maxUrlLength ?? MAX_ISSUE_URL_LENGTH);
-    expect(parsed.searchParams.get('body')).toBe(result.body);
+    expect(parsed.searchParams.has('body')).toBe(false);
+    expect(parsed.searchParams.has(IssueFormFieldId.Details.wire)).toBe(false);
     expect(() => encodeURIComponent(result.body)).not.toThrow();
     expect(result.url).not.toContain('%EF%BF%BD');
     expect(parsed.searchParams.get('title') ?? '').not.toContain('\uFFFD');
-    expect(parsed.searchParams.get(IssueFormFieldId.Problem.wire) ?? '').not.toContain('\uFFFD');
+    expect(parsed.searchParams.get(IssueFormFieldId.Environment.wire) ?? '').not.toContain('\uFFFD');
 
     if (testCase.expect.titleEndsWith) {
       const actualTitle = parsed.searchParams.get('title') ?? '';
@@ -365,21 +353,9 @@ describe('feedback issueUrl', () => {
         expect(parsed.searchParams.has(key)).toBe(false);
       }
     }
-    if (testCase.expect.problemMatchesBodySection) {
-      const problemParam = parsed.searchParams.get(IssueFormFieldId.Problem.wire) ?? '';
-      expect(problemParam).toBe(extractProblemSectionFromBody(result.body));
-    }
-    if (testCase.expect.problemContains) {
-      const problemParam = parsed.searchParams.get(IssueFormFieldId.Problem.wire) ?? '';
-      for (const fragment of testCase.expect.problemContains) {
-        expect(problemParam).toContain(fragment);
-      }
-    }
-    if (testCase.expect.problemExcludes) {
-      const problemParam = parsed.searchParams.get(IssueFormFieldId.Problem.wire) ?? '';
-      for (const fragment of testCase.expect.problemExcludes) {
-        expect(problemParam).not.toContain(fragment);
-      }
+    if (testCase.expect.environmentMatchesBodySection) {
+      const envParam = parsed.searchParams.get(IssueFormFieldId.Environment.wire) ?? '';
+      expect(envParam).toBe(extractEnvironmentSectionFromBody(result.body));
     }
     if (testCase.expect.bodyStartsWith) {
       expect(result.body.startsWith(testCase.expect.bodyStartsWith)).toBe(true);
@@ -419,8 +395,11 @@ describe('feedback issueUrl', () => {
       }
     }
 
-    // Never prefill expectations, element, description, or screenshot.
-    expect(parsed.searchParams.has(IssueFormFieldId.Expectations.wire)).toBe(false);
+    // Never prefill details, problem, body, expectations, element, description, or screenshot.
+    expect(parsed.searchParams.has(IssueFormFieldId.Details.wire)).toBe(false);
+    expect(parsed.searchParams.has('problem')).toBe(false);
+    expect(parsed.searchParams.has('body')).toBe(false);
+    expect(parsed.searchParams.has('expectations')).toBe(false);
     expect(parsed.searchParams.has('element')).toBe(false);
     expect(parsed.searchParams.has('description')).toBe(false);
     expect(parsed.searchParams.has('screenshot')).toBe(false);
@@ -556,10 +535,11 @@ describe('feedback issueUrl', () => {
         const validations = requireRecord(block.validations, `${kind.template}.body[${idx + 1}].validations`);
         expect(validations.required).toBe(true);
 
-        if (block.id === IssueFormFieldId.Problem.wire) {
+        if (block.id === IssueFormFieldId.Details.wire) {
+          expect(attrs.value).toContain('## Problem Statement');
           expect(attrs.value).toContain('<!-- paste image -->');
           expect(attrs.value).toContain(`${expected.problemPrompt}\n${expected.problemExample}`);
-        } else if (block.id === IssueFormFieldId.Expectations.wire) {
+          expect(attrs.value).toContain('## User Requirements and Expectations');
           expect(attrs.value).toContain(`${expected.expectationsPrompt}\n${expected.expectationsExample}`);
           expect(attrs.value).toContain('<!-- optional: what would ensure user satisfaction -->');
         } else if (block.id === IssueFormFieldId.Environment.wire) {

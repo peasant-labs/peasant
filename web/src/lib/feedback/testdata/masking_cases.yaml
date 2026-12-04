@@ -66,6 +66,7 @@ cssCases:
   requiredNames:
     - mask-css-contains-important-override
     - mask-css-hides-media-descendants
+    - transcript-mask-preserves-backgrounds-and-icons
     - unmasked-css-omits-transcript-selectors
   cases:
     - name: mask-css-contains-important-override
@@ -73,6 +74,7 @@ cssCases:
       mustContain:
         - 'color: transparent !important;'
         - '-webkit-text-fill-color: transparent !important;'
+        - 'text-shadow: 0 0 7px var(--ink-3) !important;'
         - 'text-shadow: none !important;'
         - 'background: var(--surface-2) !important;'
         - '[data-feedback-mask="transcript-content"]'
@@ -91,12 +93,22 @@ cssCases:
         - 'canvas'
         - 'video'
       mustNotContain: []
+    - name: transcript-mask-preserves-backgrounds-and-icons
+      mode: masked
+      mustContain:
+        - '[data-feedback-mask="transcript-content"] *:not(svg):not(svg *)'
+        - '[data-feedback-mask="transcript-content"] svg'
+        - 'color: var(--ink-2) !important;'
+      mustNotContain:
+        - '[data-feedback-mask="transcript-content"] svg,'
+        - '[data-feedback-mask="transcript-content"] * {'
     - name: unmasked-css-omits-transcript-selectors
       mode: unmasked
       mustContain:
         - 'input[type="password"]'
         - '[data-feedback-mask="sensitive-inputs"]'
         - 'color: transparent !important;'
+        - 'background: var(--surface-2) !important;'
       mustNotContain:
         - '[data-feedback-mask="transcript-content"]'
         - '[data-turn]'

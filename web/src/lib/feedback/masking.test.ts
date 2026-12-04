@@ -182,6 +182,22 @@ describe('masking', () => {
     }
   });
 
+  it('transcript mask obscures only text and non-SVG media while sensitive inputs keep solid background blocks', () => {
+    const maskedCss = buildMaskStyleCss(MaskMode.Masked);
+    const [transcriptSection, sensitiveSection] = maskedCss.split('[data-feedback-mask="sensitive-inputs"],');
+    expect(transcriptSection).toContain('text-shadow: 0 0 7px var(--ink-3) !important;');
+    expect(transcriptSection).not.toContain('background:');
+    expect(transcriptSection).toContain('[data-feedback-mask="transcript-content"] svg {\n  color: var(--ink-2) !important;\n}');
+    expect(transcriptSection).toContain('[data-feedback-mask="transcript-content"] img');
+    const transcriptMediaRule = transcriptSection.slice(
+      transcriptSection.indexOf('[data-feedback-mask="transcript-content"]:is('),
+    );
+    expect(transcriptMediaRule).toContain('visibility: hidden !important;');
+    expect(transcriptMediaRule).not.toContain('svg');
+    expect(sensitiveSection).toContain('background: var(--surface-2) !important;');
+    expect(sensitiveSection).toContain('[data-feedback-mask="sensitive-inputs"] svg');
+  });
+
   it.each(fixture.propsCases)('props: $name', (c) => {
     expect(feedbackMaskProps(CATEGORY_BY_WIRE[c.category])).toEqual({
       [FEEDBACK_MASK_ATTRIBUTE]: c.expectedWire,

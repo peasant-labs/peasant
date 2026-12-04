@@ -37,6 +37,8 @@ import {
 
 const FIXTURE_PATH = 'src/components/feedback/testdata/compose_dialog_cases.yaml';
 const ABSENT_DESCRIPTION_FIELD = 'description';
+const ABSENT_URL_PREVIEW_LABEL = /preview github issue url/i;
+const ABSENT_BACK_BUTTON_LABEL = /^back$/i;
 
 interface SubmitCase {
   name: string;
@@ -308,15 +310,14 @@ function makeComposeView(overrides: Partial<ComposeFeedbackViewProps> = {}): Com
     canSubmit: canSubmitFeedback({ step: FeedbackStep.Compose }),
     issueBodyPreview:
       '# Bug Report\n\n## Problem Statement\n\n<!-- paste image -->\n\n<!-- what happened -->\n\n## User Requirements and Expectations\n\n<!-- what was the expected behaviour, bullet points. -->\n\n<!-- optional: what would ensure user satisfaction -->\n\n## System Information\n\n```text\npeasant version: 0.9.4\n```',
-    issuePreviewUrl: 'https://github.com/peasant-labs/peasant/issues/new?template=in-app-problem.yml',
     truncated: false,
     onChangeKind: vi.fn(),
     onTitleChange: vi.fn(),
     onRemoveCapture: vi.fn(),
     onRequestUnmask: vi.fn(),
     onRemask: vi.fn(),
+    onCaptureScreen: vi.fn(),
     onReopenPicker: vi.fn(),
-    onBack: vi.fn(),
     onSubmit: vi.fn(),
     ...overrides,
   };
@@ -353,6 +354,14 @@ function makeSubmittedProps(
     captures: overrides.captures ?? [],
     onClose: overrides.onClose ?? vi.fn(),
     submitted: {
+      pickedElementCount: 0,
+      maskMode: MaskMode.Masked,
+      captureError: null,
+      onCaptureScreen: vi.fn(),
+      onReopenPicker: vi.fn(),
+      onRequestUnmask: vi.fn(),
+      onRemask: vi.fn(),
+      onRemoveCapture: vi.fn(),
       submittedUrl: null,
       clipboardOutcome: ClipboardOutcome.NotNeeded,
       copiedCaptureId: null,
@@ -687,7 +696,7 @@ describe('ComposeFeedbackDialog', () => {
     expect(img).toHaveAttribute('src', 'blob:test-capture-1');
   });
 
-  it('renders notices, title updates, picker reopen, and back action', () => {
+  it('renders notices, title updates, screen capture, picker reopen, and omits back and URL preview', () => {
     const el1 = makeElement(1);
     const el2 = makeElement(2);
     const captureError = 'SnapDOM timed out for page capture';
@@ -704,14 +713,32 @@ describe('ComposeFeedbackDialog', () => {
 
     expect(screen.getByText(captureError)).toBeInTheDocument();
     expect(screen.getByText(ComposeFeedbackLabels.TruncatedNotice)).toBeInTheDocument();
+    expect(screen.queryByText(ABSENT_URL_PREVIEW_LABEL)).toBeNull();
+    expect(screen.queryByRole('button', { name: ABSENT_BACK_BUTTON_LABEL })).toBeNull();
 
     fireEvent.change(screen.getByLabelText(ComposeFeedbackLabels.Title), { target: { value: 'Updated title' } });
     expect(props.compose.onTitleChange).toHaveBeenCalledWith('Updated title');
 
+    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.CaptureScreen }));
+    expect(props.compose.onCaptureScreen).toHaveBeenCalledTimes(1);
+
     fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.PickAnotherElement }));
     expect(props.compose.onReopenPicker).toHaveBeenCalledTimes(1);
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.Back }));
-    expect(props.compose.onBack).toHaveBeenCalledTimes(1);
+  it('supports adding screen captures or picking elements from the submitted pane', () => {
+    const props = makeSubmittedProps({
+      submitted: {
+        submittedUrl: 'https://github.com/peasant-labs/peasant/issues/new?template=in-app-problem.yml',
+      },
+    });
+
+    render(<ComposeFeedbackDialog {...props} />);
+
+    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.CaptureScreen }));
+    expect(props.submitted.onCaptureScreen).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.PickElement }));
+    expect(props.submitted.onReopenPicker).toHaveBeenCalledTimes(1);
   });
 });

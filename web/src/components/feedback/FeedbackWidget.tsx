@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactElement } from 'react';
-import { AttachOptionsDialog } from '@/components/feedback/AttachOptionsDialog';
 import { ComposeFeedbackDialog } from '@/components/feedback/ComposeFeedbackDialog';
 import { ElementPickerOverlay } from '@/components/feedback/ElementPickerOverlay';
 import { FeedbackLauncher } from '@/components/feedback/FeedbackLauncher';
@@ -51,7 +50,7 @@ function captureFilename(feedbackKind: FeedbackKind, artifact: CaptureArtifact, 
   if (artifact.kind === CaptureKind.Element) {
     return `peasant-feedback-${feedbackKind.wire}-element-${imageNumber}.png`;
   }
-  return `peasant-feedback-${feedbackKind.wire}-${artifact.kind.wire}.png`;
+  return `peasant-feedback-${feedbackKind.wire}-${artifact.kind.wire}-${imageNumber}.png`;
 }
 
 /**
@@ -112,7 +111,12 @@ export function FeedbackWidget(): ReactElement | null {
       case PendingCaptureKind.Element: {
         const el = pickedElementsMapRef.current.get(pending.elementId);
         elements = el ? [{ id: pending.elementId, el }] : [];
-        capturePage = pending.includePage;
+        capturePage = false;
+        break;
+      }
+      case PendingCaptureKind.Page: {
+        elements = [];
+        capturePage = true;
         break;
       }
       case PendingCaptureKind.All: {
@@ -120,7 +124,7 @@ export function FeedbackWidget(): ReactElement | null {
           const el = pickedElementsMapRef.current.get(info.id);
           return el ? [{ id: info.id, el }] : [];
         });
-        capturePage = state.attachPage;
+        capturePage = state.captures.some((c) => c.kind === CaptureKind.Page);
         break;
       }
       default: {
@@ -166,7 +170,7 @@ export function FeedbackWidget(): ReactElement | null {
     state.step,
     state.pendingCapture,
     state.pickedElements,
-    state.attachPage,
+    state.captures,
     state.maskMode,
     state.nextCaptureId,
   ]);
@@ -175,6 +179,16 @@ export function FeedbackWidget(): ReactElement | null {
     () => createBrowserPickerAdapter((el) => isInsideMaskedElement(el, state.maskMode)),
     [state.maskMode],
   );
+
+  const elementImageNumbers = useMemo(() => {
+    const map: Record<number, number> = {};
+    state.captures.forEach((artifact, index) => {
+      if (artifact.kind === CaptureKind.Element && artifact.elementId !== null) {
+        map[artifact.elementId] = index + 1;
+      }
+    });
+    return map;
+  }, [state.captures]);
 
   const handleCloseAll = useCallback(() => {
     dispatch({ type: FeedbackEventType.CloseAll });
@@ -186,10 +200,6 @@ export function FeedbackWidget(): ReactElement | null {
 
   const handleSelectKind = useCallback((kind: FeedbackKind) => {
     dispatch({ type: FeedbackEventType.SelectKind, kind });
-  }, []);
-
-  const handleProceedFromAttach = useCallback(() => {
-    dispatch({ type: FeedbackEventType.ProceedFromAttach });
   }, []);
 
   const handlePickConfirm = useCallback(
@@ -205,6 +215,22 @@ export function FeedbackWidget(): ReactElement | null {
     dispatch({ type: FeedbackEventType.PickCancelled });
   }, []);
 
+  const handleCaptureScreen = useCallback(() => {
+    dispatch({ type: FeedbackEventType.CaptureScreen });
+  }, []);
+
+  const handleReopenPicker = useCallback(() => {
+    dispatch({ type: FeedbackEventType.ReopenPicker });
+  }, []);
+
+  const handleRequestUnmask = useCallback(() => {
+    dispatch({ type: FeedbackEventType.SetMaskMode, maskMode: MaskMode.Unmasked });
+  }, []);
+
+  const handleRemask = useCallback(() => {
+    dispatch({ type: FeedbackEventType.SetMaskMode, maskMode: MaskMode.Masked });
+  }, []);
+
   const handleRemoveCapture = useCallback((id: number) => {
     dispatch({ type: FeedbackEventType.RemoveCapture, id });
   }, []);
@@ -217,6 +243,7 @@ export function FeedbackWidget(): ReactElement | null {
       kind: state.kind,
       title: state.title,
       elements: state.pickedElements,
+      elementImageNumbers,
       imageCount: state.captures.length,
       context: readFeedbackContext(theme, serverVersion),
     });
@@ -259,7 +286,7 @@ export function FeedbackWidget(): ReactElement | null {
       .finally(() => {
         submittingRef.current = false;
       });
-  }, [state, theme, serverVersion]);
+  }, [state, elementImageNumbers, theme, serverVersion]);
 
   const handleCopyCapture = useCallback(
     (id: number) => {
@@ -309,12 +336,24 @@ export function FeedbackWidget(): ReactElement | null {
         kind: state.kind,
         title: state.title,
         elements: state.pickedElements,
+        elementImageNumbers,
         imageCount: state.captures.length,
         context,
       })
     : null;
 
   const launcherDisabled = state.step !== FeedbackStep.Closed && state.step !== FeedbackStep.MenuOpen;
+
+  const sharedCaptureControls = {
+    pickedElementCount: state.pickedElements.length,
+    maskMode: state.maskMode,
+    captureError: state.captureError,
+    onCaptureScreen: handleCaptureScreen,
+    onReopenPicker: handleReopenPicker,
+    onRequestUnmask: handleRequestUnmask,
+    onRemask: handleRemask,
+    onRemoveCapture: handleRemoveCapture,
+  };
 
   return (
     <div data-feedback-widget="">
@@ -324,18 +363,6 @@ export function FeedbackWidget(): ReactElement | null {
         onSelectKind={handleSelectKind}
         disabled={launcherDisabled}
         launcherRef={launcherRef}
-      />
-
-      <AttachOptionsDialog
-        open={state.step === FeedbackStep.AttachOptions}
-        kind={state.kind}
-        attachElement={state.attachElement}
-        attachPage={state.attachPage}
-        onToggleElement={() => dispatch({ type: FeedbackEventType.ToggleAttachElement })}
-        onTogglePage={() => dispatch({ type: FeedbackEventType.ToggleAttachPage })}
-        onProceed={handleProceedFromAttach}
-        onClose={handleCloseAll}
-        returnFocusRef={launcherRef}
       />
 
       <p className="sr-only fbw-sr-only" role="status" aria-live="polite">
@@ -349,7 +376,7 @@ export function FeedbackWidget(): ReactElement | null {
         onCancel={handlePickCancel}
       />
 
-      {/* Keep one tree position while open so preview object URLs survive compose → submitted; they are revoked when it closes. */}
+      {/* Keep one tree position while open so preview object URLs survive compose -> submitted; they are revoked when it closes. */}
       {state.step === FeedbackStep.Submitted ? (
         <ComposeFeedbackDialog
           open={composeOpen}
@@ -358,6 +385,7 @@ export function FeedbackWidget(): ReactElement | null {
           onClose={handleCloseAll}
           returnFocusRef={launcherRef}
           submitted={{
+            ...sharedCaptureControls,
             submittedUrl: state.submittedUrl,
             clipboardOutcome: state.clipboardOutcome,
             copiedCaptureId: state.copiedCaptureId,
@@ -373,22 +401,14 @@ export function FeedbackWidget(): ReactElement | null {
           onClose={handleCloseAll}
           returnFocusRef={launcherRef}
           compose={{
+            ...sharedCaptureControls,
             kind: state.kind,
             title: state.title,
-            pickedElementCount: state.pickedElements.length,
-            maskMode: state.maskMode,
-            captureError: state.captureError,
             canSubmit: canSubmitFeedback(state),
             issueBodyPreview: issuePreview?.body ?? '',
-            issuePreviewUrl: issuePreview?.url ?? '',
             truncated: issuePreview?.truncated ?? false,
             onChangeKind: (kind) => dispatch({ type: FeedbackEventType.ChangeKind, kind }),
             onTitleChange: (title) => dispatch({ type: FeedbackEventType.UpdateDraft, title }),
-            onRemoveCapture: handleRemoveCapture,
-            onRequestUnmask: () => dispatch({ type: FeedbackEventType.SetMaskMode, maskMode: MaskMode.Unmasked }),
-            onRemask: () => dispatch({ type: FeedbackEventType.SetMaskMode, maskMode: MaskMode.Masked }),
-            onReopenPicker: () => dispatch({ type: FeedbackEventType.ReopenPicker }),
-            onBack: () => dispatch({ type: FeedbackEventType.BackToAttach }),
             onSubmit: handleSubmit,
           }}
         />

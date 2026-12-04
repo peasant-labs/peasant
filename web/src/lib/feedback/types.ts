@@ -19,6 +19,7 @@ import { closed } from '@peasant-labs/fairtrade/closed-value';
 import type { Theme } from '@/lib/theme';
 
 export const MAX_PICKED_ELEMENTS = 5;
+export const MAX_CAPTURES = 10;
 
 // -- Closed sets -------------------------------------------------------------
 
@@ -100,14 +101,12 @@ const _allPickerDirections: MissingPickerDirection extends never ? true : never 
 
 /** Issue-form field ids. `wire` is both the YAML `id` and the prefill query-parameter name. */
 export const IssueFormFieldId = Object.freeze({
-  Problem: closed('problem', 'Problem Statement'),
-  Expectations: closed('expectations', 'User Requirements and Expectations'),
+  Details: closed('details', 'Details'),
   Environment: closed('environment', 'System Information'),
 } as const);
 export type IssueFormFieldId = (typeof IssueFormFieldId)[keyof typeof IssueFormFieldId];
 export const ALL_ISSUE_FORM_FIELD_IDS = Object.freeze([
-  IssueFormFieldId.Problem,
-  IssueFormFieldId.Expectations,
+  IssueFormFieldId.Details,
   IssueFormFieldId.Environment,
 ] as const);
 type MissingIssueFormFieldId = Exclude<IssueFormFieldId, (typeof ALL_ISSUE_FORM_FIELD_IDS)[number]>;
@@ -118,7 +117,6 @@ const _allIssueFormFieldIds: MissingIssueFormFieldId extends never ? true : neve
 export const FeedbackStep = {
   Closed: 'closed',
   MenuOpen: 'menu_open',
-  AttachOptions: 'attach_options',
   Picking: 'picking',
   Capturing: 'capturing',
   Compose: 'compose',
@@ -126,27 +124,26 @@ export const FeedbackStep = {
 } as const;
 export type FeedbackStep = (typeof FeedbackStep)[keyof typeof FeedbackStep];
 
+export type ActiveFeedbackDialogStep = typeof FeedbackStep.Compose | typeof FeedbackStep.Submitted;
+
 export const PendingCaptureKind = {
   Element: 'element',
+  Page: 'page',
   All: 'all',
 } as const;
 export type PendingCaptureKind = (typeof PendingCaptureKind)[keyof typeof PendingCaptureKind];
 
 export type PendingCapture =
-  | { readonly kind: typeof PendingCaptureKind.Element; readonly elementId: number; readonly includePage: boolean }
+  | { readonly kind: typeof PendingCaptureKind.Element; readonly elementId: number }
+  | { readonly kind: typeof PendingCaptureKind.Page }
   | { readonly kind: typeof PendingCaptureKind.All };
-
-export type PickReturnStep = typeof FeedbackStep.AttachOptions | typeof FeedbackStep.Compose;
 
 export const FeedbackEventType = {
   OpenMenu: 'open_menu',
   CloseAll: 'close_all',
   SelectKind: 'select_kind',
   ChangeKind: 'change_kind',
-  ToggleAttachElement: 'toggle_attach_element',
-  ToggleAttachPage: 'toggle_attach_page',
-  ProceedFromAttach: 'proceed_from_attach',
-  BackToAttach: 'back_to_attach',
+  CaptureScreen: 'capture_screen',
   PickConfirmed: 'pick_confirmed',
   PickCancelled: 'pick_cancelled',
   CaptureSucceeded: 'capture_succeeded',
@@ -224,6 +221,7 @@ export interface IssueDraftInput {
   readonly kind: FeedbackKind;
   readonly title: string;
   readonly elements: readonly PickedElementInfo[];
+  readonly elementImageNumbers?: Readonly<Record<number, number>>;
   readonly imageCount: number;
   readonly context: FeedbackContextInfo;
 }
@@ -231,13 +229,11 @@ export interface IssueDraftInput {
 export interface FeedbackState {
   readonly step: FeedbackStep;
   readonly kind: FeedbackKind;
-  readonly attachElement: boolean;
-  readonly attachPage: boolean;
   readonly pickedElements: readonly PickedElementInfo[];
   readonly nextElementId: number;
   readonly nextCaptureId: number;
   readonly pendingCapture: PendingCapture | null;
-  readonly pickReturnStep: PickReturnStep;
+  readonly returnStep: ActiveFeedbackDialogStep;
   readonly maskMode: MaskMode;
   readonly captures: readonly CaptureArtifact[];
   readonly captureError: string | null;
@@ -252,10 +248,7 @@ export type FeedbackEvent =
   | { readonly type: typeof FeedbackEventType.CloseAll }
   | { readonly type: typeof FeedbackEventType.SelectKind; readonly kind: FeedbackKind }
   | { readonly type: typeof FeedbackEventType.ChangeKind; readonly kind: FeedbackKind }
-  | { readonly type: typeof FeedbackEventType.ToggleAttachElement }
-  | { readonly type: typeof FeedbackEventType.ToggleAttachPage }
-  | { readonly type: typeof FeedbackEventType.ProceedFromAttach }
-  | { readonly type: typeof FeedbackEventType.BackToAttach }
+  | { readonly type: typeof FeedbackEventType.CaptureScreen }
   | { readonly type: typeof FeedbackEventType.PickConfirmed; readonly element: PickedElementDraft }
   | { readonly type: typeof FeedbackEventType.PickCancelled }
   | { readonly type: typeof FeedbackEventType.CaptureSucceeded; readonly captures: readonly CaptureArtifact[] }
