@@ -22,7 +22,7 @@
           "entryIndex": 0,
           "role": "user",
           "rule": "credential_name_value",
-          "preview": "secret_key=**** (len 32-63)",
+          "preview": "signing_key=**** (len 32-63)",
           "advisory": false
         },
         {
