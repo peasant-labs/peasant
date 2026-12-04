@@ -334,6 +334,7 @@ sources:
   codex: {enabled: false}
   cursor: {enabled: false}
   strike: {enabled: false}
+  antigravity-cli: {enabled: false}
 output:
   basePath: %q
 push:

@@ -62,6 +62,7 @@ sources:
   codex: {enabled: false}
   cursor: {enabled: false}
   strike: {enabled: false}
+  antigravity-cli: {enabled: false}
   pi:
     enabled: true
     paths: [%q]

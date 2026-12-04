@@ -113,7 +113,7 @@ func TestIngestedPublicationThroughCLIAndRegisteredShare(t *testing.T) {
 				if err := os.WriteFile(sourcePath, source, 0600); err != nil {
 					t.Fatal(err)
 				}
-				reindexConfig := writeCfg(t, dir, "reindex.yaml", "version: 1\nsources:\n  claude-code:\n    enabled: true\n    paths: ["+sourceRoot+"]\n  opencode: {enabled: false}\n  cursor: {enabled: false}\n  codex: {enabled: false}\n  strike: {enabled: false}\noutput:\n  basePath: "+output+"\n")
+				reindexConfig := writeCfg(t, dir, "reindex.yaml", "version: 1\nsources:\n  claude-code:\n    enabled: true\n    paths: ["+sourceRoot+"]\n  opencode: {enabled: false}\n  cursor: {enabled: false}\n  codex: {enabled: false}\n  strike: {enabled: false}\n  antigravity-cli: {enabled: false}\noutput:\n  basePath: "+output+"\n")
 				text, err := executeHarvestCmd(t, dir, []string{"--config", reindexConfig, "index", "--force"})
 				if err != nil {
 					t.Fatalf("mounted reindex: %v\n%s", err, text)

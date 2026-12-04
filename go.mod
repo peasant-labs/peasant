@@ -19,8 +19,8 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/minio/minio-go/v7 v7.2.0
-	github.com/peasant-labs/redact v0.1.9
-	github.com/peasant-labs/schema v0.68.0
+	github.com/peasant-labs/redact v0.1.10-0.20261204133104-4db5aa5c652c
+	github.com/peasant-labs/schema v0.68.1-0.20261204132048-4fd6b4c4c24c
 	github.com/santhosh-tekuri/jsonschema/v5 v5.3.1
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.10

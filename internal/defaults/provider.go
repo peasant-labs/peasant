@@ -13,14 +13,16 @@ import (
 type Harness = schema.Harness
 
 const (
-	HarnessClaudeCode  = schema.HarnessClaudeCode
-	HarnessGeminiCLI   = schema.HarnessGeminiCLI
-	HarnessCodex       = schema.HarnessCodex
-	HarnessOpenCode    = schema.HarnessOpenCode
-	HarnessCursor      = schema.HarnessCursor
-	HarnessAntigravity = schema.HarnessAntigravity
-	HarnessStrike      = schema.HarnessStrike
-	HarnessPi          = schema.HarnessPi
+	HarnessClaudeCode     = schema.HarnessClaudeCode
+	HarnessGeminiCLI      = schema.HarnessGeminiCLI
+	HarnessCodex          = schema.HarnessCodex
+	HarnessOpenCode       = schema.HarnessOpenCode
+	HarnessCursor         = schema.HarnessCursor
+	HarnessAntigravity    = schema.HarnessAntigravity
+	HarnessStrike         = schema.HarnessStrike
+	HarnessPi             = schema.HarnessPi
+	HarnessAntigravityCLI = schema.HarnessAntigravityCLI
+	HarnessAntigravityIDE = schema.HarnessAntigravityIDE
 )
 
 // LegacyHarnessClaude and LegacyHarnessGemini are the PRE-RENAME harness

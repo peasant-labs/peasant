@@ -209,6 +209,7 @@ sources:
   codex: {enabled: false}
   strike: {enabled: false}
   pi: {enabled: false}
+  antigravity-cli: {enabled: false}
 output:
   basePath: %q
 `, enabled(claude), claudePaths, enabled(opencode), opencodePaths, s.outputDir())

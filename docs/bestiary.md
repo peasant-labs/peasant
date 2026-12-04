@@ -30,7 +30,7 @@ compares its membership with the owners:
 
 <!-- harness-sets:begin -->
 known: claude-code, gemini-cli, codex, opencode, cursor, antigravity, strike, pi, grok-build, devin-desktop, cline, kiro, kiro-cli, kiro-crew, antigravity-cli, antigravity-ide
-declared: claude-code, gemini-cli, codex, opencode, cursor, strike, pi
+declared: claude-code, gemini-cli, codex, opencode, cursor, strike, pi, antigravity-cli
 harvestable: claude-code, codex, opencode, cursor, strike, pi
 layout-only: grok-build, devin-desktop, cline, kiro, kiro-cli, kiro-crew, antigravity-cli, antigravity-ide
 archived: gemini-cli, antigravity

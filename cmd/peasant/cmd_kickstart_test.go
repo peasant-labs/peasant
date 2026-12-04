@@ -31,6 +31,7 @@ func TestKickstartDiscoveryMountsCurrentOnlyOpenCodeSession(t *testing.T) {
 	cfg.Sources.Cursor.Paths = nil
 	cfg.Sources.Strike.Paths = nil
 	cfg.Sources.Pi.Paths = nil
+	cfg.Sources.AntigravityCLI.Paths = nil
 
 	inventory, sessions, _ := ftueDiscoverWith(t.Context(), cfg, &ingest.OSFileSystem{}, testutil.NoGitResolver(), nil, nil, nil)
 	discovery := inventory[defaults.HarnessOpenCode]
