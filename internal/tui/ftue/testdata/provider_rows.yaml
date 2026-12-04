@@ -66,3 +66,37 @@ cases:
       contains: ["[✓] Claude Code (2)"]
       omits: ["Gemini CLI"]
     mutation: the project scope page is left on the declared set (defaults.AllHarnesses)
+
+  - name: provider-page-lists-antigravity-cli-and-omits-antigravity-ide
+    page: provider-select
+    inventory:
+      - harness: antigravity-cli
+        sessions: 3
+      - harness: antigravity-ide
+        sessions: 4
+    rows:
+      - harness: antigravity-cli
+        want: listed-checked
+      - harness: antigravity-ide
+        want: omitted
+    rendered:
+      contains: ["[✓] Antigravity CLI (3 sessions)"]
+      omits: ["Antigravity IDE"]
+    mutation: Antigravity CLI stays harvestable on the provider select page while Antigravity IDE stays layout-only
+
+  - name: project-scope-page-lists-antigravity-cli-and-omits-antigravity-ide
+    page: project-scope
+    inventory:
+      - harness: antigravity-cli
+        sessions: 2
+      - harness: antigravity-ide
+        sessions: 5
+    rows:
+      - harness: antigravity-cli
+        want: listed-checked
+      - harness: antigravity-ide
+        want: omitted
+    rendered:
+      contains: ["[✓] Antigravity CLI (2)"]
+      omits: ["Antigravity IDE"]
+    mutation: Antigravity CLI stays harvestable on the project scope page while Antigravity IDE stays layout-only

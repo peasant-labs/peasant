@@ -103,6 +103,7 @@ type captureExpect struct {
 	ErrorContains                   []string `yaml:"errorContains"`
 	ToolOutputContains              []string `yaml:"toolOutputContains"`
 	ToolOutputAbsent                []string `yaml:"toolOutputAbsent"`
+	TurnContentContains             []string `yaml:"turnContentContains"`
 	PartialFromFirstPage            bool     `yaml:"partialFromFirstPage"`
 	RetainedEqualsWholeRead         bool     `yaml:"retainedEqualsWholeRead"`
 	MinRetained                     int      `yaml:"minRetained"`
@@ -684,6 +685,19 @@ func checkCapture(t *testing.T, c captureCase, src source, opts sourcepreview.Ca
 	for _, unwanted := range e.ToolOutputAbsent {
 		if strings.Contains(strings.Join(texts(got), "\n"), unwanted) {
 			t.Fatalf("the pages show %q, which lies past the extent fixed at open", unwanted)
+		}
+	}
+	if len(e.TurnContentContains) > 0 {
+		var content strings.Builder
+		for _, turn := range got {
+			content.WriteString(turn.Content)
+			content.WriteByte('\n')
+		}
+		joined := content.String()
+		for _, want := range e.TurnContentContains {
+			if !strings.Contains(joined, want) {
+				t.Fatalf("the pages lost turn content %q", want)
+			}
 		}
 	}
 	if e.PartialFromFirstPage {
