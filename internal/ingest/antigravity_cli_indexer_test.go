@@ -22,39 +22,43 @@ var antigravityCLIIndexerYAML []byte
 var antigravityCLIIndexerManifestYAML []byte
 
 type antigravityCLIIndexerCase struct {
-	Name                  string   `yaml:"name"`
-	FullContent           bool     `yaml:"fullContent"`
-	LongPadding           int      `yaml:"longPadding"`
-	UTF8BOM               bool     `yaml:"utf8BOM"`
-	UseNilFS              bool     `yaml:"useNilFS"`
-	ContentOmitted        bool     `yaml:"contentOmitted"`
-	Oversized             bool     `yaml:"oversized"`
-	MaxRecordBytes        int      `yaml:"maxRecordBytes"`
-	Transcript            string   `yaml:"transcript"`
-	WantEntryCount        int      `yaml:"wantEntryCount"`
-	WantCaptureEntries    int      `yaml:"wantCaptureEntries"`
-	WantRoles             []string `yaml:"wantRoles"`
-	WantTypes             []string `yaml:"wantTypes"`
-	WantDepths            []int    `yaml:"wantDepths"`
-	WantParentIndices     []*int   `yaml:"wantParentIndices"`
-	WantToolCallIDs       []string `yaml:"wantToolCallIDs"`
-	WantToolKinds         []string `yaml:"wantToolKinds"`
-	WantToolInputsContain []string `yaml:"wantToolInputsContain"`
-	WantIsErrors          []bool   `yaml:"wantIsErrors"`
-	WantPreviews          []string `yaml:"wantPreviews"`
-	WantModelID           string   `yaml:"wantModelID"`
-	WantTokensIn          *int     `yaml:"wantTokensIn"`
-	WantTokensOut         *int     `yaml:"wantTokensOut"`
-	WantCacheRead         *int     `yaml:"wantCacheRead"`
-	WantTruncatedLen      int      `yaml:"wantTruncatedLen"`
-	WantFullContains      []string `yaml:"wantFullContains"`
-	WantMediaCount        int      `yaml:"wantMediaCount"`
-	WantTurnsCount        *int     `yaml:"wantTurnsCount"`
-	WantConversationTurns *int     `yaml:"wantConversationTurns"`
-	WantIgnoredKinds      []string `yaml:"wantIgnoredKinds"`
-	WantRetainedKinds     []string `yaml:"wantRetainedKinds"`
-	WantIncompleteCapture bool     `yaml:"wantIncompleteCapture"`
-	WantStrictErr         bool     `yaml:"wantStrictErr"`
+	Name                     string   `yaml:"name"`
+	FullContent              bool     `yaml:"fullContent"`
+	LongPadding              int      `yaml:"longPadding"`
+	UTF8BOM                  bool     `yaml:"utf8BOM"`
+	UseNilFS                 bool     `yaml:"useNilFS"`
+	ContentOmitted           bool     `yaml:"contentOmitted"`
+	Oversized                bool     `yaml:"oversized"`
+	MaxRecordBytes           int      `yaml:"maxRecordBytes"`
+	Transcript               string   `yaml:"transcript"`
+	WantEntryCount           int      `yaml:"wantEntryCount"`
+	WantCaptureEntries       int      `yaml:"wantCaptureEntries"`
+	WantPrefixEntryCount     *int     `yaml:"wantPrefixEntryCount"`
+	WantPrefixCaptureEntries *int     `yaml:"wantPrefixCaptureEntries"`
+	WantRoles                []string `yaml:"wantRoles"`
+	WantTypes                []string `yaml:"wantTypes"`
+	WantPrefixRoles          []string `yaml:"wantPrefixRoles"`
+	WantPrefixTypes          []string `yaml:"wantPrefixTypes"`
+	WantDepths               []int    `yaml:"wantDepths"`
+	WantParentIndices        []*int   `yaml:"wantParentIndices"`
+	WantToolCallIDs          []string `yaml:"wantToolCallIDs"`
+	WantToolKinds            []string `yaml:"wantToolKinds"`
+	WantToolInputsContain    []string `yaml:"wantToolInputsContain"`
+	WantIsErrors             []bool   `yaml:"wantIsErrors"`
+	WantPreviews             []string `yaml:"wantPreviews"`
+	WantModelID              string   `yaml:"wantModelID"`
+	WantTokensIn             *int     `yaml:"wantTokensIn"`
+	WantTokensOut            *int     `yaml:"wantTokensOut"`
+	WantCacheRead            *int     `yaml:"wantCacheRead"`
+	WantTruncatedLen         int      `yaml:"wantTruncatedLen"`
+	WantFullContains         []string `yaml:"wantFullContains"`
+	WantMediaCount           int      `yaml:"wantMediaCount"`
+	WantTurnsCount           *int     `yaml:"wantTurnsCount"`
+	WantConversationTurns    *int     `yaml:"wantConversationTurns"`
+	WantIgnoredKinds         []string `yaml:"wantIgnoredKinds"`
+	WantRetainedKinds        []string `yaml:"wantRetainedKinds"`
+	WantIncompleteCapture    bool     `yaml:"wantIncompleteCapture"`
+	WantStrictErr            bool     `yaml:"wantStrictErr"`
 }
 
 func TestAntigravityCLIIndexerCases(t *testing.T) {
@@ -214,22 +218,46 @@ func TestAntigravityCLIIndexerCases(t *testing.T) {
 					t.Error("CaptureStoredContent.InputHash is empty")
 				}
 			}
+
+			if tc.WantPrefixEntryCount != nil || tc.WantPrefixCaptureEntries != nil {
+				prefixEntries, prefixErr := indexer.IndexTranscriptPrefixBytes(ctx, session, rawBytes)
+				if prefixErr != nil {
+					t.Fatalf("IndexTranscriptPrefixBytes: %v", prefixErr)
+				}
+				if tc.WantPrefixEntryCount != nil && len(prefixEntries) != *tc.WantPrefixEntryCount {
+					t.Fatalf("prefix entry count = %d, want %d (entries=%+v)", len(prefixEntries), *tc.WantPrefixEntryCount, prefixEntries)
+				}
+				assertAntigravityRolesAndTypes(t, "prefix", tc.WantPrefixRoles, tc.WantPrefixTypes, prefixEntries)
+
+				prefixCapture, prefixCapErr := indexer.IndexTranscriptPrefixBytesForCapture(ctx, session, rawBytes)
+				if prefixCapErr != nil {
+					t.Fatalf("IndexTranscriptPrefixBytesForCapture: %v", prefixCapErr)
+				}
+				if tc.WantPrefixCaptureEntries != nil && len(prefixCapture.Entries) != *tc.WantPrefixCaptureEntries {
+					t.Fatalf("prefix capture entries = %d, want %d", len(prefixCapture.Entries), *tc.WantPrefixCaptureEntries)
+				}
+			}
 		})
+	}
+}
+
+func assertAntigravityRolesAndTypes(t *testing.T, label string, wantRoles, wantTypes []string, entries []schema.SessionEntry) {
+	t.Helper()
+	for i, wantRole := range wantRoles {
+		if string(entries[i].Role) != wantRole {
+			t.Errorf("%s entry[%d].Role = %q, want %q", label, i, entries[i].Role, wantRole)
+		}
+	}
+	for i, wantType := range wantTypes {
+		if string(entries[i].EntryType) != wantType {
+			t.Errorf("%s entry[%d].EntryType = %q, want %q", label, i, entries[i].EntryType, wantType)
+		}
 	}
 }
 
 func assertAntigravityEntryShapes(t *testing.T, tc antigravityCLIIndexerCase, entries []schema.SessionEntry) {
 	t.Helper()
-	for i, wantRole := range tc.WantRoles {
-		if string(entries[i].Role) != wantRole {
-			t.Errorf("entry[%d].Role = %q, want %q", i, entries[i].Role, wantRole)
-		}
-	}
-	for i, wantType := range tc.WantTypes {
-		if string(entries[i].EntryType) != wantType {
-			t.Errorf("entry[%d].EntryType = %q, want %q", i, entries[i].EntryType, wantType)
-		}
-	}
+	assertAntigravityRolesAndTypes(t, "eof", tc.WantRoles, tc.WantTypes, entries)
 	for i, wantDepth := range tc.WantDepths {
 		if entries[i].Depth != wantDepth {
 			t.Errorf("entry[%d].Depth = %d, want %d", i, entries[i].Depth, wantDepth)
