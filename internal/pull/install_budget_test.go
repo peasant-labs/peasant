@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/perf"
@@ -32,6 +33,24 @@ type durabilityBudget struct {
 	Cases                        []durabilityBudgetCase `yaml:"cases"`
 	MaxAncestorChainBarriers     int                    `yaml:"maxAncestorChainBarriers"`
 	StagedFileBarriersPerInstall int                    `yaml:"stagedFileBarriersPerInstall"`
+	MinBarriersPerInstall        barrierMinima          `yaml:"minBarriersPerInstall"`
+}
+
+// barrierMinima are exact per-install floors for the load-bearing durability
+// points of the install protocol. Deleting any of them lowers its class below
+// the floor even though the per-case total ceiling would still pass.
+type barrierMinima struct {
+	// JournalFile is the journal.tmp flush that makes the journal bytes
+	// durable before the journal rename.
+	JournalFile int `yaml:"journalFile"`
+	// InstallRoot is the install-namespace directory ({pullsRoot}/{host}/
+	// .install-<id>): the post-rename journal flush, the publish move's root
+	// flush, the recovery move's root flush, and the backup/journal cleanup
+	// flushes.
+	InstallRoot int `yaml:"installRoot"`
+	// HostDir is the host namespace ({pullsRoot}/{host}), flushed by the
+	// publish move and the recovery move of every install.
+	HostDir int `yaml:"hostDir"`
 }
 
 func loadDurabilityBudget(t *testing.T) durabilityBudget {
@@ -42,6 +61,9 @@ func loadDurabilityBudget(t *testing.T) durabilityBudget {
 	}
 	if corpus.MaxAncestorChainBarriers < 1 || corpus.StagedFileBarriersPerInstall < 1 {
 		t.Fatal("durability budget fixture must bound the ancestor chain and the per-file barriers")
+	}
+	if corpus.MinBarriersPerInstall.JournalFile < 1 || corpus.MinBarriersPerInstall.InstallRoot < 1 || corpus.MinBarriersPerInstall.HostDir < 1 {
+		t.Fatal("durability budget fixture must floor the journal, install-root, and host-dir barriers")
 	}
 	seen := make(map[string]bool)
 	for _, c := range corpus.Cases {
@@ -69,29 +91,53 @@ func loadDurabilityBudget(t *testing.T) durabilityBudget {
 // countingSync records every durability barrier the pipeline takes, classified
 // by where in the install namespace it lands.
 type countingSync struct {
-	barriers       int
-	ancestor       int
-	stagedBlob     int
-	stagedMeta     int
-	stagedManifest int
+	hostDir string // {pullsRoot}/{villageHost}: the parent every publish move flushes
+
+	barriers        int
+	ancestor        int // the chain levels only the run-wide flush touches (see sync)
+	hostDirBarriers int
+	stagedBlob      int
+	stagedMeta      int
+	stagedManifest  int
+	installRootDir  int
+	journalFile     int
 }
 
 func (c *countingSync) sync(path string) error {
 	c.barriers++
-	switch filepath.Base(path) {
-	case pull.TranscriptFilename:
+	// The ancestor chain, classified structurally rather than by basename:
+	// the run-wide flush walks {pullsRoot}/{host}, {pullsRoot}, and the data
+	// anchor once per run. The host namespace is re-flushed by every publish
+	// move, so the once-per-run invariant is carried by the two chain levels
+	// ONLY the chain flush touches ({pullsRoot} and the data anchor); the
+	// fixture's derivation names all three.
+	if path == testPullsRoot || path == filepath.Dir(testPullsRoot) {
+		c.ancestor++
+		return nil
+	}
+	// The host namespace is the publish/recovery moves' parent barrier target.
+	if path == c.hostDir {
+		c.hostDirBarriers++
+		return nil
+	}
+	// Only a path inside an install namespace can be a staged file, an owner
+	// marker, a journal file, or an install root: assert the namespace
+	// membership BEFORE the basename switch, so a same-named file elsewhere in
+	// the tree can never be misclassified as install-path work.
+	if !strings.HasPrefix(path, c.hostDir+string(filepath.Separator)+".install-") {
+		return nil
+	}
+	switch base := filepath.Base(path); {
+	case base == pull.TranscriptFilename:
 		c.stagedBlob++
-	case pull.MetadataFilename:
+	case base == pull.MetadataFilename:
 		c.stagedMeta++
-	case pull.ManifestFilename:
+	case base == pull.ManifestFilename:
 		c.stagedManifest++
-	default:
-		// The ancestor chain: the pulls root and the data anchor above it (the
-		// host namespace below the root is the publish move's own barrier). The
-		// chain has exactly three directories; see the fixture's derivation.
-		if path == testPullsRoot || path == filepath.Dir(testPullsRoot) {
-			c.ancestor++
-		}
+	case base == "journal.json.tmp":
+		c.journalFile++
+	case filepath.Dir(path) == c.hostDir && strings.HasPrefix(base, ".install-"):
+		c.installRootDir++
 	}
 	return nil
 }
@@ -120,7 +166,7 @@ func TestContentInstallDurabilityBudget(t *testing.T) {
 		t.Run(budgetCase.Name, func(t *testing.T) {
 			t.Parallel()
 			fs := testutil.NewMemFS()
-			counts := &countingSync{}
+			counts := &countingSync{hostDir: filepath.Join(testPullsRoot, testutil.TestVillageHost)}
 			reader := happyReader()
 			st := &testutil.StubPullStore{}
 			p := pull.NewPipeline(reader, treeRenameFS{fs}, st, testutil.NewFixedClock(), testCreds(), testPullsRoot,
@@ -155,6 +201,13 @@ func TestContentInstallDurabilityBudget(t *testing.T) {
 			if counts.barriers > budgetCase.MaxBarriers {
 				t.Errorf("durability barriers = %d, want <= %d (install-durability-budget contract)", counts.barriers, budgetCase.MaxBarriers)
 			}
+			// Cross-check the pull.fsyncs counter against the injected
+			// reality: every barrier the pipeline took must be recorded in the
+			// profile counter exactly once, so a shared profile's headline
+			// number can never silently diverge from the protocol.
+			if counted := countCounter(collector.Events(), perf.CounterPullFsyncs); counted != int64(counts.barriers) {
+				t.Errorf("pull.fsyncs counter = %d, want %d (every injected barrier must be counted once)", counted, counts.barriers)
+			}
 			if hashes := int(countCounter(collector.Events(), perf.CounterPullBlobHashes)); hashes > budgetCase.MaxBlobHashes {
 				t.Errorf("blob read+hash passes = %d, want <= %d (install-durability-budget contract)", hashes, budgetCase.MaxBlobHashes)
 			}
@@ -173,6 +226,29 @@ func TestContentInstallDurabilityBudget(t *testing.T) {
 			} {
 				if got != want {
 					t.Errorf("%s barriers = %d, want %d for %d installs", name, got, want, budgetCase.Pulls)
+				}
+			}
+			// Per-point minima: deleting a load-bearing durability point — the
+			// journal flush, the post-rename journal flush, a publish/recovery
+			// move flush, or a cleanup flush — lowers its class below the floor
+			// even though the total ceiling above would still pass.
+			minima := map[string]int{
+				"journal file":     corpus.MinBarriersPerInstall.JournalFile * installs,
+				"install-root dir": corpus.MinBarriersPerInstall.InstallRoot * installs,
+				"host dir (moves)": corpus.MinBarriersPerInstall.HostDir * installs,
+			}
+			for name, floor := range minima {
+				var got int
+				switch name {
+				case "journal file":
+					got = counts.journalFile
+				case "install-root dir":
+					got = counts.installRootDir
+				case "host dir (moves)":
+					got = counts.hostDirBarriers
+				}
+				if got < floor {
+					t.Errorf("%s barriers = %d, want >= %d for %d installs (a durability point was dropped)", name, got, floor, installs)
 				}
 			}
 		})
