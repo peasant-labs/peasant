@@ -41,6 +41,16 @@ const (
 
 var antigravityCLIUUIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
+// AntigravityCLIAdapterOption configures optional dependencies on AntigravityCLIAdapter.
+type AntigravityCLIAdapterOption func(*AntigravityCLIAdapter)
+
+// WithAntigravityCLISummariesOpener overrides how conversation_summaries.db is
+// opened read-only. Leaving it unset checks [HostFileSystem] on the injected
+// FileSystem and opens via antigravitydb.OpenReader.
+func WithAntigravityCLISummariesOpener(fn func(ctx context.Context, dbPath string) (*antigravitydb.Reader, error)) AntigravityCLIAdapterOption {
+	return func(a *AntigravityCLIAdapter) { a.openSummariesReader = fn }
+}
+
 // AntigravityCLIAdapter discovers Antigravity CLI (`agy`) sessions under
 // ~/.gemini/antigravity-cli/brain/<uuid>/ and enriches them from subagent
 // descriptors, annotations, and read-only conversation_summaries.db lookups.
@@ -48,10 +58,11 @@ var antigravityCLIUUIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-
 // enrichment relies on native sidecar state outside the transcript bytes.
 type AntigravityCLIAdapter struct {
 	discoveryProgressAttachment
-	fs          FileSystem
-	git         GitResolver
-	salt        salt.Salt
-	diagnostics []DiscoveryDiagnostic
+	fs                  FileSystem
+	git                 GitResolver
+	salt                salt.Salt
+	openSummariesReader func(ctx context.Context, dbPath string) (*antigravitydb.Reader, error)
+	diagnostics         []DiscoveryDiagnostic
 }
 
 var _ SourceAdapter = (*AntigravityCLIAdapter)(nil)
@@ -60,8 +71,14 @@ var _ DiscoveryDiagnosticReporter = (*AntigravityCLIAdapter)(nil)
 var _ SessionLocator = (*AntigravityCLIAdapter)(nil)
 
 // NewAntigravityCLIAdapter constructs an AntigravityCLIAdapter.
-func NewAntigravityCLIAdapter(fs FileSystem, git GitResolver, s salt.Salt) *AntigravityCLIAdapter {
-	return &AntigravityCLIAdapter{fs: fs, git: git, salt: s}
+func NewAntigravityCLIAdapter(fs FileSystem, git GitResolver, s salt.Salt, opts ...AntigravityCLIAdapterOption) *AntigravityCLIAdapter {
+	adapter := &AntigravityCLIAdapter{fs: fs, git: git, salt: s}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(adapter)
+		}
+	}
+	return adapter
 }
 
 // Harness returns HarnessAntigravityCLI.
@@ -107,6 +124,11 @@ type antigravityCLISummaryRow struct {
 	lastModified  time.Time
 }
 
+type antigravityCLISubagentReadErr struct {
+	path string
+	err  error
+}
+
 // Discover enumerates Antigravity CLI sessions strictly under <root>/brain/<uuid>/
 // and prefers transcript_full.jsonl over transcript.jsonl.
 func (a *AntigravityCLIAdapter) Discover(ctx context.Context, cfg SourceConfig) ([]DiscoveredSession, error) {
@@ -136,7 +158,10 @@ func (a *AntigravityCLIAdapter) Discover(ctx context.Context, cfg SourceConfig) 
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		metas := a.readSubagentDir(candidate.root.String(), candidate.id)
+		metas, subagentErrs := a.readSubagentDir(candidate.root.String(), candidate.id)
+		for _, readErr := range subagentErrs {
+			a.diagnosePath(readErr.path, readErr.err)
+		}
 		for _, meta := range metas {
 			if meta.childID == "" || meta.childID == candidate.id {
 				continue
@@ -155,13 +180,17 @@ func (a *AntigravityCLIAdapter) Discover(ctx context.Context, cfg SourceConfig) 
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		reader := a.summariesReaderForRoot(ctx, dbReaders, candidate.root.String())
+		reader, readerErr := a.summariesReaderForRoot(ctx, dbReaders, candidate.root.String())
+		if readerErr != nil {
+			a.diagnosePath(filepath.Join(filepath.Clean(candidate.root.String()), antigravityFileSummariesDB), readerErr)
+			continue
+		}
 		if reader == nil {
 			continue
 		}
 		row, err := lookupAntigravitySummaryRow(ctx, reader, candidate.id)
 		if err != nil {
-			a.diagnosePath(filepath.Join(candidate.root.String(), antigravityFileSummariesDB), err)
+			a.diagnosePath(filepath.Join(filepath.Clean(candidate.root.String()), antigravityFileSummariesDB), err)
 			continue
 		}
 		dbRowsByID[candidate.id] = row
@@ -182,7 +211,7 @@ func (a *AntigravityCLIAdapter) Discover(ctx context.Context, cfg SourceConfig) 
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		session, err := a.buildSession(candidate, dbRowsByID[candidate.id], subagentByChild[candidate.id], childrenByParent[candidate.id])
+		session, err := a.buildSession(candidate, dbRowsByID[candidate.id], subagentByChild[candidate.id], childrenByParent[candidate.id], nil)
 		if err != nil {
 			a.diagnosePath(candidate.sourcePath.String(), err)
 			continue
@@ -318,13 +347,12 @@ func (a *AntigravityCLIAdapter) LookupSessionSources(ctx context.Context, cfg So
 	if _, err := NewSessionID(string(id)); err != nil {
 		return SourceLookup{}, fmt.Errorf("ingest: AntigravityCLIAdapter.LookupSessionSources was given %q, which is not a session id: %w", id, err)
 	}
-	if !cfg.Enabled {
+	if !cfg.Enabled || !antigravityCLIUUIDPattern.MatchString(id.String()) {
 		return SourceLookup{}, nil
 	}
 
 	var result SourceLookup
 	seenRoots := make(map[string]bool, len(cfg.Paths))
-	isValidUUID := antigravityCLIUUIDPattern.MatchString(id.String())
 	for _, root := range cfg.Paths {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -336,36 +364,15 @@ func (a *AntigravityCLIAdapter) LookupSessionSources(ctx context.Context, cfg So
 		seenRoots[cleanRoot] = true
 
 		logsDir := filepath.Join(cleanRoot, antigravityDirBrain, id.String(), antigravityDirSystemGenerated, antigravityDirLogs)
-		searched := SearchedSource{
+		foundPath, _, err := a.resolveTranscriptPath(cleanRoot, id)
+		if err != nil {
+			return result, fmt.Errorf("ingest: the Antigravity CLI lookup for session %s could not stat transcript under %q: %w", id, logsDir, err)
+		}
+		result.Searched = append(result.Searched, SearchedSource{
 			Harness:  HarnessAntigravityCLI,
 			Method:   SearchNamePattern,
 			Location: filepath.Join(logsDir, "transcript*.jsonl"),
-		}
-		if !isValidUUID {
-			result.Searched = append(result.Searched, searched)
-			continue
-		}
-		var foundPath ResolvedPath
-		for _, filename := range []string{antigravityFileTranscriptFull, antigravityFileTranscript} {
-			candidate := filepath.Join(logsDir, filename)
-			info, err := a.fs.Stat(candidate)
-			if err != nil {
-				if errors.Is(err, fs.ErrNotExist) {
-					continue
-				}
-				return result, fmt.Errorf("ingest: the Antigravity CLI lookup for session %s could not stat %q: %w", id, candidate, err)
-			}
-			if info.IsDir() {
-				continue
-			}
-			resolved, err := NewResolvedPath(filepath.Clean(candidate))
-			if err != nil {
-				return result, err
-			}
-			foundPath = resolved
-			break
-		}
-		result.Searched = append(result.Searched, searched)
+		})
 		if foundPath != "" {
 			result.Sources = append(result.Sources, foundPath)
 		}
@@ -388,7 +395,7 @@ func (a *AntigravityCLIAdapter) DiscoverSessionAt(ctx context.Context, cfg Sourc
 	if !antigravityCLIUUIDPattern.MatchString(at.ID.String()) {
 		return LocatedBuild{}, fmt.Errorf("ingest: the located Antigravity CLI path %q for session %s does not match canonical UUID layout: %w", at.Path, at.ID, ErrSourceGone)
 	}
-	root, ok := piEnumeratedRoot(cfg, at.Path)
+	root, ok := enumeratedSourceRoot(cfg, at.Path)
 	if !ok {
 		return LocatedBuild{}, fmt.Errorf("ingest: the located Antigravity CLI path %q lies outside every configured source root", at.Path)
 	}
@@ -410,11 +417,23 @@ func (a *AntigravityCLIAdapter) DiscoverSessionAt(ctx context.Context, cfg Sourc
 	dbReaders := make(map[string]*antigravitydb.Reader)
 	defer closeAntigravityCLISummariesReaders(dbReaders)
 
-	reader := a.summariesReaderForRoot(ctx, dbReaders, cleanRoot)
+	var locateWarnings []DiagnosticEntry
+	dbPath := filepath.Join(cleanRoot, antigravityFileSummariesDB)
+	reader, readerErr := a.summariesReaderForRoot(ctx, dbReaders, cleanRoot)
 	var dbRow antigravityCLISummaryRow
-	if reader != nil {
+	if readerErr != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return LocatedBuild{}, ctxErr
+		}
+		locateWarnings = append(locateWarnings, antigravitySQLiteWarning(dbPath, readerErr))
+	} else if reader != nil {
 		row, err := lookupAntigravitySummaryRow(ctx, reader, at.ID)
-		if err == nil {
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return LocatedBuild{}, ctxErr
+			}
+			locateWarnings = append(locateWarnings, antigravitySQLiteWarning(dbPath, err))
+		} else {
 			dbRow = row
 		}
 	}
@@ -431,13 +450,29 @@ func (a *AntigravityCLIAdapter) DiscoverSessionAt(ctx context.Context, cfg Sourc
 	var selfSubagentMeta antigravityCLISubagentMeta
 	if parentCandidate != nil {
 		subagentPath := filepath.Join(cleanRoot, antigravityDirBrain, parentCandidate.String(), antigravityDirSystemGenerated, antigravityDirSubagents, at.ID.String()+antigravityExtJSON)
-		if meta, found, readErr := a.readSingleSubagentFile(subagentPath, *parentCandidate, at.ID); readErr == nil && found {
+		meta, found, readErr := a.readSingleSubagentFile(subagentPath, *parentCandidate, at.ID)
+		if readErr != nil {
+			locateWarnings = append(locateWarnings, DiagnosticEntry{
+				ErrorType:   "subagent_read_warning",
+				Location:    subagentPath,
+				Message:     fmt.Sprintf("failed reading Antigravity CLI subagent descriptor: %v", readErr),
+				Remediation: "Session discovery continued without that subagent descriptor.",
+			})
+		} else if found {
 			selfSubagentMeta = meta
 		}
 	}
 
 	// Build direct children from brain/<at.ID>/.system_generated/subagents/ plus at.Stored.Children.
-	ownedSubagents := a.readSubagentDir(cleanRoot, at.ID)
+	ownedSubagents, subagentErrs := a.readSubagentDir(cleanRoot, at.ID)
+	for _, se := range subagentErrs {
+		locateWarnings = append(locateWarnings, DiagnosticEntry{
+			ErrorType:   "subagent_read_warning",
+			Location:    se.path,
+			Message:     fmt.Sprintf("failed reading Antigravity CLI subagent descriptor: %v", se.err),
+			Remediation: "Session discovery continued without that subagent descriptor.",
+		})
+	}
 	childByID := make(map[SessionID]antigravityCLISubagentMeta)
 	var orderedChildIDs []SessionID
 	for _, meta := range ownedSubagents {
@@ -492,8 +527,15 @@ func (a *AntigravityCLIAdapter) DiscoverSessionAt(ctx context.Context, cfg Sourc
 			continue
 		}
 		var childDBRow antigravityCLISummaryRow
+		var childWarnings []DiagnosticEntry
 		if reader != nil {
-			if row, rowErr := lookupAntigravitySummaryRow(ctx, reader, childID); rowErr == nil {
+			row, rowErr := lookupAntigravitySummaryRow(ctx, reader, childID)
+			if rowErr != nil {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return LocatedBuild{}, ctxErr
+				}
+				childWarnings = append(childWarnings, antigravitySQLiteWarning(dbPath, rowErr))
+			} else {
 				childDBRow = row
 			}
 		}
@@ -504,7 +546,7 @@ func (a *AntigravityCLIAdapter) DiscoverSessionAt(ctx context.Context, cfg Sourc
 			modTime:    childInfo.ModTime(),
 			size:       childInfo.Size(),
 		}
-		childSession, buildErr := a.buildSession(childCandidate, childDBRow, childByID[childID], nil)
+		childSession, buildErr := a.buildSession(childCandidate, childDBRow, childByID[childID], nil, childWarnings)
 		if buildErr != nil {
 			if isStored {
 				childMembers = append(childMembers, LocatedMember{
@@ -535,7 +577,7 @@ func (a *AntigravityCLIAdapter) DiscoverSessionAt(ctx context.Context, cfg Sourc
 		modTime:    info.ModTime(),
 		size:       info.Size(),
 	}
-	session, err := a.buildSession(candidate, dbRow, selfSubagentMeta, childPaths)
+	session, err := a.buildSession(candidate, dbRow, selfSubagentMeta, childPaths, locateWarnings)
 	if err != nil {
 		return LocatedBuild{}, fmt.Errorf("ingest: the Antigravity CLI transcript %q for session %s could not be read: %w", at.Path, at.ID, err)
 	}
@@ -567,16 +609,17 @@ func antigravityCLIPathMatchesSession(cleanRoot string, id SessionID, path strin
 		cleaned == filepath.Join(logsDir, antigravityFileTranscript)
 }
 
-func (a *AntigravityCLIAdapter) readSubagentDir(root string, parentID SessionID) []antigravityCLISubagentMeta {
+func (a *AntigravityCLIAdapter) readSubagentDir(root string, parentID SessionID) ([]antigravityCLISubagentMeta, []antigravityCLISubagentReadErr) {
 	subagentsDir := filepath.Join(root, antigravityDirBrain, parentID.String(), antigravityDirSystemGenerated, antigravityDirSubagents)
 	entries, err := a.fs.ReadDir(subagentsDir)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			a.diagnosePath(subagentsDir, err)
+			return nil, []antigravityCLISubagentReadErr{{path: subagentsDir, err: err}}
 		}
-		return nil
+		return nil, nil
 	}
 	var metas []antigravityCLISubagentMeta
+	var readErrs []antigravityCLISubagentReadErr
 	for _, entry := range entries {
 		if entry.IsDir() || filepath.Ext(entry.Name()) != antigravityExtJSON {
 			continue
@@ -592,14 +635,14 @@ func (a *AntigravityCLIAdapter) readSubagentDir(root string, parentID SessionID)
 		path := filepath.Join(subagentsDir, entry.Name())
 		meta, ok, err := a.readSingleSubagentFile(path, parentID, childID)
 		if err != nil {
-			a.diagnosePath(path, err)
+			readErrs = append(readErrs, antigravityCLISubagentReadErr{path: path, err: err})
 			continue
 		}
 		if ok {
 			metas = append(metas, meta)
 		}
 	}
-	return metas
+	return metas, readErrs
 }
 
 func (a *AntigravityCLIAdapter) readSingleSubagentFile(path string, parentID, expectedChildID SessionID) (antigravityCLISubagentMeta, bool, error) {
@@ -637,12 +680,16 @@ func (a *AntigravityCLIAdapter) buildSession(
 	dbRow antigravityCLISummaryRow,
 	subagentMeta antigravityCLISubagentMeta,
 	childPaths []ResolvedPath,
+	extraWarnings []DiagnosticEntry,
 ) (DiscoveredSession, error) {
 	data, err := a.fs.ReadFile(candidate.sourcePath.String())
 	if err != nil {
 		return DiscoveredSession{}, err
 	}
 	scan := scanAntigravityCLITranscriptDiscover(data)
+	warnings := make([]DiagnosticEntry, 0, len(scan.warnings)+len(extraWarnings))
+	warnings = append(warnings, scan.warnings...)
+	warnings = append(warnings, extraWarnings...)
 
 	title := scan.title
 	if title == "" {
@@ -715,31 +762,46 @@ func (a *AntigravityCLIAdapter) buildSession(
 		CreatedAt:         createdAt,
 		ModTime:           modTime,
 		SubagentPaths:     normalizedChildren,
-		DiscoveryWarnings: scan.warnings,
+		DiscoveryWarnings: warnings,
 	}, nil
 }
 
 type antigravityCLIDiscoverScan struct {
 	title    string
 	minTs    int64
+	warnings []DiagnosticEntry
+}
+
+type antigravityCLIJSONLScanResult struct {
+	minTs    int64
 	maxTs    int64
 	warnings []DiagnosticEntry
 }
 
-func scanAntigravityCLITranscriptDiscover(data []byte) antigravityCLIDiscoverScan {
-	var out antigravityCLIDiscoverScan
+func scanAntigravityCLIJSONL(
+	data []byte,
+	collectParseErrors bool,
+	onRecord func(rec antigravityCLIRecord, kind antigravityCLIRecordType, known bool),
+) antigravityCLIJSONLScanResult {
+	var out antigravityCLIJSONLScanResult
 	data = trimLeadingUTF8BOM(data)
 	scanner := newJSONLRecordScanner(data, defaults.MaxJSONLRecordBytes)
 	for scanner.Scan() {
+		lineNum := scanner.Line()
 		raw := bytes.TrimSpace(scanner.Bytes())
 		if len(raw) == 0 {
 			continue
 		}
-		if _, omitted := parseOmittedRecordSentinel(raw); omitted {
-			continue
-		}
 		var rec antigravityCLIRecord
 		if err := json.Unmarshal(raw, &rec); err != nil {
+			if collectParseErrors {
+				out.warnings = append(out.warnings, DiagnosticEntry{
+					ErrorType:   "parse_error",
+					Location:    fmt.Sprintf("line %d", lineNum),
+					Message:     fmt.Sprintf("failed to parse Antigravity CLI JSONL line %d: %v", lineNum, err),
+					Remediation: "Check JSON syntax on that line of the Antigravity CLI transcript.",
+				})
+			}
 			continue
 		}
 		if ts := parseIndexTimestamp(rec.CreatedAt); ts != nil {
@@ -751,13 +813,18 @@ func scanAntigravityCLITranscriptDiscover(data []byte) antigravityCLIDiscoverSca
 			}
 		}
 		kind, ok := parseAntigravityCLIRecordType(rec.Type)
-		if !ok || kind != antigravityCLIRecordUserInput {
-			continue
+		if onRecord != nil {
+			onRecord(rec, kind, ok)
 		}
-		if out.title == "" && rec.Content != nil {
-			if candidate := simpleTitle(*rec.Content, HarnessAntigravityCLI); candidate != "" {
-				out.title = candidate
-			}
+	}
+	if collectParseErrors {
+		if err := scanner.Err(); err != nil {
+			out.warnings = append(out.warnings, DiagnosticEntry{
+				ErrorType:   "parse_error",
+				Location:    fmt.Sprintf("line %d", scanner.Line()),
+				Message:     fmt.Sprintf("failed to read Antigravity CLI JSONL line %d: %v", scanner.Line(), err),
+				Remediation: "Check for malformed or truncated JSONL records.",
+			})
 		}
 	}
 	if scanner.SawOversized() {
@@ -771,6 +838,25 @@ func scanAntigravityCLITranscriptDiscover(data []byte) antigravityCLIDiscoverSca
 		}
 	}
 	return out
+}
+
+func scanAntigravityCLITranscriptDiscover(data []byte) antigravityCLIDiscoverScan {
+	var title string
+	res := scanAntigravityCLIJSONL(data, false, func(rec antigravityCLIRecord, kind antigravityCLIRecordType, known bool) {
+		if !known || kind != antigravityCLIRecordUserInput {
+			return
+		}
+		if title == "" && rec.Content != nil {
+			if candidate := simpleTitle(*rec.Content, HarnessAntigravityCLI); candidate != "" {
+				title = candidate
+			}
+		}
+	})
+	return antigravityCLIDiscoverScan{
+		title:    title,
+		minTs:    res.minTs,
+		warnings: res.warnings,
+	}
 }
 
 // ExtractMetadata reads the Antigravity CLI transcript (and any optional
@@ -798,20 +884,27 @@ func (a *AntigravityCLIAdapter) ExtractMetadata(ctx context.Context, session Dis
 
 	var dbRow antigravityCLISummaryRow
 	if root := antigravityCLIRootForSession(session); root != "" {
+		dbPath := filepath.Join(root, antigravityFileSummariesDB)
 		dbReaders := make(map[string]*antigravitydb.Reader, 1)
 		defer closeAntigravityCLISummariesReaders(dbReaders)
-		if reader := a.summariesReaderForRoot(ctx, dbReaders, root); reader != nil {
+		reader, readerErr := a.summariesReaderForRoot(ctx, dbReaders, root)
+		if readerErr != nil {
+			meta.Diagnostics.Warnings = append(meta.Diagnostics.Warnings, antigravitySQLiteWarning(dbPath, readerErr))
+		} else if reader != nil {
 			if row, lookupErr := lookupAntigravitySummaryRow(ctx, reader, session.SessionID); lookupErr == nil {
 				dbRow = row
 			} else {
-				meta.Diagnostics.Warnings = append(meta.Diagnostics.Warnings, DiagnosticEntry{
-					ErrorType:   "sqlite_read_warning",
-					Location:    filepath.Join(root, antigravityFileSummariesDB),
-					Message:     fmt.Sprintf("failed reading optional summaries database: %v", lookupErr),
-					Remediation: "Transcript metadata was extracted; check file readability if workspace enrichment is needed.",
-				})
+				meta.Diagnostics.Warnings = append(meta.Diagnostics.Warnings, antigravitySQLiteWarning(dbPath, lookupErr))
 			}
 		}
+	}
+
+	if session.ParentUUID != nil && *session.ParentUUID != session.SessionID {
+		parentID := *session.ParentUUID
+		meta.ParentUUID = &parentID
+	} else if dbRow.parentID != nil && *dbRow.parentID != session.SessionID {
+		parentID := *dbRow.parentID
+		meta.ParentUUID = &parentID
 	}
 
 	if meta.Timestamp.Start == 0 {
@@ -830,6 +923,9 @@ func (a *AntigravityCLIAdapter) ExtractMetadata(ctx context.Context, session Dis
 	}
 	if meta.Timestamp.Start > 0 && meta.Timestamp.End < meta.Timestamp.Start {
 		meta.Timestamp.End = meta.Timestamp.Start
+	}
+	if meta.Timestamp.Start == 0 && meta.Timestamp.End > 0 {
+		meta.Timestamp.Start = meta.Timestamp.End
 	}
 	meta.Stats.DurationMs = meta.Timestamp.End - meta.Timestamp.Start
 
@@ -855,22 +951,28 @@ func (a *AntigravityCLIAdapter) ExtractMetadata(ctx context.Context, session Dis
 	}
 	var projectName string
 	if projectDir != "" {
-		projectName = firstNonEmpty(session.ProjectName, filepath.Base(projectDir))
-		remoteURL, _ := a.git.RemoteURL(ctx, projectDir)
+		remoteURL, tracking := ResolveGitRemote(ctx, a.git, projectDir, session.Branch, "")
 		branch := ResolveGitBranch(ctx, a.git, projectDir, session.Branch)
-		worktree, _ := a.git.Worktree(ctx, projectDir)
-		if worktree == "" {
-			worktree = projectDir
+		var worktree string
+		if a.git != nil {
+			if wt, wtErr := a.git.Worktree(ctx, projectDir); wtErr == nil {
+				worktree = wt
+			}
 		}
+		projectPath := firstNonEmpty(worktree, projectDir)
+		projectName = firstNonEmpty(RepoNameFromRemote(remoteURL), session.ProjectName, filepath.Base(projectPath))
 		if remoteURL != "" {
 			meta.Git.Remote = &remoteURL
 		}
 		if branch != "" {
 			meta.Git.Branch = &branch
 		}
-		meta.Git.Worktree = &worktree
+		if tracking != "" {
+			meta.Git.Tracking = &tracking
+		}
+		meta.Git.Worktree = &projectPath
 
-		projectHash, hostSlug, idErr := DeriveProjectIdentifiersWithGit(ctx, a.salt, a.git, remoteURL, projectDir)
+		projectHash, hostSlug, idErr := DeriveProjectIdentifiersWithGit(ctx, a.salt, a.git, remoteURL, projectPath)
 		if idErr != nil {
 			meta.Diagnostics.Warnings = append(meta.Diagnostics.Warnings, DiagnosticEntry{
 				ErrorType:   "derive_identity_error",
@@ -878,9 +980,9 @@ func (a *AntigravityCLIAdapter) ExtractMetadata(ctx context.Context, session Dis
 				Message:     fmt.Sprintf("failed to derive project identifiers: %v", idErr),
 				Remediation: "Check git remote URL or workspace path.",
 			})
-			meta.Project = ProjectInfo{FilePath: projectDir, Name: projectName}
+			meta.Project = ProjectInfo{FilePath: projectPath, Name: projectName}
 		} else {
-			meta.Project = ProjectInfo{Hash: projectHash, FilePath: projectDir, Name: projectName}
+			meta.Project = ProjectInfo{Hash: projectHash, FilePath: projectPath, Name: projectName}
 			meta.HostSlug = hostSlug
 		}
 	} else {
@@ -910,40 +1012,9 @@ func parseAntigravityCLITranscriptMetadata(data []byte, meta *UnifiedMetadata) e
 	if meta == nil {
 		return fmt.Errorf("antigravity-cli metadata: destination metadata is nil")
 	}
-	data = trimLeadingUTF8BOM(data)
-	scanner := newJSONLRecordScanner(data, defaults.MaxJSONLRecordBytes)
-	var minTs, maxTs int64
-
-	for scanner.Scan() {
-		lineNum := scanner.Line()
-		raw := bytes.TrimSpace(scanner.Bytes())
-		if len(raw) == 0 {
-			continue
-		}
-		if _, omitted := parseOmittedRecordSentinel(raw); omitted {
-			continue
-		}
-		var rec antigravityCLIRecord
-		if err := json.Unmarshal(raw, &rec); err != nil {
-			meta.Diagnostics.Warnings = append(meta.Diagnostics.Warnings, DiagnosticEntry{
-				ErrorType:   "parse_error",
-				Location:    fmt.Sprintf("line %d", lineNum),
-				Message:     fmt.Sprintf("failed to parse Antigravity CLI JSONL line %d: %v", lineNum, err),
-				Remediation: "Check JSON syntax on that line of the Antigravity CLI transcript.",
-			})
-			continue
-		}
-		if ts := parseIndexTimestamp(rec.CreatedAt); ts != nil {
-			if minTs == 0 || *ts < minTs {
-				minTs = *ts
-			}
-			if *ts > maxTs {
-				maxTs = *ts
-			}
-		}
-		kind, ok := parseAntigravityCLIRecordType(rec.Type)
+	res := scanAntigravityCLIJSONL(data, true, func(rec antigravityCLIRecord, kind antigravityCLIRecordType, ok bool) {
 		if !ok {
-			continue
+			return
 		}
 		switch kind {
 		case antigravityCLIRecordUserInput:
@@ -965,31 +1036,13 @@ func parseAntigravityCLITranscriptMetadata(data []byte, meta *UnifiedMetadata) e
 		case antigravityCLIRecordErrorMessage:
 			meta.Stats.TurnCount++
 		}
+	})
+	meta.Diagnostics.Warnings = append(meta.Diagnostics.Warnings, res.warnings...)
+	if res.minTs > 0 {
+		meta.Timestamp.Start = res.minTs
 	}
-
-	if err := scanner.Err(); err != nil {
-		meta.Diagnostics.Warnings = append(meta.Diagnostics.Warnings, DiagnosticEntry{
-			ErrorType:   "parse_error",
-			Location:    fmt.Sprintf("line %d", scanner.Line()),
-			Message:     fmt.Sprintf("failed to read Antigravity CLI JSONL line %d: %v", scanner.Line(), err),
-			Remediation: "Check for malformed or truncated JSONL records.",
-		})
-	}
-	if scanner.SawOversized() {
-		for _, skip := range scanner.Oversized() {
-			meta.Diagnostics.Warnings = append(meta.Diagnostics.Warnings, DiagnosticEntry{
-				ErrorType:   OversizedRecordDiagnosticType,
-				Location:    fmt.Sprintf("line %d", skip.Line),
-				Message:     fmt.Sprintf("skipped oversized Antigravity CLI JSONL record (%d bytes > %d-byte limit)", skip.Size, defaults.MaxJSONLRecordBytes),
-				Remediation: "Inspect the source line if full record capture is needed.",
-			})
-		}
-	}
-	if minTs > 0 {
-		meta.Timestamp.Start = minTs
-	}
-	if maxTs > 0 {
-		meta.Timestamp.End = maxTs
+	if res.maxTs > 0 {
+		meta.Timestamp.End = res.maxTs
 	}
 	return nil
 }
@@ -1122,39 +1175,53 @@ func containsResolvedPath(paths []ResolvedPath, target ResolvedPath) bool {
 	return false
 }
 
-func (a *AntigravityCLIAdapter) summariesReaderForRoot(ctx context.Context, cache map[string]*antigravitydb.Reader, root string) *antigravitydb.Reader {
+func antigravitySQLiteWarning(dbPath string, err error) DiagnosticEntry {
+	return DiagnosticEntry{
+		ErrorType:   "sqlite_read_warning",
+		Location:    dbPath,
+		Message:     fmt.Sprintf("failed reading optional summaries database: %v", err),
+		Remediation: "Transcript metadata was extracted; check file readability if workspace enrichment is needed.",
+	}
+}
+
+func (a *AntigravityCLIAdapter) summariesReaderForRoot(ctx context.Context, cache map[string]*antigravitydb.Reader, root string) (*antigravitydb.Reader, error) {
 	cleanRoot := filepath.Clean(root)
 	if reader, ok := cache[cleanRoot]; ok {
-		return reader
+		return reader, nil
 	}
 	dbPath := filepath.Join(cleanRoot, antigravityFileSummariesDB)
 	info, err := a.fs.Stat(dbPath)
 	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			a.diagnosePath(dbPath, err)
-		}
 		cache[cleanRoot] = nil
-		return nil
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
 	}
 	if info.IsDir() {
 		cache[cleanRoot] = nil
-		return nil
+		return nil, nil
 	}
-	// Ensure MemFS tests never read an accidental host path sharing the same name.
-	osInfo, osErr := os.Stat(dbPath)
-	if osErr != nil || osInfo.IsDir() || osInfo.Size() != info.Size() {
-		cache[cleanRoot] = nil
-		return nil
+	if a.openSummariesReader == nil {
+		hostFS, ok := a.fs.(HostFileSystem)
+		if !ok || !hostFS.IsHostFileSystem() {
+			cache[cleanRoot] = nil
+			return nil, nil
+		}
 	}
 
-	reader, err := antigravitydb.OpenReader(ctx, dbPath, antigravitySQLiteBusyTimeout)
+	var reader *antigravitydb.Reader
+	if a.openSummariesReader != nil {
+		reader, err = a.openSummariesReader(ctx, dbPath)
+	} else {
+		reader, err = antigravitydb.OpenReader(ctx, dbPath, antigravitySQLiteBusyTimeout)
+	}
 	if err != nil {
-		a.diagnosePath(dbPath, err)
 		cache[cleanRoot] = nil
-		return nil
+		return nil, err
 	}
 	cache[cleanRoot] = reader
-	return reader
+	return reader, nil
 }
 
 func closeAntigravityCLISummariesReaders(readers map[string]*antigravitydb.Reader) {

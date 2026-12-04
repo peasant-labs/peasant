@@ -2,6 +2,7 @@ requiredNames:
   - user-planner-generic-coalescing
   - user-input-full-content-vs-truncated
   - planner-noncached-tokens-and-cache-read
+  - planner-error-status
   - generic-running-then-error
   - generic-running-incomplete-at-eof
   - generic-duplicate-and-nonmonotonic-steps

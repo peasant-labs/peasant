@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
@@ -230,7 +229,7 @@ func (a *PiAdapter) DiscoverSessionAt(ctx context.Context, cfg SourceConfig, at 
 	if _, err := NewSessionID(string(at.ID)); err != nil {
 		return LocatedBuild{}, fmt.Errorf("ingest: PiAdapter.DiscoverSessionAt was given %q, which is not a session id; no Pi recording can hold a name no session can have; where: ingest.PiAdapter.DiscoverSessionAt in internal/ingest/pi.go; when: building a located source; impact: nothing was read and no member was built; fix: pass the id the store or the lookup resolved: %w", at.ID, err)
 	}
-	root, ok := piEnumeratedRoot(cfg, at.Path)
+	root, ok := enumeratedSourceRoot(cfg, at.Path)
 	if !ok {
 		return LocatedBuild{}, fmt.Errorf("ingest: the located Pi path %q lies outside every configured Pi source root; a located source must be attributed to the root the full walk would have found it under, or the member would carry a different OriginalRoot than discovery gives it; where: ingest.PiAdapter.DiscoverSessionAt in internal/ingest/pi.go; when: resolving the source root of the located path; impact: nothing was read and no member was built; fix: restore the recording under a configured Pi source path, or add the path's root to the configured source paths", at.Path)
 	}
@@ -243,27 +242,6 @@ func (a *PiAdapter) DiscoverSessionAt(ctx context.Context, cfg SourceConfig, at 
 	}
 	member := LocatedMember{ID: at.ID, Harness: HarnessPi, Source: &sessions[0]}
 	return LocatedBuild{Members: []LocatedMember{member}, Deferred: NoDeferredWrites{}}, nil
-}
-
-// piEnumeratedRoot returns the configured source root a located path hangs
-// from, so a located member carries the same OriginalRoot a full walk gives it.
-// A configured root may name one recording rather than a directory, which is why
-// equality counts as well as containment.
-func piEnumeratedRoot(cfg SourceConfig, path ResolvedPath) (ResolvedPath, bool) {
-	for _, configured := range cfg.Paths {
-		if configured == path {
-			return configured, true
-		}
-		rel, err := filepath.Rel(string(configured), string(path))
-		if err != nil || filepath.IsAbs(rel) {
-			continue
-		}
-		if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			continue
-		}
-		return configured, true
-	}
-	return "", false
 }
 
 // piLocatedSourceError is the error a located build returns for a recording it

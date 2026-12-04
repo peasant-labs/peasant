@@ -9,6 +9,11 @@ cases:
     wantEntryCount: 5
     wantRoles: [user, assistant, assistant, assistant, tool]
     wantTypes: [text, text, thinking, tool_use, tool_result]
+    wantDepths: [0, 0, 1, 1, 1]
+    wantParentIndices: [null, null, 1, 1, 1]
+    wantToolCallIDs: ["", "", "", "antigravity-call-1-0", "antigravity-call-1-0"]
+    wantToolKinds: ["", "", "", "read", ""]
+    wantToolInputsContain: ["", "", "", "/synthetic/app.go", ""]
     wantPreviews: ["Inspect files", "Let me view the file.", "Checking logs", "", "package main"]
     wantModelID: gemini-2.5-pro
     wantTokensIn: 120
@@ -41,6 +46,17 @@ cases:
     wantCacheRead: 18233
     wantConversationTurns: 1
 
+  - name: planner-error-status
+    fullContent: true
+    transcript: |
+      {"type":"PLANNER_RESPONSE","source":"MODEL","status":"ERROR","step_index":0,"created_at":"2026-01-02T03:04:00Z","model":"gemini-2.5-pro","content":"","error":"quota exceeded"}
+    wantEntryCount: 1
+    wantRoles: [assistant]
+    wantTypes: [text]
+    wantIsErrors: [true]
+    wantPreviews: ["quota exceeded"]
+    wantTurnsCount: 1
+
   - name: generic-running-then-error
     fullContent: true
     transcript: |
@@ -50,6 +66,11 @@ cases:
     wantEntryCount: 3
     wantRoles: [assistant, assistant, tool]
     wantTypes: [tool_use, tool_use, tool_result]
+    wantDepths: [0, 1, 1]
+    wantParentIndices: [null, 0, 0]
+    wantToolCallIDs: ["", "call-err-1", "call-err-1"]
+    wantToolKinds: ["", "execute", ""]
+    wantToolInputsContain: ["", "false", ""]
     wantIsErrors: [false, false, true]
     wantPreviews: ["", "", "exit status 1\ncommand failed"]
 
