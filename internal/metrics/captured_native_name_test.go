@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -30,14 +31,21 @@ const (
 	nativeNameCleared nativeNameArm = "cleared"
 	// nativeNameSanitized: a row records a name holding a real project path.
 	nativeNameSanitized nativeNameArm = "sanitized"
+	// nativeNameSanitizedFallback: a whitespace/blank non-Pi native name falls back to generated prose.
+	nativeNameSanitizedFallback nativeNameArm = "sanitized_fallback"
 )
 
 type capturedNativeNameCase struct {
-	Name          string        `yaml:"name"`
-	Arm           nativeNameArm `yaml:"arm"`
-	UserProse     string        `yaml:"userProse"`
-	NativeName    *string       `yaml:"nativeName"`
-	ExpectedTitle string        `yaml:"expectedTitle"`
+	Name              string         `yaml:"name"`
+	Harness           schema.Harness `yaml:"harness"`
+	Arm               nativeNameArm  `yaml:"arm"`
+	UserProse         string         `yaml:"userProse"`
+	NativeName        *string        `yaml:"nativeName"`
+	EntryPartType     string         `yaml:"entryPartType"`
+	EntryExtra        string         `yaml:"entryExtra"`
+	SecondaryPartType string         `yaml:"secondaryPartType"`
+	SecondaryExtra    string         `yaml:"secondaryExtra"`
+	ExpectedTitle     string         `yaml:"expectedTitle"`
 }
 
 func loadCapturedNativeNameCases(t *testing.T) []capturedNativeNameCase {
@@ -49,7 +57,13 @@ func loadCapturedNativeNameCases(t *testing.T) []capturedNativeNameCase {
 	if err := testutil.DecodeNamedFixtureYAML(capturedNativeNameYAML, &fixture); err != nil {
 		t.Fatal(err)
 	}
-	arms := map[nativeNameArm]bool{nativeNameAbsent: false, nativeNameApplied: false, nativeNameCleared: false, nativeNameSanitized: false}
+	arms := map[nativeNameArm]bool{
+		nativeNameAbsent:            false,
+		nativeNameApplied:           false,
+		nativeNameCleared:           false,
+		nativeNameSanitized:         false,
+		nativeNameSanitizedFallback: false,
+	}
 	for _, tc := range fixture.Cases {
 		if _, known := arms[tc.Arm]; !known {
 			t.Fatalf("fixture case %q names the unknown arm %q; add the arm to nativeNameArm and its assertion, or correct the fixture", tc.Name, tc.Arm)
@@ -106,10 +120,25 @@ func TestCapturedInputAppliesTheRecordedNativeSessionName(t *testing.T) {
 				t.Fatal("the production store no longer offers the stored-input path, so this test would silently measure the older list-entries path")
 			}
 			sid := mustSessionID(t, testutil.TestSessionUUID)
-			seedPiSession(t, t.Context(), db, sid)
-			entries := []schema.SessionEntry{piRow(t, sid, 0, ingest.RoleUser, tc.UserProse, nil)}
-			if tc.NativeName != nil {
-				entries = append(entries, piRow(t, sid, 1, ingest.RoleAssistant, "acknowledged", tc.NativeName))
+			harness := schema.HarnessPi
+			if tc.Harness != "" {
+				if !slices.Contains(schema.AllHarnesses, tc.Harness) {
+					t.Fatalf("unknown harness %q in fixture", tc.Harness)
+				}
+				harness = tc.Harness
+			}
+			seedSessionForHarness(t, t.Context(), db, sid, harness)
+			var entries []schema.SessionEntry
+			if harness == schema.HarnessPi {
+				entries = []schema.SessionEntry{piRow(t, sid, 0, ingest.RoleUser, tc.UserProse, nil)}
+				if tc.NativeName != nil {
+					entries = append(entries, piRow(t, sid, 1, ingest.RoleAssistant, "acknowledged", tc.NativeName))
+				}
+			} else {
+				entries = []schema.SessionEntry{harnessRow(sid, harness, 0, ingest.RoleUser, ingest.EntryTypeText, tc.UserProse, tc.EntryPartType, tc.EntryExtra)}
+				if tc.SecondaryExtra != "" {
+					entries = append(entries, harnessRow(sid, harness, 1, ingest.RoleSystem, ingest.EntryTypeSystem, "", tc.SecondaryPartType, tc.SecondaryExtra))
+				}
 			}
 			if err := db.IndexSessionEntries(t.Context(), sid, entries); err != nil {
 				t.Fatal(err)
@@ -135,9 +164,33 @@ func TestCapturedInputAppliesTheRecordedNativeSessionName(t *testing.T) {
 	}
 }
 
-// seedPiSession records one Pi session so the stored-input path can read its
+func harnessRow(sid ingest.SessionID, harness schema.Harness, index int, role schema.Role, entryType schema.EntryType, preview, partType, extra string) schema.SessionEntry {
+	entry := schema.SessionEntry{
+		SessionID:  sid,
+		Harness:    harness,
+		EntryIndex: index,
+		EntryType:  entryType,
+		Role:       role,
+		Depth:      0,
+	}
+	if preview != "" {
+		text := preview
+		entry.ContentPreview = &text
+	}
+	if partType != "" {
+		pt := partType
+		entry.PartType = &pt
+	}
+	if extra != "" {
+		ex := extra
+		entry.Extra = &ex
+	}
+	return entry
+}
+
+// seedSessionForHarness records one session so the stored-input path can read its
 // harness and project path, which are the title privacy policy's context.
-func seedPiSession(t *testing.T, ctx context.Context, s *store.Store, sid ingest.SessionID) {
+func seedSessionForHarness(t *testing.T, ctx context.Context, s *store.Store, sid ingest.SessionID, harness schema.Harness) {
 	t.Helper()
 	projectHash, err := ingest.NewProjectHash("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	if err != nil {
@@ -155,14 +208,14 @@ func seedPiSession(t *testing.T, ctx context.Context, s *store.Store, sid ingest
 		Metadata: &ingest.UnifiedMetadata{
 			SchemaVersion: ingest.CurrentSchemaVersion,
 			SessionID:     sid,
-			ModelHarness:  schema.HarnessPi,
+			ModelHarness:  harness,
 			HostSlug:      hostSlug,
 			Timestamp:     ingest.TimestampInfo{Start: 1000, End: 2000, Ingested: ptrInt64(3000)},
 			Source:        ingest.SourceInfo{FilePath: string(sourcePath), Format: ingest.SourceFormatJSONL},
 			Project:       ingest.ProjectInfo{Hash: projectHash, Name: "test-project", FilePath: seededProjectPath},
 			Stats:         ingest.StatsInfo{TurnCount: 2, ToolCallCount: 0},
 		},
-		Session: ingest.DiscoveredSession{SessionID: sid, Harness: schema.HarnessPi, SourceFormat: ingest.SourceFormatJSONL},
+		Session: ingest.DiscoveredSession{SessionID: sid, Harness: harness, SourceFormat: ingest.SourceFormatJSONL},
 	}
 	if err := s.InsertSessions(ctx, []ingest.StoreEntry{entry}); err != nil {
 		t.Fatal(err)

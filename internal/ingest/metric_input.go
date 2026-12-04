@@ -32,6 +32,9 @@ type MetricInput struct {
 	// session: a computation captured before an activation cannot save after it,
 	// because the captured generation no longer matches the stored one.
 	GenerationID string `json:"generationID,omitempty"`
+	// SessionNames carries session name candidates across custom, harness, and
+	// optional first-turn tiers collected from indexed entries and source metadata.
+	SessionNames *SessionNameCandidates `json:"sessionNames,omitempty"`
 }
 
 // RetainedMetricValues is the nullable subset shared by captured stats and metrics.

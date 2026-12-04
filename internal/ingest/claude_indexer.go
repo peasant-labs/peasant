@@ -525,16 +525,25 @@ func claudeLineEntry(sessionID SessionID, index int, raw []byte, fullContent boo
 	if len(content) == 0 {
 		content = line.Content
 	}
-	if fullContent && len(content) == 0 {
+	if len(content) == 0 {
 		switch line.Type {
 		case "summary":
 			if line.Summary != nil {
-				plainText = *line.Summary
+				if summaryText := strings.TrimSpace(*line.Summary); summaryText != "" {
+					if merged, mergeErr := mergeExtraStringField(entry.Extra, ClaudeSummaryExtraKey, summaryText); mergeErr == nil {
+						entry.Extra = merged
+					}
+				}
+				if fullContent {
+					plainText = *line.Summary
+				}
 			}
 		case "result":
-			plainText = rawMessagePreview(line.Result)
+			if fullContent {
+				plainText = rawMessagePreview(line.Result)
+			}
 		case "system":
-			if line.Subtype == "api_error" {
+			if fullContent && line.Subtype == "api_error" {
 				plainText = rawMessagePreview(line.Error)
 			}
 		}
@@ -645,10 +654,14 @@ func claudeLineEntry(sessionID SessionID, index int, raw []byte, fullContent boo
 			}
 		}
 		if canCheck {
-			for _, block := range contentBlocks {
-				if block.Type == "text" && block.Text != "" {
-					textToCheck = block.Text
-					break
+			if plainUserPrompt && preview.Len() > 0 {
+				textToCheck = preview.String()
+			} else {
+				for _, block := range contentBlocks {
+					if block.Type == "text" && block.Text != "" {
+						textToCheck = block.Text
+						break
+					}
 				}
 			}
 		}
@@ -718,7 +731,13 @@ func claudeLineEntry(sessionID SessionID, index int, raw []byte, fullContent boo
 		if fullContent {
 			p = preview.String()
 		} else {
-			p = truncateString(preview.String(), defaults.ContentPreviewLimit)
+			rawPreview := preview.String()
+			if entry.Role == RoleUser && plainUserPrompt && len(rawPreview) > defaults.ContentPreviewLimit {
+				if stripped := StripLeadingSystemReminders(rawPreview); stripped != "" {
+					rawPreview = stripped
+				}
+			}
+			p = truncateString(rawPreview, defaults.ContentPreviewLimit)
 		}
 		entry.ContentPreview = &p
 	}
@@ -1076,4 +1095,55 @@ func classifyToolKind(toolName string) schema.ToolCallKind {
 	default:
 		return schema.ToolCallKindOther
 	}
+}
+
+var _ IndexerSessionNamer = (*ClaudeIndexer)(nil)
+
+// ExtractIndexedSessionNames extracts Claude custom-title (CustomName, preserving
+// explicit "" clears) and ai-title / session_name / claude_summary (HarnessName)
+// from indexed Claude transcript entries.
+func (idx *ClaudeIndexer) ExtractIndexedSessionNames(entries []schema.SessionEntry) (SessionNameCandidates, error) {
+	var candidates SessionNameCandidates
+	var aiTitle *string
+	var extraSessionName *string
+	var summary *string
+
+	for _, entry := range entries {
+		if entry.Extra == nil || strings.TrimSpace(*entry.Extra) == "" {
+			continue
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal([]byte(*entry.Extra), &fields) != nil || fields == nil {
+			continue
+		}
+		if entry.PartType != nil {
+			switch *entry.PartType {
+			case "custom-title":
+				if value, ok := extractExtraStringField(fields, "customTitle", "title", "value"); ok {
+					v := value
+					candidates.CustomName = &v
+				}
+			case "ai-title":
+				if value, ok := extractExtraStringField(fields, "aiTitle", "title", "value"); ok && value != "" {
+					v := value
+					aiTitle = &v
+				}
+			}
+		}
+		if value, ok := extractExtraStringField(fields, ClaudeSummaryExtraKey); ok && value != "" {
+			v := value
+			summary = &v
+		}
+		if value, ok := extractExtraStringField(fields, SessionNameExtraKey); ok {
+			v := value
+			if v == "" {
+				candidates.CustomName = &v
+			} else {
+				extraSessionName = &v
+			}
+		}
+	}
+
+	candidates.HarnessName = coalesceSessionNamePtr(aiTitle, coalesceSessionNamePtr(extraSessionName, summary))
+	return candidates, nil
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/indexformat"
+	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
@@ -398,7 +399,7 @@ func deriveGenerationTitle(generation indexformat.Generation) string {
 		} else if entry.ToolOutput != nil && *entry.ToolOutput != "" {
 			text = *entry.ToolOutput
 		}
-		if title := firstTitleLine(text); title != "" {
+		if title := firstTitleLine(ingest.StripLeadingSystemReminders(text)); title != "" {
 			return title
 		}
 	}

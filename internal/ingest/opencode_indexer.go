@@ -1381,3 +1381,11 @@ func buildExtraJSON(msg *openCodeIndexMsg) *string {
 	s := string(b)
 	return &s
 }
+
+var _ IndexerSessionNamer = (*OpenCodeIndexer)(nil)
+
+// ExtractIndexedSessionNames extracts any recorded session_name extension on
+// indexed OpenCode entries.
+func (idx *OpenCodeIndexer) ExtractIndexedSessionNames(entries []schema.SessionEntry) (SessionNameCandidates, error) {
+	return ExtractHarnessSessionNameExtra(entries), nil
+}

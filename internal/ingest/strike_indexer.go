@@ -769,3 +769,11 @@ func strikeStopReason(raw string) (schema.StopReason, bool) {
 }
 
 func intPointer(value int) *int { return &value }
+
+var _ IndexerSessionNamer = (*StrikeIndexer)(nil)
+
+// ExtractIndexedSessionNames extracts any recorded session_name extension on
+// indexed Strike entries.
+func (idx *StrikeIndexer) ExtractIndexedSessionNames(entries []schema.SessionEntry) (SessionNameCandidates, error) {
+	return ExtractHarnessSessionNameExtra(entries), nil
+}

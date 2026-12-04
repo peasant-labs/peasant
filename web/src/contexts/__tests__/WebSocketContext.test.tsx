@@ -13,7 +13,7 @@ import { render, screen, act } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseStrictYAML, requireExactFields, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
-import { WebSocketProvider, useChannel, useConnectionState } from '@/contexts/WebSocketContext';
+import { parseServerMessagePreservingReadDetail, WebSocketProvider, useChannel, useConnectionState } from '@/contexts/WebSocketContext';
 import { ChannelTopic, AnnotationAxis, MessageType, subscribe as mkSub } from '@/types/messages';
 import type { ChannelName, SubscriptionMessage } from '@/types/messages';
 import { formatByteSize, frameByteLength, MAX_EVIDENCE_DETAIL, MAX_FRAME_BYTES } from '@/lib/faults';
@@ -829,5 +829,67 @@ describe('WebSocketContext store keying', () => {
 
     await act(async () => ws.simulateMessage({ type: MessageType.Connected, version: '0.15.0' }));
     expect(screen.getByRole('status', { name: labels.ServerVersion })).toHaveTextContent('0.15.0');
+  });
+
+  it('preserves SessionDetailReadPayload additions and childSessionCount on session_detail frames', () => {
+    const populatedRaw = JSON.stringify({
+      type: MessageType.SessionDetail,
+      data: {
+        id: '99d59925-36bc-424c-a789-8be54d9702ba',
+        harness: 'claude-code',
+        startTime: '2026-12-01T10:00:00Z',
+        endTime: '2026-12-01T10:05:00Z',
+        durationMins: 5,
+        totalTokens: 120,
+        tokensIn: 50,
+        tokensOut: 70,
+        turnCount: 1,
+        toolCallCount: 0,
+        turns: [],
+        title: 'Custom Renamed Auth Fix',
+        revision: 'rev-7',
+        adapterVersion: 31,
+        medians: { retryShare: 0.1, specQualityScore: 0.75, withinSessionReverts: 0 },
+        teammate: { team: 'review-crew', name: 'parser-reviewer', evidence: 'native_dynamic_workflow' },
+        relationshipNavigation: [],
+        childSessionCount: 2,
+      },
+    });
+
+    const parsed = parseServerMessagePreservingReadDetail(populatedRaw);
+    expect(parsed.data).toMatchObject({
+      title: 'Custom Renamed Auth Fix',
+      revision: 'rev-7',
+      adapterVersion: 31,
+      medians: { retryShare: 0.1, specQualityScore: 0.75, withinSessionReverts: 0 },
+      teammate: { team: 'review-crew', name: 'parser-reviewer', evidence: 'native_dynamic_workflow' },
+      relationshipNavigation: [],
+      childSessionCount: 2,
+    });
+
+    const minimalRaw = JSON.stringify({
+      type: MessageType.SessionDetail,
+      data: {
+        id: '99d59925-36bc-424c-a789-8be54d9702ba',
+        harness: 'claude-code',
+        startTime: '2026-12-01T10:00:00Z',
+        endTime: '2026-12-01T10:05:00Z',
+        durationMins: 5,
+        totalTokens: 120,
+        tokensIn: 50,
+        tokensOut: 70,
+        turnCount: 1,
+        toolCallCount: 0,
+        turns: [],
+        medians: null,
+      },
+    });
+
+    const minimalParsed = parseServerMessagePreservingReadDetail(minimalRaw);
+    const minimalData = minimalParsed.data as Record<string, unknown>;
+    expect(Object.hasOwn(minimalData, 'title')).toBe(false);
+    expect(Object.hasOwn(minimalData, 'childSessionCount')).toBe(false);
+    expect(Object.hasOwn(minimalData, 'medians')).toBe(true);
+    expect(minimalData.medians).toBeNull();
   });
 });
