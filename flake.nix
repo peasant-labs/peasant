@@ -55,7 +55,7 @@
       # imported packages.) TestFlakeVendorsTheWholeModuleGraph guards this.
       # Recompute when go.mod/go.sum changes: set this to nixpkgs.lib.fakeHash,
       # run `nix build`, copy the reported `got:` hash back here.
-      vendorHash = "sha256-KWJr42VTPq8Hlh6C1O/QI9GcALPueqW/w7n5Fg53+h0=";
+      vendorHash = "sha256-EcRkX0gBxOyrj3FEUOOxo1MsmAgcpAntcKWr/oO838c=";
 
       # Extra CLI tools available in the dev shell
       devTools = pkgs: with pkgs; [

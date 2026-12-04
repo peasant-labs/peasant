@@ -45,8 +45,8 @@ cases:
     registry: {add_content_capability: future_part_v1}
     error_contains: "content-model/future_part_v1 is declared but the ledger has no rows"
   - name: redaction-rule-bump-without-a-ledger-row
-    registry: {redaction_rules: 3.2.0}
-    error_contains: "redaction-rules chain ends at 3.1.1 but the registry declares 3.2.0"
+    registry: {redaction_rules: 3.3.0}
+    error_contains: "redaction-rules chain ends at 3.2.1 but the registry declares 3.3.0"
   - name: metadata-schema-bump-without-a-ledger-row
     registry: {metadata_schema: 13}
     error_contains: "metadata-schema chain ends at 12 but the registry declares 13"
