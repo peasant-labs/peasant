@@ -45,6 +45,9 @@ requiredNames:
   - strike-adapter-4
   - strike-indexer-18
   - strike-format-1
+  - antigravity-cli-adapter-1
+  - antigravity-cli-indexer-1
+  - antigravity-cli-format-1
   - metadata-schema-12
   - content-model-content-parts-v1
   - content-model-detailed-usage-v1

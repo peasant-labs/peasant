@@ -223,6 +223,7 @@ func TestHarvesterGuardCapture(t *testing.T) {
 	}
 	observe("strike_protocol", ingest.DiscoveredSession{SessionID: testutil.TestSessionUUID, Harness: ingest.HarnessStrike, SourcePath: "/synthetic/strike_protocol.jsonl", SourceFormat: ingest.SourceFormatJSONL}, filesystem)
 	guardPiCorpus(t, corpus, result.Versions, observe)
+	guardAntigravityCLICorpus(t, corpus, result.Versions, observe)
 
 	// Reuse the named completion cases, including old failure/new success and
 	// successful empty versus failed parses. Expectations are never digests.
@@ -758,6 +759,60 @@ func guardPiCorpus(t *testing.T, corpus string, registered map[string]versions, 
 		if !seen[name] {
 			t.Fatalf("required Pi native case missing: %s", name)
 		}
+	}
+}
+
+func guardAntigravityCLICorpus(t *testing.T, corpus string, registered map[string]versions, observe func(string, ingest.DiscoveredSession, ingest.FileSystem)) {
+	t.Helper()
+	if _, ok := registered["antigravity-cli"]; !ok {
+		return
+	}
+	path, ok := guardCorpusPath(corpus, "antigravity_cli_indexer.yaml")
+	if !ok {
+		path, ok = guardCorpusPath(os.Getenv("PEASANT_GUARD_FALLBACK_CORPUS"), "antigravity_cli_indexer.yaml")
+	}
+	if !ok {
+		t.Fatalf("registered Antigravity CLI requires native corpus antigravity_cli_indexer.yaml")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Cases []struct {
+			Name          string `yaml:"name"`
+			Transcript    string `yaml:"transcript"`
+			WantStrictErr bool   `yaml:"wantStrictErr"`
+			Oversized     bool   `yaml:"oversized"`
+			ContentOmit   bool   `yaml:"contentOmitted"`
+			UseNilFS      bool   `yaml:"useNilFS"`
+			UTF8BOM       bool   `yaml:"utf8BOM"`
+		} `yaml:"cases"`
+	}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	seen := make(map[string]bool)
+	for _, row := range doc.Cases {
+		if row.WantStrictErr || row.Oversized || row.ContentOmit || row.UseNilFS || row.Transcript == "" {
+			continue
+		}
+		guardName(t, seen, row.Name)
+		filesystem := testutil.NewMemFS()
+		source := row.Transcript
+		if row.UTF8BOM {
+			source = "\xef\xbb\xbf" + source
+		}
+		transcriptPath := "/synthetic/antigravity-cli/brain/" + string(testutil.TestSessionUUID) + "/.system_generated/logs/transcript_full.jsonl"
+		if err := filesystem.WriteFile(transcriptPath, []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+		observe("antigravity-cli/"+row.Name, ingest.DiscoveredSession{
+			SessionID:    testutil.TestSessionUUID,
+			Harness:      ingest.Harness("antigravity-cli"),
+			SourcePath:   ingest.ResolvedPath(transcriptPath),
+			SourceFormat: ingest.SourceFormatJSONL,
+		}, filesystem)
 	}
 }
 

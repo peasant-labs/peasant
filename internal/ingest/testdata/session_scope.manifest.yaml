@@ -103,6 +103,23 @@ notApplicable:
       tests; the store-side passes this runner asserts are shared, so its tree
       is not duplicated here.
 
+  - harnesses: [antigravity-cli]
+    kinds:
+      - control
+      - stored_unchanged
+      - stored_changed
+      - new_direct_lookup
+      - related_exclude
+      - project_changed
+      - stored_source_gone
+      - stored_child_source_gone
+      - derived_rebuild
+    reason: >-
+      Antigravity CLI's locator, subagent descriptor reads, and ProbeRow
+      ancestor probing are covered by antigravity_cli_session_locator.yaml;
+      the store-side passes this runner asserts are adapter-neutral, so its
+      tree is not duplicated here.
+
 # The closed pass inventory. Every scope-bearing store call the scoped
 # pipeline makes is named here; a store_scope pass that records nothing on a
 # scoped run fails, and a recorded operation absent from this list fails. The

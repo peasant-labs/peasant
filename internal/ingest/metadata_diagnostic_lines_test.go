@@ -111,6 +111,10 @@ func metadataDiagnosticLineExtract(t *testing.T, harness Harness, filtered []byt
 		if _, err := parseCodexTranscriptMetadata(t.Context(), filtered, meta); err != nil {
 			t.Fatalf("Codex metadata extraction refused the filtered artifact: %v", err)
 		}
+	case HarnessAntigravityCLI:
+		if err := parseAntigravityCLITranscriptMetadata(filtered, meta); err != nil {
+			t.Fatalf("Antigravity CLI metadata extraction refused the filtered artifact: %v", err)
+		}
 	default:
 		t.Fatalf("diagnostic line fixture names harness %q, which has no JSONL metadata extractor here", harness)
 	}

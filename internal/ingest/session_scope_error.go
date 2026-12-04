@@ -112,8 +112,15 @@ func (e *SessionScopeError) Error() string {
 	b.WriteString(labelBlock("when:", "before any session was swept, recorded, or indexed", false))
 	if e.anyNotFound() {
 		b.WriteString("  searched:\n")
-		for _, line := range e.searchedLines() {
-			fmt.Fprintf(&b, "    %-14s%s\n", line.name, line.text)
+		searched := e.searchedLines()
+		nameWidth := 14
+		for _, line := range searched {
+			if width := len(line.name) + 2; width > nameWidth {
+				nameWidth = width
+			}
+		}
+		for _, line := range searched {
+			fmt.Fprintf(&b, "    %-*s%s\n", nameWidth, line.name, line.text)
 		}
 	}
 	b.WriteString(labelBlock("impact:", blockImpactText, true))
