@@ -89,7 +89,7 @@ func TestImportEntryPointsStoreAProfile(t *testing.T) {
 			switch row.Entry {
 			case "harvest":
 				configPath := filepath.Join(root, "harvest-config.yaml")
-				body := fmt.Sprintf("version: 1\nsources:\n  claude-code:\n    enabled: true\n    paths:\n      - %s\n  opencode: {enabled: false}\n  cursor: {enabled: false}\n  codex: {enabled: false}\n  strike: {enabled: false}\n  pi: {enabled: false}\noutput:\n  basePath: %s\n", source, filepath.Join(root, "out"))
+				body := fmt.Sprintf("version: 1\nsources:\n  claude-code:\n    enabled: true\n    paths:\n      - %s\n  opencode: {enabled: false}\n  cursor: {enabled: false}\n  codex: {enabled: false}\n  strike: {enabled: false}\n  pi: {enabled: false}\n  antigravity-cli: {enabled: false}\noutput:\n  basePath: %s\n", source, filepath.Join(root, "out"))
 				if err := os.WriteFile(configPath, []byte(body), 0o600); err != nil {
 					t.Fatal(err)
 				}

@@ -522,7 +522,7 @@ func newOpenWorld(t *testing.T, tc openOutputCase) *openWorld {
 		t.Fatalf("unknown config %q", tc.Config)
 	}
 	config := "version: 1\nsources:\n  claude-code:\n    enabled: true\n    paths: " + paths + "\n" +
-		"  opencode: {enabled: false}\n  cursor: {enabled: false}\n  codex: {enabled: false}\n  strike: {enabled: false}\n  pi: {enabled: false}\n" +
+		"  opencode: {enabled: false}\n  cursor: {enabled: false}\n  codex: {enabled: false}\n  strike: {enabled: false}\n  pi: {enabled: false}\n  antigravity-cli: {enabled: false}\n" +
 		"output:\n  basePath: " + w.outputDir() + "\n" + redaction
 	w.configPath = writeCfg(t, filepath.Join(w.root, "config"), "config.yaml", config)
 

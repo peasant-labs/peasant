@@ -32,7 +32,7 @@ func TestHarvestReportsSessionsExcludedBySelection(t *testing.T) {
 	}
 	// The selection kickstart saves on a machine with no projects yet.
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
-	cfg := fmt.Sprintf("version: 1\nsources:\n  claude-code:\n    enabled: true\n    paths:\n      - %s\n  opencode: {enabled: false}\n  cursor: {enabled: false}\n  codex: {enabled: false}\n  strike: {enabled: false}\n  pi: {enabled: false}\noutput:\n  basePath: %s\nselection:\n  mode: selected\n", src, filepath.Join(dir, "out"))
+	cfg := fmt.Sprintf("version: 1\nsources:\n  claude-code:\n    enabled: true\n    paths:\n      - %s\n  opencode: {enabled: false}\n  cursor: {enabled: false}\n  codex: {enabled: false}\n  strike: {enabled: false}\n  pi: {enabled: false}\n  antigravity-cli: {enabled: false}\noutput:\n  basePath: %s\nselection:\n  mode: selected\n", src, filepath.Join(dir, "out"))
 	if err := os.WriteFile(configPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestHarvestExcludedBySelectionAcrossRulesAndReaders(t *testing.T) {
 	write(filepath.Join(proj, unlisted, "subagents", "agent-a1b2c3d.jsonl"), unlisted, `"isSidechain":true,"agentId":"a1b2c3d",`)
 
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
-	cfg := fmt.Sprintf("version: 1\nsources:\n  claude-code:\n    enabled: true\n    paths:\n      - %s\n  opencode: {enabled: false}\n  cursor: {enabled: false}\n  codex: {enabled: false}\n  strike: {enabled: false}\n  pi: {enabled: false}\noutput:\n  basePath: %s\n"+
+	cfg := fmt.Sprintf("version: 1\nsources:\n  claude-code:\n    enabled: true\n    paths:\n      - %s\n  opencode: {enabled: false}\n  cursor: {enabled: false}\n  codex: {enabled: false}\n  strike: {enabled: false}\n  pi: {enabled: false}\n  antigravity-cli: {enabled: false}\noutput:\n  basePath: %s\n"+
 		"selection:\n  mode: selected\n  harnesses:\n    claude-code:\n      sessions: [%s, %s]\n      exclusions:\n        sessions: [%s]\n",
 		src, filepath.Join(dir, "out"), kept, denied, denied)
 	if err := os.WriteFile(configPath, []byte(cfg), 0o600); err != nil {
