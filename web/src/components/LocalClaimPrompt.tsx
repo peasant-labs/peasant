@@ -36,7 +36,9 @@ type Pending = (typeof Pending)[keyof typeof Pending];
  * The card renders in the shell's notice area at the top of the page column
  * and writes its measured height to --app-notice-height while it shows (the
  * mechanism the local offline notice uses), so the shell's full-height pages
- * budget for it and the app stays within its viewport.
+ * budget for it and the app stays within its viewport. On a phone the card
+ * would alone eat half the viewport, so it scrolls within a capped share of
+ * it (its actions pin to its edge) and the budget under it stays usable.
  */
 export function LocalClaimPrompt() {
   const { status: readStatus } = useLocalOwnerStatus();
@@ -98,7 +100,7 @@ export function LocalClaimPrompt() {
   const unclaimedAnnotations = status.ownership.annotations.unclaimed;
 
   return (
-    <div role="status" data-testid={LOCAL_CLAIM_PROMPT_TESTID} ref={ref}>
+    <div role="status" data-testid={LOCAL_CLAIM_PROMPT_TESTID} className="local-claim-card" ref={ref}>
       <FeedbackPanel title="claim your local sessions and annotations?">
         {unclaimedSummary(unclaimedSessions, unclaimedAnnotations)} Your peasant online account is signed in on this
         computer; claiming records that what this computer recorded is yours.
