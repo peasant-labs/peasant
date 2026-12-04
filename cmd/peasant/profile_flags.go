@@ -232,13 +232,16 @@ func openProfileTraceFile(command, nothingDone, path string) (*profileTraceFile,
 // successful nor a successful push as failed. The summary goes to w (stderr),
 // so --json and --quiet stdout stay exactly what they are without profiling.
 func writePushProfile(w io.Writer, collector *perf.Collector, outputPath, tracePath string, run perf.ProfileRun, showSummary bool) {
-	writeCommandProfile(w, collector, outputPath, tracePath, run, showSummary, "village push", "push")
+	writeCommandProfile(w, collector, outputPath, tracePath, run, showSummary, "village push", "push", "")
 }
 
 // writePullProfile is the pull twin of writePushProfile: same document, same
-// file convention, pull's own producer command and subject.
+// file convention, pull's own producer command and subject. Its summary carries
+// the INSTALL-inclusiveness note (the pull INSTALL span wraps RECOVER and
+// DB-TX), which push's summary must not.
 func writePullProfile(w io.Writer, collector *perf.Collector, outputPath, tracePath string, run perf.ProfileRun, showSummary bool) {
-	writeCommandProfile(w, collector, outputPath, tracePath, run, showSummary, "village pull", "pull")
+	writeCommandProfile(w, collector, outputPath, tracePath, run, showSummary, "village pull", "pull",
+		"note: INSTALL is inclusive of its nested RECOVER and DB-TX stages; do not add their shares")
 }
 
 // isProfileRunStage reports whether a profile bottleneck stage is a
@@ -249,8 +252,9 @@ func isProfileRunStage(stage perf.StageID) bool {
 }
 
 // writeCommandProfile is the shared body of writePushProfile/writePullProfile;
-// subject is the short noun ("push" / "pull") used in the warnings.
-func writeCommandProfile(w io.Writer, collector *perf.Collector, outputPath, tracePath string, run perf.ProfileRun, showSummary bool, command, subject string) {
+// subject is the short noun ("push" / "pull") used in the warnings, and
+// summaryNote (empty for push) is printed after the summary when showSummary.
+func writeCommandProfile(w io.Writer, collector *perf.Collector, outputPath, tracePath string, run perf.ProfileRun, showSummary bool, command, subject, summaryNote string) {
 	traceRef := ""
 	if strings.TrimSpace(tracePath) != "" {
 		// Even a basename can contain private project history. Keep an opaque
@@ -270,11 +274,8 @@ func writeCommandProfile(w io.Writer, collector *perf.Collector, outputPath, tra
 	}
 	if showSummary {
 		printProfileSummary(w, outputPath, doc)
-		if subject == "pull" {
-			// The pull INSTALL span wraps its RECOVER and DB-TX child spans,
-			// so its total is inclusive of them: stage shares must not be
-			// added across the boundary (pull/push share comparisons too).
-			fmt.Fprintln(w, "note: INSTALL is inclusive of its nested RECOVER and DB-TX stages; do not add their shares")
+		if summaryNote != "" {
+			fmt.Fprintln(w, summaryNote)
 		}
 		if traceRef != "" {
 			fmt.Fprintf(w, "profile trace written to %s\n", tracePath)

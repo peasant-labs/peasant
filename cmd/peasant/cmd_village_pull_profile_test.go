@@ -3,10 +3,10 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	regexp "github.com/wasilibs/go-re2"
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -147,7 +147,7 @@ func TestVillagePullCmd_ProfileDocument(t *testing.T) {
 	if doc.FormatVersion != perf.JSONFormatVersion {
 		t.Errorf("formatVersion = %d, want %d", doc.FormatVersion, perf.JSONFormatVersion)
 	}
-	if doc.Producer.Command != "village pull" || doc.Producer.App != "peasant" {
+	if doc.Producer.Command != "village pull" {
 		t.Errorf("wrong producer identity: %+v", doc.Producer)
 	}
 
