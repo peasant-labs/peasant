@@ -14,8 +14,10 @@ requiredNames:
   - malformed-claude-preserves-last-good
   - completed-empty-claude
   - completed-empty-codex
+  - completed-empty-antigravity-cli
   - mixed-malformed-claude-preserves-last-good
   - mixed-malformed-codex-preserves-last-good
+  - mixed-malformed-antigravity-cli-preserves-last-good
   - mixed-malformed-pi-preserves-last-good
   - missing-opencode-tree-preserves-last-good
   - parse-error-preserves-last-good
@@ -113,6 +115,7 @@ cases:
   - {name: malformed-claude-preserves-last-good, declaredFormat: 1, payload: empty, realIndexer: true, harness: claude-code, transcript: "malformed json", wantLogError: 'at source record 1: malformed JSON'}
   - {name: completed-empty-claude, declaredFormat: 1, payload: empty, realIndexer: true, harness: claude-code, emptyTranscript: true, wantIndexed: true}
   - {name: completed-empty-codex, declaredFormat: 1, payload: empty, realIndexer: true, harness: codex, emptyTranscript: true, wantIndexed: true}
+  - {name: completed-empty-antigravity-cli, declaredFormat: 1, payload: empty, realIndexer: true, harness: antigravity-cli, emptyTranscript: true, wantIndexed: true}
   - name: mixed-malformed-claude-preserves-last-good
     declaredFormat: 1
     payload: v1
@@ -133,6 +136,16 @@ cases:
       {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"new content that must not replace old data"}]}}
       malformed
     wantLogError: 'at source record 2: malformed JSON'
+  - name: mixed-malformed-antigravity-cli-preserves-last-good
+    declaredFormat: 1
+    payload: v1
+    realIndexer: true
+    harness: antigravity-cli
+    healthyTranscript: '{"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","step_index":0,"content":"healthy session"}'
+    transcript: |
+      {"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","step_index":0,"content":"new content that must not replace old data"}
+      malformed
+    wantLogError: "at source record 2: invalid character 'm' looking for beginning of value"
   - {name: missing-opencode-tree-preserves-last-good, declaredFormat: 1, payload: empty, realIndexer: true, harness: opencode, transcript: "{}", sourceRoot: /synthetic/missing-opencode, wantLogError: read message directory}
   - {name: parse-error-preserves-last-good, declaredFormat: 1, payload: parse-error, wantLogError: synthetic parser failure}
   - {name: absent-versioned-result-refused, declaredFormat: 1, versioned: true, payload: absent, wantLogError: no concrete result}

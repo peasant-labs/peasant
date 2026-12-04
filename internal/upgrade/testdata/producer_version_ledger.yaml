@@ -538,6 +538,42 @@
   fallback: reindex-stored
   reason: indexer_behind
   lane: stored-index
+- id: antigravity-cli-adapter-1
+  harness: antigravity-cli
+  kind: metadata-adapter
+  from: 0
+  to: 1
+  change_scope: metadata-only
+  input: native-source
+  output_proof: [content-hash, metadata-context-digest]
+  precheck: adapter-context-equivalence
+  fallback: parse
+  reason: adapter_behind_native_only
+  lane: native
+- id: antigravity-cli-indexer-1
+  harness: antigravity-cli
+  kind: transcript-indexer
+  from: 0
+  to: 1
+  change_scope: index-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
+- id: antigravity-cli-format-1
+  harness: antigravity-cli
+  kind: index-format
+  from: 0
+  to: 1
+  change_scope: index-representation
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
 
 - id: metadata-schema-12
   kind: metadata-schema

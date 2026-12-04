@@ -155,14 +155,16 @@ var AllEntryTypes = schema.AllEntryTypes
 type Harness = schema.Harness
 
 const (
-	HarnessClaudeCode  = schema.HarnessClaudeCode
-	HarnessGeminiCLI   = schema.HarnessGeminiCLI
-	HarnessCodex       = schema.HarnessCodex
-	HarnessOpenCode    = schema.HarnessOpenCode
-	HarnessCursor      = schema.HarnessCursor
-	HarnessAntigravity = schema.HarnessAntigravity
-	HarnessStrike      = schema.HarnessStrike
-	HarnessPi          = schema.HarnessPi
+	HarnessClaudeCode     = schema.HarnessClaudeCode
+	HarnessGeminiCLI      = schema.HarnessGeminiCLI
+	HarnessCodex          = schema.HarnessCodex
+	HarnessOpenCode       = schema.HarnessOpenCode
+	HarnessCursor         = schema.HarnessCursor
+	HarnessAntigravity    = schema.HarnessAntigravity
+	HarnessAntigravityCLI = schema.HarnessAntigravityCLI
+	HarnessAntigravityIDE = schema.HarnessAntigravityIDE
+	HarnessStrike         = schema.HarnessStrike
+	HarnessPi             = schema.HarnessPi
 )
 
 // AllHarnesses is the canonical list of harnesses peasant supports for ingestion.

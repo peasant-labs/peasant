@@ -493,6 +493,9 @@ var DefaultAdapterRegistry = map[Harness]AdapterFactory{
 	HarnessStrike: func(fs FileSystem, git GitResolver, s salt.Salt) SourceAdapter {
 		return NewStrikeAdapter(fs, git, s)
 	},
+	HarnessAntigravityCLI: func(fs FileSystem, git GitResolver, s salt.Salt) SourceAdapter {
+		return NewAntigravityCLIAdapter(fs, git, s)
+	},
 }
 
 // HarvestableHarnesses returns the harnesses this build can harvest: the keys

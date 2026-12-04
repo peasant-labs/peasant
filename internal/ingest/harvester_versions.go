@@ -17,12 +17,13 @@ type HarvesterVersions struct {
 // Indexer revision 15 preserves the former global parser baseline. Index format
 // 1 is the relational representation, not that parser revision.
 var HarvesterVersionRegistry = map[Harness]HarvesterVersions{
-	HarnessPi:         {AdapterVersion: 4, IndexerVersion: 18, IndexVersion: 1},
-	HarnessClaudeCode: {AdapterVersion: 6, IndexerVersion: 30, IndexVersion: 1},
-	HarnessOpenCode:   {AdapterVersion: 6, IndexerVersion: 21, IndexVersion: 1},
-	HarnessCodex:      {AdapterVersion: 4, IndexerVersion: 23, IndexVersion: 1},
-	HarnessCursor:     {AdapterVersion: 2, IndexerVersion: 19, IndexVersion: 1},
-	HarnessStrike:     {AdapterVersion: 4, IndexerVersion: 18, IndexVersion: 1},
+	HarnessPi:             {AdapterVersion: 4, IndexerVersion: 18, IndexVersion: 1},
+	HarnessClaudeCode:     {AdapterVersion: 6, IndexerVersion: 30, IndexVersion: 1},
+	HarnessOpenCode:       {AdapterVersion: 6, IndexerVersion: 21, IndexVersion: 1},
+	HarnessCodex:          {AdapterVersion: 4, IndexerVersion: 23, IndexVersion: 1},
+	HarnessCursor:         {AdapterVersion: 2, IndexerVersion: 19, IndexVersion: 1},
+	HarnessStrike:         {AdapterVersion: 4, IndexerVersion: 18, IndexVersion: 1},
+	HarnessAntigravityCLI: {AdapterVersion: 1, IndexerVersion: 1, IndexVersion: 1},
 }
 
 // GenerationRepairTargets declares the adapter, indexer and format

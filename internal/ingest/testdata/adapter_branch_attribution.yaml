@@ -30,6 +30,10 @@ requiredNames:
   - pi-detached-checkout-is-no-branch
   - claude-no-project-directory-asks-git-nothing
   - claude-transcript-folder-that-decodes-is-the-project-directory
+  - antigravity-cli-recorded-branch-wins-over-checkout
+  - antigravity-cli-checkout-answers-when-nothing-recorded
+  - antigravity-cli-detached-checkout-is-no-branch
+  - antigravity-cli-no-workspace-asks-git-nothing
 cases:
   - name: claude-recorded-branch-wins-over-checkout
     harness: claude-code
@@ -164,3 +168,31 @@ cases:
     wantBranch: main
     wantCheckoutCalls: 1
     wantGitDirs: [/home/test/project]
+  - name: antigravity-cli-recorded-branch-wins-over-checkout
+    harness: antigravity-cli
+    declared: recording-or-checkout
+    recordedBranch: feature/recorded
+    checkout: main
+    wantBranch: feature/recorded
+    wantCheckoutCalls: 0
+  - name: antigravity-cli-checkout-answers-when-nothing-recorded
+    harness: antigravity-cli
+    declared: recording-or-checkout
+    checkout: main
+    wantBranch: main
+    wantCheckoutCalls: 1
+    wantGitDirs: [/home/test/project]
+  - name: antigravity-cli-detached-checkout-is-no-branch
+    harness: antigravity-cli
+    declared: recording-or-checkout
+    checkout: HEAD
+    wantBranch: ""
+    wantCheckoutCalls: 1
+  - name: antigravity-cli-no-workspace-asks-git-nothing
+    harness: antigravity-cli
+    declared: recording-or-checkout
+    noCWD: true
+    checkout: main
+    wantBranch: ""
+    wantCheckoutCalls: 0
+    wantGitCalls: 0

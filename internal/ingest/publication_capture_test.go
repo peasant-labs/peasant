@@ -83,7 +83,8 @@ func loadPublicationCaptureCases(t *testing.T) []publicationCaptureCase {
 	required := map[string]bool{
 		"claude_literal_cwd_and_tracked_identity_repair": true, "claude_source_absent": true,
 		"codex_literal_cwd": true, "codex_directory_fallback_not_exact": true,
-		"cursor_workspace_not_exact": true, "strike_worktree_not_exact": true,
+		"cursor_workspace_not_exact": true, "antigravity_cli_workspace_not_exact": true,
+		"strike_worktree_not_exact": true,
 		"opencode_json_literal_cwd": true, "opencode_legacy_sqlite_capture": true,
 		"opencode_current_sqlite_capture": true, "missing_source_stays_unrecovered": true,
 		"mismatched_internal_identity_refuses": true, "codex_mismatched_internal_identity_refuses": true,
@@ -166,6 +167,9 @@ func TestPublicationCaptureNormalIngestRecovery(t *testing.T) {
 				}
 				root = filepath.Dir(source.Path)
 				environment["OPENCODE_DB"] = source.Path
+			}
+			if c.Harness == ingest.HarnessAntigravityCLI.String() && c.Provenance == string(ingest.CWDSourceWorkspace) {
+				seedAntigravityCLISummaryDB(t, root, c.ID, `["file:///synthetic/workspace"]`)
 			}
 			harness := ingest.Harness(c.Harness)
 			id, err := ingest.NewSessionID(c.ID)
@@ -704,6 +708,8 @@ func publicationAdapterFactory(t *testing.T, harness ingest.Harness, environment
 			return ingest.NewCursorAdapter(fs, git, s)
 		case ingest.HarnessStrike:
 			return ingest.NewStrikeAdapter(fs, git, s)
+		case ingest.HarnessAntigravityCLI:
+			return ingest.NewAntigravityCLIAdapter(fs, git, s)
 		case ingest.HarnessOpenCode:
 			adapter, err := ingest.NewOpenCodeAdapterWithCandidateProbe(fs, git, s, "latest", environment, fs.(ingest.OpenCodeCandidateFileSystem), ingest.OpenOpenCodeSQLiteSource, ingest.DefaultOpenCodeSQLiteSourceOptions())
 			if err != nil {
@@ -728,10 +734,31 @@ func publicationIndexer(t *testing.T, harness ingest.Harness, fs ingest.FileSyst
 		return ingest.NewCursorIndexer(fs)
 	case ingest.HarnessStrike:
 		return ingest.NewStrikeIndexer(fs)
+	case ingest.HarnessAntigravityCLI:
+		return ingest.NewAntigravityCLIIndexer(fs)
 	case ingest.HarnessOpenCode:
 		return ingest.NewOpenCodeIndexer(fs)
 	default:
 		t.Fatalf("unsupported harness %s", harness)
 		return nil
+	}
+}
+
+func seedAntigravityCLISummaryDB(t *testing.T, root, sessionID, workspaceURIs string) {
+	t.Helper()
+	conn, err := sqlite.OpenConn(filepath.Join(root, "conversation_summaries.db"), sqlite.OpenReadWrite|sqlite.OpenCreate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	err = sqlitex.ExecuteTransient(conn, `CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, workspace_uris text NOT NULL, last_modified_time text NOT NULL DEFAULT '')`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = sqlitex.ExecuteTransient(conn, `INSERT INTO conversation_summaries (conversation_id, workspace_uris, last_modified_time) VALUES (?, ?, '2024-01-02 03:12:02.000000000+00:00')`, &sqlitex.ExecOptions{
+		Args: []any{sessionID, workspaceURIs},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
