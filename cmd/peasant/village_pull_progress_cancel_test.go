@@ -135,7 +135,7 @@ func testVillagePullCollectiveCancelPaintsWhileInFlight(t *testing.T) {
 
 	runErr := make(chan error, 1)
 	go func() {
-		runErr <- runVillageTranscriptsPullCollectives(cmd, db, client, stub,
+		runErr <- runVillageTranscriptsPullCollectives(ctx, cmd, db, client, stub,
 			[]string{pullCollectiveAName}, collectivePullFlags{})
 	}()
 

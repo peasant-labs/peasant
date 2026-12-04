@@ -423,6 +423,13 @@ func (c *VillageClient) UploadAnnotations(
 // GetSchemaVersion queries the village for the current annotation schema version
 // and returns the response. A non-2xx status code causes an error.
 func (c *VillageClient) GetSchemaVersion(ctx context.Context) (*schema.SchemaVersionResponse, int, error) {
+	return c.getSchemaVersion(ctx, operationNegotiate)
+}
+
+// getSchemaVersion is GetSchemaVersion with the profiled operation named by the
+// caller, so the pull preflight can record under the pull negotiate stage while
+// the push preflight keeps its own.
+func (c *VillageClient) getSchemaVersion(ctx context.Context, operation clientOperation) (*schema.SchemaVersionResponse, int, error) {
 	endpoint := c.baseURL + schemaVersionEndpoint
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -430,7 +437,7 @@ func (c *VillageClient) GetSchemaVersion(ctx context.Context) (*schema.SchemaVer
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
 
-	resp, err := c.do(httpReq, operationNegotiate)
+	resp, err := c.do(httpReq, operation)
 	if err != nil {
 		return nil, 0, fmt.Errorf("execute request: %w", err)
 	}
@@ -445,7 +452,7 @@ func (c *VillageClient) GetSchemaVersion(ctx context.Context) (*schema.SchemaVer
 
 	var result schema.SchemaVersionResponse
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		profileResponseFailure(ctx, operationNegotiate)
+		profileResponseFailure(ctx, operation)
 		return nil, statusCode, fmt.Errorf("decode schema version response: %w", err)
 	}
 
