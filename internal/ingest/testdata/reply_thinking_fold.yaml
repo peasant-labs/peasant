@@ -18,3 +18,4 @@ cases:
   - {name: codex-keeps-reply-thinking-hidden, harness: codex, turns: ["0:0:text"]}
   - {name: cursor-keeps-reply-thinking-hidden, harness: cursor, turns: ["0:0:text"]}
   - {name: strike-keeps-reply-thinking-hidden, harness: strike, turns: ["0:0:text"]}
+  - {name: antigravity-cli-serves-reply-thinking, harness: antigravity-cli, turns: ["0:0:text", "1:1:thinking"]}

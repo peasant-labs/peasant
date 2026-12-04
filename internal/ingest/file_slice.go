@@ -337,9 +337,13 @@ func (idx *CodexIndexer) RecordsAreLines() bool { return true }
 // RecordsAreLines declares the Strike record stream line-oriented.
 func (i *StrikeIndexer) RecordsAreLines() bool { return true }
 
+// RecordsAreLines declares the Antigravity CLI record stream line-oriented.
+func (i *AntigravityCLIIndexer) RecordsAreLines() bool { return true }
+
 var (
 	_ LineOrientedTranscriptIndexer = (*ClaudeIndexer)(nil)
 	_ LineOrientedTranscriptIndexer = (*CursorIndexer)(nil)
 	_ LineOrientedTranscriptIndexer = (*CodexIndexer)(nil)
 	_ LineOrientedTranscriptIndexer = (*StrikeIndexer)(nil)
+	_ LineOrientedTranscriptIndexer = (*AntigravityCLIIndexer)(nil)
 )

@@ -1,0 +1,17 @@
+requiredNames:
+  - user-planner-generic-coalescing
+  - user-input-full-content-vs-truncated
+  - planner-noncached-tokens-and-cache-read
+  - planner-error-status
+  - generic-running-then-error
+  - generic-running-incomplete-at-eof
+  - generic-duplicate-and-nonmonotonic-steps
+  - orphan-generic-isolated-to-system
+  - checkpoint-ignored-control
+  - error-message-and-system-message
+  - utf8-bom-stripped
+  - nil-fs-bytes-entrypoints
+  - strict-rejects-malformed-known-content
+  - strict-rejects-content-omitted
+  - unknown-record-retained-and-partial
+  - over-limit-omitted-tolerant-refused-strict

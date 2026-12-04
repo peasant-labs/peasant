@@ -38,6 +38,11 @@ cases:
     token: pi
     want: listed
     mutation: the help is hardcoded to a list that predates the pi adapter
+  - name: sessions-list-help-lists-antigravity-cli
+    surface: sessions-list-harness
+    token: antigravity-cli
+    want: listed
+    mutation: the help is hardcoded to a list that predates the antigravity-cli adapter
   - name: sessions-list-help-omits-archived-gemini-cli
     surface: sessions-list-harness
     token: gemini-cli
@@ -58,6 +63,11 @@ cases:
     token: pi
     want: listed
     mutation: the help is hardcoded to a list that predates the pi adapter
+  - name: sessions-search-help-lists-antigravity-cli
+    surface: sessions-search-harness
+    token: antigravity-cli
+    want: listed
+    mutation: the help is hardcoded to a list that predates the antigravity-cli adapter
   - name: sessions-search-help-omits-archived-gemini-cli
     surface: sessions-search-harness
     token: gemini-cli

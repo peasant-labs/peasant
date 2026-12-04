@@ -1054,3 +1054,26 @@ func (l *scopeLocator) processedSources(report ScopeReport) []DiscoveredSession 
 func sortSessionIDs(ids []SessionID) {
 	slices.SortFunc(ids, func(a, b SessionID) int { return strings.Compare(string(a), string(b)) })
 }
+
+// enumeratedSourceRoot returns the configured source root that holds path,
+// preferring the deepest one. A path can be inside more than one configured
+// root — for example, a harness home and its sessions tree — and the deepest
+// containing root is the one the full walk attributes it to.
+func enumeratedSourceRoot(cfg SourceConfig, path ResolvedPath) (ResolvedPath, bool) {
+	var best ResolvedPath
+	found := false
+	for _, root := range cfg.Paths {
+		rel, err := filepath.Rel(string(root), string(path))
+		if err != nil || filepath.IsAbs(rel) {
+			continue
+		}
+		if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		if !found || len(root) > len(best) {
+			best = root
+			found = true
+		}
+	}
+	return best, found
+}

@@ -98,6 +98,8 @@ func prepareUnknownJSONL(harness Harness, raw []byte, line int, traversal *unkno
 	case HarnessStrike:
 		_, known := knownStrikeEventKind(kind)
 		unknown = kind != "" && !known
+	case HarnessAntigravityCLI:
+		unknown = kind != "" && !isKnownAntigravityCLIRecordKind(kind)
 	}
 	if unknown {
 		record, err := NewRetainedUnknown(harness, namespace, kind, UnknownSourcePosition{Line: line, Public: public}, raw)

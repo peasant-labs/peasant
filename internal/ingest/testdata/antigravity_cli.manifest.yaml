@@ -1,0 +1,13 @@
+requiredNames:
+  - transcript_full_preferred_over_transcript
+  - transcript_fallback_when_full_absent
+  - ignores_tempmedia_non_uuid_and_logless_dirs
+  - absent_summaries_db_tolerated
+  - minimal_schema_summaries_db_tolerated
+  - db_without_summaries_table_tolerated
+  - local_file_uri_accepted_remote_skipped
+  - remote_uri_only_leaves_cwd_empty
+  - user_input_title_via_redact_over_annotation
+  - annotation_pbtxt_fallback_title_when_no_usable_user_turn
+  - subagent_descriptor_and_self_link_ignored
+  - metadata_stats_non_cached_tokens_and_warnings

@@ -663,3 +663,26 @@ harnesses:
         kinds:
           - {<<: *result, kind: text}
           - {kind: file, status: represented, preview: no, payload: structured tool output URI/MIME}
+  antigravity-cli:
+    adapter_version: 1
+    indexer_version: 1
+    index_version: 1
+    fallback: &fallback
+      status: retained-unknown
+      preview: no
+      payload: complete raw JSON and source coordinates in retainedUnknown
+      reason: Retain uninterpreted evidence and mark partial interpretation.
+      source: internal/ingest/retained_unknown.go NewRetainedUnknown
+    inventories:
+      - context: retained-format-1
+        namespace: record
+        sources:
+          - {file: antigravity_cli_vocabulary.go, symbol: antigravityCLIStrictRecordKinds}
+          - {file: antigravity_cli_indexer.go, symbol: antigravityCLIParseAssembly.applyRecord, switch: recordType}
+        kinds:
+          - &text {kind: USER_INPUT, status: represented, preview: yes, payload: session entries}
+          - {<<: *text, kind: PLANNER_RESPONSE}
+          - &result {kind: GENERIC, status: represented, preview: yes, payload: tool output}
+          - {<<: *text, kind: SYSTEM_MESSAGE}
+          - &ignored {kind: CHECKPOINT, status: ignored-control, preview: no, payload: none, reason: Entryless control; unexpected conversation content remains a validation error.}
+          - {<<: *text, kind: ERROR_MESSAGE}
