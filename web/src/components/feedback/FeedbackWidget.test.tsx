@@ -32,7 +32,6 @@ vi.mock('@/contexts/WebSocketContext', () => ({
   }),
 }));
 
-import { AttachOptionsLabels } from './AttachOptionsDialog';
 import {
   ComposeFeedbackLabels,
   captureImageAlt,
@@ -78,6 +77,8 @@ function installElementAndPageCaptureMock(
 }
 
 const ABSENT_DESCRIPTION_FIELD = 'description';
+const ABSENT_URL_PREVIEW_LABEL = /preview github issue url/i;
+const ABSENT_BACK_BUTTON_LABEL = /^back$/i;
 
 describe('FeedbackWidget', () => {
   const originalCreateObjectURL = URL.createObjectURL;
@@ -129,15 +130,14 @@ describe('FeedbackWidget', () => {
     expect(document.activeElement).toBe(problemItem);
     fireEvent.keyDown(problemItem, { key: 'Enter' });
 
+    // Choosing a feedback kind opens the compose dialog directly without an attach-options pane.
     expect(screen.getByRole('dialog', { name: FeedbackKind.Problem.label })).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: AttachOptionsLabels.PickElement })).not.toBeChecked();
-    expect(screen.getByRole('checkbox', { name: AttachOptionsLabels.CapturePage })).not.toBeChecked();
-
-    fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
     expect(captureMocks.captureFeedbackArtifacts).not.toHaveBeenCalled();
 
     expect(screen.getByText(ComposeFeedbackLabels.TemplateIntro)).toBeInTheDocument();
     expect(screen.queryByLabelText(ABSENT_DESCRIPTION_FIELD, { exact: false })).toBeNull();
+    expect(screen.queryByText(ABSENT_URL_PREVIEW_LABEL)).toBeNull();
+    expect(screen.queryByRole('button', { name: ABSENT_BACK_BUTTON_LABEL })).toBeNull();
     const preview = screen.getByLabelText(ComposeFeedbackLabels.TemplatePreview);
     expect(preview.textContent).toContain('peasant version: 0.12.3');
 
@@ -154,20 +154,16 @@ describe('FeedbackWidget', () => {
     expect(parsed.searchParams.get('template')).toBe('in-app-problem.yml');
     expect(parsed.searchParams.has('labels')).toBe(false);
     expect(parsed.searchParams.has('labels[]')).toBe(false);
+    expect(parsed.searchParams.has('details')).toBe(false);
+    expect(parsed.searchParams.has('problem')).toBe(false);
+    expect(parsed.searchParams.has('body')).toBe(false);
     expect(parsed.searchParams.has('description')).toBe(false);
     expect(parsed.searchParams.has('expectations')).toBe(false);
     expect(parsed.searchParams.has('element')).toBe(false);
     expect(parsed.searchParams.has('screenshot')).toBe(false);
     expect(parsed.searchParams.get('title')).toBe('Sidebar button clipped');
-    expect(parsed.searchParams.get('problem')).toBe(
-      '<!-- paste image -->\n\n<!-- what happened -->\n' + '<!-- example:\n1. open a session from home.\n2. click "share".\n3. the dialog closes and the session is not shared. no error is shown.\n-->',
-    );
-    expect(parsed.searchParams.get('environment')?.startsWith('peasant version: 0.12.3\n')).toBe(true);
+    expect(parsed.searchParams.get('environment')?.startsWith('```text\npeasant version: 0.12.3\n')).toBe(true);
     expect(parsed.searchParams.get('environment')).toContain('route: /sessions/test-123');
-    expect(parsed.searchParams.get('body')).toContain('# Bug Report\n\n## Problem Statement\n\n<!-- paste image -->');
-    expect(parsed.searchParams.get('body')).toContain('## User Requirements and Expectations');
-    expect(parsed.searchParams.get('body')).toContain('## System Information');
-    expect(parsed.searchParams.get('body')).toContain('peasant version: 0.12.3');
 
     // Still transitions to Submitted even when window.open returns null (popup blocked).
     expect(screen.getByRole('dialog', { name: ComposeFeedbackLabels.SubmittedTitle })).toBeInTheDocument();
@@ -179,22 +175,42 @@ describe('FeedbackWidget', () => {
     expect(document.activeElement).toBe(launcher);
   });
 
-  it('captures whole page, renders preview, copies synchronously before window.open, and supports submitted recovery actions', async () => {
-    const pageBlob = new Blob(['page-png'], { type: 'image/png' });
-    const pageArtifact: CaptureArtifact = {
-      id: 1,
-      kind: CaptureKind.Page,
-      elementId: null,
-      blob: pageBlob,
-      width: 1280,
-      height: 720,
-      maskMode: MaskMode.Masked,
-    };
-    // The page shot must not contain the widget's own dialogs or their scrim.
+  it('captures multiple whole-page screenshots from compose, copies synchronously before window.open, and adds more captures after submit', async () => {
+    const pageBlob1 = new Blob(['page-png-1'], { type: 'image/png' });
+    const pageBlob2 = new Blob(['page-png-2'], { type: 'image/png' });
+    const extraEl = document.createElement('button');
+    extraEl.id = 'late-btn';
+    extraEl.textContent = 'Late Button';
+    document.body.appendChild(extraEl);
+    const extraElBlob = new Blob(['late-el'], { type: 'image/png' });
+
     const dialogsOpenAtCapture: number[] = [];
-    captureMocks.captureFeedbackArtifacts.mockImplementation(async () => {
+    let pageCalls = 0;
+    captureMocks.captureFeedbackArtifacts.mockImplementation(async (req: CaptureRequest) => {
       dialogsOpenAtCapture.push(document.querySelectorAll('[role="dialog"]').length);
-      return { captures: [pageArtifact], errors: [] };
+      let nextId = req.nextCaptureId ?? 1;
+      const captures: CaptureArtifact[] = req.elements.map((target) => ({
+        id: nextId++,
+        kind: CaptureKind.Element,
+        elementId: target.id,
+        blob: extraElBlob,
+        width: 120,
+        height: 44,
+        maskMode: req.maskMode,
+      }));
+      if (req.capturePage) {
+        pageCalls += 1;
+        captures.push({
+          id: nextId++,
+          kind: CaptureKind.Page,
+          elementId: null,
+          blob: pageCalls === 1 ? pageBlob1 : pageBlob2,
+          width: 1280,
+          height: 720,
+          maskMode: req.maskMode,
+        });
+      }
+      return { captures, errors: [] };
     });
 
     const callOrder: string[] = [];
@@ -216,9 +232,8 @@ describe('FeedbackWidget', () => {
 
     fireEvent.click(screen.getByRole('button', { name: FeedbackLauncherLabels.Trigger }));
     fireEvent.click(screen.getByRole('menuitem', { name: FeedbackKind.Feature.label }));
-    fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.CapturePage }));
-    fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
 
+    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.CaptureScreen }));
     await waitFor(() => {
       expect(captureMocks.captureFeedbackArtifacts).toHaveBeenCalledWith({
         elements: [],
@@ -227,19 +242,28 @@ describe('FeedbackWidget', () => {
         nextCaptureId: 1,
       });
     });
-
     expect(dialogsOpenAtCapture).toEqual([0]);
 
-    const preview = await screen.findByRole('img', {
+    const preview1 = await screen.findByRole('img', {
       name: captureImageAlt(1, CaptureKind.Page.label, MaskMode.Masked.label),
     });
-    expect(preview).toHaveAttribute('src', 'blob:feedback-preview-1');
+    expect(preview1).toHaveAttribute('src', 'blob:feedback-preview-1');
+
+    // Second screen capture appends as image 2 without overwriting image 1.
+    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.CaptureScreen }));
+    const preview2 = await screen.findByRole('img', {
+      name: captureImageAlt(2, CaptureKind.Page.label, MaskMode.Masked.label),
+    });
+    expect(preview2).toBeInTheDocument();
+    expect(
+      screen.getByRole('img', { name: captureImageAlt(1, CaptureKind.Page.label, MaskMode.Masked.label) }),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.OpenIssue }));
 
     // copyPngToClipboard starts and window.open runs synchronously before clipboard settles.
     expect(callOrder).toEqual(['copy', 'open']);
-    expect(captureMocks.copyPngToClipboard).toHaveBeenCalledWith(pageBlob);
+    expect(captureMocks.copyPngToClipboard).toHaveBeenCalledWith(pageBlob1);
     expect(openSpy).toHaveBeenCalledTimes(1);
 
     await act(async () => {
@@ -249,11 +273,19 @@ describe('FeedbackWidget', () => {
     expect(await screen.findByRole('dialog', { name: ComposeFeedbackLabels.SubmittedTitle })).toBeInTheDocument();
     expect(screen.getByText(ClipboardOutcome.Copied.label)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: downloadCaptureAriaLabel(1, CaptureKind.Page.label) }));
-    expect(captureMocks.downloadPngBlob).toHaveBeenCalledWith(pageBlob, 'peasant-feedback-feature-page.png');
+    fireEvent.click(screen.getByRole('button', { name: downloadCaptureAriaLabel(2, CaptureKind.Page.label) }));
+    expect(captureMocks.downloadPngBlob).toHaveBeenCalledWith(pageBlob2, 'peasant-feedback-feature-page-2.png');
+
+    // Users can add another component or screen capture right from the submitted pane.
+    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.PickElement }));
+    fireEvent.click(extraEl);
+    expect(
+      await screen.findByRole('img', { name: captureImageAlt(3, CaptureKind.Element.label, MaskMode.Masked.label) }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: ComposeFeedbackLabels.SubmittedTitle })).toBeInTheDocument();
   });
 
-  it('picks multiple elements in order, captures only new pick, re-captures all on unmask, and keeps numbers consistent after removal', async () => {
+  it('picks multiple elements and page captures in order, re-captures all on unmask, and keeps numbers consistent after removal', async () => {
     const firstEl = document.createElement('button');
     firstEl.id = 'first-btn';
     firstEl.textContent = 'First';
@@ -272,45 +304,43 @@ describe('FeedbackWidget', () => {
 
     fireEvent.click(screen.getByRole('button', { name: FeedbackLauncherLabels.Trigger }));
     fireEvent.click(screen.getByRole('menuitem', { name: FeedbackKind.Problem.label }));
-    fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.PickElement }));
-    fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.CapturePage }));
-    fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
 
+    // Pick element 1, then capture screen, then pick element 2.
+    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.PickElement }));
     fireEvent.click(firstEl);
     await screen.findByRole('img', {
       name: captureImageAlt(1, CaptureKind.Element.label, MaskMode.Masked.label),
     });
-    expect(
-      screen.getByRole('img', { name: captureImageAlt(2, CaptureKind.Page.label, MaskMode.Masked.label) }),
-    ).toBeInTheDocument();
     expect(requests[0].elements).toEqual([{ id: 1, el: firstEl }]);
-    expect(requests[0].capturePage).toBe(true);
+    expect(requests[0].capturePage).toBe(false);
 
-    // Pick a second element: captures ONLY element 2 and inserts it before page.
+    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.CaptureScreen }));
+    await screen.findByRole('img', {
+      name: captureImageAlt(2, CaptureKind.Page.label, MaskMode.Masked.label),
+    });
+    expect(requests[1].elements).toEqual([]);
+    expect(requests[1].capturePage).toBe(true);
+
     fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.PickAnotherElement }));
     fireEvent.click(secondEl);
-
     await screen.findByRole('img', {
-      name: captureImageAlt(2, CaptureKind.Element.label, MaskMode.Masked.label),
+      name: captureImageAlt(3, CaptureKind.Element.label, MaskMode.Masked.label),
     });
-    expect(
-      screen.getByRole('img', { name: captureImageAlt(3, CaptureKind.Page.label, MaskMode.Masked.label) }),
-    ).toBeInTheDocument();
-    expect(requests[1].elements).toEqual([{ id: 2, el: secondEl }]);
-    expect(requests[1].capturePage).toBe(false);
+    expect(requests[2].elements).toEqual([{ id: 2, el: secondEl }]);
+    expect(requests[2].capturePage).toBe(false);
 
-    // Unmask triggers re-capture of ALL remaining elements + page.
+    // Unmask triggers re-capture of ALL remaining elements + page, keeping chronological order.
     fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.UnmaskTranscript }));
     fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.ConfirmUnmask }));
-    await waitFor(() => expect(requests).toHaveLength(3));
-    expect(requests[2].elements).toEqual([
+    await waitFor(() => expect(requests).toHaveLength(4));
+    expect(requests[3].elements).toEqual([
       { id: 1, el: firstEl },
       { id: 2, el: secondEl },
     ]);
-    expect(requests[2].capturePage).toBe(true);
-    expect(requests[2].maskMode).toBe(MaskMode.Unmasked);
+    expect(requests[3].capturePage).toBe(true);
+    expect(requests[3].maskMode).toBe(MaskMode.Unmasked);
 
-    // Removing image 1 removes element 1 and shifts remaining images to 1 & 2.
+    // Removing image 1 removes element 1 and shifts remaining images to image 1 (page) & image 2 (element 2).
     const removeFirstBtn = await screen.findByRole('button', {
       name: removeCaptureAriaLabel(1, CaptureKind.Element.label),
     });
@@ -319,12 +349,12 @@ describe('FeedbackWidget', () => {
     expect(templatePreview.textContent).not.toContain('button#first-btn');
     expect(templatePreview.textContent).toContain('<!-- paste image 1 -->\n<!-- paste image 2 -->');
     expect(templatePreview.textContent).toContain('<details><summary>picked elements</summary>');
-    expect(templatePreview.textContent).toContain('element 1 (image 1): button#second-btn');
+    expect(templatePreview.textContent).toContain('element 1 (image 2): button#second-btn');
     expect(
-      screen.getByRole('img', { name: captureImageAlt(1, CaptureKind.Element.label, MaskMode.Unmasked.label) }),
+      screen.getByRole('img', { name: captureImageAlt(1, CaptureKind.Page.label, MaskMode.Unmasked.label) }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('img', { name: captureImageAlt(2, CaptureKind.Page.label, MaskMode.Unmasked.label) }),
+      screen.getByRole('img', { name: captureImageAlt(2, CaptureKind.Element.label, MaskMode.Unmasked.label) }),
     ).toBeInTheDocument();
 
     // Submit copies image 1 automatically, keeps previews on Submitted, and updates copy marker on image 2 copy.
@@ -334,12 +364,12 @@ describe('FeedbackWidget', () => {
 
     fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.OpenIssue }));
 
-    expect(captureMocks.copyPngToClipboard).toHaveBeenCalledWith(el2Blob);
+    expect(captureMocks.copyPngToClipboard).toHaveBeenCalledWith(pageBlob);
     expect(await screen.findByText(clipboardMarkerTextFor(0, 2))).toBeInTheDocument();
     expect(screen.getAllByRole('img')).toHaveLength(2);
 
-    fireEvent.click(screen.getByRole('button', { name: copyCaptureAriaLabel(2, CaptureKind.Page.label) }));
-    expect(captureMocks.copyPngToClipboard).toHaveBeenLastCalledWith(pageBlob);
+    fireEvent.click(screen.getByRole('button', { name: copyCaptureAriaLabel(2, CaptureKind.Element.label) }));
+    expect(captureMocks.copyPngToClipboard).toHaveBeenLastCalledWith(el2Blob);
     expect(await screen.findByText(clipboardMarkerTextFor(1, 2))).toBeInTheDocument();
 
     const revokeCountBeforeClose = (URL.revokeObjectURL as ReturnType<typeof vi.fn>).mock.calls.length;
@@ -347,7 +377,7 @@ describe('FeedbackWidget', () => {
     expect((URL.revokeObjectURL as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(revokeCountBeforeClose);
   });
 
-  it('keeps picked elements and re-captures their previews after back, unticking both toggles, and continue', async () => {
+  it('keeps picked elements and allows cancelling a subsequent element pick back to compose', async () => {
     const firstEl = document.createElement('button');
     firstEl.id = 'first-btn';
     firstEl.textContent = 'First';
@@ -365,48 +395,21 @@ describe('FeedbackWidget', () => {
 
     fireEvent.click(screen.getByRole('button', { name: FeedbackLauncherLabels.Trigger }));
     fireEvent.click(screen.getByRole('menuitem', { name: FeedbackKind.Problem.label }));
-    fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.PickElement }));
-    fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.CapturePage }));
-    fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
 
+    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.PickElement }));
     fireEvent.click(firstEl);
     await screen.findByRole('img', {
       name: captureImageAlt(1, CaptureKind.Element.label, MaskMode.Masked.label),
     });
 
     fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.PickAnotherElement }));
-    fireEvent.click(secondEl);
-    await screen.findByRole('img', {
-      name: captureImageAlt(2, CaptureKind.Element.label, MaskMode.Masked.label),
-    });
+    fireEvent.keyDown(document, { key: 'Escape' });
 
-    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.Back }));
-    const pickCheckbox = screen.getByRole('checkbox', { name: AttachOptionsLabels.PickElement });
-    const pageCheckbox = screen.getByRole('checkbox', { name: AttachOptionsLabels.CapturePage });
-    expect(pickCheckbox).toBeChecked();
-    expect(pageCheckbox).toBeChecked();
-
-    fireEvent.click(pickCheckbox);
-    fireEvent.click(pageCheckbox);
-    expect(pickCheckbox).not.toBeChecked();
-    expect(pageCheckbox).not.toBeChecked();
-
-    fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
-    await waitFor(() => expect(requests).toHaveLength(3));
-
-    expect(requests[2].elements).toEqual([
-      { id: 1, el: firstEl },
-      { id: 2, el: secondEl },
-    ]);
-    expect(requests[2].capturePage).toBe(false);
-
+    expect(requests).toHaveLength(1);
     expect(
       await screen.findByRole('img', { name: captureImageAlt(1, CaptureKind.Element.label, MaskMode.Masked.label) }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole('img', { name: captureImageAlt(2, CaptureKind.Element.label, MaskMode.Masked.label) }),
-    ).toBeInTheDocument();
-    expect(screen.getAllByRole('img')).toHaveLength(2);
+    expect(screen.getAllByRole('img')).toHaveLength(1);
   });
 
   it('ignores a second confirm before the first pick commits so the element map entry is not overwritten', async () => {
@@ -427,8 +430,7 @@ describe('FeedbackWidget', () => {
 
     fireEvent.click(screen.getByRole('button', { name: FeedbackLauncherLabels.Trigger }));
     fireEvent.click(screen.getByRole('menuitem', { name: FeedbackKind.Problem.label }));
-    fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.PickElement }));
-    fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
+    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.PickElement }));
 
     act(() => {
       firstEl.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -466,8 +468,7 @@ describe('FeedbackWidget', () => {
 
     fireEvent.click(screen.getByRole('button', { name: FeedbackLauncherLabels.Trigger }));
     fireEvent.click(screen.getByRole('menuitem', { name: FeedbackKind.Problem.label }));
-    fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.CapturePage }));
-    fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
+    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.CaptureScreen }));
 
     await waitFor(() => expect(deferredResolvers).toHaveLength(1));
 
@@ -535,8 +536,7 @@ describe('FeedbackWidget', () => {
 
     fireEvent.click(screen.getByRole('button', { name: FeedbackLauncherLabels.Trigger }));
     fireEvent.click(screen.getByRole('menuitem', { name: FeedbackKind.Problem.label }));
-    fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.CapturePage }));
-    fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
+    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.CaptureScreen }));
 
     await waitFor(() => expect(deferredRejects).toHaveLength(1));
 
@@ -584,8 +584,7 @@ describe('FeedbackWidget', () => {
 
     fireEvent.click(screen.getByRole('button', { name: FeedbackLauncherLabels.Trigger }));
     fireEvent.click(screen.getByRole('menuitem', { name: FeedbackKind.Problem.label }));
-    fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.CapturePage }));
-    fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
+    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.CaptureScreen }));
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Element capture failed: tainted canvas');
@@ -600,8 +599,7 @@ describe('FeedbackWidget', () => {
 
     fireEvent.click(screen.getByRole('button', { name: FeedbackLauncherLabels.Trigger }));
     fireEvent.click(screen.getByRole('menuitem', { name: FeedbackKind.Problem.label }));
-    fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.CapturePage }));
-    fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
+    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.CaptureScreen }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('SnapDOM chunk failed');
     expect(screen.queryByRole('img')).toBeNull();
@@ -626,8 +624,7 @@ describe('FeedbackWidget', () => {
 
     fireEvent.click(screen.getByRole('button', { name: FeedbackLauncherLabels.Trigger }));
     fireEvent.click(screen.getByRole('menuitem', { name: FeedbackKind.Problem.label }));
-    fireEvent.click(screen.getByRole('checkbox', { name: AttachOptionsLabels.CapturePage }));
-    fireEvent.click(screen.getByRole('button', { name: AttachOptionsLabels.Continue }));
+    fireEvent.click(screen.getByRole('button', { name: ComposeFeedbackLabels.CaptureScreen }));
 
     await screen.findByRole('img', {
       name: captureImageAlt(1, CaptureKind.Page.label, MaskMode.Masked.label),

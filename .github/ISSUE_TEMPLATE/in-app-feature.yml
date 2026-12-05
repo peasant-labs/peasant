@@ -10,23 +10,20 @@ body:
         Thanks for sharing an idea from inside peasant.
         **This repository is public.** Review your details, context, and screenshots for private prompts, file paths, or tokens before submitting.
   - type: textarea
-    id: problem
+    id: details
     attributes:
-      label: Problem Statement
-      description: Paste your copied screenshot(s) and describe the problem or need.
+      label: Details
+      description: Paste your copied screenshot(s), describe the problem or need, and list what peasant should do instead.
       value: |
+        ## Problem Statement
+
         <!-- paste image -->
 
         <!-- what is the problem or need? -->
         <!-- example: in a long session, I lose my place every time I open a tool call. -->
-    validations:
-      required: true
-  - type: textarea
-    id: expectations
-    attributes:
-      label: User Requirements and Expectations
-      description: Describe what peasant should do instead and what would satisfy the need.
-      value: |
+
+        ## User Requirements and Expectations
+
         <!-- what should peasant do instead? bullet points. -->
         <!-- example:
         - opening a tool call keeps my scroll position.
@@ -40,7 +37,7 @@ body:
     id: environment
     attributes:
       label: System Information
-      description: Auto-filled from the page (peasant version, route, viewport, theme, browser).
+      description: Auto-filled from the page (peasant version, route, viewport, theme, browser, and picked elements).
       value: |
         <!-- user system -->
     validations:

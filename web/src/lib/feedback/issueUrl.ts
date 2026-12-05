@@ -14,6 +14,8 @@ export const DEFAULT_REPO_ISSUES_URL = 'https://github.com/peasant-labs/peasant/
 const TRUNCATION_SUFFIX = '… [truncated]';
 const SINGLE_IMAGE_PLACEHOLDER = '<!-- paste image -->';
 const SATISFACTION_COMMENT = '<!-- optional: what would ensure user satisfaction -->';
+const PROBLEM_SECTION_HEADING = 'Problem Statement';
+const EXPECTATIONS_SECTION_HEADING = 'User Requirements and Expectations';
 
 const TOP_HEADING_BY_KIND: Readonly<Record<FeedbackKind['wire'], string>> = Object.freeze({
   [FeedbackKind.Problem.wire]: '# Bug Report',
@@ -65,13 +67,13 @@ export function formatEnvironmentBlock(ctx: FeedbackContextInfo): string {
   ].join('\n');
 }
 
-export function formatElementBlock(target: PickedElementInfo | null, index = 0): string {
+export function formatElementBlock(target: PickedElementInfo | null, index = 0, imageNumber = index + 1): string {
   if (!target) {
     return '';
   }
   const n = index + 1;
   const lines = [
-    `element ${n} (image ${n}): ${target.label}`,
+    `element ${n} (image ${imageNumber}): ${target.label}`,
     `section: ${target.section}`,
     `selector: ${target.selector}`,
     `box: ${Math.round(target.box.width)}x${Math.round(target.box.height)} at (${Math.round(target.box.left)}, ${Math.round(target.box.top)})`,
@@ -99,26 +101,37 @@ function formatImagePlaceholders(imageCount: number): string {
   return Array.from({ length: imageCount }, (_, index) => `<!-- paste image ${index + 1} -->`).join('\n');
 }
 
-function formatProblemSectionContent(
-  kind: FeedbackKind,
-  imageCount: number,
+function formatPickedElementsDetails(
   elements: readonly PickedElementInfo[],
   keptCount: number,
+  elementImageNumbers?: Readonly<Record<number, number>>,
+): string {
+  const clamped = Math.max(0, Math.min(keptCount, elements.length));
+  const elementParts = elements
+    .slice(0, clamped)
+    .map((el, index) => fenceTextBlock(formatElementBlock(el, index, elementImageNumbers?.[el.id] ?? index + 1)));
+  const omittedCount = elements.length - clamped;
+  if (omittedCount > 0) {
+    elementParts.push(formatOmittedNote(omittedCount));
+  }
+  return `<details><summary>picked elements</summary>\n\n${elementParts.join('\n\n')}\n\n</details>`;
+}
+
+function formatProblemSectionContent(kind: FeedbackKind, imageCount: number): string {
+  return `${formatImagePlaceholders(imageCount)}\n\n${PROBLEM_PROMPT_BY_KIND[kind.wire]}\n${PROBLEM_EXAMPLE_BY_KIND[kind.wire]}`;
+}
+
+function formatEnvironmentSectionContent(
+  environmentText: string,
+  elements: readonly PickedElementInfo[],
+  keptCount: number,
+  elementImageNumbers: Readonly<Record<number, number>> | undefined,
   includeDetails = true,
 ): string {
-  const parts: string[] = [formatImagePlaceholders(imageCount)];
-
+  const parts: string[] = [fenceTextBlock(environmentText)];
   if (elements.length > 0 && includeDetails) {
-    const clamped = Math.max(0, Math.min(keptCount, elements.length));
-    const elementParts = elements.slice(0, clamped).map((el, index) => fenceTextBlock(formatElementBlock(el, index)));
-    const omittedCount = elements.length - clamped;
-    if (omittedCount > 0) {
-      elementParts.push(formatOmittedNote(omittedCount));
-    }
-    parts.push(`<details><summary>picked elements</summary>\n\n${elementParts.join('\n\n')}\n\n</details>`);
+    parts.push(formatPickedElementsDetails(elements, keptCount, elementImageNumbers));
   }
-
-  parts.push(`${PROBLEM_PROMPT_BY_KIND[kind.wire]}\n${PROBLEM_EXAMPLE_BY_KIND[kind.wire]}`);
   return parts.join('\n\n');
 }
 
@@ -129,13 +142,13 @@ function formatExpectationsSectionContent(kind: FeedbackKind): string {
 function formatIssueBody(
   kind: FeedbackKind,
   problemContent: string,
-  environmentText: string,
+  environmentContent: string,
 ): string {
   return [
     TOP_HEADING_BY_KIND[kind.wire],
-    `## ${IssueFormFieldId.Problem.label}\n\n${problemContent}`,
-    `## ${IssueFormFieldId.Expectations.label}\n\n${formatExpectationsSectionContent(kind)}`,
-    `## ${IssueFormFieldId.Environment.label}\n\n${fenceTextBlock(environmentText)}`,
+    `## ${PROBLEM_SECTION_HEADING}\n\n${problemContent}`,
+    `## ${EXPECTATIONS_SECTION_HEADING}\n\n${formatExpectationsSectionContent(kind)}`,
+    `## ${IssueFormFieldId.Environment.label}\n\n${environmentContent}`,
   ].join('\n\n');
 }
 
@@ -203,20 +216,22 @@ export function buildGitHubIssueUrl(
     titleText: string,
     includeDetails = true,
   ): { url: string; payload: string } => {
-    const problemContent = formatProblemSectionContent(
-      input.kind,
-      input.imageCount,
+    const problemContent = formatProblemSectionContent(input.kind, input.imageCount);
+    const environmentContent = formatEnvironmentSectionContent(
+      environmentText,
       elements,
       keptCount,
+      input.elementImageNumbers,
       includeDetails,
     );
-    const bodyText = formatIssueBody(input.kind, problemContent, environmentText);
+    const bodyText = formatIssueBody(input.kind, problemContent, environmentContent);
     const params = new URLSearchParams();
     params.set('template', template);
     params.set('title', titleText);
-    params.set(IssueFormFieldId.Problem.wire, problemContent);
-    params.set(IssueFormFieldId.Environment.wire, environmentText);
-    params.set('body', bodyText);
+    // Prefill only System Information (`environment`) alongside `template` and `title`.
+    // Leaving `details` and `body` out prevents GitHub Issue Forms from clearing
+    // user-typed text or pasted screenshots in Details.
+    params.set(IssueFormFieldId.Environment.wire, environmentContent);
     return {
       url: `${baseUrl}${separator}${params.toString()}`,
       payload: bodyText,

@@ -5,76 +5,87 @@ cases:
         expect:
           step: menu_open
           kind: problem
-          attachElement: false
-          attachPage: false
           maskMode: masked
           clipboardOutcome: not-needed
 
-  - name: select-problem-opens-attach
+  - name: select-problem-opens-compose
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: problem }
-        expect:
-          step: attach_options
-          kind: problem
-          attachElement: false
-          attachPage: false
-
-  - name: attach-none-skips-straight-to-compose
-    steps:
-      - event: { type: open_menu }
-      - event: { type: select_kind, kind: problem }
-      - event: { type: proceed_from_attach }
         expect:
           step: compose
-          attachElement: false
-          attachPage: false
+          canSubmit: true
+          kind: problem
           pickedElementsCount: 0
           captures: []
 
-  - name: attach-page-only-enters-capturing
+  - name: capture-screen-supports-multiple-images
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: problem }
-      - event: { type: toggle_attach_page }
-      - event: { type: proceed_from_attach }
+      - event: { type: capture_screen }
         expect:
           step: capturing
-          attachElement: false
-          attachPage: true
-          pendingCaptureKind: all
+          pendingCaptureKind: page
+          captureError: null
+      - event: { type: capture_succeeded, captures: [{ kind: page }] }
+        expect:
+          step: compose
+          captures: [page]
+          captureElementIds: [null]
+      - event: { type: capture_screen }
+        expect:
+          step: capturing
+          pendingCaptureKind: page
+      - event: { type: capture_succeeded, captures: [{ kind: page }] }
+        expect:
+          step: compose
+          captures: [page, page]
+          captureElementIds: [null, null]
 
-  - name: attach-element-enters-picking
+  - name: pick-element-from-compose
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: problem }
-      - event: { type: toggle_attach_element }
-      - event: { type: proceed_from_attach }
+      - event: { type: reopen_picker }
         expect:
           step: picking
-          attachElement: true
-          attachPage: false
+          pickedElementsCount: 0
+      - event: { type: pick_confirmed }
+        expect:
+          step: capturing
+          pickedElementsCount: 1
+          pickedElementIds: [1]
+          pendingCaptureKind: element
+          pendingElementId: 1
+      - event: { type: capture_succeeded, captures: [{ kind: element, elementId: 1 }] }
+        expect:
+          step: compose
+          captures: [element]
+          captureElementIds: [1]
 
-  - name: pick-cancel-returns-to-attach
+  - name: pick-cancel-returns-to-caller-step
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: feature }
-      - event: { type: toggle_attach_element }
-      - event: { type: toggle_attach_page }
-      - event: { type: proceed_from_attach }
+      - event: { type: reopen_picker }
       - event: { type: pick_cancelled }
         expect:
-          step: attach_options
+          step: compose
           kind: feature
-          attachElement: true
-          attachPage: true
+      - event: { type: submit_succeeded, url: "https://github.com/peasant-labs/peasant/issues/new?template=in-app-feature.yml", clipboardOutcome: not-needed }
+      - event: { type: reopen_picker }
+        expect:
+          step: picking
+      - event: { type: pick_cancelled }
+        expect:
+          step: submitted
 
   - name: capture-failure-still-opens-compose
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: problem }
-      - event: { type: toggle_attach_page }
-      - event: { type: proceed_from_attach }
+      - event: { type: capture_screen }
       - event: { type: capture_failed, error: "snapdom render failed", partialCaptures: [{ kind: element, elementId: 1 }] }
         expect:
           step: compose
@@ -85,8 +96,7 @@ cases:
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: problem }
-      - event: { type: toggle_attach_page }
-      - event: { type: proceed_from_attach }
+      - event: { type: capture_screen }
       - event: { type: capture_succeeded, captures: [{ kind: page }] }
       - event: { type: set_mask_mode, maskMode: unmasked }
         expect:
@@ -99,7 +109,6 @@ cases:
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: problem }
-      - event: { type: proceed_from_attach }
       - event: { type: update_draft, title: "Sidebar clips label" }
       - event: { type: change_kind, kind: feature }
         expect:
@@ -111,10 +120,11 @@ cases:
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: feature }
-      - event: { type: toggle_attach_element }
-      - event: { type: proceed_from_attach }
+      - event: { type: reopen_picker }
       - event: { type: pick_confirmed }
-      - event: { type: capture_succeeded, captures: [{ kind: element, elementId: 1 }, { kind: page }] }
+      - event: { type: capture_succeeded, captures: [{ kind: element, elementId: 1 }] }
+      - event: { type: capture_screen }
+      - event: { type: capture_succeeded, captures: [{ kind: page }] }
       - event: { type: set_mask_mode, maskMode: unmasked }
       - event: { type: capture_succeeded, captures: [{ kind: element, elementId: 1 }, { kind: page }] }
       - event: { type: update_draft, title: "Add filter" }
@@ -123,8 +133,6 @@ cases:
         expect:
           step: closed
           kind: problem
-          attachElement: false
-          attachPage: false
           pickedElementsCount: 0
           maskMode: masked
           captures: []
@@ -138,65 +146,86 @@ cases:
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: problem }
-      - event: { type: toggle_attach_element }
-      - event: { type: toggle_attach_page }
-      - event: { type: proceed_from_attach }
+      - event: { type: reopen_picker }
       - event: { type: pick_confirmed }
-      - event: { type: capture_succeeded, captures: [{ kind: element, elementId: 1 }, { kind: page }] }
+      - event: { type: capture_succeeded, captures: [{ kind: element, elementId: 1 }] }
+      - event: { type: capture_screen }
+      - event: { type: capture_succeeded, captures: [{ kind: page }] }
       - event: { type: reopen_picker }
       - event: { type: pick_confirmed }
       - event: { type: capture_succeeded, captures: [{ kind: element, elementId: 2 }] }
       - event: { type: remove_capture, id: 1 }
         expect:
           step: compose
-          captures: [element, page]
+          captures: [page, element]
           pickedElementIds: [2]
-          attachPage: true
+          captureElementIds: [null, 2]
       - event: { type: remove_capture, id: 2 }
         expect:
           step: compose
           captures: [element]
           pickedElementIds: [2]
-          attachPage: false
 
   - name: reopen-picker-from-compose
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: problem }
-      - event: { type: proceed_from_attach }
       - event: { type: update_draft, title: "Need to pick button" }
       - event: { type: reopen_picker }
         expect:
           step: picking
-          attachElement: true
           title: "Need to pick button"
       - event: { type: pick_cancelled }
         expect:
           step: compose
           title: "Need to pick button"
 
-  - name: back-to-attach-preserves-draft-and-toggles
+  - name: submitted-adds-screen-and-element-captures
     steps:
       - event: { type: open_menu }
-      - event: { type: select_kind, kind: feature }
-      - event: { type: toggle_attach_page }
-      - event: { type: proceed_from_attach }
+      - event: { type: select_kind, kind: problem }
+      - event: { type: capture_screen }
       - event: { type: capture_succeeded, captures: [{ kind: page }] }
-      - event: { type: update_draft, title: "Keep me" }
-      - event: { type: back_to_attach }
+      - event: { type: submit_succeeded, url: "https://github.com/peasant-labs/peasant/issues/new?template=in-app-problem.yml", clipboardOutcome: copied }
         expect:
-          step: attach_options
-          kind: feature
-          attachPage: true
-          title: "Keep me"
+          step: submitted
           captures: [page]
+          copiedCaptureId: 1
+      - event: { type: capture_screen }
+        expect:
+          step: capturing
+          pendingCaptureKind: page
+      - event: { type: capture_succeeded, captures: [{ kind: page }] }
+        expect:
+          step: submitted
+          captures: [page, page]
+          captureElementIds: [null, null]
+      - event: { type: reopen_picker }
+        expect:
+          step: picking
+      - event: { type: pick_confirmed }
+      - event: { type: capture_succeeded, captures: [{ kind: element, elementId: 1 }] }
+        expect:
+          step: submitted
+          captures: [page, page, element]
+          pickedElementIds: [1]
+          captureElementIds: [null, null, 1]
+      - event: { type: set_mask_mode, maskMode: unmasked }
+        expect:
+          step: capturing
+          pendingCaptureKind: all
+      - event: { type: capture_succeeded, captures: [{ kind: element, elementId: 1 }, { kind: page }] }
+        expect:
+          step: submitted
+          maskMode: unmasked
+          captures: [page, element]
+          captureElementIds: [null, 1]
 
   - name: append-second-pick
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: problem }
-      - event: { type: toggle_attach_element }
-      - event: { type: proceed_from_attach }
+      - event: { type: reopen_picker }
       - event: { type: pick_confirmed }
         expect:
           step: capturing
@@ -221,35 +250,37 @@ cases:
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: problem }
-      - event: { type: toggle_attach_element }
-      - event: { type: toggle_attach_page }
-      - event: { type: proceed_from_attach }
+      - event: { type: capture_screen }
+      - event: { type: capture_succeeded, captures: [{ kind: page }] }
+      - event: { type: reopen_picker }
       - event: { type: pick_confirmed }
-      - event: { type: capture_succeeded, captures: [{ kind: element, elementId: 1 }, { kind: page }] }
+      - event: { type: capture_succeeded, captures: [{ kind: element, elementId: 1 }] }
       - event: { type: reopen_picker }
       - event: { type: pick_confirmed }
       - event: { type: capture_succeeded, captures: [{ kind: element, elementId: 2 }] }
+      - event: { type: capture_screen }
+      - event: { type: capture_succeeded, captures: [{ kind: page }] }
         expect:
           step: compose
-          captures: [element, element, page]
-          captureElementIds: [1, 2, null]
+          captures: [page, element, element, page]
+          captureElementIds: [null, 1, 2, null]
       - event: { type: reopen_picker }
       - event: { type: pick_confirmed }
       - event: { type: capture_failed, error: "element capture failed", partialCaptures: [] }
         expect:
           step: compose
           captureError: "element capture failed"
-          captures: [element, element, page]
+          captures: [page, element, element, page]
 
   - name: mask-change-recaptures-all
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: problem }
-      - event: { type: toggle_attach_element }
-      - event: { type: toggle_attach_page }
-      - event: { type: proceed_from_attach }
+      - event: { type: capture_screen }
+      - event: { type: capture_succeeded, captures: [{ kind: page }] }
+      - event: { type: reopen_picker }
       - event: { type: pick_confirmed }
-      - event: { type: capture_succeeded, captures: [{ kind: element, elementId: 1 }, { kind: page }] }
+      - event: { type: capture_succeeded, captures: [{ kind: element, elementId: 1 }] }
       - event: { type: reopen_picker }
       - event: { type: pick_confirmed }
       - event: { type: capture_succeeded, captures: [{ kind: element, elementId: 2 }] }
@@ -262,15 +293,14 @@ cases:
         expect:
           step: compose
           maskMode: unmasked
-          captures: [element, element, page]
-          captureElementIds: [1, 2, null]
+          captures: [page, element, element]
+          captureElementIds: [null, 1, 2]
 
   - name: pick-limit-reached
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: problem }
-      - event: { type: toggle_attach_element }
-      - event: { type: proceed_from_attach }
+      - event: { type: reopen_picker }
       - event: { type: pick_confirmed }
       - event: { type: capture_succeeded, captures: [{ kind: element, elementId: 1 }] }
       - event: { type: reopen_picker }
@@ -295,9 +325,45 @@ cases:
           step: compose
           pickedElementsCount: 5
 
+  - name: capture-limit-reached
+    steps:
+      - event: { type: open_menu }
+      - event: { type: select_kind, kind: problem }
+      - event: { type: capture_screen }
+      - event: { type: capture_succeeded, captures: [{ kind: page }] }
+      - event: { type: capture_screen }
+      - event: { type: capture_succeeded, captures: [{ kind: page }] }
+      - event: { type: capture_screen }
+      - event: { type: capture_succeeded, captures: [{ kind: page }] }
+      - event: { type: capture_screen }
+      - event: { type: capture_succeeded, captures: [{ kind: page }] }
+      - event: { type: capture_screen }
+      - event: { type: capture_succeeded, captures: [{ kind: page }] }
+      - event: { type: capture_screen }
+      - event: { type: capture_succeeded, captures: [{ kind: page }] }
+      - event: { type: capture_screen }
+      - event: { type: capture_succeeded, captures: [{ kind: page }] }
+      - event: { type: capture_screen }
+      - event: { type: capture_succeeded, captures: [{ kind: page }] }
+      - event: { type: capture_screen }
+      - event: { type: capture_succeeded, captures: [{ kind: page }] }
+      - event: { type: capture_screen }
+      - event: { type: capture_succeeded, captures: [{ kind: page }] }
+        expect:
+          step: compose
+          captures: [page, page, page, page, page, page, page, page, page, page]
+      - event: { type: capture_screen }
+        sameState: true
+        expect:
+          step: compose
+      - event: { type: reopen_picker }
+        sameState: true
+        expect:
+          step: compose
+
   - name: invalid-event-in-closed-is-noop
     steps:
-      - event: { type: proceed_from_attach }
+      - event: { type: capture_screen }
         sameState: true
         expect:
           step: closed
@@ -306,8 +372,7 @@ cases:
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: problem }
-      - event: { type: toggle_attach_page }
-      - event: { type: proceed_from_attach }
+      - event: { type: capture_screen }
       - event: { type: close_all }
         sameState: true
         expect:
@@ -317,11 +382,11 @@ cases:
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: problem }
-      - event: { type: toggle_attach_element }
-      - event: { type: toggle_attach_page }
-      - event: { type: proceed_from_attach }
+      - event: { type: reopen_picker }
       - event: { type: pick_confirmed }
-      - event: { type: capture_succeeded, captures: [{ kind: element, elementId: 1 }, { kind: page }] }
+      - event: { type: capture_succeeded, captures: [{ kind: element, elementId: 1 }] }
+      - event: { type: capture_screen }
+      - event: { type: capture_succeeded, captures: [{ kind: page }] }
       - event: { type: update_draft, title: "Button overlaps" }
       - event: { type: submit_succeeded, url: "https://github.com/peasant-labs/peasant/issues/new?template=in-app-problem.yml", clipboardOutcome: copied }
         expect:
@@ -336,7 +401,7 @@ cases:
 
   - name: can-submit-only-in-compose
     steps:
-      - event: { type: proceed_from_attach }
+      - event: { type: capture_screen }
         sameState: true
         expect:
           step: closed
@@ -346,10 +411,6 @@ cases:
           step: menu_open
           canSubmit: false
       - event: { type: select_kind, kind: problem }
-        expect:
-          step: attach_options
-          canSubmit: false
-      - event: { type: proceed_from_attach }
         expect:
           step: compose
           canSubmit: true
@@ -361,26 +422,16 @@ cases:
   - name: invalid-event-in-menu-open-is-noop
     steps:
       - event: { type: open_menu }
-      - event: { type: proceed_from_attach }
+      - event: { type: capture_screen }
         sameState: true
         expect:
           step: menu_open
-
-  - name: invalid-event-in-attach-options-is-noop
-    steps:
-      - event: { type: open_menu }
-      - event: { type: select_kind, kind: problem }
-      - event: { type: pick_cancelled }
-        sameState: true
-        expect:
-          step: attach_options
 
   - name: invalid-events-in-picking-are-noops
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: problem }
-      - event: { type: toggle_attach_element }
-      - event: { type: proceed_from_attach }
+      - event: { type: reopen_picker }
       - event: { type: close_all }
         sameState: true
         expect:
@@ -394,8 +445,7 @@ cases:
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: problem }
-      - event: { type: toggle_attach_element }
-      - event: { type: proceed_from_attach }
+      - event: { type: reopen_picker }
       - event: { type: pick_confirmed }
       - event: { type: update_draft, title: "x" }
         sameState: true
@@ -407,7 +457,6 @@ cases:
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: problem }
-      - event: { type: proceed_from_attach }
       - event: { type: open_menu }
         sameState: true
         expect:
@@ -417,7 +466,6 @@ cases:
     steps:
       - event: { type: open_menu }
       - event: { type: select_kind, kind: problem }
-      - event: { type: proceed_from_attach }
       - event: { type: submit_succeeded, url: "https://github.com/peasant-labs/peasant/issues/new", clipboardOutcome: not-needed }
       - event: { type: update_draft, title: "edited" }
         sameState: true

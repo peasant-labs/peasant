@@ -6,9 +6,11 @@ import {
   FeedbackEventType,
   FeedbackKind,
   FeedbackStep,
+  MAX_CAPTURES,
   MAX_PICKED_ELEMENTS,
   MaskMode,
   PendingCaptureKind,
+  type ActiveFeedbackDialogStep,
   type CaptureArtifact,
   type FeedbackEvent,
   type FeedbackState,
@@ -17,33 +19,6 @@ import {
 
 function assertNever(value: never): never {
   throw new Error(`Unhandled feedback state: ${String(value)}`);
-}
-
-function orderCaptures(
-  captures: readonly CaptureArtifact[],
-  pickedElements: readonly PickedElementInfo[],
-): readonly CaptureArtifact[] {
-  const elementOrder = new Map<number, number>();
-  pickedElements.forEach((el, index) => elementOrder.set(el.id, index));
-
-  const elementCaptures: CaptureArtifact[] = [];
-  let pageCapture: CaptureArtifact | null = null;
-
-  for (const artifact of captures) {
-    if (artifact.kind === CaptureKind.Page) {
-      pageCapture = artifact;
-    } else {
-      elementCaptures.push(artifact);
-    }
-  }
-
-  elementCaptures.sort((a, b) => {
-    const orderA = a.elementId !== null ? (elementOrder.get(a.elementId) ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER;
-    const orderB = b.elementId !== null ? (elementOrder.get(b.elementId) ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER;
-    return orderA - orderB || a.id - b.id;
-  });
-
-  return pageCapture ? [...elementCaptures, pageCapture] : elementCaptures;
 }
 
 function assignMonotonicIds(
@@ -79,29 +54,85 @@ function applyCaptureBatch(state: FeedbackState, rawIncoming: readonly CaptureAr
   const { artifacts, nextCaptureId } = assignMonotonicIds(rawIncoming, state.nextCaptureId, reservedIds);
 
   if (replaceAll) {
+    // Re-capturing all (mask mode switch) preserves chronological positions: each element
+    // capture is replaced in place and the latest page capture slot holds the refreshed
+    // viewport shot (dropping any earlier stale opposite-mask page shots).
+    const freshByElement = new Map<number, CaptureArtifact>();
+    let freshPage: CaptureArtifact | null = null;
+    for (const artifact of artifacts) {
+      if (artifact.kind === CaptureKind.Page) {
+        freshPage = artifact;
+      } else if (artifact.elementId !== null) {
+        freshByElement.set(artifact.elementId, artifact);
+      }
+    }
+
+    let lastPageIdx = -1;
+    for (let i = state.captures.length - 1; i >= 0; i -= 1) {
+      if (state.captures[i].kind === CaptureKind.Page) {
+        lastPageIdx = i;
+        break;
+      }
+    }
+
+    const placedElementIds = new Set<number>();
+    let placedPage = false;
+    const rebuilt: CaptureArtifact[] = [];
+
+    state.captures.forEach((existing, idx) => {
+      if (existing.kind === CaptureKind.Page) {
+        if (idx === lastPageIdx && freshPage) {
+          rebuilt.push(freshPage);
+          placedPage = true;
+        }
+        return;
+      }
+      if (existing.elementId !== null) {
+        const fresh = freshByElement.get(existing.elementId);
+        if (fresh) {
+          rebuilt.push(fresh);
+          placedElementIds.add(existing.elementId);
+        }
+      }
+    });
+
+    for (const artifact of artifacts) {
+      if (artifact.kind === CaptureKind.Page) {
+        if (!placedPage && freshPage) {
+          rebuilt.push(freshPage);
+          placedPage = true;
+        }
+      } else if (artifact.elementId !== null && !placedElementIds.has(artifact.elementId)) {
+        rebuilt.push(artifact);
+      }
+    }
+
     return {
-      captures: orderCaptures(artifacts, state.pickedElements),
+      captures: rebuilt.slice(0, MAX_CAPTURES),
       nextCaptureId,
     };
   }
 
   const merged = [...state.captures];
   for (const artifact of artifacts) {
-    const existingIndex =
-      artifact.kind === CaptureKind.Page
-        ? merged.findIndex((item) => item.kind === CaptureKind.Page)
-        : merged.findIndex(
-            (item) => item.kind === CaptureKind.Element && item.elementId === artifact.elementId,
-          );
+    if (artifact.kind === CaptureKind.Page) {
+      if (merged.length < MAX_CAPTURES) {
+        merged.push(artifact);
+      }
+      continue;
+    }
+    const existingIndex = merged.findIndex(
+      (item) => item.kind === CaptureKind.Element && item.elementId === artifact.elementId,
+    );
     if (existingIndex !== -1) {
       merged[existingIndex] = artifact;
-    } else {
+    } else if (merged.length < MAX_CAPTURES) {
       merged.push(artifact);
     }
   }
 
   return {
-    captures: orderCaptures(merged, state.pickedElements),
+    captures: merged,
     nextCaptureId,
   };
 }
@@ -110,13 +141,11 @@ export function createInitialFeedbackState(): FeedbackState {
   return {
     step: FeedbackStep.Closed,
     kind: FeedbackKind.Problem,
-    attachElement: false,
-    attachPage: false,
     pickedElements: [],
     nextElementId: 1,
     nextCaptureId: 1,
     pendingCapture: null,
-    pickReturnStep: FeedbackStep.AttachOptions,
+    returnStep: FeedbackStep.Compose,
     maskMode: MaskMode.Masked,
     captures: [],
     captureError: null,
@@ -129,6 +158,77 @@ export function createInitialFeedbackState(): FeedbackState {
 
 export function canSubmitFeedback(state: Pick<FeedbackState, 'step'>): boolean {
   return state.step === FeedbackStep.Compose;
+}
+
+function handleActiveDialogCaptureEvent(
+  state: FeedbackState,
+  event: FeedbackEvent,
+  activeStep: ActiveFeedbackDialogStep,
+): FeedbackState | null {
+  switch (event.type) {
+    case FeedbackEventType.CloseAll:
+      return createInitialFeedbackState();
+    case FeedbackEventType.CaptureScreen:
+      if (state.captures.length >= MAX_CAPTURES) {
+        return state;
+      }
+      return {
+        ...state,
+        step: FeedbackStep.Capturing,
+        returnStep: activeStep,
+        pendingCapture: { kind: PendingCaptureKind.Page },
+        captureError: null,
+      };
+    case FeedbackEventType.ReopenPicker:
+      if (state.captures.length >= MAX_CAPTURES || state.pickedElements.length >= MAX_PICKED_ELEMENTS) {
+        return state;
+      }
+      return {
+        ...state,
+        step: FeedbackStep.Picking,
+        returnStep: activeStep,
+        captureError: null,
+      };
+    case FeedbackEventType.RemoveCapture: {
+      const target = state.captures.find((artifact) => artifact.id === event.id);
+      if (!target) {
+        return state;
+      }
+      const remainingCaptures = state.captures.filter((artifact) => artifact.id !== event.id);
+      const remainingElements =
+        target.kind === CaptureKind.Element && target.elementId !== null
+          ? state.pickedElements.filter((el) => el.id !== target.elementId)
+          : state.pickedElements;
+      const removedCopied = state.copiedCaptureId === event.id;
+      const nextClipboardOutcome =
+        activeStep === FeedbackStep.Submitted &&
+        (remainingCaptures.length === 0 || (removedCopied && state.clipboardOutcome === ClipboardOutcome.Copied))
+          ? ClipboardOutcome.NotNeeded
+          : state.clipboardOutcome;
+      return {
+        ...state,
+        captures: remainingCaptures,
+        pickedElements: remainingElements,
+        copiedCaptureId: removedCopied ? null : state.copiedCaptureId,
+        clipboardOutcome: nextClipboardOutcome,
+      };
+    }
+    case FeedbackEventType.SetMaskMode: {
+      if (state.captures.length === 0) {
+        return state.maskMode === event.maskMode ? state : { ...state, maskMode: event.maskMode };
+      }
+      return {
+        ...state,
+        step: FeedbackStep.Capturing,
+        returnStep: activeStep,
+        maskMode: event.maskMode,
+        pendingCapture: { kind: PendingCaptureKind.All },
+        captureError: null,
+      };
+    }
+    default:
+      return null;
+  }
 }
 
 export function feedbackReducer(state: FeedbackState, event: FeedbackEvent): FeedbackState {
@@ -147,48 +247,10 @@ export function feedbackReducer(state: FeedbackState, event: FeedbackEvent): Fee
         case FeedbackEventType.SelectKind:
           return {
             ...state,
-            step: FeedbackStep.AttachOptions,
+            step: FeedbackStep.Compose,
+            returnStep: FeedbackStep.Compose,
             kind: event.kind,
           };
-        default:
-          return state;
-      }
-    }
-
-    case FeedbackStep.AttachOptions: {
-      switch (event.type) {
-        case FeedbackEventType.CloseAll:
-          return createInitialFeedbackState();
-        case FeedbackEventType.ToggleAttachElement:
-          return { ...state, attachElement: !state.attachElement };
-        case FeedbackEventType.ToggleAttachPage:
-          return { ...state, attachPage: !state.attachPage };
-        case FeedbackEventType.ProceedFromAttach: {
-          if (state.attachElement && state.pickedElements.length < MAX_PICKED_ELEMENTS) {
-            return {
-              ...state,
-              step: FeedbackStep.Picking,
-              pickReturnStep: FeedbackStep.AttachOptions,
-              captureError: null,
-            };
-          }
-          if (state.attachPage || state.pickedElements.length > 0) {
-            return {
-              ...state,
-              step: FeedbackStep.Capturing,
-              pendingCapture: { kind: PendingCaptureKind.All },
-              captureError: null,
-            };
-          }
-          return {
-            ...state,
-            step: FeedbackStep.Compose,
-            pickedElements: [],
-            captures: [],
-            pendingCapture: null,
-            captureError: null,
-          };
-        }
         default:
           return state;
       }
@@ -197,17 +259,15 @@ export function feedbackReducer(state: FeedbackState, event: FeedbackEvent): Fee
     case FeedbackStep.Picking: {
       switch (event.type) {
         case FeedbackEventType.PickCancelled:
-          return { ...state, step: state.pickReturnStep };
+          return { ...state, step: state.returnStep };
         case FeedbackEventType.PickConfirmed: {
-          if (state.pickedElements.length >= MAX_PICKED_ELEMENTS) {
-            return { ...state, step: state.pickReturnStep };
+          if (state.pickedElements.length >= MAX_PICKED_ELEMENTS || state.captures.length >= MAX_CAPTURES) {
+            return { ...state, step: state.returnStep };
           }
           const assignedElement: PickedElementInfo = {
             ...event.element,
             id: state.nextElementId,
           };
-          const hasPageCapture = state.captures.some((c) => c.kind === CaptureKind.Page);
-          const includePage = state.attachPage && !hasPageCapture;
           return {
             ...state,
             step: FeedbackStep.Capturing,
@@ -216,7 +276,6 @@ export function feedbackReducer(state: FeedbackState, event: FeedbackEvent): Fee
             pendingCapture: {
               kind: PendingCaptureKind.Element,
               elementId: assignedElement.id,
-              includePage,
             },
             captureError: null,
           };
@@ -232,7 +291,7 @@ export function feedbackReducer(state: FeedbackState, event: FeedbackEvent): Fee
           const { captures, nextCaptureId } = applyCaptureBatch(state, event.captures);
           return {
             ...state,
-            step: FeedbackStep.Compose,
+            step: state.returnStep,
             captures,
             nextCaptureId,
             pendingCapture: null,
@@ -243,7 +302,7 @@ export function feedbackReducer(state: FeedbackState, event: FeedbackEvent): Fee
           const { captures, nextCaptureId } = applyCaptureBatch(state, event.partialCaptures ?? []);
           return {
             ...state,
-            step: FeedbackStep.Compose,
+            step: state.returnStep,
             captures,
             nextCaptureId,
             pendingCapture: null,
@@ -256,9 +315,11 @@ export function feedbackReducer(state: FeedbackState, event: FeedbackEvent): Fee
     }
 
     case FeedbackStep.Compose: {
+      const shared = handleActiveDialogCaptureEvent(state, event, FeedbackStep.Compose);
+      if (shared) {
+        return shared;
+      }
       switch (event.type) {
-        case FeedbackEventType.CloseAll:
-          return createInitialFeedbackState();
         case FeedbackEventType.ChangeKind:
           return { ...state, kind: event.kind };
         case FeedbackEventType.UpdateDraft:
@@ -266,53 +327,11 @@ export function feedbackReducer(state: FeedbackState, event: FeedbackEvent): Fee
             ...state,
             title: event.title,
           };
-        case FeedbackEventType.RemoveCapture: {
-          const target = state.captures.find((artifact) => artifact.id === event.id);
-          if (!target) {
-            return state;
-          }
-          const remainingCaptures = state.captures.filter((artifact) => artifact.id !== event.id);
-          const remainingElements =
-            target.kind === CaptureKind.Element && target.elementId !== null
-              ? state.pickedElements.filter((el) => el.id !== target.elementId)
-              : state.pickedElements;
-          const nextAttachPage = target.kind === CaptureKind.Page ? false : state.attachPage;
-          return {
-            ...state,
-            captures: remainingCaptures,
-            pickedElements: remainingElements,
-            attachPage: nextAttachPage,
-          };
-        }
-        case FeedbackEventType.SetMaskMode: {
-          if (state.captures.length === 0) {
-            return state.maskMode === event.maskMode ? state : { ...state, maskMode: event.maskMode };
-          }
-          return {
-            ...state,
-            step: FeedbackStep.Capturing,
-            maskMode: event.maskMode,
-            pendingCapture: { kind: PendingCaptureKind.All },
-            captureError: null,
-          };
-        }
-        case FeedbackEventType.ReopenPicker:
-          if (state.pickedElements.length >= MAX_PICKED_ELEMENTS) {
-            return state;
-          }
-          return {
-            ...state,
-            step: FeedbackStep.Picking,
-            attachElement: true,
-            pickReturnStep: FeedbackStep.Compose,
-            captureError: null,
-          };
-        case FeedbackEventType.BackToAttach:
-          return { ...state, step: FeedbackStep.AttachOptions };
         case FeedbackEventType.SubmitSucceeded:
           return {
             ...state,
             step: FeedbackStep.Submitted,
+            returnStep: FeedbackStep.Submitted,
             submittedUrl: event.url,
             clipboardOutcome: event.clipboardOutcome,
             copiedCaptureId:
@@ -326,9 +345,11 @@ export function feedbackReducer(state: FeedbackState, event: FeedbackEvent): Fee
     }
 
     case FeedbackStep.Submitted: {
+      const shared = handleActiveDialogCaptureEvent(state, event, FeedbackStep.Submitted);
+      if (shared) {
+        return shared;
+      }
       switch (event.type) {
-        case FeedbackEventType.CloseAll:
-          return createInitialFeedbackState();
         case FeedbackEventType.CopyCaptureSettled:
           return {
             ...state,
