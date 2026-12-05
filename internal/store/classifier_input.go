@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"time"
@@ -43,7 +44,7 @@ func (s *Store) validateClassifierInput(conn *sqlite.Conn, batch ingest.SessionA
 	if err != nil || hash != expected.DatabaseHash {
 		return stale("captured inputs were modified")
 	}
-	current, err := s.readMetricInputOnConn(conn, batch.SessionID, expected.StoredModels)
+	current, err := s.readMetricInputOnConn(context.Background(), conn, batch.SessionID, expected.StoredModels)
 	if err != nil {
 		return err
 	}

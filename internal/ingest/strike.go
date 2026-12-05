@@ -1619,3 +1619,60 @@ func (a *StrikeAdapter) applyStrikeLineage(meta *UnifiedMetadata, session Discov
 		}
 	}
 }
+
+var _ AdapterSessionNamer = (*StrikeAdapter)(nil)
+
+// ResolveSessionNames reads Strike's .meta.json sidecar title (HarnessName)
+// and transcript session.titled events (CustomName, preserving explicit "" clears).
+func (a *StrikeAdapter) ResolveSessionNames(ctx context.Context, _ SessionID, sourcePath string) (SessionNameCandidates, error) {
+	if err := ctx.Err(); err != nil {
+		return SessionNameCandidates{}, err
+	}
+	if sourcePath == "" {
+		return SessionNameCandidates{}, nil
+	}
+	fsys := a.fs
+	if fsys == nil {
+		fsys = &OSFileSystem{}
+	}
+	var candidates SessionNameCandidates
+	sidecarPath := strikeSidecarPath(sourcePath)
+	if info, err := fsys.Stat(sidecarPath); err == nil && !info.IsDir() && info.Size() <= nativeTitleMaxJSONFileBytes {
+		if data, readErr := fsys.ReadFile(sidecarPath); readErr == nil {
+			var sidecar strikeSidecar
+			if json.Unmarshal(data, &sidecar) == nil {
+				if name := strings.TrimSpace(sidecar.Title); name != "" {
+					candidates.HarnessName = &name
+				}
+			}
+		}
+	}
+
+	info, err := fsys.Stat(sourcePath)
+	if err != nil || info.IsDir() || info.Size() > nativeTitleMaxJSONLFileBytes {
+		return candidates, nil
+	}
+	data, err := fsys.ReadFile(sourcePath)
+	if err != nil {
+		return candidates, nil
+	}
+	needle := []byte(strikeEventSessionTitled)
+	forEachStrikeRecord(data, func(_ int, raw []byte) {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 || !bytes.Contains(trimmed, needle) || strikeRecordTooLarge(trimmed, 0) {
+			return
+		}
+		var env strikeEnvelope
+		if json.Unmarshal(trimmed, &env) != nil || env.Type != strikeEventSessionTitled {
+			return
+		}
+		var payload struct {
+			Title *string `json:"title"`
+		}
+		if json.Unmarshal(env.Data, &payload) == nil && payload.Title != nil {
+			v := strings.TrimSpace(*payload.Title)
+			candidates.CustomName = &v
+		}
+	})
+	return candidates, nil
+}

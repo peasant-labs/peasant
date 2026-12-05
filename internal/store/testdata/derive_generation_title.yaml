@@ -1,0 +1,13 @@
+requiredNames:
+  - strips_stacked_system_reminders_from_title_ref
+  - skips_reminder_only_ref_to_following_user_ref
+cases:
+  - name: strips_stacked_system_reminders_from_title_ref
+    titleTexts:
+      - "<system-reminder>hook context</system-reminder>\n<system-reminder>second note</system-reminder>\nFix sticky minimap jitter"
+    wantTitle: "Fix sticky minimap jitter"
+  - name: skips_reminder_only_ref_to_following_user_ref
+    titleTexts:
+      - "<system-reminder>only system reminder</system-reminder>"
+      - "Second user prompt title"
+    wantTitle: "Second user prompt title"

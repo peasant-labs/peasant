@@ -85,7 +85,7 @@ func (e *Engine) computeCapturedSession(ctx context.Context, backing ingest.Metr
 			mergeSessionMetrics(merged, result)
 		}
 	}
-	if err := e.applyNativeSessionName(merged, input.Entries, func() (schema.Harness, string, error) {
+	if err := e.applySessionNames(ctx, merged, input.Harness, input.Entries, input.SessionNames, func() (schema.Harness, string, error) {
 		return input.Harness, input.ProjectPath, nil
 	}); err != nil {
 		return false, err

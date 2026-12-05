@@ -1519,3 +1519,11 @@ func firstNonEmpty(values ...string) string {
 	}
 	return ""
 }
+
+var _ IndexerSessionNamer = (*CursorIndexer)(nil)
+
+// ExtractIndexedSessionNames extracts any recorded session_name extension on
+// indexed Cursor entries.
+func (idx *CursorIndexer) ExtractIndexedSessionNames(entries []schema.SessionEntry) (SessionNameCandidates, error) {
+	return ExtractHarnessSessionNameExtra(entries), nil
+}
