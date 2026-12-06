@@ -7,6 +7,8 @@ requiredNames:
   - explicit_clear_removes_the_title
   - recorded_native_name_passes_the_title_privacy_policy
   - claude_custom_title_overrides_ai_title_and_summary
+  - claude_ai_title_beats_summary
+  - claude_summary_titles_when_custom_and_ai_absent
   - codex_session_name_titles_the_session
   - sanitized_empty_native_name_keeps_generated_prose
 cases:
@@ -39,6 +41,22 @@ cases:
     secondaryPartType: ai-title
     secondaryExtra: '{"aiTitle":"AI Generated Fallback"}'
     expectedTitle: Manual Session Name
+  - name: claude_ai_title_beats_summary
+    harness: claude-code
+    arm: applied
+    userProse: plan the release
+    nativeName: AI Generated Title
+    entryPartType: ai-title
+    entryExtra: '{"aiTitle":"AI Generated Title"}'
+    secondaryExtra: '{"claude_summary":"Summary Fallback Title"}'
+    expectedTitle: AI Generated Title
+  - name: claude_summary_titles_when_custom_and_ai_absent
+    harness: claude-code
+    arm: applied
+    userProse: plan the release
+    nativeName: Summary Only Session
+    entryExtra: '{"claude_summary":"Summary Only Session"}'
+    expectedTitle: Summary Only Session
   - name: codex_session_name_titles_the_session
     harness: codex
     arm: applied
@@ -47,9 +65,7 @@ cases:
     entryExtra: '{"session_name":"Fix scroll flicker on short session"}'
     expectedTitle: Fix scroll flicker on short session
   - name: sanitized_empty_native_name_keeps_generated_prose
-    harness: opencode
     arm: sanitized_fallback
     userProse: plan the release
-    nativeName: "   "
-    entryExtra: '{"session_name":"   "}'
+    nativeName: " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     expectedTitle: plan the release

@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -132,6 +130,58 @@ type IndexerSessionNamer interface {
 	ExtractIndexedSessionNames(entries []schema.SessionEntry) (SessionNameCandidates, error)
 }
 
+// CollectIndexedSessionNames extracts session name candidates purely from
+// already-indexed transcript entries via the harness's IndexerSessionNamer.
+// It performs no filesystem or external database I/O and is safe inside a
+// database transaction.
+func CollectIndexedSessionNames(harness Harness, indexed []schema.SessionEntry) (SessionNameCandidates, error) {
+	return CollectIndexedSessionNamesWith(harness, indexed, NewIndexerRegistry(&OSFileSystem{}, IndexerRegistryOptions{}))
+}
+
+// CollectIndexedSessionNamesWith extracts session name candidates from indexed
+// entries using an injected indexer registry without external I/O.
+func CollectIndexedSessionNamesWith(harness Harness, indexed []schema.SessionEntry, indexers map[Harness]Indexer) (SessionNameCandidates, error) {
+	if indexer, ok := indexers[harness]; ok && indexer != nil {
+		if namer, implements := indexer.(IndexerSessionNamer); implements {
+			return namer.ExtractIndexedSessionNames(indexed)
+		}
+	}
+	return SessionNameCandidates{}, nil
+}
+
+// CollectExternalSessionNames reads harness-native session name candidates stored
+// outside indexed entries (for example sidecar files, index JSONL, or SQLite)
+// via the harness's AdapterSessionNamer. Callers should run this outside SQLite
+// write transactions.
+func CollectExternalSessionNames(ctx context.Context, harness Harness, sid SessionID, sourcePath string) (SessionNameCandidates, error) {
+	return CollectExternalSessionNamesWith(ctx, harness, sid, sourcePath, DefaultAdapterRegistry, &OSFileSystem{})
+}
+
+// CollectExternalSessionNamesWith reads external session name candidates using
+// an injected adapter registry and FileSystem, propagating adapter errors.
+func CollectExternalSessionNamesWith(
+	ctx context.Context,
+	harness Harness,
+	sid SessionID,
+	sourcePath string,
+	adapters map[Harness]AdapterFactory,
+	fs FileSystem,
+) (SessionNameCandidates, error) {
+	if err := ctx.Err(); err != nil {
+		return SessionNameCandidates{}, err
+	}
+	if fs == nil {
+		fs = &OSFileSystem{}
+	}
+	if factory, ok := adapters[harness]; ok && factory != nil && sourcePath != "" && sid != "" {
+		adapter := factory(fs, nil, salt.Salt{})
+		if namer, implements := adapter.(AdapterSessionNamer); implements {
+			return namer.ResolveSessionNames(ctx, sid, sourcePath)
+		}
+	}
+	return SessionNameCandidates{}, nil
+}
+
 // CollectSessionNames collects session name candidates for a session by
 // consulting its TranscriptIndexer (if it implements IndexerSessionNamer) and
 // its SourceAdapter (if it implements AdapterSessionNamer and sourcePath is
@@ -156,29 +206,13 @@ func CollectSessionNamesWith(
 	if fs == nil {
 		fs = &OSFileSystem{}
 	}
-	var indexedNames SessionNameCandidates
-	if indexer, ok := indexers[harness]; ok && indexer != nil {
-		if namer, implements := indexer.(IndexerSessionNamer); implements {
-			var err error
-			indexedNames, err = namer.ExtractIndexedSessionNames(indexed)
-			if err != nil {
-				return SessionNameCandidates{}, err
-			}
-		}
+	indexedNames, err := CollectIndexedSessionNamesWith(harness, indexed, indexers)
+	if err != nil {
+		return SessionNameCandidates{}, err
 	}
-
-	var adapterNames SessionNameCandidates
-	if factory, ok := adapters[harness]; ok && factory != nil && sourcePath != "" && sid != "" {
-		adapter := factory(fs, nil, salt.Salt{})
-		if namer, implements := adapter.(AdapterSessionNamer); implements {
-			names, err := namer.ResolveSessionNames(ctx, sid, sourcePath)
-			if err != nil && ctx.Err() != nil {
-				return SessionNameCandidates{}, err
-			}
-			if err == nil {
-				adapterNames = names
-			}
-		}
+	adapterNames, err := CollectExternalSessionNamesWith(ctx, harness, sid, sourcePath, adapters, fs)
+	if err != nil {
+		return SessionNameCandidates{}, err
 	}
 	return indexedNames.Merge(adapterNames), nil
 }
@@ -287,16 +321,18 @@ func ExtractHarnessSessionNameExtra(entries []schema.SessionEntry) SessionNameCa
 	return candidates
 }
 
-func isSQLiteFile(path string) bool {
-	f, err := os.Open(path)
-	if err != nil {
+func isSQLiteFile(fsys FileSystem, path string) bool {
+	if fsys == nil {
+		fsys = &OSFileSystem{}
+	}
+	if reader, ok := fsys.(fileHeaderReader); ok {
+		header, err := reader.ReadFileHeader(path, len(nativeTitleSQLiteMagic))
+		return err == nil && len(header) >= len(nativeTitleSQLiteMagic) && string(header[:len(nativeTitleSQLiteMagic)]) == nativeTitleSQLiteMagic
+	}
+	info, err := fsys.Stat(path)
+	if err != nil || info.IsDir() || info.Size() < int64(len(nativeTitleSQLiteMagic)) {
 		return false
 	}
-	defer func() { _ = f.Close() }()
-	var header [len(nativeTitleSQLiteMagic)]byte
-	n, err := io.ReadFull(f, header[:])
-	if err != nil || n != len(nativeTitleSQLiteMagic) {
-		return false
-	}
-	return string(header[:]) == nativeTitleSQLiteMagic
+	data, err := fsys.ReadFile(path)
+	return err == nil && len(data) >= len(nativeTitleSQLiteMagic) && string(data[:len(nativeTitleSQLiteMagic)]) == nativeTitleSQLiteMagic
 }

@@ -32,8 +32,11 @@ type MetricInput struct {
 	// session: a computation captured before an activation cannot save after it,
 	// because the captured generation no longer matches the stored one.
 	GenerationID string `json:"generationID,omitempty"`
-	// SessionNames carries session name candidates across custom, harness, and
-	// optional first-turn tiers collected from indexed entries and source metadata.
+	// SourcePath carries sessions.source_path so external session-name probes
+	// run outside SQLite write transactions without perturbing DatabaseHash.
+	SourcePath string `json:"-"`
+	// SessionNames carries indexed session name candidates collected from
+	// indexed transcript entries inside the database snapshot.
 	SessionNames *SessionNameCandidates `json:"sessionNames,omitempty"`
 }
 

@@ -196,9 +196,7 @@ func (e *Engine) applySessionNames(
 			return false, nil
 		}
 		if e.titles == nil {
-			empty := ""
-			merged.TitleGenerated = &empty
-			return true, nil
+			return false, nil
 		}
 		harness, projectPath, err := loadTitleContext()
 		if err != nil {

@@ -1670,8 +1670,12 @@ func (a *StrikeAdapter) ResolveSessionNames(ctx context.Context, _ SessionID, so
 			Title *string `json:"title"`
 		}
 		if json.Unmarshal(env.Data, &payload) == nil && payload.Title != nil {
-			v := strings.TrimSpace(*payload.Title)
-			candidates.CustomName = &v
+			if *payload.Title == "" {
+				empty := ""
+				candidates.CustomName = &empty
+			} else if v := strings.TrimSpace(*payload.Title); v != "" {
+				candidates.CustomName = &v
+			}
 		}
 	})
 	return candidates, nil

@@ -1,11 +1,12 @@
 package ingest_test
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -73,8 +74,15 @@ func loadSessionNativeNameFixture(t *testing.T) (
 		if len(names) != len(required) {
 			t.Fatalf("%s count=%d want=%d", label, len(names), len(required))
 		}
+		seen := make(map[string]bool, len(names))
+		for _, name := range names {
+			if seen[name] {
+				t.Fatalf("%s duplicate case %q", label, name)
+			}
+			seen[name] = true
+		}
 		for _, req := range required {
-			if !slices.Contains(names, req) {
+			if !seen[req] {
 				t.Fatalf("%s missing required case %q", label, req)
 			}
 		}
@@ -316,9 +324,21 @@ func TestStripLeadingSystemRemindersAndNativeSessionNames(t *testing.T) {
 					if candidates.IsEmpty() {
 						t.Fatalf("session name candidates empty, want %q", tc.WantName)
 					}
-					gotName, _ := ingest.ResolveSessionName(candidates, "")
+					firstTurnFallback := "First turn fallback"
+					candidatesWithTurn := candidates
+					if candidatesWithTurn.FirstTurnName == nil {
+						candidatesWithTurn.FirstTurnName = &firstTurnFallback
+					}
+					gotName, gotSource := ingest.ResolveSessionName(candidatesWithTurn, "")
 					if gotName != tc.WantName {
-						t.Fatalf("resolved session name = %q, want %q (candidates=%+v)", gotName, tc.WantName, candidates)
+						t.Fatalf("resolved session name = %q (source=%s), want %q (candidates=%+v)", gotName, gotSource, tc.WantName, candidates)
+					}
+					wantSource := ingest.SessionNameSourceHarness
+					if candidates.CustomName != nil {
+						wantSource = ingest.SessionNameSourceCustom
+					}
+					if gotSource != wantSource {
+						t.Fatalf("resolved session source = %q, want %q (candidates=%+v)", gotSource, wantSource, candidates)
 					}
 				} else if !candidates.IsEmpty() {
 					gotName, gotSource := ingest.ResolveSessionName(candidates, "")
@@ -437,5 +457,116 @@ func TestStripLeadingSystemRemindersAndNativeSessionNames(t *testing.T) {
 		if codexNames.HarnessName == nil || *codexNames.HarnessName != "MemFS Codex Title" {
 			t.Fatalf("Codex ResolveSessionNames = %+v, want HarnessName=MemFS Codex Title", codexNames)
 		}
+
+		// Verify PiIndexer.IndexTranscriptBytes handles session_info name,
+		// ignores omitted/null name fields, and treats whitespace/"" as clears.
+		piSessionID := ingest.SessionID("11111111-1111-4111-8111-111111111111")
+		piHeader := `{"type":"session","version":3,"id":"11111111-1111-4111-8111-111111111111","timestamp":"2026-12-01T10:00:00Z","cwd":"/repo"}` + "\n"
+		piMsg := `{"type":"message","id":"m1","parentId":null,"timestamp":"2026-12-01T10:00:01Z","message":{"role":"user","content":"plan the release"}}` + "\n"
+		piNamedBytes := []byte(piHeader + piMsg +
+			`{"type":"session_info","id":"s1","parentId":"m1","timestamp":"2026-12-01T10:00:02Z","name":"  Pi Stream Name  "}` + "\n" +
+			`{"type":"session_info","id":"s2","parentId":"s1","timestamp":"2026-12-01T10:00:03Z","name":null}` + "\n" +
+			`{"type":"session_info","id":"s3","parentId":"s2","timestamp":"2026-12-01T10:00:04Z"}` + "\n")
+		piEntries, err := piIndexer.IndexTranscriptBytes(t.Context(), ingest.DiscoveredSession{
+			SessionID: piSessionID,
+			Harness:   ingest.HarnessPi,
+		}, piNamedBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		piFromStream, err := ingest.CollectIndexedSessionNames(ingest.HarnessPi, piEntries)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if piFromStream.CustomName == nil || *piFromStream.CustomName != "Pi Stream Name" {
+			t.Fatalf("Pi IndexTranscriptBytes -> CollectIndexedSessionNames = %+v, want CustomName=Pi Stream Name", piFromStream)
+		}
+
+		piClearedBytes := []byte(piHeader + piMsg +
+			`{"type":"session_info","id":"s1","parentId":"m1","timestamp":"2026-12-01T10:00:02Z","name":"Pi Stream Name"}` + "\n" +
+			`{"type":"session_info","id":"s2","parentId":"s1","timestamp":"2026-12-01T10:00:03Z","name":""}` + "\n")
+		piClearedEntries, err := piIndexer.IndexTranscriptBytes(t.Context(), ingest.DiscoveredSession{
+			SessionID: piSessionID,
+			Harness:   ingest.HarnessPi,
+		}, piClearedBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		piClearedNames, err := ingest.CollectIndexedSessionNames(ingest.HarnessPi, piClearedEntries)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if piClearedNames.CustomName == nil || *piClearedNames.CustomName != "" {
+			t.Fatalf("Pi explicit clear = %+v, want non-nil empty CustomName", piClearedNames)
+		}
+
+		// Verify StrikeAdapter ignores whitespace-only session.titled over sidecar
+		// while preserving explicit "" clears.
+		strikeID := ingest.SessionID("55555555-5555-4555-8555-555555555555")
+		strikeEventsPath := filepath.Join("/virtual-strike", strikeID.String()+".jsonl")
+		strikeMetaPath := filepath.Join("/virtual-strike", strikeID.String()+strikeMetaSidecarSuffix)
+		if err := mfs.MkdirAll("/virtual-strike", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := mfs.WriteFile(strikeMetaPath, []byte(`{"title":"Sidecar Preserved"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := mfs.WriteFile(strikeEventsPath, []byte(`{"type":"session.titled","time":"2026-12-01T10:00:01Z","data":{"title":"   "}}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		strikeAdapter := ingest.NewStrikeAdapter(mfs, nil, salt.Salt{})
+		strikeBlank, err := strikeAdapter.ResolveSessionNames(t.Context(), strikeID, strikeEventsPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strikeBlank.CustomName != nil || strikeBlank.HarnessName == nil || *strikeBlank.HarnessName != "Sidecar Preserved" {
+			t.Fatalf("Strike whitespace session.titled = %+v, want CustomName=nil, HarnessName=Sidecar Preserved", strikeBlank)
+		}
+
+		// Verify CursorIndexer and StrikeIndexer implement IndexerSessionNamer.
+		cursorExtra := `{"session_name":"Cursor Session Name"}`
+		cursorNames, err := ingest.NewCursorIndexer(mfs).ExtractIndexedSessionNames([]schema.SessionEntry{{Harness: schema.HarnessCursor, Extra: &cursorExtra}})
+		if err != nil || cursorNames.HarnessName == nil || *cursorNames.HarnessName != "Cursor Session Name" {
+			t.Fatalf("Cursor ExtractIndexedSessionNames = (%+v, %v)", cursorNames, err)
+		}
+		emptyExtra := `{"session_name":""}`
+		strikeIdxNames, err := ingest.NewStrikeIndexer(mfs).ExtractIndexedSessionNames([]schema.SessionEntry{{Harness: schema.HarnessStrike, Extra: &emptyExtra}})
+		if err != nil || strikeIdxNames.CustomName == nil || *strikeIdxNames.CustomName != "" {
+			t.Fatalf("Strike ExtractIndexedSessionNames = (%+v, %v)", strikeIdxNames, err)
+		}
+
+		// Verify MemFS (non-fileHeaderReader) SQLite magic detection in OpenCode
+		// ResolveSessionNames triggers SQLite resolution rather than JSON fallback.
+		memDBPath := "/virtual-opencode/mem.db"
+		if err := mfs.MkdirAll("/virtual-opencode", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := mfs.WriteFile(memDBPath, []byte("SQLite format 3\x00not-a-real-db"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		openCodeMem := ingest.NewOpenCodeAdapter(mfs, nil, salt.Salt{})
+		if _, err := openCodeMem.ResolveSessionNames(t.Context(), ingest.SessionID(testutil.TestOpenCodeSesID), memDBPath); err == nil {
+			t.Fatalf("OpenCodeAdapter.ResolveSessionNames on corrupt MemFS SQLite header returned nil error, want SQLite error")
+		}
+
+		// Verify CollectExternalSessionNamesWith propagates adapter errors when ctx is active.
+		wantErr := errors.New("adapter probe failed")
+		adaptersWithErr := map[ingest.Harness]ingest.AdapterFactory{
+			ingest.HarnessCodex: func(fs ingest.FileSystem, git ingest.GitResolver, s salt.Salt) ingest.SourceAdapter {
+				return &failingNamerAdapter{CodexAdapter: ingest.NewCodexAdapter(fs, git, s), err: wantErr}
+			},
+		}
+		if _, err := ingest.CollectExternalSessionNamesWith(t.Context(), ingest.HarnessCodex, codexID, "/some/source.jsonl", adaptersWithErr, mfs); !errors.Is(err, wantErr) {
+			t.Fatalf("CollectExternalSessionNamesWith error = %v, want %v", err, wantErr)
+		}
 	})
+}
+
+type failingNamerAdapter struct {
+	*ingest.CodexAdapter
+	err error
+}
+
+func (f *failingNamerAdapter) ResolveSessionNames(context.Context, ingest.SessionID, string) (ingest.SessionNameCandidates, error) {
+	return ingest.SessionNameCandidates{}, f.err
 }

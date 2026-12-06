@@ -2670,12 +2670,12 @@ func (a *OpenCodeAdapter) ResolveSessionNames(ctx context.Context, sid SessionID
 	if sourcePath == "" || sid == "" {
 		return SessionNameCandidates{}, nil
 	}
-	if isSQLiteFile(sourcePath) {
-		return a.resolveSQLiteSessionNames(ctx, sid, sourcePath)
-	}
 	fsys := a.fs
 	if fsys == nil {
 		fsys = &OSFileSystem{}
+	}
+	if isSQLiteFile(fsys, sourcePath) {
+		return a.resolveSQLiteSessionNames(ctx, sid, sourcePath)
 	}
 	info, err := fsys.Stat(sourcePath)
 	if err != nil || info.IsDir() || info.Size() > nativeTitleMaxJSONFileBytes {

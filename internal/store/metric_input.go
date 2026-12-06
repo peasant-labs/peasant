@@ -21,10 +21,10 @@ func (s *Store) ReadMetricInput(ctx context.Context, sid ingest.SessionID, inclu
 	defer s.pool.Put(conn)
 	end := sqlitex.Save(conn)
 	defer end(&retErr)
-	return s.readMetricInputOnConn(ctx, conn, sid, includeModels)
+	return s.readMetricInputOnConn(conn, sid, includeModels)
 }
 
-func (s *Store) readMetricInputOnConn(ctx context.Context, conn *sqlite.Conn, sid ingest.SessionID, includeModels bool) (*ingest.MetricInput, error) {
+func (s *Store) readMetricInputOnConn(conn *sqlite.Conn, sid ingest.SessionID, includeModels bool) (*ingest.MetricInput, error) {
 	input := &ingest.MetricInput{SessionID: sid, StoredModels: includeModels}
 	var err error
 	input.IndexState, err = readIndexStateOnConn(conn, sid)
@@ -71,7 +71,8 @@ func (s *Store) readMetricInputOnConn(ctx context.Context, conn *sqlite.Conn, si
 	if err != nil {
 		return nil, err
 	}
-	sessionNames, err := ingest.CollectSessionNames(ctx, input.Harness, sid, sourcePath, input.Entries)
+	input.SourcePath = sourcePath
+	sessionNames, err := ingest.CollectIndexedSessionNames(input.Harness, input.Entries)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +168,7 @@ func (s *Store) SaveMetricsForInput(ctx context.Context, expected *ingest.Metric
 		return err
 	}
 	defer end(&retErr)
-	current, err := s.readMetricInputOnConn(ctx, conn, expected.SessionID, expected.StoredModels)
+	current, err := s.readMetricInputOnConn(conn, expected.SessionID, expected.StoredModels)
 	if err != nil {
 		return err
 	}

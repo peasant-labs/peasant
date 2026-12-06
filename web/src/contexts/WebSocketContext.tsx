@@ -52,6 +52,10 @@ const SESSION_DETAIL_READ_ADDITIONS = [
  * Validate a raw WebSocket server frame via @peasant-labs/schema and restore local
  * SessionDetailReadPayload additions that older schema package builds strip inside
  * parseSessionDetailReadPayloadValue before Zod re-validation.
+ *
+ * This bridge stays in place until Peasant re-pins a released @peasant-labs/schema
+ * version carrying the upstream fix and reconciles childSessionCount onto
+ * SessionDetailReadPayload.
  */
 export function parseServerMessagePreservingReadDetail(raw: string): ServerMessage {
   const msg = parseServerMessageRaw(raw);
@@ -77,11 +81,6 @@ export function parseServerMessagePreservingReadDetail(raw: string): ServerMessa
   }
 
   const validatedRead = zSessionDetailReadPayload.parse(restored) as Record<string, unknown>;
-  for (const key of SESSION_DETAIL_READ_ADDITIONS) {
-    if (Object.hasOwn(recordData, key) && recordData[key] === null && !Object.hasOwn(validatedRead, key)) {
-      validatedRead[key] = null;
-    }
-  }
 
   if (Object.hasOwn(recordData, 'childSessionCount') && recordData.childSessionCount !== undefined) {
     const count = recordData.childSessionCount;
