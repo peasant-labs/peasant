@@ -390,13 +390,15 @@ test('settings-before-selection', async () => {
   ]);
   await publishLater.click();
   await expect(publishLater).toBeChecked();
-  await advance(pageA, 'privacy');
+  await advance(pageA, labels.redactionStep);
+  await expect(currentRailLabel(pageA)).toHaveText(labels.redactionStep);
   const example = pageA.getByRole('list', { name: 'example for redaction level' });
   await expect(example).toBeVisible();
   const lines = await example.getByRole('listitem').allTextContents();
   expect(lines.length, 'the example shows a before and an after').toBeGreaterThanOrEqual(2);
   expect(new Set(lines.map((line) => line.trim())).size, 'the lines differ').toBeGreaterThan(1);
-  await shoot(pageA, '05-privacy');
+  await shoot(pageA, '05-redaction');
+  await shootNarrow(pageA, '05-redaction-narrow');
 
   await advance(pageA, labels.licenseStep);
   await pageA.getByRole('radio', { name: 'CC0-1.0' }).click();
@@ -508,7 +510,7 @@ test('second-tab-converges-without-reload', async () => {
   await advance(pageB, 'peasant online');
   await advance(pageB, 'publication');
   await expect(pageB.getByRole('radio', { name: labels.publishLater })).toBeChecked();
-  for (const stop of ['privacy', labels.licenseStep, labels.retentionStep, labels.importStep]) await advance(pageB, stop);
+  for (const stop of [labels.redactionStep, labels.licenseStep, labels.retentionStep, labels.importStep]) await advance(pageB, stop);
   await expect(pageB.locator('.ks-counts', { hasText: `${chosenSessions.length} chosen` })).toBeVisible();
   await expect(project(pageB).getByRole('checkbox', { name: 'main', exact: true })).toHaveAttribute('aria-checked', 'true');
 
@@ -701,7 +703,7 @@ test('selection-page-saves-only-selection', async () => {
   await expect(title(pageC)).toHaveText('publication');
   await expect(pageC.getByRole('radio', { name: labels.publishLater }), 'the saved preference is filled in').toBeChecked();
   await pageC.getByRole('radio', { name: labels.keepLocal }).click();
-  await advance(pageC, 'privacy');
+  await advance(pageC, labels.redactionStep);
   await advance(pageC, labels.licenseStep);
   await expect(pageC.getByRole('radio', { name: 'CC-BY-4.0' }), 'the saved license is filled in').toBeChecked();
   await expect(currentRailLabel(pageC)).toHaveText(labels.licenseStep);
@@ -751,7 +753,7 @@ test('selection-page-saves-only-selection', async () => {
   // The wizard is exactly as it was left: same session, same unsaved answer, still open.
   expect((await snapshot(pageC.request)).id).toBe(wizard);
   await expect(pageC.getByRole('heading', { name: 'your setup is saved' })).toHaveCount(0);
-  for (const stop of [labels.retentionStep, labels.licenseStep, 'privacy', 'publication']) {
+  for (const stop of [labels.retentionStep, labels.licenseStep, labels.redactionStep, 'publication']) {
     await back(pageC).click();
     await expect(title(pageC)).toHaveText(stop);
   }

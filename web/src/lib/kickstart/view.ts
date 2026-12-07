@@ -22,6 +22,7 @@ export const KickstartStopKey = {
   AutoIngest: 'auto-ingest',
   Publication: 'publication',
   AutoPublish: 'auto-publish',
+  Privacy: 'privacy',
   License: 'license',
   Retention: 'retention',
 } as const;
@@ -81,6 +82,7 @@ export function browserStops(session: KickstartSession): readonly KickstartStop[
       const reviewPage = { ...stop, summary };
       return picker === undefined ? [reviewPage] : [picker, reviewPage];
     }
+    if (stop.key === KickstartStopKey.Privacy) return [{ ...stop, title: 'redaction' }];
     if (stop.key === KickstartStopKey.License) return [{ ...stop, title: 'license' }];
     if (stop.kind === KickstartStopKind.Ingest && stop.title === KickstartStopKind.Ingest.label) {
       return [{ ...stop, title: 'harvest' }];

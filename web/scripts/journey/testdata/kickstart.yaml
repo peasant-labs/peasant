@@ -47,7 +47,7 @@ railScreens:
   02-scan-progress: 9
   03-selection-tree: 9
   04-second-tab: 9
-  05-privacy: 9
+  05-redaction: 9
   06-offer: 9
   07-review-diff: 9
   08-review-conflict: 9
@@ -66,7 +66,8 @@ screens:
   - 03-selection-tree
   - 03-selection-tree-narrow
   - 04-second-tab
-  - 05-privacy
+  - 05-redaction
+  - 05-redaction-narrow
   - 06-offer
   - 07-review-diff
   - 08-review-conflict
@@ -97,6 +98,7 @@ labels:
   autoHarvestOff: "auto-harvest future branches in fully-selected projects: off"
   harvestStep: harvest
   retentionStep: claude retention
+  redactionStep: redaction
   licenseStep: license
   importStep: import
 publicationDescriptions:
@@ -108,7 +110,7 @@ browserFlow:
   - welcome to peasant
   - peasant online
   - publication
-  - privacy
+  - redaction
   - license
   - log in now to choose a default sharing visibility?
   - claude retention

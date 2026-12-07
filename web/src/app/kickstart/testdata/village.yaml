@@ -61,7 +61,7 @@ cases:
     steps:
       - click: continue
       - click: "no"
-      # publication, privacy, license: the offer follows the license.
+      # publication, redaction, license: the offer follows the license.
       - click: continue
       - click: continue
       - expectControl: {role: heading, name: license}
