@@ -64,7 +64,7 @@ cases:
       # publication, privacy, license: the offer follows the license.
       - click: continue
       - click: continue
-      - expectText: [content license]
+      - expectControl: {role: heading, name: license}
       - expectNoText: [log in now to choose a default sharing visibility?]
       - click: continue
       # The offer stays at the license boundary until answered.

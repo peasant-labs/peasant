@@ -73,6 +73,7 @@ screens:
   - 09-finish
   - 10-selection-page
   - 11-rerun-prefilled
+  - 11-rerun-prefilled-narrow
 projects:
   - {name: dark-desktop, theme: dark, width: 1680, height: 900}
   - {name: light-desktop, theme: light, width: 1680, height: 900}
@@ -94,6 +95,8 @@ labels:
   autoPublishNo: not now
   autoIngest: auto-ingest new branches in fully-selected projects
   retentionStep: claude retention
+  licenseStep: license
+  importStep: import
 publicationDescriptions:
   keepLocal: publish only when you choose. also selects not now.
   publishLater: save your plan and choose what to publish later.
@@ -104,10 +107,10 @@ browserFlow:
   - peasant online
   - publication
   - privacy
-  - content license
+  - license
   - log in now to choose a default sharing visibility?
   - claude retention
-  - choose sessions to import
+  - import
   - review
 # The commit the branch was cut from. A provenance marker must be absent from
 # its web sources, or it proves nothing about this branch.

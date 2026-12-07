@@ -108,6 +108,7 @@ async function openPage(label, url) {
 
 // ── reading the page ────────────────────────────────────────────────────────
 const title = (page) => page.locator('.swz-body h2.ks-title').first();
+const currentRailLabel = (page) => page.locator('.swz-rail [aria-current="step"] .swz-label');
 const back = (page) => page.getByRole('button', { name: 'back', exact: true });
 const next = (page) => page.getByRole('button', { name: 'continue', exact: true });
 const save = (page) => page.getByRole('button', { name: 'save and import' });
@@ -397,7 +398,7 @@ test('settings-before-selection', async () => {
   expect(new Set(lines.map((line) => line.trim())).size, 'the lines differ').toBeGreaterThan(1);
   await shoot(pageA, '05-privacy');
 
-  await advance(pageA, 'content license');
+  await advance(pageA, labels.licenseStep);
   await pageA.getByRole('radio', { name: 'CC0-1.0' }).click();
   await expect(pageA.getByRole('radio', { name: 'CC0-1.0' })).toBeChecked();
 
@@ -417,10 +418,11 @@ test('settings-before-selection', async () => {
   await expect(title(pageA)).toHaveText('claude retention');
   await seen(pageA);
   const beforeSelection = requests.length;
-  await advance(pageA, 'choose sessions to import');
+  await advance(pageA, labels.importStep);
   await back(pageA).click();
   await expect(title(pageA)).toHaveText('claude retention');
-  await advance(pageA, 'choose sessions to import');
+  await advance(pageA, labels.importStep);
+  await expect(currentRailLabel(pageA)).toHaveText(labels.importStep);
   expect(writesSince(beforeSelection)).toEqual([]);
   expect(existsSync(configPath)).toBe(false);
   expect(existsSync(join(home, '.claude', 'settings.json'))).toBe(false);
@@ -506,7 +508,7 @@ test('second-tab-converges-without-reload', async () => {
   await advance(pageB, 'peasant online');
   await advance(pageB, 'publication');
   await expect(pageB.getByRole('radio', { name: labels.publishLater })).toBeChecked();
-  for (const stop of ['privacy', 'content license', 'claude retention', 'choose sessions to import']) await advance(pageB, stop);
+  for (const stop of ['privacy', labels.licenseStep, labels.retentionStep, labels.importStep]) await advance(pageB, stop);
   await expect(pageB.locator('.ks-counts', { hasText: `${chosenSessions.length} chosen` })).toBeVisible();
   await expect(project(pageB).getByRole('checkbox', { name: 'main', exact: true })).toHaveAttribute('aria-checked', 'true');
 
@@ -698,15 +700,17 @@ test('selection-page-saves-only-selection', async () => {
   await expect(pageC.getByRole('radio', { name: labels.publishLater }), 'the saved preference is filled in').toBeChecked();
   await pageC.getByRole('radio', { name: labels.keepLocal }).click();
   await advance(pageC, 'privacy');
-  await advance(pageC, 'content license');
+  await advance(pageC, labels.licenseStep);
   await expect(pageC.getByRole('radio', { name: 'CC-BY-4.0' }), 'the saved license is filled in').toBeChecked();
+  await expect(currentRailLabel(pageC)).toHaveText(labels.licenseStep);
   await expect(pageC.locator('.swz-rail').getByRole('button', { name: labels.retentionStep })).toBeVisible();
   await shoot(pageC, '11-rerun-prefilled');
+  await shootNarrow(pageC, '11-rerun-prefilled-narrow');
   await next(pageC).click();
   await expect(title(pageC)).toHaveText(offerSeen);
   await pageC.getByRole('button', { name: labels.skipSignIn, exact: true }).click();
   await expect(title(pageC)).toHaveText('claude retention');
-  await advance(pageC, 'choose sessions to import');
+  await advance(pageC, labels.importStep);
   await expect(pageC.locator('.ks-counts', { hasText: `${chosenSessions.length} chosen` }), 're-running setup starts from the saved selection').toBeVisible();
   for (const entry of chosenSessions) await expect(row(pageC, entry.prompt)).toBeChecked();
   await expect(autoIngest(pageC)).not.toBeChecked();
@@ -744,7 +748,7 @@ test('selection-page-saves-only-selection', async () => {
   // The wizard is exactly as it was left: same session, same unsaved answer, still open.
   expect((await snapshot(pageC.request)).id).toBe(wizard);
   await expect(pageC.getByRole('heading', { name: 'your setup is saved' })).toHaveCount(0);
-  for (const stop of ['claude retention', 'content license', 'privacy', 'publication']) {
+  for (const stop of [labels.retentionStep, labels.licenseStep, 'privacy', 'publication']) {
     await back(pageC).click();
     await expect(title(pageC)).toHaveText(stop);
   }

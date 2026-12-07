@@ -294,9 +294,9 @@ cases:
       - expectControl: {role: checkbox, name: add a CSV export}
       - release: "PATCH /api/v1/kickstart/sessions/ses-full"
       - expectText: [step 7 of 9]
-      - expectControl: {role: heading, name: choose sessions to import}
+      - expectControl: {role: heading, name: import}
       - expectControl: {role: checkbox, name: auto-ingest new branches in fully-selected projects, checked: false}
-      - expectOrder: [choose sessions to import, auto-ingest new branches in fully-selected projects, add a CSV export]
+      - expectOrder: [import, auto-ingest new branches in fully-selected projects, add a CSV export]
       - expectNoControlMatching: {role: button, pattern: auto-ingest new branches}
       - check: auto-ingest new branches in fully-selected projects
       - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", subset: {revision: 2, values: {auto-ingest-new-branches: true}}}

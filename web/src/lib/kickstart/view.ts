@@ -22,6 +22,7 @@ export const KickstartStopKey = {
   AutoIngest: 'auto-ingest',
   Publication: 'publication',
   AutoPublish: 'auto-publish',
+  License: 'license',
   Retention: 'retention',
 } as const;
 
@@ -55,14 +56,17 @@ export function browserStops(session: KickstartSession): readonly KickstartStop[
   const autoPublish = stopByKey(session, KickstartStopKey.AutoPublish);
   const selection = stopByKey(session, KickstartStopKey.Selection);
   const autoIngest = stopByKey(session, KickstartStopKey.AutoIngest);
-  const picker = selection !== undefined && autoIngest?.visible
-    ? { ...selection, fields: [...autoIngest.fields, ...selection.fields] }
-    : selection;
+  const picker = selection === undefined ? undefined : {
+    ...selection,
+    title: 'import',
+    fields: autoIngest?.visible ? [...autoIngest.fields, ...selection.fields] : selection.fields,
+  };
   const review = reviewStop(session);
   return session.stops.flatMap((stop) => {
     if (stop === autoIngest) return [];
     if (stop === selection && picker !== undefined) return review === undefined ? [picker] : [];
     if (stop === review && picker !== undefined) return [picker, stop];
+    if (stop.key === KickstartStopKey.License) return [{ ...stop, title: 'license' }];
     if (publication?.visible && autoPublish?.visible) {
       if (stop === autoPublish) return [];
       if (stop === publication) {
