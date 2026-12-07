@@ -10,4 +10,8 @@ requiredNames:
   - user_input_title_via_redact_over_annotation
   - annotation_pbtxt_fallback_title_when_no_usable_user_turn
   - subagent_descriptor_and_self_link_ignored
+  - subagent_empty_role_falls_back_to_user_input_ignoring_typename
+  - subagent_whitespace_role_falls_back_to_pbtxt
+  - subagent_mismatched_conversation_id_ignored
+  - subagent_db_remote_workspace_falls_back_to_sidecar_without_original_root
   - metadata_stats_non_cached_tokens_and_warnings

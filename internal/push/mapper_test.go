@@ -3,12 +3,16 @@ package push_test
 import (
 	"encoding/json"
 	regexp "github.com/wasilibs/go-re2"
+	"strings"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/config"
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
+	"github.com/peasant-labs/peasant/internal/sessionorigin"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
 )
 
@@ -892,16 +896,50 @@ func TestMapMetadata_StripsAntigravityCLISubagentRoleExtra(t *testing.T) {
 	t.Parallel()
 	meta := fixtureMetadata()
 	meta.ModelHarness = ingest.HarnessAntigravityCLI
+	meta.Project.FilePath = "/home/alice/project"
+	meta.Git.Worktree = nil
+	meta.Git.Remote = nil
 	parentID := ingest.SessionID("22222222-2222-4222-8222-222222222222")
 	meta.ParentUUID = &parentID
 	sid := schema.SessionID(meta.SessionID)
-	title := "Wave 2 Reviewer B"
-	metrics := &schema.QualityMetrics{TitleGenerated: &title}
+	rawTitle := "Inspect /home/alice/project/secret.go token-secret-xyz"
+	metrics := &schema.QualityMetrics{TitleGenerated: &rawTitle}
 
-	soleRole := `{"subagent_role":"Wave 2 Reviewer B"}`
-	modelAndRole := `{"model_id":"gemini-2.5-pro","subagent_role":"Wave 2 Reviewer B"}`
+	redactor, err := redact.NewRedactor(redact.Standard, []redact.UserPattern{{
+		ID:          "empty-private-role-token",
+		Category:    redact.CategorySecrets,
+		Pattern:     "token-secret-xyz",
+		Replacement: "",
+	}}, redact.XDGPaths{})
+	if err != nil {
+		t.Fatalf("NewRedactor: %v", err)
+	}
+
+	soleRole := `{"subagent_role":"token-secret-xyz"}`
+	modelAndRole := `{"model_id":"gemini-2.5-pro","subagent_role":"Review /home/alice/project/secret.go"}`
 	sysText := "System prompt"
 	modelText := "Done"
+	line := 2
+	omittedRecord, err := ingest.NewOmittedRecord(ingest.OmittedRecordTooLarge, line, 2048, 512)
+	if err != nil {
+		t.Fatal(err)
+	}
+	omittedExtra, err := omittedRecord.Extra()
+	if err != nil {
+		t.Fatal(err)
+	}
+	position := ingest.UnknownSourcePosition{
+		Public: &ingest.UnknownPublicPosition{SourceRef: "source-0", RecordIndex: 3, Position: 3},
+		Line:   line,
+	}
+	retainedRecord, err := ingest.NewRetainedUnknown(ingest.HarnessAntigravityCLI, "record", "FUTURE_EVENT", position, json.RawMessage(`{"note":"retained"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	carrierEntry, err := ingest.RetainedUnknownEntry(ingest.SessionID(sid), 3, retainedRecord)
+	if err != nil {
+		t.Fatal(err)
+	}
 	entries := []schema.SessionEntry{
 		{
 			SessionID:      sid,
@@ -921,21 +959,53 @@ func TestMapMetadata_StripsAntigravityCLISubagentRoleExtra(t *testing.T) {
 			ContentPreview: &modelText,
 			Extra:          &modelAndRole,
 		},
+		{
+			SessionID:  sid,
+			EntryIndex: 2,
+			Harness:    schema.HarnessAntigravityCLI,
+			EntryType:  schema.EntryTypeToolResult,
+			Role:       schema.RoleTool,
+			Extra:      &omittedExtra,
+		},
+		carrierEntry,
 	}
 
-	raw, err := push.MapMetadata(mapOpts(meta, metrics, entries))
+	// Real outbound order: RedactEntries -> BuildTranscriptContentValidated -> MapMetadata.
+	redactedEntries, err := push.RedactEntries(redactor, entries)
+	if err != nil {
+		t.Fatalf("RedactEntries (custom empty-replacement rule matching stripped subagent_role must still succeed): %v", err)
+	}
+	if redactedEntries[0].Extra != nil {
+		t.Errorf("redactedEntries[0].Extra = %q, want nil", *redactedEntries[0].Extra)
+	}
+	if _, err := push.BuildTranscriptContentValidated(meta, redactedEntries, defaults.PublishSchemaVersion, allFieldsVisible(), sessionorigin.Agent); err != nil {
+		t.Fatalf("BuildTranscriptContentValidated: %v", err)
+	}
+
+	opts := mapOpts(meta, metrics, redactedEntries)
+	opts.Redactor = redactor
+	raw, err := push.MapMetadata(opts)
 	if err != nil {
 		t.Fatalf("MapMetadata: %v", err)
+	}
+	if strings.Contains(string(raw), "/home/alice") || strings.Contains(string(raw), "token-secret-xyz") || strings.Contains(string(raw), ingest.AntigravityCLISubagentRoleExtraKey) {
+		t.Fatalf("PublishRequest leaked path, secret, or private key: %s", raw)
 	}
 	var req schema.PublishRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		t.Fatalf("unmarshal PublishRequest: %v", err)
 	}
-	if req.Quality == nil || req.Quality.TitleGenerated == nil || *req.Quality.TitleGenerated != "Wave 2 Reviewer B" {
-		t.Fatalf("published TitleGenerated = %+v, want %q", req.Quality, "Wave 2 Reviewer B")
+	if req.Quality == nil || req.Quality.TitleGenerated == nil {
+		t.Fatalf("published TitleGenerated missing: %+v", req.Quality)
 	}
-	if len(req.Entries) != 2 {
-		t.Fatalf("published entries = %d, want 2", len(req.Entries))
+	if strings.Contains(*req.Quality.TitleGenerated, "/home/alice") || strings.Contains(*req.Quality.TitleGenerated, "token-secret-xyz") {
+		t.Errorf("published TitleGenerated %q was not sanitized", *req.Quality.TitleGenerated)
+	}
+	if !strings.Contains(*req.Quality.TitleGenerated, "/<PATH>/project/secret.go") {
+		t.Errorf("published TitleGenerated = %q, expected normalized project path", *req.Quality.TitleGenerated)
+	}
+	if len(req.Entries) != 4 {
+		t.Fatalf("published entries = %d, want 4", len(req.Entries))
 	}
 	if req.Entries[0].Extra != nil {
 		t.Errorf("entry[0].Extra = %q, want nil after stripping sole private key", *req.Entries[0].Extra)
@@ -953,16 +1023,31 @@ func TestMapMetadata_StripsAntigravityCLISubagentRoleExtra(t *testing.T) {
 	if _, exists := gotExtra[ingest.AntigravityCLISubagentRoleExtraKey]; exists {
 		t.Errorf("entry[1].Extra leaked %q: %v", ingest.AntigravityCLISubagentRoleExtraKey, gotExtra)
 	}
+	if _, ok := ingest.OmittedRecordOf(req.Entries[2]); !ok {
+		t.Errorf("entry[2] lost omission record evidence: %+v", req.Entries[2])
+	}
+	if !ingest.IsRetainedUnknownCarrier(req.Entries[3]) {
+		t.Errorf("entry[3] lost retained-unknown carrier status: %+v", req.Entries[3])
+	}
 
-	malformed := `{"subagent_role":123}`
-	if _, err := push.MapMetadata(mapOpts(meta, metrics, []schema.SessionEntry{{
-		SessionID:  sid,
-		EntryIndex: 0,
-		Harness:    schema.HarnessAntigravityCLI,
-		EntryType:  schema.EntryTypeSystem,
-		Role:       schema.RoleSystem,
-		Extra:      &malformed,
-	}})); err == nil {
-		t.Fatal("MapMetadata succeeded with non-string subagent_role, want fail-closed error")
+	// Stored malformed subagent_role must still fail closed on both RedactEntries and MapMetadata.
+	for _, bad := range []string{`{"subagent_role":""}`, `{"subagent_role":123}`, `{"subagent_role":"bad\ud83d"}`} {
+		malformed := bad
+		badEntry := []schema.SessionEntry{{
+			SessionID:  sid,
+			EntryIndex: 0,
+			Harness:    schema.HarnessAntigravityCLI,
+			EntryType:  schema.EntryTypeSystem,
+			Role:       schema.RoleSystem,
+			Extra:      &malformed,
+		}}
+		if _, err := push.RedactEntries(redactor, badEntry); err == nil {
+			t.Errorf("RedactEntries(%s) succeeded, want fail-closed error", bad)
+		}
+		badOpts := mapOpts(meta, metrics, badEntry)
+		badOpts.Redactor = redactor
+		if _, err := push.MapMetadata(badOpts); err == nil {
+			t.Errorf("MapMetadata(%s) succeeded, want fail-closed error", bad)
+		}
 	}
 }

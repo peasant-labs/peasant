@@ -12,3 +12,7 @@ requiredNames:
   - artifactory_password_quote_boundary
   - number_literal_is_not_text
   - context_rule_beside_numbers_keeps_them
+  - antigravity_sole_subagent_role_stripped_to_nil
+  - antigravity_subagent_role_stripped_model_id_and_redacted_sibling_kept
+  - antigravity_empty_subagent_role_refused
+  - antigravity_lone_surrogate_subagent_role_refused

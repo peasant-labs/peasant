@@ -44,31 +44,33 @@ type antigravityCLIFixtureSession struct {
 }
 
 type antigravityCLICase struct {
-	Name                    string                         `yaml:"name"`
-	Sessions                []antigravityCLIFixtureSession `yaml:"sessions"`
-	ExtraFiles              map[string]string              `yaml:"extraFiles"`
-	DBSetupSQL              string                         `yaml:"dbSetupSQL"`
-	WantSessionIDs          []string                       `yaml:"wantSessionIDs"`
-	WantSourceSuffix        string                         `yaml:"wantSourceSuffix"`
-	WantTitle               string                         `yaml:"wantTitle"`
-	WantTitlePrefix         string                         `yaml:"wantTitlePrefix"`
-	WantTitleLenMax         int                            `yaml:"wantTitleLenMax"`
-	WantSessionCWD          *string                        `yaml:"wantSessionCWD"`
-	WantProjectName         string                         `yaml:"wantProjectName"`
-	WantMetaCWD             *string                        `yaml:"wantMetaCWD"`
-	WantZeroGitCalls        bool                           `yaml:"wantZeroGitCalls"`
-	WantChildID             string                         `yaml:"wantChildID"`
-	WantChildParent         string                         `yaml:"wantChildParent"`
-	WantChildAgent          string                         `yaml:"wantChildAgent"`
-	WantChildTitle          string                         `yaml:"wantChildTitle"`
-	WantChildDebugSuffix    string                         `yaml:"wantChildDebugSuffix"`
-	WantChildCWD            string                         `yaml:"wantChildCWD"`
-	WantParentSubagentCount int                            `yaml:"wantParentSubagentCount"`
-	WantTokensIn            *int                           `yaml:"wantTokensIn"`
-	WantTokensOut           *int                           `yaml:"wantTokensOut"`
-	WantModel               string                         `yaml:"wantModel"`
-	WantWarningLocation     string                         `yaml:"wantWarningLocation"`
-	WantTimestampEndMs      *int64                         `yaml:"wantTimestampEndMs"`
+	Name                       string                         `yaml:"name"`
+	Sessions                   []antigravityCLIFixtureSession `yaml:"sessions"`
+	ExtraFiles                 map[string]string              `yaml:"extraFiles"`
+	DBSetupSQL                 string                         `yaml:"dbSetupSQL"`
+	WantSessionIDs             []string                       `yaml:"wantSessionIDs"`
+	WantSourceSuffix           string                         `yaml:"wantSourceSuffix"`
+	WantTitle                  string                         `yaml:"wantTitle"`
+	WantTitlePrefix            string                         `yaml:"wantTitlePrefix"`
+	WantTitleLenMax            int                            `yaml:"wantTitleLenMax"`
+	WantSessionCWD             *string                        `yaml:"wantSessionCWD"`
+	WantProjectName            string                         `yaml:"wantProjectName"`
+	WantMetaCWD                *string                        `yaml:"wantMetaCWD"`
+	WantZeroGitCalls           bool                           `yaml:"wantZeroGitCalls"`
+	WantChildID                string                         `yaml:"wantChildID"`
+	WantChildParent            string                         `yaml:"wantChildParent"`
+	WantChildAgent             string                         `yaml:"wantChildAgent"`
+	WantChildTitle             *string                        `yaml:"wantChildTitle"`
+	WantChildDebugCount        *int                           `yaml:"wantChildDebugCount"`
+	WantChildDebugSuffix       string                         `yaml:"wantChildDebugSuffix"`
+	WantChildCWD               string                         `yaml:"wantChildCWD"`
+	WantChildClearOriginalRoot bool                           `yaml:"wantChildClearOriginalRoot"`
+	WantParentSubagentCount    int                            `yaml:"wantParentSubagentCount"`
+	WantTokensIn               *int                           `yaml:"wantTokensIn"`
+	WantTokensOut              *int                           `yaml:"wantTokensOut"`
+	WantModel                  string                         `yaml:"wantModel"`
+	WantWarningLocation        string                         `yaml:"wantWarningLocation"`
+	WantTimestampEndMs         *int64                         `yaml:"wantTimestampEndMs"`
 }
 
 func TestAntigravityCLIAdapterCases(t *testing.T) {
@@ -262,14 +264,21 @@ func TestAntigravityCLIAdapterCases(t *testing.T) {
 			}
 			if tc.WantChildID != "" {
 				child := byID[tc.WantChildID]
-				if child.ParentUUID == nil || child.ParentUUID.String() != tc.WantChildParent {
+				if tc.WantChildParent == "" {
+					if child.ParentUUID != nil {
+						t.Errorf("child ParentUUID = %v, want nil", child.ParentUUID)
+					}
+				} else if child.ParentUUID == nil || child.ParentUUID.String() != tc.WantChildParent {
 					t.Errorf("child ParentUUID = %v, want %q", child.ParentUUID, tc.WantChildParent)
 				}
 				if child.Agent != tc.WantChildAgent {
 					t.Errorf("child Agent = %q, want %q", child.Agent, tc.WantChildAgent)
 				}
-				if tc.WantChildTitle != "" && child.Title != tc.WantChildTitle {
-					t.Errorf("child Title = %q, want %q", child.Title, tc.WantChildTitle)
+				if tc.WantChildTitle != nil && child.Title != *tc.WantChildTitle {
+					t.Errorf("child Title = %q, want %q", child.Title, *tc.WantChildTitle)
+				}
+				if tc.WantChildDebugCount != nil && len(child.DebugPaths) != *tc.WantChildDebugCount {
+					t.Errorf("child DebugPaths len = %d (%v), want %d", len(child.DebugPaths), child.DebugPaths, *tc.WantChildDebugCount)
 				}
 				if tc.WantChildDebugSuffix != "" {
 					if len(child.DebugPaths) != 1 || !strings.HasSuffix(filepath.ToSlash(child.DebugPaths[0].String()), tc.WantChildDebugSuffix) {
@@ -282,6 +291,9 @@ func TestAntigravityCLIAdapterCases(t *testing.T) {
 				if tc.WantChildCWD != "" {
 					childWithoutCWD := child
 					childWithoutCWD.CWD = ""
+					if tc.WantChildClearOriginalRoot {
+						childWithoutCWD.OriginalRoot = ""
+					}
 					noGitAdapter := ingest.NewAntigravityCLIAdapter(&ingest.OSFileSystem{}, testutil.NoGitResolver(), salt.Salt{})
 					childMeta, childMetaErr := noGitAdapter.ExtractMetadata(ctx, childWithoutCWD)
 					if childMetaErr != nil {

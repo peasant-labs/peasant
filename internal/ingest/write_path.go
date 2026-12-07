@@ -53,10 +53,12 @@ type pairInstallResult struct {
 // to the session directory, in the form the prune walk produces, and include
 // the debug directory when a file below it is kept. transcript reports that
 // the transcript is among them: the index input proof names the transcript
-// bytes, so it is cleared only when the transcript is replaced.
+// bytes, so it is cleared when the transcript is replaced or when debugChanged
+// reports modified/added/pruned debug sidecars read by the indexer.
 type keptFiles struct {
-	names      map[string]bool
-	transcript bool
+	names        map[string]bool
+	transcript   bool
+	debugChanged bool
 }
 
 func (k *keptFiles) keep(rel string) {
@@ -232,11 +234,11 @@ func (p *Pipeline) replaceSessionDir(ctx context.Context, src, dst, sessionID, m
 	if err != nil {
 		return fmt.Errorf("install parent files at %s: %w; existing child output remains in place; fix filesystem access or free disk space and rerun ingest", dst, err)
 	}
-	// The proof names the transcript bytes. An install that keeps the
-	// installed transcript leaves them untouched, so the proof stays true and
-	// no writer-lane job is sent; the metadata is then replaced by one atomic
-	// rename and the pair is whole before and after it.
-	if !kept.transcript {
+	// The proof names the transcript bytes (and any native debug sidecars read
+	// during indexing). An install that keeps both leaves them untouched so
+	// no writer-lane job is sent; replacing or pruning either clears the proof
+	// before any file is replaced.
+	if !kept.transcript || kept.debugChanged {
 		mirror, err := p.mirrorArtifactStore()
 		if err == nil && mirror != nil {
 			var sid SessionID

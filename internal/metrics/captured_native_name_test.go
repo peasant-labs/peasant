@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -21,6 +22,9 @@ import (
 
 //go:embed testdata/captured_native_name.yaml
 var capturedNativeNameYAML []byte
+
+//go:embed testdata/antigravity_subagent_title.yaml
+var antigravitySubagentTitleYAML []byte
 
 // nativeNameArm names what the indexed rows record about the harness-native
 // session name. It is the axis the fixture varies; every arm must appear.
@@ -459,119 +463,167 @@ func TestCapturedInputResolvesExternalAdapterSessionNamesAndRecomputesOnChange(t
 	})
 }
 
-func strPtr(v string) *string { return &v }
+type antigravitySubagentTitleArm string
+
+const (
+	subagentRoleAbsent    antigravitySubagentTitleArm = "absent"
+	subagentRoleApplied   antigravitySubagentTitleArm = "applied"
+	subagentRoleSanitized antigravitySubagentTitleArm = "sanitized"
+	subagentRoleMalformed antigravitySubagentTitleArm = "malformed"
+)
+
+type antigravitySubagentTitleCase struct {
+	Name          string                      `yaml:"name"`
+	Arm           antigravitySubagentTitleArm `yaml:"arm"`
+	UserProse     string                      `yaml:"userProse"`
+	Extra         *string                     `yaml:"extra"`
+	ExpectedTitle string                      `yaml:"expectedTitle"`
+}
+
+func loadAntigravitySubagentTitleCases(t *testing.T) []antigravitySubagentTitleCase {
+	t.Helper()
+	var fixture struct {
+		RequiredNames []string                       `yaml:"requiredNames"`
+		Cases         []antigravitySubagentTitleCase `yaml:"cases"`
+	}
+	if err := testutil.DecodeNamedFixtureYAML(antigravitySubagentTitleYAML, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	arms := map[antigravitySubagentTitleArm]bool{
+		subagentRoleAbsent: false, subagentRoleApplied: false,
+		subagentRoleSanitized: false, subagentRoleMalformed: false,
+	}
+	for _, tc := range fixture.Cases {
+		if _, known := arms[tc.Arm]; !known {
+			t.Fatalf("fixture case %q names unknown arm %q", tc.Name, tc.Arm)
+		}
+		arms[tc.Arm] = true
+		if tc.UserProse == "" {
+			t.Fatalf("fixture case %q records no userProse; every case needs userProse to prove override or fallback", tc.Name)
+		}
+		if (tc.Arm == subagentRoleAbsent) != (tc.Extra == nil) {
+			t.Fatalf("fixture case %q disagrees: arm %q against Extra=%v", tc.Name, tc.Arm, tc.Extra)
+		}
+	}
+	for arm, seen := range arms {
+		if !seen {
+			t.Fatalf("antigravity_subagent_title.yaml covers no case for arm %q", arm)
+		}
+	}
+	return fixture.Cases
+}
+
+func antigravitySubagentEntries(sid ingest.SessionID, userProse string, extra *string) []schema.SessionEntry {
+	sysPrompt := "You are a subagent checking tests."
+	assistantReply := "Checked."
+	userText := userProse
+	return []schema.SessionEntry{
+		{
+			SessionID:      sid,
+			EntryIndex:     0,
+			Harness:        schema.HarnessAntigravityCLI,
+			EntryType:      ingest.EntryTypeSystem,
+			Role:           ingest.RoleSystem,
+			ContentPreview: &sysPrompt,
+			Extra:          extra,
+		},
+		{
+			SessionID:      sid,
+			EntryIndex:     1,
+			Harness:        schema.HarnessAntigravityCLI,
+			EntryType:      ingest.EntryTypeText,
+			Role:           ingest.RoleUser,
+			ContentPreview: &userText,
+		},
+		{
+			SessionID:      sid,
+			EntryIndex:     2,
+			Harness:        schema.HarnessAntigravityCLI,
+			EntryType:      ingest.EntryTypeText,
+			Role:           ingest.RoleAssistant,
+			ContentPreview: &assistantReply,
+		},
+	}
+}
 
 func TestAntigravityCLISubagentRoleAppliesAndSanitizesTitle(t *testing.T) {
 	t.Parallel()
-	cleanRole := `{"subagent_role":"Wave 2 Reviewer B - Test Quality"}`
-	sanitizedRole := fmt.Sprintf(`{"subagent_role":"Review %s/src/auth.go"}`, seededProjectPath)
-	sysPrompt := "You are a subagent checking tests."
-	assistantReply := "Checked."
-
-	cases := []struct {
-		name      string
-		extra     *string
-		wantTitle *string
-	}{
-		{
-			name:      "clean_role",
-			extra:     &cleanRole,
-			wantTitle: strPtr("Wave 2 Reviewer B - Test Quality"),
-		},
-		{
-			name:      "sanitized_project_path_role",
-			extra:     &sanitizedRole,
-			wantTitle: strPtr("Review /<PATH>/project/src/auth.go"),
-		},
-		{
-			name:      "absent_subagent_role_stays_untitled",
-			extra:     nil,
-			wantTitle: nil,
-		},
-	}
+	cases := loadAntigravitySubagentTitleCases(t)
 
 	for _, tc := range cases {
-		t.Run("stored_"+tc.name, func(t *testing.T) {
+		var resolvedExtra *string
+		if tc.Extra != nil {
+			rendered := strings.ReplaceAll(*tc.Extra, "{{PROJECT_PATH}}", seededProjectPath)
+			resolvedExtra = &rendered
+		}
+
+		t.Run("stored_"+tc.Name, func(t *testing.T) {
 			t.Parallel()
 			db := storetest.OpenWith(t, store.WithPoolSize(1))
 			sid := mustSessionID(t, testutil.TestSessionUUID)
 			seedHarnessSessionForNativeTitle(t, t.Context(), db, sid, schema.HarnessAntigravityCLI)
-			entries := []schema.SessionEntry{
-				{
-					SessionID:      sid,
-					EntryIndex:     0,
-					Harness:        schema.HarnessAntigravityCLI,
-					EntryType:      ingest.EntryTypeSystem,
-					Role:           ingest.RoleSystem,
-					ContentPreview: &sysPrompt,
-					Extra:          tc.extra,
-				},
-				{
-					SessionID:      sid,
-					EntryIndex:     1,
-					Harness:        schema.HarnessAntigravityCLI,
-					EntryType:      ingest.EntryTypeText,
-					Role:           ingest.RoleAssistant,
-					ContentPreview: &assistantReply,
-				},
+			engine := metrics.NewEngine(db)
+			if tc.Arm == subagentRoleMalformed {
+				if err := db.IndexSessionEntries(t.Context(), sid, antigravitySubagentEntries(sid, tc.UserProse, nil)); err != nil {
+					t.Fatal(err)
+				}
+				if count, err := engine.ComputeMetrics(t.Context(), []ingest.SessionID{sid}); err != nil || count != 1 {
+					t.Fatalf("baseline ComputeMetrics: count=%d err=%v", count, err)
+				}
+				engine.SetForce(true)
 			}
-			if err := db.IndexSessionEntries(t.Context(), sid, entries); err != nil {
+			if err := db.IndexSessionEntries(t.Context(), sid, antigravitySubagentEntries(sid, tc.UserProse, resolvedExtra)); err != nil {
 				t.Fatal(err)
 			}
-			engine := metrics.NewEngine(db)
-			if count, err := engine.ComputeMetrics(t.Context(), []ingest.SessionID{sid}); err != nil || count != 1 {
+			count, err := engine.ComputeMetrics(t.Context(), []ingest.SessionID{sid})
+			if tc.Arm == subagentRoleMalformed {
+				if err == nil || count != 0 {
+					t.Fatalf("malformed subagent_role ComputeMetrics = (count=%d, err=%v), want failure", count, err)
+				}
+			} else if err != nil || count != 1 {
 				t.Fatalf("ComputeMetrics: count=%d err=%v", count, err)
 			}
 			computed, err := db.GetMetrics(t.Context(), sid)
 			if err != nil || computed == nil {
 				t.Fatalf("GetMetrics = (%+v, %v)", computed, err)
 			}
-			switch {
-			case tc.wantTitle == nil && computed.TitleGenerated != nil:
-				t.Errorf("TitleGenerated = %q, want nil", *computed.TitleGenerated)
-			case tc.wantTitle != nil && (computed.TitleGenerated == nil || *computed.TitleGenerated != *tc.wantTitle):
-				t.Errorf("TitleGenerated = %v, want %q", computed.TitleGenerated, *tc.wantTitle)
+			if computed.TitleGenerated == nil || *computed.TitleGenerated != tc.ExpectedTitle {
+				t.Errorf("TitleGenerated = %v, want %q", computed.TitleGenerated, tc.ExpectedTitle)
+			}
+			if tc.Arm == subagentRoleSanitized && strings.Contains(*computed.TitleGenerated, seededProjectPath) {
+				t.Errorf("TitleGenerated %q retained raw project path %q", *computed.TitleGenerated, seededProjectPath)
 			}
 		})
 
-		t.Run("noncaptured_"+tc.name, func(t *testing.T) {
+		t.Run("noncaptured_"+tc.Name, func(t *testing.T) {
 			t.Parallel()
 			stub := testutil.NewStubMetricsStore()
 			stub.TitleHarness = schema.HarnessAntigravityCLI
 			stub.TitleProjectPath = seededProjectPath
 			sid := mustSessionID(t, testutil.TestSessionUUID)
-			stub.IndexedEntries[sid] = []schema.SessionEntry{
-				{
-					SessionID:      sid,
-					EntryIndex:     0,
-					Harness:        schema.HarnessAntigravityCLI,
-					EntryType:      ingest.EntryTypeSystem,
-					Role:           ingest.RoleSystem,
-					ContentPreview: &sysPrompt,
-					Extra:          tc.extra,
-				},
-				{
-					SessionID:      sid,
-					EntryIndex:     1,
-					Harness:        schema.HarnessAntigravityCLI,
-					EntryType:      ingest.EntryTypeText,
-					Role:           ingest.RoleAssistant,
-					ContentPreview: &assistantReply,
-				},
-			}
 			engine := metrics.NewEngine(stub)
-			if count, err := engine.ComputeMetrics(t.Context(), []ingest.SessionID{sid}); err != nil || count != 1 {
+			if tc.Arm == subagentRoleMalformed {
+				stub.IndexedEntries[sid] = antigravitySubagentEntries(sid, tc.UserProse, nil)
+				if count, err := engine.ComputeMetrics(t.Context(), []ingest.SessionID{sid}); err != nil || count != 1 {
+					t.Fatalf("baseline non-captured ComputeMetrics: count=%d err=%v", count, err)
+				}
+				engine.SetForce(true)
+			}
+			stub.IndexedEntries[sid] = antigravitySubagentEntries(sid, tc.UserProse, resolvedExtra)
+			count, err := engine.ComputeMetrics(t.Context(), []ingest.SessionID{sid})
+			if tc.Arm == subagentRoleMalformed {
+				if err == nil || count != 0 {
+					t.Fatalf("malformed non-captured ComputeMetrics = (count=%d, err=%v), want failure", count, err)
+				}
+			} else if err != nil || count != 1 {
 				t.Fatalf("non-captured ComputeMetrics: count=%d err=%v", count, err)
 			}
 			computed := stub.SavedMetrics[sid]
 			if computed == nil {
 				t.Fatal("missing saved metrics")
 			}
-			switch {
-			case tc.wantTitle == nil && computed.TitleGenerated != nil:
-				t.Errorf("TitleGenerated = %q, want nil", *computed.TitleGenerated)
-			case tc.wantTitle != nil && (computed.TitleGenerated == nil || *computed.TitleGenerated != *tc.wantTitle):
-				t.Errorf("TitleGenerated = %v, want %q", computed.TitleGenerated, *tc.wantTitle)
+			if computed.TitleGenerated == nil || *computed.TitleGenerated != tc.ExpectedTitle {
+				t.Errorf("TitleGenerated = %v, want %q", computed.TitleGenerated, tc.ExpectedTitle)
 			}
 		})
 	}

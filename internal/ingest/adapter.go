@@ -158,6 +158,14 @@ type TranscriptMaterializer interface {
 	MaterializeTranscript(ctx context.Context, session DiscoveredSession) (MaterializedTranscript, error)
 }
 
+// TranscriptSourceFingerprintAppender allows a file-origin adapter whose
+// materialized capture depends on non-transcript native sidecars (such as
+// Antigravity CLI subagent descriptor JSON) to fold those sidecars into
+// MaterializedTranscript.SourceFingerprint.
+type TranscriptSourceFingerprintAppender interface {
+	AppendSourceFingerprint(ctx context.Context, session DiscoveredSession, base []byte) ([]byte, error)
+}
+
 // MaterializedTranscript is one captured source view used for metadata,
 // transcript persistence, and durable freshness evidence.
 type MaterializedTranscript struct {

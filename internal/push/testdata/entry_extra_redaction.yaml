@@ -73,3 +73,24 @@ cases:
     want: '{"module":"<GO_IMPORT>","costUSD":2.0868480000000003,"count":7}'
     absent: github.com/acme/secretproj
 
+  - name: antigravity_sole_subagent_role_stripped_to_nil
+    harness: antigravity-cli
+    extra: '{"subagent_role":"Review /home/test/project/auth.go"}'
+    wantNil: true
+
+  - name: antigravity_subagent_role_stripped_model_id_and_redacted_sibling_kept
+    harness: antigravity-cli
+    extra: '{"model_id":"gemini-2.5-pro","subagent_role":"Wave 2 /home/test/secret","commit":"by \u003ccarol@example.com\u003e"}'
+    want: '{"model_id":"gemini-2.5-pro","commit":"by <<EMAIL>>"}'
+    absent: subagent_role
+
+  - name: antigravity_empty_subagent_role_refused
+    harness: antigravity-cli
+    extra: '{"subagent_role":"   "}'
+    refused: true
+
+  - name: antigravity_lone_surrogate_subagent_role_refused
+    harness: antigravity-cli
+    extra: '{"subagent_role":"bad\ud83d"}'
+    refused: true
+

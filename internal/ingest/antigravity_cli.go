@@ -3,6 +3,7 @@ package ingest
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -69,6 +70,7 @@ var _ SourceAdapter = (*AntigravityCLIAdapter)(nil)
 var _ DiscoveryProgressReporting = (*AntigravityCLIAdapter)(nil)
 var _ DiscoveryDiagnosticReporter = (*AntigravityCLIAdapter)(nil)
 var _ SessionLocator = (*AntigravityCLIAdapter)(nil)
+var _ TranscriptSourceFingerprintAppender = (*AntigravityCLIAdapter)(nil)
 
 // NewAntigravityCLIAdapter constructs an AntigravityCLIAdapter.
 func NewAntigravityCLIAdapter(fs FileSystem, git GitResolver, s salt.Salt, opts ...AntigravityCLIAdapterOption) *AntigravityCLIAdapter {
@@ -113,6 +115,7 @@ type antigravityCLISubagentMeta struct {
 	parentID      *SessionID
 	childID       SessionID
 	path          ResolvedPath
+	modTime       time.Time
 	role          string
 	typeName      string
 	workspaceURIs []string
@@ -450,7 +453,7 @@ func (a *AntigravityCLIAdapter) DiscoverSessionAt(ctx context.Context, cfg Sourc
 
 	var selfSubagentMeta antigravityCLISubagentMeta
 	if parentCandidate != nil {
-		subagentPath := filepath.Join(cleanRoot, antigravityDirBrain, parentCandidate.String(), antigravityDirSystemGenerated, antigravityDirSubagents, at.ID.String()+antigravityExtJSON)
+		subagentPath := antigravityCLISubagentPath(cleanRoot, *parentCandidate, at.ID)
 		meta, found, readErr := a.readSingleSubagentFile(subagentPath, *parentCandidate, at.ID)
 		if readErr != nil {
 			locateWarnings = append(locateWarnings, DiagnosticEntry{
@@ -646,20 +649,32 @@ func (a *AntigravityCLIAdapter) readSubagentDir(root string, parentID SessionID)
 	return metas, readErrs
 }
 
+func antigravityCLISubagentPath(root string, parentID, childID SessionID) string {
+	return filepath.Join(root, antigravityDirBrain, parentID.String(), antigravityDirSystemGenerated, antigravityDirSubagents, childID.String()+antigravityExtJSON)
+}
+
 func (a *AntigravityCLIAdapter) readSingleSubagentFile(path string, parentID, expectedChildID SessionID) (antigravityCLISubagentMeta, bool, error) {
-	data, err := a.fs.ReadFile(path)
+	meta, matched, _, err := readAntigravityCLISubagentFile(a.fs, path, &parentID, expectedChildID)
+	return meta, matched, err
+}
+
+func readAntigravityCLISubagentFile(fsys FileSystem, path string, parentID *SessionID, expectedChildID SessionID) (antigravityCLISubagentMeta, bool, bool, error) {
+	if fsys == nil {
+		return antigravityCLISubagentMeta{}, false, false, nil
+	}
+	data, err := fsys.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return antigravityCLISubagentMeta{}, false, nil
+			return antigravityCLISubagentMeta{}, false, false, nil
 		}
-		return antigravityCLISubagentMeta{}, false, err
+		return antigravityCLISubagentMeta{}, false, false, err
 	}
 	var parsed antigravityCLISubagentFile
 	if err := json.Unmarshal(data, &parsed); err != nil {
-		return antigravityCLISubagentMeta{}, false, err
+		return antigravityCLISubagentMeta{}, false, false, err
 	}
 	if parsed.ConversationID != "" && parsed.ConversationID != expectedChildID.String() {
-		return antigravityCLISubagentMeta{}, false, nil
+		return antigravityCLISubagentMeta{}, false, true, nil
 	}
 	var role, typeName string
 	if parsed.SubagentDescriptor != nil {
@@ -670,15 +685,24 @@ func (a *AntigravityCLIAdapter) readSingleSubagentFile(path string, parentID, ex
 	if cleaned, pathErr := NewResolvedPath(filepath.Clean(path)); pathErr == nil {
 		resolvedPath = cleaned
 	}
-	parentCopy := parentID
+	var modTime time.Time
+	if info, statErr := fsys.Stat(path); statErr == nil {
+		modTime = info.ModTime()
+	}
+	var parentCopy *SessionID
+	if parentID != nil {
+		p := *parentID
+		parentCopy = &p
+	}
 	return antigravityCLISubagentMeta{
-		parentID:      &parentCopy,
+		parentID:      parentCopy,
 		childID:       expectedChildID,
 		path:          resolvedPath,
+		modTime:       modTime,
 		role:          role,
 		typeName:      typeName,
 		workspaceURIs: parsed.WorkspaceURIs,
-	}, true, nil
+	}, true, true, nil
 }
 
 func (a *AntigravityCLIAdapter) buildSession(
@@ -744,6 +768,9 @@ func (a *AntigravityCLIAdapter) buildSession(
 		createdAt = dbRow.lastModified
 	}
 	modTime := candidate.modTime
+	if !subagentMeta.modTime.IsZero() && (modTime.IsZero() || subagentMeta.modTime.After(modTime)) {
+		modTime = subagentMeta.modTime
+	}
 	if modTime.IsZero() && !dbRow.lastModified.IsZero() {
 		modTime = dbRow.lastModified
 	}
@@ -970,7 +997,7 @@ func (a *AntigravityCLIAdapter) ExtractMetadata(ctx context.Context, session Dis
 	}
 	if projectDir == "" {
 		if meta.ParentUUID != nil && root != "" {
-			subPath := filepath.Join(root, antigravityDirBrain, meta.ParentUUID.String(), antigravityDirSystemGenerated, antigravityDirSubagents, session.SessionID.String()+antigravityExtJSON)
+			subPath := antigravityCLISubagentPath(root, *meta.ParentUUID, session.SessionID)
 			if subMeta, ok, readErr := a.readSingleSubagentFile(subPath, *meta.ParentUUID, session.SessionID); readErr == nil && ok {
 				projectDir = firstValidAntigravityFileURI(subMeta.workspaceURIs)
 			}
@@ -1280,4 +1307,40 @@ func lookupAntigravitySummaryRow(ctx context.Context, reader *antigravitydb.Read
 		row.lastModified = ts
 	}
 	return row, nil
+}
+
+// AppendSourceFingerprint folds an Antigravity CLI subagent descriptor file's
+// presence and bytes into the session's captured SourceFingerprint so edits or
+// removals of subagents/<child>.json trigger incremental re-capture and re-index
+// even when the transcript JSONL file is unchanged.
+func (a *AntigravityCLIAdapter) AppendSourceFingerprint(ctx context.Context, session DiscoveredSession, base []byte) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if a == nil || a.fs == nil {
+		return base, nil
+	}
+	if session.ParentUUID == nil || *session.ParentUUID == session.SessionID {
+		return base, nil
+	}
+	root := antigravityCLIRootForSession(session)
+	if root == "" {
+		return base, nil
+	}
+	subPath := antigravityCLISubagentPath(root, *session.ParentUUID, session.SessionID)
+	raw, readErr := a.fs.ReadFile(subPath)
+	if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+		return nil, fmt.Errorf("antigravity-cli fingerprint: read %s: %w", subPath, readErr)
+	}
+	h := sha256.New()
+	h.Write(base)
+	h.Write([]byte{'\n'})
+	if errors.Is(readErr, fs.ErrNotExist) {
+		h.Write([]byte("subagent:absent"))
+	} else {
+		sum := sha256.Sum256(raw)
+		h.Write([]byte("subagent:present:"))
+		h.Write(sum[:])
+	}
+	return h.Sum(nil), nil
 }

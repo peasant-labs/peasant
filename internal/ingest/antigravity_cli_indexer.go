@@ -17,7 +17,7 @@ import (
 
 // AntigravityCLISubagentRoleExtraKey is private persisted evidence carrying
 // subagentDescriptor.role for metrics title computation; stripped before publish.
-const AntigravityCLISubagentRoleExtraKey = "subagent_role"
+const AntigravityCLISubagentRoleExtraKey string = "subagent_role"
 
 type antigravityCLIStepStatus string
 
@@ -851,45 +851,27 @@ func joinAntigravityText(primary, secondary string) string {
 }
 
 func (i *AntigravityCLIIndexer) lookupSubagentRole(session DiscoveredSession) string {
-	if i == nil || i.fs == nil {
-		return ""
-	}
-	if session.SessionID == "" {
+	if i == nil || i.fs == nil || session.SessionID == "" {
 		return ""
 	}
 	if src := strings.TrimSpace(session.SourcePath.String()); src != "" {
 		debugPath := filepath.Join(filepath.Dir(filepath.Clean(src)), defaults.DirDebug.String(), session.SessionID.String()+antigravityExtJSON)
-		if role, decided := i.readSubagentRoleFile(debugPath, session.SessionID); decided {
-			return role
+		if meta, matched, decided, err := readAntigravityCLISubagentFile(i.fs, debugPath, session.ParentUUID, session.SessionID); err == nil && decided {
+			if matched {
+				return meta.role
+			}
+			return ""
 		}
 	}
 	if session.ParentUUID != nil && *session.ParentUUID != session.SessionID {
 		if root := antigravityCLIRootForSession(session); root != "" {
-			subPath := filepath.Join(root, antigravityDirBrain, session.ParentUUID.String(), antigravityDirSystemGenerated, antigravityDirSubagents, session.SessionID.String()+antigravityExtJSON)
-			if role, decided := i.readSubagentRoleFile(subPath, session.SessionID); decided {
-				return role
+			subPath := antigravityCLISubagentPath(root, *session.ParentUUID, session.SessionID)
+			if meta, matched, decided, err := readAntigravityCLISubagentFile(i.fs, subPath, session.ParentUUID, session.SessionID); err == nil && decided && matched {
+				return meta.role
 			}
 		}
 	}
 	return ""
-}
-
-func (i *AntigravityCLIIndexer) readSubagentRoleFile(path string, sessionID SessionID) (string, bool) {
-	data, err := i.fs.ReadFile(path)
-	if err != nil {
-		return "", false
-	}
-	var parsed antigravityCLISubagentFile
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		return "", false
-	}
-	if parsed.ConversationID != "" && parsed.ConversationID != sessionID.String() {
-		return "", true
-	}
-	if parsed.SubagentDescriptor == nil {
-		return "", true
-	}
-	return strings.TrimSpace(parsed.SubagentDescriptor.Role), true
 }
 
 func attachAntigravityCLISubagentRoleToEntries(entries []schema.SessionEntry, role string) error {
@@ -938,59 +920,64 @@ func attachAntigravityCLISubagentRole(existing *string, role string) (*string, e
 	return &s, nil
 }
 
-// DecodeAntigravityCLISubagentRole extracts private subagentDescriptor.role
-// evidence attached to an Antigravity CLI SessionEntry, if present.
-func DecodeAntigravityCLISubagentRole(entry schema.SessionEntry) (string, bool, error) {
+func decodeAntigravityCLISubagentRoleFields(entry schema.SessionEntry) (map[string]json.RawMessage, string, bool, error) {
 	if entry.Harness != HarnessAntigravityCLI || entry.Extra == nil {
-		return "", false, nil
+		return nil, "", false, nil
 	}
 	if IsRetainedUnknownCarrier(entry) || isOmissionPlaceholder(entry) {
-		return "", false, nil
+		return nil, "", false, nil
+	}
+	rawBytes := []byte(*entry.Extra)
+	if err := schema.ScanRawJSONDocument(rawBytes, schema.RawJSONPathPolicy{
+		MaxDocumentBytes: max(len(rawBytes), 8<<20),
+		MaxDocumentDepth: 64,
+	}); err != nil {
+		return nil, "", false, fmt.Errorf("antigravity-cli: decode entry extra JSON: %w", err)
 	}
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(*entry.Extra), &fields); err != nil {
-		return "", false, fmt.Errorf("antigravity-cli: decode entry extra JSON: %w", err)
+	if err := json.Unmarshal(rawBytes, &fields); err != nil {
+		return nil, "", false, fmt.Errorf("antigravity-cli: decode entry extra JSON: %w", err)
+	}
+	if fields == nil {
+		return nil, "", false, fmt.Errorf("antigravity-cli: entry extra JSON must be an object")
 	}
 	raw, present := fields[AntigravityCLISubagentRoleExtraKey]
 	if !present {
-		return "", false, nil
+		return fields, "", false, nil
 	}
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		return "", false, fmt.Errorf("antigravity-cli: entry extra %q cannot be null", AntigravityCLISubagentRoleExtraKey)
+		return nil, "", false, fmt.Errorf("antigravity-cli: entry extra %q cannot be null", AntigravityCLISubagentRoleExtraKey)
 	}
 	var role string
 	if err := json.Unmarshal(raw, &role); err != nil {
-		return "", false, fmt.Errorf("antigravity-cli: decode entry extra %q: %w", AntigravityCLISubagentRoleExtraKey, err)
+		return nil, "", false, fmt.Errorf("antigravity-cli: decode entry extra %q: %w", AntigravityCLISubagentRoleExtraKey, err)
 	}
 	if !utf8.ValidString(role) {
-		return "", false, fmt.Errorf("antigravity-cli: entry extra %q contains invalid UTF-8", AntigravityCLISubagentRoleExtraKey)
+		return nil, "", false, fmt.Errorf("antigravity-cli: entry extra %q contains invalid UTF-8", AntigravityCLISubagentRoleExtraKey)
 	}
 	trimmed := strings.TrimSpace(role)
 	if trimmed == "" {
-		return "", false, fmt.Errorf("antigravity-cli: entry extra %q cannot be empty", AntigravityCLISubagentRoleExtraKey)
+		return nil, "", false, fmt.Errorf("antigravity-cli: entry extra %q cannot be empty", AntigravityCLISubagentRoleExtraKey)
 	}
-	return trimmed, true, nil
+	return fields, trimmed, true, nil
+}
+
+// DecodeAntigravityCLISubagentRole extracts private subagentDescriptor.role
+// evidence attached to an Antigravity CLI SessionEntry, if present.
+func DecodeAntigravityCLISubagentRole(entry schema.SessionEntry) (string, bool, error) {
+	_, role, ok, err := decodeAntigravityCLISubagentRoleFields(entry)
+	return role, ok, err
 }
 
 // StripAntigravityCLIPrivateExtra removes private Antigravity CLI metadata keys
 // from SessionEntry.Extra before outbound publication, preserving any wire keys.
 func StripAntigravityCLIPrivateExtra(entry schema.SessionEntry) (*string, error) {
-	if entry.Harness != HarnessAntigravityCLI || entry.Extra == nil {
-		return entry.Extra, nil
-	}
-	if IsRetainedUnknownCarrier(entry) || isOmissionPlaceholder(entry) {
-		return entry.Extra, nil
-	}
-	_, present, err := DecodeAntigravityCLISubagentRole(entry)
+	fields, _, present, err := decodeAntigravityCLISubagentRoleFields(entry)
 	if err != nil {
 		return nil, err
 	}
 	if !present {
 		return entry.Extra, nil
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(*entry.Extra), &fields); err != nil {
-		return nil, fmt.Errorf("antigravity-cli: decode entry extra JSON: %w", err)
 	}
 	delete(fields, AntigravityCLISubagentRoleExtraKey)
 	if len(fields) == 0 {
