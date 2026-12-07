@@ -8,10 +8,12 @@ layout definition in `internal/harnesslayout`:
 | the command-line agent, `agy` | `antigravity-cli` | `antigravity-cli` | `{home}/.gemini/antigravity-cli` | harvestable (`peasant harvest --harness antigravity-cli`) |
 | the desktop application | `antigravity-ide` | `antigravity-ide` | `{home}/.gemini/antigravity` | layout-only (not ingested) |
 
-Peasant ingests `antigravity-cli` (discovering sessions under `brain/<uuid>/.system_generated/logs/`,
-linking subagents from `.system_generated/subagents/*.json`, enriching non-prose metadata via
-optional `conversation_summaries.db`, and indexing JSONL transcripts through the canonical store and
-`redact` title pipeline). `antigravity-ide` remains layout-only: `peasant harvest --harness
+Peasant ingests `antigravity-cli` (discovering sessions under `brain/<uuid>/.system_generated/logs/`
+with `annotations/<id>.pbtxt` fallback discovery titles in `DiscoveredSession.Title`, linking
+subagents from `.system_generated/subagents/*.json`, enriching non-prose metadata via optional
+`conversation_summaries.db`, indexing JSONL transcripts through the canonical store with private
+`subagentDescriptor.role` evidence stripped on outbound publication, and deriving stored session
+titles through `metrics.Engine` and `redact`). `antigravity-ide` remains layout-only: `peasant harvest --harness
 antigravity-ide` is refused as a known harness without a harvester, and a layout capture records
 roots, shape, and metadata only. The evidence for the split is in
 [polyrepo#77](https://github.com/peasant-labs/polyrepo/issues/77).
@@ -131,11 +133,21 @@ full-text index content:
     `workspace_uris`, `parent_conversation_id`, `agent_name`, `last_modified_time`) are allowed.
   - Reads of `title`, `preview`, `raw_summary`, `conversations_fts*` full-text tables, writes,
     DDL, attached databases, and unapproved pragmas are denied (`sqlite.AuthResultDeny` /
-    `SQLITE_DENY`). Root session titles are unwrapped strictly from transcript `USER_INPUT`
-    conversation text (with `annotations/<id>.pbtxt` discovery fallback), while subagent session
-    titles come from `subagentDescriptor.role` in
-    `brain/<parent>/.system_generated/subagents/<child>.json`; both pass through `redact` title
-    sanitization.
+    `SQLITE_DENY`).
+  - Title resolution has two distinct stages:
+    - Discovery (`AntigravityCLIAdapter.DiscoverSessionAt`) populates `DiscoveredSession.Title` from
+      `USER_INPUT` text, falling back to `annotations/<id>.pbtxt` when transcript text is empty, and
+      for subagent sessions prefers non-whitespace `subagentDescriptor.role` from
+      `brain/<parent>/.system_generated/subagents/<child>.json`.
+    - Indexing and metrics (`AntigravityCLIIndexer` + `metrics.Engine`) snapshot matching subagent
+      sidecars via `DebugPaths` into `<sessionDir>/debug/<child>.json` so snapshot-only re-indexing
+      succeeds without the live `~/.gemini/antigravity-cli` store, attach private `subagent_role`
+      evidence on indexed entries (which `internal/push` strips via `StripAntigravityCLIPrivateExtra`
+      before outbound publication), and compute stored `TitleGenerated` passed through `redact`:
+      for subagent sessions, non-whitespace `subagentDescriptor.role` takes precedence over child
+      `USER_INPUT` prose and falls back to `USER_INPUT` / `annotations/<id>.pbtxt` when `role` is
+      empty, whitespace-only, or absent (`subagentDescriptor.typeName` feeds `Agent` metadata only
+      and is never used as a session title).
 - `AntigravityCLIAdapter` skips opening `conversation_summaries.db` when the file is absent on
   `a.fs`, while `OpenReader` returns an error if called on a missing path and `OpenReader` /
   `Lookup` degrade gracefully when the `conversation_summaries` table is absent or omits optional

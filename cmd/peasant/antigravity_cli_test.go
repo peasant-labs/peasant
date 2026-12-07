@@ -175,11 +175,56 @@ func TestAntigravityCLIHarvestE2E(t *testing.T) {
 			if openErr != nil {
 				t.Fatalf("reopen store: %v", openErr)
 			}
-			defer func() { _ = db.Close() }()
-
+			dbClosed := false
+			defer func() {
+				if !dbClosed {
+					_ = db.Close()
+				}
+			}()
 			provider := api.NewStoreDataProvider(db, sessionvisibility.Browsing(), outputDir)
 			for _, want := range tc.Sessions {
-				verifyHarvestedAntigravitySession(ctx, t, db, provider, rowsByID[want.ID], want)
+				verifyHarvestedAntigravitySession(ctx, t, db, provider, outputDir, rowsByID[want.ID], want)
+			}
+			if closeErr := db.Close(); closeErr != nil {
+				t.Fatalf("close store before rootless reindex: %v", closeErr)
+			}
+			dbClosed = true
+
+			// Delete the live provider root and verify `harvest index --force`
+			// preserves subagent titles, list titles, and detail titles from
+			// managed snapshots alone.
+			if err := os.RemoveAll(sourceRoot); err != nil {
+				t.Fatalf("remove live sourceRoot: %v", err)
+			}
+			reindexOut, reindexErr := executeHarvestCmd(t, dataRoot, []string{
+				"--config=" + cfgPath,
+				"index",
+				"--output", outputDir,
+				"--force",
+				"--json",
+			})
+			if reindexErr != nil {
+				t.Fatalf("rootless snapshot harvest index --force failed: %v\noutput:\n%s", reindexErr, reindexOut)
+			}
+			jsonStart := strings.IndexByte(reindexOut, '{')
+			if jsonStart < 0 {
+				t.Fatalf("harvest index --json output missing JSON object:\n%s", reindexOut)
+			}
+			var reindexJSON map[string]any
+			if jErr := json.Unmarshal([]byte(reindexOut[jsonStart:]), &reindexJSON); jErr != nil {
+				t.Fatalf("harvest index --json output is not valid JSON: %v\noutput:\n%s", jErr, reindexOut)
+			}
+
+			reindexedRows := verifyStoredSessionsList(ctx, t, dbPath, outputDir, tc.WantSessionIDs, tc.DecoySessionID)
+			reindexedDB, reopenErr := openPreparedStore(t, dbPath, mustGenerationStoreOptions(t, outputDir)...)
+			if reopenErr != nil {
+				t.Fatalf("reopen store after rootless reindex: %v", reopenErr)
+			}
+			defer func() { _ = reindexedDB.Close() }()
+
+			reindexedProvider := api.NewStoreDataProvider(reindexedDB, sessionvisibility.Browsing(), outputDir)
+			for _, want := range tc.Sessions {
+				verifyHarvestedAntigravitySession(ctx, t, reindexedDB, reindexedProvider, outputDir, reindexedRows[want.ID], want)
 			}
 		})
 	}
@@ -269,7 +314,7 @@ func verifyStoredSessionsList(ctx context.Context, t *testing.T, dbPath, outputD
 	return byID
 }
 
-func verifyHarvestedAntigravitySession(ctx context.Context, t *testing.T, db *store.Store, provider *api.StoreDataProvider, row store.SessionRow, want antigravityCLIE2ESessionWant) {
+func verifyHarvestedAntigravitySession(ctx context.Context, t *testing.T, db *store.Store, provider *api.StoreDataProvider, outputDir string, row store.SessionRow, want antigravityCLIE2ESessionWant) {
 	t.Helper()
 	sid, err := ingest.NewSessionID(want.ID)
 	if err != nil {
@@ -279,6 +324,10 @@ func verifyHarvestedAntigravitySession(ctx context.Context, t *testing.T, db *st
 	if want.WantParentSessionID != "" {
 		if row.ParentID == nil || *row.ParentID != want.WantParentSessionID {
 			t.Errorf("session %s row.ParentID = %v, want %q", want.ID, row.ParentID, want.WantParentSessionID)
+		}
+		snapshotSidecar := filepath.Join(outputDir, row.HostSlug, want.WantParentSessionID, "subagents", want.ID, "debug", want.ID+".json")
+		if _, statErr := os.Stat(snapshotSidecar); statErr != nil {
+			t.Errorf("expected snapshotted subagent sidecar at %s: %v", snapshotSidecar, statErr)
 		}
 	}
 
@@ -327,6 +376,16 @@ func verifyHarvestedAntigravitySession(ctx context.Context, t *testing.T, db *st
 	if want.WantTitleGenerated != "" {
 		if metrics.TitleGenerated == nil || *metrics.TitleGenerated != want.WantTitleGenerated {
 			t.Errorf("session %s TitleGenerated = %v, want %q", want.ID, metrics.TitleGenerated, want.WantTitleGenerated)
+		}
+		if row.Title == nil || *row.Title != want.WantTitleGenerated {
+			t.Errorf("session %s row.Title = %v, want %q", want.ID, row.Title, want.WantTitleGenerated)
+		}
+		readPayload, readErr := provider.DetailReadPayload(ctx, want.ID)
+		if readErr != nil {
+			t.Fatalf("provider.DetailReadPayload(%s): %v", want.ID, readErr)
+		}
+		if readPayload.Title != want.WantTitleGenerated {
+			t.Errorf("session %s DetailReadPayload.Title = %q, want %q", want.ID, readPayload.Title, want.WantTitleGenerated)
 		}
 		if metrics.TitleGenerated != nil {
 			for _, forbidden := range want.WantTitleOmits {
