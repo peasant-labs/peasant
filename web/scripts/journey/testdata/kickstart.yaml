@@ -93,7 +93,9 @@ labels:
   keepLocal: keep local, do not publish
   autoPublishYes: "yes"
   autoPublishNo: not now
-  autoIngest: auto-ingest new branches in fully-selected projects
+  autoHarvest: auto-harvest new branches in fully-selected projects
+  autoHarvestOff: "auto-harvest future branches in fully-selected projects: off"
+  harvestStep: harvest
   retentionStep: claude retention
   licenseStep: license
   importStep: import

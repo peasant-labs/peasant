@@ -112,7 +112,7 @@ const currentRailLabel = (page) => page.locator('.swz-rail [aria-current="step"]
 const back = (page) => page.getByRole('button', { name: 'back', exact: true });
 const next = (page) => page.getByRole('button', { name: 'continue', exact: true });
 const save = (page) => page.getByRole('button', { name: 'save and import' });
-const autoIngest = (page) => page.getByRole('checkbox', { name: labels.autoIngest, exact: true });
+const autoHarvest = (page) => page.getByRole('checkbox', { name: labels.autoHarvest, exact: true });
 const welcome = fixture.welcome;
 
 async function stepOf(page) {
@@ -485,14 +485,14 @@ test('scan-progress-and-tree-selection', async () => {
   const { view } = await snapshot(pageA.request);
   expect((await stepOf(pageA)).total).toBe(browserStepCount(view));
   expect(visibleStops(view).map((stop) => stop.key), 'the auto-ingest stop is in the server list').toContain('auto-ingest');
-  await expect(pageA.locator('.ks-title + .ks-field').getByRole('checkbox', { name: labels.autoIngest })).toBeChecked();
-  await expect(pageA.locator('.swz-rail').getByRole('button', { name: /auto-ingest new branches/ })).toHaveCount(0);
+  await expect(pageA.locator('.ks-title + .ks-field').getByRole('checkbox', { name: labels.autoHarvest })).toBeChecked();
+  await expect(pageA.locator('.swz-rail').getByRole('button', { name: /auto-(harvest|ingest) new branches/ })).toHaveCount(0);
 
   // A row's preview is the server's reading of the real transcript.
   await row(pageA, chosenSessions[0].prompt).focus();
   await expect(pageA.locator('.ks-preview')).toContainText(chosenSessions[0].prompt);
   await shoot(pageA, '03-selection-tree');
-  await shootNarrow(pageA, '03-selection-tree-narrow', autoIngest(pageA));
+  await shootNarrow(pageA, '03-selection-tree-narrow', autoHarvest(pageA));
 });
 
 test('second-tab-converges-without-reload', async () => {
@@ -512,12 +512,12 @@ test('second-tab-converges-without-reload', async () => {
   await expect(pageB.locator('.ks-counts', { hasText: `${chosenSessions.length} chosen` })).toBeVisible();
   await expect(project(pageB).getByRole('checkbox', { name: 'main', exact: true })).toHaveAttribute('aria-checked', 'true');
 
-  // A changes auto-ingest in the picker. B sees the update with no reload.
-  await expect(autoIngest(pageA), 'the server serves the saved default').toBeChecked();
-  await expect(autoIngest(pageB)).toBeChecked();
-  await autoIngest(pageA).click();
-  await expect(autoIngest(pageA)).not.toBeChecked();
-  await expect(autoIngest(pageB), "B shows A's answer").not.toBeChecked();
+  // A changes auto-harvest in the picker. B sees the update with no reload.
+  await expect(autoHarvest(pageA), 'the server serves the saved default').toBeChecked();
+  await expect(autoHarvest(pageB)).toBeChecked();
+  await autoHarvest(pageA).click();
+  await expect(autoHarvest(pageA)).not.toBeChecked();
+  await expect(autoHarvest(pageB), "B shows A's answer").not.toBeChecked();
   expect(await pageB.evaluate(() => window.__tab), 'B was not reloaded').toBe('tab-b');
   expect(navigations.count, 'B did not navigate').toBe(0);
   await shoot(pageB, '04-second-tab');
@@ -535,6 +535,7 @@ test('review-summary-and-collapsed-diff', async () => {
   await expect(summary).toContainText('what this does');
   await expect(summary, "the server's own sentence for the answer").toContainText('plan to publish later');
   await expect(summary).toContainText('CC0-1.0');
+  await expect(summary.getByText(labels.autoHarvestOff, { exact: true })).toBeVisible();
   const diff = pageA.locator('details.ks-diff');
   await expect(diff).not.toHaveAttribute('open', '');
   await expect(diff.locator(':scope > summary')).toContainText(/exact changes to .*config\.yaml/);
@@ -584,6 +585,7 @@ test('save-finish-and-ingest-end', async () => {
   const saved = (page) => page.getByRole('heading', { name: 'your setup is saved' });
   await expect(saved(pageA)).toBeVisible();
   await expect(saved(pageB), 'the other tab moves to the finish with no reload').toBeVisible();
+  await expect(currentRailLabel(pageA)).toHaveText(labels.harvestStep);
   await expect(pageA.locator('.ks-finish code')).toHaveText(configPath);
   await expect(pageA.getByText('nothing was published and no hook was installed')).toBeVisible();
 
@@ -713,7 +715,7 @@ test('selection-page-saves-only-selection', async () => {
   await advance(pageC, labels.importStep);
   await expect(pageC.locator('.ks-counts', { hasText: `${chosenSessions.length} chosen` }), 're-running setup starts from the saved selection').toBeVisible();
   for (const entry of chosenSessions) await expect(row(pageC, entry.prompt)).toBeChecked();
-  await expect(autoIngest(pageC)).not.toBeChecked();
+  await expect(autoHarvest(pageC)).not.toBeChecked();
   const wizard = (await snapshot(pageC.request)).id;
 
   // The selection page has its own session and its own three stops.
@@ -721,7 +723,7 @@ test('selection-page-saves-only-selection', async () => {
   await expect(pageD.getByRole('heading', { level: 1, name: 'choose sessions' })).toBeVisible();
   await expect(title(pageD)).toHaveText('choose sessions to import');
   expect(await stepOf(pageD), 'the selection page has selection, review and ingest').toEqual({ index: 1, total: 3 });
-  await expect(autoIngest(pageD)).toHaveCount(0);
+  await expect(autoHarvest(pageD)).toHaveCount(0);
   expect((await snapshot(pageC.request)).id, 'opening the selection page did not replace the wizard session').toBe(wizard);
   await expect(pageD.locator('.ks-counts', { hasText: `${chosenSessions.length} chosen` })).toBeVisible();
   await row(pageD, taxReport.prompt).click();
@@ -731,6 +733,7 @@ test('selection-page-saves-only-selection', async () => {
   await expect(pageD.locator('.ks-summary')).toContainText('your choices');
   await save(pageD).click();
   await expect(pageD.getByRole('heading', { name: 'your selection is saved' })).toBeVisible();
+  await expect(currentRailLabel(pageD)).toHaveText('ingest');
   // The sessions stored already are not counted again: the import brings in the one that was added.
   laterImports.selectionPage = await finishCounts(pageD);
   // The sessions stored already are unchanged on disk, so they are neither new nor updated.

@@ -6,8 +6,7 @@
  * `kickstartCopy` is the one place that maps a scope to its words. It switches
  * over the closed `KickstartScope` set with no fallback, so a scope added to
  * the set stops the build here until it has its own copy; no page names a
- * scope to pick a sentence. What the server says (stop titles, hints, field
- * labels, summaries, errors) is never in this table: it is drawn as served.
+ * scope to pick a sentence. Projections of server-supplied copy live in view.ts.
  *
  * Chrome is lowercase, as the design system sets it.
  */

@@ -61,8 +61,8 @@ cases:
       - expectText: [default license]
       - click: continue
       - expectControl: {role: checkbox, name: add a CSV export}
-      - expectControl: {role: checkbox, name: auto-ingest new branches in fully-selected projects, present: false}
-      - expectNoControlMatching: {role: button, pattern: claude retention|auto-ingest new branches}
+      - expectControl: {role: checkbox, name: auto-harvest new branches in fully-selected projects, present: false}
+      - expectNoControlMatching: {role: button, pattern: 'claude retention|auto-(harvest|ingest) new branches'}
       - click: continue
       - expectControl: {role: button, name: save and import}
       - expectNoCalls: "PATCH |POST /api/v1/kickstart/sessions/"
@@ -96,10 +96,10 @@ cases:
     steps:
       - click: continue
       - expectText: [step 2 of 9, peasant online]
-      - expectNoText: [auto-ingest, sharing]
+      - expectNoText: [auto-ingest, auto-harvest, sharing]
       - click: continue
       - expectText: [publication preference]
-      - expectNoText: [auto-ingest, sharing]
+      - expectNoText: [auto-ingest, auto-harvest, sharing]
 
   - name: offered-connect-at-the-served-boundary
     server:
@@ -257,7 +257,8 @@ cases:
       - expectControl: {role: button, name: 2 peasant online, disabled: true}
       # The stop the server hides is not a step; the next visible one is, and is locked.
       - expectControl: {role: button, name: 3 publication, disabled: true}
-      - expectNoControlMatching: {role: button, pattern: auto-ingest new branches}
+      - expectControl: {role: button, name: 9 harvest, disabled: true}
+      - expectNoControlMatching: {role: button, pattern: 'auto-(harvest|ingest) new branches'}
       - expectControl: {role: button, name: back, disabled: true}
       - expectControl: {role: button, name: continue, disabled: false}
 

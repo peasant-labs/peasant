@@ -49,6 +49,11 @@ const publicationDescriptions = new Map<string, ReadonlyMap<string, string>>([
   ])],
 ]);
 
+/** Use Kickstart's term for automatic harvesting in served choice labels and summaries. */
+export function browserChoiceLabel(scope: KickstartScope, label: string): string {
+  return scope === KickstartScope.Full ? label.replace(/^auto-ingest /, 'auto-harvest ') : label;
+}
+
 /** Full setup puts settings first and groups related fields on one page. */
 export function browserStops(session: KickstartSession): readonly KickstartStop[] {
   if (session.scope !== KickstartScope.Full) return session.stops;
@@ -59,14 +64,27 @@ export function browserStops(session: KickstartSession): readonly KickstartStop[
   const picker = selection === undefined ? undefined : {
     ...selection,
     title: 'import',
-    fields: autoIngest?.visible ? [...autoIngest.fields, ...selection.fields] : selection.fields,
+    fields: autoIngest?.visible ? [
+      ...autoIngest.fields.map((field) => ({ ...field, label: browserChoiceLabel(session.scope, field.label) })),
+      ...selection.fields,
+    ] : selection.fields,
   };
   const review = reviewStop(session);
   return session.stops.flatMap((stop) => {
     if (stop === autoIngest) return [];
     if (stop === selection && picker !== undefined) return review === undefined ? [picker] : [];
-    if (stop === review && picker !== undefined) return [picker, stop];
+    if (stop === review) {
+      const summary = stop.summary === null ? null : {
+        ...stop.summary,
+        values: stop.summary.values.map((line) => browserChoiceLabel(session.scope, line)),
+      };
+      const reviewPage = { ...stop, summary };
+      return picker === undefined ? [reviewPage] : [picker, reviewPage];
+    }
     if (stop.key === KickstartStopKey.License) return [{ ...stop, title: 'license' }];
+    if (stop.kind === KickstartStopKind.Ingest && stop.title === KickstartStopKind.Ingest.label) {
+      return [{ ...stop, title: 'harvest' }];
+    }
     if (publication?.visible && autoPublish?.visible) {
       if (stop === autoPublish) return [];
       if (stop === publication) {
@@ -292,7 +310,7 @@ export function conflictSides(session: KickstartSession, row: KickstartConflict)
 export function overwriteNotices(session: KickstartSession, overwritten: readonly KickstartOverwrite[]): readonly string[] {
   return overwritten.map((entry) => {
     const found = fieldByKey(session, entry.key);
-    const name = found?.field.label ?? entry.key;
+    const name = found === undefined ? entry.key : browserChoiceLabel(session.scope, found.field.label);
     const previous = describeValue(entry.previous, found?.field);
     return `another tab changed ${name}, and your answer replaced ${previous}.`;
   });

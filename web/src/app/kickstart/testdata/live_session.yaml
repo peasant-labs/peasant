@@ -85,6 +85,7 @@ cases:
           - /home/ada/.config/peasant/config.yaml
           - nothing was published and no hook was installed
           - importing
+      - expectControl: {role: button, name: harvest}
       - expectControl: {role: button, name: continue, present: false}
       - expectControl: {role: button, name: back, disabled: true}
       # Import progress arrives on the same topic, with no reload.
@@ -289,24 +290,24 @@ cases:
       - click: continue
       - check: add a CSV export
       - expectControl: {role: button, name: continue, disabled: true}
-      - expectControl: {role: checkbox, name: auto-ingest new branches in fully-selected projects, present: false}
+      - expectControl: {role: checkbox, name: auto-harvest new branches in fully-selected projects, present: false}
       - click: continue
       - expectControl: {role: checkbox, name: add a CSV export}
       - release: "PATCH /api/v1/kickstart/sessions/ses-full"
       - expectText: [step 7 of 9]
       - expectControl: {role: heading, name: import}
-      - expectControl: {role: checkbox, name: auto-ingest new branches in fully-selected projects, checked: false}
-      - expectOrder: [import, auto-ingest new branches in fully-selected projects, add a CSV export]
-      - expectNoControlMatching: {role: button, pattern: auto-ingest new branches}
-      - check: auto-ingest new branches in fully-selected projects
+      - expectControl: {role: checkbox, name: auto-harvest new branches in fully-selected projects, checked: false}
+      - expectOrder: [import, auto-harvest new branches in fully-selected projects, add a CSV export]
+      - expectNoControlMatching: {role: button, pattern: 'auto-(harvest|ingest) new branches'}
+      - check: auto-harvest new branches in fully-selected projects
       - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", subset: {revision: 2, values: {auto-ingest-new-branches: true}}}
-      - expectControl: {role: checkbox, name: auto-ingest new branches in fully-selected projects, checked: true}
+      - expectControl: {role: checkbox, name: auto-harvest new branches in fully-selected projects, checked: true}
       - expectControl: {role: button, name: continue, disabled: false}
       - click: continue
       - expectControl: {role: button, name: save and import}
-      - expectControl: {role: checkbox, name: auto-ingest new branches in fully-selected projects, present: false}
+      - expectControl: {role: checkbox, name: auto-harvest new branches in fully-selected projects, present: false}
       - click: back
-      - expectControl: {role: checkbox, name: auto-ingest new branches in fully-selected projects, checked: true}
+      - expectControl: {role: checkbox, name: auto-harvest new branches in fully-selected projects, checked: true}
       - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-full", count: 2}
 
   - name: events-of-another-session-are-ignored

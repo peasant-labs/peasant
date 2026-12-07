@@ -10,7 +10,7 @@ import { NoticeText } from './ChoiceStep';
 /**
  * The review stop, in the order the server's answer deserves: the rows that
  * still need a choice, then the summary the server composed, then the exact
- * file changes, collapsed. The page writes none of the sentences.
+ * file changes, collapsed.
  */
 export function ReviewStep({
   stop,

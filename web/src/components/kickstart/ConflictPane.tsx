@@ -3,7 +3,7 @@
 import { Button } from '@/lib/ft-ui';
 import type { KickstartCopy } from '@/lib/kickstart/copy';
 import type { KickstartConflict, KickstartSession } from '@/lib/kickstart/model';
-import { CONFLICT_BLOCK_OPEN_LINES, conflictSides, type ConflictValue } from '@/lib/kickstart/view';
+import { browserChoiceLabel, CONFLICT_BLOCK_OPEN_LINES, conflictSides, type ConflictValue } from '@/lib/kickstart/view';
 import { ALL_KICKSTART_RESOLUTIONS, type KickstartResolution } from '@/lib/kickstart/values';
 
 /**
@@ -57,20 +57,21 @@ export function ConflictPane({
       <ul className="ks-conflicts">
         {rows.map((row) => {
           const sides = conflictSides(session, row);
+          const label = browserChoiceLabel(session.scope, row.label);
           return (
             <li key={row.field} className="ks-conflict">
-              <span className="ks-field-label">{row.label}</span>
+              <span className="ks-field-label">{label}</span>
               <dl className="ks-conflict-sides">
                 <div className="ks-side">
                   <dt>your answer</dt>
                   <dd>
-                    <Side value={sides.mine} name={`your answer, ${row.label}`} />
+                    <Side value={sides.mine} name={`your answer, ${label}`} />
                   </dd>
                 </div>
                 <div className="ks-side">
                   <dt>saved now</dt>
                   <dd>
-                    <Side value={sides.theirs} name={`saved now, ${row.label}`} />
+                    <Side value={sides.theirs} name={`saved now, ${label}`} />
                   </dd>
                 </div>
               </dl>
@@ -80,7 +81,7 @@ export function ConflictPane({
                     key={resolution.wire}
                     variant="secondary"
                     size="sm"
-                    aria-label={`${resolution.label} for ${row.label}`}
+                    aria-label={`${resolution.label} for ${label}`}
                     onClick={() => resolve(row.field, resolution)}
                   >
                     {resolution.label}
