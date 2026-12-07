@@ -94,6 +94,11 @@ labels:
   autoPublishNo: not now
   autoIngest: auto-ingest new branches in fully-selected projects
   retentionStep: claude retention
+publicationDescriptions:
+  keepLocal: publish only when you choose. also selects not now.
+  publishLater: save your plan and choose what to publish later.
+  autoPublishYes: pre-check automatic publishing in the publish dialog. also selects plan to publish later.
+  autoPublishNo: unchecked in the publish dialog.
 browserFlow:
   - welcome to peasant
   - peasant online

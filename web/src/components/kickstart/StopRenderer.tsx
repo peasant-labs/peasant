@@ -1,10 +1,11 @@
 'use client';
 
+import clsx from 'clsx';
 import type { KickstartCopy } from '@/lib/kickstart/copy';
 import type { KickstartSession, KickstartStop, LocalSettingValue } from '@/lib/kickstart/model';
 import type { KickstartSessionApi } from '@/lib/kickstart/useKickstartSession';
 import type { VillageSignIn } from '@/lib/kickstart/useVillageSignIn';
-import { publicationAnswers } from '@/lib/kickstart/view';
+import { KickstartStopKey, publicationAnswers } from '@/lib/kickstart/view';
 import { KickstartConnectAnswer, KickstartFieldKind, KickstartStopKind } from '@/lib/kickstart/values';
 import { FieldControl, NoticeText } from './ChoiceStep';
 import { ConnectionStep } from './ConnectionStep';
@@ -42,7 +43,7 @@ export function StopRenderer({
     stop.fields.some((field) => field.kind === KickstartFieldKind.Tree || field.example.length > 0);
 
   return (
-    <div className={wide ? 'ks-stop ks-stop-wide' : 'ks-stop'}>
+    <div className={clsx('ks-stop', wide && 'ks-stop-wide', stop.key === KickstartStopKey.Publication && 'ks-publication')}>
       <h2 className="ks-title">{stop.title}</h2>
       {stop.intro !== null && <p className="ks-intro">{stop.intro}</p>}
       {stop.hints.length > 0 && (

@@ -369,6 +369,10 @@ test('settings-before-selection', async () => {
   const automatic = pageA.getByRole('radiogroup', { name: labels.automaticPublication });
   await expect(automatic).toBeVisible();
   await expect(pageA.locator('.swz-rail').getByRole('button', { name: /auto-publish/ })).toHaveCount(0);
+  for (const [choice, description] of Object.entries(fixture.publicationDescriptions)) {
+    const radio = pageA.getByRole('radio', { name: labels[choice], exact: true });
+    await expect(radio).toHaveAccessibleDescription(description);
+  }
   await shoot(pageA, '01-publication');
   await shootNarrow(pageA, '01-publication-narrow', automatic);
 

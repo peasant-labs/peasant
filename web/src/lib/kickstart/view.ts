@@ -37,6 +37,17 @@ const PublicationAnswer = {
   NotNow: 'false',
 } as const;
 
+const publicationDescriptions = new Map<string, ReadonlyMap<string, string>>([
+  [PublicationField.Preference, new Map([
+    [PublicationAnswer.KeepLocal, 'publish only when you choose. also selects not now.'],
+    [PublicationAnswer.ShareLater, 'save your plan and choose what to publish later.'],
+  ])],
+  [PublicationField.AutoPublish, new Map([
+    [PublicationAnswer.Yes, 'pre-check automatic publishing in the publish dialog. also selects plan to publish later.'],
+    [PublicationAnswer.NotNow, 'unchecked in the publish dialog.'],
+  ])],
+]);
+
 /** Full setup puts settings first and groups related fields on one page. */
 export function browserStops(session: KickstartSession): readonly KickstartStop[] {
   if (session.scope !== KickstartScope.Full) return session.stops;
@@ -55,20 +66,23 @@ export function browserStops(session: KickstartSession): readonly KickstartStop[
     if (publication?.visible && autoPublish?.visible) {
       if (stop === autoPublish) return [];
       if (stop === publication) {
-        const preferences = stop.fields.map((field) => ({
-          ...field,
-          description: null,
-          options: field.options.map((option) => ({ ...option, description: null })),
-        }));
-        const automatic = autoPublish.fields.map((field) => ({
-          ...field,
-          description: field.description ?? autoPublish.intro,
-        }));
+        const fields = [...stop.fields, ...autoPublish.fields].map((field) => {
+          const descriptions = publicationDescriptions.get(field.key);
+          if (descriptions === undefined) return field;
+          return {
+            ...field,
+            description: null,
+            options: field.options.map((option) => ({
+              ...option,
+              description: descriptions.get(option.value) ?? option.description,
+            })),
+          };
+        });
         return [{
           ...stop,
-          intro: 'setup saves your preferences. it publishes nothing.',
+          intro: 'setup publishes nothing.',
           hints: [],
-          fields: [...preferences, ...automatic],
+          fields,
         }];
       }
     }

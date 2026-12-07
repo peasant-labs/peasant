@@ -109,6 +109,12 @@
   line-height: var(--lh-body);
   color: var(--ink-3);
 }
+@media (width < 768px) {
+  .ks-publication,
+  .ks-publication .ks-options {
+    gap: var(--sp-2);
+  }
+}
 .ks-refusal {
   margin: 0;
   padding-inline-start: var(--sp-2);
