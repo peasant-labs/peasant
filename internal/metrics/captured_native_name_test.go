@@ -556,12 +556,24 @@ func TestAntigravityCLISubagentRoleAppliesAndSanitizesTitle(t *testing.T) {
 			rendered := strings.ReplaceAll(*tc.Extra, "{{PROJECT_PATH}}", seededProjectPath)
 			resolvedExtra = &rendered
 		}
+		assertSubagentTitle := func(t *testing.T, got *string) {
+			t.Helper()
+			if got == nil {
+				t.Fatalf("TitleGenerated = nil, want %q", tc.ExpectedTitle)
+			}
+			if *got != tc.ExpectedTitle {
+				t.Errorf("TitleGenerated = %q, want %q", *got, tc.ExpectedTitle)
+			}
+			if tc.Arm == subagentRoleSanitized && strings.Contains(*got, seededProjectPath) {
+				t.Errorf("TitleGenerated %q retained raw project path %q", *got, seededProjectPath)
+			}
+		}
 
 		t.Run("stored_"+tc.Name, func(t *testing.T) {
 			t.Parallel()
 			db := storetest.OpenWith(t, store.WithPoolSize(1))
 			sid := mustSessionID(t, testutil.TestSessionUUID)
-			seedHarnessSessionForNativeTitle(t, t.Context(), db, sid, schema.HarnessAntigravityCLI)
+			seedSessionForHarness(t, t.Context(), db, sid, schema.HarnessAntigravityCLI)
 			engine := metrics.NewEngine(db)
 			if tc.Arm == subagentRoleMalformed {
 				if err := db.IndexSessionEntries(t.Context(), sid, antigravitySubagentEntries(sid, tc.UserProse, nil)); err != nil {
@@ -587,12 +599,7 @@ func TestAntigravityCLISubagentRoleAppliesAndSanitizesTitle(t *testing.T) {
 			if err != nil || computed == nil {
 				t.Fatalf("GetMetrics = (%+v, %v)", computed, err)
 			}
-			if computed.TitleGenerated == nil || *computed.TitleGenerated != tc.ExpectedTitle {
-				t.Errorf("TitleGenerated = %v, want %q", computed.TitleGenerated, tc.ExpectedTitle)
-			}
-			if tc.Arm == subagentRoleSanitized && strings.Contains(*computed.TitleGenerated, seededProjectPath) {
-				t.Errorf("TitleGenerated %q retained raw project path %q", *computed.TitleGenerated, seededProjectPath)
-			}
+			assertSubagentTitle(t, computed.TitleGenerated)
 		})
 
 		t.Run("noncaptured_"+tc.Name, func(t *testing.T) {
@@ -622,9 +629,7 @@ func TestAntigravityCLISubagentRoleAppliesAndSanitizesTitle(t *testing.T) {
 			if computed == nil {
 				t.Fatal("missing saved metrics")
 			}
-			if computed.TitleGenerated == nil || *computed.TitleGenerated != tc.ExpectedTitle {
-				t.Errorf("TitleGenerated = %v, want %q", computed.TitleGenerated, tc.ExpectedTitle)
-			}
+			assertSubagentTitle(t, computed.TitleGenerated)
 		})
 	}
 }
