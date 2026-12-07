@@ -94,3 +94,8 @@ cases:
     extra: '{"subagent_role":"bad\ud83d"}'
     refused: true
 
+  - name: antigravity_numeric_subagent_role_refused
+    harness: antigravity-cli
+    extra: '{"subagent_role":123}'
+    refused: true
+

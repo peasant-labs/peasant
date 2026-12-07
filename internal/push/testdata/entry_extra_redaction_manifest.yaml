@@ -16,3 +16,4 @@ requiredNames:
   - antigravity_subagent_role_stripped_model_id_and_redacted_sibling_kept
   - antigravity_empty_subagent_role_refused
   - antigravity_lone_surrogate_subagent_role_refused
+  - antigravity_numeric_subagent_role_refused

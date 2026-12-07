@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -632,7 +633,7 @@ func TestAntigravityCLISubagentRoleHelpers(t *testing.T) {
 				if err := json.Unmarshal([]byte(tc.WantStripJSON), &wantMap); err != nil {
 					t.Fatal(err)
 				}
-				if len(gotMap) != len(wantMap) || gotMap["model_id"] != wantMap["model_id"] {
+				if !reflect.DeepEqual(gotMap, wantMap) {
 					t.Errorf("stripped Extra = %v, want %v", gotMap, wantMap)
 				}
 			}
@@ -763,7 +764,9 @@ func TestAntigravityCLISubagentSnapshotAndContentBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	future := time.Now().Add(5 * time.Second)
-	_ = os.Chtimes(subagentSidecar, future, future)
+	if err := os.Chtimes(subagentSidecar, future, future); err != nil {
+		t.Fatal(err)
+	}
 	runHarvest(false, false)
 	assertChildTitle("Wave 2 Updated Role")
 	pageAfterEdit, err := st.ReadSessionEntries(ctx, childID, ingest.SessionEntryReadOptions{Mode: ingest.SessionEntryReadFullContent})
@@ -779,7 +782,9 @@ func TestAntigravityCLISubagentSnapshotAndContentBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	future2 := future.Add(5 * time.Second)
-	_ = os.Chtimes(subagentSidecar, future2, future2)
+	if err := os.Chtimes(subagentSidecar, future2, future2); err != nil {
+		t.Fatal(err)
+	}
 	runHarvest(false, false)
 	assertChildTitle("Fallback user task")
 
@@ -798,7 +803,9 @@ func TestAntigravityCLISubagentSnapshotAndContentBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	future3 := future2.Add(5 * time.Second)
-	_ = os.Chtimes(subagentSidecar, future3, future3)
+	if err := os.Chtimes(subagentSidecar, future3, future3); err != nil {
+		t.Fatal(err)
+	}
 	runHarvest(false, false)
 	assertChildTitle("Wave 2 Reviewer B")
 

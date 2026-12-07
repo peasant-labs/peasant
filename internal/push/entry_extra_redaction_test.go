@@ -104,22 +104,31 @@ func TestEntryExtraRedactedAsDocument(t *testing.T) {
 			}
 			assertExtra(t, "RedactEntries", entries[0].Extra, tc)
 
-			payload, err := push.MapMetadata(push.MapOptions{
-				Meta: &meta, Entries: entries, Fields: config.PushFieldVisibility{}.Resolve(), Redactor: redactor,
-			})
-			if err != nil {
-				t.Fatalf("MapMetadata: %v", err)
+			assertMapMetadataExtra := func(seam string, inputEntries []schema.SessionEntry) {
+				t.Helper()
+				payload, mapErr := push.MapMetadata(push.MapOptions{
+					Meta: &meta, Entries: inputEntries, Fields: config.PushFieldVisibility{}.Resolve(), Redactor: redactor,
+				})
+				if mapErr != nil {
+					t.Fatalf("%s: %v", seam, mapErr)
+				}
+				var request struct {
+					Entries []schema.SessionEntry `json:"entries"`
+				}
+				if uErr := json.Unmarshal(payload, &request); uErr != nil {
+					t.Fatal(uErr)
+				}
+				if len(request.Entries) != 1 {
+					t.Fatalf("%s carries %d entries, want 1", seam, len(request.Entries))
+				}
+				assertExtra(t, seam, request.Entries[0].Extra, tc)
 			}
-			var request struct {
-				Entries []schema.SessionEntry `json:"entries"`
+			assertMapMetadataExtra("MapMetadata(redacted)", entries)
+			if harness == schema.HarnessAntigravityCLI {
+				// Also bypass RedactEntries so MapMetadata's own defense-in-depth
+				// strip is exercised directly on un-stripped Antigravity CLI Extra.
+				assertMapMetadataExtra("MapMetadata(direct)", []schema.SessionEntry{entry})
 			}
-			if err := json.Unmarshal(payload, &request); err != nil {
-				t.Fatal(err)
-			}
-			if len(request.Entries) != 1 {
-				t.Fatalf("request carries %d entries, want 1", len(request.Entries))
-			}
-			assertExtra(t, "MapMetadata", request.Entries[0].Extra, tc)
 		})
 	}
 }

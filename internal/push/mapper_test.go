@@ -982,6 +982,35 @@ func TestMapMetadata_StripsAntigravityCLISubagentRoleExtra(t *testing.T) {
 		t.Fatalf("BuildTranscriptContentValidated: %v", err)
 	}
 
+	assertPublishedEntries := func(label string, published []schema.SessionEntry) {
+		t.Helper()
+		if len(published) != 4 {
+			t.Fatalf("%s published entries = %d, want 4", label, len(published))
+		}
+		if published[0].Extra != nil {
+			t.Errorf("%s entry[0].Extra = %q, want nil after stripping sole private key", label, *published[0].Extra)
+		}
+		if published[1].Extra == nil {
+			t.Fatalf("%s entry[1].Extra = nil, want model_id preserved", label)
+		}
+		var gotExtra map[string]any
+		if uErr := json.Unmarshal([]byte(*published[1].Extra), &gotExtra); uErr != nil {
+			t.Fatalf("%s decode entry[1].Extra: %v", label, uErr)
+		}
+		if gotExtra["model_id"] != "gemini-2.5-pro" {
+			t.Errorf("%s entry[1].Extra model_id = %v, want gemini-2.5-pro", label, gotExtra["model_id"])
+		}
+		if _, exists := gotExtra[ingest.AntigravityCLISubagentRoleExtraKey]; exists {
+			t.Errorf("%s entry[1].Extra leaked %q: %v", label, ingest.AntigravityCLISubagentRoleExtraKey, gotExtra)
+		}
+		if _, ok := ingest.OmittedRecordOf(published[2]); !ok {
+			t.Errorf("%s entry[2] lost omission record evidence: %+v", label, published[2])
+		}
+		if !ingest.IsRetainedUnknownCarrier(published[3]) {
+			t.Errorf("%s entry[3] lost retained-unknown carrier status: %+v", label, published[3])
+		}
+	}
+
 	opts := mapOpts(meta, metrics, redactedEntries)
 	opts.Redactor = redactor
 	raw, err := push.MapMetadata(opts)
@@ -1004,50 +1033,28 @@ func TestMapMetadata_StripsAntigravityCLISubagentRoleExtra(t *testing.T) {
 	if !strings.Contains(*req.Quality.TitleGenerated, "/<PATH>/project/secret.go") {
 		t.Errorf("published TitleGenerated = %q, expected normalized project path", *req.Quality.TitleGenerated)
 	}
-	if len(req.Entries) != 4 {
-		t.Fatalf("published entries = %d, want 4", len(req.Entries))
-	}
-	if req.Entries[0].Extra != nil {
-		t.Errorf("entry[0].Extra = %q, want nil after stripping sole private key", *req.Entries[0].Extra)
-	}
-	if req.Entries[1].Extra == nil {
-		t.Fatal("entry[1].Extra = nil, want model_id preserved")
-	}
-	var gotExtra map[string]any
-	if err := json.Unmarshal([]byte(*req.Entries[1].Extra), &gotExtra); err != nil {
-		t.Fatalf("decode entry[1].Extra: %v", err)
-	}
-	if gotExtra["model_id"] != "gemini-2.5-pro" {
-		t.Errorf("entry[1].Extra model_id = %v, want gemini-2.5-pro", gotExtra["model_id"])
-	}
-	if _, exists := gotExtra[ingest.AntigravityCLISubagentRoleExtraKey]; exists {
-		t.Errorf("entry[1].Extra leaked %q: %v", ingest.AntigravityCLISubagentRoleExtraKey, gotExtra)
-	}
-	if _, ok := ingest.OmittedRecordOf(req.Entries[2]); !ok {
-		t.Errorf("entry[2] lost omission record evidence: %+v", req.Entries[2])
-	}
-	if !ingest.IsRetainedUnknownCarrier(req.Entries[3]) {
-		t.Errorf("entry[3] lost retained-unknown carrier status: %+v", req.Entries[3])
-	}
+	assertPublishedEntries("RedactEntries->MapMetadata", req.Entries)
 
-	// Stored malformed subagent_role must still fail closed on both RedactEntries and MapMetadata.
-	for _, bad := range []string{`{"subagent_role":""}`, `{"subagent_role":123}`, `{"subagent_role":"bad\ud83d"}`} {
-		malformed := bad
-		badEntry := []schema.SessionEntry{{
-			SessionID:  sid,
-			EntryIndex: 0,
-			Harness:    schema.HarnessAntigravityCLI,
-			EntryType:  schema.EntryTypeSystem,
-			Role:       schema.RoleSystem,
-			Extra:      &malformed,
-		}}
-		if _, err := push.RedactEntries(redactor, badEntry); err == nil {
-			t.Errorf("RedactEntries(%s) succeeded, want fail-closed error", bad)
+	// Exercise MapMetadata directly on un-stripped raw entries (with and without
+	// Redactor) so defense-in-depth stripping inside mapMetadataWithPolicy is proven
+	// independently of RedactEntries.
+	verifyDirectMapMetadata := func(name string, r redact.Redactor) {
+		t.Helper()
+		directOpts := mapOpts(meta, metrics, append([]schema.SessionEntry(nil), entries...))
+		directOpts.Redactor = r
+		directRaw, directErr := push.MapMetadata(directOpts)
+		if directErr != nil {
+			t.Fatalf("MapMetadata(%s): %v", name, directErr)
 		}
-		badOpts := mapOpts(meta, metrics, badEntry)
-		badOpts.Redactor = redactor
-		if _, err := push.MapMetadata(badOpts); err == nil {
-			t.Errorf("MapMetadata(%s) succeeded, want fail-closed error", bad)
+		if strings.Contains(string(directRaw), ingest.AntigravityCLISubagentRoleExtraKey) || strings.Contains(string(directRaw), "/home/alice/project/secret.go") {
+			t.Fatalf("MapMetadata(%s) leaked %q or path: %s", name, ingest.AntigravityCLISubagentRoleExtraKey, directRaw)
 		}
+		var directReq schema.PublishRequest
+		if uErr := json.Unmarshal(directRaw, &directReq); uErr != nil {
+			t.Fatalf("unmarshal direct %s PublishRequest: %v", name, uErr)
+		}
+		assertPublishedEntries(name, directReq.Entries)
 	}
+	verifyDirectMapMetadata("direct_with_redactor", redactor)
+	verifyDirectMapMetadata("direct_nil_redactor", nil)
 }
