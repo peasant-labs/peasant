@@ -60,6 +60,8 @@ type antigravityCLICase struct {
 	WantChildID             string                         `yaml:"wantChildID"`
 	WantChildParent         string                         `yaml:"wantChildParent"`
 	WantChildAgent          string                         `yaml:"wantChildAgent"`
+	WantChildTitle          string                         `yaml:"wantChildTitle"`
+	WantChildDebugSuffix    string                         `yaml:"wantChildDebugSuffix"`
 	WantChildCWD            string                         `yaml:"wantChildCWD"`
 	WantParentSubagentCount int                            `yaml:"wantParentSubagentCount"`
 	WantTokensIn            *int                           `yaml:"wantTokensIn"`
@@ -266,8 +268,28 @@ func TestAntigravityCLIAdapterCases(t *testing.T) {
 				if child.Agent != tc.WantChildAgent {
 					t.Errorf("child Agent = %q, want %q", child.Agent, tc.WantChildAgent)
 				}
+				if tc.WantChildTitle != "" && child.Title != tc.WantChildTitle {
+					t.Errorf("child Title = %q, want %q", child.Title, tc.WantChildTitle)
+				}
+				if tc.WantChildDebugSuffix != "" {
+					if len(child.DebugPaths) != 1 || !strings.HasSuffix(filepath.ToSlash(child.DebugPaths[0].String()), tc.WantChildDebugSuffix) {
+						t.Errorf("child DebugPaths = %v, want single suffix %q", child.DebugPaths, tc.WantChildDebugSuffix)
+					}
+				}
 				if child.CWD != tc.WantChildCWD {
 					t.Errorf("child CWD = %q, want %q", child.CWD, tc.WantChildCWD)
+				}
+				if tc.WantChildCWD != "" {
+					childWithoutCWD := child
+					childWithoutCWD.CWD = ""
+					noGitAdapter := ingest.NewAntigravityCLIAdapter(&ingest.OSFileSystem{}, testutil.NoGitResolver(), salt.Salt{})
+					childMeta, childMetaErr := noGitAdapter.ExtractMetadata(ctx, childWithoutCWD)
+					if childMetaErr != nil {
+						t.Fatalf("ExtractMetadata(childWithoutCWD): %v", childMetaErr)
+					}
+					if childMeta.Project.FilePath != tc.WantChildCWD {
+						t.Errorf("childMeta.Project.FilePath = %q, want %q (from subagent sidecar fallback)", childMeta.Project.FilePath, tc.WantChildCWD)
+					}
 				}
 			}
 		})

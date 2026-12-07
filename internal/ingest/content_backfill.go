@@ -372,6 +372,11 @@ func (p *Pipeline) backfillContentSession(ctx context.Context, store ContentBack
 			return contentRecovery{}, err
 		}
 		session = DiscoveredSession{SessionID: id, Harness: harness, SourcePath: resolved, SourceFormat: format}
+		if parent != "" {
+			if pid, pidErr := NewSessionID(parent); pidErr == nil && pid != id {
+				session.ParentUUID = &pid
+			}
+		}
 		authority = ContentSourceProviderSource
 	}
 	// A stored pair is the content source only while its bytes still hash to

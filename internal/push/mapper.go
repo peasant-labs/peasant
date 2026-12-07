@@ -233,6 +233,13 @@ func mapMetadataWithPolicy(opts MapOptions, limitBytes int) (_ []byte, err error
 				entry.EntryID = nil
 				entry.ParentEntryID = nil
 			}
+			if entry.Harness == schema.HarnessAntigravityCLI {
+				cleaned, err := ingest.StripAntigravityCLIPrivateExtra(entry)
+				if err != nil {
+					return nil, err
+				}
+				entry.Extra = cleaned
+			}
 			req.Entries = append(req.Entries, entry)
 		}
 	}

@@ -369,6 +369,8 @@ type SourceConfig struct {
 type DiscoveredSession struct {
 	// openCodeRecognition is transient evidence from stored-session lookup.
 	openCodeRecognition *openCodeProjectionRecognition
+	// antigravitySubagentRole is transient sidecar evidence captured once before indexing.
+	antigravitySubagentRole *string
 	// ContentOmitted is carried from stored metadata when ingestion removed
 	// source records. A filtered artifact cannot certify a complete capture.
 	ContentOmitted bool

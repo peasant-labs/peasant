@@ -4,14 +4,20 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/peasant/internal/transcript"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
 )
 
@@ -356,5 +362,327 @@ func assertAntigravityMetricsAndTurns(t *testing.T, tc antigravityCLIIndexerCase
 		if gotTurns != *tc.WantConversationTurns {
 			t.Errorf("ConversationTurnCount = %d, want %d", gotTurns, *tc.WantConversationTurns)
 		}
+	}
+}
+
+func TestAntigravityCLISubagentRoleHelpers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	parentID := ingest.SessionID("11111111-1111-4111-8111-111111111111")
+	childID := ingest.SessionID("22222222-2222-4222-8222-222222222222")
+	subagentJSON := fmt.Sprintf(`{"conversationId":%q,"spawnStepIndex":0,"workspaceUris":["file:///synthetic/proj"],"subagentDescriptor":{"role":"  Wave 2 Reviewer B  ","typeName":"self"}}`, childID)
+	transcriptBody := []byte(
+		`{"type":"SYSTEM_MESSAGE","status":"DONE","step_index":0,"content":"System prompt"}` + "\n" +
+			`{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":1,"model":"gemini-2.5-pro","content":"All clear."}` + "\n",
+	)
+
+	t.Run("snapshot_debug_sidecar_and_input_hash_parity", func(t *testing.T) {
+		t.Parallel()
+		mfs := testutil.NewMemFS()
+		sessionDir := "/managed/host/" + parentID.String() + "/subagents/" + childID.String()
+		transcriptPath := sessionDir + "/" + childID.String() + "--transcript.jsonl"
+		debugPath := sessionDir + "/debug/" + childID.String() + ".json"
+		if err := mfs.WriteFile(transcriptPath, transcriptBody, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := mfs.WriteFile(debugPath, []byte(subagentJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		indexer := ingest.NewAntigravityCLIIndexer(mfs, ingest.WithAntigravityCLIFullContent(true))
+		session := ingest.DiscoveredSession{
+			SessionID:    childID,
+			Harness:      ingest.HarnessAntigravityCLI,
+			SourcePath:   ingest.ResolvedPath(transcriptPath),
+			SourceFormat: ingest.SourceFormatJSONL,
+			ParentUUID:   &parentID,
+		}
+		entries, err := indexer.IndexTranscriptBytes(ctx, session, transcriptBody)
+		if err != nil {
+			t.Fatalf("IndexTranscriptBytes: %v", err)
+		}
+		if len(entries) != 2 {
+			t.Fatalf("entry count = %d, want 2", len(entries))
+		}
+		gotRole, ok, err := ingest.DecodeAntigravityCLISubagentRole(entries[0])
+		if err != nil || !ok || gotRole != "Wave 2 Reviewer B" {
+			t.Fatalf("DecodeAntigravityCLISubagentRole(entry[0]) = (%q, %t, %v), want (\"Wave 2 Reviewer B\", true, nil)", gotRole, ok, err)
+		}
+		_, ok2, err2 := ingest.DecodeAntigravityCLISubagentRole(entries[1])
+		if err2 != nil || ok2 {
+			t.Fatalf("DecodeAntigravityCLISubagentRole(entry[1]) = (_, %t, %v), want false/nil", ok2, err2)
+		}
+
+		meta := ingest.NewUnifiedMetadata()
+		meta.SessionID = childID
+		meta.ModelHarness = ingest.HarnessAntigravityCLI
+		meta.ParentUUID = &parentID
+		meta.HostSlug = testutil.TestHostSlug
+		meta.Project.Hash = testutil.TestProjectHash
+		meta.Source = ingest.SourceInfo{FilePath: "/gone/source.jsonl", Format: ingest.SourceFormatJSONL}
+		metaJSON, err := json.Marshal(meta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		artifact, err := ingest.NewManagedArtifact(metaJSON, transcriptBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		capturedInput, err := ingest.CaptureIndexInput(ctx, indexer, session, artifact)
+		if err != nil {
+			t.Fatalf("CaptureIndexInput: %v", err)
+		}
+		storedCap, err := indexer.CaptureStoredContent(ctx, session)
+		if err != nil {
+			t.Fatalf("CaptureStoredContent: %v", err)
+		}
+		if capturedInput.Hash() != storedCap.InputHash {
+			t.Errorf("CaptureIndexInput.Hash() = %q != CaptureStoredContent.InputHash = %q", capturedInput.Hash(), storedCap.InputHash)
+		}
+	})
+
+	t.Run("provider_root_sidecar_fallback_and_carrier_skip", func(t *testing.T) {
+		t.Parallel()
+		mfs := testutil.NewMemFS()
+		root := "/provider/antigravity"
+		transcriptPath := root + "/brain/" + childID.String() + "/.system_generated/logs/transcript.jsonl"
+		subagentPath := root + "/brain/" + parentID.String() + "/.system_generated/subagents/" + childID.String() + ".json"
+		unknownFirstBody := []byte(
+			`{"type":"FUTURE_ANTIGRAVITY_EVENT","step_index":0,"payload":{"k":1}}` + "\n" +
+				`{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":1,"model":"gemini-2.5-pro","content":"Assistant text"}` + "\n",
+		)
+		if err := mfs.WriteFile(transcriptPath, unknownFirstBody, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := mfs.WriteFile(subagentPath, []byte(subagentJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		indexer := ingest.NewAntigravityCLIIndexer(mfs, ingest.WithAntigravityCLIFullContent(true))
+		session := ingest.DiscoveredSession{
+			SessionID:    childID,
+			Harness:      ingest.HarnessAntigravityCLI,
+			SourcePath:   ingest.ResolvedPath(transcriptPath),
+			SourceFormat: ingest.SourceFormatJSONL,
+			ParentUUID:   &parentID,
+		}
+		capRes, err := indexer.IndexTranscriptBytesForCapture(ctx, session, unknownFirstBody)
+		if err != nil {
+			t.Fatalf("IndexTranscriptBytesForCapture: %v", err)
+		}
+		if len(capRes.Entries) != 2 {
+			t.Fatalf("capture entry count = %d, want 2", len(capRes.Entries))
+		}
+		if !ingest.IsRetainedUnknownCarrier(capRes.Entries[0]) {
+			t.Fatalf("entry[0] must remain a retained-unknown carrier")
+		}
+		_, carrierHasRole, err := ingest.DecodeAntigravityCLISubagentRole(capRes.Entries[0])
+		if err != nil || carrierHasRole {
+			t.Fatalf("carrier entry[0] DecodeAntigravityCLISubagentRole = (%t, %v), want (false, nil)", carrierHasRole, err)
+		}
+		gotRole, ok, err := ingest.DecodeAntigravityCLISubagentRole(capRes.Entries[1])
+		if err != nil || !ok || gotRole != "Wave 2 Reviewer B" {
+			t.Fatalf("entry[1] DecodeAntigravityCLISubagentRole = (%q, %t, %v), want role attached cleanly", gotRole, ok, err)
+		}
+		stripped, err := ingest.StripAntigravityCLIPrivateExtra(capRes.Entries[1])
+		if err != nil || stripped == nil {
+			t.Fatalf("StripAntigravityCLIPrivateExtra = (%v, %v), want preserved model_id", stripped, err)
+		}
+		var strippedMap map[string]any
+		if err := json.Unmarshal([]byte(*stripped), &strippedMap); err != nil {
+			t.Fatal(err)
+		}
+		if strippedMap["model_id"] != "gemini-2.5-pro" {
+			t.Errorf("stripped Extra lost model_id: %v", strippedMap)
+		}
+		if _, exists := strippedMap[ingest.AntigravityCLISubagentRoleExtraKey]; exists {
+			t.Errorf("stripped Extra retained %q: %v", ingest.AntigravityCLISubagentRoleExtraKey, strippedMap)
+		}
+	})
+
+	t.Run("decode_and_strip_edge_cases", func(t *testing.T) {
+		t.Parallel()
+		for _, bad := range []string{`{"subagent_role":null}`, `{"subagent_role":123}`, `{"subagent_role":"   "}`, `{invalid`} {
+			raw := bad
+			entry := schema.SessionEntry{Harness: schema.HarnessAntigravityCLI, Extra: &raw}
+			if _, _, err := ingest.DecodeAntigravityCLISubagentRole(entry); err == nil {
+				t.Errorf("DecodeAntigravityCLISubagentRole(%s) succeeded, want error", bad)
+			}
+			if _, err := ingest.StripAntigravityCLIPrivateExtra(entry); err == nil {
+				t.Errorf("StripAntigravityCLIPrivateExtra(%s) succeeded, want error", bad)
+			}
+		}
+
+		sole := `{"subagent_role":"researcher"}`
+		cleaned, err := ingest.StripAntigravityCLIPrivateExtra(schema.SessionEntry{Harness: schema.HarnessAntigravityCLI, Extra: &sole})
+		if err != nil || cleaned != nil {
+			t.Errorf("StripAntigravityCLIPrivateExtra(sole) = (%v, %v), want (nil, nil)", cleaned, err)
+		}
+
+		withoutRole := `{"model_id":"gemini-2.5-pro"}`
+		unchanged, err := ingest.StripAntigravityCLIPrivateExtra(schema.SessionEntry{Harness: schema.HarnessAntigravityCLI, Extra: &withoutRole})
+		if err != nil || unchanged != &withoutRole {
+			t.Errorf("StripAntigravityCLIPrivateExtra(no role) = (%v, %v), want original pointer", unchanged, err)
+		}
+	})
+}
+
+func TestAntigravityCLISubagentSnapshotAndContentBackfill(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	outDir := t.TempDir()
+	parentID := ingest.SessionID("11111111-1111-4111-8111-111111111111")
+	childID := ingest.SessionID("22222222-2222-4222-8222-222222222222")
+
+	parentTranscript := filepath.Join(root, "brain", parentID.String(), ".system_generated", "logs", "transcript_full.jsonl")
+	childTranscript := filepath.Join(root, "brain", childID.String(), ".system_generated", "logs", "transcript.jsonl")
+	subagentSidecar := filepath.Join(root, "brain", parentID.String(), ".system_generated", "subagents", childID.String()+".json")
+	for _, p := range []string{parentTranscript, childTranscript, subagentSidecar} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(parentTranscript, []byte(`{"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","step_index":0,"created_at":"2026-01-02T03:04:00Z","content":"Parent root prompt"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	longSystem := strings.Repeat("context ", 100) + "BACKFILL_TAIL"
+	rawLongSystem, err := json.Marshal(longSystem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	childBody := []byte(
+		fmt.Sprintf(`{"type":"SYSTEM_MESSAGE","status":"DONE","step_index":0,"created_at":"2026-01-02T03:04:01Z","content":%s}`, rawLongSystem) + "\n" +
+			`{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":1,"created_at":"2026-01-02T03:04:02Z","model":"gemini-2.5-pro","content":"Subagent answer."}` + "\n",
+	)
+	if err := os.WriteFile(childTranscript, childBody, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(subagentSidecar, []byte(fmt.Sprintf(`{"conversationId":%q,"spawnStepIndex":0,"workspaceUris":["file:///synthetic/proj"],"subagentDescriptor":{"role":"Wave 2 Reviewer B","typeName":"self"}}`, childID)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	summariesConn, err := sqlite.OpenConn(filepath.Join(root, "conversation_summaries.db"), sqlite.OpenReadWrite|sqlite.OpenCreate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, workspace_uris text NOT NULL DEFAULT '[]')`,
+		fmt.Sprintf(`INSERT INTO conversation_summaries VALUES ('%s', '["file:///synthetic/proj"]')`, parentID),
+	} {
+		if execErr := sqlitex.ExecuteTransient(summariesConn, stmt, nil); execErr != nil {
+			_ = summariesConn.Close()
+			t.Fatal(execErr)
+		}
+	}
+	if err := summariesConn.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	fsys := &ingest.OSFileSystem{}
+	git := testutil.DefaultGitResolver()
+	st := storetest.OpenWith(t)
+	defer func() { _ = st.Close() }()
+
+	cfg := ingest.PipelineConfig{
+		Sources: map[ingest.Harness]ingest.SourceConfig{
+			ingest.HarnessAntigravityCLI: {
+				Paths:   []ingest.ResolvedPath{ingest.ResolvedPath(root)},
+				Enabled: true,
+			},
+		},
+		OutputDir:   ingest.ResolvedPath(outDir),
+		Parallelism: 1,
+	}
+	pipeline, err := newTestPipeline(
+		fsys,
+		git,
+		ingest.DefaultAdapterRegistry,
+		cfg,
+		ingest.WithSalt(st.InstallationSalt()),
+		ingest.WithStore(st),
+		ingest.WithMetricsStore(st),
+		ingest.WithIndexers(ingest.NewIndexerRegistry(fsys, ingest.IndexerRegistryOptions{})),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := pipeline.Run(ctx)
+	if err != nil || res.Summary.Errors != 0 || res.Summary.Indexed != 2 {
+		t.Fatalf("initial Pipeline.Run = (%+v, %v), want 2 indexed with 0 errors", res.Summary, err)
+	}
+
+	childDir := filepath.Join(outDir, testutil.TestHostSlug, parentID.String(), "subagents", childID.String())
+	copiedDebug := filepath.Join(childDir, "debug", childID.String()+".json")
+	if _, err := os.Stat(copiedDebug); err != nil {
+		t.Fatalf("expected subagent descriptor snapshot at %s: %v", copiedDebug, err)
+	}
+
+	// Delete the live provider root so recovery must rely exclusively on peasant-sync.
+	if err := os.RemoveAll(root); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mark the child capture incomplete while preserving the exact preview projection
+	// produced by the managed snapshot + debug sidecar.
+	managedTranscript := filepath.Join(childDir, childID.String()+"--transcript.jsonl")
+	previewIndexer := ingest.NewAntigravityCLIIndexer(fsys)
+	previewEntries, err := previewIndexer.IndexTranscriptBytes(ctx, ingest.DiscoveredSession{
+		SessionID:    childID,
+		Harness:      ingest.HarnessAntigravityCLI,
+		SourcePath:   ingest.ResolvedPath(managedTranscript),
+		SourceFormat: ingest.SourceFormatJSONL,
+		ParentUUID:   &parentID,
+	}, childBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writes := st.IndexSessionEntryBatch(ctx, []ingest.SessionEntryWrite{{
+		SessionID:    childID,
+		Result:       indexformat.V1{Entries: previewEntries},
+		IndexVersion: 1,
+		Mode:         ingest.SessionEntryWriteExplicitRebuild,
+	}})
+	if len(writes) != 1 || writes[0].Err != nil {
+		t.Fatalf("seed incomplete capture write: %+v", writes)
+	}
+
+	backfillCfg := ingest.PipelineConfig{
+		Sources:     map[ingest.Harness]ingest.SourceConfig{},
+		OutputDir:   ingest.ResolvedPath(outDir),
+		Parallelism: 1,
+		Reindex:     true,
+	}
+	backfillPipeline, err := newTestPipeline(
+		fsys,
+		git,
+		ingest.DefaultAdapterRegistry,
+		backfillCfg,
+		ingest.WithSalt(st.InstallationSalt()),
+		ingest.WithStore(st),
+		ingest.WithMetricsStore(st),
+		ingest.WithIndexers(ingest.NewIndexerRegistry(fsys, ingest.IndexerRegistryOptions{})),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backfillRes, err := backfillPipeline.Run(ctx)
+	if err != nil || backfillRes.Summary.Errors != 0 {
+		t.Fatalf("backfill Pipeline.Run = (%+v, %v)", backfillRes.Summary, err)
+	}
+	capture, found, err := st.GetSessionContentCapture(ctx, childID)
+	if err != nil || !found {
+		t.Fatalf("GetSessionContentCapture = (%+v, %t, %v)", capture, found, err)
+	}
+	if capture.Status != ingest.ContentCaptureComplete || capture.SourceAuthority != ingest.ContentSourcePeasantSnapshot {
+		t.Errorf("capture = (%q, %q), want (complete, peasant_snapshot)", capture.Status, capture.SourceAuthority)
+	}
+	page, err := st.ReadSessionEntries(ctx, childID, ingest.SessionEntryReadOptions{Mode: ingest.SessionEntryReadFullContent})
+	if err != nil || len(page.Entries) != 2 {
+		t.Fatalf("ReadSessionEntries = (%+v, %v)", page.Entries, err)
+	}
+	if page.Entries[0].ContentPreview == nil || *page.Entries[0].ContentPreview != longSystem {
+		t.Errorf("backfilled full content missing tail")
+	}
+	role, ok, err := ingest.DecodeAntigravityCLISubagentRole(page.Entries[0])
+	if err != nil || !ok || role != "Wave 2 Reviewer B" {
+		t.Errorf("DecodeAntigravityCLISubagentRole after backfill = (%q, %t, %v), want \"Wave 2 Reviewer B\"", role, ok, err)
 	}
 }

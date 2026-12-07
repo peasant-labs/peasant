@@ -458,3 +458,121 @@ func TestCapturedInputResolvesExternalAdapterSessionNamesAndRecomputesOnChange(t
 		}
 	})
 }
+
+func strPtr(v string) *string { return &v }
+
+func TestAntigravityCLISubagentRoleAppliesAndSanitizesTitle(t *testing.T) {
+	t.Parallel()
+	cleanRole := `{"subagent_role":"Wave 2 Reviewer B - Test Quality"}`
+	sanitizedRole := fmt.Sprintf(`{"subagent_role":"Review %s/src/auth.go"}`, seededProjectPath)
+	sysPrompt := "You are a subagent checking tests."
+	assistantReply := "Checked."
+
+	cases := []struct {
+		name      string
+		extra     *string
+		wantTitle *string
+	}{
+		{
+			name:      "clean_role",
+			extra:     &cleanRole,
+			wantTitle: strPtr("Wave 2 Reviewer B - Test Quality"),
+		},
+		{
+			name:      "sanitized_project_path_role",
+			extra:     &sanitizedRole,
+			wantTitle: strPtr("Review /<PATH>/project/src/auth.go"),
+		},
+		{
+			name:      "absent_subagent_role_stays_untitled",
+			extra:     nil,
+			wantTitle: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run("stored_"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := storetest.OpenWith(t, store.WithPoolSize(1))
+			sid := mustSessionID(t, testutil.TestSessionUUID)
+			seedHarnessSessionForNativeTitle(t, t.Context(), db, sid, schema.HarnessAntigravityCLI)
+			entries := []schema.SessionEntry{
+				{
+					SessionID:      sid,
+					EntryIndex:     0,
+					Harness:        schema.HarnessAntigravityCLI,
+					EntryType:      ingest.EntryTypeSystem,
+					Role:           ingest.RoleSystem,
+					ContentPreview: &sysPrompt,
+					Extra:          tc.extra,
+				},
+				{
+					SessionID:      sid,
+					EntryIndex:     1,
+					Harness:        schema.HarnessAntigravityCLI,
+					EntryType:      ingest.EntryTypeText,
+					Role:           ingest.RoleAssistant,
+					ContentPreview: &assistantReply,
+				},
+			}
+			if err := db.IndexSessionEntries(t.Context(), sid, entries); err != nil {
+				t.Fatal(err)
+			}
+			engine := metrics.NewEngine(db)
+			if count, err := engine.ComputeMetrics(t.Context(), []ingest.SessionID{sid}); err != nil || count != 1 {
+				t.Fatalf("ComputeMetrics: count=%d err=%v", count, err)
+			}
+			computed, err := db.GetMetrics(t.Context(), sid)
+			if err != nil || computed == nil {
+				t.Fatalf("GetMetrics = (%+v, %v)", computed, err)
+			}
+			switch {
+			case tc.wantTitle == nil && computed.TitleGenerated != nil:
+				t.Errorf("TitleGenerated = %q, want nil", *computed.TitleGenerated)
+			case tc.wantTitle != nil && (computed.TitleGenerated == nil || *computed.TitleGenerated != *tc.wantTitle):
+				t.Errorf("TitleGenerated = %v, want %q", computed.TitleGenerated, *tc.wantTitle)
+			}
+		})
+
+		t.Run("noncaptured_"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			stub := testutil.NewStubMetricsStore()
+			stub.TitleHarness = schema.HarnessAntigravityCLI
+			stub.TitleProjectPath = seededProjectPath
+			sid := mustSessionID(t, testutil.TestSessionUUID)
+			stub.IndexedEntries[sid] = []schema.SessionEntry{
+				{
+					SessionID:      sid,
+					EntryIndex:     0,
+					Harness:        schema.HarnessAntigravityCLI,
+					EntryType:      ingest.EntryTypeSystem,
+					Role:           ingest.RoleSystem,
+					ContentPreview: &sysPrompt,
+					Extra:          tc.extra,
+				},
+				{
+					SessionID:      sid,
+					EntryIndex:     1,
+					Harness:        schema.HarnessAntigravityCLI,
+					EntryType:      ingest.EntryTypeText,
+					Role:           ingest.RoleAssistant,
+					ContentPreview: &assistantReply,
+				},
+			}
+			engine := metrics.NewEngine(stub)
+			if count, err := engine.ComputeMetrics(t.Context(), []ingest.SessionID{sid}); err != nil || count != 1 {
+				t.Fatalf("non-captured ComputeMetrics: count=%d err=%v", count, err)
+			}
+			computed := stub.SavedMetrics[sid]
+			if computed == nil {
+				t.Fatal("missing saved metrics")
+			}
+			switch {
+			case tc.wantTitle == nil && computed.TitleGenerated != nil:
+				t.Errorf("TitleGenerated = %q, want nil", *computed.TitleGenerated)
+			case tc.wantTitle != nil && (computed.TitleGenerated == nil || *computed.TitleGenerated != *tc.wantTitle):
+				t.Errorf("TitleGenerated = %v, want %q", computed.TitleGenerated, *tc.wantTitle)
+			}
+		})
+	}
+}

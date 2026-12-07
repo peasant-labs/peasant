@@ -887,3 +887,82 @@ func assertFloat64(t *testing.T, field string, want float64, got any) {
 		t.Errorf("%s: got %v, want %v", field, v, want)
 	}
 }
+
+func TestMapMetadata_StripsAntigravityCLISubagentRoleExtra(t *testing.T) {
+	t.Parallel()
+	meta := fixtureMetadata()
+	meta.ModelHarness = ingest.HarnessAntigravityCLI
+	parentID := ingest.SessionID("22222222-2222-4222-8222-222222222222")
+	meta.ParentUUID = &parentID
+	sid := schema.SessionID(meta.SessionID)
+	title := "Wave 2 Reviewer B"
+	metrics := &schema.QualityMetrics{TitleGenerated: &title}
+
+	soleRole := `{"subagent_role":"Wave 2 Reviewer B"}`
+	modelAndRole := `{"model_id":"gemini-2.5-pro","subagent_role":"Wave 2 Reviewer B"}`
+	sysText := "System prompt"
+	modelText := "Done"
+	entries := []schema.SessionEntry{
+		{
+			SessionID:      sid,
+			EntryIndex:     0,
+			Harness:        schema.HarnessAntigravityCLI,
+			EntryType:      schema.EntryTypeSystem,
+			Role:           schema.RoleSystem,
+			ContentPreview: &sysText,
+			Extra:          &soleRole,
+		},
+		{
+			SessionID:      sid,
+			EntryIndex:     1,
+			Harness:        schema.HarnessAntigravityCLI,
+			EntryType:      schema.EntryTypeText,
+			Role:           schema.RoleAssistant,
+			ContentPreview: &modelText,
+			Extra:          &modelAndRole,
+		},
+	}
+
+	raw, err := push.MapMetadata(mapOpts(meta, metrics, entries))
+	if err != nil {
+		t.Fatalf("MapMetadata: %v", err)
+	}
+	var req schema.PublishRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		t.Fatalf("unmarshal PublishRequest: %v", err)
+	}
+	if req.Quality == nil || req.Quality.TitleGenerated == nil || *req.Quality.TitleGenerated != "Wave 2 Reviewer B" {
+		t.Fatalf("published TitleGenerated = %+v, want %q", req.Quality, "Wave 2 Reviewer B")
+	}
+	if len(req.Entries) != 2 {
+		t.Fatalf("published entries = %d, want 2", len(req.Entries))
+	}
+	if req.Entries[0].Extra != nil {
+		t.Errorf("entry[0].Extra = %q, want nil after stripping sole private key", *req.Entries[0].Extra)
+	}
+	if req.Entries[1].Extra == nil {
+		t.Fatal("entry[1].Extra = nil, want model_id preserved")
+	}
+	var gotExtra map[string]any
+	if err := json.Unmarshal([]byte(*req.Entries[1].Extra), &gotExtra); err != nil {
+		t.Fatalf("decode entry[1].Extra: %v", err)
+	}
+	if gotExtra["model_id"] != "gemini-2.5-pro" {
+		t.Errorf("entry[1].Extra model_id = %v, want gemini-2.5-pro", gotExtra["model_id"])
+	}
+	if _, exists := gotExtra[ingest.AntigravityCLISubagentRoleExtraKey]; exists {
+		t.Errorf("entry[1].Extra leaked %q: %v", ingest.AntigravityCLISubagentRoleExtraKey, gotExtra)
+	}
+
+	malformed := `{"subagent_role":123}`
+	if _, err := push.MapMetadata(mapOpts(meta, metrics, []schema.SessionEntry{{
+		SessionID:  sid,
+		EntryIndex: 0,
+		Harness:    schema.HarnessAntigravityCLI,
+		EntryType:  schema.EntryTypeSystem,
+		Role:       schema.RoleSystem,
+		Extra:      &malformed,
+	}})); err == nil {
+		t.Fatal("MapMetadata succeeded with non-string subagent_role, want fail-closed error")
+	}
+}

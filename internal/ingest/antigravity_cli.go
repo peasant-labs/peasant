@@ -112,6 +112,7 @@ type antigravityCLISubagentDescriptor struct {
 type antigravityCLISubagentMeta struct {
 	parentID      *SessionID
 	childID       SessionID
+	path          ResolvedPath
 	role          string
 	typeName      string
 	workspaceURIs []string
@@ -665,10 +666,15 @@ func (a *AntigravityCLIAdapter) readSingleSubagentFile(path string, parentID, ex
 		role = strings.TrimSpace(parsed.SubagentDescriptor.Role)
 		typeName = strings.TrimSpace(parsed.SubagentDescriptor.TypeName)
 	}
+	var resolvedPath ResolvedPath
+	if cleaned, pathErr := NewResolvedPath(filepath.Clean(path)); pathErr == nil {
+		resolvedPath = cleaned
+	}
 	parentCopy := parentID
 	return antigravityCLISubagentMeta{
 		parentID:      &parentCopy,
 		childID:       expectedChildID,
+		path:          resolvedPath,
 		role:          role,
 		typeName:      typeName,
 		workspaceURIs: parsed.WorkspaceURIs,
@@ -691,7 +697,22 @@ func (a *AntigravityCLIAdapter) buildSession(
 	warnings = append(warnings, scan.warnings...)
 	warnings = append(warnings, extraWarnings...)
 
-	title := scan.title
+	var parentUUID *SessionID
+	if subagentMeta.parentID != nil && *subagentMeta.parentID != candidate.id {
+		p := *subagentMeta.parentID
+		parentUUID = &p
+	} else if dbRow.parentID != nil && *dbRow.parentID != candidate.id {
+		p := *dbRow.parentID
+		parentUUID = &p
+	}
+
+	var title string
+	if parentUUID != nil && subagentMeta.role != "" {
+		title = fallbackTitle(subagentMeta.role)
+	}
+	if title == "" {
+		title = scan.title
+	}
 	if title == "" {
 		annotPath := filepath.Join(filepath.Clean(candidate.root.String()), antigravityDirAnnotations, candidate.id.String()+antigravityExtPbtxt)
 		if rawAnnot, annotErr := a.fs.ReadFile(annotPath); annotErr == nil {
@@ -701,13 +722,9 @@ func (a *AntigravityCLIAdapter) buildSession(
 		}
 	}
 
-	var parentUUID *SessionID
-	if subagentMeta.parentID != nil && *subagentMeta.parentID != candidate.id {
-		p := *subagentMeta.parentID
-		parentUUID = &p
-	} else if dbRow.parentID != nil && *dbRow.parentID != candidate.id {
-		p := *dbRow.parentID
-		parentUUID = &p
+	var debugPaths []ResolvedPath
+	if parentUUID != nil && subagentMeta.path != "" {
+		debugPaths = []ResolvedPath{subagentMeta.path}
 	}
 
 	agent := firstNonEmpty(subagentMeta.role, subagentMeta.typeName, dbRow.agentName)
@@ -762,6 +779,7 @@ func (a *AntigravityCLIAdapter) buildSession(
 		CreatedAt:         createdAt,
 		ModTime:           modTime,
 		SubagentPaths:     normalizedChildren,
+		DebugPaths:        debugPaths,
 		DiscoveryWarnings: warnings,
 	}, nil
 }
@@ -883,7 +901,8 @@ func (a *AntigravityCLIAdapter) ExtractMetadata(ctx context.Context, session Dis
 	}
 
 	var dbRow antigravityCLISummaryRow
-	if root := antigravityCLIRootForSession(session); root != "" {
+	root := antigravityCLIRootForSession(session)
+	if root != "" {
 		dbPath := filepath.Join(root, antigravityFileSummariesDB)
 		dbReaders := make(map[string]*antigravitydb.Reader, 1)
 		defer closeAntigravityCLISummariesReaders(dbReaders)
@@ -948,6 +967,14 @@ func (a *AntigravityCLIAdapter) ExtractMetadata(ctx context.Context, session Dis
 	projectDir := session.CWD
 	if projectDir == "" {
 		projectDir = firstValidAntigravityFileURI(dbRow.workspaceURIs)
+	}
+	if projectDir == "" {
+		if meta.ParentUUID != nil && root != "" {
+			subPath := filepath.Join(root, antigravityDirBrain, meta.ParentUUID.String(), antigravityDirSystemGenerated, antigravityDirSubagents, session.SessionID.String()+antigravityExtJSON)
+			if subMeta, ok, readErr := a.readSingleSubagentFile(subPath, *meta.ParentUUID, session.SessionID); readErr == nil && ok {
+				projectDir = firstValidAntigravityFileURI(subMeta.workspaceURIs)
+			}
+		}
 	}
 	var projectName string
 	if projectDir != "" {
