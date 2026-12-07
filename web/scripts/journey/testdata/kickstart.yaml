@@ -38,27 +38,27 @@ expectedRefusals:
   - "404 GET /api/v1/projects/resolve"
   - "409 POST /api/v1/kickstart/sessions/<id>/commit"
 # The screens whose step rail shows its labels, with how many labels each has.
-# Fairtrade's frame draws them when its first and last labels have room for five
-# characters, and falls back to numbers alone otherwise; at the journey's desktop
-# width every screen of the wizard (ten stops) and the selection page (three)
-# has room. The rail check fails on these if the labels were not drawn or not
-# measured, so it cannot pass by looking at nothing or at a rail of numbers.
+# Fairtrade's frame falls back to numbers when the labels cannot fit. The
+# desktop viewport fits all eleven wizard labels and all three selection labels.
 railScreens:
-  01-village: 10
-  02-scan-progress: 10
-  03-selection-tree: 10
-  04-second-tab: 10
-  05-privacy: 10
-  06-offer: 10
-  07-review-diff: 10
-  08-review-conflict: 10
-  09-finish: 10
+  00-welcome: 11
+  01-sign-in: 11
+  02-scan-progress: 11
+  03-selection-tree: 11
+  04-second-tab: 11
+  05-privacy: 11
+  06-offer: 11
+  07-review-diff: 11
+  08-review-conflict: 11
+  09-finish: 11
   10-selection-page: 3
-  11-rerun-prefilled: 10
+  11-rerun-prefilled: 11
 # Every screen that is captured and probed, in both themes (one file per theme
 # and name: <theme>-<name>.png under review-capture/).
 screens:
-  - 01-village
+  - 00-welcome
+  - 00-welcome-narrow
+  - 01-sign-in
   - 02-scan-progress
   - 03-selection-tree
   - 04-second-tab
@@ -70,14 +70,22 @@ screens:
   - 10-selection-page
   - 11-rerun-prefilled
 projects:
-  - {name: dark-desktop, theme: dark, width: 1280, height: 900}
-  - {name: light-desktop, theme: light, width: 1280, height: 900}
+  - {name: dark-desktop, theme: dark, width: 1680, height: 900}
+  - {name: light-desktop, theme: light, width: 1680, height: 900}
+welcome:
+  title: welcome to peasant
+  docsLabel: read the peasant docs
+  docsHref: https://peasantlabs.org/docs
+  glossaryLabel: glossary
+  terms: [transcripts., harvest., redaction., publishing., sharing.]
+  narrowViewport: {width: 390, height: 844}
 # The commit the branch was cut from. A provenance marker must be absent from
 # its web sources, or it proves nothing about this branch.
 baseCommit: 15cf2d0be79715b8e91e96c314c33ac619cdb16f
 provenance:
   # Strings only this branch introduces, found in the bundle the binary serves.
   markers:
+    - read the peasant docs
     - wizard-host
     - set up peasant
     - your selection is saved

@@ -32,6 +32,7 @@ cases:
     steps:
       - click: continue
       - click: continue
+      - click: continue
       - expectControl: {role: radio, name: "keep local, do not publish", checked: true}
       # Another tab answered; the server pushes the whole view.
       - push: {kind: answers, model: second-tab-answer}
@@ -52,6 +53,7 @@ cases:
             - {key: publication-preference, previous: keep-local, revision: 1}
           view: {$model: second-tab-answer}
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - choose: plan to publish later
@@ -101,7 +103,7 @@ cases:
       - click: open a new setup
       - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 2}
       - expectNoText: [this setup session timed out]
-      - expectText: [step 1 of 8]
+      - expectText: [step 1 of 9]
 
   - name: reconnect-rereads-snapshot
     fakeTimers: true
@@ -118,6 +120,7 @@ cases:
       - expectCalls: {route: "GET /api/v1/kickstart/sessions/ses-full", count: 1}
       - click: continue
       - click: continue
+      - click: continue
       - expectControl: {role: radio, name: plan to publish later, checked: true}
       - expectNoReload: true
 
@@ -127,6 +130,7 @@ cases:
       "GET /api/v1/kickstart/sessions/ses-full/tree": [{body: {$tree: empty}}, {body: {$tree: forest}}]
     steps:
       - expectCalls: {route: "GET /api/v1/kickstart/sessions/ses-full/tree", count: 1}
+      - click: continue
       - click: continue
       - expectText: [reading projects, no sessions found]
       # The scan ends: the forest is read again, once, with no reload.
@@ -170,6 +174,7 @@ cases:
       "GET /api/v1/kickstart/sessions/ses-full/tree": {body: {$tree: empty}}
     steps:
       - click: continue
+      - click: continue
       - expectText: [reading projects]
       - expectControl: {role: progressbar, name: scan progress, valueNow: 25}
       - push: {kind: scan, sessionId: ses-full, revision: 3, scan: {state: running, phase: reading sessions, done: 3, total: 4}}
@@ -183,6 +188,7 @@ cases:
       "POST /api/v1/kickstart/sessions/ses-full/scan": {body: {state: running, phase: reading projects, done: 0, total: 4}}
     steps:
       - click: continue
+      - click: continue
       - expectText: [the scan did not finish, the projects folder could not be read]
       - click: scan again
       - expectCalls: {route: "POST /api/v1/kickstart/sessions/ses-full/scan", count: 1}
@@ -194,6 +200,7 @@ cases:
       "GET /api/v1/kickstart/sessions/ses-full/tree": [{body: {$tree: forest}}, {body: {$tree: forest-two-selected}}]
       "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 2, stale: false, view: {$model: selected-two}}}
     steps:
+      - click: continue
       - click: continue
       - expectCalls: {route: "GET /api/v1/kickstart/sessions/ses-full/tree", count: 1}
       - expectControl: {role: checkbox, name: add a CSV export, checked: false}
@@ -211,6 +218,7 @@ cases:
       "GET /api/v1/kickstart/sessions/ses-full/tree": [{body: {$tree: forest}}, {body: {$tree: forest-two-selected}}]
     steps:
       - click: continue
+      - click: continue
       - expectControl: {role: checkbox, name: add a CSV export, checked: false}
       - push: {kind: answers, model: selected-two}
       - expectCalls: {route: "GET /api/v1/kickstart/sessions/ses-full/tree", count: 2}
@@ -224,7 +232,7 @@ cases:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
     steps:
       - push: {kind: session, model: selection-scope}
-      - expectText: [step 1 of 8, peasant online]
+      - expectText: [step 1 of 9, welcome to peasant]
       - push: {kind: closed, sessionId: ses-selection, revision: 2, reason: expired}
       - expectNoText: [this setup session timed out]
       - push: {kind: ingest, sessionId: ses-selection, revision: 2, ingest: {state: failed, error: not this one, new: 0, updated: 0}}
@@ -237,5 +245,5 @@ cases:
       # A kind the contract does not list: the breach is the point of the case.
       - frame: {type: kickstart, data: {kind: replaced, sessionId: ses-full, revision: 9}}
         malformed: true
-      - expectText: [peasant online, step 1 of 8]
+      - expectText: [welcome to peasant, step 1 of 9]
       - expectNoText: [this setup session timed out]

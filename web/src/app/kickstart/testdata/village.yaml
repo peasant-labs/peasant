@@ -24,6 +24,7 @@ cases:
       "GET /api/v1/sync/auth": [{body: {authenticated: false}}, {body: {authenticated: true, username: ada}}]
       "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 3, stale: false, view: {$model: connected}}}
     steps:
+      - click: continue
       - expectText: [connect to peasant online now?, peasant online]
       - click: "yes"
       - expectCalls: {route: "POST /api/v1/sync/login", count: 1}
@@ -41,17 +42,19 @@ cases:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
       "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 2, stale: false, view: {$model: boundary-offer}}}
     steps:
+      - click: continue
       - click: "no"
       - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", subset: {revision: 1, values: {village-connect: skip}}}
       - expectNoCalls: "/sync/login"
       # Declining moves on to the next visible stop.
-      - expectText: [step 2 of 8]
+      - expectText: [step 3 of 9]
 
   - name: start-skip-still-offers-boundary-connect-after-license
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
       "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 2, stale: false, view: {$model: boundary-offer}}}
     steps:
+      - click: continue
       - click: "no"
       # selection, publication, privacy, license: the offer follows the license.
       - click: continue
@@ -74,6 +77,7 @@ cases:
         - {body: {revision: 2, stale: false, view: {$model: boundary-offer}}}
         - {body: {revision: 3, stale: false, view: {$model: boundary-skipped}}}
     steps:
+      - click: continue
       # The start skip leaves the boundary offer due; the boundary skip ends it.
       - click: "no"
       - click: continue
@@ -97,6 +101,7 @@ cases:
       "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 2, stale: false, view: {$model: boundary-offer}}}
       "POST /api/v1/sync/login": {status: 500, body: {error: could not open the browser to sign in}}
     steps:
+      - click: continue
       - click: "no"
       - click: continue
       - click: continue
@@ -115,6 +120,7 @@ cases:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
       "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 2, stale: false, view: {$model: second-tab-answer}}}
     steps:
+      - click: continue
       - click: "no"
       - click: continue
       - choose: plan to publish later

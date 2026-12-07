@@ -44,6 +44,7 @@ cases:
       - click: continue
       - click: continue
       - click: continue
+      - click: continue
       - click: save and import
       - expectText: [your setup is saved, what to do next]
       - expectLink: {name: choose automatic publishing rules, href: "/settings?section=automatic-publishing"}
@@ -65,6 +66,7 @@ cases:
             - "withheld one session: two saved rules both match the branch feature/x"
             - "withheld one session: its project path is not on this computer"
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - click: continue
@@ -99,6 +101,7 @@ cases:
       - click: continue
       - click: continue
       - click: continue
+      - click: continue
       - click: save and import
       - expectText: [your setup is saved, notes from the save, "config saved, retention not applied: permission denied"]
       - expectNoText: [reading your sessions]
@@ -115,6 +118,7 @@ cases:
       "POST /api/v1/sync/ingest": {body: {status: running}}
       "GET /api/v1/sync/ingest/status": {body: {status: running}}
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - click: continue
@@ -151,6 +155,7 @@ cases:
       - click: continue
       - click: continue
       - click: continue
+      - click: continue
       - click: save and import
       - expectText: [your setup is saved]
       - expectNoControlMatching: {role: button, pattern: "install|publish now|push|share"}
@@ -171,6 +176,7 @@ cases:
           ingest: {state: running, new: 0, updated: 0}
           nextSteps: [config]
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - click: continue
@@ -206,6 +212,7 @@ cases:
       - click: continue
       - click: continue
       - click: continue
+      - click: continue
       - click: save and import
       - expectText: [importing]
       - push: {kind: ingest, sessionId: ses-full, revision: 3, ingest: {state: failed, error: the store is locked by another process, new: 0, updated: 0}}
@@ -225,6 +232,7 @@ cases:
           nextSteps: [config]
       "POST /api/v1/sync/ingest": {status: 503, body: {error: config not available}}
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - click: continue
@@ -259,6 +267,7 @@ cases:
       "GET /api/v1/sync/ingest/status":
         body: {status: done, result: {new: 1234, updated: 56, unchanged: 325, errors: 0, indexed: 0, computed: 0, duration: 2s}}
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - click: continue
@@ -301,6 +310,7 @@ cases:
       - click: continue
       - click: continue
       - click: continue
+      - click: continue
       - click: save and import
       - push: {kind: ingest, sessionId: ses-full, revision: 3, ingest: {state: idle, new: 81, updated: 0}}
       - expectText: [import finished]
@@ -334,6 +344,7 @@ cases:
       - click: continue
       - click: continue
       - click: continue
+      - click: continue
       - click: save and import
       - click: import now
       - expectText: [import failed, the store is locked by another process]
@@ -356,6 +367,7 @@ cases:
         held: true
         body: {status: done, result: {new: 1234, updated: 56, unchanged: 325, errors: 0, indexed: 0, computed: 0, duration: 2s}}
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - click: continue
@@ -393,6 +405,7 @@ cases:
       - click: continue
       - click: continue
       - click: continue
+      - click: continue
       - click: save and import
       - expectText: [importing]
       - expectNoCalls: "GET /api/v1/sync/ingest"
@@ -416,6 +429,7 @@ cases:
           ingest: {state: running, new: 0, updated: 0}
           nextSteps: [config]
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - click: continue
@@ -451,6 +465,7 @@ cases:
       - click: continue
       - click: continue
       - click: continue
+      - click: continue
       - click: save and import
       - click: import now
       - expectCalls: {route: "POST /api/v1/sync/ingest", count: 1}
@@ -477,6 +492,7 @@ cases:
       - click: continue
       - click: continue
       - click: continue
+      - click: continue
       - click: save and import
       - click: import now
       - expectText: [the import is running, but peasant did not say how it ended, the status store is unavailable, reload this page]
@@ -494,6 +510,7 @@ cases:
       "POST /api/v1/sync/ingest": {body: {status: running}}
       "GET /api/v1/sync/ingest/status": {malformed: true, body: {status: paused}}
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - click: continue

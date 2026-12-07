@@ -51,6 +51,7 @@ const consoleErrors = [];
 const failedResponses = [];
 const frames = [];
 const requests = [];
+const writesSince = (index = 0) => requests.slice(index).filter((entry) => entry.method !== 'GET');
 const walked = [];
 let offerSeen = null;
 let ingestCounts = null;
@@ -104,8 +105,10 @@ async function openPage(label, url) {
 
 // ── reading the page ────────────────────────────────────────────────────────
 const title = (page) => page.locator('.swz-body h2.ks-title').first();
+const back = (page) => page.getByRole('button', { name: 'back', exact: true });
 const next = (page) => page.getByRole('button', { name: 'continue', exact: true });
 const save = (page) => page.getByRole('button', { name: 'save and import' });
+const welcome = fixture.welcome;
 
 async function stepOf(page) {
   const text = await page.locator('.swz-count .swz-sr-only').first().textContent();
@@ -284,7 +287,7 @@ test('fresh-install-redirects-to-setup', async () => {
   const beforeSelection = requests.length;
   await pageA.goto('/selection/');
   await expect(pageA).toHaveURL(/\/kickstart\/?$/);
-  await expect(title(pageA)).toHaveText('peasant online');
+  await expect(title(pageA)).toHaveText(welcome.title);
   const opened = requests.slice(beforeSelection)
     .filter((entry) => entry.tab === 'A' && entry.method === 'POST' && entry.path === `${API}/sessions`)
     .map((entry) => entry.scope);
@@ -299,18 +302,47 @@ test('fresh-install-redirects-to-setup', async () => {
   await expect(pageA).toHaveURL(/\/kickstart\/?$/);
 
   await expect(pageA.getByRole('heading', { level: 1, name: 'set up peasant' })).toBeVisible();
-  await expect(title(pageA)).toHaveText('peasant online');
+  await expect(title(pageA)).toHaveText(welcome.title);
   await seen(pageA);
+  await expect.poll(async () => (await snapshot(pageA.request)).view.scan.state, 'discovery completes while Welcome is open').toBe('done');
   const { id, view } = await snapshot(pageA.request);
-  const first = await stepOf(pageA);
-  expect(first.index).toBe(1);
-  expect(first.total, 'the page counts the stops the server shows').toBe(visibleStops(view).length);
+  const total = visibleStops(view).length + 1;
+  await expect.poll(() => stepOf(pageA)).toEqual({ index: 1, total });
   await expect.poll(() => frames.some((frame) => frame.tab === 'A' && frame.kind === 'session' && frame.sessionId === id), 'the topic sends the session snapshot on subscribe').toBe(true);
-  await shoot(pageA, '01-village');
+  const docs = pageA.getByRole('link', { name: welcome.docsLabel });
+  await expect(docs).toHaveAttribute('href', welcome.docsHref);
+  await expect(docs).toHaveAttribute('target', '_blank');
+  await expect(pageA.locator('.ks-welcome')).not.toHaveText(/[A-Z]/);
+  await expect(back(pageA)).toBeDisabled();
+  await shoot(pageA, '00-welcome');
+
+  const desktop = pageA.viewportSize();
+  await pageA.setViewportSize(welcome.narrowViewport);
+  await expect(title(pageA)).toBeInViewport();
+  await expect(docs).toBeInViewport();
+  const glossary = pageA.getByRole('list', { name: welcome.glossaryLabel });
+  await expect(glossary).toHaveCSS('list-style-type', 'decimal');
+  await expect(glossary.locator('li > strong')).toHaveText(welcome.terms);
+  await expect(glossary.getByRole('listitem').last()).toBeInViewport({ ratio: 1 });
+  await expect(next(pageA)).toBeInViewport({ ratio: 1 });
+  expect(await pageA.evaluate(() => document.documentElement.scrollWidth)).toBe(welcome.narrowViewport.width);
+  await shoot(pageA, '00-welcome-narrow');
+  await pageA.setViewportSize(desktop);
+
+  const beforeNavigation = requests.length;
+  await next(pageA).click();
+  await expect(title(pageA)).toHaveText('peasant online');
+  expect(await stepOf(pageA)).toEqual({ index: 2, total });
+  await back(pageA).click();
+  await expect(title(pageA)).toHaveText(welcome.title);
+  await advance(pageA, 'peasant online');
+  expect((await snapshot(pageA.request)).id).toBe(id);
+  expect(writesSince(beforeNavigation).filter((entry) => entry.path.startsWith('/api/'))).toEqual([]);
+  expect(existsSync(configPath)).toBe(false);
+  await shoot(pageA, '01-sign-in');
 });
 
 test('scan-progress-and-tree-selection', async () => {
-  const first = await stepOf(pageA);
   await pageA.getByRole('button', { name: 'no', exact: true }).click();
   await expect(title(pageA)).toHaveText('choose sessions to import');
   await seen(pageA);
@@ -367,12 +399,10 @@ test('scan-progress-and-tree-selection', async () => {
   await expect(row(pageA, taxReport.prompt), 'a session on another branch is not chosen').not.toBeChecked();
   await expect(row(pageA, marketing.prompt), 'a session of another project is not chosen').not.toBeChecked();
 
-  // The page counts the stops the server shows, before and after the choice. It
-  // decides none of that: an unchosen selection already shows the auto-ingest
-  // stop, and the count is whatever the server's own list says.
+  // The rail still counts Welcome alongside the server's visible stops after
+  // the selection changes.
   const { view } = await snapshot(pageA.request);
-  expect(first.total, 'the count before the choice is the server list').toBeGreaterThan(0);
-  expect((await stepOf(pageA)).total, 'the count after the choice is the server list').toBe(visibleStops(view).length);
+  expect((await stepOf(pageA)).total).toBe(visibleStops(view).length + 1);
   expect(visibleStops(view).map((stop) => stop.key), 'the auto-ingest stop is in the server list').toContain('auto-ingest');
 
   // A row's preview is the server's reading of the real transcript.
@@ -383,7 +413,7 @@ test('scan-progress-and-tree-selection', async () => {
 
 test('second-tab-converges-without-reload', async () => {
   pageB = await openPage('B', '/kickstart/');
-  await expect(title(pageB)).toHaveText('peasant online');
+  await expect(title(pageB)).toHaveText(welcome.title);
   const navigations = { count: 0 };
   pageB.on('framenavigated', () => { navigations.count += 1; });
   await pageB.evaluate(() => { window.__tab = 'tab-b'; });
@@ -391,6 +421,7 @@ test('second-tab-converges-without-reload', async () => {
   expect(new Set(sameSession).size, 'two tabs of the wizard share one session').toBe(1);
 
   // B opens on the answers A already gave.
+  await advance(pageB, 'peasant online');
   await next(pageB).click();
   await expect(title(pageB)).toHaveText('choose sessions to import');
   await expect(pageB.locator('.ks-counts', { hasText: `${chosenSessions.length} chosen` })).toBeVisible();
@@ -449,12 +480,12 @@ test('every-stop-the-server-shows', async () => {
   await seen(pageA);
   await advance(pageA, 'review');
 
-  // The stops walked are the stops the server shows, in its order, with the
-  // offer after the one it follows.
+  // The wizard opens on Welcome and walks the server's stops in order, with
+  // the sign-in offer after the license.
   const { view } = await snapshot(pageA.request);
   const expected = visibleStops(view).filter((stop) => stop.kind !== 'ingest').map((stop) => stop.title);
   expected.splice(expected.indexOf('content license') + 1, 0, offerSeen);
-  expect(walked).toEqual(expected);
+  expect(walked).toEqual([welcome.title, ...expected]);
   expect(view.connect.offered, 'a skipped offer is not asked again').toBe(false);
 });
 
@@ -609,7 +640,7 @@ test('config-holds-only-the-chosen-selection', async () => {
     const installed = existsSync(hooks) ? readdirSync(hooks).filter((name) => !name.endsWith('.sample')) : [];
     expect(installed, `no Git hook was installed in ${repo.name}`).toEqual([]);
   }
-  const touched = requests.filter((entry) => entry.method !== 'GET' && !entry.path.startsWith(`${API}/`)).map((entry) => `${entry.method} ${entry.path}`);
+  const touched = writesSince().filter((entry) => !entry.path.startsWith(`${API}/`)).map((entry) => `${entry.method} ${entry.path}`);
   // The only write outside the setup's own routes is the finish panel's "import now".
   expect(touched, 'the only writes were setup\'s own').toEqual(['POST /api/v1/sync/ingest']);
   expect(requests.filter((entry) => entry.path.startsWith('/api/') && /\/auto-publish|\/sync\/push|\/sync\/login|\/village\//.test(entry.path)), 'no publish, sign-in or hook route was called').toEqual([]);
@@ -622,7 +653,8 @@ test('selection-page-saves-only-selection', async () => {
   // A wizard is open with an answer that is not saved.
   const pageC = await openPage('C', '/kickstart/?from=settings');
   await expect(pageC.locator('.wizard-page').getByRole('link', { name: 'settings', exact: true }), 'the trail says setup was opened from settings').toBeVisible();
-  await expect(title(pageC)).toHaveText('peasant online');
+  await expect(title(pageC)).toHaveText(welcome.title);
+  await advance(pageC, 'peasant online');
   await pageC.getByRole('button', { name: 'no', exact: true }).click();
   await expect(title(pageC)).toHaveText('choose sessions to import');
   await expect(pageC.locator('.ks-counts', { hasText: `${chosenSessions.length} chosen` }), 're-running setup starts from the saved selection').toBeVisible();
@@ -671,11 +703,12 @@ test('selection-page-saves-only-selection', async () => {
   expect((await snapshot(pageC.request)).id).toBe(wizard);
   await expect(pageC.getByRole('heading', { name: 'your setup is saved' })).toHaveCount(0);
   for (const stop of ['privacy', 'auto-publish', 'publication']) {
-    await pageC.getByRole('button', { name: 'back' }).click();
+    await back(pageC).click();
     await expect(title(pageC)).toHaveText(stop);
   }
   await expect(pageC.getByRole('radio', { name: 'keep local, do not publish' }), 'the wizard kept its unsaved answer').toBeChecked();
   expect(readConfig().push.sharePreference, 'and saved nothing').toBe('share-later');
+  await Promise.all([pageC.close(), pageD.close()]);
 });
 
 test('selection-page-names-the-chosen-branch', async () => {

@@ -18,6 +18,7 @@ cases:
       - click: continue
       - click: continue
       - click: continue
+      - click: continue
       - expectText:
           - redaction level
           - your text
@@ -40,6 +41,7 @@ cases:
       - click: continue
       - click: continue
       - click: continue
+      - click: continue
       - expectText:
           - the redaction preview could not run, so no example is shown. restart peasant, then reopen this step.
       - expectNoText: [open /home/ada, "[PATH]", "[EMAIL]"]
@@ -49,6 +51,7 @@ cases:
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: no-example}}
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - click: continue

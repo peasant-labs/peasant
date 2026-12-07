@@ -3,7 +3,7 @@
  * components.css declares them for both themes), radius 0, lowercase chrome,
  * tabular numbers on counts. The shell is fairtrade's step-wizard frame (rail,
  * body, footer), sized by the shared host classes; this file adds only what a
- * served stop needs inside it.
+ * step needs inside it.
  */
 
 /* The page owns the viewport and the frame fills it through the shared
@@ -36,6 +36,19 @@
   color: var(--ink-strong);
   font-weight: 700;
   text-transform: lowercase;
+}
+.ks-welcome {
+  gap: var(--sp-3);
+}
+.ks-glossary {
+  list-style: decimal;
+  padding-inline-start: var(--sp-5);
+}
+.ks-glossary li + li {
+  margin-block-start: var(--sp-1);
+}
+.ks-glossary strong {
+  color: var(--ink-strong);
 }
 .ks-intro,
 .ks-hint,

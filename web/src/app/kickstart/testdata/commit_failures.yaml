@@ -40,6 +40,7 @@ cases:
       - click: continue
       - click: continue
       - click: continue
+      - click: continue
       - click: save and import
       - expectText:
           - The setup was not saved
@@ -58,6 +59,7 @@ cases:
           code: kickstart_config_unreadable
           error: "The setup was not saved because the configuration file could not be read in internal/api.kickstartHandler.handleCommit: yaml: line 3: mapping values are not allowed here. Nothing was changed. Fix or restore the file, then save again."
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - click: continue
@@ -84,6 +86,7 @@ cases:
       - click: continue
       - click: continue
       - click: continue
+      - click: continue
       - click: save and import
       - expectText: [the configuration file could not be written, The previous file is unchanged, Fix the directory's permissions or free space]
       - expectNoText: [your setup is saved]
@@ -97,6 +100,7 @@ cases:
           code: kickstart_config_busy
           error: "The setup was not saved because another change holds the configuration file in internal/api.kickstartHandler.handleCommit: lock timeout. Nothing was changed. Wait for it to finish, then save again."
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - click: continue
@@ -123,6 +127,7 @@ cases:
       - click: continue
       - click: continue
       - click: continue
+      - click: continue
       - click: save and import
       - expectText: [the configuration file kept changing, Stop the other program that edits it, then save again.]
       - expectNoText: [your setup is saved]
@@ -138,6 +143,7 @@ cases:
       - click: continue
       - click: continue
       - click: continue
+      - click: continue
       - click: save and import
       - expectText: ["bad gateway: the upstream refused the save"]
       - expectNoText: [your setup is saved]
@@ -147,6 +153,7 @@ cases:
       "POST /api/v1/kickstart/sessions": {body: {$model: second-tab-answer}}
       "POST /api/v1/kickstart/sessions/ses-full/commit": {status: 500, body: {code: kickstart_failed, error: "   "}}
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - click: continue
@@ -172,6 +179,7 @@ cases:
       - click: continue
       - click: continue
       - click: continue
+      - click: continue
       - click: save and import
       # The session is gone: the page says so and offers a new one, not a retry.
       - expectText: [this setup session timed out]
@@ -187,6 +195,7 @@ cases:
           code: kickstart_session_not_found
           error: "No setup session has the id \"ses-full\" in internal/api.kickstartSessions. Nothing was changed. Open a session again with POST /api/v1/kickstart/sessions."
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - choose: plan to publish later
@@ -207,6 +216,7 @@ cases:
             ingest: {state: running, new: 0, updated: 0}
             nextSteps: [config, web-start]
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - click: continue
@@ -235,6 +245,7 @@ cases:
     steps:
       - click: continue
       - click: continue
+      - click: continue
       - choose: plan to publish later
       - expectText:
           - is being saved, so this request was not applied
@@ -255,6 +266,7 @@ cases:
     steps:
       - click: continue
       - click: continue
+      - click: continue
       - choose: plan to publish later
       - expectText:
           - The answer for a hidden field was refused
@@ -272,6 +284,7 @@ cases:
           code: kickstart_preview_row_not_found
           error: "No row has the id \"x\" in the forest of setup session \"ses-full\". Nothing was changed."
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - choose: plan to publish later
@@ -297,6 +310,7 @@ cases:
       - click: continue
       - click: continue
       - click: continue
+      - click: continue
       - click: save and import
       - expectText:
           - breaks the Local API contract
@@ -314,6 +328,7 @@ cases:
         malformed: true
         body: {error: the server says what happened but not which refusal it is}
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - click: continue

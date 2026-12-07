@@ -6,6 +6,7 @@ import { DOCS_URL } from '@/lib/village/links';
  * commands or steps.
  */
 export const DOCS = {
+  overview: DOCS_URL,
   /** `peasant harvest` (alias `ingest`): scan this computer for agent sessions. */
   record: `${DOCS_URL}#record`,
   /** `peasant kickstart`: choose which projects peasant records. */

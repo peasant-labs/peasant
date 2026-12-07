@@ -66,13 +66,13 @@ cases:
       - expectControl: {role: checkbox, name: fix the ledger rounding, checked: true}
       - expectControl: {role: checkbox, name: add a CSV export, checked: false}
       # None of the wizard's other stops is here.
-      - expectNoText: [peasant online, publication, privacy, content license, claude retention, step 1 of 8]
+      - expectNoText: [welcome to peasant, peasant online, publication, privacy, content license, claude retention]
       - expectControl: {role: button, name: continue}
       # The wizard's session is another session of another scope: its snapshot
       # on the shared topic changes nothing on this page.
       - push: {kind: session, model: fresh}
       - expectText: [step 1 of 3, choose sessions to import]
-      - expectNoText: [peasant online, step 1 of 8]
+      - expectNoText: [welcome to peasant, peasant online]
       # This session's own answer, from another tab, is drawn without a reload.
       - push: {kind: answers, model: selection-scope-two-selected}
       - expectCalls: {route: "GET /api/v1/kickstart/sessions/ses-selection/tree", count: 2}
@@ -238,7 +238,7 @@ cases:
           ingest: {state: running, new: 0, updated: 0}
           nextSteps: [config, web-start, village-login, village-push, auto-publish-settings]
     steps:
-      - {tab: wizard, expectText: [step 1 of 8, peasant online]}
+      - {tab: wizard, expectText: [step 1 of 9, welcome to peasant]}
       - {tab: selection, expectText: [step 1 of 3]}
       - {tab: selection, click: continue}
       - {tab: selection, click: save and import}
@@ -257,7 +257,7 @@ cases:
             nextSteps: [config, web-start, village-login, village-push, auto-publish-settings]
       - {tab: selection, expectText: [your selection is saved]}
       - {tab: wizard, expectNoText: [your setup is saved, your selection is saved, this setup session timed out, this selection session timed out]}
-      - {tab: wizard, expectText: [step 1 of 8, peasant online]}
+      - {tab: wizard, expectText: [step 1 of 9, welcome to peasant]}
       - {tab: wizard, expectControl: {role: button, name: continue}}
       # The import it started is the selection session's, not the wizard's.
       - {tab: all, push: {kind: ingest, sessionId: ses-selection, revision: 6, ingest: {state: idle, new: 12, updated: 3}}}
@@ -285,6 +285,7 @@ cases:
           nextSteps: [config, web-start, village-login, village-push, auto-publish-settings]
     steps:
       # The wizard holds an answer of its own, on its publication stop.
+      - {tab: wizard, click: continue}
       - {tab: wizard, click: continue}
       - {tab: wizard, click: continue}
       - {tab: wizard, expectText: [publication preference]}
@@ -326,7 +327,7 @@ cases:
     kind: parity
     rows: [p-ledger, g-main, s-one, s-two, p-locked]
     selectedIds: [s-one, s-two]
-    wizard: {session: ses-full, model: fresh, answered: selected-two, before: [{click: continue}]}
+    wizard: {session: ses-full, model: fresh, answered: selected-two, before: [{click: continue}, {click: continue}]}
     selection: {session: ses-selection, model: selection-scope, answered: selection-scope-two-selected, before: []}
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: "{model}"}}

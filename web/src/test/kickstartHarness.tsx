@@ -85,7 +85,7 @@ export interface Step {
    * them, so a value drawn as a block that is not listed fails.
    */
   expectBlocks?: { lines: string[]; collapsed: boolean }[];
-  expectLink?: { name: string; href: string };
+  expectLink?: { name: string; href: string; target?: string };
   expectNoReload?: true;
   /** Texts that must all appear, in this order in the document. */
   expectOrder?: string[];
@@ -569,6 +569,9 @@ export async function runSteps(steps: readonly Step[], mounted: Mounted, where?:
     if (step.expectLink) {
       const link = q.getByRole('link', { name: new RegExp(`^${step.expectLink.name}$`, 'i') });
       expect(link.getAttribute('href'), `${at}: link ${step.expectLink.name}`).toBe(step.expectLink.href);
+      if (step.expectLink.target !== undefined) {
+        expect(link).toHaveAttribute('target', step.expectLink.target);
+      }
     }
     if (step.expectOrder) {
       const positions = step.expectOrder.map((text) => {

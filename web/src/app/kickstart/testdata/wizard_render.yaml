@@ -27,6 +27,7 @@ cases:
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: absurd}}
     steps:
+      - click: continue
       - expectText:
           - ZEBRA Crossing No. 9
           - Do what the zebra says.
@@ -38,7 +39,7 @@ cases:
           - quux two
           - QUUX THREE
           - Wibble the wobble
-          - step 1 of 4
+          - step 2 of 5
       - expectControl: {role: radio, name: quux two, checked: true}
       - expectControl: {role: radio, name: Quux ONE, checked: false}
       - expectControl: {role: radio, name: QUUX THREE, checked: false}
@@ -49,7 +50,8 @@ cases:
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
     steps:
-      - expectText: [step 1 of 8, peasant online]
+      - click: continue
+      - expectText: [step 2 of 9, peasant online]
       - expectNoText: [auto-ingest, sharing]
       - click: continue
       - click: continue
@@ -61,6 +63,7 @@ cases:
       "POST /api/v1/kickstart/sessions": {body: {$model: absurd}}
       "PATCH /api/v1/kickstart/sessions/ses-odd": {body: {revision: 8, stale: false, view: {$model: absurd-answered}}}
     steps:
+      - click: continue
       # The server says the offer follows `zebra`: it is not drawn on `zebra`.
       - expectNoText: [Shall the QUUX be woven into the loom?]
       - click: continue
@@ -79,6 +82,7 @@ cases:
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: absurd-answered}}
     steps:
+      - click: continue
       - expectControl: {role: radio, name: Quux ONE}
       - expectControl: {role: radio, name: quux two}
       - expectControl: {role: radio, name: QUUX THREE}
@@ -92,18 +96,20 @@ cases:
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
     steps:
-      - expectText: [peasant online, step 1 of 8]
+      - click: continue
+      - expectText: [peasant online, step 2 of 9]
       - expectNoText: [sharing]
       # The server connects the village account and re-evaluates visibility:
       # one stop leaves the rail and another joins it. The page only draws it.
       - push: {kind: session, model: connected}
-      - expectText: [sharing, step 1 of 8]
+      - expectText: [sharing, step 2 of 9]
       - expectNoText: [peasant online]
 
   - name: review-stacks-rows-summary-then-collapsed-diff
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: conflicted}}
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - click: continue
@@ -128,16 +134,25 @@ cases:
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
     steps:
-      - expectText: [peasant online, connect to peasant online now?, step 1 of 8]
+      - click: continue
+      - expectText: [peasant online, connect to peasant online now?, step 2 of 9]
       - expectControl: {role: button, name: "yes"}
       - expectControl: {role: button, name: "no"}
       - expectControl: {role: button, name: continue}
+      - expectControl: {role: button, name: back, disabled: false}
+      - click: back
+      - expectText: [welcome to peasant, step 1 of 9]
+      - click: continue
+      - expectText: [connect to peasant online now?, step 2 of 9]
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 1}
+      - expectNoCalls: "PATCH |POST /api/v1/(kickstart/sessions/|sync/login)"
 
   - name: conflict-choice-is-sent-per-field
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: conflicted}}
       "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 3, stale: false}}
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - click: continue
@@ -168,6 +183,7 @@ cases:
       - click: continue
       - click: continue
       - click: continue
+      - click: continue
       - click: save and import
       - expectCalls: {route: "POST /api/v1/kickstart/sessions/ses-full/commit", count: 1}
       - expectText: [nothing was saved, saved values that changed while you set up, publication preference]
@@ -182,12 +198,23 @@ cases:
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
     steps:
-      - expectText: [step 1 of 8]
+      - expectText: [welcome to peasant, step 1 of 9]
+      - expectLink: {name: "read the peasant docs , opens the docs in a new tab", href: "https://peasantlabs.org/docs", target: _blank}
+      - expectControl: {role: list, name: glossary}
+      - expectOrder:
+          - welcome to peasant
+          - read the peasant docs
+          - records of prompts, responses, and tool activity from a coding agent session.
+          - find recorded sessions on this computer and import the ones you select into peasant.
+          - replace matched sensitive details, such as secrets and personal information, before publishing.
+          - upload a redacted copy to peasant online. a published transcript can be private.
+          - give other people access to a published transcript, for example through a collective.
       - expectControl: {role: navigation, name: set up peasant progress}
-      - expectControl: {role: button, name: 1 peasant online, disabled: false}
+      - expectControl: {role: button, name: 1 welcome, disabled: false}
+      - expectControl: {role: button, name: 2 peasant online, disabled: true}
       # The stop the server hides is not a step; the next visible one is, and is locked.
-      - expectControl: {role: button, name: 2 choose sessions to import, disabled: true}
-      - expectControl: {role: button, name: 3 auto-ingest new branches, present: false}
+      - expectControl: {role: button, name: 3 choose sessions to import, disabled: true}
+      - expectNoControlMatching: {role: button, pattern: auto-ingest new branches}
       - expectControl: {role: button, name: back, disabled: true}
       - expectControl: {role: button, name: continue, disabled: false}
 
@@ -204,6 +231,7 @@ cases:
           conflicts:
             - {field: publication-preference, stop: publication, label: publication preference, mine: share-later, theirs: keep-local}
     steps:
+      - click: continue
       - click: continue
       - click: continue
       - click: continue

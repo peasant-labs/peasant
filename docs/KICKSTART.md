@@ -12,12 +12,20 @@ peasant kickstart
 peasant kickstart --reset
 ```
 
-`peasant ftue` is an alias for the same command. Kickstart currently starts only when invoked; the
-bare `peasant` command does not automatically open it.
+`peasant ftue` is an alias for the same command. The terminal wizard opens when you invoke either
+command.
 
 ## Guided flow
 
-Discovery runs before the interactive screen. The guided flow then presents:
+In the browser, `/kickstart` starts discovery as soon as it opens. The first numbered step is
+**Welcome**, both on first run and when you choose **run setup again** in Settings. It links to the
+Peasant docs and introduces transcripts, harvest, redaction, publishing, and sharing. **Continue**
+opens the Peasant Online sign-in question if you are signed out and goes straight to transcript
+selection if you are signed in. **Back** from that first setup step returns to Welcome without
+changing your answers.
+
+In the terminal, discovery runs before the interactive screen. Both flows use the same setup
+settings.
 
 1. **Village connection:** connect now or continue locally. A machine with valid credentials skips
    this prompt. Connecting only authenticates the machine; publishing stays explicit and opt-in.

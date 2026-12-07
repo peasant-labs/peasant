@@ -16,12 +16,15 @@ import {
   visibleStopAfter,
   visibleStops,
 } from '@/lib/kickstart/view';
-import { KickstartCloseReason, KickstartStopKind, type KickstartScope } from '@/lib/kickstart/values';
+import { KickstartCloseReason, KickstartScope, KickstartStopKind } from '@/lib/kickstart/values';
 import { ConnectOffer } from './ConnectOffer';
 import { FinishPanel } from './FinishPanel';
 import { StaleNotice } from './StaleNotice';
 import { StopRenderer } from './StopRenderer';
+import { WelcomeStep } from './WelcomeStep';
 import './kickstart.css';
+
+const welcomeStep = { id: 'browser-welcome', label: 'welcome' };
 
 /**
  * The stop the page is on. The server lists the stops and says which are
@@ -49,19 +52,20 @@ export interface KickstartFlowProps {
 
 /**
  * One live setup session, drawn stop by stop. The wizard (`scope: full`) and
- * the standalone selection page (`scope: selection`) are this component with a
- * different scope: the scope decides which stops the server serves, and
- * nothing else changes.
+ * the standalone selection page (`scope: selection`) render the stops the
+ * server serves for their scope. The full wizard starts with a browser intro.
  */
 export function KickstartFlow({ scope, title, trail, ariaLabel }: KickstartFlowProps) {
   const api = useKickstartSession(scope);
   const copy = kickstartCopy(scope);
   const signIn = useVillageSignIn();
   const { session, ending } = api;
-  const [currentKey, setCurrentKey] = useState<string | null>(null);
+  const hasWelcome = scope === KickstartScope.Full;
+  const [currentKey, setCurrentKey] = useState<string | null>(hasWelcome ? welcomeStep.id : null);
   const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set());
 
   const committed = ending !== null && ending.committed !== null;
+  const onWelcome = currentKey === welcomeStep.id && !committed;
   const stop = useMemo(() => {
     if (session === null) return undefined;
     if (committed) {
@@ -71,9 +75,9 @@ export function KickstartFlow({ scope, title, trail, ariaLabel }: KickstartFlowP
   }, [committed, currentKey, session]);
 
   useEffect(() => {
-    if (stop === undefined) return;
+    if (onWelcome || stop === undefined) return;
     setVisited((current) => (current.has(stop.key) ? current : new Set(current).add(stop.key)));
-  }, [stop]);
+  }, [onWelcome, stop]);
 
   const go = useCallback((target: KickstartStop | undefined) => {
     if (target !== undefined) setCurrentKey(target.key);
@@ -102,22 +106,25 @@ export function KickstartFlow({ scope, title, trail, ariaLabel }: KickstartFlowP
   }
 
   const visible = visibleStops(session);
-  const index = visible.findIndex((candidate) => candidate.key === stop.key);
+  const current = onWelcome ? welcomeStep.id : stop.key;
   const offerKey = connectOfferStopKey(session);
-  const offerHere = offerKey === stop.key && ending === null;
+  const offerHere = !onWelcome && offerKey === stop.key && ending === null;
   const onReview = stop.kind === KickstartStopKind.Review;
-  const next = nextVisibleStop(session, stop.key);
-  const previous = previousVisibleStop(session, stop.key);
+  const next = onWelcome ? stop : nextVisibleStop(session, stop.key);
+  const previous = onWelcome ? undefined : previousVisibleStop(session, stop.key);
   const expired = ending !== null && ending.reason === KickstartCloseReason.Expired;
 
   const steps = visible.map((candidate) => ({ id: candidate.key, label: candidate.title }));
-  const completed = new Set(visible.slice(0, Math.max(index, 0)).map((candidate) => candidate.key));
+  if (hasWelcome) steps.unshift(welcomeStep);
+  const index = steps.findIndex((step) => step.id === current);
+  const completed = new Set(steps.slice(0, Math.max(index, 0)).map((step) => step.id));
   if (committed) completed.add(stop.key);
   const reachable = new Set(
     visible
       .filter((candidate) => (visited.has(candidate.key) || completed.has(candidate.key)) && candidate.kind !== KickstartStopKind.Ingest)
       .map((candidate) => candidate.key),
   );
+  if (hasWelcome && ending === null) reachable.add(welcomeStep.id);
 
   const notices = (
     <>
@@ -164,6 +171,8 @@ export function KickstartFlow({ scope, title, trail, ariaLabel }: KickstartFlowP
         error={api.importError}
       />
     );
+  } else if (onWelcome) {
+    body = <WelcomeStep />;
   } else if (offerHere) {
     body = <ConnectOffer connect={session.connect} signIn={signIn} answer={api.answerConnect} />;
   } else {
@@ -174,7 +183,7 @@ export function KickstartFlow({ scope, title, trail, ariaLabel }: KickstartFlowP
         api={api}
         copy={copy}
         signIn={signIn}
-        answeredConnection={() => go(nextVisibleStop(session, stop.key))}
+        answeredConnection={() => setCurrentKey((key) => key === stop.key ? next?.key ?? key : key)}
       />
     );
   }
@@ -182,24 +191,31 @@ export function KickstartFlow({ scope, title, trail, ariaLabel }: KickstartFlowP
   const settled = ending === null;
   const primary = !settled || offerHere
     ? null
-    : onReview
+    : !onWelcome && onReview
       ? { label: 'save and import', onClick: () => void api.commit(), loading: api.committing, disabled: api.committing }
       : next !== undefined
         ? { label: 'continue', onClick: () => go(next) }
         : null;
 
-  // The stops the server lists as visible are the frame's steps, in its order;
-  // the frame knows nothing about what a stop contains.
-  const back = settled && previous !== undefined ? () => go(previous) : null;
+  const back = !settled || onWelcome
+    ? null
+    : previous !== undefined
+      ? () => go(previous)
+      : hasWelcome
+        ? () => setCurrentKey(welcomeStep.id)
+        : null;
   return frame(
     <StepWizardFrame
       aria-label={ariaLabel}
       className="wizard-host"
       steps={steps}
-      current={stop.key}
+      current={current}
       completed={completed}
       reachable={reachable}
-      onJump={(key) => go(stopByKey(session, key))}
+      onJump={(key) => {
+        if (key === welcomeStep.id) setCurrentKey(key);
+        else go(stopByKey(session, key));
+      }}
       footStart={
         <Button variant="ghost" onClick={back ?? undefined} disabled={back === null}>
           back
