@@ -1165,3 +1165,61 @@ func (a *CodexAdapter) noteUnreadable(path string, err error) {
 		a.diagnostics = append(a.diagnostics, d)
 	}
 }
+
+var _ AdapterSessionNamer = (*CodexAdapter)(nil)
+
+// ResolveSessionNames reads the latest curated thread_name from Codex's
+// session_index.jsonl sidecar near sourcePath, returning HarnessName when found.
+func (a *CodexAdapter) ResolveSessionNames(ctx context.Context, sid SessionID, sourcePath string) (SessionNameCandidates, error) {
+	if err := ctx.Err(); err != nil {
+		return SessionNameCandidates{}, err
+	}
+	if sourcePath == "" || sid == "" {
+		return SessionNameCandidates{}, nil
+	}
+	fsys := a.fs
+	if fsys == nil {
+		fsys = &OSFileSystem{}
+	}
+	cur := filepath.Dir(sourcePath)
+	targetID := sid.String()
+	needle := []byte(targetID)
+	for depth := 0; depth < 5 && cur != "" && cur != "."; depth++ {
+		indexPath := filepath.Join(cur, codexSessionIndexFile)
+		if title := readCodexSessionIndexTitle(fsys, indexPath, targetID, needle); title != "" {
+			return SessionNameCandidates{HarnessName: &title}, nil
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return SessionNameCandidates{}, nil
+}
+
+func readCodexSessionIndexTitle(fsys FileSystem, indexPath, targetID string, needle []byte) string {
+	info, err := fsys.Stat(indexPath)
+	if err != nil || info.IsDir() || info.Size() > nativeTitleMaxJSONLFileBytes {
+		return ""
+	}
+	data, err := fsys.ReadFile(indexPath)
+	if err != nil {
+		return ""
+	}
+	var latest string
+	scanner := newJSONLRecordScanner(data, productionJSONLRecordLimit(0))
+	for scanner.Scan() {
+		trimmed := bytes.TrimSpace(scanner.Bytes())
+		if len(trimmed) == 0 || !bytes.Contains(trimmed, needle) {
+			continue
+		}
+		var entry codexSessionIndexEntry
+		if json.Unmarshal(trimmed, &entry) == nil && entry.ID == targetID {
+			if name := strings.TrimSpace(entry.ThreadName); name != "" {
+				latest = name
+			}
+		}
+	}
+	return latest
+}

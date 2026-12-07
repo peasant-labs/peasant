@@ -1,0 +1,128 @@
+requiredNames:
+  - strip_single_reminder_keeps_prompt
+  - strip_stacked_reminders_keeps_prompt
+  - strip_reminder_only_returns_empty
+  - strip_unclosed_reminder_keeps_text
+cases:
+  - name: strip_single_reminder_keeps_prompt
+    input: "<system-reminder>hook context</system-reminder>\nFix session title persistence"
+    want: "Fix session title persistence"
+  - name: strip_stacked_reminders_keeps_prompt
+    input: "  <system-reminder>first</system-reminder>\n\n<system-reminder>second</system-reminder>\n\tShip release cleanly"
+    want: "Ship release cleanly"
+  - name: strip_reminder_only_returns_empty
+    input: "<system-reminder>only context</system-reminder>\n<system-reminder>second note</system-reminder>"
+    want: ""
+  - name: strip_unclosed_reminder_keeps_text
+    input: "<system-reminder>unclosed prompt text"
+    want: "<system-reminder>unclosed prompt text"
+
+requiredClaudeReminderNames:
+  - claude_multi_block_reminder_keeps_user_role
+  - claude_long_reminder_prefix_preserves_user_preview
+  - claude_multiple_reminders_only_reclassify_to_system
+claudeReminderCases:
+  - name: claude_multi_block_reminder_keeps_user_role
+    blocks:
+      - "<system-reminder>First injected block</system-reminder>"
+      - "<system-reminder>Second injected block</system-reminder>"
+      - "Investigate untitled re-ingested sessions"
+    wantRole: user
+    wantPreviewContains: "Investigate untitled re-ingested sessions"
+  - name: claude_long_reminder_prefix_preserves_user_preview
+    longReminderPaddingBytes: 600
+    blocks:
+      - "LONG_REMINDER"
+      - "Preserve this real prompt past 500 chars"
+    wantRole: user
+    wantPreviewContains: "Preserve this real prompt past 500 chars"
+  - name: claude_multiple_reminders_only_reclassify_to_system
+    blocks:
+      - "<system-reminder>First only</system-reminder>"
+      - "<system-reminder>Second only</system-reminder>"
+    wantRole: system
+
+requiredNativeTitleNames:
+  - claude_custom_title_wins_over_ai_title_and_summary
+  - claude_ai_title_wins_over_summary
+  - claude_summary_used_when_titles_absent
+  - opencode_curated_title_recorded
+  - opencode_sqlite_curated_title_recorded
+  - opencode_placeholder_title_ignored
+  - opencode_slug_fallback_ignored
+  - codex_thread_name_from_session_index
+  - strike_stream_title_overrides_sidecar_and_stays_entryless
+  - strike_stream_empty_title_clears_explicitly
+nativeTitleCases:
+  - name: claude_custom_title_wins_over_ai_title_and_summary
+    harness: claude-code
+    transcript: |
+      {"type":"summary","summary":"Fallback summary"}
+      {"type":"ai-title","aiTitle":"AI Title","uuid":"ai-1"}
+      {"type":"custom-title","customTitle":"Curated Custom Title","uuid":"ct-1"}
+      {"type":"user","message":{"role":"user","content":"hello"},"uuid":"u-1"}
+    wantPresent: true
+    wantName: "Curated Custom Title"
+  - name: claude_ai_title_wins_over_summary
+    harness: claude-code
+    transcript: |
+      {"type":"summary","summary":"Fallback summary"}
+      {"type":"ai-title","aiTitle":"AI Session Title","uuid":"ai-1"}
+      {"type":"user","message":{"role":"user","content":"hello"},"uuid":"u-1"}
+    wantPresent: true
+    wantName: "AI Session Title"
+  - name: claude_summary_used_when_titles_absent
+    harness: claude-code
+    transcript: |
+      {"type":"summary","summary":"Summary Only Title"}
+      {"type":"user","message":{"role":"user","content":"hello"},"uuid":"u-1"}
+    wantPresent: true
+    wantName: "Summary Only Title"
+  - name: opencode_curated_title_recorded
+    harness: opencode
+    discoveredTitle: "Refactor timeline minimap"
+    discoveredSlug: "calm-ember-fox"
+    wantPresent: true
+    wantName: "Refactor timeline minimap"
+  - name: opencode_sqlite_curated_title_recorded
+    harness: opencode
+    openCodeSqlite: true
+    discoveredTitle: "Refactor timeline minimap SQLite"
+    discoveredSlug: "calm-ember-fox"
+    wantPresent: true
+    wantName: "Refactor timeline minimap SQLite"
+  - name: opencode_placeholder_title_ignored
+    harness: opencode
+    discoveredTitle: "New session - 2026-12-01T10:00:00Z"
+    discoveredSlug: "calm-ember-fox"
+    wantPresent: false
+  - name: opencode_slug_fallback_ignored
+    harness: opencode
+    discoveredTitle: "calm-ember-fox"
+    discoveredSlug: "calm-ember-fox"
+    wantPresent: false
+  - name: codex_thread_name_from_session_index
+    harness: codex
+    codexThreadName: "Fix Feedback URL Prefill"
+    transcript: |
+      {"timestamp":"2026-12-01T10:00:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}}
+    wantPresent: true
+    wantName: "Fix Feedback URL Prefill"
+  - name: strike_stream_title_overrides_sidecar_and_stays_entryless
+    harness: strike
+    discoveredTitle: "Sidecar Title"
+    transcript: |
+      {"type":"user.message","time":"2026-12-01T10:00:00Z","data":{"text":"hello"}}
+      {"type":"session.titled","time":"2026-12-01T10:00:01Z","data":{"title":"Stream Title"}}
+    wantPresent: true
+    wantName: "Stream Title"
+    wantMaxEntries: 1
+  - name: strike_stream_empty_title_clears_explicitly
+    harness: strike
+    discoveredTitle: "Sidecar Title"
+    transcript: |
+      {"type":"user.message","time":"2026-12-01T10:00:00Z","data":{"text":"hello"}}
+      {"type":"session.titled","time":"2026-12-01T10:00:01Z","data":{"title":""}}
+    wantPresent: true
+    wantName: ""
+    wantMaxEntries: 1

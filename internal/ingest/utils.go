@@ -203,7 +203,7 @@ func parseIndexTimestamp(raw json.RawMessage) *int64 {
 // harness-generated text after the closing tag that is not user content.
 func isSystemInjectedContent(content string) bool {
 	trimmed := strings.TrimSpace(content)
-	if strings.HasPrefix(trimmed, TagSystemReminder) && strings.HasSuffix(trimmed, TagSystemReminderClose) {
+	if strings.HasPrefix(trimmed, TagSystemReminder) && StripLeadingSystemReminders(trimmed) == "" {
 		return true
 	}
 	// <task-notification> blocks: Claude Code occasionally appends trailing harness

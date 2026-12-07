@@ -30,13 +30,26 @@ func (e *Engine) EnsureSessionMetrics(ctx context.Context, sid ingest.SessionID)
 	return computed, err == nil, err
 }
 
-func metricInputHash(database string, models capturedModels, git capturedGitMetric) (string, error) {
+func captureExternalSessionNames(ctx context.Context, input *ingest.MetricInput) (ingest.SessionNameCandidates, error) {
+	if input == nil || input.SourcePath == "" {
+		return ingest.SessionNameCandidates{}, nil
+	}
+	return ingest.CollectExternalSessionNames(ctx, input.Harness, input.SessionID, input.SourcePath)
+}
+
+func metricInputHash(database string, models capturedModels, git capturedGitMetric, externalNames ingest.SessionNameCandidates) (string, error) {
+	var extPtr *ingest.SessionNameCandidates
+	if !externalNames.IsEmpty() {
+		extCopy := externalNames
+		extPtr = &extCopy
+	}
 	identity, err := json.Marshal(struct {
-		Database string
-		Version  int
-		Models   capturedModels
-		Git      capturedGitMetric
-	}{database, CurrentComputeVersion, models, git})
+		Database      string
+		Version       int
+		Models        capturedModels
+		Git           capturedGitMetric
+		ExternalNames *ingest.SessionNameCandidates `json:"externalNames,omitempty"`
+	}{database, CurrentComputeVersion, models, git, extPtr})
 	if err != nil {
 		return "", err
 	}
@@ -55,7 +68,15 @@ func metricsMatchInput(existing *ingest.SessionMetrics, inputHash string) bool {
 // produced by the default or stored-model engine. Other enabled external inputs
 // cannot be established from this database snapshot and fail closed.
 func MetricsCurrentForInput(input *ingest.MetricInput) bool {
+	return metricsCurrentForInput(context.Background(), input)
+}
+
+func metricsCurrentForInput(ctx context.Context, input *ingest.MetricInput) bool {
 	if input == nil {
+		return false
+	}
+	externalNames, err := captureExternalSessionNames(ctx, input)
+	if err != nil {
 		return false
 	}
 	owned := *input
@@ -68,7 +89,7 @@ func MetricsCurrentForInput(input *ingest.MetricInput) bool {
 		if err != nil {
 			return false
 		}
-		identity, err := metricInputHash(database, models, capturedGitMetric{})
+		identity, err := metricInputHash(database, models, capturedGitMetric{}, externalNames)
 		if err == nil && metricsMatchInput(input.Existing, identity) {
 			return true
 		}
@@ -78,6 +99,6 @@ func MetricsCurrentForInput(input *ingest.MetricInput) bool {
 	if err != nil {
 		return false
 	}
-	identity, err := metricInputHash(database, capturedModels{Window: 200000}, capturedGitMetric{})
+	identity, err := metricInputHash(database, capturedModels{Window: 200000}, capturedGitMetric{}, externalNames)
 	return err == nil && metricsMatchInput(input.Existing, identity)
 }

@@ -18,6 +18,7 @@ import {
   LocalKickstartPreviewOp,
   parseLocalKickstartPreviewRequest,
   parseServerMessageRaw,
+  zSessionDetailReadPayload,
   type ClientMessage as SchemaClientMessage,
   type LocalKickstartPreviewRequest,
 } from '@peasant-labs/schema';
@@ -36,6 +37,61 @@ import {
   schemaPathDetail,
   WebFault,
 } from '@/lib/faults';
+
+const SESSION_DETAIL_READ_ADDITIONS = [
+  'adapterVersion',
+  'medians',
+  'owner',
+  'relationshipNavigation',
+  'revision',
+  'teammate',
+  'title',
+] as const;
+
+/**
+ * Validate a raw WebSocket server frame via @peasant-labs/schema and restore local
+ * SessionDetailReadPayload additions that older schema package builds strip inside
+ * parseSessionDetailReadPayloadValue before Zod re-validation.
+ *
+ * This bridge stays in place until Peasant re-pins a released @peasant-labs/schema
+ * version carrying the upstream fix and reconciles childSessionCount onto
+ * SessionDetailReadPayload.
+ */
+export function parseServerMessagePreservingReadDetail(raw: string): ServerMessage {
+  const msg = parseServerMessageRaw(raw);
+  if (msg.type !== MessageType.SessionDetail || typeof msg.data !== 'object' || msg.data === null || Array.isArray(msg.data)) {
+    return msg as ServerMessage;
+  }
+
+  const parsedRaw = JSON.parse(raw) as unknown;
+  if (typeof parsedRaw !== 'object' || parsedRaw === null) {
+    return msg as ServerMessage;
+  }
+  const rawData = (parsedRaw as Record<string, unknown>).data;
+  if (typeof rawData !== 'object' || rawData === null || Array.isArray(rawData)) {
+    return msg as ServerMessage;
+  }
+
+  const recordData = rawData as Record<string, unknown>;
+  const restored: Record<string, unknown> = { ...(msg.data as Record<string, unknown>) };
+  for (const key of SESSION_DETAIL_READ_ADDITIONS) {
+    if (Object.hasOwn(recordData, key)) {
+      restored[key] = recordData[key];
+    }
+  }
+
+  const validatedRead = zSessionDetailReadPayload.parse(restored) as Record<string, unknown>;
+
+  if (Object.hasOwn(recordData, 'childSessionCount') && recordData.childSessionCount !== undefined) {
+    const count = recordData.childSessionCount;
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
+      throw new TypeError('invalid childSessionCount on session_detail frame');
+    }
+    validatedRead.childSessionCount = count;
+  }
+
+  return { ...(msg as ServerMessage), data: validatedRead };
+}
 
 /** Derive WebSocket URL from the current page origin so any --port value works. */
 function defaultWsUrl(): string {
@@ -270,7 +326,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       try {
         // Schema scans the original text before decoding can collapse duplicate
         // keys, then validates detail data only for session_detail messages.
-        msg = parseServerMessageRaw(raw);
+        msg = parseServerMessagePreservingReadDetail(raw);
       } catch (error) {
         // Classify without echoing untrusted transcript bytes or exception
         // values: measure the frame, peek its operation, and carry a bounded

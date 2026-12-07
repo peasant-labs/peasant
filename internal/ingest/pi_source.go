@@ -267,8 +267,13 @@ func parsePiDocumentWithLimit(ctx context.Context, data []byte, maxRecordBytes i
 		entries[entry.ID] = entry
 		order = append(order, entry.ID)
 		if entry.Type == piSessionInfo {
-			doc.title = strings.TrimSpace(entry.Name)
-			doc.hasTitle = true
+			if rawName, present := fields["name"]; present {
+				var name *string
+				if json.Unmarshal(rawName, &name) == nil && name != nil {
+					doc.title = strings.TrimSpace(*name)
+					doc.hasTitle = true
+				}
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {

@@ -55,17 +55,29 @@ func (s *Store) readMetricInputOnConn(conn *sqlite.Conn, sid ingest.SessionID, i
 	// captured. It is read in the same snapshot as the entries, so a save after
 	// an activation that replaced the generation is refused instead of folding
 	// one generation's metrics into another generation's title and counts.
-	err = sqlitex.Execute(conn, "SELECT start_ms, end_ms, active_generation_id FROM sessions WHERE session_id = ?", &sqlitex.ExecOptions{
+	var sourcePath string
+	err = sqlitex.Execute(conn, "SELECT start_ms, end_ms, active_generation_id, source_path FROM sessions WHERE session_id = ?", &sqlitex.ExecOptions{
 		Args: []any{string(sid)}, ResultFunc: func(stmt *sqlite.Stmt) error {
 			input.StartMS, input.EndMS = stmt.ColumnInt64(0), stmt.ColumnInt64(1)
 			if stmt.ColumnType(2) != sqlite.TypeNull {
 				input.GenerationID = stmt.ColumnText(2)
+			}
+			if stmt.ColumnType(3) != sqlite.TypeNull {
+				sourcePath = stmt.ColumnText(3)
 			}
 			return nil
 		},
 	})
 	if err != nil {
 		return nil, err
+	}
+	input.SourcePath = sourcePath
+	sessionNames, err := ingest.CollectIndexedSessionNames(input.Harness, input.Entries)
+	if err != nil {
+		return nil, err
+	}
+	if !sessionNames.IsEmpty() {
+		input.SessionNames = &sessionNames
 	}
 	if input.GenerationID != "" {
 		err = sqlitex.Execute(conn, `SELECT duration_ms, subagent_count, tokens_out, tool_call_count FROM session_captured_stats WHERE session_id = ?`, &sqlitex.ExecOptions{
