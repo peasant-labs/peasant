@@ -134,24 +134,31 @@ full-text index content:
   - Reads of `title`, `preview`, `raw_summary`, `conversations_fts*` full-text tables, writes,
     DDL, attached databases, and unapproved pragmas are denied (`sqlite.AuthResultDeny` /
     `SQLITE_DENY`).
-  - Title resolution has two distinct stages:
-    - Discovery (`AntigravityCLIAdapter.DiscoverSessionAt`) populates `DiscoveredSession.Title` from
-      `USER_INPUT` text, falling back to `annotations/<id>.pbtxt` when transcript text is empty, and
-      for subagent sessions prefers non-whitespace `subagentDescriptor.role` from
-      `brain/<parent>/.system_generated/subagents/<child>.json`.
-    - Indexing and metrics (`AntigravityCLIIndexer` + `metrics.Engine`) snapshot matching subagent
-      sidecars via `DebugPaths` into `<sessionDir>/debug/<child>.json` so snapshot-only re-indexing
-      succeeds without the live `~/.gemini/antigravity-cli` store, attach private `subagent_role`
-      evidence on indexed entries (which `internal/push` strips via `StripAntigravityCLIPrivateExtra`
-      before outbound publication), and compute stored `TitleGenerated` passed through `redact`:
-      for subagent sessions, non-whitespace `subagentDescriptor.role` takes precedence over child
-      `USER_INPUT` prose and falls back to `USER_INPUT` / `annotations/<id>.pbtxt` when `role` is
-      empty, whitespace-only, or absent (`subagentDescriptor.typeName` feeds `Agent` metadata only
-      and is never used as a session title).
 - `AntigravityCLIAdapter` skips opening `conversation_summaries.db` when the file is absent on
   `a.fs`, while `OpenReader` returns an error if called on a missing path and `OpenReader` /
   `Lookup` degrade gracefully when the `conversation_summaries` table is absent or omits optional
   metadata columns discovered via `PRAGMA table_info`.
+
+### Title resolution
+
+Title resolution has two distinct stages:
+
+- **Discovery (`AntigravityCLIAdapter.Discover` / `DiscoverSessionAt` via `buildSession`):** populates
+  `DiscoveredSession.Title` from `USER_INPUT` text, falling back to `annotations/<id>.pbtxt` when
+  transcript text is empty, and for subagent sessions prefers non-whitespace
+  `subagentDescriptor.role` from `brain/<parent>/.system_generated/subagents/<child>.json` (while
+  populating `DiscoveredSession.DebugPaths` for managed snapshotting).
+- **Snapshot, indexing, and metrics (`Pipeline` + `AntigravityCLIIndexer` + `metrics.Engine`):** the
+  ingest pipeline snapshots `DebugPaths` into `<sessionDir>/debug/<child>.json` so snapshot-only
+  re-indexing succeeds without the live `~/.gemini/antigravity-cli` store; `AntigravityCLIIndexer`
+  prefers `<sessionDir>/debug/<child>.json` (with live sidecar fallback) and attaches private
+  `subagent_role` evidence on indexed entries (which `internal/push` strips via
+  `StripAntigravityCLIPrivateExtra` before outbound publication); and `metrics.Engine` computes
+  stored `TitleGenerated` passed through `redact`: for subagent sessions, non-whitespace
+  `subagentDescriptor.role` takes precedence over child `USER_INPUT` prose and falls back solely to
+  `USER_INPUT` prose when `role` is empty, whitespace-only, or absent (leaving `TitleGenerated`
+  omitted when no usable `USER_INPUT` turn exists; never `annotations/<id>.pbtxt`, and
+  `subagentDescriptor.typeName` feeds `Agent` metadata only and is never used as a session title).
 
 ## Outside both layouts
 
