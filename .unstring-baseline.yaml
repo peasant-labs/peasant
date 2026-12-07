@@ -180,7 +180,7 @@ rules:
     web/src/test/kickstartHarness.tsx: 4
   copy-query-literal:
     web/scripts/journey/collective-observations.journey.mjs: 31
-    web/scripts/journey/kickstart.journey.mjs: 41
+    web/scripts/journey/kickstart.journey.mjs: 32
     web/scripts/journey/transcript-viewport.journey.mjs: 13
     web/scripts/visual/home-pages-visual.mjs: 15
     web/scripts/visual/root-page-visual.mjs: 6

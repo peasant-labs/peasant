@@ -95,14 +95,13 @@ cases:
       - expectLink: {name: settings, href: /settings}
       - expectText: [welcome to peasant, step 1 of 9]
       - click: continue
-      - expectText: [choose sessions to import, step 2 of 9]
+      - expectText: [publication preference, step 2 of 9]
       - expectNoText: [connect to peasant online now?]
       - click: back
       - expectText: [welcome to peasant]
       - click: continue
-      - expectText: [choose sessions to import, step 2 of 9]
+      - expectText: [publication preference, step 2 of 9]
       - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 1}
       - expectNoCalls: "PATCH |POST /api/v1/(kickstart/sessions/|sync/login)"
-      - click: continue
       - expectControl: {role: radio, name: plan to publish later, checked: true}
       - expectControl: {role: radio, name: "keep local, do not publish", checked: false}

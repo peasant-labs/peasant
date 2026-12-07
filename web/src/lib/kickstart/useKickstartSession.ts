@@ -69,7 +69,7 @@ import {
   KickstartScanState,
   type KickstartConnectAnswer,
   type KickstartResolution,
-  type KickstartScope,
+  KickstartScope,
 } from './values';
 
 /** How a session ended. A commit carries the finish body; an expiry carries none. */
@@ -87,6 +87,8 @@ export interface KickstartSessionApi {
   readonly openError: Error | null;
   /** The discovery job as last pushed. */
   readonly scan: KickstartScan | null;
+  /** The session snapshot includes the finished discovery results. */
+  readonly discoveryReady: boolean;
   /** The import as last pushed, or as the commit reported it. */
   readonly ingest: KickstartIngest | null;
   /** The forest, or null before the first read. */
@@ -113,7 +115,7 @@ export interface KickstartSessionApi {
    * refused or could not be sent (see `answerError`), so a caller moves on only
    * after a recorded answer.
    */
-  answer(key: string, value: LocalSettingValue): Promise<boolean>;
+  answerValues(values: Readonly<Record<string, LocalSettingValue>>): Promise<boolean>;
   selectIds(ids: readonly string[]): Promise<boolean>;
   resolve(field: string, resolution: KickstartResolution): Promise<boolean>;
   answerConnect(answer: KickstartConnectAnswer): Promise<boolean>;
@@ -156,7 +158,7 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
   const [session, setSession] = useState<KickstartSession | null>(null);
   const [opening, setOpening] = useState(true);
   const [openError, setOpenError] = useState<Error | null>(null);
-  const [scan, setScan] = useState<KickstartScan | null>(null);
+  const [scanUpdate, setScanUpdate] = useState<{ scan: KickstartScan; revision: number } | null>(null);
   const [ingest, setIngest] = useState<KickstartIngest | null>(null);
   const [tree, setTree] = useState<KickstartTree | null>(null);
   const [treeLoading, setTreeLoading] = useState(false);
@@ -237,11 +239,14 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
     const previous = scanState.current;
     scanRevision.current = revision;
     scanState.current = next;
-    setScan(next);
+    setScanUpdate({ scan: next, revision });
     const ended = previous !== null && previous.state !== KickstartScanState.Done && next.state === KickstartScanState.Done;
-    if (ended) void loadTree();
+    if (ended) {
+      if (scope === KickstartScope.Full) setTree(null);
+      void loadTree();
+    }
     return ended;
-  }, [loadTree]);
+  }, [loadTree, scope]);
 
   const takeSession = useCallback((view: KickstartSession): boolean => {
     if (view.id !== sessionId.current || view.revision < viewRevision.current) return false;
@@ -404,12 +409,13 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
 
   /** Queue one write behind the ones before it, so each carries the revision its predecessor left. */
   const write = useCallback((build: (revision: number) => KickstartAnswers): Promise<boolean> => {
+    const id = sessionId.current;
+    if (id === null || ended.current) return Promise.resolve(false);
+    const mine = generation.current;
+    setPending((count) => count + 1);
     const run = writes.current.then(async (): Promise<boolean> => {
-      const id = sessionId.current;
-      if (id === null || ended.current) return false;
-      const mine = generation.current;
-      setPending((count) => count + 1);
       try {
+        if (mine !== generation.current || ended.current) return false;
         const result = await patchKickstartSession(id, build(viewRevision.current));
         if (!alive.current || mine !== generation.current) return false;
         setAnswerError(null);
@@ -433,8 +439,8 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
     return run;
   }, [finish, takeSession]);
 
-  const answer = useCallback(
-    (key: string, value: LocalSettingValue) => write((revision) => ({ revision, values: { [key]: value } })),
+  const answerValues = useCallback(
+    (values: Readonly<Record<string, LocalSettingValue>>) => write((revision) => ({ revision, values })),
     [write],
   );
   const selectIds = useCallback(
@@ -475,9 +481,12 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
     const id = sessionId.current;
     if (id === null || ended.current) return;
     const mine = generation.current;
+    const previous = scanRevision.current;
     try {
       const accepted = await scanKickstartSession(id);
-      if (alive.current && mine === generation.current) takeScan(accepted, Math.max(scanRevision.current, viewRevision.current));
+      if (alive.current && mine === generation.current && scanRevision.current === previous) {
+        takeScan(accepted, previous);
+      }
     } catch (failure) {
       if (alive.current && mine === generation.current) {
         if (sessionIsGone(failure)) finish(KickstartCloseReason.Expired, null);
@@ -521,7 +530,9 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
     session,
     opening,
     openError,
-    scan,
+    scan: scanUpdate?.scan ?? null,
+    discoveryReady: session?.scan.state === KickstartScanState.Done &&
+      scanUpdate?.scan.state === KickstartScanState.Done && session.revision >= scanUpdate.revision,
     ingest,
     tree,
     treeLoading,
@@ -534,7 +545,7 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
     importError,
     answerError,
     pending,
-    answer,
+    answerValues,
     selectIds,
     resolve,
     answerConnect,

@@ -1,10 +1,11 @@
 'use client';
 
 import type { KickstartCopy } from '@/lib/kickstart/copy';
-import type { KickstartSession, KickstartStop } from '@/lib/kickstart/model';
+import type { KickstartSession, KickstartStop, LocalSettingValue } from '@/lib/kickstart/model';
 import type { KickstartSessionApi } from '@/lib/kickstart/useKickstartSession';
 import type { VillageSignIn } from '@/lib/kickstart/useVillageSignIn';
-import { KickstartFieldKind, KickstartStopKind } from '@/lib/kickstart/values';
+import { publicationAnswers } from '@/lib/kickstart/view';
+import { KickstartConnectAnswer, KickstartFieldKind, KickstartStopKind } from '@/lib/kickstart/values';
 import { FieldControl, NoticeText } from './ChoiceStep';
 import { ConnectionStep } from './ConnectionStep';
 import { FieldExample } from './PrivacyStep';
@@ -14,8 +15,7 @@ import { SelectionStep } from './SelectionStep';
 /**
  * One served stop. The stop kind picks the layout (a connection question, a
  * configuration section, the review) and each field's kind picks its control.
- * Nothing else is decided here: the stops, their order, which are visible, the
- * words, the options and the values are the server's, drawn as served.
+ * Field content and values come from the served session.
  */
 export function StopRenderer({
   stop,
@@ -24,6 +24,7 @@ export function StopRenderer({
   copy,
   signIn,
   answeredConnection,
+  waitingForDiscovery,
 }: {
   stop: KickstartStop;
   session: KickstartSession;
@@ -33,8 +34,9 @@ export function StopRenderer({
   signIn: VillageSignIn;
   /** Called once the connection question's answer has been recorded. */
   answeredConnection: () => void;
+  waitingForDiscovery: boolean;
 }) {
-  const answer = (key: string, value: Parameters<KickstartSessionApi['answer']>[1]) => void api.answer(key, value);
+  const answer = (key: string, value: LocalSettingValue) => void api.answerValues(publicationAnswers(stop, key, value));
   const wide =
     stop.kind === KickstartStopKind.Review ||
     stop.fields.some((field) => field.kind === KickstartFieldKind.Tree || field.example.length > 0);
@@ -57,7 +59,10 @@ export function StopRenderer({
         <ReviewStep stop={stop} session={session} api={api} copy={copy} />
       ) : (
         stop.fields.map((field) => {
-          if (field.kind === KickstartFieldKind.Tree) return <SelectionStep key={field.key} field={field} api={api} />;
+          if (field.kind === KickstartFieldKind.Tree) {
+            return <SelectionStep key={field.key} field={field} api={api} waitingForDiscovery={waitingForDiscovery} />;
+          }
+          if (waitingForDiscovery) return null;
           if (stop.kind === KickstartStopKind.Connection && field.kind === KickstartFieldKind.Action) {
             return (
               <ConnectionStep
@@ -65,7 +70,12 @@ export function StopRenderer({
                 field={field}
                 signIn={signIn}
                 answer={async (key, value) => {
-                  if (await api.answer(key, value)) answeredConnection();
+                  // Authentication hides this action field. Confirm it through
+                  // the session's connect answer so every tab gets the new view.
+                  const answered = value === KickstartConnectAnswer.Accept.wire
+                    ? await api.answerConnect(KickstartConnectAnswer.Accept)
+                    : await api.answerValues({ [key]: value });
+                  if (answered) answeredConnection();
                 }}
               />
             );

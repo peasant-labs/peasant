@@ -15,11 +15,13 @@ import { KickstartConnectAnswer } from '@/lib/kickstart/values';
 export function ConnectOffer({
   connect,
   signIn,
+  answering,
   answer,
 }: {
   connect: KickstartConnect;
   signIn: VillageSignIn;
-  answer: (answer: KickstartConnectAnswer) => Promise<boolean>;
+  answering: boolean;
+  answer: (answer: KickstartConnectAnswer) => Promise<void>;
 }) {
   const accept = async () => {
     if (await signIn.signIn()) await answer(KickstartConnectAnswer.Accept);
@@ -31,10 +33,10 @@ export function ConnectOffer({
       </h2>
       <p className="ks-help">connecting signs this computer in. it publishes nothing.</p>
       <div className="ks-answers">
-        <Button variant="primary" loading={signIn.waiting} disabled={signIn.waiting} onClick={() => void accept()}>
+        <Button variant="primary" loading={signIn.waiting} disabled={signIn.waiting || answering} onClick={() => void accept()}>
           {KickstartConnectAnswer.Accept.label}
         </Button>
-        <Button variant="secondary" disabled={signIn.waiting} onClick={() => void answer(KickstartConnectAnswer.Skip)}>
+        <Button variant="secondary" disabled={signIn.waiting || answering} onClick={() => void answer(KickstartConnectAnswer.Skip)}>
           {connect.skip ?? KickstartConnectAnswer.Skip.label}
         </Button>
         {signIn.waiting && (

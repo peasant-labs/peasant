@@ -13,7 +13,7 @@ defaultServer:
 requiredNames:
   - synthetic-model-with-absurd-labels
   - hidden-stop-not-rendered
-  - offered-connect-rendered-on-the-stop-after-afterStop
+  - offered-connect-at-the-served-boundary
   - option-set-from-server-only
   - no-client-visibility-decision
   - review-stacks-rows-summary-then-collapsed-diff
@@ -22,7 +22,51 @@ requiredNames:
   - conflict-choice-is-sent-per-field
   - commit-refusal-shows-the-rows-and-saves-nothing
   - conflict-help-covers-rows-that-move-with-another-answer
+  - publication-questions-update-together
+  - no-claude-or-new-branches-goes-straight-through-selection
 cases:
+  - name: publication-questions-update-together
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
+      "PATCH /api/v1/kickstart/sessions/ses-full":
+        - {body: {revision: 2, stale: false, view: {$model: auto-publish-intended}}}
+        - {body: {revision: 3, stale: false, view: {$model: local-only}}}
+    steps:
+      - click: continue
+      - click: continue
+      - expectText: [publication preference, publish automatically?, step 3 of 9]
+      - expectNoControlMatching: {role: button, pattern: auto-publish}
+      - choose: "yes"
+      - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-full", count: 1}
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", subset: {values: {publication-preference: share-later, publish-automatically: "true"}}}
+      - expectControl: {role: radio, name: plan to publish later, checked: true}
+      - choose: "keep local, do not publish"
+      - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-full", count: 2}
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", subset: {values: {publication-preference: "", publish-automatically: "false"}}}
+      - expectControl: {role: radio, name: not now, checked: true}
+      - click: continue
+      - expectText: [redaction level]
+      - click: back
+      - expectControl: {role: radio, name: not now, checked: true}
+      - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-full", count: 2}
+
+  - name: no-claude-or-new-branches-goes-straight-through-selection
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: no-claude}}
+    steps:
+      - click: continue
+      - click: continue
+      - click: continue
+      - click: continue
+      - expectText: [default license]
+      - click: continue
+      - expectControl: {role: checkbox, name: add a CSV export}
+      - expectControl: {role: checkbox, name: auto-ingest new branches in fully-selected projects, present: false}
+      - expectNoControlMatching: {role: button, pattern: claude retention|auto-ingest new branches}
+      - click: continue
+      - expectControl: {role: button, name: save and import}
+      - expectNoCalls: "PATCH |POST /api/v1/kickstart/sessions/"
+
   - name: synthetic-model-with-absurd-labels
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: absurd}}
@@ -54,11 +98,10 @@ cases:
       - expectText: [step 2 of 9, peasant online]
       - expectNoText: [auto-ingest, sharing]
       - click: continue
-      - click: continue
       - expectText: [publication preference]
       - expectNoText: [auto-ingest, sharing]
 
-  - name: offered-connect-rendered-on-the-stop-after-afterStop
+  - name: offered-connect-at-the-served-boundary
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: absurd}}
       "PATCH /api/v1/kickstart/sessions/ses-odd": {body: {revision: 8, stale: false, view: {$model: absurd-answered}}}
@@ -67,8 +110,7 @@ cases:
       # The server says the offer follows `zebra`: it is not drawn on `zebra`.
       - expectNoText: [Shall the QUUX be woven into the loom?]
       - click: continue
-      # The next visible stop is `wombat` (the stop between them is hidden):
-      # the offer is drawn there, in place of that stop's fields.
+      # The offer appears at the boundary before the next visible stop.
       - expectText: [Shall the QUUX be woven into the loom?]
       - expectControl: {role: button, name: nay}
       - expectControl: {role: button, name: continue, present: false}
@@ -102,7 +144,8 @@ cases:
       # The server connects the village account and re-evaluates visibility:
       # one stop leaves the rail and another joins it. The page only draws it.
       - push: {kind: session, model: connected}
-      - expectText: [sharing, step 2 of 9]
+      - expectControl: {role: button, name: 5 sharing}
+      - expectText: [publication preference, step 2 of 9]
       - expectNoText: [peasant online]
 
   - name: review-stacks-rows-summary-then-collapsed-diff
@@ -175,7 +218,7 @@ cases:
         body:
           error: a value you answered changed in your saved settings
           conflicts:
-            - {field: publication-preference, stop: publication, label: publication preference, mine: share-later, theirs: keep-local}
+            - {field: publication-preference, stop: publication, label: publication preference, mine: share-later, theirs: ""}
     steps:
       - click: continue
       - click: continue
@@ -213,7 +256,7 @@ cases:
       - expectControl: {role: button, name: 1 welcome, disabled: false}
       - expectControl: {role: button, name: 2 peasant online, disabled: true}
       # The stop the server hides is not a step; the next visible one is, and is locked.
-      - expectControl: {role: button, name: 3 choose sessions to import, disabled: true}
+      - expectControl: {role: button, name: 3 publication, disabled: true}
       - expectNoControlMatching: {role: button, pattern: auto-ingest new branches}
       - expectControl: {role: button, name: back, disabled: true}
       - expectControl: {role: button, name: continue, disabled: false}
@@ -229,7 +272,7 @@ cases:
         body:
           error: a value you answered changed in your saved settings
           conflicts:
-            - {field: publication-preference, stop: publication, label: publication preference, mine: share-later, theirs: keep-local}
+            - {field: publication-preference, stop: publication, label: publication preference, mine: share-later, theirs: ""}
     steps:
       - click: continue
       - click: continue

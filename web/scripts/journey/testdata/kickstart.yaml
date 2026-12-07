@@ -4,9 +4,9 @@
 # a catalogue that drops or repeats one.
 requiredNames:
   - fresh-install-redirects-to-setup
+  - settings-before-selection
   - scan-progress-and-tree-selection
   - second-tab-converges-without-reload
-  - every-stop-the-server-shows
   - review-summary-and-collapsed-diff
   - save-finish-and-ingest-end
   - config-holds-only-the-chosen-selection
@@ -18,9 +18,9 @@ requiredNames:
   - computed-styles-and-themes
 cases:
   - {name: fresh-install-redirects-to-setup}
+  - {name: settings-before-selection}
   - {name: scan-progress-and-tree-selection}
   - {name: second-tab-converges-without-reload}
-  - {name: every-stop-the-server-shows}
   - {name: review-summary-and-collapsed-diff}
   - {name: save-finish-and-ingest-end}
   - {name: config-holds-only-the-chosen-selection}
@@ -39,28 +39,32 @@ expectedRefusals:
   - "409 POST /api/v1/kickstart/sessions/<id>/commit"
 # The screens whose step rail shows its labels, with how many labels each has.
 # Fairtrade's frame falls back to numbers when the labels cannot fit. The
-# desktop viewport fits all eleven wizard labels and all three selection labels.
+# desktop viewport fits the wizard labels and all three selection labels.
 railScreens:
-  00-welcome: 11
-  01-sign-in: 11
-  02-scan-progress: 11
-  03-selection-tree: 11
-  04-second-tab: 11
-  05-privacy: 11
-  06-offer: 11
-  07-review-diff: 11
-  08-review-conflict: 11
-  09-finish: 11
+  00-welcome: 9
+  01-sign-in: 9
+  01-publication: 9
+  02-scan-progress: 9
+  03-selection-tree: 9
+  04-second-tab: 9
+  05-privacy: 9
+  06-offer: 9
+  07-review-diff: 9
+  08-review-conflict: 9
+  09-finish: 9
   10-selection-page: 3
-  11-rerun-prefilled: 11
+  11-rerun-prefilled: 9
 # Every screen that is captured and probed, in both themes (one file per theme
 # and name: <theme>-<name>.png under review-capture/).
 screens:
   - 00-welcome
   - 00-welcome-narrow
   - 01-sign-in
+  - 01-publication
+  - 01-publication-narrow
   - 02-scan-progress
   - 03-selection-tree
+  - 03-selection-tree-narrow
   - 04-second-tab
   - 05-privacy
   - 06-offer
@@ -79,6 +83,27 @@ welcome:
   glossaryLabel: glossary
   terms: [transcripts., harvest., redaction., publishing., sharing.]
   narrowViewport: {width: 390, height: 844}
+labels:
+  skipSignIn: "no"
+  confirmSignIn: "yes"
+  publicationPreference: publication preference
+  automaticPublication: publish automatically?
+  publishLater: plan to publish later
+  keepLocal: keep local, do not publish
+  autoPublishYes: "yes"
+  autoPublishNo: not now
+  autoIngest: auto-ingest new branches in fully-selected projects
+  retentionStep: claude retention
+browserFlow:
+  - welcome to peasant
+  - peasant online
+  - publication
+  - privacy
+  - content license
+  - log in now to choose a default sharing visibility?
+  - claude retention
+  - choose sessions to import
+  - review
 # The commit the branch was cut from. A provenance marker must be absent from
 # its web sources, or it proves nothing about this branch.
 baseCommit: 15cf2d0be79715b8e91e96c314c33ac619cdb16f
@@ -86,6 +111,7 @@ provenance:
   # Strings only this branch introduces, found in the bundle the binary serves.
   markers:
     - read the peasant docs
+    - preparing your session list
     - wizard-host
     - set up peasant
     - your selection is saved

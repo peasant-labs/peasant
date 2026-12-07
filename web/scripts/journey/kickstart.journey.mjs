@@ -40,6 +40,8 @@ const marketingLabel = new URL(marketingRepo.remote).pathname.replace(/^\//, '')
 
 const theme = () => test.info().project.metadata.theme;
 const API = '/api/v1/kickstart';
+const PATCH_METHOD = 'PATCH';
+const labels = fixture.labels;
 
 // ── shared state: the pages of one browser, and what they saw ───────────────
 let context;
@@ -81,6 +83,7 @@ function watch(page, label) {
   page.on('request', (request) => {
     const entry = { tab: label, method: request.method(), path: new URL(request.url()).pathname };
     // Which scope a page asked a session for says which page opened it.
+    if (entry.method === PATCH_METHOD && entry.path.startsWith(`${API}/sessions/`)) entry.answer = request.postDataJSON();
     if (entry.method === 'POST' && entry.path === `${API}/sessions`) {
       try { entry.scope = JSON.parse(request.postData() ?? '{}').scope; } catch { entry.scope = null; }
     }
@@ -108,6 +111,7 @@ const title = (page) => page.locator('.swz-body h2.ks-title').first();
 const back = (page) => page.getByRole('button', { name: 'back', exact: true });
 const next = (page) => page.getByRole('button', { name: 'continue', exact: true });
 const save = (page) => page.getByRole('button', { name: 'save and import' });
+const autoIngest = (page) => page.getByRole('checkbox', { name: labels.autoIngest, exact: true });
 const welcome = fixture.welcome;
 
 async function stepOf(page) {
@@ -140,6 +144,7 @@ async function snapshot(request) {
 }
 
 const visibleStops = (view) => view.stops.filter((stop) => stop.visible);
+const browserStepCount = (view) => visibleStops(view).filter((stop) => !['auto-publish', 'auto-ingest'].includes(stop.key)).length + 1;
 
 async function storedTitles(request) {
   const response = await request.get('/api/v1/sync/sessions');
@@ -253,6 +258,20 @@ async function shoot(page, name) {
   probes.push({ name, ...(await probe(page)) });
 }
 
+async function shootNarrow(page, name, control) {
+  const desktop = page.viewportSize();
+  await page.setViewportSize(welcome.narrowViewport);
+  try {
+    await expect(title(page)).toBeInViewport();
+    await expect(next(page)).toBeInViewport();
+    if (control) await expect(control).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(welcome.narrowViewport.width);
+    await shoot(page, name);
+  } finally {
+    await page.setViewportSize(desktop);
+  }
+}
+
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async ({ browser }) => {
@@ -306,7 +325,7 @@ test('fresh-install-redirects-to-setup', async () => {
   await seen(pageA);
   await expect.poll(async () => (await snapshot(pageA.request)).view.scan.state, 'discovery completes while Welcome is open').toBe('done');
   const { id, view } = await snapshot(pageA.request);
-  const total = visibleStops(view).length + 1;
+  const total = browserStepCount(view);
   await expect.poll(() => stepOf(pageA)).toEqual({ index: 1, total });
   await expect.poll(() => frames.some((frame) => frame.tab === 'A' && frame.kind === 'session' && frame.sessionId === id), 'the topic sends the session snapshot on subscribe').toBe(true);
   const docs = pageA.getByRole('link', { name: welcome.docsLabel });
@@ -342,11 +361,68 @@ test('fresh-install-redirects-to-setup', async () => {
   await shoot(pageA, '01-sign-in');
 });
 
-test('scan-progress-and-tree-selection', async () => {
-  await pageA.getByRole('button', { name: 'no', exact: true }).click();
-  await expect(title(pageA)).toHaveText('choose sessions to import');
+test('settings-before-selection', async () => {
+  await pageA.getByRole('button', { name: labels.skipSignIn, exact: true }).click();
+  await expect(title(pageA)).toHaveText('publication');
   await seen(pageA);
+  await expect(pageA.getByRole('radiogroup', { name: labels.publicationPreference })).toBeVisible();
+  const automatic = pageA.getByRole('radiogroup', { name: labels.automaticPublication });
+  await expect(automatic).toBeVisible();
+  await expect(pageA.locator('.swz-rail').getByRole('button', { name: /auto-publish/ })).toHaveCount(0);
+  await shoot(pageA, '01-publication');
+  await shootNarrow(pageA, '01-publication-narrow', automatic);
 
+  const publishLater = pageA.getByRole('radio', { name: labels.publishLater });
+  const keepLocal = pageA.getByRole('radio', { name: labels.keepLocal });
+  const mark = requests.length;
+  await automatic.getByRole('radio', { name: labels.autoPublishYes, exact: true }).click();
+  await expect(publishLater).toBeChecked();
+  await keepLocal.click();
+  await expect(automatic.getByRole('radio', { name: labels.autoPublishNo })).toBeChecked();
+  expect(writesSince(mark).map((entry) => entry.answer?.values)).toEqual([
+    { 'publication-preference': 'share-later', 'publish-automatically': 'true' },
+    { 'publication-preference': '', 'publish-automatically': 'false' },
+  ]);
+  await publishLater.click();
+  await expect(publishLater).toBeChecked();
+  await advance(pageA, 'privacy');
+  const example = pageA.getByRole('list', { name: 'example for redaction level' });
+  await expect(example).toBeVisible();
+  const lines = await example.getByRole('listitem').allTextContents();
+  expect(lines.length, 'the example shows a before and an after').toBeGreaterThanOrEqual(2);
+  expect(new Set(lines.map((line) => line.trim())).size, 'the lines differ').toBeGreaterThan(1);
+  await shoot(pageA, '05-privacy');
+
+  await advance(pageA, 'content license');
+  await pageA.getByRole('radio', { name: 'CC0-1.0' }).click();
+  await expect(pageA.getByRole('radio', { name: 'CC0-1.0' })).toBeChecked();
+
+  // Continuing from the license opens the server's optional sign-in prompt.
+  const before = await snapshot(pageA.request);
+  expect(before.view.connect.offered).toBe(true);
+  expect(before.view.connect.afterStop).toBe('license');
+  await expect(pageA.getByText(before.view.connect.prompt)).toHaveCount(0);
+  await next(pageA).click();
+  await expect(title(pageA)).toHaveText(before.view.connect.prompt);
+  offerSeen = before.view.connect.prompt;
+  await seen(pageA);
+  await expect(pageA.getByRole('button', { name: labels.confirmSignIn, exact: true })).toBeVisible();
+  await expect(next(pageA), 'the offer has its own answers, not continue').toHaveCount(0);
+  await shoot(pageA, '06-offer');
+  await pageA.getByRole('button', { name: labels.skipSignIn, exact: true }).click();
+  await expect(title(pageA)).toHaveText('claude retention');
+  await seen(pageA);
+  const beforeSelection = requests.length;
+  await advance(pageA, 'choose sessions to import');
+  await back(pageA).click();
+  await expect(title(pageA)).toHaveText('claude retention');
+  await advance(pageA, 'choose sessions to import');
+  expect(writesSince(beforeSelection)).toEqual([]);
+  expect(existsSync(configPath)).toBe(false);
+  expect(existsSync(join(home, '.claude', 'settings.json'))).toBe(false);
+});
+
+test('scan-progress-and-tree-selection', async () => {
   // The first scan started when the page opened. Rescan, and watch it advance.
   const total = seeded.length;
   await expect(pageA.locator('.ks-counts', { hasText: `${total} sessions found` })).toBeVisible();
@@ -399,16 +475,18 @@ test('scan-progress-and-tree-selection', async () => {
   await expect(row(pageA, taxReport.prompt), 'a session on another branch is not chosen').not.toBeChecked();
   await expect(row(pageA, marketing.prompt), 'a session of another project is not chosen').not.toBeChecked();
 
-  // The rail still counts Welcome alongside the server's visible stops after
-  // the selection changes.
+  // The server offers the checkbox, and the browser counts it with selection.
   const { view } = await snapshot(pageA.request);
-  expect((await stepOf(pageA)).total).toBe(visibleStops(view).length + 1);
+  expect((await stepOf(pageA)).total).toBe(browserStepCount(view));
   expect(visibleStops(view).map((stop) => stop.key), 'the auto-ingest stop is in the server list').toContain('auto-ingest');
+  await expect(pageA.locator('.ks-title + .ks-field').getByRole('checkbox', { name: labels.autoIngest })).toBeChecked();
+  await expect(pageA.locator('.swz-rail').getByRole('button', { name: /auto-ingest new branches/ })).toHaveCount(0);
 
   // A row's preview is the server's reading of the real transcript.
   await row(pageA, chosenSessions[0].prompt).focus();
   await expect(pageA.locator('.ks-preview')).toContainText(chosenSessions[0].prompt);
   await shoot(pageA, '03-selection-tree');
+  await shootNarrow(pageA, '03-selection-tree-narrow', autoIngest(pageA));
 });
 
 test('second-tab-converges-without-reload', async () => {
@@ -422,15 +500,13 @@ test('second-tab-converges-without-reload', async () => {
 
   // B opens on the answers A already gave.
   await advance(pageB, 'peasant online');
-  await next(pageB).click();
-  await expect(title(pageB)).toHaveText('choose sessions to import');
+  await advance(pageB, 'publication');
+  await expect(pageB.getByRole('radio', { name: labels.publishLater })).toBeChecked();
+  for (const stop of ['privacy', 'content license', 'claude retention', 'choose sessions to import']) await advance(pageB, stop);
   await expect(pageB.locator('.ks-counts', { hasText: `${chosenSessions.length} chosen` })).toBeVisible();
   await expect(project(pageB).getByRole('checkbox', { name: 'main', exact: true })).toHaveAttribute('aria-checked', 'true');
 
-  // Both move to the auto-ingest stop. A changes it; B sees that with no reload.
-  await advance(pageA, 'auto-ingest new branches');
-  await advance(pageB, 'auto-ingest new branches');
-  const autoIngest = (page) => page.getByRole('checkbox', { name: /auto-ingest new branches/ });
+  // A changes auto-ingest in the picker. B sees the update with no reload.
   await expect(autoIngest(pageA), 'the server serves the saved default').toBeChecked();
   await expect(autoIngest(pageB)).toBeChecked();
   await autoIngest(pageA).click();
@@ -439,54 +515,11 @@ test('second-tab-converges-without-reload', async () => {
   expect(await pageB.evaluate(() => window.__tab), 'B was not reloaded').toBe('tab-b');
   expect(navigations.count, 'B did not navigate').toBe(0);
   await shoot(pageB, '04-second-tab');
-
-  // And the other way round: B answers, A sees it before A has chosen anything.
-  await advance(pageB, 'publication');
-  await pageB.getByRole('radio', { name: 'plan to publish later' }).click();
-  await advance(pageA, 'publication');
-  await expect(pageA.getByRole('radio', { name: 'plan to publish later' }), "A shows B's answer").toBeChecked();
-  expect(requests.filter((entry) => /\/api\/v1\/kickstart\/sessions\/[0-9a-f]+$/.test(entry.path) && entry.method === 'GET'), 'no tab read the snapshot to learn of the other').toEqual([]);
-});
-
-test('every-stop-the-server-shows', async () => {
-  await advance(pageA, 'auto-publish');
-  await advance(pageA, 'privacy');
-  const example = pageA.getByRole('list', { name: 'example for redaction level' });
-  await expect(example).toBeVisible();
-  const lines = await example.getByRole('listitem').allTextContents();
-  expect(lines.length, 'the example shows a before and an after').toBeGreaterThanOrEqual(2);
-  expect(new Set(lines.map((line) => line.trim())).size, 'the lines differ').toBeGreaterThan(1);
-  await shoot(pageA, '05-privacy');
-
-  await advance(pageA, 'content license');
-  await pageA.getByRole('radio', { name: 'CC0-1.0' }).click();
-  await expect(pageA.getByRole('radio', { name: 'CC0-1.0' })).toBeChecked();
-
-  // The server says the village offer follows the license stop. It is drawn on
-  // the stop after it, never on the license stop or before.
-  const before = await snapshot(pageA.request);
-  expect(before.view.connect.offered).toBe(true);
-  expect(before.view.connect.afterStop).toBe('license');
-  await expect(pageA.getByText(before.view.connect.prompt)).toHaveCount(0);
-  await next(pageA).click();
-  await expect(title(pageA)).toHaveText(before.view.connect.prompt);
-  offerSeen = before.view.connect.prompt;
-  await seen(pageA);
-  await expect(pageA.getByRole('button', { name: 'yes', exact: true })).toBeVisible();
-  await expect(next(pageA), 'the offer has its own answers, not continue').toHaveCount(0);
-  await shoot(pageA, '06-offer');
-  await pageA.getByRole('button', { name: 'no', exact: true }).click();
-  await expect(title(pageA)).toHaveText('claude retention');
-  await seen(pageA);
   await advance(pageA, 'review');
+  expect(walked).toEqual(fixture.browserFlow);
+  expect((await snapshot(pageA.request)).view.connect.offered).toBe(false);
 
-  // The wizard opens on Welcome and walks the server's stops in order, with
-  // the sign-in offer after the license.
-  const { view } = await snapshot(pageA.request);
-  const expected = visibleStops(view).filter((stop) => stop.kind !== 'ingest').map((stop) => stop.title);
-  expected.splice(expected.indexOf('content license') + 1, 0, offerSeen);
-  expect(walked).toEqual([welcome.title, ...expected]);
-  expect(view.connect.offered, 'a skipped offer is not asked again').toBe(false);
+  expect(requests.filter((entry) => /\/api\/v1\/kickstart\/sessions\/[0-9a-f]+$/.test(entry.path) && entry.method === 'GET'), 'no tab read the snapshot to learn of the other').toEqual([]);
 });
 
 test('review-summary-and-collapsed-diff', async () => {
@@ -554,6 +587,7 @@ test('save-finish-and-ingest-end', async () => {
   // that reports 0 new after the sessions were stored is wrong, not a count.
   expect(ingestCounts, 'the import brought in exactly the chosen sessions').toEqual({ new: fixture.chosen.imported, updated: 0 });
   const ingests = frames.filter((frame) => frame.tab === 'A' && frame.kind === 'ingest');
+  expect(frames.findIndex((frame) => frame.tab === 'A' && frame.kind === 'closed' && frame.reason === 'committed')).toBeLessThan(frames.indexOf(ingests[0]));
   expect(ingests.filter((frame) => frame.ingest.state === 'idle'), 'one end event').toHaveLength(1);
   expect(ingests.at(-1).ingest.state).toBe('idle');
   expect(ingests.at(-1).ingest.new).toBe(ingestCounts.new);
@@ -655,20 +689,23 @@ test('selection-page-saves-only-selection', async () => {
   await expect(pageC.locator('.wizard-page').getByRole('link', { name: 'settings', exact: true }), 'the trail says setup was opened from settings').toBeVisible();
   await expect(title(pageC)).toHaveText(welcome.title);
   await advance(pageC, 'peasant online');
-  await pageC.getByRole('button', { name: 'no', exact: true }).click();
-  await expect(title(pageC)).toHaveText('choose sessions to import');
-  await expect(pageC.locator('.ks-counts', { hasText: `${chosenSessions.length} chosen` }), 're-running setup starts from the saved selection').toBeVisible();
-  for (const entry of chosenSessions) await expect(row(pageC, entry.prompt)).toBeChecked();
-  await advance(pageC, 'auto-ingest new branches');
-  await expect(pageC.getByRole('checkbox', { name: /auto-ingest new branches/ })).not.toBeChecked();
-  await advance(pageC, 'publication');
-  await expect(pageC.getByRole('radio', { name: 'plan to publish later' }), 'the saved preference is filled in').toBeChecked();
-  await pageC.getByRole('radio', { name: 'keep local, do not publish' }).click();
-  await advance(pageC, 'auto-publish');
+  await pageC.getByRole('button', { name: labels.skipSignIn, exact: true }).click();
+  await expect(title(pageC)).toHaveText('publication');
+  await expect(pageC.getByRole('radio', { name: labels.publishLater }), 'the saved preference is filled in').toBeChecked();
+  await pageC.getByRole('radio', { name: labels.keepLocal }).click();
   await advance(pageC, 'privacy');
   await advance(pageC, 'content license');
   await expect(pageC.getByRole('radio', { name: 'CC-BY-4.0' }), 'the saved license is filled in').toBeChecked();
+  await expect(pageC.locator('.swz-rail').getByRole('button', { name: labels.retentionStep })).toBeVisible();
   await shoot(pageC, '11-rerun-prefilled');
+  await next(pageC).click();
+  await expect(title(pageC)).toHaveText(offerSeen);
+  await pageC.getByRole('button', { name: labels.skipSignIn, exact: true }).click();
+  await expect(title(pageC)).toHaveText('claude retention');
+  await advance(pageC, 'choose sessions to import');
+  await expect(pageC.locator('.ks-counts', { hasText: `${chosenSessions.length} chosen` }), 're-running setup starts from the saved selection').toBeVisible();
+  for (const entry of chosenSessions) await expect(row(pageC, entry.prompt)).toBeChecked();
+  await expect(autoIngest(pageC)).not.toBeChecked();
   const wizard = (await snapshot(pageC.request)).id;
 
   // The selection page has its own session and its own three stops.
@@ -676,6 +713,7 @@ test('selection-page-saves-only-selection', async () => {
   await expect(pageD.getByRole('heading', { level: 1, name: 'choose sessions' })).toBeVisible();
   await expect(title(pageD)).toHaveText('choose sessions to import');
   expect(await stepOf(pageD), 'the selection page has selection, review and ingest').toEqual({ index: 1, total: 3 });
+  await expect(autoIngest(pageD)).toHaveCount(0);
   expect((await snapshot(pageC.request)).id, 'opening the selection page did not replace the wizard session').toBe(wizard);
   await expect(pageD.locator('.ks-counts', { hasText: `${chosenSessions.length} chosen` })).toBeVisible();
   await row(pageD, taxReport.prompt).click();
@@ -702,11 +740,11 @@ test('selection-page-saves-only-selection', async () => {
   // The wizard is exactly as it was left: same session, same unsaved answer, still open.
   expect((await snapshot(pageC.request)).id).toBe(wizard);
   await expect(pageC.getByRole('heading', { name: 'your setup is saved' })).toHaveCount(0);
-  for (const stop of ['privacy', 'auto-publish', 'publication']) {
+  for (const stop of ['claude retention', 'content license', 'privacy', 'publication']) {
     await back(pageC).click();
     await expect(title(pageC)).toHaveText(stop);
   }
-  await expect(pageC.getByRole('radio', { name: 'keep local, do not publish' }), 'the wizard kept its unsaved answer').toBeChecked();
+  await expect(pageC.getByRole('radio', { name: labels.keepLocal }), 'the wizard kept its unsaved answer').toBeChecked();
   expect(readConfig().push.sharePreference, 'and saved nothing').toBe('share-later');
   await Promise.all([pageC.close(), pageD.close()]);
 });

@@ -17,15 +17,8 @@ command.
 
 ## Guided flow
 
-In the browser, `/kickstart` starts discovery as soon as it opens. The first numbered step is
-**Welcome**, both on first run and when you choose **run setup again** in Settings. It links to the
-Peasant docs and introduces transcripts, harvest, redaction, publishing, and sharing. **Continue**
-opens the Peasant Online sign-in question if you are signed out and goes straight to transcript
-selection if you are signed in. **Back** from that first setup step returns to Welcome without
-changing your answers.
-
-In the terminal, discovery runs before the interactive screen. Both flows use the same setup
-settings.
+In the terminal, discovery runs before the interactive screen. The terminal and [browser
+setup](#setup-in-the-browser) use the same settings.
 
 1. **Village connection:** connect now or continue locally. A machine with valid credentials skips
    this prompt. Connecting only authenticates the machine; publishing stays explicit and opt-in.
@@ -120,10 +113,22 @@ and Claude settings bytes unchanged and does not run local ingest.
 
 ## Setup in the browser
 
-The local web app runs the same setup at `/kickstart`. It reads the same steps, in the same order
-and with the same words as the terminal flow, from one definition on the server, and it saves the
-same `config.yaml` for the same answers. The page decides none of that: what a step offers, when it
-shows, and whether an answer is valid are the server's.
+The local web app opens `/kickstart` on **Welcome** and starts discovering sessions. Welcome links
+to the Peasant docs and introduces transcripts, harvest, redaction, publishing, and sharing.
+
+1. If you're signed out, choose whether to sign in to **Peasant Online**.
+2. On **Publication**, choose whether to keep transcripts local or plan to publish later, and
+   whether to publish automatically. Choosing **keep local** clears the automatic publishing
+   preference. Choosing **yes** for automatic publishing also selects **plan to publish later**.
+3. Review **Privacy** and choose a default **Content license**. If you're still signed out, you
+   can sign in after the license step. **Sharing** appears when you're signed in.
+4. Choose **Claude retention** if discovery finds Claude Code sessions. If discovery is still
+   running when you reach session selection, setup shows its progress and offers retention before
+   the picker once the scan finishes.
+5. **Choose sessions to import**. If the selection supports it, the **auto-ingest new branches**
+   checkbox appears below the page title.
+6. On **Review**, select **save and import**. Peasant saves the configuration, applies Claude
+   retention if offered, and starts the local import.
 
 - **First run.** Until setup has been saved, every top-level page of the app sends you to
   `/kickstart`, and so does `/selection`, which changes the file that setup creates. Once setup is

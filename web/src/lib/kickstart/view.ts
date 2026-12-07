@@ -1,11 +1,8 @@
 /**
  * Projections of a served session into what a page draws.
  *
- * These are positions and lookups over the server's own answer, never rules:
- * the order of stops, which ones are visible, which option a field currently
- * holds, whether the connect offer is due and which row a conflict names are
- * all read from the session. A function here that needed to decide something
- * the server owns would be a defect in this file, not a feature of it.
+ * The browser arranges the full wizard's pages. The server owns field
+ * visibility, values, options, connect eligibility, and conflicts.
  */
 
 import type {
@@ -18,7 +15,82 @@ import type {
   KickstartStop,
   LocalSettingValue,
 } from './model';
-import { KickstartFieldKind, KickstartStopKind } from './values';
+import { KickstartFieldKind, KickstartScope, KickstartStopKind } from './values';
+
+export const KickstartStopKey = {
+  Selection: 'selection',
+  AutoIngest: 'auto-ingest',
+  Publication: 'publication',
+  AutoPublish: 'auto-publish',
+  Retention: 'retention',
+} as const;
+
+const PublicationField = {
+  Preference: 'publication-preference',
+  AutoPublish: 'publish-automatically',
+} as const;
+
+const PublicationAnswer = {
+  KeepLocal: '',
+  ShareLater: 'share-later',
+  Yes: 'true',
+  NotNow: 'false',
+} as const;
+
+/** Full setup puts settings first and groups related fields on one page. */
+export function browserStops(session: KickstartSession): readonly KickstartStop[] {
+  if (session.scope !== KickstartScope.Full) return session.stops;
+  const publication = stopByKey(session, KickstartStopKey.Publication);
+  const autoPublish = stopByKey(session, KickstartStopKey.AutoPublish);
+  const selection = stopByKey(session, KickstartStopKey.Selection);
+  const autoIngest = stopByKey(session, KickstartStopKey.AutoIngest);
+  const picker = selection !== undefined && autoIngest?.visible
+    ? { ...selection, fields: [...autoIngest.fields, ...selection.fields] }
+    : selection;
+  const review = reviewStop(session);
+  return session.stops.flatMap((stop) => {
+    if (stop === autoIngest) return [];
+    if (stop === selection && picker !== undefined) return review === undefined ? [picker] : [];
+    if (stop === review && picker !== undefined) return [picker, stop];
+    if (publication?.visible && autoPublish?.visible) {
+      if (stop === autoPublish) return [];
+      if (stop === publication) {
+        const preferences = stop.fields.map((field) => ({
+          ...field,
+          description: null,
+          options: field.options.map((option) => ({ ...option, description: null })),
+        }));
+        const automatic = autoPublish.fields.map((field) => ({
+          ...field,
+          description: field.description ?? autoPublish.intro,
+        }));
+        return [{
+          ...stop,
+          intro: 'setup saves your preferences. it publishes nothing.',
+          hints: [],
+          fields: [...preferences, ...automatic],
+        }];
+      }
+    }
+    return [stop];
+  });
+}
+
+/** Send answers that change both publication choices in the same draft PATCH. */
+export function publicationAnswers(
+  stop: KickstartStop, key: string, value: LocalSettingValue,
+): Readonly<Record<string, LocalSettingValue>> {
+  const values = { [key]: value };
+  if (stop.key !== KickstartStopKey.Publication) return values;
+  const has = (field: string) => stop.fields.some((candidate) => candidate.key === field);
+  if (key === PublicationField.Preference && value === PublicationAnswer.KeepLocal && has(PublicationField.AutoPublish)) {
+    values[PublicationField.AutoPublish] = PublicationAnswer.NotNow;
+  }
+  if (key === PublicationField.AutoPublish && value === PublicationAnswer.Yes && has(PublicationField.Preference)) {
+    values[PublicationField.Preference] = PublicationAnswer.ShareLater;
+  }
+  return values;
+}
 
 /** The stops the server shows, in the server's order. */
 export function visibleStops(session: KickstartSession): readonly KickstartStop[] {
@@ -28,11 +100,6 @@ export function visibleStops(session: KickstartSession): readonly KickstartStop[
 /** The stop with this key, or undefined when the server no longer lists it. */
 export function stopByKey(session: KickstartSession, key: string): KickstartStop | undefined {
   return session.stops.find((stop) => stop.key === key);
-}
-
-/** The first visible stop: where a session opens. */
-export function firstVisibleStop(session: KickstartSession): KickstartStop | undefined {
-  return visibleStops(session)[0];
 }
 
 /** The review stop, when the scope has one. */
@@ -50,41 +117,6 @@ export function stepPosition(session: KickstartSession, key: string): { index: n
   const visible = visibleStops(session);
   const index = visible.findIndex((stop) => stop.key === key);
   return index < 0 ? null : { index, total: visible.length };
-}
-
-/** The visible stop after `key`, in the server's order. */
-export function nextVisibleStop(session: KickstartSession, key: string): KickstartStop | undefined {
-  const visible = visibleStops(session);
-  const index = visible.findIndex((stop) => stop.key === key);
-  return index < 0 ? undefined : visible[index + 1];
-}
-
-/** The visible stop before `key`, in the server's order. */
-export function previousVisibleStop(session: KickstartSession, key: string): KickstartStop | undefined {
-  const visible = visibleStops(session);
-  const index = visible.findIndex((stop) => stop.key === key);
-  return index <= 0 ? undefined : visible[index - 1];
-}
-
-/**
- * The first visible stop that follows `afterKey`, whether or not `afterKey`
- * itself is still visible. The server lists every stop in flow order, so
- * "after" is a position in that list.
- */
-export function visibleStopAfter(session: KickstartSession, afterKey: string): KickstartStop | undefined {
-  const index = session.stops.findIndex((stop) => stop.key === afterKey);
-  if (index < 0) return undefined;
-  return session.stops.slice(index + 1).find((stop) => stop.visible);
-}
-
-/**
- * The stop the village connect offer is drawn on: the visible stop after the
- * one the server named, and only while the server says the offer is on. The
- * page never evaluates the offer's conditions; `connect.offered` is the answer.
- */
-export function connectOfferStopKey(session: KickstartSession): string | null {
-  if (!session.connect.offered || session.connect.afterStop === null) return null;
-  return visibleStopAfter(session, session.connect.afterStop)?.key ?? null;
 }
 
 /** Whether a choice field currently holds this option. A number or boolean value matches its token. */

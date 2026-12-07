@@ -77,7 +77,9 @@ function ScanNotice({ scan }: { scan: KickstartScan | null }) {
   );
 }
 
-export function SelectionStep({ field, api }: { field: KickstartField; api: KickstartSessionApi }) {
+export function SelectionStep({
+  field, api, waitingForDiscovery,
+}: { field: KickstartField; api: KickstartSessionApi; waitingForDiscovery: boolean }) {
   const { tree, scan, session } = api;
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const preview = useKickstartPreview(session?.id ?? null, highlighted);
@@ -100,6 +102,12 @@ export function SelectionStep({ field, api }: { field: KickstartField; api: Kick
   }, []);
 
   const sessions = rows.filter((node) => node.kind === SelectionNodeKind.Session.wire).length;
+
+  if (waitingForDiscovery) {
+    return scan === null || scan.state === KickstartScanState.Done
+      ? <Skeleton label="preparing your session list" lines={3} />
+      : <ScanProgress api={api} />;
+  }
 
   return (
     <div className="ks-field">

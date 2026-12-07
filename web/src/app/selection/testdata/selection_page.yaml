@@ -287,7 +287,6 @@ cases:
       # The wizard holds an answer of its own, on its publication stop.
       - {tab: wizard, click: continue}
       - {tab: wizard, click: continue}
-      - {tab: wizard, click: continue}
       - {tab: wizard, expectText: [publication preference]}
       - {tab: wizard, expectControl: {role: radio, name: plan to publish later, checked: true}}
       # The selection page changes the selection and saves it.
@@ -319,7 +318,7 @@ cases:
       # Its next write carries the revision it last drew (2), not a revision of
       # the selection session (4, 5).
       - {tab: wizard, choose: "keep local, do not publish"}
-      - {tab: wizard, expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", subset: {revision: 2, values: {publication-preference: keep-local}}}}
+      - {tab: wizard, expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", subset: {revision: 2, values: {publication-preference: ""}}}}
 
   # The wizard's selection stop and this page draw the same forest and send the
   # same ids for the same reader actions.
@@ -327,7 +326,7 @@ cases:
     kind: parity
     rows: [p-ledger, g-main, s-one, s-two, p-locked]
     selectedIds: [s-one, s-two]
-    wizard: {session: ses-full, model: fresh, answered: selected-two, before: [{click: continue}, {click: continue}]}
+    wizard: {session: ses-full, model: fresh, answered: selected-two, before: [{click: continue}, {click: continue}, {click: continue}, {click: continue}, {click: continue}, {click: continue}]}
     selection: {session: ses-selection, model: selection-scope, answered: selection-scope-two-selected, before: []}
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: "{model}"}}

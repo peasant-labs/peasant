@@ -8,7 +8,14 @@
 requiredNames:
   - fresh
   - scanning
+  - scanning-without-retention
+  - discovered-claude
+  - no-claude
   - scan-failed
+  - auto-publish-intended
+  - local-only
+  - narrowed
+  - narrowed-auto-ingest-on
   - second-tab-answer
   - licensed
   - boundary-offer
@@ -90,10 +97,24 @@ cases:
               kind: choice
               label: publication preference
               description: keep local means nothing ever leaves this machine until you explicitly publish.
-              value: keep-local
+              value: ""
               options:
-                - {value: keep-local, label: "keep local, do not publish", description: keep every transcript on this machine.}
+                - {value: "", label: "keep local, do not publish", description: keep every transcript on this machine.}
                 - {value: share-later, label: plan to publish later, description: record that you intend to publish later.}
+        - key: auto-publish
+          kind: config
+          title: auto-publish
+          visible: true
+          guide:
+            intro: you choose which folders go to which collectives in settings later.
+          fields:
+            - key: publish-automatically
+              kind: choice
+              label: publish automatically?
+              value: "false"
+              options:
+                - {value: "true", label: "yes"}
+                - {value: "false", label: not now}
         - key: privacy
           kind: config
           title: privacy
@@ -182,7 +203,7 @@ cases:
                   - {type: ctx, oldNo: 1, newNo: 1, text: "version: 1"}
                   - {type: del, oldNo: 2, text: "redaction: {level: minimal}"}
                   - {type: add, newNo: 2, text: "redaction: {level: standard}"}
-                  - {type: add, newNo: 3, text: "push: {sharePreference: keep-local}"}
+                  - {type: add, newNo: 3, text: 'push: {sharePreference: ""}'}
         - key: ingest
           kind: ingest
           title: ingest
@@ -201,6 +222,27 @@ cases:
       revision: 2
       scan: {state: running, phase: reading projects, done: 1, total: 4}
 
+  - name: scanning-without-retention
+    extends: scanning
+    set:
+      stops[retention].visible: false
+
+  - name: no-claude
+    extends: fresh
+    set:
+      revision: 4
+      stops[retention].visible: false
+
+  - name: discovered-claude
+    extends: fresh
+    set:
+      revision: 4
+
+  - name: local-only
+    extends: fresh
+    set:
+      revision: 3
+
   - name: scan-failed
     extends: fresh
     set:
@@ -212,6 +254,11 @@ cases:
     set:
       revision: 2
       stops[publication].fields[publication-preference].value: share-later
+
+  - name: auto-publish-intended
+    extends: second-tab-answer
+    set:
+      stops[auto-publish].fields[publish-automatically].value: "true"
 
   - name: licensed
     extends: second-tab-answer
@@ -243,7 +290,7 @@ cases:
     set:
       revision: 3
       conflicts:
-        - {field: publication-preference, stop: publication, label: publication preference, mine: share-later, theirs: keep-local}
+        - {field: publication-preference, stop: publication, label: publication preference, mine: share-later, theirs: ""}
         - {field: redaction-level, stop: privacy, label: redaction level, mine: standard, theirs: 7}
 
   - name: privacy-refused
@@ -446,6 +493,17 @@ cases:
     set:
       revision: 2
       stops[selection].fields[transcripts].value: [s-one, s-two]
+
+  - name: narrowed
+    extends: selected-two
+    set:
+      stops[auto-ingest].visible: true
+
+  - name: narrowed-auto-ingest-on
+    extends: narrowed
+    set:
+      revision: 3
+      stops[auto-ingest].fields[auto-ingest-new-branches].value: true
 
   - name: selected-two-licensed
     extends: selected-two

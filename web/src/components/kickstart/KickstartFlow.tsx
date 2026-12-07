@@ -4,18 +4,10 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { Button, FeedbackPanel, Skeleton, StepWizardFrame } from '@/lib/ft-ui';
 import { kickstartCopy } from '@/lib/kickstart/copy';
-import type { KickstartSession, KickstartStop } from '@/lib/kickstart/model';
+import type { KickstartStop } from '@/lib/kickstart/model';
 import { useKickstartSession } from '@/lib/kickstart/useKickstartSession';
 import { useVillageSignIn } from '@/lib/kickstart/useVillageSignIn';
-import {
-  connectOfferStopKey,
-  firstVisibleStop,
-  nextVisibleStop,
-  previousVisibleStop,
-  stopByKey,
-  visibleStopAfter,
-  visibleStops,
-} from '@/lib/kickstart/view';
+import { browserStops, KickstartStopKey } from '@/lib/kickstart/view';
 import { KickstartCloseReason, KickstartScope, KickstartStopKind } from '@/lib/kickstart/values';
 import { ConnectOffer } from './ConnectOffer';
 import { FinishPanel } from './FinishPanel';
@@ -27,17 +19,12 @@ import './kickstart.css';
 const welcomeStep = { id: 'browser-welcome', label: 'welcome' };
 
 /**
- * The stop the page is on. The server lists the stops and says which are
- * visible; this keeps only the reader's place among them. A stop the server
- * hides while the reader is on it moves the reader to the next visible stop.
+ * If the server hides the current stop, pick the next visible stop in the
+ * browser's order.
  */
-function placeOf(session: KickstartSession, key: string | null): KickstartStop | undefined {
-  const visible = visibleStops(session);
-  if (key === null) return visible[0];
-  const same = visible.find((stop) => stop.key === key);
-  if (same !== undefined) return same;
-  if (stopByKey(session, key) !== undefined) return visibleStopAfter(session, key) ?? visible[visible.length - 1];
-  return firstVisibleStop(session);
+function placeOf(stops: readonly KickstartStop[], key: string | null): KickstartStop | undefined {
+  const index = stops.findIndex((stop) => stop.key === key);
+  return stops.slice(Math.max(0, index)).find((stop) => stop.visible) ?? stops.filter((stop) => stop.visible).at(-1);
 }
 
 export interface KickstartFlowProps {
@@ -51,9 +38,8 @@ export interface KickstartFlowProps {
 }
 
 /**
- * One live setup session, drawn stop by stop. The wizard (`scope: full`) and
- * the standalone selection page (`scope: selection`) render the stops the
- * server serves for their scope. The full wizard starts with a browser intro.
+ * One live setup session. The full wizard starts with a browser intro and
+ * arranges the settings before selection.
  */
 export function KickstartFlow({ scope, title, trail, ariaLabel }: KickstartFlowProps) {
   const api = useKickstartSession(scope);
@@ -63,24 +49,30 @@ export function KickstartFlow({ scope, title, trail, ariaLabel }: KickstartFlowP
   const hasWelcome = scope === KickstartScope.Full;
   const [currentKey, setCurrentKey] = useState<string | null>(hasWelcome ? welcomeStep.id : null);
   const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set());
+  const [offeringAfter, setOfferingAfter] = useState<string | null>(null);
 
   const committed = ending !== null && ending.committed !== null;
   const onWelcome = currentKey === welcomeStep.id && !committed;
-  const stop = useMemo(() => {
-    if (session === null) return undefined;
-    if (committed) {
-      return session.stops.find((candidate) => candidate.kind === KickstartStopKind.Ingest && candidate.visible) ?? placeOf(session, currentKey);
-    }
-    return placeOf(session, currentKey);
-  }, [committed, currentKey, session]);
+  const stops = useMemo(() => session === null ? [] : browserStops(session), [session]);
+  const visible = stops.filter((candidate) => candidate.visible);
+  const requested = placeOf(stops, currentKey);
+  // Discovery may reveal retention while the reader is waiting for the picker.
+  // Its visibility is available in the completed session snapshot.
+  const retention = hasWelcome && requested?.key === KickstartStopKey.Selection && !visited.has(KickstartStopKey.Retention)
+    ? visible.find((candidate) => candidate.key === KickstartStopKey.Retention)
+    : undefined;
+  const ingest = committed ? visible.find((candidate) => candidate.kind === KickstartStopKind.Ingest) : undefined;
+  const stop = ingest ?? retention ?? requested;
 
   useEffect(() => {
     if (onWelcome || stop === undefined) return;
+    if (retention !== undefined && !committed) setCurrentKey(retention.key);
     setVisited((current) => (current.has(stop.key) ? current : new Set(current).add(stop.key)));
-  }, [onWelcome, stop]);
+  }, [committed, onWelcome, retention, stop]);
 
-  const go = useCallback((target: KickstartStop | undefined) => {
-    if (target !== undefined) setCurrentKey(target.key);
+  const go = useCallback((key: string) => {
+    setOfferingAfter(null);
+    setCurrentKey(key);
   }, []);
 
   const frame = (body: ReactNode) => (
@@ -105,26 +97,35 @@ export function KickstartFlow({ scope, title, trail, ariaLabel }: KickstartFlowP
     return frame(<Skeleton label={copy.opening} lines={3} />);
   }
 
-  const visible = visibleStops(session);
   const current = onWelcome ? welcomeStep.id : stop.key;
-  const offerKey = connectOfferStopKey(session);
-  const offerHere = !onWelcome && offerKey === stop.key && ending === null;
+  const offerAvailable = !onWelcome && session.connect.offered && session.connect.afterStop === stop.key;
+  const offerHere = offerAvailable && offeringAfter === stop.key && ending === null;
   const onReview = stop.kind === KickstartStopKind.Review;
-  const next = onWelcome ? stop : nextVisibleStop(session, stop.key);
-  const previous = onWelcome ? undefined : previousVisibleStop(session, stop.key);
+  const visibleIndex = visible.indexOf(stop);
+  const next = onWelcome ? stop : visible[visibleIndex + 1];
+  const previous = onWelcome ? undefined : visible[visibleIndex - 1];
+  const following = stops[stops.indexOf(stop) + 1];
   const expired = ending !== null && ending.reason === KickstartCloseReason.Expired;
+  const onPicker = hasWelcome && !onWelcome && stop.key === KickstartStopKey.Selection;
+  const waitingForDiscovery = onPicker && !api.discoveryReady;
+  const pickerBlocked = onPicker && (waitingForDiscovery || api.tree === null || api.pending > 0);
+  const connecting = signIn.waiting || (offerHere && api.pending > 0);
 
   const steps = visible.map((candidate) => ({ id: candidate.key, label: candidate.title }));
   if (hasWelcome) steps.unshift(welcomeStep);
   const index = steps.findIndex((step) => step.id === current);
   const completed = new Set(steps.slice(0, Math.max(index, 0)).map((step) => step.id));
   if (committed) completed.add(stop.key);
-  const reachable = new Set(
+  const reachable = new Set(connecting ? [] :
     visible
-      .filter((candidate) => (visited.has(candidate.key) || completed.has(candidate.key)) && candidate.kind !== KickstartStopKind.Ingest)
+      .filter((candidate, index) =>
+        (visited.has(candidate.key) || completed.has(candidate.key)) &&
+        candidate.kind !== KickstartStopKind.Ingest &&
+        (!pickerBlocked || index <= visibleIndex),
+      )
       .map((candidate) => candidate.key),
   );
-  if (hasWelcome && ending === null) reachable.add(welcomeStep.id);
+  if (hasWelcome && ending === null && !connecting) reachable.add(welcomeStep.id);
 
   const notices = (
     <>
@@ -174,7 +175,16 @@ export function KickstartFlow({ scope, title, trail, ariaLabel }: KickstartFlowP
   } else if (onWelcome) {
     body = <WelcomeStep />;
   } else if (offerHere) {
-    body = <ConnectOffer connect={session.connect} signIn={signIn} answer={api.answerConnect} />;
+    body = (
+      <ConnectOffer
+        connect={session.connect}
+        signIn={signIn}
+        answering={api.pending > 0}
+        answer={async (answer) => {
+          if (await api.answerConnect(answer) && following !== undefined) go(following.key);
+        }}
+      />
+    );
   } else {
     body = (
       <StopRenderer
@@ -183,6 +193,7 @@ export function KickstartFlow({ scope, title, trail, ariaLabel }: KickstartFlowP
         api={api}
         copy={copy}
         signIn={signIn}
+        waitingForDiscovery={waitingForDiscovery}
         answeredConnection={() => setCurrentKey((key) => key === stop.key ? next?.key ?? key : key)}
       />
     );
@@ -194,16 +205,22 @@ export function KickstartFlow({ scope, title, trail, ariaLabel }: KickstartFlowP
     : !onWelcome && onReview
       ? { label: 'save and import', onClick: () => void api.commit(), loading: api.committing, disabled: api.committing }
       : next !== undefined
-        ? { label: 'continue', onClick: () => go(next) }
+        ? {
+            label: 'continue',
+            disabled: pickerBlocked || signIn.waiting || (hasWelcome && api.pending > 0),
+            onClick: () => offerAvailable ? setOfferingAfter(stop.key) : go(next.key),
+          }
         : null;
 
-  const back = !settled || onWelcome
+  const back = !settled || onWelcome || connecting
     ? null
-    : previous !== undefined
-      ? () => go(previous)
-      : hasWelcome
-        ? () => setCurrentKey(welcomeStep.id)
-        : null;
+    : offerHere
+      ? () => setOfferingAfter(null)
+      : previous !== undefined
+        ? () => go(previous.key)
+        : hasWelcome
+          ? () => go(welcomeStep.id)
+          : null;
   return frame(
     <StepWizardFrame
       aria-label={ariaLabel}
@@ -212,10 +229,7 @@ export function KickstartFlow({ scope, title, trail, ariaLabel }: KickstartFlowP
       current={current}
       completed={completed}
       reachable={reachable}
-      onJump={(key) => {
-        if (key === welcomeStep.id) setCurrentKey(key);
-        else go(stopByKey(session, key));
-      }}
+      onJump={go}
       footStart={
         <Button variant="ghost" onClick={back ?? undefined} disabled={back === null}>
           back

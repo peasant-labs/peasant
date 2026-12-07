@@ -13,6 +13,7 @@ requiredNames:
   - continue-locally-works
   - start-skip-still-offers-boundary-connect-after-license
   - boundary-skip-suppresses-for-the-rest-of-the-session
+  - boundary-accept-opens-sharing
   - failed-login-re-offers
   - late-login-flips-visibility-without-losing-answers
 cases:
@@ -32,10 +33,14 @@ cases:
       # Nothing is recorded while the sign-in is open.
       - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-full", count: 0}
       - advance: 2100
-      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", subset: {revision: 1, values: {village-connect: accept}}}
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", subset: {revision: 1, connectAnswer: accept}}
       # The server hid the village stop and showed the sharing stop.
-      - expectText: [sharing]
+      - expectText: [publication preference]
       - expectNoText: [connect to peasant online now?]
+      - click: continue
+      - click: continue
+      - click: continue
+      - expectText: [default visibility, step 5 of 9]
 
   - name: continue-locally-works
     server:
@@ -56,19 +61,21 @@ cases:
     steps:
       - click: continue
       - click: "no"
-      # selection, publication, privacy, license: the offer follows the license.
-      - click: continue
+      # publication, privacy, license: the offer follows the license.
       - click: continue
       - click: continue
       - expectText: [content license]
       - expectNoText: [log in now to choose a default sharing visibility?]
       - click: continue
-      # The next visible stop is retention (sharing is hidden while disconnected):
-      # the server's offer is drawn there, before its fields.
+      # The offer stays at the license boundary until answered.
       - expectText: [log in now to choose a default sharing visibility?]
       - expectControl: {role: button, name: "yes"}
       - expectControl: {role: button, name: "no"}
       - expectNoText: [how long claude code keeps its transcripts]
+      - click: back
+      - expectText: [default license]
+      - expectNoText: [log in now to choose a default sharing visibility?]
+      - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-full", count: 1}
 
   - name: boundary-skip-suppresses-for-the-rest-of-the-session
     server:
@@ -80,7 +87,6 @@ cases:
       - click: continue
       # The start skip leaves the boundary offer due; the boundary skip ends it.
       - click: "no"
-      - click: continue
       - click: continue
       - click: continue
       - click: continue
@@ -106,7 +112,6 @@ cases:
       - click: continue
       - click: continue
       - click: continue
-      - click: continue
       - expectText: [log in now to choose a default sharing visibility?]
       - click: "yes"
       - expectText: [could not open the browser to sign in]
@@ -118,11 +123,12 @@ cases:
   - name: late-login-flips-visibility-without-losing-answers
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
-      "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 2, stale: false, view: {$model: second-tab-answer}}}
+      "PATCH /api/v1/kickstart/sessions/ses-full":
+        - {body: {revision: 1, stale: false, view: {$model: fresh}}}
+        - {body: {revision: 2, stale: false, view: {$model: second-tab-answer}}}
     steps:
       - click: continue
       - click: "no"
-      - click: continue
       - choose: plan to publish later
       - expectControl: {role: radio, name: plan to publish later, checked: true}
       - expectNoText: [sharing]
@@ -131,3 +137,24 @@ cases:
       - expectText: [sharing]
       - expectNoText: [peasant online]
       - expectControl: {role: radio, name: plan to publish later, checked: true}
+
+  - name: boundary-accept-opens-sharing
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: boundary-offer}}
+      "POST /api/v1/sync/login": {body: {status: pending}}
+      "GET /api/v1/sync/auth": {body: {authenticated: true, username: ada}}
+      "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 3, stale: false, view: {$model: connected}}}
+    steps:
+      - click: continue
+      - click: continue
+      - click: continue
+      - click: continue
+      - click: continue
+      - expectText: [log in now to choose a default sharing visibility?]
+      - click: "yes"
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", subset: {revision: 2, connectAnswer: accept}}
+      - expectText: [default visibility, step 5 of 9]
+      - click: continue
+      - expectText: [how long claude code keeps its transcripts]
+      - click: continue
+      - expectControl: {role: checkbox, name: add a CSV export}

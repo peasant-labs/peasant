@@ -197,7 +197,6 @@ cases:
     steps:
       - click: continue
       - click: continue
-      - click: continue
       - choose: plan to publish later
       - expectText: [this setup session timed out]
       - expectControl: {role: button, name: open a new setup}
@@ -245,7 +244,6 @@ cases:
     steps:
       - click: continue
       - click: continue
-      - click: continue
       - choose: plan to publish later
       - expectText:
           - is being saved, so this request was not applied
@@ -266,7 +264,6 @@ cases:
     steps:
       - click: continue
       - click: continue
-      - click: continue
       - choose: plan to publish later
       - expectText:
           - The answer for a hidden field was refused
@@ -284,7 +281,6 @@ cases:
           code: kickstart_preview_row_not_found
           error: "No row has the id \"x\" in the forest of setup session \"ses-full\". Nothing was changed."
     steps:
-      - click: continue
       - click: continue
       - click: continue
       - choose: plan to publish later

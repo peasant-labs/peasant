@@ -87,5 +87,5 @@ cases:
     # A scalar of a field the session serves reads as that field's option label.
     model: fresh
     field: publication-preference
-    value: keep-local
+    value: ""
     phrase: keep local, do not publish

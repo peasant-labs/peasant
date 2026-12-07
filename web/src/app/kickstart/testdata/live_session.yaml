@@ -23,6 +23,8 @@ requiredNames:
   - scan-error-offers-a-rescan
   - selection-change-rereads-the-forest
   - another-tabs-selection-rereads-the-forest
+  - late-discovery-offers-retention-before-the-picker
+  - picker-waits-for-selection-before-showing-new-branches
   - events-of-another-session-are-ignored
   - unknown-event-kind-is-refused-and-the-page-stays
 cases:
@@ -30,7 +32,6 @@ cases:
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
     steps:
-      - click: continue
       - click: continue
       - click: continue
       - expectControl: {role: radio, name: "keep local, do not publish", checked: true}
@@ -50,10 +51,9 @@ cases:
           revision: 2
           stale: true
           overwritten:
-            - {key: publication-preference, previous: keep-local, revision: 1}
+            - {key: publication-preference, previous: "", revision: 1}
           view: {$model: second-tab-answer}
     steps:
-      - click: continue
       - click: continue
       - click: continue
       - choose: plan to publish later
@@ -120,7 +120,6 @@ cases:
       - expectCalls: {route: "GET /api/v1/kickstart/sessions/ses-full", count: 1}
       - click: continue
       - click: continue
-      - click: continue
       - expectControl: {role: radio, name: plan to publish later, checked: true}
       - expectNoReload: true
 
@@ -132,10 +131,16 @@ cases:
       - expectCalls: {route: "GET /api/v1/kickstart/sessions/ses-full/tree", count: 1}
       - click: continue
       - click: continue
-      - expectText: [reading projects, no sessions found]
+      - click: continue
+      - click: continue
+      - click: continue
+      - click: continue
+      - expectText: [reading projects]
+      - expectNoText: [no sessions found]
       # The scan ends: the forest is read again, once, with no reload.
       - push: {kind: scan, sessionId: ses-full, revision: 3, scan: {state: done, done: 4, total: 4}}
       - expectCalls: {route: "GET /api/v1/kickstart/sessions/ses-full/tree", count: 2}
+      - push: {kind: session, model: discovered-claude}
       - expectText: [ledger, fix the ledger rounding, add a csv export]
       - expectNoReload: true
       # A repeat of the same event is not a second scan.
@@ -175,6 +180,10 @@ cases:
     steps:
       - click: continue
       - click: continue
+      - click: continue
+      - click: continue
+      - click: continue
+      - click: continue
       - expectText: [reading projects]
       - expectControl: {role: progressbar, name: scan progress, valueNow: 25}
       - push: {kind: scan, sessionId: ses-full, revision: 3, scan: {state: running, phase: reading sessions, done: 3, total: 4}}
@@ -189,6 +198,10 @@ cases:
     steps:
       - click: continue
       - click: continue
+      - click: continue
+      - click: continue
+      - click: continue
+      - click: continue
       - expectText: [the scan did not finish, the projects folder could not be read]
       - click: scan again
       - expectCalls: {route: "POST /api/v1/kickstart/sessions/ses-full/scan", count: 1}
@@ -200,6 +213,10 @@ cases:
       "GET /api/v1/kickstart/sessions/ses-full/tree": [{body: {$tree: forest}}, {body: {$tree: forest-two-selected}}]
       "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 2, stale: false, view: {$model: selected-two}}}
     steps:
+      - click: continue
+      - click: continue
+      - click: continue
+      - click: continue
       - click: continue
       - click: continue
       - expectCalls: {route: "GET /api/v1/kickstart/sessions/ses-full/tree", count: 1}
@@ -219,6 +236,10 @@ cases:
     steps:
       - click: continue
       - click: continue
+      - click: continue
+      - click: continue
+      - click: continue
+      - click: continue
       - expectControl: {role: checkbox, name: add a CSV export, checked: false}
       - push: {kind: answers, model: selected-two}
       - expectCalls: {route: "GET /api/v1/kickstart/sessions/ses-full/tree", count: 2}
@@ -226,6 +247,67 @@ cases:
       # An answer that leaves the selection where it was does not read the forest.
       - push: {kind: answers, model: selected-two-licensed}
       - expectCalls: {route: "GET /api/v1/kickstart/sessions/ses-full/tree", count: 2}
+
+  - name: late-discovery-offers-retention-before-the-picker
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: scanning-without-retention}}
+      "GET /api/v1/kickstart/sessions/ses-full/tree": [{body: {$tree: empty}}, {body: {$tree: forest}}]
+    steps:
+      - click: continue
+      - click: continue
+      - click: continue
+      - click: continue
+      - click: continue
+      - expectText: [reading projects]
+      - expectControl: {role: button, name: continue, disabled: true}
+      - expectControl: {role: checkbox, name: add a CSV export, present: false}
+      - expectNoText: [no sessions found]
+      - push: {kind: scan, sessionId: ses-full, revision: 3, scan: {state: done, done: 4, total: 4}}
+      - expectControl: {role: button, name: continue, disabled: true}
+      - expectControl: {role: checkbox, name: add a CSV export, present: false}
+      - push: {kind: session, model: discovered-claude}
+      - expectText: [how long claude code keeps its transcripts]
+      - click: continue
+      - expectControl: {role: checkbox, name: add a CSV export}
+      - click: back
+      - expectText: [how long claude code keeps its transcripts]
+      - expectNoCalls: "PATCH |POST /api/v1/kickstart/sessions/"
+
+  - name: picker-waits-for-selection-before-showing-new-branches
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
+      "GET /api/v1/kickstart/sessions/ses-full/tree": [{body: {$tree: forest}}, {body: {$tree: forest-two-selected}}]
+      "PATCH /api/v1/kickstart/sessions/ses-full":
+        - {held: true, body: {revision: 2, stale: false, view: {$model: narrowed}}}
+        - {body: {revision: 3, stale: false, view: {$model: narrowed-auto-ingest-on}}}
+    steps:
+      - click: continue
+      - click: continue
+      - click: continue
+      - click: continue
+      - click: continue
+      - click: continue
+      - check: add a CSV export
+      - expectControl: {role: button, name: continue, disabled: true}
+      - expectControl: {role: checkbox, name: auto-ingest new branches in fully-selected projects, present: false}
+      - click: continue
+      - expectControl: {role: checkbox, name: add a CSV export}
+      - release: "PATCH /api/v1/kickstart/sessions/ses-full"
+      - expectText: [step 7 of 9]
+      - expectControl: {role: heading, name: choose sessions to import}
+      - expectControl: {role: checkbox, name: auto-ingest new branches in fully-selected projects, checked: false}
+      - expectOrder: [choose sessions to import, auto-ingest new branches in fully-selected projects, add a CSV export]
+      - expectNoControlMatching: {role: button, pattern: auto-ingest new branches}
+      - check: auto-ingest new branches in fully-selected projects
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", subset: {revision: 2, values: {auto-ingest-new-branches: true}}}
+      - expectControl: {role: checkbox, name: auto-ingest new branches in fully-selected projects, checked: true}
+      - expectControl: {role: button, name: continue, disabled: false}
+      - click: continue
+      - expectControl: {role: button, name: save and import}
+      - expectControl: {role: checkbox, name: auto-ingest new branches in fully-selected projects, present: false}
+      - click: back
+      - expectControl: {role: checkbox, name: auto-ingest new branches in fully-selected projects, checked: true}
+      - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-full", count: 2}
 
   - name: events-of-another-session-are-ignored
     server:
