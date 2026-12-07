@@ -131,8 +131,11 @@ full-text index content:
     `workspace_uris`, `parent_conversation_id`, `agent_name`, `last_modified_time`) are allowed.
   - Reads of `title`, `preview`, `raw_summary`, `conversations_fts*` full-text tables, writes,
     DDL, attached databases, and unapproved pragmas are denied (`sqlite.AuthResultDeny` /
-    `SQLITE_DENY`). Titles continue to be unwrapped strictly from transcript conversation text
-    through `redact`.
+    `SQLITE_DENY`). Root session titles are unwrapped strictly from transcript `USER_INPUT`
+    conversation text (with `annotations/<id>.pbtxt` discovery fallback), while subagent session
+    titles come from `subagentDescriptor.role` in
+    `brain/<parent>/.system_generated/subagents/<child>.json`; both pass through `redact` title
+    sanitization.
 - `AntigravityCLIAdapter` skips opening `conversation_summaries.db` when the file is absent on
   `a.fs`, while `OpenReader` returns an error if called on a missing path and `OpenReader` /
   `Lookup` degrade gracefully when the `conversation_summaries` table is absent or omits optional
