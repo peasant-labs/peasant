@@ -6,6 +6,11 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.28.2] - 2026-12-07
+
+- unify GitHub issue form prefill, multi-capture flow, and text-only masking (#1317)
+- unify session name candidates and preserve read detail fields (#1318)
+
 ## [0.28.1] - 2026-12-01
 
 - serve subagent links on segment rows and load one lazy schema copy (#1300)
