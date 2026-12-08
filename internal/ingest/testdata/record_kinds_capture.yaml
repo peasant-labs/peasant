@@ -7,6 +7,7 @@ required_names:
   - opencode retains unmapped part kind
   - cursor retains unmapped block kind
   - pi retains unmapped entry kind
+  - antigravity-cli retains unmapped record kind
   - malformed known content after unknown still fails
 cases:
   - name: claude-code retains unmapped record kind
@@ -65,6 +66,15 @@ cases:
     want_payload: '{"type":"unmapped-entry-xyz","id":"x","parentId":null,"payload":{"number":9007199254740993}}'
     want_record_index: 1
     want_position: 1
+  - name: antigravity-cli retains unmapped record kind
+    harness: antigravity-cli
+    transcript: |
+      {"type":"unmapped-record-xyz","content":"hello"}
+    want_kind: unmapped-record-xyz
+    want_namespace: record
+    want_payload: '{"type":"unmapped-record-xyz","content":"hello"}'
+    want_record_index: 0
+    want_position: 0
   - name: malformed known content after unknown still fails
     harness: claude-code
     transcript: |

@@ -377,7 +377,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: harvest failed: session 6b2e... was not found, so nothing was recorded; searched store, claude-code; not enabled: codex, opencode, cursor, strike, pi; fix: check the id with `{peasant} sessions list`, or run `{peasant} harvest` once without --session, then retry'
+        - 'peasant: harvest failed: session 6b2e... was not found, so nothing was recorded; searched store, claude-code; not enabled: codex, opencode, cursor, strike, pi, antigravity-cli; fix: check the id with `{peasant} sessions list`, or run `{peasant} harvest` once without --session, then retry'
 
   - name: missing-session
     session: missing

@@ -158,6 +158,14 @@ type TranscriptMaterializer interface {
 	MaterializeTranscript(ctx context.Context, session DiscoveredSession) (MaterializedTranscript, error)
 }
 
+// TranscriptSourceFingerprintAppender allows a file-origin adapter whose
+// materialized capture depends on non-transcript native sidecars (such as
+// Antigravity CLI subagent descriptor JSON) to fold those sidecars into
+// MaterializedTranscript.SourceFingerprint.
+type TranscriptSourceFingerprintAppender interface {
+	AppendSourceFingerprint(ctx context.Context, session DiscoveredSession, base []byte) ([]byte, error)
+}
+
 // MaterializedTranscript is one captured source view used for metadata,
 // transcript persistence, and durable freshness evidence.
 type MaterializedTranscript struct {
@@ -369,6 +377,8 @@ type SourceConfig struct {
 type DiscoveredSession struct {
 	// openCodeRecognition is transient evidence from stored-session lookup.
 	openCodeRecognition *openCodeProjectionRecognition
+	// antigravitySubagentRole is transient sidecar evidence captured once before indexing.
+	antigravitySubagentRole *string
 	// ContentOmitted is carried from stored metadata when ingestion removed
 	// source records. A filtered artifact cannot certify a complete capture.
 	ContentOmitted bool
@@ -492,6 +502,9 @@ var DefaultAdapterRegistry = map[Harness]AdapterFactory{
 	},
 	HarnessStrike: func(fs FileSystem, git GitResolver, s salt.Salt) SourceAdapter {
 		return NewStrikeAdapter(fs, git, s)
+	},
+	HarnessAntigravityCLI: func(fs FileSystem, git GitResolver, s salt.Salt) SourceAdapter {
+		return NewAntigravityCLIAdapter(fs, git, s)
 	},
 }
 

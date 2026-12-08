@@ -31,8 +31,8 @@ compares its membership with the owners:
 <!-- harness-sets:begin -->
 known: claude-code, gemini-cli, codex, opencode, cursor, antigravity, strike, pi, grok-build, devin-desktop, cline, kiro, kiro-cli, kiro-crew, antigravity-cli, antigravity-ide
 declared: claude-code, gemini-cli, codex, opencode, cursor, strike, pi, antigravity-cli
-harvestable: claude-code, codex, opencode, cursor, strike, pi
-layout-only: grok-build, devin-desktop, cline, kiro, kiro-cli, kiro-crew, antigravity-cli, antigravity-ide
+harvestable: claude-code, codex, opencode, cursor, strike, pi, antigravity-cli
+layout-only: grok-build, devin-desktop, cline, kiro, kiro-cli, kiro-crew, antigravity-ide
 archived: gemini-cli, antigravity
 <!-- harness-sets:end -->
 
@@ -58,9 +58,10 @@ tracked in [peasant-labs/schema#232](https://github.com/peasant-labs/schema/issu
 
 The two Antigravity products are separate harness values because they ship and
 evolve separately, so a session keeps the product that produced it, even though
-the two applications share one conversation index. Each keeps its sessions under
-its own root, and each has a layout (see
-[`harness-layouts/antigravity.md`](harness-layouts/antigravity.md)) and no
+the two applications share one conversation index schema. `antigravity-cli`
+keeps its sessions under `~/.gemini/antigravity-cli` and has an adapter;
+`antigravity-ide` keeps its sessions under its own root, has a layout (see
+[`harness-layouts/antigravity.md`](harness-layouts/antigravity.md)), and has no
 adapter. The evidence and the decision are in
 [peasant-labs/polyrepo#77](https://github.com/peasant-labs/polyrepo/issues/77).
 
@@ -117,7 +118,7 @@ them.
 |---------|----------|
 | CLI `--source-harness` | Legacy `claude`/`gemini` → "renamed to X, rerun with X"; the `defaults.LegacyHarnessClaude`/`LegacyHarnessGemini` constants exist solely for this (`resolveHarnessFlag`, `cmd/peasant/cmd_harvest.go`). |
 | config YAML | Deprecated keys are **rejected with remediation, never silently mapped**: `sources.claude:` (→ `claude-code:`) and `selection.providers:` (→ `selection.harnesses:`). Implemented via `Deprecated*` capture fields + `validate()` in `internal/config/config.go`. |
-| CLI + adapters | Every known harness is recognized; `cursor` is ingested. Layout-only harnesses, including `antigravity-cli` and `antigravity-ide`, have no adapter; `gemini-cli` is declared and archived; `antigravity` is archived. See the [roster](#known-harnesses-declared-support-and-this-build). |
+| CLI + adapters | Every known harness is recognized; `antigravity-cli`, `claude-code`, `codex`, `cursor`, `opencode`, `pi`, and `strike` are ingested. Layout-only harnesses, including `antigravity-ide`, have no adapter; `gemini-cli` is declared and archived; `antigravity` is archived. See the [roster](#known-harnesses-declared-support-and-this-build). |
 
 ## OpenAPI enum exposure
 

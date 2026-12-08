@@ -4,8 +4,10 @@ requiredNames:
   - sessions-list-help-lists-cursor
   - sessions-list-help-lists-strike
   - sessions-list-help-lists-pi
+  - sessions-list-help-lists-antigravity-cli
   - sessions-list-help-omits-archived-gemini-cli
   - sessions-search-help-lists-cursor
   - sessions-search-help-lists-strike
   - sessions-search-help-lists-pi
+  - sessions-search-help-lists-antigravity-cli
   - sessions-search-help-omits-archived-gemini-cli

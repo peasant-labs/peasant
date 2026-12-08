@@ -132,6 +132,8 @@ func TestRecordKindsCaptureContract(t *testing.T) {
 				indexer = NewOpenCodeIndexer(fs)
 			case HarnessPi:
 				indexer = NewPiIndexer(fs)
+			case HarnessAntigravityCLI:
+				indexer = NewAntigravityCLIIndexer(fs)
 			default:
 				t.Fatalf("unsupported fixture harness %s", row.Harness)
 			}

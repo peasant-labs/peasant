@@ -40,6 +40,8 @@ requiredNames:
   - strike-over-limit-record-omitted
   - pi-large-record-indexed-whole
   - pi-over-limit-record-omitted
+  - antigravity-cli-large-record-indexed-whole
+  - antigravity-cli-over-limit-record-omitted
 
 harnesses:
   - name: claude-code
@@ -103,4 +105,14 @@ harnesses:
     # record's place on that path, so the records before and after the
     # omitted one are both projected and the placeholder is neither first
     # nor last. Omitting one record must cost one record on every harness.
+    projectionFollowsPhysicalOrder: true
+
+  - name: antigravity-cli
+    harness: antigravity-cli
+    leadingRecords:
+      - '{"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","step_index":0,"content":"first record"}'
+    largeRecord: '{"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","step_index":1,"content":"MARKPAD"}'
+    trailingRecords:
+      - '{"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","step_index":2,"content":"last record"}'
+    wantToolCallId: ""
     projectionFollowsPhysicalOrder: true

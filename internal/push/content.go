@@ -315,6 +315,15 @@ func redactEntriesWithInputCap(redactor redact.JSONRedactor, entries []schema.Se
 		}
 		entries[i].Extra = nil
 	}
+	for i := range entries {
+		if entries[i].Harness == schema.HarnessAntigravityCLI && entries[i].Extra != nil {
+			cleaned, stripErr := ingest.StripAntigravityCLIPrivateExtra(entries[i])
+			if stripErr != nil {
+				return nil, stripErr
+			}
+			entries[i].Extra = cleaned
+		}
+	}
 	if redactor == nil {
 		for i, extra := range protected {
 			entries[i].Extra = extra
