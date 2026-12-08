@@ -346,7 +346,7 @@ func setupInstallWorld(t *testing.T, fixture interruptedPairFixtures) installWor
 			w.native, w.nativeBytes, w.nativeClock = path, []byte(data), clock
 		}
 	}
-	config := fmt.Sprintf("version: 1\nsources:\n  claude-code:\n    enabled: true\n    paths: [%q]\n  opencode:\n    enabled: false\n  codex:\n    enabled: false\n  cursor:\n    enabled: false\n  strike:\n    enabled: false\n  pi:\n    enabled: false\noutput:\n  basePath: %q\nredaction:\n  level: standard\n", source, w.output)
+	config := fmt.Sprintf("version: 1\nsources:\n  claude-code:\n    enabled: true\n    paths: [%q]\n  opencode:\n    enabled: false\n  codex:\n    enabled: false\n  cursor:\n    enabled: false\n  strike:\n    enabled: false\n  pi:\n    enabled: false\n  antigravity-cli:\n    enabled: false\noutput:\n  basePath: %q\nredaction:\n  level: standard\n", source, w.output)
 	if err := os.WriteFile(w.config, []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}

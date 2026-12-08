@@ -259,7 +259,7 @@ func newCommitRefreshWorld(t *testing.T) *commitRefreshWorld {
 		t.Fatal(err)
 	}
 	config := "version: 1\nsources:\n  claude-code:\n    enabled: true\n    paths: [" + sourceRoot + "]\n" +
-		"  opencode: {enabled: false}\n  cursor: {enabled: false}\n  codex: {enabled: false}\n  strike: {enabled: false}\n  pi: {enabled: false}\n" +
+		"  opencode: {enabled: false}\n  cursor: {enabled: false}\n  codex: {enabled: false}\n  strike: {enabled: false}\n  pi: {enabled: false}\n  antigravity-cli: {enabled: false}\n" +
 		"output:\n  basePath: " + filepath.Join(w.root, "output") + "\n"
 	w.configPath = writeCfg(t, filepath.Join(w.root, "config"), "config.yaml", config)
 

@@ -45,7 +45,7 @@ env:
   #      the fail-closed assertion in this workflow turns that into a red gate.
   # Bump this ref and the schema module pin together; keep release-e2e.yml and
   # internal/e2e/testdata/workflows/e2e_contract.yaml in lockstep.
-  VILLAGE_REF: 378dd0280cf8b65e03809e7a843c52da9e39ab12
+  VILLAGE_REF: 964000eaa331907ab4833bfdeb0d6a89bb978d7c
 
 permissions:
   contents: read
