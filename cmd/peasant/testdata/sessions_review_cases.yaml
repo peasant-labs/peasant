@@ -32,11 +32,11 @@ bodies:
     - { role: user, text: "please fix the failing test in the parser" }
     - { role: assistant, text: "the parser now handles an empty line" }
   assignment:
-    - { role: user, text: "secret_key: FAKE-canary-value-not-real-0123456789-abcd" }
+    - { role: user, text: "signing_key: FAKE-canary-value-not-real-0123456789-abcd" }
   owner_mail:
     - { role: user, text: "mail andré@univ.example.edu about this" }
   long_output:
-    - { role: tool, padOutput: 300000, output: "secret_key: FAKE-canary-value-not-real-0123456789-abcd" }
+    - { role: tool, padOutput: 300000, output: "signing_key: FAKE-canary-value-not-real-0123456789-abcd" }
   git_go_output:
     - { role: assistant, toolCallId: call-1, toolInput: '{"command": "git log -2 --format=%H && go mod download -x"}' }
     - role: tool
@@ -50,10 +50,10 @@ bodies:
   bearer:
     - { role: tool, output: "Bearer FAKEcanaryNOTaTOKEN" }
   every_kind:
-    - { role: user, text: "secret_key: FAKE-canary-value-not-real-0123456789-abcd" }
+    - { role: user, text: "signing_key: FAKE-canary-value-not-real-0123456789-abcd" }
     - { role: assistant, toolCallId: call-1, toolInput: '{"file_path": "/srv/app/credentials.json"}' }
     - { role: tool, toolCallId: call-1, output: '{"private": "FAKE-canary-file-content-0123456789-efgh"}' }
-    - { role: tool, output: "ACCESS_KEY=FAKE-canary-env-access-0123456789-ijkl\nSECRET_KEY=FAKE-canary-env-secret-0123456789-mnop" }
+    - { role: tool, output: "SIGNING_KEY=FAKE-canary-env-access-0123456789-ijkl\nMASTER_KEY=FAKE-canary-env-secret-0123456789-mnop" }
     - { role: user, text: "mail andré@univ.example.edu about this" }
     - { role: user, text: "https://docs.google.com/document/d/FAKE-canary-document-id/edit?usp=sharing" }
     - { role: tool, output: "Bearer FAKEcanaryNOTaTOKEN" }

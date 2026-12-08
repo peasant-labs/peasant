@@ -55,6 +55,9 @@ requiredNames:
   - content-model-thinking-level-v1
   - content-model-tool-namespace-v1
   - redaction-rules-3-1-1
+  - redaction-rules-3-1-2
+  - redaction-rules-3-2-0
+  - redaction-rules-3-2-1
   - store-schema-81
   - store-schema-82
   - store-schema-83
