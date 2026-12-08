@@ -15,3 +15,4 @@ requiredNames:
   - strict-rejects-content-omitted
   - unknown-record-retained-and-partial
   - over-limit-omitted-tolerant-refused-strict
+  - prefix-holds-back-incomplete-running-tool-result

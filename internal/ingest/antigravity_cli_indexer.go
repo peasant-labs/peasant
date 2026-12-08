@@ -119,10 +119,21 @@ func (i *AntigravityCLIIndexer) IndexTranscript(ctx context.Context, session Dis
 
 // IndexTranscriptBytes parses raw transcript bytes with tolerant preview parsing.
 func (i *AntigravityCLIIndexer) IndexTranscriptBytes(ctx context.Context, session DiscoveredSession, data []byte) ([]schema.SessionEntry, error) {
+	return i.indexTranscriptBytes(ctx, session, data, false)
+}
+
+// IndexTranscriptPrefixBytes parses a strict prefix of raw transcript bytes,
+// holding back trailing unfinished RUNNING tool results that later records may
+// settle.
+func (i *AntigravityCLIIndexer) IndexTranscriptPrefixBytes(ctx context.Context, session DiscoveredSession, data []byte) ([]schema.SessionEntry, error) {
+	return i.indexTranscriptBytes(ctx, session, data, true)
+}
+
+func (i *AntigravityCLIIndexer) indexTranscriptBytes(ctx context.Context, session DiscoveredSession, data []byte, prefixMode bool) ([]schema.SessionEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	entries, _, err := i.parse(ctx, session, data, i.fullContent, nil, false)
+	entries, _, err := i.parse(ctx, session, data, i.fullContent, nil, false, prefixMode)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +159,7 @@ func (i *AntigravityCLIIndexer) IndexTranscriptResult(ctx context.Context, sessi
 // IndexTranscriptBytesResult verifies raw transcript bytes before certifying a V1 result.
 func (i *AntigravityCLIIndexer) IndexTranscriptBytesResult(ctx context.Context, session DiscoveredSession, data []byte) (indexformat.Result, error) {
 	completion := &indexCompletion{ctx: ctx, session: session}
-	entries, _, err := i.parse(ctx, session, data, i.fullContent, completion, false)
+	entries, _, err := i.parse(ctx, session, data, i.fullContent, completion, false, false)
 	return completion.result(entries, err)
 }
 
@@ -164,11 +175,22 @@ func (i *AntigravityCLIIndexer) IndexTranscriptForCapture(ctx context.Context, s
 // IndexTranscriptBytesForCapture performs authoritative full-content indexing
 // with retained-unknown extraction on raw bytes.
 func (i *AntigravityCLIIndexer) IndexTranscriptBytesForCapture(ctx context.Context, session DiscoveredSession, data []byte) (TranscriptCaptureResult, error) {
+	return i.indexTranscriptBytesForCapture(ctx, session, data, false)
+}
+
+// IndexTranscriptPrefixBytesForCapture performs authoritative full-content
+// indexing on a strict prefix of raw transcript bytes without finalizing
+// trailing unfinished RUNNING tool results.
+func (i *AntigravityCLIIndexer) IndexTranscriptPrefixBytesForCapture(ctx context.Context, session DiscoveredSession, data []byte) (TranscriptCaptureResult, error) {
+	return i.indexTranscriptBytesForCapture(ctx, session, data, true)
+}
+
+func (i *AntigravityCLIIndexer) indexTranscriptBytesForCapture(ctx context.Context, session DiscoveredSession, data []byte, prefixMode bool) (TranscriptCaptureResult, error) {
 	if session.ContentOmitted {
 		return TranscriptCaptureResult{}, captureFailure(session, 0, fmt.Errorf("the stored transcript omits source records that ingest left out before writing it, so a strict capture cannot certify it as the source's own"))
 	}
 	completion := &indexCompletion{ctx: ctx, session: session}
-	entries, ignored, err := i.parse(ctx, session, data, true, completion, true)
+	entries, ignored, err := i.parse(ctx, session, data, true, completion, true, prefixMode)
 	if err != nil {
 		return TranscriptCaptureResult{}, err
 	}
@@ -247,6 +269,7 @@ func (i *AntigravityCLIIndexer) parse(
 	fullContent bool,
 	completion *indexCompletion,
 	captureMode bool,
+	prefixMode bool,
 ) ([]schema.SessionEntry, []IgnoredSourceRecord, error) {
 	data = trimLeadingUTF8BOM(data)
 	limit := productionJSONLRecordLimit(i.maxRecordBytes)
@@ -373,7 +396,9 @@ func (i *AntigravityCLIIndexer) parse(
 			return nil, nil, failStrict(scanner.Line(), err)
 		}
 	}
-	assembly.flushActiveBatch()
+	if !prefixMode {
+		assembly.flushActiveBatch()
+	}
 	var subagentRole string
 	if session.antigravitySubagentRole != nil {
 		subagentRole = *session.antigravitySubagentRole

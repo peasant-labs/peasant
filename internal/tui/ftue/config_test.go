@@ -3,6 +3,7 @@ package ftue
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -442,5 +443,63 @@ func TestConfigHomeResolvesFromTheEnvironmentDefault(t *testing.T) {
 	}
 	if got := defaults.ResolveConfigFilePathWith("").String(); got != want {
 		t.Fatalf("ResolveConfigFilePathWith(\"\") = %q, want the environment default %q", got, want)
+	}
+}
+
+func TestConfigSave_AntigravityCLIEnablementAndHarvestableSet(t *testing.T) {
+	t.Parallel()
+
+	harvestable := ingest.HarvestableHarnesses()
+	if !slices.Contains(harvestable, defaults.HarnessAntigravityCLI) {
+		t.Fatalf("HarvestableHarnesses() = %v, want %s present", harvestable, defaults.HarnessAntigravityCLI)
+	}
+	if slices.Contains(harvestable, defaults.HarnessAntigravityIDE) {
+		t.Fatalf("HarvestableHarnesses() = %v, must exclude layout-only %s", harvestable, defaults.HarnessAntigravityIDE)
+	}
+
+	steps := []struct {
+		name        string
+		sources     []string
+		wantEnabled bool
+	}{
+		{
+			name:        "enabled",
+			sources:     providerSources(defaults.HarnessClaudeCode, defaults.HarnessAntigravityCLI),
+			wantEnabled: true,
+		},
+		{
+			name:        "disabled",
+			sources:     providerSources(defaults.HarnessClaudeCode),
+			wantEnabled: false,
+		},
+	}
+
+	cfgPath := defaults.ResolveConfigFilePathWith(t.TempDir()).String()
+	loaded := config.BaseConfig()
+	for _, step := range steps {
+		cfg := &Config{
+			DaemonMode:    "opt-in",
+			ImportMethod:  string(config.PushMethodBySource),
+			ImportSources: step.sources,
+		}
+		if err := cfg.SaveTo(cfgPath, loaded); err != nil {
+			t.Fatalf("%s SaveTo() error: %v", step.name, err)
+		}
+		data, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatalf("%s ReadFile() error: %v", step.name, err)
+		}
+		parsed, err := config.Parse(data)
+		if err != nil {
+			t.Fatalf("%s config.Parse() error: %v", step.name, err)
+		}
+		if parsed.Sources.AntigravityCLI.Enabled != step.wantEnabled {
+			t.Errorf("%s Sources.AntigravityCLI.Enabled = %v, want %v", step.name, parsed.Sources.AntigravityCLI.Enabled, step.wantEnabled)
+		}
+		wantPaths := []string{defaults.DefaultAntigravityCLIPath.String()}
+		if !slices.Equal(parsed.Sources.AntigravityCLI.Paths, wantPaths) {
+			t.Errorf("%s Sources.AntigravityCLI.Paths = %v, want %v", step.name, parsed.Sources.AntigravityCLI.Paths, wantPaths)
+		}
+		loaded = parsed
 	}
 }

@@ -4,6 +4,7 @@ requiredNames:
   - discovering-names-the-harness-in-lowercase
   - resolving-names-the-harness-in-lowercase
   - a-harness-without-a-space-in-its-name
+  - antigravity-cli-names-the-harness-in-lowercase
 cases:
   - name: discovering-names-the-harness-in-lowercase
     harness: claude-code
@@ -19,3 +20,8 @@ cases:
     harness: opencode
     discovering: "discovering opencode sessions..."
     resolving: "resolving opencode project info..."
+
+  - name: antigravity-cli-names-the-harness-in-lowercase
+    harness: antigravity-cli
+    discovering: "discovering antigravity cli sessions..."
+    resolving: "resolving antigravity cli project info..."
