@@ -113,6 +113,19 @@ settings:
       - ~/.pi/agent/sessions
     editable: true
     inPeasantConfig: false
+  - key: sources.antigravity-cli.enabled
+    kind: boolean
+    value: null
+    effective: true
+    editable: true
+    inPeasantConfig: false
+  - key: sources.antigravity-cli.paths
+    kind: string_list
+    value: null
+    effective:
+      - ~/.gemini/antigravity-cli
+    editable: true
+    inPeasantConfig: false
   - key: sources.claude.enabled
     kind: boolean
     value: null
