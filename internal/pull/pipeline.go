@@ -450,7 +450,7 @@ func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts P
 		BlobContractVersion:        meta.ContractVersion,
 		PullEnvelopeVersion:        envelope,
 		PulledAt:                   now,
-		AnnotationIdentityRevision: cloneRevision(meta.AnnotationIdentityRevision),
+		AnnotationIdentityRevision: cloneAnnotationIdentityRevision(meta.AnnotationIdentityRevision),
 		Annotations:                manifestAnnotations(annotations),
 	}
 

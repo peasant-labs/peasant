@@ -24,7 +24,13 @@ func publicPersonColumns(person schema.VillagePublicOwner) (id, username string)
 // reader returned before it stores or re-encodes the metadata.
 func readerMeta(meta *schema.PullTranscriptInfo) *schema.PullTranscriptInfo {
 	out := *meta
-	out.AnnotationIdentityRevision = cloneRevision(meta.AnnotationIdentityRevision)
+	out.AnnotationIdentityRevision = cloneAnnotationIdentityRevision(meta.AnnotationIdentityRevision)
+	if out.AnnotationIdentityRevision != nil && *out.AnnotationIdentityRevision < 0 {
+		// The schema defines a negative revision as invalid; the stored form
+		// of an unknown revision is omission, so a negative listed value is
+		// normalized to absent at this storage boundary.
+		out.AnnotationIdentityRevision = nil
+	}
 	out.Owner = village.PublicOwnerForReader(meta.Owner)
 	if !out.Owner.IsProfile() {
 		// The repository identifies an anonymous owner; the village withholds
@@ -107,9 +113,10 @@ func storedAuthorsChanged(manifest PullManifest, fresh []ManifestAnnotation) boo
 	return false
 }
 
-// cloneRevision returns a copy of a revision pointer's value, or nil for nil,
-// so a stored manifest never aliases a caller's listed revision.
-func cloneRevision(revision *int64) *int64 {
+// cloneAnnotationIdentityRevision returns a copy of a revision pointer's
+// value, or nil for nil, so the copy never aliases the source meta's revision
+// pointer (mutating or retaining one cannot mutate the other).
+func cloneAnnotationIdentityRevision(revision *int64) *int64 {
 	if revision == nil {
 		return nil
 	}
