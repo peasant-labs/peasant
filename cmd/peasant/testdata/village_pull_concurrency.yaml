@@ -32,10 +32,10 @@ cases:
   - name: parallel progress reaches total on a terminal
 measurementModes:
   - name: serial
-    specification: explicit
+    omitFlag: false
     concurrency: 1
   - name: default omitted
-    specification: omitted
+    omitFlag: true
   - name: maximum
-    specification: explicit
+    omitFlag: false
     concurrency: 8

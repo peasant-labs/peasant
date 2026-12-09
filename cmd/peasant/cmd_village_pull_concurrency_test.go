@@ -36,9 +36,9 @@ type villagePullConcurrencyFixture struct {
 }
 
 type villagePullMeasurementMode struct {
-	Name          string `yaml:"name"`
-	Specification string `yaml:"specification"`
-	Concurrency   *int   `yaml:"concurrency"`
+	Name        string `yaml:"name"`
+	OmitFlag    bool   `yaml:"omitFlag"`
+	Concurrency *int   `yaml:"concurrency"`
 }
 
 func loadVillagePullConcurrencyFixture(t *testing.T) villagePullConcurrencyFixture {
@@ -566,20 +566,17 @@ func TestVillagePullConcurrencyMeasurement(t *testing.T) {
 	for _, mode := range fixture.MeasurementModes {
 		var effective int
 		var flagArgs []string
-		switch mode.Specification {
-		case "explicit":
+		if mode.OmitFlag {
+			if mode.Concurrency != nil {
+				t.Fatalf("measurement mode %q: omitted flag with a concurrency value", mode.Name)
+			}
+			effective = pull.DefaultPullConcurrency
+		} else {
 			if mode.Concurrency == nil {
-				t.Fatalf("measurement mode %q: explicit specification without a concurrency value", mode.Name)
+				t.Fatalf("measurement mode %q: explicit flag without a concurrency value", mode.Name)
 			}
 			effective = *mode.Concurrency
 			flagArgs = []string{"--concurrency", strconv.Itoa(effective)}
-		case "omitted":
-			if mode.Concurrency != nil {
-				t.Fatalf("measurement mode %q: omitted specification with a concurrency value", mode.Name)
-			}
-			effective = pull.DefaultPullConcurrency
-		default:
-			t.Fatalf("measurement mode %q: unknown specification %q", mode.Name, mode.Specification)
 		}
 
 		dir := t.TempDir()
@@ -601,8 +598,8 @@ func TestVillagePullConcurrencyMeasurement(t *testing.T) {
 			requests += server.ContentCalls(id)
 		}
 		peak := server.PullContentInFlightPeak()
-		t.Logf("mode=%s specification=%s concurrency=%d wall=%s content-requests=%d peak-in-flight=%d corpus=%d latency=%s",
-			mode.Name, mode.Specification, effective, wall.Round(time.Millisecond), requests, peak, corpus, latency)
+		t.Logf("mode=%s omitted-flag=%t concurrency=%d wall=%s content-requests=%d peak-in-flight=%d corpus=%d latency=%s",
+			mode.Name, mode.OmitFlag, effective, wall.Round(time.Millisecond), requests, peak, corpus, latency)
 		if requests != corpus {
 			t.Errorf("%s: %d content requests for a %d-transcript corpus, want one read per transcript at any parallelism",
 				mode.Name, requests, corpus)
