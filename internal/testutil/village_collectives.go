@@ -434,7 +434,8 @@ func (v *CollectiveVillage) ContentCalls(transcript schema.TranscriptID) int {
 
 // SetPullContentLatency delays every content GET answer by d, modelling a
 // slow village. A test that measures scheduling against this latency names
-// it as simulated subject latency, not as a wait for a condition.
+// it as simulated subject latency, not as a wait for a condition. The hold
+// gate takes precedence when both are set.
 func (v *CollectiveVillage) SetPullContentLatency(d time.Duration) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -478,15 +479,6 @@ func (v *CollectiveVillage) PullContentInFlightPeak() int {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return v.pullContentPeak
-}
-
-// ResetPullContentStats zeroes the in-flight counters, so a measurement that
-// runs the same double under several schedules reads each peak separately.
-func (v *CollectiveVillage) ResetPullContentStats() {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.pullContentInFlight = 0
-	v.pullContentPeak = 0
 }
 
 // Share records a share event of the transcript in the collective, as its
