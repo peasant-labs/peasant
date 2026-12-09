@@ -13,7 +13,11 @@
 # state on its group and scope, and drops that state when a refresh brings a
 # new scope. Each page must answer with the page asked for, and a pass may not
 # read past the last page the seeded library fills. `scopesPerRead` is the
-# number of scopes the last pass collects.
+# number of scopes every pass hands back, in its items and its nextItems. It
+# must equal `scopeCacheMax`, so each case sits exactly at the cache bound: one
+# scope issued for a unit a read did not return evicts a scope the client still
+# holds. At least one case reads every page more than once, so the reuse check
+# and the last-page bound always run.
 #
 # The cap is small so a case stays fast. The production cap is larger, and the
 # rule under test does not depend on its size: a list read issues scopes only

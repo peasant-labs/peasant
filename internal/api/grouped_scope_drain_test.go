@@ -53,6 +53,15 @@ func TestGroupedScopesSurviveReadingEveryPage(t *testing.T) {
 	if err := testutil.DecodeNamedFixtureYAML(groupedScopeDrainYAML, &fixture); err != nil {
 		t.Fatalf("decode %s: %v", groupedScopeDrainFixturePath, err)
 	}
+	readsEveryPageTwice := false
+	for _, tc := range fixture.Cases {
+		if tc.PagesRead == 0 && tc.Passes >= 2 {
+			readsEveryPageTwice = true
+		}
+	}
+	if !readsEveryPageTwice {
+		t.Fatalf("%s has no case that reads every page more than once, so the reuse check and the last-page bound never run", groupedScopeDrainFixturePath)
+	}
 	for _, tc := range fixture.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
 			perPage, err := schema.NewPageSize(tc.PerPage)
@@ -66,6 +75,13 @@ func TestGroupedScopesSurviveReadingEveryPage(t *testing.T) {
 				tc.ScopesPerRead > 0
 			if !caseIsShaped {
 				t.Fatalf("case %s needs more owners than one page, a positive cache cap, pass count and scope count, and a non-negative page count", tc.Name)
+			}
+			// A read that hands back exactly as many scopes as the cache holds
+			// leaves no spare entry, so one scope issued for a unit the read
+			// did not return evicts a scope the client still holds, and its
+			// expansion below fails.
+			if tc.ScopeCacheMax != tc.ScopesPerRead {
+				t.Fatalf("case %s caps the cache at %d but each read hands back %d scopes; they must be equal so the case sits exactly at the cache bound", tc.Name, tc.ScopeCacheMax, tc.ScopesPerRead)
 			}
 			lastPage := (tc.Owners + int(perPage) - 1) / int(perPage)
 
@@ -131,7 +147,7 @@ func TestGroupedScopesSurviveReadingEveryPage(t *testing.T) {
 					}
 				}
 				if len(held) != tc.ScopesPerRead {
-					t.Fatalf("pass %d collected %d scopes, want %d", pass, len(held), tc.ScopesPerRead)
+					t.Fatalf("pass %d handed back %d scopes, want %d", pass, len(held), tc.ScopesPerRead)
 				}
 			}
 
