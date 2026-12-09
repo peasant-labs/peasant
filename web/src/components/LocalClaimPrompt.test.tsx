@@ -8,10 +8,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrictMode } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { HttpMethod } from '@peasant-labs/schema/local-api';
 import { LocalClaimPrompt, LOCAL_CLAIM_DECLINE_LABEL, LOCAL_CLAIM_PRIMARY_LABEL, LOCAL_CLAIM_PROMPT_TESTID } from './LocalClaimPrompt';
 import { LOCAL_OWNER_CLAIM_PATH, LOCAL_OWNER_DECLINE_PATH, LOCAL_OWNER_STATUS_PATH } from '@/lib/api/localOwner';
+import { LOCAL_HEALTH_ROUTE } from '@/hooks/useLocalAppHealth';
+import { WebSocketProvider } from '@/contexts/WebSocketContext';
+import { MockWebSocket } from '@/test/mockWebSocket';
 import { claimResultFor, dueLocalOwnerStatus, notApplicableLocalOwnerStatus, settledLocalOwnerStatus } from '@/test/fixtures/localOwner';
 
 type Route = (body: unknown) => { status: number; body: unknown };
@@ -23,19 +26,38 @@ function serve(method: string, path: string, route: Route) {
   routes.set(`${method} ${path}`, route);
 }
 
-/** Mounts the prompt inside StrictMode, as the app shell renders it. */
+/**
+ * Mounts the prompt inside StrictMode, as the app shell renders it — inside
+ * the real connection provider, whose socket is answered so the prompt's
+ * offline gate (the offline notice owns the stopped-app story) stands down.
+ */
 function mountPrompt() {
-  render(<StrictMode><LocalClaimPrompt /></StrictMode>);
+  render(
+    <StrictMode>
+      <WebSocketProvider>
+        <LocalClaimPrompt />
+      </WebSocketProvider>
+    </StrictMode>,
+  );
+  const socket = MockWebSocket.latest();
+  act(() => socket.onopen?.(new Event('open')));
 }
+
+let originalWebSocket: typeof globalThis.WebSocket;
 
 beforeEach(() => {
   routes = new Map();
   calls = [];
+  originalWebSocket = globalThis.WebSocket;
+  // @ts-expect-error — a scripted stand-in for the browser WebSocket.
+  globalThis.WebSocket = MockWebSocket;
+  MockWebSocket.reset();
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = new URL(String(input));
-    const method = init?.method ?? 'GET';
+    const method = init?.method ?? HttpMethod.Get;
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, path: url.pathname, body });
+    if (url.pathname === LOCAL_HEALTH_ROUTE) return { ok: true, status: 200, json: async () => ({ status: 'ok' }) };
     const route = routes.get(`${method} ${url.pathname}`);
     const answer = route ? route(body) : { status: 404, body: { error: `no route ${method} ${url.pathname}` } };
     return {
@@ -49,11 +71,12 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  globalThis.WebSocket = originalWebSocket;
 });
 
 describe('LocalClaimPrompt', () => {
   it('shows the two controls while the prompt is due, with the unclaimed counts', async () => {
-    serve('GET', LOCAL_OWNER_STATUS_PATH, () => ({ status: 200, body: dueLocalOwnerStatus({ total: 2, unclaimed: 2 }, { total: 1, unclaimed: 1 }) }));
+    serve(HttpMethod.Get, LOCAL_OWNER_STATUS_PATH, () => ({ status: 200, body: dueLocalOwnerStatus({ total: 2, unclaimed: 2 }, { total: 1, unclaimed: 1 }) }));
     mountPrompt();
 
     const card = await screen.findByTestId(LOCAL_CLAIM_PROMPT_TESTID);
@@ -65,8 +88,8 @@ describe('LocalClaimPrompt', () => {
   });
 
   it('claims only the unclaimed artifacts and disappears once completed', async () => {
-    serve('GET', LOCAL_OWNER_STATUS_PATH, () => ({ status: 200, body: dueLocalOwnerStatus() }));
-    serve('POST', LOCAL_OWNER_CLAIM_PATH, () => ({ status: 200, body: claimResultFor(settledLocalOwnerStatus('completed', { total: 3, unclaimed: 0 }, { total: 1, unclaimed: 0 })) }));
+    serve(HttpMethod.Get, LOCAL_OWNER_STATUS_PATH, () => ({ status: 200, body: dueLocalOwnerStatus() }));
+    serve(HttpMethod.Post, LOCAL_OWNER_CLAIM_PATH, () => ({ status: 200, body: claimResultFor(settledLocalOwnerStatus('completed', { total: 3, unclaimed: 0 }, { total: 1, unclaimed: 0 })) }));
     mountPrompt();
 
     fireEvent.click(await screen.findByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL }));
@@ -77,8 +100,8 @@ describe('LocalClaimPrompt', () => {
   });
 
   it('declines without claiming, and the prompt never renders again for the scope', async () => {
-    serve('GET', LOCAL_OWNER_STATUS_PATH, () => ({ status: 200, body: dueLocalOwnerStatus() }));
-    serve('POST', LOCAL_OWNER_DECLINE_PATH, () => ({ status: 200, body: settledLocalOwnerStatus('declined') }));
+    serve(HttpMethod.Get, LOCAL_OWNER_STATUS_PATH, () => ({ status: 200, body: dueLocalOwnerStatus() }));
+    serve(HttpMethod.Post, LOCAL_OWNER_DECLINE_PATH, () => ({ status: 200, body: settledLocalOwnerStatus('declined') }));
     mountPrompt();
 
     fireEvent.click(await screen.findByRole('button', { name: LOCAL_CLAIM_DECLINE_LABEL }));
@@ -99,7 +122,7 @@ describe('LocalClaimPrompt', () => {
       settledLocalOwnerStatus('declined'),
     ]) {
       cleanup();
-      serve('GET', LOCAL_OWNER_STATUS_PATH, () => ({ status: 200, body: settled }));
+      serve(HttpMethod.Get, LOCAL_OWNER_STATUS_PATH, () => ({ status: 200, body: settled }));
       mountPrompt();
       await waitFor(() => expect(fetch).toHaveBeenCalled());
       expect(screen.queryByTestId(LOCAL_CLAIM_PROMPT_TESTID)).not.toBeInTheDocument();
@@ -108,21 +131,21 @@ describe('LocalClaimPrompt', () => {
   });
 
   it('stays silent when signed out, and while the status is unreadable', async () => {
-    serve('GET', LOCAL_OWNER_STATUS_PATH, () => ({ status: 200, body: notApplicableLocalOwnerStatus() }));
+    serve(HttpMethod.Get, LOCAL_OWNER_STATUS_PATH, () => ({ status: 200, body: notApplicableLocalOwnerStatus() }));
     mountPrompt();
     await waitFor(() => expect(fetch).toHaveBeenCalled());
     expect(screen.queryByTestId(LOCAL_CLAIM_PROMPT_TESTID)).not.toBeInTheDocument();
     cleanup();
 
-    serve('GET', LOCAL_OWNER_STATUS_PATH, () => ({ status: 500, body: { error: 'the store is broken' } }));
+    serve(HttpMethod.Get, LOCAL_OWNER_STATUS_PATH, () => ({ status: 500, body: { error: 'the store is broken' } }));
     mountPrompt();
     await waitFor(() => expect(fetch).toHaveBeenCalled());
     expect(screen.queryByTestId(LOCAL_CLAIM_PROMPT_TESTID)).not.toBeInTheDocument();
   });
 
   it('states a refused decision instead of inventing one', async () => {
-    serve('GET', LOCAL_OWNER_STATUS_PATH, () => ({ status: 200, body: dueLocalOwnerStatus() }));
-    serve('POST', LOCAL_OWNER_CLAIM_PATH, () => ({ status: 500, body: { error: 'the store refused the claim' } }));
+    serve(HttpMethod.Get, LOCAL_OWNER_STATUS_PATH, () => ({ status: 200, body: dueLocalOwnerStatus() }));
+    serve(HttpMethod.Post, LOCAL_OWNER_CLAIM_PATH, () => ({ status: 500, body: { error: 'the store refused the claim' } }));
     mountPrompt();
 
     fireEvent.click(await screen.findByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL }));

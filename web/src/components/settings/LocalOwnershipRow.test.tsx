@@ -7,7 +7,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrictMode } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { LocalOwnerStatus } from '@peasant-labs/schema';
+import { HttpMethod } from '@peasant-labs/schema/local-api';
+import { type LocalOwnerStatus } from '@peasant-labs/schema';
 import { LocalOwnershipRow, LOCAL_CLAIM_ALL_LABEL, LOCAL_OWNERSHIP_LABEL, LOCAL_OWNERSHIP_SIGN_IN_HINT } from './LocalOwnershipRow';
 import { LOCAL_CLAIM_DECLINE_LABEL, LOCAL_CLAIM_PRIMARY_LABEL } from '@/components/LocalClaimPrompt';
 import { LOCAL_OWNER_CLAIM_PATH, LOCAL_OWNER_DECLINE_PATH } from '@/lib/api/localOwner';
@@ -35,19 +36,19 @@ function serve(method: string, path: string, route: Route) {
   routes.set(`${method} ${path}`, route);
 }
 
-function mountRow(onChanged: () => void | Promise<void> = () => {}) {
-  render(<StrictMode><LocalOwnershipRow status={current} onChanged={onChanged} /></StrictMode>);
+function mountRow(onChanged: () => void | Promise<void> = () => {}, readError?: string | null, onRetry?: () => void) {
+  render(<StrictMode><LocalOwnershipRow status={current} readError={readError} onRetry={onRetry} onChanged={onChanged} /></StrictMode>);
 }
 
 /** The status the parent page currently holds; a decision replaces it. */
-let current: LocalOwnerStatus;
+let current: LocalOwnerStatus | null;
 
 beforeEach(() => {
   routes = new Map();
   calls = [];
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = new URL(String(input));
-    const method = init?.method ?? 'GET';
+    const method = init?.method ?? HttpMethod.Get;
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, path: url.pathname, body });
     const route = routes.get(`${method} ${url.pathname}`);
@@ -81,7 +82,7 @@ describe('LocalOwnershipRow', () => {
   it('claims the unclaimed artifacts and reports the completed prompt', async () => {
     current = due();
     const done = settled('completed');
-    serve('POST', LOCAL_OWNER_CLAIM_PATH, () => {
+    serve(HttpMethod.Post, LOCAL_OWNER_CLAIM_PATH, () => {
       current = done;
       return { status: 200, body: { status: done, claimed: 3, alreadyClaimed: 0, claimId: 'clm_fixture' } };
     });
@@ -90,7 +91,7 @@ describe('LocalOwnershipRow', () => {
 
     fireEvent.click(screen.getByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL }));
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
-    expect(calls).toEqual([{ method: 'POST', path: LOCAL_OWNER_CLAIM_PATH, body: { all: false } }]);
+    expect(calls).toEqual([{ method: HttpMethod.Post, path: LOCAL_OWNER_CLAIM_PATH, body: { all: false } }]);
   });
 
   it('keeps the claim and decline controls after the prompt was declined or completed', async () => {
@@ -109,20 +110,20 @@ describe('LocalOwnershipRow', () => {
   it('records not now from a settled row without writing a claim entry', async () => {
     current = settled('declined');
     const again = settled('declined');
-    serve('POST', LOCAL_OWNER_DECLINE_PATH, () => {
+    serve(HttpMethod.Post, LOCAL_OWNER_DECLINE_PATH, () => {
       current = again;
       return { status: 200, body: again };
     });
     mountRow();
 
     fireEvent.click(screen.getByRole('button', { name: LOCAL_CLAIM_DECLINE_LABEL }));
-    await waitFor(() => expect(calls).toEqual([{ method: 'POST', path: LOCAL_OWNER_DECLINE_PATH, body: undefined }]));
+    await waitFor(() => expect(calls).toEqual([{ method: HttpMethod.Post, path: LOCAL_OWNER_DECLINE_PATH, body: undefined }]));
   });
 
   it('claims everything only on the labelled control, never as the primary action', async () => {
     current = due();
     const done = settled('completed', { total: 3, unclaimed: 0 }, { total: 1, unclaimed: 0 });
-    serve('POST', LOCAL_OWNER_CLAIM_PATH, (body) => {
+    serve(HttpMethod.Post, LOCAL_OWNER_CLAIM_PATH, (body) => {
       expect((body as { all: boolean }).all).toBe(true);
       current = done;
       return { status: 200, body: { status: done, claimed: 2, alreadyClaimed: 2, claimId: 'clm_fixture' } };
@@ -130,20 +131,20 @@ describe('LocalOwnershipRow', () => {
     mountRow();
 
     fireEvent.click(screen.getByRole('button', { name: LOCAL_CLAIM_ALL_LABEL }));
-    await waitFor(() => expect(calls).toEqual([{ method: 'POST', path: LOCAL_OWNER_CLAIM_PATH, body: { all: true } }]));
+    await waitFor(() => expect(calls).toEqual([{ method: HttpMethod.Post, path: LOCAL_OWNER_CLAIM_PATH, body: { all: true } }]));
   });
 
   it('declines without writing a claim entry', async () => {
     current = due();
     const declined = settled('declined');
-    serve('POST', LOCAL_OWNER_DECLINE_PATH, () => {
+    serve(HttpMethod.Post, LOCAL_OWNER_DECLINE_PATH, () => {
       current = declined;
       return { status: 200, body: declined };
     });
     mountRow();
 
     fireEvent.click(screen.getByRole('button', { name: LOCAL_CLAIM_DECLINE_LABEL }));
-    await waitFor(() => expect(calls).toEqual([{ method: 'POST', path: LOCAL_OWNER_DECLINE_PATH, body: undefined }]));
+    await waitFor(() => expect(calls).toEqual([{ method: HttpMethod.Post, path: LOCAL_OWNER_DECLINE_PATH, body: undefined }]));
   });
 
   it('sends a signed-out reader to the sign-in row instead of the claim routes', () => {
@@ -156,10 +157,34 @@ describe('LocalOwnershipRow', () => {
 
   it('states a refused claim instead of pretending it was recorded', async () => {
     current = due();
-    serve('POST', LOCAL_OWNER_CLAIM_PATH, () => ({ status: 500, body: { error: 'the store refused the claim' } }));
+    serve(HttpMethod.Post, LOCAL_OWNER_CLAIM_PATH, () => ({ status: 500, body: { error: 'the store refused the claim' } }));
     mountRow();
 
     fireEvent.click(screen.getByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL }));
     expect(await screen.findByRole('alert')).toHaveTextContent('the store refused the claim');
+  });
+
+  it('shows the read error as an alert with a retry, and the retry re-reads', () => {
+    // The parent page holds the read state: the row reports the refusal and
+    // hands the retry to the same read the page drives.
+    current = null;
+    const onRetry = vi.fn();
+    mountRow(() => {}, 'the local-owner status was refused (HTTP 500)', onRetry);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('the local-owner status was refused (HTTP 500)');
+    expect(screen.getByText('the local ownership could not be read.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'retry' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('says what a declined prompt means, with the controls still offered', () => {
+    current = settled('declined');
+    mountRow();
+
+    expect(screen.getByText(/you said not now; the claim stays available here for later\./)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: LOCAL_CLAIM_ALL_LABEL })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: LOCAL_CLAIM_DECLINE_LABEL })).toBeInTheDocument();
   });
 });

@@ -5,6 +5,7 @@ import { LocalOwnerPromptState, type LocalOwnerStatus } from '@peasant-labs/sche
 import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { Button, FeedbackPanel } from '@/lib/ft-ui';
 import { claimLocalArtifacts, declineLocalOwnerPrompt } from '@/lib/api/localOwner';
+import { useLocalAppHealth } from '@/hooks/useLocalAppHealth';
 import { useLocalOwnerStatus } from '@/hooks/useLocalOwnerStatus';
 
 /** The primary action's copy, shared by the prompt and the settings row: it
@@ -37,11 +38,17 @@ type Pending = (typeof Pending)[keyof typeof Pending];
  * and writes its measured height to --app-notice-height while it shows (the
  * mechanism the local offline notice uses), so the shell's full-height pages
  * budget for it and the app stays within its viewport. On a phone the card
- * would alone eat half the viewport, so it scrolls within a capped share of
- * it (its actions pin to its edge) and the budget under it stays usable.
+ * presents compactly and the budget under it stays usable. It stands down
+ * while the local app is unreachable: the offline notice owns the stopped-app
+ * story (PageNotices), so the two notices never stack and the published
+ * height always has one measuring owner.
  */
 export function LocalClaimPrompt() {
   const { status: readStatus } = useLocalOwnerStatus();
+  // The offline notice owns the stopped-app story: while the local app is
+  // unreachable the prompt stands down, so the two page notices never show at
+  // once and --app-notice-height keeps one measuring owner.
+  const { offline } = useLocalAppHealth();
   // The decision's own answer, until the next read confirms it from the server.
   const [settled, setSettled] = useState<LocalOwnerStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -53,11 +60,11 @@ export function LocalClaimPrompt() {
   }, []);
 
   const status = settled ?? readStatus;
-  const due = status !== null && status.prompt.state === LocalOwnerPromptState.Due;
+  const due = !offline && status !== null && status.prompt.state === LocalOwnerPromptState.Due;
 
   // Publish the card's height for the full-height pages under it, exactly as
   // LocalOfflineNotice does. The two notices never show at once: the offline
-  // notice needs the app stopped, the prompt needs its status read.
+  // notice needs the app stopped, and the prompt stands down while it is.
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!due) return;

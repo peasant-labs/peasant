@@ -258,7 +258,7 @@ func (h *localOwnerHandler) handleClaimLocalOwner(w http.ResponseWriter, r *http
 	// A successful explicit claim completes the prompt for this local owner
 	// plus account scope and replaces an earlier decline, with the same state
 	// write `peasant user claim` performs (Round 3, Decision 3).
-	if err := h.recordDecision(base, creds.UserID, claimpromptChoice(request.All), nowMs); err != nil {
+	if err := h.recordDecision(r.Context(), base, creds.UserID, claimpromptChoice(request.All), nowMs); err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "claim local artifacts: record the completed prompt: "+err.Error()+"; the claim entries and pointers stand; retry the claim or run `peasant user claim` to rewrite the decision", "local_owner_claim_decision_failed")
 		return
 	}
@@ -304,7 +304,7 @@ func (h *localOwnerHandler) handleDeclineLocalOwnerPrompt(w http.ResponseWriter,
 		writeAPIError(w, http.StatusInternalServerError, "decline the local ownership prompt: normalize the saved Village URL: "+err.Error()+"; the decision was not recorded", "local_owner_decline_failed")
 		return
 	}
-	if err := h.recordDecision(base, creds.UserID, claimprompt.NotNow, h.nowMs()); err != nil {
+	if err := h.recordDecision(r.Context(), base, creds.UserID, claimprompt.NotNow, h.nowMs()); err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "decline the local ownership prompt: "+err.Error()+"; the decision was not recorded; fix state-directory access and retry", "local_owner_decline_failed")
 		return
 	}
@@ -317,9 +317,10 @@ func (h *localOwnerHandler) handleDeclineLocalOwnerPrompt(w http.ResponseWriter,
 }
 
 // recordDecision writes one prompt decision into the shared claim-prompt state
-// file for this local owner plus account scope.
-func (h *localOwnerHandler) recordDecision(villageURL, userID string, choice claimprompt.Choice, nowMs int64) error {
-	owner, err := h.store.LocalOwner(context.Background())
+// file for this local owner plus account scope. It runs on the request's
+// context, so an abandoned request stops paying for the decision write.
+func (h *localOwnerHandler) recordDecision(ctx context.Context, villageURL, userID string, choice claimprompt.Choice, nowMs int64) error {
+	owner, err := h.store.LocalOwner(ctx)
 	if err != nil {
 		return err
 	}

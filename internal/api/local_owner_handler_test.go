@@ -163,10 +163,12 @@ func (ts *localOwnerTestServer) claim(t *testing.T, all bool) (int, *schema.Loca
 	return code, &result, raw
 }
 
-// decline posts the decline request and decodes the status answer.
+// decline posts the decline request the way production does — bodyless, since
+// the route declares no body (web/src/lib/api/localOwner.ts posts none) — and
+// decodes the status answer.
 func (ts *localOwnerTestServer) decline(t *testing.T) (int, *schema.LocalOwnerStatus, []byte) {
 	t.Helper()
-	code, raw := ts.post(t, localOwnerDeclinePath, "{}")
+	code, raw := ts.post(t, localOwnerDeclinePath, "")
 	if code != http.StatusOK {
 		return code, nil, raw
 	}
@@ -286,9 +288,37 @@ func TestLocalOwnerDeclineRecordsNotNowAndCompletesNothing(t *testing.T) {
 
 func TestLocalOwnerDeclineSignedOutIsUnauthorized(t *testing.T) {
 	ts := startLocalOwnerServer(t, nil, t.TempDir())
-	code, raw := ts.post(t, localOwnerDeclinePath, "{}")
+	code, raw := ts.post(t, localOwnerDeclinePath, "")
 	if code != http.StatusUnauthorized {
 		t.Fatalf("POST decline signed out: status %d, want 401 (%s)", code, errorOf(t, raw))
+	}
+}
+
+// A second decline is idempotent state-wise: the decision stays "not now", no
+// claim entry appears, and the answer still satisfies the contract.
+func TestLocalOwnerDeclineTwiceIsIdempotent(t *testing.T) {
+	ts := startLocalOwnerServer(t, localOwnerFixtureCredentials(), t.TempDir())
+	ts.seedSession(t, "sess-decline-twice-1")
+
+	code, status, raw := ts.decline(t)
+	if code != http.StatusOK {
+		t.Fatalf("first POST decline: status %d (%s), want 200", code, errorOf(t, raw))
+	}
+	if status.Prompt.State != schema.LocalOwnerPromptStateDeclined {
+		t.Fatalf("prompt after first decline = %+v, want declined", status.Prompt)
+	}
+	code, twice, raw := ts.decline(t)
+	if code != http.StatusOK {
+		t.Fatalf("second POST decline: status %d (%s), want 200", code, errorOf(t, raw))
+	}
+	if twice.Prompt.State != schema.LocalOwnerPromptStateDeclined {
+		t.Fatalf("prompt after second decline = %+v, want declined", twice.Prompt)
+	}
+	if twice.TotalClaims != 0 {
+		t.Fatalf("total claims after two declines = %d, want 0: a decline is never a claim", twice.TotalClaims)
+	}
+	if twice.Ownership.Sessions.Unclaimed != 1 {
+		t.Fatalf("session counts after two declines = %+v, want the session still unclaimed", twice.Ownership.Sessions)
 	}
 }
 
@@ -298,7 +328,7 @@ func TestLocalOwnerClaimClaimsUnclaimedAndCompletesPrompt(t *testing.T) {
 	ts.seedSession(t, "sess-claim-2")
 
 	// An earlier decline is replaced by the claim, per Round 3 Decision 3.
-	if code, raw := ts.post(t, localOwnerDeclinePath, "{}"); code != http.StatusOK {
+	if code, raw := ts.post(t, localOwnerDeclinePath, ""); code != http.StatusOK {
 		t.Fatalf("POST decline: status %d (%s)", code, errorOf(t, raw))
 	}
 
@@ -426,8 +456,53 @@ func TestLocalOwnerOlderClaimPage(t *testing.T) {
 	}
 }
 
-func TestLocalOwnerClaimPromptStateSharedWithCLIStateFile(t *testing.T) {
-	// One decision file serves both surfaces: a decision the CLI recorded
+// A claim log longer than one page — the store pages owner claims at
+// store.OwnerClaimsPageSize (100) entries — walks to its older entries
+// through nextBefore at HTTP level: the first read answers a full page with a
+// cursor, and the cursor's page carries the rest with no further cursor.
+func TestLocalOwnerClaimLogPagesPastOneHundredEntries(t *testing.T) {
+	ts := startLocalOwnerServer(t, localOwnerFixtureCredentials(), t.TempDir())
+	// An explicit claim always appends an entry, even with nothing to move, so
+	// 101 bodyless claims build a 101-entry log with no seeded artifacts.
+	for i := 0; i < 101; i++ {
+		if code, _, raw := ts.claim(t, false); code != http.StatusOK {
+			t.Fatalf("claim %d: status %d (%s)", i+1, code, errorOf(t, raw))
+		}
+	}
+
+	code, status := ts.get(t, "")
+	if code != http.StatusOK {
+		t.Fatalf("GET first page: status %d", code)
+	}
+	if status.TotalClaims != 101 {
+		t.Fatalf("total claims = %d, want all 101 entries counted across pages", status.TotalClaims)
+	}
+	if len(status.Claims) != store.OwnerClaimsPageSize || status.NextBefore == nil {
+		t.Fatalf("first page = %d entries, cursor %v; want a full page and a cursor", len(status.Claims), status.NextBefore)
+	}
+	code, older := ts.get(t, *status.NextBefore)
+	if code != http.StatusOK {
+		t.Fatalf("GET cursor page: status %d", code)
+	}
+	if len(older.Claims) != 101-store.OwnerClaimsPageSize || older.NextBefore != nil {
+		t.Fatalf("cursor page = %d entries, cursor %v; want the remaining entry and no cursor", len(older.Claims), older.NextBefore)
+	}
+	if older.TotalClaims != 101 {
+		t.Fatalf("cursor page total claims = %d, want 101", older.TotalClaims)
+	}
+	// No entry appears on both pages.
+	seen := make(map[string]bool, len(status.Claims))
+	for _, claim := range status.Claims {
+		seen[claim.ID] = true
+	}
+	for _, claim := range older.Claims {
+		if seen[claim.ID] {
+			t.Fatalf("claim %s appears on both pages", claim.ID)
+		}
+	}
+}
+
+func TestLocalOwnerClaimPromptStateSharedWithCLIStateFile(t *testing.T) { // One decision file serves both surfaces: a decision the CLI recorded
 	// suppresses the web prompt, and the web reads the same state root the
 	// server was started with.
 	stateHome := t.TempDir()
@@ -521,7 +596,7 @@ func TestLocalOwnerCorruptCredentialRefusesWithServerError(t *testing.T) {
 	if code != http.StatusInternalServerError {
 		t.Fatalf("POST claim with a corrupt credential: status %d (%s), want 500", code, errorOf(t, raw))
 	}
-	code, raw = ts.post(t, localOwnerDeclinePath, "{}")
+	code, raw = ts.post(t, localOwnerDeclinePath, "")
 	if code != http.StatusInternalServerError {
 		t.Fatalf("POST decline with a corrupt credential: status %d (%s), want 500", code, errorOf(t, raw))
 	}

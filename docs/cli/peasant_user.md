@@ -11,8 +11,8 @@ A claim assigns local sessions and annotations to the signed-in peasant online
 account. Claims append a new entry; they never rewrite earlier entries. Pulled
 transcripts and pulled annotations are foreign and are never claimed.
 
-The web dashboard offers the same decision: a one-time claim prompt with an
-"assign all of this to me" action and a "not now" decline, and a claim control
+The web dashboard offers the same decision: a one-time claim prompt with a
+"claim what's unclaimed" action and a "not now" decline, and a claim control
 in settings that stays available after the prompt was declined or completed.
 A claim or decline recorded on one surface — this command, the sign-in prompt,
 or the web — settles the prompt for this local owner and account on all of

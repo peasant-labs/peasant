@@ -38,9 +38,11 @@
    claim prompt) fairtrade's own leaf — the per-category tabpanel that holds
    the pager — would be squeezed to a sliver its scroll can never make usable
    (measured at 12px on a 390x844 screen with the claim prompt due: every
-   pager click died to an intercepting ancestor). So the leaf keeps a usable
-   floor and the view scrolls inside the frame instead — the same
-   scroll-inside-the-bounded-frame mechanism the rest of the page already
-   uses. On a wide screen the view fits and neither rule does anything. */
-.vobs-history > .tabpanel { min-height: 12rem; }
-.vobs > .tabpanel:has(.vobs-history) { overflow-y: auto; }
+   pager click died to an intercepting ancestor). So on a narrow screen the
+   leaf keeps a usable floor and the view scrolls inside the frame instead —
+   the same scroll-inside-the-bounded-frame mechanism the rest of the page
+   already uses. Wide screens never match the query, where the view fits. */
+@media (width < 48rem) {
+  .vobs-history > .tabpanel { min-height: 12rem; }
+  .vobs > .tabpanel:has(.vobs-history) { overflow-y: auto; }
+}

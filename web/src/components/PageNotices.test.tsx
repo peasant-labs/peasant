@@ -62,9 +62,16 @@ function mountShell() {
   act(() => socket.onopen?.(new Event('open')));
 }
 
+let rectSpy: ReturnType<typeof vi.spyOn> | null = null;
+
 describe('PageNotices with the claim prompt due', () => {
+  afterEach(() => {
+    rectSpy?.mockRestore();
+    rectSpy = null;
+  });
+
   it('renders the prompt inside the shell notice area and budgets its height', async () => {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ height: 96 } as DOMRect);
+    rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ height: 96 } as DOMRect);
     mountShell();
 
     const card = await screen.findByTestId(LOCAL_CLAIM_PROMPT_TESTID);
