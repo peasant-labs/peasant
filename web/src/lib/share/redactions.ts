@@ -145,7 +145,7 @@ export async function fetchRedactionScan(
   }
   if (!resp.ok) {
     const body = await resp.text().catch(() => '');
-    throw new RedactionScanError(refusedScanFailure(resp.status, body));
+    throw new RedactionScanError(refusedScanFailure(body));
   }
   const parsed = zSyncRedactionsResponse.safeParse(await resp.json());
   if (!parsed.success) throw new Error('redaction scan returned a malformed response while reading GET /api/v1/sync/redactions; sharing remains blocked. Update the local scan producer and re-scan.');

@@ -422,7 +422,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
         : needsReindex
           ? { line: failure.line, detail: failure.message, action: { label: 're-index this session', onSelect: rescan } }
           // A line that already says the whole reason has no details behind it.
-          : { line: failure.line, detail: failure.line.includes(failure.message) ? undefined : failure.message };
+          : { line: failure.line, detail: failure.lineSaysAll ? undefined : failure.message };
   const scanProp = healing
     ? undefined
     : failureShown != null
@@ -666,7 +666,9 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       scan={scanProp}
       checking={checking}
       primaryLabel={checkingStep !== null && checkingStep !== 'reading' ? 'scanning…' : undefined}
-      onRescan={rescan}
+      // A failure no scan can change, such as a session over the size
+      // limit, offers no re-scan.
+      onRescan={failure == null || failure.code.retryable ? rescan : undefined}
       changes={mode === 'update' ? { summary: comparison.comparable ? changesSummary(comparison.newTurns) : comparison.reason } : undefined}
       access={access}
       onRemove={(id) => setDraft((current) => removeFromDraft(current ?? NO_ACCESS_CHANGE, id, readers))}

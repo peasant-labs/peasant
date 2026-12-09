@@ -28,41 +28,65 @@ function oneLine(message: string): string | null {
   return /[.!?]$/.test(reason) ? reason : `${reason}.`;
 }
 
-/** How a member words its line from the failure's message. */
-type LineOf = (message: string) => string;
+/** A member's line, and whether it already says the whole reason, so nothing waits behind details. */
+interface Worded {
+  readonly line: string;
+  readonly saysAll: boolean;
+}
+
+/** How a member words its line from the failure's message, which is '' when the failure came with no words. */
+type LineOf = (message: string) => Worded;
 
 /** The line of a scan that failed for a reason no other member names: the server's own words when they can stand there. */
-const failedLine: LineOf = (message) => `the scan failed. ${oneLine(message) ?? 'details say why.'}`;
+const failedLine: LineOf = (message) => {
+  if (message === '') return { line: 'the scan failed. re-scan to try again.', saysAll: true };
+  const reason = oneLine(message);
+  return reason === null
+    ? { line: 'the scan failed. details say why.', saysAll: false }
+    : { line: `the scan failed. ${reason}`, saysAll: true };
+};
 
-/** A line that says the same whatever the message; the message stays in details. */
-const fixedLine = (line: string): LineOf => () => line;
+/** A line that says the same whatever the message; a message waits behind details. */
+const fixedLine = (line: string): LineOf => (message) => ({ line, saysAll: message === '' });
 
-/** Only the server knows the session's size and the limit, so its message is the line. */
-const tooLargeLine: LineOf = (message) => oneLine(message) ?? 'this session is too big to publish. nothing left this computer.';
+/** Only the server knows the session's size and the limit, so its message is the line when it can stand there. */
+const tooLargeLine: LineOf = (message) => {
+  const reason = oneLine(message);
+  return reason === null
+    ? { line: 'this session is too big to publish. nothing left this computer.', saysAll: message === '' }
+    : { line: reason, saysAll: true };
+};
 
-const timedOutLine: LineOf = (message) => `${message}. nothing left this computer. re-scan to try again.`;
+/** The browser's own failures say the whole reason and how to retry. */
+const timedOutLine: LineOf = (message) => ({ line: `${message}. nothing left this computer. re-scan to try again.`, saysAll: true });
 
-const unreachableLine: LineOf = (message) => `${message}. re-scan to try again.`;
+const unreachableLine: LineOf = (message) => ({ line: `${message}. re-scan to try again.`, saysAll: true });
 
+/**
+ * Each member carries how it words its line, and whether scanning the same
+ * session again can change the answer: the popup offers re-scan only then.
+ */
 export const ScanFailureCode = Object.freeze({
-  /** The session is over the publication size limit; no re-index makes it smaller. */
-  TooLargeToPublish: closed('too_large_to_publish', 'too big to publish', { line: tooLargeLine }),
+  /** The session is over the publication size limit; no re-index or re-scan makes it smaller. */
+  TooLargeToPublish: closed('too_large_to_publish', 'too big to publish', { line: tooLargeLine, retryable: false }),
   /** The stored index is one the publication reader refuses; re-indexing this session rewrites it. */
   NeedsReindex: closed('session_needs_reindex', 'needs a re-index', {
     line: fixedLine('this session needs a quick re-index on this computer before it can be published.'),
+    retryable: true,
   }),
-  /** The session never reached a model, and no re-index can add one. */
+  /** The session has not reached a model yet; no re-index can add one, but the session can still grow. */
   NoModelReply: closed('no_model_reply', 'never reached a model', {
     line: fixedLine('this session never reached a model, so there is nothing to publish.'),
+    retryable: true,
   }),
   /** The server could not prepare the review for another reason; its message names it. */
-  ScanFailed: closed('scan_failed', 'scan failed', { line: failedLine }),
+  ScanFailed: closed('scan_failed', 'scan failed', { line: failedLine, retryable: true }),
   /** The browser stopped waiting: the scan ran past its limit. */
-  TimedOut: closed('scan_timed_out', 'ran past its limit', { line: timedOutLine }),
+  TimedOut: closed('scan_timed_out', 'ran past its limit', { line: timedOutLine, retryable: true }),
   /** The peasant app on this computer stopped answering during the scan. */
-  Unreachable: closed('app_unreachable', 'app stopped answering', { line: unreachableLine }),
+  Unreachable: closed('app_unreachable', 'app stopped answering', { line: unreachableLine, retryable: true }),
   /** Anything else: an unknown server code, or a scan answer this app refused. */
-  Other: closed('other', 'other', { line: failedLine }),
+  Other: closed('other', 'other', { line: failedLine, retryable: true }),
 } as const);
 
 export type ScanFailureCode = (typeof ScanFailureCode)[keyof typeof ScanFailureCode];
@@ -104,14 +128,16 @@ export interface ScanFailure {
   readonly code: ScanFailureCode;
   /** The one line the popup's failure box shows. */
   readonly line: string;
-  /** The whole reason without the transport wrapper, for the details view. */
+  /** The whole reason, never the transport wrapper: the failure's own words, or the line when it came with none. */
   readonly message: string;
-  /** The text as it arrived. */
-  readonly detail: string;
+  /** Whether the line already says the whole reason, so nothing waits behind details. */
+  readonly lineSaysAll: boolean;
 }
 
-function scanFailure(code: ScanFailureCode, message: string, detail: string): ScanFailure {
-  return Object.freeze({ code, line: code.line(message), message, detail });
+/** A failure of code with these words ('' for none), worded once by its member. */
+function scanFailure(code: ScanFailureCode, words: string): ScanFailure {
+  const { line, saysAll } = code.line(words);
+  return Object.freeze({ code, line, message: words === '' ? line : words, lineSaysAll: saysAll });
 }
 
 /** A string member of the server's `{ error, code }` envelope, when the body is one. */
@@ -121,39 +147,41 @@ function envelopeField(envelope: unknown, key: 'error' | 'code'): string | undef
   return typeof value === 'string' ? value : undefined;
 }
 
-/** A scan the server refused: its status and body, parsed once into a member and its words. */
-export function refusedScanFailure(status: number, body: string): ScanFailure {
-  let envelope: unknown = null;
+/**
+ * A scan the server refused, from the body of its answer, parsed once into a
+ * member and the server's words. A JSON answer's words are its error field and
+ * nothing else, so the envelope never becomes the reason; any other body is
+ * the words itself.
+ */
+export function refusedScanFailure(body: string): ScanFailure {
+  let envelope: unknown;
   try {
     envelope = JSON.parse(body);
   } catch {
-    // not JSON: the message is the body itself
+    return scanFailure(ScanFailureCode.Other, body.trim());
   }
-  const message = envelopeField(envelope, 'error')?.trim() || body.trim() || 're-scan to try again.';
-  return scanFailure(parseScanFailureCode(envelopeField(envelope, 'code')), message, `redaction scan failed (${status}): ${body}`);
+  return scanFailure(parseScanFailureCode(envelopeField(envelope, 'code')), envelopeField(envelope, 'error')?.trim() ?? '');
 }
 
 /** A scan the browser stopped waiting for. */
 export function timedOutScanFailure(limitMs: number): ScanFailure {
-  const message = `the scan ran past its ${Math.round(limitMs / 60_000)}-minute limit and was stopped`;
-  return scanFailure(ScanFailureCode.TimedOut, message, message);
+  return scanFailure(ScanFailureCode.TimedOut, `the scan ran past its ${Math.round(limitMs / 60_000)}-minute limit and was stopped`);
 }
 
 /** A scan whose request the peasant app on this computer stopped answering. */
 export function unreachableScanFailure(): ScanFailure {
-  const message = 'the peasant app on this computer stopped answering during the scan';
-  return scanFailure(ScanFailureCode.Unreachable, message, message);
+  return scanFailure(ScanFailureCode.Unreachable, 'the peasant app on this computer stopped answering during the scan');
 }
 
 /** A failure this app raised itself, such as a scan answer it refused; its message keeps the what, why and fix. */
 export function otherScanFailure(message: string): ScanFailure {
-  return scanFailure(ScanFailureCode.Other, message.trim() || 're-scan to try again.', message);
+  return scanFailure(ScanFailureCode.Other, message.trim());
 }
 
 /** A scan that did not finish, carrying why as a parsed failure. */
 export class RedactionScanError extends Error {
   constructor(readonly failure: ScanFailure) {
-    super(failure.detail);
+    super(failure.message);
     this.name = 'RedactionScanError';
   }
 }

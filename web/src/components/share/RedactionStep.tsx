@@ -124,8 +124,11 @@ export function RedactionStep({
     reviewMatches(session.id, sessionRedactions.get(session.id) ?? []).map((match) => ({ ...match, kept: kept.has(match.id) })),
   ));
   const { matches } = adaptation;
-  // The wizard keeps a failed scan's text as it arrived.
-  const reviewError = scanError?.detail ?? adaptation.error;
+  // The wizard words a failed scan with the popup's line. It has no details
+  // view, so a line that does not say the whole reason keeps it beside it.
+  const reviewError = scanError == null
+    ? adaptation.error
+    : scanError.lineSaysAll ? scanError.line : `${scanError.line} ${scanError.message}`;
 
   const isScanning = phase === 'scanning';
   const isReady = phase === 'ready';

@@ -42,6 +42,7 @@ if (!readyScanSummary) throw new Error('ready-to-publish must pin the scan occur
 /** The server's scan refusals, from the fixture its handler test reads. */
 const SERVER_REFUSALS_PATH = '../internal/api/testdata/sync_redactions_refusals.yaml';
 const serverRefusals = parseDocument(readFileSync(resolve(process.cwd(), SERVER_REFUSALS_PATH), 'utf8')).toJS() as {
+  neverInALine: string[];
   cases: { name: string; status: number; code: string; message?: string; messageContains?: string; line?: string }[];
 };
 function serverRefusal(name: string) {
@@ -49,7 +50,7 @@ function serverRefusal(name: string) {
   if (!found) throw new Error(`${SERVER_REFUSALS_PATH} has no case ${name}`);
   return found;
 }
-/** Scan cases whose popup shows a failure line: none of them may show the transport or the old wording. */
+/** Scan cases whose popup shows a failure line: none of them may show what the server fixture's neverInALine names. */
 const FAILED_SCANS: readonly string[] = ['failure', 'too-large', ...STALLED_SCANS];
 
 const PROJECT_HASH = 'b'.repeat(64) as ProjectHash;
@@ -195,9 +196,11 @@ describe('mounted category review boundary', () => {
 });
 
 describe('stale local index', () => {
-  // The server refuses stored evidence the publication reader cannot trust,
-  // with the code the popup's re-index action answers.
-  const stale = serverRefusal('corrupt-stored-evidence');
+  // The server refuses a session whose stored index a re-index can repair,
+  // with the code the popup's re-index action answers. Its message carries
+  // none of the words the popup once matched, so only the code can offer the
+  // re-index.
+  const stale = serverRefusal('missing-model-evidence');
   const envelope = {
     error: `load publication input from peasant.db before publication: ${stale.messageContains}; nothing uploaded; run peasant ingest and retry`,
     code: stale.code,
@@ -429,13 +432,20 @@ type World = ReturnType<typeof createPublishWorld>;
 
 /**
  * Make the popup give up on a scan after a moment instead of after its real
- * limit. Only the scan's own timer is shortened; the request, its abort and
- * the failure line run as they do in the app. afterEach restores the timer.
+ * limit. The scan's timer is found by its delay, so the returned count says
+ * how many timers were shortened: a test expects one per scan, which fails if
+ * another timer of the same length is ever armed beside it. The request, its
+ * abort and the failure line run as they do in the app. afterEach restores
+ * the timer.
  */
-function shortenScanLimit() {
+function shortenScanLimit(): { shortened: number } {
   const realSetTimeout = globalThis.setTimeout;
-  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: TimerHandler, delay?: number, ...rest: unknown[]) =>
-    realSetTimeout(handler, delay === SCAN_LIMIT_MS ? 150 : delay, ...rest)) as typeof setTimeout);
+  const count = { shortened: 0 };
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: TimerHandler, delay?: number, ...rest: unknown[]) => {
+    if (delay === SCAN_LIMIT_MS) count.shortened += 1;
+    return realSetTimeout(handler, delay === SCAN_LIMIT_MS ? 150 : delay, ...rest);
+  }) as typeof setTimeout);
+  return count;
 }
 
 interface WorldOptions {
@@ -579,7 +589,7 @@ describe.each(fixture.cases)('publish state $name on /projects/[name]/[id]', (en
   it('mounts the bar and the popup the case expects', async () => {
     const world = createPublishWorld(fixture, entry, { sessionId: SESSION_ID, turns: detail.turns ?? [] });
     const fetchMock = installWorld(world);
-    if (STALLED_SCANS.includes(entry.scan)) shortenScanLimit();
+    const scanLimit = STALLED_SCANS.includes(entry.scan) ? shortenScanLimit() : null;
     const user = userEvent.setup();
     if (entry.steps.includes('arrive')) search = 'publish=open';
     render(<Page />);
@@ -632,13 +642,16 @@ describe.each(fixture.cases)('publish state $name on /projects/[name]/[id]', (en
         expect(primary?.disabled === true || primary?.getAttribute('aria-disabled') === 'true').toBe(!popup.primary.enabled);
       }
     }, WAIT);
+    for (const name of popup.noButtons ?? []) expect(within(dialog()).queryByRole('button', { name }), name).toBeNull();
     if (FAILED_SCANS.includes(entry.scan)) {
-      expect(dialog().textContent).not.toMatch(/redaction scan failed \(|\{"error"|"code"|publish is off/);
+      const shown = dialog().textContent?.toLowerCase() ?? '';
+      expect(serverRefusals.neverInALine.filter((fragment) => shown.includes(fragment.toLowerCase()))).toEqual([]);
     }
     if (STALLED_SCANS.includes(entry.scan)) {
       // The popup gave up: it dropped the request, so the server stops the scan.
       const scanCall = fetchMock.mock.calls.find(([input]) => String(input).includes('/sync/redactions'));
       expect(scanCall?.[1]?.signal?.aborted).toBe(true);
+      expect(scanLimit?.shortened).toBe(1);
     }
     const pushBody = expectedPushBody(fixture, entry, SESSION_ID);
     if (pushBody === null) expect(world.pushRequests).toEqual([]);
@@ -733,7 +746,7 @@ describe('the app-level scan cache under the transcript page', () => {
   it('drops the request of every scan it gives up on, so the server stops each one', async () => {
     const world = createPublishWorld(fixture, caseNamed('scan-timed-out'), { sessionId: SESSION_ID, turns: detail.turns ?? [] });
     const fetchMock = installWorld(world);
-    shortenScanLimit();
+    const scanLimit = shortenScanLimit();
     const user = userEvent.setup();
     render(<Page />);
     await runStep('open', user);
@@ -747,6 +760,7 @@ describe('the app-level scan cache under the transcript page', () => {
     expect(scanSignals).toHaveLength(2);
     expect(new Set(scanSignals).size).toBe(2);
     expect(scanSignals.every((signal) => signal?.aborted === true)).toBe(true);
+    expect(scanLimit.shortened).toBe(2);
   });
 });
 

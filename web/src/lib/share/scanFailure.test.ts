@@ -27,37 +27,49 @@ const REINDEX_FIXTURE = 'src/lib/share/testdata/reindex-failures.yaml';
 
 interface ClientCase {
   name: string;
-  refused?: { status: number; body: string };
+  refused?: { body: string };
   timedOutMs?: number;
   unreachable?: true;
   thrown?: string;
   code: string;
   line: string;
   message: string;
-  detail?: string;
+  lineSaysAll: boolean;
 }
-const CLIENT_FIELDS = ['name', 'refused', 'timedOutMs', 'unreachable', 'thrown', 'code', 'line', 'message', 'detail'] as const;
+const CLIENT_FIELDS = ['name', 'refused', 'timedOutMs', 'unreachable', 'thrown', 'code', 'line', 'message', 'lineSaysAll'] as const;
 const client = (() => {
   const document = requireRecord(parseStrictYAML(readFileSync(resolve(process.cwd(), CLIENT_FIXTURE), 'utf8'), CLIENT_FIXTURE), CLIENT_FIXTURE);
-  requireExactFields(document, ['members', 'requiredNames', 'cases'], 'scan-failures.yaml');
+  requireExactFields(document, ['members', 'notRetryable', 'notCodes', 'requiredNames', 'cases'], 'scan-failures.yaml');
   const cases = (document.cases as unknown[]).map((row, index) => requireRecord(row, `cases[${index}]`));
   requireUniqueNames(cases, 'scan-failures.yaml cases');
   cases.forEach((row, index) => requireExactFields(row, CLIENT_FIELDS, `cases[${index}]`));
-  return { members: document.members as string[], requiredNames: document.requiredNames as string[], cases: cases as unknown as ClientCase[] };
+  return {
+    members: document.members as string[],
+    notRetryable: document.notRetryable as string[],
+    notCodes: document.notCodes as unknown[],
+    requiredNames: document.requiredNames as string[],
+    cases: cases as unknown as ClientCase[],
+  };
 })();
 
-interface ServerCase { name: string; code: string; status: number; message?: string; messageContains?: string; line?: string }
+interface ServerCase { name: string; code: string; status: number; message?: string; messageContains?: string; line?: string; lineSaysAll?: boolean }
 const server = parse(readFileSync(resolve(process.cwd(), SERVER_FIXTURE), 'utf8')) as {
   codes: string[];
   unanswered: string[];
+  neverInALine: string[];
   cases: ServerCase[];
 };
+
+/** The first fragment of the server fixture's neverInALine that text carries, compared without case. */
+function unsayable(text: string): string | undefined {
+  return server.neverInALine.find((fragment) => text.toLowerCase().includes(fragment.toLowerCase()));
+}
 
 /** The failure a client case arrives as, through the same constructors the scan uses. */
 function arrive(row: ClientCase): ScanFailure {
   const ways = [row.refused !== undefined, row.timedOutMs !== undefined, row.unreachable === true, row.thrown !== undefined].filter(Boolean);
   if (ways.length !== 1) throw new Error(`${row.name} names ${ways.length} ways the failure arrives; name exactly one`);
-  if (row.refused) return refusedScanFailure(row.refused.status, row.refused.body);
+  if (row.refused) return refusedScanFailure(row.refused.body);
   if (row.timedOutMs !== undefined) return timedOutScanFailure(row.timedOutMs);
   if (row.unreachable) return unreachableScanFailure();
   return scanFailureOf(new Error(row.thrown));
@@ -70,6 +82,10 @@ describe('ScanFailureCode', () => {
     expect(new Set(ALL_SCAN_FAILURE_CODES.map((code) => code.label)).size).toBe(ALL_SCAN_FAILURE_CODES.length);
   });
 
+  it('offers no re-scan for exactly the members no scan can change', () => {
+    expect(ALL_SCAN_FAILURE_CODES.filter((code) => !code.retryable).map((code) => code.wire)).toEqual(client.notRetryable);
+  });
+
   it('parses exactly the codes the server answers with, and nothing else into a known member', () => {
     const answered = server.codes.filter((code) => !server.unanswered.includes(code));
     expect(SERVER_SCAN_FAILURE_CODES.map((code) => code.wire).sort()).toEqual([...answered].sort());
@@ -77,9 +93,8 @@ describe('ScanFailureCode', () => {
     for (const code of ALL_SCAN_FAILURE_CODES.filter((member) => !SERVER_SCAN_FAILURE_CODES.includes(member as never))) {
       expect(parseScanFailureCode(code.wire), code.wire).toBe(ScanFailureCode.Other);
     }
-    for (const raw of [undefined, null, '', 42, 'toString', '__proto__', 'TOO_LARGE_TO_PUBLISH']) {
-      expect(parseScanFailureCode(raw), String(raw)).toBe(ScanFailureCode.Other);
-    }
+    expect(client.notCodes.length).toBeGreaterThan(0);
+    for (const raw of client.notCodes) expect(parseScanFailureCode(raw), String(raw)).toBe(ScanFailureCode.Other);
   });
 });
 
@@ -92,12 +107,12 @@ describe('a refusal the server answers', () => {
   for (const row of answered) {
     it(`${row.name} shows its line`, () => {
       const message = row.message ?? `load publication input from peasant.db: ${row.messageContains}; nothing uploaded`;
-      const failure = refusedScanFailure(row.status, JSON.stringify({ error: message, code: row.code }));
+      const failure = refusedScanFailure(JSON.stringify({ error: message, code: row.code }));
       expect(failure.code.wire).toBe(row.code);
       expect(failure.line).toBe(row.line);
+      expect(failure.lineSaysAll).toBe(row.lineSaysAll);
       expect(failure.message).toBe(message);
-      // Nothing of the transport reaches the line.
-      expect(failure.line).not.toMatch(/redaction scan failed \(\d+\)|\{"error"|"code"/);
+      expect(unsayable(failure.line), failure.line).toBeUndefined();
     });
   }
 });
@@ -113,17 +128,19 @@ describe('a failure the browser meets', () => {
       expect(client.members).toContain(row.code);
       expect(failure.line).toBe(row.line);
       expect(failure.message).toBe(row.message);
-      if (row.detail !== undefined) expect(failure.detail).toBe(row.detail);
-      expect(failure.line).not.toMatch(/redaction scan failed \(\d+\)|\{"error"|publish is off/);
+      expect(failure.lineSaysAll).toBe(row.lineSaysAll);
+      expect(unsayable(failure.line), failure.line).toBeUndefined();
+      // The envelope is never the reason, not even behind details.
+      expect(failure.message).not.toContain('{"error"');
     });
   }
 
   it('keeps a scan failure thrown through the scan as the same value', () => {
-    const failure = refusedScanFailure(422, JSON.stringify({ error: 'this session is too big to publish: 80.1 MiB, and the limit is 64 MiB. nothing left this computer.', code: 'too_large_to_publish' }));
+    const failure = refusedScanFailure(JSON.stringify({ error: 'this session is too big to publish: 80.1 MiB, and the limit is 64 MiB. nothing left this computer.', code: 'too_large_to_publish' }));
     expect(scanFailureOf(new RedactionScanError(failure))).toBe(failure);
-    expect(new RedactionScanError(failure).message).toBe(failure.detail);
+    expect(new RedactionScanError(failure).message).toBe(failure.message);
     expect(scanFailureOf('a string').code).toBe(ScanFailureCode.Other);
-    expect(otherScanFailure('  ').message).toBe('re-scan to try again.');
+    expect(otherScanFailure('  ').message).toBe('the scan failed. re-scan to try again.');
   });
 });
 
@@ -138,7 +155,7 @@ describe('reindexFailureLine', () => {
     it(row.name, () => {
       expect(reindexFailureLine(row.code)).toBe(row.line);
       expect(reindexRetryable(row.code)).toBe(row.retryable);
-      expect(row.line).not.toMatch(/[{}]|https?:\/\/|village|peasant online|publish is off/i);
+      expect(unsayable(row.line), row.line).toBeUndefined();
     });
   }
 });

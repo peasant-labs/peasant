@@ -103,8 +103,9 @@ pullRequest: { owner: acme, name: ingest-api, number: 42 }
 #                add <collective>, remove <collective>, publish
 #   expect       bar: its state, its words and its action
 #                popup: null, or the heading ({title} is the session's title),
-#                words it shows, and its primary
-#                button (label and whether it is enabled; null when none)
+#                words it shows, the buttons it must not offer (noButtons),
+#                and its primary button (label and whether it is enabled;
+#                null when none)
 #                request: the collective change the push asked for, when a
 #                push ran (an empty add and remove keeps the audience)
 cases:
@@ -222,6 +223,7 @@ cases:
       popup:
         heading: publish “{title}”
         texts: ['the scan failed. the local scan could not read this session: open the Peasant log for the cause.', re-scan]
+        noButtons: [re-index this session]
         primary: { label: publish to 2 collectives, enabled: false }
       request: null
 
@@ -236,7 +238,10 @@ cases:
       bar: { state: not-published, text: not published, action: publish }
       popup:
         heading: publish “{title}”
-        texts: ['this session is too big to publish: 80.1 MiB, and the limit is 64 MiB. nothing left this computer.', re-scan]
+        # No scan can make the session smaller, so the popup offers neither
+        # a re-scan nor a re-index.
+        texts: ['this session is too big to publish: 80.1 MiB, and the limit is 64 MiB. nothing left this computer.']
+        noButtons: [re-scan, re-index this session]
         primary: { label: publish to 2 collectives, enabled: false }
       request: null
 
@@ -252,6 +257,7 @@ cases:
       popup:
         heading: publish “{title}”
         texts: ['the scan ran past its 3-minute limit and was stopped. nothing left this computer. re-scan to try again.', re-scan]
+        noButtons: [re-index this session]
         primary: { label: publish to 2 collectives, enabled: false }
       request: null
 

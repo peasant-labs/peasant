@@ -24,6 +24,8 @@ export interface PublishStatesExpect {
   popup: null | {
     heading: string;
     texts: string[];
+    /** Buttons the popup must not offer, by name. */
+    noButtons?: string[];
     link?: { text: string; href: string };
     primary: null | { label: string; enabled: boolean };
   };

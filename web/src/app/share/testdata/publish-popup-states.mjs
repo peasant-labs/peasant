@@ -103,7 +103,7 @@ function parseExpect(value, catalog, where) {
   let popup = null
   if (expect.popup !== null) {
     popup = record(expect.popup, `${where}.popup`)
-    exactFields(popup, ['heading', 'texts', 'primary', 'link'], ['heading', 'texts', 'primary'], `${where}.popup`)
+    exactFields(popup, ['heading', 'texts', 'noButtons', 'primary', 'link'], ['heading', 'texts', 'primary'], `${where}.popup`)
     if (popup.link !== undefined) {
       const link = record(popup.link, `${where}.popup.link`)
       exactFields(link, ['text', 'href'], ['text', 'href'], `${where}.popup.link`)
@@ -112,6 +112,7 @@ function parseExpect(value, catalog, where) {
     }
     text(popup.heading, `${where}.popup.heading`)
     list(popup.texts, `${where}.popup.texts`).forEach((entry, index) => text(entry, `${where}.popup.texts[${index}]`))
+    if (popup.noButtons !== undefined) list(popup.noButtons, `${where}.popup.noButtons`).forEach((entry, index) => text(entry, `${where}.popup.noButtons[${index}]`))
     if (popup.primary !== null) {
       const primary = record(popup.primary, `${where}.popup.primary`)
       exactFields(primary, ['label', 'enabled'], ['label', 'enabled'], `${where}.popup.primary`)

@@ -9,14 +9,22 @@
 # fixture does not raise.
 #
 # Each case names exactly one way the failure arrives:
-#   refused     the server answered status with body
+#   refused     the server answered with this body
 #   timedOutMs  the browser stopped waiting after this many milliseconds
 #   unreachable the request never got an answer
 #   thrown      this app refused the scan's answer with this message
 # and what the popup makes of it: the member (code), the line, the whole
-# reason for details (message) and, for a refusal, the text as it arrived
-# (detail). requiredNames pins the cases.
+# reason for details (message), and whether the line already says all of it
+# (lineSaysAll), so no details wait behind it. requiredNames pins the cases.
+#
+# notCodes are values a refusal's code may hold that name no member: each
+# parses as other, never as a known member. A refusal with no code at all is
+# the error-without-a-code case.
 members: [too_large_to_publish, session_needs_reindex, no_model_reply, scan_failed, scan_timed_out, app_unreachable, other]
+# notRetryable is exactly the members no re-scan can change, for which the
+# popup offers no re-scan.
+notRetryable: [too_large_to_publish]
+notCodes: [null, '', 42, toString, __proto__, TOO_LARGE_TO_PUBLISH, ' too_large_to_publish']
 requiredNames:
   - ran-past-the-limit
   - app-stopped-answering
@@ -28,63 +36,75 @@ requiredNames:
   - multi-line-reason
   - online-service-reason
   - refused-scan-answer
+  - empty-answer
 cases:
   - name: ran-past-the-limit
     timedOutMs: 180000
     code: scan_timed_out
     line: the scan ran past its 3-minute limit and was stopped. nothing left this computer. re-scan to try again.
     message: the scan ran past its 3-minute limit and was stopped
+    lineSaysAll: true
   - name: app-stopped-answering
     unreachable: true
     code: app_unreachable
     line: the peasant app on this computer stopped answering during the scan. re-scan to try again.
     message: the peasant app on this computer stopped answering during the scan
+    lineSaysAll: true
   - name: unknown-server-code
     # A code this build does not know is never read as a known member.
-    refused: { status: 409, body: '{"error":"another scan of this session is running; retry when it finishes","code":"scan_running"}' }
+    refused: { body: '{"error":"another scan of this session is running; retry when it finishes","code":"scan_running"}' }
     code: other
     line: the scan failed. another scan of this session is running; retry when it finishes.
     message: another scan of this session is running; retry when it finishes
-    detail: 'redaction scan failed (409): {"error":"another scan of this session is running; retry when it finishes","code":"scan_running"}'
+    lineSaysAll: true
   - name: client-member-from-the-server
     # Only the browser can say it stopped waiting; the server cannot name it.
-    refused: { status: 500, body: '{"error":"the scan stopped","code":"scan_timed_out"}' }
+    refused: { body: '{"error":"the scan stopped","code":"scan_timed_out"}' }
     code: other
     line: the scan failed. the scan stopped.
     message: the scan stopped
-    detail: 'redaction scan failed (500): {"error":"the scan stopped","code":"scan_timed_out"}'
+    lineSaysAll: true
   - name: error-without-a-code
-    refused: { status: 400, body: '{"error":"missing session_id parameter"}' }
+    refused: { body: '{"error":"missing session_id parameter"}' }
     code: other
     line: the scan failed. missing session_id parameter.
     message: missing session_id parameter
-    detail: 'redaction scan failed (400): {"error":"missing session_id parameter"}'
+    lineSaysAll: true
   - name: body-not-json
-    refused: { status: 502, body: bad gateway }
+    refused: { body: bad gateway }
     code: other
     line: the scan failed. bad gateway.
     message: bad gateway
-    detail: 'redaction scan failed (502): bad gateway'
+    lineSaysAll: true
   - name: too-large-without-words
-    refused: { status: 422, body: '{"error":"","code":"too_large_to_publish"}' }
+    refused: { body: '{"error":"","code":"too_large_to_publish"}' }
     code: too_large_to_publish
+    # The envelope is never the reason: with no words, the line is.
     line: this session is too big to publish. nothing left this computer.
-    message: '{"error":"","code":"too_large_to_publish"}'
-    detail: 'redaction scan failed (422): {"error":"","code":"too_large_to_publish"}'
+    message: this session is too big to publish. nothing left this computer.
+    lineSaysAll: true
   - name: multi-line-reason
-    refused: { status: 500, body: "{\"error\":\"prepare configured custom redaction patterns: pattern private-alias does not compile\\nwhat: the custom pattern is not a valid expression\\nfix: correct redaction.custom_patterns in config.yaml and retry\",\"code\":\"scan_failed\"}" }
+    refused: { body: "{\"error\":\"prepare configured custom redaction patterns: pattern private-alias does not compile\\nwhat: the custom pattern is not a valid expression\\nfix: correct redaction.custom_patterns in config.yaml and retry\",\"code\":\"scan_failed\"}" }
     code: scan_failed
     line: 'the scan failed. prepare configured custom redaction patterns: pattern private-alias does not compile what: the custom pattern is not a valid expression fix: correct redaction.custom_patterns in config.yaml and retry.'
     message: "prepare configured custom redaction patterns: pattern private-alias does not compile\nwhat: the custom pattern is not a valid expression\nfix: correct redaction.custom_patterns in config.yaml and retry"
-    detail: "redaction scan failed (500): {\"error\":\"prepare configured custom redaction patterns: pattern private-alias does not compile\\nwhat: the custom pattern is not a valid expression\\nfix: correct redaction.custom_patterns in config.yaml and retry\",\"code\":\"scan_failed\"}"
+    lineSaysAll: true
   - name: online-service-reason
-    refused: { status: 500, body: '{"error":"reading the publication from https://village.example failed","code":"scan_failed"}' }
+    refused: { body: '{"error":"reading the publication from https://village.example failed","code":"scan_failed"}' }
     code: scan_failed
     line: the scan failed. details say why.
     message: reading the publication from https://village.example failed
-    detail: 'redaction scan failed (500): {"error":"reading the publication from https://village.example failed","code":"scan_failed"}'
+    lineSaysAll: false
   - name: refused-scan-answer
     thrown: 'redaction category "LOCATION" is not recognized; sharing remains blocked'
     code: other
     line: 'the scan failed. redaction category "LOCATION" is not recognized; sharing remains blocked.'
     message: 'redaction category "LOCATION" is not recognized; sharing remains blocked'
+    lineSaysAll: true
+  - name: empty-answer
+    # An answer with no body at all: nothing to read, so the line says to retry.
+    refused: { body: '' }
+    code: other
+    line: the scan failed. re-scan to try again.
+    message: the scan failed. re-scan to try again.
+    lineSaysAll: true

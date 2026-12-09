@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { useCallback, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parse } from 'yaml';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
@@ -11,6 +14,7 @@ import {
   type SelectableRedactionLevel,
 } from '@/lib/share/redactions';
 import * as redactionsApi from '@/lib/share/redactions';
+import { RedactionScanError, refusedScanFailure, timedOutScanFailure } from '@/lib/share/scanFailure';
 import {
   REDACTION_STEP_FAILURE_EXPECTATIONS,
   REDACTION_STEP_MATCH,
@@ -37,6 +41,15 @@ vi.mock('@/lib/share/redactions', async (importOriginal) => {
 });
 
 const fetchPreview = vi.mocked(redactionsApi.fetchRedactionPreview);
+
+/** The server's scan refusals and the popup's words for them, from the fixture its handler test reads. */
+const SERVER_REFUSALS_PATH = '../internal/api/testdata/sync_redactions_refusals.yaml';
+const serverRefusals = parse(readFileSync(resolve(process.cwd(), SERVER_REFUSALS_PATH), 'utf8')) as {
+  unanswered: string[];
+  neverInALine: string[];
+  cases: { name: string; code: string; message?: string; messageContains?: string; line: string; lineSaysAll: boolean }[];
+};
+const answeredRefusals = serverRefusals.cases.filter((row) => !serverRefusals.unanswered.includes(row.code));
 const SESSIONS = [REDACTION_STEP_SESSION];
 const SELECTED = new Set([REDACTION_STEP_SESSION.id]);
 const MULTI_SESSIONS = [REDACTION_STEP_SESSION, REDACTION_STEP_SECOND_SESSION];
@@ -444,5 +457,28 @@ describe('RedactionStep → RedactionReview', () => {
       }),
     ).toBeInTheDocument();
     expect(fetchPreview).toHaveBeenCalledTimes(2);
+  });
+
+  describe('words a failed scan as the publish popup does', () => {
+    it.each(answeredRefusals.map((row) => [row.name, row] as const))('%s', async (_name, row) => {
+      const message = row.message ?? `load publication input from peasant.db: ${row.messageContains}; nothing uploaded`;
+      fetchPreview.mockRejectedValue(new RedactionScanError(refusedScanFailure(JSON.stringify({ error: message, code: row.code }))));
+      render(<Harness />);
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(row.line);
+      // The wizard has no details view: a line that does not say the whole
+      // reason keeps it beside it, and the envelope never shows.
+      if (!row.lineSaysAll) expect(alert).toHaveTextContent(row.messageContains ?? message);
+      expect(alert.textContent).not.toContain('{"error"');
+      expect(alert.textContent).not.toContain('redaction scan failed (');
+    });
+
+    it('says a scan that ran past its limit can be run again', async () => {
+      const failure = timedOutScanFailure(redactionsApi.REDACTION_SCAN_TIMEOUT_MS);
+      fetchPreview.mockRejectedValue(new RedactionScanError(failure));
+      render(<Harness />);
+      expect(await screen.findByRole('alert')).toHaveTextContent(`${failure.line}`);
+      expect(failure.line).toContain('re-scan to try again.');
+    });
   });
 });
