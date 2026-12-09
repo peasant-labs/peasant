@@ -2,6 +2,8 @@
 # A revision is a *int64 throughout: absent (nil) means unknown - an older
 # village or an older manifest - while a present 0 is a legitimate revision.
 # Alice ...0001 owns the transcripts; bob ...0002 authors annotations.
+# An omitted wantStoredRevision means a stored-absent (nil) revision is
+# expected - that omission is load-bearing, not a default to relax.
 #
 # requiredNames is the deletion-protection manifest.
 requiredNames:
@@ -12,11 +14,15 @@ requiredNames:
   - both-revisions-absent-with-profile-author-is-stale
   - zero-revision-match-with-profile-author-is-current
   - negative-revision-match-with-profile-author-is-stale
+  - stored-negative-listed-positive-is-stale
+  - stored-positive-listed-negative-is-stale
+  - anonymous-owner-profile-author-revision-match-is-current
+  - literal-manifest-bytes-revision-key-is-current
   - no-profile-author-owner-same-is-current-regardless-of-revision
   - no-profile-author-owner-same-no-revisions-is-current
   - no-profile-author-owner-changed-is-stale
   - profile-author-owner-changed-revision-match-is-stale
-  - malformed-manifest-is-stale
+  - type-error-manifest-is-stale
   - matching-revision-skips-annotation-fetch
   - mismatched-revision-rereads-annotations-authors-unchanged
   - mismatched-revision-author-hidden-repulls
@@ -26,6 +32,8 @@ requiredNames:
   - no-profile-author-skips-annotation-fetch
   - revision-persisted-at-pull
   - revision-absent-stays-absent-at-pull
+  - negative-revision-match-rereads-annotations
+  - stored-anonymous-author-now-profile-not-reread
 
 gate:
   - name: revision-match-with-profile-author-is-current
@@ -97,8 +105,37 @@ gate:
     listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
     listedRevision: 7
     wantCurrent: false
-  - name: malformed-manifest-is-stale
-    manifestRaw: "{not-json"
+  - name: stored-negative-listed-positive-is-stale
+    storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    storedProfileAuthor: true
+    storedRevision: -1
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    listedRevision: 7
+    wantCurrent: false
+  - name: stored-positive-listed-negative-is-stale
+    storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    storedProfileAuthor: true
+    storedRevision: 7
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    listedRevision: -1
+    wantCurrent: false
+  - name: anonymous-owner-profile-author-revision-match-is-current
+    storedProfileAuthor: true
+    storedRevision: 7
+    listedOwner: {kind: anonymous}
+    listedRevision: 7
+    wantCurrent: true
+  # Hand-written manifest bytes pin the on-disk spelling of the revision key.
+  - name: literal-manifest-bytes-revision-key-is-current
+    manifestRaw: '{"manifestVersion":1,"villageURL":"https://village.example.com","villageHost":"village.example.com","transcriptId":"11111111-2222-3333-4444-555555555555","ownerUserId":"0a000000-0000-4000-8000-000000000001","ownerUsername":"alice","pullEnvelopeVersion":"0.3.0","pulledAt":1700000000000,"annotationIdentityRevision":7,"annotations":[{"contentHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","authorUserId":"0a000000-0000-4000-8000-000000000002","authorUsername":"bob"}]}'
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    listedRevision: 7
+    wantCurrent: true
+  # Valid JSON whose matching fields are populated before a type error
+  # (pulledAt is a string): an unreadable manifest is stale even though the
+  # owner, revision and author all match the listing.
+  - name: type-error-manifest-is-stale
+    manifestRaw: '{"manifestVersion":1,"villageURL":"https://village.example.com","villageHost":"village.example.com","transcriptId":"11111111-2222-3333-4444-555555555555","ownerUserId":"0a000000-0000-4000-8000-000000000001","ownerUsername":"alice","pullEnvelopeVersion":"0.3.0","pulledAt":"soon","annotationIdentityRevision":7,"annotations":[{"contentHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","authorUserId":"0a000000-0000-4000-8000-000000000002","authorUsername":"bob"}]}'
     listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
     listedRevision: 7
     wantCurrent: false
@@ -208,3 +245,33 @@ pull:
     wantStatus: pulled
     wantDownloads: 1
     wantAnnotationCalls: 1
+  # A negative listed revision is invalid: the storage boundary normalizes
+  # it to absent, so it confirms nothing and the authors are re-read (and
+  # confirmed unchanged, hence up to date on the stored revision).
+  - name: negative-revision-match-rereads-annotations
+    previousRevision: 7
+    previousAuthors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    owner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    authors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    revision: -1
+    wantStatus: up-to-date
+    wantDownloads: 1
+    wantAnnotationCalls: 2
+    wantStoredRevision: 7
+  # The stored author was anonymous, so nothing about a person was kept to
+  # confirm; with a matching revision the authors-now-profile answer is not
+  # fetched and the copy stays up to date.
+  - name: stored-anonymous-author-now-profile-not-reread
+    previousRevision: 7
+    previousAuthors:
+      - {kind: anonymous}
+    owner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    authors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    revision: 7
+    wantStatus: up-to-date
+    wantDownloads: 1
+    wantAnnotationCalls: 1
+    wantStoredRevision: 7
