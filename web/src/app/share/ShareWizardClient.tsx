@@ -152,9 +152,11 @@ async function fetchSessionSummaries(requestUrl: string, failure: string): Promi
 }
 
 async function fetchGroupedSyncSessions(): Promise<LocalSessionListPayload> {
-  // The grouped sync list is capped at one page. The chooser must offer every
-  // publishable session, so it follows the grouped pager to the last page and
-  // unions the pages rather than silently dropping units past 25.
+  // The grouped sync list answers one page at a time. The chooser must offer
+  // every publishable session, so it follows the grouped pager to the last
+  // page and unions the pages rather than silently dropping later units. It
+  // reads the largest page the contract offers: the server assembles the whole
+  // grouped set for every page it answers, so fewer pages cost less.
   const first = await fetchGroupedSyncPage(1);
   const items = [...first.items];
   const seenPages = new Set<number>([first.page]);
@@ -179,7 +181,7 @@ async function fetchGroupedSyncSessions(): Promise<LocalSessionListPayload> {
 }
 
 async function fetchGroupedSyncPage(page: number): Promise<LocalSessionListPayload> {
-  const path = `/api/v1/sync/sessions?view=grouped&page=${page}&perPage=${PageSize.P25}`;
+  const path = `/api/v1/sync/sessions?view=grouped&page=${page}&perPage=${PageSize.P100}`;
   const response = await fetch(`${getApiBaseUrl()}${path}`);
   if (!response.ok) {
     let detail = `the server returned HTTP ${response.status} without an actionable response body`;
