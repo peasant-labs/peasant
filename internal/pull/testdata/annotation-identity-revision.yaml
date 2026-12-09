@@ -1,0 +1,210 @@
+# How a stored annotation identity revision gates the pull skip.
+# A revision is a *int64 throughout: absent (nil) means unknown - an older
+# village or an older manifest - while a present 0 is a legitimate revision.
+# Alice ...0001 owns the transcripts; bob ...0002 authors annotations.
+#
+# requiredNames is the deletion-protection manifest.
+requiredNames:
+  - revision-match-with-profile-author-is-current
+  - revision-mismatch-with-profile-author-is-stale
+  - listed-revision-absent-with-profile-author-is-stale
+  - stored-revision-absent-with-profile-author-is-stale
+  - both-revisions-absent-with-profile-author-is-stale
+  - zero-revision-match-with-profile-author-is-current
+  - negative-revision-match-with-profile-author-is-stale
+  - no-profile-author-owner-same-is-current-regardless-of-revision
+  - no-profile-author-owner-same-no-revisions-is-current
+  - no-profile-author-owner-changed-is-stale
+  - profile-author-owner-changed-revision-match-is-stale
+  - malformed-manifest-is-stale
+  - matching-revision-skips-annotation-fetch
+  - mismatched-revision-rereads-annotations-authors-unchanged
+  - mismatched-revision-author-hidden-repulls
+  - listed-revision-absent-rereads-annotations
+  - stored-revision-absent-rereads-annotations
+  - matching-zero-revision-skips-annotation-fetch
+  - no-profile-author-skips-annotation-fetch
+  - revision-persisted-at-pull
+  - revision-absent-stays-absent-at-pull
+
+gate:
+  - name: revision-match-with-profile-author-is-current
+    storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    storedProfileAuthor: true
+    storedRevision: 7
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    listedRevision: 7
+    wantCurrent: true
+  - name: revision-mismatch-with-profile-author-is-stale
+    storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    storedProfileAuthor: true
+    storedRevision: 7
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    listedRevision: 8
+    wantCurrent: false
+  - name: listed-revision-absent-with-profile-author-is-stale
+    storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    storedProfileAuthor: true
+    storedRevision: 7
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    wantCurrent: false
+  - name: stored-revision-absent-with-profile-author-is-stale
+    storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    storedProfileAuthor: true
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    listedRevision: 7
+    wantCurrent: false
+  - name: both-revisions-absent-with-profile-author-is-stale
+    storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    storedProfileAuthor: true
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    wantCurrent: false
+  - name: zero-revision-match-with-profile-author-is-current
+    storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    storedProfileAuthor: true
+    storedRevision: 0
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    listedRevision: 0
+    wantCurrent: true
+  - name: negative-revision-match-with-profile-author-is-stale
+    storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    storedProfileAuthor: true
+    storedRevision: -1
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    listedRevision: -1
+    wantCurrent: false
+  - name: no-profile-author-owner-same-is-current-regardless-of-revision
+    storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    storedProfileAuthor: false
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    listedRevision: 7
+    wantCurrent: true
+  - name: no-profile-author-owner-same-no-revisions-is-current
+    storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    storedProfileAuthor: false
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    wantCurrent: true
+  - name: no-profile-author-owner-changed-is-stale
+    storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    storedProfileAuthor: false
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    listedRevision: 7
+    wantCurrent: false
+  - name: profile-author-owner-changed-revision-match-is-stale
+    storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    storedProfileAuthor: true
+    storedRevision: 7
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    listedRevision: 7
+    wantCurrent: false
+  - name: malformed-manifest-is-stale
+    manifestRaw: "{not-json"
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    listedRevision: 7
+    wantCurrent: false
+
+pull:
+  # The listed revision equals the stored one, so the authors the village
+  # would serve now are the stored ones by the server's own counter: the
+  # second pull fetches no annotations (the stub would answer none) and the
+  # blob is not downloaded again. One annotation call total: the first pull.
+  - name: matching-revision-skips-annotation-fetch
+    previousRevision: 7
+    previousAuthors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    owner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    authors: []
+    revision: 7
+    wantStatus: up-to-date
+    wantDownloads: 1
+    wantAnnotationCalls: 1
+    wantStoredRevision: 7
+  # A changed revision cannot confirm the stored authors, so the second pull
+  # re-reads them; finding them unchanged it stays up to date without a
+  # download. The metadata-only path does not rewrite the manifest, so the
+  # stored revision stays at the pulled value.
+  - name: mismatched-revision-rereads-annotations-authors-unchanged
+    previousRevision: 7
+    previousAuthors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    owner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    authors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    revision: 8
+    wantStatus: up-to-date
+    wantDownloads: 1
+    wantAnnotationCalls: 2
+    wantStoredRevision: 7
+  # The re-read under a changed revision finds bob now anonymous: the copy is
+  # re-pulled in full, dropping his identity, and the manifest records the
+  # listed revision.
+  - name: mismatched-revision-author-hidden-repulls
+    previousRevision: 7
+    previousAuthors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    owner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    authors:
+      - {kind: anonymous}
+    revision: 8
+    wantStatus: pulled
+    wantDownloads: 2
+    wantAnnotationCalls: 2
+    wantStoredRevision: 8
+  - name: listed-revision-absent-rereads-annotations
+    previousRevision: 7
+    previousAuthors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    owner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    authors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    wantStatus: up-to-date
+    wantDownloads: 1
+    wantAnnotationCalls: 2
+    wantStoredRevision: 7
+  - name: stored-revision-absent-rereads-annotations
+    previousAuthors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    owner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    authors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    revision: 7
+    wantStatus: up-to-date
+    wantDownloads: 1
+    wantAnnotationCalls: 2
+  - name: matching-zero-revision-skips-annotation-fetch
+    previousRevision: 0
+    previousAuthors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    owner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    authors: []
+    revision: 0
+    wantStatus: up-to-date
+    wantDownloads: 1
+    wantAnnotationCalls: 1
+    wantStoredRevision: 0
+  - name: no-profile-author-skips-annotation-fetch
+    previousAuthors:
+      - {kind: anonymous}
+    owner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    authors:
+      - {kind: anonymous}
+    revision: 9
+    wantStatus: up-to-date
+    wantDownloads: 1
+    wantAnnotationCalls: 1
+  - name: revision-persisted-at-pull
+    owner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    authors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    revision: 5
+    wantStatus: pulled
+    wantDownloads: 1
+    wantAnnotationCalls: 1
+    wantStoredRevision: 5
+  - name: revision-absent-stays-absent-at-pull
+    owner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    authors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    wantStatus: pulled
+    wantDownloads: 1
+    wantAnnotationCalls: 1

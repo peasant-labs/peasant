@@ -299,11 +299,16 @@ func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts P
 	//   - the owner changed kind, account or username;
 	//   - an annotation author stored as a profile is now shown differently.
 	//     Only a fresh annotation read can tell, so a stored copy that names any
-	//     author re-reads its annotations here; the read is reused below.
+	//     author re-reads its annotations here; the read is reused below. A
+	//     stored annotation identity revision equal to the listed one already
+	//     confirms the authors are still shown as stored, so no re-read is
+	//     needed; an absent revision on either side never confirms it.
 	refresh := opts.Force || (hasStored && storedOwnerChanged(storedManifest, meta.Owner))
 	var annotations []schema.PullAnnotation
 	annotationsRead := false
-	if !refresh && hasStored && storedHasProfileAuthor(storedManifest) {
+	identityUnconfirmed := storedHasProfileAuthor(storedManifest) &&
+		!annotationIdentityRevisionCurrent(storedManifest.AnnotationIdentityRevision, meta.AnnotationIdentityRevision)
+	if !refresh && hasStored && identityUnconfirmed {
 		read, status, err := p.readAnnotations(ctx, ref.ID, meta.Owner)
 		if err != nil {
 			return &PullResult{Ref: ref, Status: status, VillageHost: host}, err
@@ -433,19 +438,20 @@ func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts P
 	// Build the manifest + the metadata snapshot + the annotation provenance.
 	ownerID, ownerUsername := publicPersonColumns(meta.Owner)
 	manifest := PullManifest{
-		ManifestVersion:     PullManifestVersion,
-		VillageURL:          p.creds.VillageURL,
-		VillageHost:         host,
-		TranscriptID:        ref.ID,
-		LocalSessionID:      meta.LocalID,
-		OwnerUserID:         ownerID,
-		OwnerUsername:       ownerUsername,
-		ServedETag:          servedETag,
-		ServedBlobHash:      servedHash,
-		BlobContractVersion: meta.ContractVersion,
-		PullEnvelopeVersion: envelope,
-		PulledAt:            now,
-		Annotations:         manifestAnnotations(annotations),
+		ManifestVersion:            PullManifestVersion,
+		VillageURL:                 p.creds.VillageURL,
+		VillageHost:                host,
+		TranscriptID:               ref.ID,
+		LocalSessionID:             meta.LocalID,
+		OwnerUserID:                ownerID,
+		OwnerUsername:              ownerUsername,
+		ServedETag:                 servedETag,
+		ServedBlobHash:             servedHash,
+		BlobContractVersion:        meta.ContractVersion,
+		PullEnvelopeVersion:        envelope,
+		PulledAt:                   now,
+		AnnotationIdentityRevision: cloneRevision(meta.AnnotationIdentityRevision),
+		Annotations:                manifestAnnotations(annotations),
 	}
 
 	commit := p.buildCommit(host, pullDir, servedHash, now, meta, annotations)
