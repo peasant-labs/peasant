@@ -3,6 +3,7 @@ package pull_test
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -252,5 +253,65 @@ func TestContentInstallDurabilityBudget(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// errInjectedSyncFailure is the fault the failure-path budget case injects: a
+// durability barrier that refuses to complete.
+var errInjectedSyncFailure = errors.New("injected sync failure")
+
+// faultSync wraps countingSync and fails a chosen class of barrier, so the
+// failure path's counter semantics can be pinned next to the clean runs'.
+type faultSync struct {
+	countingSync
+	failOn func(path string) bool
+}
+
+func (f *faultSync) sync(path string) error {
+	err := f.countingSync.sync(path)
+	if err == nil && f.failOn(path) {
+		return errInjectedSyncFailure
+	}
+	return err
+}
+
+// TestContentInstallDurabilityBudgetSyncFailure extends the budget gate to the
+// failure path: syncBarrier records pull.fsyncs BEFORE the barrier executes, so
+// an injected sync failure must still leave the counter exactly equal to the
+// number of barriers the pipeline attempted. This pins the documented
+// counted-as-attempted semantics (round-1 finding 7) on the path where a
+// clean-run equality check never reaches.
+func TestContentInstallDurabilityBudgetSyncFailure(t *testing.T) {
+	t.Parallel()
+	fs := testutil.NewMemFS()
+	counts := &faultSync{
+		countingSync: countingSync{hostDir: filepath.Join(testPullsRoot, testutil.TestVillageHost)},
+		// Fail the first staged-blob flush, so the fault fires mid-install
+		// after the run-wide ancestor chain has already taken its barriers.
+		failOn: func(path string) bool {
+			return filepath.Base(path) == pull.TranscriptFilename
+		},
+	}
+	st := &testutil.StubPullStore{}
+	p := pull.NewPipeline(happyReader(), treeRenameFS{fs}, st, testutil.NewFixedClock(), testCreds(), testPullsRoot,
+		pull.WithInstallSync(counts.sync),
+		// In-memory filesystem: no cross-process lock file exists to take.
+		pull.WithInstallLock(func(context.Context, string, schema.TranscriptID) (func() error, error) {
+			return func() error { return nil }, nil
+		}))
+	collector := perf.NewCollector()
+	ctx := perf.ContextWithRecorder(context.Background(), collector)
+
+	result, err := p.PullTranscript(ctx, newRef(t), pull.PullOptions{})
+	if err == nil {
+		t.Fatalf("an injected sync failure must fail the pull, got result %+v", result)
+	}
+	// The fault must actually have fired mid-install: the staged blob barrier
+	// was attempted (and failed), after earlier barriers succeeded.
+	if counts.stagedBlob == 0 {
+		t.Fatal("the staged-blob barrier was never attempted; the injected fault never fired")
+	}
+	if counted := countCounter(collector.Events(), perf.CounterPullFsyncs); counted != int64(counts.barriers) {
+		t.Errorf("pull.fsyncs counter = %d, want %d (a failed barrier is still counted as attempted work)", counted, counts.barriers)
 	}
 }
