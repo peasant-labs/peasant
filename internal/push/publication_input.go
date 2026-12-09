@@ -62,10 +62,11 @@ const (
 	// attempt beside its last-good generation. It is published only with an
 	// explicit --last-good.
 	NotReadyLatestAttemptKept NotReadyReason = "latest_attempt_kept"
-	// NotReadyNoModelReply is a session that never reached a model: it holds
-	// no assistant reply, only setup or local commands, so its source names no
-	// model. A publication requires one and a re-index cannot add it, so the
-	// session stays unpublishable.
+	// NotReadyNoModelReply is a session that has not reached a model: it
+	// holds no assistant reply yet, only setup or local commands, so its
+	// source names no model. A publication requires one, so the session stays
+	// unpublishable until a model reply exists: a later turn in a live session
+	// can add one, but re-indexing alone cannot.
 	NotReadyNoModelReply NotReadyReason = "no_model_reply"
 	// NotReadyTooLargeToPublish is a session whose entries or transcript
 	// content document is larger than the publication redaction input cap. It

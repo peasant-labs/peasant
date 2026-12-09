@@ -526,7 +526,7 @@ func explainOne(id string, in planInputs, rows map[string]ingest.PushSessionRow,
 					entry.Detail = "a newer incomplete attempt is kept beside the last-good transcript; re-index the complete source, or publish the last-good with --last-good"
 				case push.NotReadyNoModelReply:
 					entry.Reason = ReasonNoModelReply
-					entry.Detail = "the session never reached a model: it holds no assistant reply, only setup or local commands, so its source names no model; peasant online requires one and re-indexing cannot add it; leave the session out of the push"
+					entry.Detail = "the session has not reached a model yet: it holds no assistant reply, only setup or local commands, so its source names no model; peasant online requires one; a later reply in the session can add one, but re-indexing cannot; leave the session out of the push"
 				case push.NotReadyTooLargeToPublish:
 					entry.Reason = ReasonTooLargeToPublish
 					entry.Detail = sr.Error.Error()
