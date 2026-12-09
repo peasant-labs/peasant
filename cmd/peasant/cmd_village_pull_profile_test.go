@@ -198,15 +198,43 @@ func TestVillagePullCmd_ProfileDocument(t *testing.T) {
 			counters[event.CounterName] += event.CounterValue
 		}
 	}
+	// Must-fire counters only need a floor: the install may legitimately take
+	// more than one barrier or request on some hosts.
 	for name, want := range map[perf.CounterName]int64{
-		perf.CounterPullHTTPRequests:        1,
-		perf.CounterPullFsyncs:              1,
-		perf.CounterPullTranscriptsPulled:   1,
-		perf.CounterPullTranscriptsUpToDate: 0,
-		perf.CounterPullTranscriptsFailed:   0,
+		perf.CounterPullHTTPRequests:      1,
+		perf.CounterPullFsyncs:            1,
+		perf.CounterPullTranscriptsPulled: 1,
 	} {
 		if got := counters[name]; got < want {
 			t.Errorf("counter %s = %d, want >= %d (must fire on a real pull)", name, got, want)
+		}
+	}
+	// Zero-expected counters need EXACT equality: with a `got < want` check a
+	// want of 0 can never fail, so a bug that classified the fresh single pull
+	// as up-to-date or failed would pass CI silently.
+	for name, want := range map[perf.CounterName]int64{
+		perf.CounterPullTranscriptsUpToDate: 0,
+		perf.CounterPullTranscriptsFailed:   0,
+	} {
+		if got := counters[name]; got != want {
+			t.Errorf("counter %s = %d, want exactly %d (one fresh pull: nothing was already current and nothing failed)", name, got, want)
+		}
+	}
+	// The profile document and the trace sidecar are two reductions of one
+	// event stream: their counter totals must agree name for name, so neither
+	// view can silently diverge from the other.
+	docCounters := map[perf.CounterName]int64{}
+	for _, counter := range doc.Counters {
+		docCounters[counter.Name] += counter.Value
+	}
+	for name, total := range docCounters {
+		if counters[name] != total {
+			t.Errorf("counter %s totals %d in doc.Counters but %d in the trace events", name, total, counters[name])
+		}
+	}
+	for name, total := range counters {
+		if _, present := docCounters[name]; !present {
+			t.Errorf("counter %s totals %d in the trace events but is missing from doc.Counters", name, total)
 		}
 	}
 
