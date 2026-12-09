@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { AllSyncRedactionsErrorCodes } from '@peasant-labs/schema';
 import { parseStrictYAML, requireExactFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 import {
   ALL_SCAN_FAILURE_CODES,
@@ -88,6 +89,7 @@ describe('ScanFailureCode', () => {
 
   it('parses exactly the codes the server answers with, and nothing else into a known member', () => {
     const answered = server.codes.filter((code) => !server.unanswered.includes(code));
+    expect(SERVER_SCAN_FAILURE_CODES.map((code) => code.wire)).toEqual([...AllSyncRedactionsErrorCodes]);
     expect(SERVER_SCAN_FAILURE_CODES.map((code) => code.wire).sort()).toEqual([...answered].sort());
     for (const code of SERVER_SCAN_FAILURE_CODES) expect(parseScanFailureCode(code.wire)).toBe(code);
     for (const code of ALL_SCAN_FAILURE_CODES.filter((member) => !SERVER_SCAN_FAILURE_CODES.includes(member as never))) {

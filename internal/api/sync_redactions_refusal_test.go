@@ -160,6 +160,15 @@ func TestScanRefusalFixtures(t *testing.T) {
 		if c.Message == "" && c.MessageContains == "" {
 			t.Fatalf("case %s pins no message; pin it exactly or by a fragment", c.Name)
 		}
+		// A case's status is the one the schema declares for its code, so the
+		// handler's answer is held to the spec, not only to this fixture.
+		if code, err := schema.NewSyncRedactionsErrorCode(c.Code); err == nil {
+			if c.Status != code.HTTPStatus() {
+				t.Fatalf("case %s pins status %d for %s, but the schema declares %d", c.Name, c.Status, c.Code, code.HTTPStatus())
+			}
+		} else if c.Code != scanCanceledCode || c.Status != statusClientClosedRequest {
+			t.Fatalf("case %s pins %d %s, which is neither a schema code nor the canceled scan at %d", c.Name, c.Status, c.Code, statusClientClosedRequest)
+		}
 		ctx, cancel := context.WithCancel(t.Context())
 		if c.Canceled {
 			cancel()
@@ -167,22 +176,23 @@ func TestScanRefusalFixtures(t *testing.T) {
 		refusal := scanRefusalFor(ctx, c.raise(t))
 		cancel()
 		t.Run(c.Name, func(t *testing.T) {
-			c.check(t, refusal.status, refusal.code.String(), refusal.message)
+			c.check(t, refusal.status, refusal.code, refusal.message)
 		})
-		reached = append(reached, refusal.code.String())
+		reached = append(reached, refusal.code)
 		if fragment, found := fixture.unsayable(c.Line); found {
 			t.Errorf("case %s: its line %q carries %q", c.Name, c.Line, fragment)
 		}
 	}
-	// Exact membership: the fixture lists exactly the declared codes, every
-	// code is reached by a case, and no case reaches a code the fixture does
-	// not list.
-	declared := make([]string, 0, len(allScanRefusalCodes))
-	for _, code := range allScanRefusalCodes {
+	// Exact membership: the fixture lists exactly the schema's codes, in the
+	// schema's order, then the canceled scan's log-only code; every code is
+	// reached by a case, and no case reaches a code the fixture does not list.
+	declared := make([]string, 0, len(schema.AllSyncRedactionsErrorCodes)+1)
+	for _, code := range schema.AllSyncRedactionsErrorCodes {
 		declared = append(declared, code.String())
 	}
+	declared = append(declared, scanCanceledCode)
 	if !slices.Equal(fixture.Codes, declared) {
-		t.Fatalf("the fixture lists codes %v, but the server declares %v", fixture.Codes, declared)
+		t.Fatalf("the fixture lists codes %v, but the schema and server declare %v", fixture.Codes, declared)
 	}
 	slices.Sort(reached)
 	reached = slices.Compact(reached)
@@ -190,10 +200,10 @@ func TestScanRefusalFixtures(t *testing.T) {
 	if !slices.Equal(reached, listed) {
 		t.Fatalf("the cases reach codes %v, but the fixture lists %v", reached, listed)
 	}
-	for _, code := range fixture.Unanswered {
-		if !slices.Contains(fixture.Codes, code) {
-			t.Fatalf("unanswered code %q is not a listed code", code)
-		}
+	// No client reads exactly the code outside the schema's set; the web
+	// parses the rest.
+	if !slices.Equal(fixture.Unanswered, []string{scanCanceledCode}) {
+		t.Fatalf("the fixture's unanswered codes are %v, want only %s", fixture.Unanswered, scanCanceledCode)
 	}
 }
 
@@ -258,9 +268,9 @@ func TestScanRefusalThroughTheHandler(t *testing.T) {
 		handler.reviewInputCapBytes = 64
 		response, line := scan(t, handler, t.Context())
 		code, message := refusalOf(t, response)
-		c := want("entries-over-the-cap")
-		if response.Code != c.Status || code != c.Code {
-			t.Fatalf("answer = %d %s, want %d %s; body %s", response.Code, code, c.Status, c.Code, response.Body)
+		tooLarge := schema.SyncRedactionsErrorTooLargeToPublish
+		if response.Code != tooLarge.HTTPStatus() || code != tooLarge.String() {
+			t.Fatalf("answer = %d %s, want the schema's %d %s; body %s", response.Code, code, tooLarge.HTTPStatus(), tooLarge, response.Body)
 		}
 		// The seeded entries are under a tenth of a MiB and over the 64-byte
 		// cap, so the size is rounded up rather than printed as the limit.
@@ -451,8 +461,8 @@ func TestReviewScanStopsWithItsClient(t *testing.T) {
 			}
 			if c.Status == statusClientClosedRequest {
 				var envelope map[string]string
-				if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil || envelope["code"] != scanRefusalCanceled.String() {
-					t.Fatalf("the stopped scan answered %s, want code %s", response.Body, scanRefusalCanceled)
+				if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil || envelope["code"] != scanCanceledCode {
+					t.Fatalf("the stopped scan answered %s, want code %s", response.Body, scanCanceledCode)
 				}
 			}
 			if !slices.Equal(client.passes, c.Passes) {
@@ -468,17 +478,15 @@ func TestReviewScanStopsWithItsClient(t *testing.T) {
 	}
 }
 
-// TestSyncRedactionsRefusesAMalformedSessionID answers an id that is not a
-// session id as a bad request before the scan reaches the store: this handler
-// has none, so a later check would answer that the store is unavailable.
 // TestScanRefusalKeysASizeRefusalOnItsReason holds a size refusal push raises
 // without its sizes to what it is: too large, never a re-index, which cannot
 // make a session smaller. With no words, the popup's own line stands.
 func TestScanRefusalKeysASizeRefusalOnItsReason(t *testing.T) {
 	t.Parallel()
 	refusal := scanRefusalFor(context.Background(), &push.NotReadyError{Reason: push.NotReadyTooLargeToPublish})
-	if refusal.status != http.StatusUnprocessableEntity || refusal.code != scanRefusalTooLarge || refusal.message != "" {
-		t.Fatalf("refusal = %d %s %q, want 422 %s with no words", refusal.status, refusal.code, refusal.message, scanRefusalTooLarge)
+	tooLarge := schema.SyncRedactionsErrorTooLargeToPublish
+	if refusal.status != tooLarge.HTTPStatus() || refusal.code != tooLarge.String() || refusal.message != "" {
+		t.Fatalf("refusal = %d %s %q, want %d %s with no words", refusal.status, refusal.code, refusal.message, tooLarge.HTTPStatus(), tooLarge)
 	}
 }
 
@@ -504,11 +512,15 @@ func TestSyncRedactionsAnswersAnUnknownSessionNotFound(t *testing.T) {
 	response := httptest.NewRecorder()
 	handler.handleSyncRedactions(response, httptest.NewRequest(http.MethodGet, defaults.RouteSyncRedactions.String()+"?session_id=44445555-6666-4777-8888-9999aaaabbbb", nil))
 	var refusal errorEnvelope
-	if err := json.Unmarshal(response.Body.Bytes(), &refusal); err != nil || response.Code != http.StatusNotFound || refusal.Code != scanRefusalSessionNotFound.String() {
-		t.Fatalf("answer = %d %s, want 404 with code %s (decode error %v)", response.Code, response.Body, scanRefusalSessionNotFound, err)
+	notFound := schema.SyncRedactionsErrorSessionNotFound
+	if err := json.Unmarshal(response.Body.Bytes(), &refusal); err != nil || response.Code != notFound.HTTPStatus() || refusal.Code != notFound.String() {
+		t.Fatalf("answer = %d %s, want %d with code %s (decode error %v)", response.Code, response.Body, notFound.HTTPStatus(), notFound, err)
 	}
 }
 
+// TestSyncRedactionsRefusesAMalformedSessionID answers an id that is not a
+// session id as a bad request before the scan reaches the store: this handler
+// has none, so a later check would answer that the store is unavailable.
 func TestSyncRedactionsRefusesAMalformedSessionID(t *testing.T) {
 	t.Parallel()
 	handler := newTestXDGHomes(t).handler(nil, config.BaseConfig())

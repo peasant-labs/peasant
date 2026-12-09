@@ -4,14 +4,15 @@
  *
  * Why a scan failed is a closed set, parsed once where the failure enters the
  * app (fetchRedactionScan, or the review adapter) and carried as a value from
- * there. The server members are the codes GET /api/v1/sync/redactions writes
- * when it refuses a session (internal/api/sync_redactions_refusal.go). They
- * are peasant's own, not the schema's. The client members are what this
- * browser saw for itself. Each member words its own line, so no consumer
- * matches a message or switches on a code.
+ * there. The server members are the schema's SyncRedactionsErrorCode set, the
+ * codes GET /api/v1/sync/redactions refuses a session with: each takes its wire
+ * value from the schema, and the checks below hold the two sets equal. The
+ * client members are what this browser saw for itself. Each member words its
+ * own line, so no consumer matches a message or switches on a code.
  */
 
 import { closed } from '@peasant-labs/fairtrade/closed-value';
+import { SyncRedactionsErrorCode } from '@peasant-labs/schema';
 
 /**
  * Text the line never carries: JSON, a web address, or the online service's
@@ -68,24 +69,24 @@ const unreachableLine: LineOf = (message) => ({ line: `${message}. re-scan to tr
  */
 export const ScanFailureCode = Object.freeze({
   /** The store does not hold the session, such as one removed while it was shown; indexing its source again brings it back. */
-  SessionNotFound: closed('session_not_found', 'no longer on this computer', {
+  SessionNotFound: closed(SyncRedactionsErrorCode.SessionNotFound, 'no longer on this computer', {
     line: fixedLine('this session is no longer on this computer, so there is nothing to publish.'),
     retryable: true,
   }),
   /** The session is over the publication size limit; no re-index or re-scan makes it smaller. */
-  TooLargeToPublish: closed('too_large_to_publish', 'too big to publish', { line: tooLargeLine, retryable: false }),
+  TooLargeToPublish: closed(SyncRedactionsErrorCode.TooLargeToPublish, 'too big to publish', { line: tooLargeLine, retryable: false }),
   /** The stored index is one the publication reader refuses; re-indexing this session rewrites it. */
-  NeedsReindex: closed('session_needs_reindex', 'needs a re-index', {
+  NeedsReindex: closed(SyncRedactionsErrorCode.NeedsReindex, 'needs a re-index', {
     line: fixedLine('this session needs a quick re-index on this computer before it can be published.'),
     retryable: true,
   }),
   /** The session has not reached a model yet; no re-index can add one, but the session can still grow. */
-  NoModelReply: closed('no_model_reply', 'no model reply yet', {
+  NoModelReply: closed(SyncRedactionsErrorCode.NoModelReply, 'no model reply yet', {
     line: fixedLine('this session has not reached a model yet, so there is nothing to publish.'),
     retryable: true,
   }),
   /** The server could not prepare the review for another reason; its message names it. */
-  ScanFailed: closed('scan_failed', 'scan failed', { line: failedLine, retryable: true }),
+  ScanFailed: closed(SyncRedactionsErrorCode.ScanFailed, 'scan failed', { line: failedLine, retryable: true }),
   /** The browser stopped waiting: the scan ran past its limit. */
   TimedOut: closed('scan_timed_out', 'ran past its limit', { line: timedOutLine, retryable: true }),
   /** The peasant app on this computer stopped answering during the scan. */
@@ -119,6 +120,15 @@ export const SERVER_SCAN_FAILURE_CODES = Object.freeze([
   ScanFailureCode.NoModelReply,
   ScanFailureCode.ScanFailed,
 ] as const);
+
+/** Drift both ways: every schema code has a server member, and every server member's wire is a schema code. */
+type ServerScanFailureWire = (typeof SERVER_SCAN_FAILURE_CODES)[number]['wire'];
+type SchemaCodeWithoutMember = Exclude<SyncRedactionsErrorCode, ServerScanFailureWire>;
+type MemberOutsideSchema = Exclude<ServerScanFailureWire, SyncRedactionsErrorCode>;
+const _coversSchema: SchemaCodeWithoutMember extends never ? true : never = true;
+const _legalInSchema: MemberOutsideSchema extends never ? true : never = true;
+void _coversSchema;
+void _legalInSchema;
 
 const SCAN_FAILURE_BY_SERVER_CODE: Readonly<Record<string, ScanFailureCode>> = Object.freeze(
   Object.fromEntries(SERVER_SCAN_FAILURE_CODES.map((code) => [code.wire, code])),

@@ -16,12 +16,14 @@
 # it: web/src/lib/share/scanFailure.test.ts directly, and the /share wizard's
 # test through its redact step.
 #
-# codes is the exact set of refusal codes, in the order the server declares
-# them: every case's code is in it, and every code in it is reached by a case.
-# unanswered names the codes no client reads (the client left); the rest are
-# exactly the server members the web parses. A message is pinned exactly where
-# this server words it, and by a fragment (messageContains) where the
-# publication path does.
+# codes is the exact set of refusal codes: the schema's SyncRedactionsErrorCode
+# set in the schema's order, then scan_canceled, this server's own log-only
+# code. Every case's code is in it, and every code in it is reached by a case.
+# Each case's status is the one the schema declares for its code (499 for
+# scan_canceled), and the Go test holds them equal. unanswered names the one
+# code no client reads (the client left); the rest are exactly the server
+# members the web parses. A message is pinned exactly where this server words
+# it, and by a fragment (messageContains) where the publication path does.
 #
 # neverInALine is what no line the popup shows may carry, whoever words it:
 # the transport (the status wrapper and the JSON envelope), a web address, the

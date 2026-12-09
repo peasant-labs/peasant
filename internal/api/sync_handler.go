@@ -363,7 +363,7 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 	redactLevel := config.ResolveRedactionPolicy(requestedLevel).Effective
 	userPatterns, err := syncUserPatterns(h.currentConfig())
 	if err != nil {
-		refuseScan(w, failedScan(http.StatusInternalServerError, err.Error()))
+		refuseScan(w, failedScan(err.Error()))
 		return
 	}
 
@@ -381,7 +381,7 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 	}
 	redactor, err := redact.NewRedactor(redactLevel, userPatterns, xdg)
 	if err != nil {
-		refuseScan(w, failedScan(http.StatusInternalServerError, "create redactor: "+err.Error()))
+		refuseScan(w, failedScan("create redactor: "+err.Error()))
 		return
 	}
 	var redactPasses redact.JSONRedactor = redactor
@@ -469,7 +469,7 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 
 	for _, m := range deduped {
 		if err := m.Category.Validate(); err != nil {
-			refuseScan(w, failedScan(http.StatusInternalServerError, err.Error()))
+			refuseScan(w, failedScan(err.Error()))
 			return
 		}
 		cat := m.Category.String()
@@ -567,7 +567,7 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 	// The preview is what the consent step shows, so a preview that breaks
 	// its own contract is refused rather than shown.
 	if err := resp.Validate(); err != nil {
-		refuseScan(w, failedScan(http.StatusInternalServerError, "redaction preview: "+err.Error()))
+		refuseScan(w, failedScan("redaction preview: "+err.Error()))
 		return
 	}
 

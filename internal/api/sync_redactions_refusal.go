@@ -11,54 +11,19 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/schema"
 )
 
-// scanRefusalCode names why GET /api/v1/sync/redactions did not scan a
-// session. The codes are this server's own and are not part of the schema:
-// the publish popup reads them (web/src/lib/share/scanFailure.ts) and the
-// request log names them, so a refusal is told apart without reading its
-// message.
-type scanRefusalCode string
+// A scan GET /api/v1/sync/redactions refuses answers with a code from the
+// schema's closed set, schema.SyncRedactionsErrorCode, and the status the
+// schema declares for that code. The publish popup reads the code
+// (web/src/lib/share/scanFailure.ts) and the request log names it, so a
+// refusal is told apart without reading its message.
 
-const (
-	// scanRefusalSessionNotFound is a session the store does not hold, such as
-	// one removed while the popup showed it.
-	scanRefusalSessionNotFound scanRefusalCode = "session_not_found"
-	// scanRefusalTooLarge is a session whose publication document is over the
-	// redaction input cap. No re-index makes it smaller.
-	scanRefusalTooLarge scanRefusalCode = "too_large_to_publish"
-	// scanRefusalNeedsReindex is a session whose stored index the publication
-	// reader refuses and a re-index of this session can rewrite: a capture
-	// that is not verified, a newer incomplete attempt, missing model
-	// evidence, or stored evidence the strict reader does not accept.
-	scanRefusalNeedsReindex scanRefusalCode = "session_needs_reindex"
-	// scanRefusalNoModelReply is a session that has not reached a model. A
-	// re-index cannot add one; only a later reply in the session can, so it
-	// stays unpublishable until then.
-	scanRefusalNoModelReply scanRefusalCode = "no_model_reply"
-	// scanRefusalFailed is every other failure to prepare the review. Its
-	// message keeps the actionable cause.
-	scanRefusalFailed scanRefusalCode = "scan_failed"
-	// scanRefusalCanceled is a scan whose client left, or whose server is
-	// shutting down, before it finished. Nobody reads the answer; the code
-	// tells the request log why the scan stopped.
-	scanRefusalCanceled scanRefusalCode = "scan_canceled"
-)
-
-// allScanRefusalCodes is every scanRefusalCode, in the order the fixture lists
-// them. The fixture's codes are held equal to it, and the web parses exactly
-// the answered ones, so a code added here without a case fails both tests.
-var allScanRefusalCodes = []scanRefusalCode{
-	scanRefusalSessionNotFound,
-	scanRefusalTooLarge,
-	scanRefusalNeedsReindex,
-	scanRefusalNoModelReply,
-	scanRefusalFailed,
-	scanRefusalCanceled,
-}
-
-// String returns the wire value of the code.
-func (c scanRefusalCode) String() string { return string(c) }
+// scanCanceledCode is the request log's code for a scan whose client left, or
+// whose server is shutting down, before it finished. It is this server's own
+// and outside the schema's set, because no client receives the answer.
+const scanCanceledCode = "scan_canceled"
 
 // statusClientClosedRequest is the status the request log records for a scan
 // its client left. It is the conventional "client closed request" status; no
@@ -66,24 +31,35 @@ func (c scanRefusalCode) String() string { return string(c) }
 const statusClientClosedRequest = 499
 
 // scanRefusal is the answer to a scan that did not finish: its status, its
-// code, and the message the client shows or keeps behind its details.
+// code, and the message the client shows or keeps behind its details. Only
+// refusedScan and canceledScan build one, so the status is always the one its
+// code answers with.
 type scanRefusal struct {
 	status  int
-	code    scanRefusalCode
+	code    string
 	message string
 }
+
+// refusedScan is a refusal with a code from the schema's set, answered with the
+// status the schema declares for it.
+func refusedScan(code schema.SyncRedactionsErrorCode, message string) scanRefusal {
+	return scanRefusal{status: code.HTTPStatus(), code: code.String(), message: message}
+}
+
+// canceledScan is the refusal of a scan whose client left.
+var canceledScan = scanRefusal{status: statusClientClosedRequest, code: scanCanceledCode, message: "the scan stopped because its client left; nothing was sent"}
 
 // refuseScan answers a scan that did not finish. The code reaches the client
 // in the error envelope and the request log through writeAPIError.
 func refuseScan(w http.ResponseWriter, refusal scanRefusal) {
-	writeAPIError(w, refusal.status, refusal.message, refusal.code.String())
+	writeAPIError(w, refusal.status, refusal.message, refusal.code)
 }
 
 // failedScan is a scan that could not be prepared or run for a reason no other
 // code names, such as a custom pattern that does not compile. Its message keeps
 // the actionable cause.
-func failedScan(status int, message string) scanRefusal {
-	return scanRefusal{status: status, code: scanRefusalFailed, message: message}
+func failedScan(message string) scanRefusal {
+	return refusedScan(schema.SyncRedactionsErrorScanFailed, message)
 }
 
 // scanRefusalFor names why preparing or running the review scan failed. A
@@ -92,16 +68,16 @@ func failedScan(status int, message string) scanRefusal {
 // reason; anything else is a failed scan with its own message.
 func scanRefusalFor(ctx context.Context, err error) scanRefusal {
 	if ctx.Err() != nil {
-		return scanRefusal{status: statusClientClosedRequest, code: scanRefusalCanceled, message: "the scan stopped because its client left; nothing was sent"}
+		return canceledScan
 	}
 	if errors.Is(err, store.ErrSessionNotFound) {
-		return scanRefusal{status: http.StatusNotFound, code: scanRefusalSessionNotFound, message: err.Error()}
+		return refusedScan(schema.SyncRedactionsErrorSessionNotFound, err.Error())
 	}
 	// The size refusal carries the sizes the line names. It is read first, so
 	// the line never depends on how the refusal was wrapped.
 	var tooLarge *push.TooLargeToPublishError
 	if errors.As(err, &tooLarge) {
-		return scanRefusal{status: http.StatusUnprocessableEntity, code: scanRefusalTooLarge, message: tooLargeToPublishLine(tooLarge.DocumentBytes, tooLarge.CapBytes)}
+		return refusedScan(schema.SyncRedactionsErrorTooLargeToPublish, tooLargeToPublishLine(tooLarge.DocumentBytes, tooLarge.CapBytes))
 	}
 	if reason, ok := push.NotReadyReasonOf(err); ok {
 		// Keyed on the reason, as the push plan keys its verdicts
@@ -111,16 +87,16 @@ func scanRefusalFor(ctx context.Context, err error) scanRefusal {
 			// Push raises it with its sizes, read above. Without them it is
 			// still too large, never a re-index; with no words, the client's
 			// own line stands.
-			return scanRefusal{status: http.StatusUnprocessableEntity, code: scanRefusalTooLarge}
+			return refusedScan(schema.SyncRedactionsErrorTooLargeToPublish, "")
 		case push.NotReadyNoModelReply:
-			return scanRefusal{status: http.StatusUnprocessableEntity, code: scanRefusalNoModelReply, message: err.Error()}
+			return refusedScan(schema.SyncRedactionsErrorNoModelReply, err.Error())
 		default:
 			// A capture that needs ingest, a newer attempt kept beside the
 			// last-good one, and any reason push adds later: re-indexing this
 			// session is the action the popup offers. The push plan offers the
 			// same re-index, and for a kept attempt also --last-good, which the
 			// popup does not.
-			return scanRefusal{status: http.StatusUnprocessableEntity, code: scanRefusalNeedsReindex, message: err.Error()}
+			return refusedScan(schema.SyncRedactionsErrorNeedsReindex, err.Error())
 		}
 	}
 	// Stored evidence the strict publication reader refuses: re-indexing the
@@ -129,9 +105,9 @@ func scanRefusalFor(ctx context.Context, err error) scanRefusal {
 	var integrity *ingest.EvidenceIntegrityError
 	var legacy *ingest.LegacyPositionUnavailableError
 	if errors.As(err, &integrity) || errors.As(err, &legacy) {
-		return scanRefusal{status: http.StatusUnprocessableEntity, code: scanRefusalNeedsReindex, message: err.Error()}
+		return refusedScan(schema.SyncRedactionsErrorNeedsReindex, err.Error())
 	}
-	return failedScan(http.StatusInternalServerError, err.Error())
+	return failedScan(err.Error())
 }
 
 // tooLargeToPublishLine is the popup's line for a session over the publication
