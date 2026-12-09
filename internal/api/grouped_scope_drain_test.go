@@ -13,6 +13,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
+	"github.com/peasant-labs/schema/route"
 )
 
 const groupedScopeDrainFixturePath = "testdata/grouped_scope_drain.yaml"
@@ -81,7 +82,7 @@ func TestGroupedScopesSurviveReadingEveryPage(t *testing.T) {
 			for pass := 1; pass <= tc.Passes; pass++ {
 				for page := 1; tc.PagesRead == 0 || page <= tc.PagesRead; page++ {
 					values := url.Values{"view": {groupedViewValue}, "page": {fmt.Sprint(page)}, "perPage": {fmt.Sprint(int(perPage))}}
-					body, status := helperGroupGET(t, base+"/api/v1/sync/sessions?"+values.Encode())
+					body, status := helperGroupGET(t, base+route.LocalListSyncSessionsGrouped.Pattern()+"?"+values.Encode())
 					if status != http.StatusOK {
 						t.Fatalf("pass %d page %d status = %d, want 200 (body %s)", pass, page, status, body)
 					}
@@ -105,8 +106,12 @@ func TestGroupedScopesSurviveReadingEveryPage(t *testing.T) {
 			}
 
 			for _, group := range held {
+				membersPath, err := route.LocalListLocalHelperGroupMembersPath(group.GroupID)
+				if err != nil {
+					t.Fatalf("member path for helper group %s: %v", group.GroupID, err)
+				}
 				values := url.Values{"scope": {group.MemberScope}, "page": {"1"}, "perPage": {fmt.Sprint(int(schema.PageSize25))}}
-				body, status := helperGroupGET(t, base+"/api/v1/session-groups/"+group.GroupID+"/members?"+values.Encode())
+				body, status := helperGroupGET(t, base+membersPath+"?"+values.Encode())
 				if status != http.StatusOK {
 					t.Fatalf("expanding helper group %s answers %d %s (body %s), want 200: a page the client read lost its member scope", group.GroupID, status, helperGroupErrorCode(body), body)
 				}
