@@ -463,6 +463,30 @@ func TestReviewScanStopsWithItsClient(t *testing.T) {
 // TestSyncRedactionsRefusesAMalformedSessionID answers an id that is not a
 // session id as a bad request before the scan reaches the store: this handler
 // has none, so a later check would answer that the store is unavailable.
+// TestScanRefusalKeysASizeRefusalOnItsReason holds a size refusal push raises
+// without its sizes to what it is: too large, never a re-index, which cannot
+// make a session smaller. With no words, the popup's own line stands.
+func TestScanRefusalKeysASizeRefusalOnItsReason(t *testing.T) {
+	t.Parallel()
+	refusal := scanRefusalFor(context.Background(), &push.NotReadyError{Reason: push.NotReadyTooLargeToPublish})
+	if refusal.status != http.StatusUnprocessableEntity || refusal.code != scanRefusalTooLarge || refusal.message != "" {
+		t.Fatalf("refusal = %d %s %q, want 422 %s with no words", refusal.status, refusal.code, refusal.message, scanRefusalTooLarge)
+	}
+}
+
+// TestSyncRedactionsRefusesWithoutAStore answers a scan this server cannot run
+// with the failed-scan code, so the request log and the popup name it.
+func TestSyncRedactionsRefusesWithoutAStore(t *testing.T) {
+	t.Parallel()
+	handler := newTestXDGHomes(t).handler(nil, config.BaseConfig())
+	response := httptest.NewRecorder()
+	handler.handleSyncRedactions(response, httptest.NewRequest(http.MethodGet, defaults.RouteSyncRedactions.String()+"?session_id=44445555-6666-4777-8888-9999aaaabbbb", nil))
+	var refusal errorEnvelope
+	if err := json.Unmarshal(response.Body.Bytes(), &refusal); err != nil || response.Code != http.StatusServiceUnavailable || refusal.Code != scanRefusalFailed.String() {
+		t.Fatalf("answer = %d %s, want 503 with code %s (decode error %v)", response.Code, response.Body, scanRefusalFailed, err)
+	}
+}
+
 func TestSyncRedactionsRefusesAMalformedSessionID(t *testing.T) {
 	t.Parallel()
 	handler := newTestXDGHomes(t).handler(nil, config.BaseConfig())

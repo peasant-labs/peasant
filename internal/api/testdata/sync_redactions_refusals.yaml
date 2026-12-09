@@ -8,9 +8,12 @@
 # typed errors the store raises; the size refusal is its typed cause with the
 # sizes a real over-cap session carries, which no test session reaches (the
 # handler test raises the real one, wrapped as push raises it).
-# web/src/lib/share/scanFailure.test.ts answers the popup's scan with every
-# answered case and checks the line it shows, and whether that line already
-# says the whole reason (lineSaysAll), so no details wait behind it.
+# The web tests read the answered cases too. Each parses an envelope of the
+# case's code and its message (or, where only a fragment is pinned, a message
+# that carries it) as a refused scan, and checks the line, and whether that
+# line already says the whole reason (lineSaysAll), so no details wait behind
+# it: web/src/lib/share/scanFailure.test.ts directly, and the /share wizard's
+# test through its redact step.
 #
 # codes is the exact set of refusal codes, in the order the server declares
 # them: every case's code is in it, and every code in it is reached by a case.
@@ -82,7 +85,7 @@ cases:
     status: 422
     code: no_model_reply
     messageContains: re-indexing cannot add one
-    line: this session never reached a model, so there is nothing to publish.
+    line: this session has not reached a model yet, so there is nothing to publish.
     lineSaysAll: false
   - name: corrupt-stored-evidence
     evidenceField: position.public.recordIndex

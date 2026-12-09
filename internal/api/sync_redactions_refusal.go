@@ -28,8 +28,9 @@ const (
 	// that is not verified, a newer incomplete attempt, missing model
 	// evidence, or stored evidence the strict reader does not accept.
 	scanRefusalNeedsReindex scanRefusalCode = "session_needs_reindex"
-	// scanRefusalNoModelReply is a session that never reached a model. A
-	// re-index cannot add one, so it stays unpublishable.
+	// scanRefusalNoModelReply is a session that has not reached a model. A
+	// re-index cannot add one; only a later reply in the session can, so it
+	// stays unpublishable until then.
 	scanRefusalNoModelReply scanRefusalCode = "no_model_reply"
 	// scanRefusalFailed is every other failure to prepare the review. Its
 	// message keeps the actionable cause.
@@ -95,16 +96,24 @@ func scanRefusalFor(ctx context.Context, err error) scanRefusal {
 		return scanRefusal{status: http.StatusUnprocessableEntity, code: scanRefusalTooLarge, message: tooLargeToPublishLine(tooLarge.DocumentBytes, tooLarge.CapBytes)}
 	}
 	if reason, ok := push.NotReadyReasonOf(err); ok {
-		// The size refusal never reaches this switch: push raises it only with
-		// its sizes (tooLargeToPublish is its one constructor), read above.
-		if reason == push.NotReadyNoModelReply {
-			return scanRefusal{status: http.StatusUnprocessableEntity, code: scanRefusalNoModelReply, message: err.Error()}
-		}
-		// A capture that needs ingest, a newer attempt kept beside the last-good
-		// one, and any reason push adds later: re-indexing this session is the
-		// one action, as the push plan says for the same reasons
+		// Keyed on the reason, as the push plan keys its verdicts
 		// (cmd/peasant/cmd_push_selection.go).
-		return scanRefusal{status: http.StatusUnprocessableEntity, code: scanRefusalNeedsReindex, message: err.Error()}
+		switch reason {
+		case push.NotReadyTooLargeToPublish:
+			// Push raises it with its sizes, read above. Without them it is
+			// still too large, never a re-index; with no words, the client's
+			// own line stands.
+			return scanRefusal{status: http.StatusUnprocessableEntity, code: scanRefusalTooLarge}
+		case push.NotReadyNoModelReply:
+			return scanRefusal{status: http.StatusUnprocessableEntity, code: scanRefusalNoModelReply, message: err.Error()}
+		default:
+			// A capture that needs ingest, a newer attempt kept beside the
+			// last-good one, and any reason push adds later: re-indexing this
+			// session is the action the popup offers. The push plan offers the
+			// same re-index, and for a kept attempt also --last-good, which the
+			// popup does not.
+			return scanRefusal{status: http.StatusUnprocessableEntity, code: scanRefusalNeedsReindex, message: err.Error()}
+		}
 	}
 	// Stored evidence the strict publication reader refuses: re-indexing the
 	// source writes it again. Both types name the owned field only, never

@@ -61,10 +61,10 @@ type syncHandler struct {
 	// sessionIngestTimeout bounds one session re-index. Zero uses
 	// defaultSessionIngestTimeout; only tests set it.
 	sessionIngestTimeout time.Duration
-	// reviewInputCapBytes is the redaction input cap the review scan holds the
-	// session's entries to. Zero uses defaults.PushRedactionInputCapBytes, the
-	// cap publication applies; only tests set it, to reach the too-large
-	// refusal without a session of that size.
+	// reviewInputCapBytes, when set, is the redaction input cap the review
+	// scan holds the session's entries to. Zero redacts them as publication
+	// does, under publication's own cap; only tests set it, to reach the
+	// too-large refusal without a session of that size.
 	reviewInputCapBytes int
 
 	// Ingest state (protected by mu).
@@ -636,12 +636,19 @@ func (d reviewDocument) locate(offset int) (entryIndex int, toolCallID string, o
 }
 
 // readReviewDocument builds the text the consent scan runs over. It runs in
-// passes: the load reads the store on ctx and stops with it, and the two long
-// passes each redact a whole document of the session in one engine call that
-// cannot stop part way, the entries and then the transcript content. ctx is
-// checked before each long pass, so a scan whose client left stops after the
-// pass it is in instead of running every remaining pass for nobody; the
-// handler checks it again before detection.
+// passes: the load reads the store on ctx, and the two long passes each
+// redact a whole document of the session in one engine call that cannot stop
+// part way, the entries and then the transcript content. ctx is checked
+// before each long pass and as the entries pass returns, so a scan whose
+// client left stops after the pass it is in instead of running every
+// remaining pass for nobody; the handler checks it again around detection.
+//
+// TestReviewScanStopsWithItsClient proves, through the handler, that a client
+// leaving during each long pass stops the scan after it. Two checks here have
+// a neighbour that stops the same client first, so no test tells them apart:
+// a client already gone is stopped by the load or by the check before the
+// entries pass, and the check as the entries pass returns only spares the
+// builds that run before the check ahead of the document pass.
 func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr string, redactor redact.JSONRedactor) (reviewDocument, error) {
 	input, detail, err := push.LoadPublicationInput(ctx, h.store, sessionIDStr)
 	if err != nil {
@@ -654,17 +661,16 @@ func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr strin
 	if cfg := h.currentConfig(); cfg != nil {
 		fields = cfg.Push.Fields
 	}
-	inputCap := h.reviewInputCapBytes
-	if inputCap <= 0 {
-		inputCap = defaults.PushRedactionInputCapBytes
-	}
 	if err := ctx.Err(); err != nil {
 		return reviewDocument{}, err
 	}
 	// Validate the same recursive redaction used by publication before reporting
 	// a successful scan. A metadata key collision must remain a failed scan.
-	redacted, err := push.RedactEntriesWithInputCap(redactor, input.Entries, inputCap)
+	redacted, err := h.redactReviewEntries(redactor, input.Entries)
 	if err != nil {
+		return reviewDocument{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return reviewDocument{}, err
 	}
 	if _, err := push.BuildTranscriptContentValidated(&input.Metadata, redacted, defaults.PublishSchemaVersion, fields, input.SessionOrigin); err != nil {
@@ -696,6 +702,17 @@ func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr strin
 		return reviewDocument{}, err
 	}
 	return reviewDocument{text: string(metadata) + "\n" + data, transcriptStart: len(metadata) + 1, spans: spans}, nil
+}
+
+// redactReviewEntries redacts the session's entries as publication does, under
+// the cap publication holds them to. A test that sets reviewInputCapBytes
+// holds them to that smaller cap instead, to reach the too-large refusal
+// without a document of that size.
+func (h *syncHandler) redactReviewEntries(redactor redact.JSONRedactor, entries []schema.SessionEntry) ([]schema.SessionEntry, error) {
+	if h.reviewInputCapBytes > 0 {
+		return push.RedactEntriesWithInputCap(redactor, entries, h.reviewInputCapBytes)
+	}
+	return push.RedactEntries(redactor, entries)
 }
 
 // buildReplacementLookup builds a map from rule ID to replacement string.
