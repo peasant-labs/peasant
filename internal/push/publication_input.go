@@ -144,7 +144,7 @@ func ValidatePublicationInput(input ingest.PublicationInputBundle) error {
 			"run peasant ingest with the stored source available and retry", ErrMetadataMissing)}
 	}
 	if input.Metadata.Model == "" && !hasModelReply(input.Entries) {
-		return &NotReadyError{Reason: NotReadyNoModelReply, err: fmt.Errorf("load publication input from peasant.db: %w; the session holds no assistant reply, only setup or local commands, so its source names no model and re-indexing cannot add one; nothing uploaded; leave the session out of the push", ErrNoModel)}
+		return &NotReadyError{Reason: NotReadyNoModelReply, err: fmt.Errorf("load publication input from peasant.db: %w; the session holds no assistant reply, only setup or local commands, so its source names no model; a later reply in the session can add one, but re-indexing alone cannot; nothing uploaded; leave the session out of the push until it has one", ErrNoModel)}
 	}
 	if input.Metadata.Model == "" {
 		return &NotReadyError{Reason: NotReadyNeedsIngest, err: fmt.Errorf("load publication input from peasant.db: %w; nothing uploaded; run peasant ingest with source model evidence and retry", ErrNoModel)}

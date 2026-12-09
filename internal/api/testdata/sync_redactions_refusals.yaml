@@ -97,7 +97,7 @@ cases:
     notReady: no-model-reply
     status: 422
     code: no_model_reply
-    messageContains: re-indexing cannot add one
+    messageContains: a later reply in the session can add one, but re-indexing alone cannot
     line: this session has not reached a model yet, so there is nothing to publish.
     lineSaysAll: false
   - name: corrupt-stored-evidence

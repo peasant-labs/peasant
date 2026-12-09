@@ -249,7 +249,7 @@ Both sets are closed. `needs_ingest` names the forced harvest that re-indexes
 the session; `no_model_reply` is a session that has not reached a model (it
 holds no assistant reply yet, only setup or local commands), so its source
 names no model, which peasant online requires. A later reply in the session
-can add one; no harvest can.
+can add one, which the next harvest records; a harvest alone cannot.
 `too_large_to_publish` is a session whose transcript entries or content
 document is larger than the 64 MiB publication redaction input cap; its detail
 names the document's size and the cap, and no harvest can clear it.

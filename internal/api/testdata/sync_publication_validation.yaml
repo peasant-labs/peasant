@@ -15,7 +15,7 @@
   action: no-model-reply
   status: 422
   code: no_model_reply
-  expectedError: re-indexing cannot add one
+  expectedError: a later reply in the session can add one, but re-indexing alone cannot
 - name: database-unavailable
   action: close
   status: 500

@@ -151,7 +151,7 @@ cases:
       - args: [--dry-run, --json, --session, 0c1c1c1c-0000-4000-8000-00000000001c]
         wantStdoutJSON: true
         wantPlan:
-          - { id: 0c1c1c1c-0000-4000-8000-00000000001c, verdict: not_ready, reason: no_model_reply, detailContains: "has not reached a model yet", detailOmits: "harvest" }
+          - { id: 0c1c1c1c-0000-4000-8000-00000000001c, verdict: not_ready, reason: no_model_reply, detailContains: "a later reply in the session can add one, but re-indexing alone cannot", detailOmits: "harvest" }
       - args: [--json, --yes, --session, 0c1c1c1c-0000-4000-8000-00000000001c]
         wantStdoutJSON: true
         wantPublished: []
