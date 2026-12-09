@@ -94,7 +94,7 @@ func buildVillageTranscriptsPullCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pull [<uuid|url>] [--collective <ref>]...",
 		Short: "Pull one transcript, or a collective's transcripts, from peasant online (login required)",
-		Long: `Pull one transcript (and the annotations authored on it), or every transcript an
+		Long: fmt.Sprintf(`Pull one transcript (and the annotations authored on it), or every transcript an
 accessible collective holds, from peasant online into the local
 village-pulls/ namespace and the pulled-transcripts index. Pulled data is foreign
 and one-way: it never enters ingest, analytics, or your annotate-push candidate
@@ -112,10 +112,13 @@ single collective, or pass it alone to span every collective the caller can pull
 from.
 
 A bulk pull reads its transcripts with bounded parallelism: --concurrency (1 to
-8, default 4) bounds how many content reads are in flight at once, and 1 reads
-serially in listed order. The schedule never changes the outcome — the same
-transcripts land, with the same counts and exit code — it only overlaps the
-reads. A failure in one transcript never stops the others.
+%d, default %d) bounds how many content reads are in flight at once, and 1 reads
+serially in listed order. Above 1, per-transcript human lines print as each read
+finishes while the closing summary and --json keep listed order. Past %d, extra
+workers overlap local stages while reads queue on the connection pool (the pool
+is fixed at %d). The schedule never changes the outcome — the same transcripts
+land, with the same counts and exit code — it only overlaps the reads. A failure
+in one transcript never stops the others.
 
 An explicit live collective selection is recorded as a local tracking preference
 after all references resolve and its required listing succeeds, even when empty.
@@ -128,7 +131,7 @@ is refreshed separately, including when the content is already current. A
 metadata failure warns on stderr without changing successful content's exit code;
 --json retains the content envelope and adds associationMetadata with its true
 observation state and date. Content authorization and negotiation still must
-succeed. Dry runs do not refresh metadata.`,
+succeed. Dry runs do not refresh metadata.`, pull.MaxPullConcurrency, pull.DefaultPullConcurrency, village.DefaultPoolSize, village.DefaultPoolSize),
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Past argument validation, every failure here is a RUNTIME error
@@ -247,7 +250,7 @@ succeed. Dry runs do not refresh metadata.`,
 	cmd.Flags().StringVar(&user, "user", "",
 		"Keep only the transcripts contributed by this peasant online account. Combine with --collective for one collective; alone, it spans every collective you can pull from")
 	cmd.Flags().IntVar(&concurrency, "concurrency", pull.DefaultPullConcurrency,
-		"Bound how many transcript content reads a bulk pull (--collective/--user) runs in parallel (1 to 8); 1 reads serially in listed order")
+		fmt.Sprintf("Bound how many transcript content reads a bulk pull (--collective/--user) runs in parallel (1 to %d); 1 reads serially in listed order", pull.MaxPullConcurrency))
 
 	return cmd
 }

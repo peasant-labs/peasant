@@ -23,9 +23,12 @@ from.
 
 A bulk pull reads its transcripts with bounded parallelism: --concurrency (1 to
 8, default 4) bounds how many content reads are in flight at once, and 1 reads
-serially in listed order. The schedule never changes the outcome — the same
-transcripts land, with the same counts and exit code — it only overlaps the
-reads. A failure in one transcript never stops the others.
+serially in listed order. Above 1, per-transcript human lines print as each read
+finishes while the closing summary and --json keep listed order. Past 5, extra
+workers overlap local stages while reads queue on the connection pool (the pool
+is fixed at 5). The schedule never changes the outcome — the same transcripts
+land, with the same counts and exit code — it only overlaps the reads. A failure
+in one transcript never stops the others.
 
 An explicit live collective selection is recorded as a local tracking preference
 after all references resolve and its required listing succeeds, even when empty.
