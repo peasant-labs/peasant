@@ -14,7 +14,7 @@ import {
   type SelectableRedactionLevel,
 } from '@/lib/share/redactions';
 import * as redactionsApi from '@/lib/share/redactions';
-import { RedactionScanError, refusedScanFailure, timedOutScanFailure } from '@/lib/share/scanFailure';
+import { RedactionScanError, refusedScanFailure, timedOutScanFailure, type ScanRefusalBody } from '@/lib/share/scanFailure';
 import {
   REDACTION_STEP_FAILURE_EXPECTATIONS,
   REDACTION_STEP_MATCH,
@@ -60,7 +60,7 @@ const clientFailures = parse(readFileSync(resolve(process.cwd(), CLIENT_FAILURES
 const wizardRefusals = [
   ...answeredRefusals.map((row) => {
     const message = row.message ?? `load publication input from peasant.db: ${row.messageContains}; nothing uploaded`;
-    return { name: row.name, body: JSON.stringify({ error: message, code: row.code }), code: row.code, line: row.line, message, lineSaysAll: row.lineSaysAll };
+    return { name: row.name, body: JSON.stringify({ error: message, code: row.code } satisfies ScanRefusalBody), code: row.code, line: row.line, message, lineSaysAll: row.lineSaysAll };
   }),
   ...clientFailures.cases.flatMap((row) => row.refused == null ? [] : [{ name: row.name, body: row.refused.body, code: row.code, line: row.line, message: row.message, lineSaysAll: row.lineSaysAll }]),
 ];
@@ -484,7 +484,8 @@ describe('RedactionStep → RedactionReview', () => {
   describe('words a failed scan as the publish popup does', () => {
     it.each(wizardRefusals.map((row) => [row.name, row] as const))('%s', async (_name, row) => {
       fetchPreview.mockRejectedValue(new RedactionScanError(refusedScanFailure(row.body)));
-      render(<Harness />);
+      const latest: { footer: ShareFooterActions | null } = { footer: null };
+      render(<Harness onActions={(next) => { latest.footer = next; }} />);
       const alert = await screen.findByRole('alert');
       // The alert shows the line and nothing beside it: a reason the line
       // does not say waits behind details, as it does in the popup.
@@ -496,8 +497,10 @@ describe('RedactionStep → RedactionReview', () => {
       else expect(details?.querySelector('p')?.textContent).toBe(row.message);
       // A failure no scan can change offers no re-scan.
       const retryable = !clientFailures.notRetryable.includes(row.code);
-      expect(screen.queryByRole('button', { name: 'Re-scan' }) !== null).toBe(retryable);
-      expect(screen.getByRole('button', { name: 'Continue' })).toHaveAttribute('title', retryable
+      const { footer } = latest;
+      expect(footer?.secondary != null).toBe(retryable);
+      expect(footer?.primary?.disabled).toBe(true);
+      expect(footer?.primary?.title).toBe(retryable
         ? 'Re-scan the failed sessions before continuing'
         : 'Go back and leave out the session that cannot be published');
     });
@@ -511,9 +514,9 @@ describe('RedactionStep → RedactionReview', () => {
           : Promise.reject(new RedactionScanError(refusedScanFailure(refused.refused?.body ?? ''))),
       );
       const { container } = render(<Harness multiple />);
-      const review = await screen.findByRole('region', { name: 'redaction review' });
-      expect(within(review).getByRole('alert')).toHaveTextContent(refused.line);
-      expect(within(review).getByRole('alert').textContent).not.toContain(refused.message);
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(refused.line);
+      expect(alert.textContent).not.toContain(refused.message);
       expect(container.querySelector('details p')?.textContent).toBe(refused.message);
     });
 

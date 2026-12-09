@@ -22,7 +22,7 @@ import { watchVillageSignIn } from '@/lib/share/villageSignIn';
 import { useRedactionPipeline, type RedactionScanTarget } from '@/lib/share/redactionScan';
 import { DEFAULT_REDACTION_LEVEL } from '@/lib/share/redactions';
 import { guardReviewMatches } from '@/lib/share/reviewMatches';
-import { otherScanFailure, REINDEX_DID_NOT_REPAIR, reindexFailureLine, reindexRetryable, ScanFailureCode, type ReindexFailureCode } from '@/lib/share/scanFailure';
+import { otherScanFailure, REINDEX_DID_NOT_REPAIR, ReindexActionLabels, reindexFailureLine, reindexRetryable, ScanFailureCode, type ReindexFailureCode } from '@/lib/share/scanFailure';
 import { checkingStage, type CheckingStep } from '@/lib/share/checkingStage';
 import { stepWithReason, unreadableNote } from '@/lib/share/publishFailure';
 import { reindexSession, SessionReindexError, unreadableAfterReindex, type UnreadableLine } from '@/lib/api/ingest';
@@ -403,8 +403,10 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   // scan can change, such as a session over the size limit, offers none. A
   // stale index re-scans by re-indexing, so a re-index that cannot run here,
   // or one that ran while the scan still refuses, offers none either.
+  const reindexDone = reindex.status === 'done';
+  const reindexFailed = reindex.status === 'failed';
   const retryHelps = failure == null || (needsReindex
-    ? reindex.status !== 'done' && (reindex.status !== 'failed' || reindexRetryable(reindex.code))
+    ? !reindexDone && (!reindexFailed || reindexRetryable(reindex.code))
     : failure.code.retryable);
 
   const scanClean = scan.phase === 'ready' && failure == null && scanResult !== undefined;
@@ -416,19 +418,19 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   // A re-index that could not read a recording line leaves the copy before
   // it: said once, never a reason to block the publish. The re-index may have
   // run here or from the transcript page's not-indexed state.
-  const unreadable = unreadableNote(reindex.status === 'done' ? reindex.unreadable : unreadableAfterReindex(sessionId));
+  const unreadable = unreadableNote(reindexDone ? reindex.unreadable : unreadableAfterReindex(sessionId));
   const failureShown: { line: string; detail?: string; action?: { label: string; onSelect: () => void } } | null = failure == null
     ? null
-    : needsReindex && reindex.status === 'failed'
+    : needsReindex && reindexFailed
       ? {
         line: reindexFailureLine(reindex.code),
         detail: `${reindex.message}\n\n${failure.message}`,
-        action: retryHelps ? { label: 're-index again', onSelect: rescan } : undefined,
+        action: retryHelps ? { label: ReindexActionLabels.Again, onSelect: rescan } : undefined,
       }
-      : needsReindex && reindex.status === 'done'
+      : needsReindex && reindexDone
         ? { line: REINDEX_DID_NOT_REPAIR, detail: [failure.message, ...reindex.notes].join('\n\n') }
         : needsReindex
-          ? { line: failure.line, detail: failure.message, action: { label: 're-index this session', onSelect: rescan } }
+          ? { line: failure.line, detail: failure.message, action: { label: ReindexActionLabels.Reindex, onSelect: rescan } }
           // A line that already says the whole reason has no details behind it.
           : { line: failure.line, detail: failure.lineSaysAll ? undefined : failure.message };
   const scanProp = healing

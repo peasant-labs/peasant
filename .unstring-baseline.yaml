@@ -118,7 +118,7 @@ rules:
     web/src/components/session-detail/v2/publish/publishModel.test.ts: 4
     web/src/components/session-detail/v2/publish/publishModel.ts: 1
     web/src/components/session-detail/v2/publish/segmentConsent.test.ts: 3
-    web/src/components/session-detail/v2/publish/useTranscriptPublish.tsx: 43
+    web/src/components/session-detail/v2/publish/useTranscriptPublish.tsx: 42
     web/src/components/sessions/GroupedSessionsSection.tsx: 3
     web/src/components/settings/AutoPublishRules.tsx: 1
     web/src/components/settings/CustomPatterns.tsx: 5
@@ -195,7 +195,7 @@ rules:
     web/src/app/share/ShareWizardClient.redaction-flow.test.tsx: 29
     web/src/app/share/ShareWizardClient.test.tsx: 22
     web/src/app/share/ShareWizardClient.wire-decode.test.tsx: 3
-    web/src/app/share/publishPopupStates.mounted.test.tsx: 37
+    web/src/app/share/publishPopupStates.mounted.test.tsx: 32
     web/src/components/LayoutShell.capabilities.test.tsx: 7
     web/src/components/LocalOfflineNotice.test.tsx: 7
     web/src/components/LocalSidebar.test.tsx: 17

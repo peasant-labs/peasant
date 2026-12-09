@@ -153,6 +153,12 @@ export class ScanFailure {
   }
 }
 
+/** The JSON body a refused scan answers with: the server's words and its code. */
+export interface ScanRefusalBody {
+  readonly error: string;
+  readonly code: string;
+}
+
 /** A string member of the server's `{ error, code }` envelope, when the body is one. */
 function envelopeField(envelope: unknown, key: 'error' | 'code'): string | undefined {
   if (envelope === null || typeof envelope !== 'object' || !Object.hasOwn(envelope, key)) return undefined;
@@ -235,6 +241,14 @@ export function reindexReason(code: ReindexFailureCode): string {
 export function reindexFailureLine(code: ReindexFailureCode): string {
   return `the re-index did not finish. ${reindexReason(code)}`;
 }
+
+/** The labels of the failure box's re-index action. */
+export const ReindexActionLabels = Object.freeze({
+  /** Re-index a session whose stored index the scan refused. */
+  Reindex: 're-index this session',
+  /** Run a re-index that did not finish again. */
+  Again: 're-index again',
+} as const);
 
 /** The line for a re-index that finished while the scan still refuses the session. */
 export const REINDEX_DID_NOT_REPAIR = 'the re-index ran, but the scan still refuses this session. details say why.';

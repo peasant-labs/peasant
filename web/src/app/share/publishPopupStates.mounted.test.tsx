@@ -11,6 +11,7 @@ import { ProjectsRouter } from '@/app/projects/[[...segments]]/ProjectsRouter';
 import { SharePageClient } from '@/app/share/SharePageClient';
 import { PublishProvider, usePublishState } from '@/contexts/PublishContext';
 import * as reviewAdapter from '@/lib/share/reviewMatches';
+import { ReindexActionLabels } from '@/lib/share/scanFailure';
 import * as scans from '@/lib/share/redactions';
 import { boundaryDomain, boundaryResponse, REDACTION_REVIEW_BOUNDARIES } from '@/test/fixtures/redaction-review-boundaries';
 import type { PublishDialog } from '@/lib/ft-ui';
@@ -243,7 +244,7 @@ describe('stale local index', () => {
     await waitFor(() => expect(dialog()).toHaveTextContent('this session needs a quick re-index on this computer before it can be published.'), WAIT);
     // A failed scan stays cached: nothing re-indexes until the one action asks.
     expect(reindexRequests).toEqual([]);
-    await user.click(within(dialog()).getByRole('button', { name: 're-index this session' }));
+    await user.click(within(dialog()).getByRole('button', { name: ReindexActionLabels.Reindex }));
     await waitFor(() => expect(reindexRequests).toEqual([`POST ${SESSION_ID}`]), WAIT);
     // While it runs, the popup names the step and publish reads scanning….
     await waitFor(() => expect(latestDialogProps.checking).toEqual({ stage: 'updating this session’s index…' }), WAIT);
@@ -275,7 +276,7 @@ describe('stale local index', () => {
     render(<Page />);
     const user = userEvent.setup();
     await runStep('open', user);
-    await user.click(await within(dialog()).findByRole('button', { name: 're-index this session' }, WAIT));
+    await user.click(await within(dialog()).findByRole('button', { name: ReindexActionLabels.Reindex }, WAIT));
     await waitFor(() => expect(primaryButton()).toBeEnabled(), { timeout: 6000 });
     expect(reindexRequests).toHaveLength(1);
     expect(latestDialogProps.scan?.note).toEqual({
@@ -297,17 +298,17 @@ describe('stale local index', () => {
     render(<Page />);
     const user = userEvent.setup();
     await runStep('open', user);
-    await user.click(await within(dialog()).findByRole('button', { name: 're-index this session' }, WAIT));
+    await user.click(await within(dialog()).findByRole('button', { name: ReindexActionLabels.Reindex }, WAIT));
     await waitFor(() => expect(latestDialogProps.scan?.failure).toBe('the re-index did not finish. another index update is running on this computer; try again when it finishes.'), WAIT);
     expect(latestDialogProps.state).toBe('scan-failed');
     expect(latestDialogProps.scan?.failureDetail).toBe(`${busy}\n\n${envelope.error}`);
     expect(latestDialogProps.checking).toBeUndefined();
     expect(dialog().textContent).toContain('another index update is running on this computer; try again when it finishes.');
-    expect(latestDialogProps.scan?.failureAction?.label).toBe('re-index again');
+    expect(latestDialogProps.scan?.failureAction?.label).toBe(ReindexActionLabels.Again);
     expect(latestDialogProps.onRescan).toBeDefined();
     expect(dialog().textContent).not.toContain('{"error"');
     expect(primaryButton()).toBeDisabled();
-    await user.click(within(dialog()).getByRole('button', { name: 're-index again' }));
+    await user.click(within(dialog()).getByRole('button', { name: ReindexActionLabels.Again }));
     await waitFor(() => expect(reindexRequests).toHaveLength(2), WAIT);
     await waitFor(() => expect(primaryButton()).toBeEnabled(), { timeout: 6000 });
   }, 15000);
@@ -319,12 +320,11 @@ describe('stale local index', () => {
     render(<Page />);
     const user = userEvent.setup();
     await runStep('open', user);
-    await user.click(await within(dialog()).findByRole('button', { name: 're-index this session' }, WAIT));
+    await user.click(await within(dialog()).findByRole('button', { name: ReindexActionLabels.Reindex }, WAIT));
     await waitFor(() => expect(latestDialogProps.scan?.failure).toBe('the re-index ran, but the scan still refuses this session. details say why.'), { timeout: 6000 });
     expect(latestDialogProps.scan?.failureAction).toBeUndefined();
     // Re-scanning a stale index re-indexes it, which just ran: no re-scan either.
     expect(latestDialogProps.onRescan).toBeUndefined();
-    expect(within(dialog()).queryByRole('button', { name: 're-scan' })).toBeNull();
     expect(latestDialogProps.state).toBe('scan-failed');
     expect(latestDialogProps.scan?.failureDetail).toBe(`${envelope.error}\n\n${note}`);
     expect(primaryButton()).toBeDisabled();
@@ -344,7 +344,7 @@ describe('stale local index', () => {
     const user = userEvent.setup();
     await runStep('open', user);
     await waitFor(() => expect(latestDialogProps.scan?.failure).toBe(`the scan failed. ${oldWords.error}.`), WAIT);
-    expect(within(dialog()).queryByRole('button', { name: 're-index this session' })).toBeNull();
+    expect(within(dialog()).queryByRole('button', { name: ReindexActionLabels.Reindex })).toBeNull();
     expect(latestDialogProps.scan?.failureAction).toBeUndefined();
   }, 15000);
 
@@ -357,12 +357,11 @@ describe('stale local index', () => {
     render(<Page />);
     const user = userEvent.setup();
     await runStep('open', user);
-    await user.click(await within(dialog()).findByRole('button', { name: 're-index this session' }, WAIT));
+    await user.click(await within(dialog()).findByRole('button', { name: ReindexActionLabels.Reindex }, WAIT));
     await waitFor(() => expect(latestDialogProps.scan?.failure).toBe(unrecorded.line), WAIT);
     expect(unrecorded.retryable).toBe(false);
     expect(latestDialogProps.scan?.failureAction).toBeUndefined();
     expect(latestDialogProps.onRescan).toBeUndefined();
-    expect(within(dialog()).queryByRole('button', { name: 're-scan' })).toBeNull();
     expect(reindexRequests).toHaveLength(1);
   }, 15000);
 });

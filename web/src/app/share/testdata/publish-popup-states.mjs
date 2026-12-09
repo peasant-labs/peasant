@@ -15,7 +15,11 @@ import { parseRedactionCategoryLabel, redactionCategoryFromLabel } from '@peasan
 const CASE_FIELDS = ['name', 'publication', 'signIn', 'village', 'scan', 'push', 'steps', 'expect']
 const ROOT_FIELDS = ['requiredNames', 'mobileCases', 'visualEquivalentCases', 'wizardLinks', 'collectives', 'matches', 'pullRequest', 'cases']
 const SIGN_IN = ['signed-in', 'signed-out', 'waits', 'login-failed', 'already-authenticated']
-const SCAN = ['matches', 'failure', 'too-large', 'pending', 'stalled', 'matches-then-failure']
+/** Scans that never fail, and scans whose popup shows a failure line. A new
+    scan mode is one or the other. */
+const PASSING_SCANS = ['matches', 'pending']
+const FAILING_SCANS = ['failure', 'too-large', 'stalled', 'matches-then-failure']
+const SCAN = [...PASSING_SCANS, ...FAILING_SCANS]
 const PUSH = /^(published|pending|approval|unauthorized|held|content-failed|(stopped|stopped-once|skipped):.+)$/
 const STEP = /^(arrive|open|connect|publish|retry|rescan|add .+|remove .+)$/
 const AUDIENCE_READ = ['ok', 'unreachable', 'missing', 'failed']
@@ -41,9 +45,8 @@ export const FIXTURE_TOO_LARGE_REFUSAL = Object.freeze({
 /** Scans a case's popup gives up on: they never answer, and the drivers
     shorten the popup's wait for them so the give-up happens during the test. */
 export const STALLED_SCANS = Object.freeze(['stalled'])
-/** Scans whose popup shows a failure line: every scan but the two that never
-    fail. A new scan mode shows one unless it is added to the two. */
-export const FAILED_SCANS = Object.freeze(SCAN.filter((scan) => scan !== 'matches' && scan !== 'pending'))
+/** Scans whose popup shows a failure line. */
+export const FAILED_SCANS = Object.freeze([...FAILING_SCANS])
 /** How long the popup waits for a scan: REDACTION_SCAN_TIMEOUT_MS in
     src/lib/share/redactions.ts, which the visual harness cannot import from
     the built app. The mounted test checks the two agree. */
