@@ -127,14 +127,15 @@ export function RedactionStep({
   // A failed scan shows the popup's line, and a reason the line does not say
   // waits behind details, as it does in the popup. A failure no scan can
   // change, such as a session over the size limit, offers no re-scan.
-  const reviewError = scanError?.line ?? adaptation.error;
-  const failureDetails = scanError != null && !scanError.lineSaysAll ? (
+  const failure = scanError ?? adaptation.failure;
+  const reviewError = failure?.line ?? null;
+  const failureDetails = failure != null && !failure.lineSaysAll ? (
     <details className="project-problem-details mt-2">
       <summary>details</summary>
-      <p>{scanError.message}</p>
+      <p>{failure.message}</p>
     </details>
   ) : null;
-  const canRescan = scanError == null || scanError.code.retryable;
+  const canRescan = failure == null || failure.code.retryable;
 
   const isScanning = phase === 'scanning';
   const isReady = phase === 'ready';

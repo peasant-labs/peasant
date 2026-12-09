@@ -22,7 +22,7 @@ import { watchVillageSignIn } from '@/lib/share/villageSignIn';
 import { useRedactionPipeline, type RedactionScanTarget } from '@/lib/share/redactionScan';
 import { DEFAULT_REDACTION_LEVEL } from '@/lib/share/redactions';
 import { guardReviewMatches } from '@/lib/share/reviewMatches';
-import { otherScanFailure, REINDEX_DID_NOT_REPAIR, ReindexActionLabels, reindexFailureLine, reindexRetryable, ScanFailureCode, type ReindexFailureCode } from '@/lib/share/scanFailure';
+import { REINDEX_DID_NOT_REPAIR, ReindexActionLabels, reindexFailureLine, reindexRetryable, ScanFailureCode, type ReindexFailureCode } from '@/lib/share/scanFailure';
 import { checkingStage, type CheckingStep } from '@/lib/share/checkingStage';
 import { stepWithReason, unreadableNote } from '@/lib/share/publishFailure';
 import { reindexSession, SessionReindexError, unreadableAfterReindex, type UnreadableLine } from '@/lib/api/ingest';
@@ -356,7 +356,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   const scan = useRedactionPipeline(scanTargets, DEFAULT_REDACTION_LEVEL, false, redactionCache, updateRedactionCache);
   const scanResult = scan.sessionRedactions.get(sessionId);
   const adaptation = guardReviewMatches(() => scanResult ? reviewMatches(sessionId, scanResult) : []);
-  const failure = scan.scanError ?? (adaptation.error != null ? otherScanFailure(adaptation.error) : null);
+  const failure = scan.scanError ?? adaptation.failure;
   const needsReindex = failure?.code === ScanFailureCode.NeedsReindex;
 
   // A stale local index is healed on request: the scan failed because the
@@ -375,16 +375,6 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
     reindexRun.current = null;
     setReindex({ status: 'idle' });
   }, [open]);
-  // A re-index's outcome answers the refusal it ran for, and holds only until
-  // a scan of this session settles without that refusal. A stale-index refusal
-  // after that, once another ingest moves the version, is a new one: it offers
-  // the re-index again. A read with no target yet, such as the session read
-  // again after the re-index, settles nothing.
-  const scanSettled = scan.phase === 'ready' && scanTargets.length > 0;
-  useEffect(() => {
-    if (!scanSettled || needsReindex) return;
-    setReindex((current) => (current.status === 'done' || current.status === 'failed' ? { status: 'idle' } : current));
-  }, [needsReindex, scanSettled]);
   const healing = reindex.status === 'running';
   const rescan = useCallback(() => {
     if (!needsReindex) {
@@ -415,11 +405,22 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   // or one that ran while the scan still refuses, offers none either.
   const reindexDone = reindex.status === 'done';
   const reindexFailed = reindex.status === 'failed';
+  // A re-index's outcome answers the refusal it ran for, and holds only until
+  // a scan of this session settles without that refusal. A stale-index refusal
+  // after that, once another ingest moves the version, is a new one: it offers
+  // the re-index again. A read with no target yet, such as the session read
+  // again after the re-index, settles nothing.
+  const reindexOutcome = reindexDone || reindexFailed;
+  const scanReady = scan.phase === 'ready';
+  const scanSettled = scanReady && scanTargets.length > 0;
+  useEffect(() => {
+    if (reindexOutcome && scanSettled && !needsReindex) setReindex({ status: 'idle' });
+  }, [needsReindex, reindexOutcome, scanSettled]);
   const retryHelps = failure == null || (needsReindex
     ? !reindexDone && (!reindexFailed || reindexRetryable(reindex.code))
     : failure.code.retryable);
 
-  const scanClean = scan.phase === 'ready' && failure == null && scanResult !== undefined;
+  const scanClean = scanReady && failure == null && scanResult !== undefined;
   // A failed scan shows one short line, and its whole reason behind details,
   // never the transport status or JSON envelope. A stale index offers the one
   // action that fixes it: re-index this session, here. A re-index that did not
