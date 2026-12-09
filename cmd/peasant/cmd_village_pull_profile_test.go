@@ -47,7 +47,7 @@ func TestVillagePullCmd_ProfileRefusals(t *testing.T) {
 			args: func(dir, outputPath, tracePath string) []string {
 				return []string{"--profile-output", ""}
 			},
-			expectSubstr: []string{"--profile-output", "empty", "Fix:"},
+			expectSubstr: []string{"--profile-output", "empty", "Fix:", "pull-profile.json"},
 		},
 		{
 			name: "missing parent directory",
@@ -68,7 +68,7 @@ func TestVillagePullCmd_ProfileRefusals(t *testing.T) {
 			args: func(dir, outputPath, tracePath string) []string {
 				return []string{"--profile-output", outputPath, "--profile-trace", outputPath}
 			},
-			expectSubstr: []string{"--profile-output", "--profile-trace", "same file", "Fix:"},
+			expectSubstr: []string{"--profile-output", "--profile-trace", "same file", "Fix:", "pull-profile.json"},
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -86,6 +86,15 @@ func TestVillagePullCmd_ProfileRefusals(t *testing.T) {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("refusal error missing %q: %v", want, err)
 				}
+			}
+			// The refusal copy is the shared validator parameterized by the
+			// command noun: a pull refusal must name pull's own example paths
+			// and prose, and must never leak push's (M1 regression guard).
+			if strings.Contains(err.Error(), "push") {
+				t.Errorf("pull refusal mentions push: %v", err)
+			}
+			if !strings.Contains(err.Error(), "pull") {
+				t.Errorf("pull refusal does not name pull: %v", err)
 			}
 			// Validation precedes the store open, the credential load, and any
 			// village contact: nothing may have been pulled or opened.

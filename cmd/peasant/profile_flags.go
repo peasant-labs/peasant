@@ -18,6 +18,13 @@ import (
 // writer plus its human stderr summary. It is a pure move out of cmd_push.go;
 // the behavior is unchanged.
 
+// profileCommandNoun is the short surface noun ("push" / "pull") the shared
+// validation copy uses in its example paths and prose, derived from the
+// caller's full command name so push's and pull's refusals stay parallel.
+func profileCommandNoun(command string) string {
+	return strings.TrimPrefix(command, "village ")
+}
+
 // validateProfilePaths checks the --profile-output / --profile-trace flag pair
 // before any village-contacting work starts (shared by push and pull). An unwritable profile path must refuse the run
 // rather than publish and then report the evidence is missing, so every failure
@@ -29,6 +36,7 @@ import (
 // only the caller knows the surface-appropriate sentence.
 func validateProfilePaths(command, when, nothingDone, impact string, profileOutput, profileTrace string, outputChanged, traceChanged bool) error {
 	where := command + " flag validation"
+	noun := profileCommandNoun(command)
 
 	// A trace sidecar is referenced from the JSON profile document, so it is
 	// only meaningful alongside --profile-output.
@@ -44,24 +52,24 @@ func validateProfilePaths(command, when, nothingDone, impact string, profileOutp
 			command, profileTrace, where, when, impact)
 	}
 	if outputChanged && strings.TrimSpace(profileOutput) == "" {
-		return errors.New(
-			command + ": --profile-output was given an empty value\n" +
-				"What went wrong: an empty value names no file, so the profile would have nowhere to go.\n" +
-				"Why: the flag was passed explicitly with nothing after it (for example --profile-output \"\").\n" +
-				"Where: " + where + ".\n" +
-				"When: " + when + ".\n" +
-				"Impact: " + impact + "\n" +
-				"Fix: pass a writable file path such as --profile-output /tmp/opencode/push-profile.json, or drop the flag to run without profiling")
+		return fmt.Errorf(
+			command+": --profile-output was given an empty value\n"+
+				"What went wrong: an empty value names no file, so the profile would have nowhere to go.\n"+
+				"Why: the flag was passed explicitly with nothing after it (for example --profile-output \"\").\n"+
+				"Where: "+where+".\n"+
+				"When: "+when+".\n"+
+				"Impact: "+impact+"\n"+
+				"Fix: pass a writable file path such as --profile-output /tmp/opencode/%s-profile.json, or drop the flag to run without profiling", noun)
 	}
 	if traceChanged && strings.TrimSpace(profileTrace) == "" {
-		return errors.New(
-			command + ": --profile-trace was given an empty value\n" +
-				"What went wrong: an empty value names no file, so the trace would have nowhere to go.\n" +
-				"Why: the flag was passed explicitly with nothing after it (for example --profile-trace \"\").\n" +
-				"Where: " + where + ".\n" +
-				"When: " + when + ".\n" +
-				"Impact: " + impact + "\n" +
-				"Fix: pass a writable file path such as --profile-trace /tmp/opencode/push-profile.jsonl, or drop the flag to write only the JSON profile")
+		return fmt.Errorf(
+			command+": --profile-trace was given an empty value\n"+
+				"What went wrong: an empty value names no file, so the trace would have nowhere to go.\n"+
+				"Why: the flag was passed explicitly with nothing after it (for example --profile-trace \"\").\n"+
+				"Where: "+where+".\n"+
+				"When: "+when+".\n"+
+				"Impact: "+impact+"\n"+
+				"Fix: pass a writable file path such as --profile-trace /tmp/opencode/%s-profile.jsonl, or drop the flag to write only the JSON profile", noun)
 	}
 	if strings.TrimSpace(profileOutput) == "" {
 		return nil
@@ -93,8 +101,8 @@ func validateProfilePaths(command, when, nothingDone, impact string, profileOutp
 				"Where: %s.\n"+
 				"When: %s.\n"+
 				"Impact: %s\n"+
-				"Fix: give the two documents different paths, for example --profile-output /tmp/opencode/push-profile.json --profile-trace /tmp/opencode/push-profile.jsonl",
-			command, profileOutput, where, when, impact)
+				"Fix: give the two documents different paths, for example --profile-output /tmp/opencode/%s-profile.json --profile-trace /tmp/opencode/%s-profile.jsonl",
+			command, profileOutput, where, when, impact, noun, noun)
 	}
 	return nil
 }
@@ -116,6 +124,7 @@ func canonicalProfilePath(command, nothingDone, path string) (string, error) {
 // run starts: the path must not be an existing directory, its parent directory
 // must exist, and a temporary file must be creatable there (then removed).
 func checkProfilePathWritable(command, nothingDone, flag, path, where, when, impact string) error {
+	noun := profileCommandNoun(command)
 	fix := fmt.Sprintf("pass a writable file path for %s (its parent directory must already exist), or drop the flag to run without profiling", flag)
 	if info, statErr := os.Lstat(path); statErr == nil {
 		if info.IsDir() {
@@ -136,7 +145,7 @@ func checkProfilePathWritable(command, nothingDone, flag, path, where, when, imp
 		return fmt.Errorf(
 			"%s: %s path %q could not be checked: %v\n"+
 				"What went wrong: the profile destination could not even be inspected, so the run cannot promise to write it.\n"+
-				"Why: checking the path failed before any push work started.\n"+
+				"Why: checking the path failed before any "+noun+" work started.\n"+
 				"Where: %s.\n"+
 				"When: %s.\n"+
 				"Impact: %s\n"+
@@ -222,7 +231,7 @@ func openProfileTraceFile(command, nothingDone, path string) (*profileTraceFile,
 				nothingDone+"; pass a writable --profile-trace path, or drop the flag to write only the JSON profile",
 			command, path, err)
 	}
-	return &profileTraceFile{File: f, command: command, noun: strings.TrimPrefix(command, "village ")}, nil
+	return &profileTraceFile{File: f, command: command, noun: profileCommandNoun(command)}, nil
 }
 
 // writePushProfile builds the JSON v1 profile document from the run collector
