@@ -66,6 +66,7 @@ type scanRefusalCase struct {
 	NotReady        string `yaml:"notReady"`
 	EvidenceField   string `yaml:"evidenceField"`
 	LegacyPosition  bool   `yaml:"legacyPosition"`
+	MissingSession  bool   `yaml:"missingSession"`
 	Text            string `yaml:"text"`
 	Canceled        bool   `yaml:"canceled"`
 	Status          int    `yaml:"status"`
@@ -93,7 +94,7 @@ func loadScanRefusalFixture(t *testing.T) scanRefusalFixture {
 func (c scanRefusalCase) raise(t *testing.T) error {
 	t.Helper()
 	sources := 0
-	for _, set := range []bool{c.TooLarge != nil, c.NotReady != "", c.EvidenceField != "", c.LegacyPosition, c.Text != ""} {
+	for _, set := range []bool{c.TooLarge != nil, c.NotReady != "", c.EvidenceField != "", c.LegacyPosition, c.MissingSession, c.Text != ""} {
 		if set {
 			sources++
 		}
@@ -108,6 +109,13 @@ func (c scanRefusalCase) raise(t *testing.T) error {
 		return fmt.Errorf("load publication input from peasant.db before publication: %w; nothing uploaded; run peasant ingest and retry", &ingest.EvidenceIntegrityError{Field: c.EvidenceField})
 	case c.LegacyPosition:
 		return &ingest.LegacyPositionUnavailableError{}
+	case c.MissingSession:
+		// The real publication read of a store that does not hold the session.
+		_, _, err := push.LoadPublicationInput(t.Context(), newPublishingWorld(t).db, "44445555-6666-4777-8888-9999aaaabbbb")
+		if err == nil {
+			t.Fatalf("case %s: an empty store loaded a session", c.Name)
+		}
+		return err
 	case c.Text != "":
 		return errors.New(c.Text)
 	}
@@ -474,16 +482,30 @@ func TestScanRefusalKeysASizeRefusalOnItsReason(t *testing.T) {
 	}
 }
 
-// TestSyncRedactionsRefusesWithoutAStore answers a scan this server cannot run
-// with the failed-scan code, so the request log and the popup name it.
+// TestSyncRedactionsRefusesWithoutAStore answers a scan this server cannot
+// run, before any scan, with 503 and no code: the refusal codes name why a
+// scan did not finish.
 func TestSyncRedactionsRefusesWithoutAStore(t *testing.T) {
 	t.Parallel()
 	handler := newTestXDGHomes(t).handler(nil, config.BaseConfig())
 	response := httptest.NewRecorder()
 	handler.handleSyncRedactions(response, httptest.NewRequest(http.MethodGet, defaults.RouteSyncRedactions.String()+"?session_id=44445555-6666-4777-8888-9999aaaabbbb", nil))
 	var refusal errorEnvelope
-	if err := json.Unmarshal(response.Body.Bytes(), &refusal); err != nil || response.Code != http.StatusServiceUnavailable || refusal.Code != scanRefusalFailed.String() {
-		t.Fatalf("answer = %d %s, want 503 with code %s (decode error %v)", response.Code, response.Body, scanRefusalFailed, err)
+	if err := json.Unmarshal(response.Body.Bytes(), &refusal); err != nil || response.Code != http.StatusServiceUnavailable || refusal.Code != "" {
+		t.Fatalf("answer = %d %s, want 503 with no code (decode error %v)", response.Code, response.Body, err)
+	}
+}
+
+// TestSyncRedactionsAnswersAnUnknownSessionNotFound scans a session the real
+// store does not hold, through the handler: 404 session_not_found.
+func TestSyncRedactionsAnswersAnUnknownSessionNotFound(t *testing.T) {
+	t.Parallel()
+	handler := newTestXDGHomes(t).handler(newPublishingWorld(t).db, config.BaseConfig())
+	response := httptest.NewRecorder()
+	handler.handleSyncRedactions(response, httptest.NewRequest(http.MethodGet, defaults.RouteSyncRedactions.String()+"?session_id=44445555-6666-4777-8888-9999aaaabbbb", nil))
+	var refusal errorEnvelope
+	if err := json.Unmarshal(response.Body.Bytes(), &refusal); err != nil || response.Code != http.StatusNotFound || refusal.Code != scanRefusalSessionNotFound.String() {
+		t.Fatalf("answer = %d %s, want 404 with code %s (decode error %v)", response.Code, response.Body, scanRefusalSessionNotFound, err)
 	}
 }
 

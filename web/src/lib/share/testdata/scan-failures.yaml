@@ -20,7 +20,7 @@
 # notCodes are values a refusal's code may hold that name no member: each
 # parses as other, never as a known member. A refusal with no code at all is
 # the error-without-a-code case.
-members: [too_large_to_publish, session_needs_reindex, no_model_reply, scan_failed, scan_timed_out, app_unreachable, other]
+members: [session_not_found, too_large_to_publish, session_needs_reindex, no_model_reply, scan_failed, scan_timed_out, app_unreachable, other]
 # notRetryable is exactly the members no re-scan can change, for which the
 # popup offers no re-scan.
 notRetryable: [too_large_to_publish]

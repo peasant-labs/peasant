@@ -3,7 +3,8 @@
 # it.
 #
 # internal/api/sync_redactions_refusal_test.go raises each error and checks
-# the status, code and message the handler writes. The not-ready refusals come
+# the status, code and message the handler writes. A missing session is the
+# real publication read of an empty store; the not-ready refusals come
 # from the publication policy itself; the stored-evidence refusals are the
 # typed errors the store raises; the size refusal is its typed cause with the
 # sizes a real over-cap session carries, which no test session reaches (the
@@ -27,10 +28,11 @@
 # online service's name, the old "publish is off" wording, and the engine's
 # own size wording. The Go test holds this fixture's lines to it; the web tests
 # hold their lines and the mounted popup to it.
-codes: [too_large_to_publish, session_needs_reindex, no_model_reply, scan_failed, scan_canceled]
+codes: [session_not_found, too_large_to_publish, session_needs_reindex, no_model_reply, scan_failed, scan_canceled]
 unanswered: [scan_canceled]
 neverInALine: ['redaction scan failed (', '{', '}', 'http://', 'https://', 'village', 'peasant online', 'publish is off', 'materializes']
 requiredNames:
+  - unknown-session
   - entries-over-the-cap
   - just-over-the-cap
   - unverified-capture
@@ -42,6 +44,15 @@ requiredNames:
   - unclassified-failure
   - client-left
 cases:
+  - name: unknown-session
+    # The store does not hold the session, such as one removed while the
+    # popup showed it: the real publication read of an empty store.
+    missingSession: true
+    status: 404
+    code: session_not_found
+    messageContains: session is missing from database
+    line: this session is no longer on this computer, so there is nothing to publish.
+    lineSaysAll: false
   - name: entries-over-the-cap
     # A real over-cap session: 80.1 MiB of entries against the 64 MiB cap.
     tooLarge: { documentBytes: 84009917, capBytes: 67108864 }

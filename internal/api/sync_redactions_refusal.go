@@ -10,6 +10,7 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
+	"github.com/peasant-labs/peasant/internal/store"
 )
 
 // scanRefusalCode names why GET /api/v1/sync/redactions did not scan a
@@ -20,6 +21,9 @@ import (
 type scanRefusalCode string
 
 const (
+	// scanRefusalSessionNotFound is a session the store does not hold, such as
+	// one removed while the popup showed it.
+	scanRefusalSessionNotFound scanRefusalCode = "session_not_found"
 	// scanRefusalTooLarge is a session whose publication document is over the
 	// redaction input cap. No re-index makes it smaller.
 	scanRefusalTooLarge scanRefusalCode = "too_large_to_publish"
@@ -45,6 +49,7 @@ const (
 // them. The fixture's codes are held equal to it, and the web parses exactly
 // the answered ones, so a code added here without a case fails both tests.
 var allScanRefusalCodes = []scanRefusalCode{
+	scanRefusalSessionNotFound,
 	scanRefusalTooLarge,
 	scanRefusalNeedsReindex,
 	scanRefusalNoModelReply,
@@ -88,6 +93,9 @@ func failedScan(status int, message string) scanRefusal {
 func scanRefusalFor(ctx context.Context, err error) scanRefusal {
 	if ctx.Err() != nil {
 		return scanRefusal{status: statusClientClosedRequest, code: scanRefusalCanceled, message: "the scan stopped because its client left; nothing was sent"}
+	}
+	if errors.Is(err, store.ErrSessionNotFound) {
+		return scanRefusal{status: http.StatusNotFound, code: scanRefusalSessionNotFound, message: err.Error()}
 	}
 	// The size refusal carries the sizes the line names. It is read first, so
 	// the line never depends on how the refusal was wrapped.

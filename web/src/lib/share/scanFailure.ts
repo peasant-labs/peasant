@@ -67,6 +67,11 @@ const unreachableLine: LineOf = (message) => ({ line: `${message}. re-scan to tr
  * session again can change the answer: the popup offers re-scan only then.
  */
 export const ScanFailureCode = Object.freeze({
+  /** The store does not hold the session, such as one removed while it was shown; indexing its source again brings it back. */
+  SessionNotFound: closed('session_not_found', 'no longer on this computer', {
+    line: fixedLine('this session is no longer on this computer, so there is nothing to publish.'),
+    retryable: true,
+  }),
   /** The session is over the publication size limit; no re-index or re-scan makes it smaller. */
   TooLargeToPublish: closed('too_large_to_publish', 'too big to publish', { line: tooLargeLine, retryable: false }),
   /** The stored index is one the publication reader refuses; re-indexing this session rewrites it. */
@@ -93,6 +98,7 @@ export type ScanFailureCode = (typeof ScanFailureCode)[keyof typeof ScanFailureC
 
 /** Every member, in the order the fixture lists them. */
 export const ALL_SCAN_FAILURE_CODES = Object.freeze([
+  ScanFailureCode.SessionNotFound,
   ScanFailureCode.TooLargeToPublish,
   ScanFailureCode.NeedsReindex,
   ScanFailureCode.NoModelReply,
@@ -107,6 +113,7 @@ void _allScanFailureCodes;
 
 /** The members the server sends. Only these parse from a refusal's code. */
 export const SERVER_SCAN_FAILURE_CODES = Object.freeze([
+  ScanFailureCode.SessionNotFound,
   ScanFailureCode.TooLargeToPublish,
   ScanFailureCode.NeedsReindex,
   ScanFailureCode.NoModelReply,

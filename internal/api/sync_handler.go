@@ -368,7 +368,8 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 	}
 
 	if h.store == nil {
-		refuseScan(w, failedScan(http.StatusServiceUnavailable, "store not available"))
+		// A server with no store answers before any scan, with no code.
+		writeJSONError(w, http.StatusServiceUnavailable, "store not available")
 		return
 	}
 
