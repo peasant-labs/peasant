@@ -1,0 +1,41 @@
+# Member scopes stay live while a client reads a grouped list page by page.
+#
+# Each case seeds `owners` ordinary pushable sessions, each owning one helper
+# thread, so every top-level unit of the grouped sync list carries one helper
+# group. It caps the server's member scope cache at `scopeCacheMax`, reads the
+# grouped sync list `passes` times the way the share chooser does (page 1, then
+# every next page while nextItems is non-empty, at `perPage`; `pagesRead: 0`
+# reads every page, any other value stops after that many pages), and then
+# expands every helper group of every page it read, in every pass. Each
+# expansion must answer 200.
+#
+# The cap is small so a case stays fast. The production cap is larger, and the
+# rules under test do not depend on its size:
+# - a list issues scopes only for the units it returns (its items and its
+#   nextItems), never for units on pages the client did not ask for;
+# - reading the same list again hands back the live token of each group
+#   instead of adding entries that evict the scopes of earlier pages.
+requiredNames:
+  - first-page-of-a-library-larger-than-the-cache
+  - every-page-twice-within-the-cache
+cases:
+  - name: first-page-of-a-library-larger-than-the-cache
+    why: >-
+      A list read issued a scope for every helper group in the library before
+      cutting the page, so a library with more groups than the cache evicted the
+      scopes of the very page it returned.
+    owners: 100
+    perPage: 25
+    scopeCacheMax: 50
+    pagesRead: 1
+    passes: 1
+  - name: every-page-twice-within-the-cache
+    why: >-
+      The share chooser reads every page and reads them all again on refresh.
+      Each read issued new tokens, so the reads evicted the scopes of the first
+      pages and their helper groups could not be expanded.
+    owners: 30
+    perPage: 25
+    scopeCacheMax: 30
+    pagesRead: 0
+    passes: 2

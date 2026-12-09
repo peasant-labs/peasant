@@ -391,9 +391,12 @@ func groupedRowTitle(candidate GroupedCandidate, variant GroupedRouteVariant) st
 }
 
 // buildGroupedListPayload assembles the opt-in grouped list response. It orders
-// and counts exactly the route candidates, attaches each rendered group's opaque
-// member scope, and pages the TOP-LEVEL units only. Helper expansion pages
-// through the member operation.
+// and counts exactly the route candidates, pages the TOP-LEVEL units only, and
+// attaches an opaque member scope to each group the response carries: the
+// groups of the page's items and of its nextItems. A group on another page gets
+// no scope here, so a client that drains a long list one page at a time never
+// fills the bounded scope cache with scopes for pages it already holds. Helper
+// expansion pages through the member operation.
 func buildGroupedListPayload(filters GroupedFilters, candidates []GroupedCandidate, page int, perPage schema.PageSize, revision string, issuer groupedScopeIssuer) (*schema.LocalSessionListPayload, error) {
 	if !filters.Variant.IsValid() {
 		return nil, fmt.Errorf("api.buildGroupedListPayload: originating route %q is outside the closed set; no grouped list was assembled and the caller cannot replay a member scope; request view=grouped from a registered route", filters.Variant)
@@ -408,21 +411,20 @@ func buildGroupedListPayload(filters GroupedFilters, candidates []GroupedCandida
 		startMs int64
 		stable  string
 		item    schema.LocalSessionListItem
+		// groups are the item's helper groups. Their summaries, and so their
+		// member scopes, are built only if the item lands in the response.
+		groups []*helperGroup
 	}
 	items := make([]topLevelItem, 0, len(view.ordinary)+len(view.groups))
 	for _, candidate := range view.ordinary {
-		groups, err := view.helperGroupSummaries(view.groupsNestedUnder(candidate.StableID), filters, issuer)
-		if err != nil {
-			return nil, err
-		}
 		items = append(items, topLevelItem{
 			startMs: candidate.StartMs,
 			stable:  candidate.StableID,
 			item: schema.LocalSessionListItem{
-				Kind:         schema.SessionListItemTranscript,
-				Transcript:   &schema.LocalSessionRow{Session: candidate.Summary, Sync: candidate.Sync, Matches: candidate.Matches, Title: groupedRowTitle(candidate, filters.Variant)},
-				HelperGroups: groups,
+				Kind:       schema.SessionListItemTranscript,
+				Transcript: &schema.LocalSessionRow{Session: candidate.Summary, Sync: candidate.Sync, Matches: candidate.Matches, Title: groupedRowTitle(candidate, filters.Variant)},
 			},
+			groups: view.groupsNestedUnder(candidate.StableID),
 		})
 	}
 	for _, group := range view.groups {
@@ -439,10 +441,6 @@ func buildGroupedListPayload(filters GroupedFilters, candidates []GroupedCandida
 			// instead of claiming the owner is merely unavailable.
 			ownerStatus = schema.RelationshipNavigationConflicting
 		}
-		groups, err := view.helperGroupSummaries([]*helperGroup{group}, filters, issuer)
-		if err != nil {
-			return nil, err
-		}
 		items = append(items, topLevelItem{
 			startMs: group.latestStart(),
 			stable:  group.groupID,
@@ -452,8 +450,8 @@ func buildGroupedListPayload(filters GroupedFilters, candidates []GroupedCandida
 					GroupID:     group.groupID,
 					OwnerStatus: ownerStatus,
 				},
-				HelperGroups: groups,
 			},
+			groups: []*helperGroup{group},
 		})
 	}
 	sort.SliceStable(items, func(i, j int) bool {
@@ -470,6 +468,13 @@ func buildGroupedListPayload(filters GroupedFilters, candidates []GroupedCandida
 	nextEnd := end + int(perPage)
 	if nextEnd > total {
 		nextEnd = total
+	}
+	for i := start; i < nextEnd; i++ {
+		groups, err := view.helperGroupSummaries(items[i].groups, filters, issuer)
+		if err != nil {
+			return nil, err
+		}
+		items[i].item.HelperGroups = groups
 	}
 	pageItems := make([]schema.LocalSessionListItem, 0, end-start)
 	for _, item := range items[start:end] {

@@ -21,7 +21,9 @@ const (
 	memberScopeTTL = 15 * time.Minute
 	// memberScopeMaxEntries bounds cache memory on a busy installation. The
 	// oldest-expiring entry is evicted first, and an evicted scope behaves like
-	// an expired one: the caller refreshes the originating list.
+	// an expired one: the caller refreshes the originating list. Because a list
+	// read again hands back the live token of each group it carries, the bound
+	// is reached by more distinct helper groups, not by reading pages again.
 	memberScopeMaxEntries = 2048
 )
 
@@ -36,6 +38,15 @@ type memberScopeEntry struct {
 	ExpiresAt time.Time
 }
 
+// memberScopeKey is what a member scope records apart from its expiry. Two
+// issues with the same key replay the same predicate, so they share one token.
+type memberScopeKey struct {
+	GroupID  string
+	Variant  GroupedRouteVariant
+	Filters  GroupedFilters
+	Revision string
+}
+
 // memberScopeCache is a bounded server-local TTL cache of member scopes. Tokens
 // are 128 bits of cryptographic randomness and carry no session identifiers, so
 // a leaked token reveals nothing beyond its own short-lived lookup.
@@ -45,6 +56,10 @@ type memberScopeCache struct {
 	max     int
 	now     func() time.Time
 	entries map[string]memberScopeEntry
+	// tokens holds the live token of each key. A client that reads every page
+	// of a list, or reads the list again, gets the token it already holds
+	// instead of a new entry that would evict the scopes of its earlier pages.
+	tokens map[memberScopeKey]string
 }
 
 func newMemberScopeCache(ttl time.Duration, maxEntries int) *memberScopeCache {
@@ -53,6 +68,7 @@ func newMemberScopeCache(ttl time.Duration, maxEntries int) *memberScopeCache {
 		max:     maxEntries,
 		now:     time.Now,
 		entries: make(map[string]memberScopeEntry),
+		tokens:  make(map[memberScopeKey]string),
 	}
 }
 
@@ -65,16 +81,26 @@ func randomMemberScopeToken() (string, error) {
 	return hex.EncodeToString(raw[:]), nil
 }
 
-// issue records a scope for one group and returns its opaque token.
+// issue records a scope for one group and returns its opaque token. When a
+// live scope already records the same group, route, filters and revision, issue
+// returns that token and restarts its lifetime, as a fresh issue would: the
+// record is identical, and every replay re-applies the route predicate anyway.
 func (c *memberScopeCache) issue(groupID string, variant GroupedRouteVariant, filters GroupedFilters, revision string) (string, error) {
-	token, err := randomMemberScopeToken()
-	if err != nil {
-		return "", err
-	}
+	key := memberScopeKey{GroupID: groupID, Variant: variant, Filters: filters, Revision: revision}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
 	c.evictExpiredLocked(now)
+	if token, ok := c.tokens[key]; ok {
+		entry := c.entries[token]
+		entry.ExpiresAt = now.Add(c.ttl)
+		c.entries[token] = entry
+		return token, nil
+	}
+	token, err := randomMemberScopeToken()
+	if err != nil {
+		return "", err
+	}
 	if c.max > 0 && len(c.entries) >= c.max {
 		c.evictOldestLocked()
 	}
@@ -85,7 +111,17 @@ func (c *memberScopeCache) issue(groupID string, variant GroupedRouteVariant, fi
 		Revision:  revision,
 		ExpiresAt: now.Add(c.ttl),
 	}
+	c.tokens[key] = token
 	return token, nil
+}
+
+// deleteLocked removes one token and its key index.
+func (c *memberScopeCache) deleteLocked(token string, entry memberScopeEntry) {
+	delete(c.entries, token)
+	key := memberScopeKey{GroupID: entry.GroupID, Variant: entry.Variant, Filters: entry.Filters, Revision: entry.Revision}
+	if c.tokens[key] == token {
+		delete(c.tokens, key)
+	}
 }
 
 // lookup returns the live record for a token, or false when the token is
@@ -99,7 +135,7 @@ func (c *memberScopeCache) lookup(token string) (memberScopeEntry, bool) {
 		return memberScopeEntry{}, false
 	}
 	if !c.now().Before(entry.ExpiresAt) {
-		delete(c.entries, token)
+		c.deleteLocked(token, entry)
 		return memberScopeEntry{}, false
 	}
 	return entry, true
@@ -108,7 +144,7 @@ func (c *memberScopeCache) lookup(token string) (memberScopeEntry, bool) {
 func (c *memberScopeCache) evictExpiredLocked(now time.Time) {
 	for token, entry := range c.entries {
 		if !now.Before(entry.ExpiresAt) {
-			delete(c.entries, token)
+			c.deleteLocked(token, entry)
 		}
 	}
 }
@@ -123,7 +159,7 @@ func (c *memberScopeCache) evictOldestLocked() {
 		}
 	}
 	if !first {
-		delete(c.entries, oldestToken)
+		c.deleteLocked(oldestToken, c.entries[oldestToken])
 	}
 }
 
