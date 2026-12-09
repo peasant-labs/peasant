@@ -394,9 +394,10 @@ func groupedRowTitle(candidate GroupedCandidate, variant GroupedRouteVariant) st
 // and counts exactly the route candidates, pages the TOP-LEVEL units only, and
 // attaches an opaque member scope to each group the response carries: the
 // groups of the page's items and of its nextItems. A group on another page gets
-// no scope here, so a client that drains a long list one page at a time never
-// fills the bounded scope cache with scopes for pages it already holds. Helper
-// expansion pages through the member operation.
+// no scope, so one read issues at most two pages of scopes into the bounded
+// scope cache. A client that reads every page keeps the scopes of its first
+// pages live while one full read issues no more scopes than the cache holds.
+// Helper expansion pages through the member operation.
 func buildGroupedListPayload(filters GroupedFilters, candidates []GroupedCandidate, page int, perPage schema.PageSize, revision string, issuer groupedScopeIssuer) (*schema.LocalSessionListPayload, error) {
 	if !filters.Variant.IsValid() {
 		return nil, fmt.Errorf("api.buildGroupedListPayload: originating route %q is outside the closed set; no grouped list was assembled and the caller cannot replay a member scope; request view=grouped from a registered route", filters.Variant)

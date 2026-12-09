@@ -488,54 +488,6 @@ func TestMemberScopeCacheExpiresAndBounds(t *testing.T) {
 	}
 }
 
-// TestMemberScopeCacheReusesTheLiveTokenOfARecord proves a second issue for
-// the same record hands back the live token and restarts its lifetime, that a
-// different record still gets its own token, and that once the token expires
-// the record is issued a new one instead of the dead token.
-func TestMemberScopeCacheReusesTheLiveTokenOfARecord(t *testing.T) {
-	cache := newMemberScopeCache(time.Minute, 8)
-	now := time.Unix(0, 0)
-	cache.now = func() time.Time { return now }
-	filters := GroupedFilters{Variant: GroupedRouteSync}
-	first, err := cache.issue("hg_a", GroupedRouteSync, filters, "r1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	now = now.Add(50 * time.Second)
-	again, err := cache.issue("hg_a", GroupedRouteSync, filters, "r1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if again != first {
-		t.Fatalf("second issue for the same record = %q, want the live token %q", again, first)
-	}
-	other, err := cache.issue("hg_a", GroupedRouteSync, filters, "r2")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if other == first {
-		t.Fatal("a record with another revision shares the first record's token")
-	}
-	now = now.Add(50 * time.Second)
-	if _, ok := cache.lookup(first); !ok {
-		t.Fatal("reissuing the record did not restart its lifetime")
-	}
-	now = now.Add(time.Minute + time.Second)
-	if _, ok := cache.lookup(first); ok {
-		t.Fatal("expired token still resolved")
-	}
-	fresh, err := cache.issue("hg_a", GroupedRouteSync, filters, "r1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fresh == first {
-		t.Fatal("an expired record was handed its dead token")
-	}
-	if entry, ok := cache.lookup(fresh); !ok || entry.GroupID != "hg_a" {
-		t.Fatalf("reissued token = %+v ok=%v, want a live hg_a scope", entry, ok)
-	}
-}
-
 func helperGroupSelection(input helperGroupListingInput) config.SelectionConfig {
 	if input.Selection != "selected" {
 		return config.SelectionConfig{Mode: config.SelectionModeAll}

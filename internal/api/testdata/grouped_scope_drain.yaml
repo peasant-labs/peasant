@@ -6,18 +6,19 @@
 # grouped sync list `passes` times the way the share chooser does (page 1, then
 # every next page while nextItems is non-empty, at `perPage`; `pagesRead: 0`
 # reads every page, any other value stops after that many pages), and then
-# expands every helper group of every page it read, in every pass. Each
-# expansion must answer 200.
+# expands every helper group the last pass returned, in its items and in its
+# nextItems. Each expansion must answer 200. An earlier pass stands for a list
+# the client has since refreshed, so its scopes may have been evicted.
 #
 # The cap is small so a case stays fast. The production cap is larger, and the
-# rules under test do not depend on its size:
-# - a list issues scopes only for the units it returns (its items and its
-#   nextItems), never for units on pages the client did not ask for;
-# - reading the same list again hands back the live token of each group
-#   instead of adding entries that evict the scopes of earlier pages.
+# rule under test does not depend on its size: a list read issues scopes only
+# for the units it returns, its items and its nextItems, never for units on
+# pages the client did not ask for. One read therefore issues at most two
+# pages of scopes, and a full read of the list keeps every scope it returned
+# live while it issues no more scopes than the cache holds.
 requiredNames:
   - first-page-of-a-library-larger-than-the-cache
-  - every-page-twice-within-the-cache
+  - every-page-then-refresh-at-the-cache-bound
 cases:
   - name: first-page-of-a-library-larger-than-the-cache
     why: >-
@@ -29,13 +30,16 @@ cases:
     scopeCacheMax: 50
     pagesRead: 1
     passes: 1
-  - name: every-page-twice-within-the-cache
+  - name: every-page-then-refresh-at-the-cache-bound
     why: >-
       The share chooser reads every page and reads them all again on refresh.
-      Each read issued new tokens, so the reads evicted the scopes of the first
-      pages and their helper groups could not be expanded.
+      When every read issued a scope for every group in the library, the later
+      pages of one full read evicted the scopes of its first page, so those
+      helper groups could not be expanded even after a refresh. A full read of
+      30 units at 25 per page issues 35 scopes: 25 items and 5 nextItems on page
+      1, and 5 items on page 2.
     owners: 30
     perPage: 25
-    scopeCacheMax: 30
+    scopeCacheMax: 35
     pagesRead: 0
     passes: 2

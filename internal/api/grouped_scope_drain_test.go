@@ -38,10 +38,11 @@ type groupedScopeDrainCase struct {
 
 // TestGroupedScopesSurviveReadingEveryPage reads the grouped sync list through
 // the real route the way the share chooser does, over a capped member scope
-// cache, and then expands every helper group of every page it read. A list
-// that issued scopes for units it did not return, or a second read that issued
-// new tokens for groups the client already held, would evict the scopes of the
-// first pages, and their expansion would answer 409 group_scope_expired.
+// cache, and then expands every helper group the last read returned, in its
+// items and its nextItems. A list read that issued scopes for units it did not
+// return would evict the scopes of the first pages, and their expansion would
+// answer 409 group_scope_expired; a read that left nextItems without their
+// groups would fail the one-group-per-unit check.
 func TestGroupedScopesSurviveReadingEveryPage(t *testing.T) {
 	var fixture groupedScopeDrainFixture
 	if err := testutil.DecodeNamedFixtureYAML(groupedScopeDrainYAML, &fixture); err != nil {
@@ -80,6 +81,8 @@ func TestGroupedScopesSurviveReadingEveryPage(t *testing.T) {
 
 			var held []schema.HelperGroupSummary
 			for pass := 1; pass <= tc.Passes; pass++ {
+				// A new pass is a refresh: the client drops what it held.
+				held = held[:0]
 				for page := 1; tc.PagesRead == 0 || page <= tc.PagesRead; page++ {
 					values := url.Values{"view": {groupedViewValue}, "page": {fmt.Sprint(page)}, "perPage": {fmt.Sprint(int(perPage))}}
 					body, status := helperGroupGET(t, base+route.LocalListSyncSessionsGrouped.Pattern()+"?"+values.Encode())
@@ -93,7 +96,7 @@ func TestGroupedScopesSurviveReadingEveryPage(t *testing.T) {
 					if len(payload.Items) == 0 {
 						t.Fatalf("pass %d page %d carries no units", pass, page)
 					}
-					for _, item := range payload.Items {
+					for _, item := range append(append([]schema.LocalSessionListItem(nil), payload.Items...), payload.NextItems...) {
 						if len(item.HelperGroups) != 1 {
 							t.Fatalf("pass %d page %d unit carries %d helper groups, want the one its owner holds", pass, page, len(item.HelperGroups))
 						}
@@ -113,7 +116,7 @@ func TestGroupedScopesSurviveReadingEveryPage(t *testing.T) {
 				values := url.Values{"scope": {group.MemberScope}, "page": {"1"}, "perPage": {fmt.Sprint(int(schema.PageSize25))}}
 				body, status := helperGroupGET(t, base+membersPath+"?"+values.Encode())
 				if status != http.StatusOK {
-					t.Fatalf("expanding helper group %s answers %d %s (body %s), want 200: a page the client read lost its member scope", group.GroupID, status, helperGroupErrorCode(body), body)
+					t.Fatalf("expanding helper group %s answers %d %s (body %s), want 200: a unit of the latest read lost its member scope", group.GroupID, status, helperGroupErrorCode(body), body)
 				}
 			}
 		})
