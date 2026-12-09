@@ -1,14 +1,12 @@
 package pull_test
 
 import (
-	"bytes"
 	_ "embed"
 	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/peasant-labs/peasant/internal/pull"
+	"github.com/peasant-labs/peasant/internal/testutil"
 )
 
 //go:embed testdata/pull-concurrency.yaml
@@ -24,23 +22,12 @@ type pullConcurrencyCase struct {
 
 func loadPullConcurrencyCases(t *testing.T) []pullConcurrencyCase {
 	t.Helper()
-	d := yaml.NewDecoder(bytes.NewReader(pullConcurrencyFixtureYAML))
-	d.KnownFields(true)
 	var f struct {
 		RequiredNames []string              `yaml:"requiredNames"`
 		Cases         []pullConcurrencyCase `yaml:"cases"`
 	}
-	if err := d.Decode(&f); err != nil {
+	if err := testutil.DecodeNamedFixtureYAML(pullConcurrencyFixtureYAML, &f); err != nil {
 		t.Fatal(err)
-	}
-	seen := map[string]bool{}
-	for _, c := range f.Cases {
-		seen[c.Name] = true
-	}
-	for _, name := range f.RequiredNames {
-		if !seen[name] {
-			t.Fatalf("required case %q missing", name)
-		}
 	}
 	return f.Cases
 }
