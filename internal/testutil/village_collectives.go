@@ -111,6 +111,19 @@ type CollectiveVillage struct {
 	pullListCalls int
 	skipGateCalls int
 	contentCalls  map[schema.TranscriptID]int
+	// pullContentLatency delays every content GET answer by this duration, so
+	// a test can model a slow village and measure how a caller schedules its
+	// reads against that latency. pullContentGate, when non-nil, instead
+	// holds every content GET until it is closed (see HoldPullContent), so a
+	// test can observe a known set of reads in flight with no timing
+	// assumption. pullContentEntered receives one value per content GET
+	// entry. pullContentInFlight and pullContentPeak track how many content
+	// GETs overlapped at their high-water mark.
+	pullContentLatency  time.Duration
+	pullContentGate     chan struct{}
+	pullContentEntered  chan string
+	pullContentInFlight int
+	pullContentPeak     int
 	// requests records every request as "METHOD path", in arrival order.
 	requests []string
 }
@@ -128,19 +141,20 @@ func (v *CollectiveVillage) Requests() []string {
 func NewCollectiveVillage(t testing.TB, collectives ...VillageCollective) *CollectiveVillage {
 	t.Helper()
 	v := &CollectiveVillage{
-		t:                 t,
-		authenticatedUser: schema.VillageUser{ID: VillageFixtureAccountID, GithubUsername: "owneruser"},
-		collectives:       map[schema.VillageUUID]VillageCollective{},
-		transcripts:       map[schema.TranscriptID]map[schema.VillageUUID]schema.VillageShareStatus{},
-		events:            map[schema.TranscriptID]map[schema.VillageUUID][]schema.VillageShareEvent{},
-		public:            map[schema.TranscriptID]bool{},
-		failShare:         map[schema.VillageUUID]bool{},
-		conflictShare:     map[schema.VillageUUID]bool{},
-		pullBlobs:         map[schema.TranscriptID][]byte{},
-		pullAnnotations:   map[schema.TranscriptID][]schema.PullAnnotation{},
-		pullInfos:         map[schema.TranscriptID]schema.PullTranscriptInfo{},
-		failPullContent:   map[schema.TranscriptID]bool{},
-		contentCalls:      map[schema.TranscriptID]int{},
+		t:                  t,
+		authenticatedUser:  schema.VillageUser{ID: VillageFixtureAccountID, GithubUsername: "owneruser"},
+		collectives:        map[schema.VillageUUID]VillageCollective{},
+		transcripts:        map[schema.TranscriptID]map[schema.VillageUUID]schema.VillageShareStatus{},
+		events:             map[schema.TranscriptID]map[schema.VillageUUID][]schema.VillageShareEvent{},
+		public:             map[schema.TranscriptID]bool{},
+		failShare:          map[schema.VillageUUID]bool{},
+		conflictShare:      map[schema.VillageUUID]bool{},
+		pullBlobs:          map[schema.TranscriptID][]byte{},
+		pullAnnotations:    map[schema.TranscriptID][]schema.PullAnnotation{},
+		pullInfos:          map[schema.TranscriptID]schema.PullTranscriptInfo{},
+		failPullContent:    map[schema.TranscriptID]bool{},
+		contentCalls:       map[schema.TranscriptID]int{},
+		pullContentEntered: make(chan string, 4096),
 	}
 	for _, collective := range collectives {
 		v.collectives[collective.ID] = collective
@@ -416,6 +430,63 @@ func (v *CollectiveVillage) ContentCalls(transcript schema.TranscriptID) int {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return v.contentCalls[transcript]
+}
+
+// SetPullContentLatency delays every content GET answer by d, modelling a
+// slow village. A test that measures scheduling against this latency names
+// it as simulated subject latency, not as a wait for a condition.
+func (v *CollectiveVillage) SetPullContentLatency(d time.Duration) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.pullContentLatency = d
+}
+
+// HoldPullContent holds every subsequent content GET until ReleasePullContent
+// is called or the request's own context ends. While held, each arriving
+// content GET reports itself on PullContentEntered, so a test can act at a
+// known in-flight count instead of sleeping and hoping.
+func (v *CollectiveVillage) HoldPullContent() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.pullContentGate == nil {
+		v.pullContentGate = make(chan struct{})
+	}
+}
+
+// ReleasePullContent lets every held content GET proceed. It is idempotent,
+// and a later HoldPullContent arms a fresh gate.
+func (v *CollectiveVillage) ReleasePullContent() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.pullContentGate != nil {
+		close(v.pullContentGate)
+		v.pullContentGate = nil
+	}
+}
+
+// PullContentEntered returns the channel that receives the transcript ID of
+// every content GET as it enters the double, buffered so an unread signal
+// never blocks a handler.
+func (v *CollectiveVillage) PullContentEntered() <-chan string {
+	return v.pullContentEntered
+}
+
+// PullContentInFlightPeak is the high-water mark of content GETs inside the
+// double at once — the server's view of how many of a caller's reads were
+// ever simultaneously in flight.
+func (v *CollectiveVillage) PullContentInFlightPeak() int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.pullContentPeak
+}
+
+// ResetPullContentStats zeroes the in-flight counters, so a measurement that
+// runs the same double under several schedules reads each peak separately.
+func (v *CollectiveVillage) ResetPullContentStats() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.pullContentInFlight = 0
+	v.pullContentPeak = 0
 }
 
 // Share records a share event of the transcript in the collective, as its
@@ -1101,6 +1172,37 @@ func (v *CollectiveVillage) pullTranscript(w http.ResponseWriter, r *http.Reques
 	case "":
 		v.encodePull(w, info, legacy)
 	case "content":
+		// Scheduling instrumentation: count this read in flight, report its
+		// entry, then model the village's latency (or wait out a test-held
+		// gate) before answering. The wait ends on the gate, the latency
+		// timer, or the request context — a cancelled caller never leaves a
+		// handler parked.
+		v.mu.Lock()
+		v.pullContentInFlight++
+		if v.pullContentInFlight > v.pullContentPeak {
+			v.pullContentPeak = v.pullContentInFlight
+		}
+		gate := v.pullContentGate
+		latency := v.pullContentLatency
+		v.mu.Unlock()
+		select {
+		case v.pullContentEntered <- transcript.String():
+		default:
+		}
+		if gate != nil {
+			select {
+			case <-gate:
+			case <-r.Context().Done():
+			}
+		} else if latency > 0 {
+			select {
+			case <-time.After(latency):
+			case <-r.Context().Done():
+			}
+		}
+		v.mu.Lock()
+		v.pullContentInFlight--
+		v.mu.Unlock()
 		if failContent {
 			http.Error(w, `{"error":"content unavailable"}`, http.StatusInternalServerError)
 			return
