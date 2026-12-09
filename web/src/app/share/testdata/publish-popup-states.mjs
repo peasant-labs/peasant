@@ -15,7 +15,7 @@ import { parseRedactionCategoryLabel, redactionCategoryFromLabel } from '@peasan
 const CASE_FIELDS = ['name', 'publication', 'signIn', 'village', 'scan', 'push', 'steps', 'expect']
 const ROOT_FIELDS = ['requiredNames', 'mobileCases', 'visualEquivalentCases', 'wizardLinks', 'collectives', 'matches', 'pullRequest', 'cases']
 const SIGN_IN = ['signed-in', 'signed-out', 'waits', 'login-failed', 'already-authenticated']
-const SCAN = ['matches', 'failure', 'pending', 'matches-then-failure']
+const SCAN = ['matches', 'failure', 'too-large', 'pending', 'stalled', 'matches-then-failure']
 const PUSH = /^(published|pending|approval|unauthorized|held|content-failed|(stopped|stopped-once|skipped):.+)$/
 const STEP = /^(arrive|open|connect|publish|retry|rescan|add .+|remove .+)$/
 const AUDIENCE_READ = ['ok', 'unreachable', 'missing', 'failed']
@@ -30,6 +30,21 @@ const FIXTURE_VILLAGE_API = 'https://api.village.peasantlabs.org'
 /** The transcript a fixture publish creates. */
 export const FIXTURE_TRANSCRIPT_ID = '3f9c0a17-5b2e-4c1d-9a8f-6d0e2b7ce21a'
 export const FIXTURE_TRANSCRIPT_URL = `${FIXTURE_VILLAGE}/transcripts/${FIXTURE_TRANSCRIPT_ID}`
+/** The server's refusal of a session over the publication size limit, as
+    internal/api/testdata/sync_redactions_refusals.yaml pins it (case
+    entries-over-the-cap); the mounted test checks the two agree. */
+export const FIXTURE_TOO_LARGE_REFUSAL = Object.freeze({
+  status: 422,
+  error: 'this session is too big to publish: 80.1 MiB, and the limit is 64 MiB. nothing left this computer.',
+  code: 'too_large_to_publish',
+})
+/** Scans a case's popup gives up on: they never answer, and the drivers
+    shorten the popup's wait for them so the give-up happens during the test. */
+export const STALLED_SCANS = Object.freeze(['stalled'])
+/** How long the popup waits for a scan: REDACTION_SCAN_TIMEOUT_MS in
+    src/lib/share/redactions.ts, which the visual harness cannot import from
+    the built app. The mounted test checks the two agree. */
+export const SCAN_LIMIT_MS = 180_000
 
 function fail(where, reason) {
   throw new Error(`publish-popup-states.yaml is invalid at ${where}: ${reason}; fix the fixture, then rerun the publish state tests`)
@@ -432,9 +447,10 @@ export function createPublishWorld(fixture, entry, { sessionId, turns }) {
       case 'GET /api/v1/sync/redactions':
         if (query.get('session_id') !== sessionId || query.get('level') !== 'standard') return refuse(400, 'the redaction preview names no session or a level this version does not offer')
         world.scanRequests += 1
-        if (entry.scan === 'pending') return { pending: true }
+        if (entry.scan === 'pending' || entry.scan === 'stalled') return { pending: true }
+        if (entry.scan === 'too-large') return refuse(FIXTURE_TOO_LARGE_REFUSAL.status, FIXTURE_TOO_LARGE_REFUSAL.error, FIXTURE_TOO_LARGE_REFUSAL.code)
         if (entry.scan === 'failure' || (entry.scan === 'matches-then-failure' && world.scanRequests > 1)) {
-          return refuse(500, 'the local scan could not read this session: open the Peasant log for the cause')
+          return refuse(500, 'the local scan could not read this session: open the Peasant log for the cause', 'scan_failed')
         }
         return { status: 200, json: redactions() }
       case 'POST /api/v1/sync/push':

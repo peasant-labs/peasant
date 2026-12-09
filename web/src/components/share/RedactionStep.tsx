@@ -124,7 +124,8 @@ export function RedactionStep({
     reviewMatches(session.id, sessionRedactions.get(session.id) ?? []).map((match) => ({ ...match, kept: kept.has(match.id) })),
   ));
   const { matches } = adaptation;
-  const reviewError = scanError ?? adaptation.error;
+  // The wizard keeps a failed scan's text as it arrived.
+  const reviewError = scanError?.detail ?? adaptation.error;
 
   const isScanning = phase === 'scanning';
   const isReady = phase === 'ready';

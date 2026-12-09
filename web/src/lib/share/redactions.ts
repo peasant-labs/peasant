@@ -12,6 +12,7 @@
 
 import type { Redaction, RedactionCategory } from '@/types/messages';
 import { getApiBaseUrl } from '@/lib/api/base';
+import { RedactionScanError, refusedScanFailure, timedOutScanFailure, unreachableScanFailure } from '@/lib/share/scanFailure';
 import { parseRedactionCategoryLabel, redactionCategoryFromLabel, zSyncRedactionsResponse, type SyncRedactionsResponse } from '@peasant-labs/schema';
 
 /**
@@ -117,9 +118,11 @@ export interface RedactionPreview {
 }
 
 /**
- * A scan that has not answered by then is stopped and reported as a failed
- * scan, so publish stays off with a reason instead of waiting on a server that
- * went away. A long session scans in seconds; this bound is far above that.
+ * A scan that has not answered by then is stopped: the browser drops the
+ * request, and the server stops the scan after the pass it is in. A long
+ * session can take minutes on a slow computer, so the popup says the scan ran
+ * past its limit, that nothing was sent, and that re-scan tries again, instead
+ * of waiting on a server that went away.
  */
 export const REDACTION_SCAN_TIMEOUT_MS = 180_000;
 
@@ -134,15 +137,15 @@ export async function fetchRedactionScan(
   try {
     resp = await fetch(`${getApiBaseUrl()}/api/v1/sync/redactions?${params.toString()}`, { signal: controller.signal });
   } catch {
-    throw new Error(controller.signal.aborted
-      ? `the scan took longer than ${REDACTION_SCAN_TIMEOUT_MS / 60_000} minutes and was stopped; re-scan to try again`
-      : 'the peasant app on this computer stopped answering during the scan; re-scan to try again');
+    throw new RedactionScanError(controller.signal.aborted
+      ? timedOutScanFailure(REDACTION_SCAN_TIMEOUT_MS)
+      : unreachableScanFailure());
   } finally {
     clearTimeout(timer);
   }
   if (!resp.ok) {
     const body = await resp.text().catch(() => '');
-    throw new Error(`redaction scan failed (${resp.status}): ${body}`);
+    throw new RedactionScanError(refusedScanFailure(resp.status, body));
   }
   const parsed = zSyncRedactionsResponse.safeParse(await resp.json());
   if (!parsed.success) throw new Error('redaction scan returned a malformed response while reading GET /api/v1/sync/redactions; sharing remains blocked. Update the local scan producer and re-scan.');

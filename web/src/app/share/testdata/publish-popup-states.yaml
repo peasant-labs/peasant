@@ -52,6 +52,8 @@ requiredNames:
   - waiting-for-github
   - scanning
   - scan-failed
+  - scan-too-large
+  - scan-timed-out
   - not-in-a-collective
   - stopped-at-a-step
   - waits-for-approval
@@ -90,7 +92,10 @@ pullRequest: { owner: acme, name: ingest-api, number: 42 }
 #   publication  the stored receipt; a signed-out read reports unpublished
 #   signIn       signed-in; signed-out (the sign-in completes); waits (it never does)
 #   village      the collectives GET /api/v1/village/collectives answers
-#   scan         matches, failure, or pending (never answers)
+#   scan         matches; failure (the server could not scan it); too-large
+#                (over the publication size limit); pending (never answers);
+#                stalled (never answers, and the popup gives up waiting); or
+#                matches-then-failure (the re-scan fails)
 #   push         the answer to POST /api/v1/sync/push: published, pending (never
 #                answers), approval (curated collectives wait), or stopped:<collective>
 #                (sharing with it fails)
@@ -216,7 +221,37 @@ cases:
       bar: { state: not-published, text: not published, action: publish }
       popup:
         heading: publish “{title}”
-        texts: ['the scan failed, so publish is off.', re-scan]
+        texts: ['the scan failed. the local scan could not read this session: open the Peasant log for the cause.', re-scan]
+        primary: { label: publish to 2 collectives, enabled: false }
+      request: null
+
+  - name: scan-too-large
+    publication: { state: unpublished }
+    signIn: signed-in
+    village: [Acme Platform, Acme Company, ML Reading Group]
+    scan: too-large
+    push: published
+    steps: [open]
+    expect:
+      bar: { state: not-published, text: not published, action: publish }
+      popup:
+        heading: publish “{title}”
+        texts: ['this session is too big to publish: 80.1 MiB, and the limit is 64 MiB. nothing left this computer.', re-scan]
+        primary: { label: publish to 2 collectives, enabled: false }
+      request: null
+
+  - name: scan-timed-out
+    publication: { state: unpublished }
+    signIn: signed-in
+    village: [Acme Platform, Acme Company, ML Reading Group]
+    scan: stalled
+    push: published
+    steps: [open]
+    expect:
+      bar: { state: not-published, text: not published, action: publish }
+      popup:
+        heading: publish “{title}”
+        texts: ['the scan ran past its 3-minute limit and was stopped. nothing left this computer. re-scan to try again.', re-scan]
         primary: { label: publish to 2 collectives, enabled: false }
       request: null
 
@@ -457,7 +492,7 @@ cases:
       bar: { state: published, text: 'published to 1 collective', action: publish }
       popup:
         heading: publish “{title}”
-        texts: ['the scan failed, so publish is off.']
+        texts: ['the scan failed. the local scan could not read this session: open the Peasant log for the cause.']
         primary: { label: publish to 2 collectives, enabled: false }
       request: { add: [Acme Platform, Acme Company], remove: [] }
 

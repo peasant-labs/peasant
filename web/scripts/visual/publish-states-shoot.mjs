@@ -37,7 +37,7 @@ import { LocalRoute } from '@peasant-labs/schema/local-api'
 import { SurfaceGate } from './surface-gate.mjs'
 import { applyDeterminism } from './determinism.mjs'
 import { SHELL_DEFAULT_SESSION, SMOKE_MOCKS, SMOKE_THEMES } from './smoke-surfaces.mjs'
-import { createPublishWorld, expectedPushBody, loadPublishStates } from '../../src/app/share/testdata/publish-popup-states.mjs'
+import { createPublishWorld, expectedPushBody, loadPublishStates, SCAN_LIMIT_MS, STALLED_SCANS } from '../../src/app/share/testdata/publish-popup-states.mjs'
 import { createAutomaticConsentWorld, loadAutomaticConsent } from '../../src/app/share/testdata/publish-automatic-consent.mjs'
 import { ownedServerSandbox } from './lib/owned-server-sandbox.mjs'
 import { startOwnedServer } from './lib/owned-server-start.mjs'
@@ -59,7 +59,7 @@ const ONLY = (process.env.PEASANT_PUBLISH_STATES_ONLY || '').split(',').map((nam
 const PROJECT = 'fortuna'
 const SESSION = SHELL_DEFAULT_SESSION
 /** Bytes only this change introduces, located in the binary and the served chunk. */
-const FEATURE_BYTES = ['your collectives can’t load', 'redaction review could not classify the scan while preparing publication', 'confirming automatic publishing consent']
+const FEATURE_BYTES = ['your collectives can’t load', 'redaction review could not classify the scan while preparing publication', 'confirming automatic publishing consent', 'the scan ran past its', 'scan_timed_out']
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const DESKTOP = { width: 1440, height: 1080, deviceScaleFactor: 1 }
 const MOBILE = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
@@ -264,6 +264,15 @@ async function shoot(browser, gate, fixture, entry, theme, viewport, turns, evid
     await applyDeterminism(page)
     await page.setViewport(viewport)
     await page.evaluateOnNewDocument((value) => { try { localStorage.setItem('peasant-theme', value) } catch { /* storage disabled */ } }, theme)
+    // A stalled scan is given up on after a moment instead of the popup's real
+    // limit; only that one timer is shortened, and the abort and the failure
+    // line run as they do in the app.
+    if (STALLED_SCANS.includes(entry.scan)) {
+      await page.evaluateOnNewDocument((limit) => {
+        const realSetTimeout = window.setTimeout
+        window.setTimeout = (handler, delay, ...rest) => realSetTimeout(handler, delay === limit ? 1500 : delay, ...rest)
+      }, SCAN_LIMIT_MS)
+    }
     const automatic = entry.automatic ? createAutomaticConsentWorld(fixture, automaticFixture, entry.automatic, { sessionId: SESSION, turns }) : null
     const world = automatic?.world ?? createPublishWorld(fixture, entry, { sessionId: SESSION, turns })
     const requests = []

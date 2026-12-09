@@ -12,21 +12,21 @@ requiredNames:
 cases:
   - name: busy-index
     code: ingest_running
-    line: the re-index did not finish, so publish is off. another index update is running on this computer; try again when it finishes.
+    line: the re-index did not finish. another index update is running on this computer; try again when it finishes.
     retryable: true
   - name: overdue-run
     code: session_ingest_timeout
-    line: the re-index did not finish, so publish is off. updating this session’s index took too long and was stopped.
+    line: the re-index did not finish. updating this session’s index took too long and was stopped.
     retryable: true
   - name: unrecorded-session
     code: session_not_recorded
-    line: the re-index did not finish, so publish is off. this session is not recorded on this computer yet.
+    line: the re-index did not finish. this session is not recorded on this computer yet.
     retryable: false
   - name: app-stopped-answering
     code: unreachable
-    line: the re-index did not finish, so publish is off. the peasant app on this computer stopped answering.
+    line: the re-index did not finish. the peasant app on this computer stopped answering.
     retryable: true
   - name: other-refusal
     code: other
-    line: the re-index did not finish, so publish is off. details say why.
+    line: the re-index did not finish. details say why.
     retryable: true

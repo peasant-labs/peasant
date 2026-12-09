@@ -8,6 +8,7 @@ import {
   shippedItems,
 } from '../../scripts/visual/shell-chrome-manifest.mjs';
 import { usePublishState } from '@/contexts/PublishContext';
+import { otherScanFailure } from '@/lib/share/scanFailure';
 import { LayoutShell } from './LayoutShell';
 import { OPEN_COMMAND_PALETTE_EVENT } from './command/CommandPalette';
 import { FeedbackLauncherLabels } from './feedback/FeedbackLauncher';
@@ -146,12 +147,12 @@ describe('LayoutShell — the code map stays route-only whatever the server adve
 
 function CacheWriter() {
   const store = usePublishState();
-  return <button onClick={() => store.updateRedactionCache((cache) => new Map(cache).set('standard:session', { status: 'failure', error: 'scan failed' }))}>save scan failure</button>;
+  return <button onClick={() => store.updateRedactionCache((cache) => new Map(cache).set('standard:session', { status: 'failure', failure: otherScanFailure('scan failed') }))}>save scan failure</button>;
 }
 function CacheReader() {
   const store = usePublishState();
   const entry = store.redactionCache.get('standard:session');
-  return <p>{entry?.status === 'failure' ? entry.error : 'no cached scan'}</p>;
+  return <p>{entry?.status === 'failure' ? entry.failure.message : 'no cached scan'}</p>;
 }
 it('shares the publish cache between consumers through the production shell', async () => {
   mockHttp(UI_CAPABILITY_CASES[0]);

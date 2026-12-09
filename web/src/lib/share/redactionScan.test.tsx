@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseStrictYAML, requireExactFields, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 import { createPublishWorld, loadPublishStates } from '@/app/share/testdata/publish-popup-states.mjs';
 import { useRedactionPipeline, type RedactionCache, type RedactionCacheEntry } from './redactionScan';
+import { otherScanFailure } from './scanFailure';
 import { boundaryDomain, boundaryResponse, REDACTION_REVIEW_BOUNDARIES } from '@/test/fixtures/redaction-review-boundaries';
 import * as mockData from '@/lib/share/mock-data';
 
@@ -46,14 +47,14 @@ describe('untrusted scan success', () => {
       const result = useRedactionPipeline([{ id: SESSION }], 'standard', entry.source === 'mock', cache, setCache);
       if (first && entry.source === 'cache') {
         expect(result.phase).toBe('ready');
-        expect(result.scanError).toContain(entry.error);
+        expect(result.scanError?.message).toContain(entry.error);
         expect(result.sessionRedactions.size).toBe(0);
         expect(result.isReviewReady()).toBe(false);
       }
       first = false;
       return { ...result, cache };
     });
-    await waitFor(() => expect(hook.result.current.scanError).toContain(entry.error));
+    await waitFor(() => expect(hook.result.current.scanError?.message).toContain(entry.error));
     expect(hook.result.current.cache.get('standard:session')?.status).toBe('failure');
     expect(fetcher).not.toHaveBeenCalled();
     expect(hook.result.current.isReviewReady()).toBe(false);
@@ -80,7 +81,7 @@ describe('scan cache content versions', () => {
     }));
     const cached: RedactionCacheEntry = entry.initialStatus === 'success'
       ? { status: 'success', version: entry.cachedVersion, redactions: [] }
-      : { status: 'failure', version: entry.cachedVersion, error: 'scan failed' };
+      : { status: 'failure', version: entry.cachedVersion, failure: otherScanFailure('scan failed') };
     const hook = renderHook(() => {
       const [cache, setCache] = useState<RedactionCache>(() => new Map([['standard:session', cached]]));
       return useRedactionPipeline([{ id: SESSION, version: entry.targetVersion }], 'standard', false, cache, setCache);
@@ -94,7 +95,7 @@ describe('scan cache content versions', () => {
       expect(hook.result.current.sessionRedactions.get(SESSION)).toHaveLength(states.matches.length);
       expect(hook.result.current.sessionMatchCounts.get(SESSION)).toBe(states.matches.reduce((total, match) => total + (match.count ?? 1), 0));
     } else if (entry.rescan) {
-      expect(hook.result.current.scanError).toBe('scan failed');
+      expect(hook.result.current.scanError?.message).toBe('scan failed');
       act(() => hook.result.current.runScan(true));
       expect(world.scanRequests).toBe(1);
       await act(async () => release());

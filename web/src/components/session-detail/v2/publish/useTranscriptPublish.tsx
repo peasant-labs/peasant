@@ -22,7 +22,7 @@ import { watchVillageSignIn } from '@/lib/share/villageSignIn';
 import { useRedactionPipeline, type RedactionScanTarget } from '@/lib/share/redactionScan';
 import { DEFAULT_REDACTION_LEVEL } from '@/lib/share/redactions';
 import { guardReviewMatches } from '@/lib/share/reviewMatches';
-import { classifyScanFailure, REINDEX_DID_NOT_REPAIR, reindexFailureLine, reindexRetryable, type ReindexFailureCode } from '@/lib/share/scanFailure';
+import { otherScanFailure, REINDEX_DID_NOT_REPAIR, reindexFailureLine, reindexRetryable, ScanFailureCode, type ReindexFailureCode } from '@/lib/share/scanFailure';
 import { checkingStage, type CheckingStep } from '@/lib/share/checkingStage';
 import { stepWithReason, unreadableNote } from '@/lib/share/publishFailure';
 import { reindexSession, SessionReindexError, unreadableAfterReindex, type UnreadableLine } from '@/lib/api/ingest';
@@ -356,8 +356,8 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   const scan = useRedactionPipeline(scanTargets, DEFAULT_REDACTION_LEVEL, false, redactionCache, updateRedactionCache);
   const scanResult = scan.sessionRedactions.get(sessionId);
   const adaptation = guardReviewMatches(() => scanResult ? reviewMatches(sessionId, scanResult) : []);
-  const reviewError = scan.scanError ?? adaptation.error;
-  const failure = reviewError != null ? classifyScanFailure(reviewError) : null;
+  const failure = scan.scanError ?? (adaptation.error != null ? otherScanFailure(adaptation.error) : null);
+  const needsReindex = failure?.code === ScanFailureCode.NeedsReindex;
 
   // A stale local index is healed on request: the scan failed because the
   // session's stored evidence is one the strict publication reader refuses, or
@@ -377,7 +377,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   }, [open]);
   const healing = reindex.status === 'running';
   const rescan = useCallback(() => {
-    if (failure?.kind !== 'needs-reindex') {
+    if (!needsReindex) {
       runScan(true);
       return;
     }
@@ -397,9 +397,9 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
         setReindex({ status: 'failed', code: error instanceof SessionReindexError ? error.code : 'other', message: messageOf(error) });
       })
       .finally(() => { if (reindexRun.current === controller) reindexRun.current = null; });
-  }, [failure?.kind, onReindexed, runScan, sessionId]);
+  }, [needsReindex, onReindexed, runScan, sessionId]);
 
-  const scanClean = scan.phase === 'ready' && reviewError == null && scanResult !== undefined;
+  const scanClean = scan.phase === 'ready' && failure == null && scanResult !== undefined;
   // A failed scan shows one short line, and its whole reason behind details,
   // never the transport status or JSON envelope. A stale index offers the one
   // action that fixes it: re-index this session, here. A re-index that did not
@@ -409,19 +409,20 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   // it: said once, never a reason to block the publish. The re-index may have
   // run here or from the transcript page's not-indexed state.
   const unreadable = unreadableNote(reindex.status === 'done' ? reindex.unreadable : unreadableAfterReindex(sessionId));
-  const failureShown: { line: string; detail: string; action?: { label: string; onSelect: () => void } } | null = failure == null
+  const failureShown: { line: string; detail?: string; action?: { label: string; onSelect: () => void } } | null = failure == null
     ? null
-    : failure.kind === 'needs-reindex' && reindex.status === 'failed'
+    : needsReindex && reindex.status === 'failed'
       ? {
         line: reindexFailureLine(reindex.code),
         detail: `${reindex.message}\n\n${failure.message}`,
         action: reindexRetryable(reindex.code) ? { label: 're-index again', onSelect: rescan } : undefined,
       }
-      : failure.kind === 'needs-reindex' && reindex.status === 'done'
+      : needsReindex && reindex.status === 'done'
         ? { line: REINDEX_DID_NOT_REPAIR, detail: [failure.message, ...reindex.notes].join('\n\n') }
-        : failure.kind === 'needs-reindex'
+        : needsReindex
           ? { line: failure.line, detail: failure.message, action: { label: 're-index this session', onSelect: rescan } }
-          : { line: failure.line, detail: failure.message };
+          // A line that already says the whole reason has no details behind it.
+          : { line: failure.line, detail: failure.line.includes(failure.message) ? undefined : failure.message };
   const scanProp = healing
     ? undefined
     : failureShown != null
@@ -492,7 +493,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   // Recovery only re-reads a prerequisite. It may run before an audience or
   // scan exists, but never through an explicitly refused review or stale open.
   const recoveryGuard = useRef<{ allowed: boolean; run?: () => void }>({ allowed: false });
-  recoveryGuard.current = { allowed: open && reviewError === null && !submitting && publishingTo === undefined, run: blocked?.retry };
+  recoveryGuard.current = { allowed: open && failure === null && !submitting && publishingTo === undefined, run: blocked?.retry };
   const recover = useCallback(() => {
     const current = recoveryGuard.current;
     if (current.allowed) current.run?.();
@@ -573,7 +574,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
     if (signIn === 'waiting') return 'waiting-github';
     if (signIn === 'signed-out') return 'connect';
     if (signIn === 'unknown' || read.status === 'loading' || scan.phase === 'scanning' || healing) return 'checking';
-    if (reviewError != null) return 'scan-failed';
+    if (failure != null) return 'scan-failed';
     if (outcome?.kind === 'stopped') return 'stopped';
     if (collectivesRead.status === 'ready' && collectivesRead.collectives.length === 0 && access.length === 0) return 'no-collective';
     return 'ready';
@@ -586,7 +587,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       ? 'reindexing'
       : scan.phase === 'scanning'
         ? 'scanning'
-        : scanResult === undefined && reviewError == null
+        : scanResult === undefined && failure == null
           ? 'preparing'
           : 'reading';
   const [stepClock, setStepClock] = useState<{ step: CheckingStep | null; startedAt: number; now: number }>({ step: null, startedAt: 0, now: 0 });

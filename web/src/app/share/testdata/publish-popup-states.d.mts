@@ -42,7 +42,7 @@ export interface PublishStatesCase {
   };
   signIn: 'signed-in' | 'signed-out' | 'waits' | 'login-failed' | 'already-authenticated';
   village: string[] | 'unreachable';
-  scan: 'matches' | 'failure' | 'pending' | 'matches-then-failure';
+  scan: 'matches' | 'failure' | 'too-large' | 'pending' | 'stalled' | 'matches-then-failure';
   push: string;
   steps: string[];
   expect: PublishStatesExpect;
@@ -79,6 +79,9 @@ export interface PublishWorld {
 export const FIXTURE_VILLAGE: string;
 export const FIXTURE_TRANSCRIPT_ID: string;
 export const FIXTURE_TRANSCRIPT_URL: string;
+export const FIXTURE_TOO_LARGE_REFUSAL: Readonly<{ status: number; error: string; code: string }>;
+export const STALLED_SCANS: readonly PublishStatesCase['scan'][];
+export const SCAN_LIMIT_MS: number;
 
 export function loadPublishStates(source: string): PublishStatesFixture;
 export function collectiveId(index: number): string;

@@ -18,7 +18,10 @@ import { transcriptHref, type ProjectHash } from '@/lib/navigation/projectRoutes
 import {
   createPublishWorld,
   expectedPushBody,
+  FIXTURE_TOO_LARGE_REFUSAL,
   loadPublishStates,
+  SCAN_LIMIT_MS,
+  STALLED_SCANS,
 } from './testdata/publish-popup-states.mjs';
 
 /**
@@ -35,6 +38,19 @@ const fixtureSource = readFileSync(resolve(process.cwd(), FIXTURE_PATH), 'utf8')
 const fixture = loadPublishStates(fixtureSource);
 const readyScanSummary = fixture.cases.find((entry) => entry.name === 'ready-to-publish')?.expect.popup?.texts.find((text) => text.includes('matches, all redacted'));
 if (!readyScanSummary) throw new Error('ready-to-publish must pin the scan occurrence summary');
+
+/** The server's scan refusals, from the fixture its handler test reads. */
+const SERVER_REFUSALS_PATH = '../internal/api/testdata/sync_redactions_refusals.yaml';
+const serverRefusals = parseDocument(readFileSync(resolve(process.cwd(), SERVER_REFUSALS_PATH), 'utf8')).toJS() as {
+  cases: { name: string; status: number; code: string; message?: string; messageContains?: string; line?: string }[];
+};
+function serverRefusal(name: string) {
+  const found = serverRefusals.cases.find((row) => row.name === name);
+  if (!found) throw new Error(`${SERVER_REFUSALS_PATH} has no case ${name}`);
+  return found;
+}
+/** Scan cases whose popup shows a failure line: none of them may show the transport or the old wording. */
+const FAILED_SCANS: readonly string[] = ['failure', 'too-large', ...STALLED_SCANS];
 
 const PROJECT_HASH = 'b'.repeat(64) as ProjectHash;
 const SESSION_ID = 'sess_publishstates';
@@ -178,11 +194,14 @@ describe('mounted category review boundary', () => {
   }
 });
 
-const scanFailures = parseDocument(readFileSync(resolve(process.cwd(), 'src/lib/share/testdata/scan-failures.yaml'), 'utf8')).toJS() as { cases: { name: string; detail: string }[] };
-
 describe('stale local index', () => {
-  const stale = scanFailures.cases.find((row) => row.name === 'stale-local-index')!;
-  const envelope = JSON.parse(stale.detail.replace(/^redaction scan failed \(\d+\):\s*/, '')) as { error: string };
+  // The server refuses stored evidence the publication reader cannot trust,
+  // with the code the popup's re-index action answers.
+  const stale = serverRefusal('corrupt-stored-evidence');
+  const envelope = {
+    error: `load publication input from peasant.db before publication: ${stale.messageContains}; nothing uploaded; run peasant ingest and retry`,
+    code: stale.code,
+  };
   const ready = fixture.cases.find((row) => row.name === 'ready-to-publish')!;
 
   /** A world whose scan refuses the stored index until the re-index answers `heals`. */
@@ -200,7 +219,7 @@ describe('stale local index', () => {
       }
       // The popup never runs the whole-machine ingest.
       if (request.url.includes('/sync/ingest')) return null;
-      if (request.url.includes('/sync/redactions') && !healed) return { status: 404, json: envelope };
+      if (request.url.includes('/sync/redactions') && !healed) return { status: stale.status, json: envelope };
       return respond(request);
     };
     return { world, reindexRequests };
@@ -272,7 +291,7 @@ describe('stale local index', () => {
     const user = userEvent.setup();
     await runStep('open', user);
     await user.click(await within(dialog()).findByRole('button', { name: 're-index this session' }, WAIT));
-    await waitFor(() => expect(latestDialogProps.scan?.failure).toBe('the re-index did not finish, so publish is off. another index update is running on this computer; try again when it finishes.'), WAIT);
+    await waitFor(() => expect(latestDialogProps.scan?.failure).toBe('the re-index did not finish. another index update is running on this computer; try again when it finishes.'), WAIT);
     expect(latestDialogProps.state).toBe('scan-failed');
     expect(latestDialogProps.scan?.failureDetail).toBe(`${busy}\n\n${envelope.error}`);
     expect(latestDialogProps.checking).toBeUndefined();
@@ -293,7 +312,7 @@ describe('stale local index', () => {
     const user = userEvent.setup();
     await runStep('open', user);
     await user.click(await within(dialog()).findByRole('button', { name: 're-index this session' }, WAIT));
-    await waitFor(() => expect(latestDialogProps.scan?.failure).toBe('the re-index ran, but the scan still refuses this session, so publish is off. details say why.'), { timeout: 6000 });
+    await waitFor(() => expect(latestDialogProps.scan?.failure).toBe('the re-index ran, but the scan still refuses this session. details say why.'), { timeout: 6000 });
     expect(latestDialogProps.scan?.failureAction).toBeUndefined();
     expect(latestDialogProps.state).toBe('scan-failed');
     expect(latestDialogProps.scan?.failureDetail).toBe(`${envelope.error}\n\n${note}`);
@@ -408,6 +427,17 @@ describe('prerequisite recovery through the actual popup action', () => {
 
 type World = ReturnType<typeof createPublishWorld>;
 
+/**
+ * Make the popup give up on a scan after a moment instead of after its real
+ * limit. Only the scan's own timer is shortened; the request, its abort and
+ * the failure line run as they do in the app. afterEach restores the timer.
+ */
+function shortenScanLimit() {
+  const realSetTimeout = globalThis.setTimeout;
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: TimerHandler, delay?: number, ...rest: unknown[]) =>
+    realSetTimeout(handler, delay === SCAN_LIMIT_MS ? 150 : delay, ...rest)) as typeof setTimeout);
+}
+
 interface WorldOptions {
   /** Answers a route the world does not serve; any other route fails the test. */
   extra?: (url: string) => Response | null;
@@ -434,7 +464,15 @@ function installWorld(world: World, options: WorldOptions = {}) {
       if (handled) return handled;
       throw new Error(`unexpected fetch in the mounted publish states test: ${init?.method ?? 'GET'} ${url}`);
     }
-    if ('pending' in answer) return new Promise<Response>(() => {});
+    // A request nobody answers ends only when its caller gives up, as a real one does.
+    if ('pending' in answer) {
+      return new Promise<Response>((_, reject) => {
+        const signal = init?.signal;
+        const abort = () => reject(new DOMException('the request was aborted', 'AbortError'));
+        if (signal?.aborted) abort();
+        else signal?.addEventListener('abort', abort, { once: true });
+      });
+    }
     return 'json' in answer
       ? new Response(JSON.stringify(answer.json), { status: answer.status, headers: { 'Content-Type': 'application/json' } })
       : new Response(answer.text, { status: answer.status });
@@ -540,7 +578,8 @@ describe('publish states fixture', () => {
 describe.each(fixture.cases)('publish state $name on /projects/[name]/[id]', (entry) => {
   it('mounts the bar and the popup the case expects', async () => {
     const world = createPublishWorld(fixture, entry, { sessionId: SESSION_ID, turns: detail.turns ?? [] });
-    installWorld(world);
+    const fetchMock = installWorld(world);
+    if (STALLED_SCANS.includes(entry.scan)) shortenScanLimit();
     const user = userEvent.setup();
     if (entry.steps.includes('arrive')) search = 'publish=open';
     render(<Page />);
@@ -593,10 +632,31 @@ describe.each(fixture.cases)('publish state $name on /projects/[name]/[id]', (en
         expect(primary?.disabled === true || primary?.getAttribute('aria-disabled') === 'true').toBe(!popup.primary.enabled);
       }
     }, WAIT);
+    if (FAILED_SCANS.includes(entry.scan)) {
+      expect(dialog().textContent).not.toMatch(/redaction scan failed \(|\{"error"|"code"|publish is off/);
+    }
+    if (STALLED_SCANS.includes(entry.scan)) {
+      // The popup gave up: it dropped the request, so the server stops the scan.
+      const scanCall = fetchMock.mock.calls.find(([input]) => String(input).includes('/sync/redactions'));
+      expect(scanCall?.[1]?.signal?.aborted).toBe(true);
+    }
     const pushBody = expectedPushBody(fixture, entry, SESSION_ID);
     if (pushBody === null) expect(world.pushRequests).toEqual([]);
     else expect(world.pushRequests.at(-1)).toEqual(pushBody);
   }, 15000);
+});
+
+describe('the server refusals the popup world answers with', () => {
+  it('answers a session over the size limit exactly as the server does', () => {
+    const tooLarge = serverRefusal('entries-over-the-cap');
+    expect(FIXTURE_TOO_LARGE_REFUSAL).toEqual({ status: tooLarge.status, error: tooLarge.message, code: tooLarge.code });
+    const shown = fixture.cases.find((row) => row.scan === 'too-large')?.expect.popup?.texts[0];
+    expect(shown).toBe(tooLarge.line);
+  });
+
+  it('gives up on a stalled scan after the same wait the popup uses', () => {
+    expect(SCAN_LIMIT_MS).toBe(scans.REDACTION_SCAN_TIMEOUT_MS);
+  });
 });
 
 describe('the app-level scan cache under the transcript page', () => {
@@ -646,25 +706,47 @@ describe('the app-level scan cache under the transcript page', () => {
   });
 
   it('remembers a failed scan across closing the popup, keeps publish off, and scans again only on re-scan', async () => {
-    const world = createPublishWorld(fixture, caseNamed('scan-failed'), { sessionId: SESSION_ID, turns: detail.turns ?? [] });
+    const failed = caseNamed('scan-failed');
+    const line = failed.expect.popup?.texts[0];
+    if (!line) throw new Error('scan-failed must pin its failure line');
+    const world = createPublishWorld(fixture, failed, { sessionId: SESSION_ID, turns: detail.turns ?? [] });
     installWorld(world);
     const user = userEvent.setup();
     render(<Page />);
 
     await runStep('open', user);
-    await waitFor(() => expect(dialog().textContent).toContain('the scan failed, so publish is off.'), WAIT);
+    await waitFor(() => expect(dialog().textContent).toContain(line), WAIT);
     expect(primaryButton()).toBeDisabled();
     await user.click(within(dialog()).getByRole('button', { name: 'cancel' }));
 
     await runStep('open', user);
-    await waitFor(() => expect(dialog().textContent).toContain('the scan failed, so publish is off.'), WAIT);
+    await waitFor(() => expect(dialog().textContent).toContain(line), WAIT);
     expect(primaryButton()).toBeDisabled();
     expect(world.scanRequests).toBe(1);
 
     await user.click(within(dialog()).getByRole('button', { name: /re-scan/ }));
     await waitFor(() => expect(world.scanRequests).toBe(2), WAIT);
-    await waitFor(() => expect(dialog().textContent).toContain('the scan failed, so publish is off.'), WAIT);
+    await waitFor(() => expect(dialog().textContent).toContain(line), WAIT);
     expect(primaryButton()).toBeDisabled();
+  });
+
+  it('drops the request of every scan it gives up on, so the server stops each one', async () => {
+    const world = createPublishWorld(fixture, caseNamed('scan-timed-out'), { sessionId: SESSION_ID, turns: detail.turns ?? [] });
+    const fetchMock = installWorld(world);
+    shortenScanLimit();
+    const user = userEvent.setup();
+    render(<Page />);
+    await runStep('open', user);
+    const line = caseNamed('scan-timed-out').expect.popup?.texts[0] ?? '';
+    await waitFor(() => expect(dialog().textContent).toContain(line), WAIT);
+    // A re-scan starts a fresh request with a fresh limit, and drops it the same way.
+    await runStep('rescan', user);
+    await waitFor(() => expect(world.scanRequests).toBe(2), WAIT);
+    await waitFor(() => expect(dialog().textContent).toContain(line), WAIT);
+    const scanSignals = fetchMock.mock.calls.filter(([input]) => String(input).includes('/sync/redactions')).map(([, init]) => init?.signal);
+    expect(scanSignals).toHaveLength(2);
+    expect(new Set(scanSignals).size).toBe(2);
+    expect(scanSignals.every((signal) => signal?.aborted === true)).toBe(true);
   });
 });
 
