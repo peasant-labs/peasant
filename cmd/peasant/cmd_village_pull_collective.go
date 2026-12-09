@@ -66,7 +66,7 @@ func (o collectivePullOutcome) failed() bool {
 }
 
 // runVillageTranscriptsPullCollectives pulls every transcript an accessible
-// collective holds, at most flags.Concurrency transcripts at a time.
+// collective holds, at most the resolved concurrency transcripts at a time.
 //
 // It asks the village as few times as the pull surface allows. ONE listing pass
 // returns each transcript's metadata, including the served-blob hash, so no
@@ -350,6 +350,10 @@ func runVillageTranscriptsPullCollectives(cmd *cobra.Command, db *store.Store, c
 
 dispatch:
 	for index := range listed {
+		if ctx.Err() != nil {
+			sawCancel.Store(true)
+			break dispatch
+		}
 		select {
 		case <-ctx.Done():
 			sawCancel.Store(true)
