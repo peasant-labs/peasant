@@ -21,6 +21,12 @@ transcripts one peasant online account contributed: combine it with --collective
 single collective, or pass it alone to span every collective the caller can pull
 from.
 
+A bulk pull reads its transcripts with bounded parallelism: --concurrency (1 to
+8, default 4) bounds how many content reads are in flight at once, and 1 reads
+serially in listed order. The schedule never changes the outcome — the same
+transcripts land, with the same counts and exit code — it only overlaps the
+reads. A failure in one transcript never stops the others.
+
 An explicit live collective selection is recorded as a local tracking preference
 after all references resolve and its required listing succeeds, even when empty.
 It does not join, publish, or grant access. Bare --user keeps existing membership
@@ -42,6 +48,7 @@ peasant village transcripts pull [<uuid|url>] [--collective <ref>]... [flags]
 
 ```
       --collective stringArray   Pull every transcript a collective holds (a name, its UUID, or its /groups/<uuid> page URL). Repeatable; several values pull the union, each transcript once
+      --concurrency int          Bound how many transcript content reads a bulk pull (--collective/--user) runs in parallel (1 to 8); 1 reads serially in listed order (default 4)
       --dry-run                  Report what would be pulled without writing anything
       --force                    Re-download and rewrite even when the local copy matches the served blob
   -h, --help                     help for pull
