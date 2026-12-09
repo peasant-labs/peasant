@@ -26,7 +26,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
-	"gopkg.in/yaml.v3"
 )
 
 // syncDoorSecret is planted in an indexed entry, the field the outward redaction
@@ -45,7 +44,7 @@ func TestHandleSyncRedactionsRefusesUnpublishableCapture(t *testing.T) {
 		Code          string `yaml:"code"`
 		ExpectedError string `yaml:"expectedError"`
 	}
-	if err := yaml.Unmarshal(syncPublicationValidationYAML, &cases); err != nil {
+	if err := testutil.DecodeFixtureYAML(syncPublicationValidationYAML, &cases); err != nil {
 		t.Fatal(err)
 	}
 	seen := make(map[string]bool)

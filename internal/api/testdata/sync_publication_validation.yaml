@@ -10,8 +10,8 @@
   code: session_needs_reindex
   expectedError: run peasant ingest with source model evidence and retry
 - name: no-model-reply
-  # No assistant reply at all: the source names no model, and no re-index can
-  # add one.
+  # No assistant reply at all: the source names no model. A later reply can
+  # add one; re-indexing alone cannot.
   action: no-model-reply
   status: 422
   code: no_model_reply
