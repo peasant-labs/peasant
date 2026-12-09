@@ -223,10 +223,12 @@ func RedactEntries(redactor redact.JSONRedactor, entries []schema.SessionEntry) 
 }
 
 // RedactEntriesWithInputCap is RedactEntries with the redaction input cap of
-// the marshalled entry list injected. Production callers pass
-// defaults.PushRedactionInputCapBytes, as RedactEntries does; a test passes a
-// smaller cap to reach the too-large refusal without a document of that size.
+// the marshalled entry list injected. A test passes a smaller cap to reach the
+// too-large refusal without a document of that size. The cap only tightens:
+// one above defaults.PushRedactionInputCapBytes is held to that bound, so no
+// caller can redact more than publication does.
 func RedactEntriesWithInputCap(redactor redact.JSONRedactor, entries []schema.SessionEntry, inputCapBytes int) (_ []schema.SessionEntry, err error) {
+	inputCapBytes = min(inputCapBytes, defaults.PushRedactionInputCapBytes)
 	if len(entries) == 0 {
 		return entries, nil
 	}
