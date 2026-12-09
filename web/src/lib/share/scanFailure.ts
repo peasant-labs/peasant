@@ -80,7 +80,7 @@ export const ScanFailureCode = Object.freeze({
     line: fixedLine('this session needs a quick re-index on this computer before it can be published.'),
     retryable: true,
   }),
-  /** The session has not reached a model yet; no re-index can add one, but the session can still grow. */
+  /** The session has not reached a model yet; re-indexing alone cannot add one, but a later reply can. */
   NoModelReply: closed(SyncRedactionsErrorCode.NoModelReply, 'no model reply yet', {
     line: fixedLine('this session has not reached a model yet, so there is nothing to publish.'),
     retryable: true,

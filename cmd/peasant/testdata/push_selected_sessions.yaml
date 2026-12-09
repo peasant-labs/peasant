@@ -143,7 +143,7 @@ cases:
 
   - name: no_model_reply_is_not_ready_with_its_own_reason
     # A session that has not reached a model (only setup or local commands)
-    # names no model, and no re-index can add one; only a later reply can.
+    # names no model. Only a later reply can add one; re-indexing alone cannot.
     # The plan says so instead of pointing at harvest.
     seeds:
       - { id: 0c1c1c1c-0000-4000-8000-00000000001c, kind: no_model_reply }
