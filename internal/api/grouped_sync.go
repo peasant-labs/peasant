@@ -237,8 +237,11 @@ func (h *syncHandler) pageRevision(ctx context.Context) (string, error) {
 // assembles the same opt-in grouped payload the sessions route serves, over the
 // exact sync predicate, and attaches each rendered group's opaque member scope
 // so the registered member operation can replay the sync route rather than the
-// sessions route.
-func (h *syncHandler) serveGroupedSyncSessions(w http.ResponseWriter, r *http.Request) {
+// sessions route. The page and its size come from query, which the route
+// already parsed and validated against the schema contract; this function
+// never reads the raw URL again, so the contract's paging rules are the only
+// ones applied.
+func (h *syncHandler) serveGroupedSyncSessions(w http.ResponseWriter, r *http.Request, query schema.LocalSyncSessionsQuery) {
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
 	if h.scopeIssuer == nil {
 		writeAPIError(w, http.StatusServiceUnavailable,
@@ -246,24 +249,18 @@ func (h *syncHandler) serveGroupedSyncSessions(w http.ResponseWriter, r *http.Re
 			"grouped_unavailable")
 		return
 	}
+	page := query.EffectivePage()
+	perPage, err := query.EffectivePageSize()
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest,
+			"Grouped sync sessions could not be listed because query field \"perPage\" is outside the closed 25/50/100 page sizes in internal/api.serveGroupedSyncSessions: "+err.Error()+". No provider call was made and no rows were returned. Provide 25, 50, or 100, or remove the field for the default of 25, then retry.",
+			"grouped_per_page_invalid")
+		return
+	}
 	filters := GroupedFilters{Variant: GroupedRouteSync}
 	candidates, err := h.gatherGroupedSyncCandidates(r.Context(), filters)
 	if err != nil {
 		writeDiscoveryError(w, "failed to fetch grouped sync sessions", err)
-		return
-	}
-	page, pageOK := parseGroupedPageValue(r.URL.Query(), "page", 1)
-	if !pageOK {
-		writeAPIError(w, http.StatusBadRequest,
-			"Grouped sync sessions could not be listed because query field \"page\" is not a positive integer in internal/api.serveGroupedSyncSessions. No provider call was made and no rows were returned. Provide one page number of at least 1, or remove the field, then retry.",
-			"grouped_page_invalid")
-		return
-	}
-	perPage, sizeOK := parseGroupedPageSize(r.URL.Query(), "perPage", groupedMembersDefaultPageSize)
-	if !sizeOK {
-		writeAPIError(w, http.StatusBadRequest,
-			"Grouped sync sessions could not be listed because query field \"perPage\" is outside the closed 25/50/100 page sizes in internal/api.serveGroupedSyncSessions. No provider call was made and no rows were returned. Provide 25, 50, or 100, or remove the field for the default of 25, then retry.",
-			"grouped_per_page_invalid")
 		return
 	}
 	revision, err := h.pageRevision(r.Context())

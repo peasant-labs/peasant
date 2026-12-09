@@ -6,6 +6,9 @@ import { PublishProvider } from '@/contexts/PublishContext';
 import { buildGroupedSyncResponse } from '@/app/share/testdata/grouped-sync';
 import * as useMockConfig from '@/hooks/useMockConfig';
 import * as mockData from '@/lib/share/mock-data';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { parseStrictYAML, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 
 vi.mock('@/hooks/useMockConfig');
 vi.mock('@/lib/share/mock-data');
@@ -24,6 +27,36 @@ vi.mock('@/components/share/RedactionStep', () => ({
     </div>
   ),
 }));
+
+/**
+ * The grouped sync reads the chooser sends while it drains a two-page list, in
+ * order. The Go route test sends these same paths to the real sync handler, so
+ * a request the server refuses cannot pass both tests.
+ */
+function loadChooserSyncRequests(): string[] {
+  const label = 'share chooser grouped sync requests';
+  const root = requireRecord(
+    parseStrictYAML(readFileSync(resolve(process.cwd(), 'src/app/share/testdata/chooser-sync-requests.yaml'), 'utf8'), label),
+    label,
+  );
+  requireExactRequiredFields(root, ['requiredNames', 'cases'], label);
+  if (!Array.isArray(root.requiredNames) || !Array.isArray(root.cases)) throw new Error(`${label} needs requiredNames and cases lists`);
+  const cases = root.cases.map((row, index) => {
+    const record = requireRecord(row, `${label}.cases[${index}]`);
+    requireExactRequiredFields(record, ['name', 'path'], `${label}.cases[${index}]`);
+    if (typeof record.path !== 'string' || record.path === '') throw new Error(`${label}.cases[${index}].path must be a non-empty string`);
+    return record;
+  });
+  requireUniqueNames(cases, `${label}.cases`);
+  expect(cases.map((row) => row.name)).toEqual(root.requiredNames);
+  return cases.map((row) => String(row.path));
+}
+
+/** The path and query of a request URL, without the API origin. */
+function requestPath(input: RequestInfo | URL): string {
+  const url = new URL(String(input), 'http://mounted.test');
+  return `${url.pathname}${url.search}`;
+}
 
 // Mockable URLSearchParams returned by next/navigation's useSearchParams hook.
 // Tests can mutate this via setSearchParams() before rendering.
@@ -182,7 +215,10 @@ describe('ShareWizardClient', () => {
     fetchMockSessionsSpy.mockReturnValue({ sessions: [], counts: { new: 0, updated: 0, shared: 0, held: 0, error: 0, pushing: 0 } });
     render(<PublishProvider><ShareWizardClient /></PublishProvider>);
     expect(await screen.findByRole('checkbox', { name: 'select session page-two' })).toBeInTheDocument();
-    expect(fetchMock.mock.calls.some(call => String(call[0]).includes('page=2'))).toBe(true);
+    const syncReads = fetchMock.mock.calls
+      .map((call) => requestPath(call[0] as RequestInfo | URL))
+      .filter((path) => path.startsWith('/api/v1/sync/sessions'));
+    expect(syncReads).toEqual(loadChooserSyncRequests());
   });
 
   it('aborts the chooser when the grouped pager repeats a page', async () => {

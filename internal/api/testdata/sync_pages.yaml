@@ -1,4 +1,4 @@
-requiredNames: [default, empty-token, zero, custom, rejected-oversized, negative, malformed, repeated-max, repeated-token, bad-token, huge-token, child-root-filter, empty-parent, unknown-parent, bad-project, bad-publication, old-offset, omitted-view-page, grouped-paging, options-paging]
+requiredNames: [default, empty-token, zero, custom, rejected-oversized, negative, malformed, repeated-max, repeated-token, bad-token, huge-token, child-root-filter, empty-parent, unknown-parent, bad-project, bad-publication, old-offset, omitted-view-page, grouped-paging, options-paging, home-per-page, omitted-view-per-page]
 roots: 107
 newestIndex: 80
 cases:
@@ -22,6 +22,8 @@ cases:
   - {name: omitted-view-page, query: 'maxItems=25', status: 200, count: 25, next: true}
   - {name: grouped-paging, query: 'view=grouped&pageToken=x', status: 400}
   - {name: options-paging, query: 'view=project-options&maxItems=25', status: 400}
+  - {name: home-per-page, query: 'view=home&perPage=25', status: 400}
+  - {name: omitted-view-per-page, query: 'perPage=50', status: 400}
 traversals:
   - name: consumed-not-fetched-boundary
     roots: 60

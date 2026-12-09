@@ -139,7 +139,15 @@ type helperGroupListingAfterList struct {
 	Purposes map[string]string `yaml:"purposes"`
 	// Page2 asks the same route for the second grouped page, so the HTTP route
 	// (not only the payload builder) proves page > 1 is served.
-	Page2 bool `yaml:"page2"`
+	Page2 *helperGroupListingRoutePage `yaml:"page2"`
+}
+
+// helperGroupListingRoutePage is a later top-level page read through the HTTP
+// route with explicit page and perPage fields: the exact units it must carry,
+// and that it is the last page.
+type helperGroupListingRoutePage struct {
+	PerPage    int      `yaml:"perPage"`
+	SessionIDs []string `yaml:"sessionIds"`
 }
 
 // groupedScopeIssuerFunc adapts a function to the grouping issuer seam so a
@@ -342,20 +350,28 @@ func runHelperGroupListingCase(t *testing.T, tc testcase.Case[helperGroupListing
 	}
 
 	if tc.Expected.AfterList != nil {
-		if tc.Expected.AfterList.Page2 {
-			pageTwoBody, pageTwoStatus := helperGroupGET(t, listURL+"&page=2&perPage=25")
+		if want := tc.Expected.AfterList.Page2; want != nil {
+			pageTwoURL := fmt.Sprintf("%s&page=2&perPage=%d", listURL, want.PerPage)
+			pageTwoBody, pageTwoStatus := helperGroupGET(t, pageTwoURL)
 			if pageTwoStatus != http.StatusOK {
-				t.Fatalf("page 2 status = %d, want 200 (body %s)", pageTwoStatus, pageTwoBody)
+				t.Fatalf("GET %s status = %d, want 200 (body %s)", pageTwoURL, pageTwoStatus, pageTwoBody)
 			}
 			var pageTwo schema.LocalSessionListPayload
 			if err := json.Unmarshal(pageTwoBody, &pageTwo); err != nil {
 				t.Fatalf("decode grouped page 2: %v", err)
 			}
-			if pageTwo.Page != 2 || int(pageTwo.PerPage) != 25 || pageTwo.Total != tc.Expected.Total {
-				t.Fatalf("page 2 page/perPage/total = (%d,%d,%d), want (2,25,%d)", pageTwo.Page, pageTwo.PerPage, pageTwo.Total, tc.Expected.Total)
+			if pageTwo.Page != 2 || int(pageTwo.PerPage) != want.PerPage || pageTwo.Total != tc.Expected.Total {
+				t.Fatalf("page 2 page/perPage/total = (%d,%d,%d), want (2,%d,%d)", pageTwo.Page, pageTwo.PerPage, pageTwo.Total, want.PerPage, tc.Expected.Total)
 			}
-			if len(pageTwo.Items) != 1 || pageTwo.Items[0].Transcript == nil || pageTwo.Items[0].Transcript.Session.ID != "agent-o26" {
-				t.Fatalf("page 2 items = %+v, want agent-o26", pageTwo.Items)
+			got := make([]string, 0, len(pageTwo.Items))
+			for _, item := range pageTwo.Items {
+				if item.Transcript == nil {
+					t.Fatalf("page 2 item %+v carries no transcript", item)
+				}
+				got = append(got, item.Transcript.Session.ID)
+			}
+			if !reflect.DeepEqual(got, want.SessionIDs) {
+				t.Fatalf("page 2 items = %v, want %v", got, want.SessionIDs)
 			}
 			if len(pageTwo.NextItems) != 0 {
 				t.Fatalf("page 2 nextItems = %d, want 0", len(pageTwo.NextItems))
