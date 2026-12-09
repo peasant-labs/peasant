@@ -8,14 +8,20 @@
 # reads every page, any other value stops after that many pages), and then
 # expands every helper group the last pass returned, in its items and in its
 # nextItems. Each expansion must answer 200. An earlier pass stands for a list
-# the client has since refreshed, so its scopes may have been evicted.
+# the client has since refreshed, so its scopes may have been evicted, and no
+# later pass may hand one of them back: the web keys a group's loaded member
+# state on its group and scope, and drops that state when a refresh brings a
+# new scope. Each page must answer with the page asked for, and a pass may not
+# read past the last page the seeded library fills. `scopesPerRead` is the
+# number of scopes the last pass collects.
 #
 # The cap is small so a case stays fast. The production cap is larger, and the
 # rule under test does not depend on its size: a list read issues scopes only
 # for the units it returns, its items and its nextItems, never for units on
 # pages the client did not ask for. One read therefore issues at most two
 # pages of scopes, and a full read of the list keeps every scope it returned
-# live while it issues no more scopes than the cache holds.
+# live as long as the scopes issued since its first page fit in the cache. The
+# cases have no other reader, so the cap alone sets that bound here.
 requiredNames:
   - first-page-of-a-library-larger-than-the-cache
   - every-page-then-refresh-at-the-cache-bound
@@ -30,16 +36,20 @@ cases:
     scopeCacheMax: 50
     pagesRead: 1
     passes: 1
+    scopesPerRead: 50
   - name: every-page-then-refresh-at-the-cache-bound
     why: >-
       The share chooser reads every page and reads them all again on refresh.
       When every read issued a scope for every group in the library, the later
       pages of one full read evicted the scopes of its first page, so those
       helper groups could not be expanded even after a refresh. A full read of
-      30 units at 25 per page issues 35 scopes: 25 items and 5 nextItems on page
-      1, and 5 items on page 2.
+      30 units at 25 per page issues 35 scopes, exactly the cap: 25 items and 5
+      nextItems on page 1, and 5 items on page 2. The refresh must hand back new
+      scopes, because the web drops a group's member state only when its scope
+      changes.
     owners: 30
     perPage: 25
     scopeCacheMax: 35
     pagesRead: 0
     passes: 2
+    scopesPerRead: 35

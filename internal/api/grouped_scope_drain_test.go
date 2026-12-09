@@ -34,6 +34,7 @@ type groupedScopeDrainCase struct {
 	ScopeCacheMax int    `yaml:"scopeCacheMax"`
 	PagesRead     int    `yaml:"pagesRead"`
 	Passes        int    `yaml:"passes"`
+	ScopesPerRead int    `yaml:"scopesPerRead"`
 }
 
 // TestGroupedScopesSurviveReadingEveryPage reads the grouped sync list through
@@ -42,7 +43,11 @@ type groupedScopeDrainCase struct {
 // items and its nextItems. A list read that issued scopes for units it did not
 // return would evict the scopes of the first pages, and their expansion would
 // answer 409 group_scope_expired; a read that left nextItems without their
-// groups would fail the one-group-per-unit check.
+// groups would fail the one-group-per-unit check. A refresh must hand back new
+// scopes, because the web keys a group's member state on its group and scope.
+// The page loop checks every page number and stops at the last page the
+// seeded library fills, so a paging regression fails here by name instead of
+// reading forever.
 func TestGroupedScopesSurviveReadingEveryPage(t *testing.T) {
 	var fixture groupedScopeDrainFixture
 	if err := testutil.DecodeNamedFixtureYAML(groupedScopeDrainYAML, &fixture); err != nil {
@@ -54,9 +59,15 @@ func TestGroupedScopesSurviveReadingEveryPage(t *testing.T) {
 			if err != nil {
 				t.Fatalf("fixture perPage %d is outside the closed set: %v", tc.PerPage, err)
 			}
-			if tc.Owners <= int(perPage) || tc.ScopeCacheMax <= 0 || tc.Passes <= 0 || tc.PagesRead < 0 {
-				t.Fatalf("case %s needs more owners than one page, a positive cache cap and pass count, and a non-negative page count", tc.Name)
+			caseIsShaped := tc.Owners > int(perPage) &&
+				tc.ScopeCacheMax > 0 &&
+				tc.Passes > 0 &&
+				tc.PagesRead >= 0 &&
+				tc.ScopesPerRead > 0
+			if !caseIsShaped {
+				t.Fatalf("case %s needs more owners than one page, a positive cache cap, pass count and scope count, and a non-negative page count", tc.Name)
 			}
+			lastPage := (tc.Owners + int(perPage) - 1) / int(perPage)
 
 			db := storetest.Open(t)
 			seeds := make([]helperGroupListingSession, 0, tc.Owners*2)
@@ -80,10 +91,17 @@ func TestGroupedScopesSurviveReadingEveryPage(t *testing.T) {
 			_, base := serveHelperGroupServer(t, server)
 
 			var held []schema.HelperGroupSummary
+			earlier := map[string]bool{}
 			for pass := 1; pass <= tc.Passes; pass++ {
 				// A new pass is a refresh: the client drops what it held.
+				for _, group := range held {
+					earlier[group.MemberScope] = true
+				}
 				held = held[:0]
 				for page := 1; tc.PagesRead == 0 || page <= tc.PagesRead; page++ {
+					if page > lastPage {
+						t.Fatalf("pass %d reads page %d, past the last page %d of %d units at %d per page: the list never ended", pass, page, lastPage, tc.Owners, int(perPage))
+					}
 					values := url.Values{"view": {groupedViewValue}, "page": {fmt.Sprint(page)}, "perPage": {fmt.Sprint(int(perPage))}}
 					body, status := helperGroupGET(t, base+route.LocalListSyncSessionsGrouped.Pattern()+"?"+values.Encode())
 					if status != http.StatusOK {
@@ -93,6 +111,9 @@ func TestGroupedScopesSurviveReadingEveryPage(t *testing.T) {
 					if err := json.Unmarshal(body, &payload); err != nil {
 						t.Fatalf("decode pass %d page %d: %v", pass, page, err)
 					}
+					if payload.Page != page {
+						t.Fatalf("pass %d asked for page %d and got page %d", pass, page, payload.Page)
+					}
 					if len(payload.Items) == 0 {
 						t.Fatalf("pass %d page %d carries no units", pass, page)
 					}
@@ -100,11 +121,17 @@ func TestGroupedScopesSurviveReadingEveryPage(t *testing.T) {
 						if len(item.HelperGroups) != 1 {
 							t.Fatalf("pass %d page %d unit carries %d helper groups, want the one its owner holds", pass, page, len(item.HelperGroups))
 						}
+						if earlier[item.HelperGroups[0].MemberScope] {
+							t.Fatalf("pass %d page %d hands back helper group %s's scope from an earlier read; the web keys member state on the scope, so a refresh must issue a new one", pass, page, item.HelperGroups[0].GroupID)
+						}
 						held = append(held, item.HelperGroups[0])
 					}
 					if len(payload.NextItems) == 0 {
 						break
 					}
+				}
+				if len(held) != tc.ScopesPerRead {
+					t.Fatalf("pass %d collected %d scopes, want %d", pass, len(held), tc.ScopesPerRead)
 				}
 			}
 

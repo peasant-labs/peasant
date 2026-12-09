@@ -396,7 +396,10 @@ func groupedRowTitle(candidate GroupedCandidate, variant GroupedRouteVariant) st
 // groups of the page's items and of its nextItems. A group on another page gets
 // no scope, so one read issues at most two pages of scopes into the bounded
 // scope cache. A client that reads every page keeps the scopes of its first
-// pages live while one full read issues no more scopes than the cache holds.
+// pages live as long as the scopes issued since its first page, by this client
+// or any other reader of the server, fit in the cache. Every read issues new
+// scopes: the web keys a group's loaded member state on its group and scope,
+// so a refresh that brings a new scope is how stale member state is dropped.
 // Helper expansion pages through the member operation.
 func buildGroupedListPayload(filters GroupedFilters, candidates []GroupedCandidate, page int, perPage schema.PageSize, revision string, issuer groupedScopeIssuer) (*schema.LocalSessionListPayload, error) {
 	if !filters.Variant.IsValid() {
