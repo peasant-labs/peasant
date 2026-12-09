@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/peasant-labs/peasant/internal/auth"
@@ -30,6 +32,12 @@ type collectivePullFlags struct {
 	// User, when non-empty, keeps only the transcripts contributed by that village
 	// account. It is applied over the fully-paged listing, so it is exact.
 	User string
+	// Concurrency bounds how many listed transcripts are being pulled at
+	// once. Zero resolves to pull.DefaultPullConcurrency; 1 schedules the
+	// serial run. The CLI resolves and range-checks the flag before the
+	// driver runs (pull.ResolvePullConcurrency); the driver re-checks so a
+	// direct caller gets the same refusal.
+	Concurrency int
 }
 
 // collectivePullOutcome is one transcript's result in a bulk pull. Result is nil
@@ -58,7 +66,7 @@ func (o collectivePullOutcome) failed() bool {
 }
 
 // runVillageTranscriptsPullCollectives pulls every transcript an accessible
-// collective holds.
+// collective holds, at most flags.Concurrency transcripts at a time.
 //
 // It asks the village as few times as the pull surface allows. ONE listing pass
 // returns each transcript's metadata, including the served-blob hash, so no
@@ -66,6 +74,19 @@ func (o collectivePullOutcome) failed() bool {
 // every transcript this database already holds, whether the stored blob and its
 // annotations are still current, so a current transcript is not touched at all.
 // The pull-window preflight runs once here, not once per transcript.
+//
+// The listing, the skip-gate, and each transcript's own staged pipeline are
+// unchanged by parallelism; only the scheduling changes. A bounded worker pool
+// (one worker per concurrent pull, never more than the resolved concurrency)
+// takes listed transcripts in order, so at most that many content reads are
+// in flight at any moment. Each transcript appears exactly once in the
+// listing, so no two workers ever write for the same transcript, and each
+// lands in its single CommitPull transaction as it always has. Outcomes are
+// recorded by listed position, so the summary counts and the JSON envelope
+// keep the serial run's order and shape whatever order the workers finish
+// in; only the human per-transcript lines print in completion order when
+// concurrency is above 1. Concurrency 1 is the serial schedule itself: one
+// worker, listed order, transcript boundaries exactly as before.
 //
 // Explicit live references resolve through the canonical original-account
 // service, including server-disclosed nonmember collectives. Bare-user discovery
@@ -78,12 +99,13 @@ func (o collectivePullOutcome) failed() bool {
 // transcripts is neither a success nor a silent partial.
 //
 // SIGINT and SIGTERM stop the run cleanly through the signal-aware context:
-// the loop checks it before each transcript and after each pipeline call, so
-// an interrupt lands at a transcript boundary with no partial copy (the
-// pipeline removes its staging directory on any failure before the write
-// stage). The run then reports how many of the listed transcripts completed
-// and exits non-zero; a re-run resumes because current transcripts are
-// skipped by the skip-gate and the pipeline diff.
+// dispatch checks it before scheduling each transcript and each worker checks
+// it before starting one and after its pipeline call, so an interrupt stops
+// new scheduling at once while reads already in flight finish or abort with
+// no partial copy (the pipeline removes its staging directory on any failure
+// before the write stage). The run then reports how many of the listed
+// transcripts completed and exits non-zero; a re-run resumes because current
+// transcripts are skipped by the skip-gate and the pipeline diff.
 func runVillageTranscriptsPullCollectives(cmd *cobra.Command, db *store.Store, client *village.VillageClient, pipeline collectivePuller, values []string, flags collectivePullFlags) error {
 	signalCtx, stopSignals := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 	defer stopSignals()
@@ -98,6 +120,16 @@ func runVillageTranscriptsPullCollectives(cmd *cobra.Command, db *store.Store, c
 	var collectives []schema.VillageUUID
 	var names []string
 	var err error
+
+	// Resolve the read parallelism before contacting the village: an
+	// out-of-range value is a usage error, refused before any listing,
+	// negotiation, or download can half-run.
+	concurrency, err := pull.ResolvePullConcurrency(flags.Concurrency != 0, flags.Concurrency)
+	if err != nil {
+		cmd.SilenceUsage = true
+		return err
+	}
+
 	var observations *collectiveobservations.Service
 	if len(values) > 0 && !flags.DryRun && flags.Original != nil {
 		observations = flags.Observations
@@ -225,77 +257,119 @@ func runVillageTranscriptsPullCollectives(cmd *cobra.Command, db *store.Store, c
 	}()
 	defer close(cancelWatch)
 
-	outcomes := make([]collectivePullOutcome, 0, len(listed))
-	for _, row := range listed {
-		if err := ctx.Err(); err != nil {
-			progress.Cancel()
-			cmd.SilenceUsage = true
-			return collectivePullCancellationError(len(outcomes), len(listed), names, flags.User, err)
-		}
-		ref := pull.TranscriptRef{ID: row.TranscriptID}
-
-		// Already current per the gate: report it without touching the village.
-		if local, held := current[row.TranscriptID]; held {
-			outcome := collectivePullOutcome{Ref: ref, Result: &pull.PullResult{
-				Ref:            ref,
-				Status:         pull.PullStatusUpToDate,
-				VillageHost:    local.VillageHost,
-				PullDir:        local.PullDir,
-				ServedBlobHash: local.ContentHash,
-				License:        local.License,
-				DryRun:         flags.DryRun,
-			}}
-			if observer, ok := pipeline.(interface {
-				ObservePulledAssociations(context.Context, *pull.PullResult)
-			}); ok {
-				observer.ObservePulledAssociations(ctx, outcome.Result)
-			}
-			printPullMetadataWarning(cmd, outcome.Result)
-			outcomes = append(outcomes, outcome)
-			if !flags.JSON {
-				renderCollectivePullOutcome(cmd, outcome, flags.DryRun, flags.Level)
-			}
-			progress.Advance(len(outcomes))
-			continue
-		}
-
-		// Hand the pipeline the metadata the listing already returned, and tell it
-		// the window was checked. Both spare a per-transcript request.
-		meta := row
-		result, pullErr := pipeline.PullTranscript(ctx, ref, pull.PullOptions{
-			Force:           flags.Force,
-			DryRun:          flags.DryRun,
-			Meta:            &meta,
-			SkipNegotiate:   true,
-			EnvelopeVersion: envelope,
-		})
-		printPullMetadataWarning(cmd, result)
-		if err := ctx.Err(); err != nil {
-			// The interrupt wins over the pipeline result: a failure here is
-			// the cancellation, not a transcript failure. When the
-			// transcript landed just before the interrupt raced it, keep
-			// that outcome so the report counts what is on disk; otherwise
-			// the attempt left no partial copy (the pipeline removes its
-			// staging directory on any failure before the write stage) and
-			// is simply not recorded.
-			if landedBeforeCancel(result, pullErr) {
-				outcome := collectivePullOutcome{Ref: ref, Result: result, Err: pullErr}
-				outcomes = append(outcomes, outcome)
-				if !flags.JSON {
-					renderCollectivePullOutcome(cmd, outcome, flags.DryRun, flags.Level)
-				}
-				progress.Advance(len(outcomes))
-			}
-			progress.Cancel()
-			cmd.SilenceUsage = true
-			return collectivePullCancellationError(len(outcomes), len(listed), names, flags.User, err)
-		}
-		outcome := collectivePullOutcome{Ref: ref, Result: result, Err: pullErr}
-		outcomes = append(outcomes, outcome)
+	// Bounded worker pool over the listed transcripts. Outcomes are pre-sized
+	// by listed position and each index is written by exactly one worker, so
+	// the summary and the JSON envelope keep the serial run's order and shape
+	// whatever order the workers finish in. Recording (the outcome slot, the
+	// metadata warning, the per-transcript line, and the progress count) is
+	// serialized on recordMu, so concurrent workers never interleave a line
+	// or a count. The progress done count advances once per recorded outcome
+	// — failures included, as before — and reaches the total exactly when
+	// every listed transcript has been recorded.
+	outcomes := make([]collectivePullOutcome, len(listed))
+	var (
+		recordMu  sync.Mutex
+		completed int
+		sawCancel atomic.Bool
+	)
+	record := func(index int, outcome collectivePullOutcome) {
+		recordMu.Lock()
+		defer recordMu.Unlock()
+		outcomes[index] = outcome
+		completed++
+		printPullMetadataWarning(cmd, outcome.Result)
 		if !flags.JSON {
 			renderCollectivePullOutcome(cmd, outcome, flags.DryRun, flags.Level)
 		}
-		progress.Advance(len(outcomes))
+		progress.Advance(completed)
+	}
+
+	workerCount := min(concurrency, len(listed))
+	jobs := make(chan int)
+	var workers sync.WaitGroup
+	for range workerCount {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for index := range jobs {
+				if err := ctx.Err(); err != nil {
+					sawCancel.Store(true)
+					continue
+				}
+				row := listed[index]
+				ref := pull.TranscriptRef{ID: row.TranscriptID}
+
+				// Already current per the gate: report it without touching the village.
+				if local, held := current[row.TranscriptID]; held {
+					outcome := collectivePullOutcome{Ref: ref, Result: &pull.PullResult{
+						Ref:            ref,
+						Status:         pull.PullStatusUpToDate,
+						VillageHost:    local.VillageHost,
+						PullDir:        local.PullDir,
+						ServedBlobHash: local.ContentHash,
+						License:        local.License,
+						DryRun:         flags.DryRun,
+					}}
+					if observer, ok := pipeline.(interface {
+						ObservePulledAssociations(context.Context, *pull.PullResult)
+					}); ok {
+						observer.ObservePulledAssociations(ctx, outcome.Result)
+					}
+					record(index, outcome)
+					continue
+				}
+
+				// Hand the pipeline the metadata the listing already returned, and tell it
+				// the window was checked. Both spare a per-transcript request.
+				meta := row
+				result, pullErr := pipeline.PullTranscript(ctx, ref, pull.PullOptions{
+					Force:           flags.Force,
+					DryRun:          flags.DryRun,
+					Meta:            &meta,
+					SkipNegotiate:   true,
+					EnvelopeVersion: envelope,
+				})
+				if err := ctx.Err(); err != nil {
+					// The interrupt wins over the pipeline result: a failure here is
+					// the cancellation, not a transcript failure. When the
+					// transcript landed just before the interrupt raced it, keep
+					// that outcome so the report counts what is on disk; otherwise
+					// the attempt left no partial copy (the pipeline removes its
+					// staging directory on any failure before the write stage) and
+					// is simply not recorded.
+					sawCancel.Store(true)
+					if landedBeforeCancel(result, pullErr) {
+						record(index, collectivePullOutcome{Ref: ref, Result: result, Err: pullErr})
+					}
+					continue
+				}
+				record(index, collectivePullOutcome{Ref: ref, Result: result, Err: pullErr})
+			}
+		}()
+	}
+
+dispatch:
+	for index := range listed {
+		select {
+		case <-ctx.Done():
+			sawCancel.Store(true)
+			break dispatch
+		case jobs <- index:
+		}
+	}
+	close(jobs)
+	workers.Wait()
+
+	if sawCancel.Load() {
+		// Scheduling stopped at the interrupt; every worker has drained, so
+		// the recorded count is exactly what is on disk. A re-run resumes
+		// because current transcripts are skipped.
+		recordMu.Lock()
+		done := completed
+		recordMu.Unlock()
+		progress.Cancel()
+		cmd.SilenceUsage = true
+		return collectivePullCancellationError(done, len(listed), names, flags.User, ctx.Err())
 	}
 
 	if flags.JSON {

@@ -135,8 +135,10 @@ func testVillagePullCollectiveCancelPaintsWhileInFlight(t *testing.T) {
 
 	runErr := make(chan error, 1)
 	go func() {
+		// Concurrency 1 keeps exactly one transcript in flight, so the
+		// canceling panel paints against that one held read.
 		runErr <- runVillageTranscriptsPullCollectives(cmd, db, client, stub,
-			[]string{pullCollectiveAName}, collectivePullFlags{})
+			[]string{pullCollectiveAName}, collectivePullFlags{Concurrency: 1})
 	}()
 
 	// The watcher must paint during the held pull, before the test releases it.
