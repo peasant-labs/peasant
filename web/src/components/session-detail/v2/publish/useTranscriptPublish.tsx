@@ -399,6 +399,14 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       .finally(() => { if (reindexRun.current === controller) reindexRun.current = null; });
   }, [needsReindex, onReindexed, runScan, sessionId]);
 
+  // Whether running the re-scan again can change the answer. A failure no
+  // scan can change, such as a session over the size limit, offers none. A
+  // stale index re-scans by re-indexing, so a re-index that cannot run here,
+  // or one that ran while the scan still refuses, offers none either.
+  const retryHelps = failure == null || (needsReindex
+    ? reindex.status !== 'done' && (reindex.status !== 'failed' || reindexRetryable(reindex.code))
+    : failure.code.retryable);
+
   const scanClean = scan.phase === 'ready' && failure == null && scanResult !== undefined;
   // A failed scan shows one short line, and its whole reason behind details,
   // never the transport status or JSON envelope. A stale index offers the one
@@ -415,7 +423,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       ? {
         line: reindexFailureLine(reindex.code),
         detail: `${reindex.message}\n\n${failure.message}`,
-        action: reindexRetryable(reindex.code) ? { label: 're-index again', onSelect: rescan } : undefined,
+        action: retryHelps ? { label: 're-index again', onSelect: rescan } : undefined,
       }
       : needsReindex && reindex.status === 'done'
         ? { line: REINDEX_DID_NOT_REPAIR, detail: [failure.message, ...reindex.notes].join('\n\n') }
@@ -666,9 +674,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       scan={scanProp}
       checking={checking}
       primaryLabel={checkingStep !== null && checkingStep !== 'reading' ? 'scanning…' : undefined}
-      // A failure no scan can change, such as a session over the size
-      // limit, offers no re-scan.
-      onRescan={failure == null || failure.code.retryable ? rescan : undefined}
+      onRescan={retryHelps ? rescan : undefined}
       changes={mode === 'update' ? { summary: comparison.comparable ? changesSummary(comparison.newTurns) : comparison.reason } : undefined}
       access={access}
       onRemove={(id) => setDraft((current) => removeFromDraft(current ?? NO_ACCESS_CHANGE, id, readers))}

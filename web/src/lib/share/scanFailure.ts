@@ -75,8 +75,8 @@ export const ScanFailureCode = Object.freeze({
     retryable: true,
   }),
   /** The session has not reached a model yet; no re-index can add one, but the session can still grow. */
-  NoModelReply: closed('no_model_reply', 'never reached a model', {
-    line: fixedLine('this session never reached a model, so there is nothing to publish.'),
+  NoModelReply: closed('no_model_reply', 'no model reply yet', {
+    line: fixedLine('this session has not reached a model yet, so there is nothing to publish.'),
     retryable: true,
   }),
   /** The server could not prepare the review for another reason; its message names it. */
@@ -124,20 +124,33 @@ export function parseScanFailureCode(raw: unknown): ScanFailureCode {
     : ScanFailureCode.Other;
 }
 
-export interface ScanFailure {
-  readonly code: ScanFailureCode;
+const scanFailureBrand: unique symbol = Symbol('scanFailure');
+
+/**
+ * Why a scan did not finish. Every one is worded by its member as it is made,
+ * so its line always matches its code, and no object literal stands in for one.
+ */
+export class ScanFailure {
+  private readonly [scanFailureBrand] = true;
   /** The one line the popup's failure box shows. */
   readonly line: string;
   /** The whole reason, never the transport wrapper: the failure's own words, or the line when it came with none. */
   readonly message: string;
   /** Whether the line already says the whole reason, so nothing waits behind details. */
   readonly lineSaysAll: boolean;
-}
 
-/** A failure of code with these words ('' for none), worded once by its member. */
-function scanFailure(code: ScanFailureCode, words: string): ScanFailure {
-  const { line, saysAll } = code.line(words);
-  return Object.freeze({ code, line, message: words === '' ? line : words, lineSaysAll: saysAll });
+  private constructor(readonly code: ScanFailureCode, words: string) {
+    const { line, saysAll } = code.line(words);
+    this.line = line;
+    this.message = words === '' ? line : words;
+    this.lineSaysAll = saysAll;
+    Object.freeze(this);
+  }
+
+  /** A failure of code with these words ('' for none), worded by its member. */
+  static of(code: ScanFailureCode, words: string): ScanFailure {
+    return new ScanFailure(code, words);
+  }
 }
 
 /** A string member of the server's `{ error, code }` envelope, when the body is one. */
@@ -158,24 +171,24 @@ export function refusedScanFailure(body: string): ScanFailure {
   try {
     envelope = JSON.parse(body);
   } catch {
-    return scanFailure(ScanFailureCode.Other, body.trim());
+    return ScanFailure.of(ScanFailureCode.Other, body.trim());
   }
-  return scanFailure(parseScanFailureCode(envelopeField(envelope, 'code')), envelopeField(envelope, 'error')?.trim() ?? '');
+  return ScanFailure.of(parseScanFailureCode(envelopeField(envelope, 'code')), envelopeField(envelope, 'error')?.trim() ?? '');
 }
 
 /** A scan the browser stopped waiting for. */
 export function timedOutScanFailure(limitMs: number): ScanFailure {
-  return scanFailure(ScanFailureCode.TimedOut, `the scan ran past its ${Math.round(limitMs / 60_000)}-minute limit and was stopped`);
+  return ScanFailure.of(ScanFailureCode.TimedOut, `the scan ran past its ${Math.round(limitMs / 60_000)}-minute limit and was stopped`);
 }
 
 /** A scan whose request the peasant app on this computer stopped answering. */
 export function unreachableScanFailure(): ScanFailure {
-  return scanFailure(ScanFailureCode.Unreachable, 'the peasant app on this computer stopped answering during the scan');
+  return ScanFailure.of(ScanFailureCode.Unreachable, 'the peasant app on this computer stopped answering during the scan');
 }
 
 /** A failure this app raised itself, such as a scan answer it refused; its message keeps the what, why and fix. */
 export function otherScanFailure(message: string): ScanFailure {
-  return scanFailure(ScanFailureCode.Other, message.trim());
+  return ScanFailure.of(ScanFailureCode.Other, message.trim());
 }
 
 /** A scan that did not finish, carrying why as a parsed failure. */

@@ -18,6 +18,7 @@ import { transcriptHref, type ProjectHash } from '@/lib/navigation/projectRoutes
 import {
   createPublishWorld,
   expectedPushBody,
+  FAILED_SCANS,
   FIXTURE_TOO_LARGE_REFUSAL,
   loadPublishStates,
   SCAN_LIMIT_MS,
@@ -50,8 +51,11 @@ function serverRefusal(name: string) {
   if (!found) throw new Error(`${SERVER_REFUSALS_PATH} has no case ${name}`);
   return found;
 }
-/** Scan cases whose popup shows a failure line: none of them may show what the server fixture's neverInALine names. */
-const FAILED_SCANS: readonly string[] = ['failure', 'too-large', ...STALLED_SCANS];
+/** The popup's lines for a re-index that did not finish, from the scan failure unit test's fixture. */
+const REINDEX_FAILURES_PATH = 'src/lib/share/testdata/reindex-failures.yaml';
+const reindexFailures = parseDocument(readFileSync(resolve(process.cwd(), REINDEX_FAILURES_PATH), 'utf8')).toJS() as {
+  cases: { name: string; code: string; line: string; retryable: boolean }[];
+};
 
 const PROJECT_HASH = 'b'.repeat(64) as ProjectHash;
 const SESSION_ID = 'sess_publishstates';
@@ -300,6 +304,7 @@ describe('stale local index', () => {
     expect(latestDialogProps.checking).toBeUndefined();
     expect(dialog().textContent).toContain('another index update is running on this computer; try again when it finishes.');
     expect(latestDialogProps.scan?.failureAction?.label).toBe('re-index again');
+    expect(latestDialogProps.onRescan).toBeDefined();
     expect(dialog().textContent).not.toContain('{"error"');
     expect(primaryButton()).toBeDisabled();
     await user.click(within(dialog()).getByRole('button', { name: 're-index again' }));
@@ -317,10 +322,47 @@ describe('stale local index', () => {
     await user.click(await within(dialog()).findByRole('button', { name: 're-index this session' }, WAIT));
     await waitFor(() => expect(latestDialogProps.scan?.failure).toBe('the re-index ran, but the scan still refuses this session. details say why.'), { timeout: 6000 });
     expect(latestDialogProps.scan?.failureAction).toBeUndefined();
+    // Re-scanning a stale index re-indexes it, which just ran: no re-scan either.
+    expect(latestDialogProps.onRescan).toBeUndefined();
+    expect(within(dialog()).queryByRole('button', { name: 're-scan' })).toBeNull();
     expect(latestDialogProps.state).toBe('scan-failed');
     expect(latestDialogProps.scan?.failureDetail).toBe(`${envelope.error}\n\n${note}`);
     expect(primaryButton()).toBeDisabled();
     await new Promise((settle) => setTimeout(settle, 200));
+    expect(reindexRequests).toHaveLength(1);
+  }, 15000);
+
+  it('offers no re-index to a refusal that only carries the words the popup once matched', async () => {
+    // The two phrases the popup used to read as a stale index, in a refusal
+    // whose code says otherwise: only the code offers the re-index.
+    const oldWords = { error: 'retain unknown source evidence in ingest; publication metadata needs ingest', code: 'scan_failed' };
+    const world = createPublishWorld(fixture, ready, { sessionId: SESSION_ID, turns: detail.turns ?? [] });
+    const respond = world.respond;
+    world.respond = (request) => request.url.includes('/sync/redactions') ? { status: 500, json: oldWords } : respond(request);
+    installWorld(world);
+    render(<Page />);
+    const user = userEvent.setup();
+    await runStep('open', user);
+    await waitFor(() => expect(latestDialogProps.scan?.failure).toBe(`the scan failed. ${oldWords.error}.`), WAIT);
+    expect(within(dialog()).queryByRole('button', { name: 're-index this session' })).toBeNull();
+    expect(latestDialogProps.scan?.failureAction).toBeUndefined();
+  }, 15000);
+
+  it('offers neither the re-index nor a re-scan again for a session this computer has not recorded', async () => {
+    const unrecorded = reindexFailures.cases.find((row) => row.code === 'session_not_recorded');
+    if (unrecorded == null) throw new Error('the re-index fixture names session_not_recorded');
+    const reason = 'this session is not recorded on this computer, so there is nothing to re-index; run peasant ingest, then retry';
+    const { world, reindexRequests } = staleWorld([{ status: 404, json: { error: reason, code: unrecorded.code } }], () => false);
+    installWorld(world);
+    render(<Page />);
+    const user = userEvent.setup();
+    await runStep('open', user);
+    await user.click(await within(dialog()).findByRole('button', { name: 're-index this session' }, WAIT));
+    await waitFor(() => expect(latestDialogProps.scan?.failure).toBe(unrecorded.line), WAIT);
+    expect(unrecorded.retryable).toBe(false);
+    expect(latestDialogProps.scan?.failureAction).toBeUndefined();
+    expect(latestDialogProps.onRescan).toBeUndefined();
+    expect(within(dialog()).queryByRole('button', { name: 're-scan' })).toBeNull();
     expect(reindexRequests).toHaveLength(1);
   }, 15000);
 });
@@ -541,7 +583,14 @@ async function runStep(step: string, user: ReturnType<typeof userEvent.setup>, k
     return;
   }
   if (step === 'retry' || step === 'rescan') {
-    await user.click(await within(dialog()).findByRole('button', { name: step === 'retry' ? 'retry' : /re-scan/ }, WAIT));
+    // The popup disables these while it publishes, and a click on a disabled
+    // button is dropped: wait until the button takes it.
+    const button = await waitFor(() => {
+      const found = within(dialog()).getByRole('button', { name: step === 'retry' ? 'retry' : /re-scan/ });
+      expect(found).toBeEnabled();
+      return found;
+    }, WAIT);
+    await user.click(button);
     return;
   }
   const [verb, ...rest] = step.split(' ');

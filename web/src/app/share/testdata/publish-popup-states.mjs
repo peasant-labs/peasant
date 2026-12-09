@@ -41,6 +41,9 @@ export const FIXTURE_TOO_LARGE_REFUSAL = Object.freeze({
 /** Scans a case's popup gives up on: they never answer, and the drivers
     shorten the popup's wait for them so the give-up happens during the test. */
 export const STALLED_SCANS = Object.freeze(['stalled'])
+/** Scans whose popup shows a failure line: every scan but the two that never
+    fail. A new scan mode shows one unless it is added to the two. */
+export const FAILED_SCANS = Object.freeze(SCAN.filter((scan) => scan !== 'matches' && scan !== 'pending'))
 /** How long the popup waits for a scan: REDACTION_SCAN_TIMEOUT_MS in
     src/lib/share/redactions.ts, which the visual harness cannot import from
     the built app. The mounted test checks the two agree. */

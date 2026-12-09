@@ -50,6 +50,28 @@ const serverRefusals = parse(readFileSync(resolve(process.cwd(), SERVER_REFUSALS
   cases: { name: string; code: string; message?: string; messageContains?: string; line: string; lineSaysAll: boolean }[];
 };
 const answeredRefusals = serverRefusals.cases.filter((row) => !serverRefusals.unanswered.includes(row.code));
+/** The browser's own failures and the refusals the server's fixture does not raise, from the scan failure unit test's fixture. */
+const CLIENT_FAILURES_PATH = 'src/lib/share/testdata/scan-failures.yaml';
+const clientFailures = parse(readFileSync(resolve(process.cwd(), CLIENT_FAILURES_PATH), 'utf8')) as {
+  notRetryable: string[];
+  cases: { name: string; refused?: { body: string }; code: string; line: string; message: string; lineSaysAll: boolean }[];
+};
+/** Every refusal the wizard can be answered with, and what it shows: the server's answered cases and the client fixture's refused ones. */
+const wizardRefusals = [
+  ...answeredRefusals.map((row) => {
+    const message = row.message ?? `load publication input from peasant.db: ${row.messageContains}; nothing uploaded`;
+    return { name: row.name, body: JSON.stringify({ error: message, code: row.code }), code: row.code, line: row.line, message, lineSaysAll: row.lineSaysAll };
+  }),
+  ...clientFailures.cases.flatMap((row) => row.refused == null ? [] : [{ name: row.name, body: row.refused.body, code: row.code, line: row.line, message: row.message, lineSaysAll: row.lineSaysAll }]),
+];
+
+/** The text an element shows outside any details disclosure. */
+function shownOutsideDetails(element: HTMLElement): string {
+  const copy = element.cloneNode(true);
+  if (!(copy instanceof HTMLElement)) throw new Error('an element clones to an element');
+  copy.querySelectorAll('details').forEach((details) => details.remove());
+  return copy.textContent ?? '';
+}
 const SESSIONS = [REDACTION_STEP_SESSION];
 const SELECTED = new Set([REDACTION_STEP_SESSION.id]);
 const MULTI_SESSIONS = [REDACTION_STEP_SESSION, REDACTION_STEP_SECOND_SESSION];
@@ -460,17 +482,39 @@ describe('RedactionStep → RedactionReview', () => {
   });
 
   describe('words a failed scan as the publish popup does', () => {
-    it.each(answeredRefusals.map((row) => [row.name, row] as const))('%s', async (_name, row) => {
-      const message = row.message ?? `load publication input from peasant.db: ${row.messageContains}; nothing uploaded`;
-      fetchPreview.mockRejectedValue(new RedactionScanError(refusedScanFailure(JSON.stringify({ error: message, code: row.code }))));
+    it.each(wizardRefusals.map((row) => [row.name, row] as const))('%s', async (_name, row) => {
+      fetchPreview.mockRejectedValue(new RedactionScanError(refusedScanFailure(row.body)));
       render(<Harness />);
       const alert = await screen.findByRole('alert');
-      expect(alert).toHaveTextContent(row.line);
-      // The wizard has no details view: a line that does not say the whole
-      // reason keeps it beside it, and the envelope never shows.
-      if (!row.lineSaysAll) expect(alert).toHaveTextContent(row.messageContains ?? message);
-      expect(alert.textContent).not.toContain('{"error"');
-      expect(alert.textContent).not.toContain('redaction scan failed (');
+      // The alert shows the line and nothing beside it: a reason the line
+      // does not say waits behind details, as it does in the popup.
+      const shown = shownOutsideDetails(alert);
+      expect(shown).toBe(`redaction scan incomplete${row.line}`);
+      for (const fragment of serverRefusals.neverInALine) expect(shown.toLowerCase()).not.toContain(fragment.toLowerCase());
+      const details = alert.querySelector('details');
+      if (row.lineSaysAll) expect(details).toBeNull();
+      else expect(details?.querySelector('p')?.textContent).toBe(row.message);
+      // A failure no scan can change offers no re-scan.
+      const retryable = !clientFailures.notRetryable.includes(row.code);
+      expect(screen.queryByRole('button', { name: 'Re-scan' }) !== null).toBe(retryable);
+      expect(screen.getByRole('button', { name: 'Continue' })).toHaveAttribute('title', retryable
+        ? 'Re-scan the failed sessions before continuing'
+        : 'Go back and leave out the session that cannot be published');
+    });
+
+    it('keeps a reason the line does not say behind details beside a mixed review', async () => {
+      const refused = clientFailures.cases.find((row) => row.name === 'online-service-reason');
+      if (refused?.refused == null) throw new Error('the client fixture names online-service-reason');
+      fetchPreview.mockImplementation((sessionID) =>
+        sessionID === REDACTION_STEP_SESSION.id
+          ? Promise.resolve([REDACTION_STEP_MATCH])
+          : Promise.reject(new RedactionScanError(refusedScanFailure(refused.refused?.body ?? ''))),
+      );
+      const { container } = render(<Harness multiple />);
+      const review = await screen.findByRole('region', { name: 'redaction review' });
+      expect(within(review).getByRole('alert')).toHaveTextContent(refused.line);
+      expect(within(review).getByRole('alert').textContent).not.toContain(refused.message);
+      expect(container.querySelector('details p')?.textContent).toBe(refused.message);
     });
 
     it('says a scan that ran past its limit can be run again', async () => {

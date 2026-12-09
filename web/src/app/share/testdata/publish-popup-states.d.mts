@@ -83,6 +83,7 @@ export const FIXTURE_TRANSCRIPT_ID: string;
 export const FIXTURE_TRANSCRIPT_URL: string;
 export const FIXTURE_TOO_LARGE_REFUSAL: Readonly<{ status: number; error: string; code: string }>;
 export const STALLED_SCANS: readonly PublishStatesCase['scan'][];
+export const FAILED_SCANS: readonly PublishStatesCase['scan'][];
 export const SCAN_LIMIT_MS: number;
 
 export function loadPublishStates(source: string): PublishStatesFixture;
