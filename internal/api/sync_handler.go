@@ -157,10 +157,11 @@ type syncSessionResponse struct {
 }
 
 func (h *syncHandler) handleSyncSessions(w http.ResponseWriter, r *http.Request) {
-	// The query is parsed and validated against the contract once, here. An
-	// omitted view is a Home read and serves the same bounded offset page as
-	// view=home; view=project-options serves the project picker, and
-	// view=grouped serves the grouped payload. Any other view, and any query
+	// The query is parsed and validated against the contract here to choose
+	// the view. An omitted view is a Home read and serves the same bounded
+	// offset page as view=home; view=project-options serves the project
+	// picker; both go to homeHandler, which parses the query again. view=grouped
+	// serves the grouped payload from this parse. Any other view, and any query
 	// the contract refuses, answers 400 instead of being served under a name
 	// the caller did not ask for.
 	query, queryErr := schema.ParseLocalSyncSessionsQuery(r.URL.Query())
