@@ -9,7 +9,7 @@ import { StrictMode } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { HttpMethod } from '@peasant-labs/schema/local-api';
 import { type LocalOwnerStatus } from '@peasant-labs/schema';
-import { LocalOwnershipRow, LOCAL_CLAIM_ALL_LABEL, LOCAL_OWNERSHIP_LABEL, LOCAL_OWNERSHIP_SIGN_IN_HINT } from './LocalOwnershipRow';
+import { LocalOwnershipRow, LOCAL_CLAIM_ALL_LABEL, LOCAL_OWNERSHIP_LABEL, LOCAL_OWNERSHIP_READ_FAILED_COPY, LOCAL_OWNERSHIP_RETRY_LABEL, LOCAL_OWNERSHIP_SIGN_IN_HINT, LOCAL_OWNERSHIP_STATE_COPY } from './LocalOwnershipRow';
 import { LOCAL_CLAIM_DECLINE_LABEL, LOCAL_CLAIM_PRIMARY_LABEL } from '@/components/LocalClaimPrompt';
 import { LOCAL_OWNER_CLAIM_PATH, LOCAL_OWNER_DECLINE_PATH } from '@/lib/api/localOwner';
 import { dueLocalOwnerStatus, notApplicableLocalOwnerStatus, settledLocalOwnerStatus } from '@/test/fixtures/localOwner';
@@ -172,9 +172,9 @@ describe('LocalOwnershipRow', () => {
     mountRow(() => {}, 'the local-owner status was refused (HTTP 500)', onRetry);
 
     expect(screen.getByRole('alert')).toHaveTextContent('the local-owner status was refused (HTTP 500)');
-    expect(screen.getByText('the local ownership could not be read.')).toBeInTheDocument();
+    expect(screen.getByText(LOCAL_OWNERSHIP_READ_FAILED_COPY)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'retry' }));
+    fireEvent.click(screen.getByRole('button', { name: LOCAL_OWNERSHIP_RETRY_LABEL }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
@@ -182,7 +182,7 @@ describe('LocalOwnershipRow', () => {
     current = settled('declined');
     mountRow();
 
-    expect(screen.getByText(/you said not now; the claim stays available here for later\./)).toBeInTheDocument();
+    expect(screen.getByText(LOCAL_OWNERSHIP_STATE_COPY.declined, { exact: false })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: LOCAL_CLAIM_ALL_LABEL })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: LOCAL_CLAIM_DECLINE_LABEL })).toBeInTheDocument();

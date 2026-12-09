@@ -14,6 +14,17 @@ export const LOCAL_CLAIM_ALL_LABEL = 'claim everything';
 export const LOCAL_OWNERSHIP_LABEL = 'local ownership';
 /** What a signed-out reader sees instead of the claim controls. */
 export const LOCAL_OWNERSHIP_SIGN_IN_HINT = 'sign in to claim them for your peasant online account.';
+/** The read-failure line and the retry control, defined once for the row and
+ * its tests. */
+export const LOCAL_OWNERSHIP_READ_FAILED_COPY = 'the local ownership could not be read.';
+export const LOCAL_OWNERSHIP_RETRY_LABEL = 'retry';
+/** The prompt-state line, in the account's own words, keyed by the contract's
+ * prompt states. */
+export const LOCAL_OWNERSHIP_STATE_COPY = Object.freeze({
+  [LocalOwnerPromptState.Due]: 'claiming records that this computer\'s sessions and annotations are yours.',
+  [LocalOwnerPromptState.Declined]: 'you said not now; the claim stays available here for later.',
+  [LocalOwnerPromptState.Completed]: 'you claimed this computer for your account; the claim control stays for later.',
+} as const);
 
 // The decision in flight. A closed set next to its owner: a renamed or removed
 // member breaks this file at compile time instead of stranding a literal.
@@ -72,7 +83,7 @@ export function LocalOwnershipRow({ status, readError, onRetry, onChanged }: {
   const busy = pending !== PendingAction.None && !failed;
 
   const counts = status === null
-    ? (readError ? 'the local ownership could not be read.' : 'reading the local ownership of this computer.')
+    ? (readError ? LOCAL_OWNERSHIP_READ_FAILED_COPY : 'reading the local ownership of this computer.')
     : `${countSummary(sessions, 'session')} and ${countSummary(annotations, 'annotation')} are recorded here.`;
   const help = status === null
     ? counts
@@ -90,7 +101,7 @@ export function LocalOwnershipRow({ status, readError, onRetry, onChanged }: {
         {readError && <span className="srow-error" role="alert">{readError}</span>}
         {failed && error && <span className="srow-error" role="alert">{error}</span>}
       </span>
-      {readError && onRetry && <Button variant="secondary" size="sm" onClick={onRetry}>retry</Button>}
+      {readError && onRetry && <Button variant="secondary" size="sm" onClick={onRetry}>{LOCAL_OWNERSHIP_RETRY_LABEL}</Button>}
       {status !== null && signedIn && (
         <span className="srow-control">
           <Button variant="primary" size="sm" onClick={() => { void act(PendingAction.Claim); }} disabled={busy} loading={pending === PendingAction.Claim}>
@@ -135,14 +146,6 @@ function unclaimedSummary(sessions: { total: number; unclaimed: number } | undef
 
 /** The prompt-state line, in the account's own words. */
 function stateLine(state: LocalOwnerPromptState | undefined): string {
-  switch (state) {
-    case LocalOwnerPromptState.Due:
-      return 'claiming records that this computer\'s sessions and annotations are yours.';
-    case LocalOwnerPromptState.Declined:
-      return 'you said not now; the claim stays available here for later.';
-    case LocalOwnerPromptState.Completed:
-      return 'you claimed this computer for your account; the claim control stays for later.';
-    default:
-      return '';
-  }
+  if (state === undefined || !(state in LOCAL_OWNERSHIP_STATE_COPY)) return '';
+  return LOCAL_OWNERSHIP_STATE_COPY[state as keyof typeof LOCAL_OWNERSHIP_STATE_COPY];
 }
