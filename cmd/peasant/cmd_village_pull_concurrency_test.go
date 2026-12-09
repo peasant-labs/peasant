@@ -26,6 +26,30 @@ import (
 //go:embed testdata/village_pull_concurrency.yaml
 var villagePullConcurrencyYAML []byte
 
+type villagePullConcurrencyFixture struct {
+	RequiredNames []string `yaml:"requiredNames"`
+	Cases         []struct {
+		Name              string `yaml:"name"`
+		ConcurrencyValues []int  `yaml:"concurrencyValues"`
+	} `yaml:"cases"`
+	MeasurementModes []villagePullMeasurementMode `yaml:"measurementModes"`
+}
+
+type villagePullMeasurementMode struct {
+	Name          string `yaml:"name"`
+	Specification string `yaml:"specification"`
+	Concurrency   *int   `yaml:"concurrency"`
+}
+
+func loadVillagePullConcurrencyFixture(t *testing.T) villagePullConcurrencyFixture {
+	t.Helper()
+	var fixture villagePullConcurrencyFixture
+	if err := testutil.DecodeNamedFixtureYAML(villagePullConcurrencyYAML, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	return fixture
+}
+
 // TestVillagePullConcurrencyFixtures drives the bounded-parallel bulk pull
 // against the collective village double. The double can hold its content
 // reads on a gate or delay them, so a test observes the schedule itself —
@@ -33,22 +57,15 @@ var villagePullConcurrencyYAML []byte
 // from wall time.
 func TestVillagePullConcurrencyFixtures(t *testing.T) {
 	t.Parallel()
-	var fixture struct {
-		RequiredNames []string `yaml:"requiredNames"`
-		Cases         []struct {
-			Name              string `yaml:"name"`
-			ConcurrencyValues []int  `yaml:"concurrencyValues"`
-		} `yaml:"cases"`
-	}
-	if err := testutil.DecodeNamedFixtureYAML(villagePullConcurrencyYAML, &fixture); err != nil {
-		t.Fatal(err)
-	}
+	fixture := loadVillagePullConcurrencyFixture(t)
 	for _, c := range fixture.Cases {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
 			switch c.Name {
 			case "bounded reads stay within the concurrency limit and exceed one in flight":
 				testVillagePullConcurrencyBounded(t)
+			case "the production command at concurrency three holds three reads in flight":
+				testVillagePullConcurrencyCLIHeldGate(t)
 			case "concurrency one and the parallel schedule agree on a mixed corpus":
 				testVillagePullConcurrencyEquivalence(t)
 			case "cancel stops scheduling new reads and a re-run downloads only what is missing":
@@ -155,6 +172,69 @@ func testVillagePullConcurrencyBounded(t *testing.T) {
 	}
 }
 
+// testVillagePullConcurrencyCLIHeldGate proves the flag reaches the pool
+// through the production command: the real root command runs in a goroutine
+// with --concurrency 3 against the held gate, three reads genuinely enter
+// at once, the peak is exactly 3 while held, and after release the run
+// completes cleanly. A wiring regression that forced the serial schedule
+// would never deliver the third entry signal.
+func testVillagePullConcurrencyCLIHeldGate(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	server := newPullCollectiveDouble(t)
+	ids := pullCollectiveTestIDs(9)
+	seedPullTranscripts(t, server, ids, pullCollectiveAID)
+	server.HoldPullContent()
+	t.Cleanup(server.ReleasePullContent)
+	writeCredsAt(t, dir, server.URL())
+
+	root := newTestRoot()
+	root.AddCommand(BuildVillageCommand())
+	var buf bytes.Buffer
+	root.SetOut(&buf)
+	root.SetErr(&buf)
+	root.SetArgs([]string{"--data-dir", dir, "--config-dir", dir, "--state-dir", dir,
+		"village", "transcripts", "pull", "--collective", pullCollectiveAName, "--concurrency", "3"})
+
+	runErr := make(chan error, 1)
+	go func() { runErr <- root.Execute() }()
+
+	for i := 0; i < 3; i++ {
+		testwait.Receive(t, server.PullContentEntered(), "a content read entered the held gate")
+	}
+	select {
+	case id := <-server.PullContentEntered():
+		server.ReleasePullContent()
+		<-runErr
+		t.Fatalf("a fourth content read entered while three workers were held by the gate (transcript %s): the bound is not enforced through the production command; out=%q", id, buf.String())
+	case <-time.After(time.Second):
+	}
+	if peak := server.PullContentInFlightPeak(); peak != 3 {
+		server.ReleasePullContent()
+		<-runErr
+		t.Fatalf("through the production command at --concurrency 3, in-flight peak = %d while held, want exactly 3", peak)
+	}
+	server.ReleasePullContent()
+
+	if err := <-runErr; err != nil {
+		t.Fatalf("production-command pull must exit 0, got %v (out=%q)", err, buf.String())
+	}
+	if peak := server.PullContentInFlightPeak(); peak != 3 {
+		t.Errorf("in-flight peak after the run = %d, want 3", peak)
+	}
+	if !strings.Contains(buf.String(), "pulled 9") || !strings.Contains(buf.String(), "failed 0") {
+		t.Errorf("summary must report 9 pulled and 0 failed; out=%q", buf.String())
+	}
+	for _, id := range ids {
+		if got := server.ContentCalls(id); got != 1 {
+			t.Errorf("transcript %s must be read once, got %d content calls", id, got)
+		}
+	}
+	if n := countPulledRows(t, dir); n != len(ids) {
+		t.Errorf("production-command pull must land all %d transcripts, got %d rows", len(ids), n)
+	}
+}
+
 // mixedCorpusRun runs one bulk pull of a five-transcript corpus whose second
 // transcript always fails, in a fresh sandbox against a fresh double, and
 // returns everything observable: exit error, parsed JSON envelope, and the
@@ -174,6 +254,12 @@ func runMixedCorpus(t *testing.T, concurrency int) mixedCorpusRun {
 	seedPullTranscripts(t, server, ids, pullCollectiveAID)
 	server.FailPullContent(ids[1], true)
 	writeCredsAt(t, dir, server.URL())
+
+	// Seed one already-current transcript by pulling it on its own first, so
+	// the bulk run's skip gate reports it up-to-date in both schedules.
+	if preOut, preErr := runVillage(t, dir, "transcripts", "pull", ids[0].String()); preErr != nil {
+		t.Fatalf("concurrency %d: seed pull of transcript %s must exit 0, got %v (out=%q)", concurrency, ids[0], preErr, preOut)
+	}
 
 	out, err := runVillage(t, dir, "transcripts", "pull", "--collective", pullCollectiveAName,
 		"--concurrency", strconv.Itoa(concurrency), "--json")
@@ -206,7 +292,7 @@ func runMixedCorpus(t *testing.T, concurrency int) mixedCorpusRun {
 func testVillagePullConcurrencyEquivalence(t *testing.T) {
 	t.Helper()
 	ids := pullCollectiveTestIDs(5)
-	wantTotals := jsonPullCollectiveTotals{Pulled: 4, UpToDate: 0, Failed: 1, Total: 5}
+	wantTotals := jsonPullCollectiveTotals{Pulled: 3, UpToDate: 1, Failed: 1, Total: 5}
 
 	runs := map[string]mixedCorpusRun{
 		"serial":   runMixedCorpus(t, 1),
@@ -231,6 +317,9 @@ func testVillagePullConcurrencyEquivalence(t *testing.T) {
 				t.Errorf("%s run: result %d is %s, want listed order %s", mode, i, result.TranscriptID, wantID)
 			}
 			wantStatus := "pulled"
+			if wantID == ids[0] {
+				wantStatus = pull.PullStatusUpToDate.String()
+			}
 			if wantID == ids[1] {
 				wantStatus = pull.PullStatusError.String()
 			}
@@ -239,6 +328,9 @@ func testVillagePullConcurrencyEquivalence(t *testing.T) {
 			}
 			if wantID == ids[1] && result.Error == "" {
 				t.Errorf("%s run: failing transcript %s must carry its error", mode, wantID)
+			}
+			if wantID != ids[1] && result.AssociationMetadata != nil && result.AssociationMetadata.Warning != nil {
+				t.Errorf("%s run: successful transcript %s must carry no metadata warning, got %+v", mode, wantID, result.AssociationMetadata.Warning)
 			}
 			if wantID != ids[1] {
 				if _, landed := run.rows[wantID]; !landed {
@@ -257,6 +349,24 @@ func testVillagePullConcurrencyEquivalence(t *testing.T) {
 	for id, hash := range serial.rows {
 		if parallel.rows[id] != hash {
 			t.Errorf("transcript %s landed hash differs by schedule: serial %q, parallel %q", id, hash, parallel.rows[id])
+		}
+	}
+	// Association-metadata state must agree by schedule. The observation
+	// timestamp legitimately differs between runs, so only the state code
+	// (and its presence) is compared.
+	for i := range serial.envelope.Results {
+		serialMeta := serial.envelope.Results[i].AssociationMetadata
+		parallelMeta := parallel.envelope.Results[i].AssociationMetadata
+		serialState, parallelState := "", ""
+		if serialMeta != nil {
+			serialState = string(serialMeta.State)
+		}
+		if parallelMeta != nil {
+			parallelState = string(parallelMeta.State)
+		}
+		if serialState != parallelState {
+			t.Errorf("result %d (%s): association-metadata state differs by schedule: serial %q, parallel %q",
+				i, serial.envelope.Results[i].TranscriptID, serialState, parallelState)
 		}
 	}
 }
@@ -381,6 +491,31 @@ func testVillagePullConcurrencyInvalidValues(t *testing.T, values []int) {
 			t.Errorf("--concurrency %d: refused run must land nothing, got %d rows", value, n)
 		}
 	}
+
+	// Refused before credentials: with no credentials written at all, an
+	// out-of-range value must still draw the range refusal, not a login
+	// error, and the village must see no contact.
+	dir := t.TempDir()
+	server := newPullCollectiveDouble(t)
+	seedPullTranscripts(t, server, pullCollectiveTestIDs(1), pullCollectiveAID)
+	out, err := runVillage(t, dir, "transcripts", "pull", "--collective", pullCollectiveAName,
+		"--concurrency="+strconv.Itoa(pull.MaxPullConcurrency+1))
+	if err == nil {
+		t.Fatalf("no-credentials refusal: expected the range error, got success (out=%q)", out)
+	}
+	msg := err.Error() + out
+	if !strings.Contains(msg, "--concurrency") || !strings.Contains(msg, "between 1 and 8") {
+		t.Errorf("no-credentials refusal must name the flag and the allowed range; err=%v out=%q", err, out)
+	}
+	if strings.Contains(msg, "not logged in") {
+		t.Errorf("no-credentials refusal must be the range error, not a login error; err=%v out=%q", err, out)
+	}
+	if got := server.PullListCalls(); got != 0 {
+		t.Errorf("no-credentials refusal must not contact the village listing, got %d list calls", got)
+	}
+	if n := countPulledRows(t, dir); n != 0 {
+		t.Errorf("no-credentials refusal must land nothing, got %d rows", n)
+	}
 }
 
 // testVillagePullConcurrencyMaximum proves the top of the range runs a bulk
@@ -424,15 +559,29 @@ func TestVillagePullConcurrencyMeasurement(t *testing.T) {
 		latency = 60 * time.Millisecond
 		corpus  = 12
 	)
-	modes := []struct {
-		name        string
-		concurrency int
-	}{
-		{"serial (--concurrency 1)", 1},
-		{"default", pull.DefaultPullConcurrency},
-		{"maximum (--concurrency 8)", pull.MaxPullConcurrency},
+	fixture := loadVillagePullConcurrencyFixture(t)
+	if len(fixture.MeasurementModes) == 0 {
+		t.Fatal("fixture carries no measurement modes")
 	}
-	for _, mode := range modes {
+	for _, mode := range fixture.MeasurementModes {
+		var effective int
+		var flagArgs []string
+		switch mode.Specification {
+		case "explicit":
+			if mode.Concurrency == nil {
+				t.Fatalf("measurement mode %q: explicit specification without a concurrency value", mode.Name)
+			}
+			effective = *mode.Concurrency
+			flagArgs = []string{"--concurrency", strconv.Itoa(effective)}
+		case "omitted":
+			if mode.Concurrency != nil {
+				t.Fatalf("measurement mode %q: omitted specification with a concurrency value", mode.Name)
+			}
+			effective = pull.DefaultPullConcurrency
+		default:
+			t.Fatalf("measurement mode %q: unknown specification %q", mode.Name, mode.Specification)
+		}
+
 		dir := t.TempDir()
 		server := newPullCollectiveDouble(t)
 		ids := pullCollectiveTestIDs(corpus)
@@ -440,29 +589,33 @@ func TestVillagePullConcurrencyMeasurement(t *testing.T) {
 		server.SetPullContentLatency(latency)
 		writeCredsAt(t, dir, server.URL())
 
+		args := append([]string{"transcripts", "pull", "--collective", pullCollectiveAName}, flagArgs...)
 		started := time.Now()
-		out, err := runVillage(t, dir, "transcripts", "pull", "--collective", pullCollectiveAName,
-			"--concurrency", strconv.Itoa(mode.concurrency))
+		out, err := runVillage(t, dir, args...)
 		wall := time.Since(started)
 		if err != nil {
-			t.Fatalf("%s: measurement pull must exit 0, got %v (out=%q)", mode.name, err, out)
+			t.Fatalf("%s: measurement pull must exit 0, got %v (out=%q)", mode.Name, err, out)
 		}
 		requests := 0
 		for _, id := range ids {
 			requests += server.ContentCalls(id)
 		}
 		peak := server.PullContentInFlightPeak()
-		t.Logf("mode=%s concurrency=%d wall=%s content-requests=%d peak-in-flight=%d corpus=%d latency=%s",
-			mode.name, mode.concurrency, wall.Round(time.Millisecond), requests, peak, corpus, latency)
+		t.Logf("mode=%s specification=%s concurrency=%d wall=%s content-requests=%d peak-in-flight=%d corpus=%d latency=%s",
+			mode.Name, mode.Specification, effective, wall.Round(time.Millisecond), requests, peak, corpus, latency)
 		if requests != corpus {
 			t.Errorf("%s: %d content requests for a %d-transcript corpus, want one read per transcript at any parallelism",
-				mode.name, requests, corpus)
+				mode.Name, requests, corpus)
 		}
-		if peak > mode.concurrency {
-			t.Errorf("%s: in-flight peak %d exceeds the bound %d", mode.name, peak, mode.concurrency)
+		if peak > effective {
+			t.Errorf("%s: in-flight peak %d exceeds the bound %d", mode.Name, peak, effective)
 		}
-		if mode.concurrency == 1 && peak != 1 {
-			t.Errorf("serial mode: in-flight peak = %d, want exactly 1", peak)
+		if effective == 1 {
+			if peak != 1 {
+				t.Errorf("serial mode: in-flight peak = %d, want exactly 1", peak)
+			}
+		} else if peak <= 1 {
+			t.Errorf("%s: in-flight peak = %d, want above 1 so the bound demonstrably reaches the pool as parallelism", mode.Name, peak)
 		}
 	}
 }

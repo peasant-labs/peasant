@@ -9,8 +9,13 @@
 # landed, content reads the server saw, exit code, and the JSON/summary
 # shape. concurrencyValues carries the refused flag values for the
 # validation case. Guarded by requiredNames, never by a count.
+#
+# measurementModes carries how the measurement overwrites --concurrency for
+# each schedule: explicit names the flag value, omitted passes no flag at
+# all so the registered flag default is what reaches the pool.
 requiredNames:
   - bounded reads stay within the concurrency limit and exceed one in flight
+  - the production command at concurrency three holds three reads in flight
   - concurrency one and the parallel schedule agree on a mixed corpus
   - cancel stops scheduling new reads and a re-run downloads only what is missing
   - invalid concurrency values are refused naming the allowed range
@@ -18,9 +23,19 @@ requiredNames:
   - parallel progress reaches total on a terminal
 cases:
   - name: bounded reads stay within the concurrency limit and exceed one in flight
+  - name: the production command at concurrency three holds three reads in flight
   - name: concurrency one and the parallel schedule agree on a mixed corpus
   - name: cancel stops scheduling new reads and a re-run downloads only what is missing
   - name: invalid concurrency values are refused naming the allowed range
     concurrencyValues: [0, -1, 9, 1000]
   - name: concurrency at the maximum is accepted
   - name: parallel progress reaches total on a terminal
+measurementModes:
+  - name: serial
+    specification: explicit
+    concurrency: 1
+  - name: default omitted
+    specification: omitted
+  - name: maximum
+    specification: explicit
+    concurrency: 8
