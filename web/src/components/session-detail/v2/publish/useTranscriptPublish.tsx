@@ -375,6 +375,16 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
     reindexRun.current = null;
     setReindex({ status: 'idle' });
   }, [open]);
+  // A re-index's outcome answers the refusal it ran for, and holds only until
+  // a scan of this session settles without that refusal. A stale-index refusal
+  // after that, once another ingest moves the version, is a new one: it offers
+  // the re-index again. A read with no target yet, such as the session read
+  // again after the re-index, settles nothing.
+  const scanSettled = scan.phase === 'ready' && scanTargets.length > 0;
+  useEffect(() => {
+    if (!scanSettled || needsReindex) return;
+    setReindex((current) => (current.status === 'done' || current.status === 'failed' ? { status: 'idle' } : current));
+  }, [needsReindex, scanSettled]);
   const healing = reindex.status === 'running';
   const rescan = useCallback(() => {
     if (!needsReindex) {

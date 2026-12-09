@@ -11,7 +11,7 @@ import { ProjectsRouter } from '@/app/projects/[[...segments]]/ProjectsRouter';
 import { SharePageClient } from '@/app/share/SharePageClient';
 import { PublishProvider, usePublishState } from '@/contexts/PublishContext';
 import * as reviewAdapter from '@/lib/share/reviewMatches';
-import { ReindexActionLabels } from '@/lib/share/scanFailure';
+import { REINDEX_DID_NOT_REPAIR, ReindexActionLabels } from '@/lib/share/scanFailure';
 import * as scans from '@/lib/share/redactions';
 import { boundaryDomain, boundaryResponse, REDACTION_REVIEW_BOUNDARIES } from '@/test/fixtures/redaction-review-boundaries';
 import type { PublishDialog } from '@/lib/ft-ui';
@@ -330,6 +330,31 @@ describe('stale local index', () => {
     expect(primaryButton()).toBeDisabled();
     await new Promise((settle) => setTimeout(settle, 200));
     expect(reindexRequests).toHaveLength(1);
+  }, 15000);
+
+  it('offers the re-index again when a later ingest makes a scan that had passed refuse the session again', async () => {
+    // The re-index repairs the scan, and the scan passes. Another ingest then
+    // moves the store revision, and the scan of the new version refuses again:
+    // a new refusal, not the one the re-index already answered.
+    const { world, reindexRequests } = staleWorld([{ status: 200, json: { status: 'done', duration: '220ms', notes: [] } }], () => true);
+    const healedRespond = world.respond;
+    let staleAgain = false;
+    world.respond = (request) => (staleAgain && request.url.includes('/sync/redactions') ? { status: stale.status, json: envelope } : healedRespond(request));
+    installWorld(world);
+    const view = render(<Page />);
+    const user = userEvent.setup();
+    await runStep('open', user);
+    await user.click(await within(dialog()).findByRole('button', { name: ReindexActionLabels.Reindex }, WAIT));
+    await waitFor(() => expect(primaryButton()).toBeEnabled(), { timeout: 6000 });
+    staleAgain = true;
+    sessionDetail = { ...detail, revision: '8' };
+    view.rerender(<Page />);
+    await waitFor(() => expect(latestDialogProps.scan?.failureAction?.label).toBe(ReindexActionLabels.Reindex), { timeout: 6000 });
+    expect(latestDialogProps.scan?.failure).not.toBe(REINDEX_DID_NOT_REPAIR);
+    expect(latestDialogProps.onRescan).toBeDefined();
+    expect(primaryButton()).toBeDisabled();
+    await user.click(within(dialog()).getByRole('button', { name: ReindexActionLabels.Reindex }));
+    await waitFor(() => expect(reindexRequests).toHaveLength(2), WAIT);
   }, 15000);
 
   it('offers no re-index to a refusal that only carries the words the popup once matched', async () => {
