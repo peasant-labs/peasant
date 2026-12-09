@@ -102,6 +102,11 @@ func TestHandleSyncRedactionsRejectsInvalidLevelAsJSON(t *testing.T) {
 			if got := payload["error"]; got != fixture.ExpectedError {
 				t.Errorf("%s error = %q, want %q", fixture.Name, got, fixture.ExpectedError)
 			}
+			// A level refused before any scan answers the schema's 400, which
+			// carries no code: the code set names why a scan did not finish.
+			if code, ok := payload["code"]; ok {
+				t.Errorf("%s code = %q, want none on a request refused before any scan", fixture.Name, code)
+			}
 		})
 	}
 }

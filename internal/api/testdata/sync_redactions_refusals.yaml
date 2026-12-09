@@ -4,7 +4,7 @@
 #
 # internal/api/sync_redactions_refusal_test.go raises each error and checks
 # the status, code and message the handler writes. A missing session is the
-# real publication read of an empty store; the not-ready refusals come
+# real publication read of a store that does not hold it; the not-ready refusals come
 # from the publication policy itself; the stored-evidence refusals are the
 # typed errors the store raises; the size refusal is its typed cause with the
 # sizes a real over-cap session carries, which no test session reaches (the
@@ -48,7 +48,7 @@ requiredNames:
 cases:
   - name: unknown-session
     # The store does not hold the session, such as one removed while the
-    # popup showed it: the real publication read of an empty store.
+    # popup showed it: the real publication read of a store that does not hold it.
     missingSession: true
     status: 404
     code: session_not_found

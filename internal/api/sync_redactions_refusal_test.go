@@ -113,7 +113,7 @@ func (c scanRefusalCase) raise(t *testing.T) error {
 		// The real publication read of a store that does not hold the session.
 		_, _, err := push.LoadPublicationInput(t.Context(), newPublishingWorld(t).db, "44445555-6666-4777-8888-9999aaaabbbb")
 		if err == nil {
-			t.Fatalf("case %s: an empty store loaded a session", c.Name)
+			t.Fatalf("case %s: the store loaded a session it does not hold", c.Name)
 		}
 		return err
 	case c.Text != "":
@@ -523,10 +523,27 @@ func TestSyncRedactionsAnswersAnUnknownSessionNotFound(t *testing.T) {
 // has none, so a later check would answer that the store is unavailable.
 func TestSyncRedactionsRefusesAMalformedSessionID(t *testing.T) {
 	t.Parallel()
+	assertRefusedBeforeAnyScan(t, "?session_id=not-a-session", "invalid session_id parameter")
+}
+
+// TestSyncRedactionsRefusesAMissingSessionID answers a request that names no
+// session as a bad request, before any scan.
+func TestSyncRedactionsRefusesAMissingSessionID(t *testing.T) {
+	t.Parallel()
+	assertRefusedBeforeAnyScan(t, "", "missing session_id parameter")
+}
+
+// assertRefusedBeforeAnyScan holds a request the handler refuses before any
+// scan to the schema's 400: the message names the parameter, and the answer
+// carries no code, because the code set names why a scan did not finish and
+// this one never started.
+func assertRefusedBeforeAnyScan(t *testing.T, query, wantMessage string) {
+	t.Helper()
 	handler := newTestXDGHomes(t).handler(nil, config.BaseConfig())
 	response := httptest.NewRecorder()
-	handler.handleSyncRedactions(response, httptest.NewRequest(http.MethodGet, defaults.RouteSyncRedactions.String()+"?session_id=not-a-session", nil))
-	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "invalid session_id parameter") {
-		t.Fatalf("answer = %d %s, want 400 naming the parameter", response.Code, response.Body)
+	handler.handleSyncRedactions(response, httptest.NewRequest(http.MethodGet, defaults.RouteSyncRedactions.String()+query, nil))
+	var refusal errorEnvelope
+	if err := json.Unmarshal(response.Body.Bytes(), &refusal); err != nil || response.Code != http.StatusBadRequest || !strings.Contains(refusal.Error, wantMessage) || refusal.Code != "" {
+		t.Fatalf("answer = %d %s, want 400 containing %q with no code (decode error %v)", response.Code, response.Body, wantMessage, err)
 	}
 }
