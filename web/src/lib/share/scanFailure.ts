@@ -170,12 +170,6 @@ export class ScanFailure {
   }
 }
 
-/** The JSON body a refused scan answers with: the server's words and its code. */
-export interface ScanRefusalBody {
-  readonly error: string;
-  readonly code: string;
-}
-
 /** A string member of the server's `{ error, code }` envelope, when the body is one. */
 function envelopeField(envelope: unknown, key: 'error' | 'code'): string | undefined {
   if (envelope === null || typeof envelope !== 'object' || !Object.hasOwn(envelope, key)) return undefined;

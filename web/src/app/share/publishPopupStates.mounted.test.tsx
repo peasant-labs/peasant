@@ -11,7 +11,8 @@ import { ProjectsRouter } from '@/app/projects/[[...segments]]/ProjectsRouter';
 import { SharePageClient } from '@/app/share/SharePageClient';
 import { PublishProvider, usePublishState } from '@/contexts/PublishContext';
 import * as reviewAdapter from '@/lib/share/reviewMatches';
-import { REINDEX_DID_NOT_REPAIR, ReindexActionLabels } from '@/lib/share/scanFailure';
+import { REINDEX_DID_NOT_REPAIR, ReindexActionLabels, ScanFailureCode } from '@/lib/share/scanFailure';
+import { clientFailures, SCAN_REFUSAL_CASES, SERVER_REFUSALS_PATH, serverRefusals } from '@/test/fixtures/scan-refusals';
 import * as scans from '@/lib/share/redactions';
 import { boundaryDomain, boundaryResponse, REDACTION_REVIEW_BOUNDARIES } from '@/test/fixtures/redaction-review-boundaries';
 import type { PublishDialog } from '@/lib/ft-ui';
@@ -41,12 +42,6 @@ const fixture = loadPublishStates(fixtureSource);
 const readyScanSummary = fixture.cases.find((entry) => entry.name === 'ready-to-publish')?.expect.popup?.texts.find((text) => text.includes('matches, all redacted'));
 if (!readyScanSummary) throw new Error('ready-to-publish must pin the scan occurrence summary');
 
-/** The server's scan refusals, from the fixture its handler test reads. */
-const SERVER_REFUSALS_PATH = '../internal/api/testdata/sync_redactions_refusals.yaml';
-const serverRefusals = parseDocument(readFileSync(resolve(process.cwd(), SERVER_REFUSALS_PATH), 'utf8')).toJS() as {
-  neverInALine: string[];
-  cases: { name: string; status: number; code: string; message?: string; messageContains?: string; line?: string }[];
-};
 function serverRefusal(name: string) {
   const found = serverRefusals.cases.find((row) => row.name === name);
   if (!found) throw new Error(`${SERVER_REFUSALS_PATH} has no case ${name}`);
@@ -388,6 +383,43 @@ describe('stale local index', () => {
     expect(latestDialogProps.scan?.failureAction).toBeUndefined();
     expect(latestDialogProps.onRescan).toBeUndefined();
     expect(reindexRequests).toHaveLength(1);
+  }, 15000);
+});
+
+describe('every scan refusal, in the popup', () => {
+  // The wizard test runs the same table: each surface shows the line alone,
+  // keeps a reason the line does not say behind details, keeps publish off,
+  // and offers a re-scan only when one can change the answer.
+  const ready = fixture.cases.find((row) => row.name === 'ready-to-publish')!;
+
+  /** Open the popup on a world whose scan answers with `answer`, and wait for the line. */
+  async function openOnFailedScan(answer: (request: { url: string }) => ReturnType<World['respond']> | undefined, line: string) {
+    const world = createPublishWorld(fixture, ready, { sessionId: SESSION_ID, turns: detail.turns ?? [] });
+    const respond = world.respond;
+    world.respond = (request) => answer(request) ?? respond(request);
+    installWorld(world);
+    render(<Page />);
+    await runStep('open', userEvent.setup());
+    await waitFor(() => expect(latestDialogProps.scan?.failure).toBe(line), WAIT);
+    expect(latestDialogProps.state).toBe('scan-failed');
+    expect(primaryButton()).toBeDisabled();
+  }
+
+  it.each(SCAN_REFUSAL_CASES.map((row) => [row.name, row] as const))('%s', async (_name, row) => {
+    await openOnFailedScan((request) => (request.url.includes('/sync/redactions') ? { status: row.status, text: row.body } : undefined), row.line);
+    expect(latestDialogProps.scan?.failureDetail).toBe(row.lineSaysAll ? undefined : row.message);
+    expect(latestDialogProps.onRescan !== undefined).toBe(row.retryable);
+  }, 15000);
+
+  it('says the app stopped answering when the scan request fails before its limit', async () => {
+    const unreachable = clientFailures.cases.find((row) => row.code === ScanFailureCode.Unreachable.wire);
+    if (unreachable == null) throw new Error('the scan failure fixture names app_unreachable');
+    await openOnFailedScan((request) => {
+      if (request.url.includes('/sync/redactions')) throw new TypeError('Failed to fetch');
+      return undefined;
+    }, unreachable.line);
+    expect(latestDialogProps.scan?.failureDetail).toBe(unreachable.lineSaysAll ? undefined : unreachable.message);
+    expect(latestDialogProps.onRescan).toBeDefined();
   }, 15000);
 });
 

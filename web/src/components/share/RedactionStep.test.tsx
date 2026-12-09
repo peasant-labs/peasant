@@ -1,8 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { useCallback, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { parse } from 'yaml';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
@@ -14,7 +11,7 @@ import {
   type SelectableRedactionLevel,
 } from '@/lib/share/redactions';
 import * as redactionsApi from '@/lib/share/redactions';
-import { RedactionScanError, refusedScanFailure, timedOutScanFailure, type ScanRefusalBody } from '@/lib/share/scanFailure';
+import { RedactionScanError, refusedScanFailure, timedOutScanFailure } from '@/lib/share/scanFailure';
 import {
   REDACTION_STEP_FAILURE_EXPECTATIONS,
   REDACTION_STEP_MATCH,
@@ -27,6 +24,7 @@ import {
 } from '@/test/fixtures/redaction-step';
 import { REDACTION_PREVIEW_UNKNOWN_ITEM_ERROR } from '@/test/fixtures/redaction-preview';
 import { boundaryDomain, boundaryResponse, REDACTION_REVIEW_BOUNDARIES } from '@/test/fixtures/redaction-review-boundaries';
+import { clientFailures, SCAN_REFUSAL_CASES, serverRefusals } from '@/test/fixtures/scan-refusals';
 import * as reviewAdapter from '@/lib/share/reviewMatches';
 import * as mockData from '@/lib/share/mock-data';
 import type { ShareFooterActions } from './footer-actions';
@@ -41,29 +39,6 @@ vi.mock('@/lib/share/redactions', async (importOriginal) => {
 });
 
 const fetchPreview = vi.mocked(redactionsApi.fetchRedactionPreview);
-
-/** The server's scan refusals and the popup's words for them, from the fixture its handler test reads. */
-const SERVER_REFUSALS_PATH = '../internal/api/testdata/sync_redactions_refusals.yaml';
-const serverRefusals = parse(readFileSync(resolve(process.cwd(), SERVER_REFUSALS_PATH), 'utf8')) as {
-  unanswered: string[];
-  neverInALine: string[];
-  cases: { name: string; code: string; message?: string; messageContains?: string; line: string; lineSaysAll: boolean }[];
-};
-const answeredRefusals = serverRefusals.cases.filter((row) => !serverRefusals.unanswered.includes(row.code));
-/** The browser's own failures and the refusals the server's fixture does not raise, from the scan failure unit test's fixture. */
-const CLIENT_FAILURES_PATH = 'src/lib/share/testdata/scan-failures.yaml';
-const clientFailures = parse(readFileSync(resolve(process.cwd(), CLIENT_FAILURES_PATH), 'utf8')) as {
-  notRetryable: string[];
-  cases: { name: string; refused?: { body: string }; code: string; line: string; message: string; lineSaysAll: boolean }[];
-};
-/** Every refusal the wizard can be answered with, and what it shows: the server's answered cases and the client fixture's refused ones. */
-const wizardRefusals = [
-  ...answeredRefusals.map((row) => {
-    const message = row.message ?? `load publication input from peasant.db: ${row.messageContains}; nothing uploaded`;
-    return { name: row.name, body: JSON.stringify({ error: message, code: row.code } satisfies ScanRefusalBody), code: row.code, line: row.line, message, lineSaysAll: row.lineSaysAll };
-  }),
-  ...clientFailures.cases.flatMap((row) => row.refused == null ? [] : [{ name: row.name, body: row.refused.body, code: row.code, line: row.line, message: row.message, lineSaysAll: row.lineSaysAll }]),
-];
 
 /** The text an element shows outside any details disclosure. */
 function shownOutsideDetails(element: HTMLElement): string {
@@ -129,6 +104,10 @@ describe('RedactionStep → RedactionReview', () => {
     vi.resetAllMocks();
   });
 
+  // The adapter's own refusal, as the guard words it: the popup shows this
+  // failure, and the wizard shows the same one.
+  const adapterFailure = reviewAdapter.guardReviewMatches(() => { throw new TypeError('a conversion the guard refuses'); }).failure;
+
   for (const entry of REDACTION_REVIEW_BOUNDARIES) {
     it(`guards the actual footer and direct callbacks, with recovery: ${entry.name}`, async () => {
       const actual = await vi.importActual<typeof redactionsApi>('@/lib/share/redactions');
@@ -150,6 +129,7 @@ describe('RedactionStep → RedactionReview', () => {
       render(<Harness initialCache={initialCache} useMock={entry.source === 'mock'} onNext={onNext} onActions={onActions} />);
       if (entry.error) {
         expect(await screen.findByRole('alert')).toHaveTextContent(entry.error);
+        if (adapter) expect(screen.getByRole('alert')).toHaveTextContent(String(adapterFailure?.line));
         expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
         actions!.primary!.onClick();
         expect(onNext).not.toHaveBeenCalled();
@@ -482,7 +462,7 @@ describe('RedactionStep → RedactionReview', () => {
   });
 
   describe('words a failed scan as the publish popup does', () => {
-    it.each(wizardRefusals.map((row) => [row.name, row] as const))('%s', async (_name, row) => {
+    it.each(SCAN_REFUSAL_CASES.map((row) => [row.name, row] as const))('%s', async (_name, row) => {
       fetchPreview.mockRejectedValue(new RedactionScanError(refusedScanFailure(row.body)));
       const latest: { footer: ShareFooterActions | null } = { footer: null };
       render(<Harness onActions={(next) => { latest.footer = next; }} />);
@@ -496,7 +476,7 @@ describe('RedactionStep → RedactionReview', () => {
       if (row.lineSaysAll) expect(details).toBeNull();
       else expect(details?.querySelector('p')?.textContent).toBe(row.message);
       // A failure no scan can change offers no re-scan.
-      const retryable = !clientFailures.notRetryable.includes(row.code);
+      const retryable = row.retryable;
       const { footer } = latest;
       expect(footer?.secondary != null).toBe(retryable);
       expect(footer?.primary?.disabled).toBe(true);
