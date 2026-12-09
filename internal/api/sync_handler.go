@@ -181,7 +181,7 @@ func (h *syncHandler) handleSyncSessions(w http.ResponseWriter, r *http.Request)
 		home.handleSessions(w, r)
 		return
 	}
-	if view == groupedViewValue {
+	if query.Grouped() {
 		h.serveGroupedSyncSessions(w, r, query)
 		return
 	}

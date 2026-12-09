@@ -252,9 +252,10 @@ func (h *syncHandler) serveGroupedSyncSessions(w http.ResponseWriter, r *http.Re
 	page := query.EffectivePage()
 	perPage, err := query.EffectivePageSize()
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest,
-			"Grouped sync sessions could not be listed because query field \"perPage\" is outside the closed 25/50/100 page sizes in internal/api.serveGroupedSyncSessions: "+err.Error()+". No provider call was made and no rows were returned. Provide 25, 50, or 100, or remove the field for the default of 25, then retry.",
-			"grouped_per_page_invalid")
+		// The route parsed and validated query against the contract, which
+		// refuses a page size outside the closed set, so this is a server
+		// defect, not a request the caller can correct.
+		writeDiscoveryError(w, "api.syncHandler.serveGroupedSyncSessions: the validated grouped sync query carried no usable page size", err)
 		return
 	}
 	filters := GroupedFilters{Variant: GroupedRouteSync}
