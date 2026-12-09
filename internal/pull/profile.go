@@ -77,8 +77,11 @@ func countBlobHash(ctx context.Context, n int) {
 	rec.Count(perf.CounterPullBlobHashBytes, int64(n), perf.UnitBytes, nil)
 }
 
-// countTranscripts records the typed outcome counts of a bulk pull.
-func countTranscripts(ctx context.Context, pulled, upToDate, failed int64) {
+// CountTranscripts records the typed outcome counts of a pull run. Exported
+// because the command drivers classify the same three outcomes the pipeline
+// reports: one helper keeps the counter names, units, and shapes in one place,
+// so the drivers cannot drift from the pipeline's classification.
+func CountTranscripts(ctx context.Context, pulled, upToDate, failed int64) {
 	rec := perf.RecorderFromContext(ctx)
 	rec.Count(perf.CounterPullTranscriptsPulled, pulled, perf.UnitCount, nil)
 	rec.Count(perf.CounterPullTranscriptsUpToDate, upToDate, perf.UnitCount, nil)

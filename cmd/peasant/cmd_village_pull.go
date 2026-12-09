@@ -377,12 +377,9 @@ func pullSelectionMode(explicitRef bool, collectiveRefs []string, user string) s
 // identically shaped spans from one classification.
 
 // countSinglePullTranscript records the typed outcome of a single-transcript
-// pull, mirroring the per-transcript counting the bulk driver does.
+// pull through pull.CountTranscripts, mirroring the per-transcript counting the
+// bulk driver does from the same shared helper.
 func countSinglePullTranscript(ctx context.Context, result *pull.PullResult, pullErr error) {
-	rec := perf.RecorderFromContext(ctx)
-	if !rec.Enabled() {
-		return
-	}
 	var pulled, upToDate, failed int64
 	switch {
 	case pullErr != nil || result == nil:
@@ -394,9 +391,7 @@ func countSinglePullTranscript(ctx context.Context, result *pull.PullResult, pul
 	default:
 		failed = 1
 	}
-	rec.Count(perf.CounterPullTranscriptsPulled, pulled, perf.UnitCount, nil)
-	rec.Count(perf.CounterPullTranscriptsUpToDate, upToDate, perf.UnitCount, nil)
-	rec.Count(perf.CounterPullTranscriptsFailed, failed, perf.UnitCount, nil)
+	pull.CountTranscripts(ctx, pulled, upToDate, failed)
 }
 
 // jsonPullResult is the JSON-safe output for `village transcripts pull --json`.

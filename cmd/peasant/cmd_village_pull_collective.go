@@ -244,6 +244,11 @@ func runVillageTranscriptsPullCollectives(ctx context.Context, cmd *cobra.Comman
 	outcomes := make([]collectivePullOutcome, 0, len(listed))
 	for _, row := range listed {
 		if err := ctx.Err(); err != nil {
+			// Cancellation is not a loss of evidence: the outcomes collected so
+			// far are completed work, so their counters fire before the
+			// cancellation error returns (peasant#625 owns the cancellation
+			// behavior itself; this only keeps the profile truthful).
+			recordCollectivePullOutcomeCounts(ctx, outcomes)
 			progress.Cancel()
 			cmd.SilenceUsage = true
 			return collectivePullCancellationError(len(outcomes), len(listed), names, flags.User, err)
@@ -307,6 +312,11 @@ func runVillageTranscriptsPullCollectives(ctx context.Context, cmd *cobra.Comman
 				}
 				progress.Advance(len(outcomes))
 			}
+			// Same rule as the loop-top exit: everything appended to outcomes
+			// completed (a transcript cancelled while still in flight is absent
+			// — it left no partial copy, so it is not a completed outcome), so
+			// the counters record it before the cancellation error returns.
+			recordCollectivePullOutcomeCounts(ctx, outcomes)
 			progress.Cancel()
 			cmd.SilenceUsage = true
 			return collectivePullCancellationError(len(outcomes), len(listed), names, flags.User, err)
@@ -319,22 +329,7 @@ func runVillageTranscriptsPullCollectives(ctx context.Context, cmd *cobra.Comman
 		progress.Advance(len(outcomes))
 	}
 
-	if rec := perf.RecorderFromContext(ctx); rec.Enabled() {
-		var pulled, upToDate, failed int64
-		for _, outcome := range outcomes {
-			switch {
-			case outcome.failed():
-				failed++
-			case outcome.Result != nil && outcome.Result.Status == pull.PullStatusUpToDate:
-				upToDate++
-			default:
-				pulled++
-			}
-		}
-		rec.Count(perf.CounterPullTranscriptsPulled, pulled, perf.UnitCount, nil)
-		rec.Count(perf.CounterPullTranscriptsUpToDate, upToDate, perf.UnitCount, nil)
-		rec.Count(perf.CounterPullTranscriptsFailed, failed, perf.UnitCount, nil)
-	}
+	recordCollectivePullOutcomeCounts(ctx, outcomes)
 
 	if flags.JSON {
 		if err := encodeCollectivePullJSON(cmd, collectives, names, outcomes); err != nil {
@@ -487,6 +482,34 @@ func collectCollectiveTranscripts(ctx context.Context, client *village.VillageCl
 // single-transcript rendering.
 func renderCollectivePullOutcome(cmd *cobra.Command, outcome collectivePullOutcome, dryRun bool, level outputLevel) {
 	printPullSummary(cmd, outcome.Ref, outcome.Result, dryRun, level)
+}
+
+// recordCollectivePullOutcomeCounts classifies the outcomes collected so far
+// and records the typed transcript counters through pull.CountTranscripts. It
+// runs on every exit of the bulk loop — both mid-loop cancellations and the
+// normal end — so completed outcomes are never silently dropped from the
+// profile: a run cancelled after nine of ten transcripts still counts the nine.
+// A transcript cancelled while still in flight is not a completed outcome and
+// counts nowhere: it left no partial copy (the pipeline removes its staging
+// directory on any failure before the write stage), so it is absent from
+// outcomes and from the counters alike.
+func recordCollectivePullOutcomeCounts(ctx context.Context, outcomes []collectivePullOutcome) {
+	rec := perf.RecorderFromContext(ctx)
+	if !rec.Enabled() {
+		return
+	}
+	var pulled, upToDate, failed int64
+	for _, outcome := range outcomes {
+		switch {
+		case outcome.failed():
+			failed++
+		case outcome.Result != nil && outcome.Result.Status == pull.PullStatusUpToDate:
+			upToDate++
+		default:
+			pulled++
+		}
+	}
+	pull.CountTranscripts(ctx, pulled, upToDate, failed)
 }
 
 // landedBeforeCancel reports whether a pipeline result counts as landed work
