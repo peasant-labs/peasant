@@ -9,6 +9,7 @@ import * as mockData from '@/lib/share/mock-data';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
+import { LocalRoute } from '@peasant-labs/schema/local-api';
 
 vi.mock('@/hooks/useMockConfig');
 vi.mock('@/lib/share/mock-data');
@@ -28,6 +29,9 @@ vi.mock('@/components/share/RedactionStep', () => ({
   ),
 }));
 
+/** The chooser's grouped sync requests, shared with the Go route test. */
+const CHOOSER_SYNC_REQUESTS_PATH = 'src/app/share/testdata/chooser-sync-requests.yaml';
+
 /**
  * The grouped sync reads the chooser sends while it drains a two-page list, in
  * order. The Go route test sends these same paths to the real sync handler, so
@@ -36,7 +40,7 @@ vi.mock('@/components/share/RedactionStep', () => ({
 function loadChooserSyncRequests(): string[] {
   const label = 'share chooser grouped sync requests';
   const root = requireRecord(
-    parseStrictYAML(readFileSync(resolve(process.cwd(), 'src/app/share/testdata/chooser-sync-requests.yaml'), 'utf8'), label),
+    parseStrictYAML(readFileSync(resolve(process.cwd(), CHOOSER_SYNC_REQUESTS_PATH), 'utf8'), label),
     label,
   );
   requireExactRequiredFields(root, ['requiredNames', 'cases'], label);
@@ -52,10 +56,9 @@ function loadChooserSyncRequests(): string[] {
   return cases.map((row) => String(row.path));
 }
 
-/** The path and query of a request URL, without the API origin. */
-function requestPath(input: RequestInfo | URL): string {
-  const url = new URL(String(input), 'http://mounted.test');
-  return `${url.pathname}${url.search}`;
+/** The URL of a request, resolved against a stand-in for the API origin. */
+function requestURL(input: RequestInfo | URL): URL {
+  return new URL(String(input), 'http://mounted.test');
 }
 
 // Mockable URLSearchParams returned by next/navigation's useSearchParams hook.
@@ -216,8 +219,9 @@ describe('ShareWizardClient', () => {
     render(<PublishProvider><ShareWizardClient /></PublishProvider>);
     expect(await screen.findByRole('checkbox', { name: 'select session page-two' })).toBeInTheDocument();
     const syncReads = fetchMock.mock.calls
-      .map((call) => requestPath(call[0] as RequestInfo | URL))
-      .filter((path) => path.startsWith('/api/v1/sync/sessions'));
+      .map((call) => requestURL(call[0] as RequestInfo | URL))
+      .filter((url) => url.pathname === LocalRoute.ListSyncSessionsGrouped.path())
+      .map((url) => `${url.pathname}${url.search}`);
     expect(syncReads).toEqual(loadChooserSyncRequests());
   });
 
