@@ -139,7 +139,7 @@ child has a real zero share.
 
 - The CLI owns one `pull.run` span across the negotiation, listing, skip-gate,
   and per-transcript work. The bulk driver's stages (`pull.negotiate`,
-  `pull.list`, `pull.skip_gate`) and each `pull.transcript` container hang under
+  `pull.list`, `pull.skip-gate`) and each `pull.transcript` container hang under
   it; the pipeline's stages hang under the transcript container.
 - Transcript subjects are stable SHA-256 tokens (`transcript:<sha256(id)>`), not
   raw transcript identifiers, for the same reason push hashes session ids.
@@ -160,7 +160,7 @@ child has a real zero share.
   the typed per-transcript results of the run, matching the command's exit
   tally; `pull.transcripts.listed` counts listings read.
 - The `pull.install` span is INCLUSIVE of its nested `pull.recover` and
-  `pull.db_tx` child spans. Its total overlaps theirs; stage shares must not be
+  `pull.db-tx` child spans. Its total overlaps theirs; stage shares must not be
   added across that boundary, and pull-vs-push comparisons should compare
   disjoint stages only. The stderr profile summary states the same caveat.
 
