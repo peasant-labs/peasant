@@ -40,6 +40,17 @@ const (
 	scanRefusalCanceled scanRefusalCode = "scan_canceled"
 )
 
+// allScanRefusalCodes is every scanRefusalCode, in the order the fixture lists
+// them. The fixture's codes are held equal to it, and the web parses exactly
+// the answered ones, so a code added here without a case fails both tests.
+var allScanRefusalCodes = []scanRefusalCode{
+	scanRefusalTooLarge,
+	scanRefusalNeedsReindex,
+	scanRefusalNoModelReply,
+	scanRefusalFailed,
+	scanRefusalCanceled,
+}
+
 // String returns the wire value of the code.
 func (c scanRefusalCode) String() string { return string(c) }
 
@@ -62,6 +73,13 @@ func refuseScan(w http.ResponseWriter, refusal scanRefusal) {
 	writeAPIError(w, refusal.status, refusal.message, refusal.code.String())
 }
 
+// failedScan is a scan that could not be prepared or run for a reason no other
+// code names, such as a custom pattern that does not compile. Its message keeps
+// the actionable cause.
+func failedScan(status int, message string) scanRefusal {
+	return scanRefusal{status: status, code: scanRefusalFailed, message: message}
+}
+
 // scanRefusalFor names why preparing or running the review scan failed. A
 // request whose context has ended is a canceled scan, whatever error the pass
 // it stopped in returned. A refusal the publication policy typed keeps its
@@ -77,16 +95,16 @@ func scanRefusalFor(ctx context.Context, err error) scanRefusal {
 		return scanRefusal{status: http.StatusUnprocessableEntity, code: scanRefusalTooLarge, message: tooLargeToPublishLine(tooLarge.DocumentBytes, tooLarge.CapBytes)}
 	}
 	if reason, ok := push.NotReadyReasonOf(err); ok {
-		switch reason {
-		case push.NotReadyTooLargeToPublish:
-			// Every size refusal carries its sizes; this keeps the code if one
-			// ever does not.
-			return scanRefusal{status: http.StatusUnprocessableEntity, code: scanRefusalTooLarge, message: "this session is too big to publish. nothing left this computer."}
-		case push.NotReadyNeedsIngest, push.NotReadyLatestAttemptKept:
-			return scanRefusal{status: http.StatusUnprocessableEntity, code: scanRefusalNeedsReindex, message: err.Error()}
-		case push.NotReadyNoModelReply:
+		// The size refusal never reaches this switch: push raises it only with
+		// its sizes (tooLargeToPublish is its one constructor), read above.
+		if reason == push.NotReadyNoModelReply {
 			return scanRefusal{status: http.StatusUnprocessableEntity, code: scanRefusalNoModelReply, message: err.Error()}
 		}
+		// A capture that needs ingest, a newer attempt kept beside the last-good
+		// one, and any reason push adds later: re-indexing this session is the
+		// one action, as the push plan says for the same reasons
+		// (cmd/peasant/cmd_push_selection.go).
+		return scanRefusal{status: http.StatusUnprocessableEntity, code: scanRefusalNeedsReindex, message: err.Error()}
 	}
 	// Stored evidence the strict publication reader refuses: re-indexing the
 	// source writes it again. Both types name the owned field only, never
@@ -96,7 +114,7 @@ func scanRefusalFor(ctx context.Context, err error) scanRefusal {
 	if errors.As(err, &integrity) || errors.As(err, &legacy) {
 		return scanRefusal{status: http.StatusUnprocessableEntity, code: scanRefusalNeedsReindex, message: err.Error()}
 	}
-	return scanRefusal{status: http.StatusInternalServerError, code: scanRefusalFailed, message: err.Error()}
+	return failedScan(http.StatusInternalServerError, err.Error())
 }
 
 // tooLargeToPublishLine is the popup's line for a session over the publication

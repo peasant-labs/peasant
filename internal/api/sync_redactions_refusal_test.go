@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -35,13 +36,27 @@ var syncRedactionsRefusalsYAML []byte
 type scanRefusalFixture struct {
 	Codes         []string          `yaml:"codes"`
 	Unanswered    []string          `yaml:"unanswered"`
+	NeverInALine  []string          `yaml:"neverInALine"`
 	RequiredNames []string          `yaml:"requiredNames"`
 	Cases         []scanRefusalCase `yaml:"cases"`
 }
 
+// unsayable reports the first fragment of the fixture's neverInALine that line
+// carries, compared without case.
+func (f scanRefusalFixture) unsayable(line string) (string, bool) {
+	lower := strings.ToLower(line)
+	for _, fragment := range f.NeverInALine {
+		if strings.Contains(lower, strings.ToLower(fragment)) {
+			return fragment, true
+		}
+	}
+	return "", false
+}
+
 // scanRefusalCase raises one failure of the review scan (exactly one of the
-// error fields) and names the refusal the handler writes for it. Line is the
-// popup's line, which the web test reads.
+// error fields) and names the refusal the handler writes for it. Line and
+// LineSaysAll are what the popup makes of it, which the web test reads; this
+// test holds Line to the fixture's neverInALine.
 type scanRefusalCase struct {
 	Name     string `yaml:"name"`
 	TooLarge *struct {
@@ -58,6 +73,7 @@ type scanRefusalCase struct {
 	Message         string `yaml:"message"`
 	MessageContains string `yaml:"messageContains"`
 	Line            string `yaml:"line"`
+	LineSaysAll     bool   `yaml:"lineSaysAll"`
 }
 
 func loadScanRefusalFixture(t *testing.T) scanRefusalFixture {
@@ -69,9 +85,11 @@ func loadScanRefusalFixture(t *testing.T) scanRefusalFixture {
 	return fixture
 }
 
-// raise builds the case's error the way the publication path raises it. The
-// size refusal is built with the sizes a real over-cap session carries, which
-// no test session reaches; TestScanRefusalThroughTheHandler raises the real one.
+// raise builds the case's error: a not-ready refusal from the publication
+// policy itself, a stored-evidence refusal as the store's typed error, and the
+// size refusal as its typed cause with the sizes a real over-cap session
+// carries, which no test session reaches. TestScanRefusalThroughTheHandler
+// raises the real size refusal, wrapped as push raises it.
 func (c scanRefusalCase) raise(t *testing.T) error {
 	t.Helper()
 	sources := 0
@@ -144,9 +162,20 @@ func TestScanRefusalFixtures(t *testing.T) {
 			c.check(t, refusal.status, refusal.code.String(), refusal.message)
 		})
 		reached = append(reached, refusal.code.String())
+		if fragment, found := fixture.unsayable(c.Line); found {
+			t.Errorf("case %s: its line %q carries %q", c.Name, c.Line, fragment)
+		}
 	}
-	// Exact membership: every code is reached by a case, and no case reaches a
-	// code the fixture does not list.
+	// Exact membership: the fixture lists exactly the declared codes, every
+	// code is reached by a case, and no case reaches a code the fixture does
+	// not list.
+	declared := make([]string, 0, len(allScanRefusalCodes))
+	for _, code := range allScanRefusalCodes {
+		declared = append(declared, code.String())
+	}
+	if !slices.Equal(fixture.Codes, declared) {
+		t.Fatalf("the fixture lists codes %v, but the server declares %v", fixture.Codes, declared)
+	}
 	slices.Sort(reached)
 	reached = slices.Compact(reached)
 	listed := slices.Sorted(slices.Values(fixture.Codes))
@@ -164,7 +193,9 @@ func TestScanRefusalFixtures(t *testing.T) {
 // the request logger the server installs, over a session the publication path
 // really refuses, and reads the answer and the log line.
 //
-// It stays serial because slog.SetDefault changes process-wide state.
+// It stays serial because slog.SetDefault changes process-wide state: the
+// default slog logger and, through it, the log package's output and flags.
+// Both are put back, so later tests in the package log where they did before.
 func TestScanRefusalThroughTheHandler(t *testing.T) {
 	fixture := loadScanRefusalFixture(t)
 	want := func(name string) scanRefusalCase {
@@ -177,9 +208,15 @@ func TestScanRefusalThroughTheHandler(t *testing.T) {
 		return scanRefusalCase{}
 	}
 	var logs bytes.Buffer
-	previous := slog.Default()
+	previous, previousOutput, previousFlags := slog.Default(), log.Writer(), log.Flags()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
+	t.Cleanup(func() {
+		// Restoring the built-in default logger leaves the log package
+		// writing to this buffer, so its output and flags are put back too.
+		slog.SetDefault(previous)
+		log.SetOutput(previousOutput)
+		log.SetFlags(previousFlags)
+	})
 
 	scan := func(t *testing.T, handler *syncHandler, ctx context.Context) (*httptest.ResponseRecorder, string) {
 		t.Helper()
@@ -217,13 +254,13 @@ func TestScanRefusalThroughTheHandler(t *testing.T) {
 		if response.Code != c.Status || code != c.Code {
 			t.Fatalf("answer = %d %s, want %d %s; body %s", response.Code, code, c.Status, c.Code, response.Body)
 		}
-		if !strings.HasPrefix(message, "this session is too big to publish: ") || !strings.HasSuffix(message, ", and the limit is 0 MiB. nothing left this computer.") {
-			t.Fatalf("message = %q, want the size-and-limit line", message)
+		// The seeded entries are under a tenth of a MiB and over the 64-byte
+		// cap, so the size is rounded up rather than printed as the limit.
+		if want := "this session is too big to publish: 0.1 MiB, and the limit is 0 MiB. nothing left this computer."; message != want {
+			t.Fatalf("message = %q, want %q", message, want)
 		}
-		for _, internal := range []string{"document", "materializes", "bytes", "push"} {
-			if strings.Contains(message, internal) {
-				t.Fatalf("message %q carries the internal wording %q", message, internal)
-			}
+		if fragment, found := fixture.unsayable(message); found {
+			t.Fatalf("message %q carries %q", message, fragment)
 		}
 		if strings.Contains(response.Body.String(), syncDoorSecret) {
 			t.Fatal("the refusal carried transcript content")
@@ -257,93 +294,181 @@ func TestScanRefusalThroughTheHandler(t *testing.T) {
 			t.Fatalf("the request log line %q does not name the status and code", line)
 		}
 	})
-
-	t.Run("a client that left before the scan", func(t *testing.T) {
-		hs := newTestXDGHomes(t)
-		db := seedSyncDoorSession(t, hs.dbPath(), testutil.TestSessionUUID, filepath.Join(hs.Data, "output"))
-		t.Cleanup(func() { _ = db.Close() })
-		handler := hs.handler(db, config.BaseConfig())
-		handler.detectReview = func(string) []redact.Match {
-			t.Fatal("detect ran for a client that had left")
-			return nil
-		}
-		ctx, leave := context.WithCancel(t.Context())
-		leave()
-		response, line := scan(t, handler, ctx)
-		code, message := refusalOf(t, response)
-		want("client-left").check(t, response.Code, code, message)
-		if !strings.Contains(line, "code=scan_canceled") {
-			t.Fatalf("the request log line %q does not name the code", line)
-		}
-	})
 }
 
-// leavingRedactor stands in for the engine. During the whole-entries pass it
-// plays the client leaving: it cancels the scan's context, as the server does
-// when the popup gives up, then finishes the pass. It counts every call that
-// starts after that, from any later pass.
-type leavingRedactor struct {
+// clientLeavesFixturePath is the fixture of a client leaving the review scan.
+const clientLeavesFixturePath = "testdata/sync_redactions_client_leaves.yaml"
+
+//go:embed testdata/sync_redactions_client_leaves.yaml
+var syncRedactionsClientLeavesYAML []byte
+
+// reviewPass names a pass of the review scan the way the client-leaves fixture
+// does, and the two points outside every pass where a client can leave.
+type reviewPass string
+
+const (
+	passEntries  reviewPass = "entries"
+	passDocument reviewPass = "document"
+	passDetect   reviewPass = "detect"
+	// passOther is a redaction call of neither whole document; the seeded
+	// session makes none.
+	passOther reviewPass = "other"
+	// leaveBefore is a client already gone when the scan starts.
+	leaveBefore reviewPass = "before"
+	// leaveNever is the control: a client that waits for the answer.
+	leaveNever reviewPass = "never"
+)
+
+type clientLeavesFixture struct {
+	RequiredNames []string           `yaml:"requiredNames"`
+	Cases         []clientLeavesCase `yaml:"cases"`
+}
+
+// clientLeavesCase is a client that leaves the scan at the start of one pass,
+// and how far the scan goes after.
+type clientLeavesCase struct {
+	Name     string       `yaml:"name"`
+	Leaves   reviewPass   `yaml:"leaves"`
+	Passes   []reviewPass `yaml:"passes"`
+	Detected bool         `yaml:"detected"`
+	Status   int          `yaml:"status"`
+}
+
+// leavingClient stands in for the engine's redactor and detector, and plays a
+// client that leaves the scan at the start of one pass: it cancels the
+// request's context there, as the server does when the popup gives up, and lets
+// that pass finish. It records the passes that start, and counts every call
+// from another pass that starts after the client left.
+type leavingClient struct {
 	mu         sync.Mutex
+	leaveIn    reviewPass
 	leave      context.CancelFunc
 	left       bool
+	leftDuring reviewPass
+	passes     []reviewPass
+	detected   bool
 	callsAfter int
-	passes     []string
 }
 
-var _ redact.JSONRedactor = (*leavingRedactor)(nil)
+var _ redact.JSONRedactor = (*leavingClient)(nil)
 
-func (r *leavingRedactor) RedactJSON(value any) any {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.left {
-		r.callsAfter++
-		return value
-	}
+// passOf names the review pass a redaction call belongs to: the whole entries
+// arrive as a list, and the whole transcript content as an object.
+func passOf(value any) reviewPass {
 	switch value.(type) {
 	case []any:
-		r.passes = append(r.passes, "entries")
-		r.left = true
-		r.leave()
+		return passEntries
 	case map[string]any:
-		r.passes = append(r.passes, "document")
+		return passDocument
+	}
+	return passOther
+}
+
+// goneBefore plays a client that left before the scan started.
+func (c *leavingClient) goneBefore() {
+	c.left = true
+	c.leave()
+}
+
+func (c *leavingClient) RedactJSON(value any) any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	pass := passOf(value)
+	if c.enter(pass) && (len(c.passes) == 0 || c.passes[len(c.passes)-1] != pass) {
+		c.passes = append(c.passes, pass)
 	}
 	return value
 }
 
-// TestReviewScanStopsAfterThePassItIsIn proves the review scan stops with its
-// client: the pass in progress when the context ends runs to its end, and no
-// later pass starts.
-func TestReviewScanStopsAfterThePassItIsIn(t *testing.T) {
+func (c *leavingClient) detect(string) []redact.Match {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.detected = true
+	c.enter(passDetect)
+	return nil
+}
+
+// enter takes a call from pass and reports whether the pass may run it: the
+// first call of the pass the client leaves in cancels the request and runs,
+// later calls of that pass run, and a call from any other pass after the
+// client left is counted, because it should never have started.
+func (c *leavingClient) enter(pass reviewPass) bool {
+	if c.left && pass != c.leftDuring {
+		c.callsAfter++
+		return false
+	}
+	if !c.left && pass == c.leaveIn {
+		c.left, c.leftDuring = true, pass
+		c.leave()
+	}
+	return true
+}
+
+// TestReviewScanStopsWithItsClient proves the review scan stops with the
+// request it answers: the pass in progress when the client leaves runs to its
+// end, and no later pass starts. Each case runs through the handler, so the
+// context the passes stop with is the request's own.
+func TestReviewScanStopsWithItsClient(t *testing.T) {
 	t.Parallel()
-	hs := newTestXDGHomes(t)
-	db := seedSyncDoorSession(t, hs.dbPath(), testutil.TestSessionUUID, filepath.Join(hs.Data, "output"))
-	t.Cleanup(func() { _ = db.Close() })
-	handler := hs.handler(db, config.BaseConfig())
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	redactor := &leavingRedactor{leave: cancel}
+	var fixture clientLeavesFixture
+	if err := testutil.DecodeNamedFixtureYAML(syncRedactionsClientLeavesYAML, &fixture); err != nil {
+		t.Fatalf("decode %s: %v", clientLeavesFixturePath, err)
+	}
+	points := []reviewPass{leaveBefore, passEntries, passDocument, passDetect, leaveNever}
+	for _, c := range fixture.Cases {
+		t.Run(c.Name, func(t *testing.T) {
+			t.Parallel()
+			if !slices.Contains(points, c.Leaves) {
+				t.Fatalf("case %s leaves at %q, which is none of %v", c.Name, c.Leaves, points)
+			}
+			hs := newTestXDGHomes(t)
+			db := seedSyncDoorSession(t, hs.dbPath(), testutil.TestSessionUUID, filepath.Join(hs.Data, "output"))
+			t.Cleanup(func() { _ = db.Close() })
+			handler := hs.handler(db, config.BaseConfig())
+			ctx, leave := context.WithCancel(t.Context())
+			defer leave()
+			client := &leavingClient{leaveIn: c.Leaves, leave: leave}
+			if c.Leaves == leaveBefore {
+				client.goneBefore()
+			}
+			handler.redactReview = client
+			handler.detectReview = client.detect
 
-	_, err := handler.readReviewDocument(ctx, testutil.TestSessionUUID, redactor)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("readReviewDocument = %v, want the scan to stop with its context", err)
-	}
-	if !redactor.left {
-		t.Fatalf("the whole-entries pass never ran (passes %v); the scan did not reach the pass this test stops in", redactor.passes)
-	}
-	if redactor.callsAfter != 0 {
-		t.Fatalf("%d redaction calls started after the client left; no later pass may start", redactor.callsAfter)
-	}
-	if got := scanRefusalFor(ctx, err); got.code != scanRefusalCanceled {
-		t.Fatalf("the stopped scan is refused as %s, want %s", got.code, scanRefusalCanceled)
-	}
+			response := httptest.NewRecorder()
+			request := httptest.NewRequestWithContext(ctx, http.MethodGet, defaults.RouteSyncRedactions.String()+"?session_id="+testutil.TestSessionUUID, nil)
+			handler.handleSyncRedactions(response, request)
 
-	// The control: with the client still there, the same redactor sees the
-	// later passes, so the assertion above is not vacuous.
-	control := &leavingRedactor{leave: func() {}}
-	if _, err := handler.readReviewDocument(t.Context(), testutil.TestSessionUUID, control); err != nil {
-		t.Fatalf("the control scan failed: %v", err)
+			if response.Code != c.Status {
+				t.Fatalf("answer = %d, want %d; body %s", response.Code, c.Status, response.Body)
+			}
+			if c.Status == statusClientClosedRequest {
+				var envelope map[string]string
+				if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil || envelope["code"] != scanRefusalCanceled.String() {
+					t.Fatalf("the stopped scan answered %s, want code %s", response.Body, scanRefusalCanceled)
+				}
+			}
+			if !slices.Equal(client.passes, c.Passes) {
+				t.Fatalf("passes %v started, want %v", client.passes, c.Passes)
+			}
+			if client.detected != c.Detected {
+				t.Fatalf("detection started = %t, want %t", client.detected, c.Detected)
+			}
+			if client.callsAfter != 0 {
+				t.Fatalf("%d calls from a later pass started after the client left (passes %v)", client.callsAfter, client.passes)
+			}
+		})
 	}
-	if control.callsAfter == 0 {
-		t.Fatalf("the control scan made no call after the whole-entries pass (passes %v); the later passes are not observed", control.passes)
+}
+
+// TestSyncRedactionsRefusesAMalformedSessionID answers an id that is not a
+// session id as a bad request before the scan reaches the store: this handler
+// has none, so a later check would answer that the store is unavailable.
+func TestSyncRedactionsRefusesAMalformedSessionID(t *testing.T) {
+	t.Parallel()
+	handler := newTestXDGHomes(t).handler(nil, config.BaseConfig())
+	response := httptest.NewRecorder()
+	handler.handleSyncRedactions(response, httptest.NewRequest(http.MethodGet, defaults.RouteSyncRedactions.String()+"?session_id=not-a-session", nil))
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "invalid session_id parameter") {
+		t.Fatalf("answer = %d %s, want 400 naming the parameter", response.Code, response.Body)
 	}
 }
