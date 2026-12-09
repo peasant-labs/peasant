@@ -235,7 +235,7 @@ func TestPushContent_EntriesRedactionInputLimit(t *testing.T) {
 				t.Fatalf("entry list is %d bytes, want %d", len(raw), c.InputBytes)
 			}
 			redactor := &identityPublicationRedactor{}
-			redacted, err := redactEntriesWithInputCap(redactor, entries, fixture.Mechanics.InputLimitBytes)
+			redacted, err := RedactEntriesWithInputCap(redactor, entries, fixture.Mechanics.InputLimitBytes)
 			if redactor.called != c.RedactorCalled {
 				t.Fatalf("redactor called = %v, want %v", redactor.called, c.RedactorCalled)
 			}

@@ -1,0 +1,94 @@
+# Why GET /api/v1/sync/redactions did not scan a session: the refusal each
+# failure of the review scan becomes, and the line the publish popup shows for
+# it.
+#
+# internal/api/sync_redactions_refusal_test.go raises each error the way the
+# publication path raises it (or, for the size refusal, with the sizes a real
+# session carries) and checks the status, code and message the handler writes.
+# web/src/lib/share/scanFailure.test.ts answers the popup's scan with every
+# answered case and checks the line it shows.
+#
+# codes is the exact set of refusal codes: every case's code is in it, and
+# every code in it is reached by a case. unanswered names the codes no client
+# reads (the client left); the rest are exactly the server members the web
+# parses. A message is pinned exactly where this server words it, and by a
+# fragment (messageContains) where the publication path does.
+codes: [too_large_to_publish, session_needs_reindex, no_model_reply, scan_failed, scan_canceled]
+unanswered: [scan_canceled]
+requiredNames:
+  - entries-over-the-cap
+  - just-over-the-cap
+  - unverified-capture
+  - latest-attempt-kept
+  - missing-model-evidence
+  - no-model-reply
+  - corrupt-stored-evidence
+  - evidence-before-positions
+  - unclassified-failure
+  - client-left
+cases:
+  - name: entries-over-the-cap
+    # A real over-cap session: 80.1 MiB of entries against the 64 MiB cap.
+    tooLarge: { documentBytes: 84009917, capBytes: 67108864 }
+    status: 422
+    code: too_large_to_publish
+    message: 'this session is too big to publish: 80.1 MiB, and the limit is 64 MiB. nothing left this computer.'
+    line: 'this session is too big to publish: 80.1 MiB, and the limit is 64 MiB. nothing left this computer.'
+  - name: just-over-the-cap
+    # One byte over rounds to the limit, so the size is rounded up instead.
+    tooLarge: { documentBytes: 67108865, capBytes: 67108864 }
+    status: 422
+    code: too_large_to_publish
+    message: 'this session is too big to publish: 64.1 MiB, and the limit is 64 MiB. nothing left this computer.'
+    line: 'this session is too big to publish: 64.1 MiB, and the limit is 64 MiB. nothing left this computer.'
+  - name: unverified-capture
+    notReady: unverified-capture
+    status: 422
+    code: session_needs_reindex
+    messageContains: metadata and indexed entries are not a verified capture
+    line: this session needs a quick re-index on this computer before it can be published.
+  - name: latest-attempt-kept
+    notReady: latest-attempt-pending
+    status: 422
+    code: session_needs_reindex
+    messageContains: latest capture is an incomplete preview
+    line: this session needs a quick re-index on this computer before it can be published.
+  - name: missing-model-evidence
+    # An assistant reply recorded no model: an ingest gap a re-index can fix.
+    notReady: missing-model
+    status: 422
+    code: session_needs_reindex
+    messageContains: run peasant ingest with source model evidence and retry
+    line: this session needs a quick re-index on this computer before it can be published.
+  - name: no-model-reply
+    notReady: no-model-reply
+    status: 422
+    code: no_model_reply
+    messageContains: re-indexing cannot add one
+    line: this session never reached a model, so there is nothing to publish.
+  - name: corrupt-stored-evidence
+    evidenceField: position.public.recordIndex
+    status: 422
+    code: session_needs_reindex
+    messageContains: 'retain unknown source evidence in ingest: position.public.recordIndex is missing'
+    line: this session needs a quick re-index on this computer before it can be published.
+  - name: evidence-before-positions
+    legacyPosition: true
+    status: 422
+    code: session_needs_reindex
+    messageContains: this stored evidence predates traversal coordinates
+    line: this session needs a quick re-index on this computer before it can be published.
+  - name: unclassified-failure
+    text: 'redact entry Extra for publication: a rule changed the document into another type; nothing was uploaded; correct the rule so it rewrites text in place'
+    status: 500
+    code: scan_failed
+    message: 'redact entry Extra for publication: a rule changed the document into another type; nothing was uploaded; correct the rule so it rewrites text in place'
+    line: 'the scan failed. redact entry Extra for publication: a rule changed the document into another type; nothing was uploaded; correct the rule so it rewrites text in place.'
+  - name: client-left
+    # Whatever the pass returned, a request whose context ended is a scan
+    # whose client left; the answer only tells the request log.
+    text: 'store: take connection for committed publication: context canceled'
+    canceled: true
+    status: 499
+    code: scan_canceled
+    message: the scan stopped because its client left; nothing was sent

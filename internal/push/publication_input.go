@@ -77,10 +77,27 @@ const (
 // tooLargeToPublish is the refusal of a publication document over its redaction
 // input cap, raised before the document is decoded.
 func tooLargeToPublish(what string, documentBytes, capBytes int) error {
-	return &NotReadyError{Reason: NotReadyTooLargeToPublish, err: fmt.Errorf(
+	return &NotReadyError{Reason: NotReadyTooLargeToPublish, err: &TooLargeToPublishError{What: what, DocumentBytes: documentBytes, CapBytes: capBytes}}
+}
+
+// TooLargeToPublishError is the cause inside a NotReadyTooLargeToPublish
+// refusal: the document that was refused, its size, and the cap it is over. A
+// caller that words the refusal for a reader takes the sizes from here instead
+// of parsing the message.
+type TooLargeToPublishError struct {
+	// What names the refused document, such as "transcript entries".
+	What string
+	// DocumentBytes is the size of the refused document.
+	DocumentBytes int
+	// CapBytes is the publication redaction input cap it is over.
+	CapBytes int
+}
+
+func (e *TooLargeToPublishError) Error() string {
+	return fmt.Sprintf(
 		"the %s document is too large to publish (%s > %s cap): the document is %d bytes and publication redaction materializes at most %d; "+
 			"nothing uploaded and nothing local changed; re-indexing cannot shrink it, so leave the session out of the push",
-		what, formatMiB(documentBytes), formatMiB(capBytes), documentBytes, capBytes)}
+		e.What, formatMiB(e.DocumentBytes), formatMiB(e.CapBytes), e.DocumentBytes, e.CapBytes)
 }
 
 // formatMiB renders a byte count in MiB with one decimal place.

@@ -219,13 +219,14 @@ func BuildTranscriptContentFromDetail(detail *schema.SessionDetailPayload, emit 
 // A nil redactor leaves the entries as recorded, the same explicit-choice
 // convention marshalTranscriptContent uses; every production push builds one.
 func RedactEntries(redactor redact.JSONRedactor, entries []schema.SessionEntry) ([]schema.SessionEntry, error) {
-	return redactEntriesWithInputCap(redactor, entries, defaults.PushRedactionInputCapBytes)
+	return RedactEntriesWithInputCap(redactor, entries, defaults.PushRedactionInputCapBytes)
 }
 
-// redactEntriesWithInputCap is RedactEntries with the redaction input cap of the
-// marshalled entry list injected. The production wrapper passes
-// defaults.PushRedactionInputCapBytes.
-func redactEntriesWithInputCap(redactor redact.JSONRedactor, entries []schema.SessionEntry, inputCapBytes int) (_ []schema.SessionEntry, err error) {
+// RedactEntriesWithInputCap is RedactEntries with the redaction input cap of
+// the marshalled entry list injected. Production callers pass
+// defaults.PushRedactionInputCapBytes, as RedactEntries does; a test passes a
+// smaller cap to reach the too-large refusal without a document of that size.
+func RedactEntriesWithInputCap(redactor redact.JSONRedactor, entries []schema.SessionEntry, inputCapBytes int) (_ []schema.SessionEntry, err error) {
 	if len(entries) == 0 {
 		return entries, nil
 	}

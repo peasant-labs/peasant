@@ -1003,7 +1003,8 @@ func diagnosticPath(r *http.Request) string {
 }
 
 // requestLogger wraps an http.Handler with slog-based request logging.
-// Logs method, path, status, and duration for every request.
+// Logs method, path, status, and duration for every request, and the error
+// code of a refusal that names one.
 func requestLogger(next http.Handler, mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -1012,25 +1013,37 @@ func requestLogger(next http.Handler, mux *http.ServeMux) http.Handler {
 		}
 		rw := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rw, r)
-		slog.Info("http",
+		attrs := []any{
 			"method", r.Method,
 			"path", diagnosticPath(r),
 			"status", rw.status,
-			"dur", time.Since(start).Round(time.Millisecond),
-		)
+		}
+		if rw.code != "" {
+			attrs = append(attrs, "code", rw.code)
+		}
+		attrs = append(attrs, "dur", time.Since(start).Round(time.Millisecond))
+		slog.Info("http", attrs...)
 	})
 }
 
-// statusRecorder captures the HTTP status code written by the handler.
+// statusRecorder captures the HTTP status code written by the handler, and
+// the error code of a refusal written through writeAPIError.
 // It implements http.Hijacker so WebSocket upgrades work through the wrapper.
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
+	code   string
 }
+
+var _ errorCodeRecorder = (*statusRecorder)(nil)
 
 func (r *statusRecorder) WriteHeader(code int) {
 	r.status = code
 	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *statusRecorder) recordErrorCode(code string) {
+	r.code = code
 }
 
 func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
