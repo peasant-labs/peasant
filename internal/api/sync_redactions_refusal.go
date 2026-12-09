@@ -20,9 +20,9 @@ import (
 // (web/src/lib/share/scanFailure.ts) and the request log names it, so a
 // refusal is told apart without reading its message.
 
-// scanCanceledCode is the request log's code for a scan whose client left, or
-// whose server is shutting down, before it finished. It is this server's own
-// and outside the schema's set, because no client receives the answer.
+// scanCanceledCode is the request log's code for a scan whose client left
+// before it finished. It is this server's own and outside the schema's set,
+// because no client receives the answer.
 const scanCanceledCode = "scan_canceled"
 
 // statusClientClosedRequest is the status the request log records for a scan

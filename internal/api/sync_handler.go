@@ -407,13 +407,13 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 	// Detection is the last long pass: it starts only for a client still
 	// waiting, and a client that left during it is logged as gone rather
 	// than answered.
-	if err := ctx.Err(); err != nil {
-		refuseScan(w, scanRefusalFor(ctx, err))
+	if ctx.Err() != nil {
+		refuseScan(w, canceledScan)
 		return
 	}
 	matches := detect(content)
-	if err := ctx.Err(); err != nil {
-		refuseScan(w, scanRefusalFor(ctx, err))
+	if ctx.Err() != nil {
+		refuseScan(w, canceledScan)
 		return
 	}
 
