@@ -63,7 +63,7 @@ const FEATURE_BYTES = ['your collectives can’t load', 'redaction review could 
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const DESKTOP = { width: 1440, height: 1080, deviceScaleFactor: 1 }
 const MOBILE = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
-/** The cases also shot at phone width: the bar, a first publish, and an update. */
+/** The cases also shot at phone width (fixture mobileCases): the bar, a first publish, an update, and the longest failure lines. */
 
 const THEME_ATTRIBUTES = ['data-theme', 'data-tb-theme']
 const PUBLISHING_ROUTES = /\/api\/v1\/(settings|sync\/auth|sync\/login|publications|village\/collectives|sync\/redactions|sync\/push)(\/|\?|$)/
