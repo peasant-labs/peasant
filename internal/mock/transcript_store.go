@@ -27,10 +27,30 @@ var _ api.SegmentReader = (*TranscriptStore)(nil)
 // how a transcript is served.
 //
 // It lives in a temporary directory of its own and never opens the analytics
-// store. Close removes the directory.
+// store. Close removes the directory; a server killed before it closes the
+// store leaves the directory in the OS temporary directory.
 type TranscriptStore struct {
 	*store.Store
 	root string
+}
+
+// ServeTranscripts makes the mock transcript store the stored-session reader
+// of a server whose provider mocks the sessions section, so every transcript
+// read (the v1 segments and the v=2 positioned reads) serves the mock sessions
+// the list and detail reads name rather than the analytics store, which does
+// not hold them. It opens nothing for any other provider. The returned close
+// closes the store and removes its directory, and is never nil.
+func ServeTranscripts(ctx context.Context, cfg *api.ServerConfig, p *Provider) (close func() error, err error) {
+	progressive, ok := cfg.Provider.(*api.ProgressiveProvider)
+	if !ok || !progressive.Mocked(defaults.MockSections.Sessions) {
+		return func() error { return nil }, nil
+	}
+	transcripts, err := OpenTranscriptStore(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	cfg.SegmentReader = transcripts
+	return transcripts.Close, nil
 }
 
 // OpenTranscriptStore creates the temporary directory, opens a new store in it
@@ -69,9 +89,11 @@ func OpenTranscriptStore(ctx context.Context, p *Provider) (_ *TranscriptStore, 
 	return transcripts, nil
 }
 
-// Revision is the one revision the mock serves, the one its detail read
-// reports. Nothing writes to the store after it is opened, so a segment read
-// pinned to the detail's revision reads exactly what the detail counted.
+// Revision is the revision the v1 segment reads report: the one the mock
+// detail read reports. Nothing writes to the store after it is opened, so a
+// segment read pinned to the detail's revision reads exactly what the detail
+// counted. The v=2 positioned reads report the store's own revision, which
+// counts the writes that filled it; no reader compares the two.
 func (t *TranscriptStore) Revision(context.Context) (string, error) {
 	return mockReadRevision, nil
 }
