@@ -546,7 +546,7 @@ func helperGroupListURL(t *testing.T, base string, input helperGroupListingInput
 	}
 }
 
-func helperGroupGET(t *testing.T, rawURL string) ([]byte, int) {
+func helperGroupGET(t testing.TB, rawURL string) ([]byte, int) {
 	t.Helper()
 	response, err := http.Get(rawURL)
 	if err != nil {
@@ -673,7 +673,7 @@ func seedHelperGroupSession(t *testing.T, db *store.Store, spec helperGroupListi
 // seeding n sessions that way is n²/2 transactions. Each session's search text
 // is written after the single stamp, as an ingest writes its entries after the
 // session row.
-func seedHelperGroupSessions(t *testing.T, db *store.Store, specs []helperGroupListingSession) {
+func seedHelperGroupSessions(t testing.TB, db *store.Store, specs []helperGroupListingSession) {
 	t.Helper()
 	for i, spec := range specs {
 		storeHelperGroupSessionRow(t, db, spec, int64(i))
@@ -686,7 +686,7 @@ func seedHelperGroupSessions(t *testing.T, db *store.Store, specs []helperGroupL
 
 // storeHelperGroupSessionRow inserts the session row and the optional grouping
 // evidence and pushable metrics a fixture session asks for.
-func storeHelperGroupSessionRow(t *testing.T, db *store.Store, spec helperGroupListingSession, sequence int64) {
+func storeHelperGroupSessionRow(t testing.TB, db *store.Store, spec helperGroupListingSession, sequence int64) {
 	t.Helper()
 	start := spec.StartMs
 	if start == 0 {
@@ -739,7 +739,7 @@ func storeHelperGroupSessionRow(t *testing.T, db *store.Store, spec helperGroupL
 
 // writeHelperGroupSearchText stores the session's one searchable entry, when the
 // fixture names search text.
-func writeHelperGroupSearchText(t *testing.T, db *store.Store, spec helperGroupListingSession) {
+func writeHelperGroupSearchText(t testing.TB, db *store.Store, spec helperGroupListingSession) {
 	t.Helper()
 	if spec.Text != "" {
 		preview := spec.Text
@@ -761,7 +761,7 @@ func writeHelperGroupSearchText(t *testing.T, db *store.Store, spec helperGroupL
 // grouped query reads: the durable purpose mirror and the active generation's
 // started_by evidence. It seeds the same rows the activation writer produces so
 // the test exercises the real read path rather than a parallel one.
-func seedHelperGroupingEvidence(t *testing.T, db *store.Store, spec helperGroupListingSession) {
+func seedHelperGroupingEvidence(t testing.TB, db *store.Store, spec helperGroupListingSession) {
 	t.Helper()
 	var purpose any
 	if spec.Purpose != "" {
@@ -811,7 +811,7 @@ func helperGroupSetPurpose(t *testing.T, db *store.Store, id, purpose string) {
 // seedHelperGroupMetrics writes the session_metrics row the sync chooser route
 // requires: a session without metrics is not pushable and never reaches the
 // sync list. It is the same row the production metrics writer produces.
-func seedHelperGroupMetrics(t *testing.T, db *store.Store, spec helperGroupListingSession) {
+func seedHelperGroupMetrics(t testing.TB, db *store.Store, spec helperGroupListingSession) {
 	t.Helper()
 	turnCount := 1
 	durationMinutes := 1.0
@@ -863,7 +863,7 @@ func startHelperGroupServerHandle(t *testing.T, cfg ServerConfig) (*Server, stri
 // serveHelperGroupServer listens on the server's configured port and serves
 // until the test ends. A test that must adjust the server before it serves, such
 // as capping its member scope cache, builds the server itself and calls this.
-func serveHelperGroupServer(t *testing.T, server *Server) (*Server, string) {
+func serveHelperGroupServer(t testing.TB, server *Server) (*Server, string) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := server.Listen(ctx); err != nil {

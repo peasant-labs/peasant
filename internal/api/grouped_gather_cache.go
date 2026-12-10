@@ -18,11 +18,12 @@ const (
 	groupedGatherTTL = 30 * time.Second
 	// groupedGatherMaxEntries bounds how many candidate sets the server holds.
 	// One set holds every candidate of one route and filter set, so its size
-	// grows with the library: measured at about 920 bytes per candidate on the
-	// sync route and 620 on the sessions route, so about 1.8 MiB for a
-	// 2,000-session sync set. Each read of a different route, project or search
-	// within the lifetime uses one entry, and an entry is dropped when its
-	// lifetime ends, so the cap bounds a burst rather than a steady state.
+	// grows with the library: BenchmarkGroupedListRead measures the heap one
+	// held candidate costs, about 875 bytes on the sync route and 590 on the
+	// sessions route, so a 2,000-session sync set holds about 1.7 MiB and the
+	// cap about 7 MiB. Each read of a different route, project or search within
+	// the lifetime uses one entry, and an entry is dropped when its lifetime
+	// ends, so the cap bounds a burst rather than a steady state.
 	groupedGatherMaxEntries = 4
 )
 
