@@ -395,15 +395,16 @@ func groupedRowTitle(candidate GroupedCandidate, variant GroupedRouteVariant) st
 // attaches an opaque member scope to each group the response carries: the
 // groups of the page's items and of its nextItems. A group on another page gets
 // no scope. The issuer hands back the live scope of a group it has already
-// scoped under the same filters and revision, so a group that appears in one
-// page's nextItems and the next page's items costs one cache entry, and so
-// does re-reading the whole list. A full read of a list with N top-level
-// helper groups therefore holds N entries, and keeps every scope it returned
-// live while the distinct groups rendered by every reader of the server fit
-// in the cache. The web keys a group's loaded member state on the list read
-// that rendered it, not on the scope, so a refresh that hands back the same
-// scope still drops stale member state. Helper expansion pages through the
-// member operation.
+// scoped under the same filters and browsing revision, which a store write does
+// not change (the revision parameter is the store revision the page carries),
+// so a group that appears in one page's nextItems and the next page's items
+// costs one cache entry, and so does re-reading the whole list. A full read of
+// a list with N top-level helper groups therefore holds N entries, and keeps
+// every scope it returned live while the distinct groups rendered by every
+// reader of the server fit in the cache. The web keys a group's loaded member
+// state on the list read that rendered it, not on the scope, so a refresh that
+// hands back the same scope still drops stale member state. Helper expansion
+// pages through the member operation.
 func buildGroupedListPayload(filters GroupedFilters, candidates []GroupedCandidate, page int, perPage schema.PageSize, revision string, issuer groupedScopeIssuer) (*schema.LocalSessionListPayload, error) {
 	if !filters.Variant.IsValid() {
 		return nil, fmt.Errorf("api.buildGroupedListPayload: originating route %q is outside the closed set; no grouped list was assembled and the caller cannot replay a member scope; request view=grouped from a registered route", filters.Variant)
