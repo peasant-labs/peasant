@@ -4,11 +4,13 @@
    A stale server, a server from another worktree, or a binary that embeds an earlier `web/out`
    silently invalidates every screenshot and computed-style probe. `assertServedBuild` fails first:
    `web/out` must not be older than the newest source, directory, public asset, dependency manifest, lockfile or Next config input (so a build that predates a
-   later source change fails even though the markers exist), the served page must reference exactly
-   the chunks `web/out/index.html` does, those chunks must carry every marker the caller names
+   later source change fails even though the markers exist), the route under test must be served
+   referencing exactly the chunks of the exported page that answers it, every one of those chunks
+   must be served byte for byte as `web/out` holds it, they must carry every marker the caller names
    (strings only the change under test brings into the bundle), and, when a binary is given, the
    binary must not be older than `web/out`. Node-side only.
  */
+import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -41,14 +43,20 @@ export function shellProvenanceMarkers(manifest) {
   return ['--app-notice-height', manifest.announcements.back, manifest.announcements.stillStopped]
 }
 
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
+
 /**
- * Throws unless the server at `origin` serves this checkout's `web/out` carrying every marker;
- * returns the evidence for the log.
- * @param {{ origin: string, markers: readonly string[], bin?: string, webRoot?: string }} options
- * @returns {Promise<{ chunks: string[], markerChunks: Record<string, string[]>, binChecked: boolean }>}
+ * Throws unless the server at `origin` serves this checkout's `web/out` for `route` carrying every
+ * marker; returns the evidence for the log. `route` is the path the gate opens and `page` the
+ * exported HTML file under `web/out` that the server answers it with: `/` is `index.html`, and a
+ * transcript route such as `/projects/<project>/<session>/` is `projects/index.html`. The chunks
+ * checked are the ones that page loads, so a marker the route's own chunks carry is found and an
+ * asset only that route loads is proven.
+ * @param {{ origin: string, markers: readonly string[], bin?: string, webRoot?: string, route?: string, page?: string }} options
+ * @returns {Promise<{ route: string, page: string, chunks: string[], markerChunks: Record<string, string[]>, binChecked: boolean }>}
  */
-export async function assertServedBuild({ origin, markers, bin, webRoot = WEB_ROOT }) {
-  const outIndex = join(webRoot, 'out', 'index.html')
+export async function assertServedBuild({ origin, markers, bin, webRoot = WEB_ROOT, route = '/', page = 'index.html' }) {
+  const outIndex = join(webRoot, 'out', page)
   if (!existsSync(outIndex)) throw new Error(`${outIndex} is missing; run make build`)
   const inputs = ['src', 'public', 'package.json', 'pnpm-lock.yaml', ...readdirSync(webRoot).filter((name) => /^next\.config\./.test(name))]
   const source = inputs.filter((name) => existsSync(join(webRoot, name))).map((name) => {
@@ -61,15 +69,23 @@ export async function assertServedBuild({ origin, markers, bin, webRoot = WEB_RO
     if (statSync(bin).mtimeMs < statSync(outIndex).mtimeMs) throw new Error(`${bin} is older than ${outIndex}: the binary embeds an earlier web build; run make build`)
   }
   const localChunks = chunksOf(readFileSync(outIndex, 'utf8'))
-  const servedChunks = chunksOf(await (await fetch(`${origin}/`)).text())
+  const servedChunks = chunksOf(await (await fetch(`${origin}${route}`)).text())
   if (JSON.stringify(servedChunks) !== JSON.stringify(localChunks)) {
-    throw new Error(`the server at ${origin} serves chunks ${JSON.stringify(servedChunks)}, not this checkout's web/out ${JSON.stringify(localChunks)}; it is a stale server or another checkout`)
+    throw new Error(`the server at ${origin} serves ${route} with chunks ${JSON.stringify(servedChunks)}, not this checkout's web/out/${page} ${JSON.stringify(localChunks)}; it is a stale server or another checkout`)
   }
-  const bodies = await Promise.all(servedChunks.map(async (chunk) => [chunk, await (await fetch(`${origin}${chunk}`)).text()]))
+  const bodies = await Promise.all(servedChunks.map(async (chunk) => {
+    const response = await fetch(`${origin}${chunk}`)
+    const body = Buffer.from(await response.arrayBuffer())
+    const local = join(webRoot, 'out', ...decodeURIComponent(chunk).split('/').filter(Boolean))
+    if (!response.ok || !existsSync(local) || sha256(body) !== sha256(readFileSync(local))) {
+      throw new Error(`the server at ${origin} serves ${chunk} (HTTP ${response.status}) differently from this checkout's ${local}; the binary embeds another build of ${route}; run make build`)
+    }
+    return [chunk, body.toString('utf8')]
+  }))
   const markerChunks = Object.fromEntries(markers.map((marker) => [marker, bodies.filter(([, body]) => body.includes(marker)).map(([chunk]) => chunk)]))
   const missing = markers.filter((marker) => markerChunks[marker].length === 0)
   if (missing.length) {
-    throw new Error(`the bundle served at ${origin} lacks ${JSON.stringify(missing)}: a stale build, or the text changed in the manifest (testdata/shell-chrome.yaml announcements) without the page`)
+    throw new Error(`the bundle served at ${origin} for ${route} lacks ${JSON.stringify(missing)}: a stale build, or the text changed in the manifest (testdata/shell-chrome.yaml announcements) without the page`)
   }
-  return { chunks: servedChunks, markerChunks, binChecked: !!bin }
+  return { route, page, chunks: servedChunks, markerChunks, binChecked: !!bin }
 }
