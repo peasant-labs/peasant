@@ -339,7 +339,7 @@ rules:
     web/scripts/visual/grouped-list-visual.mjs: 7
     web/scripts/visual/home-pages-visual.mjs: 5
     web/scripts/visual/inspect-feedback-shoot.mjs: 1
-    web/scripts/visual/root-page-visual.mjs: 9
+    web/scripts/visual/root-page-visual.mjs: 8
     web/scripts/visual/search-share-visual.mjs: 8
     web/scripts/visual/settings-shoot.mjs: 4
     web/scripts/visual/shell-nav-default-gate.mjs: 1
@@ -351,7 +351,7 @@ rules:
     web/src/app/map/[[...segments]]/MapShell.test.tsx: 2
     web/src/app/page.cache.test.tsx: 6
     web/src/app/page.pages.test.tsx: 6
-    web/src/app/page.root-list.test.tsx: 14
+    web/src/app/page.root-list.test.tsx: 13
     web/src/app/page.test.tsx: 1
     web/src/app/page.unknown-address.test.tsx: 1
     web/src/app/projects/[[...segments]]/ProjectsRouter.test.tsx: 2
