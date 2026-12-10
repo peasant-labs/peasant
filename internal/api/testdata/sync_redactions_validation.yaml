@@ -1,13 +1,35 @@
-# Request-validation cases for GET /api/v1/sync/redactions, one per way a redaction
-# level can be rejected. Same three arms as the push endpoint, and the same reason
-# for covering all three: the level arrives through a different door here, so a
-# check applied only at the other one leaves this one open.
+# Requests GET /api/v1/sync/redactions refuses before any scan: one per way the
+# session id or the redaction level can be rejected. Each is a 400 with no code:
+# the refusal codes name why a scan did not finish, and these never started.
+# This corpus is the one test of that. A case names the session_id and level
+# the request carries; an omitted one is left out of the query.
+#
+# The level cases cover the same three arms as the push endpoint, for the same
+# reason: the level arrives through a different door here, so a check applied
+# only at the other one leaves this one open.
 #
 # A preview is worth rejecting for its own reason as well as the push's: a preview
 # built at a level no run of Peasant will use shows a caller findings that describe
 # nothing they can act on.
-expectedCaseCount: 3
+requiredNames:
+  - missing_session_id
+  - malformed_session_id
+  - invalid_preview_redaction_level
+  - unoffered_preview_redaction_level
+  - refused_preview_redaction_level
 cases:
+  # A request that names no session, with no level either.
+  - name: missing_session_id
+    expectedStatus: 400
+    expectedError: missing session_id parameter
+
+  # An id that is not a session id is refused before the scan reaches the
+  # store, so a handler with none still answers why.
+  - name: malformed_session_id
+    sessionId: not-a-session
+    expectedStatus: 400
+    expectedError: 'invalid session_id parameter: invalid session ID "not-a-session": must be UUID, agent-{hex}, ses_{id}, sess_{id} (ACP), msg_{id}, a Strike timestamped ID, or a 26-character uppercase RFC4648 base32 Strike ID'
+
   - name: invalid_preview_redaction_level
     sessionId: 99d59925-36bc-424c-a789-8be54d9702ba
     level: unsupported

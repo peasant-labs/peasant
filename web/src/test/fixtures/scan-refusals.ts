@@ -1,23 +1,127 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { parse } from 'yaml';
-import { SyncRedactionsErrorCode } from '@peasant-labs/schema';
+import { isSyncRedactionsErrorCode, SyncRedactionsErrorCode } from '@peasant-labs/schema';
 import type { components } from '@peasant-labs/schema/local-api';
+import { parseStrictYAML, requireExactFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 
-/** The server's scan refusals and the popup's words for them, from the fixture its handler test reads. */
+/**
+ * The one loader of the scan refusal fixtures: the server's refusals and the
+ * popup's words for them, and the failures the browser meets on its own. The
+ * scan failure unit test, the mounted publish popup and the /share wizard's
+ * redact step all read them from here, so each fixture is parsed once, strictly.
+ */
+
+/** The server's scan refusals, from the fixture its handler test reads. */
 export const SERVER_REFUSALS_PATH = '../internal/api/testdata/sync_redactions_refusals.yaml';
-export const serverRefusals = parse(readFileSync(resolve(process.cwd(), SERVER_REFUSALS_PATH), 'utf8')) as {
-  unanswered: string[];
-  neverInALine: string[];
-  cases: { name: string; status: number; code: string; message?: string; messageContains?: string; line: string; lineSaysAll: boolean }[];
-};
-
 /** The browser's own failures and the refusals the server's fixture does not raise, from the scan failure unit test's fixture. */
 export const CLIENT_FAILURES_PATH = 'src/lib/share/testdata/scan-failures.yaml';
-export const clientFailures = parse(readFileSync(resolve(process.cwd(), CLIENT_FAILURES_PATH), 'utf8')) as {
-  notRetryable: string[];
-  cases: { name: string; refused?: { body: string }; code: string; line: string; message: string; lineSaysAll: boolean }[];
-};
+
+/** A refusal a client reads: its code is one of the schema's, so it words a line. */
+export interface AnsweredServerRefusal {
+  readonly name: string;
+  readonly status: number;
+  readonly code: SyncRedactionsErrorCode;
+  /** The whole message the server sends, built by refusalMessage. */
+  readonly message: string;
+  readonly line: string;
+  readonly lineSaysAll: boolean;
+}
+
+/** A failure the browser meets on its own, and what the popup makes of it. */
+export interface ClientFailureCase {
+  readonly name: string;
+  readonly refused?: { readonly body: string };
+  readonly timedOutMs?: number;
+  readonly unreachable?: true;
+  readonly thrown?: string;
+  readonly code: string;
+  readonly line: string;
+  readonly message: string;
+  readonly lineSaysAll: boolean;
+}
+
+/** Every field the server fixture's cases carry: the web reads some, the Go tests the rest. */
+const SERVER_CASE_FIELDS = [
+  'name', 'tooLarge', 'notReady', 'evidenceField', 'legacyPosition', 'missingSession', 'text', 'canceled',
+  'status', 'code', 'message', 'messageContains', 'line', 'lineSaysAll', 'plan',
+] as const;
+const CLIENT_CASE_FIELDS = ['name', 'refused', 'timedOutMs', 'unreachable', 'thrown', 'code', 'line', 'message', 'lineSaysAll'] as const;
+
+function readFixture(path: string): Record<string, unknown> {
+  return requireRecord(parseStrictYAML(readFileSync(resolve(process.cwd(), path), 'utf8'), path), path);
+}
+
+function requireString(value: unknown, path: string): string {
+  if (typeof value !== 'string') throw new Error(`${path} must be a string`);
+  return value;
+}
+
+function requireStrings(value: unknown, path: string): string[] {
+  if (!Array.isArray(value)) throw new Error(`${path} must be a list`);
+  return value.map((item, index) => requireString(item, `${path}[${index}]`));
+}
+
+function requireCases(document: Record<string, unknown>, fields: readonly string[], path: string): Record<string, unknown>[] {
+  if (!Array.isArray(document.cases)) throw new Error(`${path} cases must be a list`);
+  const cases = document.cases.map((row, index) => requireRecord(row, `${path} cases[${index}]`));
+  requireUniqueNames(cases, `${path} cases`);
+  cases.forEach((row, index) => requireExactFields(row, fields, `${path} cases[${index}]`));
+  const required = requireStrings(document.requiredNames, `${path} requiredNames`).sort();
+  const names = cases.map((row) => String(row.name)).sort();
+  if (required.join('\n') !== names.join('\n')) throw new Error(`${path} cases ${names.join(', ')} are not exactly its requiredNames ${required.join(', ')}`);
+  return cases;
+}
+
+/**
+ * The message the server sends for a case: its exact message, or, where the
+ * case pins only a fragment because the publication path words it, the
+ * publication read's failure carrying the fragment, as push wraps it.
+ */
+export function refusalMessage(row: { readonly name: string; readonly message?: unknown; readonly messageContains?: unknown }): string {
+  if (typeof row.message === 'string') return row.message;
+  if (typeof row.messageContains === 'string') return `load publication input from peasant.db before publication: ${row.messageContains}; nothing uploaded; run peasant ingest and retry`;
+  throw new Error(`${SERVER_REFUSALS_PATH} case ${row.name} pins no message`);
+}
+
+/**
+ * The server fixture. A case whose code is one of the schema's is answered:
+ * a client reads it, so it carries a line. The rest (the canceled scan, whose
+ * client left) carry none and stay out of every web table.
+ */
+export const serverRefusals = (() => {
+  const document = readFixture(SERVER_REFUSALS_PATH);
+  requireExactFields(document, ['neverInALine', 'requiredNames', 'cases'], SERVER_REFUSALS_PATH);
+  const answered: AnsweredServerRefusal[] = [];
+  for (const row of requireCases(document, SERVER_CASE_FIELDS, SERVER_REFUSALS_PATH)) {
+    const name = String(row.name);
+    if (!isSyncRedactionsErrorCode(row.code)) {
+      if (row.line !== undefined || row.lineSaysAll !== undefined) throw new Error(`${SERVER_REFUSALS_PATH} case ${name} is not answered, so it carries no line`);
+      continue;
+    }
+    if (typeof row.status !== 'number') throw new Error(`${SERVER_REFUSALS_PATH} case ${name} status must be a number`);
+    if (typeof row.lineSaysAll !== 'boolean') throw new Error(`${SERVER_REFUSALS_PATH} case ${name} lineSaysAll must be a boolean`);
+    answered.push({ name, status: row.status, code: row.code, message: refusalMessage({ ...row, name }), line: requireString(row.line, `${SERVER_REFUSALS_PATH} case ${name} line`), lineSaysAll: row.lineSaysAll });
+  }
+  return Object.freeze({
+    neverInALine: Object.freeze(requireStrings(document.neverInALine, `${SERVER_REFUSALS_PATH} neverInALine`)),
+    answered: Object.freeze(answered),
+  });
+})();
+
+/** The client fixture: the scan failure set's members and the failures the browser meets on its own. */
+export const clientFailures = (() => {
+  const document = readFixture(CLIENT_FAILURES_PATH);
+  requireExactFields(document, ['members', 'notRetryable', 'notCodes', 'requiredNames', 'cases'], CLIENT_FAILURES_PATH);
+  if (!Array.isArray(document.notCodes)) throw new Error(`${CLIENT_FAILURES_PATH} notCodes must be a list`);
+  const cases = requireCases(document, CLIENT_CASE_FIELDS, CLIENT_FAILURES_PATH);
+  return Object.freeze({
+    requiredNames: Object.freeze(requireStrings(document.requiredNames, `${CLIENT_FAILURES_PATH} requiredNames`)),
+    members: Object.freeze(requireStrings(document.members, `${CLIENT_FAILURES_PATH} members`)),
+    notRetryable: Object.freeze(requireStrings(document.notRetryable, `${CLIENT_FAILURES_PATH} notRetryable`)),
+    notCodes: Object.freeze([...document.notCodes]),
+    cases: Object.freeze(cases as unknown as ClientFailureCase[]),
+  });
+})();
 
 /** A refused scan as the browser receives it, and what the popup and the wizard show for it. */
 export interface ScanRefusalCase {
@@ -34,18 +138,15 @@ export interface ScanRefusalCase {
   readonly retryable: boolean;
 }
 
-const clientRefusalStatus = serverRefusals.cases.find((row) => row.code === SyncRedactionsErrorCode.ScanFailed)?.status;
+const clientRefusalStatus = serverRefusals.answered.find((row) => row.code === SyncRedactionsErrorCode.ScanFailed)?.status;
 if (clientRefusalStatus === undefined) throw new Error(`${SERVER_REFUSALS_PATH} has no scan_failed case to take a refusal status from`);
 
 /** Every refusal a scan can be answered with: the server's answered cases and the client fixture's refused ones. */
 export const SCAN_REFUSAL_CASES: readonly ScanRefusalCase[] = Object.freeze([
-  ...serverRefusals.cases
-    .filter((row) => !serverRefusals.unanswered.includes(row.code))
-    .map((row) => {
-      const message = row.message ?? `load publication input from peasant.db: ${row.messageContains}; nothing uploaded`;
-      const body = JSON.stringify({ error: message, code: row.code } satisfies components['schemas']['OpenapiLocalErrorResponse']);
-      return { name: row.name, status: row.status, body, code: row.code, line: row.line, message, lineSaysAll: row.lineSaysAll, retryable: !clientFailures.notRetryable.includes(row.code) };
-    }),
+  ...serverRefusals.answered.map((row) => {
+    const body = JSON.stringify({ error: row.message, code: row.code } satisfies components['schemas']['OpenapiLocalErrorResponse']);
+    return { name: row.name, status: row.status, body, code: row.code, line: row.line, message: row.message, lineSaysAll: row.lineSaysAll, retryable: !clientFailures.notRetryable.includes(row.code) };
+  }),
   ...clientFailures.cases.flatMap((row) => row.refused == null
     ? []
     : [{ name: row.name, status: clientRefusalStatus, body: row.refused.body, code: row.code, line: row.line, message: row.message, lineSaysAll: row.lineSaysAll, retryable: !clientFailures.notRetryable.includes(row.code) }]),

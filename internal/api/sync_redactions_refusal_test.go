@@ -27,15 +27,13 @@ import (
 )
 
 // scanRefusalFixturePath is the fixture of the review scan's refusals, also
-// read by the web's scan failure test.
+// read by the web's scan failure tests and the push plan's size test.
 const scanRefusalFixturePath = "testdata/sync_redactions_refusals.yaml"
 
 //go:embed testdata/sync_redactions_refusals.yaml
 var syncRedactionsRefusalsYAML []byte
 
 type scanRefusalFixture struct {
-	Codes         []string          `yaml:"codes"`
-	Unanswered    []string          `yaml:"unanswered"`
 	NeverInALine  []string          `yaml:"neverInALine"`
 	RequiredNames []string          `yaml:"requiredNames"`
 	Cases         []scanRefusalCase `yaml:"cases"`
@@ -56,7 +54,8 @@ func (f scanRefusalFixture) unsayable(line string) (string, bool) {
 // scanRefusalCase raises one failure of the review scan (exactly one of the
 // error fields) and names the refusal the handler writes for it. Line and
 // LineSaysAll are what the popup makes of it, which the web test reads; this
-// test holds Line to the fixture's neverInALine.
+// test holds Line to the fixture's neverInALine. Plan is how the push plan
+// names a size case's sizes, which the plan's test reads.
 type scanRefusalCase struct {
 	Name     string `yaml:"name"`
 	TooLarge *struct {
@@ -75,6 +74,7 @@ type scanRefusalCase struct {
 	MessageContains string `yaml:"messageContains"`
 	Line            string `yaml:"line"`
 	LineSaysAll     bool   `yaml:"lineSaysAll"`
+	Plan            string `yaml:"plan"`
 }
 
 func loadScanRefusalFixture(t *testing.T) scanRefusalFixture {
@@ -88,9 +88,9 @@ func loadScanRefusalFixture(t *testing.T) scanRefusalFixture {
 
 // raise builds the case's error: a not-ready refusal from the publication
 // policy itself, a stored-evidence refusal as the store's typed error, and the
-// size refusal as its typed cause with the sizes a real over-cap session
+// size refusal as push raises it, with the sizes a real over-cap session
 // carries, which no test session reaches. TestScanRefusalThroughTheHandler
-// raises the real size refusal, wrapped as push raises it.
+// also reaches the real size refusal through a smaller cap.
 func (c scanRefusalCase) raise(t *testing.T) error {
 	t.Helper()
 	sources := 0
@@ -104,7 +104,7 @@ func (c scanRefusalCase) raise(t *testing.T) error {
 	}
 	switch {
 	case c.TooLarge != nil:
-		return fmt.Errorf("redact transcript entries for publication: %w", &push.TooLargeToPublishError{What: "transcript entries", DocumentBytes: c.TooLarge.DocumentBytes, CapBytes: c.TooLarge.CapBytes})
+		return push.TooLargeToPublish("transcript entries", c.TooLarge.DocumentBytes, c.TooLarge.CapBytes)
 	case c.EvidenceField != "":
 		return fmt.Errorf("load publication input from peasant.db before publication: %w; nothing uploaded; run peasant ingest and retry", &ingest.EvidenceIntegrityError{Field: c.EvidenceField})
 	case c.LegacyPosition:
@@ -152,6 +152,18 @@ func (c scanRefusalCase) check(t *testing.T, status int, code, message string) {
 	}
 }
 
+// scanRefusalCodes is every code a scan refusal carries: the schema's
+// SyncRedactionsErrorCode set, then the canceled scan's log-only code. It is
+// derived, never listed in the fixture, so a schema code needs no fixture edit
+// beyond the case that reaches it.
+func scanRefusalCodes() []string {
+	codes := make([]string, 0, len(schema.AllSyncRedactionsErrorCodes)+1)
+	for _, code := range schema.AllSyncRedactionsErrorCodes {
+		codes = append(codes, code.String())
+	}
+	return append(codes, scanCanceledCode)
+}
+
 func TestScanRefusalFixtures(t *testing.T) {
 	t.Parallel()
 	fixture := loadScanRefusalFixture(t)
@@ -161,13 +173,23 @@ func TestScanRefusalFixtures(t *testing.T) {
 			t.Fatalf("case %s pins no message; pin it exactly or by a fragment", c.Name)
 		}
 		// A case's status is the one the schema declares for its code, so the
-		// handler's answer is held to the spec, not only to this fixture.
+		// handler's answer is held to the spec, not only to this fixture. A
+		// schema code is answered, so the case words its line; the canceled
+		// scan's client left, so it has none.
 		if code, err := schema.NewSyncRedactionsErrorCode(c.Code); err == nil {
 			if c.Status != code.HTTPStatus() {
 				t.Fatalf("case %s pins status %d for %s, but the schema declares %d", c.Name, c.Status, c.Code, code.HTTPStatus())
 			}
+			if c.Line == "" {
+				t.Fatalf("case %s is answered with %s but pins no line", c.Name, c.Code)
+			}
 		} else if c.Code != scanCanceledCode || c.Status != statusClientClosedRequest {
 			t.Fatalf("case %s pins %d %s, which is neither a schema code nor the canceled scan at %d", c.Name, c.Status, c.Code, statusClientClosedRequest)
+		} else if c.Line != "" || c.LineSaysAll {
+			t.Fatalf("case %s is not answered, so it pins no line", c.Name)
+		}
+		if (c.TooLarge != nil) != (c.Plan != "") {
+			t.Fatalf("case %s: a size case pins how the push plan names its sizes, and only a size case does", c.Name)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		if c.Canceled {
@@ -183,27 +205,12 @@ func TestScanRefusalFixtures(t *testing.T) {
 			t.Errorf("case %s: its line %q carries %q", c.Name, c.Line, fragment)
 		}
 	}
-	// Exact membership: the fixture lists exactly the schema's codes, in the
-	// schema's order, then the canceled scan's log-only code; every code is
-	// reached by a case, and no case reaches a code the fixture does not list.
-	declared := make([]string, 0, len(schema.AllSyncRedactionsErrorCodes)+1)
-	for _, code := range schema.AllSyncRedactionsErrorCodes {
-		declared = append(declared, code.String())
-	}
-	declared = append(declared, scanCanceledCode)
-	if !slices.Equal(fixture.Codes, declared) {
-		t.Fatalf("the fixture lists codes %v, but the schema and server declare %v", fixture.Codes, declared)
-	}
+	// Exact membership: the cases reach every code a refusal carries, and no
+	// code outside that set.
 	slices.Sort(reached)
 	reached = slices.Compact(reached)
-	listed := slices.Sorted(slices.Values(fixture.Codes))
-	if !slices.Equal(reached, listed) {
-		t.Fatalf("the cases reach codes %v, but the fixture lists %v", reached, listed)
-	}
-	// No client reads exactly the code outside the schema's set; the web
-	// parses the rest.
-	if !slices.Equal(fixture.Unanswered, []string{scanCanceledCode}) {
-		t.Fatalf("the fixture's unanswered codes are %v, want only %s", fixture.Unanswered, scanCanceledCode)
+	if declared := slices.Sorted(slices.Values(scanRefusalCodes())); !slices.Equal(reached, declared) {
+		t.Fatalf("the cases reach codes %v, but the schema and server declare %v", reached, declared)
 	}
 }
 
@@ -515,35 +522,5 @@ func TestSyncRedactionsAnswersAnUnknownSessionNotFound(t *testing.T) {
 	notFound := schema.SyncRedactionsErrorSessionNotFound
 	if err := json.Unmarshal(response.Body.Bytes(), &refusal); err != nil || response.Code != notFound.HTTPStatus() || refusal.Code != notFound.String() {
 		t.Fatalf("answer = %d %s, want %d with code %s (decode error %v)", response.Code, response.Body, notFound.HTTPStatus(), notFound, err)
-	}
-}
-
-// TestSyncRedactionsRefusesAMalformedSessionID answers an id that is not a
-// session id as a bad request before the scan reaches the store: this handler
-// has none, so a later check would answer that the store is unavailable.
-func TestSyncRedactionsRefusesAMalformedSessionID(t *testing.T) {
-	t.Parallel()
-	assertRefusedBeforeAnyScan(t, "?session_id=not-a-session", "invalid session_id parameter")
-}
-
-// TestSyncRedactionsRefusesAMissingSessionID answers a request that names no
-// session as a bad request, before any scan.
-func TestSyncRedactionsRefusesAMissingSessionID(t *testing.T) {
-	t.Parallel()
-	assertRefusedBeforeAnyScan(t, "", "missing session_id parameter")
-}
-
-// assertRefusedBeforeAnyScan holds a request the handler refuses before any
-// scan to the schema's 400: the message names the parameter, and the answer
-// carries no code, because the code set names why a scan did not finish and
-// this one never started.
-func assertRefusedBeforeAnyScan(t *testing.T, query, wantMessage string) {
-	t.Helper()
-	handler := newTestXDGHomes(t).handler(nil, config.BaseConfig())
-	response := httptest.NewRecorder()
-	handler.handleSyncRedactions(response, httptest.NewRequest(http.MethodGet, defaults.RouteSyncRedactions.String()+query, nil))
-	var refusal errorEnvelope
-	if err := json.Unmarshal(response.Body.Bytes(), &refusal); err != nil || response.Code != http.StatusBadRequest || !strings.Contains(refusal.Error, wantMessage) || refusal.Code != "" {
-		t.Fatalf("answer = %d %s, want 400 containing %q with no code (decode error %v)", response.Code, response.Body, wantMessage, err)
 	}
 }

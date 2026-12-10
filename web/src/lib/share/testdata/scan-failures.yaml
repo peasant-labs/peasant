@@ -3,8 +3,9 @@
 #
 # members is the exact closed set ScanFailureCode holds, by wire value, in its
 # order. The server's refusals and their lines live in
-# internal/api/testdata/sync_redactions_refusals.yaml, which the same test
-# reads: its answered codes are exactly the server members here. The cases
+# internal/api/testdata/sync_redactions_refusals.yaml. The web reads both
+# fixtures through one strict loader, web/src/test/fixtures/scan-refusals.ts:
+# the server's answered codes are exactly the server members here. The cases
 # below are what the browser meets on its own, and refusals the server's
 # fixture does not raise.
 #
