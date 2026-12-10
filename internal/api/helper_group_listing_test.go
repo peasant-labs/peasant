@@ -456,7 +456,7 @@ func runHelperGroupListingCase(t *testing.T, tc testcase.Case[helperGroupListing
 // the least recently issued entry is evicted first.
 func TestMemberScopeCacheExpiresAndBounds(t *testing.T) {
 	record := func(groupID string) memberScopeRecord {
-		return memberScopeRecord{GroupID: groupID, Filters: GroupedFilters{Variant: GroupedRouteSessions}, Revision: "r1"}
+		return memberScopeRecord{GroupID: groupID, Filters: GroupedFilters{Variant: GroupedRouteSessions}, BrowsingRevision: "r1"}
 	}
 	expiring := newMemberScopeCache(time.Minute, 8)
 	now := time.Unix(0, 0)

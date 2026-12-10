@@ -192,7 +192,7 @@ func (s *Server) handleHelperGroupMembers(w http.ResponseWriter, r *http.Request
 		s.writeGroupedScopeExpired(w, groupID)
 		return
 	}
-	if record.Revision != s.groupedRevision {
+	if record.BrowsingRevision != s.groupedRevision {
 		s.writeGroupedScopeExpired(w, groupID)
 		return
 	}

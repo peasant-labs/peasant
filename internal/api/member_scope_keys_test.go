@@ -41,7 +41,7 @@ func (r memberScopeKeyRecord) record(t *testing.T) memberScopeRecord {
 			SearchLimit: r.SearchLimit,
 			ProjectHash: schema.ProjectHash(r.ProjectHash),
 		},
-		Revision: r.Revision,
+		BrowsingRevision: r.Revision,
 	}
 }
 

@@ -40,9 +40,13 @@ const (
 // two reads share a scope only when everything the member route would replay
 // is equal.
 type memberScopeRecord struct {
-	GroupID  string
-	Filters  GroupedFilters
-	Revision string
+	GroupID string
+	Filters GroupedFilters
+	// BrowsingRevision is the server's browsing revision when the scope was
+	// issued, not the store revision a grouped page carries: a store write
+	// leaves it unchanged, so a list re-read after a write still hands back
+	// the live scopes it rendered before.
+	BrowsingRevision string
 }
 
 // memberScopeEntry is one live member scope. It is a lookup token, NOT an
@@ -162,7 +166,7 @@ func (c *memberScopeCache) removeLocked(elem *list.Element) {
 // issueMemberScope satisfies the grouping issuer seam with the server's cache
 // and the process browsing revision.
 func (s *Server) issueMemberScope(groupID string, filters GroupedFilters) (string, error) {
-	return s.memberScopes.issue(memberScopeRecord{GroupID: groupID, Filters: filters, Revision: s.groupedRevision})
+	return s.memberScopes.issue(memberScopeRecord{GroupID: groupID, Filters: filters, BrowsingRevision: s.groupedRevision})
 }
 
 // lookupMemberScope returns the live member scope record for a token.
