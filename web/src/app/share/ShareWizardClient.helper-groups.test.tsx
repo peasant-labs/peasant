@@ -141,6 +141,11 @@ function groupRoot(groupId: string): HTMLElement {
   return group as HTMLElement;
 }
 
+/** A collapsed helper group's toggle, found by the group it opens rather than by its count copy. */
+function collapsedGroupToggle(groupId: string): HTMLElement {
+  return within(groupRoot(groupId)).getByRole('button', { expanded: false });
+}
+
 function sessionCheckbox(id: string): HTMLInputElement {
   const box = screen.getByRole('checkbox', { name: `select session ${id}` });
   return box as HTMLInputElement;
@@ -340,6 +345,44 @@ describe('mounted Share helper-group chooser', () => {
     await waitFor(() => expect(document.querySelector('[data-thread-id="eligible-member"]')).toBeNull());
     await user.click(refresh);
     await waitFor(() => expect(syncListCalls).toBeGreaterThan(1));
+  });
+
+  it('refreshes a list whose scopes did not change, fetches the members again, and pushes a re-selected member', async () => {
+    // The refreshed list is the same list: every group keeps the scope it had,
+    // as the server hands back a live scope for a group it already scoped.
+    let syncListCalls = 0;
+    const fetchMock = installFetch({ expireGroup: (groupId) => groupId === 'hg_owner2', onSyncList: () => { syncListCalls += 1; } });
+    const user = userEvent.setup();
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
+    const ownerOneMembers = loadChooserRequests().memberPath('hg_owner1', 'scope-owner1');
+    const ownerOneMemberReads = () => fetchMock.mock.calls
+      .map(([input]) => new URL(String(input), 'http://mounted.test'))
+      .filter((url) => `${url.pathname}${url.search}` === ownerOneMembers)
+      .length;
+
+    await waitFor(() => expect(document.querySelector('[data-group-id="hg_owner1"]')).not.toBeNull());
+    await user.click(collapsedGroupToggle('hg_owner1'));
+    await waitFor(() => expect(document.querySelector('[data-thread-id="eligible-member"]')).not.toBeNull());
+    await user.click(memberCheckbox('eligible-member'));
+    expect((document.querySelector('.gms-tally') as HTMLElement).textContent).toContain('1 selected');
+
+    // A refused scope refreshes the list, which prunes the member pick because
+    // the list cannot confirm a member on its own.
+    await user.click(collapsedGroupToggle('hg_owner2'));
+    await waitFor(() => expect(syncListCalls).toBe(2));
+    await waitFor(() => expect((document.querySelector('.gms-tally') as HTMLElement).textContent).toContain('0 selected'));
+
+    // The group starts from nothing in the refreshed list: opening it fetches
+    // its members again, and the re-selected member reaches the push.
+    await waitFor(() => expect(document.querySelector('[data-thread-id="eligible-member"]')).toBeNull());
+    await user.click(collapsedGroupToggle('hg_owner1'));
+    await waitFor(() => expect(ownerOneMemberReads()).toBe(2));
+    await waitFor(() => expect(document.querySelector('[data-thread-id="eligible-member"]')).not.toBeNull());
+    await user.click(memberCheckbox('eligible-member'));
+    expect((document.querySelector('.gms-tally') as HTMLElement).textContent).toContain('1 selected');
+
+    await goToSubmit(user);
+    await expectPushedIds(fetchMock, ['eligible-member']);
   });
 
   it('refreshes the changed originating list on scope expiry and prunes the stale member pick', async () => {

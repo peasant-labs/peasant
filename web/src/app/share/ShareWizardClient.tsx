@@ -37,6 +37,7 @@ import { getApiBaseUrl } from '@/lib/api/base';
 import { decodeGroupedSyncList, decodeHelperMembers } from '@/lib/api/grouped-sync';
 import { PageSize } from '@peasant-labs/schema';
 import { fetchDiscovery, requireDiscoveryItem } from '@/lib/api/discovery';
+import { INITIAL_LIST_GENERATION, nextListGeneration } from '@/lib/sessions/listGeneration';
 import type { ShareFooterActions } from '@/components/share/footer-actions';
 
 // Prior-version Contribute wizard: a deprecation candidate. A single transcript
@@ -405,6 +406,9 @@ export function ShareWizardClient() {
 
   // Config-aware data fetching
   const [discovery, setDiscovery] = useState<ShareDiscoveryResult<ShareHierarchySession> | null>(null);
+  // Every committed list read advances the generation, so each helper group's
+  // loaded members belong to the read that rendered the group.
+  const [listGeneration, setListGeneration] = useState(INITIAL_LIST_GENERATION);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
 
@@ -430,11 +434,13 @@ export function ShareWizardClient() {
         setFetchError(null);
         const result = fetchMockSessions();
         setDiscovery({ ...result, sessions: result.sessions.map((session) => ({ ...session, locationLabel: 'mock repository', repositoryLocationId: `mock:${session.projectHash || session.projectName}`, branch: 'main' })) });
+        setListGeneration(nextListGeneration);
       } else {
         fetchRealSessions(linkedIds)
           .then((result) => {
             setFetchError(null);
             setDiscovery(result);
+            setListGeneration(nextListGeneration);
           })
           .catch((err) => {
             setDiscovery(null);
@@ -524,7 +530,9 @@ export function ShareWizardClient() {
 
   // A refused member scope refreshes the ORIGINATING grouped list. The refresh
   // re-runs the loader and deliberately invalidates every member page fetched
-  // for the old scopes; the reconciliation effect above then prunes the
+  // before it: the fresh list advances the list generation, so every helper
+  // group starts empty and fetches its members again even when the server
+  // hands back the same scope. The reconciliation effect above then prunes the
   // selection to ids the fresh list confirms, so a stale or ineligible id is
   // never pushed.
   const refreshSessions = useCallback(() => {
@@ -735,6 +743,7 @@ export function ShareWizardClient() {
               onMemberToggle={toggleMember}
               loadMembers={loadMembersForWizard}
               onScopeExpired={refreshSessions}
+              listGeneration={listGeneration}
             />
           )}
 

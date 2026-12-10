@@ -24,6 +24,7 @@ import {
   withHelperMemberTotal,
   type HelperMemberPaging,
 } from '@/lib/sessions/helperGroups';
+import { helperGroupStateKey, type ListGeneration } from '@/lib/sessions/listGeneration';
 
 /**
  * Explicit, host-owned per-member selection.
@@ -99,12 +100,14 @@ function rowPresentation(
 function SessionRow({
   row,
   groups,
+  listGeneration,
   selection,
   onRefreshList,
   rowDetail,
 }: {
   row: LocalSessionRow;
   groups: NonNullable<LocalSessionListItem['helperGroups']>;
+  listGeneration: ListGeneration;
   selection?: GroupedSelection;
   onRefreshList: () => void;
   rowDetail?: (row: LocalSessionRow) => ReactNode;
@@ -127,10 +130,11 @@ function SessionRow({
     <HelperGroupListItem owner={ownerRow}>
       {groups.map((group) => (
         <MountedHelperGroup
-          key={`${group.groupId}:${group.memberScope}`}
+          key={helperGroupStateKey(listGeneration, group.groupId)}
           groupId={group.groupId}
           memberScope={group.memberScope}
           helperThreadCount={group.helperThreadCount}
+          listGeneration={listGeneration}
           selection={selection}
           onRefreshList={onRefreshList}
           rowDetail={rowDetail}
@@ -142,7 +146,9 @@ function SessionRow({
 
 /**
  * One expanded helper group: it owns ITS OWN member paging state, so two
- * rendered groups never share a page, a page size or a loaded member set.
+ * rendered groups never share a page, a page size or a loaded member set. The
+ * host keys it on the list read and the group, so a refreshed list mounts it
+ * afresh even when the read hands back the same scope.
  *
  * Members are fetched lazily when the disclosure opens, using the opaque scope
  * the list issued — never a widened query. An expired scope fails closed: the
@@ -152,6 +158,7 @@ function MountedHelperGroup({
   groupId,
   memberScope,
   helperThreadCount,
+  listGeneration,
   selection,
   onRefreshList,
   rowDetail,
@@ -159,6 +166,7 @@ function MountedHelperGroup({
   groupId: string;
   memberScope: string;
   helperThreadCount: number;
+  listGeneration: ListGeneration;
   selection?: GroupedSelection;
   onRefreshList: () => void;
   rowDetail?: (row: LocalSessionRow) => ReactNode;
@@ -267,6 +275,7 @@ function MountedHelperGroup({
             <SessionRow
               row={member}
               groups={(row as GroupedMemberRow).helperGroups ?? []}
+              listGeneration={listGeneration}
               selection={selection}
               onRefreshList={onRefreshList}
               rowDetail={rowDetail}
@@ -296,11 +305,14 @@ function MountedHelperGroup({
  */
 export function GroupedItemCell({
   item,
+  listGeneration,
   selection,
   onRefreshList,
   rowDetail,
 }: {
   item: LocalSessionListItem;
+  /** The list read this item came from; its helper groups' state is held per read. */
+  listGeneration: ListGeneration;
   selection?: GroupedSelection;
   onRefreshList: () => void;
   rowDetail?: (row: LocalSessionRow) => ReactNode;
@@ -310,6 +322,7 @@ export function GroupedItemCell({
       <SessionRow
         row={item.transcript}
         groups={item.helperGroups ?? []}
+        listGeneration={listGeneration}
         selection={selection}
         onRefreshList={onRefreshList}
         rowDetail={rowDetail}
@@ -320,10 +333,11 @@ export function GroupedItemCell({
     <HelperGroupListItem ownerStatus={item.context?.ownerStatus}>
       {(item.helperGroups ?? []).map((group) => (
         <MountedHelperGroup
-          key={`${group.groupId}:${group.memberScope}`}
+          key={helperGroupStateKey(listGeneration, group.groupId)}
           groupId={group.groupId}
           memberScope={group.memberScope}
           helperThreadCount={group.helperThreadCount}
+          listGeneration={listGeneration}
           selection={selection}
           onRefreshList={onRefreshList}
           rowDetail={rowDetail}

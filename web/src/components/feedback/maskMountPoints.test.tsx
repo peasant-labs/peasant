@@ -167,6 +167,7 @@ import { RedactionDiffView } from '@/components/session-detail/RedactionDiffView
 import { RedactionStep } from '@/components/share/RedactionStep';
 import { SessionPicker } from '@/components/share/SessionPicker';
 import { HelperGroupTree } from '@/components/share/HelperGroupTree';
+import { INITIAL_LIST_GENERATION, nextListGeneration } from '@/lib/sessions/listGeneration';
 import { GroupedItemCell } from '@/components/sessions/GroupedSessionRows';
 import { GroupedSessionsSection } from '@/components/sessions/GroupedSessionsSection';
 import { AllSessions } from '@/components/sessions/AllSessions';
@@ -739,6 +740,7 @@ const RENDERERS: Record<string, MountRenderer> = {
     const view = render(
       <HelperGroupTree
         groups={[{ groupId: 'hg-1', helperThreadCount: 1, memberScope: 'scope-1' }]}
+        listGeneration={nextListGeneration(INITIAL_LIST_GENERATION)}
         selectedIds={new Set()}
         onMemberToggle={() => {}}
         loadMembers={async () => ({
@@ -799,7 +801,7 @@ const RENDERERS: Record<string, MountRenderer> = {
       },
       helperGroups: [],
     } as unknown as LocalSessionListItem;
-    render(<GroupedItemCell item={item} onRefreshList={() => {}} />);
+    render(<GroupedItemCell item={item} listGeneration={nextListGeneration(INITIAL_LIST_GENERATION)} onRefreshList={() => {}} />);
     return screen.getByText(c.expectedText);
   },
 
