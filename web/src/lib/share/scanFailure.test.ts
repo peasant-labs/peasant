@@ -28,10 +28,8 @@ function unsayable(text: string): string | undefined {
   return server.neverInALine.find((fragment) => text.toLowerCase().includes(fragment.toLowerCase()));
 }
 
-/** The failure a client case arrives as, through the same constructors the scan uses. */
+/** The failure a client case arrives as, through the same constructors the scan uses. The loader holds each case to exactly one way. */
 function arrive(row: ClientFailureCase): ScanFailure {
-  const ways = [row.refused !== undefined, row.timedOutMs !== undefined, row.unreachable === true, row.thrown !== undefined].filter(Boolean);
-  if (ways.length !== 1) throw new Error(`${row.name} names ${ways.length} ways the failure arrives; name exactly one`);
   if (row.refused) return refusedScanFailure(row.refused.body);
   if (row.timedOutMs !== undefined) return timedOutScanFailure(row.timedOutMs);
   if (row.unreachable) return unreachableScanFailure();

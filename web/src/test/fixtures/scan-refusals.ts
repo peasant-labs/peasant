@@ -108,9 +108,11 @@ export const serverRefusals = (() => {
   });
 })();
 
-/** One client case, field by field: each way the failure arrives is optional, and the rest are required. */
+/** One client case, field by field: it names exactly one way the failure arrives, and the rest are required. */
 function parseClientCase(row: Record<string, unknown>, path: string): ClientFailureCase {
   const at = `${path} ${String(row.name)}`;
+  const ways = (['refused', 'timedOutMs', 'unreachable', 'thrown'] as const).filter((way) => row[way] !== undefined);
+  if (ways.length !== 1) throw new Error(`${at} names ${ways.length} ways the failure arrives (${ways.join(', ')}); name exactly one of refused, timedOutMs, unreachable, thrown`);
   let refused: ClientFailureCase['refused'];
   if (row.refused !== undefined) {
     const answer = requireRecord(row.refused, `${at} refused`);

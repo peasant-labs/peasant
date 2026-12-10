@@ -3,14 +3,17 @@
 #
 # ScanFailureCode holds the schema's sync redactions error codes, in the
 # schema's order, then clientMembers: the members only the browser names, by
-# wire value, in order. The server's codes are never listed here, so a code
-# the schema gains needs no edit to this file. The server's refusals and their
-# lines live in internal/api/testdata/sync_redactions_refusals.yaml. The web
-# reads both fixtures through one strict loader,
-# web/src/test/fixtures/scan-refusals.ts. The cases below are what the browser
-# meets on its own, and refusals the server's fixture does not raise.
+# wire value, in order. The server's codes are never listed as members, so a
+# code the schema gains needs no edit to the member list. notRetryable names
+# server codes too, so a new code needs an edit there only when no re-scan can
+# change its answer. The server's refusals and their lines live in
+# internal/api/testdata/sync_redactions_refusals.yaml. The web reads both
+# fixtures through one strict loader, web/src/test/fixtures/scan-refusals.ts.
+# The cases below are what the browser meets on its own, and refusals the
+# server's fixture does not raise.
 #
-# Each case names exactly one way the failure arrives:
+# Each case names exactly one way the failure arrives (the loader refuses a
+# case that names none or more than one):
 #   refused     the server answered with this body
 #   timedOutMs  the browser stopped waiting after this many milliseconds
 #   unreachable the request never got an answer

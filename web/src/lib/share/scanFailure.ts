@@ -98,7 +98,7 @@ export const ScanFailureCode = Object.freeze({
 
 export type ScanFailureCode = (typeof ScanFailureCode)[keyof typeof ScanFailureCode];
 
-/** Every member, in the order the fixture lists them. */
+/** Every member: the schema's codes in the schema's order, then the members only the browser names, in the fixture's clientMembers order. */
 export const ALL_SCAN_FAILURE_CODES = Object.freeze([
   ScanFailureCode.SessionNotFound,
   ScanFailureCode.TooLargeToPublish,
