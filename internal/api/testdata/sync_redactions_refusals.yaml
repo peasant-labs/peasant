@@ -23,10 +23,11 @@
 # publication path does.
 #
 # The web reads the answered cases through one strict loader,
-# web/src/test/fixtures/scan-refusals.ts, which parses an envelope of each
+# web/src/test/fixtures/scan-refusals.ts, which builds an envelope of each
 # case's code and its message (or, where only a fragment is pinned, a message
-# that carries it) as a refused scan, and checks the line and lineSaysAll:
-# web/src/lib/share/scanFailure.test.ts directly, the mounted publish popup
+# that carries it). Each reader parses that envelope as a refused scan and
+# checks the line and lineSaysAll: web/src/lib/share/scanFailure.test.ts
+# directly, the mounted publish popup
 # (web/src/app/share/publishPopupStates.mounted.test.tsx) through its rendered
 # dialog, and the /share wizard's test through its redact step.
 #
