@@ -88,15 +88,22 @@ interface FetchOptions {
   onSyncList?: () => void;
   /** Replace the grouped list payload (e.g. a changed list revision). */
   syncList?: () => unknown;
+  /** Answer the numbered grouped list read (1 is the first) only once the returned promise settles. */
+  holdSyncList?: (read: number) => Promise<void> | undefined;
 }
 
 function installFetch(options: FetchOptions = {}) {
+  let syncListReads = 0;
   const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const requested = new URL(String(input), 'http://mounted.test');
     switch (requested.pathname) {
-      case '/api/v1/sync/sessions':
+      case '/api/v1/sync/sessions': {
         options.onSyncList?.();
+        syncListReads += 1;
+        const hold = options.holdSyncList?.(syncListReads);
+        if (hold) await hold;
         return response(options.syncList ? options.syncList() : buildGroupedSyncResponse(ownerSpecs(), contextSpecs()));
+      }
       case '/api/v1/web/discovery':
         return response({ items: discoveryItems() });
       case '/api/v1/sync/redactions':
@@ -332,8 +339,17 @@ describe('mounted Share helper-group chooser', () => {
   });
 
   it('fails closed on an expired scope, offers only a list refresh, and refreshes the originating list', async () => {
+    // A refused scope refreshes the originating list at once, and the
+    // refreshed list starts every group over. Hold every refresh, so the
+    // fail-closed state is observed while it is the state on screen.
     let syncListCalls = 0;
-    installFetch({ memberStatus: 409, onSyncList: () => { syncListCalls += 1; } });
+    let releaseRefreshes: () => void = () => {};
+    const refreshesHeld = new Promise<void>((resolve) => { releaseRefreshes = resolve; });
+    installFetch({
+      memberStatus: 409,
+      onSyncList: () => { syncListCalls += 1; },
+      holdSyncList: (read) => (read > 1 ? refreshesHeld : undefined),
+    });
     const user = userEvent.setup();
     render(<PublishProvider><ShareWizardClient /></PublishProvider>);
 
@@ -341,10 +357,19 @@ describe('mounted Share helper-group chooser', () => {
 
     // The refused scope hides members and offers ONLY a refresh of the
     // originating list; it never loads a broader set.
-    const refresh = await screen.findByRole('button', { name: /refresh list/i });
-    await waitFor(() => expect(document.querySelector('[data-thread-id="eligible-member"]')).toBeNull());
+    const refresh = await within(groupRoot('hg_owner1')).findByRole('button', { name: /refresh list/i });
+    expect(document.querySelector('[data-thread-id="eligible-member"]')).toBeNull();
+    await waitFor(() => expect(syncListCalls).toBe(2));
+    // The offered refresh reads the originating list again by itself.
     await user.click(refresh);
-    await waitFor(() => expect(syncListCalls).toBeGreaterThan(1));
+    await waitFor(() => expect(syncListCalls).toBe(3));
+
+    // The refreshed list starts the group over: closed, with no refusal and no members.
+    releaseRefreshes();
+    await waitFor(() => expect(refresh).not.toBeInTheDocument());
+    expect(collapsedGroupToggle('hg_owner1')).toBeInTheDocument();
+    expect(document.querySelector('[data-thread-id="eligible-member"]')).toBeNull();
+    expect(syncListCalls).toBe(3);
   });
 
   it('refreshes a list whose scopes did not change, fetches the members again, and pushes a re-selected member', async () => {
