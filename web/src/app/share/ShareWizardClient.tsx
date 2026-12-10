@@ -152,12 +152,36 @@ async function fetchSessionSummaries(requestUrl: string, failure: string): Promi
   return payload.sessions ?? [];
 }
 
+/**
+ * How many times the chooser restarts its page loop when the library changes
+ * between two page reads. A change while ingest is writing is expected; one
+ * that outlasts this many restarts is reported instead of read forever.
+ */
+export const GROUPED_SYNC_RESTART_LIMIT = 3;
+
 async function fetchGroupedSyncSessions(): Promise<LocalSessionListPayload> {
   // The grouped sync list answers one page at a time. The chooser must offer
   // every publishable session, so it follows the grouped pager to the last
   // page and unions the pages rather than silently dropping later units. It
-  // reads the largest page the contract offers: the server assembles the whole
-  // grouped set for every page it answers, so fewer pages cost less.
+  // reads the largest page the contract offers, so a library takes the fewest
+  // round trips.
+  //
+  // Every page carries the store revision read before its rows. A page whose
+  // revision differs from page 1's was cut from a different library: its rows
+  // can have shifted, so the union could skip a session or offer one twice.
+  // The chooser then reads again from page 1, up to the restart limit.
+  for (let restarts = 0; restarts <= GROUPED_SYNC_RESTART_LIMIT; restarts++) {
+    const read = await readGroupedSyncPages();
+    if (read) return read;
+  }
+  throw new Error(`Session discovery stopped while loading the Share chooser because the session library changed while its pages were read, ${GROUPED_SYNC_RESTART_LIMIT + 1} times in a row. No chooser was rendered, because pages read across a change can skip or repeat a session. Wait for Peasant to finish ingesting, then retry.`);
+}
+
+/**
+ * Read every grouped sync page once. Returns the union, or null when a page
+ * was cut from a different store revision than page 1, so the caller restarts.
+ */
+async function readGroupedSyncPages(): Promise<LocalSessionListPayload | null> {
   const first = await fetchGroupedSyncPage(1);
   const items = [...first.items];
   const seenPages = new Set<number>([first.page]);
@@ -166,6 +190,7 @@ async function fetchGroupedSyncSessions(): Promise<LocalSessionListPayload> {
   while (next.length > 0) {
     const requested = page + 1;
     const following = await fetchGroupedSyncPage(requested);
+    if (following.revision !== first.revision) return null;
     if (following.items.length === 0) break;
     if (seenPages.has(following.page)) {
       throw new Error('Session discovery stopped while loading the Share chooser because the grouped sync pager repeated a page. No chooser was rendered, because a looping page cannot prove every publishable session was offered. Confirm the server pager and retry.');

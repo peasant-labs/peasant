@@ -33,10 +33,13 @@ export function decodeDiscovery(payload: unknown): DiscoveryBySessionId {
   return decoded;
 }
 
+/** The local route the web reads session discovery metadata from. */
+export const DISCOVERY_PATH = '/api/v1/web/discovery';
+
 export async function fetchDiscovery(): Promise<DiscoveryBySessionId> {
-  const response = await fetch(`${getApiBaseUrl()}/api/v1/web/discovery`);
+  const response = await fetch(`${getApiBaseUrl()}${DISCOVERY_PATH}`);
   if (!response.ok) {
-    throw new Error(`Could not load GET /api/v1/web/discovery because the server returned HTTP ${response.status}. No discovery metadata can be used safely. Retry the command palette; if this repeats, restart Peasant.`);
+    throw new Error(`Could not load GET ${DISCOVERY_PATH} because the server returned HTTP ${response.status}. No discovery metadata can be used safely. Retry the command palette; if this repeats, restart Peasant.`);
   }
   return decodeDiscovery(await response.json());
 }
@@ -48,6 +51,6 @@ export function requireDiscoveryItem(discovery: DiscoveryBySessionId, sessionId:
 }
 
 function fail(reason: string): never {
-  throw new Error(`Could not decode GET /api/v1/web/discovery because ${reason}. No discovery metadata can be used safely. Refresh the page; if this repeats, update or restart Peasant.`);
+  throw new Error(`Could not decode GET ${DISCOVERY_PATH} because ${reason}. No discovery metadata can be used safely. Refresh the page; if this repeats, update or restart Peasant.`);
 }
 import { getApiBaseUrl } from './base';

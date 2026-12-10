@@ -83,6 +83,11 @@ const projectNodeKey = (projectKey: string) => `p:${projectKey}`;
 const locationNodeKey = (projectKey: string, locationId: string) => `l:${projectKey}:${locationId}`;
 const branchNodeKey = (projectKey: string, locationId: string, branch: string) => `b:${projectKey}:${locationId}:${branch}`;
 
+/** The accessible name of a session's checkbox on the share chooser. */
+export function sessionCheckboxLabel(sessionId: string): string {
+  return `select session ${sessionId}`;
+}
+
 const SessionRow = memo(function SessionRow({ session, checked, disabled, setRowElement, onToggle }: {
   session: ShareHierarchySession;
   checked: boolean;
@@ -92,7 +97,7 @@ const SessionRow = memo(function SessionRow({ session, checked, disabled, setRow
 }) {
   const rowRef = useCallback((element: HTMLDivElement | null) => setRowElement(`s:${session.id}`, element), [session.id, setRowElement]);
   return <div ref={rowRef} className="flex items-center gap-3 px-4 py-3">
-    <Checkbox checked={checked} disabled={disabled} onChange={(nextChecked) => onToggle(session.id, nextChecked)} aria-label={`select session ${session.id}`} />
+    <Checkbox checked={checked} disabled={disabled} onChange={(nextChecked) => onToggle(session.id, nextChecked)} aria-label={sessionCheckboxLabel(session.id)} />
     <div className="min-w-0"><div {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(session.preview?.trim()))}>{sessionPreviewTitle(session.preview, session.id)}</div><div className="font-mono text-xs text-ink-3 tabular-nums">{sessionMeta(session)} · {session.totalTokens.toLocaleString()} tokens</div></div>
   </div>;
 });
