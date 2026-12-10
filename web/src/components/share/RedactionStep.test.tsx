@@ -130,6 +130,15 @@ describe('RedactionStep → RedactionReview', () => {
       if (entry.error) {
         expect(await screen.findByRole('alert')).toHaveTextContent(entry.error);
         if (adapter) expect(screen.getByRole('alert')).toHaveTextContent(String(adapterFailure?.line));
+        // The count beside the failure is of sessions whose findings the
+        // review can read. When the review itself failed it read none, so no
+        // count stands beside "the scan failed"; any other failure counts the
+        // sessions it did get.
+        const count = screen.queryByText(REDACTION_STEP_FAILURE_EXPECTATIONS.countLine);
+        if (adapter) {
+          expect(count).toBeNull();
+          expect(screen.queryByRole('progressbar')).toBeNull();
+        } else expect(count).toHaveTextContent(REDACTION_STEP_FAILURE_EXPECTATIONS.allFailure.progressText);
         expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
         actions!.primary!.onClick();
         expect(onNext).not.toHaveBeenCalled();

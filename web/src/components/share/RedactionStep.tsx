@@ -136,6 +136,11 @@ export function RedactionStep({
     </details>
   ) : null;
   const canRescan = failure == null || failure.code.retryable;
+  // The count says how many sessions came back with findings this review can
+  // read. When the review could not read what the scans returned, no session
+  // did, and a count of finished requests would contradict the failure above
+  // it, so none is shown.
+  const countKnown = adaptation.failure === null;
 
   const isScanning = phase === 'scanning';
   const isReady = phase === 'ready';
@@ -200,24 +205,26 @@ export function RedactionStep({
               {failureDetails}
             </div>
           </div>
-          <div>
-            <p className="text-xs text-ink-3 tabular-nums">
-              {scannedCount} / {sessionCount} sessions scanned successfully
-            </p>
-            <div
-              className="mt-2 h-1.5 bg-surface-hover overflow-hidden"
-              role="progressbar"
-              aria-valuenow={scannedCount}
-              aria-valuemin={0}
-              aria-valuemax={sessionCount}
-              aria-label={`scanned ${scannedCount} of ${sessionCount}`}
-            >
+          {countKnown ? (
+            <div>
+              <p className="text-xs text-ink-3 tabular-nums">
+                {scannedCount} / {sessionCount} sessions scanned successfully
+              </p>
               <div
-                className="h-full bg-rule-strong"
-                style={{ width: `${scanProgress * 100}%` }}
-              />
+                className="mt-2 h-1.5 bg-surface-hover overflow-hidden"
+                role="progressbar"
+                aria-valuenow={scannedCount}
+                aria-valuemin={0}
+                aria-valuemax={sessionCount}
+                aria-label={`scanned ${scannedCount} of ${sessionCount}`}
+              >
+                <div
+                  className="h-full bg-rule-strong"
+                  style={{ width: `${scanProgress * 100}%` }}
+                />
+              </div>
             </div>
-          </div>
+          ) : null}
           <p className="text-sm text-ink-2">
             sharing status is unknown until every selected session is scanned successfully.
           </p>

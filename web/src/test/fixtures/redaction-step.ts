@@ -69,6 +69,8 @@ export const REDACTION_STEP_FAILURE_EXPECTATIONS = {
     progressText: '0 / 1 sessions scanned successfully',
     incompleteTitle: 'redaction scan incomplete',
   },
+  // The failure box's count row, whatever its numbers.
+  countLine: /^\d+ \/ \d+ sessions scanned successfully$/,
   mixed: {
     scannedLabel: 'scanned 1 of 2',
     progressText: '1 / 2',

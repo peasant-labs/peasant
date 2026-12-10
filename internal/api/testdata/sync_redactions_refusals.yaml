@@ -6,37 +6,45 @@
 # the status, code and message the handler writes. A missing session is the
 # real publication read of a store that does not hold it; the not-ready refusals come
 # from the publication policy itself; the stored-evidence refusals are the
-# typed errors the store raises; the size refusal is its typed cause with the
-# sizes a real over-cap session carries, which no test session reaches (the
-# handler test raises the real one, wrapped as push raises it).
-# The web tests read the answered cases too. Each parses an envelope of the
-# case's code and its message (or, where only a fragment is pinned, a message
-# that carries it) as a refused scan, and checks the line, and whether that
-# line already says the whole reason (lineSaysAll), so no details wait behind
-# it: web/src/lib/share/scanFailure.test.ts directly, and the /share wizard's
-# test through its redact step.
+# typed errors the store raises; the size refusal is the one push raises, with
+# the sizes a real over-cap session carries, which no test session reaches
+# (the handler test also reaches the real one through a smaller cap).
 #
-# codes is the exact set of refusal codes: the schema's SyncRedactionsErrorCode
-# set in the schema's order, then scan_canceled, this server's own log-only
-# code. Every case's code is in it, and every code in it is reached by a case.
-# Each case's status is the one the schema declares for its code (499 for
-# scan_canceled), and the Go test holds them equal. unanswered names the one
-# code no client reads (the client left); the rest are exactly the server
-# members the web parses. A message is pinned exactly where this server words
-# it, and by a fragment (messageContains) where the publication path does.
+# The codes are the schema's SyncRedactionsErrorCode set, then scan_canceled,
+# this server's own log-only code. The tests derive that set from
+# schema.AllSyncRedactionsErrorCodes rather than list it here: every code in it
+# is reached by a case, and no case reaches a code outside it. Each case's
+# status is the one the schema declares for its code (499 for scan_canceled).
+# A case with a schema code is answered: a client reads it, so it carries the
+# line the popup shows and whether that line already says the whole reason
+# (lineSaysAll), so no details wait behind it. The scan_canceled case is not:
+# its client left, so it carries no line. A message is pinned exactly where
+# this server words it, and by a fragment (messageContains) where the
+# publication path does.
+#
+# The web reads the answered cases through one strict loader,
+# web/src/test/fixtures/scan-refusals.ts, which parses an envelope of each
+# case's code and its message (or, where only a fragment is pinned, a message
+# that carries it) as a refused scan, and checks the line and lineSaysAll:
+# web/src/lib/share/scanFailure.test.ts directly, the mounted publish popup
+# (web/src/app/share/publishPopupStates.mounted.test.tsx) through its rendered
+# dialog, and the /share wizard's test through its redact step.
+#
+# A size case also pins plan: how the push plan's detail names the same sizes
+# (cmd/peasant/cmd_push_plan_too_large_test.go), so the popup and the plan
+# round a size just over the cap the same way, up.
 #
 # neverInALine is what no line the popup shows may carry, whoever words it:
 # the transport (the status wrapper and the JSON envelope), a web address, the
 # online service's name, the old "publish is off" wording, and the engine's
 # own size wording. The Go test holds this fixture's lines to it; the web tests
 # hold their lines and the mounted popup to it.
-codes: [session_not_found, too_large_to_publish, session_needs_reindex, no_model_reply, scan_failed, scan_canceled]
-unanswered: [scan_canceled]
 neverInALine: ['redaction scan failed (', '{', '}', 'http://', 'https://', 'village', 'peasant online', 'publish is off', 'materializes']
 requiredNames:
   - unknown-session
   - entries-over-the-cap
   - just-over-the-cap
+  - just-over-a-cap-between-tenths
   - unverified-capture
   - latest-attempt-kept
   - missing-model-evidence
@@ -63,14 +71,27 @@ cases:
     message: 'this session is too big to publish: 80.1 MiB, and the limit is 64 MiB. nothing left this computer.'
     line: 'this session is too big to publish: 80.1 MiB, and the limit is 64 MiB. nothing left this computer.'
     lineSaysAll: true
+    plan: (80.1 MiB > 64 MiB cap)
   - name: just-over-the-cap
-    # One byte over rounds to the limit, so the size is rounded up instead.
+    # One byte over rounds to the limit, so the size is rounded up instead, in
+    # the popup's line and in the push plan alike.
     tooLarge: { documentBytes: 67108865, capBytes: 67108864 }
     status: 422
     code: too_large_to_publish
     message: 'this session is too big to publish: 64.1 MiB, and the limit is 64 MiB. nothing left this computer.'
     line: 'this session is too big to publish: 64.1 MiB, and the limit is 64 MiB. nothing left this computer.'
     lineSaysAll: true
+    plan: (64.1 MiB > 64 MiB cap)
+  - name: just-over-a-cap-between-tenths
+    # A cap that is not a whole tenth of a MiB: the size rounded either way
+    # still reads as the limit, so it reads one tenth above it.
+    tooLarge: { documentBytes: 68115334, capBytes: 68115333 }
+    status: 422
+    code: too_large_to_publish
+    message: 'this session is too big to publish: 65.1 MiB, and the limit is 65 MiB. nothing left this computer.'
+    line: 'this session is too big to publish: 65.1 MiB, and the limit is 65 MiB. nothing left this computer.'
+    lineSaysAll: true
+    plan: (65.1 MiB > 65 MiB cap)
   - name: unverified-capture
     notReady: unverified-capture
     status: 422

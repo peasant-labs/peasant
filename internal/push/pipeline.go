@@ -1028,7 +1028,8 @@ func (p *Pipeline) pushSession(
 		err = ValidatePublicationInput(input)
 	}
 	if reason, _ := NotReadyReasonOf(err); reason == NotReadyNoModelReply {
-		// No ingest can clear it, so the refusal names no ingest to retry.
+		// Re-indexing alone cannot clear it; a later model reply in the session
+		// can. So the refusal names no ingest to retry.
 		err = fmt.Errorf("%w; after run-level capability negotiation and before redaction, content construction, or upload; the ordinary local run audit still records this failed session", err)
 	} else if err != nil {
 		err = fmt.Errorf("%w; after run-level capability negotiation and before redaction, content construction, or upload; the ordinary local run audit still records this failed session; retry normal ingest in this command context: %s", err, p.ingestCommand("--session "+shellQuote(sess.SessionID)))

@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
-	"strconv"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
@@ -77,7 +75,7 @@ func scanRefusalFor(ctx context.Context, err error) scanRefusal {
 	// the line never depends on how the refusal was wrapped.
 	var tooLarge *push.TooLargeToPublishError
 	if errors.As(err, &tooLarge) {
-		return refusedScan(schema.SyncRedactionsErrorTooLargeToPublish, tooLargeToPublishLine(tooLarge.DocumentBytes, tooLarge.CapBytes))
+		return refusedScan(schema.SyncRedactionsErrorTooLargeToPublish, tooLargeToPublishLine(tooLarge))
 	}
 	if reason, ok := push.NotReadyReasonOf(err); ok {
 		// Keyed on the reason, as the push plan keys its verdicts
@@ -111,27 +109,10 @@ func scanRefusalFor(ctx context.Context, err error) scanRefusal {
 }
 
 // tooLargeToPublishLine is the popup's line for a session over the publication
-// redaction cap: its size and the limit, in MiB, and that nothing was sent.
-// Only this server knows both numbers, so it words the line.
-func tooLargeToPublishLine(documentBytes, capBytes int) string {
-	return fmt.Sprintf("this session is too big to publish: %s, and the limit is %s. nothing left this computer.", sizeOverCapMiB(documentBytes, capBytes), mebibytes(capBytes, math.Round))
-}
-
-// sizeOverCapMiB renders a size that is over its cap. It is rounded to one
-// decimal like every other size, but rounded up when rounding would print it
-// at or under the cap, so a session just over the limit never reads as equal
-// to it.
-func sizeOverCapMiB(sizeBytes, capBytes int) string {
-	rounded := mebibytes(sizeBytes, math.Round)
-	if sizeBytes > capBytes && rounded == mebibytes(capBytes, math.Round) {
-		return mebibytes(sizeBytes, math.Ceil)
-	}
-	return rounded
-}
-
-// mebibytes renders a byte count in MiB with at most one decimal, rounding the
-// tenths with round, and without a trailing ".0": 64 MiB, 80.1 MiB.
-func mebibytes(n int, round func(float64) float64) string {
-	tenths := round(float64(n) * 10 / (1 << 20))
-	return strconv.FormatFloat(tenths/10, 'f', -1, 64) + " MiB"
+// redaction cap: its size and the limit, in the refusal's own rendering, and
+// that nothing was sent. Only this server knows both numbers, so it words the
+// line.
+func tooLargeToPublishLine(tooLarge *push.TooLargeToPublishError) string {
+	size, limit := tooLarge.Sizes()
+	return fmt.Sprintf("this session is too big to publish: %s, and the limit is %s. nothing left this computer.", size, limit)
 }

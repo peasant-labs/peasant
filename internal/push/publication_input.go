@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -75,9 +76,10 @@ const (
 	NotReadyTooLargeToPublish NotReadyReason = "too_large_to_publish"
 )
 
-// tooLargeToPublish is the refusal of a publication document over its redaction
-// input cap, raised before the document is decoded.
-func tooLargeToPublish(what string, documentBytes, capBytes int) error {
+// TooLargeToPublish is the refusal of a publication document over its
+// redaction input cap, raised before the document is decoded: a not-ready
+// refusal whose cause is a TooLargeToPublishError.
+func TooLargeToPublish(what string, documentBytes, capBytes int) error {
 	return &NotReadyError{Reason: NotReadyTooLargeToPublish, err: &TooLargeToPublishError{What: what, DocumentBytes: documentBytes, CapBytes: capBytes}}
 }
 
@@ -95,15 +97,41 @@ type TooLargeToPublishError struct {
 }
 
 func (e *TooLargeToPublishError) Error() string {
+	size, limit := e.Sizes()
 	return fmt.Sprintf(
 		"the %s document is too large to publish (%s > %s cap): the document is %d bytes and publication redaction materializes at most %d; "+
 			"nothing uploaded and nothing local changed; re-indexing cannot shrink it, so leave the session out of the push",
-		e.What, formatMiB(e.DocumentBytes), formatMiB(e.CapBytes), e.DocumentBytes, e.CapBytes)
+		e.What, size, limit, e.DocumentBytes, e.CapBytes)
 }
 
-// formatMiB renders a byte count in MiB with one decimal place.
-func formatMiB(n int) string {
-	return strconv.FormatFloat(float64(n)/(1<<20), 'f', 1, 64) + " MiB"
+// Sizes renders the document's size and the cap in MiB. It is the one
+// rendering of this refusal's sizes: the push plan prints them through Error,
+// and the publish popup's line (internal/api) names them too. Each is rounded
+// to one decimal, without a trailing ".0": 64 MiB, 80.1 MiB. A size over the
+// cap that would then read as no more than the cap reads one tenth above it
+// instead, so an over-cap document never reads as equal to its limit, even
+// for a cap that is not a whole tenth of a MiB.
+//
+// The unit is fixed at MiB, unlike defaults.HumanByteSize, which picks one:
+// the round-up compares the two sizes as printed, so both must be in the same
+// unit, and the cap is MiB-sized wherever push enforces it.
+func (e *TooLargeToPublishError) Sizes() (size, limit string) {
+	limitTenths := tenthsOfMiB(e.CapBytes)
+	sizeTenths := tenthsOfMiB(e.DocumentBytes)
+	if e.DocumentBytes > e.CapBytes && sizeTenths <= limitTenths {
+		sizeTenths = limitTenths + 1
+	}
+	return mebibytes(sizeTenths), mebibytes(limitTenths)
+}
+
+// tenthsOfMiB is a byte count in tenths of a MiB, rounded to the nearest.
+func tenthsOfMiB(n int) float64 {
+	return math.Round(float64(n) * 10 / (1 << 20))
+}
+
+// mebibytes renders a count of tenths of a MiB with at most one decimal.
+func mebibytes(tenths float64) string {
+	return strconv.FormatFloat(tenths/10, 'f', -1, 64) + " MiB"
 }
 
 // NotReadyError is the refusal ValidatePublicationInput returns. It carries

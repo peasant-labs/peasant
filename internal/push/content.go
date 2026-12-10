@@ -462,7 +462,7 @@ func restoreObservedModelExtra(extra *string, value string) (*string, error) {
 // failure.
 func redactJSONDocumentWithInputCap(redactor redact.JSONRedactor, document []byte, what string, maxDocumentBytes int) ([]byte, error) {
 	if len(document) > maxDocumentBytes {
-		return nil, tooLargeToPublish(what, len(document), maxDocumentBytes)
+		return nil, TooLargeToPublish(what, len(document), maxDocumentBytes)
 	}
 	if err := schema.ScanRawJSONDocument(document, schema.RawJSONPathPolicy{MaxDocumentBytes: maxDocumentBytes, MaxDocumentDepth: 64}); err != nil {
 		return nil, err
