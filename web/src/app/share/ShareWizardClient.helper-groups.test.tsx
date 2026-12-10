@@ -133,6 +133,14 @@ function installFetch(options: FetchOptions = {}) {
   return fetchMock;
 }
 
+/** Every member page the chooser asked for, as path and query, in order. */
+function memberReads(fetchMock: ReturnType<typeof installFetch>): string[] {
+  return fetchMock.mock.calls
+    .map(([input]) => new URL(String(input), 'http://mounted.test'))
+    .filter((url) => url.pathname.startsWith('/api/v1/session-groups/'))
+    .map((url) => `${url.pathname}${url.search}`);
+}
+
 /** The rendered member row's checkbox, keyed by its stable transcript id. */
 function memberCheckbox(id: string): HTMLInputElement {
   const row = document.querySelector(`[data-thread-id="${id}"]`);
@@ -200,13 +208,7 @@ describe('mounted Share helper-group chooser', () => {
     // The member request is the manifest's member expansion, which the Go
     // route test sends to the real member route.
     const expectedMembersURL = loadChooserRequests().memberPath('hg_owner1', 'scope-owner1');
-    await waitFor(() => {
-      const memberReads = fetchMock.mock.calls
-        .map(([input]) => new URL(String(input), 'http://mounted.test'))
-        .filter((url) => url.pathname.startsWith('/api/v1/session-groups/'))
-        .map((url) => `${url.pathname}${url.search}`);
-      expect(memberReads).toEqual([expectedMembersURL]);
-    });
+    await waitFor(() => expect(memberReads(fetchMock)).toEqual([expectedMembersURL]));
 
     await waitFor(() => expect(document.querySelector('[data-thread-id="eligible-member"]')).not.toBeNull());
     // The ineligible member is rendered but disabled: held is not contributable.
@@ -345,7 +347,7 @@ describe('mounted Share helper-group chooser', () => {
     let syncListCalls = 0;
     let releaseRefreshes: () => void = () => {};
     const refreshesHeld = new Promise<void>((resolve) => { releaseRefreshes = resolve; });
-    installFetch({
+    const fetchMock = installFetch({
       memberStatus: 409,
       onSyncList: () => { syncListCalls += 1; },
       holdSyncList: (read) => (read > 1 ? refreshesHeld : undefined),
@@ -370,6 +372,9 @@ describe('mounted Share helper-group chooser', () => {
     expect(collapsedGroupToggle('hg_owner1')).toBeInTheDocument();
     expect(document.querySelector('[data-thread-id="eligible-member"]')).toBeNull();
     expect(syncListCalls).toBe(3);
+    // Fail closed: the one member read is the refused scope's, and nothing
+    // broader or repeated follows it.
+    expect(memberReads(fetchMock)).toEqual([loadChooserRequests().memberPath('hg_owner1', 'scope-owner1')]);
   });
 
   it('refreshes a list whose scopes did not change, fetches the members again, and pushes a re-selected member', async () => {

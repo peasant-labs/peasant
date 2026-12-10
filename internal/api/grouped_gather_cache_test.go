@@ -170,3 +170,35 @@ func TestGroupedGatherCacheHoldsAtMostItsCapAndReleasesWhatItDrops(t *testing.T)
 		}
 	}
 }
+
+// TestGroupedGatherCacheReleasesTheSetsItExpires stores three sets under a
+// clock the test moves, moves it past their lifetime, and expects the next
+// lookup to drop them so the garbage collector can free them. The lifetime is
+// long enough that the cache's own drop timer never fires during the test, so
+// the lookup's expiry drop is the only path that releases them.
+//
+// Three stores leave the entries' backing array with spare capacity, which is
+// what an in-place reslice of the live tail would keep the expired sets in.
+func TestGroupedGatherCacheReleasesTheSetsItExpires(t *testing.T) {
+	cache := newGroupedGatherCache(time.Hour, groupedGatherMaxEntries)
+	start := time.Now()
+	var advanced atomic.Int64
+	cache.now = func() time.Time { return start.Add(time.Duration(advanced.Load())) }
+	const stored = 3
+	released := make([]weak.Pointer[GroupedCandidate], stored)
+	for i := range stored {
+		candidates := []GroupedCandidate{{StableID: fmt.Sprintf("agent-expiry-%d", i)}}
+		released[i] = weak.Make(&candidates[0])
+		cache.store(groupedGatherKey{Filters: GroupedFilters{Variant: GroupedRouteSync}, Revision: fmt.Sprint(i)}, candidates)
+	}
+	advanced.Store(int64(2 * time.Hour))
+	if _, hit := cache.lookup(groupedGatherKey{Filters: GroupedFilters{Variant: GroupedRouteSync}, Revision: "0"}); hit {
+		t.Fatal("a lookup two lifetimes after the store hit an expired set")
+	}
+	runtime.GC()
+	for i := range stored {
+		if released[i].Value() != nil {
+			t.Fatalf("set %d expired and was dropped but is still reachable after a garbage collection: the entries' backing array still holds it", i)
+		}
+	}
+}
