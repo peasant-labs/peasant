@@ -1,0 +1,1 @@
+Screenshots for the pull request that fixes peasant-labs/peasant#1340 (the /share wizard's redact step on a failed scan). Captured from the PR branch's real binary with mock data; keep this branch while the pull request is open.
