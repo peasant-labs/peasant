@@ -1072,7 +1072,6 @@ rules:
     internal/api/sync_push_annotation_scope_test.go: 3
     internal/api/sync_push_validation_test.go: 1
     internal/api/sync_redactions_entry_index_test.go: 1
-    internal/api/sync_redactions_validation_test.go: 1
     internal/api/sync_status_selection_test.go: 1
     internal/api/transcript_positions_test.go: 1
     internal/api/transcript_segments_store_test.go: 4

@@ -430,6 +430,7 @@ describe('every scan refusal, in the popup', () => {
       expect(details).not.toBeNull();
       expect(disclosed(details!)).toBe(want.message);
     }
+    // unstring-allow: copy-query-literal — the re-scan label is fairtrade's own and fairtrade exports no member for it
     expect(within(dialog()).queryByRole('button', { name: 're-scan' }) !== null).toBe(want.retryable);
     expect(primaryButton()).toBeDisabled();
   }

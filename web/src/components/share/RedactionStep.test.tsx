@@ -134,7 +134,7 @@ describe('RedactionStep → RedactionReview', () => {
         // review can read. When the review itself failed it read none, so no
         // count stands beside "the scan failed"; any other failure counts the
         // sessions it did get.
-        const count = screen.queryByText(/^\d+ \/ \d+ sessions scanned successfully$/);
+        const count = screen.queryByText(REDACTION_STEP_FAILURE_EXPECTATIONS.countLine);
         if (adapter) {
           expect(count).toBeNull();
           expect(screen.queryByRole('progressbar')).toBeNull();
