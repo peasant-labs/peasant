@@ -1,0 +1,8 @@
+requiredCaseNames:
+  - fixtures-glob-camel-case-file
+  - named-test-fixtures-file
+  - excluded-directory-differs-by-case
+  - suffix-differs-by-case
+  - exact-path-differs-by-case
+  - include-differs-by-case
+  - wildcards-only
