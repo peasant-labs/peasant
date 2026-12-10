@@ -43,14 +43,17 @@ function projectFiles({ include = [], exclude = [] }, files, caseSensitive) {
     .map((path) => path.slice(ROOT.length + 1))
 }
 
-/** One line per file the project selects only when letter case is kept, or only when it is ignored. */
+/**
+ * The files the project selects only when letter case is kept, and only when it is ignored. Both
+ * lists are empty when the project selects the same files on every filesystem.
+ */
 export function caseDependentFiles(project, files) {
   const kept = new Set(projectFiles(project, files, true))
   const ignored = new Set(projectFiles(project, files, false))
-  return [
-    ...[...kept].filter((file) => !ignored.has(file)).map((file) => `${file} is in the lint project only when letter case is kept`),
-    ...[...ignored].filter((file) => !kept.has(file)).map((file) => `${file} is in the lint project only when letter case is ignored`),
-  ]
+  return {
+    keptOnly: [...kept].filter((file) => !ignored.has(file)),
+    ignoredOnly: [...ignored].filter((file) => !kept.has(file)),
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -58,10 +61,24 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const path = fileURLToPath(new URL('tsconfig.eslint.json', web))
   const { config, error } = ts.readConfigFile(path, ts.sys.readFile)
   if (error) throw new Error(`${path}: ${ts.flattenDiagnosticMessageText(error.messageText, '\n')}`)
+  // The guard reads include and exclude from this file itself; a pattern inherited through extends
+  // would go unchecked, so the file must name both.
+  if (!Array.isArray(config.include) || !Array.isArray(config.exclude)) {
+    throw new Error(`${path} names no include or exclude of its own; the lint-project guard reads both from this file, so keep them here`)
+  }
   const files = readdirSync(fileURLToPath(new URL('src/', web)), { recursive: true })
     .filter((file) => EXTENSIONS.some((extension) => file.endsWith(extension)))
     .map((file) => `src/${file.split(sep).join('/')}`)
-  const problems = caseDependentFiles(config, files)
+  // A matcher that selects nothing would report no difference; a TypeScript upgrade that moves
+  // matchFiles' arguments must fail here, not pass with nothing checked.
+  if (projectFiles(config, files, true).length === 0) {
+    throw new Error(`TypeScript's matcher selected no file of ${files.length} under src/ for tsconfig.eslint.json; check ts.matchFiles' arguments in assert-lint-project-case.mjs against this TypeScript version`)
+  }
+  const { keptOnly, ignoredOnly } = caseDependentFiles(config, files)
+  const problems = [
+    ...keptOnly.map((file) => `${file} is in the lint project only when letter case is kept`),
+    ...ignoredOnly.map((file) => `${file} is in the lint project only when letter case is ignored`),
+  ]
   if (problems.length) {
     throw new Error(`tsconfig.eslint.json selects files by letter case, so lint fails on a case-insensitive filesystem; name the files exactly instead:\n  ${problems.join('\n  ')}`)
   }

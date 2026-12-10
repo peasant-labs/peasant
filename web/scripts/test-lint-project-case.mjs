@@ -11,7 +11,7 @@ const names = fixture.cases.map((entry) => entry.name)
 assert.equal(new Set(names).size, names.length, 'duplicate fixture case name')
 assert.deepEqual([...names].sort(), [...manifest.requiredCaseNames].sort(), 'lint project case names')
 for (const entry of fixture.cases) {
-  const problems = caseDependentFiles({ include: entry.include, exclude: entry.exclude }, entry.files)
-  assert.equal(problems.length > 0, entry.caseDependent, `${entry.name}: ${problems.join('; ') || 'no problem reported'}`)
+  const found = caseDependentFiles({ include: entry.include, exclude: entry.exclude }, entry.files)
+  assert.deepEqual(found, { keptOnly: entry.keptOnly, ignoredOnly: entry.ignoredOnly }, entry.name)
 }
 console.log('lint project case fixture cases passed')

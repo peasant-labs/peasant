@@ -1,39 +1,48 @@
 # Each case is one lint project (include and exclude, as in tsconfig.eslint.json) and the
-# source files it is matched against. caseDependent says whether the guard must report it:
-# true when the project selects at least one file differently once letter case is ignored.
+# source files it is matched against. keptOnly lists exactly the files the project selects only
+# when letter case is kept, and ignoredOnly the files it selects only when letter case is ignored.
+# Two empty lists mean the project selects the same files on every filesystem.
 cases:
   - name: fixtures-glob-camel-case-file
     include: [src/**/*.ts]
     exclude: [src/**/*fixtures*.ts]
     files: [src/app/map/commitRowFixtures.ts, src/app/map/test-fixtures.ts, src/app/map/page.ts]
-    caseDependent: true
+    keptOnly: [src/app/map/commitRowFixtures.ts]
+    ignoredOnly: []
   - name: named-test-fixtures-file
     include: [src/**/*.ts]
     exclude: [src/**/test-fixtures.ts]
     files: [src/app/map/commitRowFixtures.ts, src/app/map/test-fixtures.ts, src/app/map/page.ts]
-    caseDependent: false
+    keptOnly: []
+    ignoredOnly: []
   - name: excluded-directory-differs-by-case
     include: [src/**/*.ts]
     exclude: [src/test/**]
     files: [src/Test/settings.ts, src/test/quality.ts]
-    caseDependent: true
+    keptOnly: [src/Test/settings.ts]
+    ignoredOnly: []
   - name: suffix-differs-by-case
     include: [src/**/*.ts]
     exclude: [src/**/*.test.ts]
     files: [src/lib/format.Test.ts, src/lib/format.test.ts]
-    caseDependent: true
+    keptOnly: [src/lib/format.Test.ts]
+    ignoredOnly: []
   - name: exact-path-differs-by-case
     include: [src/**/*.ts]
     exclude: [src/lib/share/mock-data.ts]
     files: [src/lib/share/Mock-Data.ts]
-    caseDependent: true
+    keptOnly: [src/lib/share/Mock-Data.ts]
+    ignoredOnly: []
+  # Ignoring letter case, the matcher reads the two paths as one file and keeps the first it lists.
   - name: include-differs-by-case
     include: [src/**/*.ts]
     exclude: []
     files: [Src/lib/format.ts, src/lib/format.ts]
-    caseDependent: true
+    keptOnly: [src/lib/format.ts]
+    ignoredOnly: [Src/lib/format.ts]
   - name: wildcards-only
     include: [src/**/*.ts, src/**/*.tsx]
     exclude: [src/**/__tests__/**]
     files: [src/components/Button.tsx, src/components/__tests__/Button.tsx, src/lib/Format.ts]
-    caseDependent: false
+    keptOnly: []
+    ignoredOnly: []

@@ -1,55 +1,100 @@
-# Each case is one source file the guard reads. rejected says whether the guard must refuse it:
-# true when the file fades a disabled control with opacity.
+# Each case is one source file the guard reads. reports is exactly what the guard must name in it,
+# in order: each faded disabled state it finds. An empty list means the guard accepts the file.
 cases:
   - name: tailwind-disabled-opacity
     path: Pager.tsx
-    rejected: true
     source: '<button className="border px-3 disabled:opacity-40 disabled:pointer-events-none" disabled={busy}>next</button>'
+    reports: [disabled:opacity-40]
   - name: tailwind-aria-disabled-opacity
     path: Row.tsx
-    rejected: true
     source: '<a className="underline aria-disabled:opacity-50" aria-disabled="true">open</a>'
+    reports: [aria-disabled:opacity-50]
   - name: tailwind-group-disabled-opacity
     path: Field.tsx
-    rejected: true
     source: '<span className="group-disabled:opacity-60">label</span>'
+    reports: [group-disabled:opacity-60]
   - name: tailwind-stacked-variant
     path: Toggle.tsx
-    rejected: true
     source: "const classes = cn('px-2', 'dark:disabled:hover:opacity-60')"
+    reports: [dark:disabled:hover:opacity-60]
   - name: tailwind-important-opacity
     path: Save.tsx
-    rejected: true
     source: '<button className="disabled:!opacity-50">save</button>'
+    reports: [disabled:!opacity-50]
+  - name: tailwind-bracketed-disabled-variants
+    path: Toggle.tsx
+    source: '<button className="aria-[disabled=true]:opacity-30 data-disabled:opacity-20 [&:disabled]:opacity-50 has-[:disabled]:opacity-40 peer-disabled:opacity-10">go</button>'
+    reports:
+      - aria-[disabled=true]:opacity-30
+      - data-disabled:opacity-20
+      - '[&:disabled]:opacity-50'
+      - has-[:disabled]:opacity-40
+      - peer-disabled:opacity-10
+  - name: tailwind-enabled-restores-opacity
+    path: Pager.tsx
+    source: '<button className="opacity-50 enabled:opacity-100" disabled={busy}>next</button>'
+    reports: [enabled:opacity-100]
+  - name: tailwind-enabled-hover-opacity
+    path: Pager.tsx
+    source: '<button className="not-disabled:hover:opacity-80 enabled:focus-visible:opacity-90" disabled={busy}>next</button>'
+    reports: []
+  - name: conditional-class-and-flag
+    path: Pager.tsx
+    source: "<button disabled={busy} className={cn('btn', busy && 'opacity-40')}>next</button>"
+    reports: ["busy switches 'opacity-40'"]
+  - name: ternary-class-on-aria-disabled-flag
+    path: Row.tsx
+    source: "<a aria-disabled={!ready} className={!ready ? 'px-2 opacity-50' : 'px-2'}>open</a>"
+    reports: ["ready switches 'px-2 opacity-50'"]
+  - name: inline-opacity-on-flag
+    path: Pager.tsx
+    source: '<button disabled={busy} style={{ opacity: busy ? 0.5 : 1 }}>next</button>'
+    reports: [busy switches an inline opacity]
+  - name: conditional-glyph-hidden-on-flag
+    path: Row.tsx
+    source: "<button disabled={saving}>{saving ? 'saving' : 'save'}<Check className={saving ? 'opacity-0' : 'opacity-100'} /></button>"
+    reports: []
   - name: fairtrade-button-classes
     path: Pager.tsx
-    rejected: false
     source: '<button className="btn btn-secondary btn-sm" disabled={busy}>next</button>'
+    reports: []
   - name: token-disabled-color
     path: Field.tsx
-    rejected: false
     source: '<input className="text-ink disabled:text-ink-4 disabled:cursor-not-allowed" disabled={saving} />'
+    reports: []
   - name: opacity-beside-disabled-prop
     path: Row.tsx
-    rejected: false
     source: '<button disabled={saving} className="menu-item"><Check className="opacity-0" /></button>'
+    reports: []
   - name: css-disabled-opacity
     path: widget.css
-    rejected: true
     source: ".launcher:disabled {\n  opacity: 0.5;\n  cursor: not-allowed;\n}"
+    reports: ['.launcher:disabled { opacity }']
   - name: css-aria-disabled-opacity
     path: widget.css
-    rejected: true
     source: '.item[aria-disabled="true"] { cursor: default; opacity: .4 }'
+    reports: ['.item[aria-disabled="true"] { opacity }']
   - name: css-disabled-in-media
     path: widget.css
-    rejected: true
     source: '@media (hover: hover) { .launcher:disabled { opacity: .5 } }'
+    reports: ['.launcher:disabled { opacity }']
+  - name: css-disabled-in-layer-selector-list
+    path: widget.css
+    source: '@layer components { .launcher:is(:disabled), .launcher[data-disabled] { opacity: .5 } }'
+    reports: ['.launcher:is(:disabled), .launcher[data-disabled] { opacity }']
+  - name: css-disabled-opacity-filter
+    path: widget.css
+    source: '.launcher:disabled { filter: grayscale(1) opacity(.5) }'
+    reports: ['.launcher:disabled { opacity }']
   - name: css-disabled-color
     path: widget.css
-    rejected: false
     source: '.launcher:disabled { color: var(--ink-4); }'
+    reports: []
   - name: css-enabled-hover-opacity
     path: widget.css
-    rejected: false
     source: '.launcher:not(:disabled):hover { opacity: 1; }'
+    reports: []
+  - name: css-comment-names-disabled
+    path: widget.css
+    source: "/* a disabled launcher keeps fairtrade's look */\n.launcher-tip { opacity: .8 }"
+    reports: []
