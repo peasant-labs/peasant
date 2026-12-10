@@ -809,9 +809,20 @@ jobs:
       - name: CGO=0 build + targeted tests
         run: |
           set -euo pipefail
-          CGO_ENABLED=0 go build ./...
+          export CGO_ENABLED=0
+          go build ./...
+          # Root in the container pool otherwise bypasses the DAC permissions
+          # that the ingest permission fixtures must exercise (TESTING.md "Test
+          # gate"). Drop only those bypass powers for the test command, the
+          # same way the main gate runs make check; non-root runs it directly.
+          drop=()
+          if [ "$(id -u)" -eq 0 ]; then
+            drop=(setpriv --bounding-set=-dac_override,-dac_read_search
+              --inh-caps=-dac_override,-dac_read_search
+              --ambient-caps=-dac_override,-dac_read_search --no-new-privs)
+          fi
           # internal/ingest exceeds Go's 10m default under CGO_ENABLED=0.
-          CGO_ENABLED=0 go test -timeout 25m ./internal/config/ ./internal/ingest/ ./internal/e2e/
+          "${drop[@]}" go test -timeout 25m ./internal/config/ ./internal/ingest/ ./internal/e2e/
 
       # Exercise the actual Go module ZIP semantics and go install @version.
       # A second named fixture omits the driver and must fail installation.
