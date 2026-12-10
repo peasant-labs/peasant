@@ -5,10 +5,11 @@
    silently invalidates every screenshot and computed-style probe. `assertServedBuild` fails first:
    `web/out` must not be older than the newest source, directory, public asset, dependency manifest, lockfile or Next config input (so a build that predates a
    later source change fails even though the markers exist), the route under test must be served
-   referencing exactly the chunks of the exported page that answers it, every one of those chunks
-   must be served byte for byte as `web/out` holds it, they must carry every marker the caller names
-   (strings only the change under test brings into the bundle), and, when a binary is given, the
-   binary must not be older than `web/out`. Node-side only.
+   referencing exactly the script chunks and stylesheets of the exported page that answers it, every
+   one of them must be served byte for byte as `web/out` holds it, they must carry every marker the
+   caller names (strings only the change under test brings into the bundle), and, when a binary is
+   given, the binary must not be older than `web/out`. A chunk the page loads later at runtime (a
+   lazy import) is not in its HTML, so it is not proven. Node-side only.
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -29,7 +30,8 @@ const newestFile = (dir) => {
   return newest
 }
 
-const chunksOf = (html) => [...new Set(html.match(/\/_next\/static\/chunks\/[^"']+\.js/g) || [])].sort()
+// The script chunks and stylesheets an exported page's HTML references.
+const chunksOf = (html) => [...new Set(html.match(/\/_next\/static\/(?:chunks\/[^"']+\.js|css\/[^"']+\.css)/g) || [])].sort()
 
 /**
  * The markers the local shell brings into the served bundle: the offline notice's height variable
@@ -49,13 +51,15 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
  * Throws unless the server at `origin` serves this checkout's `web/out` for `route` carrying every
  * marker; returns the evidence for the log. `route` is the path the gate opens and `page` the
  * exported HTML file under `web/out` that the server answers it with: `/` is `index.html`, and a
- * transcript route such as `/projects/<project>/<session>/` is `projects/index.html`. The chunks
- * checked are the ones that page loads, so a marker the route's own chunks carry is found and an
- * asset only that route loads is proven.
+ * transcript route such as `/projects/<project>/<session>/` is `projects/index.html`. A route other
+ * than `/` must name its page. The assets checked are the script chunks and stylesheets that page's
+ * HTML references, so a marker the route's own chunks carry is found and an asset only that route's
+ * HTML references is proven; a chunk loaded later at runtime is not.
  * @param {{ origin: string, markers: readonly string[], bin?: string, webRoot?: string, route?: string, page?: string }} options
  * @returns {Promise<{ route: string, page: string, chunks: string[], markerChunks: Record<string, string[]>, binChecked: boolean }>}
  */
-export async function assertServedBuild({ origin, markers, bin, webRoot = WEB_ROOT, route = '/', page = 'index.html' }) {
+export async function assertServedBuild({ origin, markers, bin, webRoot = WEB_ROOT, route = '/', page = route === '/' ? 'index.html' : undefined }) {
+  if (page === undefined) throw new Error(`assertServedBuild: route ${route} names no page; pass the exported HTML file under web/out that the server answers it with (a transcript route is projects/index.html)`)
   const outIndex = join(webRoot, 'out', page)
   if (!existsSync(outIndex)) throw new Error(`${outIndex} is missing; run make build`)
   const inputs = ['src', 'public', 'package.json', 'pnpm-lock.yaml', ...readdirSync(webRoot).filter((name) => /^next\.config\./.test(name))]
