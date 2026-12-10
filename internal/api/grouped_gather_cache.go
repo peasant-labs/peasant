@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 )
@@ -47,7 +48,9 @@ type groupedGatherEntry struct {
 // groupedGatherCache holds the candidate sets of recent grouped list reads, so
 // the later pages of one read partition the set its first page gathered. The
 // cached slices are shared between requests and are only read: the grouped
-// builders copy candidates into their own slices.
+// builders copy candidates into their own slices. Every path that drops an
+// entry removes it with slices.Delete, which clears the vacated slots, so a
+// dropped set is not kept reachable by the entries' backing array.
 type groupedGatherCache struct {
 	mu  sync.Mutex
 	ttl time.Duration
@@ -83,14 +86,11 @@ func (c *groupedGatherCache) store(key groupedGatherKey, candidates []GroupedCan
 	defer c.mu.Unlock()
 	now := c.now()
 	c.dropExpiredLocked(now)
-	for i, entry := range c.entries {
-		if entry.key == key {
-			c.entries = append(c.entries[:i], c.entries[i+1:]...)
-			break
-		}
+	if i := slices.IndexFunc(c.entries, func(entry groupedGatherEntry) bool { return entry.key == key }); i >= 0 {
+		c.entries = slices.Delete(c.entries, i, i+1)
 	}
 	if c.max > 0 && len(c.entries) >= c.max {
-		c.entries = c.entries[1:]
+		c.entries = slices.Delete(c.entries, 0, len(c.entries)-c.max+1)
 	}
 	c.entries = append(c.entries, groupedGatherEntry{key: key, candidates: candidates, expiresAt: now.Add(c.ttl)})
 	// Drop the set when its lifetime ends even if no grouped read follows, so
@@ -109,43 +109,66 @@ func (c *groupedGatherCache) dropExpiredLocked(now time.Time) {
 	for live < len(c.entries) && !now.Before(c.entries[live].expiresAt) {
 		live++
 	}
-	if live > 0 {
-		c.entries = append([]groupedGatherEntry(nil), c.entries[live:]...)
-	}
+	c.entries = slices.Delete(c.entries, 0, live)
 }
 
 // groupedListCandidates returns the candidate set one grouped list page
 // partitions, and the store revision the page carries.
 //
-// The revision is read BEFORE the gather. A write that lands during the gather
-// then shows as a newer revision on the next page, so a client that compares
-// each page's revision with its first page's restarts; read after the gather,
-// it would label pre-write rows with the post-write revision, and the change
-// would go unseen.
+// Every gather reads the store revision before and after it. A write moves the
+// revision in the same transaction as its rows, so when the two reads agree no
+// write landed during the gather, and the set is the store at that revision.
+// Only such a set is cached, under that revision: a set gathered across a write
+// is never reused, because a later page that read the revision before the write
+// would otherwise reuse rows from after it under the older revision.
 //
-// Page 1 always gathers, and stores the set for the later pages of the same
-// read. A later page reuses that set while the store revision is unchanged
-// and the set is younger than groupedGatherTTL, and gathers afresh otherwise,
-// so a full read at one revision gathers once instead of once per page.
+// A client keeps the pages of one read only while every page carries its first
+// page's revision, so the first page and a later page bound their rows from
+// opposite sides:
+//
+//   - Page 1 always gathers, and carries the revision read BEFORE its gather,
+//     so its revision is never newer than its rows. A write that lands during
+//     the gather shows as a newer revision on every later page, and the client
+//     restarts. Read after the gather, the post-write revision would label
+//     pre-write rows, and the change would go unseen.
+//   - A later page carries a revision its rows are never older than. It reuses
+//     a cached set for the same filters at the revision it reads first, while
+//     the set is younger than groupedGatherTTL, and carries that revision: the
+//     set is the store at it. Otherwise it gathers afresh and carries the
+//     revision read AFTER its gather, so a write that lands during that gather
+//     gives it a newer revision than page 1's.
+//
+// When a later page carries page 1's revision, both bounds meet, and every page
+// shows the store at that one revision. A full read at one revision gathers
+// once instead of once per page.
 func (s *Server) groupedListCandidates(ctx context.Context, filters GroupedFilters, page int) ([]GroupedCandidate, string, error) {
 	source, ok := s.groupedSource(filters.Variant)
 	if !ok {
 		return nil, "", fmt.Errorf("api.Server.groupedListCandidates: route %s: %w", filters.Variant, errGroupedSourceUnregistered)
 	}
-	revision, err := s.groupedPageRevision(ctx)
+	before, err := s.groupedPageRevision(ctx)
 	if err != nil {
 		return nil, "", fmt.Errorf("api.Server.groupedListCandidates: read the store revision before the %s gather: %w", filters.Variant, err)
 	}
-	key := groupedGatherKey{Filters: filters, Revision: revision}
+	key := groupedGatherKey{Filters: filters, Revision: before}
 	if page > 1 {
 		if candidates, hit := s.groupedGathers.lookup(key); hit {
-			return candidates, revision, nil
+			return candidates, before, nil
 		}
 	}
 	candidates, err := source.Gather(ctx, filters)
 	if err != nil {
 		return nil, "", err
 	}
-	s.groupedGathers.store(key, candidates)
-	return candidates, revision, nil
+	after, err := s.groupedPageRevision(ctx)
+	if err != nil {
+		return nil, "", fmt.Errorf("api.Server.groupedListCandidates: read the store revision after the %s gather of page %d: %w", filters.Variant, page, err)
+	}
+	if after == before {
+		s.groupedGathers.store(key, candidates)
+	}
+	if page == 1 {
+		return candidates, before, nil
+	}
+	return candidates, after, nil
 }

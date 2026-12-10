@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -34,19 +35,27 @@ const (
 	groupedRevisionReadMembers  = "members"
 	groupedRevisionWriteRow     = "ordinary"
 	groupedRevisionWriteHelper  = "helper"
+	groupedRevisionBeforeWrite  = "before-write"
+	groupedRevisionAfterWrite   = "after-write"
 )
 
 // pausingGather holds one armed gather after it collects its rows, until the
-// test has written to the store.
+// test has written to the store and calls release. The test's cleanup also
+// releases it, so a case that fails while a gather is held does not leave that
+// request blocked on a server that is shutting down.
 type pausingGather struct {
 	armed    atomic.Bool
 	gathered chan struct{}
 	resume   chan struct{}
+	release  func()
 }
 
 func pauseGroupedGathers(t *testing.T, server *Server, variants ...GroupedRouteVariant) *pausingGather {
 	t.Helper()
-	pause := &pausingGather{gathered: make(chan struct{}), resume: make(chan struct{})}
+	pause := &pausingGather{gathered: make(chan struct{}, 1), resume: make(chan struct{})}
+	var released sync.Once
+	pause.release = func() { released.Do(func() { close(pause.resume) }) }
+	t.Cleanup(pause.release)
 	for _, variant := range variants {
 		source, ok := server.groupedSource(variant)
 		if !ok {
@@ -77,16 +86,20 @@ type groupedRevisionAnswer struct {
 	rows     int
 }
 
-// TestGroupedPageRevisionIsReadBeforeTheGather writes to the store while a
-// grouped read is between its gather and its answer, and expects the answer to
-// carry the revision from before the write.
-func TestGroupedPageRevisionIsReadBeforeTheGather(t *testing.T) {
+// TestGroupedPageRevisionBoundsItsRows writes to the store while a grouped read
+// is between its gather and its answer. A first page must carry the revision
+// from before the write, and a later page that gathered must carry the one the
+// write made. The gather cache must not keep the interrupted set, and must
+// keep the set of the next read, which no write interrupted.
+func TestGroupedPageRevisionBoundsItsRows(t *testing.T) {
 	var fixture struct {
 		RequiredNames []string `yaml:"requiredNames"`
 		Cases         []struct {
-			Name  string `yaml:"name"`
-			Read  string `yaml:"read"`
-			Write string `yaml:"write"`
+			Name    string `yaml:"name"`
+			Read    string `yaml:"read"`
+			Page    int    `yaml:"page"`
+			Write   string `yaml:"write"`
+			Carries string `yaml:"carries"`
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeNamedFixtureYAML(groupedRevisionOrderYAML, &fixture); err != nil {
@@ -121,12 +134,16 @@ func TestGroupedPageRevisionIsReadBeforeTheGather(t *testing.T) {
 			pause := pauseGroupedGathers(t, server, GroupedRouteSessions, GroupedRouteSync)
 
 			var target string
+			if tc.Page < 1 {
+				t.Fatalf("case %s page = %d, want a page of at least 1", tc.Name, tc.Page)
+			}
 			pageOne := url.Values{"view": {groupedViewValue}, "page": {"1"}, "perPage": {fmt.Sprint(int(schema.PageSize25))}}.Encode()
+			pageRead := url.Values{"view": {groupedViewValue}, "page": {fmt.Sprint(tc.Page)}, "perPage": {fmt.Sprint(int(schema.PageSize25))}}.Encode()
 			switch tc.Read {
 			case groupedRevisionReadSync:
-				target = base + route.LocalListSyncSessionsGrouped.Pattern() + "?" + pageOne
+				target = base + route.LocalListSyncSessionsGrouped.Pattern() + "?" + pageRead
 			case groupedRevisionReadSessions:
-				target = base + route.LocalListSessions.Pattern() + "?" + pageOne
+				target = base + route.LocalListSessions.Pattern() + "?" + pageRead
 			case groupedRevisionReadMembers:
 				body, status := helperGroupGET(t, base+route.LocalListSyncSessionsGrouped.Pattern()+"?"+pageOne)
 				if status != http.StatusOK {
@@ -144,7 +161,7 @@ func TestGroupedPageRevisionIsReadBeforeTheGather(t *testing.T) {
 				if err != nil {
 					t.Fatalf("member path: %v", err)
 				}
-				target = base + membersPath + "?" + url.Values{"scope": {group[0].MemberScope}, "page": {"1"}, "perPage": {fmt.Sprint(int(schema.PageSize25))}}.Encode()
+				target = base + membersPath + "?" + url.Values{"scope": {group[0].MemberScope}, "page": {fmt.Sprint(tc.Page)}, "perPage": {fmt.Sprint(int(schema.PageSize25))}}.Encode()
 			default:
 				t.Fatalf("case %s read = %q, want %s, %s or %s", tc.Name, tc.Read, groupedRevisionReadSync, groupedRevisionReadSessions, groupedRevisionReadMembers)
 			}
@@ -169,7 +186,7 @@ func TestGroupedPageRevisionIsReadBeforeTheGather(t *testing.T) {
 			if after == before {
 				t.Fatalf("writing %s did not move the store revision %s", written.ID, before)
 			}
-			pause.resume <- struct{}{}
+			pause.release()
 			first := <-answered
 			second := groupedRevisionGET(target, tc.Read)
 			for _, answer := range []groupedRevisionAnswer{first, second} {
@@ -177,11 +194,37 @@ func TestGroupedPageRevisionIsReadBeforeTheGather(t *testing.T) {
 					t.Fatalf("GET %s status = %d, want 200 (body %s)", target, answer.status, answer.body)
 				}
 			}
-			if first.revision != before {
-				t.Fatalf("the read the write interrupted carries revision %s, want %s from before the write (the write made %s): its rows were gathered before the write", first.revision, before, after)
+			switch tc.Carries {
+			case groupedRevisionBeforeWrite:
+				if first.revision != before {
+					t.Fatalf("page %d, which the write interrupted, carries revision %s, want %s from before the write (the write made %s): a first page's revision must never be newer than its rows", tc.Page, first.revision, before, after)
+				}
+			case groupedRevisionAfterWrite:
+				if first.revision != after {
+					t.Fatalf("page %d, which the write interrupted, carries revision %s, want %s, which the write made (before it, %s): a later page that gathers must carry the revision read after its gather, or a write during that gather leaves it under its first page's revision", tc.Page, first.revision, after, before)
+				}
+			default:
+				t.Fatalf("case %s carries = %q, want %s or %s", tc.Name, tc.Carries, groupedRevisionBeforeWrite, groupedRevisionAfterWrite)
 			}
 			if second.revision != after || second.rows != first.rows+1 {
 				t.Fatalf("the next read carries revision %s with %d rows, want %s with %d: the revision moves with the rows", second.revision, second.rows, after, first.rows+1)
+			}
+			var listed GroupedRouteVariant
+			switch tc.Read {
+			case groupedRevisionReadSync:
+				listed = GroupedRouteSync
+			case groupedRevisionReadSessions:
+				listed = GroupedRouteSessions
+			default:
+				// A member read replays its scope and never uses the gather cache.
+				return
+			}
+			filters := GroupedFilters{Variant: listed}
+			if _, held := server.groupedGathers.lookup(groupedGatherKey{Filters: filters, Revision: before}); held {
+				t.Fatalf("the gather cache holds the set the write interrupted under revision %s: a set gathered across a write is not the store at that revision, and a later page that read %s before the write would reuse rows from after it", before, before)
+			}
+			if _, held := server.groupedGathers.lookup(groupedGatherKey{Filters: filters, Revision: after}); !held {
+				t.Fatalf("the gather cache holds no set for the read at revision %s, which no write interrupted", after)
 			}
 		})
 	}

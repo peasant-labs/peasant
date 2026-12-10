@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/sessionvisibility"
@@ -127,5 +129,44 @@ func TestGroupedGatherCacheDropsAnExpiredSetWithoutAnotherRead(t *testing.T) {
 			t.Fatalf("the cache still holds %d expired sets 5s after a 10ms lifetime ended", held())
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestGroupedGatherCacheHoldsAtMostItsCapAndReleasesWhatItDrops stores more
+// sets than the cache's cap, under a lifetime no step reaches, and expects the
+// oldest sets to be dropped: a lookup for them misses, and the garbage
+// collector can free them. The cap is the memory bound the server promises, so
+// a dropped set still reachable from the entries' backing array would break it
+// without changing any lookup.
+//
+// The cache holds groupedGatherMaxEntries sets, and the test stores two more,
+// because an array that has grown past the cap is what an in-place reslice
+// would keep a dropped set alive in.
+func TestGroupedGatherCacheHoldsAtMostItsCapAndReleasesWhatItDrops(t *testing.T) {
+	cache := newGroupedGatherCache(time.Hour, groupedGatherMaxEntries)
+	stored := groupedGatherMaxEntries + 2
+	keys := make([]groupedGatherKey, stored)
+	released := make([]weak.Pointer[GroupedCandidate], stored)
+	storeOne := func(i int) {
+		candidates := []GroupedCandidate{{StableID: fmt.Sprintf("agent-cap-%d", i)}}
+		keys[i] = groupedGatherKey{Filters: GroupedFilters{Variant: GroupedRouteSync}, Revision: fmt.Sprint(i)}
+		released[i] = weak.Make(&candidates[0])
+		cache.store(keys[i], candidates)
+	}
+	for i := range stored {
+		storeOne(i)
+	}
+	dropped := stored - groupedGatherMaxEntries
+	for i, key := range keys {
+		_, hit := cache.lookup(key)
+		if want := i >= dropped; hit != want {
+			t.Fatalf("after %d stores into a cache of %d, the lookup for set %d hit = %v, want %v: the cache must hold exactly the newest %d sets", stored, groupedGatherMaxEntries, i, hit, want, groupedGatherMaxEntries)
+		}
+	}
+	runtime.GC()
+	for i := range dropped {
+		if released[i].Value() != nil {
+			t.Fatalf("set %d was dropped from the cache but is still reachable after a garbage collection: the entries' backing array still holds it, so the cache holds more than %d sets in memory", i, groupedGatherMaxEntries)
+		}
 	}
 }

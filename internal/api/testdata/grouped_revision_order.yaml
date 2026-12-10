@@ -1,5 +1,9 @@
-# A grouped page carries the store revision read before its rows were
-# gathered.
+# A grouped page's revision bounds its rows. Page 1 carries the store revision
+# read before its rows were gathered, so its revision is never newer than its
+# rows. A later page that gathers carries the revision read after its gather,
+# so its revision is never older than its rows. A client keeps the pages of
+# one read only while they carry one revision, so a write between the two
+# bounds always shows as a mismatch.
 #
 # Each case seeds three ordinary pushable sessions, the first owning one
 # helper thread, on a server whose grouped sessions and sync sources pause
@@ -7,25 +11,55 @@
 # gather, after the rows are collected and before the read answers, the test
 # writes one session (`write: ordinary` adds an ordinary pushable session,
 # `write: helper` adds a second helper to the first session's group), which
-# moves the store revision. The first answer must carry the revision from
-# before the write, and the second answer must carry the newer revision and
-# hold the written row. A page whose revision was read after the gather would
-# carry the newer revision with the older rows, and a client comparing
-# revisions would miss the change.
+# moves the store revision.
 #
-# `read` is the route read: `sync` and `sessions` read page 1 of the grouped
-# list; `members` expands the first session's helper group.
+# `carries` names the revision the first answer must carry:
+#   - `before-write`: the revision from before the write. A page 1 whose
+#     revision was read after the gather would carry the newer revision with
+#     the older rows, and a client comparing revisions would miss the change.
+#   - `after-write`: the revision the write made. A later page whose revision
+#     was read before its gather would carry page 1's revision with rows from
+#     after the write, and the client would keep a page from another state.
+# Either way, the second answer must carry the newer revision and hold the
+# written row. For a list read, the gather cache must then hold no set under
+# the revision from before the write, since that set was gathered across the
+# write, and must hold the second read's set under the newer revision.
+#
+# `read` is the route read: `sync` and `sessions` read the grouped list;
+# `members` expands the first session's helper group. `page` is the page the
+# read asks for. Nothing is cached before the first read, so a later page
+# gathers. The seeded list fits on one page, and the server answers page 2 with
+# the last page's rows, so the case observes the later page's revision without
+# seeding a second page.
 requiredNames:
   - sync-list
   - sessions-list
   - helper-members
+  - sync-later-page
+  - sessions-later-page
 cases:
   - name: sync-list
     read: sync
+    page: 1
     write: ordinary
+    carries: before-write
   - name: sessions-list
     read: sessions
+    page: 1
     write: ordinary
+    carries: before-write
   - name: helper-members
     read: members
+    page: 1
     write: helper
+    carries: before-write
+  - name: sync-later-page
+    read: sync
+    page: 2
+    write: ordinary
+    carries: after-write
+  - name: sessions-later-page
+    read: sessions
+    page: 2
+    write: ordinary
+    carries: after-write
