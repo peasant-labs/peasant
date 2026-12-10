@@ -71,7 +71,7 @@ export function parseServerMessagePreservingReadDetail(raw: string): ServerMessa
   if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
     throw new TypeError('invalid childSessionCount on session_detail frame');
   }
-  return { ...(msg as ServerMessage), data: { ...(msg.data as Record<string, unknown>), childSessionCount: count } } as ServerMessage;
+  return { ...(msg as ServerMessage), data: { ...(msg.data as Record<string, unknown>), childSessionCount: count } };
 }
 
 /** Derive WebSocket URL from the current page origin so any --port value works. */

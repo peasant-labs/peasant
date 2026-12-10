@@ -14,12 +14,11 @@
 import {
   zLocalPublicationsResponse,
   type LocalPublication,
-  type LocalSyncSummary,
 } from '@peasant-labs/schema';
 import { getApiBaseUrl } from './base';
 import { parseDiscoveryError } from './errors';
 
-export type { LocalPublication, LocalSyncSummary };
+export type { LocalPublication };
 
 export const PUBLICATIONS_PATH = '/api/v1/publications';
 

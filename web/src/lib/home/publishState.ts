@@ -10,7 +10,8 @@ import { LocalPublicationState as SchemaLocalPublicationState, LocalSyncPublicat
  *   server recorded turns after its last publish.
  */
 
-import type { LocalPublication, LocalSyncSummary } from '@/lib/api/publications';
+import type { LocalPublication } from '@/lib/api/publications';
+import type { LocalSyncSummary } from '@peasant-labs/schema';
 import { AllLocalSyncPublicationFilters, isLocalSyncPublicationFilter, type LocalSyncPublicationFilter } from '@peasant-labs/schema';
 
 /** The filters over the list, in the order the page shows them. */
