@@ -52,8 +52,12 @@ const SERVER_CASE_FIELDS = [
 const CLIENT_ARRIVALS = ['refused', 'timedOutMs', 'unreachable', 'thrown'] as const satisfies readonly (keyof ClientFailureCase)[];
 const CLIENT_CASE_FIELDS = ['name', ...CLIENT_ARRIVALS, 'code', 'line', 'message', 'lineSaysAll'] as const;
 
-function readFixture(path: string): Record<string, unknown> {
-  return requireRecord(parseStrictYAML(readFileSync(resolve(process.cwd(), path), 'utf8'), path), path);
+function readSource(path: string): string {
+  return readFileSync(resolve(process.cwd(), path), 'utf8');
+}
+
+function readFixture(path: string, source = readSource(path)): Record<string, unknown> {
+  return requireRecord(parseStrictYAML(source, path), path);
 }
 
 function requireString(value: unknown, path: string): string {
@@ -140,9 +144,12 @@ function parseClientCase(row: Record<string, unknown>, path: string): ClientFail
   };
 }
 
-/** The client fixture: the scan failure set's client-only members and the failures the browser meets on its own. */
-export const clientFailures = (() => {
-  const document = readFixture(CLIENT_FAILURES_PATH);
+/** The client fixture's text, for a test that hands the loader an edited copy. */
+export const clientFailuresSource = readSource(CLIENT_FAILURES_PATH);
+
+/** Load the client fixture from its text: the scan failure set's client-only members and the failures the browser meets on its own. */
+export function loadClientFailures(source: string) {
+  const document = readFixture(CLIENT_FAILURES_PATH, source);
   requireExactFields(document, ['clientMembers', 'notRetryable', 'notCodes', 'requiredNames', 'cases'], CLIENT_FAILURES_PATH);
   if (!Array.isArray(document.notCodes)) throw new Error(`${CLIENT_FAILURES_PATH} notCodes must be a list`);
   const cases = requireCases(document, CLIENT_CASE_FIELDS, CLIENT_FAILURES_PATH);
@@ -152,7 +159,10 @@ export const clientFailures = (() => {
     notCodes: Object.freeze([...document.notCodes]),
     cases: Object.freeze(cases.map((row, index) => parseClientCase(row, `${CLIENT_FAILURES_PATH} cases[${index}]`))),
   });
-})();
+}
+
+/** The client fixture. */
+export const clientFailures = loadClientFailures(clientFailuresSource);
 
 /** A re-index that did not finish, and the line the popup shows for it. */
 export interface ReindexFailureCase {
