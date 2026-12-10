@@ -479,17 +479,6 @@ textarea::placeholder {
   border-color: var(--rule);
 }
 
-/* A disabled field reads as unavailable the way fairtrade's disabled buttons do: its text takes the
-   disabled ink, never a fade. Fairtrade has no disabled field state yet; these rules follow the
-   theme rules above so they win at equal specificity. */
-input[type="text"]:disabled,
-input[type="email"]:disabled,
-textarea:disabled,
-select:disabled {
-  color: var(--ink-4);
-  cursor: not-allowed;
-}
-
 /* ============================================
    REACT FLOW — theme overrides
    ============================================ */

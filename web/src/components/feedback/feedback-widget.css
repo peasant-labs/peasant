@@ -9,15 +9,15 @@
 }
 
 /* The launcher is fairtrade's icon button (.btn.btn-secondary.btn-icon), which sizes, borders and
-   colors it and owns its states. This block only lifts it off the page as a floating control. It
-   sits in fairtrade's components layer so fairtrade's button states, the disabled one included,
-   outrank it exactly as they outrank any button variant. */
-@layer components {
-  .fbw-launcher {
-    margin: 0;
-    background: var(--surface-elev);
-    box-shadow: var(--overlay-shadow);
-  }
+   colors it, and whose disabled state it takes whole. Only an enabled launcher is lifted off the page
+   as a floating control, so these rules never compete with fairtrade's disabled one. */
+.fbw-launcher {
+  margin: 0;
+}
+
+.fbw-launcher:not(:disabled) {
+  background: var(--surface-elev);
+  box-shadow: var(--overlay-shadow);
 }
 
 .fbw-launcher .lucide {

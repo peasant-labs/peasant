@@ -432,14 +432,14 @@ function MoreLabelsPopover({
                     disabled={saving}
                     onChange={(e) => setFreeText(e.target.value)}
                     placeholder="e.g. good handoff"
-                    className="w-full border border-rule bg-surface px-2 py-1 text-[length:var(--fs-body)] text-ink placeholder:text-ink-4 focus-mono"
+                    className="peasant-turn-label-field w-full border border-rule bg-surface px-2 py-1 text-[length:var(--fs-body)] text-ink placeholder:text-ink-4 focus-mono"
                   />
                   <button
                     type="submit"
                     disabled={saving || freeText.trim() === ''}
                     className="btn btn-secondary btn-sm self-end"
                   >
-                    {saving && <Loader2 aria-hidden="true" className="size-[var(--ic-sm)] animate-spin motion-reduce:animate-none text-ink-3" />}
+                    {saving && <Loader2 aria-hidden="true" className="size-[var(--ic-sm)] animate-spin motion-reduce:animate-none" />}
                     {saving ? 'saving' : 'save'}
                   </button>
                 </form>
@@ -454,7 +454,7 @@ function MoreLabelsPopover({
                     className="menu-item focus-mono"
                   >
                     <span className="menu-text">{value}</span>
-                    {saving && <Loader2 aria-hidden="true" className="size-[var(--ic-sm)] animate-spin motion-reduce:animate-none text-ink-3" />}
+                    {saving && <Loader2 aria-hidden="true" className="size-[var(--ic-sm)] animate-spin motion-reduce:animate-none" />}
                     {!saving && <Check aria-hidden="true" className="size-[var(--ic-sm)] text-ink-4 opacity-0" />}
                   </button>
                 ))
