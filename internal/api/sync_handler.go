@@ -46,11 +46,13 @@ type syncHandler struct {
 	configHome string
 	dataHome   string
 	stateHome  string
-	// scopeIssuer mints the opaque member scope a rendered sync helper group
-	// carries. The server owns the bounded scope cache; the sync route only
-	// consumes the issuer seam so its members replay the sync predicate.
-	scopeIssuer groupedScopeIssuer
-	home        *homeHandler
+	// groupedReads gathers the grouped sync candidate set through the server's
+	// registered sync source and mints the opaque member scope a rendered sync
+	// helper group carries. The server owns the gather and scope caches; the
+	// sync route only consumes the seam, so its members replay the sync
+	// predicate.
+	groupedReads groupedListReader
+	home         *homeHandler
 	// detectReview allows the scan's detector dependency to be supplied without
 	// changing the offered redaction policy. Nil uses the configured engine.
 	detectReview func(string) []redact.Match

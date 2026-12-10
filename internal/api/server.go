@@ -112,6 +112,9 @@ type Server struct {
 	groupedRevision string
 	// memberScopes is the bounded server-local TTL cache of opaque member scopes.
 	memberScopes *memberScopeCache
+	// groupedGathers holds the candidate sets of recent grouped list reads, so
+	// the later pages of one read at one store revision do not gather again.
+	groupedGathers *groupedGatherCache
 
 	// segments computes and caches transcript segment directories for the
 	// transcript read path. It is nil when the server has no stored-session
@@ -170,6 +173,7 @@ func NewServer(cfg ServerConfig) *Server {
 		hub:             cfg.Hub,
 		groupedVariants: make(map[GroupedRouteVariant]GroupedVariantSource),
 		memberScopes:    newMemberScopeCache(memberScopeTTL, memberScopeMaxEntries),
+		groupedGathers:  newGroupedGatherCache(groupedGatherTTL, groupedGatherMaxEntries),
 		live:            newLiveConfig(cfg.Config),
 		shutdownDone:    make(chan struct{}),
 	}
@@ -268,13 +272,13 @@ func (s *Server) Listen(ctx context.Context) error {
 
 	// Sync/push routes
 	sh := &syncHandler{
-		store:       s.cfg.Store,
-		config:      s.live,
-		scopeIssuer: s,
-		configHome:  s.cfg.ConfigHome,
-		configPath:  s.cfg.ConfigPath,
-		dataHome:    s.cfg.DataHome,
-		stateHome:   s.cfg.StateHome,
+		store:        s.cfg.Store,
+		config:       s.live,
+		groupedReads: s,
+		configHome:   s.cfg.ConfigHome,
+		configPath:   s.cfg.ConfigPath,
+		dataHome:     s.cfg.DataHome,
+		stateHome:    s.cfg.StateHome,
 	}
 	// The import reports its state to every saved setup session that is kept.
 	kickstartFeed := newKickstartImportFeed()

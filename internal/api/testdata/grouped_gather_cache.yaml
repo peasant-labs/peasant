@@ -1,0 +1,54 @@
+# A full grouped list read at one store revision gathers its candidate set
+# once.
+#
+# Each case seeds 60 ordinary pushable sessions in the fixture project and 30
+# in its sibling project, then runs its steps in order against a fresh server
+# that counts the gathers of the grouped sessions and sync sources. A step is
+# exactly one of:
+#   - `path`: a grouped list read. It must answer 200 with `total` top-level
+#     units, and cause `gathers` gathers.
+#   - `write: true`: one new pushable session in the fixture project, which
+#     moves the store revision.
+#   - `advanceSeconds`: moves the gather cache's clock forward.
+#
+# Page 1 always gathers, so a live reload of the first page sees every value
+# the gather reads, including those that change without moving the store
+# revision. A later page reuses page 1's set while the revision is unchanged
+# and the set is younger than its lifetime, and gathers afresh otherwise.
+# `total` shows which set a page partitioned: a page that reused another
+# filter's set would count that filter's units.
+requiredNames:
+  - one-full-read-gathers-once
+  - a-write-between-pages-gathers-again
+  - another-filter-at-the-same-revision-keeps-its-own-set
+  - an-expired-set-gathers-again
+  - page-one-always-gathers
+cases:
+  - name: one-full-read-gathers-once
+    steps:
+      - {path: "/api/v1/sync/sessions?view=grouped&page=1&perPage=25", gathers: 1, total: 90}
+      - {path: "/api/v1/sync/sessions?view=grouped&page=2&perPage=25", gathers: 0, total: 90}
+      - {path: "/api/v1/sync/sessions?view=grouped&page=3&perPage=25", gathers: 0, total: 90}
+      - {path: "/api/v1/sync/sessions?view=grouped&page=4&perPage=25", gathers: 0, total: 90}
+  - name: a-write-between-pages-gathers-again
+    steps:
+      - {path: "/api/v1/sync/sessions?view=grouped&page=1&perPage=25", gathers: 1, total: 90}
+      - {write: true}
+      - {path: "/api/v1/sync/sessions?view=grouped&page=2&perPage=25", gathers: 1, total: 91}
+      - {path: "/api/v1/sync/sessions?view=grouped&page=3&perPage=25", gathers: 0, total: 91}
+  - name: another-filter-at-the-same-revision-keeps-its-own-set
+    steps:
+      - {path: "/api/v1/sessions?view=grouped&page=1&perPage=25", gathers: 1, total: 90}
+      - {path: "/api/v1/sessions?view=grouped&project=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&page=1&perPage=25", gathers: 1, total: 30}
+      - {path: "/api/v1/sessions?view=grouped&page=2&perPage=25", gathers: 0, total: 90}
+      - {path: "/api/v1/sessions?view=grouped&project=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&page=2&perPage=25", gathers: 0, total: 30}
+  - name: an-expired-set-gathers-again
+    steps:
+      - {path: "/api/v1/sync/sessions?view=grouped&page=1&perPage=25", gathers: 1, total: 90}
+      - {advanceSeconds: 31}
+      - {path: "/api/v1/sync/sessions?view=grouped&page=2&perPage=25", gathers: 1, total: 90}
+      - {path: "/api/v1/sync/sessions?view=grouped&page=3&perPage=25", gathers: 0, total: 90}
+  - name: page-one-always-gathers
+    steps:
+      - {path: "/api/v1/sync/sessions?view=grouped&page=1&perPage=25", gathers: 1, total: 90}
+      - {path: "/api/v1/sync/sessions?view=grouped&page=1&perPage=25", gathers: 1, total: 90}

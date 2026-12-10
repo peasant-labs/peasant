@@ -1,0 +1,131 @@
+package api
+
+import (
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/peasant-labs/peasant/internal/config"
+	"github.com/peasant-labs/peasant/internal/sessionvisibility"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
+	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/schema"
+)
+
+// groupedGatherCacheFixture names the gather cache fixture once, for the embed
+// and for every message that points at it.
+const groupedGatherCacheFixture = "testdata/grouped_gather_cache.yaml"
+
+//go:embed testdata/grouped_gather_cache.yaml
+var groupedGatherCacheYAML []byte
+
+type groupedGatherStep struct {
+	Path           string `yaml:"path"`
+	Gathers        int64  `yaml:"gathers"`
+	Total          int    `yaml:"total"`
+	Write          bool   `yaml:"write"`
+	AdvanceSeconds int    `yaml:"advanceSeconds"`
+}
+
+// TestGroupedListReadGathersOncePerRevision runs each fixture case's reads,
+// writes and clock moves against a fresh server and counts the grouped gathers
+// each read causes.
+func TestGroupedListReadGathersOncePerRevision(t *testing.T) {
+	var fixture struct {
+		RequiredNames []string `yaml:"requiredNames"`
+		Cases         []struct {
+			Name  string              `yaml:"name"`
+			Steps []groupedGatherStep `yaml:"steps"`
+		} `yaml:"cases"`
+	}
+	if err := testutil.DecodeNamedFixtureYAML(groupedGatherCacheYAML, &fixture); err != nil {
+		t.Fatalf("decode %s: %v", groupedGatherCacheFixture, err)
+	}
+	for _, tc := range fixture.Cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			db := storetest.Open(t)
+			seeds := make([]helperGroupListingSession, 0, 90)
+			for i := range 90 {
+				seed := helperGroupListingSession{ID: fmt.Sprintf("agent-gather-%04d", i), StartMs: int64(100_000 - i), Purpose: "interaction", Origin: "user", Pushable: true}
+				if i >= 60 {
+					seed.ProjectHash = helperGroupFixtureSiblingProjectHash.String()
+				}
+				seeds = append(seeds, seed)
+			}
+			seedHelperGroupSessions(t, db, seeds)
+			selection := config.SelectionConfig{Mode: config.SelectionModeAll}
+			server := NewServer(ServerConfig{
+				Port:     0,
+				Store:    db,
+				Config:   &config.Config{Selection: selection},
+				Provider: NewStoreDataProvider(db, sessionvisibility.New(selection)),
+			})
+			var advanced atomic.Int64
+			start := time.Now()
+			server.groupedGathers.now = func() time.Time { return start.Add(time.Duration(advanced.Load())) }
+			_, base := serveHelperGroupServer(t, server)
+			var gathers atomic.Int64
+			countGroupedGathers(t, server, &gathers, GroupedRouteSessions, GroupedRouteSync)
+
+			written := 0
+			for i, step := range tc.Steps {
+				kinds := 0
+				for _, set := range []bool{step.Path != "", step.Write, step.AdvanceSeconds > 0} {
+					if set {
+						kinds++
+					}
+				}
+				if kinds != 1 {
+					t.Fatalf("step %d must be exactly one of path, write and advanceSeconds", i)
+				}
+				switch {
+				case step.Write:
+					seedHelperGroupSessions(t, db, []helperGroupListingSession{{ID: fmt.Sprintf("agent-gather-write-%d", written), StartMs: int64(200_000 + written), Purpose: "interaction", Origin: "user", Pushable: true}})
+					written++
+				case step.AdvanceSeconds > 0:
+					advanced.Add(int64(time.Duration(step.AdvanceSeconds) * time.Second))
+				default:
+					gathers.Store(0)
+					body, status := helperGroupGET(t, base+step.Path)
+					if status != http.StatusOK {
+						t.Fatalf("step %d GET %s status = %d, want 200 (body %s)", i, step.Path, status, body)
+					}
+					var payload schema.LocalSessionListPayload
+					if err := json.Unmarshal(body, &payload); err != nil {
+						t.Fatalf("step %d decode %s: %v", i, step.Path, err)
+					}
+					if got := gathers.Load(); got != step.Gathers {
+						t.Fatalf("step %d GET %s gathered %d times, want %d", i, step.Path, got, step.Gathers)
+					}
+					if payload.Total != step.Total {
+						t.Fatalf("step %d GET %s partitioned %d units, want %d: the page read another read's candidate set", i, step.Path, payload.Total, step.Total)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestGroupedGatherCacheDropsAnExpiredSetWithoutAnotherRead stores one set with
+// a short lifetime and expects the cache to release it after the lifetime
+// ends, with no further lookup or store.
+func TestGroupedGatherCacheDropsAnExpiredSetWithoutAnotherRead(t *testing.T) {
+	cache := newGroupedGatherCache(10*time.Millisecond, groupedGatherMaxEntries)
+	cache.store(groupedGatherKey{Filters: GroupedFilters{Variant: GroupedRouteSync}, Revision: "1"}, []GroupedCandidate{{StableID: "agent-a"}})
+	held := func() int {
+		cache.mu.Lock()
+		defer cache.mu.Unlock()
+		return len(cache.entries)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for held() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the cache still holds %d expired sets 5s after a 10ms lifetime ended", held())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

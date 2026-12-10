@@ -1,0 +1,31 @@
+# A grouped page carries the store revision read before its rows were
+# gathered.
+#
+# Each case seeds three ordinary pushable sessions, the first owning one
+# helper thread, on a server whose grouped sessions and sync sources pause
+# after they gather. The case sends its read twice. During the first read's
+# gather, after the rows are collected and before the read answers, the test
+# writes one session (`write: ordinary` adds an ordinary pushable session,
+# `write: helper` adds a second helper to the first session's group), which
+# moves the store revision. The first answer must carry the revision from
+# before the write, and the second answer must carry the newer revision and
+# hold the written row. A page whose revision was read after the gather would
+# carry the newer revision with the older rows, and a client comparing
+# revisions would miss the change.
+#
+# `read` is the route read: `sync` and `sessions` read page 1 of the grouped
+# list; `members` expands the first session's helper group.
+requiredNames:
+  - sync-list
+  - sessions-list
+  - helper-members
+cases:
+  - name: sync-list
+    read: sync
+    write: ordinary
+  - name: sessions-list
+    read: sessions
+    write: ordinary
+  - name: helper-members
+    read: members
+    write: helper
