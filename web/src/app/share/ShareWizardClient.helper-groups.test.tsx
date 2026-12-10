@@ -13,6 +13,7 @@ import {
   type FixtureMember,
 } from './testdata/helper-groups-fixture';
 import { ShareWizardClient } from './ShareWizardClient';
+import { loadChooserRequests } from './testdata/chooser-requests';
 import { PublishProvider } from '@/contexts/PublishContext';
 import * as useMockConfig from '@/hooks/useMockConfig';
 
@@ -184,8 +185,16 @@ describe('mounted Share helper-group chooser', () => {
     expect(within(ownerRegion).getByRole('checkbox', { name: `select session ${fixture.owners[0].id}` })).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: /3 helper threads/ }));
 
-    const expectedMembersURL = `/api/v1/session-groups/hg_owner1/members?scope=scope-owner1`;
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining(expectedMembersURL)));
+    // The member request is the manifest's member expansion, which the Go
+    // route test sends to the real member route.
+    const expectedMembersURL = loadChooserRequests().memberPath('hg_owner1', 'scope-owner1');
+    await waitFor(() => {
+      const memberReads = fetchMock.mock.calls
+        .map(([input]) => new URL(String(input), 'http://mounted.test'))
+        .filter((url) => url.pathname.startsWith('/api/v1/session-groups/'))
+        .map((url) => `${url.pathname}${url.search}`);
+      expect(memberReads).toEqual([expectedMembersURL]);
+    });
 
     await waitFor(() => expect(document.querySelector('[data-thread-id="eligible-member"]')).not.toBeNull());
     // The ineligible member is rendered but disabled: held is not contributable.

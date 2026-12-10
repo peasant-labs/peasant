@@ -8,6 +8,7 @@ import (
 	"os"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/config"
@@ -18,14 +19,21 @@ import (
 )
 
 // shareChooserRequestsManifest lists the grouped sync reads the share chooser
-// sends while it drains a two-page list. The chooser's mounted test asserts it
-// sends exactly these paths, so this test sends the chooser's real requests.
+// sends while it drains a two-page list, and the member read it sends when it
+// expands a helper group. The chooser's mounted tests assert it sends exactly
+// these paths, so this test sends the chooser's real requests.
 const shareChooserRequestsManifest = "../../web/src/app/share/testdata/chooser-sync-requests.yaml"
+
+const (
+	shareChooserListRequest    = "list"
+	shareChooserMembersRequest = "members"
+)
 
 type shareChooserRequests struct {
 	RequiredNames []string `yaml:"requiredNames"`
 	Cases         []struct {
 		Name string `yaml:"name"`
+		Kind string `yaml:"kind"`
 		Path string `yaml:"path"`
 	} `yaml:"cases"`
 }
@@ -35,7 +43,9 @@ type shareChooserRequests struct {
 // sends them, over a store whose pushable set fills every page but the last,
 // which holds one unit. Each request must answer 200 with a valid grouped page
 // for the page it named, and together the pages must offer every pushable
-// session exactly once: the union the chooser renders.
+// session exactly once: the union the chooser renders. The first unit owns one
+// helper thread, and the chooser's member request, filled in with that group's
+// id and scope, must answer 200 with the helper on its first member page.
 func TestShareChooserGroupedSyncRequestsThroughRoute(t *testing.T) {
 	data, err := os.ReadFile(shareChooserRequestsManifest)
 	if err != nil {
@@ -53,7 +63,20 @@ func TestShareChooserGroupedSyncRequestsThroughRoute(t *testing.T) {
 		perPage schema.PageSize
 	}
 	reads := make([]chooserRead, 0, len(manifest.Cases))
-	for i, c := range manifest.Cases {
+	var memberTemplate string
+	for _, c := range manifest.Cases {
+		switch c.Kind {
+		case shareChooserListRequest:
+		case shareChooserMembersRequest:
+			if memberTemplate != "" {
+				t.Fatalf("%s names more than one member expansion", shareChooserRequestsManifest)
+			}
+			memberTemplate = c.Path
+			continue
+		default:
+			t.Fatalf("request %s has kind %q, want %s or %s", c.Name, c.Kind, shareChooserListRequest, shareChooserMembersRequest)
+		}
+		i := len(reads)
 		target, err := url.Parse(c.Path)
 		if err != nil {
 			t.Fatalf("request %s path %q: %v", c.Name, c.Path, err)
@@ -80,6 +103,9 @@ func TestShareChooserGroupedSyncRequestsThroughRoute(t *testing.T) {
 	if len(reads) < 2 {
 		t.Fatalf("%s lists %d requests, want at least two so a later page is read", shareChooserRequestsManifest, len(reads))
 	}
+	if !strings.Contains(memberTemplate, "{groupId}") || !strings.Contains(memberTemplate, "{scope}") {
+		t.Fatalf("%s member expansion %q must carry the {groupId} and {scope} placeholders", shareChooserRequestsManifest, memberTemplate)
+	}
 
 	perPage := int(reads[0].perPage)
 	units := (len(reads)-1)*perPage + 1
@@ -91,6 +117,8 @@ func TestShareChooserGroupedSyncRequestsThroughRoute(t *testing.T) {
 		seeds = append(seeds, helperGroupListingSession{ID: id, StartMs: int64(100000 - i), Purpose: "interaction", Origin: "user", Pushable: true})
 		want = append(want, id)
 	}
+	const helperID = "agent-chooser-helper"
+	seeds = append(seeds, helperGroupListingSession{ID: helperID, StartMs: 100001, Purpose: "helper_review", Origin: "agent", Owner: want[0], OwnerState: "target_known", Pushable: true})
 	seedHelperGroupSessions(t, db, seeds)
 	selection := config.SelectionConfig{Mode: config.SelectionModeAll}
 	base := startHelperGroupServer(t, ServerConfig{
@@ -101,6 +129,7 @@ func TestShareChooserGroupedSyncRequestsThroughRoute(t *testing.T) {
 	})
 
 	offered := make([]string, 0, units)
+	var expanded *schema.HelperGroupSummary
 	for i, read := range reads {
 		body, status := helperGroupGET(t, base+read.path)
 		if status != http.StatusOK {
@@ -132,10 +161,32 @@ func TestShareChooserGroupedSyncRequestsThroughRoute(t *testing.T) {
 				t.Fatalf("%s item %+v is not a sync transcript row", read.name, item)
 			}
 			offered = append(offered, item.Transcript.Session.ID)
+			if i == 0 && expanded == nil && len(item.HelperGroups) > 0 {
+				expanded = &item.HelperGroups[0]
+			}
 		}
 	}
 	sort.Strings(offered)
 	if !reflect.DeepEqual(offered, want) {
 		t.Fatalf("the chooser's pages offered %d sessions %v, want every pushable session once: %v", len(offered), offered, want)
+	}
+
+	if expanded == nil {
+		t.Fatalf("the first page carries no helper group, so the chooser's member request cannot be sent")
+	}
+	memberPath := strings.NewReplacer("{groupId}", url.PathEscape(expanded.GroupID), "{scope}", url.QueryEscape(expanded.MemberScope)).Replace(memberTemplate)
+	body, status := helperGroupGET(t, base+memberPath)
+	if status != http.StatusOK {
+		t.Fatalf("GET %s (the chooser's member expansion) status = %d, want 200 (body %s)", memberPath, status, body)
+	}
+	var members schema.LocalHelperMembersPayload
+	if err := json.Unmarshal(body, &members); err != nil {
+		t.Fatalf("decode the member expansion: %v", err)
+	}
+	if err := members.Validate(); err != nil {
+		t.Fatalf("the member expansion breaks the member page contract: %v", err)
+	}
+	if got := helperGroupMemberIDs(members); members.Page != 1 || !reflect.DeepEqual(got, []string{helperID}) {
+		t.Fatalf("the member expansion answered page %d with members %v, want page 1 with [%s]", members.Page, got, helperID)
 	}
 }
