@@ -233,7 +233,7 @@ func runWebForeground(cmd *cobra.Command, cfgPath string, port int, devMode bool
 	// transcript read must serve those sessions' turns rather than the
 	// analytics store's. They are written into a throwaway store that this
 	// server removes when it stops.
-	closeTranscripts, err := mock.ServeTranscripts(ctx, &serverCfg, mockProvider)
+	closeTranscripts, err := mock.ServeTranscripts(ctx, &serverCfg, mockProvider, dataDir)
 	if err != nil {
 		return fmt.Errorf("mock sessions: %w", err)
 	}

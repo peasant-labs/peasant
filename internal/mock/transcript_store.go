@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/peasant-labs/peasant/internal/api"
 	"github.com/peasant-labs/peasant/internal/defaults"
@@ -26,9 +27,13 @@ var _ api.SegmentReader = (*TranscriptStore)(nil)
 // sessions and their stored entries (storedEntries) and decides nothing about
 // how a transcript is served.
 //
-// It lives in a temporary directory of its own and never opens the analytics
-// store. Close removes the directory; a server killed before it closes the
-// store leaves the directory in the OS temporary directory.
+// It lives in a directory os.MkdirTemp makes under the OS temporary directory,
+// never one derived from HOME or XDG, and never opens the analytics store. It
+// refuses to open when the temporary directory lies inside the real data
+// directory. Close removes the directory, as does a failed open. A server
+// killed before it closes the store (SIGKILL) leaves one directory named
+// peasant-mock-transcripts-* in the OS temporary directory, which the OS
+// cleans up and nothing reads again.
 type TranscriptStore struct {
 	*store.Store
 	root string
@@ -38,14 +43,15 @@ type TranscriptStore struct {
 // of a server whose provider mocks the sessions section, so every transcript
 // read (the v1 segments and the v=2 positioned reads) serves the mock sessions
 // the list and detail reads name rather than the analytics store, which does
-// not hold them. It opens nothing for any other provider. The returned close
-// closes the store and removes its directory, and is never nil.
-func ServeTranscripts(ctx context.Context, cfg *api.ServerConfig, p *Provider) (close func() error, err error) {
+// not hold them. It opens nothing for any other provider. dataDir is the real
+// data directory the analytics store lives in. The returned close closes the
+// store and removes its directory, and is never nil.
+func ServeTranscripts(ctx context.Context, cfg *api.ServerConfig, p *Provider, dataDir string) (close func() error, err error) {
 	progressive, ok := cfg.Provider.(*api.ProgressiveProvider)
 	if !ok || !progressive.Mocked(defaults.MockSections.Sessions) {
 		return func() error { return nil }, nil
 	}
-	transcripts, err := OpenTranscriptStore(ctx, p)
+	transcripts, err := OpenTranscriptStore(ctx, p, dataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -56,8 +62,13 @@ func ServeTranscripts(ctx context.Context, cfg *api.ServerConfig, p *Provider) (
 // OpenTranscriptStore creates the temporary directory, opens a new store in it
 // and writes every mock session the transcript routes can name. A session whose
 // identifier the session ID contract refuses (the generated sessions) cannot be
-// requested through a transcript route, so it is not written.
-func OpenTranscriptStore(ctx context.Context, p *Provider) (_ *TranscriptStore, err error) {
+// requested through a transcript route, so it is not written. dataDir is the
+// real data directory; the open fails, creating nothing, when the temporary
+// directory lies inside it.
+func OpenTranscriptStore(ctx context.Context, p *Provider, dataDir string) (_ *TranscriptStore, err error) {
+	if err := refuseInsideDataDir(dataDir); err != nil {
+		return nil, err
+	}
 	root, err := os.MkdirTemp("", "peasant-mock-transcripts-")
 	if err != nil {
 		return nil, fmt.Errorf("mock transcript store: create its temporary directory under %q: %w; nothing was opened; point TMPDIR at a writable directory", os.TempDir(), err)
@@ -87,6 +98,31 @@ func OpenTranscriptStore(ctx context.Context, p *Provider) (_ *TranscriptStore, 
 		}
 	}
 	return transcripts, nil
+}
+
+// refuseInsideDataDir fails when the OS temporary directory resolves inside the
+// real data directory, so a mock run can never write beside the real store.
+// A data directory that does not exist cannot hold the temporary directory.
+func refuseInsideDataDir(dataDir string) error {
+	if dataDir == "" {
+		return fmt.Errorf("mock transcript store: no data directory was named; nothing was opened; pass the real data directory so the store can be kept out of it")
+	}
+	data, err := filepath.EvalSymlinks(dataDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("mock transcript store: resolve the data directory %s: %w; nothing was opened", dataDir, err)
+	}
+	tmp, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		return fmt.Errorf("mock transcript store: resolve the temporary directory %s: %w; nothing was opened; point TMPDIR at an existing directory outside %s", os.TempDir(), err, dataDir)
+	}
+	rel, err := filepath.Rel(data, tmp)
+	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("mock transcript store: the temporary directory %s lies inside the data directory %s; nothing was opened, because the mock store must never sit beside the real store; point TMPDIR outside %s", os.TempDir(), dataDir, dataDir)
+	}
+	return nil
 }
 
 // Revision is the revision the v1 segment reads report: the one the mock

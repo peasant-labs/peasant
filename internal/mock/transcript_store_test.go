@@ -71,7 +71,7 @@ func TestTranscriptStore_ServesEveryMockSessionHeaderTurn(t *testing.T) {
 func serveMockSegments(t *testing.T, provider *mock.Provider) string {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	transcripts, err := mock.OpenTranscriptStore(context.Background(), provider)
+	transcripts, err := mock.OpenTranscriptStore(context.Background(), provider, t.TempDir())
 	if err != nil {
 		t.Fatalf("OpenTranscriptStore: %v", err)
 	}

@@ -75,7 +75,7 @@ func startMockSessionsServer(t *testing.T, mocked []defaults.MockSection) string
 	mock := NewProvider()
 	provider := api.NewProgressiveProvider(cfg, defaults.MockComponents.Web, mock, api.NewStoreDataProvider(db, sessionvisibility.Browsing()))
 	serverCfg := api.ServerConfig{Port: 0, Provider: provider, Store: db, Config: cfg}
-	closeTranscripts, err := ServeTranscripts(context.Background(), &serverCfg, mock)
+	closeTranscripts, err := ServeTranscripts(context.Background(), &serverCfg, mock, t.TempDir())
 	if err != nil {
 		t.Fatalf("serve the mock transcripts: %v", err)
 	}

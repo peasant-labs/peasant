@@ -3,6 +3,7 @@ package mock
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,7 +16,7 @@ import (
 func TestTranscriptStore_CloseRemovesItsDirectory(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
-	transcripts, err := OpenTranscriptStore(context.Background(), NewProvider())
+	transcripts, err := OpenTranscriptStore(context.Background(), NewProvider(), t.TempDir())
 	if err != nil {
 		t.Fatalf("open the mock transcript store: %v", err)
 	}
@@ -39,7 +40,7 @@ func TestOpenTranscriptStore_FailureRemovesItsDirectory(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	provider := &Provider{sessions: []ingest.Session{{ID: "sess_unregisteredharness", Harness: "no-such-harness"}}}
-	transcripts, err := OpenTranscriptStore(context.Background(), provider)
+	transcripts, err := OpenTranscriptStore(context.Background(), provider, t.TempDir())
 	if err == nil {
 		_ = transcripts.Close()
 		t.Fatal("a mock session with an unregistered harness opened the store; want the open to fail")
@@ -48,6 +49,31 @@ func TestOpenTranscriptStore_FailureRemovesItsDirectory(t *testing.T) {
 		t.Fatalf("open failed for another reason: %v", err)
 	}
 	assertEmptyDirectory(t, tmp, "after a failed open")
+}
+
+// TestOpenTranscriptStore_RefusesTheDataDirectory pins where the store may
+// live: with the temporary directory inside the real data directory, the open
+// fails and writes nothing there.
+func TestOpenTranscriptStore_RefusesTheDataDirectory(t *testing.T) {
+	data := t.TempDir()
+	tmp := filepath.Join(data, "tmp")
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", tmp)
+	transcripts, err := OpenTranscriptStore(context.Background(), NewProvider(), data)
+	if err == nil {
+		_ = transcripts.Close()
+		t.Fatal("the store opened in a temporary directory inside the data directory; want the open refused")
+	}
+	if !strings.Contains(err.Error(), "lies inside the data directory") {
+		t.Fatalf("open failed for another reason: %v", err)
+	}
+	assertEmptyDirectory(t, tmp, "after a refused open")
+	if err := os.Remove(tmp); err != nil {
+		t.Fatal(err)
+	}
+	assertEmptyDirectory(t, data, "after a refused open")
 }
 
 func assertEmptyDirectory(t *testing.T, dir, when string) {

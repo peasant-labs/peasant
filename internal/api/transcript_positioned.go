@@ -29,13 +29,14 @@ type progressiveTranscriptStore interface {
 
 var _ progressiveTranscriptStore = (*store.Store)(nil)
 
-// progressiveStore is the store the v=2 reads come from. A stored-session
-// reader that is a progressive store serves them, so the v1 and v=2 reads of
-// one session come from the same store: with the sessions section mocked that
-// is the mock transcript store, not the analytics store, which does not hold
-// the mock sessions. Otherwise the analytics store serves them.
+// progressiveStore is the store the v=2 reads come from. With the sessions
+// section mocked, a stored-session reader that is a progressive store (the
+// mock transcript store) serves them, so the v1 and v=2 reads of a mock
+// session come from one store; the analytics store does not hold the mock
+// sessions. In every other mode the analytics store serves them, whatever
+// segment reader the server was given.
 func (s *Server) progressiveStore() progressiveTranscriptStore {
-	if s.segments != nil {
+	if s.segments != nil && s.sessionsMocked() {
 		if ps, ok := s.segments.reader.(progressiveTranscriptStore); ok {
 			return ps
 		}
@@ -44,6 +45,13 @@ func (s *Server) progressiveStore() progressiveTranscriptStore {
 		return s.cfg.Store
 	}
 	return nil
+}
+
+// sessionsMocked reports whether the server's provider serves the sessions
+// section from the mock store.
+func (s *Server) sessionsMocked() bool {
+	progressive, ok := s.cfg.Provider.(*ProgressiveProvider)
+	return ok && progressive.Mocked(defaults.MockSections.Sessions)
 }
 
 // transcriptProtocolVersion parses the optional ?v= selector.
