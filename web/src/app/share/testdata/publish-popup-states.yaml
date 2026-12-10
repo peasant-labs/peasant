@@ -10,7 +10,7 @@
 # requiredNames is the deletion guard. It names every state the bar and the
 # popup must reach; a case leaves only by removing its name here too, and a case
 # without a name here is refused.
-mobileCases: [not-published, ready-to-publish, update-with-new-turns, unpublished-outside-ingestion-selection]
+mobileCases: [not-published, ready-to-publish, update-with-new-turns, unpublished-outside-ingestion-selection, scan-too-large, scan-timed-out]
 # Different request paths can finish on the same canonical result. Only these
 # named pairs/groups may share a screenshot; every case still asserts its own
 # rendered copy and exact request body before the non-empty image gate runs.
@@ -52,6 +52,8 @@ requiredNames:
   - waiting-for-github
   - scanning
   - scan-failed
+  - scan-too-large
+  - scan-timed-out
   - not-in-a-collective
   - stopped-at-a-step
   - waits-for-approval
@@ -90,7 +92,10 @@ pullRequest: { owner: acme, name: ingest-api, number: 42 }
 #   publication  the stored receipt; a signed-out read reports unpublished
 #   signIn       signed-in; signed-out (the sign-in completes); waits (it never does)
 #   village      the collectives GET /api/v1/village/collectives answers
-#   scan         matches, failure, or pending (never answers)
+#   scan         matches; failure (the server could not scan it); too-large
+#                (over the publication size limit); pending (never answers);
+#                stalled (never answers, and the popup gives up waiting); or
+#                matches-then-failure (the re-scan fails)
 #   push         the answer to POST /api/v1/sync/push: published, pending (never
 #                answers), approval (curated collectives wait), or stopped:<collective>
 #                (sharing with it fails)
@@ -98,8 +103,9 @@ pullRequest: { owner: acme, name: ingest-api, number: 42 }
 #                add <collective>, remove <collective>, publish
 #   expect       bar: its state, its words and its action
 #                popup: null, or the heading ({title} is the session's title),
-#                words it shows, and its primary
-#                button (label and whether it is enabled; null when none)
+#                words it shows, the buttons it must not offer (noButtons),
+#                and its primary button (label and whether it is enabled;
+#                null when none)
 #                request: the collective change the push asked for, when a
 #                push ran (an empty add and remove keeps the audience)
 cases:
@@ -216,7 +222,42 @@ cases:
       bar: { state: not-published, text: not published, action: publish }
       popup:
         heading: publish “{title}”
-        texts: ['the scan failed, so publish is off.', re-scan]
+        texts: ['the scan failed. the local scan could not read this session: open the Peasant log for the cause.', re-scan]
+        noButtons: [re-index this session]
+        primary: { label: publish to 2 collectives, enabled: false }
+      request: null
+
+  - name: scan-too-large
+    publication: { state: unpublished }
+    signIn: signed-in
+    village: [Acme Platform, Acme Company, ML Reading Group]
+    scan: too-large
+    push: published
+    steps: [open]
+    expect:
+      bar: { state: not-published, text: not published, action: publish }
+      popup:
+        heading: publish “{title}”
+        # No scan can make the session smaller, so the popup offers neither
+        # a re-scan nor a re-index.
+        texts: ['this session is too big to publish: 80.1 MiB, and the limit is 64 MiB. nothing left this computer.']
+        noButtons: [re-scan, re-index this session]
+        primary: { label: publish to 2 collectives, enabled: false }
+      request: null
+
+  - name: scan-timed-out
+    publication: { state: unpublished }
+    signIn: signed-in
+    village: [Acme Platform, Acme Company, ML Reading Group]
+    scan: stalled
+    push: published
+    steps: [open]
+    expect:
+      bar: { state: not-published, text: not published, action: publish }
+      popup:
+        heading: publish “{title}”
+        texts: ['the scan ran past its 3-minute limit and was stopped. nothing left this computer. re-scan to try again.', re-scan]
+        noButtons: [re-index this session]
         primary: { label: publish to 2 collectives, enabled: false }
       request: null
 
@@ -457,7 +498,7 @@ cases:
       bar: { state: published, text: 'published to 1 collective', action: publish }
       popup:
         heading: publish “{title}”
-        texts: ['the scan failed, so publish is off.']
+        texts: ['the scan failed. the local scan could not read this session: open the Peasant log for the cause.']
         primary: { label: publish to 2 collectives, enabled: false }
       request: { add: [Acme Platform, Acme Company], remove: [] }
 

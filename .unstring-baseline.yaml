@@ -8,7 +8,6 @@ rules:
     web/src/app/selection/SelectionPageClient.test.tsx: 1
     web/src/app/share/ShareWizardClient.helper-groups.test.tsx: 1
     web/src/app/share/ShareWizardClient.tsx: 4
-    web/src/app/share/publishPopupStates.mounted.test.tsx: 1
     web/src/hooks/useTourState.ts: 1
     web/src/lib/api/annotations.ts: 3
     web/src/lib/api/errors.ts: 1
@@ -16,7 +15,6 @@ rules:
     web/src/lib/api/map.ts: 1
     web/src/lib/api/session-extras.test.ts: 2
     web/src/lib/share/push.test.ts: 1
-    web/src/lib/share/scanFailure.ts: 1
     web/src/lib/village/observations.test.ts: 1
     web/vitest.config.ts: 2
   closed-set-literal:
@@ -120,7 +118,7 @@ rules:
     web/src/components/session-detail/v2/publish/publishModel.test.ts: 4
     web/src/components/session-detail/v2/publish/publishModel.ts: 1
     web/src/components/session-detail/v2/publish/segmentConsent.test.ts: 3
-    web/src/components/session-detail/v2/publish/useTranscriptPublish.tsx: 45
+    web/src/components/session-detail/v2/publish/useTranscriptPublish.tsx: 42
     web/src/components/sessions/GroupedSessionsSection.tsx: 3
     web/src/components/settings/AutoPublishRules.tsx: 1
     web/src/components/settings/CustomPatterns.tsx: 5
@@ -197,7 +195,7 @@ rules:
     web/src/app/share/ShareWizardClient.redaction-flow.test.tsx: 29
     web/src/app/share/ShareWizardClient.test.tsx: 22
     web/src/app/share/ShareWizardClient.wire-decode.test.tsx: 3
-    web/src/app/share/publishPopupStates.mounted.test.tsx: 37
+    web/src/app/share/publishPopupStates.mounted.test.tsx: 32
     web/src/components/LayoutShell.capabilities.test.tsx: 7
     web/src/components/LocalOfflineNotice.test.tsx: 7
     web/src/components/LocalSidebar.test.tsx: 17
@@ -275,7 +273,7 @@ rules:
     web/src/app/page.pages.test.tsx: 1
     web/src/app/page.root-list.test.tsx: 3
     web/src/app/page.test.tsx: 3
-    web/src/app/share/publishPopupStates.mounted.test.tsx: 4
+    web/src/app/share/publishPopupStates.mounted.test.tsx: 3
     web/src/app/share/testdata/grouped-wire-cases.ts: 1
     web/src/app/share/testdata/helper-groups-fixture.test.ts: 1
     web/src/app/share/testdata/helper-groups-fixture.ts: 1
@@ -320,7 +318,6 @@ rules:
     web/src/lib/share/publishFailure.test.ts: 1
     web/src/lib/share/push.test.ts: 1
     web/src/lib/share/redactionScan.test.tsx: 2
-    web/src/lib/share/scanFailure.test.ts: 2
     web/src/lib/share/sessionLabel.test.ts: 1
     web/src/lib/share/villageSignIn.test.ts: 1
     web/src/lib/village/observations.test.ts: 1
@@ -446,7 +443,7 @@ rules:
     web/src/lib/navigation/projectRoutes.ts: 1
     web/src/lib/quality/types.ts: 1
     web/src/lib/share/checkingStage.ts: 1
-    web/src/lib/share/scanFailure.ts: 2
+    web/src/lib/share/scanFailure.ts: 1
     web/src/lib/share/types.ts: 1
     web/src/lib/share/villageSignIn.ts: 1
   go-closed-set-literal:

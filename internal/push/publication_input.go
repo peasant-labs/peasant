@@ -62,10 +62,11 @@ const (
 	// attempt beside its last-good generation. It is published only with an
 	// explicit --last-good.
 	NotReadyLatestAttemptKept NotReadyReason = "latest_attempt_kept"
-	// NotReadyNoModelReply is a session that never reached a model: it holds
-	// no assistant reply, only setup or local commands, so its source names no
-	// model. A publication requires one and a re-index cannot add it, so the
-	// session stays unpublishable.
+	// NotReadyNoModelReply is a session that has not reached a model: it
+	// holds no assistant reply yet, only setup or local commands, so its
+	// source names no model. A publication requires one, so the session stays
+	// unpublishable until a model reply exists: a later turn in a live session
+	// can add one, but re-indexing alone cannot.
 	NotReadyNoModelReply NotReadyReason = "no_model_reply"
 	// NotReadyTooLargeToPublish is a session whose entries or transcript
 	// content document is larger than the publication redaction input cap. It
@@ -77,10 +78,27 @@ const (
 // tooLargeToPublish is the refusal of a publication document over its redaction
 // input cap, raised before the document is decoded.
 func tooLargeToPublish(what string, documentBytes, capBytes int) error {
-	return &NotReadyError{Reason: NotReadyTooLargeToPublish, err: fmt.Errorf(
+	return &NotReadyError{Reason: NotReadyTooLargeToPublish, err: &TooLargeToPublishError{What: what, DocumentBytes: documentBytes, CapBytes: capBytes}}
+}
+
+// TooLargeToPublishError is the cause inside a NotReadyTooLargeToPublish
+// refusal: the document that was refused, its size, and the cap it is over. A
+// caller that words the refusal for a reader takes the sizes from here instead
+// of parsing the message.
+type TooLargeToPublishError struct {
+	// What names the refused document, such as "transcript entries".
+	What string
+	// DocumentBytes is the size of the refused document.
+	DocumentBytes int
+	// CapBytes is the publication redaction input cap it is over.
+	CapBytes int
+}
+
+func (e *TooLargeToPublishError) Error() string {
+	return fmt.Sprintf(
 		"the %s document is too large to publish (%s > %s cap): the document is %d bytes and publication redaction materializes at most %d; "+
 			"nothing uploaded and nothing local changed; re-indexing cannot shrink it, so leave the session out of the push",
-		what, formatMiB(documentBytes), formatMiB(capBytes), documentBytes, capBytes)}
+		e.What, formatMiB(e.DocumentBytes), formatMiB(e.CapBytes), e.DocumentBytes, e.CapBytes)
 }
 
 // formatMiB renders a byte count in MiB with one decimal place.
@@ -126,7 +144,7 @@ func ValidatePublicationInput(input ingest.PublicationInputBundle) error {
 			"run peasant ingest with the stored source available and retry", ErrMetadataMissing)}
 	}
 	if input.Metadata.Model == "" && !hasModelReply(input.Entries) {
-		return &NotReadyError{Reason: NotReadyNoModelReply, err: fmt.Errorf("load publication input from peasant.db: %w; the session holds no assistant reply, only setup or local commands, so its source names no model and re-indexing cannot add one; nothing uploaded; leave the session out of the push", ErrNoModel)}
+		return &NotReadyError{Reason: NotReadyNoModelReply, err: fmt.Errorf("load publication input from peasant.db: %w; the session holds no assistant reply, only setup or local commands, so its source names no model; a later reply in the session can add one, but re-indexing alone cannot; nothing uploaded; leave the session out of the push until it has one", ErrNoModel)}
 	}
 	if input.Metadata.Model == "" {
 		return &NotReadyError{Reason: NotReadyNeedsIngest, err: fmt.Errorf("load publication input from peasant.db: %w; nothing uploaded; run peasant ingest with source model evidence and retry", ErrNoModel)}

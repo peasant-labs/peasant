@@ -54,10 +54,18 @@ type syncHandler struct {
 	// detectReview allows the scan's detector dependency to be supplied without
 	// changing the offered redaction policy. Nil uses the configured engine.
 	detectReview func(string) []redact.Match
+	// redactReview is the redactor the review scan's two redaction passes run
+	// through, supplied the same way. Nil uses the configured engine.
+	redactReview redact.JSONRedactor
 
 	// sessionIngestTimeout bounds one session re-index. Zero uses
 	// defaultSessionIngestTimeout; only tests set it.
 	sessionIngestTimeout time.Duration
+	// reviewInputCapBytes, when set, is the redaction input cap the review
+	// scan holds the session's entries to. Zero redacts them as publication
+	// does, under publication's own cap; only tests set it, to reach the
+	// too-large refusal without a session of that size.
+	reviewInputCapBytes int
 
 	// Ingest state (protected by mu).
 	mu             sync.Mutex
@@ -331,6 +339,10 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 		writeJSONError(w, http.StatusBadRequest, "missing session_id parameter")
 		return
 	}
+	if _, err := ingest.NewSessionID(sessionID); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid session_id parameter: "+err.Error())
+		return
+	}
 
 	// An omitted level is passed through UNFILLED. This door names no level of its
 	// own, and neither does its sibling on the push path: what a missing setting
@@ -354,11 +366,12 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 	redactLevel := config.ResolveRedactionPolicy(requestedLevel).Effective
 	userPatterns, err := syncUserPatterns(h.currentConfig())
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		refuseScan(w, failedScan(err.Error()))
 		return
 	}
 
 	if h.store == nil {
+		// A server with no store answers before any scan, with no code.
 		writeJSONError(w, http.StatusServiceUnavailable, "store not available")
 		return
 	}
@@ -371,12 +384,20 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 	}
 	redactor, err := redact.NewRedactor(redactLevel, userPatterns, xdg)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "create redactor: "+err.Error())
+		refuseScan(w, failedScan("create redactor: "+err.Error()))
 		return
 	}
-	document, err := h.readReviewDocument(r.Context(), sessionID, redactor)
+	var redactPasses redact.JSONRedactor = redactor
+	if h.redactReview != nil {
+		redactPasses = h.redactReview
+	}
+	// The scan runs in passes on the request's context. When the client
+	// leaves (the popup gave up, or the page closed), the pass in progress
+	// runs to its end and no later pass starts.
+	ctx := r.Context()
+	document, err := h.readReviewDocument(ctx, sessionID, redactPasses)
 	if err != nil {
-		writeJSONError(w, http.StatusNotFound, err.Error())
+		refuseScan(w, scanRefusalFor(ctx, err))
 		return
 	}
 	content := document.text
@@ -386,7 +407,18 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 	if h.detectReview != nil {
 		detect = h.detectReview
 	}
+	// Detection is the last long pass: it starts only for a client still
+	// waiting, and a client that left during it is logged as gone rather
+	// than answered.
+	if ctx.Err() != nil {
+		refuseScan(w, canceledScan)
+		return
+	}
 	matches := detect(content)
+	if ctx.Err() != nil {
+		refuseScan(w, canceledScan)
+		return
+	}
 
 	// Build replacement lookup.
 	replacements := buildReplacementLookup()
@@ -440,7 +472,7 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 
 	for _, m := range deduped {
 		if err := m.Category.Validate(); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			refuseScan(w, failedScan(err.Error()))
 			return
 		}
 		cat := m.Category.String()
@@ -538,7 +570,7 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 	// The preview is what the consent step shows, so a preview that breaks
 	// its own contract is refused rather than shown.
 	if err := resp.Validate(); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "redaction preview: "+err.Error())
+		refuseScan(w, failedScan("redaction preview: "+err.Error()))
 		return
 	}
 
@@ -607,6 +639,20 @@ func (d reviewDocument) locate(offset int) (entryIndex int, toolCallID string, o
 	return d.spans.Locate(offset - d.transcriptStart)
 }
 
+// readReviewDocument builds the text the consent scan runs over. It runs in
+// passes: the load reads the store on ctx, and the two long passes each
+// redact a whole document of the session in one engine call that cannot stop
+// part way, the entries and then the transcript content. ctx is checked
+// before each long pass and as the entries pass returns, so a scan whose
+// client left stops after the pass it is in instead of running every
+// remaining pass for nobody; the handler checks it again around detection.
+//
+// TestReviewScanStopsWithItsClient proves, through the handler, that a client
+// leaving during each long pass stops the scan after it. Two checks here have
+// a neighbour that stops the same client first, so no test tells them apart:
+// a client already gone is stopped by the load or by the check before the
+// entries pass, and the check as the entries pass returns only spares the
+// builds that run before the check ahead of the document pass.
 func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr string, redactor redact.JSONRedactor) (reviewDocument, error) {
 	input, detail, err := push.LoadPublicationInput(ctx, h.store, sessionIDStr)
 	if err != nil {
@@ -619,10 +665,16 @@ func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr strin
 	if cfg := h.currentConfig(); cfg != nil {
 		fields = cfg.Push.Fields
 	}
+	if err := ctx.Err(); err != nil {
+		return reviewDocument{}, err
+	}
 	// Validate the same recursive redaction used by publication before reporting
 	// a successful scan. A metadata key collision must remain a failed scan.
-	redacted, err := push.RedactEntries(redactor, input.Entries)
+	redacted, err := h.redactReviewEntries(redactor, input.Entries)
 	if err != nil {
+		return reviewDocument{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return reviewDocument{}, err
 	}
 	if _, err := push.BuildTranscriptContentValidated(&input.Metadata, redacted, defaults.PublishSchemaVersion, fields, input.SessionOrigin); err != nil {
@@ -642,6 +694,9 @@ func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr strin
 	if _, err := push.ScanPublication(content); err != nil {
 		return reviewDocument{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return reviewDocument{}, err
+	}
 	data, err := push.PublicationReviewText(content, redactor)
 	if err != nil {
 		return reviewDocument{}, err
@@ -651,6 +706,17 @@ func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr strin
 		return reviewDocument{}, err
 	}
 	return reviewDocument{text: string(metadata) + "\n" + data, transcriptStart: len(metadata) + 1, spans: spans}, nil
+}
+
+// redactReviewEntries redacts the session's entries as publication does, under
+// the cap publication holds them to. A test that sets reviewInputCapBytes
+// holds them to that smaller cap instead, to reach the too-large refusal
+// without a document of that size.
+func (h *syncHandler) redactReviewEntries(redactor redact.JSONRedactor, entries []schema.SessionEntry) ([]schema.SessionEntry, error) {
+	if h.reviewInputCapBytes > 0 {
+		return push.RedactEntriesWithInputCap(redactor, entries, h.reviewInputCapBytes)
+	}
+	return push.RedactEntries(redactor, entries)
 }
 
 // buildReplacementLookup builds a map from rule ID to replacement string.
