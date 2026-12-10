@@ -2,7 +2,15 @@
 # failure box shows for it. The server's or the client's whole reason goes to
 # details; the line names the cause in plain words, with no JSON, web address
 # or mention of the online service, and the failure box's one action runs the
-# re-index again when that can help (retryable). requiredNames pins the cases.
+# re-index again when that can help (retryable). Each case is one member of
+# ReindexFailureCode, and every member has a case. requiredNames pins the cases.
+#
+# serverCodes is exactly the members POST /api/v1/sync/ingest/session refuses
+# with, in order: only these parse from a refusal's code. notCodes are values a
+# refusal's code may hold that name no server member, the browser's own
+# members among them: each parses as other.
+serverCodes: [ingest_running, session_ingest_timeout, session_not_recorded]
+notCodes: [unreachable, other, scan_running, INGEST_RUNNING, ' ingest_running', '', null, 42, toString, __proto__]
 requiredNames:
   - busy-index
   - overdue-run

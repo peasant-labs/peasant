@@ -151,7 +151,6 @@ rules:
     web/src/lib/share/redactionScan.test.tsx: 6
     web/src/lib/share/redactionScan.ts: 11
     web/src/lib/share/redactions.test.ts: 1
-    web/src/lib/share/scanFailure.ts: 1
     web/src/lib/village/observations.test.ts: 4
     web/src/lib/village/presentation.ts: 3
     web/src/schemaRuntimeArchitecture.test.ts: 2
@@ -443,7 +442,6 @@ rules:
     web/src/lib/navigation/projectRoutes.ts: 1
     web/src/lib/quality/types.ts: 1
     web/src/lib/share/checkingStage.ts: 1
-    web/src/lib/share/scanFailure.ts: 1
     web/src/lib/share/types.ts: 1
     web/src/lib/share/villageSignIn.ts: 1
   go-closed-set-literal:

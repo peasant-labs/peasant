@@ -22,7 +22,7 @@ import { watchVillageSignIn } from '@/lib/share/villageSignIn';
 import { useRedactionPipeline, type RedactionScanTarget } from '@/lib/share/redactionScan';
 import { DEFAULT_REDACTION_LEVEL } from '@/lib/share/redactions';
 import { guardReviewMatches } from '@/lib/share/reviewMatches';
-import { REINDEX_DID_NOT_REPAIR, ReindexActionLabels, reindexFailureLine, reindexRetryable, ScanFailureCode, type ReindexFailureCode } from '@/lib/share/scanFailure';
+import { REINDEX_DID_NOT_REPAIR, ReindexActionLabels, ReindexFailureCode, reindexFailureLine, reindexRetryable, ScanFailureCode } from '@/lib/share/scanFailure';
 import { checkingStage, type CheckingStep } from '@/lib/share/checkingStage';
 import { stepWithReason, unreadableNote } from '@/lib/share/publishFailure';
 import { reindexSession, SessionReindexError, unreadableAfterReindex, type UnreadableLine } from '@/lib/api/ingest';
@@ -394,7 +394,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        setReindex({ status: 'failed', code: error instanceof SessionReindexError ? error.code : 'other', message: messageOf(error) });
+        setReindex({ status: 'failed', code: error instanceof SessionReindexError ? error.code : ReindexFailureCode.Other, message: messageOf(error) });
       })
       .finally(() => { if (reindexRun.current === controller) reindexRun.current = null; });
   }, [needsReindex, onReindexed, runScan, sessionId]);
@@ -408,8 +408,8 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   // A re-index's outcome answers the refusal it ran for, and holds only until
   // a scan of this session settles without that refusal. A stale-index refusal
   // after that, once another ingest moves the version, is a new one: it offers
-  // the re-index again. A read with no target yet, such as the session read
-  // again after the re-index, settles nothing.
+  // the re-index again. A ready scan with no target settles nothing: no read
+  // empties the targets today, so that only guards a refresh that would.
   const reindexOutcome = reindexDone || reindexFailed;
   const scanReady = scan.phase === 'ready';
   const scanSettled = scanReady && scanTargets.length > 0;
