@@ -22,11 +22,18 @@ import (
 // sends while it drains a two-page list, and the member read it sends when it
 // expands a helper group. The chooser's mounted tests assert it sends exactly
 // these paths, so this test sends the chooser's real requests.
-const shareChooserRequestsManifest = "../../web/src/app/share/testdata/chooser-sync-requests.yaml"
+const shareChooserRequestsManifest = "../../web/src/app/share/testdata/chooser-requests.yaml"
 
 const (
 	shareChooserListRequest    = "list"
 	shareChooserMembersRequest = "members"
+)
+
+// The member expansion's path names the group and its scope with these
+// placeholders; the chooser fills them from the group it expands.
+const (
+	shareChooserGroupIDPlaceholder = "{groupId}"
+	shareChooserScopePlaceholder   = "{scope}"
 )
 
 type shareChooserRequests struct {
@@ -103,8 +110,11 @@ func TestShareChooserGroupedSyncRequestsThroughRoute(t *testing.T) {
 	if len(reads) < 2 {
 		t.Fatalf("%s lists %d requests, want at least two so a later page is read", shareChooserRequestsManifest, len(reads))
 	}
-	if !strings.Contains(memberTemplate, "{groupId}") || !strings.Contains(memberTemplate, "{scope}") {
-		t.Fatalf("%s member expansion %q must carry the {groupId} and {scope} placeholders", shareChooserRequestsManifest, memberTemplate)
+	if memberTemplate == "" {
+		t.Fatalf("%s names no member expansion, so the chooser's member request is not checked", shareChooserRequestsManifest)
+	}
+	if !strings.Contains(memberTemplate, shareChooserGroupIDPlaceholder) || !strings.Contains(memberTemplate, shareChooserScopePlaceholder) {
+		t.Fatalf("%s member expansion %q must carry the %s and %s placeholders", shareChooserRequestsManifest, memberTemplate, shareChooserGroupIDPlaceholder, shareChooserScopePlaceholder)
 	}
 
 	perPage := int(reads[0].perPage)
@@ -174,7 +184,7 @@ func TestShareChooserGroupedSyncRequestsThroughRoute(t *testing.T) {
 	if expanded == nil {
 		t.Fatalf("the first page carries no helper group, so the chooser's member request cannot be sent")
 	}
-	memberPath := strings.NewReplacer("{groupId}", url.PathEscape(expanded.GroupID), "{scope}", url.QueryEscape(expanded.MemberScope)).Replace(memberTemplate)
+	memberPath := strings.NewReplacer(shareChooserGroupIDPlaceholder, url.PathEscape(expanded.GroupID), shareChooserScopePlaceholder, url.QueryEscape(expanded.MemberScope)).Replace(memberTemplate)
 	body, status := helperGroupGET(t, base+memberPath)
 	if status != http.StatusOK {
 		t.Fatalf("GET %s (the chooser's member expansion) status = %d, want 200 (body %s)", memberPath, status, body)

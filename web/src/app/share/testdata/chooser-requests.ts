@@ -4,7 +4,7 @@ import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 
 /** The chooser's request manifest, shared with the Go route test. */
-export const CHOOSER_REQUESTS_PATH = 'src/app/share/testdata/chooser-sync-requests.yaml';
+const CHOOSER_REQUESTS_PATH = 'src/app/share/testdata/chooser-requests.yaml';
 
 /** The kinds of request the manifest lists. The Go route test reads the same wire values. */
 const ChooserRequestKind = Object.freeze({
@@ -12,12 +12,20 @@ const ChooserRequestKind = Object.freeze({
   Members: closed('members', 'helper group member expansion'),
 } as const);
 type ChooserRequestKind = (typeof ChooserRequestKind)[keyof typeof ChooserRequestKind];
-const ALL_CHOOSER_REQUEST_KINDS: readonly ChooserRequestKind[] = Object.values(ChooserRequestKind);
+const ALL_CHOOSER_REQUEST_KINDS = Object.freeze([ChooserRequestKind.List, ChooserRequestKind.Members] as const);
+type MissingChooserRequestKind = Exclude<ChooserRequestKind, (typeof ALL_CHOOSER_REQUEST_KINDS)[number]>;
+const _allChooserRequestKinds: MissingChooserRequestKind extends never ? true : never = true;
+void _allChooserRequestKinds;
+
+const CHOOSER_REQUEST_KIND_BY_WIRE: Readonly<Record<string, ChooserRequestKind>> = Object.freeze(
+  Object.fromEntries(ALL_CHOOSER_REQUEST_KINDS.map((kind) => [kind.wire, kind])),
+);
 
 function parseChooserRequestKind(value: unknown, label: string): ChooserRequestKind {
-  const kind = ALL_CHOOSER_REQUEST_KINDS.find((member) => member.wire === value);
-  if (!kind) throw new Error(`${label} must be one of ${ALL_CHOOSER_REQUEST_KINDS.map(String).join(', ')}`);
-  return kind;
+  if (typeof value !== 'string' || !Object.hasOwn(CHOOSER_REQUEST_KIND_BY_WIRE, value)) {
+    throw new Error(`${label} must be one of ${ALL_CHOOSER_REQUEST_KINDS.map(String).join(', ')}`);
+  }
+  return CHOOSER_REQUEST_KIND_BY_WIRE[value];
 }
 
 const GROUP_ID_PLACEHOLDER = '{groupId}';
