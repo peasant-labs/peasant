@@ -397,7 +397,7 @@ function MoreLabelsPopover({
                   type="button"
                   onClick={() => setActiveType(null)}
                   disabled={saving}
-                  className="inline-flex items-center gap-[var(--sp-1)] text-[length:var(--fs-label)] font-mono text-ink-4 hover:text-ink focus-mono disabled:opacity-50"
+                  className="btn btn-ghost btn-sm"
                 >
                   <ChevronLeft aria-hidden="true" className="size-[var(--ic-sm)]" />
                   back
@@ -432,12 +432,12 @@ function MoreLabelsPopover({
                     disabled={saving}
                     onChange={(e) => setFreeText(e.target.value)}
                     placeholder="e.g. good handoff"
-                    className="w-full border border-rule bg-surface px-2 py-1 text-[length:var(--fs-body)] text-ink placeholder:text-ink-4 focus-mono disabled:opacity-50"
+                    className="w-full border border-rule bg-surface px-2 py-1 text-[length:var(--fs-body)] text-ink placeholder:text-ink-4 focus-mono"
                   />
                   <button
                     type="submit"
                     disabled={saving || freeText.trim() === ''}
-                    className="inline-flex items-center justify-center gap-1.5 self-end border border-rule px-2.5 py-1 text-[length:var(--fs-label)] text-ink hover:bg-surface-hover focus-mono transition-colors disabled:opacity-50 disabled:hover:bg-transparent"
+                    className="btn btn-secondary btn-sm self-end"
                   >
                     {saving && <Loader2 aria-hidden="true" className="size-[var(--ic-sm)] animate-spin motion-reduce:animate-none text-ink-3" />}
                     {saving ? 'saving' : 'save'}
@@ -449,10 +449,11 @@ function MoreLabelsPopover({
                     key={value}
                     type="button"
                     disabled={saving}
+                    aria-disabled={saving}
                     onClick={() => confirm(activeType, value)}
-                    className="flex items-center justify-between px-3 py-2 text-left text-[length:var(--fs-body)] text-ink hover:bg-surface-hover focus-mono transition-colors disabled:opacity-50"
+                    className="menu-item focus-mono"
                   >
-                    <span className="font-mono">{value}</span>
+                    <span className="menu-text">{value}</span>
                     {saving && <Loader2 aria-hidden="true" className="size-[var(--ic-sm)] animate-spin motion-reduce:animate-none text-ink-3" />}
                     {!saving && <Check aria-hidden="true" className="size-[var(--ic-sm)] text-ink-4 opacity-0" />}
                   </button>

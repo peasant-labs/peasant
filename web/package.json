@@ -11,7 +11,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "node scripts/assert-unstring-eslint-enabled.mjs && node scripts/assert-directive-prologue.mjs && node scripts/assert-lint-project-case.mjs && eslint src --quiet",
+    "lint": "node scripts/assert-unstring-eslint-enabled.mjs && node scripts/assert-directive-prologue.mjs && node scripts/assert-lint-project-case.mjs && node scripts/assert-no-opacity-disabled.mjs && eslint src --quiet",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:journey:support": "node --test scripts/journey/lifecycle.test.mjs scripts/journey/server-sandbox.test.mjs scripts/journey/seed-transcript-store.test.mjs scripts/journey/provenance.test.mjs scripts/journey/selection.test.mjs scripts/journey/compiled-mutation.test.mjs scripts/journey/kickstart-journey.test.mjs scripts/journey/determinism.test.mjs",
@@ -45,7 +45,8 @@
     "visual:transcript-segments": "node scripts/visual/transcript-segments-shoot.mjs",
     "test:unstring-guard": "node scripts/test-unstring-eslint-enabled.mjs",
     "test:directive-guard": "node scripts/test-directive-prologue.mjs",
-    "test:lint-project-case-guard": "node scripts/test-lint-project-case.mjs"
+    "test:lint-project-case-guard": "node scripts/test-lint-project-case.mjs",
+    "test:opacity-disabled-guard": "node scripts/test-no-opacity-disabled.mjs"
   },
   "dependencies": {
     "@peasant-labs/fairtrade": "0.7.6",

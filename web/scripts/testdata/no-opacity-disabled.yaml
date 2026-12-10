@@ -1,0 +1,55 @@
+# Each case is one source file the guard reads. rejected says whether the guard must refuse it:
+# true when the file fades a disabled control with opacity.
+cases:
+  - name: tailwind-disabled-opacity
+    path: Pager.tsx
+    rejected: true
+    source: '<button className="border px-3 disabled:opacity-40 disabled:pointer-events-none" disabled={busy}>next</button>'
+  - name: tailwind-aria-disabled-opacity
+    path: Row.tsx
+    rejected: true
+    source: '<a className="underline aria-disabled:opacity-50" aria-disabled="true">open</a>'
+  - name: tailwind-group-disabled-opacity
+    path: Field.tsx
+    rejected: true
+    source: '<span className="group-disabled:opacity-60">label</span>'
+  - name: tailwind-stacked-variant
+    path: Toggle.tsx
+    rejected: true
+    source: "const classes = cn('px-2', 'dark:disabled:hover:opacity-60')"
+  - name: tailwind-important-opacity
+    path: Save.tsx
+    rejected: true
+    source: '<button className="disabled:!opacity-50">save</button>'
+  - name: fairtrade-button-classes
+    path: Pager.tsx
+    rejected: false
+    source: '<button className="btn btn-secondary btn-sm" disabled={busy}>next</button>'
+  - name: token-disabled-color
+    path: Field.tsx
+    rejected: false
+    source: '<input className="text-ink disabled:text-ink-4 disabled:cursor-not-allowed" disabled={saving} />'
+  - name: opacity-beside-disabled-prop
+    path: Row.tsx
+    rejected: false
+    source: '<button disabled={saving} className="menu-item"><Check className="opacity-0" /></button>'
+  - name: css-disabled-opacity
+    path: widget.css
+    rejected: true
+    source: ".launcher:disabled {\n  opacity: 0.5;\n  cursor: not-allowed;\n}"
+  - name: css-aria-disabled-opacity
+    path: widget.css
+    rejected: true
+    source: '.item[aria-disabled="true"] { cursor: default; opacity: .4 }'
+  - name: css-disabled-in-media
+    path: widget.css
+    rejected: true
+    source: '@media (hover: hover) { .launcher:disabled { opacity: .5 } }'
+  - name: css-disabled-color
+    path: widget.css
+    rejected: false
+    source: '.launcher:disabled { color: var(--ink-4); }'
+  - name: css-enabled-hover-opacity
+    path: widget.css
+    rejected: false
+    source: '.launcher:not(:disabled):hover { opacity: 1; }'

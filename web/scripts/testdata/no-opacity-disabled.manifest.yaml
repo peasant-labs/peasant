@@ -1,0 +1,14 @@
+requiredCaseNames:
+  - tailwind-disabled-opacity
+  - tailwind-aria-disabled-opacity
+  - tailwind-group-disabled-opacity
+  - tailwind-stacked-variant
+  - tailwind-important-opacity
+  - fairtrade-button-classes
+  - token-disabled-color
+  - opacity-beside-disabled-prop
+  - css-disabled-opacity
+  - css-aria-disabled-opacity
+  - css-disabled-in-media
+  - css-disabled-color
+  - css-enabled-hover-opacity

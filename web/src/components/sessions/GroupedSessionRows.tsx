@@ -231,7 +231,7 @@ function MountedHelperGroup({
             type="button"
             onClick={() => void load(paging.page - 1)}
             disabled={!pageWindow.hasPrevious || loading}
-            className="border border-rule px-3 py-1 font-mono text-xs text-ink-2 hover:bg-surface-hover disabled:opacity-40 disabled:pointer-events-none focus-mono cursor-pointer"
+            className="btn btn-secondary btn-sm"
           >
             previous
           </button>
@@ -239,7 +239,7 @@ function MountedHelperGroup({
             type="button"
             onClick={() => void load(paging.page + 1)}
             disabled={!pageWindow.hasNext || loading}
-            className="border border-rule px-3 py-1 font-mono text-xs text-ink-2 hover:bg-surface-hover disabled:opacity-40 disabled:pointer-events-none focus-mono cursor-pointer"
+            className="btn btn-secondary btn-sm"
           >
             next
           </button>

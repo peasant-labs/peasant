@@ -8,25 +8,16 @@
   z-index: var(--z-dropdown);
 }
 
-.fbw-launcher {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  width: var(--control-h);
-  height: var(--control-h);
-  margin: 0;
-  padding: 0;
-  border: var(--bd-strong);
-  border-radius: 0;
-  background: var(--surface-elev);
-  color: var(--ink);
-  box-shadow: var(--overlay-shadow);
-  font-family: var(--font-mono);
-  font-size: var(--fs-label);
-  line-height: 1;
-  cursor: pointer;
-  appearance: none;
+/* The launcher is fairtrade's icon button (.btn.btn-secondary.btn-icon), which sizes, borders and
+   colors it and owns its states. This block only lifts it off the page as a floating control. It
+   sits in fairtrade's components layer so fairtrade's button states, the disabled one included,
+   outrank it exactly as they outrank any button variant. */
+@layer components {
+  .fbw-launcher {
+    margin: 0;
+    background: var(--surface-elev);
+    box-shadow: var(--overlay-shadow);
+  }
 }
 
 .fbw-launcher .lucide {
@@ -38,11 +29,6 @@
 .fbw-launcher:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring);
   outline-offset: var(--focus-ring-offset);
-}
-
-.fbw-launcher:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 .fbw-menu {

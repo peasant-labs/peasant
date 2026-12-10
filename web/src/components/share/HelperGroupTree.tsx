@@ -225,7 +225,7 @@ function HelperGroupBranch({ groups, selectedIds, onMemberToggle, loadMembers, o
                   </span>
                   <button
                     type="button"
-                    className="underline underline-offset-2 disabled:opacity-40"
+                    className="btn btn-secondary btn-sm"
                     disabled={state.page <= 1 || state.loading}
                     onClick={() => void fetchPage(group, state.page - 1)}
                   >
@@ -233,7 +233,7 @@ function HelperGroupBranch({ groups, selectedIds, onMemberToggle, loadMembers, o
                   </button>
                   <button
                     type="button"
-                    className="underline underline-offset-2 disabled:opacity-40"
+                    className="btn btn-secondary btn-sm"
                     disabled={state.page >= pageCount || state.loading}
                     onClick={() => void fetchPage(group, state.page + 1)}
                   >
