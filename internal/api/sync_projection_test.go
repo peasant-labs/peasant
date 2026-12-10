@@ -4,7 +4,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -38,20 +37,6 @@ func TestSyncParentProjection(t *testing.T) {
 				AllSessions:      []ingest.PushSessionRow{{SessionID: testutil.TestSessionUUID, ModelHarness: defaults.HarnessOpenCode.String(), ProjectHash: strings.Repeat("a", 64), SessionOrigin: "unknown"}},
 				ParentIdentities: []store.ParentIdentityRow{identity},
 			}
-			response := httptest.NewRecorder()
-			serveSyncSessions(response, httptest.NewRequest("GET", "/api/v1/sync/sessions", nil), db)
-			if response.Code != 200 {
-				t.Fatalf("flat projection: %d %s", response.Code, response.Body.String())
-			}
-			var payload struct {
-				Sessions []map[string]json.RawMessage `json:"sessions"`
-			}
-			if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
-				t.Fatal(err)
-			}
-			if len(payload.Sessions) != 1 {
-				t.Fatalf("expected one session: %s", response.Body.String())
-			}
 			var wantParent *string
 			var wantUnresolved *bool
 			if tc.Parent != "" {
@@ -59,24 +44,6 @@ func TestSyncParentProjection(t *testing.T) {
 			}
 			if tc.Unresolved {
 				wantUnresolved = &tc.Unresolved
-			}
-			flat := payload.Sessions[0]
-			if _, present := flat["parentSessionId"]; present != (wantParent != nil) {
-				t.Fatalf("parent id presence: %s", response.Body.String())
-			}
-			if _, present := flat["parentUnresolved"]; present != (wantUnresolved != nil) {
-				t.Fatalf("unresolved presence: %s", response.Body.String())
-			}
-			var decoded syncSessionResponse
-			rowJSON, err := json.Marshal(flat)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := json.Unmarshal(rowJSON, &decoded); err != nil {
-				t.Fatal(err)
-			}
-			if !reflect.DeepEqual(decoded.ParentSessionID, wantParent) || !reflect.DeepEqual(decoded.ParentUnresolved, wantUnresolved) {
-				t.Fatalf("flat markers: %+v", decoded)
 			}
 			entries, err := loadSyncEntries(t.Context(), db)
 			if err != nil {
@@ -92,25 +59,51 @@ func TestSyncParentProjection(t *testing.T) {
 				!reflect.DeepEqual(syncSummary.ParentUnresolved, wantUnresolved) {
 				t.Fatalf("grouped mirrors disagree: session=%+v sync=%+v", summary, syncSummary)
 			}
+			// The sync summary is the object a Home row and a grouped sync row
+			// carry as "sync", so its wire keys are what the chooser and Home
+			// read: a marker the case does not set is absent, never null.
+			rowJSON, err := json.Marshal(syncSummary)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var keys map[string]json.RawMessage
+			if err := json.Unmarshal(rowJSON, &keys); err != nil {
+				t.Fatal(err)
+			}
+			if _, present := keys["parentSessionId"]; present != (wantParent != nil) {
+				t.Fatalf("parentSessionId presence on the sync summary: %s", rowJSON)
+			}
+			if _, present := keys["parentUnresolved"]; present != (wantUnresolved != nil) {
+				t.Fatalf("parentUnresolved presence on the sync summary: %s", rowJSON)
+			}
 		})
 	}
 }
 
+// TestSyncSessionListNeverLoadsTranscriptBundles holds the grouped sync
+// predicate, which the share chooser reads, to the publication metadata: it
+// reads each row's metadata once and never a transcript entry or a whole
+// publication input, and a metadata read that fails holds every row instead of
+// offering it as contributable.
 func TestSyncSessionListNeverLoadsTranscriptBundles(t *testing.T) {
 	db := &testutil.StubPushStore{
 		AllSessions:       []ingest.PushSessionRow{{SessionID: testutil.TestSessionUUID}},
 		ListEntriesErr:    errors.New("list must not read transcript entries"),
 		PublicationInputs: map[ingest.SessionID]ingest.PublicationInputBundle{testutil.TestSessionUUID: {Metadata: schema.UnifiedMetadata{Model: testutil.TestModel}, Readiness: ingest.PublicationReady}},
 	}
-	response := httptest.NewRecorder()
-	serveSyncSessions(response, httptest.NewRequest("GET", "/api/v1/sync/sessions", nil), db)
-	if response.Code != 200 || !strings.Contains(response.Body.String(), `"syncStatus":"new"`) || db.PublicationMetadataCalls != 1 || db.PublicationInputCalls != 0 || db.ListEntriesCalls != 0 {
-		t.Fatalf("list projection: %d %s calls=%d/%d/%d", response.Code, response.Body.String(), db.PublicationMetadataCalls, db.PublicationInputCalls, db.ListEntriesCalls)
+	entries, err := loadSyncEntries(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].status != schema.SyncStatusNew || db.PublicationMetadataCalls != 1 || db.PublicationInputCalls != 0 || db.ListEntriesCalls != 0 {
+		t.Fatalf("sync entries %+v calls=%d/%d/%d", entries, db.PublicationMetadataCalls, db.PublicationInputCalls, db.ListEntriesCalls)
 	}
 	db.PublicationInputErr = errors.New("database unavailable")
-	response = httptest.NewRecorder()
-	serveSyncSessions(response, httptest.NewRequest("GET", "/api/v1/sync/sessions", nil), db)
-	if response.Code != 200 || !strings.Contains(response.Body.String(), `"syncStatus":"held"`) {
-		t.Fatalf("database failure not held: %d %s", response.Code, response.Body.String())
+	entries, err = loadSyncEntries(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].status != schema.SyncStatusHeld {
+		t.Fatalf("database failure not held: %+v", entries)
 	}
 }

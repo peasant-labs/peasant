@@ -1,4 +1,9 @@
-requiredNames: [default, empty-token, zero, custom, rejected-oversized, negative, malformed, repeated-max, repeated-token, bad-token, huge-token, child-root-filter, empty-parent, unknown-parent, bad-project, bad-publication, old-offset, omitted-view-page, grouped-paging, options-paging, home-per-page, omitted-view-per-page, grouped-per-page-outside-set, grouped-page-zero, grouped-repeated-per-page, grouped-root-filter]
+# Sync sessions route query cases. Every refusal names its status and its
+# error code: the route answers any query the contract refuses, and any field it
+# does not publish, with sync_page_query_invalid, and a child page whose parent
+# is not stored with home_parent_not_found. The message carries the rule the
+# query broke.
+requiredNames: [default, empty-token, zero, custom, rejected-oversized, negative, malformed, repeated-max, repeated-token, bad-token, huge-token, child-root-filter, empty-parent, unknown-parent, bad-project, bad-publication, old-offset, omitted-view-page, grouped-paging, options-paging, home-per-page, omitted-view-per-page, grouped-per-page-outside-set, grouped-page-zero, grouped-repeated-per-page, grouped-root-filter, unknown-view]
 roots: 107
 newestIndex: 80
 cases:
@@ -6,28 +11,29 @@ cases:
   - {name: empty-token, query: 'view=home&pageToken=', status: 200, count: 25, next: true}
   - {name: zero, query: 'view=home&maxItems=0', status: 200, count: 25, next: true}
   - {name: custom, query: 'view=home&maxItems=50', status: 200, count: 50, next: true}
-  - {name: rejected-oversized, query: 'view=home&maxItems=999', status: 400}
-  - {name: negative, query: 'view=home&maxItems=-1', status: 400}
-  - {name: malformed, query: 'view=home&maxItems=abc', status: 400}
-  - {name: repeated-max, query: 'view=home&maxItems=25&maxItems=50', status: 400}
-  - {name: repeated-token, query: 'view=home&pageToken=a&pageToken=b', status: 400}
-  - {name: bad-token, query: 'view=home&pageToken=!!!!', status: 400}
-  - {name: huge-token, query: 'view=home', hugeToken: true, status: 400}
-  - {name: child-root-filter, query: 'view=home&parentSessionId=sess_root000&publication=all', status: 400}
-  - {name: empty-parent, query: 'view=home&parentSessionId=', status: 400}
-  - {name: unknown-parent, query: 'view=home&parentSessionId=sess_unknown', status: 404}
-  - {name: bad-project, query: 'view=home&projectHash=bad', status: 400}
-  - {name: bad-publication, query: 'view=home&publication=bad', status: 400}
-  - {name: old-offset, query: 'view=home&offset=25', status: 400}
+  - {name: rejected-oversized, query: 'view=home&maxItems=999', status: 400, code: sync_page_query_invalid}
+  - {name: negative, query: 'view=home&maxItems=-1', status: 400, code: sync_page_query_invalid}
+  - {name: malformed, query: 'view=home&maxItems=abc', status: 400, code: sync_page_query_invalid}
+  - {name: repeated-max, query: 'view=home&maxItems=25&maxItems=50', status: 400, code: sync_page_query_invalid}
+  - {name: repeated-token, query: 'view=home&pageToken=a&pageToken=b', status: 400, code: sync_page_query_invalid}
+  - {name: bad-token, query: 'view=home&pageToken=!!!!', status: 400, code: sync_page_query_invalid}
+  - {name: huge-token, query: 'view=home', hugeToken: true, status: 400, code: sync_page_query_invalid}
+  - {name: child-root-filter, query: 'view=home&parentSessionId=sess_root000&publication=all', status: 400, code: sync_page_query_invalid}
+  - {name: empty-parent, query: 'view=home&parentSessionId=', status: 400, code: sync_page_query_invalid}
+  - {name: unknown-parent, query: 'view=home&parentSessionId=sess_unknown', status: 404, code: home_parent_not_found}
+  - {name: bad-project, query: 'view=home&projectHash=bad', status: 400, code: sync_page_query_invalid}
+  - {name: bad-publication, query: 'view=home&publication=bad', status: 400, code: sync_page_query_invalid}
+  - {name: old-offset, query: 'view=home&offset=25', status: 400, code: sync_page_query_invalid}
   - {name: omitted-view-page, query: 'maxItems=25', status: 200, count: 25, next: true}
-  - {name: grouped-paging, query: 'view=grouped&pageToken=x', status: 400}
-  - {name: options-paging, query: 'view=project-options&maxItems=25', status: 400}
-  - {name: home-per-page, query: 'view=home&perPage=25', status: 400}
-  - {name: omitted-view-per-page, query: 'perPage=50', status: 400}
-  - {name: grouped-per-page-outside-set, query: 'view=grouped&perPage=26', status: 400}
-  - {name: grouped-page-zero, query: 'view=grouped&page=0', status: 400}
-  - {name: grouped-repeated-per-page, query: 'view=grouped&perPage=25&perPage=50', status: 400}
-  - {name: grouped-root-filter, query: 'view=grouped&maxItems=25', status: 400}
+  - {name: grouped-paging, query: 'view=grouped&pageToken=x', status: 400, code: sync_page_query_invalid}
+  - {name: options-paging, query: 'view=project-options&maxItems=25', status: 400, code: sync_page_query_invalid}
+  - {name: home-per-page, query: 'view=home&perPage=25', status: 400, code: sync_page_query_invalid}
+  - {name: omitted-view-per-page, query: 'perPage=50', status: 400, code: sync_page_query_invalid}
+  - {name: grouped-per-page-outside-set, query: 'view=grouped&perPage=26', status: 400, code: sync_page_query_invalid}
+  - {name: grouped-page-zero, query: 'view=grouped&page=0', status: 400, code: sync_page_query_invalid}
+  - {name: grouped-repeated-per-page, query: 'view=grouped&perPage=25&perPage=50', status: 400, code: sync_page_query_invalid}
+  - {name: grouped-root-filter, query: 'view=grouped&maxItems=25', status: 400, code: sync_page_query_invalid}
+  - {name: unknown-view, query: 'view=flat', status: 400, code: sync_page_query_invalid}
 traversals:
   - name: consumed-not-fetched-boundary
     roots: 60

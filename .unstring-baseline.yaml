@@ -1067,7 +1067,6 @@ rules:
     internal/api/settings_handler_test.go: 1
     internal/api/stored_target_lookup_scope_test.go: 2
     internal/api/sync_custom_pattern_failures_test.go: 2
-    internal/api/sync_projection_test.go: 3
     internal/api/sync_publication_test.go: 1
     internal/api/sync_push_annotation_scope_test.go: 3
     internal/api/sync_push_validation_test.go: 1
@@ -1137,7 +1136,7 @@ rules:
     internal/api/server.go: 1
     internal/api/settings_handler_test.go: 1
     internal/api/settings_routes_test.go: 1
-    internal/api/sync_handler.go: 4
+    internal/api/sync_handler.go: 3
     internal/api/sync_publication_test.go: 1
     internal/api/websocket_e2e_test.go: 1
     internal/autopublish/rules_test.go: 1
