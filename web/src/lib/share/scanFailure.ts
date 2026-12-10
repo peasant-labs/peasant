@@ -229,30 +229,54 @@ export function scanFailureOf(error: unknown): ScanFailure {
   return otherScanFailure(error instanceof Error ? error.message : String(error));
 }
 
-/** Why the one-session re-index stopped, as the client and the server name it. */
-export type ReindexFailureCode =
-  | 'ingest_running'
-  | 'session_ingest_timeout'
-  | 'session_not_recorded'
-  | 'unreachable'
-  | 'other';
+/**
+ * Why the one-session re-index stopped, as a closed set: the codes
+ * POST /api/v1/sync/ingest/session refuses with, and what this browser saw
+ * for itself. Parsed once where the answer enters the app (reindexSession).
+ * Each member words its own line and says whether running the re-index again
+ * can help, so no consumer compares a code.
+ */
+export const ReindexFailureCode = Object.freeze({
+  /** Another index update holds the store; it ends on its own. */
+  IngestRunning: closed('ingest_running', 'index busy', { line: 'another index update is running on this computer; try again when it finishes.', retryable: true }),
+  /** The server stopped the run at its bound. */
+  SessionIngestTimeout: closed('session_ingest_timeout', 'took too long', { line: 'updating this session’s index took too long and was stopped.', retryable: true }),
+  /** Nothing recorded here to re-index; running it again cannot change that. */
+  SessionNotRecorded: closed('session_not_recorded', 'not recorded here', { line: 'this session is not recorded on this computer yet.', retryable: false }),
+  /** The peasant app on this computer stopped answering. */
+  Unreachable: closed('unreachable', 'app stopped answering', { line: 'the peasant app on this computer stopped answering.', retryable: true }),
+  /** Anything else: an unknown server code, or an error this app raised. */
+  Other: closed('other', 'other', { line: 'details say why.', retryable: true }),
+} as const);
 
-const REINDEX_LINES: Record<ReindexFailureCode, string> = {
-  ingest_running: 'another index update is running on this computer; try again when it finishes.',
-  session_ingest_timeout: 'updating this session’s index took too long and was stopped.',
-  session_not_recorded: 'this session is not recorded on this computer yet.',
-  unreachable: 'the peasant app on this computer stopped answering.',
-  other: 'details say why.',
-};
+export type ReindexFailureCode = (typeof ReindexFailureCode)[keyof typeof ReindexFailureCode];
+
+/** The members the server sends. Only these parse from a refusal's code. */
+export const SERVER_REINDEX_FAILURE_CODES = Object.freeze([
+  ReindexFailureCode.IngestRunning,
+  ReindexFailureCode.SessionIngestTimeout,
+  ReindexFailureCode.SessionNotRecorded,
+] as const);
+
+const REINDEX_FAILURE_BY_SERVER_CODE: Readonly<Record<string, ReindexFailureCode>> = Object.freeze(
+  Object.fromEntries(SERVER_REINDEX_FAILURE_CODES.map((code) => [code.wire, code])),
+);
+
+/** The member a re-index refusal's code names; a missing or unknown code is Other, never a known member. */
+export function parseReindexFailureCode(raw: unknown): ReindexFailureCode {
+  return typeof raw === 'string' && Object.hasOwn(REINDEX_FAILURE_BY_SERVER_CODE, raw)
+    ? REINDEX_FAILURE_BY_SERVER_CODE[raw]
+    : ReindexFailureCode.Other;
+}
 
 /** Whether running the re-index again can fix it: a session not recorded here cannot be re-indexed. */
 export function reindexRetryable(code: ReindexFailureCode): boolean {
-  return code !== 'session_not_recorded';
+  return code.retryable;
 }
 
 /** Why a re-index did not finish, in one plain line. */
 export function reindexReason(code: ReindexFailureCode): string {
-  return REINDEX_LINES[code];
+  return code.line;
 }
 
 /** The line for a re-index that did not finish; its whole reason goes to details. */

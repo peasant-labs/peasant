@@ -6,15 +6,18 @@ import { parseStrictYAML, requireExactFields, requireRecord, requireUniqueNames 
 
 /**
  * The one loader of the scan refusal fixtures: the server's refusals and the
- * popup's words for them, and the failures the browser meets on its own. The
- * scan failure unit test, the mounted publish popup and the /share wizard's
- * redact step all read them from here, so each fixture is parsed once, strictly.
+ * popup's words for them, the failures the browser meets on its own, and the
+ * re-index failures. The scan failure unit test, the mounted publish popup and
+ * the /share wizard's redact step all read them from here, so each fixture is
+ * parsed once, strictly.
  */
 
 /** The server's scan refusals, from the fixture its handler test reads. */
 export const SERVER_REFUSALS_PATH = '../internal/api/testdata/sync_redactions_refusals.yaml';
 /** The browser's own failures and the refusals the server's fixture does not raise, from the scan failure unit test's fixture. */
 export const CLIENT_FAILURES_PATH = 'src/lib/share/testdata/scan-failures.yaml';
+/** Why the publish popup's one-session re-index stopped, from the scan failure unit test's fixture. */
+export const REINDEX_FAILURES_PATH = 'src/lib/share/testdata/reindex-failures.yaml';
 
 /** A refusal a client reads: its code is one of the schema's, so it words a line. */
 export interface AnsweredServerRefusal {
@@ -45,10 +48,16 @@ const SERVER_CASE_FIELDS = [
   'name', 'tooLarge', 'notReady', 'evidenceField', 'legacyPosition', 'missingSession', 'text', 'canceled',
   'status', 'code', 'message', 'messageContains', 'line', 'lineSaysAll', 'plan',
 ] as const;
-const CLIENT_CASE_FIELDS = ['name', 'refused', 'timedOutMs', 'unreachable', 'thrown', 'code', 'line', 'message', 'lineSaysAll'] as const;
+/** The ways a client failure arrives; a case names exactly one. */
+const CLIENT_ARRIVALS = ['refused', 'timedOutMs', 'unreachable', 'thrown'] as const satisfies readonly (keyof ClientFailureCase)[];
+const CLIENT_CASE_FIELDS = ['name', ...CLIENT_ARRIVALS, 'code', 'line', 'message', 'lineSaysAll'] as const;
 
-function readFixture(path: string): Record<string, unknown> {
-  return requireRecord(parseStrictYAML(readFileSync(resolve(process.cwd(), path), 'utf8'), path), path);
+function readSource(path: string): string {
+  return readFileSync(resolve(process.cwd(), path), 'utf8');
+}
+
+function readFixture(path: string, source = readSource(path)): Record<string, unknown> {
+  return requireRecord(parseStrictYAML(source, path), path);
 }
 
 function requireString(value: unknown, path: string): string {
@@ -111,8 +120,8 @@ export const serverRefusals = (() => {
 /** One client case, field by field: it names exactly one way the failure arrives, and the rest are required. */
 function parseClientCase(row: Record<string, unknown>, path: string): ClientFailureCase {
   const at = `${path} ${String(row.name)}`;
-  const ways = (['refused', 'timedOutMs', 'unreachable', 'thrown'] as const).filter((way) => row[way] !== undefined);
-  if (ways.length !== 1) throw new Error(`${at} names ${ways.length} ways the failure arrives (${ways.join(', ')}); name exactly one of refused, timedOutMs, unreachable, thrown`);
+  const ways = CLIENT_ARRIVALS.filter((way) => row[way] !== undefined);
+  if (ways.length !== 1) throw new Error(`${at} names ${ways.length} ways the failure arrives (${ways.join(', ')}); name exactly one of ${CLIENT_ARRIVALS.join(', ')}`);
   let refused: ClientFailureCase['refused'];
   if (row.refused !== undefined) {
     const answer = requireRecord(row.refused, `${at} refused`);
@@ -135,18 +144,49 @@ function parseClientCase(row: Record<string, unknown>, path: string): ClientFail
   };
 }
 
-/** The client fixture: the scan failure set's client-only members and the failures the browser meets on its own. */
-export const clientFailures = (() => {
-  const document = readFixture(CLIENT_FAILURES_PATH);
+/** The client fixture's text, for a test that hands the loader an edited copy. */
+export const clientFailuresSource = readSource(CLIENT_FAILURES_PATH);
+
+/** Load the client fixture from its text: the scan failure set's client-only members and the failures the browser meets on its own. */
+export function loadClientFailures(source: string) {
+  const document = readFixture(CLIENT_FAILURES_PATH, source);
   requireExactFields(document, ['clientMembers', 'notRetryable', 'notCodes', 'requiredNames', 'cases'], CLIENT_FAILURES_PATH);
   if (!Array.isArray(document.notCodes)) throw new Error(`${CLIENT_FAILURES_PATH} notCodes must be a list`);
   const cases = requireCases(document, CLIENT_CASE_FIELDS, CLIENT_FAILURES_PATH);
   return Object.freeze({
-    requiredNames: Object.freeze(requireStrings(document.requiredNames, `${CLIENT_FAILURES_PATH} requiredNames`)),
     clientMembers: Object.freeze(requireStrings(document.clientMembers, `${CLIENT_FAILURES_PATH} clientMembers`)),
     notRetryable: Object.freeze(requireStrings(document.notRetryable, `${CLIENT_FAILURES_PATH} notRetryable`)),
     notCodes: Object.freeze([...document.notCodes]),
     cases: Object.freeze(cases.map((row, index) => parseClientCase(row, `${CLIENT_FAILURES_PATH} cases[${index}]`))),
+  });
+}
+
+/** The client fixture. */
+export const clientFailures = loadClientFailures(clientFailuresSource);
+
+/** A re-index that did not finish, and the line the popup shows for it. */
+export interface ReindexFailureCase {
+  readonly name: string;
+  /** The member's wire value. */
+  readonly code: string;
+  readonly line: string;
+  readonly retryable: boolean;
+}
+
+/** The re-index fixture: the codes the server refuses a re-index with, values that name no member, and each member's line. */
+export const reindexFailures = (() => {
+  const document = readFixture(REINDEX_FAILURES_PATH);
+  requireExactFields(document, ['serverCodes', 'notCodes', 'requiredNames', 'cases'], REINDEX_FAILURES_PATH);
+  if (!Array.isArray(document.notCodes)) throw new Error(`${REINDEX_FAILURES_PATH} notCodes must be a list`);
+  const cases = requireCases(document, ['name', 'code', 'line', 'retryable'], REINDEX_FAILURES_PATH).map((row): ReindexFailureCase => {
+    const at = `${REINDEX_FAILURES_PATH} ${String(row.name)}`;
+    if (typeof row.retryable !== 'boolean') throw new Error(`${at} retryable must be a boolean`);
+    return { name: String(row.name), code: requireString(row.code, `${at} code`), line: requireString(row.line, `${at} line`), retryable: row.retryable };
+  });
+  return Object.freeze({
+    serverCodes: Object.freeze(requireStrings(document.serverCodes, `${REINDEX_FAILURES_PATH} serverCodes`)),
+    notCodes: Object.freeze([...document.notCodes]),
+    cases: Object.freeze(cases),
   });
 })();
 

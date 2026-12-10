@@ -1,27 +1,26 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parse } from 'yaml';
 import { AllSyncRedactionsErrorCodes } from '@peasant-labs/schema';
-import { clientFailures as client, serverRefusals as server, type ClientFailureCase } from '@/test/fixtures/scan-refusals';
+import { clientFailures as client, reindexFailures as reindex, serverRefusals as server, type ClientFailureCase } from '@/test/fixtures/scan-refusals';
 import {
   ALL_SCAN_FAILURE_CODES,
   otherScanFailure,
+  parseReindexFailureCode,
   parseScanFailureCode,
   RedactionScanError,
   refusedScanFailure,
+  ReindexFailureCode,
   reindexFailureLine,
   reindexRetryable,
   scanFailureOf,
+  SERVER_REINDEX_FAILURE_CODES,
   SERVER_SCAN_FAILURE_CODES,
   ScanFailureCode,
   timedOutScanFailure,
   unreachableScanFailure,
-  type ReindexFailureCode,
   type ScanFailure,
 } from './scanFailure';
-
-const REINDEX_FIXTURE = 'src/lib/share/testdata/reindex-failures.yaml';
 
 /** The first fragment of the server fixture's neverInALine that text carries, compared without case. */
 function unsayable(text: string): string | undefined {
@@ -75,14 +74,10 @@ describe('a refusal the server answers', () => {
 });
 
 describe('a failure the browser meets', () => {
-  it('holds exactly the required cases', () => {
-    expect(client.cases.map((row) => row.name).sort()).toEqual([...client.requiredNames].sort());
-  });
   for (const row of client.cases) {
     it(row.name, () => {
       const failure = arrive(row);
       expect(failure.code.wire).toBe(row.code);
-      expect(ALL_SCAN_FAILURE_CODES.map((code) => code.wire)).toContain(row.code);
       expect(failure.line).toBe(row.line);
       expect(failure.message).toBe(row.message);
       expect(failure.lineSaysAll).toBe(row.lineSaysAll);
@@ -101,17 +96,28 @@ describe('a failure the browser meets', () => {
   });
 });
 
-interface ReindexCase { name: string; code: ReindexFailureCode; line: string; retryable: boolean }
-const reindexFixture = parse(readFileSync(resolve(process.cwd(), REINDEX_FIXTURE), 'utf8')) as { requiredNames: string[]; cases: ReindexCase[] };
+const ALL_REINDEX_FAILURE_CODES: readonly ReindexFailureCode[] = Object.values(ReindexFailureCode);
+
+describe('ReindexFailureCode', () => {
+  it('parses exactly the codes the server refuses a re-index with, and nothing else into a known member', () => {
+    expect(SERVER_REINDEX_FAILURE_CODES.map((code) => code.wire)).toEqual(reindex.serverCodes);
+    for (const code of SERVER_REINDEX_FAILURE_CODES) expect(parseReindexFailureCode(code.wire)).toBe(code);
+    expect(reindex.notCodes.length).toBeGreaterThan(0);
+    for (const raw of reindex.notCodes) expect(parseReindexFailureCode(raw), String(raw)).toBe(ReindexFailureCode.Other);
+  });
+
+  it('words every member, one case each', () => {
+    expect(reindex.cases.map((row) => row.code).sort()).toEqual(ALL_REINDEX_FAILURE_CODES.map((code) => code.wire).sort());
+  });
+});
 
 describe('reindexFailureLine', () => {
-  it('holds exactly the required cases', () => {
-    expect(reindexFixture.cases.map((row) => row.name).sort()).toEqual([...reindexFixture.requiredNames].sort());
-  });
-  for (const row of reindexFixture.cases) {
+  for (const row of reindex.cases) {
     it(row.name, () => {
-      expect(reindexFailureLine(row.code)).toBe(row.line);
-      expect(reindexRetryable(row.code)).toBe(row.retryable);
+      const code = ALL_REINDEX_FAILURE_CODES.find((member) => member.wire === row.code);
+      if (code === undefined) throw new Error(`${row.name} names no member: ${row.code}`);
+      expect(reindexFailureLine(code)).toBe(row.line);
+      expect(reindexRetryable(code)).toBe(row.retryable);
       expect(unsayable(row.line), row.line).toBeUndefined();
     });
   }

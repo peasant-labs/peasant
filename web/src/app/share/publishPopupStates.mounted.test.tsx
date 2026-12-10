@@ -11,8 +11,8 @@ import { ProjectsRouter } from '@/app/projects/[[...segments]]/ProjectsRouter';
 import { SharePageClient } from '@/app/share/SharePageClient';
 import { PublishProvider, usePublishState } from '@/contexts/PublishContext';
 import * as reviewAdapter from '@/lib/share/reviewMatches';
-import { REINDEX_DID_NOT_REPAIR, ReindexActionLabels, ScanFailureCode } from '@/lib/share/scanFailure';
-import { clientFailures, SCAN_REFUSAL_CASES, SERVER_REFUSALS_PATH, serverRefusals } from '@/test/fixtures/scan-refusals';
+import { REINDEX_DID_NOT_REPAIR, ReindexActionLabels, ReindexFailureCode, ScanFailureCode } from '@/lib/share/scanFailure';
+import { clientFailures, reindexFailures, SCAN_REFUSAL_CASES, SERVER_REFUSALS_PATH, serverRefusals } from '@/test/fixtures/scan-refusals';
 import * as scans from '@/lib/share/redactions';
 import { boundaryDomain, boundaryResponse, REDACTION_REVIEW_BOUNDARIES } from '@/test/fixtures/redaction-review-boundaries';
 import type { PublishDialog } from '@/lib/ft-ui';
@@ -47,11 +47,6 @@ function serverRefusal(name: string) {
   if (!found) throw new Error(`${SERVER_REFUSALS_PATH} has no case ${name}`);
   return found;
 }
-/** The popup's lines for a re-index that did not finish, from the scan failure unit test's fixture. */
-const REINDEX_FAILURES_PATH = 'src/lib/share/testdata/reindex-failures.yaml';
-const reindexFailures = parseDocument(readFileSync(resolve(process.cwd(), REINDEX_FAILURES_PATH), 'utf8')).toJS() as {
-  cases: { name: string; code: string; line: string; retryable: boolean }[];
-};
 
 const PROJECT_HASH = 'b'.repeat(64) as ProjectHash;
 const SESSION_ID = 'sess_publishstates';
@@ -366,7 +361,7 @@ describe('stale local index', () => {
   }, 15000);
 
   it('offers neither the re-index nor a re-scan again for a session this computer has not recorded', async () => {
-    const unrecorded = reindexFailures.cases.find((row) => row.code === 'session_not_recorded');
+    const unrecorded = reindexFailures.cases.find((row) => row.code === ReindexFailureCode.SessionNotRecorded.wire);
     if (unrecorded == null) throw new Error('the re-index fixture names session_not_recorded');
     const reason = 'this session is not recorded on this computer, so there is nothing to re-index; run peasant ingest, then retry';
     const { world, reindexRequests } = staleWorld([{ status: 404, json: { error: reason, code: unrecorded.code } }], () => false);
