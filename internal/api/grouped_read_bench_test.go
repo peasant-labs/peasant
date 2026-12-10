@@ -26,8 +26,10 @@ import (
 //	go test -run '^$' -bench 'BenchmarkGroupedListRead' -benchtime 10x ./internal/api/
 //
 // B/entry and B/candidate are the heap still allocated after a garbage
-// collection, divided by the entries or candidates held. They include any
-// growth on the store side during the measured step, so they are upper bounds.
+// collection, divided by the entries or candidates held. Scope records use
+// production-shaped group ids. The seeded sessions carry no title or message
+// text, so a library with long titles holds more per candidate. The gather
+// measurement warms the store first, so one-time store setup is not counted.
 
 // groupedBenchLibrarySizes are the library sizes the grouped list read is
 // measured at: a typical library, and one large enough that a full read spans
@@ -40,13 +42,13 @@ var groupedBenchLibrarySizes = []int{500, 2000}
 // holds, for a record with no filters and for one with a search and a project.
 func BenchmarkMemberScopeIssue(b *testing.B) {
 	plain := func(i int) memberScopeRecord {
-		return memberScopeRecord{GroupID: fmt.Sprintf("hg_bench_%06d", i), Filters: GroupedFilters{Variant: GroupedRouteSync}, BrowsingRevision: "r1"}
+		return memberScopeRecord{GroupID: groupedGroupID("bench", fmt.Sprint(i)), Filters: GroupedFilters{Variant: GroupedRouteSync}, BrowsingRevision: "r1"}
 	}
 	// Each record clones its filter strings, as records issued by separate
 	// requests hold separately parsed copies, so the entry heap counts them.
 	filtered := func(i int) memberScopeRecord {
 		return memberScopeRecord{
-			GroupID: fmt.Sprintf("hg_bench_%06d", i),
+			GroupID: groupedGroupID("bench", fmt.Sprint(i)),
 			Filters: GroupedFilters{
 				Variant:     GroupedRouteSearch,
 				SearchQuery: strings.Clone("a search query of ordinary length"),
@@ -78,7 +80,7 @@ func BenchmarkMemberScopeIssue(b *testing.B) {
 				cache := full(b, shape.record)
 				runtime.GC()
 				runtime.ReadMemStats(&after)
-				b.ReportMetric(float64(after.HeapAlloc-before.HeapAlloc)/float64(memberScopeMaxEntries), "B/entry")
+				b.ReportMetric(heapGrowth(b, before, after)/float64(memberScopeMaxEntries), "B/entry")
 				runtime.KeepAlive(cache)
 			}
 		})
@@ -177,7 +179,7 @@ func BenchmarkGroupedListRead(b *testing.B) {
 				if len(held) == 0 {
 					b.Fatalf("the %s gather returned no candidates", read.variant)
 				}
-				perCandidate := float64(after.HeapAlloc-before.HeapAlloc) / float64(len(held))
+				perCandidate := heapGrowth(b, before, after) / float64(len(held))
 				runtime.KeepAlive(held)
 				b.ResetTimer()
 				for range b.N {
@@ -206,4 +208,16 @@ func BenchmarkGroupedListRead(b *testing.B) {
 			}
 		}
 	}
+}
+
+// heapGrowth is the heap allocated between two collections. A heap that shrank
+// across the measured step means something else freed memory during it, so the
+// figure would be meaningless, and the benchmark fails instead of reporting it.
+func heapGrowth(b *testing.B, before, after runtime.MemStats) float64 {
+	b.Helper()
+	growth := int64(after.HeapAlloc) - int64(before.HeapAlloc)
+	if growth < 0 {
+		b.Fatalf("the heap shrank by %d bytes across the measured step; rerun the benchmark on a quiet machine", -growth)
+	}
+	return float64(growth)
 }

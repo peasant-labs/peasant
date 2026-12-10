@@ -23,8 +23,8 @@ const (
 	// rendered for fifteen minutes is dropped and the client refreshes.
 	memberScopeTTL = 15 * time.Minute
 	// memberScopeMaxEntries bounds cache memory: BenchmarkMemberScopeIssue
-	// measures about 490 to 600 bytes per entry, so a full cache holds about
-	// 1 to 1.2 MiB. A read reuses the live scope of every group it renders
+	// measures about 520 to 630 bytes per entry, so a full cache holds about
+	// 1 to 1.25 MiB. A read reuses the live scope of every group it renders
 	// again, so the cache holds one entry per distinct replay record (group,
 	// originating filters, browsing revision) rendered in the last fifteen
 	// minutes, however often the list is re-read.

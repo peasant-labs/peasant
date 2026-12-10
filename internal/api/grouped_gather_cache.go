@@ -14,14 +14,16 @@ const (
 	// pages of a grouped list read. The store revision does not move for every
 	// value a gather reads (metrics, titles and teammates change without it),
 	// so the lifetime bounds how old a later page's rows can be. A client reads
-	// every page of a list in well under this time.
+	// every page of a list in well under this time: BenchmarkGroupedListRead
+	// reads all 80 pages of a 2,000-session list in about 70 ms.
 	groupedGatherTTL = 30 * time.Second
 	// groupedGatherMaxEntries bounds how many candidate sets the server holds.
 	// One set holds every candidate of one route and filter set, so its size
 	// grows with the library: BenchmarkGroupedListRead measures the heap one
 	// held candidate costs, about 875 bytes on the sync route and 590 on the
-	// sessions route, so a 2,000-session sync set holds about 1.7 MiB and the
-	// cap about 7 MiB. Each read of a different route, project or search within
+	// sessions route for sessions without title text, so a 2,000-session sync
+	// set holds about 1.7 MiB and the cap about 7 MiB. Long titles add their
+	// length to each candidate. Each read of a different route, project or search within
 	// the lifetime uses one entry, and an entry is dropped when its lifetime
 	// ends, so the cap bounds a burst rather than a steady state.
 	groupedGatherMaxEntries = 4
