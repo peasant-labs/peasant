@@ -338,7 +338,7 @@ rules:
     web/scripts/visual/grouped-list-visual.mjs: 7
     web/scripts/visual/home-pages-visual.mjs: 5
     web/scripts/visual/inspect-feedback-shoot.mjs: 1
-    web/scripts/visual/root-page-visual.mjs: 9
+    web/scripts/visual/root-page-visual.mjs: 8
     web/scripts/visual/search-share-visual.mjs: 8
     web/scripts/visual/settings-shoot.mjs: 4
     web/scripts/visual/shell-nav-default-gate.mjs: 1
@@ -350,7 +350,7 @@ rules:
     web/src/app/map/[[...segments]]/MapShell.test.tsx: 2
     web/src/app/page.cache.test.tsx: 6
     web/src/app/page.pages.test.tsx: 6
-    web/src/app/page.root-list.test.tsx: 14
+    web/src/app/page.root-list.test.tsx: 13
     web/src/app/page.test.tsx: 1
     web/src/app/page.unknown-address.test.tsx: 1
     web/src/app/projects/[[...segments]]/ProjectsRouter.test.tsx: 2
@@ -402,7 +402,7 @@ rules:
     web/src/lib/api/ingest.ts: 1
     web/src/lib/api/map.test.ts: 11
     web/src/lib/api/map.ts: 4
-    web/src/lib/api/publications.ts: 2
+    web/src/lib/api/publications.ts: 1
     web/src/lib/api/session-extras.test.ts: 1
     web/src/lib/api/session-extras.ts: 2
     web/src/lib/api/settings.ts: 5
@@ -1065,7 +1065,6 @@ rules:
     internal/api/settings_handler_test.go: 1
     internal/api/stored_target_lookup_scope_test.go: 2
     internal/api/sync_custom_pattern_failures_test.go: 2
-    internal/api/sync_projection_test.go: 3
     internal/api/sync_publication_test.go: 1
     internal/api/sync_push_annotation_scope_test.go: 3
     internal/api/sync_push_validation_test.go: 1
@@ -1134,7 +1133,7 @@ rules:
     internal/api/server.go: 1
     internal/api/settings_handler_test.go: 1
     internal/api/settings_routes_test.go: 1
-    internal/api/sync_handler.go: 4
+    internal/api/sync_handler.go: 3
     internal/api/sync_publication_test.go: 1
     internal/api/websocket_e2e_test.go: 1
     internal/autopublish/rules_test.go: 1

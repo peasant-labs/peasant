@@ -149,6 +149,19 @@ func homeTestHandler(t *testing.T, reader homeReader, db *store.Store, cfg *conf
 	mux.HandleFunc("GET "+defaults.RouteSyncSessions.String(), sh.handleSyncSessions)
 	return mux
 }
+
+// syncPageRefusalCode sends one refused query and returns the error code the
+// route answered with.
+func syncPageRefusalCode(t *testing.T, h http.Handler, query string, status int) string {
+	t.Helper()
+	response := httptest.NewRecorder()
+	h.ServeHTTP(response, httptest.NewRequest(http.MethodGet, defaults.RouteSyncSessions.String()+"?"+query, nil))
+	if response.Code != status {
+		t.Fatalf("status %d want %d: %s", response.Code, status, response.Body.String())
+	}
+	return helperGroupErrorCode(response.Body.Bytes())
+}
+
 func syncPageRequest(t *testing.T, h http.Handler, query string, status int) schema.LocalSyncSessionPage {
 	t.Helper()
 	response := httptest.NewRecorder()
@@ -225,6 +238,9 @@ type syncPagesFixture struct {
 		Status, Count int
 		Next          bool
 		HugeToken     bool `yaml:"hugeToken"`
+		// Code is the error code a refusal answers with. Every non-200
+		// case names one, so a refusal cannot change its code unnoticed.
+		Code string
 	}
 	Traversals         []syncTraversalCase
 	RequiredTraversals []string `yaml:"requiredTraversals"`
@@ -244,6 +260,56 @@ func loadSyncPages(t *testing.T) syncPagesFixture {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// TestSyncSessionResponse_UnifiedHarnessKey reads the mounted sync sessions
+// route with no view, which is the Home read, and holds its rows to the keys
+// the local API uses: each row's sync summary names its harness under
+// "harness", never the legacy "provider", and carries the status the sync
+// status policy gives a stored session without a verified publication
+// capture: held, waiting for its publication metadata.
+func TestSyncSessionResponse_UnifiedHarnessKey(t *testing.T) {
+	db := storetest.Open(t)
+	seedHomeSessions(t, db, []string{"sess_harnesskey"})
+	base := startDiscoveryHTTPServer(t, ServerConfig{Store: db, Config: config.BaseConfig(), Provider: NewStoreDataProvider(db, sessionvisibility.Browsing()), ConfigHome: t.TempDir()})
+	resp, err := http.Get(base + defaults.RouteSyncSessions.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("Home read status = %d, want 200", resp.StatusCode)
+	}
+	var page struct {
+		Items []struct {
+			Sync map[string]json.RawMessage `json:"sync"`
+		} `json:"items"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 {
+		t.Fatalf("Home read carries %d rows, want the one stored session", len(page.Items))
+	}
+	row := page.Items[0].Sync
+	var harness string
+	if err := json.Unmarshal(row["harness"], &harness); err != nil || harness != defaults.HarnessOpenCode.String() {
+		t.Fatalf("Home row sync.harness = %s (%v), want %q", row["harness"], err, defaults.HarnessOpenCode)
+	}
+	if _, legacy := row["provider"]; legacy {
+		t.Fatalf("Home row sync summary carries the legacy provider key: %v", row)
+	}
+	var status schema.SyncStatus
+	var hold schema.SyncHoldReason
+	if err := json.Unmarshal(row["syncStatus"], &status); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(row["holdReason"], &hold); err != nil {
+		t.Fatal(err)
+	}
+	if status != schema.SyncStatusHeld || hold != schema.SyncHoldReasonMetadataMissing {
+		t.Fatalf("Home row status = %q/%q, want %q/%q for a session with no verified capture", status, hold, schema.SyncStatusHeld, schema.SyncHoldReasonMetadataMissing)
+	}
 }
 
 func TestSyncHomePageBounds(t *testing.T) {
@@ -271,13 +337,23 @@ func TestSyncHomePageBounds(t *testing.T) {
 			if tc.HugeToken {
 				query += "&pageToken=" + strings.Repeat("x", 4097)
 			}
-			p := syncPageRequest(t, homeTestHandler(t, r, db, config.BaseConfig()), query, tc.Status)
+			handler := homeTestHandler(t, r, db, config.BaseConfig())
 			if tc.Status != http.StatusOK {
+				if tc.Code == "" {
+					t.Fatalf("refusal case %s names no error code; every refusal asserts its code as well as its status", tc.Name)
+				}
+				if code := syncPageRefusalCode(t, handler, query, tc.Status); code != tc.Code {
+					t.Fatalf("refusal case %s answered code %q, want %q", tc.Name, code, tc.Code)
+				}
 				if len(r.reads) != 0 {
 					t.Fatal("rejected query hydrated rows")
 				}
 				return
 			}
+			if tc.Code != "" {
+				t.Fatalf("case %s answers 200 but names error code %q", tc.Name, tc.Code)
+			}
+			p := syncPageRequest(t, handler, query, tc.Status)
 			got := []string{}
 			for _, row := range p.Items {
 				got = append(got, row.Sync.ID)

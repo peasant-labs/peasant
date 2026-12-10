@@ -101,7 +101,7 @@ type helperGroupListingItem struct {
 	MemberIDs          []string                        `yaml:"memberIds"`
 	NestedMemberGroups []helperGroupListingNestedGroup `yaml:"nestedMemberGroups"`
 	// SyncStatus is asserted on the sync route only: the grouped sync row must
-	// carry the same status the flat sync route computes for that session.
+	// carry the status the sync status policy computes for that session.
 	SyncStatus schema.SyncStatus `yaml:"syncStatus"`
 }
 

@@ -14,9 +14,8 @@ import (
 	"github.com/peasant-labs/schema"
 )
 
-// syncSessionEntry is one flat sync row together with the status the flat sync
-// route renders for it. The grouped sync view is opt-in over exactly this set,
-// so it can never list a session the flat route withholds.
+// syncSessionEntry is one pushable session row together with the sync status
+// the grouped sync read renders for it.
 type syncSessionEntry struct {
 	row      ingest.PushSessionRow
 	status   schema.SyncStatus
@@ -25,11 +24,11 @@ type syncSessionEntry struct {
 	hold schema.SyncHoldReason
 }
 
-// loadSyncEntries applies the EXISTING flat sync predicate and status policy:
-// every pushable session (one with metrics) is listed, and a session whose
-// publication metadata is not a verified capture is held. Both the flat route
-// and the grouped view read through this ONE function, so the two views of the
-// same route cannot disagree about which sessions are offered.
+// loadSyncEntries applies the sync predicate and status policy the grouped sync
+// read offers: every pushable session (one with metrics) is listed, and a
+// session whose publication metadata is not a verified capture is held. The
+// grouped read and its member replay both read through this ONE function, so a
+// member page cannot offer a session the list withholds.
 func loadSyncEntries(ctx context.Context, db syncSessionReader) ([]syncSessionEntry, error) {
 	sessions, err := db.AllPushableSessions(ctx)
 	if err != nil {
@@ -78,7 +77,7 @@ type syncGroupedReader interface {
 }
 
 // gatherGroupedSyncCandidates builds the registered GroupedRouteSync predicate.
-// The candidate set is the flat sync set, projected into the shared grouped row
+// The candidate set is the pushable set, projected into the shared grouped row
 // shape with its Sync mirror. Helper grouping then applies the SAME partition
 // the sessions route applies: helper_review candidates become members of their
 // owner group, every other session stays an ordinary transcript row. A helper
@@ -101,10 +100,10 @@ func (h *syncHandler) gatherGroupedSyncCandidates(ctx context.Context, filters G
 		return []GroupedCandidate{}, nil
 	}
 
-	// The chooser lists the same pushable set the flat sync route lists. The
-	// saved kickstart selection is not a browsing predicate: it decides what
-	// Peasant ingests next and what an installed hook may publish, not which
-	// ingested sessions the chooser may show. Origin scope is deliberately NOT
+	// The chooser lists every pushable session. The saved kickstart selection
+	// is not a browsing predicate: it decides what Peasant ingests next and
+	// what an installed hook may publish, not which ingested sessions the
+	// chooser may show. Origin scope is deliberately NOT
 	// applied here: the sync route's predicate is the pushable set, and helper
 	// sessions are agent-driven by definition.
 
@@ -245,7 +244,7 @@ func (h *syncHandler) serveGroupedSyncSessions(w http.ResponseWriter, r *http.Re
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
 	if h.scopeIssuer == nil {
 		writeAPIError(w, http.StatusServiceUnavailable,
-			"Grouped sync sessions could not be listed because no member scope issuer is wired in api.syncHandler.serveGroupedSyncSessions, which ran while view=grouped was requested. No rows were returned, because a group without a replayable scope cannot be expanded safely. Omit view=grouped for the flat sync list, or restart Peasant with its normal server wiring, then retry.",
+			"Grouped sync sessions could not be listed because no member scope issuer is wired in api.syncHandler.serveGroupedSyncSessions, which ran while view=grouped was requested. No rows were returned, because a group without a replayable scope cannot be expanded safely. Omit view=grouped for the Home read, or restart Peasant with its normal server wiring, then retry.",
 			"grouped_unavailable")
 		return
 	}

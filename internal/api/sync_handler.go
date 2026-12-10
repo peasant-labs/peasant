@@ -142,41 +142,29 @@ func syncUserPatterns(cfg *config.Config) ([]redact.UserPattern, error) {
 // GET /api/v1/sync/sessions — pushable sessions with sync status
 // --------------------------------------------------------------------------
 
-type syncSessionResponse struct {
-	ParentSessionID  *string `json:"parentSessionId,omitempty"`
-	ParentUnresolved *bool   `json:"parentUnresolved,omitempty"`
-	ID               string  `json:"id"`
-	Harness          string  `json:"harness"`
-	ProjectName      string  `json:"projectName"`
-	ProjectHash      string  `json:"projectHash"`
-	HostSlug         string  `json:"hostSlug"`
-	StartTime        string  `json:"startTime"`
-	DurationMs       int64   `json:"durationMs"`
-	TotalTokens      int     `json:"totalTokens"`
-	// TurnCount is the count the sync row shows: the conversation turn count.
-	TurnCount  int               `json:"turnCount"`
-	Model      string            `json:"model"`
-	SyncStatus schema.SyncStatus `json:"syncStatus"`
-	// HoldReason says why a held row waits. Only a held row carries one.
-	HoldReason schema.SyncHoldReason `json:"holdReason,omitempty"`
-	// PreviouslyPushed reports that this session was published before, whatever
-	// its status now: a held row can have been published.
-	PreviouslyPushed bool `json:"previouslyPushed"`
-}
+// syncQueryInvalidCode is the one code the sync sessions route answers a
+// refused query with, whichever read the query asked for and whichever rule it
+// broke: an unknown view, a page size outside the closed set, a page below one,
+// a repeated field, a field the chosen view does not take, or, on a Home or
+// project-options read, a field the route does not publish. A grouped read
+// ignores a field the contract does not name. The message names the rule. The
+// code is a free string in the contract, so a caller that needs to tell the
+// rules apart reads the message; typed reasons would be a contract change. The
+// value is the code the Home reader already answered with before the route had
+// one code, so a caller of a Home read sees no change.
+const syncQueryInvalidCode = "sync_page_query_invalid"
 
 func (h *syncHandler) handleSyncSessions(w http.ResponseWriter, r *http.Request) {
 	// The query is parsed and validated against the contract here to choose
 	// the view. An omitted view is a Home read and serves the same bounded
 	// offset page as view=home; view=project-options serves the project
 	// picker; both go to homeHandler, which parses the query again. view=grouped
-	// serves the grouped payload from this parse. Any other view, and any query
-	// the contract refuses, answers 400 instead of being served under a name
-	// the caller did not ask for.
+	// serves the grouped payload from this parse. Any query the contract
+	// refuses answers 400 with syncQueryInvalidCode, the code homeHandler's own
+	// parse answers with, so the route names a refused query one way.
 	query, queryErr := schema.ParseLocalSyncSessionsQuery(r.URL.Query())
 	if queryErr != nil {
-		writeAPIError(w, http.StatusBadRequest,
-			queryErr.Error(),
-			"grouped_view_unknown")
+		writeAPIError(w, http.StatusBadRequest, queryErr.Error(), syncQueryInvalidCode)
 		return
 	}
 	view := query.View
@@ -196,12 +184,13 @@ func (h *syncHandler) handleSyncSessions(w http.ResponseWriter, r *http.Request)
 		h.serveGroupedSyncSessions(w, r, query)
 		return
 	}
-
-	var reader syncSessionReader
-	if h.store != nil {
-		reader = h.store
-	}
-	serveSyncSessions(w, r, reader)
+	// The contract's view menu is home, grouped and project-options, and the
+	// parse above refuses any other view, so no query reaches this point. A
+	// view the contract adds before this route serves it is refused here
+	// rather than answered with another view's shape.
+	writeAPIError(w, http.StatusBadRequest,
+		fmt.Sprintf("Sync sessions could not be listed because view %q has no reader in api.syncHandler.handleSyncSessions. No rows were returned, because answering with another view's shape would misstate the response. Omit view for Home, or request view=grouped or view=project-options, then retry.", query.View),
+		syncQueryInvalidCode)
 }
 
 type syncSessionReader interface {
@@ -212,47 +201,6 @@ type syncSessionReader interface {
 }
 
 var _ syncSessionReader = (*store.Store)(nil)
-
-func serveSyncSessions(w http.ResponseWriter, r *http.Request, db syncSessionReader) {
-	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
-
-	if db == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "store not available")
-		return
-	}
-
-	entries, err := loadSyncEntries(r.Context(), db)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("query sessions: %s", err))
-		return
-	}
-
-	result := make([]syncSessionResponse, 0, len(entries))
-	for _, entry := range entries {
-		s := entry.row
-		parentID, unresolved := syncParentMarkers(entry.identity)
-		result = append(result, syncSessionResponse{
-			ParentSessionID:  parentID,
-			ParentUnresolved: unresolved,
-			ID:               s.SessionID,
-			Harness:          s.ModelHarness,
-			ProjectName:      s.ProjectName,
-			ProjectHash:      s.ProjectHash,
-			HostSlug:         s.HostSlug,
-			StartTime:        time.UnixMilli(s.StartMs).UTC().Format(time.RFC3339),
-			DurationMs:       s.DurationMs,
-			TotalTokens:      s.TokensTotal,
-			TurnCount:        s.ConversationTurnCount,
-			Model:            s.ModelID,
-			SyncStatus:       entry.status,
-			HoldReason:       entry.hold,
-			PreviouslyPushed: s.PushedAt != nil,
-		})
-	}
-
-	data, _ := json.Marshal(map[string]any{"sessions": result})
-	w.Write(data)
-}
 
 // computeSyncStatus determines the sync status for a session row, and why a held
 // row waits. A session whose metrics are not computed yet is held for its
