@@ -403,7 +403,7 @@ rules:
     web/src/lib/api/ingest.ts: 1
     web/src/lib/api/map.test.ts: 11
     web/src/lib/api/map.ts: 4
-    web/src/lib/api/publications.ts: 2
+    web/src/lib/api/publications.ts: 1
     web/src/lib/api/session-extras.test.ts: 1
     web/src/lib/api/session-extras.ts: 2
     web/src/lib/api/settings.ts: 5
