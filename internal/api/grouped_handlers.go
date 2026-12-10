@@ -13,8 +13,9 @@ import (
 	"github.com/peasant-labs/schema"
 )
 
-// groupedViewValue is the only accepted value of the existing view parameter.
-// Omission keeps every legacy flat route exactly as it was.
+// groupedViewValue is the only accepted value of the existing view parameter
+// on the sessions and search routes. Omission keeps their flat responses
+// exactly as they were.
 const groupedViewValue = "grouped"
 
 // groupedMembersRoute is the registered local helper member operation. It is
@@ -87,11 +88,8 @@ func (s *Server) serveGroupedSessions(w http.ResponseWriter, r *http.Request) {
 		}
 		filters.ProjectHash = project
 	}
-	candidates, err := source.Gather(r.Context(), filters)
-	if err != nil {
-		writeDiscoveryError(w, "failed to fetch grouped sessions", err)
-		return
-	}
+	// The paging fields are checked before the gather, so a refused page or
+	// page size costs no candidate read.
 	page, pageOK := parseGroupedPageValue(r.URL.Query(), "page", 1)
 	if !pageOK {
 		writeAPIError(w, http.StatusBadRequest,
@@ -104,6 +102,11 @@ func (s *Server) serveGroupedSessions(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest,
 			"Grouped sessions could not be listed because query field \"perPage\" is outside the closed 25/50/100 page sizes in internal/api.serveGroupedSessions. No provider call was made and no rows were returned. Provide 25, 50, or 100, or remove the field for the default of 25, then retry.",
 			"grouped_per_page_invalid")
+		return
+	}
+	candidates, err := source.Gather(r.Context(), filters)
+	if err != nil {
+		writeDiscoveryError(w, "failed to fetch grouped sessions", err)
 		return
 	}
 	revision, err := s.groupedPageRevision(r.Context())
@@ -132,11 +135,8 @@ func (s *Server) serveGroupedSearch(w http.ResponseWriter, r *http.Request, quer
 		return
 	}
 	filters := GroupedFilters{Variant: GroupedRouteSearch, SearchQuery: query, SearchLimit: limit}
-	candidates, err := source.Gather(r.Context(), filters)
-	if err != nil {
-		writeDiscoveryError(w, "failed to fetch grouped search results", err)
-		return
-	}
+	// The paging fields are checked before the gather, so a refused page or
+	// page size costs no search read.
 	page, pageOK := parseGroupedPageValue(r.URL.Query(), "page", 1)
 	if !pageOK {
 		writeAPIError(w, http.StatusBadRequest,
@@ -149,6 +149,11 @@ func (s *Server) serveGroupedSearch(w http.ResponseWriter, r *http.Request, quer
 		writeAPIError(w, http.StatusBadRequest,
 			"Grouped search results could not be listed because query field \"perPage\" is outside the closed 25/50/100 page sizes in internal/api.serveGroupedSearch. No provider call was made and no rows were returned. Provide 25, 50, or 100, or remove the field for the default of 25, then retry.",
 			"grouped_per_page_invalid")
+		return
+	}
+	candidates, err := source.Gather(r.Context(), filters)
+	if err != nil {
+		writeDiscoveryError(w, "failed to fetch grouped search results", err)
 		return
 	}
 	revision, err := s.groupedPageRevision(r.Context())
