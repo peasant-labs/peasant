@@ -44,6 +44,7 @@ requiredNames:
   - unknown-session
   - entries-over-the-cap
   - just-over-the-cap
+  - just-over-a-cap-between-tenths
   - unverified-capture
   - latest-attempt-kept
   - missing-model-evidence
@@ -81,6 +82,16 @@ cases:
     line: 'this session is too big to publish: 64.1 MiB, and the limit is 64 MiB. nothing left this computer.'
     lineSaysAll: true
     plan: (64.1 MiB > 64 MiB cap)
+  - name: just-over-a-cap-between-tenths
+    # A cap that is not a whole tenth of a MiB: the size rounded either way
+    # still reads as the limit, so it reads one tenth above it.
+    tooLarge: { documentBytes: 68115334, capBytes: 68115333 }
+    status: 422
+    code: too_large_to_publish
+    message: 'this session is too big to publish: 65.1 MiB, and the limit is 65 MiB. nothing left this computer.'
+    line: 'this session is too big to publish: 65.1 MiB, and the limit is 65 MiB. nothing left this computer.'
+    lineSaysAll: true
+    plan: (65.1 MiB > 65 MiB cap)
   - name: unverified-capture
     notReady: unverified-capture
     status: 422

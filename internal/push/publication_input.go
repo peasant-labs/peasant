@@ -107,22 +107,30 @@ func (e *TooLargeToPublishError) Error() string {
 // Sizes renders the document's size and the cap in MiB. It is the one
 // rendering of this refusal's sizes: the push plan prints them through Error,
 // and the publish popup's line (internal/api) names them too. Each is rounded
-// to one decimal, without a trailing ".0": 64 MiB, 80.1 MiB. A size that would
-// then read as the cap is rounded up instead, so a document just over the cap
-// never reads as equal to it.
+// to one decimal, without a trailing ".0": 64 MiB, 80.1 MiB. A size over the
+// cap that would then read as no more than the cap reads one tenth above it
+// instead, so an over-cap document never reads as equal to its limit, even
+// for a cap that is not a whole tenth of a MiB.
+//
+// The unit is fixed at MiB, unlike defaults.HumanByteSize, which picks one:
+// the round-up compares the two sizes as printed, so both must be in the same
+// unit, and the cap is MiB-sized wherever push enforces it.
 func (e *TooLargeToPublishError) Sizes() (size, limit string) {
-	limit = mebibytes(e.CapBytes, math.Round)
-	size = mebibytes(e.DocumentBytes, math.Round)
-	if e.DocumentBytes > e.CapBytes && size == limit {
-		size = mebibytes(e.DocumentBytes, math.Ceil)
+	limitTenths := tenthsOfMiB(e.CapBytes)
+	sizeTenths := tenthsOfMiB(e.DocumentBytes)
+	if e.DocumentBytes > e.CapBytes && sizeTenths <= limitTenths {
+		sizeTenths = limitTenths + 1
 	}
-	return size, limit
+	return mebibytes(sizeTenths), mebibytes(limitTenths)
 }
 
-// mebibytes renders a byte count in MiB with at most one decimal, rounding the
-// tenths with round.
-func mebibytes(n int, round func(float64) float64) string {
-	tenths := round(float64(n) * 10 / (1 << 20))
+// tenthsOfMiB is a byte count in tenths of a MiB, rounded to the nearest.
+func tenthsOfMiB(n int) float64 {
+	return math.Round(float64(n) * 10 / (1 << 20))
+}
+
+// mebibytes renders a count of tenths of a MiB with at most one decimal.
+func mebibytes(tenths float64) string {
 	return strconv.FormatFloat(tenths/10, 'f', -1, 64) + " MiB"
 }
 
