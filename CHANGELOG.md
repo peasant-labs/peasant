@@ -6,6 +6,14 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.29.0] - 2026-12-10
+
+- wire Antigravity CLI defaults, config, and settings (#1311)
+- add Antigravity CLI session adapter and transcript indexer (#1312)
+- wire Antigravity CLI surfaces and layout docs (#1313)
+- page the share chooser's grouped sync read through the contract (#1333)
+- say why a publish scan failed, and stop the scan when the popup gives up (#1332)
+
 ## [0.28.2] - 2026-12-07
 
 - unify GitHub issue form prefill, multi-capture flow, and text-only masking (#1317)
