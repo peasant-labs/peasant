@@ -29,14 +29,19 @@ type progressiveTranscriptStore interface {
 
 var _ progressiveTranscriptStore = (*store.Store)(nil)
 
+// progressiveStore is the store the v=2 reads come from. A stored-session
+// reader that is a progressive store serves them, so the v1 and v=2 reads of
+// one session come from the same store: with the sessions section mocked that
+// is the mock transcript store, not the analytics store, which does not hold
+// the mock sessions. Otherwise the analytics store serves them.
 func (s *Server) progressiveStore() progressiveTranscriptStore {
-	if s.cfg.Store != nil {
-		return s.cfg.Store
-	}
 	if s.segments != nil {
 		if ps, ok := s.segments.reader.(progressiveTranscriptStore); ok {
 			return ps
 		}
+	}
+	if s.cfg.Store != nil {
+		return s.cfg.Store
 	}
 	return nil
 }
