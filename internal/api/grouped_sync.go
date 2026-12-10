@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -224,12 +225,13 @@ func syncParentMarkers(identity store.ParentIdentityRow) (*string, *bool) {
 	return nil, nil
 }
 
-// pageRevision reads the one store revision a grouped sync payload carries.
-func (h *syncHandler) pageRevision(ctx context.Context) (string, error) {
-	if h.store == nil {
-		return "0", nil
-	}
-	return h.store.Revision(ctx)
+// groupedListReader is the server seam the grouped sync read uses. It returns a
+// page's candidate set together with the store revision the page carries,
+// which Server.groupedListCandidates decides, and mints the member scope of
+// each rendered helper group.
+type groupedListReader interface {
+	groupedScopeIssuer
+	groupedListCandidates(ctx context.Context, filters GroupedFilters, page int) ([]GroupedCandidate, string, error)
 }
 
 // serveGroupedSyncSessions answers GET /api/v1/sync/sessions?view=grouped. It
@@ -242,9 +244,9 @@ func (h *syncHandler) pageRevision(ctx context.Context) (string, error) {
 // ones applied.
 func (h *syncHandler) serveGroupedSyncSessions(w http.ResponseWriter, r *http.Request, query schema.LocalSyncSessionsQuery) {
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
-	if h.scopeIssuer == nil {
+	if h.groupedReads == nil {
 		writeAPIError(w, http.StatusServiceUnavailable,
-			"Grouped sync sessions could not be listed because no member scope issuer is wired in api.syncHandler.serveGroupedSyncSessions, which ran while view=grouped was requested. No rows were returned, because a group without a replayable scope cannot be expanded safely. Omit view=grouped for the Home read, or restart Peasant with its normal server wiring, then retry.",
+			"Grouped sync sessions could not be listed because no grouped list reader is wired in api.syncHandler.serveGroupedSyncSessions, which ran while view=grouped was requested. No rows were returned, because a group without a replayable scope cannot be expanded safely. Omit view=grouped for the Home read, or restart Peasant with its normal server wiring, then retry.",
 			"grouped_unavailable")
 		return
 	}
@@ -258,17 +260,18 @@ func (h *syncHandler) serveGroupedSyncSessions(w http.ResponseWriter, r *http.Re
 		return
 	}
 	filters := GroupedFilters{Variant: GroupedRouteSync}
-	candidates, err := h.gatherGroupedSyncCandidates(r.Context(), filters)
+	candidates, revision, err := h.groupedReads.groupedListCandidates(r.Context(), filters, page)
+	if errors.Is(err, errGroupedSourceUnregistered) {
+		writeAPIError(w, http.StatusServiceUnavailable,
+			"Grouped sync sessions could not be listed because no grouped sync source is registered in api.syncHandler.serveGroupedSyncSessions, which ran while view=grouped was requested. No rows were returned, because an unregistered route cannot be replayed for member expansion. Omit view=grouped for the Home read, or restart Peasant with its store configured, then retry.",
+			"grouped_unavailable")
+		return
+	}
 	if err != nil {
 		writeDiscoveryError(w, "failed to fetch grouped sync sessions", err)
 		return
 	}
-	revision, err := h.pageRevision(r.Context())
-	if err != nil {
-		writeDiscoveryError(w, "failed to read the grouped sync page revision", err)
-		return
-	}
-	payload, err := buildGroupedListPayload(filters, candidates, page, perPage, revision, h.scopeIssuer)
+	payload, err := buildGroupedListPayload(filters, candidates, page, perPage, revision, h.groupedReads)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError,
 			"Grouped sync sessions could not be assembled because the grouped projection failed in internal/api.serveGroupedSyncSessions after the sync rows were read. No grouped response was returned, because a partial list would misstate the counts. Refresh the share chooser; if the failure repeats, inspect the Peasant server logs.",

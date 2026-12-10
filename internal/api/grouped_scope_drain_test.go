@@ -32,20 +32,36 @@ type groupedScopeDrainCase struct {
 	Owners        int    `yaml:"owners"`
 	PerPage       int    `yaml:"perPage"`
 	ScopeCacheMax int    `yaml:"scopeCacheMax"`
+	ProductionCap bool   `yaml:"productionCap"`
 	PagesRead     int    `yaml:"pagesRead"`
 	Passes        int    `yaml:"passes"`
-	ScopesPerRead int    `yaml:"scopesPerRead"`
+	ScopesIssued  int    `yaml:"scopesIssued"`
+	Expand        string `yaml:"expand"`
+}
+
+// The expand values a drain case may name.
+const (
+	groupedScopeDrainExpandEvery        = "every"
+	groupedScopeDrainExpandFirstAndLast = "first-and-last"
+)
+
+// cacheMax is the member scope cap the case runs under.
+func (tc groupedScopeDrainCase) cacheMax() int {
+	if tc.ProductionCap {
+		return memberScopeMaxEntries
+	}
+	return tc.ScopeCacheMax
 }
 
 // TestGroupedScopesSurviveReadingEveryPage reads the grouped sync list through
-// the real route the way the share chooser does, over a capped member scope
-// cache, and then expands every helper group the last read returned, in its
-// items and its nextItems. A list read that issued scopes for units it did not
-// return would evict the scopes of the first pages, and their expansion would
-// answer 409 group_scope_expired; a read that left nextItems without their
-// groups would fail the one-group-per-unit check. A refresh must hand back new
-// scopes, because the web keys a group's member state on its group and scope.
-// The page loop checks every page number and stops at the last page the
+// the real route the way the share chooser does, then checks every helper group
+// the last read returned, in its items and its nextItems. Each scope must still
+// resolve in the cache, and the expanded groups must answer 200 over the member
+// route. The cache must hold exactly one scope per distinct group the reads
+// returned: a read that issued a scope for a unit it did not return, or that
+// issued a new scope for a group it had already scoped, raises that count. A
+// read that left nextItems without their groups fails the one-group-per-unit
+// check. The page loop checks every page number and stops at the last page the
 // seeded library fills, so a paging regression fails here by name instead of
 // reading forever.
 func TestGroupedScopesSurviveReadingEveryPage(t *testing.T) {
@@ -53,14 +69,26 @@ func TestGroupedScopesSurviveReadingEveryPage(t *testing.T) {
 	if err := testutil.DecodeNamedFixtureYAML(groupedScopeDrainYAML, &fixture); err != nil {
 		t.Fatalf("decode %s: %v", groupedScopeDrainFixturePath, err)
 	}
-	readsEveryPageTwice := false
+	readsEveryPageTwice, largerThanCache, aboveHalfTheProductionCap := false, false, false
 	for _, tc := range fixture.Cases {
 		if tc.PagesRead == 0 && tc.Passes >= 2 {
 			readsEveryPageTwice = true
 		}
+		if tc.Owners > tc.cacheMax() {
+			largerThanCache = true
+		}
+		if tc.ProductionCap && tc.PagesRead == 0 && tc.Owners > memberScopeMaxEntries/2 {
+			aboveHalfTheProductionCap = true
+		}
 	}
 	if !readsEveryPageTwice {
-		t.Fatalf("%s has no case that reads every page more than once, so the reuse check and the last-page bound never run", groupedScopeDrainFixturePath)
+		t.Fatalf("%s has no case that reads every page more than once, so a refresh is never shown to reuse its scopes", groupedScopeDrainFixturePath)
+	}
+	if !largerThanCache {
+		t.Fatalf("%s has no case whose library holds more groups than its scope cache, so a read that scoped every group in the library would pass", groupedScopeDrainFixturePath)
+	}
+	if !aboveHalfTheProductionCap {
+		t.Fatalf("%s has no case that reads every page of more than %d groups at the production cap of %d, so a read that scoped each group twice would pass", groupedScopeDrainFixturePath, memberScopeMaxEntries/2, memberScopeMaxEntries)
 	}
 	for _, tc := range fixture.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
@@ -69,19 +97,20 @@ func TestGroupedScopesSurviveReadingEveryPage(t *testing.T) {
 				t.Fatalf("fixture perPage %d is outside the closed set: %v", tc.PerPage, err)
 			}
 			caseIsShaped := tc.Owners > int(perPage) &&
-				tc.ScopeCacheMax > 0 &&
+				tc.ProductionCap == (tc.ScopeCacheMax == 0) &&
 				tc.Passes > 0 &&
 				tc.PagesRead >= 0 &&
-				tc.ScopesPerRead > 0
+				tc.ScopesIssued > 0
 			if !caseIsShaped {
-				t.Fatalf("case %s needs more owners than one page, a positive cache cap, pass count and scope count, and a non-negative page count", tc.Name)
+				t.Fatalf("case %s needs more owners than one page, either productionCap or a positive scopeCacheMax, a positive pass and scope count, and a non-negative page count", tc.Name)
 			}
-			// A read that hands back exactly as many scopes as the cache holds
-			// leaves no spare entry, so one scope issued for a unit the read
-			// did not return evicts a scope the client still holds, and its
-			// expansion below fails.
-			if tc.ScopeCacheMax != tc.ScopesPerRead {
-				t.Fatalf("case %s caps the cache at %d but each read hands back %d scopes; they must be equal so the case sits exactly at the cache bound", tc.Name, tc.ScopeCacheMax, tc.ScopesPerRead)
+			if tc.Expand != groupedScopeDrainExpandEvery && tc.Expand != groupedScopeDrainExpandFirstAndLast {
+				t.Fatalf("case %s expand = %q, want %s or %s", tc.Name, tc.Expand, groupedScopeDrainExpandEvery, groupedScopeDrainExpandFirstAndLast)
+			}
+			// A stray scope must raise the count below rather than be evicted
+			// by a scope the read returned, so the cache needs room above it.
+			if tc.ScopesIssued >= tc.cacheMax() {
+				t.Fatalf("case %s expects %d scopes in a cache of %d; leave room above the count so a stray scope shows instead of being evicted", tc.Name, tc.ScopesIssued, tc.cacheMax())
 			}
 			lastPage := (tc.Owners + int(perPage) - 1) / int(perPage)
 
@@ -103,16 +132,17 @@ func TestGroupedScopesSurviveReadingEveryPage(t *testing.T) {
 				Config:   &config.Config{Selection: selection},
 				Provider: NewStoreDataProvider(db, sessionvisibility.New(selection)),
 			})
-			server.memberScopes = newMemberScopeCache(memberScopeTTL, tc.ScopeCacheMax)
+			if !tc.ProductionCap {
+				server.memberScopes = newMemberScopeCache(memberScopeTTL, tc.ScopeCacheMax)
+			} else if server.memberScopes.max != memberScopeMaxEntries {
+				t.Fatalf("the server's scope cache caps at %d, want the production cap %d", server.memberScopes.max, memberScopeMaxEntries)
+			}
 			_, base := serveHelperGroupServer(t, server)
 
 			var held []schema.HelperGroupSummary
-			earlier := map[string]bool{}
+			returned := map[string]bool{}
 			for pass := 1; pass <= tc.Passes; pass++ {
 				// A new pass is a refresh: the client drops what it held.
-				for _, group := range held {
-					earlier[group.MemberScope] = true
-				}
 				held = held[:0]
 				for page := 1; tc.PagesRead == 0 || page <= tc.PagesRead; page++ {
 					if page > lastPage {
@@ -137,21 +167,33 @@ func TestGroupedScopesSurviveReadingEveryPage(t *testing.T) {
 						if len(item.HelperGroups) != 1 {
 							t.Fatalf("pass %d page %d unit carries %d helper groups, want the one its owner holds", pass, page, len(item.HelperGroups))
 						}
-						if earlier[item.HelperGroups[0].MemberScope] {
-							t.Fatalf("pass %d page %d hands back helper group %s's scope from an earlier read; the web keys member state on the scope, so a refresh must issue a new one", pass, page, item.HelperGroups[0].GroupID)
-						}
 						held = append(held, item.HelperGroups[0])
+						returned[item.HelperGroups[0].GroupID] = true
 					}
 					if len(payload.NextItems) == 0 {
 						break
 					}
 				}
-				if len(held) != tc.ScopesPerRead {
-					t.Fatalf("pass %d handed back %d scopes, want %d", pass, len(held), tc.ScopesPerRead)
+			}
+
+			if len(returned) != tc.ScopesIssued {
+				t.Fatalf("the reads returned %d distinct groups, want %d", len(returned), tc.ScopesIssued)
+			}
+			if got := server.memberScopes.len(); got != tc.ScopesIssued {
+				t.Fatalf("the server holds %d member scopes after the reads, want %d, one per distinct group returned: a read issued a scope for a unit it did not return, or a new scope for a group it had already scoped", got, tc.ScopesIssued)
+			}
+			for _, group := range held {
+				record, live := server.lookupMemberScope(group.MemberScope)
+				if !live || record.GroupID != group.GroupID {
+					t.Fatalf("helper group %s's scope from the latest read no longer resolves (live=%v, group=%q): it was evicted or expired", group.GroupID, live, record.GroupID)
 				}
 			}
 
-			for _, group := range held {
+			expand := held
+			if tc.Expand == groupedScopeDrainExpandFirstAndLast {
+				expand = []schema.HelperGroupSummary{held[0], held[len(held)-1]}
+			}
+			for _, group := range expand {
 				membersPath, err := route.LocalListLocalHelperGroupMembersPath(group.GroupID)
 				if err != nil {
 					t.Fatalf("member path for helper group %s: %v", group.GroupID, err)

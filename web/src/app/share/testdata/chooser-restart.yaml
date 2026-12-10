@@ -1,0 +1,46 @@
+# The share chooser reads the grouped sync list page by page, and restarts
+# from page 1 when a page carries a different store revision than page 1:
+# that page was cut from a different library, so its rows may have shifted.
+#
+# Each case scripts the grouped sync responses in the order the chooser asks
+# for them. A response names the page it answers, the store revision it was
+# cut under, the sessions on the page and the sessions its nextItems preview.
+# The chooser must ask for exactly `pages`, in order. A case then names
+# either `offered`, the sessions the chooser must offer and no others, or
+# `error`, text the chooser's error must contain. A request past the
+# scripted responses, or for a page the script does not answer next, is
+# refused with an error naming the unscripted request.
+requiredNames:
+  - one-restart-gives-a-complete-union
+  - a-library-that-never-settles-shows-the-bounded-error
+cases:
+  - name: one-restart-gives-a-complete-union
+    why: >-
+      A session written between page 1 and page 2 shifts the list by one, so
+      page 2 repeats the unit page 1 ended on and the unit page 1 previewed
+      is not reached. Reading on would offer s-a twice and never offer s-new
+      or s-b. The chooser reads again from page 1 and offers all three once.
+    responses:
+      - {page: 1, revision: "7", items: [s-a], next: [s-b]}
+      - {page: 2, revision: "8", items: [s-a], next: []}
+      - {page: 1, revision: "8", items: [s-new], next: [s-a]}
+      - {page: 2, revision: "8", items: [s-a], next: [s-b]}
+      - {page: 3, revision: "8", items: [s-b], next: []}
+    pages: [1, 2, 1, 2, 3]
+    offered: [s-new, s-a, s-b]
+  - name: a-library-that-never-settles-shows-the-bounded-error
+    why: >-
+      Every page 2 is cut from a newer library than its page 1. The chooser
+      restarts three times, reading page 1 and page 2 four times in all, and
+      then reports that the library kept changing instead of reading forever.
+    responses:
+      - {page: 1, revision: "1", items: [s-a], next: [s-b]}
+      - {page: 2, revision: "2", items: [s-b], next: []}
+      - {page: 1, revision: "2", items: [s-a], next: [s-b]}
+      - {page: 2, revision: "3", items: [s-b], next: []}
+      - {page: 1, revision: "3", items: [s-a], next: [s-b]}
+      - {page: 2, revision: "4", items: [s-b], next: []}
+      - {page: 1, revision: "4", items: [s-a], next: [s-b]}
+      - {page: 2, revision: "5", items: [s-b], next: []}
+    pages: [1, 2, 1, 2, 1, 2, 1, 2]
+    error: the session library changed while its pages were read, 4 times in a row

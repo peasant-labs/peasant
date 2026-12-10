@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GroupedSessionsSection } from './GroupedSessionsSection';
@@ -19,6 +19,19 @@ function session(id: string) {
   };
 }
 
+// The rendered fixture: one owner with one helper group, whose member page
+// holds one helper session.
+const OWNER = session('agent-a1');
+const MEMBER = session('agent-b1');
+const GROUP_ID = 'hg_p1';
+
+/** A collapsed helper group's toggle, found by the group it opens rather than by its count copy. */
+function collapsedGroupToggle(groupId: string): HTMLElement {
+  const group = document.querySelector(`[data-group-id="${groupId}"]`);
+  if (!group) throw new Error(`helper group ${groupId} is not rendered`);
+  return within(group as HTMLElement).getByRole('button', { expanded: false });
+}
+
 function listResponse(): LocalSessionListPayload {
   return {
     page: 1,
@@ -31,8 +44,8 @@ function listResponse(): LocalSessionListPayload {
     items: [
       {
         kind: 'transcript',
-        transcript: { session: session('agent-a1') },
-        helperGroups: [{ groupId: 'hg_p1', purpose: 'helper_review', helperThreadCount: 2, memberScope: 'scope-p1' }],
+        transcript: { session: OWNER },
+        helperGroups: [{ groupId: GROUP_ID, purpose: 'helper_review', helperThreadCount: 2, memberScope: 'scope-p1' }],
       },
     ],
   } as unknown as LocalSessionListPayload;
@@ -50,7 +63,7 @@ describe('GroupedSessionsSection', () => {
       const url = new URL(String(input));
       if (url.pathname === '/api/v1/sessions') return okResponse(listResponse());
       if (url.pathname === '/api/v1/session-groups/hg_p1/members') {
-        return okResponse({ members: [{ kind: 'transcript', transcript: { session: session('agent-b1') } }], nextItems: [], page: 1, perPage: 25, total: 2, revision: '0' });
+        return okResponse({ members: [{ kind: 'transcript', transcript: { session: MEMBER } }], nextItems: [], page: 1, perPage: 25, total: 2, revision: '0' });
       }
       return Promise.resolve({ ok: false, status: 404, text: async () => 'not found' } as Response);
     });
@@ -137,6 +150,27 @@ describe('GroupedSessionsSection', () => {
     await waitFor(() =>
       expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes('view=grouped'))).toHaveLength(2),
     );
+  });
+
+  it('starts an opened helper group from nothing when a live reload hands back the same scope', async () => {
+    const memberReads = () => fetchMock.mock.calls.filter((call) => String(call[0]).includes('/members')).length;
+    const view = render(<GroupedSessionsSection variant="sessions" invalidationKey="a" />);
+    await screen.findByText(OWNER.id);
+    await userEvent.click(collapsedGroupToggle(GROUP_ID));
+    await screen.findByText(MEMBER.id);
+    expect(memberReads()).toBe(1);
+
+    // The reload answers with the same group and the same scope, so only the
+    // list read can tell the group's loaded members apart from the new list's.
+    view.rerender(<GroupedSessionsSection variant="sessions" invalidationKey="b" />);
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes('view=grouped'))).toHaveLength(2),
+    );
+    await waitFor(() => expect(screen.queryByText(MEMBER.id)).not.toBeInTheDocument());
+
+    await userEvent.click(collapsedGroupToggle(GROUP_ID));
+    await screen.findByText(MEMBER.id);
+    expect(memberReads()).toBe(2);
   });
 
   it('scopes the grouped read to one project through the route filter', async () => {

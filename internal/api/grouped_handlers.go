@@ -66,7 +66,7 @@ func (s *Server) registerProviderGroupedVariants() {
 // serveGroupedSessions answers GET /api/v1/sessions?view=grouped.
 func (s *Server) serveGroupedSessions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
-	source, ok := s.groupedSource(GroupedRouteSessions)
+	_, ok := s.groupedSource(GroupedRouteSessions)
 	if !ok {
 		writeAPIError(w, http.StatusServiceUnavailable,
 			"Grouped sessions could not be listed because no grouped session source is registered in api.Server.serveGroupedSessions, which ran while the grouped view was requested. No rows were returned, because an unregistered route cannot be replayed for member expansion. Omit view=grouped to use the flat list, or restart Peasant with its store provider configured, then retry.",
@@ -104,14 +104,9 @@ func (s *Server) serveGroupedSessions(w http.ResponseWriter, r *http.Request) {
 			"grouped_per_page_invalid")
 		return
 	}
-	candidates, err := source.Gather(r.Context(), filters)
+	candidates, revision, err := s.groupedListCandidates(r.Context(), filters, page)
 	if err != nil {
 		writeDiscoveryError(w, "failed to fetch grouped sessions", err)
-		return
-	}
-	revision, err := s.groupedPageRevision(r.Context())
-	if err != nil {
-		writeDiscoveryError(w, "failed to read the grouped page revision", err)
 		return
 	}
 	payload, err := buildGroupedListPayload(filters, candidates, page, perPage, revision, s)
@@ -127,7 +122,7 @@ func (s *Server) serveGroupedSessions(w http.ResponseWriter, r *http.Request) {
 // serveGroupedSearch answers GET /api/v1/search?q=...&view=grouped.
 func (s *Server) serveGroupedSearch(w http.ResponseWriter, r *http.Request, query string, limit int) {
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
-	source, ok := s.groupedSource(GroupedRouteSearch)
+	_, ok := s.groupedSource(GroupedRouteSearch)
 	if !ok {
 		writeAPIError(w, http.StatusServiceUnavailable,
 			"Grouped search could not run because no grouped search source is registered in api.Server.serveGroupedSearch, which ran while the grouped view was requested. No results were returned, because an unregistered route cannot be replayed for member expansion. Omit view=grouped to use the flat search, or restart Peasant with its store provider configured, then retry.",
@@ -151,14 +146,9 @@ func (s *Server) serveGroupedSearch(w http.ResponseWriter, r *http.Request, quer
 			"grouped_per_page_invalid")
 		return
 	}
-	candidates, err := source.Gather(r.Context(), filters)
+	candidates, revision, err := s.groupedListCandidates(r.Context(), filters, page)
 	if err != nil {
 		writeDiscoveryError(w, "failed to fetch grouped search results", err)
-		return
-	}
-	revision, err := s.groupedPageRevision(r.Context())
-	if err != nil {
-		writeDiscoveryError(w, "failed to read the grouped page revision", err)
 		return
 	}
 	payload, err := buildGroupedListPayload(filters, candidates, page, perPage, revision, s)
@@ -193,16 +183,16 @@ func (s *Server) handleHelperGroupMembers(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	entry, live := s.lookupMemberScope(request.query.Get("scope"))
+	record, live := s.lookupMemberScope(request.query.Get("scope"))
 	if !live {
 		s.writeGroupedScopeExpired(w, groupID)
 		return
 	}
-	if entry.GroupID != groupID {
+	if record.GroupID != groupID {
 		s.writeGroupedScopeExpired(w, groupID)
 		return
 	}
-	if entry.Revision != s.groupedRevision {
+	if record.BrowsingRevision != s.groupedRevision {
 		s.writeGroupedScopeExpired(w, groupID)
 		return
 	}
@@ -222,22 +212,26 @@ func (s *Server) handleHelperGroupMembers(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	source, registered := s.groupedSource(entry.Variant)
+	source, registered := s.groupedSource(record.Filters.Variant)
 	if !registered {
 		s.writeGroupedScopeExpired(w, groupID)
 		return
 	}
-	candidates, err := source.Gather(r.Context(), entry.Filters)
-	if err != nil {
-		writeDiscoveryError(w, "failed to replay grouped member scope", err)
-		return
-	}
+	// The revision is read before the replay, so a write that lands during the
+	// replay leaves this page under the older revision and the next read under
+	// a newer one. The replay always gathers afresh: it is where the current
+	// predicate is re-applied, so it never reads a cached candidate set.
 	revision, err := s.groupedPageRevision(r.Context())
 	if err != nil {
 		writeDiscoveryError(w, "failed to read the member page revision", err)
 		return
 	}
-	payload, err := buildGroupedMembersPayload(groupID, entry.Filters, candidates, page, perPage, revision, s)
+	candidates, err := source.Gather(r.Context(), record.Filters)
+	if err != nil {
+		writeDiscoveryError(w, "failed to replay grouped member scope", err)
+		return
+	}
+	payload, err := buildGroupedMembersPayload(groupID, record.Filters, candidates, page, perPage, revision, s)
 	switch {
 	case errors.Is(err, errGroupedGroupUnknown):
 		s.writeGroupedScopeExpired(w, groupID)

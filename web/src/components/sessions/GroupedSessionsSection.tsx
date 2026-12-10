@@ -27,6 +27,7 @@ import {
   type LocalSessionRow,
 } from '@/lib/api/grouped';
 import { GroupedItemCell, itemKey, itemProjectKeys, type GroupedSelection } from './GroupedSessionRows';
+import { INITIAL_LIST_GENERATION, nextListGeneration } from '@/lib/sessions/listGeneration';
 
 export interface GroupedSessionsSectionProps {
   /** The originating route: the session list or the full-text search. */
@@ -110,6 +111,9 @@ export function GroupedSessionsSection({
   rowDetail,
 }: GroupedSessionsSectionProps) {
   const [payload, setPayload] = useState<LocalSessionListPayload | null>(null);
+  // Every committed read advances the generation, so each helper group's
+  // loaded members belong to the read that rendered the group.
+  const [listGeneration, setListGeneration] = useState(INITIAL_LIST_GENERATION);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [scopeUnavailable, setScopeUnavailable] = useState(false);
@@ -143,6 +147,7 @@ export function GroupedSessionsSection({
         }
         pages.current.set(next.page, next);
         setPayload(next);
+        setListGeneration(nextListGeneration);
         setLoading(false);
       })
       .catch((cause: unknown) => {
@@ -199,6 +204,7 @@ export function GroupedSessionsSection({
       render: (row) => (
         <GroupedItemCell
           item={row.item}
+          listGeneration={listGeneration}
           selection={selection}
           onRefreshList={refresh}
           rowDetail={rowDetail}
@@ -238,7 +244,7 @@ export function GroupedSessionsSection({
       numeric: true,
       render: (row) => row.item.transcript ? tokenLabel(row.item.transcript.session.totalTokens) : '—',
     },
-  ], [selection, refresh, rowDetail]);
+  ], [listGeneration, selection, refresh, rowDetail]);
 
   if (scopeUnavailable) return null;
 
