@@ -8,10 +8,12 @@
    each capture the page is read back: every caption names a range that ends at
    or below the header's total, against that same total. The home session list
    is captured too, showing the session's conversation turn count.
-   assertServedBuild runs before any capture. Transient PNGs stay under review-capture/ and are not committed.
+   assertServedBuild runs before any capture, against the transcript route itself: the chunks the
+   projects page loads must be served as this checkout exported them and carry the markers.
+   Transient PNGs stay under review-capture/ and are not committed.
 */
 import { spawn } from 'node:child_process'
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Role } from '@peasant-labs/schema'
@@ -28,12 +30,12 @@ const PORT = process.env.PEASANT_TRANSCRIPT_SEGMENTS_PORT || '8873'
 const ORIGIN = `http://127.0.0.1:${PORT}`
 const CHROME = process.env.CHROME_PATH || '/home/minttea/.nix-profile/bin/google-chrome'
 const OUT = process.env.PEASANT_TRANSCRIPT_SEGMENTS_CAPTURE_DIR || resolve(REPO, 'review-capture/transcript-segments')
+// Strings the transcript route's own chunks carry: the segment attributes of
+// the pinned design-system viewer, its boundary copy for conversation turn
+// positions (so a build on an earlier pin fails here), and this checkout's
+// projects page.
 const MARKER = 'data-segment-mode'
-const HOST_MARKER = 'opened the nearest user turn'
-// Strings only the conversation turn position work serves. The first is this
-// checkout's directory parser; the second is the boundary copy of the pinned
-// design-system release, so a build on the earlier pin fails here.
-const POSITION_MARKERS = ['carries a conversation turn position this page cannot use', 'no conversation turns']
+const PROVENANCE_MARKERS = [MARKER, 'data-segment-boundaries', 'data-mounted-turn-bound', 'no conversation turns', 'opened the nearest user turn']
 // The viewer fills the viewport. Capturing beyond the viewport lays the page out
 // again at another size for the shot, which starts the outline rail's width
 // transition, so the image shows a rail the page never rests at.
@@ -112,24 +114,10 @@ try {
     child.stderr.on('data', (chunk) => { serverLog += chunk })
     return child
   } }).catch((error) => { throw fail('starting peasant', error.message) })
-  const provenance = await assertServedBuild({ origin: ORIGIN, markers: [MARKER, 'data-segment-boundaries', 'data-mounted-turn-bound'], bin: BIN, webRoot: WEB })
-  const hostChunk = (await import('node:fs')).readdirSync(resolve(WEB, 'out/_next/static/chunks/app/projects/[[...segments]]')).find((name) => name.startsWith('page-'))
-  if (!hostChunk) throw fail('verifying build provenance', 'the projects page chunk is missing from web/out')
-  const hostPath = `/_next/static/chunks/app/projects/[[...segments]]/${hostChunk}`
-  const hostBody = await (await fetch(`${ORIGIN}${hostPath}`)).text()
-  if (!hostBody.includes(HOST_MARKER)) throw fail('verifying the served host chunk', `${hostPath} does not carry ${HOST_MARKER}`)
-  const chunkRoot = resolve(WEB, 'out/_next/static/chunks')
-  const chunkFiles = readdirSync(chunkRoot, { recursive: true }).filter((name) => String(name).endsWith('.js')).map(String)
-  const positionChunks = {}
-  for (const marker of POSITION_MARKERS) {
-    const local = chunkFiles.filter((name) => readFileSync(resolve(chunkRoot, name), 'utf8').includes(marker))
-    if (local.length === 0) throw fail('verifying build provenance', `no chunk of web/out carries ${JSON.stringify(marker)}; the export predates the conversation turn positions or was built on an earlier design-system pin`)
-    for (const name of local) {
-      const served = await fetch(`${ORIGIN}/_next/static/chunks/${name.split('/').map(encodeURIComponent).join('/')}`)
-      if (!served.ok || !(await served.text()).includes(marker)) throw fail('verifying the served position chunk', `${name} is not served with ${JSON.stringify(marker)}`)
-    }
-    positionChunks[marker] = local
-  }
+  const provenance = await assertServedBuild({
+    origin: ORIGIN, markers: PROVENANCE_MARKERS, bin: BIN, webRoot: WEB,
+    route: `/projects/${seeded.projectHash}/${seeded.sessionId}/`, page: 'projects/index.html',
+  })
   const index = await directory(seeded.sessionId)
   if (index.totalTurns !== seeded.turns || index.totalConversationTurns !== seeded.conversationTurns) {
     throw fail('checking the seeded counts', `the directory states ${index.totalTurns} turns and ${index.totalConversationTurns} conversation turns; the seed holds ${seeded.turns} and ${seeded.conversationTurns}`)
@@ -419,7 +407,7 @@ try {
   }
   const head = (await run('git', ['rev-parse', 'HEAD'])).stdout.trim()
   const dirty = (await run('git', ['status', '--porcelain', '--untracked-files=no'])).stdout.trim() !== ''
-  const report = { origin: ORIGIN, head, dirty, provenance, positionChunks, directory: { totalTurns: index.totalTurns, totalConversationTurns: index.totalConversationTurns, segments: index.segments }, seeded: { sessionId: seeded.sessionId, projectHash: seeded.projectHash }, captures }
+  const report = { origin: ORIGIN, head, dirty, provenance, directory: { totalTurns: index.totalTurns, totalConversationTurns: index.totalConversationTurns, segments: index.segments }, seeded: { sessionId: seeded.sessionId, projectHash: seeded.projectHash }, captures }
   writeFileSync(resolve(OUT, 'report.json'), `${JSON.stringify(report, null, 2)}\n`)
   console.log(JSON.stringify(report, null, 2))
 } catch (error) {

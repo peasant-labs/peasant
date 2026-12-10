@@ -8,25 +8,16 @@
   z-index: var(--z-dropdown);
 }
 
+/* The launcher is fairtrade's icon button (.btn.btn-secondary.btn-icon), which sizes, borders and
+   colors it, and whose disabled state it takes whole. Only an enabled launcher is lifted off the page
+   as a floating control, so these rules never compete with fairtrade's disabled one. */
 .fbw-launcher {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  width: var(--control-h);
-  height: var(--control-h);
   margin: 0;
-  padding: 0;
-  border: var(--bd-strong);
-  border-radius: 0;
+}
+
+.fbw-launcher:not(:disabled) {
   background: var(--surface-elev);
-  color: var(--ink);
   box-shadow: var(--overlay-shadow);
-  font-family: var(--font-mono);
-  font-size: var(--fs-label);
-  line-height: 1;
-  cursor: pointer;
-  appearance: none;
 }
 
 .fbw-launcher .lucide {
@@ -38,11 +29,6 @@
 .fbw-launcher:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring);
   outline-offset: var(--focus-ring-offset);
-}
-
-.fbw-launcher:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 .fbw-menu {

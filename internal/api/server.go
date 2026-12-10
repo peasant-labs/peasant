@@ -61,10 +61,12 @@ type ServerConfig struct {
 	// Nil disables annotation endpoints (returns 503).
 	Store *store.Store
 	// SegmentReader reads stored entries for the transcript segment producer.
-	// Nil falls back to the mock store when Provider mocks the sessions
-	// section, then to Store; when none is set the segment reads answer 503.
-	// It is an interface so a focused test can drive the cut, the short-page
-	// arm, and the single-flight guard without a real database.
+	// Nil falls back to Store; when neither is set the segment reads answer
+	// 503. A reader that is also a full store (the mock transcript store a
+	// mocked sessions section is served from) serves the v=2 positioned reads
+	// too, so every transcript read of a session comes from one store. It is
+	// an interface so a focused test can drive the cut, the short-page arm, and
+	// the single-flight guard without a real database.
 	SegmentReader SegmentReader
 	// Config is the loaded application config. Used by the sync handler for
 	// redaction settings and push configuration. Nil disables sync endpoints.
@@ -177,12 +179,6 @@ func NewServer(cfg ServerConfig) *Server {
 		s.groupedRevision = provider.GroupedScopeRevision()
 	}
 	segmentReader := cfg.SegmentReader
-	if source, ok := cfg.Provider.(mockSegmentSource); ok && segmentReader == nil {
-		// A mocked sessions section serves its sessions' transcripts too:
-		// the analytics store does not hold the mock sessions the detail
-		// read names, so reading it would answer an empty transcript.
-		segmentReader = source.MockSegmentReader()
-	}
 	if segmentReader == nil && cfg.Store != nil {
 		segmentReader = cfg.Store
 	}

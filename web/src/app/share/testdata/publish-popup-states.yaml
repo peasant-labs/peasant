@@ -19,6 +19,7 @@ visualEquivalentCases:
   - [published-done, update-adds-collective]
   - [update-removes-collective, manage-removes-collective, partial-publish-removes-reader]
   - [connect-to-village, signed-out-on-push]
+  - [not-published, unpublished-outside-ingestion-selection]
 requiredNames:
   - only-curated-collective-waits
   - removes-final-collective
@@ -89,7 +90,10 @@ matches:
 pullRequest: { owner: acme, name: ingest-api, number: 42 }
 
 # Each case:
-#   publication  the stored receipt; a signed-out read reports unpublished
+#   publication  the stored receipt; a signed-out read reports unpublished.
+#                newTurns must stay below the timed turns of both sessions the
+#                cases are served on: the mounted test's (12) and the real
+#                binary's mock session (5), which publish-states-shoot.mjs reads.
 #   signIn       signed-in; signed-out (the sign-in completes); waits (it never does)
 #   village      the collectives GET /api/v1/village/collectives answers
 #   scan         matches; failure (the server could not scan it); too-large
@@ -132,7 +136,7 @@ cases:
       popup: null
 
   - name: new-turns
-    publication: { state: published, newTurns: 6, audience: [Acme Platform, Acme Company] }
+    publication: { state: published, newTurns: 3, audience: [Acme Platform, Acme Company] }
     signIn: signed-in
     village: [Acme Platform, Acme Company, ML Reading Group]
     scan: matches
@@ -353,7 +357,7 @@ cases:
       request: { add: [Acme Platform, Acme Company], remove: [] }
 
   - name: update-with-new-turns
-    publication: { state: published, newTurns: 6, audience: [Acme Platform, Acme Company] }
+    publication: { state: published, newTurns: 3, audience: [Acme Platform, Acme Company] }
     signIn: signed-in
     village: [Acme Platform, Acme Company, ML Reading Group]
     scan: matches
@@ -363,12 +367,12 @@ cases:
       bar: { state: new-turns, text: needs update, action: publish }
       popup:
         heading: update “{title}”
-        texts: [what changed, 6 new turns since you published, ML Reading Group, 'adding, waits for approval', removing a collective takes the transcript back from it., adds ML Reading Group · removes nothing, nothing leaves your machine until you update.]
+        texts: [what changed, 3 new turns since you published, ML Reading Group, 'adding, waits for approval', removing a collective takes the transcript back from it., adds ML Reading Group · removes nothing, nothing leaves your machine until you update.]
         primary: { label: update and add 1 collective, enabled: true }
       request: null
 
   - name: update-keeps-audience
-    publication: { state: published, newTurns: 6, audience: [Acme Platform] }
+    publication: { state: published, newTurns: 3, audience: [Acme Platform] }
     signIn: signed-in
     village: [Acme Platform, Acme Company, ML Reading Group]
     scan: matches
@@ -398,7 +402,7 @@ cases:
       request: null
 
   - name: published-while-signed-out
-    publication: { state: published, newTurns: 6, audience: [Acme Platform] }
+    publication: { state: published, newTurns: 3, audience: [Acme Platform] }
     signIn: signed-out
     village: [Acme Platform, Acme Company, ML Reading Group]
     scan: matches
@@ -408,7 +412,7 @@ cases:
       bar: { state: new-turns, text: needs update, action: publish }
       popup:
         heading: update “{title}”
-        texts: [6 new turns since you published, Acme Platform, leave access as it is]
+        texts: [3 new turns since you published, Acme Platform, leave access as it is]
         primary: { label: update, enabled: true }
       request: null
 
@@ -428,7 +432,7 @@ cases:
       request: null
 
   - name: update-adds-collective
-    publication: { state: published, newTurns: 6, audience: [Acme Platform] }
+    publication: { state: published, newTurns: 3, audience: [Acme Platform] }
     signIn: signed-in
     village: [Acme Platform, Acme Company, ML Reading Group]
     scan: matches
@@ -443,7 +447,7 @@ cases:
       request: { add: [Acme Company], remove: [] }
 
   - name: update-removes-collective
-    publication: { state: published, newTurns: 6, audience: [Acme Platform, Acme Company] }
+    publication: { state: published, newTurns: 3, audience: [Acme Platform, Acme Company] }
     signIn: signed-in
     village: [Acme Platform, Acme Company, ML Reading Group]
     scan: matches
@@ -563,7 +567,7 @@ cases:
       request: null
 
   - name: audience-unknown
-    publication: { state: published, newTurns: 6, audience: [Acme Platform], audienceRead: unreachable }
+    publication: { state: published, newTurns: 3, audience: [Acme Platform], audienceRead: unreachable }
     signIn: signed-in
     village: [Acme Platform, Acme Company, ML Reading Group]
     scan: matches

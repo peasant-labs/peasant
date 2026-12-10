@@ -55,3 +55,12 @@
   font-size: var(--fs-body);
   line-height: var(--lh-body);
 }
+
+/* While a label saves, the free-text field reads as unavailable the way fairtrade's disabled buttons
+   beside it do: its text takes the disabled ink, never a fade. Fairtrade has no disabled field state
+   yet (fairtrade-design-system#375 decides inactive controls); this rule moves there when it lands.
+   The type selector outranks the app's field theme rules in globals.css whatever the load order. */
+input[type="text"].peasant-turn-label-field:disabled {
+  color: var(--ink-4);
+  cursor: not-allowed;
+}

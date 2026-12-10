@@ -252,7 +252,7 @@ export function TourOverlay({
               type="button"
               onClick={onPrev}
               disabled={isFirst}
-              className="h-8 px-3 text-sm font-medium border border-rule bg-surface text-ink hover:bg-surface-hover disabled:opacity-40 disabled:pointer-events-none focus-mono cursor-pointer transition-colors"
+              className="btn btn-secondary btn-sm"
             >
               Back
             </button>
@@ -260,7 +260,7 @@ export function TourOverlay({
               ref={nextBtnRef}
               type="button"
               onClick={onNext}
-              className="h-8 px-3 text-sm font-medium bg-mark text-mark-fg hover:bg-mark/90 focus-mono cursor-pointer transition-colors"
+              className="btn btn-primary btn-sm"
             >
               {isLast ? 'Finish' : 'Next'}
             </button>
