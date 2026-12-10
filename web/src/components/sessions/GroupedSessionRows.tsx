@@ -220,10 +220,10 @@ function MountedHelperGroup({
   if (expanded && !scopeExpired && members !== null) {
     footer = (
       <div
-        className="flex items-center justify-between gap-3 px-3 py-2"
+        className="flex flex-wrap items-center justify-between gap-3 px-3 py-2"
         data-helper-member-paging="true"
       >
-        <span className="font-mono text-xs text-ink-4 tabular-nums">
+        <span className="font-mono text-xs text-ink-4 tabular-nums whitespace-nowrap">
           page {paging.page} of {pageWindow.pageCount}
         </span>
         <span className="flex items-center gap-2">

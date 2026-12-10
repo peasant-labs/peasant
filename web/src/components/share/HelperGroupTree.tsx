@@ -219,8 +219,10 @@ function HelperGroupBranch({ groups, selectedIds, onMemberToggle, loadMembers, o
                   {state.error}
                 </p>
               ) : state.loaded && state.total > state.perPage ? (
-                <div className="share-helper-paging flex items-center gap-3 font-mono text-xs text-ink-3">
-                  <span className="tabular-nums">
+                <div className="share-helper-paging flex flex-wrap items-center gap-x-3 gap-y-2 font-mono text-xs text-ink-3">
+                  {/* Below sm the tree keeps its natural width inside a horizontal scroller, so
+                      the count takes its own line and both buttons stay in view. */}
+                  <span className="tabular-nums whitespace-nowrap basis-full sm:basis-auto">
                     page {state.page} of {pageCount}
                   </span>
                   <button
