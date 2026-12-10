@@ -171,7 +171,7 @@ func TestSyncGroupedViewIsOptInAndHomePageIsDefault(t *testing.T) {
 	// The sync route names every refused query one way; only the sessions and
 	// search routes keep grouped_view_unknown, where an unknown view is the
 	// only cause that code reports.
-	if code := helperGroupErrorCode(body); code != syncQueryInvalidCode {
-		t.Fatalf("unknown sync view error code = %q, want %s", code, syncQueryInvalidCode)
+	if code := helperGroupErrorCode(body); code != "sync_page_query_invalid" {
+		t.Fatalf("unknown sync view error code = %q, want sync_page_query_invalid", code)
 	}
 }
