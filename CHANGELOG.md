@@ -6,6 +6,12 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.29.2] - 2026-12-10
+
+- disabled controls use fairtrade's unavailable state (#1350)
+- remove the unreachable flat sync list and check grouped paging before the gather (#1346)
+- reuse helper scopes, restart the chooser when the library moves, and gather once per read (#1353)
+
 ## [0.29.1] - 2026-12-10
 
 - make disabled buttons read as unavailable in both themes (fairtrade 0.7.6) (#1341)
