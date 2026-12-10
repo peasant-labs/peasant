@@ -193,16 +193,16 @@ func (s *Server) handleHelperGroupMembers(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	entry, live := s.lookupMemberScope(request.query.Get("scope"))
+	record, live := s.lookupMemberScope(request.query.Get("scope"))
 	if !live {
 		s.writeGroupedScopeExpired(w, groupID)
 		return
 	}
-	if entry.GroupID != groupID {
+	if record.GroupID != groupID {
 		s.writeGroupedScopeExpired(w, groupID)
 		return
 	}
-	if entry.Revision != s.groupedRevision {
+	if record.Revision != s.groupedRevision {
 		s.writeGroupedScopeExpired(w, groupID)
 		return
 	}
@@ -222,12 +222,12 @@ func (s *Server) handleHelperGroupMembers(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	source, registered := s.groupedSource(entry.Variant)
+	source, registered := s.groupedSource(record.Filters.Variant)
 	if !registered {
 		s.writeGroupedScopeExpired(w, groupID)
 		return
 	}
-	candidates, err := source.Gather(r.Context(), entry.Filters)
+	candidates, err := source.Gather(r.Context(), record.Filters)
 	if err != nil {
 		writeDiscoveryError(w, "failed to replay grouped member scope", err)
 		return
@@ -237,7 +237,7 @@ func (s *Server) handleHelperGroupMembers(w http.ResponseWriter, r *http.Request
 		writeDiscoveryError(w, "failed to read the member page revision", err)
 		return
 	}
-	payload, err := buildGroupedMembersPayload(groupID, entry.Filters, candidates, page, perPage, revision, s)
+	payload, err := buildGroupedMembersPayload(groupID, record.Filters, candidates, page, perPage, revision, s)
 	switch {
 	case errors.Is(err, errGroupedGroupUnknown):
 		s.writeGroupedScopeExpired(w, groupID)

@@ -195,7 +195,7 @@ func groupedGroupID(parts ...string) string {
 // groupedScopeIssuer mints the opaque member scope a rendered helper group
 // carries. The production implementation is the bounded cache on the server.
 type groupedScopeIssuer interface {
-	issueMemberScope(groupID string, variant GroupedRouteVariant, filters GroupedFilters) (string, error)
+	issueMemberScope(groupID string, filters GroupedFilters) (string, error)
 }
 
 // groupedView is the deterministic partition of one candidate set.
@@ -394,13 +394,16 @@ func groupedRowTitle(candidate GroupedCandidate, variant GroupedRouteVariant) st
 // and counts exactly the route candidates, pages the TOP-LEVEL units only, and
 // attaches an opaque member scope to each group the response carries: the
 // groups of the page's items and of its nextItems. A group on another page gets
-// no scope, so one read issues at most two pages of scopes into the bounded
-// scope cache. A client that reads every page keeps the scopes of its first
-// pages live as long as the scopes issued since its first page, by this client
-// or any other reader of the server, fit in the cache. Every read issues new
-// scopes: the web keys a group's loaded member state on its group and scope,
-// so a refresh that brings a new scope is how stale member state is dropped.
-// Helper expansion pages through the member operation.
+// no scope. The issuer hands back the live scope of a group it has already
+// scoped under the same filters and revision, so a group that appears in one
+// page's nextItems and the next page's items costs one cache entry, and so
+// does re-reading the whole list. A full read of a list with N top-level
+// helper groups therefore holds N entries, and keeps every scope it returned
+// live while the distinct groups rendered by every reader of the server fit
+// in the cache. The web keys a group's loaded member state on the list read
+// that rendered it, not on the scope, so a refresh that hands back the same
+// scope still drops stale member state. Helper expansion pages through the
+// member operation.
 func buildGroupedListPayload(filters GroupedFilters, candidates []GroupedCandidate, page int, perPage schema.PageSize, revision string, issuer groupedScopeIssuer) (*schema.LocalSessionListPayload, error) {
 	if !filters.Variant.IsValid() {
 		return nil, fmt.Errorf("api.buildGroupedListPayload: originating route %q is outside the closed set; no grouped list was assembled and the caller cannot replay a member scope; request view=grouped from a registered route", filters.Variant)
@@ -516,8 +519,8 @@ func (g *helperGroup) latestStart() int64 {
 	return latest
 }
 
-// helperGroupSummaries renders the collapsed group summaries for one owner with
-// a freshly issued member scope per group.
+// helperGroupSummaries renders the collapsed group summaries for one owner, each
+// with the live member scope for its group under these filters.
 func (v *groupedView) helperGroupSummaries(groups []*helperGroup, filters GroupedFilters, issuer groupedScopeIssuer) ([]schema.HelperGroupSummary, error) {
 	if len(groups) == 0 {
 		return nil, nil
@@ -527,7 +530,7 @@ func (v *groupedView) helperGroupSummaries(groups []*helperGroup, filters Groupe
 		if len(group.members) == 0 {
 			continue
 		}
-		scope, err := issuer.issueMemberScope(group.groupID, filters.Variant, filters)
+		scope, err := issuer.issueMemberScope(group.groupID, filters)
 		if err != nil {
 			return nil, err
 		}

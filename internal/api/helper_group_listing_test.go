@@ -152,10 +152,10 @@ type helperGroupListingRoutePage struct {
 
 // groupedScopeIssuerFunc adapts a function to the grouping issuer seam so a
 // test can assert the core pager without minting real opaque scopes.
-type groupedScopeIssuerFunc func(groupID string, variant GroupedRouteVariant, filters GroupedFilters) (string, error)
+type groupedScopeIssuerFunc func(groupID string, filters GroupedFilters) (string, error)
 
-func (fn groupedScopeIssuerFunc) issueMemberScope(groupID string, variant GroupedRouteVariant, filters GroupedFilters) (string, error) {
-	return fn(groupID, variant, filters)
+func (fn groupedScopeIssuerFunc) issueMemberScope(groupID string, filters GroupedFilters) (string, error) {
+	return fn(groupID, filters)
 }
 
 func loadHelperGroupListingFixture(t *testing.T) helperGroupListingFixture {
@@ -416,7 +416,7 @@ func runHelperGroupListingCase(t *testing.T, tc testcase.Case[helperGroupListing
 		if err != nil {
 			t.Fatalf("provider grouped candidates: %v", err)
 		}
-		issuer := groupedScopeIssuerFunc(func(string, GroupedRouteVariant, GroupedFilters) (string, error) { return "scope-stub", nil })
+		issuer := groupedScopeIssuerFunc(func(string, GroupedFilters) (string, error) { return "scope-stub", nil })
 		for _, page := range tc.Expected.TopLevelPages {
 			perPage, sizeErr := schema.NewPageSize(page.PerPage)
 			if sizeErr != nil {
@@ -451,40 +451,63 @@ func runHelperGroupListingCase(t *testing.T, tc testcase.Case[helperGroupListing
 }
 
 // TestMemberScopeCacheExpiresAndBounds proves the scope cache is a bounded
-// TTL lookup: an expired entry is refused and the oldest entry is evicted at
-// capacity so a scope never silently outlives its originating list.
+// TTL lookup: an expired entry is refused, issuing a live record again hands
+// back its token and restarts its lifetime, a lookup does not, and at capacity
+// the least recently issued entry is evicted first.
 func TestMemberScopeCacheExpiresAndBounds(t *testing.T) {
+	record := func(groupID string) memberScopeRecord {
+		return memberScopeRecord{GroupID: groupID, Filters: GroupedFilters{Variant: GroupedRouteSessions}, Revision: "r1"}
+	}
 	expiring := newMemberScopeCache(time.Minute, 8)
 	now := time.Unix(0, 0)
 	expiring.now = func() time.Time { return now }
-	scope, err := expiring.issue("hg_a", GroupedRouteSessions, GroupedFilters{Variant: GroupedRouteSessions}, "r1")
+	scope, err := expiring.issue(record("hg_a"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := expiring.lookup(scope); !ok {
 		t.Fatal("freshly issued scope did not resolve")
 	}
-	now = now.Add(time.Minute + time.Second)
+	now = now.Add(50 * time.Second)
+	again, err := expiring.issue(record("hg_a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != scope {
+		t.Fatalf("issuing a live record again = %s, want its live scope %s", again, scope)
+	}
+	now = now.Add(50 * time.Second)
+	if _, ok := expiring.lookup(scope); !ok {
+		t.Fatal("a scope issued again 50s ago expired after its first lifetime; issuing must restart it")
+	}
+	now = now.Add(11 * time.Second)
 	if _, ok := expiring.lookup(scope); ok {
-		t.Fatal("expired scope still resolved")
+		t.Fatal("expired scope still resolved; a lookup must not extend a scope")
 	}
 
 	bounded := newMemberScopeCache(time.Hour, 2)
 	bounded.now = func() time.Time { return now }
-	first, _ := bounded.issue("hg_a", GroupedRouteSessions, GroupedFilters{Variant: GroupedRouteSessions}, "r1")
+	first, _ := bounded.issue(record("hg_a"))
 	now = now.Add(time.Second)
-	second, _ := bounded.issue("hg_b", GroupedRouteSessions, GroupedFilters{Variant: GroupedRouteSessions}, "r1")
+	second, _ := bounded.issue(record("hg_b"))
 	now = now.Add(time.Second)
-	third, _ := bounded.issue("hg_c", GroupedRouteSessions, GroupedFilters{Variant: GroupedRouteSessions}, "r1")
-	if _, ok := bounded.lookup(first); ok {
-		t.Fatal("oldest scope survived capacity eviction")
+	if reissued, _ := bounded.issue(record("hg_a")); reissued != first {
+		t.Fatalf("issuing hg_a again = %s, want %s", reissued, first)
 	}
-	if _, ok := bounded.lookup(second); !ok {
-		t.Fatal("middle scope was evicted before the oldest")
+	now = now.Add(time.Second)
+	third, _ := bounded.issue(record("hg_c"))
+	if _, ok := bounded.lookup(second); ok {
+		t.Fatal("the least recently issued scope survived capacity eviction")
 	}
-	entry, ok := bounded.lookup(third)
-	if !ok || entry.GroupID != "hg_c" {
-		t.Fatalf("newest scope = %+v ok=%v, want hg_c", entry, ok)
+	if _, ok := bounded.lookup(first); !ok {
+		t.Fatal("a scope issued again was evicted before the least recently issued one")
+	}
+	got, ok := bounded.lookup(third)
+	if !ok || got.GroupID != "hg_c" {
+		t.Fatalf("newest scope = %+v ok=%v, want hg_c", got, ok)
+	}
+	if n := bounded.len(); n != 2 {
+		t.Fatalf("bounded cache holds %d entries, want its cap of 2", n)
 	}
 }
 
