@@ -145,10 +145,13 @@ func syncUserPatterns(cfg *config.Config) ([]redact.UserPattern, error) {
 // syncQueryInvalidCode is the one code the sync sessions route answers a
 // refused query with, whichever read the query asked for and whichever rule it
 // broke: an unknown view, a page size outside the closed set, a page below one,
-// a repeated field, a field the chosen view does not take, or a field the route
-// does not publish. The message names the rule. The code is a free string in
-// the contract, so a caller that needs to tell the rules apart reads the
-// message; typed reasons would be a contract change.
+// a repeated field, a field the chosen view does not take, or, on a Home or
+// project-options read, a field the route does not publish. A grouped read
+// ignores a field the contract does not name. The message names the rule. The
+// code is a free string in the contract, so a caller that needs to tell the
+// rules apart reads the message; typed reasons would be a contract change. The
+// value is the code the Home reader already answered with before the route had
+// one code, so a caller of a Home read sees no change.
 const syncQueryInvalidCode = "sync_page_query_invalid"
 
 func (h *syncHandler) handleSyncSessions(w http.ResponseWriter, r *http.Request) {

@@ -18,6 +18,12 @@ import (
 //go:embed testdata/sync_parent_projection.yaml
 var syncParentProjectionYAML []byte
 
+// TestSyncParentProjection drives the grouped sync read's loader and row
+// builder, the path the share chooser reads, for each parent marker. Home is not
+// the place to assert parentUnresolved: true, because Home reads only root pages
+// and resolved child pages, so it never lists a child whose parent cannot be
+// named; TestSyncHomeAncestryIgnoresSavedSelection pins both markers absent on
+// every row Home does list.
 func TestSyncParentProjection(t *testing.T) {
 	var fixture struct {
 		RequiredNames []string `yaml:"requiredNames"`

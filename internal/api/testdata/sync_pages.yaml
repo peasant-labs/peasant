@@ -1,8 +1,8 @@
 # Sync sessions route query cases. Every refusal names its status and its
-# error code: the route answers any query the contract refuses, and any field it
-# does not publish, with sync_page_query_invalid, and a child page whose parent
-# is not stored with home_parent_not_found. The message carries the rule the
-# query broke.
+# error code: the route answers any query the contract refuses, and a Home or
+# project-options query with a field it does not publish, with
+# sync_page_query_invalid, and a child page whose parent is not stored with
+# home_parent_not_found. The message carries the rule the query broke.
 requiredNames: [default, empty-token, zero, custom, rejected-oversized, negative, malformed, repeated-max, repeated-token, bad-token, huge-token, child-root-filter, empty-parent, unknown-parent, bad-project, bad-publication, old-offset, omitted-view-page, grouped-paging, options-paging, home-per-page, omitted-view-per-page, grouped-per-page-outside-set, grouped-page-zero, grouped-repeated-per-page, grouped-root-filter, unknown-view]
 roots: 107
 newestIndex: 80
