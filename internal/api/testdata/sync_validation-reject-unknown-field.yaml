@@ -4,5 +4,9 @@
 # key leaves the field it was meant to set at its zero value, and the zero value
 # here is a blank expectedError - which matches nothing, so every case passes
 # whatever the endpoint answers.
-expectedCaseCount: 1
+#
+# cases is the one key both loaders declare, so somethingElse is the only thing
+# wrong for either of them. Each loader's error must name it: an error for any
+# other reason (such as the empty corpus) does not prove the loader is strict.
+cases: []
 somethingElse: true

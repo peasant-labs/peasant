@@ -1,13 +1,14 @@
 # Why a redaction scan failed, as the publish popup parses it, and the line
 # its failure box shows.
 #
-# members is the exact closed set ScanFailureCode holds, by wire value, in its
-# order. The server's refusals and their lines live in
-# internal/api/testdata/sync_redactions_refusals.yaml. The web reads both
-# fixtures through one strict loader, web/src/test/fixtures/scan-refusals.ts:
-# the server's answered codes are exactly the server members here. The cases
-# below are what the browser meets on its own, and refusals the server's
-# fixture does not raise.
+# ScanFailureCode holds the schema's sync redactions error codes, in the
+# schema's order, then clientMembers: the members only the browser names, by
+# wire value, in order. The server's codes are never listed here, so a code
+# the schema gains needs no edit to this file. The server's refusals and their
+# lines live in internal/api/testdata/sync_redactions_refusals.yaml. The web
+# reads both fixtures through one strict loader,
+# web/src/test/fixtures/scan-refusals.ts. The cases below are what the browser
+# meets on its own, and refusals the server's fixture does not raise.
 #
 # Each case names exactly one way the failure arrives:
 #   refused     the server answered with this body
@@ -21,7 +22,7 @@
 # notCodes are values a refusal's code may hold that name no member: each
 # parses as other, never as a known member. A refusal with no code at all is
 # the error-without-a-code case.
-members: [session_not_found, too_large_to_publish, session_needs_reindex, no_model_reply, scan_failed, scan_timed_out, app_unreachable, other]
+clientMembers: [scan_timed_out, app_unreachable, other]
 # notRetryable is exactly the members no re-scan can change, for which the
 # popup offers no re-scan.
 notRetryable: [too_large_to_publish]

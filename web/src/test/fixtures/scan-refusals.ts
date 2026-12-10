@@ -108,18 +108,43 @@ export const serverRefusals = (() => {
   });
 })();
 
-/** The client fixture: the scan failure set's members and the failures the browser meets on its own. */
+/** One client case, field by field: each way the failure arrives is optional, and the rest are required. */
+function parseClientCase(row: Record<string, unknown>, path: string): ClientFailureCase {
+  const at = `${path} ${String(row.name)}`;
+  let refused: ClientFailureCase['refused'];
+  if (row.refused !== undefined) {
+    const answer = requireRecord(row.refused, `${at} refused`);
+    requireExactFields(answer, ['body'], `${at} refused`);
+    refused = { body: requireString(answer.body, `${at} refused.body`) };
+  }
+  if (row.timedOutMs !== undefined && (typeof row.timedOutMs !== 'number' || !Number.isInteger(row.timedOutMs))) throw new Error(`${at} timedOutMs must be a whole number of milliseconds`);
+  if (row.unreachable !== undefined && row.unreachable !== true) throw new Error(`${at} unreachable must be true when present`);
+  if (typeof row.lineSaysAll !== 'boolean') throw new Error(`${at} lineSaysAll must be a boolean`);
+  return {
+    name: requireString(row.name, `${at} name`),
+    ...(refused === undefined ? {} : { refused }),
+    ...(row.timedOutMs === undefined ? {} : { timedOutMs: row.timedOutMs }),
+    ...(row.unreachable === undefined ? {} : { unreachable: true as const }),
+    ...(row.thrown === undefined ? {} : { thrown: requireString(row.thrown, `${at} thrown`) }),
+    code: requireString(row.code, `${at} code`),
+    line: requireString(row.line, `${at} line`),
+    message: requireString(row.message, `${at} message`),
+    lineSaysAll: row.lineSaysAll,
+  };
+}
+
+/** The client fixture: the scan failure set's client-only members and the failures the browser meets on its own. */
 export const clientFailures = (() => {
   const document = readFixture(CLIENT_FAILURES_PATH);
-  requireExactFields(document, ['members', 'notRetryable', 'notCodes', 'requiredNames', 'cases'], CLIENT_FAILURES_PATH);
+  requireExactFields(document, ['clientMembers', 'notRetryable', 'notCodes', 'requiredNames', 'cases'], CLIENT_FAILURES_PATH);
   if (!Array.isArray(document.notCodes)) throw new Error(`${CLIENT_FAILURES_PATH} notCodes must be a list`);
   const cases = requireCases(document, CLIENT_CASE_FIELDS, CLIENT_FAILURES_PATH);
   return Object.freeze({
     requiredNames: Object.freeze(requireStrings(document.requiredNames, `${CLIENT_FAILURES_PATH} requiredNames`)),
-    members: Object.freeze(requireStrings(document.members, `${CLIENT_FAILURES_PATH} members`)),
+    clientMembers: Object.freeze(requireStrings(document.clientMembers, `${CLIENT_FAILURES_PATH} clientMembers`)),
     notRetryable: Object.freeze(requireStrings(document.notRetryable, `${CLIENT_FAILURES_PATH} notRetryable`)),
     notCodes: Object.freeze([...document.notCodes]),
-    cases: Object.freeze(cases as unknown as ClientFailureCase[]),
+    cases: Object.freeze(cases.map((row, index) => parseClientCase(row, `${CLIENT_FAILURES_PATH} cases[${index}]`))),
   });
 })();
 

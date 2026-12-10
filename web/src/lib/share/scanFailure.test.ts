@@ -39,8 +39,8 @@ function arrive(row: ClientFailureCase): ScanFailure {
 }
 
 describe('ScanFailureCode', () => {
-  it('holds exactly the members the fixture names, in its order', () => {
-    expect(ALL_SCAN_FAILURE_CODES.map((code) => code.wire)).toEqual(client.members);
+  it("holds exactly the schema's codes, then the fixture's client members, in order", () => {
+    expect(ALL_SCAN_FAILURE_CODES.map((code) => code.wire)).toEqual([...AllSyncRedactionsErrorCodes, ...client.clientMembers]);
     expect(Object.values(ScanFailureCode)).toEqual([...ALL_SCAN_FAILURE_CODES]);
     expect(new Set(ALL_SCAN_FAILURE_CODES.map((code) => code.label)).size).toBe(ALL_SCAN_FAILURE_CODES.length);
   });
@@ -84,7 +84,7 @@ describe('a failure the browser meets', () => {
     it(row.name, () => {
       const failure = arrive(row);
       expect(failure.code.wire).toBe(row.code);
-      expect(client.members).toContain(row.code);
+      expect(ALL_SCAN_FAILURE_CODES.map((code) => code.wire)).toContain(row.code);
       expect(failure.line).toBe(row.line);
       expect(failure.message).toBe(row.message);
       expect(failure.lineSaysAll).toBe(row.lineSaysAll);
