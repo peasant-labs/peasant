@@ -6,6 +6,11 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.29.1] - 2026-12-10
+
+- make disabled buttons read as unavailable in both themes (fairtrade 0.7.6) (#1341)
+- word an over-cap size one way, and drop the scanned count when the review cannot read the scan (#1347)
+
 ## [0.29.0] - 2026-12-10
 
 - wire Antigravity CLI defaults, config, and settings (#1311)
