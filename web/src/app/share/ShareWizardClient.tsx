@@ -166,10 +166,13 @@ async function fetchGroupedSyncSessions(): Promise<LocalSessionListPayload> {
   // reads the largest page the contract offers, so a library takes the fewest
   // round trips.
   //
-  // Every page carries the store revision read before its rows. A page whose
-  // revision differs from page 1's was cut from a different library: its rows
-  // can have shifted, so the union could skip a session or offer one twice.
-  // The chooser then reads again from page 1, up to the restart limit.
+  // Every page carries a store revision that bounds the state its rows show;
+  // the server decides it (internal/api groupedListCandidates). Two pages with
+  // one revision show the same library only when each page is asked for after
+  // the previous one answered, so the pages are read one after another. A page
+  // whose revision differs from page 1's was cut from a different library: its
+  // rows can have shifted, so the union could skip a session or offer one
+  // twice. The chooser then reads again from page 1, up to the restart limit.
   for (let restarts = 0; restarts <= GROUPED_SYNC_RESTART_LIMIT; restarts++) {
     const read = await readGroupedSyncPages();
     if (read) return read;

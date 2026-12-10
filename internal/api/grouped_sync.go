@@ -226,8 +226,9 @@ func syncParentMarkers(identity store.ParentIdentityRow) (*string, *bool) {
 }
 
 // groupedListReader is the server seam the grouped sync read uses. It returns a
-// page's candidate set together with the store revision read before the
-// gather, and mints the member scope of each rendered helper group.
+// page's candidate set together with the store revision the page carries,
+// which Server.groupedListCandidates decides, and mints the member scope of
+// each rendered helper group.
 type groupedListReader interface {
 	groupedScopeIssuer
 	groupedListCandidates(ctx context.Context, filters GroupedFilters, page int) ([]GroupedCandidate, string, error)

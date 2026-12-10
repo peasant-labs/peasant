@@ -114,34 +114,40 @@ func (c *groupedGatherCache) dropExpiredLocked(now time.Time) {
 }
 
 // groupedListCandidates returns the candidate set one grouped list page
-// partitions, and the store revision the page carries.
+// partitions, and the store revision the page carries. This is the one place
+// the rule for a grouped list page's revision is decided.
 //
-// Every gather reads the store revision before and after it. A write moves the
-// revision in the same transaction as its rows, so when the two reads agree no
-// write landed during the gather, and the set is the store at that revision.
-// Only such a set is cached, under that revision: a set gathered across a write
-// is never reused, because a later page that read the revision before the write
-// would otherwise reuse rows from after it under the older revision.
+// A write that changes which sessions a grouped list holds, how they group or
+// how they are ordered advances the store revision inside its own transaction
+// (store triggers). Every gather reads the revision before and after it, so
+// when the two reads agree, no such write landed during the gather and the set
+// is the store at that revision. Only such a set is cached, under that
+// revision: a set gathered across a write is never reused, because a later page
+// that read the revision before the write would otherwise reuse rows from after
+// it under the older revision. Displayed values the revision does not track
+// (metrics, titles, previews, teammates) can change without it, and
+// groupedGatherTTL bounds how old a cached set's values can be.
 //
 // A client keeps the pages of one read only while every page carries its first
-// page's revision, so the first page and a later page bound their rows from
-// opposite sides:
+// page's revision, and it asks for each page after the previous one answered.
+// The first page and a later page then bound their rows from opposite sides:
 //
 //   - Page 1 always gathers, and carries the revision read BEFORE its gather,
-//     so its revision is never newer than its rows. A write that lands during
-//     the gather shows as a newer revision on every later page, and the client
-//     restarts. Read after the gather, the post-write revision would label
-//     pre-write rows, and the change would go unseen.
-//   - A later page carries a revision its rows are never older than. It reuses
-//     a cached set for the same filters at the revision it reads first, while
-//     the set is younger than groupedGatherTTL, and carries that revision: the
-//     set is the store at it. Otherwise it gathers afresh and carries the
-//     revision read AFTER its gather, so a write that lands during that gather
-//     gives it a newer revision than page 1's.
+//     so its revision is never newer than the state its rows show. A write
+//     that lands during the gather shows as a newer revision on every later
+//     page, and the client restarts. Read after the gather, the post-write
+//     revision would label pre-write rows, and the change would go unseen.
+//   - A later page carries a revision never older than the state its rows show.
+//     It reuses a cached set for the same filters at the revision it reads
+//     first, while the set is younger than groupedGatherTTL, and carries that
+//     revision: the set is the store at it. Otherwise it gathers afresh and
+//     carries the revision read AFTER its gather, so a write that lands during
+//     that gather gives it a newer revision than page 1's.
 //
 // When a later page carries page 1's revision, both bounds meet, and every page
-// shows the store at that one revision. A full read at one revision gathers
-// once instead of once per page.
+// shows the store at that one revision. A client that asked for a later page
+// before page 1 answered would get no such guarantee. A full read at one
+// revision gathers once instead of once per page.
 func (s *Server) groupedListCandidates(ctx context.Context, filters GroupedFilters, page int) ([]GroupedCandidate, string, error) {
 	source, ok := s.groupedSource(filters.Variant)
 	if !ok {
