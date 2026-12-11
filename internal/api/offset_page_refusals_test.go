@@ -14,6 +14,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
+	schemaroute "github.com/peasant-labs/schema/route"
 )
 
 // offsetPageRefusalsFixture names the paging refusal fixture once, for the
@@ -55,7 +56,7 @@ func TestOffsetPagingRefusedBeforeTheGather(t *testing.T) {
 	}))
 	var gathers atomic.Int64
 	countGroupedGathers(t, server, &gathers, GroupedRouteSessions, GroupedRouteSearch)
-	body, status := helperGroupGET(t, base+"/api/v1/sessions?view=grouped")
+	body, status := helperGroupGET(t, base+schemaroute.LocalListSessions.Pattern()+"?view=grouped")
 	if status != http.StatusOK {
 		t.Fatalf("grouped list for the member scope: status %d (body %s)", status, body)
 	}
