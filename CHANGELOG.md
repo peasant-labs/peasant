@@ -6,6 +6,10 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.31.3] - 2026-12-11
+
+- adopt fairtrade 0.7.9 so disabled buttons read as unavailable (#1378)
+
 ## [0.31.2] - 2026-12-11
 
 - link home to publishing several sessions (#1375)
