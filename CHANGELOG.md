@@ -6,6 +6,10 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.31.1] - 2026-12-11
+
+- re-read annotation authors after a day and advance the manifest on a confirming read (#1372)
+
 ## [0.31.0] - 2026-12-11
 
 - skip annotation re-read on matching identity revision (#1336)
