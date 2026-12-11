@@ -638,7 +638,7 @@ func renderPushCapture(fixture pushFixture, capture pushCaptureFixture) (string,
 	}
 	// A representative license so the consent screen shows the license line the
 	// real wizard renders; CC BY matches the wizard render goldens.
-	model := push.NewPushWizard(captureThemeValue(capture.Theme), pushWizardSessions(fixture), turns, config.LicenseCCBY)
+	model := push.NewPushWizard(captureThemeValue(capture.Theme), pushWizardSessions(fixture), turns, push.LicenseChoice{License: config.LicenseCCBY})
 	current := sendPushMessage(model, tea.WindowSizeMsg{Width: capture.Width, Height: capture.Height})
 	switch capture.State {
 	case pushStateStart:

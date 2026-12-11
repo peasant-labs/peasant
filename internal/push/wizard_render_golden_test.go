@@ -174,7 +174,7 @@ func loadWizardRenderDoc(t *testing.T) wizardRenderDoc {
 // state and returns it ready to render.
 func buildWizardScreen(t *testing.T, c wizardRenderCase) PushWizardModel {
 	t.Helper()
-	m := NewPushWizard(theme.New(c.Theme.mode()), testSessions(), testPublishedTurns(), config.LicenseCCBY)
+	m := NewPushWizard(theme.New(c.Theme.mode()), testSessions(), testPublishedTurns(), LicenseChoice{License: config.LicenseCCBY})
 	updated, _ := m.Update(windowSize(c.Width, c.Height))
 	m = updated.(PushWizardModel)
 	switch c.State {

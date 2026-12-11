@@ -569,10 +569,18 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 						Method:         cfg.Push.Method,
 						Sources:        cfg.Push.Sources,
 					}
+					// The license line restates the pipeline's own decision. A
+					// --collective push narrows the audience below, so its
+					// wizard already shows the narrowed decision.
+					wizLicenseCfg, wizLicenseRun := cfg, runCfg
+					if explicitCollective {
+						wizLicenseCfg, wizLicenseRun = push.CollectiveAudience(cfg, runCfg)
+					}
 					wizardIDs, wizErr := runPushWizard(
 						ctx, db, theme.New(themeModeFor(cfg)),
 						wizQuery, runCfg.Selection,
 						push.NewPublishedTurns(storedSessionEntries(ctx, db), pushRedactor),
+						push.NewLicenseChoice(wizLicenseRun, wizLicenseCfg),
 					)
 					if wizErr != nil {
 						return wizErr
@@ -736,7 +744,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					return errors.New("village push: " + publicConsentJSONRefusal)
 				}
 				if !dryRun && !jsonOutput && effectiveVisibility == config.VisibilityPublic {
-					consented, promptErr := promptPublicConsent(cmd.InOrStdin(), cmd.ErrOrStderr(), nonInteractive, isTTY)
+					consented, promptErr := promptPublicConsent(cmd.InOrStdin(), cmd.ErrOrStderr(), nonInteractive, isTTY, push.NewLicenseChoice(runCfg, cfg))
 					if promptErr != nil {
 						return fmt.Errorf("consent prompt: %w", promptErr)
 					}
@@ -2640,6 +2648,7 @@ func runPushWizard(
 	q push.PushCandidateQuery,
 	selection *push.SessionSelection,
 	turns push.PublishedTurnsFunc,
+	license push.LicenseChoice,
 ) ([]string, error) {
 	wizSessions, err := buildPushWizardSessions(ctx, db, q, selection)
 	if err != nil {
@@ -2650,7 +2659,7 @@ func runPushWizard(
 		return []string{}, nil
 	}
 
-	model := push.NewPushWizard(th, wizSessions, turns)
+	model := push.NewPushWizard(th, wizSessions, turns, license)
 	p := tea.NewProgram(model)
 	finalModel, err := p.Run()
 	if err != nil {
@@ -2900,15 +2909,15 @@ func printRedactionReport(w io.Writer, record redactionRecord) {
 	fmt.Fprintln(w)
 }
 
-// promptPublicConsent prints the "Continue? [y/N]" prompt and reads the user's
-// response from r.
+// promptPublicConsent names the run's license decision and the privacy notice,
+// then prints the "Continue? [y/N]" prompt and reads the user's response from r.
 //
 // Returns (true, nil) when the user consents (response is "y" or "Y", or
 // autoConfirm is set).
 // Returns (false, nil) when the user declines or the environment is non-TTY
 // without autoConfirm.
 // Returns (false, err) only on unexpected I/O errors.
-func promptPublicConsent(r io.Reader, w io.Writer, autoConfirm bool, isTTY bool) (bool, error) {
+func promptPublicConsent(r io.Reader, w io.Writer, autoConfirm bool, isTTY bool, license push.LicenseChoice) (bool, error) {
 	if autoConfirm {
 		return true, nil
 	}
@@ -2918,6 +2927,11 @@ func promptPublicConsent(r io.Reader, w io.Writer, autoConfirm bool, isTTY bool)
 		return false, nil
 	}
 
+	// Name the license the push applies and the notice that states what that
+	// grant is, so consent is informed at the moment it is given.
+	line := license.ConsentLine()
+	fmt.Fprintf(w, "%s%s\n", strings.ToUpper(line[:1]), line[1:])
+	fmt.Fprintf(w, "Read the privacy notice at %s before you continue.\n", defaults.CommonsNoticeURL())
 	fmt.Fprint(w, "Continue? [y/N] ")
 	scanner := bufio.NewScanner(r)
 	if !scanner.Scan() {

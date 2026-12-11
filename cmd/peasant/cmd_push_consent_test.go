@@ -10,7 +10,12 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/push"
 )
+
+// publishConsentPromptPath names the embedded corpus in errors; it must match
+// the go:embed directive below.
+const publishConsentPromptPath = "testdata/publish_consent_prompt.yaml"
 
 //go:embed testdata/publish_consent_prompt.yaml
 var publishConsentPromptData []byte
@@ -18,13 +23,13 @@ var publishConsentPromptData []byte
 type consentPromptCase struct {
 	Name     string `yaml:"name"`
 	License  string `yaml:"license"`
-	Sentence string `yaml:"sentence"`
+	Explicit bool   `yaml:"explicit"`
 }
 
-// requiredConsentPromptCases is the deletion guard: exactly one row per license
-// choice a push can apply. A required-NAME manifest, never a count.
+// requiredConsentPromptCases is the deletion guard: a configured default, no
+// license, and a --license override. A required-NAME manifest, never a count.
 var requiredConsentPromptCases = map[string]bool{
-	"cc-by": true, "cc-by-sa": true, "cc0": true, "none": true,
+	"default-cc-by": true, "default-none": true, "flag-cc0": true,
 }
 
 func loadConsentPromptCases(t *testing.T) []consentPromptCase {
@@ -33,7 +38,7 @@ func loadConsentPromptCases(t *testing.T) []consentPromptCase {
 		Cases []consentPromptCase `yaml:"cases"`
 	}
 	if err := yaml.Unmarshal(publishConsentPromptData, &doc); err != nil {
-		t.Fatalf("decode testdata/publish_consent_prompt.yaml: %v", err)
+		t.Fatalf("decode %s: %v", publishConsentPromptPath, err)
 	}
 	got := make(map[string]bool, len(doc.Cases))
 	for _, c := range doc.Cases {
@@ -44,28 +49,30 @@ func loadConsentPromptCases(t *testing.T) []consentPromptCase {
 	}
 	for name := range requiredConsentPromptCases {
 		if !got[name] {
-			t.Fatalf("publish_consent_prompt.yaml is missing required case %q", name)
+			t.Fatalf("%s is missing required case %q", publishConsentPromptPath, name)
 		}
 	}
 	for name := range got {
 		if !requiredConsentPromptCases[name] {
-			t.Fatalf("publish_consent_prompt.yaml has an unexpected case %q", name)
+			t.Fatalf("%s has an unexpected case %q", publishConsentPromptPath, name)
 		}
 	}
 	return doc.Cases
 }
 
-// The interactive public-consent prompt must name the license the push will
-// apply and point at the privacy notice, for every license choice, so consent is
-// informed at the moment it is given.
+// The interactive public-consent prompt restates the run's license decision
+// and points at the privacy notice, so consent is informed when it is given.
 func TestPromptPublicConsent_NamesLicenseAndNotice(t *testing.T) {
 	noticeURL := defaults.CommonsNoticeURL()
 	for _, c := range loadConsentPromptCases(t) {
 		t.Run(c.Name, func(t *testing.T) {
+			choice := push.LicenseChoice{License: config.License(c.License), Explicit: c.Explicit}
+			line := choice.ConsentLine()
+			want := strings.ToUpper(line[:1]) + line[1:]
 			var out bytes.Buffer
 			// A TTY, not auto-confirmed: the interactive branch that prints the
 			// notice. The reader answers "n" so the call returns without blocking.
-			consented, err := promptPublicConsent(strings.NewReader("n\n"), &out, false, true, config.License(c.License))
+			consented, err := promptPublicConsent(strings.NewReader("n\n"), &out, false, true, choice)
 			if err != nil {
 				t.Fatalf("promptPublicConsent: %v", err)
 			}
@@ -73,8 +80,8 @@ func TestPromptPublicConsent_NamesLicenseAndNotice(t *testing.T) {
 				t.Fatalf("a 'n' answer must not consent")
 			}
 			got := out.String()
-			if !strings.Contains(got, c.Sentence) {
-				t.Errorf("prompt does not name the license.\nwant substring: %q\ngot: %q", c.Sentence, got)
+			if !strings.Contains(got, want) {
+				t.Errorf("prompt does not restate the license decision.\nwant substring: %q\ngot: %q", want, got)
 			}
 			if !strings.Contains(got, "Read the privacy notice at "+noticeURL) {
 				t.Errorf("prompt does not link the notice %q.\ngot: %q", noticeURL, got)

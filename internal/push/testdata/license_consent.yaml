@@ -1,0 +1,43 @@
+# The license decision a push run makes, from the run's --license flag and the
+# configured default, and the exact line the consent screens restate it with.
+# run_license/change_license are the PipelineConfig a --license flag produces;
+# configured is cfg.Push.License. Guarded by a required-NAME manifest, never a
+# count. "" is no license.
+cases:
+  - name: default-cc-by
+    configured: "CC-BY-4.0"
+    want_license: "CC-BY-4.0"
+    line: "a session published for the first time will publish under CC BY 4.0, unless an auto-publish rule shares it with collectives; an update keeps the license it has on peasant online."
+  - name: default-cc-by-sa
+    configured: "CC-BY-SA-4.0"
+    want_license: "CC-BY-SA-4.0"
+    line: "a session published for the first time will publish under CC BY-SA 4.0, unless an auto-publish rule shares it with collectives; an update keeps the license it has on peasant online."
+  - name: default-cc0
+    configured: "CC0-1.0"
+    want_license: "CC0-1.0"
+    line: "a session published for the first time will publish under CC0 1.0, unless an auto-publish rule shares it with collectives; an update keeps the license it has on peasant online."
+  - name: default-none
+    configured: ""
+    want_license: ""
+    line: "a session published for the first time will publish without a license, unless an auto-publish rule shares it with collectives; an update keeps the license it has on peasant online."
+  - name: flag-overrides-default
+    run_license: "CC0-1.0"
+    change_license: true
+    configured: "CC-BY-4.0"
+    want_license: "CC0-1.0"
+    want_explicit: true
+    line: "this push will publish under CC0 1.0, including the published sessions it updates."
+  - name: flag-without-default
+    run_license: "CC-BY-SA-4.0"
+    change_license: true
+    configured: ""
+    want_license: "CC-BY-SA-4.0"
+    want_explicit: true
+    line: "this push will publish under CC BY-SA 4.0, including the published sessions it updates."
+  - name: flag-cc-by
+    run_license: "CC-BY-4.0"
+    change_license: true
+    configured: ""
+    want_license: "CC-BY-4.0"
+    want_explicit: true
+    line: "this push will publish under CC BY 4.0, including the published sessions it updates."
