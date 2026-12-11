@@ -158,6 +158,13 @@ func CaptureIndexInput(ctx context.Context, indexer TranscriptIndexer, session D
 	input.session.SourceFormat = artifact.Metadata.Source.Format
 	input.session.ParentUUID = artifact.Metadata.ParentUUID
 	input.session.openCodeRecognition = nil
+	input.session.antigravitySubagentRole = nil
+	if session.Harness == HarnessAntigravityCLI {
+		if agy, ok := indexer.(*AntigravityCLIIndexer); ok {
+			role := agy.lookupSubagentRole(input.session)
+			input.session.antigravitySubagentRole = &role
+		}
+	}
 	if session.Harness == HarnessOpenCode {
 		origin, err := session.openCodeRecognition.recognize(artifact.Transcript, session.SessionID)
 		if err != nil {

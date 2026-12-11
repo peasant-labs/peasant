@@ -16,10 +16,10 @@ remain errors, not successful unknown-kind captures.
 - **Namespace** separates discriminator domains. Equal record and block names
   are not the same key. **Match** is literal unless explicitly marked prefix.
 - **Status** is the closed set below, listed with what this build declares.
-  **represented** (interpreted entries or owning-entry state) — 287 rows;
+  **represented** (interpreted entries or owning-entry state) — 292 rows;
   **tracked-only** (stored non-conversation evidence outside interpreted
   transcript entries) — 5 rows; **ignored-control** (no row; the capture
-  accounts for the kind and can still certify complete) — 83 rows;
+  accounts for the kind and can still certify complete) — 84 rows;
   **retained-unknown** (complete redacted evidence without interpretation) — 0
   rows, declared by no kind in this build, and the unseen-valid-kind fallback of
   every harness; **refused** (an explicit known-unsupported disposition that
@@ -57,11 +57,26 @@ integration suites. Publication requires validated retained evidence, partial
 signaling and the receiver's preservation capability; failed or oversized
 transfer must not silently discard evidence. Schema release/tag precedes pins.
 
-## claude-code (adapter 6, indexer 30)
+## antigravity-cli (adapter 1, indexer 1)
 
 Baseline index format: 1.
 
-Managed generation: adapter 6, indexer 31, index format 2.
+Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted evidence and mark partial interpretation. Payload: complete raw JSON and source coordinates in retainedUnknown. Source: `internal/ingest/retained_unknown.go NewRetainedUnknown`.
+
+| Context | Namespace | Kind | Match | Status | Preview | Payload | Detail | Source |
+|---|---|---|---|---|---|---|---|---|
+| retained-format-1 | record | `USER_INPUT` | literal | represented | yes | session entries |  | `antigravity_cli_vocabulary.go antigravityCLIStrictRecordKinds; antigravity_cli_indexer.go antigravityCLIParseAssembly.applyRecord` |
+| retained-format-1 | record | `PLANNER_RESPONSE` | literal | represented | yes | session entries |  | `antigravity_cli_vocabulary.go antigravityCLIStrictRecordKinds; antigravity_cli_indexer.go antigravityCLIParseAssembly.applyRecord` |
+| retained-format-1 | record | `GENERIC` | literal | represented | yes | tool output |  | `antigravity_cli_vocabulary.go antigravityCLIStrictRecordKinds; antigravity_cli_indexer.go antigravityCLIParseAssembly.applyRecord` |
+| retained-format-1 | record | `SYSTEM_MESSAGE` | literal | represented | yes | session entries |  | `antigravity_cli_vocabulary.go antigravityCLIStrictRecordKinds; antigravity_cli_indexer.go antigravityCLIParseAssembly.applyRecord` |
+| retained-format-1 | record | `CHECKPOINT` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `antigravity_cli_vocabulary.go antigravityCLIStrictRecordKinds; antigravity_cli_indexer.go antigravityCLIParseAssembly.applyRecord` |
+| retained-format-1 | record | `ERROR_MESSAGE` | literal | represented | yes | session entries |  | `antigravity_cli_vocabulary.go antigravityCLIStrictRecordKinds; antigravity_cli_indexer.go antigravityCLIParseAssembly.applyRecord` |
+
+## claude-code (adapter 6, indexer 31)
+
+Baseline index format: 1.
+
+Managed generation: adapter 6, indexer 32, index format 2.
 
 Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted evidence and mark partial interpretation. Payload: complete raw JSON and source coordinates in retainedUnknown. Source: `internal/ingest/retained_unknown.go NewRetainedUnknown`.
 

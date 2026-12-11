@@ -39,8 +39,6 @@ const EXPECTATION_FIELDS = [
   'step',
   'canSubmit',
   'kind',
-  'attachElement',
-  'attachPage',
   'pickedElementsCount',
   'pickedElementIds',
   'pendingCaptureKind',
@@ -57,28 +55,27 @@ const EXPECTATION_FIELDS = [
 
 const REQUIRED_CASES = [
   'open-menu-from-closed',
-  'select-problem-opens-attach',
-  'attach-none-skips-straight-to-compose',
-  'attach-page-only-enters-capturing',
-  'attach-element-enters-picking',
-  'pick-cancel-returns-to-attach',
+  'select-problem-opens-compose',
+  'capture-screen-supports-multiple-images',
+  'pick-element-from-compose',
+  'pick-cancel-returns-to-caller-step',
   'capture-failure-still-opens-compose',
   'unmask-triggers-recapture',
   'change-kind-preserves-draft',
   'close-resets-state',
   'remove-element-capture-removes-element',
   'reopen-picker-from-compose',
-  'back-to-attach-preserves-draft-and-toggles',
+  'submitted-adds-screen-and-element-captures',
   'append-second-pick',
   'merge-keeps-existing-captures',
   'mask-change-recaptures-all',
   'pick-limit-reached',
+  'capture-limit-reached',
   'invalid-event-in-closed-is-noop',
   'capturing-ignores-close-all',
   'submitted-copy-updates-copied-capture-id',
   'can-submit-only-in-compose',
   'invalid-event-in-menu-open-is-noop',
-  'invalid-event-in-attach-options-is-noop',
   'invalid-events-in-picking-are-noops',
   'invalid-event-in-capturing-is-noop',
   'invalid-event-in-compose-is-noop',
@@ -158,18 +155,9 @@ function parseEvent(raw: unknown, path: string, state: FeedbackState): FeedbackE
         type: FeedbackEventType.ChangeKind,
         kind: findByWire(ALL_FEEDBACK_KINDS, row.kind, `${path}.kind`),
       };
-    case FeedbackEventType.ToggleAttachElement:
+    case FeedbackEventType.CaptureScreen:
       requireExactFields(row, ['type'], path);
-      return { type: FeedbackEventType.ToggleAttachElement };
-    case FeedbackEventType.ToggleAttachPage:
-      requireExactFields(row, ['type'], path);
-      return { type: FeedbackEventType.ToggleAttachPage };
-    case FeedbackEventType.ProceedFromAttach:
-      requireExactFields(row, ['type'], path);
-      return { type: FeedbackEventType.ProceedFromAttach };
-    case FeedbackEventType.BackToAttach:
-      requireExactFields(row, ['type'], path);
-      return { type: FeedbackEventType.BackToAttach };
+      return { type: FeedbackEventType.CaptureScreen };
     case FeedbackEventType.PickConfirmed:
       requireExactFields(row, ['type'], path);
       return { type: FeedbackEventType.PickConfirmed, element: SAMPLE_ELEMENT };
@@ -246,8 +234,6 @@ interface StateAssertion {
   readonly step?: string;
   readonly canSubmit?: boolean;
   readonly kind?: FeedbackKind;
-  readonly attachElement?: boolean;
-  readonly attachPage?: boolean;
   readonly pickedElementsCount?: number;
   readonly pickedElementIds?: readonly number[];
   readonly pendingCaptureKind?: PendingCaptureKind;
@@ -291,6 +277,7 @@ function parseExpectation(raw: unknown, path: string): StateAssertion {
   if (row.pendingCaptureKind !== undefined) {
     if (
       row.pendingCaptureKind !== PendingCaptureKind.Element &&
+      row.pendingCaptureKind !== PendingCaptureKind.Page &&
       row.pendingCaptureKind !== PendingCaptureKind.All
     ) {
       throw new Error(`${path}.pendingCaptureKind is invalid`);
@@ -301,8 +288,6 @@ function parseExpectation(raw: unknown, path: string): StateAssertion {
     step: typeof row.step === 'string' ? row.step : undefined,
     canSubmit: typeof row.canSubmit === 'boolean' ? row.canSubmit : undefined,
     kind: row.kind !== undefined ? findByWire(ALL_FEEDBACK_KINDS, row.kind, `${path}.kind`) : undefined,
-    attachElement: typeof row.attachElement === 'boolean' ? row.attachElement : undefined,
-    attachPage: typeof row.attachPage === 'boolean' ? row.attachPage : undefined,
     pickedElementsCount: typeof row.pickedElementsCount === 'number' ? row.pickedElementsCount : undefined,
     pickedElementIds,
     pendingCaptureKind,
@@ -368,8 +353,6 @@ function assertStateMatches(state: FeedbackState, expected: StateAssertion) {
   if (expected.step !== undefined) expect(state.step).toBe(expected.step);
   if (expected.canSubmit !== undefined) expect(canSubmitFeedback(state)).toBe(expected.canSubmit);
   if (expected.kind !== undefined) expect(state.kind).toBe(expected.kind);
-  if (expected.attachElement !== undefined) expect(state.attachElement).toBe(expected.attachElement);
-  if (expected.attachPage !== undefined) expect(state.attachPage).toBe(expected.attachPage);
   if (expected.pickedElementsCount !== undefined) {
     expect(state.pickedElements).toHaveLength(expected.pickedElementsCount);
   }
@@ -383,7 +366,6 @@ function assertStateMatches(state: FeedbackState, expected: StateAssertion) {
     expect(state.pendingCapture).toEqual({
       kind: PendingCaptureKind.Element,
       elementId: expected.pendingElementId,
-      includePage: state.attachPage && !state.captures.some((c) => c.kind === CaptureKind.Page),
     });
   }
   if (expected.maskMode !== undefined) expect(state.maskMode).toBe(expected.maskMode);

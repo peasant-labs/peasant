@@ -1,0 +1,13 @@
+requiredNames:
+  - deny-select-title
+  - deny-select-preview
+  - deny-select-raw-summary
+  - deny-select-star
+  - deny-fts-table
+  - deny-fts-content
+  - deny-pragma-query-only-off
+  - deny-insert
+  - deny-update
+  - deny-delete
+  - deny-create-table
+  - deny-attach

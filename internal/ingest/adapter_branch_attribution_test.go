@@ -80,6 +80,8 @@ func TestAdapterMetadataBranchAttribution(t *testing.T) {
 				stored = extractCodexBranch(t, git, c)
 			case ingest.HarnessStrike:
 				stored = extractStrikeBranch(t, git, c)
+			case ingest.HarnessAntigravityCLI:
+				stored = extractAntigravityCLIBranch(t, git, c)
 			default:
 				t.Fatalf("fixture case %q names the harness %q, which this test does not drive", c.Name, c.Harness)
 			}
@@ -316,4 +318,48 @@ func extractStrikeBranch(t *testing.T, git ingest.GitResolver, c adapterBranchCa
 		t.Fatalf("ExtractMetadata: %v", err)
 	}
 	return meta.Git.Branch
+}
+
+func extractAntigravityCLIBranch(t *testing.T, git ingest.GitResolver, c adapterBranchCase) *string {
+	t.Helper()
+	const (
+		root     = "/home/test/.gemini/antigravity-cli"
+		parentID = "11111111-1111-4111-8111-111111111111"
+		childID  = "22222222-2222-4222-8222-222222222222"
+	)
+	mfs := testutil.NewMemFS()
+	targetID := parentID
+	logPath := filepath.Join(root, "brain", parentID, ".system_generated", "logs", "transcript.jsonl")
+	if err := mfs.WriteFile(logPath, []byte(`{"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","step_index":0,"created_at":"2026-01-02T03:04:00Z","content":"branch check"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !c.NoCWD {
+		targetID = childID
+		childLog := filepath.Join(root, "brain", childID, ".system_generated", "logs", "transcript.jsonl")
+		if err := mfs.WriteFile(childLog, []byte(`{"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","step_index":0,"created_at":"2026-01-02T03:04:00Z","content":"child branch check"}`+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		subagentJSON := fmt.Sprintf(`{"conversationId":%q,"workspaceUris":["file:///home/test/project"],"subagentDescriptor":{"role":"worker"}}`, childID)
+		subagentPath := filepath.Join(root, "brain", parentID, ".system_generated", "subagents", childID+".json")
+		if err := mfs.WriteFile(subagentPath, []byte(subagentJSON), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	adapter := ingest.NewAntigravityCLIAdapter(mfs, git, salt.Salt{})
+	sessions, err := adapter.Discover(context.Background(), ingest.SourceConfig{Enabled: true, Paths: []ingest.ResolvedPath{root}})
+	if err != nil {
+		t.Fatalf("Discover: %v", err)
+	}
+	for i := range sessions {
+		if sessions[i].SessionID.String() == targetID {
+			sessions[i].Branch = c.RecordedBranch
+			meta, extractErr := adapter.ExtractMetadata(context.Background(), sessions[i])
+			if extractErr != nil {
+				t.Fatalf("ExtractMetadata: %v", extractErr)
+			}
+			return meta.Git.Branch
+		}
+	}
+	t.Fatalf("target session %s missing from Discover results", targetID)
+	return nil
 }

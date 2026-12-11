@@ -48,6 +48,8 @@ requiredNames:
   - sources.strike.paths
   - sources.pi.enabled
   - sources.pi.paths
+  - sources.antigravity-cli.enabled
+  - sources.antigravity-cli.paths
   - sources.claude.enabled
   - sources.claude.paths
   - sources.mock.enabled
@@ -93,6 +95,8 @@ editable:
   - sources.strike.paths
   - sources.pi.enabled
   - sources.pi.paths
+  - sources.antigravity-cli.enabled
+  - sources.antigravity-cli.paths
   - output.stalenessThresholdSec
   - village.url
   - daemon.projectMode

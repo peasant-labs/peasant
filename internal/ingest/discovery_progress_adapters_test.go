@@ -62,6 +62,8 @@ func TestAdapterDiscoveryProgress(t *testing.T) {
 				adapter = ingest.NewCursorAdapter(fs, testutil.NoGitResolver(), salt.Salt{})
 			case ingest.HarnessStrike.String():
 				adapter = ingest.NewStrikeAdapter(fs, testutil.NoGitResolver(), salt.Salt{})
+			case ingest.HarnessAntigravityCLI.String():
+				adapter = ingest.NewAntigravityCLIAdapter(fs, testutil.NoGitResolver(), salt.Salt{})
 			default:
 				t.Fatalf("unknown fixture harness %q", c.Harness)
 			}

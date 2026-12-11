@@ -628,26 +628,6 @@ func (a *CodexAdapter) codexStoredChildMember(cfg SourceConfig, child StoredSess
 	return member
 }
 
-// enumeratedSourceRoot returns the configured source root that holds path,
-// preferring the deepest one. A path can be inside more than one configured
-// root — for example, a harness home and its sessions tree — and the deepest
-// containing root is the one the full walk attributes it to.
-func enumeratedSourceRoot(cfg SourceConfig, path ResolvedPath) (ResolvedPath, bool) {
-	var best ResolvedPath
-	found := false
-	for _, root := range cfg.Paths {
-		rel, err := filepath.Rel(string(root), string(path))
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			continue
-		}
-		if !found || len(root) > len(best) {
-			best = root
-			found = true
-		}
-	}
-	return best, found
-}
-
 // codexSessionIndexFile is the filename of the sidecar index Codex CLI writes
 // alongside the sessions tree (one level above the dated YYYY/MM/DD/ folders).
 // It carries human-readable thread names per session id and is the cheapest
@@ -1164,4 +1144,62 @@ func (a *CodexAdapter) noteUnreadable(path string, err error) {
 	if d, ok := unreadableSourceDiagnostic(HarnessCodex, path, err); ok {
 		a.diagnostics = append(a.diagnostics, d)
 	}
+}
+
+var _ AdapterSessionNamer = (*CodexAdapter)(nil)
+
+// ResolveSessionNames reads the latest curated thread_name from Codex's
+// session_index.jsonl sidecar near sourcePath, returning HarnessName when found.
+func (a *CodexAdapter) ResolveSessionNames(ctx context.Context, sid SessionID, sourcePath string) (SessionNameCandidates, error) {
+	if err := ctx.Err(); err != nil {
+		return SessionNameCandidates{}, err
+	}
+	if sourcePath == "" || sid == "" {
+		return SessionNameCandidates{}, nil
+	}
+	fsys := a.fs
+	if fsys == nil {
+		fsys = &OSFileSystem{}
+	}
+	cur := filepath.Dir(sourcePath)
+	targetID := sid.String()
+	needle := []byte(targetID)
+	for depth := 0; depth < 5 && cur != "" && cur != "."; depth++ {
+		indexPath := filepath.Join(cur, codexSessionIndexFile)
+		if title := readCodexSessionIndexTitle(fsys, indexPath, targetID, needle); title != "" {
+			return SessionNameCandidates{HarnessName: &title}, nil
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return SessionNameCandidates{}, nil
+}
+
+func readCodexSessionIndexTitle(fsys FileSystem, indexPath, targetID string, needle []byte) string {
+	info, err := fsys.Stat(indexPath)
+	if err != nil || info.IsDir() || info.Size() > nativeTitleMaxJSONLFileBytes {
+		return ""
+	}
+	data, err := fsys.ReadFile(indexPath)
+	if err != nil {
+		return ""
+	}
+	var latest string
+	scanner := newJSONLRecordScanner(data, productionJSONLRecordLimit(0))
+	for scanner.Scan() {
+		trimmed := bytes.TrimSpace(scanner.Bytes())
+		if len(trimmed) == 0 || !bytes.Contains(trimmed, needle) {
+			continue
+		}
+		var entry codexSessionIndexEntry
+		if json.Unmarshal(trimmed, &entry) == nil && entry.ID == targetID {
+			if name := strings.TrimSpace(entry.ThreadName); name != "" {
+				latest = name
+			}
+		}
+	}
+	return latest
 }

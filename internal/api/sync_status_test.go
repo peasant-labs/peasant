@@ -13,8 +13,8 @@ import (
 var syncStatusYAML []byte
 
 // TestSyncStatusNamesWhyAHeldRowWaits runs testdata/sync_status.yaml through
-// the status every sync chooser row carries, on the flat list and the grouped
-// view alike.
+// the status every sync chooser row carries, on the grouped and Home sync reads
+// alike.
 func TestSyncStatusNamesWhyAHeldRowWaits(t *testing.T) {
 	t.Parallel()
 	var fixture struct {

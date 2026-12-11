@@ -3,6 +3,7 @@
 import { useEffect, useId, useState, type ReactElement, type RefObject } from 'react';
 import {
   AlertTriangle,
+  Camera,
   CheckCircle2,
   Copy,
   Crosshair,
@@ -19,6 +20,7 @@ import {
   ClipboardOutcome,
   FeedbackKind,
   FeedbackStep,
+  MAX_CAPTURES,
   MAX_PICKED_ELEMENTS,
   MaskMode,
   type CaptureArtifact,
@@ -28,7 +30,6 @@ import './feedback-dialogs.css';
 export const ComposeFeedbackLabels = Object.freeze({
   SubmittedTitle: 'github issue opened',
   Done: 'done',
-  Back: 'back',
   Cancel: 'cancel',
   OpenIssue: 'open github issue',
   KindSection: 'kind',
@@ -36,9 +37,9 @@ export const ComposeFeedbackLabels = Object.freeze({
   Title: 'title',
   TemplateIntro: 'You will write the description on GitHub. The issue opens with this template filled in:',
   TemplatePreview: 'issue template preview',
-  UrlDetailsSummary: 'preview github issue url',
   ScreenshotsAndElement: 'screenshots and element',
   Screenshots: 'screenshots',
+  CaptureScreen: 'capture screen',
   PickElement: 'pick an element',
   PickAnotherElement: 'pick another element',
   UnmaskTranscript: 'unmask transcript',
@@ -85,27 +86,29 @@ export function clipboardMarkerTextFor(copiedIndex: number, totalCaptures: numbe
     : `image ${imageNumber} copied. paste it into the issue.`;
 }
 
-export interface ComposeFeedbackViewProps {
-  readonly kind: FeedbackKind;
-  readonly title: string;
+export interface CaptureControlsProps {
   readonly pickedElementCount: number;
   readonly maskMode: MaskMode;
   readonly captureError: string | null;
+  onCaptureScreen(): void;
+  onReopenPicker(): void;
+  onRequestUnmask(): void;
+  onRemask(): void;
+  onRemoveCapture(id: number): void;
+}
+
+export interface ComposeFeedbackViewProps extends CaptureControlsProps {
+  readonly kind: FeedbackKind;
+  readonly title: string;
   readonly canSubmit: boolean;
   readonly issueBodyPreview: string;
-  readonly issuePreviewUrl: string;
   readonly truncated: boolean;
   onChangeKind(kind: FeedbackKind): void;
   onTitleChange(title: string): void;
-  onRemoveCapture(id: number): void;
-  onRequestUnmask(): void;
-  onRemask(): void;
-  onReopenPicker(): void;
-  onBack(): void;
   onSubmit(): void;
 }
 
-export interface SubmittedFeedbackViewProps {
+export interface SubmittedFeedbackViewProps extends CaptureControlsProps {
   readonly submittedUrl: string | null;
   readonly clipboardOutcome: ClipboardOutcome;
   readonly copiedCaptureId: number | null;
@@ -149,35 +152,245 @@ const OUTCOME_TONES: Readonly<Record<ClipboardOutcome['wire'], { readonly cls: s
 
 function ComposeFeedbackFooter({
   canSubmit,
-  onBack,
   onClose,
   onSubmit,
 }: {
   readonly canSubmit: boolean;
-  onBack(): void;
   onClose(): void;
   onSubmit(): void;
 }): ReactElement {
   return (
-    <div className="fbw-footer-split">
-      <Button type="button" variant="ghost" onClick={onBack}>
-        {ComposeFeedbackLabels.Back}
+    <div className="fbw-footer-actions">
+      <Button type="button" variant="ghost" onClick={onClose}>
+        {ComposeFeedbackLabels.Cancel}
       </Button>
-      <div className="fbw-footer-actions">
-        <Button type="button" variant="ghost" onClick={onClose}>
-          {ComposeFeedbackLabels.Cancel}
-        </Button>
-        <Button
-          type="button"
-          variant="primary"
-          disabled={!canSubmit}
-          icon={ExternalLink}
-          onClick={onSubmit}
-        >
-          {ComposeFeedbackLabels.OpenIssue}
-        </Button>
-      </div>
+      <Button
+        type="button"
+        variant="primary"
+        disabled={!canSubmit}
+        icon={ExternalLink}
+        onClick={onSubmit}
+      >
+        {ComposeFeedbackLabels.OpenIssue}
+      </Button>
     </div>
+  );
+}
+
+function FeedbackScreenshotsSection({
+  sectionLabel,
+  controls,
+  captures,
+  previews,
+  confirmingUnmask,
+  onSetConfirmingUnmask,
+  submittedActions,
+}: {
+  readonly sectionLabel: string;
+  readonly controls: CaptureControlsProps;
+  readonly captures: readonly CaptureArtifact[];
+  readonly previews: readonly CapturePreviewEntry[];
+  readonly confirmingUnmask: boolean;
+  onSetConfirmingUnmask(value: boolean): void;
+  readonly submittedActions?: {
+    readonly copiedCaptureId: number | null;
+    onCopyCapture(id: number): void;
+    onDownloadCapture(id: number): void;
+  };
+}): ReactElement {
+  const captureLimitReasonId = useId();
+  const pickLimitReasonId = useId();
+  const atCaptureLimit = captures.length >= MAX_CAPTURES;
+  const atElementLimit = controls.pickedElementCount >= MAX_PICKED_ELEMENTS;
+  const atPickLimit = atCaptureLimit || atElementLimit;
+  const pickButtonLabel =
+    controls.pickedElementCount > 0 ? ComposeFeedbackLabels.PickAnotherElement : ComposeFeedbackLabels.PickElement;
+  const captureLimitReason = `maximum ${MAX_CAPTURES} screenshots reached`;
+  const pickLimitReason = atElementLimit
+    ? `maximum ${MAX_PICKED_ELEMENTS} elements reached`
+    : captureLimitReason;
+
+  return (
+    <>
+      {controls.captureError && (
+        <div className="fbw-error-notice" role="alert">
+          <AlertTriangle aria-hidden="true" />
+          <span>{controls.captureError}</span>
+        </div>
+      )}
+
+      <div className="fbw-section">
+        <div className="fbw-section-head">
+          <span className="label">{sectionLabel}</span>
+          <div className="fbw-section-actions">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              icon={Camera}
+              disabled={atCaptureLimit}
+              aria-describedby={atCaptureLimit ? captureLimitReasonId : undefined}
+              title={atCaptureLimit ? captureLimitReason : undefined}
+              onClick={controls.onCaptureScreen}
+            >
+              {ComposeFeedbackLabels.CaptureScreen}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              icon={Crosshair}
+              disabled={atPickLimit}
+              aria-describedby={atPickLimit ? pickLimitReasonId : undefined}
+              title={atPickLimit ? pickLimitReason : undefined}
+              onClick={controls.onReopenPicker}
+            >
+              {pickButtonLabel}
+            </Button>
+            {atCaptureLimit && (
+              <span id={captureLimitReasonId} className="fbw-capture-dims">
+                {captureLimitReason}
+              </span>
+            )}
+            {atPickLimit && !atCaptureLimit && (
+              <span id={pickLimitReasonId} className="fbw-capture-dims">
+                {pickLimitReason}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {captures.length > 0 && (
+          <>
+            <div className="fbw-unmask-bar">
+              <Chip
+                chrome
+                tone={controls.maskMode === MaskMode.Unmasked ? 'warn' : undefined}
+                icon={controls.maskMode === MaskMode.Masked ? EyeOff : Eye}
+              >
+                {controls.maskMode.label}
+              </Chip>
+              {controls.maskMode === MaskMode.Masked ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={Eye}
+                  onClick={() => onSetConfirmingUnmask(true)}
+                >
+                  {ComposeFeedbackLabels.UnmaskTranscript}
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={EyeOff}
+                  onClick={controls.onRemask}
+                >
+                  {ComposeFeedbackLabels.MaskTranscript}
+                </Button>
+              )}
+            </div>
+
+            {confirmingUnmask && controls.maskMode === MaskMode.Masked && (
+              <div className="fbw-unmask-warning" role="alert">
+                <div className="fbw-unmask-warning-head">
+                  <AlertTriangle aria-hidden="true" />
+                  <span>{ComposeFeedbackLabels.UnmaskWarning}</span>
+                </div>
+                <div className="fbw-unmask-actions">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => onSetConfirmingUnmask(false)}
+                  >
+                    {ComposeFeedbackLabels.KeepMasked}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      onSetConfirmingUnmask(false);
+                      controls.onRequestUnmask();
+                    }}
+                  >
+                    {ComposeFeedbackLabels.ConfirmUnmask}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <div className="fbw-captures-grid">
+              {captures.map((capture, index) => {
+                const imageNumber = index + 1;
+                const previewUrl = previews.find((entry) => entry.artifact.id === capture.id)?.url;
+                const isOnClipboard = submittedActions?.copiedCaptureId === capture.id;
+                return (
+                  <div key={capture.id} className="fbw-capture-card">
+                    {previewUrl && (
+                      <img
+                        src={previewUrl}
+                        alt={captureImageAlt(imageNumber, capture.kind.label, capture.maskMode.label)}
+                        className="fbw-capture-img"
+                      />
+                    )}
+                    <div className="fbw-capture-meta">
+                      <span className="fbw-capture-index">{captureIndexLabel(imageNumber)}</span>
+                      <span className="fbw-capture-label">{capture.kind.label}</span>
+                      <span className="fbw-capture-dims tnum">
+                        {capture.width}×{capture.height}
+                      </span>
+                      {isOnClipboard && (
+                        <Chip chrome tone="ok" icon={CheckCircle2}>
+                          {ComposeFeedbackLabels.OnClipboard}
+                        </Chip>
+                      )}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        icon={Trash2}
+                        aria-label={removeCaptureAriaLabel(imageNumber, capture.kind.label)}
+                        onClick={() => controls.onRemoveCapture(capture.id)}
+                      >
+                        {ComposeFeedbackLabels.Remove}
+                      </Button>
+                    </div>
+                    {submittedActions && (
+                      <div className="fbw-submitted-capture-actions">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          icon={Copy}
+                          aria-label={copyCaptureAriaLabel(imageNumber, capture.kind.label)}
+                          onClick={() => submittedActions.onCopyCapture(capture.id)}
+                        >
+                          {ComposeFeedbackLabels.CopyImage}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          icon={Download}
+                          aria-label={downloadCaptureAriaLabel(imageNumber, capture.kind.label)}
+                          onClick={() => submittedActions.onDownloadCapture(capture.id)}
+                        >
+                          {ComposeFeedbackLabels.Download}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -194,12 +407,6 @@ function ComposeFeedbackView({
   readonly confirmingUnmask: boolean;
   onSetConfirmingUnmask(value: boolean): void;
 }): ReactElement {
-  const pickLimitReasonId = useId();
-  const atPickLimit = compose.pickedElementCount >= MAX_PICKED_ELEMENTS;
-  const pickButtonLabel =
-    compose.pickedElementCount > 0 ? ComposeFeedbackLabels.PickAnotherElement : ComposeFeedbackLabels.PickElement;
-  const pickLimitReason = `maximum ${MAX_PICKED_ELEMENTS} elements reached`;
-
   return (
     <>
       <div className="fbw-field-group">
@@ -232,145 +439,16 @@ function ComposeFeedbackView({
         <pre className="fbw-template-preview" tabIndex={0} aria-label={ComposeFeedbackLabels.TemplatePreview}>
           {compose.issueBodyPreview}
         </pre>
-        {compose.issuePreviewUrl && (
-          <details className="fbw-url-details">
-            <summary>{ComposeFeedbackLabels.UrlDetailsSummary}</summary>
-            <code>{compose.issuePreviewUrl}</code>
-          </details>
-        )}
       </div>
 
-      {compose.captureError && (
-        <div className="fbw-error-notice" role="alert">
-          <AlertTriangle aria-hidden="true" />
-          <span>{compose.captureError}</span>
-        </div>
-      )}
-
-      <div className="fbw-section">
-        <div className="fbw-section-head">
-          <span className="label">{ComposeFeedbackLabels.ScreenshotsAndElement}</span>
-          <div className="fbw-section-actions">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              icon={Crosshair}
-              disabled={atPickLimit}
-              aria-describedby={atPickLimit ? pickLimitReasonId : undefined}
-              title={atPickLimit ? pickLimitReason : undefined}
-              onClick={compose.onReopenPicker}
-            >
-              {pickButtonLabel}
-            </Button>
-            {atPickLimit && (
-              <span id={pickLimitReasonId} className="fbw-capture-dims">
-                {pickLimitReason}
-              </span>
-            )}
-          </div>
-        </div>
-
-        {captures.length > 0 && (
-          <>
-            <div className="fbw-unmask-bar">
-              <Chip
-                chrome
-                tone={compose.maskMode === MaskMode.Unmasked ? 'warn' : undefined}
-                icon={compose.maskMode === MaskMode.Masked ? EyeOff : Eye}
-              >
-                {compose.maskMode.label}
-              </Chip>
-              {compose.maskMode === MaskMode.Masked ? (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  icon={Eye}
-                  onClick={() => onSetConfirmingUnmask(true)}
-                >
-                  {ComposeFeedbackLabels.UnmaskTranscript}
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  icon={EyeOff}
-                  onClick={compose.onRemask}
-                >
-                  {ComposeFeedbackLabels.MaskTranscript}
-                </Button>
-              )}
-            </div>
-
-            {confirmingUnmask && compose.maskMode === MaskMode.Masked && (
-              <div className="fbw-unmask-warning" role="alert">
-                <div className="fbw-unmask-warning-head">
-                  <AlertTriangle aria-hidden="true" />
-                  <span>{ComposeFeedbackLabels.UnmaskWarning}</span>
-                </div>
-                <div className="fbw-unmask-actions">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onSetConfirmingUnmask(false)}
-                  >
-                    {ComposeFeedbackLabels.KeepMasked}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      onSetConfirmingUnmask(false);
-                      compose.onRequestUnmask();
-                    }}
-                  >
-                    {ComposeFeedbackLabels.ConfirmUnmask}
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            <div className="fbw-captures-grid">
-              {captures.map((capture, index) => {
-                const imageNumber = index + 1;
-                const previewUrl = previews.find((entry) => entry.artifact.id === capture.id)?.url;
-                return (
-                  <div key={capture.id} className="fbw-capture-card">
-                    {previewUrl && (
-                      <img
-                        src={previewUrl}
-                        alt={captureImageAlt(imageNumber, capture.kind.label, capture.maskMode.label)}
-                        className="fbw-capture-img"
-                      />
-                    )}
-                    <div className="fbw-capture-meta">
-                      <span className="fbw-capture-index">{captureIndexLabel(imageNumber)}</span>
-                      <span className="fbw-capture-label">{capture.kind.label}</span>
-                      <span className="fbw-capture-dims tnum">
-                        {capture.width}×{capture.height}
-                      </span>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        icon={Trash2}
-                        aria-label={removeCaptureAriaLabel(imageNumber, capture.kind.label)}
-                        onClick={() => compose.onRemoveCapture(capture.id)}
-                      >
-                        {ComposeFeedbackLabels.Remove}
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </>
-        )}
-      </div>
+      <FeedbackScreenshotsSection
+        sectionLabel={ComposeFeedbackLabels.ScreenshotsAndElement}
+        controls={compose}
+        captures={captures}
+        previews={previews}
+        confirmingUnmask={confirmingUnmask}
+        onSetConfirmingUnmask={onSetConfirmingUnmask}
+      />
 
       {compose.truncated && (
         <div className="fbw-trunc-notice" role="status">
@@ -386,10 +464,14 @@ function SubmittedFeedbackView({
   submitted,
   captures,
   previews,
+  confirmingUnmask,
+  onSetConfirmingUnmask,
 }: {
   readonly submitted: SubmittedFeedbackViewProps;
   readonly captures: readonly CaptureArtifact[];
   readonly previews: readonly CapturePreviewEntry[];
+  readonly confirmingUnmask: boolean;
+  onSetConfirmingUnmask(value: boolean): void;
 }): ReactElement {
   const outcomeDisplay = OUTCOME_TONES[submitted.clipboardOutcome.wire];
   const OutcomeIcon = outcomeDisplay.icon;
@@ -414,63 +496,19 @@ function SubmittedFeedbackView({
         </div>
       )}
 
-      {captures.length > 0 && (
-        <div className="fbw-section">
-          <span className="label">{ComposeFeedbackLabels.Screenshots}</span>
-          <div className="fbw-captures-grid">
-            {captures.map((capture, index) => {
-              const imageNumber = index + 1;
-              const previewUrl = previews.find((entry) => entry.artifact.id === capture.id)?.url;
-              const isOnClipboard = submitted.copiedCaptureId === capture.id;
-              return (
-                <div key={capture.id} className="fbw-capture-card">
-                  {previewUrl && (
-                    <img
-                      src={previewUrl}
-                      alt={captureImageAlt(imageNumber, capture.kind.label, capture.maskMode.label)}
-                      className="fbw-capture-img"
-                    />
-                  )}
-                  <div className="fbw-capture-meta">
-                    <span className="fbw-capture-index">{captureIndexLabel(imageNumber)}</span>
-                    <span className="fbw-capture-label">{capture.kind.label}</span>
-                    <span className="fbw-capture-dims tnum">
-                      {capture.width}×{capture.height}
-                    </span>
-                    {isOnClipboard && (
-                      <Chip chrome tone="ok" icon={CheckCircle2}>
-                        {ComposeFeedbackLabels.OnClipboard}
-                      </Chip>
-                    )}
-                  </div>
-                  <div className="fbw-submitted-capture-actions">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      icon={Copy}
-                      aria-label={copyCaptureAriaLabel(imageNumber, capture.kind.label)}
-                      onClick={() => submitted.onCopyCapture(capture.id)}
-                    >
-                      {ComposeFeedbackLabels.CopyImage}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      icon={Download}
-                      aria-label={downloadCaptureAriaLabel(imageNumber, capture.kind.label)}
-                      onClick={() => submitted.onDownloadCapture(capture.id)}
-                    >
-                      {ComposeFeedbackLabels.Download}
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      <FeedbackScreenshotsSection
+        sectionLabel={ComposeFeedbackLabels.Screenshots}
+        controls={submitted}
+        captures={captures}
+        previews={previews}
+        confirmingUnmask={confirmingUnmask}
+        onSetConfirmingUnmask={onSetConfirmingUnmask}
+        submittedActions={{
+          copiedCaptureId: submitted.copiedCaptureId,
+          onCopyCapture: submitted.onCopyCapture,
+          onDownloadCapture: submitted.onDownloadCapture,
+        }}
+      />
 
       {submitted.submittedUrl && (
         <div className="fbw-fallback-row">
@@ -492,7 +530,7 @@ function SubmittedFeedbackView({
 /**
  * Wide feedback dialog hosting the compose review view and the post-submit
  * confirmation/recovery view while keeping capture object URLs alive across
- * the transition.
+ * the transition and allowing additional captures before or after opening GitHub.
  */
 export function ComposeFeedbackDialog(props: ComposeFeedbackDialogProps): ReactElement {
   const { open, captures, onClose, returnFocusRef } = props;
@@ -518,7 +556,8 @@ export function ComposeFeedbackDialog(props: ComposeFeedbackDialogProps): ReactE
     };
   }, [open, captures]);
 
-  const maskMode = props.step === FeedbackStep.Compose ? props.compose.maskMode : null;
+  const maskMode =
+    props.step === FeedbackStep.Submitted ? props.submitted.maskMode : props.compose.maskMode;
   useEffect(() => {
     if (!open || maskMode !== MaskMode.Masked || captures.length === 0) {
       setConfirmingUnmask(false);
@@ -545,7 +584,6 @@ export function ComposeFeedbackDialog(props: ComposeFeedbackDialogProps): ReactE
         ) : (
           <ComposeFeedbackFooter
             canSubmit={props.compose.canSubmit}
-            onBack={props.compose.onBack}
             onClose={onClose}
             onSubmit={props.compose.onSubmit}
           />
@@ -557,6 +595,8 @@ export function ComposeFeedbackDialog(props: ComposeFeedbackDialogProps): ReactE
           submitted={props.submitted}
           captures={captures}
           previews={previews}
+          confirmingUnmask={confirmingUnmask}
+          onSetConfirmingUnmask={setConfirmingUnmask}
         />
       ) : (
         <ComposeFeedbackView

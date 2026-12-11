@@ -1,3 +1,4 @@
 cases:
   - {name: layout-help-lists-layout-only-kiro, harness: kiro, present: true}
   - {name: layout-help-omits-harvestable-cursor, harness: cursor, present: false}
+  - {name: layout-help-omits-harvestable-antigravity-cli, harness: antigravity-cli, present: false}

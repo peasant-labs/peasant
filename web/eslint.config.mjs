@@ -5,7 +5,7 @@ export default [
   {
     ignores: [
       '**/*.test.{ts,tsx}', '**/*.spec.{ts,tsx}', '**/*.stories.{ts,tsx}',
-      '**/*.type-test.{ts,tsx}', '**/*.fixture.{ts,tsx}', '**/*fixtures*.{ts,tsx}',
+      '**/*.type-test.{ts,tsx}', '**/*.fixture.{ts,tsx}', '**/test-fixtures.{ts,tsx}',
       '**/*.generated.{ts,tsx}', '**/__tests__/**', '**/testdata/**', 'src/test/**',
       'src/lib/session-detail/mock-redactions.ts', 'src/lib/share/mock-data.ts',
     ],

@@ -170,7 +170,7 @@ export function FeedbackLauncher({ open, onOpenChange, onSelectKind, disabled = 
       <button
         ref={setTriggerRef}
         type="button"
-        className="fbw-launcher"
+        className="btn btn-secondary btn-icon fbw-launcher"
         aria-label={FeedbackLauncherLabels.Trigger}
         aria-haspopup="menu"
         aria-expanded={open}

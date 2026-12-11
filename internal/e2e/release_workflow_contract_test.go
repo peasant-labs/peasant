@@ -1116,6 +1116,55 @@ func assertWorkflowVillageRefsMatch(t *testing.T, e2eDoc *yaml.Node, expected st
 	if e2eRef == "" || releaseRef == "" || e2eRef != releaseRef || e2eRef != expected || releaseRef != expected {
 		t.Fatalf("e2e: VILLAGE_REF pins must equal exact accepted fixture SHA %q; e2e=%q release-e2e=%q", expected, e2eRef, releaseRef)
 	}
+	// The pin only matters if the checkout reads it: a step that hard-codes its
+	// own ref would check out another Village while VILLAGE_REF still agrees.
+	assertVillageCheckoutReadsPin(t, "e2e.yml", e2eDoc)
+	assertVillageCheckoutReadsPin(t, "release-e2e.yml", releaseDoc)
+}
+
+const (
+	// villageCheckoutRepository is the repository the E2E workflows check out
+	// as the companion Village backend.
+	villageCheckoutRepository = "peasant-labs/village"
+	// villageCheckoutRef is the one ref expression the Village checkout may
+	// carry: the workflow's VILLAGE_REF pin.
+	villageCheckoutRef = "${{ env.VILLAGE_REF }}"
+)
+
+// assertVillageCheckoutReadsPin requires the workflow to check out Village in
+// exactly one step, and that step to take its ref from env.VILLAGE_REF.
+func assertVillageCheckoutReadsPin(t *testing.T, workflow string, doc *yaml.Node) {
+	t.Helper()
+	jobs := yamlMappingValue(doc, "jobs")
+	if jobs == nil || jobs.Kind != yaml.MappingNode {
+		t.Fatalf("e2e: %s must define jobs", workflow)
+	}
+	var refs []string
+	for i := 1; i < len(jobs.Content); i += 2 {
+		steps := yamlMappingValue(jobs.Content[i], "steps")
+		if steps == nil || steps.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, step := range steps.Content {
+			with := yamlMappingValue(step, "with")
+			repository := yamlMappingValue(with, "repository")
+			if repository == nil || repository.Value != villageCheckoutRepository {
+				continue
+			}
+			ref := yamlMappingValue(with, "ref")
+			if ref == nil {
+				refs = append(refs, "<missing>")
+				continue
+			}
+			refs = append(refs, ref.Value)
+		}
+	}
+	if len(refs) != 1 {
+		t.Fatalf("e2e: %s checks out %s in %d steps, want exactly one", workflow, villageCheckoutRepository, len(refs))
+	}
+	if refs[0] != villageCheckoutRef {
+		t.Fatalf("e2e: %s checks out %s at ref %q, want %q so the checkout follows the VILLAGE_REF pin", workflow, villageCheckoutRepository, refs[0], villageCheckoutRef)
+	}
 }
 
 func assertTestsWorkflowTracksE2EChanges(t *testing.T, fixture e2eWorkflowContractFixture) {

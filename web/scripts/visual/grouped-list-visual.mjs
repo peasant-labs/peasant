@@ -120,6 +120,9 @@ function assertProvenance() {
   })
 }
 
+// The refusal this harness answers Home's sync read with; see installMocks.
+const HOME_NOT_SERVED = { error: 'The grouped list visual harness does not serve Home sessions.', code: 'home_not_served' }
+
 function response(body, status = 200) {
   return { status, contentType: 'application/json', body: JSON.stringify(body) }
 }
@@ -130,10 +133,11 @@ function installMocks(page, diagnostics) {
     if (url.origin !== ORIGIN) return void request.continue().catch((e) => diagnostics.push(e.message))
     if (url.pathname === '/api/v1/config/mock') return void request.respond(response({ enabled: false })).catch((e) => diagnostics.push(e.message))
     if (url.pathname === '/api/v1/projects/summary') return void request.respond(response(PROJECT_SUMMARY)).catch((e) => diagnostics.push(e.message))
-    // Home's session list reads the sync list from the real store; this harness
-    // shoots the retained views only, so it answers with no sessions and no
-    // real session ever reaches the page.
-    if (url.pathname === '/api/v1/sync/sessions') return void request.respond(response({ sessions: [] })).catch((e) => diagnostics.push(e.message))
+    // Home's session list reads the sync route from the real store. This harness
+    // shoots the retained grouped views only, so it refuses Home's read: no real
+    // session reaches the page, and Home, holding no root page, never goes on to
+    // read its project choices.
+    if (url.pathname === '/api/v1/sync/sessions') return void request.respond(response(HOME_NOT_SERVED, 503)).catch((e) => diagnostics.push(e.message))
     if (url.pathname === '/api/v1/sessions') {
       if (url.searchParams.get('view') === 'grouped') return void request.respond(response(GROUPED_PAYLOAD)).catch((e) => diagnostics.push(e.message))
       return void request.respond(response({ sessions: [] })).catch((e) => diagnostics.push(e.message))

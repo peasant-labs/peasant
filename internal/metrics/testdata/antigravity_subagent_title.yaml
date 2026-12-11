@@ -1,0 +1,29 @@
+# Every case seeds a RoleUser entry carrying userProse so tests prove whether
+# subagent_role overrode user prose, fell back to it when absent, scrubbed raw
+# project paths through redact.TitlePipeline, or failed closed while preserving
+# prior metrics.
+requiredNames:
+  - absent_subagent_role_keeps_generated_user_prose
+  - clean_subagent_role_overrides_user_prose
+  - sanitized_project_path_role_overrides_and_scrubs_path
+  - malformed_subagent_role_refuses_and_preserves_prior_metrics
+cases:
+  - name: absent_subagent_role_keeps_generated_user_prose
+    arm: absent
+    userProse: fallback user task request
+    expectedTitle: fallback user task request
+  - name: clean_subagent_role_overrides_user_prose
+    arm: applied
+    userProse: fallback user task request
+    extra: '{"subagent_role":"Wave 2 Reviewer B - Test Quality"}'
+    expectedTitle: Wave 2 Reviewer B - Test Quality
+  - name: sanitized_project_path_role_overrides_and_scrubs_path
+    arm: sanitized
+    userProse: fallback user task request
+    extra: '{"subagent_role":"Review {{PROJECT_PATH}}/src/auth.go"}'
+    expectedTitle: Review /<PATH>/project/src/auth.go
+  - name: malformed_subagent_role_refuses_and_preserves_prior_metrics
+    arm: malformed
+    userProse: fallback user task request
+    extra: '{"subagent_role":"   "}'
+    expectedTitle: fallback user task request

@@ -6,6 +6,30 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.29.2] - 2026-12-10
+
+- disabled controls use fairtrade's unavailable state (#1350)
+- remove the unreachable flat sync list and check grouped paging before the gather (#1346)
+- reuse helper scopes, restart the chooser when the library moves, and gather once per read (#1353)
+
+## [0.29.1] - 2026-12-10
+
+- make disabled buttons read as unavailable in both themes (fairtrade 0.7.6) (#1341)
+- word an over-cap size one way, and drop the scanned count when the review cannot read the scan (#1347)
+
+## [0.29.0] - 2026-12-10
+
+- wire Antigravity CLI defaults, config, and settings (#1311)
+- add Antigravity CLI session adapter and transcript indexer (#1312)
+- wire Antigravity CLI surfaces and layout docs (#1313)
+- page the share chooser's grouped sync read through the contract (#1333)
+- say why a publish scan failed, and stop the scan when the popup gives up (#1332)
+
+## [0.28.2] - 2026-12-07
+
+- unify GitHub issue form prefill, multi-capture flow, and text-only masking (#1317)
+- unify session name candidates and preserve read detail fields (#1318)
+
 ## [0.28.1] - 2026-12-01
 
 - serve subagent links on segment rows and load one lazy schema copy (#1300)

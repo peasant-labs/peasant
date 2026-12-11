@@ -15,6 +15,7 @@ requiredNames:
   - claude-indexer-29-managed
   - claude-indexer-30-managed
   - claude-indexer-31-managed
+  - claude-indexer-32-managed
   - claude-format-1
   - claude-format-2-managed
   - opencode-adapter-4
@@ -44,6 +45,9 @@ requiredNames:
   - strike-adapter-4
   - strike-indexer-18
   - strike-format-1
+  - antigravity-cli-adapter-1
+  - antigravity-cli-indexer-1
+  - antigravity-cli-format-1
   - metadata-schema-12
   - content-model-content-parts-v1
   - content-model-detailed-usage-v1
@@ -54,6 +58,9 @@ requiredNames:
   - content-model-thinking-level-v1
   - content-model-tool-namespace-v1
   - redaction-rules-3-1-1
+  - redaction-rules-3-1-2
+  - redaction-rules-3-2-0
+  - redaction-rules-3-2-1
   - store-schema-81
   - store-schema-82
   - store-schema-83

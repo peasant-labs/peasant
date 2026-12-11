@@ -2658,3 +2658,123 @@ func (a *OpenCodeAdapter) closeScopedOpenCodeSource(ctx context.Context, source 
 		a.recordCandidateFailure(path, OpenCodeProbeFreshness, "located SQLite source did not close cleanly after the scoped read", err)
 	}
 }
+
+var _ AdapterSessionNamer = (*OpenCodeAdapter)(nil)
+
+// ResolveSessionNames reads curated session titles from OpenCode's JSON
+// session metadata or SQLite session table, returning HarnessName when curated.
+func (a *OpenCodeAdapter) ResolveSessionNames(ctx context.Context, sid SessionID, sourcePath string) (SessionNameCandidates, error) {
+	if err := ctx.Err(); err != nil {
+		return SessionNameCandidates{}, err
+	}
+	if sourcePath == "" || sid == "" {
+		return SessionNameCandidates{}, nil
+	}
+	fsys := a.fs
+	if fsys == nil {
+		fsys = &OSFileSystem{}
+	}
+	if isSQLiteFile(fsys, sourcePath) {
+		return a.resolveSQLiteSessionNames(ctx, sid, sourcePath)
+	}
+	info, err := fsys.Stat(sourcePath)
+	if err != nil || info.IsDir() || info.Size() > nativeTitleMaxJSONFileBytes {
+		return SessionNameCandidates{}, nil
+	}
+	data, err := fsys.ReadFile(sourcePath)
+	if err != nil {
+		return SessionNameCandidates{}, nil
+	}
+	var record openCodeSession
+	if json.Unmarshal(data, &record) != nil {
+		return SessionNameCandidates{}, nil
+	}
+	curated, ok := CuratedOpenCodeTitle(record.Title, record.Slug)
+	if !ok {
+		return SessionNameCandidates{}, nil
+	}
+	return SessionNameCandidates{HarnessName: &curated}, nil
+}
+
+func (a *OpenCodeAdapter) resolveSQLiteSessionNames(ctx context.Context, sid SessionID, dbPath string) (SessionNameCandidates, error) {
+	linkID, err := NewOpenCodeSessionLinkID(sid.String())
+	if err != nil {
+		return SessionNameCandidates{}, nil
+	}
+	pageSize, err := NewOpenCodeCurrentPageSize(1)
+	if err != nil {
+		return SessionNameCandidates{}, nil
+	}
+	readCtx, cancel := context.WithTimeout(ctx, nativeTitleSQLiteReadTimeout)
+	defer cancel()
+
+	var candidates SessionNameCandidates
+	readRecords := func(source OpenCodeSQLiteSource) error {
+		extract := func(page OpenCodeSessionRecordPage) (SessionNameCandidates, bool) {
+			for index := range page.Records {
+				if page.Records[index].SessionID != linkID {
+					continue
+				}
+				curated, ok := CuratedOpenCodeTitle(page.Records[index].Title, page.Records[index].Slug)
+				if !ok {
+					return SessionNameCandidates{}, true
+				}
+				return SessionNameCandidates{HarnessName: &curated}, true
+			}
+			return SessionNameCandidates{}, false
+		}
+
+		page, pageErr := source.SessionRecords(readCtx, OpenCodeSessionRecordPageRequest{
+			Selection: OpenCodeSessionRecordsPreferred,
+			PageSize:  pageSize,
+			SessionID: &linkID,
+		})
+		if pageErr != nil {
+			return pageErr
+		}
+		if found, matched := extract(page); matched {
+			candidates = found
+			return nil
+		}
+		if page.Table != OpenCodeSessionTableV2 {
+			return nil
+		}
+		legacy, legacyErr := source.SessionRecords(readCtx, OpenCodeSessionRecordPageRequest{
+			Selection: OpenCodeSessionRecordsLegacy,
+			PageSize:  pageSize,
+			SessionID: &linkID,
+		})
+		if legacyErr != nil {
+			return legacyErr
+		}
+		if found, matched := extract(legacy); matched {
+			candidates = found
+		}
+		return nil
+	}
+
+	if a.candidateOpener != nil {
+		err = a.withOpenCodeSQLiteSource(readCtx, dbPath, readRecords)
+	} else {
+		path, pathErr := NewOpenCodeSQLiteSourcePath(dbPath)
+		if pathErr != nil {
+			return SessionNameCandidates{}, nil
+		}
+		source, openErr := OpenOpenCodeSQLiteSource(readCtx, path, DefaultOpenCodeSQLiteSourceOptions())
+		if openErr != nil {
+			return SessionNameCandidates{}, openErr
+		}
+		err = readRecords(source)
+		closeErr := closeDeferredOpenCodeSource(readCtx, source, nativeTitleSQLiteReadTimeout)
+		if err == nil {
+			err = closeErr
+		}
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return SessionNameCandidates{}, ctx.Err()
+		}
+		return SessionNameCandidates{}, err
+	}
+	return candidates, nil
+}

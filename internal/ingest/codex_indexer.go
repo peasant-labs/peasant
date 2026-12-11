@@ -590,3 +590,11 @@ func codexRawJSONToString(raw json.RawMessage) *string {
 	out := string(raw)
 	return &out
 }
+
+var _ IndexerSessionNamer = (*CodexIndexer)(nil)
+
+// ExtractIndexedSessionNames extracts any recorded session_name extension on
+// indexed Codex entries.
+func (idx *CodexIndexer) ExtractIndexedSessionNames(entries []schema.SessionEntry) (SessionNameCandidates, error) {
+	return ExtractHarnessSessionNameExtra(entries), nil
+}

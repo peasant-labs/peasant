@@ -229,11 +229,19 @@ func runWebForeground(cmd *cobra.Command, cfgPath string, port int, devMode bool
 	}
 
 	serverCfg := webServerConfig(cmd, cfg, cfgPath, port, devMode, devProxy, experimental, outputDir, provider, hub, webFS, analyticsStore)
-	// A mocked sessions section serves mock session headers, so the transcript
-	// segment reads must serve those sessions' turns rather than the store's.
-	if provider.Mocked(defaults.MockSections.Sessions) {
-		serverCfg.SegmentReader = mock.NewSegmentReader(mockProvider)
+	// A mocked sessions section serves mock session headers, so every
+	// transcript read must serve those sessions' turns rather than the
+	// analytics store's. They are written into a throwaway store that this
+	// server removes when it stops.
+	closeTranscripts, err := mock.ServeTranscripts(ctx, &serverCfg, mockProvider, dataDir)
+	if err != nil {
+		return fmt.Errorf("mock sessions: %w", err)
 	}
+	defer func() {
+		if err := closeTranscripts(); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: mock transcript store: %v\n", err)
+		}
+	}()
 	srv := api.NewServer(serverCfg)
 
 	return srv.ListenAndServe(ctx)

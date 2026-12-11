@@ -1,0 +1,4 @@
+requiredNames:
+  - harvest-antigravity-cli-title-cost-and-orphan-turns
+  - harvest-antigravity-cli-subagent-and-minimal-summaries-db
+  - harvest-antigravity-cli-subagent-whitespace-role-falls-back-to-user-input

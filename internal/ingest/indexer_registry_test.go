@@ -146,6 +146,37 @@ func TestNewIndexerRegistry_FullContentThreadsThroughEachIndexer(t *testing.T) {
 			t.Errorf("codex FullContent registry: expected verbatim content %q, got entries=%v", longContent, entries)
 		}
 	})
+
+	t.Run("antigravity_cli_harness", func(t *testing.T) {
+		t.Parallel()
+		fs := testutil.NewMemFS()
+		line := fmt.Sprintf(
+			`{"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","step_index":0,"content":%q}`,
+			longContent,
+		)
+		regTruncated := ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{FullContent: false})
+		regFull := ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{FullContent: true})
+		session := ingest.DiscoveredSession{
+			SessionID:    ingest.SessionID(testutil.TestSessionUUID),
+			Harness:      ingest.HarnessAntigravityCLI,
+			SourcePath:   "/f",
+			SourceFormat: ingest.SourceFormatJSONL,
+		}
+		entriesTruncated, err := regTruncated[ingest.HarnessAntigravityCLI].IndexTranscriptBytes(ctx, session, []byte(line+"\n"))
+		if err != nil {
+			t.Fatalf("IndexTranscriptBytes (truncated): %v", err)
+		}
+		entriesFull, err := regFull[ingest.HarnessAntigravityCLI].IndexTranscriptBytes(ctx, session, []byte(line+"\n"))
+		if err != nil {
+			t.Fatalf("IndexTranscriptBytes (full): %v", err)
+		}
+		if len(entriesTruncated) != 1 || len(entriesFull) != 1 {
+			t.Fatalf("entry counts: truncated=%d full=%d, want 1 each", len(entriesTruncated), len(entriesFull))
+		}
+		if entriesFull[0].ContentPreview == nil || *entriesFull[0].ContentPreview != longContent {
+			t.Errorf("antigravity-cli FullContent registry: expected verbatim content %q, got %v", longContent, entriesFull[0].ContentPreview)
+		}
+	})
 }
 
 // TestNewIndexerRegistry_CursorHasNoFullContentOption documents (and guards)

@@ -54,7 +54,6 @@ vi.mock('@/contexts/WebSocketContext', () => ({
 // The session list's reads stay pending: these tests assert the picker,
 // selection and retained-flow policy; the list has its own mounted tests.
 const listApi = vi.hoisted(() => ({
-  fetchSyncSessions: vi.fn(),
   fetchPublications: vi.fn(),
 }));
 vi.mock('@/lib/api/publications', async (importOriginal) => {
@@ -330,7 +329,6 @@ describe('HomePage — the changes-first picker', () => {
     // update after the synchronous assertions.
     groupedApi.fetchGroupedLocalSessions.mockReturnValue(pending());
     groupedApi.fetchGroupedLocalSearch.mockReturnValue(pending());
-    listApi.fetchSyncSessions.mockReturnValue(pending());
     listApi.fetchPublications.mockReturnValue(pending());
   });
 

@@ -6,6 +6,8 @@ import { PublishProvider } from '@/contexts/PublishContext';
 import { buildGroupedSyncResponse } from '@/app/share/testdata/grouped-sync';
 import * as useMockConfig from '@/hooks/useMockConfig';
 import * as mockData from '@/lib/share/mock-data';
+import { loadChooserRequests } from '@/app/share/testdata/chooser-requests';
+import { LocalRoute } from '@peasant-labs/schema/local-api';
 
 vi.mock('@/hooks/useMockConfig');
 vi.mock('@/lib/share/mock-data');
@@ -24,6 +26,11 @@ vi.mock('@/components/share/RedactionStep', () => ({
     </div>
   ),
 }));
+
+/** The URL of a request, resolved against a stand-in for the API origin. */
+function requestURL(input: RequestInfo | URL): URL {
+  return new URL(String(input), 'http://mounted.test');
+}
 
 // Mockable URLSearchParams returned by next/navigation's useSearchParams hook.
 // Tests can mutate this via setSearchParams() before rendering.
@@ -182,7 +189,11 @@ describe('ShareWizardClient', () => {
     fetchMockSessionsSpy.mockReturnValue({ sessions: [], counts: { new: 0, updated: 0, shared: 0, held: 0, error: 0, pushing: 0 } });
     render(<PublishProvider><ShareWizardClient /></PublishProvider>);
     expect(await screen.findByRole('checkbox', { name: 'select session page-two' })).toBeInTheDocument();
-    expect(fetchMock.mock.calls.some(call => String(call[0]).includes('page=2'))).toBe(true);
+    const syncReads = fetchMock.mock.calls
+      .map((call) => requestURL(call[0] as RequestInfo | URL))
+      .filter((url) => url.pathname === LocalRoute.ListSyncSessionsGrouped.path())
+      .map((url) => `${url.pathname}${url.search}`);
+    expect(syncReads).toEqual(loadChooserRequests().listPaths);
   });
 
   it('aborts the chooser when the grouped pager repeats a page', async () => {

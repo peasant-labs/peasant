@@ -190,6 +190,18 @@
   fallback: reindex-stored
   reason: indexer_behind
   lane: stored-index
+- id: claude-indexer-32-managed
+  harness: claude-code
+  kind: transcript-indexer
+  from: 31
+  to: 32
+  change_scope: index-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
 - id: claude-format-1
   harness: claude-code
   kind: index-format
@@ -538,6 +550,42 @@
   fallback: reindex-stored
   reason: indexer_behind
   lane: stored-index
+- id: antigravity-cli-adapter-1
+  harness: antigravity-cli
+  kind: metadata-adapter
+  from: 0
+  to: 1
+  change_scope: metadata-only
+  input: native-source
+  output_proof: [content-hash, metadata-context-digest]
+  precheck: adapter-context-equivalence
+  fallback: parse
+  reason: adapter_behind_native_only
+  lane: native
+- id: antigravity-cli-indexer-1
+  harness: antigravity-cli
+  kind: transcript-indexer
+  from: 0
+  to: 1
+  change_scope: index-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
+- id: antigravity-cli-format-1
+  harness: antigravity-cli
+  kind: index-format
+  from: 0
+  to: 1
+  change_scope: index-representation
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
 
 - id: metadata-schema-12
   kind: metadata-schema
@@ -651,6 +699,42 @@
   kind: redaction-rules
   from: 3.1.0
   to: 3.1.1
+  change_scope: publication-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: none
+  reason: none
+  lane: none
+
+- id: redaction-rules-3-1-2
+  kind: redaction-rules
+  from: 3.1.1
+  to: 3.1.2
+  change_scope: publication-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: none
+  reason: none
+  lane: none
+
+- id: redaction-rules-3-2-0
+  kind: redaction-rules
+  from: 3.1.2
+  to: 3.2.0
+  change_scope: publication-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: none
+  reason: none
+  lane: none
+
+- id: redaction-rules-3-2-1
+  kind: redaction-rules
+  from: 3.2.0
+  to: 3.2.1
   change_scope: publication-only
   input: stored-transcript
   output_proof: []

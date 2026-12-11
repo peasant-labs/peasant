@@ -3,12 +3,16 @@ package push_test
 import (
 	"encoding/json"
 	regexp "github.com/wasilibs/go-re2"
+	"strings"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/config"
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
+	"github.com/peasant-labs/peasant/internal/sessionorigin"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
 )
 
@@ -886,4 +890,171 @@ func assertFloat64(t *testing.T, field string, want float64, got any) {
 	if v != want {
 		t.Errorf("%s: got %v, want %v", field, v, want)
 	}
+}
+
+func TestMapMetadata_StripsAntigravityCLISubagentRoleExtra(t *testing.T) {
+	t.Parallel()
+	meta := fixtureMetadata()
+	meta.ModelHarness = ingest.HarnessAntigravityCLI
+	meta.Project.FilePath = "/home/alice/project"
+	meta.Git.Worktree = nil
+	meta.Git.Remote = nil
+	parentID := ingest.SessionID("22222222-2222-4222-8222-222222222222")
+	meta.ParentUUID = &parentID
+	sid := schema.SessionID(meta.SessionID)
+	rawTitle := "Inspect /home/alice/project/secret.go token-secret-xyz"
+	metrics := &schema.QualityMetrics{TitleGenerated: &rawTitle}
+
+	redactor, err := redact.NewRedactor(redact.Standard, []redact.UserPattern{{
+		ID:          "empty-private-role-token",
+		Category:    redact.CategorySecrets,
+		Pattern:     "token-secret-xyz",
+		Replacement: "",
+	}}, redact.XDGPaths{})
+	if err != nil {
+		t.Fatalf("NewRedactor: %v", err)
+	}
+
+	soleRole := `{"subagent_role":"token-secret-xyz"}`
+	modelAndRole := `{"model_id":"gemini-2.5-pro","subagent_role":"Review /home/alice/project/secret.go"}`
+	sysText := "System prompt"
+	modelText := "Done"
+	line := 2
+	omittedRecord, err := ingest.NewOmittedRecord(ingest.OmittedRecordTooLarge, line, 2048, 512)
+	if err != nil {
+		t.Fatal(err)
+	}
+	omittedExtra, err := omittedRecord.Extra()
+	if err != nil {
+		t.Fatal(err)
+	}
+	position := ingest.UnknownSourcePosition{
+		Public: &ingest.UnknownPublicPosition{SourceRef: "source-0", RecordIndex: 3, Position: 3},
+		Line:   line,
+	}
+	retainedRecord, err := ingest.NewRetainedUnknown(ingest.HarnessAntigravityCLI, "record", "FUTURE_EVENT", position, json.RawMessage(`{"note":"retained"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	carrierEntry, err := ingest.RetainedUnknownEntry(ingest.SessionID(sid), 3, retainedRecord)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := []schema.SessionEntry{
+		{
+			SessionID:      sid,
+			EntryIndex:     0,
+			Harness:        schema.HarnessAntigravityCLI,
+			EntryType:      schema.EntryTypeSystem,
+			Role:           schema.RoleSystem,
+			ContentPreview: &sysText,
+			Extra:          &soleRole,
+		},
+		{
+			SessionID:      sid,
+			EntryIndex:     1,
+			Harness:        schema.HarnessAntigravityCLI,
+			EntryType:      schema.EntryTypeText,
+			Role:           schema.RoleAssistant,
+			ContentPreview: &modelText,
+			Extra:          &modelAndRole,
+		},
+		{
+			SessionID:  sid,
+			EntryIndex: 2,
+			Harness:    schema.HarnessAntigravityCLI,
+			EntryType:  schema.EntryTypeToolResult,
+			Role:       schema.RoleTool,
+			Extra:      &omittedExtra,
+		},
+		carrierEntry,
+	}
+
+	// Real outbound order: RedactEntries -> BuildTranscriptContentValidated -> MapMetadata.
+	redactedEntries, err := push.RedactEntries(redactor, entries)
+	if err != nil {
+		t.Fatalf("RedactEntries (custom empty-replacement rule matching stripped subagent_role must still succeed): %v", err)
+	}
+	if redactedEntries[0].Extra != nil {
+		t.Errorf("redactedEntries[0].Extra = %q, want nil", *redactedEntries[0].Extra)
+	}
+	if _, err := push.BuildTranscriptContentValidated(meta, redactedEntries, defaults.PublishSchemaVersion, allFieldsVisible(), sessionorigin.Agent); err != nil {
+		t.Fatalf("BuildTranscriptContentValidated: %v", err)
+	}
+
+	assertPublishedEntries := func(label string, published []schema.SessionEntry) {
+		t.Helper()
+		if len(published) != 4 {
+			t.Fatalf("%s published entries = %d, want 4", label, len(published))
+		}
+		if published[0].Extra != nil {
+			t.Errorf("%s entry[0].Extra = %q, want nil after stripping sole private key", label, *published[0].Extra)
+		}
+		if published[1].Extra == nil {
+			t.Fatalf("%s entry[1].Extra = nil, want model_id preserved", label)
+		}
+		var gotExtra map[string]any
+		if uErr := json.Unmarshal([]byte(*published[1].Extra), &gotExtra); uErr != nil {
+			t.Fatalf("%s decode entry[1].Extra: %v", label, uErr)
+		}
+		if gotExtra["model_id"] != "gemini-2.5-pro" {
+			t.Errorf("%s entry[1].Extra model_id = %v, want gemini-2.5-pro", label, gotExtra["model_id"])
+		}
+		if _, exists := gotExtra[ingest.AntigravityCLISubagentRoleExtraKey]; exists {
+			t.Errorf("%s entry[1].Extra leaked %q: %v", label, ingest.AntigravityCLISubagentRoleExtraKey, gotExtra)
+		}
+		if _, ok := ingest.OmittedRecordOf(published[2]); !ok {
+			t.Errorf("%s entry[2] lost omission record evidence: %+v", label, published[2])
+		}
+		if !ingest.IsRetainedUnknownCarrier(published[3]) {
+			t.Errorf("%s entry[3] lost retained-unknown carrier status: %+v", label, published[3])
+		}
+	}
+
+	opts := mapOpts(meta, metrics, redactedEntries)
+	opts.Redactor = redactor
+	raw, err := push.MapMetadata(opts)
+	if err != nil {
+		t.Fatalf("MapMetadata: %v", err)
+	}
+	if strings.Contains(string(raw), "/home/alice") || strings.Contains(string(raw), "token-secret-xyz") || strings.Contains(string(raw), ingest.AntigravityCLISubagentRoleExtraKey) {
+		t.Fatalf("PublishRequest leaked path, secret, or private key: %s", raw)
+	}
+	var req schema.PublishRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		t.Fatalf("unmarshal PublishRequest: %v", err)
+	}
+	if req.Quality == nil || req.Quality.TitleGenerated == nil {
+		t.Fatalf("published TitleGenerated missing: %+v", req.Quality)
+	}
+	if strings.Contains(*req.Quality.TitleGenerated, "/home/alice") || strings.Contains(*req.Quality.TitleGenerated, "token-secret-xyz") {
+		t.Errorf("published TitleGenerated %q was not sanitized", *req.Quality.TitleGenerated)
+	}
+	if !strings.Contains(*req.Quality.TitleGenerated, "/<PATH>/project/secret.go") {
+		t.Errorf("published TitleGenerated = %q, expected normalized project path", *req.Quality.TitleGenerated)
+	}
+	assertPublishedEntries("RedactEntries->MapMetadata", req.Entries)
+
+	// Exercise MapMetadata directly on un-stripped raw entries (with and without
+	// Redactor) so defense-in-depth stripping inside mapMetadataWithPolicy is proven
+	// independently of RedactEntries.
+	verifyDirectMapMetadata := func(name string, r redact.Redactor) {
+		t.Helper()
+		directOpts := mapOpts(meta, metrics, append([]schema.SessionEntry(nil), entries...))
+		directOpts.Redactor = r
+		directRaw, directErr := push.MapMetadata(directOpts)
+		if directErr != nil {
+			t.Fatalf("MapMetadata(%s): %v", name, directErr)
+		}
+		if strings.Contains(string(directRaw), ingest.AntigravityCLISubagentRoleExtraKey) || strings.Contains(string(directRaw), "/home/alice/project/secret.go") {
+			t.Fatalf("MapMetadata(%s) leaked %q or path: %s", name, ingest.AntigravityCLISubagentRoleExtraKey, directRaw)
+		}
+		var directReq schema.PublishRequest
+		if uErr := json.Unmarshal(directRaw, &directReq); uErr != nil {
+			t.Fatalf("unmarshal direct %s PublishRequest: %v", name, uErr)
+		}
+		assertPublishedEntries(name, directReq.Entries)
+	}
+	verifyDirectMapMetadata("direct_with_redactor", redactor)
+	verifyDirectMapMetadata("direct_nil_redactor", nil)
 }

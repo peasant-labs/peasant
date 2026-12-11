@@ -37,7 +37,7 @@ import { LocalRoute } from '@peasant-labs/schema/local-api'
 import { SurfaceGate } from './surface-gate.mjs'
 import { applyDeterminism } from './determinism.mjs'
 import { SHELL_DEFAULT_SESSION, SMOKE_MOCKS, SMOKE_THEMES } from './smoke-surfaces.mjs'
-import { createPublishWorld, expectedPushBody, loadPublishStates } from '../../src/app/share/testdata/publish-popup-states.mjs'
+import { createPublishWorld, expectedPushBody, loadPublishStates, SCAN_LIMIT_MS, STALLED_SCANS } from '../../src/app/share/testdata/publish-popup-states.mjs'
 import { createAutomaticConsentWorld, loadAutomaticConsent } from '../../src/app/share/testdata/publish-automatic-consent.mjs'
 import { ownedServerSandbox } from './lib/owned-server-sandbox.mjs'
 import { startOwnedServer } from './lib/owned-server-start.mjs'
@@ -59,11 +59,11 @@ const ONLY = (process.env.PEASANT_PUBLISH_STATES_ONLY || '').split(',').map((nam
 const PROJECT = 'fortuna'
 const SESSION = SHELL_DEFAULT_SESSION
 /** Bytes only this change introduces, located in the binary and the served chunk. */
-const FEATURE_BYTES = ['your collectives can’t load', 'redaction review could not classify the scan while preparing publication', 'confirming automatic publishing consent']
+const FEATURE_BYTES = ['your collectives can’t load', 'redaction review could not classify the scan while preparing publication', 'confirming automatic publishing consent', 'the scan ran past its', 'scan_timed_out', 'the scan failed. re-scan to try again.']
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const DESKTOP = { width: 1440, height: 1080, deviceScaleFactor: 1 }
 const MOBILE = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
-/** The cases also shot at phone width: the bar, a first publish, and an update. */
+/** The cases also shot at phone width (fixture mobileCases): the bar, a first publish, an update, and the longest failure lines. */
 
 const THEME_ATTRIBUTES = ['data-theme', 'data-tb-theme']
 const PUBLISHING_ROUTES = /\/api\/v1\/(settings|sync\/auth|sync\/login|publications|village\/collectives|sync\/redactions|sync\/push)(\/|\?|$)/
@@ -208,6 +208,7 @@ async function assertExpected(page, entry) {
     if (heading?.textContent !== expect.popup.heading.replace('{title}', title)) problems.push(`heading ${JSON.stringify(heading?.textContent)}`)
     if (expect.popup.link && ![...dialog.querySelectorAll('a')].some((link) => link.textContent.trim() === expect.popup.link.text && link.href === expect.popup.link.href)) problems.push('wrong recovery link')
     for (const text of expect.popup.texts) if (!dialog.textContent.includes(text)) problems.push(`missing ${JSON.stringify(text)}`)
+    for (const name of expect.popup.noButtons ?? []) if ([...dialog.querySelectorAll('button')].some((button) => button.textContent.trim() === name)) problems.push(`unexpected button ${JSON.stringify(name)}`)
     const primaries = [...dialog.querySelectorAll('.pub-foot .btn-primary')]
     const primary = primaries[primaries.length - 1] ?? null
     if (expect.popup.primary === null) {
@@ -264,6 +265,21 @@ async function shoot(browser, gate, fixture, entry, theme, viewport, turns, evid
     await applyDeterminism(page)
     await page.setViewport(viewport)
     await page.evaluateOnNewDocument((value) => { try { localStorage.setItem('peasant-theme', value) } catch { /* storage disabled */ } }, theme)
+    // A stalled scan is given up on after a moment instead of the popup's real
+    // limit; the abort and the failure line run as they do in the app. The
+    // timer is found by its delay, so the page counts the timers it shortened
+    // and the shot requires exactly the scan's one.
+    const stalled = STALLED_SCANS.includes(entry.scan)
+    if (stalled) {
+      await page.evaluateOnNewDocument((limit) => {
+        const realSetTimeout = window.setTimeout
+        window.__shortenedScanTimers = 0
+        window.setTimeout = (handler, delay, ...rest) => {
+          if (delay === limit) window.__shortenedScanTimers += 1
+          return realSetTimeout(handler, delay === limit ? 1500 : delay, ...rest)
+        }
+      }, SCAN_LIMIT_MS)
+    }
     const automatic = entry.automatic ? createAutomaticConsentWorld(fixture, automaticFixture, entry.automatic, { sessionId: SESSION, turns }) : null
     const world = automatic?.world ?? createPublishWorld(fixture, entry, { sessionId: SESSION, turns })
     const requests = []
@@ -288,6 +304,10 @@ async function shoot(browser, gate, fixture, entry, theme, viewport, turns, evid
     }
     try {
       await assertExpected(page, entry)
+      if (stalled) {
+        const shortened = await page.evaluate(() => window.__shortenedScanTimers)
+        if (shortened !== 1) throw fail(`asserting ${entry.name}`, `${shortened} timers of the scan's length were shortened, want the scan's one`)
+      }
       const expected = expectedPushBody(fixture, entry, SESSION)
       const actual = world.pushRequests.at(-1) ?? null
       if (JSON.stringify(expected) !== JSON.stringify(actual)) throw fail(`checking ${entry.name}`, 'the mounted push request differs from the fixture')

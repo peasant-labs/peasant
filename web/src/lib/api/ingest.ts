@@ -1,5 +1,5 @@
 import { getApiBaseUrl } from './base';
-import type { ReindexFailureCode } from '@/lib/share/scanFailure';
+import { parseReindexFailureCode, ReindexFailureCode } from '@/lib/share/scanFailure';
 
 const SESSION_INGEST_PATH = '/api/v1/sync/ingest/session';
 
@@ -17,12 +17,6 @@ export class SessionReindexError extends Error {
     this.name = 'SessionReindexError';
   }
 }
-
-const SERVER_CODES: Record<string, ReindexFailureCode> = {
-  ingest_running: 'ingest_running',
-  session_ingest_timeout: 'session_ingest_timeout',
-  session_not_recorded: 'session_not_recorded',
-};
 
 /** A recording line a re-index could not read; the copy being published stops before it. */
 export interface UnreadableLine {
@@ -72,13 +66,12 @@ export async function reindexSession(
       response = await fetch(`${getApiBaseUrl()}${SESSION_INGEST_PATH}?${params.toString()}`, { method: 'POST', signal: controller.signal });
     } catch (error) {
       if (signal?.aborted) throw error;
-      if (timedOut) throw new SessionReindexError('session_ingest_timeout', `updating this session’s index took longer than ${Math.round(timeoutMs / 1000)}s and was stopped; retry`);
-      throw new SessionReindexError('unreachable', 'the peasant app on this computer stopped answering while updating this session’s index; retry');
+      if (timedOut) throw new SessionReindexError(ReindexFailureCode.SessionIngestTimeout, `updating this session’s index took longer than ${Math.round(timeoutMs / 1000)}s and was stopped; retry`);
+      throw new SessionReindexError(ReindexFailureCode.Unreachable, 'the peasant app on this computer stopped answering while updating this session’s index; retry');
     }
     const body = (await response.json().catch(() => ({}))) as { error?: unknown; code?: unknown; notes?: unknown; unreadable?: unknown };
     if (!response.ok) {
-      const code = typeof body.code === 'string' ? SERVER_CODES[body.code] ?? 'other' : 'other';
-      throw new SessionReindexError(code, typeof body.error === 'string' && body.error.trim() ? body.error.trim() : `updating this session’s index failed (${response.status}); retry`);
+      throw new SessionReindexError(parseReindexFailureCode(body.code), typeof body.error === 'string' && body.error.trim() ? body.error.trim() : `updating this session’s index failed (${response.status}); retry`);
     }
     const notes = Array.isArray(body.notes) ? body.notes.filter((note): note is string => typeof note === 'string' && note.trim() !== '') : [];
     const unreadable = Array.isArray(body.unreadable)

@@ -25,7 +25,7 @@ func (ca *ClassifierAnnotator) prepareCapturedAnnotations(ctx context.Context, b
 	if err != nil {
 		return batch, err
 	}
-	if !MetricsCurrentForInput(input) {
+	if !metricsCurrentForInput(ctx, input) {
 		return batch, fmt.Errorf("classify session %s: metrics do not prove the captured input current; prior annotations were preserved; refresh metrics before retrying", sid)
 	}
 	if input.IndexState == nil || input.IndexState.SessionEntriesHash == nil || *input.IndexState.SessionEntriesHash == "" {

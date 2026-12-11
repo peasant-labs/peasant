@@ -1406,6 +1406,7 @@ func isolateSourceHarness(cfg *config.Config, provider defaults.Harness) {
 	cfg.Sources.Cursor.Enabled = provider == defaults.HarnessCursor
 	cfg.Sources.Strike.Enabled = provider == defaults.HarnessStrike
 	cfg.Sources.Pi.Enabled = provider == defaults.HarnessPi
+	cfg.Sources.AntigravityCLI.Enabled = provider == defaults.HarnessAntigravityCLI
 }
 
 // applySourceOverride replaces the config paths for a single provider.
@@ -1431,6 +1432,9 @@ func applySourceOverride(cfg *config.Config, provider defaults.Harness, path ing
 	case defaults.HarnessPi:
 		cfg.Sources.Pi.Enabled = true
 		cfg.Sources.Pi.Paths = []string{string(path)}
+	case defaults.HarnessAntigravityCLI:
+		cfg.Sources.AntigravityCLI.Enabled = true
+		cfg.Sources.AntigravityCLI.Paths = []string{string(path)}
 	}
 }
 

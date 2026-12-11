@@ -306,6 +306,21 @@ sources:
     paths: []
 `,
 		},
+		{
+			name: "antigravity-cli enabled no paths",
+			yaml: `
+version: 1
+redaction:
+  level: minimal
+sources:
+  claude-code:
+    enabled: false
+    paths: []
+  antigravity-cli:
+    enabled: true
+    paths: []
+`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -1587,5 +1602,67 @@ func TestBaseConfig_OutputBaseHonorsXDGDataHome(t *testing.T) {
 	want := filepath.Join(tmp, "peasant", "peasant-sync")
 	if cfg.Output.BasePath != want {
 		t.Errorf("BaseConfig output base = %q, want %q (must honor XDG_DATA_HOME)", cfg.Output.BasePath, want)
+	}
+}
+
+func TestAntigravityCLIConfigWiring(t *testing.T) {
+	t.Parallel()
+
+	base := BaseConfig()
+	if !base.Sources.AntigravityCLI.Enabled {
+		t.Error("BaseConfig().Sources.AntigravityCLI.Enabled = false, want true")
+	}
+	if len(base.Sources.AntigravityCLI.Paths) != 1 || base.Sources.AntigravityCLI.Paths[0] != defaults.DefaultAntigravityCLIPath.String() {
+		t.Errorf("BaseConfig().Sources.AntigravityCLI.Paths = %v, want [%s]", base.Sources.AntigravityCLI.Paths, defaults.DefaultAntigravityCLIPath)
+	}
+
+	provider, ok := base.Sources.Provider(defaults.HarnessAntigravityCLI)
+	if !ok || provider != &base.Sources.AntigravityCLI {
+		t.Fatalf("Sources.Provider(%q) = (%v, %v), want (&Sources.AntigravityCLI, true)", defaults.HarnessAntigravityCLI, provider, ok)
+	}
+
+	disabledYAML := `
+version: 1
+sources:
+  antigravity-cli:
+    enabled: false
+`
+	disabledCfg, err := Parse([]byte(disabledYAML))
+	if err != nil {
+		t.Fatalf("Parse disabled antigravity-cli: %v", err)
+	}
+	if disabledCfg.Sources.AntigravityCLI.Enabled {
+		t.Error("Sources.AntigravityCLI.Enabled = true, want false")
+	}
+
+	customYAML := `
+version: 1
+sources:
+  antigravity-cli:
+    enabled: true
+    paths:
+      - /synthetic/antigravity-cli
+`
+	customCfg, err := Parse([]byte(customYAML))
+	if err != nil {
+		t.Fatalf("Parse custom antigravity-cli: %v", err)
+	}
+	if !customCfg.Sources.AntigravityCLI.Enabled || len(customCfg.Sources.AntigravityCLI.Paths) != 1 || customCfg.Sources.AntigravityCLI.Paths[0] != "/synthetic/antigravity-cli" {
+		t.Errorf("custom Sources.AntigravityCLI = %+v, want enabled with [/synthetic/antigravity-cli]", customCfg.Sources.AntigravityCLI)
+	}
+
+	fallbackYAML := `
+version: 1
+sources:
+  antigravity-cli:
+    enabled: true
+    paths: []
+`
+	fallbackCfg, err := ParseForHarnessOnly([]byte(fallbackYAML), defaults.HarnessAntigravityCLI)
+	if err != nil {
+		t.Fatalf("ParseForHarnessOnly(HarnessAntigravityCLI): %v", err)
+	}
+	if len(fallbackCfg.Sources.AntigravityCLI.Paths) != 1 || fallbackCfg.Sources.AntigravityCLI.Paths[0] != defaults.DefaultAntigravityCLIPath.String() {
+		t.Errorf("ParseForHarnessOnly paths = %v, want [%s]", fallbackCfg.Sources.AntigravityCLI.Paths, defaults.DefaultAntigravityCLIPath)
 	}
 }

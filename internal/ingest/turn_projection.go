@@ -759,7 +759,7 @@ func foldEntries(entries []schema.SessionEntry, evidence map[int]PiExtra, facts 
 // indexer revisions were raised for that shape qualify; the others keep the
 // suppression their stored sessions were indexed under.
 func replyThinkingHarness(harness schema.Harness) bool {
-	return harness == schema.HarnessClaudeCode || harness == schema.HarnessOpenCode
+	return harness == schema.HarnessClaudeCode || harness == schema.HarnessOpenCode || harness == schema.HarnessAntigravityCLI
 }
 
 func suppressEmptyTurn(hasContent, hasTools, hasObservation bool) bool {

@@ -1,6 +1,22 @@
+import os from 'os';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+
+function resolveVitestMaxWorkers(
+  cpuCount = os.availableParallelism(),
+  envWorkers = process.env.VITEST_MAX_WORKERS,
+): number {
+  const ceiling = Math.max(1, Math.floor(cpuCount / 4));
+  if (envWorkers === undefined || envWorkers === '') return ceiling;
+  const parsed = Number(envWorkers);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new Error(
+      `vitest config: invalid VITEST_MAX_WORKERS ${JSON.stringify(envWorkers)}; expected a positive integer <= ${ceiling}`,
+    );
+  }
+  return Math.min(parsed, ceiling);
+}
 
 const transcriptMutation = process.env.PEASANT_TRANSCRIPT_MUTATION_JSON
   ? JSON.parse(process.env.PEASANT_TRANSCRIPT_MUTATION_JSON) as { name: string; find: string; replace: string }
@@ -38,6 +54,9 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    // Tinypool falls back to full CPU thread count for minWorkers unless bounded alongside maxWorkers.
+    minWorkers: 1,
+    maxWorkers: resolveVitestMaxWorkers(),
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.{test,spec}.{js,jsx,ts,tsx}'],
     // Inline the design-system package and lucide-react so Vitest transforms both against

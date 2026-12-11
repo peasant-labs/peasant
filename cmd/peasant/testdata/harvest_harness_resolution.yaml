@@ -1,5 +1,6 @@
-required_names: [claude-code, opencode, codex, cursor, strike, legacy-claude, legacy-gemini, antigravity-unimplemented, gemini-cli-unimplemented, unknown]
+required_names: [antigravity-cli, claude-code, opencode, codex, cursor, strike, legacy-claude, legacy-gemini, antigravity-unimplemented, gemini-cli-unimplemented, unknown]
 cases:
+  - {name: antigravity-cli, raw: antigravity-cli, want: antigravity-cli}
   - {name: claude-code, raw: claude-code, want: claude-code}
   - {name: opencode, raw: opencode, want: opencode}
   - {name: codex, raw: codex, want: codex}
