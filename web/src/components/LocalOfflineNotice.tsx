@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { LocalOfflineBanner } from '@/lib/ft-ui';
-import { useLocalAppHealth } from '@/hooks/useLocalAppHealth';
+import { type LocalAppHealth } from '@/hooks/useLocalAppHealth';
 
 /** `peasant web start` listens on this port unless told otherwise. */
 const DEFAULT_WEB_PORT = '8690';
@@ -72,8 +72,8 @@ function clockTime(date: Date): string {
  * - If focus was inside the notice when the app came back, focus moves to the
  *   page body instead of falling to <body>.
  */
-export function LocalOfflineNotice() {
-  const { offline, checkedAt, retrying, retry } = useLocalAppHealth();
+export function LocalOfflineNotice({ health }: { health: LocalAppHealth }) {
+  const { offline, checkedAt, retrying, retry } = health;
   const ref = useRef<HTMLDivElement>(null);
   const focusInside = useRef(false);
   const wasOffline = useRef(false);
