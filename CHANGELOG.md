@@ -6,6 +6,11 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.30.0] - 2026-12-11
+
+- retry the session lock open when a concurrent creator wins on macOS (#1358)
+- web claim controls for the local owner prompt (#1304)
+
 ## [0.29.2] - 2026-12-10
 
 - disabled controls use fairtrade's unavailable state (#1350)
