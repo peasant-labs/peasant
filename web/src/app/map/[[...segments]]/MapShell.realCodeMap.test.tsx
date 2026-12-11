@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
@@ -313,7 +313,7 @@ const navigatorRouteFixture = navigatorRouteValue as unknown as {
   };
 };
 
-function historyWriteTargets(spy: ReturnType<typeof vi.spyOn>): string[] {
+function historyWriteTargets(spy: MockInstance<History['replaceState']>): string[] {
   return spy.mock.calls.map((call) => String(call[2]));
 }
 
