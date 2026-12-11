@@ -963,6 +963,11 @@ jobs:
       - name: Lint web source
         run: pnpm --dir web install --frozen-lockfile && pnpm --dir web lint && pnpm --dir web test:unstring-guard && pnpm --dir web test:directive-guard && pnpm --dir web test:lint-project-case-guard && pnpm --dir web test:opacity-disabled-guard
 
+      # The web unit suite (vitest). merge-gate needs this job, so a web change
+      # that breaks a unit case fails a required check instead of passing CI.
+      - name: Run the web unit tests
+        run: pnpm --dir web test
+
       - name: make web (real pnpm build)
         run: make web
 
