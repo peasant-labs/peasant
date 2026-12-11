@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/perf"
 	"github.com/peasant-labs/peasant/internal/pull"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testkit/testwait"
@@ -127,7 +128,7 @@ func testVillagePullConcurrencyBounded(t *testing.T) {
 
 	runErr := make(chan error, 1)
 	go func() {
-		runErr <- runVillageTranscriptsPullCollectives(cmd, db, client, pipeline,
+		runErr <- runVillageTranscriptsPullCollectives(cmd.Context(), cmd, db, client, pipeline,
 			[]string{pullCollectiveAName}, collectivePullFlags{Concurrency: 3})
 	}()
 
@@ -137,15 +138,13 @@ func testVillagePullConcurrencyBounded(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		testwait.Receive(t, server.PullContentEntered(), "a content read entered the held gate")
 	}
-	// Negative check behind that barrier, bounded by a deadline: absence of
-	// a fourth entry has no signal of its own, so wait for the fourth-entry
-	// signal itself with a deadline. An unbounded schedule would send it
-	// promptly — every spawned worker reaches the held gate and parks — so
-	// the deadline only bounds proving that none arrives.
+	// Negative check behind that barrier, without blocking (TESTING.md,
+	// negative assertions): no fourth entry has arrived, and the server's
+	// in-flight peak, read below and again after the run, is exactly the bound.
 	select {
 	case id := <-server.PullContentEntered():
 		t.Fatalf("a fourth content read entered while three workers were held by the gate (transcript %s): the concurrency bound is not enforced", id)
-	case <-time.After(time.Second):
+	default:
 	}
 	if peak := server.PullContentInFlightPeak(); peak != 3 {
 		t.Fatalf("while the gate holds, in-flight peak = %d, want exactly the bound 3", peak)
@@ -202,12 +201,14 @@ func testVillagePullConcurrencyCLIHeldGate(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		testwait.Receive(t, server.PullContentEntered(), "a content read entered the held gate")
 	}
+	// Negative check behind that barrier, without blocking (TESTING.md,
+	// negative assertions); the in-flight peak below carries the bound.
 	select {
 	case id := <-server.PullContentEntered():
 		server.ReleasePullContent()
 		<-runErr
 		t.Fatalf("a fourth content read entered while three workers were held by the gate (transcript %s): the bound is not enforced through the production command; out=%q", id, buf.String())
-	case <-time.After(time.Second):
+	default:
 	}
 	if peak := server.PullContentInFlightPeak(); peak != 3 {
 		server.ReleasePullContent()
@@ -387,7 +388,11 @@ func testVillagePullConcurrencyCancelResume(t *testing.T) {
 
 	db, client, pipeline := directPullSetup(t, dir, server)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	// A profile collector rides the run so the cancelled run's outcome
+	// counters are checked too: listed positions that never recorded an
+	// outcome must not count as failed transcripts.
+	collector := perf.NewCollector()
+	ctx, cancel := context.WithCancel(perf.ContextWithRecorder(context.Background(), collector))
 	defer cancel()
 	cmd := &cobra.Command{Use: "pull"}
 	var stdout, stderr bytes.Buffer
@@ -397,7 +402,7 @@ func testVillagePullConcurrencyCancelResume(t *testing.T) {
 
 	runErr := make(chan error, 1)
 	go func() {
-		runErr <- runVillageTranscriptsPullCollectives(cmd, db, client, pipeline,
+		runErr <- runVillageTranscriptsPullCollectives(cmd.Context(), cmd, db, client, pipeline,
 			[]string{pullCollectiveAName}, collectivePullFlags{Concurrency: 2})
 	}()
 
@@ -414,6 +419,17 @@ func testVillagePullConcurrencyCancelResume(t *testing.T) {
 	}
 	if !strings.Contains(runFailure.Error(), "cancelled after 0 of 5") {
 		t.Errorf("cancel must report cancelled after 0 of 5 (both reads were in flight); got: %v", runFailure)
+	}
+	counted := map[perf.CounterName]int64{}
+	for _, event := range collector.Events() {
+		if event.Kind == perf.EventKindCounter {
+			counted[event.CounterName] += event.CounterValue
+		}
+	}
+	for _, name := range []perf.CounterName{perf.CounterPullTranscriptsPulled, perf.CounterPullTranscriptsUpToDate, perf.CounterPullTranscriptsFailed} {
+		if counted[name] != 0 {
+			t.Errorf("cancelled run counter %s = %d, want 0: nothing completed, and unrecorded positions are not failures", name, counted[name])
+		}
 	}
 	for i, id := range ids {
 		want := 1
@@ -647,7 +663,7 @@ func testVillagePullConcurrencyProgress(t *testing.T) {
 	cmd.SetErr(terminal)
 	cmd.SetContext(context.Background())
 
-	runErr := runVillageTranscriptsPullCollectives(cmd, db, client, pipeline,
+	runErr := runVillageTranscriptsPullCollectives(cmd.Context(), cmd, db, client, pipeline,
 		[]string{pullCollectiveAName}, collectivePullFlags{Concurrency: 3})
 	if runErr == nil || !strings.Contains(runErr.Error(), "1 of 6 transcripts did not pull") {
 		t.Fatalf("parallel run with one failure must report 1 of 6 transcripts did not pull; got %v", runErr)

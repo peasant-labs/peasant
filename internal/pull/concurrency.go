@@ -16,20 +16,21 @@ import "fmt"
 const (
 	// DefaultPullConcurrency is how many content reads a bulk pull runs in
 	// flight when the caller names no value. It sits just under the village
-	// client's connection pool (5 connections per host) so the default
-	// reads never queue behind the transport waiting for a connection —
-	// past the pool size, extra workers only overlap the local staging and
-	// write stages. It is a fixed, deliberately small bound: a pull's
+	// client's default connection pool (5 connections per host), and the
+	// bulk pull sizes its pool to the resolved concurrency when that is
+	// larger, so the reads it allows never queue behind the transport
+	// waiting for a connection. It is a fixed, deliberately small bound: a pull's
 	// remaining stages are already serialized by the store, and an
 	// unbounded fan-out would buffer one served blob per worker (the
 	// served-blob cap is 128 MiB) before any of them lands.
 	DefaultPullConcurrency = 4
 
 	// MaxPullConcurrency is the largest content-read parallelism a bulk
-	// pull accepts. Twice the default: enough to overlap the local stages
-	// while reads queue on the connection pool, and small enough to bound
-	// the transient memory of in-flight blobs (one served blob per worker)
-	// and the number of transcripts contending for the store writer.
+	// pull accepts. Twice the default: enough to overlap the reads with the
+	// local stages, and small enough to bound the transient memory of
+	// in-flight blobs (one served blob per worker), the connections opened
+	// to peasant online, and the number of transcripts contending for the
+	// store writer.
 	MaxPullConcurrency = 8
 )
 
@@ -39,8 +40,8 @@ const (
 // An unset flag (explicit == false) resolves to DefaultPullConcurrency. An
 // explicitly set value must lie in [1, MaxPullConcurrency]; anything else
 // is refused with the allowed range named, because 0 or negative
-// parallelism can never make progress and a larger value would only queue
-// on the connection pool while buffering more blobs in memory. The value 1
+// parallelism can never make progress and a larger value would buffer more
+// blobs in memory and open more connections than the bound allows. The value 1
 // is the serial schedule: transcripts are read one at a time in listed
 // order, exactly as a sequential run reads them.
 func ResolvePullConcurrency(explicit bool, value int) (int, error) {
