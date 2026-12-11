@@ -1,32 +1,23 @@
-// Standalone test for the license classifier — the copyleft guard's brain: it
-// decides which npm licenses may ship (PERMISSIVE), which ship with a
-// source-availability offer (WEAK), and which fail the build (STRONG / UNKNOWN).
-// Run: node scripts/gen-web-notices.test.mjs  (wired into the notices CI gate).
-// Follows the repo's node-script test convention (scripts/*.mutations.mjs), not
-// vitest (whose include globs cover src/ only). Cases live in a fixture.
-import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { join, dirname } from 'node:path';
-import { classify } from './gen-web-notices.mjs';
+// Test for the license classifier, the copyleft guard's brain: PERMISSIVE and
+// RECIPROCAL may ship; WEAK (LGPL), STRONG (GPL/AGPL/SSPL) and UNKNOWN fail the notices
+// build closed. Run: node scripts/gen-web-notices.test.mjs (wired into the
+// notices CI gate). Cases live in testdata/license-classification.yaml; the
+// manifest names every case so one cannot be dropped silently.
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import YAML from 'yaml'
+import { SHIPPABLE, classify } from './gen-web-notices.mjs'
 
-const here = dirname(fileURLToPath(import.meta.url));
-const cases = JSON.parse(
-  readFileSync(join(here, 'testdata', 'license-classification-cases.json'), 'utf8'),
-);
+const FIXTURE = new URL('./testdata/license-classification.yaml', import.meta.url)
+const MANIFEST = new URL('./testdata/license-classification.manifest.yaml', import.meta.url)
+const fixture = YAML.parse(await readFile(FIXTURE, 'utf8'))
+const manifest = YAML.parse(await readFile(MANIFEST, 'utf8'))
+const names = fixture.cases.map((entry) => entry.name)
+assert.equal(new Set(names).size, names.length, 'duplicate fixture case name')
+assert.deepEqual([...names].sort(), [...manifest.requiredCaseNames].sort(), 'license classification case names')
+assert.deepEqual([...SHIPPABLE].sort(), ['PERMISSIVE', 'RECIPROCAL'], 'only permissive and reciprocal licenses ship')
 
-let failures = 0;
-for (const { spdx, bucket } of cases) {
-  try {
-    assert.equal(classify(spdx), bucket, `${JSON.stringify(spdx)} → expected ${bucket}, got ${classify(spdx)}`);
-  } catch (e) {
-    failures += 1;
-    console.error('FAIL:', e.message);
-  }
+for (const entry of fixture.cases) {
+  assert.equal(classify(entry.spdx), entry.bucket, `${entry.name}: ${JSON.stringify(entry.spdx)}`)
 }
-
-if (failures > 0) {
-  console.error(`gen-web-notices.test: ${failures} classification case(s) failed`);
-  process.exit(1);
-}
-console.log(`gen-web-notices.test: ${cases.length} classification cases passed`);
+console.log('license classification fixture cases passed')

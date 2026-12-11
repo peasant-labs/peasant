@@ -15,14 +15,17 @@
 // are pinned by pnpm-lock.yaml, license text is content-addressed in the store,
 // output is sorted, no timestamps.
 //
-// CLASSIFICATION (the copyleft guard): each dependency is
+// CLASSIFICATION (the copyleft guard), mirroring the Go-side guard: each
+// dependency is
 //   - PERMISSIVE (incl. CC-BY attribution) -> reproduced in the notices section;
-//   - WEAK COPYLEFT (LGPL) -> reproduced AND listed in a source-availability
-//     section (LGPL requires offering the library's source; it is a separable,
-//     dynamically-loaded component the user may replace);
-//   - STRONG COPYLEFT (GPL/AGPL/SSPL) / UNKNOWN / UNLICENSED -> FAIL CLOSED
-//     (exit 1). A future such dependency must be removed, replaced, or (for a
-//     new comply-able license) handled deliberately here.
+//   - RECIPROCAL (file-level copyleft: MPL-2.0, EPL-2.0) -> reproduced, and
+//     listed with the upstream source location its license requires a binary
+//     distributor to give. The Go-side guard allows the same class (go-licenses
+//     "reciprocal"); a reciprocal package with no repository URL fails closed;
+//   - WEAK COPYLEFT (LGPL) / STRONG COPYLEFT (GPL/AGPL/SSPL) / UNKNOWN /
+//     UNLICENSED / a malformed expression -> FAIL CLOSED (exit 1). A future
+//     such dependency must be removed, replaced, or (for a new comply-able
+//     license) handled deliberately here.
 //
 // EXCLUSIONS: packages verified NOT present in this app's shipped bundle (see
 // EXCLUDE below). peasant is Next output:'export' (client-only static), so the
@@ -60,8 +63,15 @@ const PERMISSIVE = new Set([
   'CC0-1.0', 'CC-BY-4.0', 'Unlicense', 'Zlib', 'BlueOak-1.0.0',
   'Python-2.0', 'WTFPL', 'Artistic-2.0',
 ]);
-// Weak copyleft we comply with via a source-availability offer (not shipped by
-// peasant today; used by village's standalone image).
+// File-level (reciprocal) copyleft. Redistributing an unmodified copy in
+// executable form requires the license text and telling recipients where the
+// source is; the renderer adds both.
+const RECIPROCAL = new Set(['MPL-2.0', 'EPL-2.0']);
+// Weak copyleft (LGPL). Named so the refusal says what it found, but it fails
+// closed exactly like strong copyleft: the Go-side guard
+// (scripts/check-dep-licenses.sh) refuses "restricted" licenses, and the shipped
+// binary carries permissive licenses only. Shipping an LGPL component would need
+// a deliberate decision about the source offer it requires, not a generated one.
 const WEAK_COPYLEFT = new Set([
   'LGPL-2.0-only', 'LGPL-2.0-or-later', 'LGPL-2.1-only', 'LGPL-2.1-or-later',
   'LGPL-3.0-only', 'LGPL-3.0-or-later',
@@ -70,68 +80,100 @@ const STRONG_COPYLEFT = new Set([
   'GPL-2.0-only', 'GPL-2.0-or-later', 'GPL-3.0-only', 'GPL-3.0-or-later',
   'AGPL-3.0-only', 'AGPL-3.0-or-later', 'SSPL-1.0',
 ]);
+// SPDX exceptions this guard recognizes after WITH. An exception only adds
+// permissions, so `<id> WITH <exception>` takes the bucket of <id>; an exception
+// outside this set is unrecognized text and fails closed.
+const KNOWN_EXCEPTIONS = new Set(['LLVM-exception']);
 
-// Classify one bare SPDX license id (ignoring any "WITH <exception>").
+// Buckets that may ship. Everything else fails the build closed.
+export const SHIPPABLE = new Set(['PERMISSIVE', 'RECIPROCAL']);
+
+// Packages whose package.json declares no usable license, vetted by reading the
+// license file they ship. Keyed by name@version so an upgrade must be vetted
+// again rather than inheriting the answer.
+//   khroma@2.1.0 -- package.json has no "license" field (pnpm reports
+//     "Unknown"); the shipped `license` file is the MIT text.
+const VETTED_LICENSES = new Map([
+  ['khroma@2.1.0', 'MIT'],
+]);
+
+// Classify one bare SPDX license id.
 function classifyId(id) {
-  const t = id.replace(/\s+WITH\s+.*/i, '').trim();
-  if (PERMISSIVE.has(t)) return 'PERMISSIVE';
-  if (WEAK_COPYLEFT.has(t)) return 'WEAK';
-  if (STRONG_COPYLEFT.has(t)) return 'STRONG';
+  if (PERMISSIVE.has(id)) return 'PERMISSIVE';
+  if (RECIPROCAL.has(id)) return 'RECIPROCAL';
+  if (WEAK_COPYLEFT.has(id)) return 'WEAK';
+  if (STRONG_COPYLEFT.has(id)) return 'STRONG';
   return 'UNKNOWN';
 }
 
 // Restrictiveness order; higher = more restrictive.
-const RANK = { PERMISSIVE: 0, WEAK: 1, STRONG: 2, UNKNOWN: 3 };
+const RANK = { PERMISSIVE: 0, RECIPROCAL: 1, WEAK: 2, STRONG: 3, UNKNOWN: 4 };
 const mostPermissive = (a, b) => (RANK[b] < RANK[a] ? b : a); // OR: may choose the least restrictive
 const mostRestrictive = (a, b) => (RANK[b] > RANK[a] ? b : a); // AND: must satisfy all
 
-// Classify an SPDX license expression into a bucket, respecting parentheses and
-// SPDX precedence (AND binds tighter than OR). A recursive-descent parse — NOT a
-// global paren-strip — so a paren'd OR inside an AND (e.g.
-// "GPL-3.0-only AND (MIT OR Apache-2.0)") stays STRONG. Anything that does not
-// parse cleanly falls through to UNKNOWN, so the guard fails closed.
-export function classify(spdx) {
-  if (!spdx || spdx === 'UNLICENSED' || /SEE LICENSE/i.test(spdx)) return 'UNKNOWN';
-  // Tokenize: parens are their own tokens; AND/OR are operators; any other run
-  // of words is one license id ("Apache-2.0 WITH LLVM-exception").
-  const words = spdx.replace(/([()])/g, ' $1 ').trim().split(/\s+/);
-  const toks = [];
-  let cur = [];
-  const flush = () => { if (cur.length) { toks.push({ t: 'id', v: cur.join(' ') }); cur = []; } };
-  for (const w of words) {
-    if (w === '(' || w === ')') { flush(); toks.push({ t: w }); }
-    else if (w === 'AND' || w === 'OR') { flush(); toks.push({ t: w }); }
-    else cur.push(w);
-  }
-  flush();
+class MalformedExpression extends Error {}
 
+// Classify an SPDX license expression into a bucket. The grammar is SPDX's:
+//
+//   expression := and-expr ( "OR" and-expr )*
+//   and-expr   := term ( "AND" term )*
+//   term       := "(" expression ")" | license-id [ "WITH" exception-id ]
+//
+// AND binds tighter than OR, so a paren'd OR inside an AND (e.g.
+// "GPL-3.0-only AND (MIT OR Apache-2.0)") stays STRONG. Any grammar error -- a
+// missing operand ("MIT OR"), an unbalanced paren ("MIT OR (GPL-3.0-only"), two
+// ids with no operator, a dangling or unknown WITH exception -- makes the WHOLE
+// expression UNKNOWN. A parse error never yields a partial answer, because OR
+// would otherwise pick the permissive half of a broken expression.
+export function classify(spdx) {
+  if (typeof spdx !== 'string' || spdx.trim() === '') return 'UNKNOWN';
+  const toks = spdx.replace(/([()])/g, ' $1 ').trim().split(/\s+/);
   let pos = 0;
   const peek = () => toks[pos];
-  const parseOr = () => {
+  const isOperator = (t) => t === 'AND' || t === 'OR' || t === 'WITH' || t === '(' || t === ')';
+  const expect = (cond) => { if (!cond) throw new MalformedExpression(); };
+
+  function parseOr() {
     let v = parseAnd();
-    while (peek() && peek().t === 'OR') { pos += 1; v = mostPermissive(v, parseAnd()); }
-    return v;
-  };
-  function parseAnd() {
-    let v = parseAtom();
-    while (peek() && peek().t === 'AND') { pos += 1; v = mostRestrictive(v, parseAtom()); }
+    while (peek() === 'OR') { pos += 1; v = mostPermissive(v, parseAnd()); }
     return v;
   }
-  function parseAtom() {
+  function parseAnd() {
+    let v = parseTerm();
+    while (peek() === 'AND') { pos += 1; v = mostRestrictive(v, parseTerm()); }
+    return v;
+  }
+  function parseTerm() {
     const tk = peek();
-    if (!tk) return 'UNKNOWN';
-    if (tk.t === '(') {
+    expect(tk !== undefined);
+    if (tk === '(') {
       pos += 1;
       const v = parseOr();
-      if (peek() && peek().t === ')') { pos += 1; return v; }
-      return 'UNKNOWN'; // unbalanced -> fail closed
+      expect(peek() === ')');
+      pos += 1;
+      return v;
     }
-    if (tk.t === 'id') { pos += 1; return classifyId(tk.v); }
-    return 'UNKNOWN'; // stray operator -> fail closed
+    expect(!isOperator(tk));
+    pos += 1;
+    let v = classifyId(tk);
+    if (peek() === 'WITH') {
+      pos += 1;
+      const exception = peek();
+      expect(exception !== undefined && !isOperator(exception));
+      pos += 1;
+      if (!KNOWN_EXCEPTIONS.has(exception)) v = 'UNKNOWN';
+    }
+    return v;
   }
 
-  const result = parseOr();
-  return pos === toks.length ? result : 'UNKNOWN'; // trailing tokens -> fail closed
+  try {
+    const result = parseOr();
+    expect(pos === toks.length);
+    return result;
+  } catch (err) {
+    if (err instanceof MalformedExpression) return 'UNKNOWN';
+    throw err;
+  }
 }
 
 const LICENSE_FILE = /^(LICENSE|LICENCE|COPYING|NOTICE)/i;
@@ -152,6 +194,45 @@ function readLicenseText(dir) {
     } catch { /* skip unreadable */ }
   }
   return out;
+}
+
+// A package that re-bundles other packages (victory-vendor ships d3 under
+// lib-vendor/<name>/) can carry its notices only in those nested directories.
+// Read them, two levels deep and never inside node_modules, when the package has
+// no top-level license file. Each file is named by its path in the package.
+function readNestedLicenseText(dir) {
+  const out = [];
+  const walk = (rel, depth) => {
+    let entries;
+    try {
+      entries = readdirSync(join(dir, rel), { withFileTypes: true })
+        .filter((e) => e.isDirectory() && e.name !== 'node_modules')
+        .map((e) => e.name)
+        .sort();
+    } catch {
+      return;
+    }
+    for (const name of entries) {
+      const sub = rel ? `${rel}/${name}` : name;
+      for (const f of readLicenseText(join(dir, sub))) out.push({ name: `${sub}/${f.name}`, text: f.text });
+      if (depth > 1) walk(sub, depth - 1);
+    }
+  };
+  walk('', 2);
+  return out;
+}
+
+// The upstream repository a reciprocal package's source can be obtained from,
+// read from its own package.json. Empty when it names none.
+function sourceLocation(p) {
+  try {
+    const meta = JSON.parse(readFileSync(join(p.paths[0], 'package.json'), 'utf8'));
+    const url = typeof meta.repository === 'string' ? meta.repository : meta.repository?.url;
+    if (typeof url !== 'string') return '';
+    return url.replace(/^git\+/, '').replace(/\.git$/, '');
+  } catch {
+    return '';
+  }
 }
 
 // --- main -------------------------------------------------------------------
@@ -175,9 +256,14 @@ pkgs.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 // --- classify + fail closed -------------------------------------------------
 const blocked = [];
 for (const p of pkgs) {
+  const vetted = VETTED_LICENSES.get(`${p.name}@${p.versions.join(',')}`);
+  if (vetted) p.license = vetted;
   p.bucket = classify(p.license);
-  if (p.bucket === 'STRONG' || p.bucket === 'UNKNOWN') {
+  if (p.bucket === 'RECIPROCAL') p.source = sourceLocation(p);
+  if (!SHIPPABLE.has(p.bucket)) {
     blocked.push(`${p.name}@${p.versions.join(',')}  license=${p.license || '(none)'}  [${p.bucket}]`);
+  } else if (p.bucket === 'RECIPROCAL' && !p.source) {
+    blocked.push(`${p.name}@${p.versions.join(',')}  license=${p.license}  [RECIPROCAL without a repository URL to name as its source]`);
   }
 }
 if (blocked.length) {
@@ -193,9 +279,9 @@ if (blocked.length) {
 // NOTE (porting to another web app, e.g. the village frontend): SELF (the app's
 // own package) is read from package.json, and the sharp/@img EXCLUDE assumes a
 // client-only static export. An app that ships server code (a standalone image)
-// bundles sharp and must NOT exclude it — its LGPL then ships and is handled by
-// the WEAK / source-availability path. The header lines below say "web/out" and
-// "browser"; adjust them for a server bundle.
+// bundles sharp and must NOT exclude it — its LGPL then fails this guard closed
+// until a source offer is deliberately decided. The header lines below say
+// "web/out" and "browser"; adjust them for a server bundle.
 const RULE = '='.repeat(80);
 const out = [];
 out.push('<!-- BEGIN GENERATED npm-web-notices -->');
@@ -208,8 +294,6 @@ out.push('the browser loads, which is safe for attribution. Generated from the p
 out.push('lockfile; do not edit by hand (run: make third-party-notices).');
 out.push('');
 
-const weak = pkgs.filter((p) => p.bucket === 'WEAK');
-
 for (const p of pkgs) {
   // Collect license files across ALL installed paths (a multi-version package
   // installs more than one), de-duplicated by text so distinct notices are all
@@ -219,6 +303,13 @@ for (const p of pkgs) {
   for (const dir of p.paths) {
     for (const f of readLicenseText(dir)) {
       if (!seenText.has(f.text)) { seenText.add(f.text); files.push(f); }
+    }
+  }
+  if (files.length === 0) {
+    for (const dir of p.paths) {
+      for (const f of readNestedLicenseText(dir)) {
+        if (!seenText.has(f.text)) { seenText.add(f.text); files.push(f); }
+      }
     }
   }
   if (files.length === 0) {
@@ -262,23 +353,18 @@ for (const p of pkgs) {
   }
 }
 
-if (weak.length) {
+const reciprocal = pkgs.filter((p) => p.bucket === 'RECIPROCAL');
+if (reciprocal.length) {
   out.push(RULE);
-  out.push('COPYLEFT COMPONENTS — WRITTEN OFFER OF SOURCE');
+  out.push('RECIPROCAL (FILE-LEVEL COPYLEFT) COMPONENTS — SOURCE CODE');
   out.push(RULE);
-  out.push('The components below are covered by a weak-copyleft (LGPL) license,');
-  out.push('reproduced above. Each is a separable, dynamically-loaded library that');
-  out.push('you may replace with your own modified version.');
+  out.push('The components below are covered by a file-level copyleft license whose');
+  out.push('text is reproduced above. They are redistributed unmodified, in minified');
+  out.push('form, inside the embedded web dashboard. Their source code is available');
+  out.push('from each project, at the version listed:');
   out.push('');
-  out.push('WRITTEN OFFER: For at least three (3) years from the date this software');
-  out.push('was distributed, Peasant Labs will give any third party, on request at');
-  out.push('admin@peasantlabs.org, the complete corresponding source code of each');
-  out.push('component below (for the exact version distributed), for no more than the');
-  out.push('cost of physically performing the distribution. The source is also');
-  out.push('available from each project at the location listed.');
-  out.push('');
-  for (const p of weak) {
-    out.push(`- ${p.name}@${p.versions.join(',')} — ${p.license} — source: ${p.homepage || '(see package repository)'}`);
+  for (const p of reciprocal) {
+    out.push(`- ${p.name}@${p.versions.join(',')} — ${p.license} — ${p.source}`);
   }
   out.push('');
 }

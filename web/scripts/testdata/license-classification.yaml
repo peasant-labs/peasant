@@ -1,0 +1,54 @@
+# Each case is one SPDX expression as pnpm reports it and the bucket the
+# classifier must answer. PERMISSIVE and RECIPROCAL ship; every other bucket fails the
+# notices build closed. A malformed expression is UNKNOWN as a whole: OR must
+# never pick the permissive half of a broken expression.
+cases:
+  - { name: mit, spdx: "MIT", bucket: PERMISSIVE }
+  - { name: isc, spdx: "ISC", bucket: PERMISSIVE }
+  - { name: zero-bsd, spdx: "0BSD", bucket: PERMISSIVE }
+  - { name: bsd-2-clause, spdx: "BSD-2-Clause", bucket: PERMISSIVE }
+  - { name: bsd-3-clause, spdx: "BSD-3-Clause", bucket: PERMISSIVE }
+  - { name: apache-2, spdx: "Apache-2.0", bucket: PERMISSIVE }
+  - { name: cc0, spdx: "CC0-1.0", bucket: PERMISSIVE }
+  - { name: cc-by-4, spdx: "CC-BY-4.0", bucket: PERMISSIVE }
+  - { name: known-exception-keeps-base-bucket, spdx: "Apache-2.0 WITH LLVM-exception", bucket: PERMISSIVE }
+  - { name: and-of-permissive, spdx: "MIT AND ISC", bucket: PERMISSIVE }
+  - { name: parenthesized-or, spdx: "(MIT OR Apache-2.0)", bucket: PERMISSIVE }
+  - { name: or-picks-permissive-branch, spdx: "(GPL-3.0-only OR MIT)", bucket: PERMISSIVE }
+  - { name: or-picks-permissive-branch-reversed, spdx: "(MIT OR GPL-3.0-only)", bucket: PERMISSIVE }
+  - { name: paren-or-inside-and, spdx: "(MIT OR Apache-2.0) AND ISC", bucket: PERMISSIVE }
+  - { name: and-with-paren-or-of-lgpl, spdx: "MIT AND (LGPL-3.0-or-later OR ISC)", bucket: PERMISSIVE }
+  - { name: or-of-paren-and, spdx: "(GPL-3.0-only AND MIT) OR Apache-2.0", bucket: PERMISSIVE }
+  - { name: lgpl-3-or-later, spdx: "LGPL-3.0-or-later", bucket: WEAK }
+  - { name: lgpl-3-only, spdx: "LGPL-3.0-only", bucket: WEAK }
+  - { name: lgpl-2-1-or-later, spdx: "LGPL-2.1-or-later", bucket: WEAK }
+  - { name: lgpl-and-permissive, spdx: "LGPL-3.0-or-later AND MIT", bucket: WEAK }
+  - { name: gpl-3-only, spdx: "GPL-3.0-only", bucket: STRONG }
+  - { name: gpl-2-or-later, spdx: "GPL-2.0-or-later", bucket: STRONG }
+  - { name: agpl-3-only, spdx: "AGPL-3.0-only", bucket: STRONG }
+  - { name: sspl, spdx: "SSPL-1.0", bucket: STRONG }
+  - { name: paren-and-of-gpl, spdx: "(GPL-3.0-only AND MIT)", bucket: STRONG }
+  - { name: and-binds-tighter-than-paren-or, spdx: "GPL-3.0-only AND (MIT OR Apache-2.0)", bucket: STRONG }
+  - { name: known-exception-on-gpl-stays-strong, spdx: "GPL-2.0-only WITH LLVM-exception", bucket: STRONG }
+  - { name: unclosed-paren, spdx: "(MIT AND ISC", bucket: UNKNOWN }
+  - { name: dangling-and, spdx: "MIT AND", bucket: UNKNOWN }
+  - { name: dangling-or, spdx: "MIT OR", bucket: UNKNOWN }
+  - { name: leading-or, spdx: "OR MIT", bucket: UNKNOWN }
+  - { name: or-into-unclosed-paren, spdx: "MIT OR (GPL-3.0-only", bucket: UNKNOWN }
+  - { name: stray-close-paren, spdx: "MIT)", bucket: UNKNOWN }
+  - { name: empty-parens, spdx: "MIT OR ()", bucket: UNKNOWN }
+  - { name: two-ids-no-operator, spdx: "MIT ISC", bucket: UNKNOWN }
+  - { name: unknown-exception, spdx: "MIT WITH invented-exception", bucket: UNKNOWN }
+  - { name: unknown-exception-inside-or, spdx: "MIT WITH invented-exception OR GPL-3.0-only", bucket: STRONG }
+  - { name: dangling-with, spdx: "MIT WITH", bucket: UNKNOWN }
+  - { name: with-without-license, spdx: "WITH LLVM-exception", bucket: UNKNOWN }
+  - { name: lowercase-operator, spdx: "MIT or GPL-3.0-only", bucket: UNKNOWN }
+  - { name: unlicensed, spdx: "UNLICENSED", bucket: UNKNOWN }
+  - { name: see-license-in-file, spdx: "SEE LICENSE IN LICENSE.txt", bucket: UNKNOWN }
+  - { name: empty, spdx: "", bucket: UNKNOWN }
+  - { name: proprietary-id, spdx: "Some-Proprietary-Thing", bucket: UNKNOWN }
+  - { name: mpl-2, spdx: "MPL-2.0", bucket: RECIPROCAL }
+  - { name: epl-2, spdx: "EPL-2.0", bucket: RECIPROCAL }
+  - { name: or-picks-permissive-over-reciprocal, spdx: "(MPL-2.0 OR Apache-2.0)", bucket: PERMISSIVE }
+  - { name: and-of-reciprocal-and-lgpl, spdx: "EPL-2.0 AND LGPL-2.1-only", bucket: WEAK }
+  - { name: pnpm-unknown-placeholder, spdx: "Unknown", bucket: UNKNOWN }
