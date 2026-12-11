@@ -16,6 +16,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
 
@@ -109,6 +110,29 @@ func runUserShowNoNetwork(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, "peasant", "credentials.json")); !os.IsNotExist(statErr) {
 		t.Fatalf("user show wrote or required credentials: %v", statErr)
+	}
+}
+
+// TestUserClaimHelpMatchesWebLabels keeps the claim commands' help copy in
+// step with the web dashboard's controls: the retired "assign all of this to
+// me" label once misdescribed the default scope, so no user-facing string may
+// quote it again, and the two live labels must both appear where the help
+// distinguishes the default claim from --all.
+func TestUserClaimHelpMatchesWebLabels(t *testing.T) {
+	t.Parallel()
+	retired := "assign all of this to me"
+	user := BuildUserCommand()
+	claim := buildUserClaimCommand()
+	for _, command := range []*cobra.Command{user, claim} {
+		if text := command.Long; strings.Contains(text, retired) {
+			t.Errorf("%s help quotes the retired label %q; the web labels are \"claim what's unclaimed\" and \"claim everything\"", command.Name(), retired)
+		}
+	}
+	if !strings.Contains(user.Long, `"claim what's unclaimed"`) {
+		t.Error("user command help does not name the prompt's \"claim what's unclaimed\" action")
+	}
+	if !strings.Contains(claim.Long, `"claim what's unclaimed"`) || !strings.Contains(claim.Long, `"claim everything"`) {
+		t.Error("claim command help does not distinguish the default \"claim what's unclaimed\" from --all's \"claim everything\"")
 	}
 }
 

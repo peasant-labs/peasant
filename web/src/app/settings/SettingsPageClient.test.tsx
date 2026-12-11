@@ -3,6 +3,9 @@ import { DOCS } from '@/lib/docs';
 import { StrictMode } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { LocalSettingKind, type AutoPublishRule, type LocalSetting, type LocalSettingsResponse, type SyncAuthResponse } from '@peasant-labs/schema';
+import { LOCAL_CLAIM_PRIMARY_LABEL } from '@/components/LocalClaimPrompt';
+import { LOCAL_OWNER_CLAIM_PATH, LOCAL_OWNER_STATUS_PATH } from '@/lib/api/localOwner';
+import { claimResultFor, dueLocalOwnerStatus, notApplicableLocalOwnerStatus, settledLocalOwnerStatus } from '@/test/fixtures/localOwner';
 import SettingsPageClient from './SettingsPageClient';
 import { SettingKeyRow } from '@/components/settings/SettingKeyRow';
 import { isInsideMaskedElement } from '@/lib/feedback/masking';
@@ -59,6 +62,9 @@ function mountServer({ settings, auth = { authenticated: false } }: { settings: 
   calls = [];
   serve('GET', '/api/v1/settings', () => answer(200, settings));
   serve('GET', '/api/v1/sync/auth', () => answer(200, auth));
+  // The claim control's read. The default answer is the signed-out one; a test
+  // that needs the prompt or the ownership counts replaces this route.
+  serve('GET', LOCAL_OWNER_STATUS_PATH, () => answer(200, notApplicableLocalOwnerStatus()));
   serve('GET', '/api/v1/village/collectives', () => answer(200, {
     collectives: [
       { group: villageGroup('3f9c1a2b-0000-4000-8000-000000000001', 'Acme Platform') },
@@ -72,12 +78,13 @@ function mountServer({ settings, auth = { authenticated: false } }: { settings: 
     calls.push({ method, path: url.pathname, body });
     const route = routeFor(method, url.pathname);
     const reply = route ? await route(body, url.pathname) : answer(404, { error: `no route ${method} ${url.pathname}` });
-    return { ok: reply.status >= 200 && reply.status < 300, status: reply.status, text: async () => JSON.stringify(reply.body) };
+    // `text` serves the settings transport; `json` serves the shared
+    // validated Local API transport the claim controls read through.
+    return { ok: reply.status >= 200 && reply.status < 300, status: reply.status, text: async () => JSON.stringify(reply.body), json: async () => reply.body };
   }));
 }
 
-function villageGroup(id: string, name: string) {
-  return {
+function villageGroup(id: string, name: string) {  return {
     id,
     name,
     acceptance_mode: 'open',
@@ -285,6 +292,28 @@ describe('settings page writes', () => {
 });
 
 describe('settings page village and projects', () => {
+  it('mounts the local ownership claim control in the account section, with its controls while due', async () => {
+    mountServer({ settings: loadSettingsResponse(), auth: { authenticated: true, username: 'alice-dev', villageUrl: 'https://api.village.peasantlabs.org' } });
+    const dueStatus = () => answer(200, dueLocalOwnerStatus({ total: 3, unclaimed: 3 }, { total: 1, unclaimed: 1 }));
+    const completedStatus = () => answer(200, settledLocalOwnerStatus('completed', { total: 3, unclaimed: 0 }, { total: 1, unclaimed: 0 }));
+    let claimed = false;
+    serve('GET', LOCAL_OWNER_STATUS_PATH, () => (claimed ? completedStatus() : dueStatus()));
+    serve('POST', LOCAL_OWNER_CLAIM_PATH, () => {
+      claimed = true;
+      return answer(200, claimResultFor(settledLocalOwnerStatus('completed', { total: 3, unclaimed: 0 }, { total: 1, unclaimed: 0 }), 4));
+    });
+    await mountPage();
+
+    const row = document.querySelector<HTMLElement>('[data-local-ownership]')!;
+    expect(row).not.toBeNull();
+    expect(row).toHaveTextContent('3 sessions and 1 annotation are recorded here.');
+    // The claim control is the one action that writes, and it stays available.
+    fireEvent.click(within(row).getByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL }));
+    await waitFor(() => expect(mutations()).toEqual([{ method: 'POST', path: LOCAL_OWNER_CLAIM_PATH, body: { all: false } }]));
+    await waitFor(() => expect(row).toHaveTextContent('you claimed this computer for your account; the claim control stays for later.'));
+    expect(within(row).getByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL })).toBeInTheDocument();
+  });
+
   it('shows the sign-in and logs out through POST /api/v1/sync/logout', async () => {
     let signedIn = true;
     mountServer({ settings: loadSettingsResponse(), auth: { authenticated: true, username: 'alice-dev', villageUrl: 'https://api.village.peasantlabs.org' } });

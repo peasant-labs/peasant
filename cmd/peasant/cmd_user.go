@@ -28,7 +28,14 @@ claim log.
 
 A claim assigns local sessions and annotations to the signed-in peasant online
 account. Claims append a new entry; they never rewrite earlier entries. Pulled
-transcripts and pulled annotations are foreign and are never claimed.`,
+transcripts and pulled annotations are foreign and are never claimed.
+
+The web dashboard offers the same decision: a one-time claim prompt with a
+"claim what's unclaimed" action and a "not now" decline, and a claim control
+in settings that stays available after the prompt was declined or completed.
+A claim or decline recorded on one surface — this command, the sign-in prompt,
+or the web — settles the prompt for this local owner and account on all of
+them.`,
 	}
 
 	cmd.AddCommand(buildUserShowCommand())
@@ -174,7 +181,13 @@ reassignment of every local session and annotation; it appends a new claim
 entry and never rewrites earlier entries. An explicit claim always appends an
 entry, even when it finds nothing to move. A non-terminal run does not need
 --yes: only an interactive terminal asks for confirmation. Pulled transcripts
-and pulled annotations are foreign and are never claimed.`,
+and pulled annotations are foreign and are never claimed.
+
+This is the same explicit claim the web dashboard's controls record: without
+--all it is the one-time prompt's "claim what's unclaimed" action, and with
+--all it is the settings row's "claim everything". Either way it completes the
+one-time ownership prompt for this local owner and account scope, replacing an
+earlier decline.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runUserClaim(cmd, all, yes, jsonOutput)

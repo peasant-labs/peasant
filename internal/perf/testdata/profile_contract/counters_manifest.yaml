@@ -18,3 +18,13 @@ requiredNames:
   - redaction.rules.matched
   - redaction.replacements
   - redaction.failures
+  - pull.transcripts.listed
+  - pull.transcripts.pulled
+  - pull.transcripts.up_to_date
+  - pull.transcripts.failed
+  - pull.http.requests
+  - pull.http.responses
+  - pull.response.bytes
+  - pull.fsyncs
+  - pull.blob.hashes
+  - pull.blob.hash.bytes

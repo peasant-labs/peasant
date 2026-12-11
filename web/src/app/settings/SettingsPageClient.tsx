@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { ExternalLink, EyeOff, Folder, Lock, Plug, Send, SlidersHorizontal, UserRound, type LucideIcon } from 'lucide-react';
 import { LocalSettingKind, isHarness, type AutoPublishRule, type LocalSetting, type LocalSettingsResponse, type SyncAuthResponse } from '@peasant-labs/schema';
 import { Button, FeedbackPanel, ProviderName, SettingGroup, SettingRow, SettingsLayout } from '@/lib/ft-ui';
+import { useLocalOwnerStatus } from '@/hooks/useLocalOwnerStatus';
 import { fetchSettings, fetchVillageAuth, fetchVillageCollectives, updateSetting } from '@/lib/api/settings';
 import {
   RETIRED_KEYS,
@@ -25,6 +26,7 @@ import {
 import { ReadOnlyRow, SettingKeyRow } from '@/components/settings/SettingKeyRow';
 import { DocsLink } from '@/components/DocsLink';
 import { VillageAccountRow } from '@/components/settings/VillageAccountRow';
+import { LocalOwnershipRow } from '@/components/settings/LocalOwnershipRow';
 import { CustomPatterns } from '@/components/settings/CustomPatterns';
 import { AutoPublishRules, type CollectiveNames } from '@/components/settings/AutoPublishRules';
 import { RedactionCategories } from '@/components/settings/RedactionCategories';
@@ -111,6 +113,13 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
   const [authError, setAuthError] = useState<string | null>(null);
   const [collectives, setCollectives] = useState<CollectiveNames>(null);
   const [collectivesError, setCollectivesError] = useState<string | null>(null);
+  // The local owner status feeds the claim control. The read is shared with
+  // the app-wide prompt (one status read per page load); a claim or a decline
+  // asks for a fresh read.
+  const ownership = useLocalOwnerStatus();
+  // `read` is stable for the hook's whole life; the callbacks below depend on
+  // it (never on the whole read object) so a status update cannot re-run them.
+  const readOwnership = ownership.read;
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -122,6 +131,7 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
     setAuthError(null);
     setCollectives(null);
     setCollectivesError(null);
+    readOwnership();
     let signIn: SyncAuthResponse;
     try {
       signIn = await fetchVillageAuth();
@@ -140,7 +150,7 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
     } catch (failure) {
       if (alive.current) setCollectivesError(messageOf(failure));
     }
-  }, []);
+  }, [readOwnership]);
 
   const readSettings = useCallback(async () => {
     try {
@@ -217,6 +227,7 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
       return {
         rows: [
           <VillageAccountRow key="account" auth={auth} readError={authError} onRetry={() => { void readAuth(); }} onLoggedOut={onLoggedOut} />,
+          <LocalOwnershipRow key="ownership" status={ownership.status} readError={ownership.error} onRetry={() => readOwnership()} onChanged={() => readOwnership(true)} />,
           auth?.authenticated ? (
             <div key="collectives" className="srow">
               <span className="srow-text-col">

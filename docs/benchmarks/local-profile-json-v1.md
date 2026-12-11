@@ -1,8 +1,10 @@
-# Local Push Profile JSON v1
+# Local Profile JSON v1
 
-Peasant push profiling writes a local diagnostic JSON document. It is versioned
-for repeatable tests and local evidence. It is not a schema-module wire
-contract.
+Peasant's local profiling (`village push` and `village pull`) writes a local
+diagnostic JSON document. It is versioned for repeatable tests and local
+evidence. It is not a schema-module wire contract. One format serves both
+command surfaces; each surface populates the shared shape with its own root
+stage, metadata, and counters (see Surfaces below).
 
 ## Shape
 
@@ -24,6 +26,49 @@ Top-level keys:
 Unavailable optional resource values use `null`. Do not write a misleading zero
 when the measurement was not collected.
 
+## Surfaces
+
+Both command surfaces emit this one format; they differ in root stage, run
+metadata, and where their headline metrics live.
+
+| Surface | Root stage | Producer command | Subject tokens |
+| --- | --- | --- | --- |
+| `village push` | `push.run` | `village push` | `session:<sha256(session id)>` |
+| `village pull` | `pull.run` | `village pull` | `transcript:<sha256(transcript id)>` |
+
+Subject tokens are stable SHA-256 hashes of the surface's identifier, never raw
+session or transcript identifiers. The hash preserves stable grouping (per
+session, per transcript) without exposing which local sessions or transcripts a
+shared profile touched.
+
+### Per-surface fields
+
+- `push.run` populates the full run metadata: `runId`, timestamps, duration,
+  `profiledSubject: "push"`, `selectionMode`, `sessionCount`, and
+  `concurrencyLimit`.
+- `pull.run` populates `runId`, timestamps, duration,
+  `profiledSubject: "pull"`, and `selectionMode` (one coarse label of the
+  selection: `transcript`, `collectives`, `collectives+user`, or `user` — never
+  the references themselves). Pull runs are sequential, so it does not populate
+  `sessionCount` or `concurrencyLimit`; those keys are omitted, not zero.
+- `resources` is push-shaped: `dbReads`, `httpRequests` (push and pull transport
+  counters both feed it; a run records only one surface's set), `httpRetries`,
+  `payloadBytes`, `responseBytes` (either surface's transport counter), and
+  `concurrencyHighWater`. `allocBytes` is always `null` in this version.
+- Pull's headline durability and transfer metrics are NOT first-class
+  `resources` fields in this version. They live in `counters`:
+  `pull.fsyncs` (install-path durability barriers, counted-as-attempted on
+  Windows where directory syncs are no-ops), `pull.blob.hashes` and
+  `pull.blob.hash.bytes` (complete blob read+hash passes over transcript
+  content and the bytes they consumed), `pull.http.requests` /
+  `pull.http.responses` / `pull.response.bytes` (the pull transport boundary),
+  and the typed outcomes `pull.transcripts.listed` / `pulled` / `up_to_date` /
+  `failed`. A first-class `resources` slot for fsyncs and hash passes is a
+  future formatVersion 2 change, not this version.
+- `redaction` is push-only in this version: pull mounts no text redactor, so a
+  pull profile reports zeroed redaction metrics. Treat them as unmeasured, not
+  as evidence of no findings.
+
 ## Stage Summary Rules
 
 Each stage summary includes:
@@ -42,10 +87,11 @@ Each stage summary includes:
 Tests should compare these values with an injected clock or fixed fixture data.
 They must not require a hard wall-clock threshold.
 
-`topBottlenecks` excludes `push.run` and ranks up to five child stages by
-descending inclusive `totalMs`, breaking ties by stage identifier. `shareOfRun`
-is that total divided by the duration of the single root `push.run` span (a run
-span with no parent), never by the sum of stage totals. If there is no unique
+`topBottlenecks` excludes the whole-run wrapper (`push.run` / `pull.run`) and
+ranks up to five child stages by descending inclusive `totalMs`, breaking ties
+by stage identifier. `shareOfRun` is that total divided by the duration of the
+single root run span of the surface (`push.run` or `pull.run` — a run span with
+no parent), never by the sum of stage totals. If there is no unique
 root, the reducer uses `run.durationMs`, derived from run timestamps when needed.
 Concurrent samples can produce a share greater than `1`: this means aggregate
 inclusive stage time exceeds elapsed run time, not that the measurement is
@@ -88,6 +134,35 @@ child has a real zero share.
   existing builders. Coarse redaction spans isolate metadata and entry redaction;
   decorator metrics describe combined application calls separately. Inclusive
   parent and child durations must not be added as independent elapsed work.
+
+## Pull Measurement Boundaries
+
+- The CLI owns one `pull.run` span across the negotiation, listing, skip-gate,
+  and per-transcript work. The bulk driver's stages (`pull.negotiate`,
+  `pull.list`, `pull.skip-gate`) and each `pull.transcript` container hang under
+  it; the pipeline's stages hang under the transcript container.
+- Transcript subjects are stable SHA-256 tokens (`transcript:<sha256(id)>`), not
+  raw transcript identifiers, for the same reason push hashes session ids.
+- `pull.http.requests` counts calls at the HTTP `RoundTripper` boundary for the
+  pull transport, including the negotiate, listing, skip-gate, and content GETs.
+- `pull.fsyncs` counts every durability barrier the install protocol takes:
+  the staged-file flushes, the journal file/rename flushes, the publish-move
+  flushes, and the run-wide ancestor-chain flush (taken once per run, not per
+  transcript). The count is recorded before each barrier executes, so a failed
+  barrier is still counted as attempted work; on Windows, directory syncs are
+  no-ops (no portable directory flush), yet the barrier is still counted — read
+  the counter as "durability points the protocol took, counted-as-attempted on
+  Windows".
+- `pull.blob.hashes` counts complete read+hash passes over transcript content:
+  staged-set digests, published-set digests, prior-set digests, and skip-gate
+  digests. A forced re-pull legitimately pays more passes than a cold install.
+- The outcome counters (`pull.transcripts.pulled` / `up_to_date` / `failed`) are
+  the typed per-transcript results of the run, matching the command's exit
+  tally; `pull.transcripts.listed` counts listings read.
+- The `pull.install` span is INCLUSIVE of its nested `pull.recover` and
+  `pull.db-tx` child spans. Its total overlaps theirs; stage shares must not be
+  added across that boundary, and pull-vs-push comparisons should compare
+  disjoint stages only. The stderr profile summary states the same caveat.
 
 ## Redaction Measurement Boundary
 
@@ -223,7 +298,7 @@ The pattern check does not certify arbitrary prose as safe.
 ## Future Village Stage Names
 
 Peasant reserves this naming shape for later Village-side profiling. These names
-are not emitted by Peasant push profiling until Village adopts the same local
+are not emitted by Peasant's local profiling until Village adopts the same local
 diagnostic shape.
 
 | Reserved stage | Meaning |
@@ -245,6 +320,7 @@ Profile tests should use the shared fixture loader families in
 
 - profile contract cases;
 - village push cases;
+- village pull cases;
 - redaction cases;
 - CLI cases.
 

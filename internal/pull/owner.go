@@ -24,6 +24,13 @@ func publicPersonColumns(person schema.VillagePublicOwner) (id, username string)
 // reader returned before it stores or re-encodes the metadata.
 func readerMeta(meta *schema.PullTranscriptInfo) *schema.PullTranscriptInfo {
 	out := *meta
+	out.AnnotationIdentityRevision = cloneAnnotationIdentityRevision(meta.AnnotationIdentityRevision)
+	if out.AnnotationIdentityRevision != nil && *out.AnnotationIdentityRevision < 0 {
+		// The schema defines a negative revision as invalid; the stored form
+		// of an unknown revision is omission, so a negative listed value is
+		// normalized to absent at this storage boundary.
+		out.AnnotationIdentityRevision = nil
+	}
 	out.Owner = village.PublicOwnerForReader(meta.Owner)
 	if !out.Owner.IsProfile() {
 		// The repository identifies an anonymous owner; the village withholds
@@ -106,16 +113,51 @@ func storedAuthorsChanged(manifest PullManifest, fresh []ManifestAnnotation) boo
 	return false
 }
 
+// cloneAnnotationIdentityRevision returns a copy of a revision pointer's
+// value, or nil for nil, so the copy never aliases the source meta's revision
+// pointer (mutating or retaining one cannot mutate the other).
+func cloneAnnotationIdentityRevision(revision *int64) *int64 {
+	if revision == nil {
+		return nil
+	}
+	value := *revision
+	return &value
+}
+
+// annotationIdentityRevisionCurrent reports whether a stored revision and a
+// listed revision are the same known revision: both present, both
+// nonnegative, and equal. 0 is a legitimate known revision; an absent or
+// negative value on either side is unknown and never matches.
+func annotationIdentityRevisionCurrent(stored, listed *int64) bool {
+	if stored == nil || listed == nil {
+		return false
+	}
+	if *stored < 0 || *listed < 0 {
+		return false
+	}
+	return *stored == *listed
+}
+
 // HeldIdentityCurrent reports whether a stored pull's manifest still shows the
 // listed transcript's people as the village shows them, so a bulk pull may
-// skip it without the pipeline. It is false when the manifest cannot be read,
-// when the listed owner differs from the stored one, or when the manifest
-// names an annotation author, because only a fresh annotation read (which the
-// pipeline makes) can confirm that author is still shown.
+// skip it without the pipeline. It is false when the manifest cannot be read
+// or when the listed owner differs from the stored one. When the manifest
+// names no profile annotation author, an unchanged owner is enough. When it
+// names one, the stored annotation identity revision must be present and
+// equal to the listed revision - both present, both nonnegative - because
+// only a matching revision confirms the stored authors are still shown; an
+// absent revision on either side (an older village, an older manifest)
+// always fails closed to a fresh pipeline pull.
 func HeldIdentityCurrent(manifestBytes []byte, listed schema.PullTranscriptInfo) bool {
 	var manifest PullManifest
 	if json.Unmarshal(manifestBytes, &manifest) != nil {
 		return false
 	}
-	return !storedOwnerChanged(manifest, village.PublicOwnerForReader(listed.Owner)) && !storedHasProfileAuthor(manifest)
+	if storedOwnerChanged(manifest, village.PublicOwnerForReader(listed.Owner)) {
+		return false
+	}
+	if !storedHasProfileAuthor(manifest) {
+		return true
+	}
+	return annotationIdentityRevisionCurrent(manifest.AnnotationIdentityRevision, listed.AnnotationIdentityRevision)
 }

@@ -542,7 +542,7 @@ func runCancelOnce(t *testing.T) (string, *testutil.CollectiveVillage, []schema.
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
 	cmd.SetContext(ctx)
-	runErr := runVillageTranscriptsPullCollectives(cmd, db, client, stub,
+	runErr := runVillageTranscriptsPullCollectives(ctx, cmd, db, client, stub,
 		[]string{pullCollectiveAName}, collectivePullFlags{})
 	return dir, server, ids, stdout.String(), stderr.String(), runErr
 }

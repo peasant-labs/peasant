@@ -2,7 +2,8 @@
 
 This file condenses the profiling practice for this repository. The full pages are in
 `docs/benchmarks/`: `procedure.md` (the repeatable procedures), `harvest-optimizations.md` (the
-INDEX handoff), and `push-profile-json-v1.md` (the push profile shape).
+INDEX handoff), and `local-profile-json-v1.md` (the shared local profile JSON v1
+shape, covering both `village push` and `village pull`).
 
 ## Hard rules
 

@@ -78,22 +78,8 @@ func (l *fileSessionLocker) lock(ctx context.Context, id schema.SessionID, mode 
 	}
 	// The lock file lives at the confined relative path locks/<session>.lock.
 	// os.Root refuses a namespace escape before the file is created.
-	rel := filepath.Join("locks", string(id)+".lock")
-	file, err := osRoot.OpenFile(rel, os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := openSessionLockFile(osRoot, filepath.Join("locks", string(id)+".lock"))
 	_ = osRoot.Close()
-	if err != nil && errors.Is(err, fs.ErrNotExist) {
-		// The lock namespace is created on first use, so no run pays for a
-		// directory it never locks. Create it under confinement and retry the
-		// same confined open once; any other error stays a refusal.
-		if mkRoot, mkErr := os.OpenRoot(l.root); mkErr == nil {
-			_ = mkRoot.MkdirAll("locks", 0o700)
-			_ = mkRoot.Close()
-			if retryRoot, retryErr := os.OpenRoot(l.root); retryErr == nil {
-				file, err = retryRoot.OpenFile(rel, os.O_CREATE|os.O_RDWR, 0o600)
-				_ = retryRoot.Close()
-			}
-		}
-	}
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s session lock in fileSessionLocker: %s; no lock was taken; fix filesystem access and retry", label, sanitizeFSError(err))
 	}
@@ -115,6 +101,54 @@ func (l *fileSessionLocker) lock(ctx context.Context, id schema.SessionID, mode 
 		return nil
 	}
 	return release, nil
+}
+
+// sessionLockOpenAttempts bounds the confined create-or-open of one lock file.
+// An O_CREATE open reports "no such file or directory" for two transient
+// reasons, and each needs one more attempt:
+//
+//   - the lock namespace directory does not exist yet (first use), and
+//   - on macOS, another opener created the same new lock file at the same
+//     moment: an openat with O_CREATE relative to a directory descriptor, as
+//     os.Root issues it, can fail with ENOENT for the opener that lost the
+//     creation instead of opening the file the winner made.
+//
+// Three attempts cover both in sequence, and three is the most seen with 32
+// first-use openers of one session. The bound of eight is deliberate headroom
+// over that; it only stops an open that keeps reporting not-exist from looping
+// forever.
+const sessionLockOpenAttempts = 8
+
+// sessionLockOpenSeam is the nil production hook a test sets to stand in for
+// the confined open on one attempt. A non-nil error replaces that attempt's
+// open result, so a lost creation race can be forced on every platform.
+var sessionLockOpenSeam func(attempt int) error
+
+// openSessionLockFile creates or opens the confined lock file rel under root.
+// The lock namespace is created on first use, so no run pays for a directory
+// it never locks. A not-exist failure creates the namespace under confinement
+// and retries the same confined open; any other error stays a refusal.
+func openSessionLockFile(root *os.Root, rel string) (*os.File, error) {
+	var err error
+	for attempt := range sessionLockOpenAttempts {
+		err = nil
+		if sessionLockOpenSeam != nil {
+			err = sessionLockOpenSeam(attempt)
+		}
+		if err == nil {
+			var file *os.File
+			if file, err = root.OpenFile(rel, os.O_CREATE|os.O_RDWR, 0o600); err == nil {
+				return file, nil
+			}
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		if mkErr := root.MkdirAll(filepath.Dir(rel), 0o700); mkErr != nil {
+			return nil, mkErr
+		}
+	}
+	return nil, err
 }
 
 // acquireFlock retries a non-blocking flock so a cancelled context is honored
