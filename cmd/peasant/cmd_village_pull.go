@@ -47,15 +47,10 @@ func newVillageClientFromCreds(creds *auth.Credentials) *village.VillageClient {
 	return village.NewVillageClient(creds.VillageURL, creds.APIKey, nil)
 }
 
-// villagePullClock is the pull pipeline's clock. It is a package-level variable
-// only so tests can inject a fixed clock (pulled_at timestamps are then
-// deterministic); production always uses the system clock.
-var villagePullClock pull.Clock = pull.SystemClock{}
-
 // villagePullPipeline constructs a pull.Pipeline wired with real dependencies:
 // a *village.VillageClient (the VillageReader, NegotiatePull called once per
 // command inside the pipeline op), the opened *store.Store (PullStore), the
-// clock, the requester credentials mapped to pull.Credentials, and the
+// system clock, the requester credentials mapped to pull.Credentials, and the
 // resolved village-pulls root honoring --data-dir. The caller owns db's lifetime.
 func villagePullPipeline(cmd *cobra.Command, creds *auth.Credentials, db *store.Store, options ...pull.PipelineOption) *pull.Pipeline {
 	client := newVillageClientFromCreds(creds)
@@ -64,7 +59,7 @@ func villagePullPipeline(cmd *cobra.Command, creds *auth.Credentials, db *store.
 		client,
 		pull.NewFileSystem(pullsRoot),
 		db,
-		villagePullClock,
+		pull.SystemClock{},
 		pull.Credentials{UserID: creds.UserID, VillageURL: creds.VillageURL},
 		pullsRoot,
 		options...,

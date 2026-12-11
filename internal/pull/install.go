@@ -106,19 +106,19 @@ func (p *Pipeline) commitPullTx(ctx context.Context, commit store.PullCommit, ac
 // village over loopback): the per-transcript re-flush took 3 of the 20 fsyncs
 // each forced re-pull install paid and 3 of the 18 per cold install, and it
 // repeated a chain that had not changed since the first transcript's flush.
+//
+// The lock is held across the flush itself, so transcripts pulled in parallel
+// wait for the first flush instead of each flushing the same chain.
 func (p *Pipeline) syncInstallAncestors(ctx context.Context, path string) error {
 	p.installMu.Lock()
-	synced := p.ancestorsSynced
-	p.installMu.Unlock()
-	if synced {
+	defer p.installMu.Unlock()
+	if p.ancestorsSynced {
 		return nil
 	}
 	if err := p.syncInstallAncestorsChain(ctx, path); err != nil {
 		return err
 	}
-	p.installMu.Lock()
 	p.ancestorsSynced = true
-	p.installMu.Unlock()
 	return nil
 }
 

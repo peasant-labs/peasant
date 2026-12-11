@@ -30,16 +30,18 @@ func safeSubjectID(id schema.TranscriptID) string {
 	return fmt.Sprintf("transcript:%x", sha256.Sum256([]byte(id.String())))
 }
 
-// TranscriptSpan opens the per-transcript container span and returns the span
-// together with a context whose parent is that span, so every stage span opened
-// below groups under one transcript. With recording off the context is returned
-// unchanged. The transcript id is carried only as the hashed safe subject.
+// TranscriptSpan opens the per-transcript container span as a child of the
+// context's current parent (the command's pull.run span when profiling) and
+// returns the span together with a context whose parent is that span, so every
+// stage span opened below groups under one transcript. With recording off the
+// context is returned unchanged. The transcript id is carried only as the
+// hashed safe subject.
 func TranscriptSpan(ctx context.Context, id schema.TranscriptID) (perf.Span, context.Context) {
 	rec := perf.RecorderFromContext(ctx)
 	if !rec.Enabled() {
 		return perf.Nop{}.StartSpan(perf.StagePullTranscript, nil), ctx
 	}
-	span := rec.StartSpan(perf.StagePullTranscript, perf.Attributes{
+	span := rec.StartChildSpan(perf.StagePullTranscript, perf.ParentSpanFromContext(ctx), perf.Attributes{
 		perf.AttrSafeSubjectID: safeSubjectID(id),
 	})
 	return span, perf.ContextWithParentSpan(ctx, span.ID())

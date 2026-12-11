@@ -133,12 +133,6 @@ func TestVillagePullCmd_ProfileDocument(t *testing.T) {
 	outputPath := filepath.Join(dir, "profile.json")
 	tracePath := filepath.Join(dir, "trace.jsonl")
 
-	// Inject the pipeline clock so pulled_at timestamps are deterministic;
-	// production uses the system clock (see villagePullClock).
-	previous := villagePullClock
-	villagePullClock = testutil.NewFixedClock()
-	defer func() { villagePullClock = previous }()
-
 	_, stderr, err := runVillageSeparated(t, dir, "transcripts", "pull", id.String(),
 		"--profile-output", outputPath, "--profile-trace", tracePath)
 	assertNoProfileTemps(t, dir)
@@ -162,11 +156,13 @@ func TestVillagePullCmd_ProfileDocument(t *testing.T) {
 
 	// Exactly one CLI-owned pull.run root span brackets the measured stages.
 	runCount := 0
+	runSpanID := ""
 	for _, span := range doc.Spans {
 		if span.Stage != perf.StagePullRun {
 			continue
 		}
 		runCount++
+		runSpanID = span.SpanID
 		if span.ParentSpanID != "" {
 			t.Errorf("pull.run span has a parent %q", span.ParentSpanID)
 		}
@@ -184,6 +180,11 @@ func TestVillagePullCmd_ProfileDocument(t *testing.T) {
 		foundSubject = true
 		if !subjectTokenRE.MatchString(span.SafeSubjectID) {
 			t.Errorf("transcript subject %q is not a hashed token", span.SafeSubjectID)
+		}
+		// The transcript container hangs under the run span, as the profile
+		// contract's pull measurement boundaries state.
+		if span.ParentSpanID != runSpanID {
+			t.Errorf("pull.transcript parent = %q, want the pull.run span %q", span.ParentSpanID, runSpanID)
 		}
 	}
 	if !foundSubject {
