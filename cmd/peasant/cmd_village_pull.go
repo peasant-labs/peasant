@@ -53,7 +53,21 @@ func newVillageClientFromCreds(creds *auth.Credentials) *village.VillageClient {
 // system clock, the requester credentials mapped to pull.Credentials, and the
 // resolved village-pulls root honoring --data-dir. The caller owns db's lifetime.
 func villagePullPipeline(cmd *cobra.Command, creds *auth.Credentials, db *store.Store, options ...pull.PipelineOption) *pull.Pipeline {
-	client := newVillageClientFromCreds(creds)
+	return villagePullPipelineWith(cmd, creds, db, newVillageClientFromCreds(creds), options...)
+}
+
+// newBulkPullVillageClient builds the one client a bulk pull shares between its
+// listing driver and its pipeline. Its connection pool is sized to the resolved
+// --concurrency (never below the default pool), so every worker's content read
+// has a connection to use instead of queueing behind a fixed pool.
+func newBulkPullVillageClient(creds *auth.Credentials, concurrency int) *village.VillageClient {
+	return village.NewVillageClient(creds.VillageURL, creds.APIKey,
+		village.NewPooledHTTPClient(creds.VillageURL, max(village.DefaultPoolSize, concurrency)))
+}
+
+// villagePullPipelineWith is villagePullPipeline over a caller-built client, so
+// a bulk pull's driver and pipeline share one connection pool.
+func villagePullPipelineWith(cmd *cobra.Command, creds *auth.Credentials, db *store.Store, client *village.VillageClient, options ...pull.PipelineOption) *pull.Pipeline {
 	pullsRoot := string(defaults.ResolveVillagePullsDirPathWith(dataDirOverride(cmd)))
 	return pull.NewPipeline(
 		client,
@@ -93,6 +107,7 @@ func buildVillageTranscriptsPullCommand() *cobra.Command {
 		quiet          bool
 		collectiveRefs []string
 		user           string
+		concurrency    int
 		timing         bool
 		profileOutput  string
 		profileTrace   string
@@ -101,7 +116,7 @@ func buildVillageTranscriptsPullCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pull [<uuid|url>] [--collective <ref>]...",
 		Short: "Pull one transcript, or a collective's transcripts, from peasant online (login required)",
-		Long: `Pull one transcript (and the annotations authored on it), or every transcript an
+		Long: fmt.Sprintf(`Pull one transcript (and the annotations authored on it), or every transcript an
 accessible collective holds, from peasant online into the local
 village-pulls/ namespace and the pulled-transcripts index. Pulled data is foreign
 and one-way: it never enters ingest, analytics, or your annotate-push candidate
@@ -118,6 +133,15 @@ transcripts one peasant online account contributed: combine it with --collective
 single collective, or pass it alone to span every collective the caller can pull
 from.
 
+A bulk pull reads its transcripts with bounded parallelism: --concurrency (1 to
+%d, default %d) bounds how many content reads are in flight at once, and 1 reads
+serially in listed order. Above 1, per-transcript human lines print as each read
+finishes while the closing summary and --json keep listed order. The connection
+pool grows with --concurrency, so the reads it allows never queue behind the
+pool. The schedule never changes the outcome — the same transcripts land, with
+the same counts and exit code — it only overlaps the reads. A failure in one
+transcript never stops the others.
+
 An explicit live collective selection is recorded as a local tracking preference
 after all references resolve and its required listing succeeds, even when empty.
 It does not join, publish, or grant access. Bare --user keeps existing membership
@@ -129,7 +153,7 @@ is refreshed separately, including when the content is already current. A
 metadata failure warns on stderr without changing successful content's exit code;
 --json retains the content envelope and adds associationMetadata with its true
 observation state and date. Content authorization and negotiation still must
-succeed. Dry runs do not refresh metadata.`,
+succeed. Dry runs do not refresh metadata.`, pull.MaxPullConcurrency, pull.DefaultPullConcurrency),
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Past argument validation, every failure here is a RUNTIME error
@@ -143,6 +167,17 @@ succeed. Dry runs do not refresh metadata.`,
 			level, levelErr := resolveOutputLevel(quiet, verbose)
 			if levelErr != nil {
 				return levelErr
+			}
+
+			// Validate --concurrency at the boundary, before credentials or
+			// the database are touched: an explicit value outside the
+			// allowed range is refused with the range named, never clamped
+			// or silently ignored. It bounds only the bulk (collective)
+			// schedule; a single-transcript pull reads one transcript
+			// either way.
+			resolvedConcurrency, err := pull.ResolvePullConcurrency(cmd.Flags().Changed("concurrency"), concurrency)
+			if err != nil {
+				return err
 			}
 
 			// Exactly one selection: a transcript reference, or the collective/collaborator
@@ -246,10 +281,13 @@ succeed. Dry runs do not refresh metadata.`,
 
 			runErr := func() error {
 				if len(collectiveRefs) > 0 || user != "" {
-					return runVillageTranscriptsPullCollectives(runCtx, cmd, db, newVillageClientFromCreds(creds),
-						villagePullPipeline(cmd, creds, db, options...),
+					// One client, its pool sized to the concurrency, serves both
+					// the listing driver and every worker's content read.
+					client := newBulkPullVillageClient(creds, resolvedConcurrency)
+					return runVillageTranscriptsPullCollectives(runCtx, cmd, db, client,
+						villagePullPipelineWith(cmd, creds, db, client, options...),
 						collectiveRefs,
-						collectivePullFlags{Force: force, DryRun: dryRun, JSON: jsonOutput, Level: level, User: user, Original: &original, Observations: observations})
+						collectivePullFlags{Force: force, DryRun: dryRun, JSON: jsonOutput, Level: level, User: user, Concurrency: resolvedConcurrency, Original: &original, Observations: observations})
 				}
 
 				pipeline := villagePullPipeline(cmd, creds, db, options...)
@@ -320,11 +358,12 @@ succeed. Dry runs do not refresh metadata.`,
 					}
 				}
 				writePullProfile(cmd.ErrOrStderr(), timingCollector, profileOutput, writtenTrace, perf.ProfileRun{
-					RunID:           fmt.Sprintf("pull-%s-%d", profileStart.Format("20060102T150405"), os.Getpid()),
-					StartedAt:       profileStart,
-					EndedAt:         profileEnd,
-					ProfiledSubject: "pull",
-					SelectionMode:   pullSelectionMode(len(args) == 1, collectiveRefs, user),
+					RunID:            fmt.Sprintf("pull-%s-%d", profileStart.Format("20060102T150405"), os.Getpid()),
+					StartedAt:        profileStart,
+					EndedAt:          profileEnd,
+					ProfiledSubject:  "pull",
+					SelectionMode:    pullSelectionMode(len(args) == 1, collectiveRefs, user),
+					ConcurrencyLimit: bulkPullConcurrencyLimit(collectiveRefs, user, resolvedConcurrency),
 				}, level != outputQuiet)
 			}
 
@@ -341,11 +380,23 @@ succeed. Dry runs do not refresh metadata.`,
 		"Pull every transcript a collective holds (a name, its UUID, or its /groups/<uuid> page URL). Repeatable; several values pull the union, each transcript once")
 	cmd.Flags().StringVar(&user, "user", "",
 		"Keep only the transcripts contributed by this peasant online account. Combine with --collective for one collective; alone, it spans every collective you can pull from")
+	cmd.Flags().IntVar(&concurrency, "concurrency", pull.DefaultPullConcurrency,
+		fmt.Sprintf("Bound how many transcript content reads a bulk pull (--collective/--user) runs in parallel (1 to %d); 1 reads serially in listed order", pull.MaxPullConcurrency))
 	cmd.Flags().BoolVar(&timing, "timing", false, "Measure and report per-stage pull timing (negotiation, listing, skip-gate, per-transcript stages) to stderr, plus a per-run JSONL log under the state dir. Off by default.")
 	cmd.Flags().StringVar(&profileOutput, "profile-output", "", "Write a local JSON v1 pull profile to this file (local diagnostic only, mode 0600). Parent directory must exist. Enables profiling; prints path and bottleneck hints to stderr unless --quiet. Works with --json and --timing.")
 	cmd.Flags().StringVar(&profileTrace, "profile-trace", "", "Write an optional JSONL trace of profile events to this file (mode 0600). Requires --profile-output and a distinct regular-file destination with an existing parent. JSON records an opaque trace reference, not the path; the actual path is printed to stderr unless --quiet.")
 
 	return cmd
+}
+
+// bulkPullConcurrencyLimit is the profile's concurrencyLimit: the resolved
+// --concurrency for a bulk pull, and zero (omitted) for a single-transcript
+// pull, which reads one transcript whatever the flag says.
+func bulkPullConcurrencyLimit(collectiveRefs []string, user string, concurrency int) int {
+	if len(collectiveRefs) == 0 && user == "" {
+		return 0
+	}
+	return concurrency
 }
 
 // pullSelectionMode names the pull selection for the profile document. It is a

@@ -1,0 +1,41 @@
+# Cases behind TestResolvePullConcurrencyFixtures. Each case names the flag
+# state (explicit or unset) and its value; want is the resolved parallelism
+# for accepted cases, and wantErrorContains names the refusal for rejected
+# ones. Guarded by requiredNames, never by a count.
+requiredNames:
+  - unset flag resolves to the default
+  - one is the serial schedule
+  - the default value is accepted when explicit
+  - the maximum is accepted
+  - zero is refused naming the range
+  - a negative value is refused naming the range
+  - above the maximum is refused naming the range
+cases:
+  - name: unset flag resolves to the default
+    explicit: false
+    value: 0
+    want: 4
+  - name: one is the serial schedule
+    explicit: true
+    value: 1
+    want: 1
+  - name: the default value is accepted when explicit
+    explicit: true
+    value: 4
+    want: 4
+  - name: the maximum is accepted
+    explicit: true
+    value: 8
+    want: 8
+  - name: zero is refused naming the range
+    explicit: true
+    value: 0
+    wantErrorContains: "between 1 and 8"
+  - name: a negative value is refused naming the range
+    explicit: true
+    value: -3
+    wantErrorContains: "between 1 and 8"
+  - name: above the maximum is refused naming the range
+    explicit: true
+    value: 9
+    wantErrorContains: "between 1 and 8"

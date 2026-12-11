@@ -49,8 +49,10 @@ shared profile touched.
 - `pull.run` populates `runId`, timestamps, duration,
   `profiledSubject: "pull"`, and `selectionMode` (one coarse label of the
   selection: `transcript`, `collectives`, `collectives+user`, or `user` — never
-  the references themselves). Pull runs are sequential, so it does not populate
-  `sessionCount` or `concurrencyLimit`; those keys are omitted, not zero.
+  the references themselves). A bulk pull (`--collective` / `--user`) records
+  its resolved `--concurrency` as `concurrencyLimit`; a single-transcript pull
+  reads one transcript and omits it. Pull never populates `sessionCount`.
+  Omitted keys are absent, not zero.
 - `resources` is push-shaped: `dbReads`, `httpRequests` (push and pull transport
   counters both feed it; a run records only one surface's set), `httpRetries`,
   `payloadBytes`, `responseBytes` (either surface's transport counter), and
