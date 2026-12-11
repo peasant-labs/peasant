@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -32,7 +33,11 @@ type annotationIdentityGateFixture struct {
 	StoredRevision      *int64              `yaml:"storedRevision"`
 	ListedOwner         publicPersonFixture `yaml:"listedOwner"`
 	ListedRevision      *int64              `yaml:"listedRevision"`
-	WantCurrent         bool                `yaml:"wantCurrent"`
+	// StoredConfirmedAgo is how long before the gate's clock the stored
+	// authors were last read (a Go duration; negative is in the future).
+	// Omitted means the manifest records no confirmation.
+	StoredConfirmedAgo string `yaml:"storedConfirmedAgo"`
+	WantCurrent        bool   `yaml:"wantCurrent"`
 }
 
 type annotationIdentityPullFixture struct {
@@ -46,6 +51,30 @@ type annotationIdentityPullFixture struct {
 	WantDownloads       int                   `yaml:"wantDownloads"`
 	WantAnnotationCalls int                   `yaml:"wantAnnotationCalls"`
 	WantStoredRevision  *int64                `yaml:"wantStoredRevision"`
+	// Elapsed is the clock time between the previous pull and this one (a Go
+	// duration; omitted means none).
+	Elapsed string `yaml:"elapsed"`
+	// WantConfirmedAt, when set, is the stored confirmation time after this
+	// pull, as a duration after the previous pull's clock value.
+	WantConfirmedAt string `yaml:"wantConfirmedAt"`
+	// RepeatAnnotationCalls, when set, runs this pull once more at the same
+	// clock value and pins the annotation fetches across all pulls: equal to
+	// wantAnnotationCalls means the repeat converged without a re-read.
+	RepeatAnnotationCalls *int `yaml:"repeatAnnotationCalls"`
+}
+
+// steppedClock is a pipeline clock the test moves between pulls.
+type steppedClock struct{ millis int64 }
+
+func (c *steppedClock) NowUnixMilli() int64 { return c.millis }
+
+func fixtureDuration(t *testing.T, value string) time.Duration {
+	t.Helper()
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		t.Fatalf("fixture duration %q: %v", value, err)
+	}
+	return d
 }
 
 func loadAnnotationIdentityRevisionFixtures(t *testing.T) annotationIdentityRevisionFixtures {
@@ -73,8 +102,11 @@ func loadAnnotationIdentityRevisionFixtures(t *testing.T) annotationIdentityRevi
 
 // TestHeldIdentityCurrent_RevisionFixtures pins the skip gate: a stored
 // profile author is current only under a matching, present, nonnegative
-// revision on both sides; everything else fails closed to a pipeline pull.
+// revision on both sides and a confirmation younger than the maximum age;
+// everything else fails closed to a pipeline pull. The gate's clock is
+// testutil.TestPulledAtMillis.
 func TestHeldIdentityCurrent_RevisionFixtures(t *testing.T) {
+	now := testutil.TestPulledAtMillis
 	for _, c := range loadAnnotationIdentityRevisionFixtures(t).Gate {
 		t.Run(c.Name, func(t *testing.T) {
 			manifestBytes := []byte(c.ManifestRaw)
@@ -83,6 +115,9 @@ func TestHeldIdentityCurrent_RevisionFixtures(t *testing.T) {
 					OwnerUserID:                c.StoredOwner.ID,
 					OwnerUsername:              c.StoredOwner.Username,
 					AnnotationIdentityRevision: c.StoredRevision,
+				}
+				if c.StoredConfirmedAgo != "" {
+					manifest.AnnotationsConfirmedAt = now - fixtureDuration(t, c.StoredConfirmedAgo).Milliseconds()
 				}
 				if c.StoredProfileAuthor {
 					manifest.Annotations = []pull.ManifestAnnotation{{
@@ -101,7 +136,7 @@ func TestHeldIdentityCurrent_RevisionFixtures(t *testing.T) {
 				Owner:                      c.ListedOwner.person(),
 				AnnotationIdentityRevision: c.ListedRevision,
 			}
-			if got := pull.HeldIdentityCurrent(manifestBytes, listed); got != c.WantCurrent {
+			if got := pull.HeldIdentityCurrent(manifestBytes, listed, now); got != c.WantCurrent {
 				t.Errorf("HeldIdentityCurrent = %v, want %v", got, c.WantCurrent)
 			}
 		})
@@ -109,15 +144,17 @@ func TestHeldIdentityCurrent_RevisionFixtures(t *testing.T) {
 }
 
 // TestPullTranscript_AnnotationIdentityRevisionFixtures drives the production
-// pipeline twice per case: the revision recorded by the first pull governs
-// whether the second pull must re-read annotations to confirm their authors.
+// pipeline twice per case: the revision and confirmation time recorded by the
+// first pull govern whether the second pull must re-read annotations to
+// confirm their authors, and a confirming re-read advances them.
 func TestPullTranscript_AnnotationIdentityRevisionFixtures(t *testing.T) {
 	for _, c := range loadAnnotationIdentityRevisionFixtures(t).Pull {
 		t.Run(c.Name, func(t *testing.T) {
 			fs := testutil.NewMemFS()
 			st := &testutil.StubPullStore{}
 			reader := happyReader()
-			p := newPipeline(reader, fs, st, testutil.NewFixedClock(), testCreds(), testPullsRoot)
+			clock := &steppedClock{millis: testutil.TestPulledAtMillis}
+			p := newPipeline(reader, fs, st, clock, testCreds(), testPullsRoot)
 
 			metaFor := func(revision *int64) *schema.PullTranscriptInfo {
 				meta := *happyMeta()
@@ -132,6 +169,9 @@ func TestPullTranscript_AnnotationIdentityRevisionFixtures(t *testing.T) {
 				if _, err := p.PullTranscript(context.Background(), newRef(t), pull.PullOptions{}); err != nil {
 					t.Fatalf("previous pull: %v", err)
 				}
+			}
+			if c.Elapsed != "" {
+				clock.millis += fixtureDuration(t, c.Elapsed).Milliseconds()
 			}
 			reader.Meta = metaFor(c.Revision)
 			reader.Annotations = authoredAnnotations(c.Authors)
@@ -170,6 +210,20 @@ func TestPullTranscript_AnnotationIdentityRevisionFixtures(t *testing.T) {
 				t.Errorf("stored revision = absent, want %d", *c.WantStoredRevision)
 			case *manifest.AnnotationIdentityRevision != *c.WantStoredRevision:
 				t.Errorf("stored revision = %d, want %d", *manifest.AnnotationIdentityRevision, *c.WantStoredRevision)
+			}
+			if c.WantConfirmedAt != "" {
+				want := testutil.TestPulledAtMillis + fixtureDuration(t, c.WantConfirmedAt).Milliseconds()
+				if manifest.AnnotationsConfirmedAt != want {
+					t.Errorf("stored confirmation = %d, want %d", manifest.AnnotationsConfirmedAt, want)
+				}
+			}
+			if c.RepeatAnnotationCalls != nil {
+				if _, err := p.PullTranscript(context.Background(), newRef(t), pull.PullOptions{}); err != nil {
+					t.Fatalf("repeat pull: %v", err)
+				}
+				if reader.AnnotationsCalls != *c.RepeatAnnotationCalls {
+					t.Errorf("annotation fetches after the repeat = %d, want %d", reader.AnnotationsCalls, *c.RepeatAnnotationCalls)
+				}
 			}
 		})
 	}

@@ -83,6 +83,17 @@ const PushTranscriptDocumentCapBytes int = SessionDetailDocumentCapBytes
 // could have published, and the pull refuses it instead of buffering it.
 const PullServedBlobCapBytes int = PushTranscriptDocumentCapBytes
 
+// PullAnnotationIdentityConfirmationMaxAge bounds how long a matching
+// annotation identity revision may stand in for a fresh annotation read when a
+// pulled copy names a profile annotation author. The village's revision does
+// not move when a viewer gains or loses sight of a profile through a
+// collective (peasant-labs/village#472), so after this age a pull re-reads the
+// annotations even under a matching revision and drops any author the village
+// no longer shows this viewer. It bounds how long a copy can keep a profile
+// its viewer could once see, at one annotation read per such transcript per
+// period.
+const PullAnnotationIdentityConfirmationMaxAge = 24 * time.Hour
+
 // PushMetadataDocumentCapBytes mirrors schema's authoritative publish metadata
 // raw-document policy across mapping, redaction output and preflight input.
 // Like the transcript publication scan, it aliases the contract document cap

@@ -36,6 +36,11 @@ requiredNames:
   - metadata-publication-directory-sync-fails
   - metadata-moved-stage-directory-sync-fails
   - replacement-new-annotation-index-recovery
+  - advance-metadata-before-atomic-replace
+  - advance-manifest-before-publish
+  - advance-manifest-after-publish
+  - advance-staged-manifest-sync-fails
+  - advance-index-fails
 replacementAnnotations:
   - hash: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
     id: replacement-annotation
@@ -147,3 +152,22 @@ cases:
   - {name: metadata-publication-directory-sync-fails, mode: hash, operation: sync, target: publicationDirectory, recoveryOnly: true}
   - {name: metadata-moved-stage-directory-sync-fails, mode: hash, operation: sync, target: metadataMovedStage, recoveryOnly: true}
   - {name: replacement-new-annotation-index-recovery, operation: index, target: index, recoveryOnly: true}
+  # mode advance: a metadata-only update that also stages an advanced manifest
+  # (a confirming annotation re-read under a newly listed identity revision).
+  # The metadata is published first, then the manifest; recovery publishes
+  # whichever is still staged.
+  - name: advance-metadata-before-atomic-replace
+    mode: advance
+    operation: rename
+    target: metadataPublish
+  - name: advance-manifest-before-publish
+    mode: advance
+    operation: rename
+    target: manifestPublish
+  - name: advance-manifest-after-publish
+    mode: advance
+    operation: rename
+    target: manifestPublish
+    after: true
+  - {name: advance-staged-manifest-sync-fails, mode: advance, operation: sync, target: stagedManifest}
+  - {name: advance-index-fails, mode: advance, operation: index, target: index}

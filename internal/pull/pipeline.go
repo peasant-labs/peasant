@@ -335,25 +335,40 @@ func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts P
 	//     author re-reads its annotations here; the read is reused below. A
 	//     stored annotation identity revision equal to the listed one already
 	//     confirms the authors are still shown as stored, so no re-read is
-	//     needed; an absent revision on either side never confirms it.
+	//     needed, but only while the read that last confirmed them is younger
+	//     than defaults.PullAnnotationIdentityConfirmationMaxAge; an absent
+	//     revision on either side, or an expired confirmation, never confirms.
 	refresh := opts.Force || (hasStored && storedOwnerChanged(storedManifest, meta.Owner))
 	var annotations []schema.PullAnnotation
 	annotationsRead := false
+	var annotationsReadAt int64
+	// confirmedAt is nonzero when this run's re-read confirmed every recorded
+	// author unchanged under a known listed revision: a metadata-only update
+	// then advances the manifest to that revision and read time, so later
+	// pulls skip the re-read again.
+	var confirmedAt int64
 	identityUnconfirmed := storedHasProfileAuthor(storedManifest) &&
-		!annotationIdentityRevisionCurrent(storedManifest.AnnotationIdentityRevision, meta.AnnotationIdentityRevision)
+		!annotationIdentityConfirmed(storedManifest, meta.AnnotationIdentityRevision, p.clock.NowUnixMilli())
 	if !refresh && hasStored && identityUnconfirmed {
+		annotationsReadAt = p.clock.NowUnixMilli()
 		read, status, err := p.readAnnotations(diffCtx, ref.ID, meta.Owner)
 		if err != nil {
 			diffSpan.End(perf.OutcomeFailed, nil)
 			return &PullResult{Ref: ref, Status: status, VillageHost: host}, err
 		}
 		annotations, annotationsRead = read, true
-		refresh = storedAuthorsChanged(storedManifest, manifestAnnotations(annotations))
+		fresh := manifestAnnotations(annotations)
+		refresh = storedAuthorsChanged(storedManifest, fresh)
+		if !refresh &&
+			annotationIdentityRevisionKnown(meta.AnnotationIdentityRevision) &&
+			annotationsConfirmUnchanged(storedManifest.Annotations, fresh) {
+			confirmedAt = annotationsReadAt
+		}
 	}
 	if !refresh &&
 		storedHash != "" && meta.ContentHash != "" &&
 		storedHash == meta.ContentHash {
-		if err := p.updateMetadata(diffCtx, host, ref.ID, meta, opts.DryRun); err != nil {
+		if err := p.updateMetadata(diffCtx, host, ref.ID, meta, opts.DryRun, confirmedAt); err != nil {
 			diffSpan.End(perf.OutcomeFailed, nil)
 			return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host, PullDir: pullDir}, err
 		}
@@ -413,7 +428,7 @@ func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts P
 				if !hasStored {
 					return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host}, fmt.Errorf("peasant village pull: content endpoint returned 304 without a validated local file set; no content success can be reported; retry with --force")
 				}
-				if err := p.updateMetadata(downloadCtx, host, ref.ID, meta, false); err != nil {
+				if err := p.updateMetadata(downloadCtx, host, ref.ID, meta, false, confirmedAt); err != nil {
 					return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host, PullDir: pullDir}, err
 				}
 				// 304: retain blob/provenance; changed metadata was projected above.
@@ -461,7 +476,7 @@ func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts P
 		// with the same recomputed hash, this is still up-to-date — avoid a needless
 		// rewrite. Only applies when not forcing.
 		if !refresh && storedHash != "" && servedHash == storedHash {
-			if err := p.updateMetadata(downloadCtx, host, ref.ID, meta, false); err != nil {
+			if err := p.updateMetadata(downloadCtx, host, ref.ID, meta, false, confirmedAt); err != nil {
 				return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host, PullDir: pullDir}, err
 			}
 			return &PullResult{
@@ -481,6 +496,7 @@ func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts P
 
 	// --- FETCH-ANNOTATIONS (to memory; reused when the DIFF already read them) ---
 	if !annotationsRead {
+		annotationsReadAt = p.clock.NowUnixMilli()
 		read, status, err := p.readAnnotations(ctx, ref.ID, meta.Owner)
 		if err != nil {
 			return &PullResult{Ref: ref, Status: status, VillageHost: host}, err
@@ -506,11 +522,12 @@ func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts P
 		PullEnvelopeVersion:        envelope,
 		PulledAt:                   now,
 		AnnotationIdentityRevision: cloneAnnotationIdentityRevision(meta.AnnotationIdentityRevision),
+		AnnotationsConfirmedAt:     annotationsReadAt,
 		Annotations:                manifestAnnotations(annotations),
 	}
 
 	commit := p.buildCommit(host, pullDir, servedHash, now, meta, annotations)
-	if err := p.installContent(ctx, host, ref.ID, blob, meta, manifest, commit, opts.Force, false); err != nil {
+	if err := p.installContent(ctx, host, ref.ID, blob, meta, manifest, commit, opts.Force, false, false); err != nil {
 		return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host, PullDir: pullDir}, err
 	}
 
@@ -603,7 +620,13 @@ func validatePulledAnnotations(annotations []schema.PullAnnotation) error {
 // cannot be decoded (treated as "no prior pull" — the DIFF then falls through to
 // a download).
 func (p *Pipeline) storedManifest(pullDir string) (PullManifest, bool) {
-	data, err := p.fs.ReadFile(filepath.Join(pullDir, ManifestFilename))
+	return p.manifestAt(filepath.Join(pullDir, ManifestFilename))
+}
+
+// manifestAt reads and decodes the pull manifest at path (a published or a
+// staged copy); false when it is missing or does not decode.
+func (p *Pipeline) manifestAt(path string) (PullManifest, bool) {
+	data, err := p.fs.ReadFile(path)
 	if err != nil {
 		return PullManifest{}, false
 	}

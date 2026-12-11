@@ -85,14 +85,23 @@ type PullManifest struct {
 	PulledAt int64 `json:"pulledAt"`
 
 	// AnnotationIdentityRevision is the server-held per-transcript
-	// annotation-author identity revision the village listed at pull time.
-	// Nil means never recorded (an older village or an older CLI wrote this
-	// manifest); 0 is a legitimate revision value. Only equality comparison
-	// against the listed revision is meaningful. The manifest value is
-	// authoritative for the skip gate: the metadata.json snapshot may carry
-	// a newer listed revision after a metadata-only update, which does not
-	// advance this field (only a full pull rewrites the manifest).
+	// annotation-author identity revision the village listed when the
+	// annotations recorded below were last read. Nil means never recorded (an
+	// older village or an older CLI wrote this manifest); 0 is a legitimate
+	// revision value. Only equality comparison against the listed revision is
+	// meaningful. The manifest value is authoritative for the skip gate: a
+	// full pull writes it, and a metadata-only update advances it only after a
+	// fresh annotation read confirmed every recorded author unchanged; the
+	// metadata.json snapshot may otherwise carry a newer listed revision.
 	AnnotationIdentityRevision *int64 `json:"annotationIdentityRevision,omitempty"`
+
+	// AnnotationsConfirmedAt is the unix-millis clock value taken just before
+	// the annotation read that last wrote or confirmed the recorded authors.
+	// A matching revision stands in for a fresh read only while this is
+	// younger than defaults.PullAnnotationIdentityConfirmationMaxAge. Zero
+	// means never recorded (an older CLI wrote this manifest), which confirms
+	// nothing.
+	AnnotationsConfirmedAt int64 `json:"annotationsConfirmedAt,omitempty"`
 
 	// Annotations records the provenance of each annotation committed with the
 	// transcript: its content-hash (the dedup key) and authoring village account.

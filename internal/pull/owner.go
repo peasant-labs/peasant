@@ -3,6 +3,7 @@ package pull
 import (
 	"encoding/json"
 
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/village"
 	"github.com/peasant-labs/schema"
 )
@@ -129,13 +130,57 @@ func cloneAnnotationIdentityRevision(revision *int64) *int64 {
 // nonnegative, and equal. 0 is a legitimate known revision; an absent or
 // negative value on either side is unknown and never matches.
 func annotationIdentityRevisionCurrent(stored, listed *int64) bool {
-	if stored == nil || listed == nil {
-		return false
-	}
-	if *stored < 0 || *listed < 0 {
+	if !annotationIdentityRevisionKnown(stored) || !annotationIdentityRevisionKnown(listed) {
 		return false
 	}
 	return *stored == *listed
+}
+
+// annotationIdentityRevisionKnown reports whether a revision is a known value:
+// present and nonnegative. An absent or negative revision is unknown.
+func annotationIdentityRevisionKnown(revision *int64) bool {
+	return revision != nil && *revision >= 0
+}
+
+// annotationIdentityConfirmed reports whether a stored manifest's annotation
+// authors are confirmed for the listed revision at nowMillis without a fresh
+// read: the stored and listed revisions are the same known revision, and the
+// read that last wrote or confirmed the authors is recorded and younger than
+// defaults.PullAnnotationIdentityConfirmationMaxAge. An unrecorded read, an
+// expired one, or one stamped after nowMillis (the clock moved back) confirms
+// nothing, so the caller re-reads.
+func annotationIdentityConfirmed(manifest PullManifest, listedRevision *int64, nowMillis int64) bool {
+	if !annotationIdentityRevisionCurrent(manifest.AnnotationIdentityRevision, listedRevision) {
+		return false
+	}
+	if manifest.AnnotationsConfirmedAt <= 0 {
+		return false
+	}
+	age := nowMillis - manifest.AnnotationsConfirmedAt
+	return age >= 0 && age < defaults.PullAnnotationIdentityConfirmationMaxAge.Milliseconds()
+}
+
+// annotationsConfirmUnchanged reports whether a fresh annotation read shows
+// exactly the stored provenance: the same annotations by content hash, each
+// with the same author, in both directions. Only then may a metadata-only
+// update advance the manifest's revision and confirmation time; an extra or a
+// missing annotation is left to the annotation currency rules and confirms
+// nothing.
+func annotationsConfirmUnchanged(stored, fresh []ManifestAnnotation) bool {
+	if len(stored) != len(fresh) {
+		return false
+	}
+	remaining := make(map[ManifestAnnotation]int, len(stored))
+	for _, a := range stored {
+		remaining[a]++
+	}
+	for _, a := range fresh {
+		if remaining[a] == 0 {
+			return false
+		}
+		remaining[a]--
+	}
+	return true
 }
 
 // HeldIdentityCurrent reports whether a stored pull's manifest still shows the
@@ -143,12 +188,13 @@ func annotationIdentityRevisionCurrent(stored, listed *int64) bool {
 // skip it without the pipeline. It is false when the manifest cannot be read
 // or when the listed owner differs from the stored one. When the manifest
 // names no profile annotation author, an unchanged owner is enough. When it
-// names one, the stored annotation identity revision must be present and
-// equal to the listed revision - both present, both nonnegative - because
-// only a matching revision confirms the stored authors are still shown; an
-// absent revision on either side (an older village, an older manifest)
-// always fails closed to a fresh pipeline pull.
-func HeldIdentityCurrent(manifestBytes []byte, listed schema.PullTranscriptInfo) bool {
+// names one, the stored annotation identity must be confirmed at nowMillis:
+// the stored and listed revisions must both be present, nonnegative and equal,
+// and the read that last wrote or confirmed the authors must be younger than
+// defaults.PullAnnotationIdentityConfirmationMaxAge. Anything else (an absent
+// revision on either side, an older manifest, an expired confirmation) fails
+// closed to a fresh pipeline pull.
+func HeldIdentityCurrent(manifestBytes []byte, listed schema.PullTranscriptInfo, nowMillis int64) bool {
 	var manifest PullManifest
 	if json.Unmarshal(manifestBytes, &manifest) != nil {
 		return false
@@ -159,5 +205,5 @@ func HeldIdentityCurrent(manifestBytes []byte, listed schema.PullTranscriptInfo)
 	if !storedHasProfileAuthor(manifest) {
 		return true
 	}
-	return annotationIdentityRevisionCurrent(manifest.AnnotationIdentityRevision, listed.AnnotationIdentityRevision)
+	return annotationIdentityConfirmed(manifest, listed.AnnotationIdentityRevision, nowMillis)
 }

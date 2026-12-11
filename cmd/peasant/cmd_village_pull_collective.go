@@ -227,7 +227,7 @@ func runVillageTranscriptsPullCollectives(ctx context.Context, cmd *cobra.Comman
 	current := map[schema.TranscriptID]store.PulledTranscriptRow{}
 	if !flags.Force {
 		gateSpan, gateCtx := pull.StageSpan(ctx, perf.StagePullSkipGate)
-		current, err = currentHeldTranscripts(gateCtx, db, client, listed)
+		current, err = currentHeldTranscripts(gateCtx, db, client, listed, pull.SystemClock{}.NowUnixMilli())
 		if err != nil {
 			gateSpan.End(pull.SpanOutcome(err), nil)
 			if ctx.Err() != nil {
@@ -454,8 +454,9 @@ dispatch:
 //
 // An id the village does not answer is treated as NOT current: the response
 // withholds non-pullable ids by omission, so an absent answer must never be read
-// as "current".
-func currentHeldTranscripts(ctx context.Context, db *store.Store, client *village.VillageClient, listed []schema.PullTranscriptInfo) (map[schema.TranscriptID]store.PulledTranscriptRow, error) {
+// as "current". nowMillis is the clock value the held annotation-author
+// confirmations are aged against (pull.HeldIdentityCurrent).
+func currentHeldTranscripts(ctx context.Context, db *store.Store, client *village.VillageClient, listed []schema.PullTranscriptInfo, nowMillis int64) (map[schema.TranscriptID]store.PulledTranscriptRow, error) {
 	held, err := db.ListPulledTranscripts(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read the local pulled inventory: %w", err)
@@ -517,7 +518,7 @@ func currentHeldTranscripts(ctx context.Context, db *store.Store, client *villag
 		// annotation authors the village may now show differently goes to the
 		// pipeline, which rewrites what it no longer shows.
 		manifest, err := os.ReadFile(filepath.Join(local.PullDir, pull.ManifestFilename))
-		if err != nil || !pull.HeldIdentityCurrent(manifest, listedByID[result.TranscriptID]) {
+		if err != nil || !pull.HeldIdentityCurrent(manifest, listedByID[result.TranscriptID], nowMillis) {
 			continue
 		}
 		current[result.TranscriptID] = local

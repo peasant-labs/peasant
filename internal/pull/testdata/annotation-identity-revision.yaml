@@ -5,6 +5,15 @@
 # An omitted wantStoredRevision means a stored-absent (nil) revision is
 # expected - that omission is load-bearing, not a default to relax.
 #
+# A matching revision confirms the stored authors only while the read that
+# last wrote or confirmed them is younger than
+# defaults.PullAnnotationIdentityConfirmationMaxAge (24h). Gate rows give that
+# age as storedConfirmedAgo against the gate clock (testutil.TestPulledAtMillis);
+# an omitted value means the manifest records no confirmation. Every gate row
+# with a stored profile author carries a fresh 1h confirmation unless the row
+# is about the confirmation itself, so each row fails or passes for its own
+# reason. Pull rows move the clock by elapsed between the two pulls.
+#
 # requiredNames is the deletion-protection manifest.
 requiredNames:
   - revision-match-with-profile-author-is-current
@@ -34,11 +43,25 @@ requiredNames:
   - revision-absent-stays-absent-at-pull
   - negative-revision-match-rereads-annotations
   - stored-anonymous-author-now-profile-not-reread
+  - revision-match-confirmed-past-age-is-stale
+  - revision-match-confirmed-at-age-is-stale
+  - revision-match-confirmed-just-inside-age-is-current
+  - revision-match-confirmation-absent-is-stale
+  - revision-match-confirmation-in-future-is-stale
+  - no-profile-author-confirmation-expired-is-current
+  - literal-manifest-bytes-confirmation-expired-is-stale
+  - matching-revision-within-age-skips-annotation-fetch
+  - matching-revision-past-age-rereads-annotations
+  - matching-revision-past-age-author-hidden-repulls
+  - no-profile-author-past-age-skips-annotation-fetch
+  - mismatched-revision-extra-annotation-does-not-advance
+  - mismatched-revision-missing-annotation-does-not-advance
 
 gate:
   - name: revision-match-with-profile-author-is-current
     storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
     storedProfileAuthor: true
+    storedConfirmedAgo: 1h
     storedRevision: 7
     listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
     listedRevision: 7
@@ -46,6 +69,7 @@ gate:
   - name: revision-mismatch-with-profile-author-is-stale
     storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
     storedProfileAuthor: true
+    storedConfirmedAgo: 1h
     storedRevision: 7
     listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
     listedRevision: 8
@@ -53,23 +77,27 @@ gate:
   - name: listed-revision-absent-with-profile-author-is-stale
     storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
     storedProfileAuthor: true
+    storedConfirmedAgo: 1h
     storedRevision: 7
     listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
     wantCurrent: false
   - name: stored-revision-absent-with-profile-author-is-stale
     storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
     storedProfileAuthor: true
+    storedConfirmedAgo: 1h
     listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
     listedRevision: 7
     wantCurrent: false
   - name: both-revisions-absent-with-profile-author-is-stale
     storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
     storedProfileAuthor: true
+    storedConfirmedAgo: 1h
     listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
     wantCurrent: false
   - name: zero-revision-match-with-profile-author-is-current
     storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
     storedProfileAuthor: true
+    storedConfirmedAgo: 1h
     storedRevision: 0
     listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
     listedRevision: 0
@@ -77,6 +105,7 @@ gate:
   - name: negative-revision-match-with-profile-author-is-stale
     storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
     storedProfileAuthor: true
+    storedConfirmedAgo: 1h
     storedRevision: -1
     listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
     listedRevision: -1
@@ -101,6 +130,7 @@ gate:
   - name: profile-author-owner-changed-revision-match-is-stale
     storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
     storedProfileAuthor: true
+    storedConfirmedAgo: 1h
     storedRevision: 7
     listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
     listedRevision: 7
@@ -108,6 +138,7 @@ gate:
   - name: stored-negative-listed-positive-is-stale
     storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
     storedProfileAuthor: true
+    storedConfirmedAgo: 1h
     storedRevision: -1
     listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
     listedRevision: 7
@@ -115,19 +146,22 @@ gate:
   - name: stored-positive-listed-negative-is-stale
     storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
     storedProfileAuthor: true
+    storedConfirmedAgo: 1h
     storedRevision: 7
     listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
     listedRevision: -1
     wantCurrent: false
   - name: anonymous-owner-profile-author-revision-match-is-current
     storedProfileAuthor: true
+    storedConfirmedAgo: 1h
     storedRevision: 7
     listedOwner: {kind: anonymous}
     listedRevision: 7
     wantCurrent: true
-  # Hand-written manifest bytes pin the on-disk spelling of the revision key.
+  # Hand-written manifest bytes pin the on-disk spelling of the revision and
+  # confirmation keys. 1749999000000 is the gate clock minus 1,000 s.
   - name: literal-manifest-bytes-revision-key-is-current
-    manifestRaw: '{"manifestVersion":1,"villageURL":"https://village.example.com","villageHost":"village.example.com","transcriptId":"11111111-2222-3333-4444-555555555555","ownerUserId":"0a000000-0000-4000-8000-000000000001","ownerUsername":"alice","pullEnvelopeVersion":"0.3.0","pulledAt":1700000000000,"annotationIdentityRevision":7,"annotations":[{"contentHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","authorUserId":"0a000000-0000-4000-8000-000000000002","authorUsername":"bob"}]}'
+    manifestRaw: '{"manifestVersion":1,"villageURL":"https://village.example.com","villageHost":"village.example.com","transcriptId":"11111111-2222-3333-4444-555555555555","ownerUserId":"0a000000-0000-4000-8000-000000000001","ownerUsername":"alice","pullEnvelopeVersion":"0.3.0","pulledAt":1700000000000,"annotationIdentityRevision":7,"annotationsConfirmedAt":1749999000000,"annotations":[{"contentHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","authorUserId":"0a000000-0000-4000-8000-000000000002","authorUsername":"bob"}]}'
     listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
     listedRevision: 7
     wantCurrent: true
@@ -139,6 +173,69 @@ gate:
     listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
     listedRevision: 7
     wantCurrent: false
+  # The same bytes confirmed at the original pull, more than 24h before the
+  # gate clock: the matching revision no longer stands in for a read.
+  - name: literal-manifest-bytes-confirmation-expired-is-stale
+    manifestRaw: '{"manifestVersion":1,"villageURL":"https://village.example.com","villageHost":"village.example.com","transcriptId":"11111111-2222-3333-4444-555555555555","ownerUserId":"0a000000-0000-4000-8000-000000000001","ownerUsername":"alice","pullEnvelopeVersion":"0.3.0","pulledAt":1700000000000,"annotationIdentityRevision":7,"annotationsConfirmedAt":1700000000000,"annotations":[{"contentHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","authorUserId":"0a000000-0000-4000-8000-000000000002","authorUsername":"bob"}]}'
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    listedRevision: 7
+    wantCurrent: false
+  # A matching revision alone does not confirm the authors for ever: the
+  # village does not move it when a viewer loses sight of a profile through a
+  # collective, so past the maximum age the copy goes to the pipeline.
+  - name: revision-match-confirmed-past-age-is-stale
+    storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    storedProfileAuthor: true
+    storedConfirmedAgo: 25h
+    storedRevision: 7
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    listedRevision: 7
+    wantCurrent: false
+  # The maximum age is exclusive: a confirmation exactly 24h old is expired.
+  - name: revision-match-confirmed-at-age-is-stale
+    storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    storedProfileAuthor: true
+    storedConfirmedAgo: 24h
+    storedRevision: 7
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    listedRevision: 7
+    wantCurrent: false
+  - name: revision-match-confirmed-just-inside-age-is-current
+    storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    storedProfileAuthor: true
+    storedConfirmedAgo: 23h59m59.999s
+    storedRevision: 7
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    listedRevision: 7
+    wantCurrent: true
+  # A manifest written before confirmations were recorded confirms nothing.
+  - name: revision-match-confirmation-absent-is-stale
+    storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    storedProfileAuthor: true
+    storedRevision: 7
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    listedRevision: 7
+    wantCurrent: false
+  # A confirmation stamped after the gate clock (the clock moved back) has no
+  # trustworthy age, so it confirms nothing.
+  - name: revision-match-confirmation-in-future-is-stale
+    storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    storedProfileAuthor: true
+    storedConfirmedAgo: -1m
+    storedRevision: 7
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    listedRevision: 7
+    wantCurrent: false
+  # With no profile author stored there is no person to re-confirm, so the age
+  # does not matter.
+  - name: no-profile-author-confirmation-expired-is-current
+    storedOwner: {id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    storedProfileAuthor: false
+    storedConfirmedAgo: 25h
+    storedRevision: 7
+    listedOwner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    listedRevision: 7
+    wantCurrent: true
 
 pull:
   # The listed revision equals the stored one, so the authors the village
@@ -157,9 +254,10 @@ pull:
     wantAnnotationCalls: 1
     wantStoredRevision: 7
   # A changed revision cannot confirm the stored authors, so the second pull
-  # re-reads them; finding them unchanged it stays up to date without a
-  # download. The metadata-only path does not rewrite the manifest, so the
-  # stored revision stays at the pulled value.
+  # re-reads them; finding exactly the stored annotations and authors it stays
+  # up to date without a download, and the metadata-only update advances the
+  # manifest to the listed revision and this read's time. The repeat pull is
+  # then confirmed and fetches nothing (convergence).
   - name: mismatched-revision-rereads-annotations-authors-unchanged
     previousRevision: 7
     previousAuthors:
@@ -171,7 +269,9 @@ pull:
     wantStatus: up-to-date
     wantDownloads: 1
     wantAnnotationCalls: 2
-    wantStoredRevision: 7
+    wantStoredRevision: 8
+    wantConfirmedAt: 0s
+    repeatAnnotationCalls: 2
   # The re-read under a changed revision finds bob now anonymous: the copy is
   # re-pulled in full, dropping his identity, and the manifest records the
   # listed revision.
@@ -187,6 +287,8 @@ pull:
     wantDownloads: 2
     wantAnnotationCalls: 2
     wantStoredRevision: 8
+  # A village that lists no revision gives nothing to advance to: the manifest
+  # keeps its revision and every pull keeps re-reading (today's behaviour).
   - name: listed-revision-absent-rereads-annotations
     previousRevision: 7
     previousAuthors:
@@ -198,6 +300,10 @@ pull:
     wantDownloads: 1
     wantAnnotationCalls: 2
     wantStoredRevision: 7
+    repeatAnnotationCalls: 3
+  # A manifest with no recorded revision (written by an older CLI or against
+  # an older village) heals: the confirming re-read advances it to the listed
+  # revision, and the repeat pull fetches nothing.
   - name: stored-revision-absent-rereads-annotations
     previousAuthors:
       - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
@@ -208,6 +314,8 @@ pull:
     wantStatus: up-to-date
     wantDownloads: 1
     wantAnnotationCalls: 2
+    wantStoredRevision: 7
+    repeatAnnotationCalls: 2
   - name: matching-zero-revision-skips-annotation-fetch
     previousRevision: 0
     previousAuthors:
@@ -275,3 +383,102 @@ pull:
     wantDownloads: 1
     wantAnnotationCalls: 1
     wantStoredRevision: 7
+  # Within the maximum age a matching revision still confirms the authors.
+  - name: matching-revision-within-age-skips-annotation-fetch
+    previousRevision: 7
+    previousAuthors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    owner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    authors: []
+    revision: 7
+    elapsed: 23h
+    wantStatus: up-to-date
+    wantDownloads: 1
+    wantAnnotationCalls: 1
+    wantStoredRevision: 7
+    wantConfirmedAt: 0s
+  # Past the maximum age the matching revision no longer confirms: the pull
+  # re-reads, finds the stored authors unchanged, and records the new read
+  # time, so the repeat pull is confirmed again without a read.
+  - name: matching-revision-past-age-rereads-annotations
+    previousRevision: 7
+    previousAuthors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    owner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    authors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    revision: 7
+    elapsed: 25h
+    wantStatus: up-to-date
+    wantDownloads: 1
+    wantAnnotationCalls: 2
+    wantStoredRevision: 7
+    wantConfirmedAt: 25h
+    repeatAnnotationCalls: 2
+  # The case the age exists for: the revision did not move, but this viewer
+  # can no longer see bob's profile (for example a collective relationship
+  # ended). Past the maximum age the re-read finds him anonymous and the copy
+  # is re-pulled in full without his identity.
+  - name: matching-revision-past-age-author-hidden-repulls
+    previousRevision: 7
+    previousAuthors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    owner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    authors:
+      - {kind: anonymous}
+    revision: 7
+    elapsed: 25h
+    wantStatus: pulled
+    wantDownloads: 2
+    wantAnnotationCalls: 2
+    wantStoredRevision: 7
+    wantConfirmedAt: 25h
+  - name: no-profile-author-past-age-skips-annotation-fetch
+    previousRevision: 9
+    previousAuthors:
+      - {kind: anonymous}
+    owner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    authors:
+      - {kind: anonymous}
+    revision: 9
+    elapsed: 25h
+    wantStatus: up-to-date
+    wantDownloads: 1
+    wantAnnotationCalls: 1
+    wantStoredRevision: 9
+    wantConfirmedAt: 0s
+  # The re-read finds bob unchanged but also a new annotation: the fresh set is
+  # not the stored set, so nothing is confirmed and the manifest keeps its
+  # revision; the repeat pull re-reads again.
+  - name: mismatched-revision-extra-annotation-does-not-advance
+    previousRevision: 7
+    previousAuthors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    owner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    authors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000003, username: carol}
+    revision: 8
+    wantStatus: up-to-date
+    wantDownloads: 1
+    wantAnnotationCalls: 2
+    wantStoredRevision: 7
+    wantConfirmedAt: 0s
+    repeatAnnotationCalls: 3
+  # The re-read finds bob unchanged but carol's annotation gone: again the
+  # fresh set is not the stored set, so nothing is confirmed.
+  - name: mismatched-revision-missing-annotation-does-not-advance
+    previousRevision: 7
+    previousAuthors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000003, username: carol}
+    owner: {kind: profile, id: 0a000000-0000-4000-8000-000000000001, username: alice}
+    authors:
+      - {kind: profile, id: 0a000000-0000-4000-8000-000000000002, username: bob}
+    revision: 8
+    wantStatus: up-to-date
+    wantDownloads: 1
+    wantAnnotationCalls: 2
+    wantStoredRevision: 7
+    wantConfirmedAt: 0s
+    repeatAnnotationCalls: 3
