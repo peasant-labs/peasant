@@ -2,6 +2,7 @@
 
 import { LocalPublicationState as SchemaLocalPublicationState, LocalSyncPublicationFilter as SchemaLocalSyncPublicationFilter } from '@peasant-labs/schema';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { Layers, Search, SlidersHorizontal, X } from 'lucide-react';
 import { Button, FeedbackPanel, PublishStateLabel } from '@/lib/ft-ui';
 import { SkeletonList } from '@/lib/skeleton';
@@ -16,6 +17,7 @@ import { fetchPublications } from '@/lib/api/publications';
 import type { LocalSessionRow } from '@/lib/api/grouped';
 import type { LocalSyncProjectOption } from '@/lib/api/home';
 import { discoveryErrorMessage } from '@/lib/selectionGuidance';
+import { SHARE_CHOOSE_LABEL, SHARE_CHOOSE_ROUTE } from '@/lib/share/entry';
 import { displayProject } from '@/lib/quality/utils';
 import { newProjectHash, type ProjectHash } from '@peasant-labs/schema';
 import { clearHomeCollapsedGroups, readHomeDeviceView, writeHomeDeviceView, type HomeDeviceView } from '@/lib/home/deviceView';
@@ -282,6 +284,7 @@ function HomeView() {
   return <div className="asb-page home-page" data-home-bounded="true">
     <header className="home-head" data-tour="home">
       <h1 className="iu-page-title page-title">sessions</h1>
+      <Link className="btn btn-secondary btn-sm" href={SHARE_CHOOSE_ROUTE}>{SHARE_CHOOSE_LABEL}</Link>
     </header>
     <AutoPublishTip />
     {home.error != null && <div className="flex flex-col items-start gap-3">
