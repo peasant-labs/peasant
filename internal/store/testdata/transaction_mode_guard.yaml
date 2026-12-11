@@ -77,6 +77,11 @@ deferredBegins:
     begin: sqlitex.Save
     mode: read-only
     reason: validates the index format and checks for stored entries in one snapshot
+  - file: entry_match.go
+    function: Store.matchSession
+    begin: sqlitex.Save
+    mode: read-only
+    reason: validates the index format and reads one session's entries for sessions grep in one snapshot; grep writes nothing
   - file: generation_snapshot.go
     function: Store.withSessionSnapshot
     begin: sqlitex.Save

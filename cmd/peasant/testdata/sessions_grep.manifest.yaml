@@ -15,6 +15,7 @@ required:
   - snippet_fills_window_at_text_end
   - sessions_from_scope
   - empty_says_why
+  - review_document_keeps_clean_sessions
   - sessions_from_intersects_scope
   - sessions_from_all_excluded
   - session_flag_scope

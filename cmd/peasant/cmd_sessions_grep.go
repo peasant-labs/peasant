@@ -60,6 +60,8 @@ type sessionGrepPlan struct {
 	filter    store.SessionListFilter
 	requested []string // ids named explicitly, in the order given
 	explicit  bool     // the scope was narrowed by --sessions-from or --session
+	// inputWarnings name the sessions a review document left out of the list.
+	inputWarnings []clicontract.Warning
 }
 
 // buildSessionsGrepCommand constructs `peasant sessions grep`.
@@ -170,10 +172,11 @@ func planSessionsGrep(cmd *cobra.Command, pattern string, opts sessionGrepOption
 		}
 		entryTypes = append(entryTypes, entryType)
 	}
-	listed, set, err := clicontract.ResolveSessionsFrom(cmd)
+	fromList, set, err := clicontract.ResolveSessionsFrom(cmd)
 	if err != nil {
 		return plan, err
 	}
+	listed := fromList.IDs
 	if opts.session != "" {
 		listed = []string{opts.session}
 	}
@@ -188,6 +191,7 @@ func planSessionsGrep(cmd *cobra.Command, pattern string, opts sessionGrepOption
 	}
 	plan.filter = filter
 	plan.requested = listed
+	plan.inputWarnings = fromList.Warnings()
 	plan.explicit = set || opts.session != ""
 	plan.query = store.EntryMatchQuery{
 		Pattern: compiled, Roles: roles, EntryTypes: entryTypes,
@@ -206,6 +210,11 @@ func runSessionsGrep(cmd *cobra.Command, pattern string, opts sessionGrepOptions
 	defer cleanup()
 
 	warnings := clicontract.NewCollector(cmd.ErrOrStderr(), opts.asJSON)
+	// A review document's non-clean sessions were left out of the list; each
+	// is named once, as every --sessions-from reader does.
+	for _, warning := range plan.inputWarnings {
+		warnings.Warn(warning)
+	}
 	plan.query.SessionIDs, err = resolveGrepScope(cmd, db, plan, warnings)
 	if err != nil {
 		return err

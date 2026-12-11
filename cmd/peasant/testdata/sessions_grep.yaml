@@ -79,7 +79,7 @@ cases:
     pattern: "(CONTENTMARK|INPUTMARK|OUTPUTMARK)"
     args: [--regexp]
     want:
-      - { session: alpha, role: assistant, depth: 1, field: content, snippet: CONTENTMARK }
+      - { session: alpha, role: assistant, depth: 0, field: content, snippet: CONTENTMARK }
       - { session: alpha, role: assistant, depth: 1, field: tool_input, snippet: INPUTMARK }
       - { session: alpha, role: tool, depth: 1, field: tool_output, snippet: OUTPUTMARK }
     wantCount: 3
@@ -136,6 +136,15 @@ cases:
     wantScanned: 1
     wantEmptyCode: no_matching_entries
     wantWarning: { code: session_refused, session: 66666666-2222-4333-8444-000000000001 }
+  - name: review_document_keeps_clean_sessions
+    pattern: REPEATMARK
+    reviewDocument:
+      - { session: alpha, status: clean }
+      - { session: beta, status: findings }
+    wantCount: 0
+    wantScanned: 1
+    wantEmptyCode: no_matching_entries
+    wantWarning: { code: session_refused, session: beta }
   - name: sessions_from_intersects_scope
     pattern: REPEATMARK
     sessionsFrom: [beta]

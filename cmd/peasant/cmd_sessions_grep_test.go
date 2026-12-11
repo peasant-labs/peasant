@@ -86,11 +86,17 @@ type grepWantMatch struct {
 }
 
 type grepCase struct {
-	Name                 string          `yaml:"name"`
-	Store                string          `yaml:"store"`
-	Pattern              string          `yaml:"pattern"`
-	Args                 []string        `yaml:"args"`
-	SessionsFrom         []string        `yaml:"sessionsFrom"`
+	Name         string   `yaml:"name"`
+	Store        string   `yaml:"store"`
+	Pattern      string   `yaml:"pattern"`
+	Args         []string `yaml:"args"`
+	SessionsFrom []string `yaml:"sessionsFrom"`
+	// ReviewDocument pipes a `sessions review --json` document in through
+	// --sessions-from: each row names a session key and its review status.
+	ReviewDocument []struct {
+		Session string `yaml:"session"`
+		Status  string `yaml:"status"`
+	} `yaml:"reviewDocument"`
 	SessionArg           string          `yaml:"sessionArg"`
 	Want                 []grepWantMatch `yaml:"want"`
 	WantCount            *int            `yaml:"wantCount"`
@@ -153,6 +159,27 @@ func loadGrepFixture(t *testing.T) grepFixture {
 	return fixture
 }
 
+// grepClaudeRecord is one line of a synthetic Claude Code transcript: the
+// fields the Claude decoder reads, nothing more.
+type grepClaudeRecord struct {
+	Type       string            `json:"type"`
+	SessionID  string            `json:"sessionId"`
+	UUID       string            `json:"uuid"`
+	ParentUUID *string           `json:"parentUuid"`
+	Timestamp  string            `json:"timestamp"`
+	Cwd        string            `json:"cwd"`
+	Message    grepClaudeMessage `json:"message"`
+}
+
+// grepClaudeMessage is a record's message. Content is a string or the fixture's
+// list of content blocks, as the Claude format allows both.
+type grepClaudeMessage struct {
+	Role    string `json:"role"`
+	Content any    `json:"content"`
+	Model   string `json:"model,omitempty"`
+	ID      string `json:"id,omitempty"`
+}
+
 // writeGrepSource writes the fixture's records as a Claude Code transcript.
 func writeGrepSource(t *testing.T, root string, session grepNativeSession) {
 	t.Helper()
@@ -162,28 +189,30 @@ func writeGrepSource(t *testing.T, root string, session grepNativeSession) {
 	}
 	var source bytes.Buffer
 	encoder := json.NewEncoder(&source)
-	parent := any(nil)
+	var parent *string
 	line := 0
 	for _, record := range session.Records {
 		for range max(record.Count, 1) {
 			line++
 			uuid := fmt.Sprintf("bbbbbbbb-0000-4000-8000-%012d", line)
-			message := map[string]any{"role": record.Type, "content": record.Content}
+			message := grepClaudeMessage{Role: record.Type, Content: record.Content}
 			if record.LongText != nil {
-				message["content"] = record.LongText.String()
+				message.Content = record.LongText.String()
 			}
-			if record.Type == "assistant" {
-				message["model"] = "claude-sonnet-4-5"
-				message["id"] = fmt.Sprintf("msg_%d", line)
+			// The message role is the record type, so an assistant record is
+			// the one that carries a model and a message id.
+			if schema.Role(message.Role) == schema.RoleAssistant {
+				message.Model = "claude-sonnet-4-5"
+				message.ID = fmt.Sprintf("msg_%d", line)
 			}
-			if err := encoder.Encode(map[string]any{
-				"type": record.Type, "sessionId": session.ID, "uuid": uuid, "parentUuid": parent,
-				"timestamp": fmt.Sprintf("2026-10-29T10:%02d:%02dZ", line/60, line%60),
-				"cwd":       "/synthetic/project", "message": message,
+			if err := encoder.Encode(grepClaudeRecord{
+				Type: record.Type, SessionID: session.ID, UUID: uuid, ParentUUID: parent,
+				Timestamp: fmt.Sprintf("2026-10-29T10:%02d:%02dZ", line/60, line%60),
+				Cwd:       "/synthetic/project", Message: message,
 			}); err != nil {
 				t.Fatal(err)
 			}
-			parent = uuid
+			parent = &uuid
 		}
 	}
 	if err := os.WriteFile(path, source.Bytes(), 0o600); err != nil {
@@ -260,7 +289,7 @@ func seedGrepMirrorStore(t *testing.T, sessions []grepMirrorSession) string {
 			}
 		}
 		start := int64(1_700_000_000_000 + i)
-		if session.Capture == "full" {
+		if ingest.ContentCaptureFormat(session.Capture) == ingest.ContentCaptureFormatFull {
 			entry := storeEntryFor(session.ID, start)
 			entry.Metadata.SchemaVersion = ingest.CurrentSchemaVersion
 			testutil.SeedReadyPublication(t, db, entry.Metadata, entries)
@@ -342,6 +371,24 @@ func TestSessionsGrep(t *testing.T) {
 				for _, key := range tc.SessionsFrom {
 					stdin += idOf(key) + "\n"
 				}
+			}
+			if tc.ReviewDocument != nil {
+				type reviewRow struct {
+					SessionID string `json:"sessionId"`
+					Status    string `json:"status"`
+				}
+				doc := struct {
+					Sessions []reviewRow `json:"sessions"`
+				}{}
+				for _, row := range tc.ReviewDocument {
+					doc.Sessions = append(doc.Sessions, reviewRow{SessionID: idOf(row.Session), Status: row.Status})
+				}
+				raw, err := json.Marshal(doc)
+				if err != nil {
+					t.Fatalf("encode review document: %v", err)
+				}
+				args = append(args, "--sessions-from", "-")
+				stdin = string(raw)
 			}
 			if tc.SessionArg != "" {
 				args = append(args, "--session", idOf(tc.SessionArg))
@@ -456,15 +503,20 @@ func grepStoreRowsDigest(t *testing.T, dir string) string {
 
 func assertGrepDocument(t *testing.T, tc grepCase, idOf func(string) string, stdout, stderr string) {
 	t.Helper()
-	var raw map[string]any
-	if err := json.Unmarshal([]byte(stdout), &raw); err != nil {
+	// The two lists are arrays even when empty: a null would decode to a nil
+	// slice, so the raw values are checked before the typed decode.
+	var lists struct {
+		Warnings json.RawMessage `json:"warnings"`
+		Matches  json.RawMessage `json:"matches"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &lists); err != nil {
 		t.Fatalf("stdout is not one JSON document: %v\n%s", err, stdout)
 	}
-	if warnings, ok := raw["warnings"].([]any); !ok || warnings == nil {
-		t.Errorf("warnings = %#v, want an array", raw["warnings"])
+	if !bytes.HasPrefix(bytes.TrimSpace(lists.Warnings), []byte("[")) {
+		t.Errorf("warnings = %s, want an array", lists.Warnings)
 	}
-	if matches, ok := raw["matches"].([]any); !ok || matches == nil {
-		t.Errorf("matches = %#v, want an array", raw["matches"])
+	if !bytes.HasPrefix(bytes.TrimSpace(lists.Matches), []byte("[")) {
+		t.Errorf("matches = %s, want an array", lists.Matches)
 	}
 	var doc sessionGrepOutput
 	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
