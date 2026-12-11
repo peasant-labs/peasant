@@ -5,7 +5,6 @@ import { LocalOwnerPromptState, type LocalOwnerStatus } from '@peasant-labs/sche
 import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { Button, FeedbackPanel } from '@/lib/ft-ui';
 import { claimLocalArtifacts, declineLocalOwnerPrompt } from '@/lib/api/localOwner';
-import { useLocalAppHealth } from '@/hooks/useLocalAppHealth';
 import { useLocalOwnerStatus } from '@/hooks/useLocalOwnerStatus';
 
 /** The primary action's copy, shared by the prompt and the settings row: it
@@ -43,12 +42,12 @@ type Pending = (typeof Pending)[keyof typeof Pending];
  * story (PageNotices), so the two notices never stack and the published
  * height always has one measuring owner.
  */
-export function LocalClaimPrompt() {
+export function LocalClaimPrompt({ offline }: { offline: boolean }) {
   const { status: readStatus, read } = useLocalOwnerStatus();
   // The offline notice owns the stopped-app story: while the local app is
   // unreachable the prompt stands down, so the two page notices never show at
-  // once and --app-notice-height keeps one measuring owner.
-  const { offline } = useLocalAppHealth();
+  // once and --app-notice-height keeps one measuring owner. PageNotices reads
+  // the app's health once and hands it to both notices.
   // The decision's own answer, until the next read confirms it from the server.
   const [settled, setSettled] = useState<LocalOwnerStatus | null>(null);
   const [error, setError] = useState<string | null>(null);

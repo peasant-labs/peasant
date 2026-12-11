@@ -10,9 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { HttpMethod } from '@peasant-labs/schema/local-api';
-import { LocalClaimPrompt, LOCAL_CLAIM_DECLINE_LABEL, LOCAL_CLAIM_PRIMARY_LABEL, LOCAL_CLAIM_PROMPT_TESTID } from './LocalClaimPrompt';
+import { LOCAL_CLAIM_DECLINE_LABEL, LOCAL_CLAIM_PRIMARY_LABEL, LOCAL_CLAIM_PROMPT_TESTID } from './LocalClaimPrompt';
 import { LOCAL_OWNER_CLAIM_PATH, LOCAL_OWNER_DECLINE_PATH, LOCAL_OWNER_STATUS_PATH } from '@/lib/api/localOwner';
 import { LOCAL_HEALTH_ROUTE } from '@/hooks/useLocalAppHealth';
+import { PageNotices } from './PageNotices';
 import { WebSocketProvider } from '@/contexts/WebSocketContext';
 import { MockWebSocket } from '@/test/mockWebSocket';
 import { claimResultFor, dueLocalOwnerStatus, notApplicableLocalOwnerStatus, settledLocalOwnerStatus } from '@/test/fixtures/localOwner';
@@ -30,15 +31,16 @@ function serve(method: string, path: string, route: Route) {
 }
 
 /**
- * Mounts the prompt inside StrictMode, as the app shell renders it — inside
- * the real connection provider, whose socket is answered so the prompt's
- * offline gate (the offline notice owns the stopped-app story) stands down.
+ * Mounts the prompt inside StrictMode, as the app shell renders it — through
+ * PageNotices, which reads the app's health once for both notices, inside the
+ * real connection provider, whose socket is answered so the prompt's offline
+ * gate (the offline notice owns the stopped-app story) stands down.
  */
 function mountPrompt() {
   render(
     <StrictMode>
       <WebSocketProvider>
-        <LocalClaimPrompt />
+        <PageNotices />
       </WebSocketProvider>
     </StrictMode>,
   );
@@ -171,7 +173,6 @@ describe('LocalClaimPrompt', () => {
       healthUp = false;
       await act(async () => MockWebSocket.latest().simulateClose());
       await waitFor(() => expect(screen.queryByTestId(LOCAL_CLAIM_PROMPT_TESTID)).not.toBeInTheDocument());
-      expect(document.documentElement.style.getPropertyValue('--app-notice-height')).toBe('');
     } finally {
       vi.useRealTimers();
     }
