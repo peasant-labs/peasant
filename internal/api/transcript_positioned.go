@@ -580,6 +580,16 @@ func (s *Server) handleSessionChildren(w http.ResponseWriter, r *http.Request) {
 	}
 
 	result, err := ps.ListChildSessionsPage(r.Context(), id, page, int(perPage))
+	if errors.Is(err, store.ErrInvalidPage) {
+		// The contract's reader sets no upper bound, so a page past the largest
+		// exact JSON integer reaches the store, which refuses it before any
+		// read. It is the same kind of refusal as the reader's, so it answers
+		// with the same code.
+		writeAPIError(w, http.StatusBadRequest,
+			fmt.Sprintf("Child sessions could not be listed because page %d is past the largest page this read can address (2^53 - 1) in internal/api.handleSessionChildren. No child sessions were read. %s", page, offsetPageQueryRecovery),
+			offsetPageQueryInvalidCode)
+		return
+	}
 	if err != nil {
 		writeProgressiveStoreError(w, "list child sessions", err)
 		return
