@@ -284,7 +284,6 @@ async function installRoutes(page, { answers, summary, diagnostics }) {
         revision: '0',
       }))
     }
-    if (answers && url.pathname === '/api/v1/sync/sessions') return respond(json({ sessions: answers.sync }))
     if (answers && url.pathname === '/api/v1/publications') {
       const audience = url.searchParams.get('include') === 'audience'
       const ids = (url.searchParams.get('sessionIds') ?? '').split(',').filter(Boolean)

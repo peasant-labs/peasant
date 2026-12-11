@@ -11,6 +11,7 @@ import {
   type SelectableRedactionLevel,
 } from '@/lib/share/redactions';
 import * as redactionsApi from '@/lib/share/redactions';
+import { RedactionScanError, refusedScanFailure, timedOutScanFailure } from '@/lib/share/scanFailure';
 import {
   REDACTION_STEP_FAILURE_EXPECTATIONS,
   REDACTION_STEP_MATCH,
@@ -23,6 +24,7 @@ import {
 } from '@/test/fixtures/redaction-step';
 import { REDACTION_PREVIEW_UNKNOWN_ITEM_ERROR } from '@/test/fixtures/redaction-preview';
 import { boundaryDomain, boundaryResponse, REDACTION_REVIEW_BOUNDARIES } from '@/test/fixtures/redaction-review-boundaries';
+import { clientFailures, SCAN_REFUSAL_CASES, serverRefusals } from '@/test/fixtures/scan-refusals';
 import * as reviewAdapter from '@/lib/share/reviewMatches';
 import * as mockData from '@/lib/share/mock-data';
 import type { ShareFooterActions } from './footer-actions';
@@ -37,6 +39,14 @@ vi.mock('@/lib/share/redactions', async (importOriginal) => {
 });
 
 const fetchPreview = vi.mocked(redactionsApi.fetchRedactionPreview);
+
+/** The text an element shows outside any details disclosure. */
+function shownOutsideDetails(element: HTMLElement): string {
+  const copy = element.cloneNode(true);
+  if (!(copy instanceof HTMLElement)) throw new Error('an element clones to an element');
+  copy.querySelectorAll('details').forEach((details) => details.remove());
+  return copy.textContent ?? '';
+}
 const SESSIONS = [REDACTION_STEP_SESSION];
 const SELECTED = new Set([REDACTION_STEP_SESSION.id]);
 const MULTI_SESSIONS = [REDACTION_STEP_SESSION, REDACTION_STEP_SECOND_SESSION];
@@ -94,6 +104,10 @@ describe('RedactionStep → RedactionReview', () => {
     vi.resetAllMocks();
   });
 
+  // The adapter's own refusal, as the guard words it: the popup shows this
+  // failure, and the wizard shows the same one.
+  const adapterFailure = reviewAdapter.guardReviewMatches(() => { throw new TypeError('a conversion the guard refuses'); }).failure;
+
   for (const entry of REDACTION_REVIEW_BOUNDARIES) {
     it(`guards the actual footer and direct callbacks, with recovery: ${entry.name}`, async () => {
       const actual = await vi.importActual<typeof redactionsApi>('@/lib/share/redactions');
@@ -115,6 +129,16 @@ describe('RedactionStep → RedactionReview', () => {
       render(<Harness initialCache={initialCache} useMock={entry.source === 'mock'} onNext={onNext} onActions={onActions} />);
       if (entry.error) {
         expect(await screen.findByRole('alert')).toHaveTextContent(entry.error);
+        if (adapter) expect(screen.getByRole('alert')).toHaveTextContent(String(adapterFailure?.line));
+        // The count beside the failure is of sessions whose findings the
+        // review can read. When the review itself failed it read none, so no
+        // count stands beside "the scan failed"; any other failure counts the
+        // sessions it did get.
+        const count = screen.queryByText(REDACTION_STEP_FAILURE_EXPECTATIONS.countLine);
+        if (adapter) {
+          expect(count).toBeNull();
+          expect(screen.queryByRole('progressbar')).toBeNull();
+        } else expect(count).toHaveTextContent(REDACTION_STEP_FAILURE_EXPECTATIONS.allFailure.progressText);
         expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
         actions!.primary!.onClick();
         expect(onNext).not.toHaveBeenCalled();
@@ -444,5 +468,53 @@ describe('RedactionStep → RedactionReview', () => {
       }),
     ).toBeInTheDocument();
     expect(fetchPreview).toHaveBeenCalledTimes(2);
+  });
+
+  describe('words a failed scan as the publish popup does', () => {
+    it.each(SCAN_REFUSAL_CASES.map((row) => [row.name, row] as const))('%s', async (_name, row) => {
+      fetchPreview.mockRejectedValue(new RedactionScanError(refusedScanFailure(row.body)));
+      const latest: { footer: ShareFooterActions | null } = { footer: null };
+      render(<Harness onActions={(next) => { latest.footer = next; }} />);
+      const alert = await screen.findByRole('alert');
+      // The alert shows the line and nothing beside it: a reason the line
+      // does not say waits behind details, as it does in the popup.
+      const shown = shownOutsideDetails(alert);
+      expect(shown).toBe(`redaction scan incomplete${row.line}`);
+      for (const fragment of serverRefusals.neverInALine) expect(shown.toLowerCase()).not.toContain(fragment.toLowerCase());
+      const details = alert.querySelector('details');
+      if (row.lineSaysAll) expect(details).toBeNull();
+      else expect(details?.querySelector('p')?.textContent).toBe(row.message);
+      // A failure no scan can change offers no re-scan.
+      const retryable = row.retryable;
+      const { footer } = latest;
+      expect(footer?.secondary != null).toBe(retryable);
+      expect(footer?.primary?.disabled).toBe(true);
+      expect(footer?.primary?.title).toBe(retryable
+        ? 'Re-scan the failed sessions before continuing'
+        : 'Go back and leave out the session that cannot be published');
+    });
+
+    it('keeps a reason the line does not say behind details beside a mixed review', async () => {
+      const refused = clientFailures.cases.find((row) => row.name === 'online-service-reason');
+      if (refused?.refused == null) throw new Error('the client fixture names online-service-reason');
+      fetchPreview.mockImplementation((sessionID) =>
+        sessionID === REDACTION_STEP_SESSION.id
+          ? Promise.resolve([REDACTION_STEP_MATCH])
+          : Promise.reject(new RedactionScanError(refusedScanFailure(refused.refused?.body ?? ''))),
+      );
+      const { container } = render(<Harness multiple />);
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(refused.line);
+      expect(alert.textContent).not.toContain(refused.message);
+      expect(container.querySelector('details p')?.textContent).toBe(refused.message);
+    });
+
+    it('says a scan that ran past its limit can be run again', async () => {
+      const failure = timedOutScanFailure(redactionsApi.REDACTION_SCAN_TIMEOUT_MS);
+      fetchPreview.mockRejectedValue(new RedactionScanError(failure));
+      render(<Harness />);
+      expect(await screen.findByRole('alert')).toHaveTextContent(`${failure.line}`);
+      expect(failure.line).toContain('re-scan to try again.');
+    });
   });
 });

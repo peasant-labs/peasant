@@ -54,8 +54,6 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
-    // Tinypool falls back to full CPU thread count for minWorkers unless bounded alongside maxWorkers.
-    minWorkers: 1,
     maxWorkers: resolveVitestMaxWorkers(),
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.{test,spec}.{js,jsx,ts,tsx}'],

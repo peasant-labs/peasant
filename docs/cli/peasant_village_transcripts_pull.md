@@ -24,11 +24,11 @@ from.
 A bulk pull reads its transcripts with bounded parallelism: --concurrency (1 to
 8, default 4) bounds how many content reads are in flight at once, and 1 reads
 serially in listed order. Above 1, per-transcript human lines print as each read
-finishes while the closing summary and --json keep listed order. Past 5, extra
-workers overlap local stages while reads queue on the connection pool (the pool
-is fixed at 5). The schedule never changes the outcome — the same transcripts
-land, with the same counts and exit code — it only overlaps the reads. A failure
-in one transcript never stops the others.
+finishes while the closing summary and --json keep listed order. The connection
+pool grows with --concurrency, so the reads it allows never queue behind the
+pool. The schedule never changes the outcome — the same transcripts land, with
+the same counts and exit code — it only overlaps the reads. A failure in one
+transcript never stops the others.
 
 An explicit live collective selection is recorded as a local tracking preference
 after all references resolve and its required listing succeeds, even when empty.
@@ -56,7 +56,10 @@ peasant village transcripts pull [<uuid|url>] [--collective <ref>]... [flags]
       --force                    Re-download and rewrite even when the local copy matches the served blob
   -h, --help                     help for pull
       --json                     Output as JSON instead of human-readable
+      --profile-output string    Write a local JSON v1 pull profile to this file (local diagnostic only, mode 0600). Parent directory must exist. Enables profiling; prints path and bottleneck hints to stderr unless --quiet. Works with --json and --timing.
+      --profile-trace string     Write an optional JSONL trace of profile events to this file (mode 0600). Requires --profile-output and a distinct regular-file destination with an existing parent. JSON records an opaque trace reference, not the path; the actual path is printed to stderr unless --quiet.
       --quiet                    Suppress the summary; print only errors and a final result line
+      --timing                   Measure and report per-stage pull timing (negotiation, listing, skip-gate, per-transcript stages) to stderr, plus a per-run JSONL log under the state dir. Off by default.
       --user string              Keep only the transcripts contributed by this peasant online account. Combine with --collective for one collective; alone, it spans every collective you can pull from
       --verbose                  Show extra pull detail (peasant online host, pull directory, served-blob hash)
 ```

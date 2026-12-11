@@ -545,7 +545,7 @@ func runCancelOnce(t *testing.T) (string, *testutil.CollectiveVillage, []schema.
 	// Concurrency 1 makes the interruption land at a deterministic transcript
 	// boundary: the first transcript lands, the cancel fires, and no other
 	// read is in flight.
-	runErr := runVillageTranscriptsPullCollectives(cmd, db, client, stub,
+	runErr := runVillageTranscriptsPullCollectives(ctx, cmd, db, client, stub,
 		[]string{pullCollectiveAName}, collectivePullFlags{Concurrency: 1})
 	return dir, server, ids, stdout.String(), stderr.String(), runErr
 }

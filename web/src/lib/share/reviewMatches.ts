@@ -1,4 +1,5 @@
 import { isRedactionCategory, redactionCategoryFromLabel, type RedactionCategory } from '@peasant-labs/schema';
+import { otherScanFailure, type ScanFailure } from '@/lib/share/scanFailure';
 import type { Redaction } from '@/types/messages';
 
 export interface ReviewMatch {
@@ -21,13 +22,17 @@ export function reviewMatches(sessionId: string, redactions: readonly Redaction[
   }));
 }
 
-/** Conversion failure belongs to owner readiness, not an exception from render. */
-export function guardReviewMatches(adapt: () => ReviewMatch[]): { matches: ReviewMatch[]; error: string | null } {
+/**
+ * Conversion failure belongs to owner readiness, not an exception from render.
+ * It is parsed here, where it enters the app, into the scan failure the popup
+ * and the wizard both show, worded by its member like any other.
+ */
+export function guardReviewMatches(adapt: () => ReviewMatch[]): { matches: ReviewMatch[]; failure: ScanFailure | null } {
   try {
     const matches = adapt();
     if (!matches.every((match) => isRedactionCategory(match.category))) throw new TypeError('unsupported review category');
-    return { matches, error: null };
+    return { matches, failure: null };
   } catch {
-    return { matches: [], error: 'redaction review could not classify the scan while preparing publication; sharing remains blocked. Update the review packages and re-scan.' };
+    return { matches: [], failure: otherScanFailure('redaction review could not classify the scan while preparing publication; sharing remains blocked. Update the review packages and re-scan.') };
   }
 }

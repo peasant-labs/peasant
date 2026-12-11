@@ -32,6 +32,7 @@ func TestSyncRedactionHTTPLabels(t *testing.T) {
 			Categories []redact.Category `yaml:"categories"`
 			Labels     []string          `yaml:"labels"`
 			Status     int               `yaml:"status"`
+			Code       string            `yaml:"code"`
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeNamedFixtureYAML(syncRedactionCategoriesYAML, &fixtures); err != nil {
@@ -67,6 +68,10 @@ func TestSyncRedactionHTTPLabels(t *testing.T) {
 				t.Fatalf("status=%d want=%d body=%s", response.StatusCode, fixture.Status, body)
 			}
 			if fixture.Status != http.StatusOK {
+				var refusal errorEnvelope
+				if err := json.Unmarshal(body, &refusal); err != nil || refusal.Code != fixture.Code {
+					t.Fatalf("refusal code=%q want=%q body=%s err=%v", refusal.Code, fixture.Code, body, err)
+				}
 				return
 			}
 			var scan schema.SyncRedactionsResponse

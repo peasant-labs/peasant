@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { PublishProvider, usePublishState } from '@/contexts/PublishContext';
+import { otherScanFailure } from '@/lib/share/scanFailure';
 
 afterEach(() => {
   cleanup();
@@ -10,7 +11,7 @@ function CacheWriter() {
   const store = usePublishState();
   return (
     <button
-      onClick={() => store.updateRedactionCache((cache) => new Map(cache).set('standard:session', { status: 'failure', error: 'scan failed' }))}
+      onClick={() => store.updateRedactionCache((cache) => new Map(cache).set('standard:session', { status: 'failure', failure: otherScanFailure('scan failed') }))}
     >
       save scan failure
     </button>
@@ -20,7 +21,7 @@ function CacheWriter() {
 function CacheReader() {
   const store = usePublishState();
   const entry = store.redactionCache.get('standard:session');
-  return <p>{entry?.status === 'failure' ? entry.error : 'no cached scan'}</p>;
+  return <p>{entry?.status === 'failure' ? entry.failure.message : 'no cached scan'}</p>;
 }
 
 describe('usePublishState', () => {

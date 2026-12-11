@@ -219,13 +219,16 @@ func BuildTranscriptContentFromDetail(detail *schema.SessionDetailPayload, emit 
 // A nil redactor leaves the entries as recorded, the same explicit-choice
 // convention marshalTranscriptContent uses; every production push builds one.
 func RedactEntries(redactor redact.JSONRedactor, entries []schema.SessionEntry) ([]schema.SessionEntry, error) {
-	return redactEntriesWithInputCap(redactor, entries, defaults.PushRedactionInputCapBytes)
+	return RedactEntriesWithInputCap(redactor, entries, defaults.PushRedactionInputCapBytes)
 }
 
-// redactEntriesWithInputCap is RedactEntries with the redaction input cap of the
-// marshalled entry list injected. The production wrapper passes
-// defaults.PushRedactionInputCapBytes.
-func redactEntriesWithInputCap(redactor redact.JSONRedactor, entries []schema.SessionEntry, inputCapBytes int) (_ []schema.SessionEntry, err error) {
+// RedactEntriesWithInputCap is RedactEntries with the redaction input cap of
+// the marshalled entry list injected. A test passes a smaller cap to reach the
+// too-large refusal without a document of that size. The cap only tightens:
+// one above defaults.PushRedactionInputCapBytes is held to that bound, so no
+// caller can redact more than publication does.
+func RedactEntriesWithInputCap(redactor redact.JSONRedactor, entries []schema.SessionEntry, inputCapBytes int) (_ []schema.SessionEntry, err error) {
+	inputCapBytes = min(inputCapBytes, defaults.PushRedactionInputCapBytes)
 	if len(entries) == 0 {
 		return entries, nil
 	}
@@ -459,7 +462,7 @@ func restoreObservedModelExtra(extra *string, value string) (*string, error) {
 // failure.
 func redactJSONDocumentWithInputCap(redactor redact.JSONRedactor, document []byte, what string, maxDocumentBytes int) ([]byte, error) {
 	if len(document) > maxDocumentBytes {
-		return nil, tooLargeToPublish(what, len(document), maxDocumentBytes)
+		return nil, TooLargeToPublish(what, len(document), maxDocumentBytes)
 	}
 	if err := schema.ScanRawJSONDocument(document, schema.RawJSONPathPolicy{MaxDocumentBytes: maxDocumentBytes, MaxDocumentDepth: 64}); err != nil {
 		return nil, err

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { MockRedaction } from '@/lib/session-detail/mock-redactions';
 import { fetchRedactionScan, validateRedactionPreview, type RedactionLevel } from '@/lib/share/redactions';
+import { otherScanFailure, scanFailureOf, type ScanFailure } from '@/lib/share/scanFailure';
 import type { Redaction } from '@/types/messages';
 
 // ---------------------------------------------------------------------------
@@ -55,7 +56,7 @@ export function redactionCacheKey(level: RedactionLevel, sessionId: string): str
 export type RedactionCacheEntry =
   | { status: 'scanning'; version?: string }
   | { status: 'success'; redactions: Redaction[]; matchCount?: number; version?: string }
-  | { status: 'failure'; error: string; version?: string };
+  | { status: 'failure'; failure: ScanFailure; version?: string };
 
 export type RedactionCache = Map<string, RedactionCacheEntry>;
 
@@ -80,7 +81,7 @@ function validatedEntry(entry: RedactionCacheEntry): RedactionCacheEntry {
     validateRedactionPreview({ redactions: entry.redactions, matchCount: entry.matchCount ?? (Array.isArray(entry.redactions) ? entry.redactions.length : NaN) });
     return entry;
   } catch (error) {
-    return { status: 'failure', version: entry.version, error: error instanceof Error ? error.message : String(error) };
+    return { status: 'failure', version: entry.version, failure: otherScanFailure(error instanceof Error ? error.message : String(error)) };
   }
 }
 
@@ -93,8 +94,8 @@ export interface RedactionPipeline {
   sessionRedactions: Map<string, Redaction[]>;
   /** Server occurrence totals; sample length is used by older cache entries. */
   sessionMatchCounts: Map<string, number>;
-  /** The first failure's message, or null when no session failed. */
-  scanError: string | null;
+  /** The first failure, parsed, or null when no session failed. */
+  scanError: ScanFailure | null;
   /** Scan the targets; `force` replaces kept entries (the explicit re-scan). */
   runScan: (force?: boolean) => void;
   /** Recheck at the action boundary, including a re-scan not yet rendered. */
@@ -158,7 +159,7 @@ export function useRedactionPipeline(
   const scanError = useMemo(() => {
     for (const target of targets) {
       const cached = cache.get(redactionCacheKey(redactionLevel, target.id));
-      if (cached?.status === 'failure') return cached.error;
+      if (cached?.status === 'failure') return cached.failure;
     }
     return null;
   }, [targets, redactionLevel, cache]);
@@ -213,8 +214,7 @@ export function useRedactionPipeline(
               new Map(prev).set(key, entry),
             );
           } catch (e: unknown) {
-            const error = e instanceof Error ? e.message : String(e);
-            const entry: RedactionCacheEntry = { status: 'failure', error, version: target.version };
+            const entry: RedactionCacheEntry = { status: 'failure', failure: scanFailureOf(e), version: target.version };
             cacheRef.current = new Map(cacheRef.current).set(key, entry);
             onCacheChange((prev) =>
               new Map(prev).set(key, entry),

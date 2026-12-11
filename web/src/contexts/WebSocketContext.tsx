@@ -18,7 +18,6 @@ import {
   LocalKickstartPreviewOp,
   parseLocalKickstartPreviewRequest,
   parseServerMessageRaw,
-  zSessionDetailReadPayload,
   type ClientMessage as SchemaClientMessage,
   type LocalKickstartPreviewRequest,
 } from '@peasant-labs/schema';
@@ -38,24 +37,16 @@ import {
   WebFault,
 } from '@/lib/faults';
 
-const SESSION_DETAIL_READ_ADDITIONS = [
-  'adapterVersion',
-  'medians',
-  'owner',
-  'relationshipNavigation',
-  'revision',
-  'teammate',
-  'title',
-] as const;
-
 /**
- * Validate a raw WebSocket server frame via @peasant-labs/schema and restore local
- * SessionDetailReadPayload additions that older schema package builds strip inside
- * parseSessionDetailReadPayloadValue before Zod re-validation.
+ * Validate a raw WebSocket server frame via @peasant-labs/schema and carry a
+ * session_detail frame's childSessionCount through.
  *
- * This bridge stays in place until Peasant re-pins a released @peasant-labs/schema
- * version carrying the upstream fix and reconciles childSessionCount onto
- * SessionDetailReadPayload.
+ * The schema parser validates the durable detail and keeps the local
+ * SessionDetailReadPayload additions (adapterVersion, medians, owner,
+ * relationshipNavigation, revision, teammate, title). childSessionCount is a
+ * local read field the contract does not declare yet, so the parser drops it;
+ * it is read from the raw frame and validated here until Peasant re-pins a
+ * schema release that declares it on SessionDetailReadPayload.
  */
 export function parseServerMessagePreservingReadDetail(raw: string): ServerMessage {
   const msg = parseServerMessageRaw(raw);
@@ -73,24 +64,14 @@ export function parseServerMessagePreservingReadDetail(raw: string): ServerMessa
   }
 
   const recordData = rawData as Record<string, unknown>;
-  const restored: Record<string, unknown> = { ...(msg.data as Record<string, unknown>) };
-  for (const key of SESSION_DETAIL_READ_ADDITIONS) {
-    if (Object.hasOwn(recordData, key)) {
-      restored[key] = recordData[key];
-    }
+  if (!Object.hasOwn(recordData, 'childSessionCount') || recordData.childSessionCount === undefined) {
+    return msg as ServerMessage;
   }
-
-  const validatedRead = zSessionDetailReadPayload.parse(restored) as Record<string, unknown>;
-
-  if (Object.hasOwn(recordData, 'childSessionCount') && recordData.childSessionCount !== undefined) {
-    const count = recordData.childSessionCount;
-    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
-      throw new TypeError('invalid childSessionCount on session_detail frame');
-    }
-    validatedRead.childSessionCount = count;
+  const count = recordData.childSessionCount;
+  if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
+    throw new TypeError('invalid childSessionCount on session_detail frame');
   }
-
-  return { ...(msg as ServerMessage), data: validatedRead };
+  return { ...(msg as ServerMessage), data: { ...(msg.data as Record<string, unknown>), childSessionCount: count } };
 }
 
 /** Derive WebSocket URL from the current page origin so any --port value works. */

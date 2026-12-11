@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  REDACTION_SCAN_TIMEOUT_MS,
   SELECTABLE_REDACTION_LEVELS,
   fetchRedactionPreview,
+  fetchRedactionScan,
   isSelectableRedactionLevel,
 } from '@/lib/share/redactions';
-import { ALL_REDACTION_LEVELS } from '@/lib/share/redaction-policy.generated';
+import { ALL_REDACTION_LEVELS, DEFAULT_REDACTION_LEVEL } from '@/lib/share/redaction-policy.generated';
+import { RedactionScanError, ScanFailureCode, type ScanFailure } from '@/lib/share/scanFailure';
 import { boundaryResponse, REDACTION_REVIEW_BOUNDARIES } from '@/test/fixtures/redaction-review-boundaries';
 import {
   REDACTION_CATEGORY_FIXTURES,
@@ -86,4 +89,34 @@ describe('fetchRedactionPreview category contract', () => {
       ]);
     });
   }
+});
+
+describe('fetchRedactionScan transport boundary', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  /** The parsed failure a scan refused with; anything else fails the test. */
+  async function failureOf(scan: Promise<unknown>): Promise<ScanFailure> {
+    const thrown = await scan.then(() => null, (error: unknown) => error);
+    if (!(thrown instanceof RedactionScanError)) throw new Error(`the scan did not refuse with a parsed failure: ${String(thrown)}`);
+    return thrown.failure;
+  }
+
+  it('says the app stopped answering when the request fails before the limit', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+    const failure = await failureOf(fetchRedactionScan('transport-session', DEFAULT_REDACTION_LEVEL));
+    expect(failure.code).toBe(ScanFailureCode.Unreachable);
+  });
+
+  it('says the scan ran past its limit when the browser stops waiting for it', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('the request was aborted', 'AbortError')), { once: true });
+    })));
+    const failure = failureOf(fetchRedactionScan('transport-session', DEFAULT_REDACTION_LEVEL));
+    await vi.advanceTimersByTimeAsync(REDACTION_SCAN_TIMEOUT_MS);
+    expect((await failure).code).toBe(ScanFailureCode.TimedOut);
+  });
 });
