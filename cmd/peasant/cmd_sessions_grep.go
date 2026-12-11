@@ -2,7 +2,7 @@ package main
 
 import (
 	"fmt"
-	"regexp"
+	regexp "github.com/wasilibs/go-re2"
 	"slices"
 	"strconv"
 	"strings"
