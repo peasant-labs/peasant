@@ -382,6 +382,7 @@ round-trip shape-pin test.
 | `blobContractVersion` | push contract the blob was published under (empty ⇒ legacy → `context` errors) |
 | `pullEnvelopeVersion` | pull-contract version the transfer negotiated under |
 | `pulledAt` | unix-millis at WRITE time |
+| `annotationIdentityRevision` | server-held annotation-author identity revision listed at pull time (absent = unknown; only equality against the listed revision is meaningful) |
 | `annotations[]` | per-annotation `{contentHash, authorUserId, authorUsername}` provenance |
 
 ---
