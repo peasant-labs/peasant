@@ -6,6 +6,22 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.31.1] - 2026-12-11
+
+- re-read annotation authors after a day and advance the manifest on a confirming read (#1372)
+
+## [0.31.0] - 2026-12-11
+
+- skip annotation re-read on matching identity revision (#1336)
+- add sessions grep to search entries across sessions (#813)
+- name the license choice and link the privacy notice in push and kickstart (#364)
+- read bulk pull content under bounded parallelism (#1334)
+
+## [0.30.0] - 2026-12-11
+
+- retry the session lock open when a concurrent creator wins on macOS (#1358)
+- web claim controls for the local owner prompt (#1304)
+
 ## [0.29.2] - 2026-12-10
 
 - disabled controls use fairtrade's unavailable state (#1350)

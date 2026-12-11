@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/perf"
@@ -279,4 +280,69 @@ func docEvents(t *testing.T, tracePath string) []perf.Event {
 		t.Fatal("empty trace")
 	}
 	return events
+}
+
+// TestVillagePullCmd_ProfileDocumentUnderConcurrency runs a profiled bulk pull
+// through the production command with four workers and asserts the shared
+// collector stays coherent under parallel recording (run under -race in CI):
+// the run records its concurrency limit, every transcript container hangs
+// under the run span, and the outcome counter matches the listed corpus.
+func TestVillagePullCmd_ProfileDocumentUnderConcurrency(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	server := newPullCollectiveDouble(t)
+	ids := pullCollectiveTestIDs(6)
+	for _, id := range ids {
+		server.SetPullTranscript(id, pullCollectiveTestBlob(t, id), nil)
+		server.Share(id, pullCollectiveAID, schema.VillageShareStatusApproved)
+	}
+	server.SetPullContentLatency(5 * time.Millisecond)
+	writeCredsAt(t, dir, server.URL())
+
+	outputPath := filepath.Join(dir, "profile.json")
+	_, stderr, err := runVillageSeparated(t, dir, "transcripts", "pull",
+		"--collective", pullCollectiveAName, "--concurrency", "4", "--profile-output", outputPath)
+	assertNoProfileTemps(t, dir)
+	if err != nil {
+		t.Fatalf("profiled parallel pull must exit 0: %v\nstderr: %s", err, stderr)
+	}
+
+	var doc perf.ProfileDocument
+	if err := json.Unmarshal(readPrivateProfileFile(t, outputPath), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Run.ConcurrencyLimit != 4 {
+		t.Errorf("run.concurrencyLimit = %d, want the resolved --concurrency 4", doc.Run.ConcurrencyLimit)
+	}
+	runSpanID := ""
+	for _, span := range doc.Spans {
+		if span.Stage == perf.StagePullRun {
+			runSpanID = span.SpanID
+		}
+	}
+	if runSpanID == "" {
+		t.Fatal("no pull.run span")
+	}
+	subjects := map[string]bool{}
+	for _, span := range doc.Spans {
+		if span.Stage != perf.StagePullTranscript {
+			continue
+		}
+		subjects[span.SafeSubjectID] = true
+		if span.ParentSpanID != runSpanID {
+			t.Errorf("pull.transcript parent = %q, want the pull.run span %q", span.ParentSpanID, runSpanID)
+		}
+	}
+	if len(subjects) != len(ids) {
+		t.Errorf("pull.transcript subjects = %d, want one per listed transcript (%d)", len(subjects), len(ids))
+	}
+	pulled := int64(0)
+	for _, counter := range doc.Counters {
+		if counter.Name == perf.CounterPullTranscriptsPulled {
+			pulled += counter.Value
+		}
+	}
+	if pulled != int64(len(ids)) {
+		t.Errorf("counter %s = %d, want %d", perf.CounterPullTranscriptsPulled, pulled, len(ids))
+	}
 }

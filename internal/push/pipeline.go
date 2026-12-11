@@ -474,17 +474,12 @@ func (p *Pipeline) resolveVisibility() schema.Visibility {
 	return config.EffectiveVisibility(p.runCfg.Visibility, p.cfg).Effective
 }
 
-// resolveLicense returns the effective content license for this run.
-// CLI flag (runCfg.License) takes precedence over the config default (chosen at
-// kickstart). Unlike visibility there is NO forced fallback: an unset license
-// returns "" so MapMetadata omits the field and the village stores NULL — peasant
-// never imposes a license the contributor did not choose. An update sends it only
-// when the caller asked for a license change.
+// resolveLicense returns the effective content license for this run, the
+// LicenseChoice the consent screens restate. An unset license returns "" so
+// MapMetadata omits the field and the village stores NULL. An update sends it
+// only when the caller asked for a license change.
 func (p *Pipeline) resolveLicense() schema.License {
-	if p.runCfg.License != "" {
-		return p.runCfg.License
-	}
-	return p.cfg.Push.License
+	return NewLicenseChoice(p.runCfg, p.cfg).License
 }
 
 // changesVisibility reports whether the caller asked for a visibility change,
@@ -497,7 +492,7 @@ func (p *Pipeline) changesVisibility() bool {
 
 // changesLicense is changesVisibility for the content license.
 func (p *Pipeline) changesLicense() bool {
-	return p.runCfg.ChangeLicense && p.runCfg.License != ""
+	return NewLicenseChoice(p.runCfg, p.cfg).Explicit
 }
 
 // getTargetSessions determines which sessions to push based on flags and config.

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/peasant-labs/peasant/internal/config"
+	"github.com/peasant-labs/peasant/internal/defaults"
 )
 
 // ConsentSummary is the review stop's derived explanation. Presentations render
@@ -67,6 +68,13 @@ func BuildConsentSummary(m Model, w WriteContext) (ConsentSummary, error) {
 		} else {
 			values = append(values, "later publish license: "+string(cfg.Push.License))
 		}
+		// Kickstart publishes nothing: the default reaches a later push's first
+		// publication of a session, so this names that future grant, in the
+		// words the push will use, and where its terms are.
+		values = append(values,
+			"a later push will "+config.PublishConsentPhrase(cfg.Push.License)+
+				" when it first publishes a session, unless an auto-publish rule shares it with collectives",
+			"privacy notice with the publishing terms: "+defaults.CommonsNoticeURL())
 	}
 	if consentFieldShown(m, FieldVisibility, w) {
 		values = append(values, "default visibility after a later publish: "+string(cfg.Push.Visibility))

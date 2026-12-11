@@ -29,6 +29,11 @@ type installJournal struct {
 	Commit         store.PullCommit `json:"commit"`
 	ReplaceInvalid bool             `json:"replaceInvalid,omitempty"`
 	MetadataOnly   bool             `json:"metadataOnly,omitempty"`
+	// ManifestStaged marks a metadata-only install that also staged an
+	// advanced pull manifest (a new annotation identity revision and
+	// confirmation time, nothing else). The digest then binds the staged
+	// manifest, and recovery publishes it beside the staged metadata.
+	ManifestStaged bool `json:"manifestStaged,omitempty"`
 }
 
 const installJournalVersion = 1
@@ -156,9 +161,15 @@ func installError(err error) error {
 }
 
 // updateMetadata publishes a changed metadata snapshot without transferring blob
-// bytes. The existing manifest/annotation provenance remains unchanged; the
-// derived row is projected through the same recoverable install boundary.
-func (p *Pipeline) updateMetadata(ctx context.Context, host string, id schema.TranscriptID, meta *schema.PullTranscriptInfo, dryRun bool) error {
+// bytes. The annotation provenance remains unchanged; the derived row is
+// projected through the same recoverable install boundary.
+//
+// confirmedAt is nonzero only when this run's annotation read confirmed every
+// recorded author unchanged under meta's known annotation identity revision.
+// The manifest is then advanced to that revision and confirmation time in the
+// same install, even when the metadata itself is unchanged, so the next pull
+// can skip the re-read; no other manifest field changes.
+func (p *Pipeline) updateMetadata(ctx context.Context, host string, id schema.TranscriptID, meta *schema.PullTranscriptInfo, dryRun bool, confirmedAt int64) error {
 	if dryRun {
 		return nil
 	}
@@ -179,20 +190,45 @@ func (p *Pipeline) updateMetadata(ctx context.Context, host string, id schema.Tr
 	if err != nil {
 		return installError(err)
 	}
-	if bytes.Equal(a, b) {
+	metadataChanged := !bytes.Equal(a, b)
+	if !metadataChanged && confirmedAt == 0 {
 		return nil
 	}
 	manifest, ok := p.storedManifest(dir)
 	if !ok {
 		return installError(fmt.Errorf("metadata update requires a validated previous manifest"))
 	}
+	advanceManifest := false
+	if confirmedAt != 0 {
+		advanced := manifest
+		advanced.AnnotationIdentityRevision = cloneAnnotationIdentityRevision(meta.AnnotationIdentityRevision)
+		advanced.AnnotationsConfirmedAt = confirmedAt
+		before, err := json.Marshal(manifest)
+		if err != nil {
+			return installError(err)
+		}
+		after, err := json.Marshal(advanced)
+		if err != nil {
+			return installError(err)
+		}
+		advanceManifest = !bytes.Equal(before, after)
+		manifest = advanced
+	}
+	if !metadataChanged && !advanceManifest {
+		return nil
+	}
 	commit := p.buildCommit(host, dir, manifest.ServedBlobHash, p.clock.NowUnixMilli(), meta, nil)
 	commit.Transcript.FirstPulledAt = manifest.PulledAt
 	commit.Transcript.AnnotationCount = len(manifest.Annotations)
-	return p.installContent(ctx, host, id, nil, meta, manifest, commit, false, true)
+	return p.installContent(ctx, host, id, nil, meta, manifest, commit, false, true, advanceManifest)
 }
 
-func (p *Pipeline) installContent(ctx context.Context, host string, id schema.TranscriptID, blob []byte, meta *schema.PullTranscriptInfo, manifest PullManifest, commit store.PullCommit, replaceInvalid, metadataOnly bool) (err error) {
+// installContent stages and publishes a pull. A content install stages the
+// blob, the metadata and the manifest. A metadata-only install stages the
+// metadata, plus the manifest when stageManifest is set (an advanced
+// annotation identity confirmation); stageManifest has no effect on a content
+// install, which always stages the manifest.
+func (p *Pipeline) installContent(ctx context.Context, host string, id schema.TranscriptID, blob []byte, meta *schema.PullTranscriptInfo, manifest PullManifest, commit store.PullCommit, replaceInvalid, metadataOnly, stageManifest bool) (err error) {
 	// INSTALL spans the staged write, the durability barriers, the journal, and
 	// the recovery it ends with (which carries its own RECOVER and DB-TX
 	// spans), so the install cost is readable as one number per transcript.
@@ -227,6 +263,14 @@ func (p *Pipeline) installContent(ctx context.Context, host string, id schema.Tr
 				stageErr = p.fs.WriteFile(filepath.Join(stage, MetadataFilename), data, defaults.PrivateFilePerm)
 			}
 		}
+		if stageErr == nil && stageManifest {
+			files = append(files, ManifestFilename)
+			var data []byte
+			data, stageErr = json.MarshalIndent(manifest, "", "  ")
+			if stageErr == nil {
+				stageErr = p.fs.WriteFile(filepath.Join(stage, ManifestFilename), data, defaults.PrivateFilePerm)
+			}
+		}
 	} else {
 		stageErr = p.stageFiles(stage, blob, meta, manifest)
 	}
@@ -245,10 +289,14 @@ func (p *Pipeline) installContent(ctx context.Context, host string, id schema.Tr
 		return installError(err)
 	}
 	digestDir := stage
+	manifestPath := filepath.Join(stage, ManifestFilename)
 	if metadataOnly {
 		digestDir = p.pullDir(host, id)
+		if !stageManifest {
+			manifestPath = filepath.Join(digestDir, ManifestFilename)
+		}
 	}
-	digest, err := p.contentDigestWithMetadata(ctx, digestDir, filepath.Join(stage, MetadataFilename), host, id)
+	digest, err := p.contentDigestWithFiles(ctx, digestDir, manifestPath, filepath.Join(stage, MetadataFilename), host, id)
 	if err != nil {
 		return installError(err)
 	}
@@ -261,7 +309,7 @@ func (p *Pipeline) installContent(ctx context.Context, host string, id schema.Tr
 	if metadataOnly {
 		stageDigest = ""
 	}
-	j := installJournal{Version: installJournalVersion, Stage: name, Digest: digest, Commit: commit, ReplaceInvalid: replaceInvalid, MetadataOnly: metadataOnly}
+	j := installJournal{Version: installJournalVersion, Stage: name, Digest: digest, Commit: commit, ReplaceInvalid: replaceInvalid, MetadataOnly: metadataOnly, ManifestStaged: metadataOnly && stageManifest}
 	data, err := json.Marshal(j)
 	if err != nil {
 		return installError(err)
@@ -285,21 +333,24 @@ func (p *Pipeline) installContent(ctx context.Context, host string, id schema.Tr
 // contentDigest validates the complete file set and binds the journal to exact
 // bytes, including metadata/provenance. The transport's ETag remains separate.
 func (p *Pipeline) contentDigest(ctx context.Context, dir, host string, id schema.TranscriptID) (string, error) {
-	return p.contentDigestWithMetadata(ctx, dir, filepath.Join(dir, MetadataFilename), host, id)
+	return p.contentDigestWithFiles(ctx, dir, filepath.Join(dir, ManifestFilename), filepath.Join(dir, MetadataFilename), host, id)
 }
 
-func (p *Pipeline) contentDigestWithMetadata(ctx context.Context, dir, metadataPath, host string, id schema.TranscriptID) (string, error) {
+// contentDigestWithFiles is contentDigest with the manifest and metadata read
+// from the given paths (a staged copy or the published one) and the blob from
+// dir.
+func (p *Pipeline) contentDigestWithFiles(ctx context.Context, dir, manifestPath, metadataPath, host string, id schema.TranscriptID) (string, error) {
 	if err := p.validateDirectory(dir); err != nil {
 		return "", err
 	}
-	for _, path := range []string{filepath.Join(dir, ManifestFilename), filepath.Join(dir, TranscriptFilename), metadataPath} {
+	for _, path := range []string{manifestPath, filepath.Join(dir, TranscriptFilename), metadataPath} {
 		if err := p.validateRegular(path); err != nil {
 			return "", err
 		}
 	}
 	var manifest PullManifest
 	var meta schema.PullTranscriptInfo
-	m, err := p.fs.ReadFile(filepath.Join(dir, ManifestFilename))
+	m, err := p.fs.ReadFile(manifestPath)
 	if err != nil {
 		return "", err
 	}
@@ -544,26 +595,54 @@ func (p *Pipeline) validateStage(path string, id schema.TranscriptID) error {
 
 // Metadata publication is an atomic file replacement, so content/provenance
 // paths never move. Keep the previous metadata until the new projection commits.
+//
+// A journal with ManifestStaged also staged an advanced manifest. Each staged
+// file is published on its own, keyed on its presence: the metadata first,
+// then the manifest. A crash between the two renames leaves only the manifest
+// staged, and recovery validates the journal digest over the files as they
+// then stand (staged where still staged, published otherwise) before it
+// publishes the rest. updateMetadata stages a manifest that differs from the
+// published one only in the annotation identity revision and confirmation
+// time, so it needs no backup: losing the old values loses nothing a later
+// annotation read does not restore.
 func (p *Pipeline) recoverMetadata(ctx context.Context, host string, id schema.TranscriptID, root, stage string, j installJournal) error {
 	final := p.pullDir(host, id)
 	metadata := filepath.Join(final, MetadataFilename)
+	manifest := filepath.Join(final, ManifestFilename)
 	stagedMetadata := filepath.Join(stage, MetadataFilename)
+	stagedManifest := filepath.Join(stage, ManifestFilename)
 	backup := filepath.Join(root, "previous-metadata.json")
 	staged, err := p.exists(stagedMetadata)
 	if err != nil {
 		return installError(err)
 	}
-	if staged {
-		digest, err := p.contentDigestWithMetadata(ctx, final, stagedMetadata, host, id)
+	manifestStaged := false
+	if j.ManifestStaged {
+		if manifestStaged, err = p.exists(stagedManifest); err != nil {
+			return installError(err)
+		}
+	}
+	if staged || manifestStaged {
+		metadataPath := metadata
+		if staged {
+			metadataPath = stagedMetadata
+		}
+		manifestPath := manifest
+		if manifestStaged {
+			manifestPath = stagedManifest
+		}
+		digest, err := p.contentDigestWithFiles(ctx, final, manifestPath, metadataPath, host, id)
 		if err != nil {
 			return installError(err)
 		}
 		if digest != j.Digest {
 			return installError(fmt.Errorf("staged metadata checksum differs from journal; previous metadata retained"))
 		}
-		if err := p.validateProjectionWithMetadata(final, stagedMetadata, j.Commit, true); err != nil {
+		if err := p.validateProjectionWithFiles(final, manifestPath, metadataPath, j.Commit, true); err != nil {
 			return installError(err)
 		}
+	}
+	if staged {
 		// A crash during a backup copy cannot make a partial file authoritative.
 		// Staged metadata still present means the original has not been replaced.
 		if err := p.fs.CopyFile(metadata, backup+".tmp", defaults.PrivateFilePerm); err != nil {
@@ -579,6 +658,11 @@ func (p *Pipeline) recoverMetadata(ctx context.Context, host string, id schema.T
 			return installError(err)
 		}
 		if err := p.fs.Rename(stagedMetadata, metadata); err != nil {
+			return installError(err)
+		}
+	}
+	if manifestStaged {
+		if err := p.fs.Rename(stagedManifest, manifest); err != nil {
 			return installError(err)
 		}
 	}
@@ -621,10 +705,10 @@ func (p *Pipeline) recoverMetadata(ctx context.Context, host string, id schema.T
 }
 
 func (p *Pipeline) validateProjection(dir string, commit store.PullCommit, metadataOnly bool) error {
-	return p.validateProjectionWithMetadata(dir, filepath.Join(dir, MetadataFilename), commit, metadataOnly)
+	return p.validateProjectionWithFiles(dir, filepath.Join(dir, ManifestFilename), filepath.Join(dir, MetadataFilename), commit, metadataOnly)
 }
 
-func (p *Pipeline) validateProjectionWithMetadata(dir, metadataPath string, commit store.PullCommit, metadataOnly bool) error {
+func (p *Pipeline) validateProjectionWithFiles(dir, manifestPath, metadataPath string, commit store.PullCommit, metadataOnly bool) error {
 	data, err := p.fs.ReadFile(metadataPath)
 	if err != nil {
 		return err
@@ -633,7 +717,7 @@ func (p *Pipeline) validateProjectionWithMetadata(dir, metadataPath string, comm
 	if err != nil {
 		return err
 	}
-	manifest, ok := p.storedManifest(dir)
+	manifest, ok := p.manifestAt(manifestPath)
 	if !ok {
 		return fmt.Errorf("cannot validate index projection without complete manifest")
 	}
