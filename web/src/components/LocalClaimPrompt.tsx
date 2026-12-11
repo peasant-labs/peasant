@@ -44,7 +44,7 @@ type Pending = (typeof Pending)[keyof typeof Pending];
  * height always has one measuring owner.
  */
 export function LocalClaimPrompt() {
-  const { status: readStatus } = useLocalOwnerStatus();
+  const { status: readStatus, read } = useLocalOwnerStatus();
   // The offline notice owns the stopped-app story: while the local app is
   // unreachable the prompt stands down, so the two page notices never show at
   // once and --app-notice-height keeps one measuring owner.
@@ -92,17 +92,23 @@ export function LocalClaimPrompt() {
         setSettled(next);
         setPending(Pending.None);
       }
+      // Every other reader of the shared status (the settings row, when the
+      // prompt is answered on the settings page) reads the recorded decision
+      // too, instead of showing the due prompt's counts until a reload.
+      read(true);
     } catch (failure) {
       if (alive.current) {
         setPending(Pending.None);
         setError(failure instanceof Error ? failure.message : String(failure));
       }
     }
-  }, []);
+  }, [read]);
 
   // The prompt is the server's decision, not this component's: only a due
-  // prompt renders, and any settled state removes it on the next read.
-  if (status === null || status.prompt.state !== LocalOwnerPromptState.Due) return null;
+  // prompt renders, and any settled state removes it on the next read. It
+  // also stands down while the app is offline, the same condition that stops
+  // it publishing its height, so it never stacks above the offline notice.
+  if (!due || status === null) return null;
   const unclaimedSessions = status.ownership.sessions.unclaimed;
   const unclaimedAnnotations = status.ownership.annotations.unclaimed;
 

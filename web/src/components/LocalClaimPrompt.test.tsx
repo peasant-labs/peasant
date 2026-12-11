@@ -21,6 +21,9 @@ type Route = (body: unknown) => { status: number; body: unknown };
 
 let routes: Map<string, Route>;
 let calls: { method: string; path: string; body: unknown }[];
+// Whether the local app's health route answers; a test that stops the app
+// mid-session turns it off.
+let healthUp: boolean;
 
 function serve(method: string, path: string, route: Route) {
   routes.set(`${method} ${path}`, route);
@@ -48,6 +51,7 @@ let originalWebSocket: typeof globalThis.WebSocket;
 beforeEach(() => {
   routes = new Map();
   calls = [];
+  healthUp = true;
   originalWebSocket = globalThis.WebSocket;
   // @ts-expect-error — a scripted stand-in for the browser WebSocket.
   globalThis.WebSocket = MockWebSocket;
@@ -57,7 +61,10 @@ beforeEach(() => {
     const method = init?.method ?? HttpMethod.Get;
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, path: url.pathname, body });
-    if (url.pathname === LOCAL_HEALTH_ROUTE) return { ok: true, status: 200, json: async () => ({ status: 'ok' }) };
+    if (url.pathname === LOCAL_HEALTH_ROUTE) {
+      if (!healthUp) throw new TypeError('the local app stopped');
+      return { ok: true, status: 200, json: async () => ({ status: 'ok' }) };
+    }
     const route = routes.get(`${method} ${url.pathname}`);
     const answer = route ? route(body) : { status: 404, body: { error: `no route ${method} ${url.pathname}` } };
     return {
@@ -141,6 +148,33 @@ describe('LocalClaimPrompt', () => {
     mountPrompt();
     await waitFor(() => expect(fetch).toHaveBeenCalled());
     expect(screen.queryByTestId(LOCAL_CLAIM_PROMPT_TESTID)).not.toBeInTheDocument();
+  });
+
+  it('reads the shared status again after a decision, so other readers see it', async () => {
+    serve(HttpMethod.Get, LOCAL_OWNER_STATUS_PATH, () => ({ status: 200, body: dueLocalOwnerStatus() }));
+    serve(HttpMethod.Post, LOCAL_OWNER_CLAIM_PATH, () => ({ status: 200, body: claimResultFor(settledLocalOwnerStatus('completed')) }));
+    mountPrompt();
+
+    fireEvent.click(await screen.findByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL }));
+    await waitFor(() => expect(screen.queryByTestId(LOCAL_CLAIM_PROMPT_TESTID)).not.toBeInTheDocument());
+    const claimAt = calls.findIndex((call) => call.method === HttpMethod.Post);
+    await waitFor(() => expect(calls.slice(claimAt + 1).filter((call) => call.method === HttpMethod.Get && call.path === LOCAL_OWNER_STATUS_PATH)).toHaveLength(1));
+  });
+
+  it('stands down when the local app stops mid-session, so it never stacks on the offline notice', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      serve(HttpMethod.Get, LOCAL_OWNER_STATUS_PATH, () => ({ status: 200, body: dueLocalOwnerStatus() }));
+      mountPrompt();
+      expect(await screen.findByTestId(LOCAL_CLAIM_PROMPT_TESTID)).toBeInTheDocument();
+
+      healthUp = false;
+      await act(async () => MockWebSocket.latest().simulateClose());
+      await waitFor(() => expect(screen.queryByTestId(LOCAL_CLAIM_PROMPT_TESTID)).not.toBeInTheDocument());
+      expect(document.documentElement.style.getPropertyValue('--app-notice-height')).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('states a refused decision instead of inventing one', async () => {
