@@ -2327,7 +2327,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ================================================================================
-Module: golang.org/x/crypto@v0.51.0
+Module: golang.org/x/crypto@v0.52.0
 File:   LICENSE
 ================================================================================
 
@@ -2393,7 +2393,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Module: golang.org/x/net@v0.53.0
+Module: golang.org/x/net@v0.55.0
 File:   LICENSE
 ================================================================================
 
