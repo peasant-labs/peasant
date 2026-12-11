@@ -571,27 +571,15 @@ func (s *Server) handleSessionChildren(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	q := r.URL.Query()
-	page := 1
-	if rawPage := q.Get("page"); rawPage != "" {
-		parsed, err := strconv.Atoi(rawPage)
-		if err != nil || parsed < 1 {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("the child sessions page %q is not a one-based integer; send ?page=1 or omit the parameter", rawPage))
-			return
-		}
-		page = parsed
-	}
-	perPage := int(schema.PageSize25)
-	if rawPerPage := q.Get("perPage"); rawPerPage != "" {
-		parsed, err := strconv.Atoi(rawPerPage)
-		if err != nil || !schema.PageSize(parsed).IsValid() {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("the child sessions perPage %q is outside the closed set (25, 50, 100); omit perPage for 25 or choose 25, 50, or 100", rawPerPage))
-			return
-		}
-		perPage = parsed
+	page, perPage, pageErr := parseOffsetPage(r.URL.Query())
+	if pageErr != nil {
+		writeAPIError(w, http.StatusBadRequest,
+			fmt.Sprintf("Child sessions could not be listed because the page query was refused in internal/api.handleSessionChildren: %v. No child sessions were read. %s", pageErr, offsetPageQueryRecovery),
+			offsetPageQueryInvalidCode)
+		return
 	}
 
-	result, err := ps.ListChildSessionsPage(r.Context(), id, page, perPage)
+	result, err := ps.ListChildSessionsPage(r.Context(), id, page, int(perPage))
 	if err != nil {
 		writeProgressiveStoreError(w, "list child sessions", err)
 		return

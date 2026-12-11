@@ -90,18 +90,11 @@ func (s *Server) serveGroupedSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	// The paging fields are checked before the gather, so a refused page or
 	// page size costs no candidate read.
-	page, pageOK := parseGroupedPageValue(r.URL.Query(), "page", 1)
-	if !pageOK {
+	page, perPage, pageErr := parseOffsetPage(r.URL.Query())
+	if pageErr != nil {
 		writeAPIError(w, http.StatusBadRequest,
-			"Grouped sessions could not be listed because query field \"page\" is not a positive integer in internal/api.serveGroupedSessions. No provider call was made and no rows were returned. Provide one page number of at least 1, or remove the field, then retry.",
-			"grouped_page_invalid")
-		return
-	}
-	perPage, sizeOK := parseGroupedPageSize(r.URL.Query(), "perPage", groupedMembersDefaultPageSize)
-	if !sizeOK {
-		writeAPIError(w, http.StatusBadRequest,
-			"Grouped sessions could not be listed because query field \"perPage\" is outside the closed 25/50/100 page sizes in internal/api.serveGroupedSessions. No provider call was made and no rows were returned. Provide 25, 50, or 100, or remove the field for the default of 25, then retry.",
-			"grouped_per_page_invalid")
+			fmt.Sprintf("Grouped sessions could not be listed because the page query was refused in internal/api.serveGroupedSessions: %v. No provider call was made and no rows were returned. %s", pageErr, offsetPageQueryRecovery),
+			offsetPageQueryInvalidCode)
 		return
 	}
 	candidates, revision, err := s.groupedListCandidates(r.Context(), filters, page)
@@ -132,18 +125,11 @@ func (s *Server) serveGroupedSearch(w http.ResponseWriter, r *http.Request, quer
 	filters := GroupedFilters{Variant: GroupedRouteSearch, SearchQuery: query, SearchLimit: limit}
 	// The paging fields are checked before the gather, so a refused page or
 	// page size costs no search read.
-	page, pageOK := parseGroupedPageValue(r.URL.Query(), "page", 1)
-	if !pageOK {
+	page, perPage, pageErr := parseOffsetPage(r.URL.Query())
+	if pageErr != nil {
 		writeAPIError(w, http.StatusBadRequest,
-			"Grouped search results could not be listed because query field \"page\" is not a positive integer in internal/api.serveGroupedSearch. No provider call was made and no rows were returned. Provide one page number of at least 1, or remove the field, then retry.",
-			"grouped_page_invalid")
-		return
-	}
-	perPage, sizeOK := parseGroupedPageSize(r.URL.Query(), "perPage", groupedMembersDefaultPageSize)
-	if !sizeOK {
-		writeAPIError(w, http.StatusBadRequest,
-			"Grouped search results could not be listed because query field \"perPage\" is outside the closed 25/50/100 page sizes in internal/api.serveGroupedSearch. No provider call was made and no rows were returned. Provide 25, 50, or 100, or remove the field for the default of 25, then retry.",
-			"grouped_per_page_invalid")
+			fmt.Sprintf("Grouped search results could not be listed because the page query was refused in internal/api.serveGroupedSearch: %v. No provider call was made and no rows were returned. %s", pageErr, offsetPageQueryRecovery),
+			offsetPageQueryInvalidCode)
 		return
 	}
 	candidates, revision, err := s.groupedListCandidates(r.Context(), filters, page)
@@ -197,18 +183,11 @@ func (s *Server) handleHelperGroupMembers(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	page, pageOK := parseGroupedPageValue(request.query, "page", 1)
-	if !pageOK {
+	page, perPage, pageErr := parseOffsetPage(request.query)
+	if pageErr != nil {
 		writeAPIError(w, http.StatusBadRequest,
-			"Helper group members could not be listed because query field \"page\" is not a positive integer in internal/api.handleHelperGroupMembers. No provider call was made and no members were returned. Provide one page number of at least 1, or remove the field, then retry.",
-			"grouped_page_invalid")
-		return
-	}
-	perPage, perPageOK := parseGroupedPageSize(request.query, "perPage", groupedMembersDefaultPageSize)
-	if !perPageOK {
-		writeAPIError(w, http.StatusBadRequest,
-			"Helper group members could not be listed because query field \"perPage\" is outside the closed 25/50/100 page sizes in internal/api.handleHelperGroupMembers. No provider call was made and no members were returned. Provide 25, 50, or 100, or remove the field for the default of 25, then retry.",
-			"grouped_per_page_invalid")
+			fmt.Sprintf("Helper group members could not be listed because the page query was refused in internal/api.handleHelperGroupMembers: %v. No provider call was made and no members were returned. %s", pageErr, offsetPageQueryRecovery),
+			offsetPageQueryInvalidCode)
 		return
 	}
 
@@ -270,23 +249,32 @@ func parseGroupedPageValue(values url.Values, name string, defaultValue int) (in
 	return parsed, true
 }
 
-// parseGroupedPageSize reads one optional page size and validates it through the
-// schema-owned closed set. A missing value is the 25-row default; a malformed or
-// non-member value is refused rather than cast.
-func parseGroupedPageSize(values url.Values, name string, defaultValue schema.PageSize) (schema.PageSize, bool) {
-	raw, present := values[name]
-	if !present || raw[0] == "" {
-		return defaultValue, true
-	}
-	parsed, err := strconv.Atoi(raw[0])
+// offsetPageQueryInvalidCode is the one code the offset-paged reads answer a
+// refused page or perPage with: the grouped sessions and search reads, the
+// helper group members read, and the child sessions read. The contract's
+// shared reader names the refused parameter and rule only in its message, and
+// the contract's error code is a free string, so the message carries the
+// cause; typed reasons would be a contract change.
+const offsetPageQueryInvalidCode = "page_query_invalid"
+
+// offsetPageQueryRecovery is the shared recovery sentence for a refused page
+// query on those reads.
+const offsetPageQueryRecovery = "Send page once as an integer of at least 1 and perPage once as 25, 50, or 100, or omit either for its default, then retry."
+
+// parseOffsetPage reads page and perPage through the contract's shared reader,
+// schema.ParseOffsetPageQuery, and applies its defaults: an omitted page is 1
+// and an omitted perPage is 25. An empty, malformed, repeated, below-one or
+// out-of-set value is refused, never defaulted or clamped.
+func parseOffsetPage(values url.Values) (int, schema.PageSize, error) {
+	query, err := schema.ParseOffsetPageQuery(values)
 	if err != nil {
-		return 0, false
+		return 0, 0, err
 	}
-	size, err := schema.NewPageSize(parsed)
+	size, err := query.EffectivePageSize()
 	if err != nil {
-		return 0, false
+		return 0, 0, err
 	}
-	return size, true
+	return query.EffectivePage(), size, nil
 }
 
 // groupedPageRevision reads the one store revision a grouped payload carries.

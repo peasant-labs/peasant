@@ -7,15 +7,9 @@ import (
 	"fmt"
 	"sync"
 	"time"
-
-	"github.com/peasant-labs/schema"
 )
 
 const (
-	// groupedMembersDefaultPageSize bounds one member page when the caller omits
-	// perPage. It is the schema-owned 25-row page size, so the chooser and the
-	// list page use the same units.
-	groupedMembersDefaultPageSize = schema.PageSize25
 	// memberScopeTTL is how long a member scope stays live after the last list
 	// read that rendered its group. A read that renders the group again hands
 	// back the same scope and restarts the fifteen minutes, so a client that
