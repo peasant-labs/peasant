@@ -21,12 +21,14 @@ import type {
   ButtonHTMLAttributes,
   ChangeEvent,
   ComponentType,
+  ComponentProps,
   ElementType,
   HTMLAttributes,
   InputHTMLAttributes,
   ReactElement,
   ReactNode,
   RefObject,
+  SelectHTMLAttributes,
 } from 'react';
 import type { Harness } from '@peasant-labs/schema';
 import {
@@ -37,7 +39,27 @@ import {
   EmptyState as FtEmptyState,
   FeedbackPanel as FtFeedbackPanel,
   GroupedMultiSelect,
+  DiffView,
+  Progress,
+  SelectionNodeKind,
+  SelectionTree,
+  Spinner,
+  HelperGroup as FtHelperGroup,
+  HelperGroupListItem as FtHelperGroupListItem,
+  HelperThreadRow as FtHelperThreadRow,
   Input as FtInput,
+  // the root page: stats strip, publish-state filters, session table
+  ColumnAlign,
+  DataTable as FtDataTable,
+  groupKeysFor,
+  PublishStateLabel as FtPublishStateLabel,
+  Segmented as FtSegmented,
+  Select as FtSelect,
+  SessionGroupDisclosure as FtSessionGroupDisclosure,
+  Sparkline as FtSparkline,
+  Pagination as FtPagination,
+  StatsStrip as FtStatsStrip,
+  TranscriptLibraryTable as FtTranscriptLibraryTable,
   Popover as FtPopover,
   ProviderIcon as FtProviderIcon,
   ProviderName as FtProviderName,
@@ -45,6 +67,11 @@ import {
   Skeleton as FtSkeleton,
   Tooltip as FtTooltip,
   WhereDoesThisGo,
+  type DataAttributes,
+  type SavedView,
+  type TranscriptLibraryColumn,
+  type TranscriptLibraryPage,
+  type TranscriptLibraryTableProps,
   // fairtrade layout-pattern components
   RailShell as FtRailShell,
   RailSection as FtRailSection,
@@ -55,15 +82,35 @@ import {
   ProviderBars as FtProviderBars,
   StepWizard as FtStepWizard,
   StepIndicator as FtStepIndicator,
+  StepWizardFrame,
   ConsentDialog as FtConsentDialog,
   ConsentSummary as FtConsentSummary,
+  Dialog as FtDialog,
   Treemap as FtTreemap,
   squarify,
   MapCanvas as FtMapCanvas,
   CommitGraph as FtCommitGraph,
   DataState as FtDataState,
   ConnectionPill as FtConnectionPill,
+  LocalOfflineBanner as FtLocalOfflineBanner,
   TeachingEmptyState as FtTeachingEmptyState,
+  useHelperSelection as ftUseHelperSelection,
+  // the settings page parts
+  SettingRow,
+  SettingGroup,
+  SettingsLayout as FtSettingsLayout,
+  SETTING_ROW_STATES as FT_SETTING_ROW_STATES,
+  CopyIconButton,
+  CommandBlock,
+  Menu as FtMenu,
+  PublishBar as FtPublishBar,
+  PublishDialog as FtPublishDialog,
+  PUBLISH_STATES as FT_PUBLISH_STATES,
+  PUBLISH_DIALOG_STATES as FT_PUBLISH_DIALOG_STATES,
+  // the shared app sidebar
+  AppSidebar as FtAppSidebar,
+  AppSidebarLayout as FtAppSidebarLayout,
+  APP_SIDEBAR_APPS as FT_APP_SIDEBAR_APPS,
 } from '@peasant-labs/fairtrade/ui';
 
 /**
@@ -201,6 +248,18 @@ export const Skeleton = FtSkeleton as unknown as ComponentType<SkeletonProps>;
 // These take only their declared props at this app's call-sites — re-export as
 // shipped (their declared types are sufficient).
 export { GroupedMultiSelect, RedactionReview, WhereDoesThisGo };
+
+// The server-grouped selection forest, the unified hunk diff, the progress bar, the spinner and
+// the controlled step-wizard frame: their shipped declarations already carry their props (the
+// frame's accessible name is a hyphenated JSX attribute, `aria-label`, which TypeScript does not
+// check against a props type). SelectionNodeKind is the forest's own closed set of row kinds; a
+// host that needs to name one takes it from here.
+export { DiffView, Progress, SelectionNodeKind, SelectionTree, Spinner, StepWizardFrame };
+
+// The settings page parts. Their declared props cover these call-sites; a row's
+// `data-*` attributes pass through to its element at runtime.
+export const SETTING_ROW_STATES = FT_SETTING_ROW_STATES;
+export { SettingRow, SettingGroup, CopyIconButton, CommandBlock };
 
 /**
  * A single-color real brand mark for a harness (never a generic glyph);
@@ -378,7 +437,7 @@ export interface WizardBodyArgs {
  * footer.  Advance with continue/submit; jump back to completed steps.
  */
 export interface StepWizardProps {
-  steps: WizardStep[];
+  steps: readonly WizardStep[];
   onComplete?: (args: { completed: Set<string> }) => void;
   /** Render-prop for the active step's body. */
   renderStep?: (args: WizardBodyArgs) => ReactNode;
@@ -393,11 +452,11 @@ export const StepWizard = FtStepWizard as unknown as ComponentType<StepWizardPro
 
 /** Pure/controlled step-progress rail — numbered markers joined by connector lines. */
 export interface StepIndicatorProps {
-  steps: WizardStep[];
+  steps: readonly WizardStep[];
   /** Id of the active step. */
   current: string;
-  completed?: Set<string>;
-  reachable?: Set<string>;
+  completed?: ReadonlySet<string>;
+  reachable?: ReadonlySet<string>;
   onJump?: (id: string) => void;
   'aria-label'?: string;
 }
@@ -456,8 +515,34 @@ export interface ConsentDialogProps {
   busy?: boolean;
   labelId?: string;
   returnFocusRef?: RefObject<HTMLElement>;
+  /** Consumer `data-*` attributes applied to the dialog panel element. */
+  panelProps?: DataAttributes;
 }
 export const ConsentDialog = FtConsentDialog as unknown as ComponentType<ConsentDialogProps>;
+
+/**
+ * Generic portaled modal: scrim + bordered panel with a mono head title, body,
+ * and optional footer. Focus-trapped with focus return; Escape and scrim click
+ * call `onClose` unless `dismissible` is false.
+ */
+export interface DialogProps {
+  open: boolean;
+  onClose: () => void;
+  /** Mono lowercase head title. */
+  title: ReactNode;
+  labelId?: string;
+  children?: ReactNode;
+  footer?: ReactNode;
+  returnFocusRef?: RefObject<HTMLElement | null>;
+  /** Omit for the default 420px width; wide = 720px (bottom sheet below 768px). */
+  size?: 'wide';
+  className?: string;
+  /** When false, Escape and scrim click do not close (default: true). */
+  dismissible?: boolean;
+  /** Consumer `data-*` attributes applied to the dialog panel element. */
+  panelProps?: DataAttributes;
+}
+export const Dialog = FtDialog as unknown as ComponentType<DialogProps>;
 
 // -- Treemap ----------------------------------------------------------------
 
@@ -591,6 +676,22 @@ export interface ConnectionPillProps {
 }
 export const ConnectionPill = FtConnectionPill as unknown as ComponentType<ConnectionPillProps>;
 
+/**
+ * The page-level notice for a stopped local app: plain words (this computer,
+ * not the internet), the copy-able start command, `try again`, `last checked`.
+ */
+export interface LocalOfflineBannerProps extends HTMLAttributes<HTMLElement> {
+  /** `try again`; omit it and no button renders. */
+  onRetry?: () => void;
+  /** A retry is in flight: the button reports busy and ignores presses. */
+  retrying?: boolean;
+  /** When the host last checked; rendered as hh:mm:ss. */
+  checkedAt?: Date | string | number;
+  /** The command that starts the local app (default `peasant web start`). */
+  command?: string;
+}
+export const LocalOfflineBanner = FtLocalOfflineBanner as unknown as ComponentType<LocalOfflineBannerProps>;
+
 /** Empty state that TEACHES the mechanism: title, guidance prose, copy-able command chip. */
 export interface TeachingEmptyStateProps {
   icon?: ComponentType;
@@ -605,3 +706,362 @@ export interface TeachingEmptyStateProps {
   className?: string;
 }
 export const TeachingEmptyState = FtTeachingEmptyState as unknown as ComponentType<TeachingEmptyStateProps>;
+
+// -- Helper groups: presentation-only owner/helper trees ----------------------
+//
+// Fairtrade owns the tree layout, the measured connector and the count chip;
+// the host owns fetching, member paging, selection state and authorized
+// navigation. The shipped `.d.ts` types the row slots as `any`/`unknown[]`
+// because a host passes its own typed rows; each component below keeps that
+// shape while naming the prop contract the host must satisfy.
+
+/** One owner-anchored helper group (count chip + disclosed member rows). */
+export interface HelperGroupComponentProps {
+  groupId: string;
+  /** Exact member scope the members belong to; a changed scope resets disclosure. */
+  memberScope: string;
+  /** Saved threads, never review/message totals. */
+  helperThreadCount: number;
+  /** The loaded member rows for the current page. */
+  members?: readonly unknown[];
+  renderMember: (row: any) => ReactNode;
+  getMemberKey: (row: any) => string;
+  /** Controlled disclosure so a host can restore it on Back. */
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
+  /** Fail-closed: hides members and offers only an originating-list refresh. */
+  scopeExpired?: boolean;
+  onRefreshList?: () => void;
+  isMemberSelected?: (row: any) => boolean;
+  /** Host-rendered paging controls, placed after the member rows. */
+  memberFooter?: ReactNode;
+}
+export const HelperGroup = FtHelperGroup as unknown as ComponentType<HelperGroupComponentProps>;
+
+/** An ordinary owner row (or explicit unavailable context) above its groups. */
+export interface HelperGroupListItemProps {
+  owner?: ReactNode;
+  ownerStatus?: string;
+  children: ReactNode;
+}
+export const HelperGroupListItem = FtHelperGroupListItem as unknown as ComponentType<HelperGroupListItemProps>;
+
+/** One helper member drawn as the ordinary list row it is. */
+export interface HelperThreadRowProps {
+  id: string;
+  /** Verbatim user content. */
+  title: string;
+  provider?: string;
+  inputSubmissionCount?: number;
+  turnCount?: number;
+  /** Host-created authorized route. */
+  href?: string;
+  onOpen?: (id: string, event: React.MouseEvent) => void;
+  selected?: boolean;
+  selectionDisabled?: boolean;
+  indeterminate?: boolean;
+  onSelect?: (id: string, selected: boolean) => void;
+  children?: ReactNode;
+}
+export const HelperThreadRow = FtHelperThreadRow as unknown as ComponentType<HelperThreadRowProps>;
+
+export type HelperOwnerState = 'checked' | 'unchecked' | 'partial';
+
+export interface HelperSelection {
+  selectedIds: string[];
+  isSelected: (id: string) => boolean;
+  ownerState: HelperOwnerState;
+  onSelect: (id: string, checked: boolean) => void;
+}
+
+/**
+ * Host-owned helper-tree selection. The displayed selection is the whole tree
+ * while the select-all override is active and the manual set otherwise; the
+ * state lives in the calling host, never in the components.
+ */
+export function useHelperSelection(config?: {
+  ownerId?: string;
+  memberIds?: string[];
+  initialSelectedIds?: string[];
+}): HelperSelection {
+  return ftUseHelperSelection(config) as HelperSelection;
+}
+
+// -- The root page: stats strip, publish-state filters, session table ---------
+
+/** One pair of the stats strip: a host-formatted value and its lowercase label. */
+export interface StatsStripItem {
+  label: string;
+  value: string | number;
+  /** `label-first` reads as a phrase ("longest streak 3 wk"). */
+  order?: 'value-first' | 'label-first';
+}
+
+/** One inline row of stat pairs above a list; tabular values, no tiles. */
+export interface StatsStripProps extends HTMLAttributes<HTMLUListElement> {
+  items: StatsStripItem[];
+  /** The list's accessible name. */
+  label?: string;
+}
+export const StatsStrip = FtStatsStrip as unknown as ComponentType<StatsStripProps>;
+
+/** A bare inline trend. It conveys shape only, so `label` must carry the values. */
+export interface SparklineProps {
+  data: number[];
+  type?: 'line' | 'bar';
+  color?: 'teal' | 'olive' | 'clay' | 'mauve' | 'amber' | 1 | 2 | 3 | 4;
+  width?: number;
+  height?: number;
+  label: string;
+  className?: string;
+}
+export const Sparkline = FtSparkline as unknown as ComponentType<SparklineProps>;
+
+/** Numbered pagination: prev and next around the page numbers, the current one marked. */
+export interface PaginationProps {
+  /** The current page, 1-based. */
+  page: number;
+  /** How many pages there are. */
+  total: number;
+  onChange: (page: number) => void;
+  siblingCount?: number;
+  label?: string;
+}
+export const Pagination = FtPagination as unknown as ComponentType<PaginationProps>;
+
+/** One entry of a settings page's in-page section bar: a route, an anchor, or a button. */
+export interface SettingsNavSection {
+  id: string;
+  label: string;
+  href?: string;
+  icon?: ComponentType<{ className?: string }>;
+}
+
+/**
+ * A settings page body: the section bar beside the sections on a wide column,
+ * above them on a narrow one. The page keeps the app sidebar's nav.
+ */
+export interface SettingsLayoutProps {
+  sections: SettingsNavSection[];
+  currentId?: string;
+  onSelect?: (id: string) => void;
+  spy?: boolean;
+  label?: string;
+  LinkComponent?: ComponentType<AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }>;
+  className?: string;
+  bodyClassName?: string;
+  children?: ReactNode;
+}
+export const SettingsLayout = FtSettingsLayout as unknown as ComponentType<SettingsLayoutProps>;
+
+/** One option of a segmented control; the label may carry a tabular count. */
+export interface SegmentedOption {
+  value: string;
+  label: ReactNode;
+  icon?: ElementType;
+}
+
+/** Mutually exclusive options; the pressed one carries aria-pressed. */
+export interface SegmentedProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onChange' | 'defaultValue'> {
+  options: SegmentedOption[];
+  value?: string;
+  defaultValue?: string;
+  onChange?: (value: string) => void;
+  /** The group's accessible name. */
+  label?: string;
+}
+export const Segmented = FtSegmented as unknown as ComponentType<SegmentedProps>;
+
+/** The native select in fairtrade's field chrome. */
+export interface SelectProps extends Omit<SelectHTMLAttributes<HTMLSelectElement>, 'children'> {
+  label?: ReactNode;
+  hint?: string;
+  error?: string;
+  invalid?: boolean;
+  options?: { value: string; label: string }[];
+  children?: ReactNode;
+}
+export const Select = FtSelect as unknown as ComponentType<SelectProps>;
+
+export type {
+  DataAttributes,
+  SavedView,
+  TranscriptLibraryColumn,
+  TranscriptLibraryPage,
+  TranscriptLibraryTableProps,
+};
+export { ColumnAlign, groupKeysFor };
+
+/** An empty `data-*` attribute map, for a row or panel that carries no consumer attributes. */
+export const NO_DATA_ATTRIBUTES: DataAttributes = Object.freeze({});
+export const TranscriptLibraryTable = FtTranscriptLibraryTable;
+
+/** One column of a DataTable; `render` draws the cell from the whole row. */
+export interface DataTableColumn<Row> {
+  key: string;
+  label: ReactNode;
+  sortable?: boolean;
+  align?: 'left' | 'right' | 'center';
+  width?: string;
+  render?: (value: unknown, row: Row) => ReactNode;
+}
+
+/** A square, hairline table with mono headers. */
+export interface DataTableProps<Row> {
+  columns: DataTableColumn<Row>[];
+  rows: Row[];
+  rowKey?: (row: Row, index: number) => string | number;
+  caption?: string;
+  className?: string;
+}
+export const DataTable = FtDataTable as unknown as <Row>(props: DataTableProps<Row>) => ReactElement;
+
+/** Canonical controlled disclosure for a collapsed session family. */
+export interface SessionGroupDisclosureProps {
+  label: ReactNode;
+  collapsedLabel: ReactNode;
+  expanded: boolean;
+  onToggle: () => void;
+  rowsID: string;
+  bare?: boolean;
+  indent?: boolean;
+  showActionHint?: boolean;
+  children?: ReactNode;
+}
+export const SessionGroupDisclosure = FtSessionGroupDisclosure as unknown as ComponentType<SessionGroupDisclosureProps>;
+
+/** The fairtrade publish states a label can show. */
+export type PublishState =
+  | 'not-published'
+  | 'publishing'
+  | 'published'
+  | 'new-turns'
+  | 'auto-publish'
+  | 'outside-lists';
+
+/** A transcript's publish state: an icon and its words. */
+export interface PublishStateLabelProps extends HTMLAttributes<HTMLSpanElement> {
+  state: PublishState;
+  /** How many collectives can read it; left out of the words when omitted. */
+  collectives?: number;
+  /** Turns recorded since the last publish. */
+  newTurns?: number;
+  /** The collective an auto-publish rule targets. */
+  collective?: string;
+}
+export const PublishStateLabel = FtPublishStateLabel as unknown as ComponentType<PublishStateLabelProps>;
+// ---------------------------------------------------------------------------
+// Publish: the transcript page's bar and popup, and the menu the bar carries.
+// ---------------------------------------------------------------------------
+
+/** Props come from the installed fairtrade package so its changes are checked here. */
+export type MenuProps = ComponentProps<typeof FtMenu>;
+export type MenuItem = NonNullable<MenuProps['items']>[number];
+export const Menu = FtMenu;
+
+export type PublishBarProps = ComponentProps<typeof FtPublishBar> & HTMLAttributes<HTMLDivElement>;
+/**
+ * The auto-publish offer's `hint` is a plain sentence while the offer is
+ * available, and an inline reason plus retry while its preference cannot be
+ * read. The shipped declaration types it as `string`; the component renders
+ * whatever node it is handed.
+ */
+export type PublishDialogProps = Omit<ComponentProps<typeof FtPublishDialog>, 'autoPublish'> & {
+  autoPublish?: { checked: boolean; onChange: (checked: boolean) => void; hint?: ReactNode };
+};
+export type PublishDialogState = PublishDialogProps['state'];
+export type PublishAccessItem = NonNullable<PublishDialogProps['access']>[number];
+export const PUBLISH_STATES = FT_PUBLISH_STATES;
+export const PUBLISH_DIALOG_STATES = FT_PUBLISH_DIALOG_STATES;
+export const PublishBar = FtPublishBar;
+export const PublishDialog = FtPublishDialog as unknown as ComponentType<PublishDialogProps>;
+
+// ---------------------------------------------------------------------------
+// The shared app sidebar, and the layout that places it beside the page.
+// ---------------------------------------------------------------------------
+
+/** One entry of the sidebar's app switcher: online, local, docs, community. */
+export interface AppSidebarApp {
+  id: string;
+  label: string;
+  href?: string;
+  target?: string;
+  rel?: string;
+  /** A short note after the label, e.g. 'soon'; with no href the entry shows as text. */
+  tag?: string;
+}
+
+/** The app's search, which the sidebar places after its nav groups. */
+export interface AppSidebarSearch {
+  onOpen: () => void;
+  label?: string;
+  /** The key hint beside the label, e.g. '⌘K'. */
+  shortcut?: string;
+  /** The same keys for aria-keyshortcuts, e.g. 'Meta+K'. */
+  keyShortcuts?: string;
+}
+
+/** One nav row: a link with `href`, a button with only `onSelect`. */
+export interface AppSidebarItem {
+  id: string;
+  /** Rendered as given, never lowercased. */
+  label: string;
+  href?: string;
+  onSelect?: (id: string) => void;
+  icon?: ComponentType<{ 'aria-hidden'?: boolean | 'true' | 'false' }>;
+  swatch?: string;
+  /** The item leaves this app: a trailing marker and a spoken suffix. */
+  external?: boolean;
+  title?: string;
+  depth?: 0 | 1;
+  target?: string;
+  rel?: string;
+}
+
+export interface AppSidebarGroup {
+  id: string;
+  /** A visible label, shown while the sidebar is expanded. */
+  label?: string;
+  /** The nav landmark's name; defaults to the label, then the id. */
+  ariaLabel?: string;
+  items: AppSidebarItem[];
+}
+
+export interface AppSidebarProps {
+  app: string;
+  apps?: readonly AppSidebarApp[];
+  groups: readonly AppSidebarGroup[];
+  currentId?: string;
+  homeHref?: string;
+  brand?: string;
+  search?: AppSidebarSearch;
+  /** The current theme; with onThemeChange the footer leads with the theme toggle. */
+  theme?: 'light' | 'dark';
+  onThemeChange?: (next: 'light' | 'dark') => void;
+  account?: { handle: string; href?: string };
+  accountSlot?: ReactNode;
+  /** A router link; receives href, className, aria-current, title, target, rel, onClick and children. */
+  LinkComponent?: ComponentType<{ href: string } & AnchorHTMLAttributes<HTMLAnchorElement>>;
+  storageKey?: string | null;
+  defaultCollapsed?: boolean;
+  defaultWidth?: number;
+  minWidth?: number;
+  maxWidth?: number;
+  onCollapsedChange?: (collapsed: boolean) => void;
+  label?: string;
+  className?: string;
+}
+export const AppSidebar = FtAppSidebar as unknown as ComponentType<AppSidebarProps>;
+
+export interface AppSidebarLayoutProps {
+  sidebar: ReactNode;
+  children: ReactNode;
+  className?: string;
+  viewport?: boolean;
+  topBar?: ReactNode;
+  notice?: ReactNode;
+  mainAs?: 'div' | 'main';
+  mainId?: string;
+}
+export const AppSidebarLayout = FtAppSidebarLayout as unknown as ComponentType<AppSidebarLayoutProps>;
+export const APP_SIDEBAR_APPS = FT_APP_SIDEBAR_APPS as unknown as readonly AppSidebarApp[];

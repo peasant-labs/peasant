@@ -211,12 +211,12 @@ func contentRenderPhase(t *testing.T, opts harnessOptions, stack harnessStack, a
 
 // assertContentRendersViaPayload is the shared integration point. It GETs
 // the village content endpoint with a Bearer key and asserts the migrate-on-read
-// contract: 200; a bare schema.SessionDetailPayload (turns preserved); NEGATIVE no
-// top-level "kind" (proving it is the bare payload, not a TranscriptContent
-// envelope, and not the legacy fallback). The per-case EXPECTED-SHAPE checks (exact
-// turns, structural role+content floor, snippet-on-role, and rich ToolCalls +
-// HasThinking) are declared via `want` and applied by assertContentShape. Every
-// assertion routes through check()/fatalActionable(opts).
+// contract: 200; the canonical TranscriptContent envelope wrapping the durable
+// schema.SessionDetailPayload (turns preserved under "sessionDetail"), not the
+// legacy fallback. The per-case EXPECTED-SHAPE checks (exact turns, structural
+// role+content floor, snippet-on-role, and rich ToolCalls + HasThinking) are
+// declared via `want` and applied by assertContentShape. Every assertion routes
+// through check()/fatalActionable(opts).
 func assertContentRendersViaPayload(t *testing.T, opts harnessOptions, villageURL, apiKey, transcriptID string, want expectedContentShape) {
 	t.Helper()
 
@@ -256,29 +256,28 @@ func assertContentRendersViaPayload(t *testing.T, opts harnessOptions, villageUR
 		return
 	}
 
-	// (d) NEGATIVE: no top-level "kind" key. A bare SessionDetailPayload has no
-	// "kind" field; only a TranscriptContent envelope does (json:"kind"). Decode to
-	// a generic map FIRST so we assert on the raw served shape, not a lossy struct
-	// unmarshal (which would silently drop a stray "kind").
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(body, &raw); err != nil {
+	// (d) the canonical served shape is the TranscriptContent envelope
+	// (schema.SchemaTranscriptContent): a top-level "kind" plus the durable
+	// payload under "sessionDetail". Assert that shape on the raw bytes, then
+	// unwrap the payload for the turn assertions.
+	var envelope struct {
+		Kind          string                       `json:"kind"`
+		SessionDetail *schema.SessionDetailPayload `json:"sessionDetail"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
 		check(t, opts, false,
-			"content round-trip body for %s is not a JSON object: %v\nbody: %s", transcriptID, err, body)
+			"content round-trip body for %s is not a TranscriptContent envelope: %v\nbody: %s", transcriptID, err, body)
 		return
 	}
-	_, hasKind := raw["kind"]
-	check(t, opts, !hasKind,
-		"content round-trip body for %s has a top-level \"kind\" key — it is a TranscriptContent envelope, not a bare SessionDetailPayload (migrate-on-read did not render the payload)\nbody: %s",
-		transcriptID, body)
+	check(t, opts, envelope.Kind != "" && envelope.SessionDetail != nil,
+		"content round-trip body for %s is not the canonical TranscriptContent envelope (kind=%q sessionDetail=%t); migrate-on-read did not render the payload\nbody: %s",
+		transcriptID, envelope.Kind, envelope.SessionDetail != nil, body)
+	if envelope.SessionDetail == nil {
+		return
+	}
 
-	// (b) unmarshals to schema.SessionDetailPayload.
-	var payload schema.SessionDetailPayload
-	if err := json.Unmarshal(body, &payload); err != nil {
-		check(t, opts, false,
-			"content round-trip body for %s does not unmarshal to schema.SessionDetailPayload: %v\nbody: %s",
-			transcriptID, err, body)
-		return
-	}
+	// (b) the unwrapped durable payload.
+	payload := *envelope.SessionDetail
 
 	// (c) len(Turns) > 0.
 	turnsNonEmpty := len(payload.Turns) > 0
@@ -564,16 +563,16 @@ func assertLegacyEncryptedStorage(t *testing.T, opts harnessOptions, stack harne
 	if !hasOpaqueShape || objectIDErr != nil {
 		return
 	}
-	client, err := newMinioClient(stack.minioEndpoint)
+	client, err := newS3Client(stack.s3Endpoint)
 	if err != nil {
 		fatalActionable(t, actionableFailure{
 			title: "legacy ciphertext client",
-			what:  fmt.Sprintf("the E2E MinIO client could not be created: %v", err),
+			what:  fmt.Sprintf("the E2E S3 client could not be created: %v", err),
 			why:   "the gate must read the exact object named by the persisted transcript descriptor",
 			where: "internal/e2e/content_render_e2e_test.go assertLegacyEncryptedStorage",
 			when:  "after authenticated publication and before exercising legacy-envelope reads",
 			means: "the gate cannot prove the legacy fixture was encrypted at rest",
-			fix:   "inspect the E2E MinIO endpoint and credentials, then rerun make e2e",
+			fix:   "inspect the E2E S3 endpoint and credentials, then rerun make e2e",
 		})
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), s3OpTimeout)
@@ -597,7 +596,7 @@ func assertLegacyEncryptedStorage(t *testing.T, opts harnessOptions, stack harne
 			what:  fmt.Sprintf("the persisted object %s could not be opened: %v", after.blobKey, err),
 			why:   "the gate must compare the stored bytes with the committed plaintext fixture",
 			where: "internal/e2e/content_render_e2e_test.go assertLegacyEncryptedStorage",
-			when:  "reading the exact MinIO object named by the transcript row",
+			when:  "reading the exact S3 object named by the transcript row",
 			means: "the gate cannot prove ciphertext rather than plaintext was stored",
 			fix:   "inspect Village encrypted transcript persistence and rerun make e2e",
 		})
@@ -612,13 +611,13 @@ func assertLegacyEncryptedStorage(t *testing.T, opts harnessOptions, stack harne
 			where: "internal/e2e/content_render_e2e_test.go assertLegacyEncryptedStorage",
 			when:  "comparing the authenticated publish result with its plaintext fixture",
 			means: "the gate cannot prove the object is encrypted at rest",
-			fix:   "inspect the MinIO object and Village encrypted writer, then rerun make e2e",
+			fix:   "inspect the S3 object and Village encrypted writer, then rerun make e2e",
 		})
 	}
 	check(t, opts, objectInfo.ContentType == "application/octet-stream",
 		"the persisted encrypted object uses application/octet-stream")
 	check(t, opts, len(ciphertext) > 0 && objectInfo.Size == int64(len(ciphertext)),
-		"the persisted descriptor resolves to a complete non-empty MinIO object")
+		"the persisted descriptor resolves to a complete non-empty S3 object")
 	check(t, opts, !bytes.Equal(ciphertext, plaintext) && !bytes.Contains(ciphertext, plaintext),
 		"the persisted object bytes differ from and do not embed the committed plaintext fixture")
 	plaintextProbe := []byte(spec.plaintextProbe)

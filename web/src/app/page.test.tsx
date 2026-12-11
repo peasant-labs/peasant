@@ -1,15 +1,18 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { DOCS } from '@/lib/docs';
+import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import HomePage from './page';
+vi.mock('@/contexts/PublishContext', () => ({ usePublishState: () => ({ settled: stableSettled }) }));
+const stableSettled = new Map();
+vi.mock('@/lib/api/home', () => ({ fetchHomeSessions: () => new Promise(() => {}) }));
 import { newProjectHash, type ProjectSummary } from '@peasant-labs/schema';
 import type { DecodedProjectSummariesPayload } from '@/lib/api/map';
 import type { SessionsPayload } from '@/types/messages';
 import {
   ALPHA_HASH,
   BETA_HASH,
-  REVIEW_LIST_PAYLOAD,
   makeSession,
 } from '@/app/review/[[...segments]]/test-fixtures';
 import { DiscoveryRequestError } from '@/lib/api/errors';
@@ -21,36 +24,95 @@ import {
 } from '@/test/strictYaml';
 import { projectViewerStateFixture } from '@/components/picker/projectViewerStateFixtures';
 import { localReviewClarityFixture, makeClarityProjectSummaries } from '@/test/fixtures/localReviewClarity';
+import { browseBy, browseTrigger } from '@/test/homeMenus';
 
-// ChangeGraph (embedded in the home's single-project change list) now calls
-// useRouter for CommitGraph tip-row navigation; mock it here so tests never
-// hit the "invariant expected app router to be mounted" error.
+// Home's picker rows are the only route into a project; no embedded graph
+// mounts here any more, so no app router is required. Mock it anyway so a
+// transitive Link/router read can never hit "invariant expected app router".
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
-// The Changes home reads ambient liveness from the sessions WS channel.
+// The home reads ambient liveness from the sessions WS channel. The stats
+// strip's topics (dashboard, trends, quality) stay unloaded here; their values
+// have their own mounted test (page.root-list.test.tsx).
 let channelData: SessionsPayload | undefined;
 let channelConnected = true;
 let channelError: Error | null = null;
 let channelErrorCode: 'selection_visibility' | undefined;
 vi.mock('@/contexts/WebSocketContext', () => ({
-  useChannel: () => ({
-    data: channelData,
-    connected: channelConnected,
-    error: channelError,
-    errorCode: channelErrorCode,
-  }),
+  useChannel: (subs: unknown) => {
+    const first = Array.isArray(subs) ? subs[0] : subs;
+    const topic = typeof first === 'string' ? first : (first as { topic: string }).topic;
+    return {
+      data: topic === 'sessions' ? channelData : undefined,
+      connected: channelConnected,
+      channelFault: topic === 'sessions' && channelError ? { message: channelError.message } : null,
+      errorCode: topic === 'sessions' ? channelErrorCode : undefined,
+    };
+  },
 }));
 
-// REST stubs — the home fetches per-project summaries (picker rows) and, on
-// single-project installs, the project's review changes for the embedded
-// ChangeList (the ChangeList itself renders for real — not mocked).
+// The session list's reads stay pending: these tests assert the picker,
+// selection and retained-flow policy; the list has its own mounted tests.
+const listApi = vi.hoisted(() => ({
+  fetchPublications: vi.fn(),
+}));
+vi.mock('@/lib/api/publications', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api/publications')>();
+  return { ...actual, ...listApi };
+});
+
+/** Switches Home to one of its retained views from the `browse by` menu. */
+async function openView(name: string): Promise<void> {
+  await browseBy(name);
+}
+const PROJECTS_VIEW = 'project';
+const GROUPED_VIEW = 'helper threads';
+const FLAT_VIEW = 'every session';
+
+// REST stubs — the home fetches per-project summaries (picker rows) only.
 const api = vi.hoisted(() => ({
   fetchProjectSummaries: vi.fn<() => Promise<DecodedProjectSummariesPayload>>(),
   // The render-now seed: tests exercise the cold path (no cached payload).
   cachedProjectSummaries: () => null,
-  fetchReviewChanges: vi.fn(),
 }));
 vi.mock('@/lib/api/map', () => api);
+
+// The grouped local list is a REST read driven by the live sessions channel.
+// These tests assert the picker/selection policy, so the grouped route stubs an
+// explicit empty payload; the grouped decode, grouping and member paging have
+// their own real-route tests.
+const groupedApi = vi.hoisted(() => ({
+  fetchGroupedLocalSessions: vi.fn(),
+  fetchGroupedLocalSearch: vi.fn(),
+}));
+vi.mock('@/lib/api/grouped', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api/grouped')>();
+  return { ...actual, ...groupedApi };
+});
+
+const GROUPED_HOME_PAYLOAD = {
+  items: [
+    {
+      kind: 'transcript',
+      transcript: { session: makeSession({ id: 'sg-owner' }) },
+      helperGroups: [
+        { groupId: 'hg_home', purpose: 'helper_review', helperThreadCount: 2, memberScope: 'scope-home' },
+      ],
+    },
+    {
+      kind: 'transcript',
+      transcript: { session: makeSession({ id: 'sg-ordinary' }) },
+      helperGroups: [],
+    },
+  ],
+  page: 1,
+  perPage: 25,
+  total: 2,
+  nextItems: [],
+  revision: '0',
+  ordinarySessionTotal: 2,
+  helperThreadTotal: 2,
+};
 
 /** A pending promise — keeps the summaries fetch "loading" for a test. */
 function pending<T>(): Promise<T> {
@@ -80,58 +142,172 @@ function makeSummaries(
   return { projects, selection };
 }
 
-const requiredSelectionRetryCaseNames = [
-  'pending retry stays closed until selected replacement succeeds',
-  'failed retry stays closed and actionable',
+function replaceExactlyOnce(source: string, find: string, replace: string, label: string): string {
+  const count = source.split(find).length - 1;
+  if (count !== 1) throw new Error(`${label} mutation anchor must occur exactly once, received ${count}`);
+  return source.replace(find, replace);
+}
+
+const requiredSelectionScopeCaseNames = [
+  'restrictive saved selection keeps the mode-all library',
+  'empty saved selection keeps the mode-all library',
+  'excluded saved selection keeps the mode-all library',
+  'stale saved selection keeps the mode-all library',
 ] as const;
 
-type SelectionRetryFixture = {
-  cases: Array<{
-    name: string;
-    hiddenProject: string;
-    replacementProjects: Array<{ project: string; projectHash: string }>;
-    retryOutcome: 'success' | 'failure';
-  }>;
+type SelectionScopeCase = {
+  name: (typeof requiredSelectionScopeCaseNames)[number];
+  projects: Array<{ project: string; projectHash: string }>;
+  selection: DecodedProjectSummariesPayload['selection'];
+  expectedProjects: string[];
 };
 
-function loadSelectionRetryFixture(): SelectionRetryFixture {
-  const source = readFileSync(resolve(process.cwd(), 'src/app/testdata/home_selection_retry.yaml'), 'utf8');
-  const root = requireRecord(parseStrictYAML(source, 'home selection retry fixture'), 'home selection retry fixture');
-  requireExactRequiredFields(root, ['expectedCaseCount', 'cases'], 'home selection retry fixture');
-  if (root.expectedCaseCount !== requiredSelectionRetryCaseNames.length) {
-    throw new Error(`home selection retry fixture expectedCaseCount must equal independently defined ${requiredSelectionRetryCaseNames.length}`);
+function loadSelectionScopeFixture(): { cases: SelectionScopeCase[] } {
+  const source = readFileSync(resolve(process.cwd(), 'src/app/testdata/home_selection_scope.yaml'), 'utf8');
+  const root = requireRecord(parseStrictYAML(source, 'home selection scope fixture'), 'home selection scope fixture');
+  requireExactRequiredFields(root, ['expectedCaseCount', 'cases'], 'home selection scope fixture');
+  if (root.expectedCaseCount !== requiredSelectionScopeCaseNames.length) {
+    throw new Error(`home selection scope fixture expectedCaseCount must equal independently defined ${requiredSelectionScopeCaseNames.length}`);
   }
-  if (!Array.isArray(root.cases) || root.cases.length !== requiredSelectionRetryCaseNames.length) {
-    throw new Error(`home selection retry fixture must contain ${requiredSelectionRetryCaseNames.length} cases`);
+  if (!Array.isArray(root.cases) || root.cases.length !== requiredSelectionScopeCaseNames.length) {
+    throw new Error(`home selection scope fixture must contain ${requiredSelectionScopeCaseNames.length} cases`);
   }
-  const cases = root.cases.map((value, index) => requireRecord(value, `home selection retry fixture.cases[${index}]`));
-  requireUniqueNames(cases, 'home selection retry fixture.cases');
+  const cases = root.cases.map((value, index) => requireRecord(value, `home selection scope fixture.cases[${index}]`));
+  requireUniqueNames(cases, 'home selection scope fixture.cases');
   for (const [index, testCase] of cases.entries()) {
-    requireExactRequiredFields(testCase, ['name', 'hiddenProject', 'replacementProjects', 'retryOutcome'], `home selection retry fixture.cases[${index}]`);
-    if (!requiredSelectionRetryCaseNames.includes(testCase.name as (typeof requiredSelectionRetryCaseNames)[number])) {
-      throw new Error(`home selection retry fixture has unknown semantic case ${String(testCase.name)}`);
+    const label = `home selection scope fixture.cases[${index}]`;
+    requireExactRequiredFields(testCase, ['name', 'projects', 'selection', 'expectedProjects'], label);
+    if (!requiredSelectionScopeCaseNames.includes(testCase.name as SelectionScopeCase['name'])) {
+      throw new Error(`${label}.name has unknown semantic case ${String(testCase.name)}`);
     }
-    if (!Array.isArray(testCase.replacementProjects)) {
-      throw new Error(`home selection retry fixture.cases[${index}].replacementProjects must be an array`);
+    if (!Array.isArray(testCase.projects) || testCase.projects.length === 0) {
+      throw new Error(`${label}.projects must name at least one recorded project`);
     }
-    testCase.replacementProjects.forEach((project, projectIndex) => {
-      requireExactRequiredFields(
-        requireRecord(project, `home selection retry fixture.cases[${index}].replacementProjects[${projectIndex}]`),
-        ['project', 'projectHash'],
-        `home selection retry fixture.cases[${index}].replacementProjects[${projectIndex}]`,
-      );
-    });
-    if (testCase.retryOutcome !== 'success' && testCase.retryOutcome !== 'failure') {
-      throw new Error(`home selection retry fixture.cases[${index}].retryOutcome is invalid`);
+    for (const [projectIndex, project] of testCase.projects.entries()) {
+      const projectLabel = `${label}.projects[${projectIndex}]`;
+      requireExactRequiredFields(requireRecord(project, projectLabel), ['project', 'projectHash'], projectLabel);
+      const row = project as Record<string, unknown>;
+      if (typeof row.project !== 'string' || row.project.length === 0) throw new Error(`${projectLabel}.project must be a non-empty string`);
+      if (typeof row.projectHash !== 'string' || !/^[0-9a-f]{64}$/.test(row.projectHash)) throw new Error(`${projectLabel}.projectHash must be a 64-character lowercase hex hash`);
+    }
+    const selection = requireRecord(testCase.selection, `${label}.selection`);
+    requireExactRequiredFields(selection, ['active', 'hiddenProjects', 'hiddenSessions'], `${label}.selection`);
+    if (typeof selection.active !== 'boolean') throw new Error(`${label}.selection.active must be a boolean`);
+    for (const field of ['hiddenProjects', 'hiddenSessions'] as const) {
+      if (!Number.isSafeInteger(selection[field]) || (selection[field] as number) < 0) {
+        throw new Error(`${label}.selection.${field} must be a non-negative integer`);
+      }
+    }
+    if (!Array.isArray(testCase.expectedProjects) || testCase.expectedProjects.length !== testCase.projects.length) {
+      throw new Error(`${label}.expectedProjects must name every recorded project`);
     }
   }
-  for (const name of requiredSelectionRetryCaseNames) {
+  for (const name of requiredSelectionScopeCaseNames) {
     if (!cases.some((testCase) => testCase.name === name)) {
-      throw new Error(`home selection retry fixture is missing required semantic case ${name}`);
+      throw new Error(`home selection scope fixture is missing required semantic case ${name}`);
     }
   }
-  return root as unknown as SelectionRetryFixture;
+  return root as unknown as { cases: SelectionScopeCase[] };
 }
+
+const requiredFlatSessionCaseNames = [
+  'cross-project-filter-and-complete-list',
+  'harness-filter-narrows-the-same-set',
+] as const;
+
+type FlatSessionCase = {
+  name: string;
+  sessionCount: number;
+  projects: string[];
+  harnesses: string[];
+  filterQuery: string;
+  expectedFilteredCount: number;
+  expectedRenderedRows: number;
+  expectedFilteredRenderedRows: number;
+};
+
+const flatSessionsManifestSource = readFileSync(
+  resolve(process.cwd(), 'src/app/testdata/home_flat_sessions.manifest.yaml'),
+  'utf8',
+);
+const flatSessionsCasesSource = readFileSync(
+  resolve(process.cwd(), 'src/app/testdata/home_flat_sessions.yaml'),
+  'utf8',
+);
+
+function loadFlatSessionFixture(
+  manifestSource = flatSessionsManifestSource,
+  casesSource = flatSessionsCasesSource,
+): FlatSessionCase[] {
+  const manifest = requireRecord(
+    parseStrictYAML(manifestSource, 'home flat sessions manifest'),
+    'home flat sessions manifest',
+  );
+  requireExactRequiredFields(
+    manifest,
+    ['expectedCount', 'requiredNames', 'expectedLoaderMutationCount', 'loaderMutations'],
+    'home flat sessions manifest',
+  );
+  const requiredNames = manifest.requiredNames as unknown[];
+  if (
+    !Number.isSafeInteger(manifest.expectedCount)
+    || !Array.isArray(requiredNames)
+    || requiredNames.length !== manifest.expectedCount
+    || requiredNames.length !== requiredFlatSessionCaseNames.length
+  ) {
+    throw new Error('home flat sessions manifest must name every required case exactly once');
+  }
+  if (
+    !Number.isSafeInteger(manifest.expectedLoaderMutationCount)
+    || !Array.isArray(manifest.loaderMutations)
+    || manifest.loaderMutations.length !== manifest.expectedLoaderMutationCount
+  ) {
+    throw new Error('home flat sessions manifest must carry one loader mutation per expected mutation');
+  }
+  const root = requireRecord(parseStrictYAML(casesSource, 'home flat sessions cases'), 'home flat sessions cases');
+  requireExactRequiredFields(root, ['cases'], 'home flat sessions cases');
+  if (!Array.isArray(root.cases)) throw new Error('home flat sessions cases.cases must be an array');
+  const rows = root.cases.map((value, index) => requireRecord(value, `home flat sessions cases.cases[${index}]`));
+  requireUniqueNames(rows, 'home flat sessions cases.cases');
+  rows.forEach((row, index) => {
+    const label = `home flat sessions cases.cases[${index}]`;
+    requireExactRequiredFields(
+      row,
+      ['name', 'sessionCount', 'projects', 'harnesses', 'filterQuery', 'expectedFilteredCount', 'expectedRenderedRows', 'expectedFilteredRenderedRows'],
+      label,
+    );
+    if (!Number.isSafeInteger(row.sessionCount) || (row.sessionCount as number) < 1) {
+      throw new Error(`${label}.sessionCount must be a positive integer`);
+    }
+    if (!Array.isArray(row.projects) || row.projects.length === 0) {
+      throw new Error(`${label}.projects must name at least one project`);
+    }
+    if (!Array.isArray(row.harnesses) || row.harnesses.length === 0) {
+      throw new Error(`${label}.harnesses must name at least one harness`);
+    }
+    if (typeof row.filterQuery !== 'string' || row.filterQuery === '') {
+      throw new Error(`${label}.filterQuery must be a non-empty string`);
+    }
+    for (const field of ['expectedFilteredCount', 'expectedRenderedRows', 'expectedFilteredRenderedRows'] as const) {
+      if (!Number.isSafeInteger(row[field]) || (row[field] as number) < 1) {
+        throw new Error(`${label}.${field} must be a positive integer`);
+      }
+    }
+  });
+  const names = rows.map((row) => row.name);
+  if (
+    rows.length !== manifest.expectedCount
+    || requiredFlatSessionCaseNames.some((name) => !names.includes(name))
+  ) {
+    throw new Error('home flat sessions manifest must name exactly the required cases; a case is missing or renamed');
+  }
+  for (const name of requiredFlatSessionCaseNames) {
+    if (!names.includes(name)) throw new Error(`home flat sessions fixture is missing required case ${name}`);
+  }
+  return rows as unknown as FlatSessionCase[];
+}
+
+const flatSessionFixture = loadFlatSessionFixture();
 
 function deferred<T>() {
   let resolvePromise!: (value: T) => void;
@@ -143,12 +319,17 @@ function deferred<T>() {
   return { promise, resolve: resolvePromise, reject: rejectPromise };
 }
 
-const selectionRetryFixture = loadSelectionRetryFixture();
+const selectionScopeFixture = loadSelectionScopeFixture();
 
 describe('HomePage — the changes-first picker', () => {
   beforeEach(() => {
     api.fetchProjectSummaries.mockReturnValue(pending());
-    api.fetchReviewChanges.mockReturnValue(pending());
+    // Keep the grouped route pending: these tests assert the picker/selection
+    // policy, and a resolved grouped payload would commit an unrelated state
+    // update after the synchronous assertions.
+    groupedApi.fetchGroupedLocalSessions.mockReturnValue(pending());
+    groupedApi.fetchGroupedLocalSearch.mockReturnValue(pending());
+    listApi.fetchPublications.mockReturnValue(pending());
   });
 
   afterEach(() => {
@@ -158,6 +339,10 @@ describe('HomePage — the changes-first picker', () => {
     channelError = null;
     channelErrorCode = undefined;
     vi.clearAllMocks();
+    // The URL is Home's source of truth: each test starts at a clean root.
+    window.history.replaceState({}, '', '/');
+    window.sessionStorage.clear();
+    window.localStorage.clear();
   });
 
   it('mounts the fixture-backed changes picker with review clarity and filtering', async () => {
@@ -165,6 +350,7 @@ describe('HomePage — the changes-first picker', () => {
     channelData = { sessions: [makeSession({ id: 'clarity-home', project: testCase.targetProject })] };
     api.fetchProjectSummaries.mockResolvedValue(makeSummaries(makeClarityProjectSummaries(testCase)));
     render(<HomePage />);
+    await openView(PROJECTS_VIEW);
 
     const search = await screen.findByRole('searchbox', { name: localReviewClarityFixture.copy.searchAccessibleName });
     expect(search).toHaveClass('input', 'is-input');
@@ -174,7 +360,7 @@ describe('HomePage — the changes-first picker', () => {
     expect(screen.getByRole('link', { name: testCase.expectedLinkName })).toHaveAttribute('href', testCase.expectedHref);
 
     fireEvent.change(search, { target: { value: 'no matching project' } });
-    expect(screen.getByText('No projects match “', { exact: false }).closest('p')).toHaveTextContent('No projects match “no matching project”.');
+    expect(screen.getByText('no projects match “', { exact: false }).closest('p')).toHaveTextContent('no projects match “no matching project”.');
     fireEvent.change(search, { target: { value: testCase.searchQuery } });
     expect(screen.getByRole('link', { name: testCase.expectedLinkName })).toHaveAttribute('href', testCase.expectedHref);
   });
@@ -184,54 +370,42 @@ describe('HomePage — the changes-first picker', () => {
     channelData = { sessions: [] };
     api.fetchProjectSummaries.mockResolvedValue(fixture.summary);
     render(<HomePage />);
-    // TeachingEmptyState renders lowercase chrome title + the copy-able command.
+    // The empty state names what is missing and links to the docs that teach recording.
+    await openView(PROJECTS_VIEW);
     expect(await screen.findByText('no ai work recorded yet')).toBeInTheDocument();
-    expect(screen.getByText('peasant ingest')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^how to record sessions/ })).toHaveAttribute('href', DOCS.record);
+    expect(screen.queryByText('peasant ingest')).not.toBeInTheDocument();
     // No ledger line without sessions.
-    expect(screen.queryByText(/on your machine/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/on this machine/)).not.toBeInTheDocument();
   });
 
-  it('shows one recovery panel instead of stale rows or first-use teaching when selection hides all data', async () => {
-    const fixture = projectViewerStateFixture('all hidden by saved selection');
-    channelData = {
-      sessions: [
-        makeSession({
-          id: fixture.forbiddenIdentities[2],
-          project: fixture.forbiddenIdentities[1],
-        }),
-      ],
-    };
-    api.fetchProjectSummaries.mockResolvedValue(fixture.summary);
-    render(<HomePage />);
+  for (const testCase of selectionScopeFixture.cases) {
+    it(`lists the ingested library: ${testCase.name}`, async () => {
+      channelData = { sessions: [] };
+      api.fetchProjectSummaries.mockResolvedValue(makeSummaries(
+        testCase.projects.map(project => makeSummary({
+          project: project.project,
+          projectHash: newProjectHash(project.projectHash),
+        })),
+        testCase.selection,
+      ));
+      render(<HomePage />);
+      await openView(PROJECTS_VIEW);
 
-    const panel = await screen.findByRole('status', { name: 'project selection recovery' });
-    expect(panel).toHaveTextContent('Peasant hides 2 projects and 5 sessions.');
-    expect(panel).toHaveTextContent('The data stays ingested and indexed.');
-    expect(panel).toHaveTextContent('It is not available for a future push.');
-    expect(panel).toHaveTextContent('Peasant did not delete data.');
-    expect(screen.queryByText('peasant ingest')).not.toBeInTheDocument();
-    expect(screen.queryByText(/hidden by a saved selection/)).not.toBeInTheDocument();
-    for (const identity of fixture.forbiddenIdentities) {
-      expect(document.body.textContent).not.toContain(identity);
-    }
-  });
+      for (const project of testCase.expectedProjects) {
+        expect(await screen.findByRole('link', { name: `Open the sessions of ${project}` })).toBeInTheDocument();
+      }
+      // The saved selection is ingestion metadata: it produces no hidden
+      // notice, no all-hidden recovery state, and no kickstart instruction.
+      expect(screen.queryByText(/hidden by a saved selection/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/your saved selection hides all projects/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'project selection recovery' })).not.toBeInTheDocument();
+      expect(screen.queryByText(/peasant kickstart/)).not.toBeInTheDocument();
+      expect(screen.queryByText('peasant ingest')).not.toBeInTheDocument();
+    });
+  }
 
-  it('renders an explicit session parent from the shared project summary without recovery guidance', async () => {
-    const fixture = projectViewerStateFixture('explicit session makes parent visible');
-    channelData = { sessions: [] };
-    api.fetchProjectSummaries.mockResolvedValue(fixture.summary);
-    render(<HomePage />);
-
-    expect(
-      await screen.findByRole('link', {
-        name: `Open the sessions of ${fixture.expectedParentLabel}`,
-      }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole('status', { name: 'project selection recovery' })).not.toBeInTheDocument();
-    expect(screen.queryByText('peasant ingest')).not.toBeInTheDocument();
-  });
-
-  it('shows the ledger line and the picker rows from the summary endpoint', async () => {
+  it('keeps project summaries lazy and omits the unavailable global ledger', async () => {
     channelData = {
       sessions: [
         makeSession({ id: 's1', project: 'alpha-project' }),
@@ -254,10 +428,9 @@ describe('HomePage — the changes-first picker', () => {
     ]));
     render(<HomePage />);
 
-    // Ledger line — the values copy survives the redesign.
-    expect(
-      await screen.findByText(/AI conversations, on your machine\. Nothing has left it\./),
-    ).toBeInTheDocument();
+    expect(api.fetchProjectSummaries).not.toHaveBeenCalled();
+    expect(screen.queryByText(/sessions on this machine/)).not.toBeInTheDocument();
+    await openView(PROJECTS_VIEW);
 
     // Rows link into /sessions/{projectHash} — that project's session list.
     const alpha = await screen.findByRole('link', {
@@ -278,8 +451,8 @@ describe('HomePage — the changes-first picker', () => {
     expect(beta.textContent).toContain('—');
     expect(beta.textContent).toContain('3d ago');
 
-    // No map embedded on the home anymore.
-    expect(screen.queryByLabelText(/Map of/)).not.toBeInTheDocument();
+    // No change graph embedded on the home anymore.
+    expect(screen.queryByLabelText(/Change history for/)).not.toBeInTheDocument();
   });
 
   it('E1: shows aggregate summary cards above the multi-project picker', async () => {
@@ -300,6 +473,7 @@ describe('HomePage — the changes-first picker', () => {
       }),
     ]));
     render(<HomePage />);
+    await openView(PROJECTS_VIEW);
 
     // StatGrid labels are lowercase chrome; values are data (pre-formatted).
     // 2 projects, coverage (34+6)/(37+63)=40%, open 2+1=3.
@@ -313,7 +487,90 @@ describe('HomePage — the changes-first picker', () => {
     expect(screen.getAllByText('unmerged branches').length).toBeGreaterThanOrEqual(1);
   });
 
-  it('falls back to sessions-channel grouping with stats unavailable while the fetch loads', () => {
+  it('mounts the grouped local session list from the grouped REST route', async () => {
+    channelData = { sessions: [makeSession({ id: 'sg-owner', project: 'alpha-project' })] };
+    api.fetchProjectSummaries.mockResolvedValue(makeSummaries([makeSummary({ project: 'alpha-project' })]));
+    groupedApi.fetchGroupedLocalSessions.mockResolvedValue(GROUPED_HOME_PAYLOAD);
+    render(<HomePage />);
+    await openView(GROUPED_VIEW);
+
+    expect(await screen.findByRole('heading', { name: 'all sessions' })).toBeInTheDocument();
+    expect(await screen.findByText('2 helper threads')).toBeInTheDocument();
+    expect(screen.getByText('sg-owner')).toBeInTheDocument();
+    expect(screen.getByText('2 sessions · 2 helper threads')).toBeInTheDocument();
+    expect(groupedApi.fetchGroupedLocalSessions).toHaveBeenCalled();
+  });
+
+  it('rejects every retained flat-session loader mutation', () => {
+    const manifest = requireRecord(
+      parseStrictYAML(flatSessionsManifestSource, 'home flat sessions manifest'),
+      'home flat sessions manifest',
+    );
+    for (const mutationValue of manifest.loaderMutations as unknown[]) {
+      const mutation = requireRecord(mutationValue, 'flat session loader mutation');
+      const target = mutation.target === 'manifest' ? flatSessionsManifestSource : flatSessionsCasesSource;
+      const mutated = replaceExactlyOnce(target, String(mutation.find), String(mutation.replace), String(mutation.name));
+      expect(
+        () =>
+          loadFlatSessionFixture(
+            mutation.target === 'manifest' ? mutated : flatSessionsManifestSource,
+            mutation.target === 'cases' ? mutated : flatSessionsCasesSource,
+          ),
+        String(mutation.name),
+      ).toThrow(new RegExp(String(mutation.expectedError)));
+    }
+  });
+
+  for (const testCase of flatSessionFixture) {
+    it(`retains the cross-project filter as a complete list: ${testCase.name}`, async () => {
+      const sessions = Array.from({ length: testCase.sessionCount }, (_, index) =>
+        makeSession({
+          id: `sess-${String(index).padStart(4, '0')}`,
+          project: testCase.projects[index % testCase.projects.length],
+          projectHash: index % testCase.projects.length === 0 ? ALPHA_HASH : BETA_HASH,
+          harness: testCase.harnesses[index % testCase.harnesses.length] as 'codex',
+          startTime: new Date(Date.UTC(2026, 0, 1) - index * 3_600_000).toISOString(),
+        }),
+      );
+      channelData = { sessions };
+      api.fetchProjectSummaries.mockResolvedValue(
+        makeSummaries(
+          testCase.projects.map((project, index) =>
+            makeSummary({ project, projectHash: index === 0 ? ALPHA_HASH : BETA_HASH }),
+          ),
+        ),
+      );
+      groupedApi.fetchGroupedLocalSessions.mockResolvedValue(GROUPED_HOME_PAYLOAD);
+
+      render(<HomePage />);
+      // The grouped list stays reachable with its own helper counts ...
+      await openView(GROUPED_VIEW);
+      expect(await screen.findByText('2 helper threads')).toBeInTheDocument();
+      expect(groupedApi.fetchGroupedLocalSessions).toHaveBeenCalledTimes(1);
+
+      // ... and the flat filter stays reachable from the same menu. The list
+      // is complete, so it renders every matching row and shows no pager.
+      await openView(FLAT_VIEW);
+      expect(screen.getByText(`${testCase.sessionCount} sessions`)).toBeInTheDocument();
+      const flat = () => document.querySelector('[data-tour="all-sessions"]') as HTMLElement;
+      expect(flat().querySelectorAll('tbody tr[data-row-kind="row"]')).toHaveLength(testCase.expectedRenderedRows);
+      expect(within(flat()).queryByRole('button', { name: 'next' })).not.toBeInTheDocument();
+      expect(within(flat()).queryByRole('button', { name: 'next page' })).not.toBeInTheDocument();
+
+      // Filtering by the previous supported field narrows to the server-visible
+      // set without touching the grouped helper membership.
+      fireEvent.change(screen.getByRole('searchbox', { name: 'search sessions' }), {
+        target: { value: testCase.filterQuery },
+      });
+      expect(
+        screen.getByText(`${testCase.expectedFilteredCount} sessions of ${testCase.sessionCount}`),
+      ).toBeInTheDocument();
+      expect(flat().querySelectorAll('tbody tr[data-row-kind="row"]')).toHaveLength(testCase.expectedFilteredRenderedRows);
+      expect(groupedApi.fetchGroupedLocalSessions).toHaveBeenCalledTimes(1);
+    });
+  }
+
+  it('falls back to sessions-channel grouping with stats unavailable while the fetch loads', async () => {
     api.fetchProjectSummaries.mockReturnValue(pending());
     channelData = {
       sessions: [
@@ -323,6 +580,7 @@ describe('HomePage — the changes-first picker', () => {
       ],
     };
     render(<HomePage />);
+    await openView(PROJECTS_VIEW);
 
     const alpha = screen.getByRole('link', { name: 'Open the sessions of alpha-project' });
     expect(alpha).toHaveAttribute('href', `/sessions/${ALPHA_HASH}`);
@@ -333,7 +591,7 @@ describe('HomePage — the changes-first picker', () => {
     expect(alpha.textContent).toMatch(/ago/);
   });
 
-  it('mounts pending statistic placeholders without invalid nesting or hydration diagnostics', () => {
+  it('mounts pending statistic placeholders without invalid nesting or hydration diagnostics', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     channelData = {
       sessions: [
@@ -342,6 +600,7 @@ describe('HomePage — the changes-first picker', () => {
       ],
     };
     render(<HomePage />);
+    await openView(PROJECTS_VIEW);
     expect(screen.getAllByText('unmerged branches').length).toBeGreaterThan(0);
     const diagnostics = consoleError.mock.calls.flat().map(String).join('\n');
     expect(diagnostics).not.toMatch(/cannot be a descendant|hydration/i);
@@ -357,6 +616,7 @@ describe('HomePage — the changes-first picker', () => {
       ],
     };
     render(<HomePage />);
+    await openView(PROJECTS_VIEW);
 
     expect(
       await screen.findByRole('link', { name: 'Open the sessions of alpha-project' }),
@@ -366,201 +626,84 @@ describe('HomePage — the changes-first picker', () => {
     ).toBeInTheDocument();
   });
 
-  it('does not reveal stale websocket rows after REST reports a saved-selection failure', async () => {
-    channelData = { sessions: [makeSession({ id: 'hidden', project: 'hidden-project' })] };
+  it('keeps an ingested project browsable when the summary read reports a legacy selection error', async () => {
+    channelData = { sessions: [makeSession({ id: 'stored', project: 'stored-project' })] };
     api.fetchProjectSummaries.mockRejectedValue(new DiscoveryRequestError(
       '/api/v1/projects/summary',
       500,
-      'project discovery failed while applying saved selection',
+      'project discovery failed while reading the summary',
       'selection_visibility',
     ));
     render(<HomePage />);
+    await openView(PROJECTS_VIEW);
 
-    expect(await screen.findByText(/peasant kickstart/)).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Open the sessions of hidden-project' })).not.toBeInTheDocument();
-    expect(screen.queryByText(/AI conversation, on your machine/)).not.toBeInTheDocument();
+    // The failure is reported, with a retry, as the ordinary error it is. The
+    // stored project from the sessions channel stays browsable, and the page
+    // does not teach a kickstart recovery for a browsing restriction that no
+    // longer exists.
+    expect(await screen.findByText(/project discovery failed while reading the summary/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /retry project discovery/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open the sessions of stored-project' })).toBeInTheDocument();
+    expect(screen.queryByText(/peasant kickstart/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/hidden by a saved selection/)).not.toBeInTheDocument();
+    expect(browseTrigger()).toHaveTextContent(`browse by: ${PROJECTS_VIEW}`);
   });
 
-  for (const testCase of selectionRetryFixture.cases) {
-    it(testCase.name, async () => {
-      channelData = { sessions: [makeSession({ id: 'hidden', project: testCase.hiddenProject })] };
-      const retry = deferred<DecodedProjectSummariesPayload>();
-      api.fetchProjectSummaries
-        .mockRejectedValueOnce(new DiscoveryRequestError(
-          '/api/v1/projects/summary',
-          500,
-          'project discovery failed while applying saved selection',
-          'selection_visibility',
-        ))
-        .mockReturnValueOnce(retry.promise);
-      render(<HomePage />);
+  it('retries a genuine summary failure and replaces the fallback rows', async () => {
+    channelData = { sessions: [makeSession({ id: 'stored', project: 'stored-project' })] };
+    const retry = deferred<DecodedProjectSummariesPayload>();
+    api.fetchProjectSummaries
+      .mockRejectedValueOnce(new Error('database unavailable'))
+      .mockReturnValueOnce(retry.promise);
+    render(<HomePage />);
+    await openView(PROJECTS_VIEW);
 
-      expect(await screen.findByText(/peasant kickstart/)).toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: /retry project discovery/i }));
+    expect(await screen.findByText(/database unavailable/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open the sessions of stored-project' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /retry project discovery/i }));
+    expect(api.fetchProjectSummaries).toHaveBeenCalledTimes(2);
 
-      expect(api.fetchProjectSummaries).toHaveBeenCalledTimes(2);
-      expect(screen.getByText(/peasant kickstart/)).toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: `Open the sessions of ${testCase.hiddenProject}` })).not.toBeInTheDocument();
-      expect(screen.queryByText(/AI conversation, on your machine/)).not.toBeInTheDocument();
+    retry.resolve(makeSummaries([makeSummary({ project: 'alpha-project' })]));
+    expect(await screen.findByRole('link', { name: 'Open the sessions of alpha-project' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(/database unavailable/)).not.toBeInTheDocument());
+  });
 
-      if (testCase.retryOutcome === 'success') {
-        retry.resolve(makeSummaries(
-          testCase.replacementProjects.map((project) =>
-            makeSummary({ ...project, projectHash: newProjectHash(project.projectHash) }),
-          ),
-        ));
-        for (const project of testCase.replacementProjects) {
-          expect(await screen.findByRole('link', { name: `Open the sessions of ${project.project}` })).toBeInTheDocument();
-        }
-        expect(screen.queryByRole('link', { name: `Open the sessions of ${testCase.hiddenProject}` })).not.toBeInTheDocument();
-      } else {
-        retry.reject(new Error('database unavailable'));
-        await waitFor(() => expect(screen.getByText(/database unavailable/)).toBeInTheDocument());
-        expect(screen.getByRole('button', { name: /retry project discovery/i })).toBeInTheDocument();
-        expect(screen.queryByRole('link', { name: `Open the sessions of ${testCase.hiddenProject}` })).not.toBeInTheDocument();
-        expect(screen.queryByText(/AI conversation, on your machine/)).not.toBeInTheDocument();
-      }
-    });
-  }
-
-  it('fails closed on a saved-selection policy error and recovers by refetching when it clears', async () => {
-    channelData = { sessions: [makeSession({ id: 'hidden', project: 'hidden-project' })] };
-    channelError = new Error('selection policy failed');
+  it('shows a channel failure without kickstart guidance', async () => {
+    channelError = new Error('live session updates failed');
     channelErrorCode = 'selection_visibility';
-    api.fetchProjectSummaries.mockResolvedValue(makeSummaries([makeSummary({ project: 'hidden-project' })]));
-    const view = render(<HomePage />);
+    channelData = undefined;
+    render(<HomePage />);
+    await openView(PROJECTS_VIEW);
 
-    expect(await screen.findByText(/peasant kickstart/)).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Open the sessions of hidden-project' })).not.toBeInTheDocument();
-
-    channelError = null;
-    channelErrorCode = undefined;
-    channelData = { sessions: [makeSession({ id: 'visible', project: 'alpha-project' })] };
-    api.fetchProjectSummaries.mockResolvedValue(makeSummaries([makeSummary({ project: 'alpha-project' })]));
-    api.fetchReviewChanges.mockResolvedValue(REVIEW_LIST_PAYLOAD);
-    view.rerender(<HomePage />);
-    expect(await screen.findByRole('link', { name: 'Open the line of work "feat/graph-cache"' })).toBeInTheDocument();
+    expect(await screen.findByText(/live session updates failed/)).toBeInTheDocument();
+    expect(screen.queryByText(/peasant kickstart/)).not.toBeInTheDocument();
   });
 
-  it('skips the picker on single-project installs and embeds the Changes list', async () => {
+  it('renders the ordinary picker for a single-project install — never an embedded change graph', async () => {
     channelData = { sessions: [makeSession({ id: 's1', project: 'alpha-project' })] };
     api.fetchProjectSummaries.mockResolvedValue(makeSummaries([makeSummary({ project: 'alpha-project' })]));
-    api.fetchReviewChanges.mockResolvedValue(REVIEW_LIST_PAYLOAD);
     render(<HomePage />);
+    await openView(PROJECTS_VIEW);
 
-    // No picker — straight to the project's changes (real ChangeList rows).
-    const row = await screen.findByRole('link', { name: 'Open the line of work "feat/graph-cache"' });
-    expect(row).toHaveAttribute(
-      'href',
-      `/review/${ALPHA_HASH}?branch=feat%2Fgraph-cache`,
-    );
-    expect(screen.queryByRole('link', { name: /Open the sessions of/ })).not.toBeInTheDocument();
-    expect(api.fetchReviewChanges).toHaveBeenCalledWith(ALPHA_HASH);
-
-    // The embedded list is the tour's changes-list anchor.
-    expect(document.querySelector('[data-tour="changes-list"]')).not.toBeNull();
+    const row = await screen.findByRole('link', { name: 'Open the sessions of alpha-project' });
+    expect(row).toHaveAttribute('href', `/sessions/${ALPHA_HASH}`);
+    // The change graph is not embedded anywhere on the home surface.
+    expect(screen.queryByLabelText(/Change history for/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Open the line of work/ })).not.toBeInTheDocument();
+    expect(document.querySelector('[data-tour="changes-list"]')).toBeNull();
+    // A single-project install still gets the aggregate KPI grid.
+    expect(screen.getByText('files built with ai')).toBeInTheDocument();
   });
 
-  // A selected-mode project list without an explanation reads as broken rather
-  // than filtered when most projects are hidden. These guard the fix: an active,
-  // actually-hiding selection is called out plainly (with a
-  // path to review/widen it, and WITHOUT naming the hidden projects), and an
-  // active-but-not-hiding-anything selection stays silent.
-  it('shows a selection notice when an active selection hides projects and sessions, on the single-project view', async () => {
-    channelData = { sessions: [makeSession({ id: 's1', project: 'alpha-project' })] };
-    api.fetchProjectSummaries.mockResolvedValue(
-      makeSummaries([makeSummary({ project: 'alpha-project' })], {
-        active: true,
-        hiddenProjects: 2,
-        hiddenSessions: 5,
-      }),
-    );
-    api.fetchReviewChanges.mockResolvedValue(REVIEW_LIST_PAYLOAD);
-    render(<HomePage />);
-
-    const notice = await screen.findByRole('status');
-    // EXACT match, not a substring/blacklist check: a blacklist of forbidden
-    // literals (the previous version of this test) can always be defeated by
-    // an identity string that just isn't on the list — this caught a real
-    // vacuous-test finding where an unrelated project name was injected
-    // straight into the rendered banner and every assertion still passed.
-    // An exact match on the full rendered text fails on ANY extra content,
-    // named or not, so there is nowhere for a leaked identity to hide.
-    // Collapsed, the notice is one quiet line carrying the counts only.
-    expect(notice.textContent).toBe('2 projects and 5 sessions hidden by a saved selection');
-
-    // Expanding must not introduce an identity either — same exact-match
-    // discipline applied to the disclosed body.
-    fireEvent.click(within(notice).getByRole('button'));
-    expect(notice.textContent).toBe(
-      '2 projects and 5 sessions hidden by a saved selection'
-      + 'A saved project selection is limiting what’s shown here. '
-      + 'The data stays ingested and indexed — it is only hidden from this list.'
-      + 'Run peasant kickstart to review or widen the selection.',
-    );
-  });
-
-  it('shows a selection notice when an active selection hides data, on the multi-project picker view', async () => {
-    channelData = {
-      sessions: [
-        makeSession({ id: 's1', project: 'alpha-project' }),
-        makeSession({ id: 's2', project: 'beta-project', projectHash: BETA_HASH }),
-      ],
-    };
-    api.fetchProjectSummaries.mockResolvedValue(
-      makeSummaries(
-        [makeSummary({ project: 'alpha-project' }), makeSummary({ project: 'beta-project', projectHash: BETA_HASH })],
-        { active: true, hiddenProjects: 1, hiddenSessions: 1 },
-      ),
-    );
-    render(<HomePage />);
-
-    const notice = await screen.findByRole('status');
-    // Same exact-match discipline as the single-project case above, with the
-    // singular ("1 project"/"1 session", "is hidden") grammar branch.
-    expect(notice.textContent).toBe('1 project and 1 session hidden by a saved selection');
-  });
-
-  it('shows no selection notice when the selection is inactive', async () => {
-    channelData = { sessions: [makeSession({ id: 's1', project: 'alpha-project' })] };
-    api.fetchProjectSummaries.mockResolvedValue(
-      makeSummaries([makeSummary({ project: 'alpha-project' })], {
-        active: false,
-        hiddenProjects: 0,
-        hiddenSessions: 0,
-      }),
-    );
-    api.fetchReviewChanges.mockResolvedValue(REVIEW_LIST_PAYLOAD);
-    render(<HomePage />);
-
-    await screen.findByRole('link', { name: 'Open the line of work "feat/graph-cache"' });
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
-  });
-
-  it('shows no selection notice when the selection is active but nothing is hidden', async () => {
-    channelData = { sessions: [makeSession({ id: 's1', project: 'alpha-project' })] };
-    api.fetchProjectSummaries.mockResolvedValue(
-      makeSummaries([makeSummary({ project: 'alpha-project' })], {
-        active: true,
-        hiddenProjects: 0,
-        hiddenSessions: 0,
-      }),
-    );
-    api.fetchReviewChanges.mockResolvedValue(REVIEW_LIST_PAYLOAD);
-    render(<HomePage />);
-
-    await screen.findByRole('link', { name: 'Open the line of work "feat/graph-cache"' });
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
-  });
-
-  it('resolves the single project hash from the sessions channel when summaries fail', async () => {
+  it('renders a single-project row from the sessions channel when summaries fail', async () => {
     api.fetchProjectSummaries.mockRejectedValue(new Error('boom'));
-    api.fetchReviewChanges.mockResolvedValue(REVIEW_LIST_PAYLOAD);
     channelData = { sessions: [makeSession({ id: 's1', project: 'alpha-project' })] };
     render(<HomePage />);
+    await openView(PROJECTS_VIEW);
 
-    await screen.findByRole('link', { name: 'Open the line of work "feat/graph-cache"' });
-    expect(api.fetchReviewChanges).toHaveBeenCalledWith(ALPHA_HASH);
+    const row = await screen.findByRole('link', { name: 'Open the sessions of alpha-project' });
+    expect(row).toHaveAttribute('href', `/sessions/${ALPHA_HASH}`);
+    expect(screen.queryByLabelText(/Change history for/)).not.toBeInTheDocument();
   });
 
   it('shows the disconnected state when the local app is unreachable', async () => {
@@ -571,6 +714,7 @@ describe('HomePage — the changes-first picker', () => {
     api.fetchProjectSummaries.mockRejectedValue(new Error('down'));
     render(<HomePage />);
     // DataState disconnected panel copy (connection ≠ content principle).
+    await openView(PROJECTS_VIEW);
     expect(await screen.findByText(/lost connection to the local program/i)).toBeInTheDocument();
   });
 });

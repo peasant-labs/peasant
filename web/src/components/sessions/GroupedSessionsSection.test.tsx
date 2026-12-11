@@ -1,0 +1,266 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GroupedSessionsSection } from './GroupedSessionsSection';
+import type { LocalSessionListPayload } from '@/lib/api/grouped';
+
+const PROJECT_HASH = 'a'.repeat(64);
+
+function session(id: string) {
+  return {
+    id,
+    harness: 'codex',
+    startTime: '2026-01-01T00:00:00Z',
+    durationMins: 1,
+    turnCount: 2,
+    totalTokens: 10,
+    toolCallCount: 0,
+    projectHash: PROJECT_HASH,
+  };
+}
+
+// The rendered fixture: one owner with one helper group, whose member page
+// holds one helper session.
+const OWNER = session('agent-a1');
+const MEMBER = session('agent-b1');
+const GROUP_ID = 'hg_p1';
+
+/** A collapsed helper group's toggle, found by the group it opens rather than by its count copy. */
+function collapsedGroupToggle(groupId: string): HTMLElement {
+  const group = document.querySelector(`[data-group-id="${groupId}"]`);
+  if (!group) throw new Error(`helper group ${groupId} is not rendered`);
+  return within(group as HTMLElement).getByRole('button', { expanded: false });
+}
+
+function listResponse(): LocalSessionListPayload {
+  return {
+    page: 1,
+    perPage: 25,
+    total: 1,
+    nextItems: [],
+    revision: '0',
+    ordinarySessionTotal: 1,
+    helperThreadTotal: 2,
+    items: [
+      {
+        kind: 'transcript',
+        transcript: { session: OWNER },
+        helperGroups: [{ groupId: GROUP_ID, purpose: 'helper_review', helperThreadCount: 2, memberScope: 'scope-p1' }],
+      },
+    ],
+  } as unknown as LocalSessionListPayload;
+}
+
+function okResponse(payload: unknown) {
+  return Promise.resolve({ ok: true, json: async () => payload } as Response);
+}
+
+describe('GroupedSessionsSection', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/api/v1/sessions') return okResponse(listResponse());
+      if (url.pathname === '/api/v1/session-groups/hg_p1/members') {
+        return okResponse({ members: [{ kind: 'transcript', transcript: { session: MEMBER } }], nextItems: [], page: 1, perPage: 25, total: 2, revision: '0' });
+      }
+      return Promise.resolve({ ok: false, status: 404, text: async () => 'not found' } as Response);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('fetches the grouped route and renders its items and counts', async () => {
+    render(<GroupedSessionsSection variant="sessions" heading="all sessions" />);
+    expect(await screen.findByText('agent-a1')).toBeInTheDocument();
+    expect(screen.getByText('1 session · 2 helper threads')).toBeInTheDocument();
+    const listCalls = fetchMock.mock.calls.filter((call) => String(call[0]).includes('view=grouped'));
+    expect(listCalls).toHaveLength(1);
+  });
+
+  it('pages the grouped list and renders the numbered pager from the server total', async () => {
+    const pageOne = {
+      ...listResponse(),
+      total: 60,
+      nextItems: [{ kind: 'transcript', transcript: { session: session('agent-next') } }],
+      items: [{ kind: 'transcript', transcript: { session: session('agent-a1') } }],
+    } as unknown as LocalSessionListPayload;
+    const pageTwo = {
+      ...listResponse(),
+      page: 2,
+      total: 60,
+      nextItems: [],
+      items: [{ kind: 'transcript', transcript: { session: session('page-two') } }],
+    } as unknown as LocalSessionListPayload;
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/api/v1/sessions') {
+        return okResponse(url.searchParams.get('page') === '2' ? pageTwo : pageOne);
+      }
+      return Promise.resolve({ ok: false, status: 404, text: async () => 'not found' } as Response);
+    });
+    render(<GroupedSessionsSection variant="sessions" heading="all sessions" />);
+    expect(await screen.findByText('agent-a1')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('page 1 of 3');
+    await userEvent.click(screen.getByRole('button', { name: 'page 2' }));
+    expect(await screen.findByText('page-two')).toBeInTheDocument();
+    const pageCalls = fetchMock.mock.calls
+      .map((call) => new URL(String(call[0])))
+      .filter((url) => url.pathname === '/api/v1/sessions');
+    expect(pageCalls.at(-1)?.searchParams.get('page')).toBe('2');
+    expect(pageCalls.at(-1)?.searchParams.get('perPage')).toBe('25');
+    expect(screen.getByRole('status')).toHaveTextContent('page 2 of 3');
+  });
+
+  it('pages grouped search results through the same numbered pager', async () => {
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/api/v1/search') {
+        const page = Number(url.searchParams.get('page') ?? '1');
+        return okResponse({
+          ...listResponse(),
+          page,
+          total: 60,
+          nextItems: [],
+          items: [{ kind: 'transcript', transcript: { session: session(page === 2 ? 'search-2' : 'search-1') } }],
+        });
+      }
+      return Promise.resolve({ ok: false, status: 404, text: async () => 'not found' } as Response);
+    });
+    render(<GroupedSessionsSection variant="search" query="needle" heading="search results" />);
+    expect(await screen.findByText('search-1')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'page 2' }));
+    expect(await screen.findByText('search-2')).toBeInTheDocument();
+    const searches = fetchMock.mock.calls
+      .map((call) => new URL(String(call[0])))
+      .filter((url) => url.pathname === '/api/v1/search');
+    expect(searches.at(-1)?.searchParams.get('page')).toBe('2');
+    expect(searches.at(-1)?.searchParams.get('perPage')).toBe('25');
+  });
+
+  it('refetches the grouped read when the live session channel invalidates it', async () => {
+    const view = render(<GroupedSessionsSection variant="sessions" invalidationKey="a" />);
+    await screen.findByText('agent-a1');
+    view.rerender(<GroupedSessionsSection variant="sessions" invalidationKey="b" />);
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes('view=grouped'))).toHaveLength(2),
+    );
+  });
+
+  it('starts an opened helper group from nothing when a live reload hands back the same scope', async () => {
+    const memberReads = () => fetchMock.mock.calls.filter((call) => String(call[0]).includes('/members')).length;
+    const view = render(<GroupedSessionsSection variant="sessions" invalidationKey="a" />);
+    await screen.findByText(OWNER.id);
+    await userEvent.click(collapsedGroupToggle(GROUP_ID));
+    await screen.findByText(MEMBER.id);
+    expect(memberReads()).toBe(1);
+
+    // The reload answers with the same group and the same scope, so only the
+    // list read can tell the group's loaded members apart from the new list's.
+    view.rerender(<GroupedSessionsSection variant="sessions" invalidationKey="b" />);
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes('view=grouped'))).toHaveLength(2),
+    );
+    await waitFor(() => expect(screen.queryByText(MEMBER.id)).not.toBeInTheDocument());
+
+    await userEvent.click(collapsedGroupToggle(GROUP_ID));
+    await screen.findByText(MEMBER.id);
+    expect(memberReads()).toBe(2);
+  });
+
+  it('scopes the grouped read to one project through the route filter', async () => {
+    render(<GroupedSessionsSection variant="sessions" projectHash={PROJECT_HASH} heading="sessions" />);
+    await screen.findByText('agent-a1');
+
+    const listCalls = fetchMock.mock.calls.filter(
+      (call) => new URL(String(call[0])).pathname === '/api/v1/sessions',
+    );
+    expect(listCalls).toHaveLength(1);
+    const url = new URL(String(listCalls[0][0]));
+    expect(url.searchParams.get('view')).toBe('grouped');
+    expect(url.searchParams.get('project')).toBe(PROJECT_HASH);
+  });
+
+  it('refuses a cross-project grouped response instead of rendering it under the project heading', async () => {
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/api/v1/sessions') {
+        return okResponse({
+          ...listResponse(),
+          items: [
+            {
+              kind: 'transcript',
+              transcript: { session: { ...session('other'), projectHash: 'b'.repeat(64) } },
+            },
+          ],
+        });
+      }
+      return Promise.resolve({ ok: false, status: 404, text: async () => 'not found' } as Response);
+    });
+    render(<GroupedSessionsSection variant="sessions" projectHash={PROJECT_HASH} heading="sessions" />);
+
+    expect(await screen.findByText(/carries other projects' sessions/i)).toBeInTheDocument();
+    expect(screen.queryByText('other')).not.toBeInTheDocument();
+  });
+
+  it('reports a server that did not apply the project filter so the host can fall back', async () => {
+    const onScopeUnavailable = vi.fn();
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/api/v1/sessions') {
+        return okResponse({
+          ...listResponse(),
+          items: [
+            {
+              kind: 'transcript',
+              transcript: { session: { ...session('other'), projectHash: 'b'.repeat(64) } },
+            },
+          ],
+        });
+      }
+      return Promise.resolve({ ok: false, status: 404, text: async () => 'not found' } as Response);
+    });
+    render(
+      <GroupedSessionsSection
+        variant="sessions"
+        projectHash={PROJECT_HASH}
+        heading="sessions"
+        onScopeUnavailable={onScopeUnavailable}
+      />,
+    );
+
+    await waitFor(() => expect(onScopeUnavailable).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText('other')).not.toBeInTheDocument();
+    expect(screen.queryByText(/carries other projects' sessions/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('sessions')).not.toBeInTheDocument();
+  });
+
+  it('refreshes the originating list when an expanded group scope expires, never a broader set', async () => {
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/api/v1/sessions') return okResponse(listResponse());
+      if (url.pathname === '/api/v1/session-groups/hg_p1/members') {
+        return Promise.resolve({ ok: false, status: 409, text: async () => JSON.stringify({ error: 'expired', code: 'group_scope_expired' }) } as Response);
+      }
+      return Promise.resolve({ ok: false, status: 404, text: async () => 'not found' } as Response);
+    });
+    render(<GroupedSessionsSection variant="sessions" />);
+    await screen.findByText('agent-a1');
+
+    await userEvent.click(screen.getByText('2 helper threads'));
+    await waitFor(() => expect(screen.getByText(/the saved helper query expired/)).toBeInTheDocument());
+
+    await userEvent.click(screen.getByRole('button', { name: /refresh list/ }));
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes('view=grouped'))).toHaveLength(2),
+    );
+    const memberCalls = fetchMock.mock.calls.filter((call) => String(call[0]).includes('/members'));
+    expect(memberCalls).toHaveLength(1);
+    expect(String(memberCalls[0][0])).not.toContain('all');
+  });
+});

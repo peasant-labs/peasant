@@ -1,5 +1,7 @@
 package defaults
 
+import "time"
+
 // FileExt is a typed file extension.
 type FileExt string
 
@@ -33,12 +35,30 @@ const (
 	OpenCodeDirMessage DirName = "message"
 	OpenCodeDirPart    DirName = "part"
 	OpenCodeDirProject DirName = "project"
+	// ClaudeDirWorkflows is the directory under a Claude session's subagents
+	// directory where the workflow runtime keeps one directory per run.
+	ClaudeDirWorkflows DirName = "workflows"
 )
+
+// DebugArtifactSuffixes is the CLOSED set of extensions a debug output Peasant
+// writes into a session's debug directory carries: ".json" for a captured tool
+// output and ".log" for a harness log.
+//
+// Ownership inside that directory is decided by the name, not by the directory:
+// a publication may retire a file it owns, and the directory is an ordinary one
+// a user or another tool can write into, so a name outside this set is left
+// alone exactly like a file beside the artifact. Widening the set widens what a
+// publication may delete, so a new debug output takes one of these extensions
+// rather than adding a third.
+func DebugArtifactSuffixes() []string { return []string{".json", ".log"} }
 
 // Provider-specific filename prefixes.
 const (
-	ClaudeSubagentPrefix  = "agent-"
-	OpenCodeSessionPrefix = "ses_"
+	ClaudeSubagentPrefix = "agent-"
+	// ClaudeWorkflowRunPrefix starts the name of a Claude workflow run
+	// directory; the whole directory name is the run id.
+	ClaudeWorkflowRunPrefix = "wf_"
+	OpenCodeSessionPrefix   = "ses_"
 )
 
 // ContentPreviewLimit is the maximum UTF-8 byte length for ContentPreview fields.
@@ -48,17 +68,85 @@ const ContentPreviewLimit = 2000
 // A single oversized session may occupy a batch without truncation.
 const FullContentWriteBatchBytes int64 = 32 << 20
 
-// OpenCodeManagedProjectionMaxBytes bounds the Peasant-managed OpenCode SQLite
-// projection file the indexer reads from disk. The projection holds one
-// session's normalized message and part rows as JSON, so it is small; a real
-// projection is kilobytes to low megabytes. The bound exists as defense in
-// depth: an OpenCode SQLite session's discovered source path is the provider
-// database, and only the post-harvest managed projection ever belongs at the
-// path the indexer reads. If any wiring mistake ever points the reader at the
-// database instead of the projection, the reader refuses the oversized file
-// rather than loading a multi-gigabyte database into memory and aborting the
-// process. 64 MiB is far above any real projection and far below a database
-// that would exhaust memory.
+// SQLiteBusyTimeout is the open path's PRAGMA busy_timeout: another process
+// waits at most this long for the single SQLite writer. It mirrors the fixed
+// 5 s in internal/store (store.go and readonly.go). The write budgets derive
+// from it: a writer-lane hold must stay below it, so the hold target carries
+// a safety factor. If the PRAGMA ever becomes configurable, this constant and
+// the hold-target derivation move with it.
+const SQLiteBusyTimeout = 5 * time.Second
+
+// Write-budget defaults. Every value carries its derivation in the harmonized
+// content-model design (§0.5); the sandbox run re-derives them by measurement.
+// They are the values a WriteConfig resolves to when the user names no
+// write.* key.
+const (
+	// WriteDefaultHoldTarget is 0.8 × SQLiteBusyTimeout: any transaction's
+	// hold must stay below the open path's busy_timeout, and the safety
+	// factor leaves scheduling headroom.
+	WriteDefaultHoldTarget = SQLiteBusyTimeout * 4 / 5
+	// WriteDefaultActivationSessions is the hold target divided by the
+	// measured per-session commit cost. The sandbox measured budget-
+	// conforming activation commits at 60 ms (126 entries) and 350 ms
+	// (828 entries) against the 4 s hold, so a 64-session batch of
+	// byte-conforming sessions commits far under it; the byte cap stays
+	// the binding bound. An oversized conversion commits alone (the
+	// 71 MiB largest session measured 6.6 s).
+	WriteDefaultActivationSessions = 64
+	// WriteDefaultBatchBytes is the staging memory bound (the legacy drain's
+	// soft full-string budget). A session whose objects exceed it stages
+	// alone in budget-sized transactions.
+	WriteDefaultBatchBytes = FullContentWriteBatchBytes
+	// WriteDefaultBatchSessions is a convenience cap alongside the byte cap;
+	// the byte cap is the binding bound.
+	WriteDefaultBatchSessions = 64
+	// WriteDefaultBufferBytes is the per-worker pre-allocated buffer cap,
+	// fixed at run start and never grown. The sandbox measured the largest
+	// single prepared unit at 14.2 MiB (the largest entry_json; the largest
+	// content blob is 7.1 MiB), so the cap sits above it at 16 MiB; a unit
+	// above the cap still bypasses the shared buffers under the total
+	// staged-memory cap.
+	WriteDefaultBufferBytes = 16 << 20
+	// WriteDefaultFlushIntervalMs bounds the write lane's idle wait before it
+	// commits a partial batch: the push-profiler and legacy ANNOTATE flush
+	// interval. The sandbox confirmed the mechanism (the flush-on-interval
+	// gate proves the lane reads the knob at 50 ms and hour bounds) with no
+	// contrary evidence, so the profiler interval stands.
+	WriteDefaultFlushIntervalMs = 500
+	// WriteDefaultSweepRows is the hold target divided by the measured
+	// delete rate: the sandbox deleted 5,000 wide chunk rows in 0.04 s
+	// (about 119 k rows/s; narrow rows about 245 k rows/s), so the
+	// configured batch holds about two orders of magnitude under the
+	// 4 s hold.
+	WriteDefaultSweepRows = 5000
+	// WriteDefaultHarvestTarget is half the measured warm-harvest baseline
+	// for the cohort (40 minutes). A full-discovery warm sandbox run processed a
+	// 1,512-session live delta in 6m49s (1,465 updated, 47 dirty-record
+	// errors), about 0.27 s/session, versus the 40-minute baseline.
+	// COMPUTE swept all 19,119 sessions in 3m41s. This delta measurement
+	// does not prove the 20-minute cohort target; that awaits a cohort run.
+	WriteDefaultHarvestTarget = 20 * time.Minute
+)
+
+// OrdinaryHarvestContentBudgetBytes bounds how many input bytes one ordinary
+// `peasant harvest` charges to the one-time full-content capture. The capture
+// is resumable across runs with no cursor, so a large backlog is worked down a
+// bounded slice at a time instead of stalling a single harvest. `peasant
+// harvest index` runs it to the end with no budget.
+const OrdinaryHarvestContentBudgetBytes int64 = 1 << 30 // 1 GiB
+
+// OpenCodeManagedProjectionMaxBytes is the size at which an OpenCode session's
+// payload stops being small. It bounds the kickstart PREVIEW, which shows a
+// prefix and says how much it left out.
+//
+// It is no longer a gate on reading a managed projection. It used to be: the
+// reader refused a projection past this size as defense in depth, because an
+// OpenCode SQLite session's discovered source path is the provider database and
+// a wiring mistake could point the reader at a multi-gigabyte database. That
+// defense is now a content test, which identifies a database from its first
+// bytes without reading it, because a size test also failed the long sessions
+// whose projections are legitimately large, and losing a whole session is not
+// something a size may do.
 const OpenCodeManagedProjectionMaxBytes = 64 << 20 // 64 MiB
 
 // OpenCodePreviewMaterializeMaxBytes bounds how much OpenCode session payload
@@ -127,10 +215,30 @@ const OpenCodePreviewFirstPageMaxBytes = 64 << 10 // 64 KiB
 // retains grow only as far as the reader scrolls.
 const OpenCodePreviewSliceMaxBytes = 8 << 20 // 8 MiB
 
-// Scanner buffer sizes for reading large JSONL lines.
+// MaxJSONLRecordBytes is the largest single JSONL record Peasant reads,
+// redacts and indexes whole. The rule is the same for every JSONL harness
+// (Claude Code, Codex, Cursor, Strike, Pi) and for the per-record reads of
+// the OpenCode sources: a record up to this size is processed in full; a
+// record over it is omitted without being loaded, is reported with an
+// actionable diagnostic and a placeholder entry at its position, and the
+// session still ingests and is stored partial. No size ever fails a session
+// and no record is ever silently dropped.
+//
+// ScannerInitBuf is the starting read buffer. Readers grow from it on demand
+// up to MaxJSONLRecordBytes, so an ordinary transcript never allocates the
+// maximum.
+//
+// RedactScannerMaxLineBytes is the line limit the redact stage runs with. The
+// redaction engine reads a record as a LINE, through a bufio.Scanner, and a
+// Scanner refuses a line it cannot hold WITH its newline terminator. The
+// largest record Peasant keeps is exactly MaxJSONLRecordBytes long, so its line
+// is one byte longer, and a scanner limit equal to the record limit would
+// refuse the very record the filter kept and fail the whole session. It is
+// derived here, once, so the two limits cannot drift apart.
 const (
-	ScannerMaxLine = 10 << 20 // 10 MiB
-	ScannerInitBuf = 64 << 10 // 64 KiB
+	MaxJSONLRecordBytes       = 256 << 20 // 256 MiB
+	ScannerInitBuf            = 64 << 10  // 64 KiB
+	RedactScannerMaxLineBytes = MaxJSONLRecordBytes + 1
 )
 
 // WebAssetsSubdir is the embedded filesystem subdirectory for web assets.

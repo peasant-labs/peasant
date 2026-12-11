@@ -5,8 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/salt"
 	"github.com/peasant-labs/peasant/internal/sessionorigin"
 )
@@ -22,6 +25,130 @@ type SourceAdapter interface {
 	ExtractMetadata(ctx context.Context, session DiscoveredSession) (*UnifiedMetadata, error)
 }
 
+// OutputPreservingDeclaration is an optional producer declaration. Absence
+// means no declaration, not a negative declaration. The producer graph in
+// #1033 supplies real declarations through this seam.
+type OutputPreservingDeclaration interface {
+	DeclaresOutputPreserving() bool
+}
+
+// ChangeScopeWithholder is an optional adapter declaration. A registered
+// adapter declares the metadata-only change scope by default: its revision
+// bump changes the metadata derived from an unchanged transcript, so the
+// stored-metadata lane preserves every other stored output. An adapter that
+// implements this interface and returns true withholds that declaration; it
+// is then an undeclared producer, and every refresh decision sends its
+// adapter-behind sessions to the full native step instead of the stored lane.
+//
+// No shipped adapter withholds its scope. The interface exists so a test or a
+// measurement build can register one that does.
+type ChangeScopeWithholder interface {
+	WithholdsChangeScope() bool
+}
+
+// AdapterDeclaresChangeScope reports whether an adapter declares its
+// output-preserving change scope. It is the one reading of the declaration:
+// the refresh decision's evidence and the upgrade planner's declaration table
+// both call it. It takes a constructed adapter rather than a factory, so each
+// caller builds the adapter with the dependencies it already holds.
+func AdapterDeclaresChangeScope(adapter SourceAdapter) bool {
+	withholder, ok := adapter.(ChangeScopeWithholder)
+	return !ok || !withholder.WithholdsChangeScope()
+}
+
+// ContentChangingDeclaration is an optional adapter declaration. A registered
+// adapter declares the metadata-only change scope by default: its revision
+// bump changes metadata derived from an unchanged transcript. An adapter that
+// implements this interface and returns true declares that a revision bump
+// changes the content it materializes, not only its metadata. A
+// content-changing adapter bump cannot be repaired by the stored-metadata
+// lane, so the declaration table records the content-shape scope and the
+// refresh decision sends an adapter-behind session to the full native step.
+type ContentChangingDeclaration interface {
+	DeclaresContentChange() bool
+}
+
+// AdapterDeclaresContentChange reports whether an adapter declares that its
+// revision changes materialized content. It is the one reading of the
+// declaration: the refresh decision's evidence and the upgrade planner's
+// declaration table both call it.
+func AdapterDeclaresContentChange(adapter SourceAdapter) bool {
+	declaration, ok := adapter.(ContentChangingDeclaration)
+	return ok && declaration.DeclaresContentChange()
+}
+
+// DiscoveryProgress reports the number of source files enumerated and built
+// by a Discover call. The total precedes every advance; an advance includes a
+// source that disappeared or was rejected while it was being built. An adapter
+// may call the reporter concurrently, but all calls must finish before Discover
+// returns; callers may read or replace the reporter after that point.
+type DiscoveryProgress interface {
+	DiscoveryTotal(harness Harness, total int)
+	DiscoveryAdvance(harness Harness, step DiscoveryStep)
+}
+
+// RequiredRereadsNotReported is the DiscoveryStep re-read count of an adapter
+// that keeps no discovery evidence cache and so has no re-read count to report.
+// Any negative count means the same.
+const RequiredRereadsNotReported = -1
+
+// DiscoveryStep is one advance of a Discover call's source count.
+type DiscoveryStep struct {
+	// Sources is how many sources finished with this step, including a source
+	// that disappeared or was rejected while it was being built.
+	Sources int
+	// RequiredRereads is how many sources this Discover call has so far had to
+	// read again because their cached discovery evidence could not be reused.
+	// It is negative when the adapter does not report it. After Discover
+	// returns, the adapter's DiscoveryStatistics is the authoritative count.
+	RequiredRereads int
+}
+
+// RereadsReported reports whether the step carries a required re-read count.
+func (s DiscoveryStep) RereadsReported() bool { return s.RequiredRereads >= 0 }
+
+// DiscoveryProgressReporting is an optional adapter capability. Attaching a
+// reporter does not change discovery results or require other adapters to report.
+type DiscoveryProgressReporting interface {
+	SetDiscoveryProgress(DiscoveryProgress)
+}
+
+// AttachDiscoveryProgress attaches a reporter to adapters that support it.
+// Passing nil removes a reporter from a supporting adapter.
+func AttachDiscoveryProgress(adapter SourceAdapter, progress DiscoveryProgress) {
+	if capable, ok := adapter.(DiscoveryProgressReporting); ok {
+		capable.SetDiscoveryProgress(progress)
+	}
+}
+
+// discoveryProgressAttachment supplies the optional capability to adapters
+// without changing their constructors or their Discover signatures.
+type discoveryProgressAttachment struct{ progress DiscoveryProgress }
+
+func (a *discoveryProgressAttachment) SetDiscoveryProgress(progress DiscoveryProgress) {
+	a.progress = progress
+}
+
+func discoveryTotal(progress DiscoveryProgress, harness Harness, total int) {
+	if progress != nil {
+		progress.DiscoveryTotal(harness, total)
+	}
+}
+
+// discoveryAdvance reports one finished source for an adapter that keeps no
+// discovery evidence cache.
+func discoveryAdvance(progress DiscoveryProgress, harness Harness) {
+	discoveryAdvanceWithRereads(progress, harness, RequiredRereadsNotReported)
+}
+
+// discoveryAdvanceWithRereads reports one finished source together with the
+// number of sources this Discover call has had to read again so far.
+func discoveryAdvanceWithRereads(progress DiscoveryProgress, harness Harness, rereads int) {
+	if progress != nil {
+		progress.DiscoveryAdvance(harness, DiscoveryStep{Sources: 1, RequiredRereads: rereads})
+	}
+}
+
 // TranscriptMaterializer converts a typed provider source into the managed
 // transcript bytes Peasant stores. Most adapters ingest a transcript file
 // directly and do not implement this interface. It exists for sources such as
@@ -29,6 +156,14 @@ type SourceAdapter interface {
 // transcript.
 type TranscriptMaterializer interface {
 	MaterializeTranscript(ctx context.Context, session DiscoveredSession) (MaterializedTranscript, error)
+}
+
+// TranscriptSourceFingerprintAppender allows a file-origin adapter whose
+// materialized capture depends on non-transcript native sidecars (such as
+// Antigravity CLI subagent descriptor JSON) to fold those sidecars into
+// MaterializedTranscript.SourceFingerprint.
+type TranscriptSourceFingerprintAppender interface {
+	AppendSourceFingerprint(ctx context.Context, session DiscoveredSession, base []byte) ([]byte, error)
 }
 
 // MaterializedTranscript is one captured source view used for metadata,
@@ -39,7 +174,11 @@ type MaterializedTranscript struct {
 	Data              []byte
 	SourceFingerprint []byte
 	EventSeq          int64
-	Session           *DiscoveredSession
+	// EventSeqObserved reports that EventSeq was read from the native source
+	// during this materialization. A zero EventSeq without it is unknown, not
+	// an acquired position.
+	EventSeqObserved bool
+	Session          *DiscoveredSession
 }
 
 func newMaterializedTranscript(metadata *UnifiedMetadata, data []byte, eventSeq int64) MaterializedTranscript {
@@ -47,11 +186,12 @@ func newMaterializedTranscript(metadata *UnifiedMetadata, data []byte, eventSeq 
 	return MaterializedTranscript{Metadata: metadata, Data: data, SourceFingerprint: fingerprint[:], EventSeq: eventSeq}
 }
 
-func newSQLiteMaterializedTranscript(metadata *UnifiedMetadata, data []byte, session DiscoveredSession) (MaterializedTranscript, error) {
+func newSQLiteMaterializedTranscript(metadata *UnifiedMetadata, data []byte, session DiscoveredSession, eventSeqObserved bool) (MaterializedTranscript, error) {
 	// Only source-owned attributes participate, never discovery file/WAL clocks
 	// or decision-time Git configuration. The latter has its own identity trigger.
 	attrs := DiscoveredSession{ParentUUID: session.ParentUUID, CWD: session.CWD,
-		Title: session.Title, Agent: session.Agent, Version: session.Version,
+		OpenCodeModelVariant: session.OpenCodeModelVariant,
+		Title:                session.Title, Agent: session.Agent, Version: session.Version,
 		Slug: session.Slug, Cost: session.Cost, TokensIn: session.TokensIn,
 		TokensOut: session.TokensOut, CreatedAt: session.CreatedAt, ModTime: session.ModTime,
 		ProjectWorktree: session.ProjectWorktree, ProjectName: session.ProjectName, EventSeq: session.EventSeq}
@@ -63,7 +203,28 @@ func newSQLiteMaterializedTranscript(metadata *UnifiedMetadata, data []byte, ses
 	hash.Write(encoded)
 	hash.Write([]byte{'\n'})
 	hash.Write(data)
-	return MaterializedTranscript{Metadata: metadata, Data: data, SourceFingerprint: hash.Sum(nil), EventSeq: session.EventSeq, Session: &session}, nil
+	return MaterializedTranscript{Metadata: metadata, Data: data, SourceFingerprint: hash.Sum(nil), EventSeq: session.EventSeq, EventSeqObserved: eventSeqObserved, Session: &session}, nil
+}
+
+// CursorMaterializedTranscript carries optional native progress actually acquired
+// with the materialized input. Diagnostics are runtime warnings, not metadata.
+type CursorMaterializedTranscript struct {
+	Metadata    *UnifiedMetadata
+	Transcript  []byte
+	EventSeq    *int64
+	Diagnostics []DiagnosticEntry
+	// Session is the source view the materialization consumed and
+	// SourceFingerprint the digest of that view: the same capture facts the
+	// plain materialization reports, so a caller can carry either result
+	// into the one capture path.
+	Session           *DiscoveredSession
+	SourceFingerprint []byte
+}
+
+// CursorTranscriptMaterializer is optional; callers without it preserve prior
+// cursor evidence instead of treating discovery's earlier observation as read.
+type CursorTranscriptMaterializer interface {
+	MaterializeTranscriptWithCursor(context.Context, DiscoveredSession) (CursorMaterializedTranscript, error)
 }
 
 // DiscoveryStatistics is an optional capability. An adapter that can report
@@ -180,6 +341,22 @@ const (
 	TranscriptOriginOpenCodeCurrentSQLite
 )
 
+// String names one transcript origin for diagnostics and reporting. An origin
+// outside the closed set prints its numeric value rather than a name it does
+// not have.
+func (o TranscriptOrigin) String() string {
+	switch o {
+	case TranscriptOriginFile:
+		return "file"
+	case TranscriptOriginOpenCodeLegacySQLite:
+		return "opencode-legacy-sqlite"
+	case TranscriptOriginOpenCodeCurrentSQLite:
+		return "opencode-current-sqlite"
+	default:
+		return fmt.Sprintf("transcript-origin-%d", uint8(o))
+	}
+}
+
 // Validate rejects unknown origins at the pipeline trust boundary.
 func (o TranscriptOrigin) Validate() error {
 	switch o {
@@ -198,20 +375,31 @@ type SourceConfig struct {
 
 // DiscoveredSession represents a session found during discovery.
 type DiscoveredSession struct {
-	// ContentOmitted is carried from retained metadata when ingestion removed
+	// openCodeRecognition is transient evidence from stored-session lookup.
+	openCodeRecognition *openCodeProjectionRecognition
+	// antigravitySubagentRole is transient sidecar evidence captured once before indexing.
+	antigravitySubagentRole *string
+	// ContentOmitted is carried from stored metadata when ingestion removed
 	// source records. A filtered artifact cannot certify a complete capture.
 	ContentOmitted bool
 	SessionID      SessionID
 	Harness        Harness
-	SourcePath     ResolvedPath   // Path to the main transcript file
-	SourceFormat   SourceFormat   // "jsonl" for Claude, "json" for OpenCode
-	OriginalRoot   ResolvedPath   // Harness root for multi-directory access (e.g. OpenCode message/part)
-	ParentUUID     *SessionID     // nil for root sessions
-	SubagentPaths  []ResolvedPath // Child session transcript paths
-	DebugPaths     []ResolvedPath // Debug artifact paths
-	ModTime        time.Time      // Changed time of the source: when its content last changed
-	ActiveModTime  time.Time      // Source file/WAL mtime for the staleness (active) gate; zero falls back to ModTime
-	ProjectName    string         // Human-readable project name (optional, populated during discovery when cheap to extract)
+	SourcePath     ResolvedPath // Path to the main transcript file
+	SourceFormat   SourceFormat // "jsonl" for Claude, "json" for OpenCode
+	OriginalRoot   ResolvedPath // Harness root for multi-directory access (e.g. OpenCode message/part)
+	ParentUUID     *SessionID   // nil for root sessions
+	// SchedulingParentID is the local operational scheduling edge derived after
+	// the admission decision. It names an available acyclic processing target:
+	// a parent in the admitted cohort or one already committed to the store. It
+	// is nil for dispatch roots (missing, unselected, unavailable, cyclic,
+	// self, or failed parents). It is never serialized semantic provenance;
+	// ParentUUID keeps the logical evidence.
+	SchedulingParentID *SessionID     // nil for operational roots
+	SubagentPaths      []ResolvedPath // Child session transcript paths
+	DebugPaths         []ResolvedPath // Debug artifact paths
+	ModTime            time.Time      // Changed time of the source: when its content last changed
+	ActiveModTime      time.Time      // Source file/WAL mtime for the staleness (active) gate; zero falls back to ModTime
+	ProjectName        string         // Human-readable project name (optional, populated during discovery when cheap to extract)
 	// ProjectWorktree is the project's canonical root path, resolved from the
 	// OpenCode project tables when present. It refines project naming and worktree
 	// grouping without changing CWD, which stays the session's own directory. It
@@ -219,7 +407,13 @@ type DiscoveredSession struct {
 	ProjectWorktree string
 	Title           string // Session title (optional, populated when available without extra I/O)
 	Branch          string // Git branch active when session ran (optional, from session data not current repo)
-	Agent           string // Agent label for a subagent session (optional; OpenCode records it on the session row, like a Claude teammate's agent type)
+	// RecordedRemote is the git remote the harness's own recording names for the
+	// session: Codex's session_meta repository_url, Strike's sidecar remote. It
+	// is explicit evidence, so it wins over anything git answers (see
+	// ResolveGitRemote), and the tree and the import filter read it before the
+	// session is stored. It is empty for a harness whose recording names none.
+	RecordedRemote string
+	Agent          string // Agent label for a subagent session (optional; OpenCode records it on the session row, like a Claude teammate's agent type)
 	// Slug is the harness-generated session name, used as the display-name
 	// fallback when Title is empty. Version, TokensIn, TokensOut, and Cost carry
 	// the session-level aggregates the harness records on the session row, so
@@ -230,6 +424,9 @@ type DiscoveredSession struct {
 	TokensIn  int
 	TokensOut int
 	Cost      float64
+	// OpenCodeModelVariant is the optional native session fallback; message
+	// observations take precedence when deriving metadata.
+	OpenCodeModelVariant string
 	// EventSeq is the session's newest event sequence, a monotonic per-session
 	// counter that advances on every mutation, including an in-place rewrite that
 	// moves no time column. Change detection re-ingests a session whose EventSeq
@@ -306,4 +503,14 @@ var DefaultAdapterRegistry = map[Harness]AdapterFactory{
 	HarnessStrike: func(fs FileSystem, git GitResolver, s salt.Salt) SourceAdapter {
 		return NewStrikeAdapter(fs, git, s)
 	},
+	HarnessAntigravityCLI: func(fs FileSystem, git GitResolver, s salt.Salt) SourceAdapter {
+		return NewAntigravityCLIAdapter(fs, git, s)
+	},
+}
+
+// HarvestableHarnesses returns the harnesses this build can harvest: the keys
+// of DefaultAdapterRegistry, in the contract's known order. The registry is
+// the owner. This function holds no list of its own.
+func HarvestableHarnesses() []Harness {
+	return defaults.InKnownOrder(slices.Collect(maps.Keys(DefaultAdapterRegistry)))
 }

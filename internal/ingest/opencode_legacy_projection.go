@@ -3,6 +3,7 @@ package ingest
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,10 +16,9 @@ import (
 
 const (
 	openCodeLegacyProjectionFormat = "peasant.opencode.legacy-sqlite"
-	// openCodeLegacyProjectionVersion is version 2: the orphan slot is a typed
-	// message field. The minimum readable version is the version-field floor a
-	// decoded artifact must meet.
-	openCodeLegacyProjectionVersion            = 2
+	// Version 3 retains lexical opaque source values before RawMessage encoding
+	// can normalize their whitespace. Earlier managed projections remain readable.
+	openCodeLegacyProjectionVersion            = 3
 	openCodeLegacyProjectionMinReadableVersion = 1
 	openCodeLegacyMaterializePage              = 128
 	// openCodeLegacyMessageBudgetShare is the fraction of a bounded read's byte
@@ -43,12 +43,13 @@ type openCodeLegacyProjection struct {
 }
 
 type openCodeLegacyProjectionMessage struct {
-	ID          string                         `json:"id"`
-	SessionID   string                         `json:"session_id"`
-	TimeCreated int64                          `json:"time_created"`
-	TimeUpdated int64                          `json:"time_updated"`
-	Data        json.RawMessage                `json:"data"`
-	Parts       []openCodeLegacyProjectionPart `json:"parts"`
+	RetainedUnknown []RetainedUnknown              `json:"retained_unknown,omitempty"`
+	ID              string                         `json:"id"`
+	SessionID       string                         `json:"session_id"`
+	TimeCreated     int64                          `json:"time_created"`
+	TimeUpdated     int64                          `json:"time_updated"`
+	Data            json.RawMessage                `json:"data"`
+	Parts           []openCodeLegacyProjectionPart `json:"parts"`
 	// Orphan marks a synthetic message that carries one orphan part whose parent
 	// message is absent from the selected source. The indexer reads it directly,
 	// so no fabricated parent link is needed.
@@ -68,12 +69,12 @@ type openCodeLegacyProjectionPart struct {
 	Data        json.RawMessage `json:"data"`
 }
 
-func (a *OpenCodeAdapter) discoverLegacySQLite(ctx context.Context, source OpenCodeSQLiteSource, candidate OpenCodeCandidate) ([]DiscoveredSession, error) {
+func (a *OpenCodeAdapter) discoverLegacySQLite(ctx context.Context, source OpenCodeSQLiteSource, candidate OpenCodeCandidate) ([]openCodeSessionSource, error) {
 	pageSize, err := NewOpenCodeLegacyPageSize(openCodeLegacyMaterializePage)
 	if err != nil {
 		return nil, err
 	}
-	var discovered []DiscoveredSession
+	var discovered []openCodeSessionSource
 	var cursor *OpenCodeLegacySessionCursor
 	for {
 		page, readErr := source.LegacySessionIDs(ctx, OpenCodeLegacySessionPageRequest{PageSize: pageSize, After: cursor})
@@ -85,15 +86,7 @@ func (a *OpenCodeAdapter) discoverLegacySQLite(ctx context.Context, source OpenC
 			if idErr != nil {
 				return nil, fmt.Errorf("discover legacy OpenCode SQLite candidate %q found session identifier %q that Peasant cannot store: %w; no partial discovery result is eligible; repair the upstream identifier or use a supported export", candidate.Path, legacyID.String(), idErr)
 			}
-			session := DiscoveredSession{
-				SessionID:        sessionID,
-				Harness:          HarnessOpenCode,
-				SourcePath:       ResolvedPath(candidate.Path),
-				SourceFormat:     SourceFormatJSON,
-				OriginalRoot:     ResolvedPath(filepath.Dir(candidate.Path)),
-				TranscriptOrigin: TranscriptOriginOpenCodeLegacySQLite,
-			}
-			discovered = append(discovered, session)
+			discovered = append(discovered, openCodeSQLiteSessionSource(candidate, sessionID, TranscriptOriginOpenCodeLegacySQLite))
 		}
 		if page.Next == nil {
 			break
@@ -139,63 +132,122 @@ func sqliteContentModTime(filesystem FileSystem, databasePath string) (time.Time
 // the versioned JSON transcript Peasant owns. Database, WAL, and SHM bytes never
 // enter the returned data.
 func (a *OpenCodeAdapter) MaterializeTranscript(ctx context.Context, session DiscoveredSession) (MaterializedTranscript, error) {
+	captured, _, err := a.materializeTranscriptInput(ctx, session, false)
+	return captured, err
+}
+
+// MaterializeTranscriptWithCursor builds the same managed projection inside
+// one read-only snapshot and acquires the session's native event cursor from
+// that same snapshot, after checking that the row it consumed is the row
+// discovery described. A row that changed after discovery is refused, so
+// mixed input is never published and the earlier cursor is preserved. A
+// source that holds no cursor for the session reports that as a diagnostic
+// and leaves the cursor unknown rather than an acquired zero.
+func (a *OpenCodeAdapter) MaterializeTranscriptWithCursor(ctx context.Context, session DiscoveredSession) (CursorMaterializedTranscript, error) {
+	captured, diagnostics, err := a.materializeTranscriptInput(ctx, session, true)
+	if err != nil {
+		return CursorMaterializedTranscript{}, err
+	}
+	cursor := CursorMaterializedTranscript{Metadata: captured.Metadata, Transcript: captured.Data, Diagnostics: diagnostics, Session: captured.Session, SourceFingerprint: captured.SourceFingerprint}
+	if captured.EventSeqObserved {
+		cursor.EventSeq = &captured.EventSeq
+	}
+	return cursor, nil
+}
+
+// materializeTranscriptInput is the one materialization both entry points
+// share. With captureCursor the source is opened as a read-only snapshot and
+// the cursor that snapshot qualifies, checked against the discovered session,
+// is the acquisition evidence; without it the unqualified maximum the session
+// row reports stands, as it does for metadata previews.
+func (a *OpenCodeAdapter) materializeTranscriptInput(ctx context.Context, session DiscoveredSession, captureCursor bool) (MaterializedTranscript, []DiagnosticEntry, error) {
+	discovered := session
+	var acquired *int64
+	var diagnostics []DiagnosticEntry
+	acquire := func(source OpenCodeSQLiteSource) error {
+		if !captureCursor {
+			return nil
+		}
+		var err error
+		acquired, diagnostics, err = acquireOpenCodeMaterializationCursor(ctx, source, discovered)
+		return err
+	}
+	finish := func(metadata *UnifiedMetadata, data []byte, eventSeqObserved bool) (MaterializedTranscript, []DiagnosticEntry, error) {
+		if captureCursor {
+			eventSeqObserved = acquired != nil
+			if eventSeqObserved {
+				session.EventSeq = *acquired
+			}
+		}
+		captured, err := newSQLiteMaterializedTranscript(metadata, data, session, eventSeqObserved)
+		return captured, diagnostics, err
+	}
 	if session.TranscriptOrigin == TranscriptOriginOpenCodeCurrentSQLite {
 		currentID, err := NewOpenCodeCurrentSessionID(string(session.SessionID))
 		if err != nil {
-			return MaterializedTranscript{}, err
+			return MaterializedTranscript{}, nil, err
 		}
 		pageSize, err := NewOpenCodeCurrentPageSize(openCodeCurrentMaterializePage)
 		if err != nil {
-			return MaterializedTranscript{}, err
+			return MaterializedTranscript{}, nil, err
 		}
 		var projection openCodeCurrentProjection
 		var unknown map[string]int
-		if err := a.withOpenCodeSQLiteSource(ctx, session.SourcePath.String(), func(source OpenCodeSQLiteSource) error {
+		var partOmissions []openCodeCurrentPartOmission
+		eventSeqObserved := false
+		if err := a.withOpenCodeMaterializationSource(ctx, session.SourcePath.String(), captureCursor, func(source OpenCodeSQLiteSource) error {
 			var readErr error
-			session, readErr = capturedOpenCodeSession(ctx, source, session)
+			session, eventSeqObserved, readErr = capturedOpenCodeSession(ctx, source, session)
 			if readErr != nil {
 				return readErr
 			}
-			projection, unknown, _, readErr = readOpenCodeCurrentProjectionCore(ctx, source, currentID, pageSize, 0, OpenCodePayloadSize{})
-			return readErr
+			projection, unknown, partOmissions, _, readErr = readOpenCodeCurrentProjectionCoreWithOmissions(ctx, source, currentID, pageSize, 0, OpenCodePayloadSize{})
+			if readErr != nil {
+				return readErr
+			}
+			return acquire(source)
 		}); err != nil {
-			return MaterializedTranscript{}, fmt.Errorf("materialize current OpenCode SQLite session %q failed while reading one captured source view: %w; no managed state was written; retry after the source is readable", session.SessionID, err)
+			return MaterializedTranscript{}, nil, fmt.Errorf("materialize current OpenCode SQLite session %q failed while reading one captured source view: %w; no managed state was written; retry after the source is readable", session.SessionID, err)
 		}
-		metadata, data, err := a.finishCurrentManagedProjection(ctx, session, projection, unknown)
+		metadata, data, err := a.finishCurrentManagedProjection(ctx, session, projection, unknown, partOmissions)
 		if err != nil {
-			return MaterializedTranscript{}, err
+			return MaterializedTranscript{}, nil, err
 		}
-		return newSQLiteMaterializedTranscript(metadata, data, session)
+		return finish(metadata, data, eventSeqObserved)
 	}
 	if session.TranscriptOrigin != TranscriptOriginOpenCodeLegacySQLite {
-		return MaterializedTranscript{}, fmt.Errorf("materialize OpenCode session %q failed before source access: transcript origin %d is not a supported managed OpenCode SQLite origin; no managed state was written; use the file origin for JSON sessions or return a supported typed SQLite origin from discovery", session.SessionID, session.TranscriptOrigin)
+		return MaterializedTranscript{}, nil, fmt.Errorf("materialize OpenCode session %q failed before source access: transcript origin %d is not a supported managed OpenCode SQLite origin; no managed state was written; use the file origin for JSON sessions or return a supported typed SQLite origin from discovery", session.SessionID, session.TranscriptOrigin)
 	}
 	legacyID, err := NewOpenCodeLegacySessionID(string(session.SessionID))
 	if err != nil {
-		return MaterializedTranscript{}, err
+		return MaterializedTranscript{}, nil, err
 	}
 	pageSize, err := NewOpenCodeLegacyPageSize(openCodeLegacyMaterializePage)
 	if err != nil {
-		return MaterializedTranscript{}, err
+		return MaterializedTranscript{}, nil, err
 	}
 	var projection openCodeLegacyProjection
 	var dropped []openCodeDroppedOrphanPart
-	if err := a.withOpenCodeSQLiteSource(ctx, session.SourcePath.String(), func(source OpenCodeSQLiteSource) error {
+	eventSeqObserved := false
+	if err := a.withOpenCodeMaterializationSource(ctx, session.SourcePath.String(), captureCursor, func(source OpenCodeSQLiteSource) error {
 		var readErr error
-		session, readErr = capturedOpenCodeSession(ctx, source, session)
+		session, eventSeqObserved, readErr = capturedOpenCodeSession(ctx, source, session)
 		if readErr != nil {
 			return readErr
 		}
 		projection, dropped, readErr = readOpenCodeLegacyProjectionWithDiagnostics(ctx, source, legacyID, pageSize)
-		return readErr
+		if readErr != nil {
+			return readErr
+		}
+		return acquire(source)
 	}); err != nil {
-		return MaterializedTranscript{}, fmt.Errorf("materialize legacy OpenCode SQLite session %q failed while reading selected message/part rows and closing the bounded source: %w; no partial managed artifact or store row was written; fix malformed required row JSON or retry after source locks clear", session.SessionID, err)
+		return MaterializedTranscript{}, nil, fmt.Errorf("materialize legacy OpenCode SQLite session %q failed while reading selected message/part rows and closing the bounded source: %w; no partial managed artifact or store row was written; fix malformed required row JSON or retry after source locks clear", session.SessionID, err)
 	}
 	metadata, data, err := a.finishLegacyManagedProjection(ctx, session, projection, dropped)
 	if err != nil {
-		return MaterializedTranscript{}, err
+		return MaterializedTranscript{}, nil, err
 	}
-	return newSQLiteMaterializedTranscript(metadata, data, session)
+	return finish(metadata, data, eventSeqObserved)
 }
 
 type openCodeSelectedProjectReader interface {
@@ -204,25 +256,29 @@ type openCodeSelectedProjectReader interface {
 
 var _ openCodeSelectedProjectReader = (*zombiezenOpenCodeSQLiteSource)(nil)
 
-func capturedOpenCodeSession(ctx context.Context, source OpenCodeSQLiteSource, session DiscoveredSession) (DiscoveredSession, error) {
+// capturedOpenCodeSession reads the authoritative session row for the
+// materialization. The returned flag reports whether the native event cursor
+// was observed; a session whose source has no cursor keeps an unknown cursor
+// rather than a default zero.
+func capturedOpenCodeSession(ctx context.Context, source OpenCodeSQLiteSource, session DiscoveredSession) (DiscoveredSession, bool, error) {
 	pageSize, err := NewOpenCodeCurrentPageSize(openCodeCurrentMaterializePage)
 	if err != nil {
-		return session, err
+		return session, false, err
 	}
 	linkID, err := NewOpenCodeSessionLinkID(string(session.SessionID))
 	if err != nil {
-		return session, err
+		return session, false, err
 	}
 	request := OpenCodeSessionRecordPageRequest{PageSize: pageSize, SessionID: &linkID}
 	page, err := source.SessionRecords(ctx, request)
 	if err != nil {
-		return session, err
+		return session, false, err
 	}
 	if page.Table == OpenCodeSessionTableV2 && len(page.PresentSessionIDs) == 0 && len(page.Records) == 0 {
 		request.Selection = OpenCodeSessionRecordsLegacy
 		legacy, readErr := source.SessionRecords(ctx, request)
 		if readErr != nil {
-			return session, readErr
+			return session, false, readErr
 		}
 		if len(legacy.Records) > 0 {
 			page = legacy
@@ -231,6 +287,7 @@ func capturedOpenCodeSession(ctx context.Context, source OpenCodeSQLiteSource, s
 	// Clear discovery-view source fields, including absent and zero values.
 	session.ParentUUID = nil
 	session.Title, session.CWD, session.Agent = "", "", ""
+	session.OpenCodeModelVariant = ""
 	session.Version, session.Slug, session.Cost = "", "", 0
 	session.TokensIn, session.TokensOut, session.EventSeq = 0, 0, 0
 	session.CreatedAt, session.ModTime = time.Time{}, time.Time{}
@@ -241,13 +298,14 @@ func capturedOpenCodeSession(ctx context.Context, source OpenCodeSQLiteSource, s
 			continue
 		}
 		found = true
+		session.OpenCodeModelVariant = record.ModelVariant
 		session.Title, session.CWD, session.Agent = record.Title, record.Directory, record.Agent
 		session.Version, session.Slug, session.Cost = record.Version, record.Slug, record.Cost
 		session.TokensIn, session.TokensOut = int(record.TokensInput), int(record.TokensOutput)
 		if record.ParentID.String() != "" {
 			parent, parseErr := NewSessionID(record.ParentID.String())
 			if parseErr != nil {
-				return session, parseErr
+				return session, false, parseErr
 			}
 			session.ParentUUID = &parent
 		}
@@ -259,7 +317,7 @@ func capturedOpenCodeSession(ctx context.Context, source OpenCodeSQLiteSource, s
 		}
 	}
 	if !found && page.Supported && (page.HasClock || page.Table == OpenCodeSessionTableV2 || len(page.Skipped) > 0) {
-		return session, fmt.Errorf("capture OpenCode session %q: authoritative session row is missing or malformed; prior stored state retained; restore the source row or retry discovery", session.SessionID)
+		return session, false, fmt.Errorf("capture OpenCode session %q: authoritative session row is missing or malformed; prior stored state retained; restore the source row or retry discovery", session.SessionID)
 	}
 	var attribution OpenCodeProjectAttribution
 	if selected, ok := source.(openCodeSelectedProjectReader); ok {
@@ -268,19 +326,19 @@ func capturedOpenCodeSession(ctx context.Context, source OpenCodeSQLiteSource, s
 		attribution, err = source.ProjectAttribution(ctx)
 	}
 	if err != nil {
-		return session, err
+		return session, false, err
 	}
 	candidates := []openCodeSessionCandidate{{session: session}}
 	attributeOpenCodeProjects(candidates, attribution)
 	session = candidates[0].session
 	latest, err := source.MaxEventSeq(ctx, linkID)
 	if err != nil {
-		return session, err
+		return session, false, err
 	}
 	if latest.Present {
 		session.EventSeq = latest.Seq
 	}
-	return session, nil
+	return session, latest.Present, nil
 }
 
 // finishLegacyManagedProjection encodes a read legacy projection into the
@@ -292,6 +350,10 @@ func (a *OpenCodeAdapter) finishLegacyManagedProjection(ctx context.Context, ses
 	if len(projection.Messages) == 0 {
 		return nil, nil, fmt.Errorf("materialize legacy OpenCode SQLite session %q from %q produced no messages even though discovery enumerated it; no empty managed artifact was written; retry after OpenCode finishes its transaction or remove the stale source row", session.SessionID, session.SourcePath)
 	}
+	unknown, err := retainOpenCodeLegacyProjection(session.SessionID, &projection)
+	if err != nil {
+		return nil, nil, err
+	}
 	data, err := json.Marshal(projection)
 	if err != nil {
 		return nil, nil, fmt.Errorf("materialize legacy OpenCode SQLite session %q failed while encoding the versioned managed JSON projection: %w; detached source rows remain unchanged and no managed state was written; report the unsupported row shape", session.SessionID, err)
@@ -302,6 +364,7 @@ func (a *OpenCodeAdapter) finishLegacyManagedProjection(ctx context.Context, ses
 		return nil, nil, err
 	}
 	metadata.Diagnostics.Warnings = append(metadata.Diagnostics.Warnings, droppedOpenCodeOrphanPartDiagnostics(session, dropped)...)
+	metadata.Diagnostics.Warnings = append(metadata.Diagnostics.Warnings, openCodeUnknownTypeDiagnostics(session, unknown, "retained source")...)
 	return metadata, data, nil
 }
 
@@ -441,7 +504,7 @@ func unusableOpenCodeOrphanPartReason(data []byte) string {
 	if err != nil {
 		return "its data does not decode as an OpenCode part: " + err.Error()
 	}
-	if !isKnownOpenCodeSemanticPartType(part.Data.Type) {
+	if isOpenCodeCaptureControl(part.Data.Type) {
 		return fmt.Sprintf("its type %q is outside the supported transcript part set", part.Data.Type)
 	}
 	return ""
@@ -479,10 +542,10 @@ func openCodeUnknownTypeDiagnostics(session DiscoveredSession, counts map[string
 	diagnostics := make([]DiagnosticEntry, 0, len(types))
 	for _, typeName := range types {
 		diagnostics = append(diagnostics, DiagnosticEntry{
-			ErrorType:   string(OpenCodeUnknownPartType),
+			ErrorType:   string(ContentCaptureUnknownDataRetained),
 			Location:    fmt.Sprintf("selected OpenCode session %s from %s", session.SessionID, session.SourcePath),
-			Message:     fmt.Sprintf("%d %s row(s) of type %q are outside the known transcript vocabulary, so Peasant kept the session and every known row and treated the newer %s rows as inert; this is newer OpenCode vocabulary, not corruption", counts[typeName], subject, typeName, subject),
-			Remediation: "No action is required; upgrade Peasant when it adds first-class support for this type if you want it rendered as more than an inert note.",
+			Message:     fmt.Sprintf("%d %s row(s) of type %q are outside the interpreted transcript vocabulary; known content remains readable and opaque non-control payloads are retained without display", counts[typeName], subject, typeName),
+			Remediation: "No action is required; upgrade Peasant when it adds interpretation for this type.",
 		})
 	}
 	return diagnostics
@@ -842,6 +905,7 @@ func (a *OpenCodeAdapter) metadataFromManagedProjection(ctx context.Context, ses
 	if session.ParentUUID != nil {
 		parent := *session.ParentUUID
 		metadata.ParentUUID = &parent
+		metadata.Relationships = append(metadata.Relationships, openCodeStartedBy(parent))
 	}
 
 	kind := managedOpenCodeProjectionKind(session.TranscriptOrigin)
@@ -851,6 +915,7 @@ func (a *OpenCodeAdapter) metadataFromManagedProjection(ctx context.Context, ses
 	}
 	metadata.Diagnostics.Warnings = append(metadata.Diagnostics.Warnings, openCodeUnknownTypeDiagnostics(session, unknownPartTypes, "part")...)
 	summary := summarizeOpenCodeSemanticMessages(messages)
+	applyOpenCodeThinkingSeed(&metadata, messages, session.OpenCodeModelVariant)
 	metadata.Stats = StatsInfo{TurnCount: summary.turnCount, ToolCallCount: summary.toolCallCount, TokensIn: summary.tokensIn, TokensOut: summary.tokensOut, DurationMs: summary.endMS - summary.startMS}
 	metadata.Timestamp = TimestampInfo{Start: summary.startMS, End: summary.endMS}
 	metadata.Version = summary.version
@@ -880,19 +945,19 @@ func (a *OpenCodeAdapter) metadataFromManagedProjection(ctx context.Context, ses
 		}
 	}
 	var gitBranch, gitRemote, gitWorktree, gitTracking *string
-	if workDir != "" {
-		value := session.Branch
-		if value == "" {
-			value, _ = a.git.Branch(ctx, workDir)
-		}
+	// Git is asked about the session's project directory and the remote follows
+	// the recorded branch, as the tree and the import filter ask before the
+	// session is stored.
+	if gitDir := ExtractionDirectory(session, workDir, osDirectoryExists); gitDir != "" {
+		value := ResolveGitBranch(ctx, a.git, gitDir, session.Branch)
 		if value != "" {
 			gitBranch = &value
 		}
-		remote, tracking := ResolveGitRemote(ctx, a.git, workDir, value, "")
+		remote, tracking := ResolveGitRemote(ctx, a.git, gitDir, session.Branch, "")
 		if value := remote; value != "" {
 			gitRemote = &value
 		}
-		if value, gitErr := a.git.Worktree(ctx, workDir); gitErr == nil && value != "" {
+		if value, gitErr := a.git.Worktree(ctx, gitDir); gitErr == nil && value != "" {
 			gitWorktree = &value
 		}
 		if value := tracking; value != "" {
@@ -976,6 +1041,29 @@ func recognizeManagedOpenCodeProjection(data []byte, sessionID SessionID) (Trans
 	return TranscriptOriginFile, nil
 }
 
+// openCodeProjectionRecognition records successful recognition of exact bytes
+// for one session. It owns no source buffers or decoded messages.
+type openCodeProjectionRecognition struct {
+	sessionID SessionID
+	digest    [sha256.Size]byte
+	origin    TranscriptOrigin
+}
+
+func captureOpenCodeProjectionRecognition(data []byte, sessionID SessionID) (*openCodeProjectionRecognition, error) {
+	origin, err := recognizeManagedOpenCodeProjection(data, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return &openCodeProjectionRecognition{sessionID: sessionID, digest: sha256.Sum256(data), origin: origin}, nil
+}
+
+func (r *openCodeProjectionRecognition) recognize(data []byte, sessionID SessionID) (TranscriptOrigin, error) {
+	if r != nil && r.sessionID == sessionID && r.digest == sha256.Sum256(data) {
+		return r.origin, nil
+	}
+	return recognizeManagedOpenCodeProjection(data, sessionID)
+}
+
 func managedOpenCodeFormatMarker(data []byte) string {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	token, err := decoder.Token()
@@ -1005,6 +1093,25 @@ func managedOpenCodeFormatMarker(data []byte) string {
 }
 
 func decodeManagedOpenCodeProjection(data []byte, expectedFormat string, expectedVersion int, sessionID SessionID) (openCodeLegacyProjection, error) {
+	projection, _, _, err := decodeManagedOpenCodeSemanticProjection(data, expectedFormat, expectedVersion, sessionID)
+	return projection, err
+}
+
+// decodeManagedOpenCodeSemanticProjection keeps the semantic validation result
+// beside its envelope, so readers do not decode every message and part again.
+func decodeManagedOpenCodeSemanticProjection(data []byte, expectedFormat string, expectedVersion int, sessionID SessionID) (openCodeLegacyProjection, []openCodeSemanticMessage, map[string]int, error) {
+	projection, err := decodeManagedOpenCodeProjectionEnvelope(data, expectedFormat, expectedVersion, sessionID)
+	if err != nil {
+		return projection, nil, nil, err
+	}
+	messages, unknown, err := parseManagedOpenCodeSemanticMessages(projection, "managed OpenCode")
+	if err != nil {
+		return projection, nil, nil, fmt.Errorf("validate managed envelope semantic corpus: %w", err)
+	}
+	return projection, messages, unknown, nil
+}
+
+func decodeManagedOpenCodeProjectionEnvelope(data []byte, expectedFormat string, expectedVersion int, sessionID SessionID) (openCodeLegacyProjection, error) {
 	fields, err := decodeOpenCodeProjectionObject(data, "managed envelope", []string{"format", "version", "session_id", "messages"}, "content_omitted")
 	if err != nil {
 		return openCodeLegacyProjection{}, err
@@ -1045,18 +1152,32 @@ func decodeManagedOpenCodeProjection(data []byte, expectedFormat string, expecte
 		}
 		projection.Messages = append(projection.Messages, message)
 	}
-	if _, _, err := parseManagedOpenCodeSemanticMessages(projection, "managed OpenCode"); err != nil {
-		return projection, fmt.Errorf("validate managed envelope semantic corpus: %w", err)
-	}
 	return projection, nil
 }
 
 func decodeManagedOpenCodeProjectionMessage(raw json.RawMessage, sessionID string, identities map[string]string) (openCodeLegacyProjectionMessage, error) {
-	fields, err := decodeOpenCodeProjectionObject(raw, "managed message", []string{"id", "session_id", "time_created", "time_updated", "data", "parts"}, "orphan", "control")
+	fields, err := decodeOpenCodeProjectionObject(raw, "managed message", []string{"id", "session_id", "time_created", "time_updated", "data", "parts"}, "orphan", "control", "retained_unknown")
 	if err != nil {
 		return openCodeLegacyProjectionMessage{}, err
 	}
 	var message openCodeLegacyProjectionMessage
+	if evidence, exists := fields["retained_unknown"]; exists {
+		decoder := json.NewDecoder(bytes.NewReader(evidence))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&message.RetainedUnknown); err != nil || len(message.RetainedUnknown) == 0 {
+			return message, fmt.Errorf("managed message retained_unknown must be a nonempty evidence array")
+		}
+		if err := validateOpenCodeUnknown(message.RetainedUnknown); err != nil {
+			return message, err
+		}
+		for i, record := range message.RetainedUnknown {
+			validated, err := NewRetainedUnknown(record.Harness, record.Namespace, record.Kind, record.Position, record.Payload)
+			if err != nil {
+				return message, err
+			}
+			message.RetainedUnknown[i] = validated
+		}
+	}
 	if orphanField, present := fields["orphan"]; present {
 		if err := json.Unmarshal(orphanField, &message.Orphan); err != nil {
 			return message, fmt.Errorf("decode orphan: %w", err)
@@ -1085,10 +1206,10 @@ func decodeManagedOpenCodeProjectionMessage(raw json.RawMessage, sessionID strin
 	if err := json.Unmarshal(fields["time_updated"], &message.TimeUpdated); err != nil {
 		return message, fmt.Errorf("decode time_updated: %w", err)
 	}
-	if err := requireJSONObject(fields["data"]); err != nil {
+	if err := requireOpenCodeProjectionDataObject(fields["data"]); err != nil {
 		return message, fmt.Errorf("decode data: %w", err)
 	}
-	message.Data = append(json.RawMessage(nil), fields["data"]...)
+	message.Data = fields["data"]
 	if prior, exists := identities[message.ID]; exists {
 		return message, fmt.Errorf("id %q duplicates %s", message.ID, prior)
 	}
@@ -1140,10 +1261,10 @@ func decodeManagedOpenCodeProjectionPart(raw json.RawMessage, messageID, session
 	if err := json.Unmarshal(fields["time_updated"], &part.TimeUpdated); err != nil {
 		return part, fmt.Errorf("decode time_updated: %w", err)
 	}
-	if err := requireJSONObject(fields["data"]); err != nil {
+	if err := requireOpenCodeProjectionDataObject(fields["data"]); err != nil {
 		return part, fmt.Errorf("decode data: %w", err)
 	}
-	part.Data = append(json.RawMessage(nil), fields["data"]...)
+	part.Data = fields["data"]
 	if part.ID != "" {
 		identities[part.ID] = "a part"
 	}
@@ -1227,4 +1348,16 @@ func requireJSONObject(data json.RawMessage) error {
 		return errors.New("must be a JSON object")
 	}
 	return nil
+}
+
+// The projection field decoder has already validated the entire JSON value and
+// copied it into an owned RawMessage. Check its object shape without decoding
+// and copying all of its payload fields a second time. Keep the general decoder
+// for non-objects so their existing error behavior is unchanged.
+func requireOpenCodeProjectionDataObject(data json.RawMessage) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		return nil
+	}
+	return requireJSONObject(data)
 }

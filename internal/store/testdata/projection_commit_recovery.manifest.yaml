@@ -1,0 +1,6 @@
+requiredNames:
+  - after-prepare
+  - between-stage-txns
+  - before-commit
+  - commit-rollback
+  - after-commit-before-sweep

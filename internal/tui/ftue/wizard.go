@@ -10,46 +10,18 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/peasant-labs/peasant/internal/ingest"
-	"github.com/peasant-labs/peasant/internal/sessionorigin"
+	"github.com/peasant-labs/peasant/internal/tui/mdrender"
+	"github.com/peasant-labs/peasant/internal/tui/theme"
 	"github.com/peasant-labs/schema"
 )
 
-// SessionListing is a simplified session entry for display in the FTUE wizard.
-// It keeps discovery details independent from ingest's full session type.
-type SessionListing struct {
-	Harness     string    `yaml:"harness"`
-	ProjectName string    `yaml:"projectName"` // human-readable project name (empty if unknown)
-	GitRemote   string    `yaml:"gitRemote"`   // git remote URL for project grouping (empty if unknown)
-	Branch      string    `yaml:"branch"`      // git branch or worktree name (empty if unknown/non-git)
-	Title       string    `yaml:"title"`       // session title (empty if unknown)
-	Agent       string    `yaml:"agent"`       // agent label for a subagent session (empty if unknown), like a Claude teammate's agent type
-	Date        time.Time `yaml:"date"`        // creation time when known, otherwise file mod time
-	TurnCount   int       `yaml:"turnCount"`   // may be 0 if unknown from discovery
-	SessionID   string    `yaml:"sessionId"`   // raw session ID string supplied by discovery
-	SubagentIDs []string  `yaml:"subagentIds"` // child subagent session IDs (populated from discovery)
-	WorkingDir  string    `yaml:"workingDir"`  // session working directory, used only to focus its containing project
-	// Origin is who drove the session, as discovery's classifier decided it
-	// (internal/sessionorigin). The zero value is the empty string, which is
-	// NOT a menu value: it marks a listing an adapter mined no evidence for,
-	// and callers must resolve it to sessionorigin.Unknown (the visible
-	// fail-safe) before relying on it — never treat empty as User or Agent
-	// directly. Kickstart is the sole consumer that reads this field to hide
-	// agent-driven rows from the picker; it is DISCOVERY scope only and never
-	// gates opening an already-stored session by link.
-	Origin sessionorigin.Origin `yaml:"origin"`
-	// Source locates the transcript the harness wrote. The selection step reads
-	// it to preview a session that Peasant has not imported yet.
-	Source SessionSource `yaml:"source"`
-}
+// SessionListing is one discovered session the picker and later stages consume.
+type SessionListing = discovery.SessionListing
 
 // StageProgress reports progress for a single pipeline stage.
-type StageProgress struct {
-	Done   int
-	Total  int
-	Ended  bool
-	HasErr bool
-}
+type StageProgress = discovery.StageProgress
 
 // ProgressSnapshot provides a point-in-time view of pipeline progress.
 // Defined here (not in ingest) to avoid an import cycle.
@@ -65,38 +37,38 @@ type ProviderIngestCount struct {
 }
 
 // ProviderDiscovery carries the inventory and configured state for one harness.
-type ProviderDiscovery struct {
-	SessionCount int
-	Enabled      bool
-	State        DiscoveryState
-	Detail       string
-}
+type ProviderDiscovery = discovery.ProviderDiscovery
 
 // DiscoveryState distinguishes an honest empty scan from a harness that could
-// not be inspected. The zero value is kept as ready for older callers that
-// construct inventory entries directly.
-type DiscoveryState string
+// not be inspected. The zero value is ready.
+type DiscoveryState = discovery.DiscoveryState
 
 const (
-	DiscoveryReady       DiscoveryState = ""
-	DiscoveryUnavailable DiscoveryState = "unavailable"
-	DiscoveryFailed      DiscoveryState = "failed"
+	DiscoveryReady       = discovery.DiscoveryReady
+	DiscoveryUnavailable = discovery.DiscoveryUnavailable
+	DiscoveryFailed      = discovery.DiscoveryFailed
 )
 
-func (s DiscoveryState) IsOperational() bool { return s == DiscoveryReady }
-
 // ProviderInventory is the typed discovery result consumed by the setup wizard.
-type ProviderInventory map[defaults.Harness]ProviderDiscovery
+type ProviderInventory = discovery.ProviderInventory
 
 // IngestResult holds the outcome of a pipeline run for display in the wizard.
 type IngestResult struct {
 	New       int
 	Updated   int
 	Unchanged int
-	Errors    int
-	Duration  time.Duration
+	// ExcludedBySelection counts sessions the selection kept out of this
+	// run; with New, Updated, Unchanged and Errors it adds up to the total.
+	ExcludedBySelection int
+	Errors              int
+	Duration            time.Duration
 	// ProviderCounts holds per-provider breakdown of new + updated counts.
 	ProviderCounts []ProviderIngestCount
+	// Diagnostics are nonfatal pipeline warnings, kept separate from errors.
+	Diagnostics []ingest.DiagnosticEntry
+	// Census is present only when the run's outcome and index rows were stored.
+	Census         *ingest.RefreshCensus `json:"-"`
+	CensusReported bool                  `json:"-"`
 }
 
 // IngestRunnerFunc runs the ingestion pipeline given the wizard's collected answers.
@@ -266,6 +238,7 @@ type WizardModel struct {
 	journeyRunner         JourneyRunner
 	journeyContext        context.Context
 	journeyResult         *JourneyResult
+	completionOffset      int
 	journeyErr            error
 	executing             bool
 	journeyCancel         context.CancelFunc
@@ -324,6 +297,7 @@ func (m WizardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.executing = false
 		m.journeyProgressToken++
 		m.journeyResult = &msg.result
+		m.completionOffset = 0
 		m.journeyErr = msg.err
 		m.cancellationRequested = false
 		return m, nil
@@ -365,6 +339,12 @@ func (m WizardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.journeyErr = nil
 			return m, m.startJourneyExecution(m.journeyResult.Retry, m.journeyResult.Effects)
+		}
+		if m.journeyResult != nil && len(m.journeyResult.Diagnostics) > 0 {
+			if offset, handled := m.journeyCompletion().Scroll(msg, m.completionOffset); handled {
+				m.completionOffset = offset
+				return m, nil
+			}
 		}
 
 		// Skip other global shortcuts when the current page is capturing text input
@@ -480,7 +460,11 @@ func (m WizardModel) viewString() string {
 
 	// Current page
 	if m.current < len(m.pages) {
-		b.WriteString(m.pages[m.current].View(pageWidth, m.height))
+		pageHeight := m.height
+		if page, ok := m.pages[m.current].(*IngestPage); ok && page.result != nil && len(page.result.Diagnostics) > 0 {
+			pageHeight = max(1, m.height-WizardBorder.GetVerticalFrameSize()-3)
+		}
+		b.WriteString(m.pages[m.current].View(pageWidth, pageHeight))
 	}
 
 	content := b.String()
@@ -692,10 +676,14 @@ func (m *WizardModel) storeAnswer(pageIndex int) {
 
 func (m *WizardModel) startJourney(targets []RetryTarget, prior []PersistedEffect) tea.Cmd {
 	answers := *m.answers
+	var priorDiagnostics []ingest.DiagnosticEntry
+	if m.journeyResult != nil {
+		priorDiagnostics = append(priorDiagnostics, m.journeyResult.Diagnostics...)
+	}
 	ctx, cancel := context.WithCancel(m.journeyContext)
 	m.journeyCancel = cancel
 	return func() tea.Msg {
-		result, err := m.journeyRunner.Run(ctx, JourneyRequest{Answers: answers, RetryTargets: append([]RetryTarget(nil), targets...), PriorEffects: append([]PersistedEffect(nil), prior...)})
+		result, err := m.journeyRunner.Run(ctx, JourneyRequest{Answers: answers, RetryTargets: append([]RetryTarget(nil), targets...), PriorEffects: append([]PersistedEffect(nil), prior...), PriorDiagnostics: priorDiagnostics})
 		return journeyFinishedMsg{result: result, err: err}
 	}
 }
@@ -707,6 +695,21 @@ func (m *WizardModel) startJourneyExecution(targets []RetryTarget, prior []Persi
 }
 
 func (m WizardModel) renderJourneyResult() string {
+	if len(m.journeyResult.Diagnostics) > 0 {
+		return m.journeyCompletion().View(m.completionOffset)
+	}
+	return WizardBorder.Render(DescriptionStyle.Render(m.journeyResultContent()))
+}
+
+func (m WizardModel) journeyCompletion() IngestCompletion {
+	footer := "PgUp/PgDn: scroll · enter: finish · ctrl+c: quit"
+	if len(m.journeyResult.Retry) > 0 {
+		footer = "PgUp/PgDn: scroll · enter: retry failed targets · ctrl+c: quit"
+	}
+	return NewIngestCompletion(theme.New(theme.ModeDark), "setup results", mdrender.Sanitize(m.journeyResultContent()), footer, m.width, m.height)
+}
+
+func (m WizardModel) journeyResultContent() string {
 	const namedEffectDisplayLimit = 5
 	var b strings.Builder
 	b.WriteString("Setup results\n\n")
@@ -727,6 +730,13 @@ func (m WizardModel) renderJourneyResult() string {
 			}
 		}
 		b.WriteByte('\n')
+		if stage == StageIngest {
+			for _, effect := range m.journeyResult.Effects {
+				if effect.Stage == StageIngest && effect.SessionID == "" && effect.Detail != "" {
+					fmt.Fprintf(&b, "  %s\n", effect.Detail)
+				}
+			}
+		}
 	}
 	named := 0
 	for _, effect := range m.journeyResult.Effects {
@@ -754,12 +764,16 @@ func (m WizardModel) renderJourneyResult() string {
 	if m.journeyErr != nil {
 		fmt.Fprintf(&b, "\nStopped: %v\nCompleted stages above were not rolled back.\n", m.journeyErr)
 	}
+	if len(m.journeyResult.Diagnostics) > 0 {
+		b.WriteString("\nwarnings recorded during this setup; earlier warnings may now be resolved\n\n")
+		b.WriteString(IngestDiagnosticsText(m.journeyResult.Diagnostics))
+	}
 	if len(m.journeyResult.Retry) > 0 {
 		fmt.Fprintf(&b, "\nPress Enter to retry all %d exact failed target(s).\n", len(m.journeyResult.Retry))
 	} else {
 		b.WriteString("\nPress Enter to finish.\n")
 	}
-	return WizardBorder.Render(DescriptionStyle.Render(b.String()))
+	return b.String()
 }
 
 func countNamedEffects(effects []PersistedEffect) int {

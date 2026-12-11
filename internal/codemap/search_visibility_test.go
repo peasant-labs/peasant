@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
-	"errors"
 	"fmt"
-	"io"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -18,14 +16,12 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/gitops"
 	"github.com/peasant-labs/peasant/internal/ingest"
-	"github.com/peasant-labs/peasant/internal/sessionvisibility"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
 	"github.com/peasant-labs/schema/testcase"
 	testassert "github.com/peasant-labs/schema/testcase/assert"
-	"gopkg.in/yaml.v3"
 )
 
 //go:embed testdata/search_visibility.yaml
@@ -62,14 +58,8 @@ func decodeSearchVisibilityCorpus(data []byte) (testcase.Corpus[searchVisibility
 		return testcase.Corpus[searchVisibilityInput, searchVisibilityExpected]{}, err
 	}
 	var corpus testcase.Corpus[searchVisibilityInput, searchVisibilityExpected]
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&corpus); err != nil {
+	if err := testutil.DecodeFixtureYAML(data, &corpus); err != nil {
 		return testcase.Corpus[searchVisibilityInput, searchVisibilityExpected]{}, fmt.Errorf("decode search visibility fixture: %w", err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return testcase.Corpus[searchVisibilityInput, searchVisibilityExpected]{}, fmt.Errorf("search visibility fixture must contain exactly one YAML document: %v", err)
 	}
 	names := make(map[string]struct{}, len(corpus.Cases))
 	actualNames := make([]string, 0, len(corpus.Cases))
@@ -113,6 +103,7 @@ func loadSearchVisibilityCorpus(t *testing.T) testcase.Corpus[searchVisibilityIn
 }
 
 func TestSearchVisibilityFixtureGuards(t *testing.T) {
+	t.Parallel()
 	corpus := loadSearchVisibilityCorpus(t)
 	manifest, err := testutil.DecodeSemanticManifest(searchVisibilityManifestYAML, "search visibility")
 	if err != nil {
@@ -156,6 +147,7 @@ func TestSearchVisibilityFixtureGuards(t *testing.T) {
 }
 
 func TestSearch_IncludesAllStoredMatches(t *testing.T) {
+	t.Parallel()
 	corpus := loadSearchVisibilityCorpus(t)
 	for _, tc := range corpus.Cases {
 		tc := tc
@@ -164,27 +156,15 @@ func TestSearch_IncludesAllStoredMatches(t *testing.T) {
 			for i, session := range tc.Input.Sessions {
 				seedSearchVisibilitySession(t, s, session, int64(i+1))
 			}
-			policy, err := sessionvisibility.New(tc.Input.Selection)
-			if err != nil {
-				t.Fatalf("selection policy: %v", err)
-			}
+			// The fixture still carries saved-selection inputs so each case proves
+			// search ignores them: every stored match is ranked and returned.
 			svc := codemap.NewService(
 				s,
 				func(string) gitops.Repository { return noRepo() },
 				codegraph.NewGraphBuilder(),
-				policy,
 				codemap.WithPathIdentityResolver(selectionStatePathResolver{}),
 			)
 			payload, err := svc.Search(context.Background(), tc.Input.Query, tc.Input.Limit)
-			if tc.Classification == testcase.MustFail {
-				if err == nil || !sessionvisibility.IsError(err) || !strings.Contains(err.Error(), tc.Expected.ErrorContains) {
-					t.Fatalf("Search error = %v, want visibility error containing %q", err, tc.Expected.ErrorContains)
-				}
-				if payload != nil {
-					t.Fatalf("Search returned partial payload on visibility error: %+v", payload)
-				}
-				return
-			}
 			if err != nil {
 				t.Fatalf("Search: %v", err)
 			}

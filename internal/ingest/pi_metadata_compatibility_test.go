@@ -1,18 +1,16 @@
 package ingest_test
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"io"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/testutil"
-	"gopkg.in/yaml.v3"
 )
 
 //go:embed testdata/pi_metadata_compatibility.yaml
@@ -22,22 +20,18 @@ var piMetadataCompatibilityYAML []byte
 var piMetadataCompatibilityManifest []byte
 
 func TestPiSchemaPinDoesNotInvalidateUnchangedHarnesses(t *testing.T) {
+	t.Parallel()
 	var f struct {
 		Cases []struct {
 			Name    string `yaml:"name"`
 			Version int    `yaml:"version"`
 			Updated int    `yaml:"updated"`
 			Status  string `yaml:"status"`
+			Refused bool   `yaml:"refused"`
 		} `yaml:"cases"`
 	}
-	d := yaml.NewDecoder(bytes.NewReader(piMetadataCompatibilityYAML))
-	d.KnownFields(true)
-	if err := d.Decode(&f); err != nil {
+	if err := testutil.DecodeFixtureYAML(piMetadataCompatibilityYAML, &f); err != nil {
 		t.Fatal(err)
-	}
-	var trailing any
-	if err := d.Decode(&trailing); err != io.EOF {
-		t.Fatalf("trailing YAML: %v", err)
 	}
 	m, err := testutil.DecodeRequiredNamesManifest(piMetadataCompatibilityManifest, "metadata compatibility")
 	if err != nil {
@@ -62,7 +56,7 @@ func TestPiSchemaPinDoesNotInvalidateUnchangedHarnesses(t *testing.T) {
 			meta := makeMinimalMeta(t, testSessionID)
 			adapters := map[ingest.Harness]ingest.AdapterFactory{ingest.HarnessClaudeCode: makeStubAdapter([]ingest.DiscoveredSession{session}, map[ingest.SessionID]*ingest.UnifiedMetadata{session.SessionID: meta})}
 			cfg := makePipelineConfig(testOutputDir)
-			pipeline, err := ingest.NewPipeline(fs, git, adapters, cfg)
+			pipeline, err := newTestPipeline(fs, git, adapters, cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -78,15 +72,21 @@ func TestPiSchemaPinDoesNotInvalidateUnchangedHarnesses(t *testing.T) {
 			if err := json.Unmarshal(raw, &written); err != nil {
 				t.Fatal(err)
 			}
-			written.SchemaVersion = c.Version
-			raw, err = json.Marshal(written)
-			if err != nil {
-				t.Fatal(err)
+			// Only a case that actually pins a different schema version rewrites
+			// the sidecar. Rewriting it with the version it already carries
+			// would replace the published file out of band and provoke one
+			// refresh that has nothing to do with the version under test.
+			if written.SchemaVersion != c.Version {
+				written.SchemaVersion = c.Version
+				raw, err = json.Marshal(written)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := fs.WriteFile(metadataPath, raw, 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if err := fs.WriteFile(metadataPath, raw, 0600); err != nil {
-				t.Fatal(err)
-			}
-			pipeline, err = ingest.NewPipeline(fs, git, adapters, cfg)
+			pipeline, err = newTestPipeline(fs, git, adapters, cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -96,6 +96,16 @@ func TestPiSchemaPinDoesNotInvalidateUnchangedHarnesses(t *testing.T) {
 			}
 			if result.Summary.Updated != c.Updated || result.Summary.New != 0 {
 				t.Fatalf("sidecar diff changed: %+v", result.Summary)
+			}
+			// A sidecar this build cannot read is refused out loud, and the
+			// refusal names the version it found, so a user learns to upgrade
+			// instead of finding a silently skipped session.
+			refused := false
+			for _, diagnostic := range result.Diagnostics {
+				refused = refused || strings.Contains(diagnostic.Message, "is newer than supported version")
+			}
+			if refused != c.Refused {
+				t.Fatalf("future-version refusal reported = %t, want %t: %+v", refused, c.Refused, result.Diagnostics)
 			}
 			// Upstream captured-source evidence deliberately refreshes legacy
 			// sidecars once. The compatibility guarantee is that this never

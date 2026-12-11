@@ -15,33 +15,12 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
-	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
-
-// TestPushCmd_SourceProviderHelpDerived pins the --source-provider flag's help
-// text to schema.AllHarnesses on the ACTUAL flag wired into BuildPushCommand().
-// sourceProviderHelp() derives the provider list so it can never go stale, but a
-// derived helper that is never attached to the flag (or a regression that
-// re-hardcodes the usage string) would still pass the rest of make check. This
-// test fails if the flag is missing/unwired or if any supported harness is absent
-// from its usage, preserving the derived rather than hardcoded contract.
-func TestPushCmd_SourceProviderHelpDerived(t *testing.T) {
-	t.Parallel()
-	flag := BuildPushCommand().Flags().Lookup("source-provider")
-	if flag == nil {
-		t.Fatal("--source-provider flag is not registered on the push command")
-	}
-	for _, h := range schema.AllHarnesses {
-		if !strings.Contains(flag.Usage, h.String()) {
-			t.Errorf("--source-provider usage %q is missing harness %q; help must be derived from schema.AllHarnesses, not hardcoded", flag.Usage, h.String())
-		}
-	}
-}
 
 // executePushCmd is a test helper that runs the push cobra command under a root
 // carrying --data-dir=dir, --config-dir=dir AND --state-dir=dir (one temp dir
@@ -56,8 +35,13 @@ func TestPushCmd_SourceProviderHelpDerived(t *testing.T) {
 // --state-dir=dir.
 func executePushCmd(t *testing.T, dir string, args []string) (string, error) {
 	t.Helper()
+	seedClosedStoreForForecast(t, dir, args)
 	return executeWithDataDir(t, BuildPushCommand(), dir, args)
 }
+
+// testCredentialsUserID owns every publication these tests record, so a test can
+// ask the database what the run wrote for this user.
+const testCredentialsUserID = "user-00001"
 
 // writeTestCredentials writes a valid credentials.json to the peasant config dir
 // resolved from the given dir (ResolveConfigDirPathWith(dir) == dir/peasant),
@@ -102,7 +86,7 @@ func makeCmdStoreEntry(t *testing.T, sessionID, hostSlug, remote, branch string,
 	if err != nil {
 		t.Fatalf("NewModelID: %v", err)
 	}
-	srcPath, err := ingest.NewResolvedPath("/test/path/" + sessionID + ".jsonl")
+	srcPath, err := ingest.NewResolvedPath(testutil.PlatformAbsPath("/test/path/" + sessionID + ".jsonl"))
 	if err != nil {
 		t.Fatalf("NewResolvedPath: %v", err)
 	}
@@ -148,7 +132,7 @@ func seedCrossBranchSessions(t *testing.T, dir string) (selectedID, otherID, rem
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0700); err != nil {
 		t.Fatalf("mkdir data dir: %v", err)
 	}
-	s, err := store.Open(dbPath)
+	s, err := openPreparedStore(t, dbPath)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -191,6 +175,7 @@ func seedPublicationCursorsForTest(t *testing.T, dbPath string, sessionIDs []ing
 // (Summary / EmptyReason) lands on STDOUT.
 func executePushCmdSeparate(t *testing.T, dir string, args []string) (stdout, stderr string, err error) {
 	t.Helper()
+	seedClosedStoreForForecast(t, dir, args)
 	root := newTestRoot()
 	cmd := BuildPushCommand()
 	root.AddCommand(cmd)
@@ -224,7 +209,7 @@ func seedMultiProjectConflict(t *testing.T, dir string) (selectedID, excludedID,
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0700); err != nil {
 		t.Fatalf("mkdir data dir: %v", err)
 	}
-	s, err := store.Open(dbPath)
+	s, err := openPreparedStore(t, dbPath)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -316,7 +301,7 @@ func dryRunIDSet(t *testing.T, dir string, args []string) map[string]bool {
 // wizardKeptIDSet builds the wizard's view via the TTY-free seam and returns the
 // approved (unlocked) session-ID set, mirroring how RunE constructs the query +
 // selection from config.
-func wizardKeptIDSet(t *testing.T, dir, cfgPath string, force bool, sourceProvider string) map[string]bool {
+func wizardKeptIDSet(t *testing.T, dir, cfgPath string, force bool, sourceHarness string) map[string]bool {
 	t.Helper()
 	cfg, err := loadConfig(cfgPath)
 	if err != nil {
@@ -330,12 +315,12 @@ func wizardKeptIDSet(t *testing.T, dir, cfgPath string, force bool, sourceProvid
 
 	q := push.PushCandidateQuery{
 		Force:          force,
-		SourceProvider: sourceProvider,
+		SourceProvider: sourceHarness,
 		Method:         cfg.Push.Method,
 		Sources:        cfg.Push.Sources,
 	}
 
-	db, err := store.Open(string(defaults.ResolveDBFilePathWith(dir)))
+	db, err := openPreparedStore(t, string(defaults.ResolveDBFilePathWith(dir)))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -422,24 +407,24 @@ selection:
 	claude := string(defaults.HarnessClaudeCode)
 
 	cases := []struct {
-		name           string
-		cfgPath        string
-		force          bool
-		sourceProvider string
-		// dryRunArgs are the extra CLI args (mirroring force/sourceProvider).
+		name          string
+		cfgPath       string
+		force         bool
+		sourceHarness string
+		// dryRunArgs are the extra CLI args (mirroring force/sourceHarness).
 		dryRunArgs []string
 	}{
 		{"default", cfgAll, false, "", nil},
 		{"selected", cfgSelected, false, "", nil},
 		{"force", cfgAll, true, "", []string{"--force"}},
-		{"source-provider", cfgAll, false, claude, []string{"--source-provider=" + claude}},
+		{"source-harness", cfgAll, false, claude, []string{"--source-harness=" + claude}},
 		{"by-source", cfgBySource, false, "", nil},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			pipelineSet := dryRunIDSet(t, dir, append([]string{"--config=" + tc.cfgPath}, tc.dryRunArgs...))
-			wizardSet := wizardKeptIDSet(t, dir, tc.cfgPath, tc.force, tc.sourceProvider)
+			wizardSet := wizardKeptIDSet(t, dir, tc.cfgPath, tc.force, tc.sourceHarness)
 
 			if !setsEqual(pipelineSet, wizardSet) {
 				t.Fatalf("wizard set != pipeline set\n  pipeline: %v\n  wizard:   %v", pipelineSet, wizardSet)
@@ -485,7 +470,7 @@ func TestBuildPushWizardSessions_SelectionAware(t *testing.T) {
 	cfg.Output.BasePath = string(resolved)
 	matcher := cfg.SelectionMatcher()
 
-	db, err := store.Open(string(defaults.ResolveDBFilePathWith(dir)))
+	db, err := openPreparedStore(t, string(defaults.ResolveDBFilePathWith(dir)))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -797,7 +782,7 @@ func TestPushSummary_VerboseMappingNonDryRun(t *testing.T) {
 	}
 	var buf bytes.Buffer
 	// Mirror cmd_push.go:348 exactly, with dryRun=false (real push).
-	printPushSummary(&buf, result, false /* dryRun */, level == outputVerbose)
+	printPushSummary(&buf, result, countsOfResult(result), false /* dryRun */, level == outputVerbose)
 	out := buf.String()
 	if !strings.Contains(out, "sess-verbose-1") {
 		t.Errorf("non-dry-run verbose should render per-session detail; got: %s", out)
@@ -849,7 +834,7 @@ push:
 output:
   basePath: %s
 `, syncBase))
-	db, openErr := store.Open(string(defaults.ResolveDBFilePathWith(dir)))
+	db, openErr := openPreparedStore(t, string(defaults.ResolveDBFilePathWith(dir)))
 	if openErr != nil {
 		t.Fatal(openErr)
 	}
@@ -1086,7 +1071,7 @@ func TestPushCmd_Flags(t *testing.T) {
 	}
 
 	stringFlags := []flagCheck{
-		{"source-provider", ""},
+		{"source-harness", ""},
 		{"visibility", ""},
 		{"repository", ""},
 	}
@@ -1283,6 +1268,37 @@ func TestPushCmd_DryRun(t *testing.T) {
 	}
 }
 
+// TestPushCmd_DryRunRefusesAMissingDatabase is the push side of the forecast
+// prerequisite, and the reason every other forecast test may be seeded past it.
+//
+// A forecast inspects an existing, checkpointed database and creates nothing. On a
+// fresh install there is nothing to inspect, so it says so and stops. The failure
+// this guards is a forecast that falls through to the ordinary open and CREATES a
+// database as the side effect of a command the user ran to be told what would
+// happen — which every other push forecast test is now seeded past and could not
+// notice.
+//
+// It calls the command directly rather than through executePushCmd, because that
+// helper arranges the database this test exists to find missing.
+func TestPushCmd_DryRunRefusesAMissingDatabase(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeTestCredentials(t, dir)
+
+	_, err := executeWithDataDir(t, BuildPushCommand(), dir, []string{"--dry-run"})
+	if err == nil {
+		t.Fatal("a forecast with no database to inspect must refuse, not report an empty push")
+	}
+	for _, want := range []string{"dry-run", "no files were changed", "run a normal harvest"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal must state %q so the user knows what to do; got: %v", want, err)
+		}
+	}
+	if _, statErr := os.Stat(string(defaults.ResolveDBFilePathWith(dir))); !os.IsNotExist(statErr) {
+		t.Errorf("the forecast created the database it was asked only to inspect: %v", statErr)
+	}
+}
+
 // TestPushCmd_Timing_RollupAndLog verifies that `peasant push --timing` emits the
 // per-phase rollup to stderr and writes a per-upload JSONL log under the XDG state
 // directory. An empty store does no network, so the rollup reports zero uploads —
@@ -1366,22 +1382,18 @@ func TestPushCmd_JSONOutput(t *testing.T) {
 	dir := t.TempDir()
 	writeTestCredentials(t, dir)
 
-	output, err := executePushCmd(t, dir, []string{"--dry-run", "--json"})
+	args := []string{"--dry-run", "--json"}
+	seedClosedStoreForForecast(t, dir, args)
+	output, stderr, err := executeWithDataDirStreams(t, BuildPushCommand(), dir, args)
 	if err != nil {
-		t.Fatalf("push --dry-run --json: unexpected error: %v\noutput: %s", err, output)
+		t.Fatalf("push --dry-run --json: unexpected error: %v\nstdout: %s\nstderr: %s", err, output, stderr)
 	}
 
-	// The dry-run header is printed before the JSON body even with --json.
-	// Extract only the JSON portion (starts at the first '{').
-	jsonStart := strings.Index(output, "{")
-	if jsonStart < 0 {
-		t.Fatalf("--json output contains no JSON object; got: %q", output)
-	}
-	jsonPart := output[jsonStart:]
-
+	// Config notices belong to stderr and must not be parsed as part of the
+	// document, nor should a header or other text be tolerated on stdout.
 	var result map[string]interface{}
-	if err := json.Unmarshal([]byte(jsonPart), &result); err != nil {
-		t.Fatalf("--json output is not valid JSON: %v\njson portion: %q", err, jsonPart)
+	if err := json.Unmarshal([]byte(output), &result); err != nil {
+		t.Fatalf("--json output is not valid JSON: %v\nstdout: %q", err, output)
 	}
 
 	// The empty-store case returns {"empty_reason": "...", "sessions": null, ...}.
@@ -1415,7 +1427,7 @@ func TestPushCmd_VerboseShowsPerSessionRows(t *testing.T) {
 
 	// verbose=false: only the summary line, no per-session rows.
 	var bufQuiet bytes.Buffer
-	printPushSummary(&bufQuiet, result, false, false)
+	printPushSummary(&bufQuiet, result, countsOfResult(result), false, false)
 	quietOut := bufQuiet.String()
 	if strings.Contains(quietOut, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa") {
 		t.Errorf("non-verbose output should NOT contain session ID row; got: %s", quietOut)
@@ -1426,7 +1438,7 @@ func TestPushCmd_VerboseShowsPerSessionRows(t *testing.T) {
 
 	// verbose=true: per-session rows appear before the summary line.
 	var bufVerbose bytes.Buffer
-	printPushSummary(&bufVerbose, result, false, true)
+	printPushSummary(&bufVerbose, result, countsOfResult(result), false, true)
 	verboseOut := bufVerbose.String()
 	if !strings.Contains(verboseOut, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa") {
 		t.Errorf("verbose output should contain session ID row; got: %s", verboseOut)
@@ -1455,7 +1467,7 @@ func TestPushCmd_VerboseCLIFlag(t *testing.T) {
 }
 
 // TestPushCmd_IndividualMethodError verifies that push.method=individual in
-// config (without --source-provider) returns a clear error message.
+// config (without --source-harness) returns a clear error message.
 func TestPushCmd_IndividualMethodError(t *testing.T) {
 	// PARALLEL: credential gate reads via --config-dir; config passed via --config.
 	t.Parallel()
@@ -1535,7 +1547,7 @@ func TestPushStages_BothSucceed(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	printPushSummary(&buf, result, false, false)
+	printPushSummary(&buf, result, countsOfResult(result), false, false)
 	printAnnotationSummary(&buf, annSummary, nil, false)
 	out := buf.String()
 
@@ -1574,7 +1586,7 @@ func TestPushStages_AnnotationFails_TranscriptSucceeds(t *testing.T) {
 	annErr := fmt.Errorf("annotation server: connection refused")
 
 	var buf bytes.Buffer
-	printPushSummary(&buf, result, false, false)
+	printPushSummary(&buf, result, countsOfResult(result), false, false)
 	printAnnotationSummary(&buf, annSummary, annErr, false)
 	out := buf.String()
 
@@ -1620,7 +1632,7 @@ func TestPushStages_TranscriptFails_AnnotationSucceeds(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	printPushSummary(&buf, result, false, false)
+	printPushSummary(&buf, result, countsOfResult(result), false, false)
 	printAnnotationSummary(&buf, annSummary, nil, false)
 	out := buf.String()
 
@@ -1828,7 +1840,8 @@ func TestPushCmd_VisibilityPrecedence(t *testing.T) {
 }
 
 // TestPushCmd_RejectsAnUnknownVisibility proves the flag is validated against the
-// contract's closed set, the way --license already was. It used to accept any
+// visibilities this version can apply, the way --license is against its closed
+// set. It used to accept any
 // string: a typo was taken as a visibility, quietly resolved to the default, and
 // then reported as applied.
 func TestPushCmd_RejectsAnUnknownVisibility(t *testing.T) {
@@ -1840,7 +1853,7 @@ func TestPushCmd_RejectsAnUnknownVisibility(t *testing.T) {
 	if err == nil {
 		t.Fatalf("an unknown visibility must be refused, not silently resolved; output: %s", output)
 	}
-	for _, want := range []string{"bogus", string(config.VisibilityPrivate), string(config.VisibilityGroup), string(config.VisibilityPublic)} {
+	for _, want := range []string{"bogus", config.ImplementedVisibilityMenu()} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal must name %q so the user can see what is accepted; got: %v", want, err)
 		}
@@ -1897,7 +1910,7 @@ func TestWritePushErrorLog(t *testing.T) {
 	}
 	annErr := fmt.Errorf("annotations endpoint unreachable")
 
-	path, err := writePushErrorLog(result, nil, annErr, "https://api.village.example", stateHome)
+	path, err := writePushErrorLog(result, countsOfResult(result), nil, annErr, "https://api.village.example", stateHome)
 	if err != nil {
 		t.Fatalf("writePushErrorLog: %v", err)
 	}

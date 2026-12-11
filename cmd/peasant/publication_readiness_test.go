@@ -9,7 +9,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
-	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
 	"github.com/peasant-labs/redact"
@@ -20,6 +19,7 @@ import (
 var publicationReadinessYAML []byte
 
 func TestPublicationWizardAndReportUseDatabaseReadiness(t *testing.T) {
+	t.Parallel()
 	var cases []struct {
 		Name   string `yaml:"name"`
 		Action string `yaml:"action"`
@@ -39,7 +39,7 @@ func TestPublicationWizardAndReportUseDatabaseReadiness(t *testing.T) {
 		t.Run(tc.Name, func(t *testing.T) {
 			dir := t.TempDir()
 			seedUploadableSession(t, dir, testutil.TestSessionUUID)
-			db, err := store.Open(string(defaults.ResolveDBFilePathWith(dir)))
+			db, err := openPreparedStore(t, string(defaults.ResolveDBFilePathWith(dir)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -76,9 +76,12 @@ func TestPublicationWizardAndReportUseDatabaseReadiness(t *testing.T) {
 			if (len(model.SelectedSessionIDs()) == 1) != tc.Ready {
 				t.Fatal("wizard admitted incomplete capture or excluded ready capture")
 			}
-			_, err = storedSessionEntries(t.Context(), db)(testutil.TestSessionUUID)
-			if (err == nil) != tc.Ready {
-				t.Fatalf("preview readiness: %v", err)
+			// The preview read is NOT a readiness gate. Selection, the wizard and
+			// the redaction record below still refuse an incomplete capture; the
+			// preview must keep answering for every one of these states, because a
+			// user cannot repair a session the previewer will not show them.
+			if _, err = storedSessionEntries(t.Context(), db)(testutil.TestSessionUUID); err != nil {
+				t.Fatalf("the preview refused a session it must still be able to show: %v", err)
 			}
 			record := buildRedactionRecord(t.Context(), []ingest.PushSessionRow{row.Row}, db, redact.Standard)
 			if (record.MissingMetadataCount == 0) != tc.Ready {

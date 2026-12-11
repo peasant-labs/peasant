@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { SessionDetailV2 } from './SessionDetailV2';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
+import { PublishProvider } from '@/contexts/PublishContext';
 
 const PROJECT_HASH = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' as ProjectHash;
 const PATHNAME = '/projects/alpha-project/sess-12345678';
@@ -113,6 +114,13 @@ function loadFixtures(manifestText = manifestSource, casesText = casesSource): {
 const routerReplace = vi.hoisted(() => vi.fn());
 let currentSearchParams = new URLSearchParams();
 let channelData: unknown;
+// The publish flow is not this suite's subject; its Local API calls stay
+// pending so no real server is reached.
+vi.mock('@/lib/share/publishing', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/share/publishing')>()),
+  ...(await import('@/test/fixtures/publishingIdle')).PUBLISHING_IDLE,
+}));
+
 vi.mock('next/navigation', () => ({
   useSearchParams: () => currentSearchParams,
   usePathname: () => PATHNAME,
@@ -142,10 +150,17 @@ vi.mock('@peasant-labs/fairtrade/graph', async (importOriginal) => {
 function TestDetail() {
   const routeQuery = parseTranscriptRouteQuery(currentSearchParams);
   if (!routeQuery) throw new Error('fixture route query must be valid');
-  return <SessionDetailV2 sessionId="sess-12345678" projectHash={PROJECT_HASH} projectName="alpha-project" routeQuery={routeQuery} />;
+  return (
+    <PublishProvider>
+      <SessionDetailV2 sessionId="sess-12345678" projectHash={PROJECT_HASH} projectName="alpha-project" routeQuery={routeQuery} />
+    </PublishProvider>
+  );
 }
 
 beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.dataset.turn === undefined ? 0 : Number(this.dataset.turn) * 20 + 12;
+  });
   routerReplace.mockClear();
   activeTurnCallbacks.length = 0;
   window.localStorage.clear();
@@ -182,9 +197,11 @@ describe('packed Fairtrade viewer mounted through Peasant', () => {
       const scrolls: string[] = [];
       const history: string[] = [];
       vi.spyOn(HTMLElement.prototype, 'scrollTo').mockImplementation(function (this: HTMLElement, optionsOrX: ScrollToOptions | number) {
-        if (this.classList.contains('txn-stream') && typeof optionsOrX === 'object' && optionsOrX !== null && optionsOrX.top === 0) scrolls.push('top');
+        if (!this.classList.contains('txn-stream') || typeof optionsOrX !== 'object' || optionsOrX === null) return;
+        const top = optionsOrX.top ?? 0;
+        scrolls.push(top === 0 ? 'top' : `turn:${top / 20}`);
       } as typeof HTMLElement.prototype.scrollTo);
-      vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) { scrolls.push(`turn:${this.dataset.turn}`); });
+      vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) { scrolls.push(`unexpected-ancestor-scroll:${this.dataset.turn}`); });
       vi.spyOn(window.history, 'pushState').mockImplementation(() => { history.push('push'); });
       vi.spyOn(window.history, 'replaceState').mockImplementation(() => { history.push('replace'); });
 
@@ -217,9 +234,11 @@ describe('packed Fairtrade viewer mounted through Peasant', () => {
       const scrolls: string[] = [];
       const history: string[] = [];
       vi.spyOn(HTMLElement.prototype, 'scrollTo').mockImplementation(function (this: HTMLElement, optionsOrX: ScrollToOptions | number) {
-        if (this.classList.contains('txn-stream') && typeof optionsOrX === 'object' && optionsOrX !== null && optionsOrX.top === 0) scrolls.push('top');
+        if (!this.classList.contains('txn-stream') || typeof optionsOrX !== 'object' || optionsOrX === null) return;
+        const top = optionsOrX.top ?? 0;
+        scrolls.push(top === 0 ? 'top' : `turn:${top / 20}`);
       } as typeof HTMLElement.prototype.scrollTo);
-      vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) { scrolls.push(`turn:${this.dataset.turn}`); });
+      vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) { scrolls.push(`unexpected-ancestor-scroll:${this.dataset.turn}`); });
       vi.spyOn(window.history, 'pushState').mockImplementation(() => { history.push('push'); });
       vi.spyOn(window.history, 'replaceState').mockImplementation(() => { history.push('replace'); });
       const view = render(<TestDetail />);
@@ -234,4 +253,58 @@ describe('packed Fairtrade viewer mounted through Peasant', () => {
       expect(view.container.querySelector('.txn-app')).toBe(viewer);
     });
   }
+});
+
+describe('transcript host preferences and attachments', () => {
+  function session(turns: unknown[]) {
+    channelData = {
+      id: 'sess-12345678', project: 'alpha-project', harness: 'codex',
+      startTime: '2026-07-15T08:00:00Z', endTime: '2026-07-15T08:01:00Z', durationMins: 1,
+      totalTokens: 12, tokensIn: 5, tokensOut: 7, turnCount: turns.length, toolCallCount: 0, turns,
+    };
+    currentSearchParams = new URLSearchParams();
+  }
+
+  it('remembers explicit system choices across mounts and clears them with clear all', async () => {
+    session([{ index: 0, role: 'user', depth: 0, content: 'hello', timestamp: '2026-07-15T08:00:00Z', toolCalls: [] },
+      { index: 1, role: 'system', depth: 0, content: 'system evidence', timestamp: '2026-07-15T08:00:01Z', toolCalls: [] }]);
+    const key = 'peasant.transcript.filter-intent';
+    let view = render(<TestDetail />);
+    fireEvent.click(await screen.findByRole('button', { name: 'expand filters' }));
+    const system = screen.getByRole('checkbox', { name: /system/i });
+    expect(system).not.toBeChecked();
+    fireEvent.click(system);
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ version: 1, system: true });
+    view.unmount();
+    view = render(<TestDetail />);
+    fireEvent.click(await screen.findByRole('button', { name: 'expand filters' }));
+    expect(screen.getByRole('checkbox', { name: /system/i })).toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: /system/i }));
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ version: 1, system: false });
+    view.unmount();
+    view = render(<TestDetail />);
+    fireEvent.click(await screen.findByRole('button', { name: 'expand filters' }));
+    expect(screen.getByRole('checkbox', { name: /system/i })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: /prompts/i }));
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ version: 1, system: false });
+    fireEvent.click(screen.getByRole('checkbox', { name: /system/i }));
+    fireEvent.click(screen.getByRole('button', { name: /clear \(/i }));
+    expect(localStorage.getItem(key)).toBeNull();
+    view.unmount();
+  });
+
+  it('renders retained images via the local route and does not request missing images', async () => {
+    const fixture = requireRecord(parseStrictYAML(readFileSync(resolve(process.cwd(), 'src/components/session-detail/v2/testdata/transcript_host_content.yaml'), 'utf8'), 'transcript host content'), 'transcript host content');
+    const manifest = requireRecord(parseStrictYAML(readFileSync(resolve(process.cwd(), 'src/components/session-detail/v2/testdata/transcript_host_content.manifest.yaml'), 'utf8'), 'transcript host manifest'), 'transcript host manifest');
+    expect(fixture.requiredNames).toEqual(manifest.requiredNames);
+    const rows = fixture.cases as Array<{ name: string; ref: string; parts: unknown[] }>;
+    expect(rows.map((row) => row.name)).toEqual(fixture.requiredNames);
+    const row = rows[0];
+    session([{ index: 0, role: 'user', depth: 0, content: 'inspect these images', contentParts: row.parts, timestamp: '2026-07-15T08:00:00Z', toolCalls: [] }]);
+    const view = render(<TestDetail />);
+    const image = await screen.findByRole('img', { name: /image 1/i });
+    expect(image).toHaveAttribute('src', `/api/v1/attachments/${row.ref}`);
+    expect(view.container.querySelector('[data-image-omitted="missing"]')).toBeInTheDocument();
+    expect(view.container.querySelectorAll('img[src*="/api/v1/attachments/"]')).toHaveLength(1);
+  });
 });

@@ -120,7 +120,7 @@ session_entries (DB) → ListEntries() → RedactEntries() ───┤
 | **Wire type sent** | `{"code": "...", "state": "..."}` (exchange body, `server.go:100-103`) |
 | **Wire type received** | `APIKey`, `KeyID`, `UserID`, `Username` (`server.go:149-163`) |
 | **Local callback** | `127.0.0.1:17249` or ephemeral port (`server.go:383-396`) |
-| **Trigger** | `peasant login` CLI command |
+| **Trigger** | `peasant village login` CLI command |
 | **TLS** | Localhost allows insecure TLS for dev (`server.go:127-133`) |
 
 ### Call 5: OAuth Logout (Key Revocation)
@@ -130,7 +130,7 @@ session_entries (DB) → ListEntries() → RedactEntries() ───┤
 | **Method** | `DELETE` |
 | **Endpoint** | `{village}/api/v1/auth/api-keys/{keyId}` |
 | **Client** | `internal/auth/logout.go:37-67` → `revokeRemoteKey()` |
-| **Trigger** | `peasant logout` CLI command |
+| **Trigger** | `peasant village logout` CLI command |
 | **Auth** | Bearer token with the key being revoked (`logout.go:44`) |
 
 ### Call 6: Model Registry Fetch
@@ -230,9 +230,12 @@ everything each part actually carries.
 
 Two consequences worth knowing before you rely on any of this:
 
-- `peasant redact` rewrites the stored transcript and metadata **files**, but does
-  NOT re-index `session_entries`. Push publishes from those entries, so running it
-  alone does not change what a later push sends.
+- `peasant redact` rewrites the stored transcript and metadata **files** and
+  records the change in the database, which marks the session for re-indexing on
+  the next `peasant harvest`. It does not re-index `session_entries` in the same
+  command, so the database keeps serving the previous content until that harvest
+  runs; push publishes from those entries, so run a harvest before a push if the
+  redacted content must be the content that is sent.
 - Maximum is the only level that anonymizes code identifiers, and the parser it
   needs is linked in only when Peasant is built with cgo. Rather than let one
   configuration behave differently depending on how the binary was compiled, this

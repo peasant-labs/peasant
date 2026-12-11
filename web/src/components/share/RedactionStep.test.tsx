@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   RedactionStep,
@@ -11,6 +11,7 @@ import {
   type SelectableRedactionLevel,
 } from '@/lib/share/redactions';
 import * as redactionsApi from '@/lib/share/redactions';
+import { RedactionScanError, refusedScanFailure, timedOutScanFailure } from '@/lib/share/scanFailure';
 import {
   REDACTION_STEP_FAILURE_EXPECTATIONS,
   REDACTION_STEP_MATCH,
@@ -22,13 +23,30 @@ import {
   REDACTION_STEP_STANDARD_MATCH,
 } from '@/test/fixtures/redaction-step';
 import { REDACTION_PREVIEW_UNKNOWN_ITEM_ERROR } from '@/test/fixtures/redaction-preview';
+import { boundaryDomain, boundaryResponse, REDACTION_REVIEW_BOUNDARIES } from '@/test/fixtures/redaction-review-boundaries';
+import { clientFailures, SCAN_REFUSAL_CASES, serverRefusals } from '@/test/fixtures/scan-refusals';
+import * as reviewAdapter from '@/lib/share/reviewMatches';
+import * as mockData from '@/lib/share/mock-data';
+import type { ShareFooterActions } from './footer-actions';
 
 vi.mock('@/lib/share/redactions', async (importOriginal) => {
   const actual = await importOriginal<typeof redactionsApi>();
-  return { ...actual, fetchRedactionPreview: vi.fn() };
+  const fetchRedactionPreview = vi.fn();
+  return { ...actual, fetchRedactionPreview, fetchRedactionScan: async (id: string, level: redactionsApi.RedactionLevel) => {
+    const redactions = await fetchRedactionPreview(id, level);
+    return { redactions, matchCount: redactions.length };
+  } };
 });
 
 const fetchPreview = vi.mocked(redactionsApi.fetchRedactionPreview);
+
+/** The text an element shows outside any details disclosure. */
+function shownOutsideDetails(element: HTMLElement): string {
+  const copy = element.cloneNode(true);
+  if (!(copy instanceof HTMLElement)) throw new Error('an element clones to an element');
+  copy.querySelectorAll('details').forEach((details) => details.remove());
+  return copy.textContent ?? '';
+}
 const SESSIONS = [REDACTION_STEP_SESSION];
 const SELECTED = new Set([REDACTION_STEP_SESSION.id]);
 const MULTI_SESSIONS = [REDACTION_STEP_SESSION, REDACTION_STEP_SECOND_SESSION];
@@ -38,14 +56,17 @@ interface HarnessProps {
   multiple?: boolean;
   useMock?: boolean;
   onLevelChange?: (level: SelectableRedactionLevel) => void;
+  initialCache?: RedactionCache;
+  onNext?: () => void;
+  onActions?: (actions: ShareFooterActions | null) => void;
 }
 
-function Harness({ multiple = false, useMock = false, onLevelChange }: HarnessProps) {
-  const [cache, setCache] = useState<RedactionCache>(() => new Map());
+function Harness({ multiple = false, useMock = false, onLevelChange, initialCache, onNext = () => {}, onActions }: HarnessProps) {
+  const [cache, setCache] = useState<RedactionCache>(() => initialCache ?? new Map());
   const [level, setLevel] = useState<SelectableRedactionLevel>(DEFAULT_REDACTION_LEVEL);
   const [mounted, setMounted] = useState(true);
   const [footerActions, setFooterActions] = useState<import('@/components/share/footer-actions').ShareFooterActions | null>(null);
-  const onNext = useCallback(() => {}, []);
+  const setActions = useCallback((actions: ShareFooterActions | null) => { setFooterActions(actions); onActions?.(actions); }, [onActions]);
 
   const handleLevelChange = (next: SelectableRedactionLevel) => {
     setLevel(next);
@@ -64,7 +85,7 @@ function Harness({ multiple = false, useMock = false, onLevelChange }: HarnessPr
           redactionLevel={level}
           onLevelChange={handleLevelChange}
           onNext={onNext}
-          onFooterActionsChange={setFooterActions}
+          onFooterActionsChange={setActions}
           cache={cache}
           onCacheChange={setCache}
           useMock={useMock}
@@ -78,8 +99,65 @@ function Harness({ multiple = false, useMock = false, onLevelChange }: HarnessPr
 
 describe('RedactionStep → RedactionReview', () => {
   afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     vi.resetAllMocks();
   });
+
+  // The adapter's own refusal, as the guard words it: the popup shows this
+  // failure, and the wizard shows the same one.
+  const adapterFailure = reviewAdapter.guardReviewMatches(() => { throw new TypeError('a conversion the guard refuses'); }).failure;
+
+  for (const entry of REDACTION_REVIEW_BOUNDARIES) {
+    it(`guards the actual footer and direct callbacks, with recovery: ${entry.name}`, async () => {
+      const actual = await vi.importActual<typeof redactionsApi>('@/lib/share/redactions');
+      let response = boundaryResponse(entry.source === 'adapter' ? 'none' : entry.mutation);
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json(response)));
+      fetchPreview.mockImplementation((id, level) => actual.fetchRedactionPreview(id, level));
+      const mock = vi.spyOn(mockData, 'fetchMockRedactionPreview').mockReturnValue(boundaryDomain(entry.mutation).map((item) => ({ ...item, minimumLevel: entry.minimumLevel ?? 'standard' })));
+      const originalAdapter = reviewAdapter.reviewMatches;
+      const adapter = entry.source === 'adapter' ? vi.spyOn(reviewAdapter, 'reviewMatches').mockImplementation((id, redactions) => {
+        if (entry.mutation === 'none') throw new TypeError('injected conversion rejection');
+        const matches = originalAdapter(id, redactions);
+        if (matches[0]) Object.assign(matches[0], { category: 'LOCATION' });
+        return matches;
+      }) : null;
+      const onNext = vi.fn();
+      let actions: ShareFooterActions | null = null;
+      const onActions = (next: ShareFooterActions | null) => { actions = next; };
+      const initialCache: RedactionCache = entry.source === 'cache' ? new Map([[`standard:${REDACTION_STEP_SESSION.id}`, { status: 'success', redactions: boundaryDomain(entry.mutation) }]]) : new Map();
+      render(<Harness initialCache={initialCache} useMock={entry.source === 'mock'} onNext={onNext} onActions={onActions} />);
+      if (entry.error) {
+        expect(await screen.findByRole('alert')).toHaveTextContent(entry.error);
+        if (adapter) expect(screen.getByRole('alert')).toHaveTextContent(String(adapterFailure?.line));
+        // The count beside the failure is of sessions whose findings the
+        // review can read. When the review itself failed it read none, so no
+        // count stands beside "the scan failed"; any other failure counts the
+        // sessions it did get.
+        const count = screen.queryByText(REDACTION_STEP_FAILURE_EXPECTATIONS.countLine);
+        if (adapter) {
+          expect(count).toBeNull();
+          expect(screen.queryByRole('progressbar')).toBeNull();
+        } else expect(count).toHaveTextContent(REDACTION_STEP_FAILURE_EXPECTATIONS.allFailure.progressText);
+        expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+        actions!.primary!.onClick();
+        expect(onNext).not.toHaveBeenCalled();
+        if (entry.source === 'cache') expect(fetchPreview).not.toHaveBeenCalled();
+        response = boundaryResponse();
+        adapter?.mockRestore();
+        mock.mockReturnValue(boundaryDomain('none').map((item) => ({ ...item, minimumLevel: 'standard' })));
+        await userEvent.click(await screen.findByRole('button', { name: 'Re-scan' }));
+      }
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
+      for (const item of boundaryDomain('none')) expect(screen.getByText(item.originalText)).toBeInTheDocument();
+      const staleContinue = actions!.primary!.onClick;
+      const rescan = actions!.secondary!.onClick;
+      // The last enabled handler cannot advance even before the scan re-renders.
+      await act(async () => { rescan(); staleContinue(); });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
+      expect(onNext).not.toHaveBeenCalled();
+    });
+  }
 
   it('scans, then renders each detected match as a before-and-after card', async () => {
     render(<Harness useMock />);
@@ -390,5 +468,53 @@ describe('RedactionStep → RedactionReview', () => {
       }),
     ).toBeInTheDocument();
     expect(fetchPreview).toHaveBeenCalledTimes(2);
+  });
+
+  describe('words a failed scan as the publish popup does', () => {
+    it.each(SCAN_REFUSAL_CASES.map((row) => [row.name, row] as const))('%s', async (_name, row) => {
+      fetchPreview.mockRejectedValue(new RedactionScanError(refusedScanFailure(row.body)));
+      const latest: { footer: ShareFooterActions | null } = { footer: null };
+      render(<Harness onActions={(next) => { latest.footer = next; }} />);
+      const alert = await screen.findByRole('alert');
+      // The alert shows the line and nothing beside it: a reason the line
+      // does not say waits behind details, as it does in the popup.
+      const shown = shownOutsideDetails(alert);
+      expect(shown).toBe(`redaction scan incomplete${row.line}`);
+      for (const fragment of serverRefusals.neverInALine) expect(shown.toLowerCase()).not.toContain(fragment.toLowerCase());
+      const details = alert.querySelector('details');
+      if (row.lineSaysAll) expect(details).toBeNull();
+      else expect(details?.querySelector('p')?.textContent).toBe(row.message);
+      // A failure no scan can change offers no re-scan.
+      const retryable = row.retryable;
+      const { footer } = latest;
+      expect(footer?.secondary != null).toBe(retryable);
+      expect(footer?.primary?.disabled).toBe(true);
+      expect(footer?.primary?.title).toBe(retryable
+        ? 'Re-scan the failed sessions before continuing'
+        : 'Go back and leave out the session that cannot be published');
+    });
+
+    it('keeps a reason the line does not say behind details beside a mixed review', async () => {
+      const refused = clientFailures.cases.find((row) => row.name === 'online-service-reason');
+      if (refused?.refused == null) throw new Error('the client fixture names online-service-reason');
+      fetchPreview.mockImplementation((sessionID) =>
+        sessionID === REDACTION_STEP_SESSION.id
+          ? Promise.resolve([REDACTION_STEP_MATCH])
+          : Promise.reject(new RedactionScanError(refusedScanFailure(refused.refused?.body ?? ''))),
+      );
+      const { container } = render(<Harness multiple />);
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(refused.line);
+      expect(alert.textContent).not.toContain(refused.message);
+      expect(container.querySelector('details p')?.textContent).toBe(refused.message);
+    });
+
+    it('says a scan that ran past its limit can be run again', async () => {
+      const failure = timedOutScanFailure(redactionsApi.REDACTION_SCAN_TIMEOUT_MS);
+      fetchPreview.mockRejectedValue(new RedactionScanError(failure));
+      render(<Harness />);
+      expect(await screen.findByRole('alert')).toHaveTextContent(`${failure.line}`);
+      expect(failure.line).toContain('re-scan to try again.');
+    });
   });
 });

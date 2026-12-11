@@ -5,8 +5,6 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"errors"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,9 +17,9 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/ingest/testfixture"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
-	"gopkg.in/yaml.v3"
 )
 
 //go:embed testdata/opencode_native_cli.yaml
@@ -47,14 +45,8 @@ func loadNativeCLIFixtures(t *testing.T) []nativeCLICase {
 		RequiredCases []string        `yaml:"required_cases"`
 		Cases         []nativeCLICase `yaml:"cases"`
 	}
-	decoder := yaml.NewDecoder(bytes.NewReader(nativeCLIYAML))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&fixture); err != nil {
+	if err := testutil.DecodeFixtureYAML(nativeCLIYAML, &fixture); err != nil {
 		t.Fatalf("load native CLI fixtures: %v", err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		t.Fatalf("load native CLI fixtures: expected exactly one YAML document, got %v", err)
 	}
 	names := make(map[string]bool)
 	for _, c := range fixture.Cases {
@@ -78,9 +70,7 @@ func loadNativeCLIFixtures(t *testing.T) []nativeCLICase {
 // created by testfixture. Neither the OpenCode executable nor a user's source
 // database is involved. The child process receives only test-owned directories.
 func TestOpenCodeNativeCLI(t *testing.T) {
-	if testing.Short() {
-		t.Skip("built-binary regression is excluded by -short")
-	}
+	t.Parallel()
 	cases := loadNativeCLIFixtures(t)
 	bin := filepath.Join(t.TempDir(), "peasant")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
@@ -176,7 +166,7 @@ func (run nativeCLIRun) harvest(t *testing.T, source testfixture.MaterializedSou
 	defer testfixture.AssertUnchanged(t, source, before)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, run.bin, "--config", run.configPath, "--data-dir", run.dataDir, "--state-dir", filepath.Join(run.root, "state"), "harvest", "--source-provider", string(defaults.HarnessOpenCode), "--source-path", filepath.Dir(source.Path), "--output", run.outputDir, "--json")
+	cmd := exec.CommandContext(ctx, run.bin, "--config", run.configPath, "--data-dir", run.dataDir, "--state-dir", filepath.Join(run.root, "state"), "harvest", "--source-harness", string(defaults.HarnessOpenCode), "--source-path", filepath.Dir(source.Path), "--output", run.outputDir, "--json")
 	cmd.Dir, cmd.Env = run.root, run.env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -209,11 +199,20 @@ func (run nativeCLIRun) harvest(t *testing.T, source testfixture.MaterializedSou
 type nativeCLIStored struct {
 	Entries  []schema.SessionEntry
 	Metadata ingest.UnifiedMetadata
+	// CaptureRevision and PublicationBound are the stored publication-capture
+	// agreement. The production harvest records it, so a native session is
+	// publishable right after the run, and the agreement must not move on an
+	// unchanged repeat harvest.
+	CaptureRevision  int64
+	PublicationBound bool
 }
 
 func (run nativeCLIRun) assertStored(t *testing.T, c nativeCLICase, project, userText string) nativeCLIStored {
 	t.Helper()
-	db, err := store.Open(string(defaults.ResolveDBFilePathWith(run.dataDir)))
+	// The production harvest activates the managed-generation representation for
+	// a native OpenCode session, so the reader registers that representation and
+	// still reads the canonical rows the detail and export exits serve.
+	db, err := store.Open(string(defaults.ResolveDBFilePathWith(run.dataDir)), store.WithIndexFormats(store.V2IndexFormat()))
 	if err != nil {
 		t.Fatalf("open test-owned harvest store: %v", err)
 	}
@@ -265,5 +264,15 @@ func (run nativeCLIRun) assertStored(t *testing.T, c nativeCLICase, project, use
 	if metadata.CWD != project || metadata.Version != c.Version || metadata.Stats.TokensIn != c.InputTokens || metadata.Stats.TokensOut != c.OutputTokens {
 		t.Fatalf("native session metadata did not survive production harvest: %+v", metadata)
 	}
-	return nativeCLIStored{Entries: entries, Metadata: metadata}
+	state, err := db.ReadIndexState(ctx, ingest.SessionID(c.SessionID))
+	if err != nil {
+		t.Fatalf("read persisted index state: %v", err)
+	}
+	if state == nil {
+		t.Fatal("persisted session has no readable index state")
+	}
+	if state.PublicationCaptureRevision == 0 || !state.PublicationBound {
+		t.Fatalf("native session is not publishable after harvest: capture revision=%d bound=%v", state.PublicationCaptureRevision, state.PublicationBound)
+	}
+	return nativeCLIStored{Entries: entries, Metadata: metadata, CaptureRevision: state.PublicationCaptureRevision, PublicationBound: state.PublicationBound}
 }

@@ -13,14 +13,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 	"unsafe"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
-	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
 	"golang.org/x/term"
@@ -175,11 +173,11 @@ func openTestTerminal(t *testing.T) (master, terminal *os.File) {
 	}
 	t.Cleanup(func() { _ = master.Close() })
 	var unlock int32
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, master.Fd(), ioctlUnlockPT, uintptr(unsafe.Pointer(&unlock))); errno != 0 {
+	if _, _, errno := ptyIoctl(t, master.Fd(), ioctlUnlockPT, uintptr(unsafe.Pointer(&unlock))); errno != 0 {
 		t.Fatalf(brokenEnv, errno)
 	}
 	var number uint32
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, master.Fd(), ioctlGetPTN, uintptr(unsafe.Pointer(&number))); errno != 0 {
+	if _, _, errno := ptyIoctl(t, master.Fd(), ioctlGetPTN, uintptr(unsafe.Pointer(&number))); errno != 0 {
 		t.Fatalf(brokenEnv, errno)
 	}
 	terminal, err = os.OpenFile(fmt.Sprintf("/dev/pts/%d", number), os.O_RDWR, 0)
@@ -200,10 +198,11 @@ func openTestTerminal(t *testing.T) (master, terminal *os.File) {
 // line that precedes an irreversible delete — so it has to be observed on the
 // command, not on a plan a test builds for itself.
 func TestPruneCmd_ConsentCountEqualsDeletedCount(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	seedPruneTestSessions(t, dir)
 
-	db, err := store.Open(string(defaults.ResolveDBFilePathWith(dir)))
+	db, err := openPreparedStore(t, string(defaults.ResolveDBFilePathWith(dir)))
 	if err != nil {
 		t.Fatalf("open store to count prunable sessions: %v", err)
 	}
@@ -243,7 +242,7 @@ func TestPruneCmd_ConsentCountEqualsDeletedCount(t *testing.T) {
 		t.Fatalf("the command did not report deleting the %d session(s) it asked about (looked for %q):\n%s", len(seeded), deleted, output)
 	}
 
-	verify, err := store.Open(string(defaults.ResolveDBFilePathWith(dir)))
+	verify, err := openPreparedStore(t, string(defaults.ResolveDBFilePathWith(dir)))
 	if err != nil {
 		t.Fatalf("reopen store after prune: %v", err)
 	}
@@ -295,6 +294,7 @@ func (w *signalWriter) String() string {
 // is exactly where a real user leaves that window open, so that is where the
 // test opens it.
 func TestPruneCmd_PlanIsFrozenAcrossTheConsentWindow(t *testing.T) {
+	t.Parallel()
 	window := loadPruneExactFixtures(t).ConsentWindow
 	dir := t.TempDir()
 	seedPruneTestSessions(t, dir)
@@ -356,7 +356,7 @@ func TestPruneCmd_PlanIsFrozenAcrossTheConsentWindow(t *testing.T) {
 	// The database half. Re-deriving the delete set from the store at execute
 	// time is a plausible refactor and the exact time-of-check/time-of-use bug
 	// the frozen plan exists to prevent.
-	db, err := store.Open(string(defaults.ResolveDBFilePathWith(dir)))
+	db, err := openPreparedStore(t, string(defaults.ResolveDBFilePathWith(dir)))
 	if err != nil {
 		t.Fatalf("open store after prune: %v", err)
 	}
@@ -406,7 +406,7 @@ func TestPruneCmd_PlanIsFrozenAcrossTheConsentWindow(t *testing.T) {
 // against, so a test can make a session appear mid-run.
 func insertPruneSession(t *testing.T, dir string, entry pruneExactEntry) {
 	t.Helper()
-	db, err := store.Open(string(defaults.ResolveDBFilePathWith(dir)))
+	db, err := openPreparedStore(t, string(defaults.ResolveDBFilePathWith(dir)))
 	if err != nil {
 		t.Fatalf("open store to insert a mid-run session: %v", err)
 	}
@@ -436,6 +436,7 @@ func insertPruneSession(t *testing.T, dir string, entry pruneExactEntry) {
 // TestPruneCmd_DeclinedConsentDeletesNothing is the other half: the same mounted
 // path, an answer that is not "y", and nothing removed.
 func TestPruneCmd_DeclinedConsentDeletesNothing(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	seedPruneTestSessions(t, dir)
 
@@ -458,7 +459,7 @@ func TestPruneCmd_DeclinedConsentDeletesNothing(t *testing.T) {
 	if !strings.Contains(out.String(), "aborted") {
 		t.Fatalf("refusing consent must abort visibly:\n%s", out.String())
 	}
-	db, err := store.Open(string(defaults.ResolveDBFilePathWith(dir)))
+	db, err := openPreparedStore(t, string(defaults.ResolveDBFilePathWith(dir)))
 	if err != nil {
 		t.Fatalf("open store after refused consent: %v", err)
 	}

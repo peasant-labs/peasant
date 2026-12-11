@@ -1,12 +1,9 @@
 package api_test
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,7 +16,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/sessionvisibility"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
-	"gopkg.in/yaml.v3"
 )
 
 //go:embed testdata/observed_model_websocket.yaml
@@ -54,14 +50,8 @@ type observedModelWebSocketRejection struct {
 func loadObservedModelWebSocketFixture(t *testing.T) observedModelWebSocketFixture {
 	t.Helper()
 	var fixture observedModelWebSocketFixture
-	decoder := yaml.NewDecoder(bytes.NewReader(observedModelWebSocketFixtureYAML))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&fixture); err != nil {
+	if err := testutil.DecodeFixtureYAML(observedModelWebSocketFixtureYAML, &fixture); err != nil {
 		t.Fatalf("decode observed model websocket fixture: %v", err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		t.Fatalf("observed model websocket fixture must contain exactly one document: %v", err)
 	}
 	if fixture.SessionID == "" || fixture.StoredModel == "" || fixture.ExpectedSeed == "" || fixture.ExpectedCaseCount != 3 || len(fixture.Turns)+len(fixture.Rejections) != fixture.ExpectedCaseCount || len(fixture.RequiredNames) != fixture.ExpectedCaseCount || len(fixture.ExpectedObservedModels) != len(fixture.Turns) {
 		t.Fatalf("observed model websocket fixture inventory is incomplete: %+v", fixture)
@@ -101,7 +91,7 @@ func TestHubSessionDetailRejectsPersistedNonAssistantEvidence(t *testing.T) {
 	if err := testutil.WriteFullEntries(context.Background(), db, ingest.SessionID(fixture.SessionID), []schema.SessionEntry{entry}); err != nil {
 		t.Fatal(err)
 	}
-	hub := api.NewHub(api.NewStoreDataProvider(db, sessionvisibility.All()))
+	hub := api.NewHub(api.NewStoreDataProvider(db, sessionvisibility.Browsing()))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go hub.Run(ctx)
@@ -160,7 +150,7 @@ func TestHubSessionDetailEmitsObservedModelEvidence(t *testing.T) {
 	if err := testutil.WriteFullEntries(context.Background(), db, ingest.SessionID(fixture.SessionID), entries); err != nil {
 		t.Fatalf("persist entries: %v", err)
 	}
-	provider := api.NewStoreDataProvider(db, sessionvisibility.All())
+	provider := api.NewStoreDataProvider(db, sessionvisibility.Browsing())
 	hub := api.NewHub(provider)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -190,11 +180,15 @@ func TestHubSessionDetailEmitsObservedModelEvidence(t *testing.T) {
 	if err := json.Unmarshal(data, &message); err != nil {
 		t.Fatalf("decode session detail: %v", err)
 	}
-	if message.Type != api.MsgSessionDetail || message.Data.Model != fixture.ExpectedSeed || len(message.Data.Turns) != len(fixture.ExpectedObservedModels) {
-		t.Fatalf("session detail mismatch: %+v", message)
+	if message.Type != api.MsgSessionDetail || message.Data.Model != fixture.ExpectedSeed || len(message.Data.Turns) != 0 {
+		t.Fatalf("session detail mismatch: model=%q turns=%d", message.Data.Model, len(message.Data.Turns))
+	}
+	segment := servedSegmentZero(t, db, fixture.SessionID)
+	if len(segment.Turns) != len(fixture.ExpectedObservedModels) {
+		t.Fatalf("segment turns = %d, want %d", len(segment.Turns), len(fixture.ExpectedObservedModels))
 	}
 	for index, expected := range fixture.ExpectedObservedModels {
-		if got := message.Data.Turns[index].ObservedModel.String(); got != expected {
+		if got := segment.Turns[index].ObservedModel.String(); got != expected {
 			t.Fatalf("turn %d observedModel=%q, want %q", index, got, expected)
 		}
 	}

@@ -4,13 +4,15 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	regexp "github.com/wasilibs/go-re2"
 	"os/exec"
 	"path"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/peasant-labs/peasant/internal/proc"
 )
 
 const (
@@ -79,11 +81,24 @@ func (r *ExecGitRepository) runGit(ctx context.Context, args ...string) ([]byte,
 	ctx, cancel := context.WithTimeout(ctx, r.timeout())
 	defer cancel()
 	full := append([]string{"-C", r.repoPath}, args...)
-	out, err := exec.CommandContext(ctx, "git", full...).Output()
+	cmd := exec.CommandContext(ctx, "git", full...)
+	proc.HideConsoleWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("git %s in %s: %w", strings.Join(args, " "), r.repoPath, err)
 	}
 	return out, nil
+}
+
+// UserEmail returns the repository's `git config user.email`, or "" when it is
+// not set. git exits 1 for an unset key, so any failure reads as unset: the
+// caller treats the value as a hint, not a requirement.
+func (r *ExecGitRepository) UserEmail(ctx context.Context) string {
+	out, err := r.runGit(ctx, "config", "user.email")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // runGitLines executes one git command and returns non-empty trimmed output lines.
@@ -533,6 +548,7 @@ func (r *ExecGitRepository) FilesAtCommit(ctx context.Context, commit string, pa
 	}
 
 	cmd := exec.CommandContext(ctx, "git", "-C", r.repoPath, "cat-file", "--batch")
+	proc.HideConsoleWindow(cmd)
 	cmd.Stdin = strings.NewReader(input.String())
 	out, err := cmd.Output()
 	if err != nil {

@@ -1,3 +1,5 @@
+import { loadContextNavigationFixture } from './context-navigation-fixture.mjs'
+
 export const SMOKE_MOCKS = 'web,dashboard,sessions,trends,map,review,qualitySessions,annotations'
 
 export const SMOKE_THEMES = Object.freeze(['dark', 'light'])
@@ -64,60 +66,31 @@ export function makeSmokeSurfaces({ project, session, branch }) {
   }))
 }
 
-// Default project used to drill the shell gate's map/changes captures past the
-// cross-project picker into a representative, project-scoped surface — the
-// SAME underlying mock-generator project full-app-smoke.mjs's SMOKE_PROJECT
-// default resolves to ('fortuna'), but given here as its canonical
-// ProjectHash rather than the plain label: this gate's exact-path assertion
-// (shell-nav-gate.mjs's waitForSection) checks the URL is UNCHANGED after
-// navigation, and a label route legitimately canonicalizes/redirects to its
-// hash (the soft-retained legacy-label behavior), which a label identifier
-// would trip here even though it's correct app behavior (verified against a
-// live --mock-data-store=...,map,review server).
+// Default project the shell gates open project-scoped route-only pages under (`/review/<hash>/`,
+// `/map/<hash>/`): the SAME underlying mock-generator project full-app-smoke.mjs's SMOKE_PROJECT
+// default resolves to ('fortuna'), given as its canonical ProjectHash rather than the plain label
+// so an exact-path check is not tripped by the legitimate label-to-hash canonicalization.
 export const SHELL_DEFAULT_PROJECT = 'eb162ff109780837cd029d2aa990cb3b3f81ad566e678429099debed9ec0514b'
 
-export const GRAPH_SHELL_NAV_DEFS = Object.freeze([
-  {
-    id: 'shell-analytics',
-    label: 'analytics',
-    href: '/analytics',
-    mount: '.gan-root',
-    body: '.gan-root',
-    heading: 'project overview',
-    // Analytics is a cross-project surface by design — no picker to drill past.
-  },
-  {
-    id: 'shell-changes',
-    label: 'changes',
-    href: '/',
-    mount: '[data-tour="home"]',
-    body: '[data-tour="project-picker"], [data-tour="changes-list"]',
-    heading: 'Your projects',
-    // `/` is the changes-first project picker by design. The shell SxS must show
-    // a real review surface, so after confirming the nav lands on `/` correctly,
-    // the gate drills into a real project's changes list (`.gmp-changes-root`,
-    // the same selector `smoke-surfaces`'s `review-changes` surface mounts).
-    representativePath: (project) => `/review/${encodeURIComponent(project)}/`,
-    representativeBody: '.gmp-changes-root',
-  },
-  {
-    id: 'shell-map',
-    label: 'code map',
-    href: '/map',
-    mount: 'main',
-    body: '[data-tour="project-picker"], .gmp-navigator',
-    heading: 'Map',
-    // The bare /map route is the cross-project picker. The shell SxS must show
-    // representative MOUNTED body content, so after confirming the nav lands on
-    // /map correctly, the gate drills into a real project's navigator-first map
-    // composition, matching the same surface the full-app smoke mounts.
-    representativePath: (project) => `/map/${encodeURIComponent(project)}/`,
-    representativeBody: '.gmp-root',
-  },
-])
+// A mock session of that project: the transcript page the offline arm keeps open while it stops
+// the server, and the transcript full-app-smoke.mjs and publish-states-shoot.mjs open. It is the
+// child of the canonical context-navigation fixture, read off the file the Go mock store serves, so
+// its id passes the schema's session-id grammar. The generated mock sessions' `sess-<uuid>` ids do
+// not, so the transcript, commits and pull-requests routes answer 400 for them.
+export const SHELL_DEFAULT_SESSION = loadContextNavigationFixture().childSessionId
 
-export const GRAPH_SHELL_SURFACE_SET = Object.freeze(GRAPH_SHELL_NAV_DEFS.map((s) => [s.id, null]))
+// The commits and pull-requests routes look the session up in the store, not in the mock data
+// store, so a sandboxed mock server answers 404 "session not found" for every mock session and the
+// transcript renders without them. Chrome still logs each of those responses as a console error;
+// the smoke accepts exactly that resource error on exactly these two routes.
+const STORE_ONLY_SESSION_EXTRAS = /^\/api\/v1\/sessions\/[^/]+\/(commits|pull-requests)$/
+const FAILED_RESOURCE_404 = /^Failed to load resource: the server responded with a status of 404\b/
 
-export const GRAPH_SHELL_SURFACE_LABELS = Object.freeze(
-  Object.fromEntries(GRAPH_SHELL_NAV_DEFS.map((s) => [s.id, s.label])),
-)
+export function isStoreOnlySessionExtrasMiss(text, locationUrl) {
+  if (!FAILED_RESOURCE_404.test(text)) return false
+  try {
+    return STORE_ONLY_SESSION_EXTRAS.test(new URL(locationUrl).pathname)
+  } catch {
+    return false
+  }
+}

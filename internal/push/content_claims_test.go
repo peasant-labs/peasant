@@ -5,11 +5,11 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	regexp "github.com/wasilibs/go-re2"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -822,9 +822,13 @@ func TestSourceText_CarriesNoneOfTheClaimsThatCausedRealDefects(t *testing.T) {
 		// describing the removed code-block masking as current behaviour was
 		// invisible to a guard that named docs among its packages, and was found
 		// by hand instead.
-		walkErr := filepath.WalkDir(filepath.Join(root, pkg), func(path string, entry fs.DirEntry, err error) error {
+		packageRoot := filepath.Join(root, pkg)
+		walkErr := filepath.WalkDir(packageRoot, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
+			}
+			if entry.IsDir() && path != packageRoot && testutil.GoToolIgnoresDir(entry.Name()) {
+				return filepath.SkipDir
 			}
 			if entry.IsDir() || !scannedFile(entry.Name()) {
 				return nil

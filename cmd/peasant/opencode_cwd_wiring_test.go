@@ -15,12 +15,14 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/ingest/testfixture"
+	"github.com/peasant-labs/peasant/internal/selectionfilter"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 )
 
 const mountedOpenCodeRemote = "git@github.com:acme/tool.git"
@@ -169,6 +171,7 @@ func (r *mountedOpenCodeGitResolver) Worktree(_ context.Context, directory strin
 }
 
 func TestOpenCodeProjectDirectoriesReachKickstartListings(t *testing.T) {
+	t.Parallel()
 	world := newMountedOpenCodeWorld(t)
 	git := newMountedOpenCodeGitResolver(world.cloneA, world.cloneB)
 	inventory, listings, _ := ftueDiscoverWith(
@@ -205,6 +208,7 @@ func TestOpenCodeProjectDirectoriesReachKickstartListings(t *testing.T) {
 }
 
 func TestKickstartReuseFallsBackToRecordedOpenCodeDirectories(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	root := filepath.Join(base, defaults.HarnessOpenCode.String())
 	worktree := filepath.Join(base, "recorded-worktree", "tool")
@@ -220,7 +224,7 @@ func TestKickstartReuseFallsBackToRecordedOpenCodeDirectories(t *testing.T) {
 	writeMountedOpenCodeSession(t, root, "recorded-canonical", canonicalSession, "", "recorded canonical cwd")
 
 	ingestedMs := time.Now().Add(time.Hour).UnixMilli()
-	known := knownSessionIndex{
+	known := discovery.StoreKnownSessions{
 		worktreeSession: {
 			GitRemote:     mountedOpenCodeRemote,
 			Branch:        "main",
@@ -256,6 +260,7 @@ func TestKickstartReuseFallsBackToRecordedOpenCodeDirectories(t *testing.T) {
 }
 
 func TestOpenCodeProjectDirectoriesReachHarvestCohortPreparation(t *testing.T) {
+	t.Parallel()
 	world := newMountedOpenCodeWorld(t)
 	sourceBefore := snapshotMountedOpenCodeJSON(t, world.root)
 	git := newMountedOpenCodeGitResolver(world.cloneA, world.cloneB)
@@ -272,7 +277,7 @@ func TestOpenCodeProjectDirectoriesReachHarvestCohortPreparation(t *testing.T) {
 			},
 		},
 	}
-	filter, _ := buildSelectionFilterWithResolver(cfg, git, ingest.NewPhysicalPathResolver())
+	filter, _ := selectionfilter.New(cfg, git, ingest.NewPhysicalPathResolver())
 	outputDir, err := ingest.NewResolvedPath(world.outputDir)
 	if err != nil {
 		t.Fatalf("resolve harvest output directory: %v", err)
@@ -360,7 +365,7 @@ func TestOpenCodeCurrentSQLiteEntersMountedProductionThroughManagedProjection(t 
 	commandRoot := t.TempDir()
 	outputRoot := filepath.Join(commandRoot, "managed")
 	output, err := executeHarvestCmd(t, commandRoot, []string{
-		"--source-provider=" + defaults.HarnessOpenCode.String(),
+		"--source-harness=" + defaults.HarnessOpenCode.String(),
 		"--source-path=" + sourceRoot,
 		"--output=" + outputRoot,
 		"--force",
@@ -385,7 +390,7 @@ func TestOpenCodeCurrentSQLiteEntersMountedProductionThroughManagedProjection(t 
 	}
 
 	databasePath := defaults.ResolveDBFilePathWith(commandRoot).String()
-	localStore, err := store.Open(databasePath, store.WithPoolSize(1))
+	localStore, err := openPreparedStore(t, databasePath, store.WithPoolSize(1), store.WithIndexFormats(store.V2IndexFormat()))
 	if err != nil {
 		t.Fatalf("open mounted harvest store: %v", err)
 	}
@@ -510,6 +515,7 @@ func errorsJoin(errs ...error) error {
 // name-keyed catch-all, so the attribution read is what places it under the
 // project.
 func TestOpenCodeSQLiteSessionDirectoryGroupsUnderProject(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	clone := filepath.Join(base, "team", "tool")
 	if err := os.MkdirAll(clone, 0o755); err != nil {

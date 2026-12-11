@@ -59,6 +59,11 @@ func (p *ProgressiveProvider) isMocked(section defaults.MockSection) bool {
 	return slices.Contains(sections, section)
 }
 
+// Mocked reports whether the section reads from the mock provider.
+func (p *ProgressiveProvider) Mocked(section defaults.MockSection) bool {
+	return p.isMocked(section)
+}
+
 func (p *ProgressiveProvider) getProvider(section defaults.MockSection) (DataProvider, error) {
 	if p.isMocked(section) {
 		if p.mock == nil {
@@ -128,6 +133,21 @@ func (p *ProgressiveProvider) QualitySessions(ctx context.Context, f QualityFilt
 	return prov.QualitySessions(ctx, f)
 }
 
+// QualityPage routes the paginated quality read to the provider that backs the
+// quality section, so a mocked quality section serves its own page and a real
+// one serves the store page.
+func (p *ProgressiveProvider) QualityPage(ctx context.Context, page int, perPage schema.PageSize) (*schema.QualityPage, error) {
+	prov, err := p.getProvider(defaults.MockSections.QualitySessions)
+	if err != nil {
+		return nil, err
+	}
+	quality, ok := prov.(QualityPageProvider)
+	if !ok {
+		return nil, fmt.Errorf("progressive provider: quality page: provider %T has no paginated quality read; the full-library topic is retired for this surface; disable the mocked quality section or restart Peasant with its store provider configured, then retry", prov)
+	}
+	return quality.QualityPage(ctx, page, perPage)
+}
+
 func (p *ProgressiveProvider) AnnotationsForSession(ctx context.Context, sessionID string) ([]schema.AnnotationSummary, error) {
 	prov, err := p.getProvider(defaults.MockSections.Annotations)
 	if err != nil {
@@ -150,6 +170,29 @@ func (p *ProgressiveProvider) ChildSessionsForParent(ctx context.Context, parent
 		return nil, err
 	}
 	return prov.ChildSessionsForParent(ctx, parentID)
+}
+
+// DetailReadPayload forwards the flat local detail read to the provider that
+// backs the sessions section, so the production progressive provider serves
+// the durable snapshot boundary and resolved navigation rather than falling
+// back to the bounded SessionByID conversion.
+func (p *ProgressiveProvider) DetailReadPayload(ctx context.Context, id string) (*schema.SessionDetailReadPayload, error) {
+	prov, err := p.getProvider(defaults.MockSections.Sessions)
+	if err != nil {
+		return nil, err
+	}
+	return SessionDetailReadForProvider(ctx, prov, id)
+}
+
+// DetailHeaderPayload forwards the metadata-only opening header read to the
+// provider backing the sessions section, keeping WebSocket session_detail
+// snapshots off the full blob-hydrating read path.
+func (p *ProgressiveProvider) DetailHeaderPayload(ctx context.Context, id string) (*schema.SessionDetailHeaderPayload, []schema.NativeMetadataRecord, error) {
+	prov, err := p.getProvider(defaults.MockSections.Sessions)
+	if err != nil {
+		return nil, nil, err
+	}
+	return SessionDetailHeaderForProvider(ctx, prov, id)
 }
 
 func (p *ProgressiveProvider) ProjectSummaries(ctx context.Context) (*codemap.ProjectSummariesResult, error) {
@@ -224,5 +267,54 @@ func (p *ProgressiveProvider) Search(ctx context.Context, query string, limit in
 	return prov.Search(ctx, query, limit)
 }
 
+// GroupedCandidates forwards the opt-in grouped list/search predicate to the
+// provider that backs the matching section, so a production progressive server
+// serves grouped views from the real store rather than a mock fold.
+func (p *ProgressiveProvider) GroupedCandidates(ctx context.Context, filters GroupedFilters) ([]GroupedCandidate, error) {
+	section := defaults.MockSections.Sessions
+	switch filters.Variant {
+	case GroupedRouteSessions:
+		section = defaults.MockSections.Sessions
+	case GroupedRouteSearch:
+		section = defaults.MockSections.Search
+	default:
+		return nil, fmt.Errorf("api.ProgressiveProvider.GroupedCandidates: route variant %q has no local predicate in this build: %w; the grouped list cannot be served from it; request view=grouped from a registered route", filters.Variant, errGroupedScopeNotMatched)
+	}
+	prov, err := p.getProvider(section)
+	if err != nil {
+		return nil, err
+	}
+	grouped, ok := prov.(groupedCandidateProvider)
+	if !ok {
+		return nil, fmt.Errorf("api.ProgressiveProvider.GroupedCandidates: provider %T cannot serve grouped route %q; no grouped rows were returned because that provider has no route predicate to replay; disable the mocked section or use the flat route, then retry", prov, filters.Variant)
+	}
+	return grouped.GroupedCandidates(ctx, filters)
+}
+
+// GroupedScopeRevision reports the real provider's browsing revision. Mock
+// sections carry no stored rows, so only the store-backed provider issues one.
+func (p *ProgressiveProvider) GroupedScopeRevision() string {
+	if grouped, ok := p.real.(groupedCandidateProvider); ok {
+		return grouped.GroupedScopeRevision()
+	}
+	return ""
+}
+
+// SelectionScopeByID answers from the real store whatever the mock settings
+// say: the publication metadata read it serves describes this computer's saved
+// ingest/push selector, which the mock does not have. It never narrows a list.
+func (p *ProgressiveProvider) SelectionScopeByID(ctx context.Context, ids []string, resolver ingest.RepositoryIdentityResolver) (map[string]bool, error) {
+	scoped, ok := p.real.(selectionScopeReader)
+	if !ok {
+		return nil, fmt.Errorf("progressive provider: selection scope by id: no stored-session provider is wired, so the saved selection cannot be applied to the named sessions; start Peasant with its normal store and retry")
+	}
+	return scoped.SelectionScopeByID(ctx, ids, resolver)
+}
+
 // Ensure implementation of DataProvider interface.
 var _ DataProvider = (*ProgressiveProvider)(nil)
+var _ QualityPageProvider = (*ProgressiveProvider)(nil)
+
+// The publication read reaches the stored sessions through the provider the
+// server is started with, which is a ProgressiveProvider in production.
+var _ selectionScopeReader = (*ProgressiveProvider)(nil)

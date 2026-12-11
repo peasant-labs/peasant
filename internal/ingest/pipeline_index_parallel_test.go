@@ -5,15 +5,21 @@ import (
 	"context"
 	"crypto/sha256"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"io"
+	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/peasant-labs/peasant/internal/indexformat"
+	"github.com/peasant-labs/peasant/internal/testkit/testwait"
 	"github.com/peasant-labs/schema"
 	"gopkg.in/yaml.v3"
 )
@@ -39,22 +45,23 @@ func TestStreamingIndex_DrainKeepsArenaUntilBatchDone(t *testing.T) {
 	fixture := loadIndexParallelFixture(t)
 	releaseParses := make(chan struct{})
 	metas, entries := buildIndexParallelMetas(t, fixture)
-	indexer := &blockingParallelIndexer{entries: entries, release: releaseParses}
+	indexer := &blockingParallelIndexer{entries: entries, release: releaseParses, entered: make(chan SessionID, len(metas))}
 	store := &serialIndexStore{entries: make(map[SessionID][]schema.SessionEntry)}
 	pipeline := &Pipeline{config: PipelineConfig{Parallelism: 2}, indexers: map[Harness]TranscriptIndexer{HarnessClaudeCode: indexer}, metricsStore: store}
+	prepareIndexParallelInputs(t, pipeline, metas)
 	progress := NewProgressState()
 	progress.Update(ProgressEvent{Kind: KindStart, Stage: StageIndex, Total: len(metas)})
 	staging := NewStagingBuffer(len(metas)+1, 1024*1024)
 	for _, im := range metas {
-		staging.Add(indexWorkerResult(im))
+		staging.Add(t.Context(), indexWorkerResult(im))
 	}
-	workersDone := atomic.Bool{}
-	workersDone.Store(true)
+	workersDone := make(chan struct{})
+	close(workersDone)
 	indexCh := make(chan streamedIndexWork, len(metas))
 	indexDoneCh := make(chan DrainBatch, 1)
 	drainDone := make(chan []SessionResult, 1)
 	go func() {
-		drainDone <- pipeline.drainLoop(context.Background(), staging, &workersDone, indexCh, indexDoneCh, make(chan error, 1), progress, len(metas), nil)
+		drainDone <- pipeline.drainLoop(context.Background(), staging, workersDone, indexCh, indexDoneCh, make(chan error, 1), progress, len(metas), nil)
 		close(indexCh)
 	}()
 	indexDone := make(chan struct{})
@@ -63,7 +70,11 @@ func TestStreamingIndex_DrainKeepsArenaUntilBatchDone(t *testing.T) {
 		close(indexDone)
 	}()
 
-	waitForActiveParses(t, indexer, int64(len(metas)))
+	// No parse returns before close(releaseParses), so one receipt per session
+	// means that many parses are concurrently active.
+	for range metas {
+		testwait.Receive(t, indexer.entered, "an INDEX parse worker to enter the arena wait")
+	}
 	if staging.ArenaUsed() == 0 {
 		t.Fatal("staging arena was acknowledged before parse workers released arena-backed data")
 	}
@@ -73,17 +84,14 @@ func TestStreamingIndex_DrainKeepsArenaUntilBatchDone(t *testing.T) {
 	default:
 	}
 	close(releaseParses)
-	select {
-	case results := <-drainDone:
-		if len(results) != len(metas) {
-			t.Fatalf("drain results = %d, want %d", len(results), len(metas))
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("drainLoop did not finish")
+	results := testwait.Receive(t, drainDone, "drainLoop to finish once the parse workers are released")
+	if len(results) != len(metas) {
+		t.Fatalf("drain results = %d, want %d", len(results), len(metas))
 	}
+	waitCtx := testwait.Context(t)
 	select {
 	case <-indexDone:
-	case <-time.After(2 * time.Second):
+	case <-waitCtx.Done():
 		t.Fatal("indexLoop did not finish")
 	}
 	if got := staging.ArenaUsed(); got != 0 {
@@ -103,6 +111,113 @@ func TestStreamingIndex_DrainKeepsArenaUntilBatchDone(t *testing.T) {
 	}
 }
 
+// TestDrainLoop_WakesOnPublishedSlot proves the drain loop wakes on the ready
+// signal: a published slot must reach INDEX without polling or a timer. The
+// synctest bubble makes a missing wake visible as elapsed fake-clock time.
+func TestDrainLoop_WakesOnPublishedSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sessionID := SessionID("11111111-1111-4111-8111-111111111111")
+		staging := NewStagingBuffer(4, 1024)
+		workersDone := make(chan struct{})
+		indexCh := make(chan streamedIndexWork, 1)
+		indexDoneCh := make(chan DrainBatch, 1)
+		pipeline := &Pipeline{}
+		drained := make(chan []SessionResult, 1)
+		go func() {
+			drained <- pipeline.drainLoop(t.Context(), staging, workersDone, indexCh, indexDoneCh, make(chan error, 1), nil, 1, nil)
+		}()
+		synctest.Wait() // the loop is idle, parked on its wake arms
+
+		im := indexedMeta{
+			session: DiscoveredSession{
+				SessionID:    sessionID,
+				Harness:      HarnessClaudeCode,
+				SourcePath:   ResolvedPath("/source/" + string(sessionID) + ".jsonl"),
+				SourceFormat: SourceFormatJSONL,
+			},
+			outputTranscriptPath: "/stored/" + string(sessionID) + ".jsonl",
+			transcriptData:       []byte("published-slot"),
+		}
+
+		start := time.Now()
+		staging.Add(t.Context(), indexWorkerResult(im))
+		synctest.Wait()
+
+		var work streamedIndexWork
+		select {
+		case work = <-indexCh:
+		default:
+			t.Fatal("the drain loop did not wake on the published slot")
+		}
+		if work.meta.session.SessionID != sessionID {
+			t.Fatalf("streamed session = %s, want %s", work.meta.session.SessionID, sessionID)
+		}
+		if elapsed := time.Since(start); elapsed != 0 {
+			t.Fatalf("the ready wake took %v of fake-clock time; it must not wait out a poll", elapsed)
+		}
+
+		// Cleanup: release the drain batch through the INDEX ack, then finish
+		// the producers so the loop exits.
+		indexDoneCh <- work.batch.batch
+		synctest.Wait()
+		close(workersDone)
+		synctest.Wait()
+		select {
+		case results := <-drained:
+			if len(results) != 1 || results[0].SessionID != sessionID {
+				t.Fatalf("drain results = %+v, want the published session", results)
+			}
+		default:
+			t.Fatal("the drain loop did not return after the producers finished")
+		}
+	})
+}
+
+// TestDrainLoop_StopsOnContext proves the decided stop outcome: cancellation
+// disables only the ctx arm, so the loop keeps draining published results and
+// returns once the producers return instead of exiting early. Ignoring ctx
+// entirely also passes the not-returned-early check; the ctx arm's observable
+// effect is exactly that the loop does not run ahead of the producers.
+func TestDrainLoop_StopsOnContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		staging := NewStagingBuffer(4, 1024)
+		workersDone := make(chan struct{})
+		indexCh := make(chan streamedIndexWork, 1)
+		indexDoneCh := make(chan DrainBatch, 1)
+		pipeline := &Pipeline{}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		drained := make(chan []SessionResult, 1)
+		go func() {
+			drained <- pipeline.drainLoop(ctx, staging, workersDone, indexCh, indexDoneCh, make(chan error, 1), nil, 0, nil)
+		}()
+		synctest.Wait() // the loop is idle
+
+		start := time.Now()
+		cancel()
+		synctest.Wait()
+		select {
+		case <-drained:
+			t.Fatal("drainLoop returned on cancellation; the stop must not drop published results")
+		default:
+		}
+
+		close(workersDone)
+		synctest.Wait()
+		select {
+		case results := <-drained:
+			if len(results) != 0 {
+				t.Fatalf("drain results = %d, want 0", len(results))
+			}
+		default:
+			t.Fatal("drainLoop did not return after the producers finished")
+		}
+		if elapsed := time.Since(start); elapsed != 0 {
+			t.Fatalf("drainLoop consumed %v of fake-clock time instead of waking on its signals", elapsed)
+		}
+	})
+}
+
 func TestStreamingIndex_ProgressAdvancesPerSessionWithinDrainBatch(t *testing.T) {
 	fixture := loadIndexParallelFixture(t)
 	metas, entries := buildIndexParallelMetas(t, fixture)
@@ -110,13 +225,18 @@ func TestStreamingIndex_ProgressAdvancesPerSessionWithinDrainBatch(t *testing.T)
 	indexer := &selectiveBlockingIndexer{entries: entries, blocked: metas[1].session.SessionID, release: releaseBlocked}
 	store := &serialIndexStore{entries: make(map[SessionID][]schema.SessionEntry), wrote: make(chan SessionID, len(metas))}
 	pipeline := &Pipeline{config: PipelineConfig{Parallelism: 2}, indexers: map[Harness]TranscriptIndexer{HarnessClaudeCode: indexer}, metricsStore: store}
+	prepareIndexParallelInputs(t, pipeline, metas)
 	progress := NewProgressState()
 	progress.Update(ProgressEvent{Kind: KindStart, Stage: StageIndex, Total: len(metas)})
 	indexCh := make(chan streamedIndexWork, len(metas))
 	indexDoneCh := make(chan DrainBatch, 1)
+	// The system under test gets a buffered downstream channel so its
+	// per-session progress signal is observable. This is a setup change only:
+	// the assertions below are unchanged.
+	downstreamCh := make(chan indexedMeta, len(metas))
 	done := make(chan struct{})
 	go func() {
-		pipeline.indexLoop(context.Background(), indexCh, indexDoneCh, progress, IndexOutcomeIndexed, "test", nil, nil)
+		pipeline.indexLoop(context.Background(), indexCh, indexDoneCh, progress, IndexOutcomeIndexed, "test", downstreamCh, nil)
 		close(done)
 	}()
 
@@ -125,27 +245,31 @@ func TestStreamingIndex_ProgressAdvancesPerSessionWithinDrainBatch(t *testing.T)
 		indexCh <- streamedIndexWork{meta: im, batch: completion}
 	}
 	close(indexCh)
-	select {
-	case got := <-store.wrote:
-		if got != metas[0].session.SessionID {
-			t.Fatalf("first indexed session = %s, want %s", got, metas[0].session.SessionID)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("first streamed INDEX write did not complete")
+	first := testwait.Receive(t, store.wrote, "the first streamed INDEX write to complete")
+	if first != metas[0].session.SessionID {
+		t.Fatalf("first indexed session = %s, want %s", first, metas[0].session.SessionID)
 	}
-	waitForIndexProgress(t, progress, 1)
+	// indexLoop emits the INDEX advance and then streams that same session
+	// downstream in one goroutine, so a downstream receipt proves the advance.
+	testwait.Receive(t, downstreamCh, "the first indexed session to reach the downstream stage")
+	if got := progress.Snapshot()[StageIndex].Done; got < 1 {
+		t.Fatalf("INDEX progress done = %d, want at least 1", got)
+	}
 	select {
 	case <-indexDoneCh:
 		t.Fatal("streamed INDEX signalled drain-batch completion before all sessions parsed")
 	default:
 	}
 	close(releaseBlocked)
+	waitCtx := testwait.Context(t)
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-waitCtx.Done():
 		t.Fatal("indexLoop did not finish")
 	}
-	waitForIndexProgress(t, progress, len(metas))
+	if got := progress.Snapshot()[StageIndex].Done; got != len(metas) {
+		t.Fatalf("INDEX progress done = %d, want %d", got, len(metas))
+	}
 }
 
 func TestStreamingIndex_ParallelismOneWritesInFixtureOrder(t *testing.T) {
@@ -153,6 +277,7 @@ func TestStreamingIndex_ParallelismOneWritesInFixtureOrder(t *testing.T) {
 	metas, entries := buildIndexParallelMetas(t, fixture)
 	store := &serialIndexStore{entries: make(map[SessionID][]schema.SessionEntry)}
 	pipeline := &Pipeline{config: PipelineConfig{Parallelism: 1}, indexers: map[Harness]TranscriptIndexer{HarnessClaudeCode: &immediateIndexer{entries: entries}}, metricsStore: store}
+	prepareIndexParallelInputs(t, pipeline, metas)
 	indexCh := make(chan streamedIndexWork, len(metas))
 	indexDoneCh := make(chan DrainBatch, 1)
 	done := make(chan struct{})
@@ -166,9 +291,10 @@ func TestStreamingIndex_ParallelismOneWritesInFixtureOrder(t *testing.T) {
 		indexCh <- streamedIndexWork{meta: im, batch: completion}
 	}
 	close(indexCh)
+	waitCtx := testwait.Context(t)
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-waitCtx.Done():
 		t.Fatal("indexLoop did not finish")
 	}
 	if len(store.writeOrder) != len(metas) {
@@ -178,6 +304,10 @@ func TestStreamingIndex_ParallelismOneWritesInFixtureOrder(t *testing.T) {
 		if store.writeOrder[i] != im.session.SessionID {
 			t.Fatalf("write order[%d] = %s, want %s", i, store.writeOrder[i], im.session.SessionID)
 		}
+		input, err := pipeline.captureIndexInput(t.Context(), im, pipeline.indexers[im.session.Harness])
+		if err != nil || input.expected.IndexedInputHash == nil || *input.expected.IndexedInputHash != input.inputHash {
+			t.Fatalf("stored proof does not identify captured fixture input for %s: %v", im.session.SessionID, err)
+		}
 	}
 }
 
@@ -185,14 +315,15 @@ func TestIndexBatch_UsesStoreBatchWriterAndProfilesWriteShape(t *testing.T) {
 	fixture := loadIndexParallelFixture(t)
 	metas, entries := buildIndexParallelMetas(t, fixture)
 	profiler := &IndexProfiler{}
-	store := &batchIndexStore{entries: make(map[SessionID][]schema.SessionEntry)}
+	store := &batchIndexStore{serialIndexStore: serialIndexStore{entries: make(map[SessionID][]schema.SessionEntry)}}
 	pipeline := &Pipeline{
 		config:       PipelineConfig{Parallelism: 1, IndexProfiler: profiler},
 		indexers:     map[Harness]TranscriptIndexer{HarnessClaudeCode: &immediateIndexer{entries: entries}},
 		metricsStore: store,
 	}
 
-	indexed, logs := pipeline.indexBatch(context.Background(), metas, IndexOutcomeIndexed, "test")
+	prepareIndexParallelInputs(t, pipeline, metas)
+	indexed, logs, _ := pipeline.indexBatch(context.Background(), metas, IndexOutcomeIndexed, "test")
 	if len(indexed) != len(metas) {
 		t.Fatalf("indexed result count = %d, want %d", len(indexed), len(metas))
 	}
@@ -202,19 +333,24 @@ func TestIndexBatch_UsesStoreBatchWriterAndProfilesWriteShape(t *testing.T) {
 	if got := store.singleWrites.Load(); got != 0 {
 		t.Fatalf("single-session writes = %d, want 0", got)
 	}
-	if len(store.batchSizes) != 1 || store.batchSizes[0] != len(metas) {
-		t.Fatalf("batch sizes = %v, want one batch of %d", store.batchSizes, len(metas))
+	for _, size := range store.batchSizes {
+		if size != 1 {
+			t.Fatalf("Store batch size = %d, want one atomic session", size)
+		}
 	}
 	snapshot := profiler.Snapshot()
-	if len(snapshot.Batches) != 1 {
-		t.Fatalf("profile batches = %d, want 1", len(snapshot.Batches))
+	var transactions, savepoints int
+	var stats SessionEntryWriteStats
+	for _, batch := range snapshot.Batches {
+		transactions += batch.WriteTxs
+		savepoints += batch.WriteSavepoints
+		stats.Add(batch.WriteStats)
 	}
-	batch := snapshot.Batches[0]
-	if batch.WriteTxs != 1 || batch.WriteSavepoints != len(metas) {
-		t.Fatalf("profile write shape = %d txs, %d savepoints; want 1 tx and %d savepoints", batch.WriteTxs, batch.WriteSavepoints, len(metas))
+	if transactions != len(store.batchSizes) || savepoints != transactions {
+		t.Fatalf("profile shape = %d transactions/%d savepoints, recorded one-item Store calls=%v", transactions, savepoints, store.batchSizes)
 	}
-	if batch.WriteStats.HashMatches != len(metas) || batch.WriteStats.AnnotationTargetsCarried != len(metas)*2 {
-		t.Fatalf("profile write stats = %+v, want hash matches %d and annotation targets carried %d", batch.WriteStats, len(metas), len(metas)*2)
+	if stats.HashMatches != len(metas) || stats.AnnotationTargetsCarried != len(metas)*2 {
+		t.Fatalf("profile write stats = %+v, want hash matches %d and annotation targets carried %d", stats, len(metas), len(metas)*2)
 	}
 }
 
@@ -236,6 +372,7 @@ func TestStreamingIndex_StartsDownstreamBeforeAllIndexCompletes(t *testing.T) {
 		analyzer:     analyzer,
 		classifier:   classifier,
 	}
+	prepareIndexParallelInputs(t, pipeline, metas)
 	progress := NewProgressState()
 	progress.Update(ProgressEvent{Kind: KindStart, Stage: StageIndex, Total: len(metas)})
 	indexCh := make(chan streamedIndexWork, len(metas))
@@ -255,26 +392,18 @@ func TestStreamingIndex_StartsDownstreamBeforeAllIndexCompletes(t *testing.T) {
 	completion := newIndexBatchCompletion(DrainBatch{Metas: metas}, len(metas))
 	indexCh <- streamedIndexWork{meta: metas[0], batch: completion}
 
-	select {
-	case got := <-analyzer.computeStarted:
-		if got != metas[0].session.SessionID {
-			t.Fatalf("first streamed COMPUTE session = %s, want %s", got, metas[0].session.SessionID)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("COMPUTE did not start after the first session finished INDEX")
+	startedSession := testwait.Receive(t, analyzer.computeStarted, "streamed COMPUTE to start after the first session finished INDEX")
+	if startedSession != metas[0].session.SessionID {
+		t.Fatalf("first streamed COMPUTE session = %s, want %s", startedSession, metas[0].session.SessionID)
 	}
 	select {
 	case <-indexDone:
 		t.Fatal("INDEX completed all sessions before streamed COMPUTE started")
 	default:
 	}
-	select {
-	case got := <-classifier.prepared:
-		if got != metas[0].session.SessionID {
-			t.Fatalf("first streamed ANNOTATE prepare session = %s, want %s", got, metas[0].session.SessionID)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("ANNOTATE prepare did not start after COMPUTE finished for the first indexed session")
+	preparedSession := testwait.Receive(t, classifier.prepared, "streamed ANNOTATE prepare to start after COMPUTE finished for the first indexed session")
+	if preparedSession != metas[0].session.SessionID {
+		t.Fatalf("first streamed ANNOTATE prepare session = %s, want %s", preparedSession, metas[0].session.SessionID)
 	}
 
 	for _, im := range metas[1:] {
@@ -282,18 +411,15 @@ func TestStreamingIndex_StartsDownstreamBeforeAllIndexCompletes(t *testing.T) {
 	}
 	close(indexCh)
 	close(releaseSecondWrite)
+	waitCtx := testwait.Context(t)
 	select {
 	case <-indexDone:
-	case <-time.After(2 * time.Second):
+	case <-waitCtx.Done():
 		t.Fatal("indexLoop did not finish after blocked write released")
 	}
-	select {
-	case got := <-downstreamDone:
-		if got.ComputeDone != len(metas) || got.AnnotateDone != len(metas) || got.Computed != len(metas) {
-			t.Fatalf("downstream result = %+v, want all %d sessions computed and annotated", got, len(metas))
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("streamed downstream worker did not finish")
+	downstream := testwait.Receive(t, downstreamDone, "the streamed downstream worker to finish")
+	if downstream.ComputeDone != len(metas) || downstream.AnnotateDone != len(metas) || downstream.Computed != len(metas) {
+		t.Fatalf("downstream result = %+v, want all %d sessions computed and annotated", downstream, len(metas))
 	}
 	if got := progress.Snapshot()[StageCompute].Done; got != len(metas) {
 		t.Fatalf("COMPUTE progress done = %d, want %d", got, len(metas))
@@ -328,6 +454,7 @@ func TestStreamingIndex_StoreWriteLaneSerializesDownstreamWrites(t *testing.T) {
 		analyzer:     analyzer,
 		classifier:   classifier,
 	}
+	prepareIndexParallelInputs(t, pipeline, metas)
 	progress := NewProgressState()
 	progress.Update(ProgressEvent{Kind: KindStart, Stage: StageIndex, Total: len(metas)})
 	indexCh := make(chan streamedIndexWork, len(metas))
@@ -346,18 +473,24 @@ func TestStreamingIndex_StoreWriteLaneSerializesDownstreamWrites(t *testing.T) {
 		close(indexDone)
 	}()
 
+	waitCtx := testwait.Context(t)
 	completion := newIndexBatchCompletion(DrainBatch{Metas: metas}, len(metas))
 	indexCh <- streamedIndexWork{meta: metas[0], batch: completion}
 	select {
 	case <-analyzer.entered:
-	case <-time.After(2 * time.Second):
+	case <-waitCtx.Done():
 		t.Fatal("streamed COMPUTE did not enter the writer lane")
 	}
 	for _, im := range metas[1:] {
 		indexCh <- streamedIndexWork{meta: im, batch: completion}
 	}
 	close(indexCh)
-	time.Sleep(25 * time.Millisecond)
+	// Reach a positive barrier before the negative check: the competing INDEX
+	// write is parked in the lane queue, or maxActive already exceeded 1 (which
+	// the assertion below then reports).
+	testwait.Until(t, "INDEX write parked behind the held COMPUTE in the store write lane", func() bool {
+		return len(writeLane.jobs) > 0 || tracker.maxActive.Load() > 1
+	})
 	if got := tracker.maxActive.Load(); got != 1 {
 		t.Fatalf("concurrent store writes while COMPUTE was blocked = %d, want 1", got)
 	}
@@ -365,16 +498,12 @@ func TestStreamingIndex_StoreWriteLaneSerializesDownstreamWrites(t *testing.T) {
 
 	select {
 	case <-indexDone:
-	case <-time.After(2 * time.Second):
+	case <-waitCtx.Done():
 		t.Fatal("indexLoop did not finish")
 	}
-	select {
-	case got := <-downstreamDone:
-		if got.ComputeDone != len(metas) || got.AnnotateDone != len(metas) {
-			t.Fatalf("downstream result = %+v, want all %d sessions processed", got, len(metas))
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("streamed downstream worker did not finish")
+	downstream := testwait.Receive(t, downstreamDone, "the streamed downstream worker to finish")
+	if downstream.ComputeDone != len(metas) || downstream.AnnotateDone != len(metas) {
+		t.Fatalf("downstream result = %+v, want all %d sessions processed", downstream, len(metas))
 	}
 	writeLane.close()
 	if got := tracker.maxActive.Load(); got != 1 {
@@ -479,8 +608,12 @@ func TestStreamedDownstream_PrepareErrorAdvancesBestEffortProgress(t *testing.T)
 }
 
 type blockingParallelIndexer struct {
-	entries   map[SessionID][]schema.SessionEntry
-	release   <-chan struct{}
+	entries map[SessionID][]schema.SessionEntry
+	release <-chan struct{}
+	// entered receives one value per parse that is actively blocked on
+	// release. It is buffered with room for every session, so the signal never
+	// blocks the double.
+	entered   chan SessionID
 	active    atomic.Int64
 	maxActive atomic.Int64
 }
@@ -496,6 +629,7 @@ func (idx *blockingParallelIndexer) index(ctx context.Context, session Discovere
 	active := idx.active.Add(1)
 	defer idx.active.Add(-1)
 	recordMax(&idx.maxActive, active)
+	idx.entered <- session.SessionID
 	select {
 	case <-idx.release:
 	case <-ctx.Done():
@@ -541,6 +675,7 @@ type serialIndexStore struct {
 	MetricsStore
 	mu         sync.Mutex
 	entries    map[SessionID][]schema.SessionEntry
+	states     map[SessionID]*SessionIndexState
 	writeOrder []SessionID
 	wrote      chan SessionID
 	active     atomic.Int64
@@ -563,15 +698,17 @@ type trackedIndexStore struct {
 	tracker *writeOverlapTracker
 }
 
-func (store *trackedIndexStore) IndexSessionEntries(ctx context.Context, sessionID SessionID, entries []schema.SessionEntry) error {
+func (store *trackedIndexStore) IndexSessionEntryBatch(ctx context.Context, writes []SessionEntryWrite) []SessionEntryWriteResult {
 	done := store.tracker.enter()
 	defer done()
+	// The 10 ms delay is simulated write latency inside this double, not a
+	// wait on externally produced state, so it stays.
 	select {
 	case <-time.After(10 * time.Millisecond):
 	case <-ctx.Done():
-		return ctx.Err()
+		return []SessionEntryWriteResult{{SessionID: writes[0].SessionID, Err: ctx.Err()}}
 	}
-	return store.serialIndexStore.IndexSessionEntries(ctx, sessionID, entries)
+	return store.serialIndexStore.IndexSessionEntryBatch(ctx, writes)
 }
 
 type blockingTrackedAnalyzer struct {
@@ -619,6 +756,8 @@ func (*trackedBufferedClassifier) PrepareAnnotations(_ context.Context, sessionI
 func (c *trackedBufferedClassifier) FlushAnnotationBatches(ctx context.Context, batches []SessionAnnotationBatch, _ *IndexProfiler) []SessionAnnotationBatchResult {
 	done := c.tracker.enter()
 	defer done()
+	// The 10 ms delay is simulated write latency inside this double, not a
+	// wait on externally produced state, so it stays.
 	select {
 	case <-time.After(10 * time.Millisecond):
 	case <-ctx.Done():
@@ -641,15 +780,15 @@ type blockingSecondIndexStore struct {
 	release <-chan struct{}
 }
 
-func (store *blockingSecondIndexStore) IndexSessionEntries(ctx context.Context, sessionID SessionID, entries []schema.SessionEntry) error {
-	if sessionID == store.blocked {
+func (store *blockingSecondIndexStore) IndexSessionEntryBatch(ctx context.Context, writes []SessionEntryWrite) []SessionEntryWriteResult {
+	if len(writes) == 1 && writes[0].SessionID == store.blocked {
 		select {
 		case <-store.release:
 		case <-ctx.Done():
-			return ctx.Err()
+			return []SessionEntryWriteResult{{SessionID: writes[0].SessionID, Err: ctx.Err()}}
 		}
 	}
-	return store.serialIndexStore.IndexSessionEntries(ctx, sessionID, entries)
+	return store.serialIndexStore.IndexSessionEntryBatch(ctx, writes)
 }
 
 type recordingStreamAnalyzer struct {
@@ -734,55 +873,163 @@ func (c *recordingStreamBufferedClassifier) FlushAnnotationBatches(_ context.Con
 	return results
 }
 
-func (store *serialIndexStore) IndexSessionEntries(_ context.Context, sessionID SessionID, entries []schema.SessionEntry) error {
-	active := store.active.Add(1)
-	defer store.active.Add(-1)
-	recordMax(&store.maxActive, active)
+func (*serialIndexStore) IndexSessionEntries(context.Context, SessionID, []schema.SessionEntry) error {
+	return fmt.Errorf("streaming fixture requires conditional batch writes")
+}
+
+func (*serialIndexStore) UpdateIndexState(context.Context, SessionID, int, int64) error {
+	return fmt.Errorf("streaming fixture requires producer state in the conditional write")
+}
+func (*serialIndexStore) SupportsIndexFormat(version int) bool { return version == 1 }
+
+func (store *serialIndexStore) ReadIndexState(_ context.Context, sid SessionID) (*SessionIndexState, error) {
 	store.mu.Lock()
-	store.entries[sessionID] = append([]schema.SessionEntry(nil), entries...)
-	store.writeOrder = append(store.writeOrder, sessionID)
-	store.mu.Unlock()
-	if store.wrote != nil {
-		store.wrote <- sessionID
+	defer store.mu.Unlock()
+	return cloneParallelIndexState(store.states[sid]), nil
+}
+
+// Local because importing Store from package ingest creates a cycle. Artifact
+// identity comes only from the real publisher's validated bytes, never a target.
+func (store *serialIndexStore) PrepareArtifactInstall(ctx context.Context, sid SessionID) error {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if state := store.states[sid]; state != nil && state.ArtifactHash != nil {
+		state.IndexedInputHash = nil
 	}
 	return nil
 }
 
-func (*serialIndexStore) UpdateIndexState(context.Context, SessionID, int, int64) error { return nil }
+func (store *serialIndexStore) MirrorArtifacts(ctx context.Context, requests []ArtifactMirrorRequest) []ArtifactMirrorResult {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.states == nil {
+		store.states = make(map[SessionID]*SessionIndexState)
+	}
+	results := make([]ArtifactMirrorResult, len(requests))
+	for i, request := range requests {
+		if request.Artifact != nil {
+			results[i].SessionID = request.Artifact.Metadata.SessionID
+		}
+		if err := ctx.Err(); err != nil {
+			results[i].Err = err
+			continue
+		}
+		if err := request.Artifact.Validate(); err != nil {
+			results[i].Err = err
+			continue
+		}
+		sid := request.Artifact.Metadata.SessionID
+		state := cloneParallelIndexState(store.states[sid])
+		if state == nil {
+			state = &SessionIndexState{SessionID: sid}
+		}
+		state.Harness = request.Artifact.Metadata.ModelHarness
+		hash := request.Artifact.ArtifactHash
+		state.ArtifactHash = &hash
+		store.states[sid] = state
+		results[i].Mirrored = true
+	}
+	return results
+}
+
+func (store *serialIndexStore) IndexSessionEntryBatch(ctx context.Context, writes []SessionEntryWrite) []SessionEntryWriteResult {
+	active := store.active.Add(1)
+	defer store.active.Add(-1)
+	recordMax(&store.maxActive, active)
+	results := make([]SessionEntryWriteResult, len(writes))
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	for i, write := range writes {
+		results[i].SessionID = write.SessionID
+		if err := ctx.Err(); err != nil {
+			results[i].Err = err
+			continue
+		}
+		current := store.states[write.SessionID]
+		if len(writes) != 1 || current == nil || write.ExpectedState == nil || write.ExpectedState.SessionID != write.SessionID || !reflect.DeepEqual(current, write.ExpectedState) {
+			results[i].Err = &StaleIndexWorkError{SessionID: write.SessionID}
+			continue
+		}
+		output, ok := write.Result.(indexformat.V1)
+		if !ok || write.IndexVersion != 1 || write.IndexerVersion < current.IndexerVersion || current.ArtifactHash == nil || write.IndexedInputHash == nil || *write.IndexedInputHash == "" {
+			results[i].Err = fmt.Errorf("streaming fixture received an unproven or incompatible index write")
+			continue
+		}
+		next := cloneParallelIndexState(current)
+		hash, format, at := *write.IndexedInputHash, write.IndexVersion, write.IndexedAtMs
+		next.IndexedInputHash, next.IndexVersion, next.IndexedAt = &hash, &format, &at
+		next.IndexerVersion = write.IndexerVersion
+		next.SessionEntriesHash = nil // This scheduling double does not compute row hashes.
+		store.entries[write.SessionID] = append([]schema.SessionEntry(nil), output.Entries...)
+		store.states[write.SessionID] = next
+		store.writeOrder = append(store.writeOrder, write.SessionID)
+		results[i].EntriesCount, results[i].Written = len(output.Entries), true
+		if store.wrote != nil {
+			store.wrote <- write.SessionID
+		}
+	}
+	return results
+}
 
 type batchIndexStore struct {
-	MetricsStore
-	mu           sync.Mutex
-	entries      map[SessionID][]schema.SessionEntry
+	serialIndexStore
 	batchSizes   []int
 	singleWrites atomic.Int64
 }
 
+func (*batchIndexStore) SupportsIndexFormat(version int) bool { return version == 1 }
+
 func (store *batchIndexStore) IndexSessionEntries(_ context.Context, sessionID SessionID, entries []schema.SessionEntry) error {
 	store.singleWrites.Add(1)
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	store.entries[sessionID] = append([]schema.SessionEntry(nil), entries...)
-	return nil
+	return fmt.Errorf("unexpected non-atomic write for %s", sessionID)
 }
 
-func (store *batchIndexStore) IndexSessionEntryBatch(_ context.Context, writes []SessionEntryWrite) []SessionEntryWriteResult {
+func (store *batchIndexStore) IndexSessionEntryBatch(ctx context.Context, writes []SessionEntryWrite) []SessionEntryWriteResult {
 	store.mu.Lock()
-	defer store.mu.Unlock()
 	store.batchSizes = append(store.batchSizes, len(writes))
-	results := make([]SessionEntryWriteResult, len(writes))
-	for i, write := range writes {
-		store.entries[write.SessionID] = append([]schema.SessionEntry(nil), write.Entries...)
-		results[i] = SessionEntryWriteResult{
-			SessionID: write.SessionID,
-			Written:   true,
-			Stats: SessionEntryWriteStats{
+	store.mu.Unlock()
+	results := store.serialIndexStore.IndexSessionEntryBatch(ctx, writes)
+	for i := range results {
+		if results[i].Written {
+			// Fixed profile observations test counter propagation, not proof.
+			results[i].Stats = SessionEntryWriteStats{
 				HashMatches:              1,
 				AnnotationTargetsCarried: 2,
-			},
+			}
 		}
 	}
 	return results
+}
+
+func cloneParallelIndexState(state *SessionIndexState) *SessionIndexState {
+	if state == nil {
+		return nil
+	}
+	copy := *state
+	if state.ArtifactHash != nil {
+		value := *state.ArtifactHash
+		copy.ArtifactHash = &value
+	}
+	if state.IndexedInputHash != nil {
+		value := *state.IndexedInputHash
+		copy.IndexedInputHash = &value
+	}
+	if state.SessionEntriesHash != nil {
+		value := *state.SessionEntriesHash
+		copy.SessionEntriesHash = &value
+	}
+	if state.IndexVersion != nil {
+		value := *state.IndexVersion
+		copy.IndexVersion = &value
+	}
+	if state.IndexedAt != nil {
+		value := *state.IndexedAt
+		copy.IndexedAt = &value
+	}
+	return &copy
 }
 
 func recordMax(max *atomic.Int64, value int64) {
@@ -792,30 +1039,6 @@ func recordMax(max *atomic.Int64, value int64) {
 			return
 		}
 	}
-}
-
-func waitForActiveParses(t *testing.T, indexer *blockingParallelIndexer, want int64) {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if indexer.maxActive.Load() >= want {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatalf("max active parses = %d, want %d", indexer.maxActive.Load(), want)
-}
-
-func waitForIndexProgress(t *testing.T, progress *ProgressState, want int) {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if progress.Snapshot()[StageIndex].Done >= want {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatalf("INDEX progress done = %d, want at least %d", progress.Snapshot()[StageIndex].Done, want)
 }
 
 func buildIndexParallelMetas(t *testing.T, fixture indexParallelFixture) ([]indexedMeta, map[SessionID][]schema.SessionEntry) {
@@ -843,10 +1066,54 @@ func buildIndexParallelMetas(t *testing.T, fixture indexParallelFixture) ([]inde
 	return metas, entries
 }
 
+// Prepare actual owned files and a validated artifact-only mirror. Parser input
+// proof is deliberately absent until the production capture/write path runs.
+func prepareIndexParallelInputs(t testing.TB, pipeline *Pipeline, metas []indexedMeta) {
+	t.Helper()
+	pipeline.fs = &OSFileSystem{}
+	pipeline.config.OutputDir = ResolvedPath(t.TempDir())
+	mirror := pipeline.metricsStore.(ArtifactMirrorStore)
+	for i := range metas {
+		im := &metas[i]
+		directory := SessionDir(string(pipeline.config.OutputDir), "index-parallel", string(im.session.SessionID), "")
+		im.outputTranscriptPath = filepath.Join(directory, string(im.session.SessionID)+"--transcript.jsonl")
+		metadataPath := SessionMetadataPath(string(pipeline.config.OutputDir), "index-parallel", string(im.session.SessionID), "")
+		metadata, err := json.Marshal(indexWorkerResult(*im).meta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		artifact, err := NewManagedArtifact(metadata, im.transcriptData)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Install the saved pair by writing its files, then record the row with
+		// the mirror, exactly as the write path does: transcript then metadata.
+		if err := pipeline.fs.MkdirAll(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := pipeline.fs.WriteFile(im.outputTranscriptPath, im.transcriptData, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := pipeline.fs.WriteFile(metadataPath, metadata, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		results := mirror.MirrorArtifacts(t.Context(), []ArtifactMirrorRequest{{Artifact: artifact}})
+		if len(results) != 1 || results[0].Err != nil || !results[0].Mirrored {
+			t.Fatalf("fixture mirror did not record the saved pair: %+v", results)
+		}
+		state, err := pipeline.metricsStore.(SessionIndexStateReader).ReadIndexState(t.Context(), im.session.SessionID)
+		if err != nil || state == nil || state.ArtifactHash == nil || *state.ArtifactHash != artifact.ArtifactHash || state.IndexedInputHash != nil || state.IndexerVersion != 0 {
+			t.Fatalf("fixture publication did not establish artifact-only state: %+v %v", state, err)
+		}
+	}
+}
+
 func indexWorkerResult(im indexedMeta) workerResult {
 	meta := NewUnifiedMetadata()
 	meta.SessionID = im.session.SessionID
 	meta.ModelHarness = im.session.Harness
+	meta.HostSlug = "index-parallel"
+	meta.ContentHash = schema.ComputeTranscriptHash(im.transcriptData)
 	meta.Source = SourceInfo{FilePath: im.session.SourcePath.String(), Format: im.session.SourceFormat}
 	return workerResult{
 		result: SessionResult{
@@ -854,7 +1121,7 @@ func indexWorkerResult(im indexedMeta) workerResult {
 			Harness:    im.session.Harness,
 			ParentUUID: im.session.ParentUUID,
 			Status:     DiffNew,
-			OutputPath: "/stored/" + string(im.session.SessionID),
+			OutputPath: filepath.Dir(im.outputTranscriptPath),
 		},
 		meta:                 &meta,
 		outputTranscriptPath: im.outputTranscriptPath,
@@ -918,7 +1185,8 @@ func BenchmarkIndexLoopParallelParse(b *testing.B) {
 	}
 	for _, workers := range []int{1, max(2, runtime.NumCPU())} {
 		b.Run(fmt.Sprintf("workers-%d", workers), func(b *testing.B) {
-			pipeline := &Pipeline{config: PipelineConfig{Parallelism: workers}, indexers: map[Harness]TranscriptIndexer{HarnessClaudeCode: &cpuIndexBenchmarkIndexer{entries: entries}}, metricsStore: &benchmarkIndexStore{}}
+			pipeline := &Pipeline{config: PipelineConfig{Parallelism: workers, Force: true}, indexers: map[Harness]TranscriptIndexer{HarnessClaudeCode: &cpuIndexBenchmarkIndexer{entries: entries}}, metricsStore: &serialIndexStore{entries: make(map[SessionID][]schema.SessionEntry)}}
+			prepareIndexParallelInputs(b, pipeline, metas)
 			b.ResetTimer()
 			for range b.N {
 				indexCh := make(chan streamedIndexWork, len(metas))
@@ -951,14 +1219,4 @@ func (idx *cpuIndexBenchmarkIndexer) IndexTranscriptBytes(ctx context.Context, s
 		return nil, fmt.Errorf("unreachable")
 	}
 	return idx.entries[session.SessionID], nil
-}
-
-type benchmarkIndexStore struct{ MetricsStore }
-
-func (*benchmarkIndexStore) IndexSessionEntries(context.Context, SessionID, []schema.SessionEntry) error {
-	return nil
-}
-
-func (*benchmarkIndexStore) UpdateIndexState(context.Context, SessionID, int, int64) error {
-	return nil
 }

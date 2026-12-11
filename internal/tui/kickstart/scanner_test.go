@@ -3,9 +3,9 @@ package kickstart_test
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -31,13 +31,15 @@ type listingsDoc struct {
 	Listings             []ftue.SessionListing `yaml:"listings"`
 }
 
-//go:embed testdata/listings.yaml
-var listingsData []byte
+func listingsData(t *testing.T) []byte {
+	t.Helper()
+	return readMovedDiscoveryFixture(t, "listings.yaml")
+}
 
 func loadListings(t *testing.T) listingsDoc {
 	t.Helper()
 	var doc listingsDoc
-	if err := decodeStrictFixture(listingsData, &doc); err != nil {
+	if err := decodeStrictFixture(listingsData(t), &doc); err != nil {
 		t.Fatalf("decode listings fixture: %v", err)
 	}
 	if doc.ExpectedListingCount != len(doc.Listings) || len(doc.Listings) == 0 {
@@ -47,8 +49,10 @@ func loadListings(t *testing.T) listingsDoc {
 }
 
 func TestListingsFixtureRejectsUnknownCloneIdentityKey(t *testing.T) {
-	malformed := bytes.Replace(listingsData, []byte("workingDir:"), []byte("workingDirectoryTypo:"), 1)
-	if bytes.Equal(malformed, listingsData) {
+	t.Parallel()
+	raw := listingsData(t)
+	malformed := bytes.Replace(raw, []byte("workingDir:"), []byte("workingDirectoryTypo:"), 1)
+	if bytes.Equal(malformed, raw) {
 		t.Fatal("listings fixture has no workingDir key to mutate")
 	}
 	var document listingsDoc
@@ -162,8 +166,11 @@ func TestScannerTreeSource_MetaRoundTripsToProjectSelection(t *testing.T) {
 		t.Fatalf("project git remote = %q, want %q (from node meta)",
 			hc.Projects[0].GitRemote, project.Meta[settings.MetaRemote])
 	}
-	if hc.Projects[0].Branches != nil {
-		t.Fatalf("a wholly-checked project must carry nil Branches (all branches), got %v", hc.Projects[0].Branches)
+	// Choosing every branch of a project saves each of them; a branch that
+	// appears later is admitted by the new-branch setting, not by a rule with no
+	// branch list.
+	if want := []string{"feature/x", "main"}; !reflect.DeepEqual(hc.Projects[0].Branches, want) {
+		t.Fatalf("a wholly-checked project must carry every branch it shows, got %v, want %v", hc.Projects[0].Branches, want)
 	}
 }
 
@@ -230,83 +237,6 @@ func TestScannerTreeSource_UsesPhysicalCloneIdentityAndCompleteMultiplicity(t *t
 	}
 }
 
-func TestScannerTreeSource_NonGitLabelsUseOnlyShortPathContext(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	cloneA := filepath.Join(root, "team-a", "app")
-	cloneB := filepath.Join(root, "team-b", "app")
-	for _, directory := range []string{cloneA, cloneB} {
-		if err := os.MkdirAll(directory, 0o755); err != nil {
-			t.Fatalf("create clone directory %q: %v", directory, err)
-		}
-	}
-	listings := []ftue.SessionListing{
-		{Harness: "claude-code", ProjectName: "app", Branch: "main", SessionID: "app-a", WorkingDir: cloneA},
-		{Harness: "claude-code", ProjectName: "app", Branch: "main", SessionID: "app-b", WorkingDir: cloneB},
-	}
-	roots, err := kickstart.NewScannerTreeSource(listings).Load(context.Background())
-	if err != nil {
-		t.Fatalf("scanner load: %v", err)
-	}
-	if len(roots) != 2 {
-		t.Fatalf("non-Git duplicate-name roots = %d, want 2", len(roots))
-	}
-	labels := map[string]bool{}
-	for _, project := range roots {
-		labels[project.Label] = true
-		if strings.Contains(project.Label, root) {
-			t.Fatalf("non-Git label leaked full physical path %q: %q", root, project.Label)
-		}
-		session := project.Children[0].Children[0]
-		if session.Meta[settings.MetaRemoteMultiplicity] != settings.MetaMultiplicityUnique {
-			t.Errorf("empty remote multiplicity = %q, want inert explicit unique", session.Meta[settings.MetaRemoteMultiplicity])
-		}
-		if session.Meta[settings.MetaNameMultiplicity] != settings.MetaMultiplicityAmbiguous {
-			t.Errorf("duplicate project name multiplicity = %q, want ambiguous", session.Meta[settings.MetaNameMultiplicity])
-		}
-	}
-	for _, label := range []string{"app (team-a/app)", "app (team-b/app)"} {
-		if !labels[label] {
-			t.Errorf("missing short-path label %q; got %v", label, labels)
-		}
-	}
-}
-
-func TestScannerTreeSource_NonGitLabelsExtendSuffixToStayDistinct(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	cloneA := filepath.Join(root, "team-a", "shared", "app")
-	cloneB := filepath.Join(root, "team-b", "shared", "app")
-	for _, directory := range []string{cloneA, cloneB} {
-		if err := os.MkdirAll(directory, 0o755); err != nil {
-			t.Fatalf("create clone directory %q: %v", directory, err)
-		}
-	}
-	listings := []ftue.SessionListing{
-		{Harness: "claude-code", ProjectName: "app", Branch: "main", SessionID: "deep-app-a", WorkingDir: cloneA},
-		{Harness: "claude-code", ProjectName: "app", Branch: "main", SessionID: "deep-app-b", WorkingDir: cloneB},
-	}
-	roots, err := kickstart.NewScannerTreeSource(listings).Load(context.Background())
-	if err != nil {
-		t.Fatalf("scanner load: %v", err)
-	}
-	if len(roots) != 2 {
-		t.Fatalf("non-Git duplicate-tail roots = %d, want 2", len(roots))
-	}
-	labels := map[string]bool{}
-	for _, project := range roots {
-		labels[project.Label] = true
-		if strings.Contains(project.Label, root) {
-			t.Fatalf("non-Git label leaked full physical path %q: %q", root, project.Label)
-		}
-	}
-	for _, label := range []string{"app (team-a/shared/app)", "app (team-b/shared/app)"} {
-		if !labels[label] {
-			t.Errorf("missing distinct short-path label %q; got %v", label, labels)
-		}
-	}
-}
-
 func TestScannerTreeSource_RepositoryRootAndBranchSpanHarnesses(t *testing.T) {
 	t.Parallel()
 	if got := (kickstart.ProjectIdentity{ClonePath: ingest.ClonePath("/fixtures/tool")}).String(); got != "" {
@@ -336,7 +266,8 @@ func TestScannerTreeSource_RepositoryRootAndBranchSpanHarnesses(t *testing.T) {
 	if project.Meta[settings.MetaProjectHarness] != "" {
 		t.Fatalf("cross-harness project root carries one misleading harness %q", project.Meta[settings.MetaProjectHarness])
 	}
-	if len(project.Children) != 1 || project.Children[0].Meta[settings.MetaBranch] != "main" {
+	const fixtureBranch = "main"
+	if len(project.Children) != 1 || project.Children[0].Meta[settings.MetaBranch] != fixtureBranch {
 		t.Fatalf("same branch across harnesses was not coalesced: %#v", project.Children)
 	}
 	sessions := project.Children[0].Children
@@ -416,6 +347,7 @@ func (r *recordingPathResolver) Resolve(dir string) (ingest.ClonePath, error) {
 }
 
 func TestScannerTreeSource_ResolvesEveryNonEmptyWorkingDirectory(t *testing.T) {
+	t.Parallel()
 	resolver := &recordingPathResolver{}
 	listings := []ftue.SessionListing{
 		{Harness: "claude-code", ProjectName: "tool", WorkingDir: "/fixtures/a/tool", SessionID: "a"},

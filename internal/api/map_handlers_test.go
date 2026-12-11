@@ -14,11 +14,11 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/api"
 	"github.com/peasant-labs/peasant/internal/codemap"
-	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/sessionorigin"
 	"github.com/peasant-labs/peasant/internal/sessionvisibility"
+	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
-	"gopkg.in/yaml.v3"
 )
 
 //go:embed testdata/project_resolution.yaml
@@ -48,14 +48,8 @@ type mapErrorResponseFixture struct {
 
 func decodeMapErrorResponses(source []byte) (mapErrorResponseFixture, error) {
 	var fixture mapErrorResponseFixture
-	decoder := yaml.NewDecoder(bytes.NewReader(source))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&fixture); err != nil {
+	if err := testutil.DecodeFixtureYAML(source, &fixture); err != nil {
 		return fixture, fmt.Errorf("decode map error response fixture: %w", err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		return fixture, fmt.Errorf("map error response fixture must contain exactly one YAML document: %v", err)
 	}
 	if fixture.ExpectedCaseCount != 13 || len(fixture.RequiredNames) != fixture.ExpectedCaseCount || len(fixture.Cases) != fixture.ExpectedCaseCount {
 		return fixture, fmt.Errorf("map error response fixture count mismatch: declared=%d names=%d cases=%d, want 13", fixture.ExpectedCaseCount, len(fixture.RequiredNames), len(fixture.Cases))
@@ -100,7 +94,7 @@ var mapHandlerProjectHash = schema.ProjectHash("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 var mapHandlerHiddenHash = schema.ProjectHash("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
 
 var requiredProjectSummariesErrorCaseNames = map[string]struct{}{
-	"persisted selection failure is typed":     {},
+	"discovery metadata failure stays untyped": {},
 	"unrelated provider failure stays untyped": {},
 }
 
@@ -115,17 +109,8 @@ type projectSummariesErrorFixture struct {
 
 func decodeProjectSummariesErrorFixture(source []byte) (projectSummariesErrorFixture, error) {
 	var fixture projectSummariesErrorFixture
-	decoder := yaml.NewDecoder(bytes.NewReader(source))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&fixture); err != nil {
+	if err := testutil.DecodeFixtureYAML(source, &fixture); err != nil {
 		return fixture, fmt.Errorf("decode project summaries error fixture: %w", err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		if err == nil {
-			return fixture, fmt.Errorf("project summaries error fixture contains more than one YAML document")
-		}
-		return fixture, fmt.Errorf("decode trailing project summaries error fixture content: %w", err)
 	}
 	if fixture.ExpectedCaseCount != projectSummariesErrorCaseCount {
 		return fixture, fmt.Errorf("project summaries error fixture expectedCaseCount = %d, want independently defined %d", fixture.ExpectedCaseCount, projectSummariesErrorCaseCount)
@@ -145,7 +130,7 @@ func decodeProjectSummariesErrorFixture(source []byte) (projectSummariesErrorFix
 		if testCase.WantCode == nil {
 			return fixture, fmt.Errorf("project summaries error fixture cases[%d] %q is missing required wantCode", index, testCase.Name)
 		}
-		if testCase.ErrorKind != "selection" && testCase.ErrorKind != "generic" {
+		if testCase.ErrorKind != "discovery" && testCase.ErrorKind != "generic" {
 			return fixture, fmt.Errorf("project summaries error fixture cases[%d] %q has unsupported errorKind %q", index, testCase.Name, testCase.ErrorKind)
 		}
 	}
@@ -186,14 +171,8 @@ var requiredProjectResolutionNames = map[string]struct{}{
 
 func decodeProjectResolutionFixture(source []byte) (projectResolutionFixture, error) {
 	var fixture projectResolutionFixture
-	decoder := yaml.NewDecoder(bytes.NewReader(source))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&fixture); err != nil {
+	if err := testutil.DecodeFixtureYAML(source, &fixture); err != nil {
 		return fixture, fmt.Errorf("decode project resolution fixture: %w", err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		return fixture, fmt.Errorf("project resolution fixture must contain exactly one YAML document: %v", err)
 	}
 	if fixture.ExpectedCaseCount != len(requiredProjectResolutionNames) || len(fixture.RequiredNames) != fixture.ExpectedCaseCount || len(fixture.Cases) != fixture.ExpectedCaseCount {
 		return fixture, fmt.Errorf("project resolution fixture cardinality mismatch")
@@ -785,9 +764,13 @@ func TestMapErrorResponses_AreStableActionableAndSanitized(t *testing.T) {
 		t.Fatal("semantic row deletion unexpectedly validated")
 	}
 
-	_, selectionErr := sessionvisibility.New(config.SelectionConfig{Mode: "not-a-selection-mode"})
-	if selectionErr == nil {
-		t.Fatal("invalid selection config unexpectedly succeeded")
+	// A discovery metadata error (an unusable stored origin) is a real
+	// sessionvisibility.Error. It must be reported as a provider failure, never
+	// rewritten as a saved-selection problem now that browsing ignores the
+	// selector.
+	_, discoveryErr := sessionvisibility.Browsing().VisibleForDiscovery(sessionvisibility.Candidate{SessionID: "session-metadata", Origin: sessionorigin.Origin("teammate")})
+	if discoveryErr == nil || !sessionvisibility.IsError(discoveryErr) {
+		t.Fatalf("test setup: expected an unusable origin to produce a sessionvisibility.Error, got %v", discoveryErr)
 	}
 	for _, testCase := range fixture.Cases {
 		t.Run(testCase.Name, func(t *testing.T) {
@@ -797,8 +780,8 @@ func TestMapErrorResponses_AreStableActionableAndSanitized(t *testing.T) {
 			wrapped := func(cause error) error { return fmt.Errorf("store-secret: %w", cause) }
 			stub := &mapStubProvider{}
 			switch testCase.ErrorKind {
-			case "selection":
-				stub.graphErr = selectionErr
+			case "discovery":
+				stub.graphErr = discoveryErr
 			case "project":
 				stub.graphErr = wrapped(codemap.ErrProjectNotFound)
 			case "ambiguous":
@@ -813,8 +796,8 @@ func TestMapErrorResponses_AreStableActionableAndSanitized(t *testing.T) {
 				stub.changeErr = wrapped(codemap.ErrRepoNotFound)
 			case "provider":
 				stub.graphErr = fmt.Errorf("secret-database-password")
-			case "search-selection":
-				stub.searchErr = selectionErr
+			case "search-discovery":
+				stub.searchErr = discoveryErr
 			case "search-provider":
 				stub.searchErr = fmt.Errorf("secret-search-provider")
 			default:
@@ -865,16 +848,16 @@ func TestMapErrorResponses_AreStableActionableAndSanitized(t *testing.T) {
 }
 
 func TestProjectSummariesHandler_PreservesDiscoveryErrorClass(t *testing.T) {
-	_, selectionErr := sessionvisibility.New(config.SelectionConfig{Mode: "not-a-selection-mode"})
-	if selectionErr == nil {
-		t.Fatal("invalid selection config unexpectedly succeeded")
+	_, discoveryErr := sessionvisibility.Browsing().VisibleForDiscovery(sessionvisibility.Candidate{SessionID: "session-metadata", Origin: sessionorigin.Origin("teammate")})
+	if discoveryErr == nil || !sessionvisibility.IsError(discoveryErr) {
+		t.Fatalf("test setup: expected an unusable origin to produce a sessionvisibility.Error, got %v", discoveryErr)
 	}
 
 	for _, testCase := range loadProjectSummariesErrorFixture(t).Cases {
 		t.Run(testCase.Name, func(t *testing.T) {
 			providerErr := fmt.Errorf("database unavailable")
-			if testCase.ErrorKind == "selection" {
-				providerErr = selectionErr
+			if testCase.ErrorKind == "discovery" {
+				providerErr = discoveryErr
 			}
 			stub := &mapStubProvider{summariesErr: providerErr}
 			base := startMapTestServer(t, stub)
@@ -900,17 +883,17 @@ func TestProjectSummariesHandler_PreservesDiscoveryErrorClass(t *testing.T) {
 }
 
 func TestProjectSummariesErrorFixtureRejectsSchemaAndCoverageDrift(t *testing.T) {
-	unknownField := bytes.Replace(projectSummariesErrorFixtureYAML, []byte("errorKind: selection"), []byte("errorKind: selection\n    unexpected: true"), 1)
+	unknownField := bytes.Replace(projectSummariesErrorFixtureYAML, []byte("errorKind: discovery"), []byte("errorKind: discovery\n    unexpected: true"), 1)
 	if _, err := decodeProjectSummariesErrorFixture(unknownField); err == nil {
 		t.Fatal("fixture loader accepted an unknown case field")
 	}
 
-	missingRequiredField := bytes.Replace(projectSummariesErrorFixtureYAML, []byte("    wantCode: selection_visibility\n"), nil, 1)
+	missingRequiredField := bytes.Replace(projectSummariesErrorFixtureYAML, []byte("    wantCode: \"\"\n"), nil, 1)
 	if _, err := decodeProjectSummariesErrorFixture(missingRequiredField); err == nil {
 		t.Fatal("fixture loader accepted a case missing wantCode")
 	}
 
-	renamedSemanticCase := bytes.Replace(projectSummariesErrorFixtureYAML, []byte("persisted selection failure is typed"), []byte("renamed selection behavior"), 1)
+	renamedSemanticCase := bytes.Replace(projectSummariesErrorFixtureYAML, []byte("discovery metadata failure stays untyped"), []byte("renamed discovery behavior"), 1)
 	if _, err := decodeProjectSummariesErrorFixture(renamedSemanticCase); err == nil {
 		t.Fatal("fixture loader accepted a renamed required semantic case")
 	}
@@ -1005,7 +988,7 @@ func TestSearchHandler_HappyPath(t *testing.T) {
 // the object fields themselves.
 //
 // Real failure signal: an UNregistered route does NOT 404 here. It falls through to
-// the catch-all `/` handler, which returns 200 + the "Frontend not built yet" HTML
+// the catch-all `/` handler, which returns 200 + the "not bundled in this build" HTML
 // placeholder. So a missing/mis-wired registration surfaces as a text/html
 // Content-Type (and a failed JSON unmarshal), NOT as a non-200 status. The
 // Content-Type assertion is therefore the load-bearing wiring check, and it is fatal

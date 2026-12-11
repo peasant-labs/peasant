@@ -7,12 +7,13 @@ import (
 	_ "embed"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/onboarding"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/peasant/internal/tui/ftue"
-	"github.com/peasant-labs/peasant/internal/tui/kickstart"
 	"gopkg.in/yaml.v3"
 )
 
@@ -24,15 +25,29 @@ const (
 	sheetSelection   sheetName = "selection"
 	sheetPush        sheetName = "push"
 	sheetIngest      sheetName = "ingest-progress"
+	sheetCompletion  sheetName = "ingest-completion"
+	sheetDiscovery   sheetName = "discovery-progress"
+	// sheetPullProgress is the bulk collective-pull progress bar: the
+	// running bar, the canceling acknowledgment, and the canceled final,
+	// in both themes at both terminal sizes.
+	sheetPullProgress sheetName = "pull-progress"
+	// sheetUpgradeProgress is the explicit store upgrade's terminal progress:
+	// the plan, running steps, and their terminal outcomes in both themes at
+	// both terminal sizes.
+	sheetUpgradeProgress sheetName = "upgrade-progress"
 )
 
 type sheetKind string
 
 const (
-	sheetKindGuided    sheetKind = "guided"
-	sheetKindSelection sheetKind = "selection"
-	sheetKindPush      sheetKind = "push"
-	sheetKindIngest    sheetKind = "ingest-progress"
+	sheetKindGuided          sheetKind = "guided"
+	sheetKindSelection       sheetKind = "selection"
+	sheetKindPush            sheetKind = "push"
+	sheetKindIngest          sheetKind = "ingest-progress"
+	sheetKindCompletion      sheetKind = "ingest-completion"
+	sheetKindDiscovery       sheetKind = "discovery-progress"
+	sheetKindPullProgress    sheetKind = "pull-progress"
+	sheetKindUpgradeProgress sheetKind = "upgrade-progress"
 )
 
 type captureTheme string
@@ -53,26 +68,70 @@ const (
 	ingestProgressStateHarvestInline    ingestProgressState = "harvest-inline"
 	ingestProgressStateHarvestCanceling ingestProgressState = "harvest-canceling"
 	ingestProgressStateHarvestCanceled  ingestProgressState = "harvest-canceled"
+	ingestProgressStateCandidates       ingestProgressState = "candidates"
+	ingestProgressStateUnknownTotal     ingestProgressState = "unknown-total"
 )
 
 func (s ingestProgressState) valid() bool {
-	return s == ingestProgressStateRunning || s == ingestProgressStateHarvestInline || s == ingestProgressStateHarvestCanceling || s == ingestProgressStateHarvestCanceled
+	switch s {
+	case ingestProgressStateRunning, ingestProgressStateHarvestInline, ingestProgressStateHarvestCanceling,
+		ingestProgressStateHarvestCanceled, ingestProgressStateCandidates, ingestProgressStateUnknownTotal:
+		return true
+	default:
+		return false
+	}
 }
 
-type guidedSection string
+type discoveryProgressState string
 
 const (
-	guidedSectionAutoIngest  guidedSection = kickstart.SectionAutoIngest
-	guidedSectionPublication guidedSection = kickstart.SectionPublication
-	guidedSectionPrivacy     guidedSection = kickstart.SectionPrivacy
-	guidedSectionLicense     guidedSection = kickstart.SectionLicense
-	guidedSectionDestination guidedSection = kickstart.SectionDestination
-	guidedSectionRetention   guidedSection = kickstart.SectionRetention
+	discoveryProgressMidRun    discoveryProgressState = "mid-run"
+	discoveryProgressComplete  discoveryProgressState = "complete"
+	discoveryProgressPhaseOnly discoveryProgressState = "phase-only"
 )
 
-func (s guidedSection) valid() bool {
+func (s discoveryProgressState) valid() bool {
+	return s == discoveryProgressMidRun || s == discoveryProgressComplete || s == discoveryProgressPhaseOnly
+}
+
+type discoveryProgressStateFixture struct {
+	Key   discoveryProgressState `yaml:"key"`
+	Phase string                 `yaml:"phase"`
+	Done  int                    `yaml:"done"`
+	Total int                    `yaml:"total"`
+	// RequiredRereads is the re-read count the spinner shows; nil for a state
+	// whose adapter reports none.
+	RequiredRereads *int     `yaml:"requiredRereads"`
+	WantContains    []string `yaml:"wantContains"`
+	WantAbsent      []string `yaml:"wantAbsent"`
+}
+
+type discoveryProgressCaptureFixture struct {
+	Name   string                 `yaml:"name"`
+	State  discoveryProgressState `yaml:"state"`
+	Theme  captureTheme           `yaml:"theme"`
+	Width  int                    `yaml:"width"`
+	Height int                    `yaml:"height"`
+}
+
+type guidedSection = onboarding.FlowKey
+
+const (
+	guidedSectionAutoIngest  = onboarding.FlowAutoIngest
+	guidedSectionPublication = onboarding.FlowPublication
+	guidedSectionAutoPublish = onboarding.FlowAutoPublish
+	guidedSectionPrivacy     = onboarding.FlowPrivacy
+	guidedSectionLicense     = onboarding.FlowLicense
+	guidedSectionDestination = onboarding.FlowDestination
+	guidedSectionRetention   = onboarding.FlowRetention
+)
+
+func validGuidedSection(s guidedSection) bool {
+	if _, err := onboarding.NewFlowKey(s.String()); err != nil {
+		return false
+	}
 	switch s {
-	case guidedSectionAutoIngest, guidedSectionPublication, guidedSectionPrivacy,
+	case guidedSectionAutoIngest, guidedSectionPublication, guidedSectionAutoPublish, guidedSectionPrivacy,
 		guidedSectionLicense, guidedSectionDestination, guidedSectionRetention:
 		return true
 	default:
@@ -100,13 +159,23 @@ const (
 	// hidden, its user-origin control visible, and a visible parent's child
 	// badge reading correctly.
 	selectionStateOriginHidden selectionState = "origin-hidden"
+	// selectionStateRemoteLess is the mounted selection tree over a plain
+	// non-Git project directory whose discovery has no project name, no remote,
+	// and no recorded branch. The project row renders its resolved path suffix,
+	// and the branchless group is the project's only branch group, so its
+	// sessions render directly under the project row with no branch level. The
+	// state applies the project toggle and expands the row, so the capture
+	// proves the flattened tree and that the project can be selected without
+	// any placeholder appearing.
+	selectionStateRemoteLess selectionState = "remote-less-project"
 )
 
 func (s selectionState) valid() bool {
 	switch s {
 	case selectionStateDefault, selectionStateSearch, selectionStateProjectPreview,
 		selectionStateBranchPreview, selectionStateSessionPreview, selectionStateSourcePreview,
-		selectionStateBudgetPreview, selectionStateOriginHidden, selectionStatePiPreview, selectionStateDiscoveryNotes:
+		selectionStateBudgetPreview, selectionStateOriginHidden, selectionStatePiPreview, selectionStateDiscoveryNotes,
+		selectionStateRemoteLess:
 		return true
 	default:
 		return false
@@ -116,14 +185,22 @@ func (s selectionState) valid() bool {
 func (s selectionState) requiresBothThemes() bool {
 	return s == selectionStateProjectPreview || s == selectionStateBranchPreview ||
 		s == selectionStateSessionPreview || s == selectionStateSourcePreview ||
-		s == selectionStateBudgetPreview || s == selectionStateOriginHidden || s == selectionStatePiPreview || s == selectionStateDiscoveryNotes
+		s == selectionStateBudgetPreview || s == selectionStateOriginHidden || s == selectionStatePiPreview || s == selectionStateDiscoveryNotes ||
+		s == selectionStateRemoteLess
 }
+
+// selectionRemoteLessPathSuffix is the rendered project label of the
+// remote-less fixture directory: the shortest distinct resolved path suffix.
+// The capture drives the cursor onto the row with it and then asserts the
+// checked row text, so a placeholder or an absolute physical path fails the
+// capture instead of passing as an unrelated row.
+const selectionRemoteLessPathSuffix = "projects/notes"
 
 // pushState is the closed set of push-wizard screens the harness captures: the
 // consent prompt that opens the wizard, the selection tree over a project row,
 // the same tree over a session row (where the pane draws that session's
 // transcript as the push will publish it), the page that states what leaves the
-// machine, and the receipt.
+// machine, the receipt, and the keyboard help card.
 type pushState string
 
 const (
@@ -135,11 +212,15 @@ const (
 	pushStateConsent        pushState = "consent"
 	pushStateReceipt        pushState = "receipt"
 	pushStateNeedsIngest    pushState = "needs-ingest"
+	// pushStateHelp is the keyboard help card opened with ? from the selection
+	// page. It replaces the whole screen and sits on the overlay fill.
+	pushStateHelp pushState = "help"
 )
 
 func (s pushState) valid() bool {
 	switch s {
-	case pushStateStart, pushStateSelection, pushStateSessionPreview, pushStateConsent, pushStateReceipt, pushStateNeedsIngest:
+	case pushStateStart, pushStateSelection, pushStateSessionPreview, pushStateConsent, pushStateReceipt, pushStateNeedsIngest,
+		pushStateHelp:
 		return true
 	default:
 		return false
@@ -173,6 +254,15 @@ type pushStateFixture struct {
 type ingestProgressStateFixture struct {
 	Key          ingestProgressState `yaml:"key"`
 	WantContains []string            `yaml:"wantContains"`
+	WantAbsent   []string            `yaml:"wantAbsent"`
+	Candidates   *int                `yaml:"candidates"`
+	BytesTotal   int64               `yaml:"bytesTotal"`
+	BytesDone    int64               `yaml:"bytesDone"`
+	Lane         *struct {
+		Queued    int   `yaml:"queued"`
+		BusyMs    int64 `yaml:"busyMs"`
+		ElapsedMs int64 `yaml:"elapsedMs"`
+	} `yaml:"lane"`
 }
 
 type ingestProgressCaptureFixture struct {
@@ -183,7 +273,107 @@ type ingestProgressCaptureFixture struct {
 	Height int                 `yaml:"height"`
 }
 
+// pullProgressState is the closed set of bulk collective-pull progress
+// screens the harness captures: the steady running bar, the interrupt
+// acknowledgment while the current transcript unwinds, and the retained
+// canceled final state.
+type pullProgressState string
+
+const (
+	pullProgressStateRunning   pullProgressState = "running"
+	pullProgressStateCanceling pullProgressState = "canceling"
+	pullProgressStateCanceled  pullProgressState = "canceled"
+)
+
+func (s pullProgressState) valid() bool {
+	switch s {
+	case pullProgressStateRunning, pullProgressStateCanceling, pullProgressStateCanceled:
+		return true
+	default:
+		return false
+	}
+}
+
+// requiresBothThemes reports whether a pull-progress state is reviewed in
+// both palettes. Every bulk-pull state is user-visible, so all of them are.
+func (s pullProgressState) requiresBothThemes() bool {
+	return s == pullProgressStateRunning || s == pullProgressStateCanceling || s == pullProgressStateCanceled
+}
+
+// pullProgressStateFixture names what one captured bulk-pull screen must
+// show. WantAbsent is optional; the canceling and canceled states use it to
+// prove the footer actually switched instead of merely containing the new
+// copy beside the stale hint.
+type pullProgressStateFixture struct {
+	Key          pullProgressState `yaml:"key"`
+	WantContains []string          `yaml:"wantContains"`
+	WantAbsent   []string          `yaml:"wantAbsent"`
+}
+
+type pullProgressCaptureFixture struct {
+	Name   string            `yaml:"name"`
+	State  pullProgressState `yaml:"state"`
+	Theme  captureTheme      `yaml:"theme"`
+	Width  int               `yaml:"width"`
+	Height int               `yaml:"height"`
+}
+
 // pushCaptureFixture is one push screen at one palette and one region.
+// upgradeProgressState is the closed set of explicit-upgrade progress screens
+// the harness captures: the untouched plan, the long-step plan, a running
+// uncounted step, a running counted step, and the reachable terminal outcomes.
+type upgradeProgressState string
+
+const (
+	upgradeProgressStatePlanQuick     upgradeProgressState = "plan-quick-only"
+	upgradeProgressStatePlanLong      upgradeProgressState = "plan-with-long-step-before-start"
+	upgradeProgressStateRunningPlain  upgradeProgressState = "running-uncounted-step"
+	upgradeProgressStateRunningCount  upgradeProgressState = "running-counted-step"
+	upgradeProgressStateDone          upgradeProgressState = "done"
+	upgradeProgressStateStopped       upgradeProgressState = "stopped-by-user"
+	upgradeProgressStateRefused       upgradeProgressState = "refused-low-disk"
+	upgradeProgressStateFailed        upgradeProgressState = "failed-step"
+	upgradeProgressStateFailedEarly   upgradeProgressState = "failed-before-start"
+	upgradeProgressStateStoppedEarly  upgradeProgressState = "stopped-before-start"
+	upgradeProgressStateBetween       upgradeProgressState = "stopped-between-steps"
+	upgradeProgressStateFailedBetween upgradeProgressState = "failed-between-steps"
+	upgradeProgressStateFailedAfter   upgradeProgressState = "failed-after-all-steps"
+)
+
+func (s upgradeProgressState) valid() bool {
+	switch s {
+	case upgradeProgressStatePlanQuick, upgradeProgressStatePlanLong, upgradeProgressStateRunningPlain,
+		upgradeProgressStateRunningCount, upgradeProgressStateDone, upgradeProgressStateStopped,
+		upgradeProgressStateRefused, upgradeProgressStateFailed, upgradeProgressStateFailedEarly,
+		upgradeProgressStateStoppedEarly, upgradeProgressStateBetween, upgradeProgressStateFailedBetween,
+		upgradeProgressStateFailedAfter:
+		return true
+	default:
+		return false
+	}
+}
+
+// requiresBothThemes reports whether an upgrade-progress state is reviewed in
+// both palettes. Every state is user-visible, so all of them are.
+func (s upgradeProgressState) requiresBothThemes() bool { return s.valid() }
+
+// upgradeProgressStateFixture names what one captured upgrade-progress screen
+// must show. WantAbsent proves a terminal state does not also render the
+// running footer, and that an uncounted step renders no bar.
+type upgradeProgressStateFixture struct {
+	Key          upgradeProgressState `yaml:"key"`
+	WantContains []string             `yaml:"wantContains"`
+	WantAbsent   []string             `yaml:"wantAbsent"`
+}
+
+type upgradeProgressCaptureFixture struct {
+	Name   string               `yaml:"name"`
+	State  upgradeProgressState `yaml:"state"`
+	Theme  captureTheme         `yaml:"theme"`
+	Width  int                  `yaml:"width"`
+	Height int                  `yaml:"height"`
+}
+
 type pushCaptureFixture struct {
 	Name   string       `yaml:"name"`
 	State  pushState    `yaml:"state"`
@@ -315,21 +505,28 @@ type selectionTurnFixture struct {
 }
 
 type captureDocument struct {
+	Completion completionFixture `yaml:"completion"`
 	// RequiredPushSessionNames is a deletion-protection manifest: every
 	// listed session id must be present in Push.Sessions. It does not bound
 	// how many push sessions exist.
-	RequiredPushSessionNames []string                       `yaml:"requiredPushSessionNames"`
-	PushStates               []pushStateFixture             `yaml:"pushStates"`
-	PushCaptures             []pushCaptureFixture           `yaml:"pushCaptures"`
-	IngestProgressStates     []ingestProgressStateFixture   `yaml:"ingestProgressStates"`
-	IngestProgressCaptures   []ingestProgressCaptureFixture `yaml:"ingestProgressCaptures"`
-	Push                     pushFixture                    `yaml:"push"`
-	Sheets                   []sheetFixture                 `yaml:"sheets"`
-	GuidedSections           []guidedSectionFixture         `yaml:"guidedSections"`
-	SelectionStates          []selectionStateFixture        `yaml:"selectionStates"`
-	Selection                selectionFixture               `yaml:"selection"`
-	GuidedCaptures           []guidedCaptureFixture         `yaml:"guidedCaptures"`
-	SelectionCaptures        []selectionCaptureFixture      `yaml:"selectionCaptures"`
+	RequiredPushSessionNames  []string                          `yaml:"requiredPushSessionNames"`
+	PushStates                []pushStateFixture                `yaml:"pushStates"`
+	PushCaptures              []pushCaptureFixture              `yaml:"pushCaptures"`
+	IngestProgressStates      []ingestProgressStateFixture      `yaml:"ingestProgressStates"`
+	IngestProgressCaptures    []ingestProgressCaptureFixture    `yaml:"ingestProgressCaptures"`
+	PullProgressStates        []pullProgressStateFixture        `yaml:"pullProgressStates"`
+	PullProgressCaptures      []pullProgressCaptureFixture      `yaml:"pullProgressCaptures"`
+	DiscoveryProgressStates   []discoveryProgressStateFixture   `yaml:"discoveryProgressStates"`
+	DiscoveryProgressCaptures []discoveryProgressCaptureFixture `yaml:"discoveryProgressCaptures"`
+	UpgradeProgressStates     []upgradeProgressStateFixture     `yaml:"upgradeProgressStates"`
+	UpgradeProgressCaptures   []upgradeProgressCaptureFixture   `yaml:"upgradeProgressCaptures"`
+	Push                      pushFixture                       `yaml:"push"`
+	Sheets                    []sheetFixture                    `yaml:"sheets"`
+	GuidedSections            []guidedSectionFixture            `yaml:"guidedSections"`
+	SelectionStates           []selectionStateFixture           `yaml:"selectionStates"`
+	Selection                 selectionFixture                  `yaml:"selection"`
+	GuidedCaptures            []guidedCaptureFixture            `yaml:"guidedCaptures"`
+	SelectionCaptures         []selectionCaptureFixture         `yaml:"selectionCaptures"`
 }
 
 //go:embed testdata/captures.yaml
@@ -370,7 +567,97 @@ func decodeCaptureDocument(data []byte) (captureDocument, error) {
 	if err := validateIngestProgressMatrix(document.IngestProgressStates, document.IngestProgressCaptures); err != nil {
 		return document, err
 	}
+	if err := validatePullProgressMatrix(document.PullProgressStates, document.PullProgressCaptures); err != nil {
+		return document, err
+	}
+	if err := validateDiscoveryProgressMatrix(document.DiscoveryProgressStates, document.DiscoveryProgressCaptures); err != nil {
+		return document, err
+	}
+	if err := validateUpgradeProgressMatrix(document.UpgradeProgressStates, document.UpgradeProgressCaptures); err != nil {
+		return document, err
+	}
+	if err := validateCompletionMatrix(document.Completion); err != nil {
+		return document, err
+	}
 	return document, nil
+}
+
+func validateDiscoveryProgressMatrix(states []discoveryProgressStateFixture, captures []discoveryProgressCaptureFixture) error {
+	stateRows := make(map[discoveryProgressState]discoveryProgressStateFixture, len(states))
+	for _, state := range states {
+		if !state.Key.valid() ||
+			stateRows[state.Key].Key != "" ||
+			strings.TrimSpace(state.Phase) == "" ||
+			!nonEmptyStrings(state.WantContains) ||
+			(len(state.WantAbsent) > 0 && !nonEmptyStrings(state.WantAbsent)) {
+			return fmt.Errorf("screenshot fixture has an invalid or duplicate discovery progress state: %#v", state)
+		}
+		if !slices.Contains(state.WantContains, state.Phase) {
+			return fmt.Errorf("screenshot fixture discovery progress %q must assert its complete phase label", state.Key)
+		}
+		if !slices.Contains(state.WantContains, "⠋") {
+			return fmt.Errorf("screenshot fixture discovery progress %q must assert the mounted spinner frame", state.Key)
+		}
+		switch state.Key {
+		case discoveryProgressMidRun:
+			if state.Done <= 0 ||
+				state.Done >= state.Total ||
+				state.RequiredRereads == nil ||
+				*state.RequiredRereads < 0 ||
+				*state.RequiredRereads > state.Done {
+				return fmt.Errorf("screenshot fixture discovery progress %q needs an incomplete count and a required re-read count", state.Key)
+			}
+		case discoveryProgressComplete:
+			if state.Done <= 0 ||
+				state.Done != state.Total ||
+				state.RequiredRereads == nil ||
+				*state.RequiredRereads < 0 ||
+				*state.RequiredRereads > state.Done {
+				return fmt.Errorf("screenshot fixture discovery progress %q needs equal positive counts and a required re-read count", state.Key)
+			}
+		case discoveryProgressPhaseOnly:
+			if state.Done != 0 ||
+				state.Total != 0 ||
+				state.RequiredRereads != nil ||
+				!slices.Contains(state.WantAbsent, "(") ||
+				!slices.Contains(state.WantAbsent, "re-read") {
+				return fmt.Errorf("screenshot fixture discovery progress %q must forbid inherited counts", state.Key)
+			}
+		}
+		if state.RequiredRereads != nil && (!slices.Contains(state.WantContains, fmt.Sprintf("(%d/%d)", state.Done, state.Total)) ||
+			!slices.Contains(state.WantContains, fmt.Sprintf("%d required re-read", *state.RequiredRereads))) {
+			return fmt.Errorf("screenshot fixture discovery progress %q must assert its exact file and required re-read counts", state.Key)
+		}
+		stateRows[state.Key] = state
+	}
+	for _, required := range []discoveryProgressState{discoveryProgressMidRun, discoveryProgressComplete, discoveryProgressPhaseOnly} {
+		if stateRows[required].Key == "" {
+			return fmt.Errorf("screenshot fixture omits discovery progress state %q", required)
+		}
+	}
+	seen := make(map[string]bool, len(captures))
+	for _, capture := range captures {
+		name := fmt.Sprintf("discovery-progress-%s-%s-%dx%d", capture.State, capture.Theme, capture.Width, capture.Height)
+		if capture.Name != name ||
+			seen[name] ||
+			stateRows[capture.State].Key == "" ||
+			!capture.Theme.valid() ||
+			!validCaptureSize(capture.Width, capture.Height) {
+			return fmt.Errorf("screenshot fixture has an invalid or duplicate discovery progress capture: %#v", capture)
+		}
+		seen[name] = true
+	}
+	for state := range stateRows {
+		for _, name := range []captureTheme{captureThemeDark, captureThemeLight} {
+			for _, viewport := range []viewportFixture{{Width: 80, Height: 24}, {Width: 120, Height: 40}} {
+				captureName := fmt.Sprintf("discovery-progress-%s-%s-%dx%d", state, name, viewport.Width, viewport.Height)
+				if !seen[captureName] {
+					return fmt.Errorf("screenshot fixture omits discovery progress capture %q", captureName)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func validateIngestProgressMatrix(states []ingestProgressStateFixture, captures []ingestProgressCaptureFixture) error {
@@ -381,7 +668,7 @@ func validateIngestProgressMatrix(states []ingestProgressStateFixture, captures 
 		}
 		stateRows[state.Key] = state
 	}
-	for _, required := range []ingestProgressState{ingestProgressStateRunning, ingestProgressStateHarvestInline, ingestProgressStateHarvestCanceling, ingestProgressStateHarvestCanceled} {
+	for _, required := range []ingestProgressState{ingestProgressStateRunning, ingestProgressStateHarvestInline, ingestProgressStateHarvestCanceling, ingestProgressStateHarvestCanceled, ingestProgressStateCandidates, ingestProgressStateUnknownTotal} {
 		if stateRows[required].Key == "" {
 			return fmt.Errorf("screenshot fixture omits ingest progress state %q", required)
 		}
@@ -410,6 +697,108 @@ func validateIngestProgressMatrix(states []ingestProgressStateFixture, captures 
 	return nil
 }
 
+// validatePullProgressMatrix requires one capture per bulk-pull progress
+// screen, per palette, per region: the collective-pull bar is reviewed in
+// both themes at both sizes.
+func validatePullProgressMatrix(states []pullProgressStateFixture, captures []pullProgressCaptureFixture) error {
+	stateRows := make(map[pullProgressState]pullProgressStateFixture, len(states))
+	for _, state := range states {
+		if !state.Key.valid() || stateRows[state.Key].Key != "" || !nonEmptyStrings(state.WantContains) ||
+			(len(state.WantAbsent) > 0 && !nonEmptyStrings(state.WantAbsent)) {
+			return fmt.Errorf("screenshot fixture has an invalid or duplicate pull progress state: %#v", state)
+		}
+		stateRows[state.Key] = state
+	}
+	for _, required := range []pullProgressState{pullProgressStateRunning, pullProgressStateCanceling, pullProgressStateCanceled} {
+		if stateRows[required].Key == "" {
+			return fmt.Errorf("screenshot fixture omits pull progress state %q", required)
+		}
+	}
+	seenNames := make(map[string]bool, len(captures))
+	pairs := make(map[string]int, len(captures))
+	for _, capture := range captures {
+		wantName := fmt.Sprintf("pull-progress-%s-%s-%dx%d", capture.State, capture.Theme, capture.Width, capture.Height)
+		if capture.Name != wantName || seenNames[capture.Name] || stateRows[capture.State].Key == "" ||
+			!capture.Theme.valid() || (!capture.State.requiresBothThemes() && capture.Theme != captureThemeDark) ||
+			!validCaptureSize(capture.Width, capture.Height) {
+			return fmt.Errorf("screenshot fixture has an invalid or duplicate pull progress capture: %#v", capture)
+		}
+		seenNames[capture.Name] = true
+		pairs[fmt.Sprintf("%s/%s/%dx%d", capture.State, capture.Theme, capture.Width, capture.Height)]++
+	}
+	for state := range stateRows {
+		themes := []captureTheme{captureThemeDark}
+		if state.requiresBothThemes() {
+			themes = append(themes, captureThemeLight)
+		}
+		for _, name := range themes {
+			for _, viewport := range []viewportFixture{{Width: 80, Height: 24}, {Width: 120, Height: 40}} {
+				pair := fmt.Sprintf("%s/%s/%dx%d", state, name, viewport.Width, viewport.Height)
+				captureName := fmt.Sprintf("pull-progress-%s-%s-%dx%d", state, name, viewport.Width, viewport.Height)
+				if pairs[pair] != 1 {
+					return fmt.Errorf("screenshot fixture pull progress pair %q has %d captures, want exactly one (missing capture %q)", pair, pairs[pair], captureName)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// validateUpgradeProgressMatrix requires one capture per explicit-upgrade
+// screen, per palette, per region: the upgrade progress is reviewed in both
+// themes at both sizes.
+func validateUpgradeProgressMatrix(states []upgradeProgressStateFixture, captures []upgradeProgressCaptureFixture) error {
+	stateRows := make(map[upgradeProgressState]upgradeProgressStateFixture, len(states))
+	for _, state := range states {
+		if !state.Key.valid() ||
+			stateRows[state.Key].Key != "" ||
+			!nonEmptyStrings(state.WantContains) ||
+			(len(state.WantAbsent) > 0 && !nonEmptyStrings(state.WantAbsent)) {
+			return fmt.Errorf("screenshot fixture has an invalid or duplicate upgrade progress state: %#v", state)
+		}
+		stateRows[state.Key] = state
+	}
+	for _, required := range []upgradeProgressState{
+		upgradeProgressStatePlanQuick, upgradeProgressStatePlanLong, upgradeProgressStateRunningPlain,
+		upgradeProgressStateRunningCount, upgradeProgressStateDone, upgradeProgressStateStopped,
+		upgradeProgressStateRefused, upgradeProgressStateFailed, upgradeProgressStateFailedEarly,
+		upgradeProgressStateStoppedEarly, upgradeProgressStateBetween, upgradeProgressStateFailedBetween,
+		upgradeProgressStateFailedAfter,
+	} {
+		if stateRows[required].Key == "" {
+			return fmt.Errorf("screenshot fixture omits upgrade progress state %q", required)
+		}
+	}
+	seenNames := make(map[string]bool, len(captures))
+	pairs := make(map[string]int, len(captures))
+	for _, capture := range captures {
+		wantName := fmt.Sprintf("upgrade-progress-%s-%s-%dx%d", capture.State, capture.Theme, capture.Width, capture.Height)
+		if capture.Name != wantName || seenNames[capture.Name] || stateRows[capture.State].Key == "" ||
+			!capture.Theme.valid() || (!capture.State.requiresBothThemes() && capture.Theme != captureThemeDark) ||
+			!validCaptureSize(capture.Width, capture.Height) {
+			return fmt.Errorf("screenshot fixture has an invalid or duplicate upgrade progress capture: %#v", capture)
+		}
+		seenNames[capture.Name] = true
+		pairs[fmt.Sprintf("%s/%s/%dx%d", capture.State, capture.Theme, capture.Width, capture.Height)]++
+	}
+	for state := range stateRows {
+		themes := []captureTheme{captureThemeDark}
+		if state.requiresBothThemes() {
+			themes = append(themes, captureThemeLight)
+		}
+		for _, name := range themes {
+			for _, viewport := range []viewportFixture{{Width: 80, Height: 24}, {Width: 120, Height: 40}} {
+				pair := fmt.Sprintf("%s/%s/%dx%d", state, name, viewport.Width, viewport.Height)
+				captureName := fmt.Sprintf("upgrade-progress-%s-%s-%dx%d", state, name, viewport.Width, viewport.Height)
+				if pairs[pair] != 1 {
+					return fmt.Errorf("screenshot fixture upgrade progress pair %q has %d captures, want exactly one (missing capture %q)", pair, pairs[pair], captureName)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // validatePushMatrix requires one capture per push screen, per palette, per
 // region: the push wizard is reviewed in both themes at both sizes.
 func validatePushMatrix(states []pushStateFixture, captures []pushCaptureFixture) error {
@@ -422,6 +811,7 @@ func validatePushMatrix(states []pushStateFixture, captures []pushCaptureFixture
 	}
 	for _, key := range []pushState{
 		pushStateStart, pushStateSelection, pushStateSessionPreview, pushStateConsent, pushStateReceipt, pushStateNeedsIngest,
+		pushStateHelp,
 	} {
 		if stateRows[key].Key == "" {
 			return fmt.Errorf("screenshot fixture omits push state %q", key)
@@ -525,11 +915,15 @@ func validateSheets(sheets []sheetFixture) error {
 		theme         captureTheme
 		width, height int
 	}{
-		sheetGuidedDark:  {kind: sheetKindGuided, theme: captureThemeDark, width: 1800, height: 3420},
-		sheetGuidedLight: {kind: sheetKindGuided, theme: captureThemeLight, width: 1800, height: 3420},
-		sheetSelection:   {kind: sheetKindSelection, theme: captureThemeDark, width: 1800, height: 10440},
-		sheetPush:        {kind: sheetKindPush, theme: captureThemeDark, width: 1800, height: 7200},
-		sheetIngest:      {kind: sheetKindIngest, theme: captureThemeDark, width: 1800, height: 4590},
+		sheetGuidedDark:      {kind: sheetKindGuided, theme: captureThemeDark, width: 1800, height: 3980},
+		sheetGuidedLight:     {kind: sheetKindGuided, theme: captureThemeLight, width: 1800, height: 3980},
+		sheetSelection:       {kind: sheetKindSelection, theme: captureThemeDark, width: 1800, height: 11170},
+		sheetPush:            {kind: sheetKindPush, theme: captureThemeDark, width: 1800, height: 7900},
+		sheetIngest:          {kind: sheetKindIngest, theme: captureThemeDark, width: 1800, height: 7000},
+		sheetCompletion:      {kind: sheetKindCompletion, theme: captureThemeDark, width: 1800, height: 7000},
+		sheetDiscovery:       {kind: sheetKindDiscovery, theme: captureThemeDark, width: 1800, height: 3600},
+		sheetPullProgress:    {kind: sheetKindPullProgress, theme: captureThemeDark, width: 1800, height: 3600},
+		sheetUpgradeProgress: {kind: sheetKindUpgradeProgress, theme: captureThemeDark, width: 1800, height: 15000},
 	}
 	seen := make(map[sheetName]bool, len(sheets))
 	for _, sheet := range sheets {
@@ -552,14 +946,14 @@ func validateSheets(sheets []sheetFixture) error {
 func validateGuidedMatrix(sections []guidedSectionFixture, captures []guidedCaptureFixture) error {
 	sectionRows := make(map[guidedSection]guidedSectionFixture, len(sections))
 	for _, section := range sections {
-		if !section.Key.valid() || sectionRows[section.Key].Key != "" || !nonEmptyStrings(section.WantContains) {
+		if !validGuidedSection(section.Key) || sectionRows[section.Key].Key != "" || !nonEmptyStrings(section.WantContains) {
 			return fmt.Errorf("screenshot fixture has an invalid or duplicate guided section: %#v", section)
 		}
 		sectionRows[section.Key] = section
 	}
 	for _, key := range []guidedSection{
-		guidedSectionAutoIngest, guidedSectionPublication, guidedSectionPrivacy, guidedSectionLicense,
-		guidedSectionDestination, guidedSectionRetention,
+		guidedSectionAutoIngest, guidedSectionPublication, guidedSectionAutoPublish, guidedSectionPrivacy,
+		guidedSectionLicense, guidedSectionDestination, guidedSectionRetention,
 	} {
 		if sectionRows[key].Key == "" {
 			return fmt.Errorf("screenshot fixture omits guided section %q", key)
@@ -606,6 +1000,7 @@ func validateSelectionMatrix(states []selectionStateFixture, captures []selectio
 		selectionStateBranchPreview, selectionStateSessionPreview, selectionStateSourcePreview,
 		selectionStateBudgetPreview, selectionStateOriginHidden,
 		selectionStatePiPreview, selectionStateDiscoveryNotes,
+		selectionStateRemoteLess,
 	} {
 		if stateRows[state].Key == "" {
 			return fmt.Errorf("screenshot fixture omits selection state %q", state)
@@ -657,8 +1052,17 @@ func validateSelectionData(selection selectionFixture) error {
 	}
 	repositories := make(map[string]selectionRepositoryFixture, len(selection.Repositories))
 	for _, repository := range selection.Repositories {
-		if strings.TrimSpace(repository.ClonePath) == "" || strings.TrimSpace(repository.CohortKey) == "" || strings.TrimSpace(repository.GitDirectory) == "" || repositories[repository.ClonePath].ClonePath != "" {
+		if strings.TrimSpace(repository.ClonePath) == "" || repositories[repository.ClonePath].ClonePath != "" {
 			return fmt.Errorf("screenshot fixture has an incomplete or duplicate selection repository: %#v", repository)
+		}
+		// A repository entry with no cohort key and no Git directory declares
+		// a path with no Git identity, so the mounted scanner derives the exact
+		// physical path identity for it, exactly as it does for a non-Git
+		// directory. A partial Git identity is still rejected: it would let a
+		// capture group or label rows in a way production never would.
+		gitBound := strings.TrimSpace(repository.CohortKey) != "" || strings.TrimSpace(repository.GitDirectory) != ""
+		if gitBound && (strings.TrimSpace(repository.CohortKey) == "" || strings.TrimSpace(repository.GitDirectory) == "") {
+			return fmt.Errorf("screenshot fixture selection repository %q declares a partial Git identity: %#v", repository.ClonePath, repository)
 		}
 		repositories[repository.ClonePath] = repository
 	}

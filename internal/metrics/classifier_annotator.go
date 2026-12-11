@@ -16,7 +16,7 @@ const (
 	// CurrentClassifierAnnotationVersion tracks classifier annotation logic. Bump
 	// this when classifier results or persistence semantics change so unchanged
 	// entry projections are annotated again with the new rules.
-	CurrentClassifierAnnotationVersion = 1
+	CurrentClassifierAnnotationVersion = 2
 
 	annotatorNameOutcome     = "outcome-classifier"
 	annotatorNameFrustration = "frustration-classifier"
@@ -80,9 +80,12 @@ func (ca *ClassifierAnnotator) Annotate(ctx context.Context, sessionID ingest.Se
 }
 
 // AnnotateWithProfile runs all classifiers for sessionID and records aggregate
-// ANNOTATE detail into profiler. A nil profiler preserves Annotate behavior.
+// ANNOTATE detail into profiler. The detail is per annotation result, so it is
+// recorded only when the profiler asks for it (AnnotationResultDetail); the
+// always-on profile, and a nil profiler, take the Annotate path, and the
+// pipeline's own per-session and per-batch ANNOTATE timers cover the stage.
 func (ca *ClassifierAnnotator) AnnotateWithProfile(ctx context.Context, sessionID ingest.SessionID, profiler *ingest.IndexProfiler) error {
-	if profiler == nil {
+	if !annotationResultDetail(profiler) {
 		return ca.Annotate(ctx, sessionID)
 	}
 	var stats ingest.AnnotationProfileStats
@@ -92,8 +95,10 @@ func (ca *ClassifierAnnotator) AnnotateWithProfile(ctx context.Context, sessionI
 	return ca.annotate(ctx, sessionID, &stats)
 }
 
+// PrepareAnnotations runs all classifiers for sessionID and returns the writes
+// to flush. It records per-result detail only as AnnotateWithProfile does.
 func (ca *ClassifierAnnotator) PrepareAnnotations(ctx context.Context, sessionID ingest.SessionID, profiler *ingest.IndexProfiler) (ingest.SessionAnnotationBatch, error) {
-	if profiler == nil {
+	if !annotationResultDetail(profiler) {
 		return ca.prepareAnnotations(ctx, sessionID, nil)
 	}
 	var stats ingest.AnnotationProfileStats
@@ -104,6 +109,9 @@ func (ca *ClassifierAnnotator) PrepareAnnotations(ctx context.Context, sessionID
 }
 
 func (ca *ClassifierAnnotator) prepareAnnotations(ctx context.Context, sessionID ingest.SessionID, stats *ingest.AnnotationProfileStats) (ingest.SessionAnnotationBatch, error) {
+	if backing, ok := ca.metricsStore.(ingest.MetricInputStore); ok {
+		return ca.prepareCapturedAnnotations(ctx, backing, sessionID, stats)
+	}
 	batch := ingest.SessionAnnotationBatch{SessionID: sessionID}
 	stateInputs, hasCombinedInputs := ca.combinedAnnotationRunInputs(ctx, sessionID)
 	if hasCombinedInputs && annotationRunInputsCurrent(stateInputs) {
@@ -175,6 +183,7 @@ func (ca *ClassifierAnnotator) prepareAnnotations(ctx context.Context, sessionID
 			ClassifierTime: classifierResultProfileTime(resultTimes, result),
 		})
 	}
+	batch.PreparationFailed = prepareFailed
 	if stateUsable && !prepareFailed {
 		state := classifierAnnotationRunState(sessionID, entriesHash, computeVersion)
 		batch.RunState = &state
@@ -182,8 +191,10 @@ func (ca *ClassifierAnnotator) prepareAnnotations(ctx context.Context, sessionID
 	return batch, nil
 }
 
+// FlushAnnotationBatches persists prepared batches. It records per-result
+// detail only as AnnotateWithProfile does.
 func (ca *ClassifierAnnotator) FlushAnnotationBatches(ctx context.Context, batches []ingest.SessionAnnotationBatch, profiler *ingest.IndexProfiler) []ingest.SessionAnnotationBatchResult {
-	if profiler == nil {
+	if !annotationResultDetail(profiler) {
 		return ca.flushAnnotationBatches(ctx, batches, nil)
 	}
 	var stats ingest.AnnotationProfileStats
@@ -403,6 +414,25 @@ func (ca *ClassifierAnnotator) recordAnnotationBatchResults(ctx context.Context,
 }
 
 func (ca *ClassifierAnnotator) annotate(ctx context.Context, sessionID ingest.SessionID, stats *ingest.AnnotationProfileStats) error {
+	if _, ok := ca.metricsStore.(ingest.MetricInputStore); ok {
+		batch, err := ca.prepareAnnotations(ctx, sessionID, stats)
+		if err != nil || batch.Skipped {
+			return err
+		}
+		results := ca.flushAnnotationBatches(ctx, []ingest.SessionAnnotationBatch{batch}, stats)
+		if len(results) != 1 {
+			return fmt.Errorf("classify session %s: store returned no completion result; retry classification", sessionID)
+		}
+		if results[0].Err != nil {
+			return results[0].Err
+		}
+		for _, result := range results[0].Results {
+			if result.Err != nil {
+				return result.Err
+			}
+		}
+		return nil
+	}
 	stateInputs, hasCombinedInputs := ca.combinedAnnotationRunInputs(ctx, sessionID)
 	if hasCombinedInputs && annotationRunInputsCurrent(stateInputs) {
 		addAnnotationTiming(stats, func(s *ingest.AnnotationProfileStats) { s.StateSkipCount++ })
@@ -585,6 +615,12 @@ func classifierResultTargetKind(r *ClassifierResult) ingest.AnnotationProfileTar
 	return ingest.AnnotationProfileTargetSession
 }
 
+// annotationResultDetail reports whether profiler asks for the per-result
+// ANNOTATE breakdown. Every timer behind it reads the clock per result.
+func annotationResultDetail(profiler *ingest.IndexProfiler) bool {
+	return profiler != nil && profiler.AnnotationResultDetail
+}
+
 func addAnnotationTiming(stats *ingest.AnnotationProfileStats, add func(*ingest.AnnotationProfileStats)) {
 	if stats != nil {
 		add(stats)
@@ -622,6 +658,7 @@ func annotationRunInputsCurrent(inputs *ingest.AnnotationRunInputs) bool {
 		return false
 	}
 	return inputs.State.SessionEntriesHash == inputs.SessionEntriesHash &&
+		inputs.MetricsOutputHash != "" && inputs.State.MetricsOutputHash == inputs.MetricsOutputHash &&
 		inputs.State.ComputeVersion == inputs.ComputeVersion &&
 		inputs.State.ClassifierVersion == CurrentClassifierAnnotationVersion
 }

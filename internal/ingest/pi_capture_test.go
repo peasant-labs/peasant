@@ -12,8 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/peasant-labs/peasant/internal/export"
 	"github.com/peasant-labs/peasant/internal/ingest"
-	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
 )
 
@@ -26,6 +27,7 @@ type piCaptureCase struct {
 	Reject      bool   `yaml:"reject"`
 	Incomplete  bool   `yaml:"incomplete"`
 	InvalidUTF8 bool   `yaml:"invalid_utf8"`
+	Unknown     bool   `yaml:"unknown"`
 }
 
 // Only acquisition timing is replaced: discovery and capture both read real files.
@@ -46,31 +48,43 @@ func (f *piCaptureTimingFS) ReadSourcePrefix(path string) ([]byte, error) {
 	return f.OSFileSystem.ReadSourcePrefix(path)
 }
 
+// assertStoredCaptureRefusedNonfatally checks the contract for a stored
+// session whose native capture was refused: the session result is unchanged
+// with no error, and the run carries one actionable warning that names the
+// session and says the previous artifact and stamp were preserved.
+func assertStoredCaptureRefusedNonfatally(t *testing.T, result *ingest.PipelineResult, sid ingest.SessionID) {
+	t.Helper()
+	reported := false
+	for _, session := range result.Sessions {
+		if session.SessionID == sid {
+			reported = true
+			if session.Status != ingest.DiffUnchanged || session.Error != nil {
+				t.Fatalf("refused stored capture was not reported unchanged and nonfatal: %+v", session)
+			}
+		}
+	}
+	if !reported {
+		t.Fatalf("refused stored session missing from results: %+v", result.Sessions)
+	}
+	for _, diagnostic := range result.Diagnostics {
+		if diagnostic.ErrorType == ingest.OutcomeReasonAdapterRefreshUnavailable.Code() && strings.Contains(diagnostic.Location+diagnostic.Message, string(sid)) && strings.Contains(diagnostic.Message, "preserved") && diagnostic.Location != "" && diagnostic.Remediation != "" {
+			return
+		}
+	}
+	t.Fatalf("refused stored capture was not reported as an actionable warning: %+v", result.Diagnostics)
+}
+
 func TestPiCapturedAdmission(t *testing.T) {
+	t.Parallel()
 	var corpus struct {
 		SessionID      string          `yaml:"session_id"`
 		OtherSessionID string          `yaml:"other_session_id"`
 		Initial        string          `yaml:"initial"`
 		ValidAppend    string          `yaml:"valid_append"`
+		RequiredNames  []string        `yaml:"requiredNames"`
 		Cases          []piCaptureCase `yaml:"cases"`
 	}
-	if err := testutil.DecodeFixtureYAML(piCaptureYAML, &corpus); err != nil {
-		t.Fatal(err)
-	}
-	names := make(map[string]bool)
-	for _, c := range corpus.Cases {
-		if c.Name == "" || names[c.Name] {
-			t.Fatal("empty or duplicate capture case")
-		}
-		names[c.Name] = true
-	}
-	if err := testutil.RequireFixtureNames("pi_capture.yaml", "cases", []string{
-		"malformed-final-newline", "malformed-final-no-newline", "malformed-before-incomplete-tail",
-		"incomplete-before-blank-final", "incomplete-before-whitespace-final", "duplicate-complete", "duplicate-incomplete",
-		"null-complete", "unknown-type", "dangling-parent", "duplicate-entry-id", "invalid-utf8",
-		"incomplete-final", "incomplete-final-newline", "valid-append", "valid-blank-lines",
-		"invalid-utf8-incomplete", "invalid-surrogate-incomplete",
-	}, names); err != nil {
+	if err := testutil.DecodeNamedFixtureYAML(piCaptureYAML, &corpus); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range corpus.Cases {
@@ -117,16 +131,13 @@ func testPiCapture(t *testing.T, c piCaptureCase, id, otherID, initial, validApp
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(filepath.Join(root, "db.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := storetest.OpenWith(t)
 	defer db.Close()
 	filesystem := &piCaptureTimingFS{OSFileSystem: &ingest.OSFileSystem{}, path: source}
 	cfg := ingest.PipelineConfig{Sources: map[ingest.Harness]ingest.SourceConfig{ingest.HarnessPi: {Enabled: true, Paths: []ingest.ResolvedPath{resolved}}}, OutputDir: out, Parallelism: 1}
 	run := func() *ingest.PipelineResult {
 		t.Helper()
-		p, err := ingest.NewPipeline(filesystem, testutil.NoGitResolver(), ingest.DefaultAdapterRegistry, cfg, ingest.WithStore(db), ingest.WithMetricsStore(db), ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{ingest.HarnessPi: ingest.NewPiIndexer(filesystem)}))
+		p, err := newTestPipeline(filesystem, testutil.NoGitResolver(), ingest.DefaultAdapterRegistry, cfg, ingest.WithStore(db), ingest.WithMetricsStore(db), ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{ingest.HarnessPi: ingest.NewPiIndexer(filesystem)}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -183,6 +194,17 @@ func testPiCapture(t *testing.T, c piCaptureCase, id, otherID, initial, validApp
 		t.Fatal(err)
 	}
 	beforeFiles := artifacts()
+	var beforeExport []byte
+	if seed {
+		detail, err := export.ExportSession(t.Context(), db, filesystem, sid.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		beforeExport, err = json.Marshal(detail)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	if seed && (len(before.SourceFingerprint) == 0 || len(beforeFiles) == 0 || len(beforeEntries) != 1) {
 		t.Fatal("vacuous seed")
 	}
@@ -208,15 +230,47 @@ func testPiCapture(t *testing.T, c piCaptureCase, id, otherID, initial, validApp
 		t.Fatal(err)
 	}
 	if c.Reject {
-		if result.Summary.Errors != 1 || result.Summary.New != 1 || result.Summary.Updated != 0 || result.Summary.Indexed != 1 {
+		// A refused capture of a NEW session is that session's error: there
+		// is no retained artifact to keep serving. A refused capture of a
+		// STORED session keeps its last-good artifact and index, is reported
+		// unchanged, and the refusal is a nonfatal warning that names the
+		// session and the preserved state, so one bad appended record does
+		// not turn the harvest into a failing run. Either way the other
+		// session continues and nothing persisted changes.
+		wantErrors, wantUnchanged := 1, 0
+		if seed {
+			wantErrors, wantUnchanged = 0, 1
+		}
+		if result.Summary.Errors != wantErrors || result.Summary.Unchanged != wantUnchanged || result.Summary.New != 1 || result.Summary.Updated != 0 || result.Summary.Indexed != 1 {
 			t.Fatalf("invalid capture admitted: %+v", result.Summary)
+		}
+		if seed {
+			assertStoredCaptureRefusedNonfatally(t, result, sid)
 		}
 		if !reflect.DeepEqual(before, after) || !reflect.DeepEqual(beforeEntries, entries) || !reflect.DeepEqual(beforeFiles, artifacts()) {
 			t.Fatal("rejected capture changed persisted state or managed artifacts")
 		}
+		if seed {
+			detail, err := export.ExportSession(t.Context(), db, filesystem, sid.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			encoded, err := json.Marshal(detail)
+			if err != nil || !bytes.Equal(beforeExport, encoded) {
+				t.Fatal("rejected source changed prior export")
+			}
+		}
 		return
 	}
-	if result.Summary.Errors != 0 || result.Summary.Indexed != 2 || len(entries) != 2 {
+	wantEntries := 2
+	if c.Unknown {
+		wantEntries++
+		retained, err := ingest.RetainedUnknownOf(entries[len(entries)-1])
+		if err != nil || len(retained) != 1 || retained[0].Kind != "future" {
+			t.Fatalf("unknown acquired record lost: %v %+v", err, retained)
+		}
+	}
+	if result.Summary.Errors != 0 || result.Summary.Indexed != 2 || len(entries) != wantEntries {
 		t.Fatalf("valid capture: %+v entries=%d", result.Summary, len(entries))
 	}
 	expected := acquired

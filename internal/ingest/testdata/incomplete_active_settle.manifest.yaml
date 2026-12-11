@@ -1,0 +1,7 @@
+requiredNames:
+  - settled
+  - source_artifact_changed
+  - indexer_bumped
+  - adapter_bumped
+  - non_incomplete_active
+  - missing_active_generation

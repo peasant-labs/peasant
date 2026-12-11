@@ -12,9 +12,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/peasant-labs/peasant/internal/animation"
-	"github.com/peasant-labs/peasant/internal/config"
-	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/onboarding"
 	"github.com/peasant-labs/peasant/internal/tui/ftue"
 	"github.com/peasant-labs/peasant/internal/tui/ingestprogress"
 	"github.com/peasant-labs/peasant/internal/tui/keymap"
@@ -69,7 +68,7 @@ func (p Phase) String() string {
 // the program never reaches for auth or the network itself; a test supplies a fake.
 //
 // onURL, when the runner calls it, reports the exact login URL BEFORE the
-// runner blocks on the OAuth callback — the "connecting to village" spinner
+// runner blocks on the OAuth callback — the "connecting to peasant online" spinner
 // renders it so the user always has a manual fallback even when the browser
 // never opens or opens the wrong profile. The runner may call onURL zero or
 // one times; a nil onURL must never be called.
@@ -172,16 +171,12 @@ type progressTickMsg struct {
 
 const progressPollInterval = time.Second / 24
 
-const (
-	oauthPrompt      = "connect to a village now?"
-	visibilityPrompt = "log in now to choose a default sharing visibility?"
-	connectingLabel  = "connecting to village"
-)
+const connectingLabel = "connecting to peasant online"
 
 // errLoginCanceled is the note shown after the user cancels an in-flight login
 // with esc. It is informational, not a failure: local setup can still continue.
 var errLoginCanceled = errors.New(
-	"village connection canceled. you can connect later with `peasant village login`.")
+	"peasant online connection canceled. you can connect later with `peasant village login`.")
 
 // villageConnectionState is shared by every Program value Bubble Tea produces.
 // Registry visibility closes over this pointer, so authentication can reveal a
@@ -237,6 +232,7 @@ type Program struct {
 	flowBuilt bool
 
 	ingestRes          *ftue.IngestResult
+	completionOffset   int
 	ingestErr          error
 	retentionErr       error
 	retentionAttempted bool
@@ -249,7 +245,7 @@ type Program struct {
 	progressView       ingestprogress.Model
 	progressAnimFrame  int
 	lastProgressAnimAt time.Time
-	nextSteps          []NextStepKind
+	nextSteps          []onboarding.NextStep
 	nextStepsErr       error
 
 	width, height int
@@ -274,8 +270,8 @@ func NewProgram(deps ProgramDeps) Program {
 	p := Program{
 		deps:         deps,
 		phase:        PhaseOAuth,
-		oauth:        kit.NewConfirm(deps.Theme, oauthPrompt),
-		visibility:   kit.NewConfirm(deps.Theme, visibilityPrompt),
+		oauth:        kit.NewConfirm(deps.Theme, onboarding.VillageConnectPrompt()),
+		visibility:   kit.NewConfirm(deps.Theme, onboarding.BoundaryConnectPrompt()),
 		overlay:      kit.NewOverlay(deps.Theme),
 		spinner:      kit.NewSpinner(deps.Theme, "working"),
 		connection:   &villageConnectionState{connected: deps.AlreadyConnected},
@@ -393,7 +389,7 @@ func (p Program) updateOAuth(msg tea.Msg) (Program, tea.Cmd) {
 		}
 		p = p.clearLogin()
 		if m.err != nil {
-			p.loginErr = loginActionableError(m.err, "the initial village connection step")
+			p.loginErr = loginActionableError(m.err, "the initial peasant online connection step")
 			p.connection.Set(false)
 			return p, nil
 		}
@@ -509,7 +505,7 @@ func (p Program) staleLoginURL(m loginURLMsg) bool {
 	return !p.authInFlt || m.epoch != p.loginEpoch
 }
 
-// interruptLogin lets the user escape the "connecting to village" spinner. ctrl+c
+// interruptLogin lets the user escape the "connecting to peasant online" spinner. ctrl+c
 // (or q) cancels the attempt and quits kickstart; esc cancels the attempt and
 // returns to the prompt so the user can continue locally. Any other key is
 // ignored while the login runs.
@@ -544,7 +540,7 @@ func (p Program) enterFlow() (Program, tea.Cmd) {
 				"guided settings unavailable.\n"+
 					"what: kickstart could not enter its retained settings flow.\n"+
 					"why: %v\n"+
-					"where: kickstart Program after the initial village connection choice.\n"+
+					"where: kickstart Program after the initial peasant online connection choice.\n"+
 					"when: before transcript scanning or final consent.\n"+
 					"means: the draft remains buffered and no setting or transcript was published.\n"+
 					"fix: exit without saving, rerun kickstart, and report the missing guided section.",
@@ -579,9 +575,8 @@ func (p Program) buildFlow() Program {
 	return p
 }
 
-// consentSummary derives the final explanation from the Flow's canonical
-// read-only receipt context. Every conditional row is gated by a visible field
-// identity, so this presentation never duplicates Registry When predicates.
+// consentSummary asks the shared model for the review explanation. Visibility
+// comes from the same conditions the registry evaluates, not a second copy.
 func (p Program) consentSummary(ctx settings.ConsentContext) (settings.ConsentSummary, error) {
 	cfg, err := ctx.Config()
 	if err != nil {
@@ -594,61 +589,36 @@ func (p Program) consentSummary(ctx settings.ConsentContext) (settings.ConsentSu
 				"means: no consent summary was invented and no setting was saved.\n"+
 				"fix: leave without saving, correct the invalid configuration value, and rerun kickstart.", err)
 	}
-	values := make([]string, 0, 5)
-	if ctx.HasVisibleField(SectionSelection, FieldSelection) {
-		if cfg.Selection.Mode == config.SelectionModeSelected {
-			values = append(values, "selection: only the buffered projects, branches, and sessions")
-		} else {
-			values = append(values, "selection: all discovered sessions")
-		}
+	summary, err := onboarding.BuildConsentSummary(onboarding.BuildModel(onboarding.Options{Scope: onboarding.ScopeFull}), onboarding.WriteContext{
+		Config:           &cfg,
+		VillageConnected: p.Connected(),
+		ClaudeSessions:   p.deps.ClaudeSessionsPresent,
+		LoginAvailable:   p.deps.Login != nil,
+		ConnectAnswer:    p.connectAnswer(),
+	})
+	if err != nil {
+		return settings.ConsentSummary{}, err
 	}
-	if ctx.HasVisibleField(SectionAutoIngest, FieldAutoIngest) {
-		state := "off"
-		if cfg.Selection.AutoIngestNewBranches {
-			state = "on"
-		}
-		values = append(values, "auto-ingest future branches in fully-selected projects: "+state)
-	}
-	if ctx.HasVisibleField(SectionPublication, FieldPublication) {
-		if cfg.Push.SharePreference == config.SharePreferenceShareLater {
-			values = append(values, "publication preference: plan to publish later with an explicit `peasant village push`")
-		} else {
-			values = append(values, "publication preference: keep local; nothing is published now or when kickstart finishes")
-		}
-	}
-	if ctx.HasVisibleField(SectionPrivacy, FieldPrivacy) {
-		values = append(values, "publication privacy: "+strings.ToLower(cfg.Redaction.Level.String())+
-			" redaction; local imports remain original unless you run `peasant redact`")
-	}
-	if ctx.HasVisibleField(SectionLicense, FieldLicense) {
-		if cfg.Push.License == "" {
-			values = append(values, "later publish license: none; all rights remain and reuse requires permission")
-		} else {
-			values = append(values, "later publish license: "+string(cfg.Push.License))
-		}
-		// Kickstart publishes nothing; it records a default. Name the phrase a
-		// FUTURE `peasant village push` will show at consent, and point at the
-		// notice that states the grant, so the choice is not made blind.
-		values = append(values,
-			"a later push under this default reads \""+config.PublishConsentPhrase(cfg.Push.License)+
-				"\"; terms: "+defaults.CommonsNoticeURL())
-	}
-	if ctx.HasVisibleField(SectionDestination, FieldVisibility) {
-		values = append(values, "default visibility after a later publish: "+string(cfg.Push.Visibility))
-	}
-	if ctx.HasVisibleField(SectionRetention, FieldRetention) && cfg.ClaudeRetentionDays > 0 {
-		values = append(values, fmt.Sprintf("claude code source retention: %d days", cfg.ClaudeRetentionDays))
-	}
+	return summary, nil
+}
 
-	effects := []string{"save the visible choices to peasant configuration"}
-	if ctx.HasVisibleField(SectionRetention, FieldRetention) && cfg.ClaudeRetentionDays > 0 {
-		effects = append(effects, "apply claude code retention after config saves")
+func (p Program) connectAnswer() onboarding.ConnectAnswer {
+	if !p.visibilityAsked {
+		return onboarding.ConnectUnanswered
 	}
-	if ctx.HasVisibleField(SectionSelection, FieldSelection) {
-		effects = append(effects, "import the selected transcripts into the local peasant store")
+	if p.Connected() {
+		return onboarding.ConnectConnected
 	}
-	effects = append(effects, "publish nothing; sharing requires a later explicit push")
-	return settings.ConsentSummary{Values: values, Effects: effects}, nil
+	return onboarding.ConnectSkipped
+}
+
+func (p Program) boundaryConnectOffer() (onboarding.ConnectOffer, bool) {
+	model := onboarding.BuildModel(onboarding.Options{Scope: onboarding.ScopeFull})
+	return model.ConnectOfferAfter(onboarding.FlowLicense, onboarding.WriteContext{
+		VillageConnected: p.Connected(),
+		LoginAvailable:   p.deps.Login != nil,
+		ConnectAnswer:    p.connectAnswer(),
+	})
 }
 
 // updateFlow forwards to the settings.Flow. When the flow commits, ingest starts
@@ -656,15 +626,16 @@ func (p Program) consentSummary(ctx settings.ConsentContext) (settings.ConsentSu
 // nothing was written and the program is done.
 func (p Program) updateFlow(msg tea.Msg) (Program, tea.Cmd) {
 	if keyMsg, ok := msg.(tea.KeyPressMsg); ok &&
-		!p.Connected() && !p.visibilityAsked && p.deps.Login != nil &&
 		!p.flow.Confirming() && !p.flow.Helping() &&
 		p.flow.CurrentSectionKey() == SectionLicense {
 		if action, matched := keymap.Match(keymap.Default(), keyMsg,
 			programActionAvailability{keymap.ActionNextField}); matched && action == keymap.ActionNextField {
-			p.phase = PhaseVisibility
-			p.visibility = kit.NewConfirm(p.deps.Theme, visibilityPrompt)
-			p.visibility.SetSize(wrapPromptWidth(p.width), kit.ConfirmMinSize.Height)
-			return p, p.visibility.Focus()
+			if offer, shown := p.boundaryConnectOffer(); shown {
+				p.phase = PhaseVisibility
+				p.visibility = kit.NewConfirm(p.deps.Theme, offer.Prompt)
+				p.visibility.SetSize(wrapPromptWidth(p.width), kit.ConfirmMinSize.Height)
+				return p, p.visibility.Focus()
+			}
 		}
 	}
 	var cmd tea.Cmd
@@ -714,7 +685,7 @@ func (p Program) updateVisibility(msg tea.Msg) (Program, tea.Cmd) {
 				"sharing guidance unavailable after login.\n"+
 					"what: kickstart authenticated but could not open the sharing visibility choice.\n"+
 					"why: %v\n"+
-					"where: kickstart Program while restoring the guided flow after village login.\n"+
+					"where: kickstart Program while restoring the guided flow after peasant online login.\n"+
 					"when: after authentication succeeded and before final consent.\n"+
 					"means: the draft remains buffered and no configuration or transcript was published.\n"+
 					"fix: exit without saving, rerun kickstart, and report the missing sharing section.",
@@ -886,6 +857,7 @@ func (p Program) updateIngest(msg tea.Msg) (Program, tea.Cmd) {
 		p.progressView, _ = p.progressView.Update(ingestprogress.FinalMsg{At: at, Snapshot: snapshot, Outcome: outcome})
 		p = p.clearIngestAttempt()
 		p.ingestRes = m.result
+		p.completionOffset = 0
 		p.ingestErr = m.err
 		p.phase = PhaseDone
 		if m.err == nil {
@@ -959,13 +931,13 @@ func (p Program) advanceProgressAnimation(at time.Time) Program {
 // guidance is retained as an actionable presentation error rather than being
 // silently dropped one row at a time.
 func (p Program) resolveNextSteps(result *ftue.IngestResult) Program {
-	kinds := p.deps.NextSteps(result)
-	if err := validateNextSteps(kinds); err != nil {
+	steps := p.deps.NextSteps(result)
+	if err := validateNextSteps(steps); err != nil {
 		p.nextSteps = nil
 		p.nextStepsErr = err
 		return p
 	}
-	p.nextSteps = append([]NextStepKind(nil), kinds...)
+	p.nextSteps = append([]onboarding.NextStep(nil), steps...)
 	p.nextStepsErr = nil
 	return p
 }
@@ -987,7 +959,13 @@ func (p Program) observeProgress(at time.Time) Program {
 	if p.deps.Progress == nil {
 		return p
 	}
-	p.progressView, _ = p.progressView.Update(ingestprogress.ObserveMsg{At: at, Snapshot: p.deps.Progress.Snapshot()})
+	observed := ingestprogress.ObserveMsg{At: at, Snapshot: p.deps.Progress.Snapshot(), Lane: ingestprogress.LaneSnapshot(p.deps.Progress)}
+	// A source that can say why the run has not started (another harvest
+	// holds the data dir's lock) shows it instead of a silent, empty list.
+	if waiting, ok := p.deps.Progress.(interface{ Waiting() string }); ok {
+		observed.Waiting = waiting.Waiting()
+	}
+	p.progressView, _ = p.progressView.Update(observed)
 	return p
 }
 
@@ -995,6 +973,12 @@ func (p Program) observeProgress(at time.Time) Program {
 // available only after failure and starts local ingest again without touching
 // the already-committed Draft or retention effect.
 func (p Program) updateDone(msg tea.Msg) (Program, tea.Cmd) {
+	if p.hasScrollableCompletion() {
+		if offset, handled := p.ingestCompletion().Scroll(msg, p.completionOffset); handled {
+			p.completionOffset = offset
+			return p, nil
+		}
+	}
 	keyMsg, ok := msg.(tea.KeyPressMsg)
 	if !ok {
 		return p, nil
@@ -1047,7 +1031,7 @@ func (p Program) View() string {
 // are shown as a bulleted list above the confirm in the centered dialog, and
 // wrapped to the terminal width rather than hard-wrapped in the source.
 var villageContextBullets = []string{
-	"a village is a shared commons for agent transcripts.",
+	"peasant online is a shared commons for agent transcripts.",
 	"local mode keeps all data on this machine.",
 	"connecting sends nothing until a later explicit publish.",
 	"publishing is separate. it is explicit and opt-in.",
@@ -1115,7 +1099,7 @@ func appendBullets(panel *kit.Panel, style lipgloss.Style, facts []string, width
 	}
 }
 
-// viewConnecting renders the "connecting to village" spinner with the keys that
+// viewConnecting renders the "connecting to peasant online" spinner with the keys that
 // escape it. The login runner can block (an interactive device flow, a slow
 // network), so the surface must always advertise a way out: esc cancels and
 // returns to the prompt, ctrl+c quits kickstart.
@@ -1180,8 +1164,8 @@ func joinDialog(panel, control string) string {
 // flagged the top-left anchoring as strange), with the explanatory context above
 // the yes/no confirm, over a fully themed background. The heading names the
 // topic once ("before you connect"); the confirm below it asks the actual
-// yes/no question ("connect to a village now?"), so the phrase "connect to a
-// village" is not repeated back to back.
+// yes/no question ("connect to peasant online now?"), so the phrase "connect to
+// peasant online" is not repeated back to back.
 func (p Program) viewOAuth() string {
 	styles := p.deps.Theme.Styles()
 	width := wrapPromptWidth(p.width)
@@ -1279,6 +1263,39 @@ func (p Program) progressFocusStage() (ingest.Stage, bool) {
 }
 
 func (p Program) viewDone() string {
+	if p.hasScrollableCompletion() {
+		return p.ingestCompletion().View(p.completionOffset)
+	}
+	content := p.doneContent()
+	panel := kit.NewPanel(p.deps.Theme)
+	// Fill unused terminal space without truncating an existing longer result.
+	panel.SetSize(max(p.width, lipgloss.Width(content)), max(p.height, lipgloss.Height(content)))
+	panel.Rendered(content)
+	return panel.View()
+}
+
+func (p Program) hasIngestDiagnostics() bool {
+	return p.ingestRes != nil && len(p.ingestRes.Diagnostics) > 0
+}
+
+func (p Program) hasScrollableCompletion() bool {
+	return p.hasIngestDiagnostics() || (p.ingestRes != nil && p.ingestRes.CensusReported)
+}
+
+func (p Program) ingestCompletion() ftue.IngestCompletion {
+	actions := programActionAvailability{keymap.ActionPageUp, keymap.ActionPageDown, keymap.ActionQuit}
+	if p.ingestErr != nil {
+		actions = append(actions, keymap.ActionConfirm)
+	}
+	footer := keymap.FooterView(p.deps.Theme, keymap.Default(), actions)
+	title := "kickstart · import summary"
+	if p.hasIngestDiagnostics() {
+		title = fmt.Sprintf("kickstart · %d warnings", len(p.ingestRes.Diagnostics))
+	}
+	return ftue.NewIngestCompletion(p.deps.Theme, title, p.doneContent(), footer, p.width, p.height)
+}
+
+func (p Program) doneContent() string {
 	styles := p.deps.Theme.Styles()
 	if p.Exited() && !p.Committed() {
 		return strings.Join([]string{
@@ -1302,6 +1319,10 @@ func (p Program) viewDone() string {
 			styles.Muted.Render("estimate unavailable"),
 			styles.Base.Render("retry local import only with enter"),
 			styles.Base.Render("kickstart published nothing"))
+		if p.hasIngestDiagnostics() {
+			lines = append(lines, "", styles.Base.Render(ftue.IngestDiagnosticsText(p.ingestRes.Diagnostics)))
+			return strings.Join(lines, "\n")
+		}
 		lines = append(lines, "", keymap.FooterView(p.deps.Theme, keymap.Default(),
 			programActionAvailability{keymap.ActionConfirm, keymap.ActionBack, keymap.ActionQuit}))
 		return strings.Join(lines, "\n")
@@ -1319,25 +1340,39 @@ func (p Program) viewDone() string {
 		lines = append(lines, styles.Base.Render(fmt.Sprintf(
 			"local import completed: %d new, %d updated, %d unchanged, %d errors",
 			p.ingestRes.New, p.ingestRes.Updated, p.ingestRes.Unchanged, p.ingestRes.Errors)))
+		// Sessions the selection kept out are not unchanged; without this
+		// line they would drop out of every count on this screen.
+		if p.ingestRes.ExcludedBySelection > 0 {
+			lines = append(lines, styles.Base.Render(fmt.Sprintf("%d excluded by selection", p.ingestRes.ExcludedBySelection)))
+		}
+		if p.ingestRes.CensusReported {
+			for _, line := range ingest.CensusLines(p.ingestRes.Census) {
+				lines = append(lines, styles.Base.Render(line))
+			}
+		}
 	} else {
 		lines = append(lines, styles.Muted.Render("local import was not run"))
 	}
-	lines = append(lines, styles.Base.Render("kickstart published nothing"), "", styles.Header.Render("next steps"))
+	lines = append(lines, styles.Base.Render("kickstart published nothing"))
+	if p.hasIngestDiagnostics() {
+		lines = append(lines, "", styles.Base.Render(ftue.IngestDiagnosticsText(p.ingestRes.Diagnostics)))
+	}
+	lines = append(lines, "", styles.Header.Render("next steps"))
 	if p.nextStepsErr != nil {
 		for _, line := range strings.Split(p.nextStepsErr.Error(), "\n") {
 			lines = append(lines, styles.Danger.Render(line))
 		}
 	} else {
-		preamble := "these useful next steps let you modify config, open the local dashboard, connect to a village, or explicitly publish later; kickstart runs none of them."
-		if p.width > 0 {
+		preamble := "these useful next steps let you modify config, open the local dashboard, connect to peasant online, or explicitly publish later; kickstart runs none of them."
+		if !p.hasScrollableCompletion() && p.width > 0 {
 			preamble = ansi.Wrap(preamble, p.width, "")
 		}
 		for _, line := range strings.Split(preamble, "\n") {
 			lines = append(lines, styles.Base.Render(line))
 		}
 		lines = append(lines, "")
-		for _, kind := range p.nextSteps {
-			step, present := canonicalNextStep(kind)
+		for _, next := range p.nextSteps {
+			step, present := canonicalNextStep(next)
 			if !present {
 				// resolveNextSteps validates the entire result before storing it;
 				// this branch is unreachable unless that invariant regresses.
@@ -1351,8 +1386,10 @@ func (p Program) viewDone() string {
 				styles.Muted.Render(step.detail))
 		}
 	}
-	lines = append(lines, "", keymap.FooterView(p.deps.Theme, keymap.Default(),
-		programActionAvailability{keymap.ActionBack, keymap.ActionQuit}))
+	if !p.hasScrollableCompletion() {
+		lines = append(lines, "", keymap.FooterView(p.deps.Theme, keymap.Default(),
+			programActionAvailability{keymap.ActionBack, keymap.ActionQuit}))
+	}
 	return strings.Join(lines, "\n")
 }
 
@@ -1365,13 +1402,13 @@ func displayDuration(duration time.Duration) string {
 
 func loginActionableError(err error, where string) error {
 	return fmt.Errorf(
-		"village login failed.\n"+
+		"peasant online login failed.\n"+
 			"what: kickstart could not authenticate this machine.\n"+
 			"why: %v.\n"+
 			"where: %s.\n"+
 			"when: before the sharing choice and final consent.\n"+
 			"means: the draft remains buffered, local data stays on this machine, and nothing was published.\n"+
-			"fix: check the village endpoint and browser login, retry here, or continue locally.",
+			"fix: check the peasant online endpoint and browser login, retry here, or continue locally.",
 		err, where)
 }
 

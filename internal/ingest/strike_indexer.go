@@ -8,13 +8,19 @@ import (
 	"strings"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/schema"
 )
 
 // StrikeIndexer parses Strike's event JSONL into the existing SessionEntry tree.
 type StrikeIndexer struct {
-	fs          FileSystem
-	fullContent bool
+	retainUnknown bool
+	fs            FileSystem
+	fullContent   bool
+	// maxRecordBytes is the per-record read limit. Zero means the
+	// production limit; a test injects a small one so it can prove the
+	// over-limit path without building a record of production size.
+	maxRecordBytes int
 }
 
 type StrikeIndexerOption func(*StrikeIndexer)
@@ -22,6 +28,14 @@ type StrikeIndexerOption func(*StrikeIndexer)
 // WithStrikeFullContent disables preview truncation for detail/export overlays.
 func WithStrikeFullContent(enabled bool) StrikeIndexerOption {
 	return func(indexer *StrikeIndexer) { indexer.fullContent = enabled }
+}
+
+// WithStrikeMaxRecordBytes sets the per-record read limit. Zero keeps the
+// production limit defaults.MaxJSONLRecordBytes. Passing the limit here
+// keeps it out of any global, so tests that inject a small one stay safe
+// to run in parallel.
+func WithStrikeMaxRecordBytes(limit int) StrikeIndexerOption {
+	return func(idx *StrikeIndexer) { idx.maxRecordBytes = limit }
 }
 
 var _ TranscriptIndexer = (*StrikeIndexer)(nil)
@@ -48,6 +62,56 @@ func (i *StrikeIndexer) IndexTranscript(_ context.Context, session DiscoveredSes
 
 func (i *StrikeIndexer) IndexTranscriptBytes(_ context.Context, session DiscoveredSession, data []byte) ([]schema.SessionEntry, error) {
 	return i.parse(session.SessionID, data), nil
+}
+
+var _ VersionedTranscriptIndexer = (*StrikeIndexer)(nil)
+var _ StoredContentCapturer = (*StrikeIndexer)(nil)
+
+// CaptureStoredContent reports the retained Strike transcript's own
+// completeness. Ingest removes oversized records before the artifact is
+// written (filterStrikeOversizedRecords) and records that in the metadata
+// diagnostics, so a stored artifact carrying that mark is known to omit
+// rows: it is captured as incomplete, never certified. A missing metadata
+// sidecar does not omit conversation rows and does not affect completeness.
+func (i *StrikeIndexer) CaptureStoredContent(ctx context.Context, session DiscoveredSession) (ContentCaptureResult, error) {
+	if err := ctx.Err(); err != nil {
+		return ContentCaptureResult{}, err
+	}
+	data, err := i.fs.ReadFile(session.SourcePath.String())
+	if err != nil {
+		return ContentCaptureResult{}, captureFailure(session, 0, err)
+	}
+	inputHash := indexInputDigest(session, data, nil)
+	// Validate all surviving records even when an earlier filter omitted some.
+	// Unknown evidence remains retained; neither condition certifies backfill.
+	validationSession := session
+	validationSession.ContentOmitted = false
+	capture, err := i.IndexTranscriptBytesForCapture(ctx, validationSession, data)
+	if err != nil {
+		return ContentCaptureResult{}, err
+	}
+	complete := !session.ContentOmitted && len(capture.RetainedUnknown) == 0
+	return ContentCaptureResult{Entries: capture.Entries, Complete: complete, InputHash: inputHash, InputBytes: int64(len(data))}, nil
+}
+
+// IndexTranscriptResult verifies completion before authorizing persistent replacement.
+func (i *StrikeIndexer) IndexTranscriptResult(ctx context.Context, session DiscoveredSession) (indexformat.Result, error) {
+	completion := &indexCompletion{ctx: ctx, session: session}
+	if err := ctx.Err(); err != nil {
+		return nil, completion.failure(err)
+	}
+	data, err := i.fs.ReadFile(session.SourcePath.String())
+	if err != nil {
+		return nil, completion.failure(err)
+	}
+	return i.IndexTranscriptBytesResult(ctx, session, data)
+}
+
+// IndexTranscriptBytesResult verifies stored bytes, not native retention completeness.
+func (i *StrikeIndexer) IndexTranscriptBytesResult(ctx context.Context, session DiscoveredSession, data []byte) (indexformat.Result, error) {
+	completion := &indexCompletion{ctx: ctx, session: session}
+	entries, err := i.parseWithCompletion(session.SessionID, data, completion)
+	return completion.result(entries, err)
 }
 
 type strikeContentKind uint8
@@ -88,6 +152,12 @@ type strikeAssembly struct {
 }
 
 func (i *StrikeIndexer) parse(sessionID SessionID, data []byte) []schema.SessionEntry {
+	entries, _ := i.parseWithCompletion(sessionID, data, nil)
+	return entries
+}
+
+func (i *StrikeIndexer) parseWithCompletion(sessionID SessionID, data []byte, completion *indexCompletion) ([]schema.SessionEntry, error) {
+	var traversal unknownJSONLTraversal
 	a := &strikeAssembly{
 		sessionID:      sessionID,
 		fullContent:    i.fullContent,
@@ -98,105 +168,195 @@ func (i *StrikeIndexer) parse(sessionID SessionID, data []byte) []schema.Session
 		processCalls:   make(map[string]string),
 	}
 
-	forEachStrikeRecord(data, func(_ int, raw []byte) {
-		if strikeRecordTooLarge(raw) {
+	var parseErr error
+	forEachStrikeRecord(data, func(line int, raw []byte) {
+		if parseErr != nil {
+			return
+		}
+		if completion != nil {
+			completion.line = line
+		}
+		// The limit this indexer was GIVEN, not the production constant: an
+		// injected limit that nothing reads makes the registry option inert
+		// for Strike alone and lets an over-limit record reach the parser.
+		if strikeRecordTooLarge(raw, i.maxRecordBytes) {
+			if completion != nil {
+				parseErr = fmt.Errorf("record exceeds the %d-byte supported processing limit; it was not silently omitted", productionJSONLRecordLimit(i.maxRecordBytes))
+			}
+			return
+		}
+		if at, isOmission := parseOmittedRecordSentinel(raw); isOmission {
+			// Peasant's own stand-in for a record ingest omitted. It is not a
+			// Strike event: it becomes the placeholder entry that holds the
+			// omitted record's position in the indexed transcript.
+			entry, placeholderErr := omissionPlaceholderEntry(a.sessionID, HarnessStrike, a.nextIndex, at)
+			if placeholderErr != nil {
+				parseErr = placeholderErr
+				return
+			}
+			a.entries = append(a.entries, entry)
+			a.nextIndex++
 			return
 		}
 		trimmed := bytes.TrimSpace(raw)
 		if len(trimmed) == 0 {
 			return
 		}
+		if i.retainUnknown {
+			filtered, records, whole, err := prepareUnknownJSONL(HarnessStrike, raw, line, &traversal)
+			if err != nil {
+				parseErr = err
+				return
+			}
+			// Strike coalesces deltas into existing parents. Keep unknowns as
+			// independent evidence entries with their physical coordinates.
+			for _, record := range records {
+				carrier, err := RetainedUnknownEntry(sessionID, a.nextIndex, record)
+				if err != nil {
+					parseErr = err
+					return
+				}
+				a.entries = append(a.entries, carrier)
+				a.nextIndex++
+			}
+			if whole {
+				return
+			}
+			trimmed = filtered
+		}
 		var envelope strikeEnvelope
-		if json.Unmarshal(trimmed, &envelope) != nil {
+		if completion != nil {
+			if err := completion.record(trimmed); err != nil {
+				parseErr = err
+				return
+			}
+		}
+		if err := json.Unmarshal(trimmed, &envelope); err != nil {
+			if completion != nil {
+				parseErr = err
+			}
+			return
+		}
+		if completion != nil && envelope.Type == "" {
+			parseErr = fmt.Errorf("record lacks its event type")
 			return
 		}
 		if !isKnownStrikeEvent(envelope.Type) {
 			return
 		}
-		event, err := decodeStrikeEventData(envelope.Data)
-		if err != nil {
+		if envelope.Type == strikeEventSessionHeader {
+			if completion != nil {
+				completion.recognized++
+			}
 			return
 		}
-		timestamp := parseIndexTimestamp(envelope.Time)
-
-		switch envelope.Type {
-		case strikeEventUserMessage:
-			a.beginTurn(event.TurnID)
-			content := strikeEventText(event)
-			if content != "" {
-				a.appendUser(content, timestamp, len(trimmed))
-			}
-
-		case strikeEventTurnStarted:
-			a.beginTurn(event.TurnID)
-
-		case strikeEventAssistantText, strikeEventAssistantTextDelta, strikeEventMessageDelta, strikeEventTextDelta:
-			content := strikeEventText(event)
-			if content == "" {
+		if completion != nil {
+			if err := requireJSONObject(envelope.Data); err != nil {
+				parseErr = fmt.Errorf("event data: %w", err)
 				return
-			}
-			key := a.eventKey(event)
-			parent := a.ensureParent(key, event, timestamp, len(trimmed), EntryTypeText)
-			a.appendParentContent(parent, strikeContentText, content)
-
-		case strikeEventReasoning, strikeEventReasoningDelta, strikeEventReasoningDeltaWire, strikeEventThinkingDelta:
-			content := strikeReasoningText(event)
-			if content == "" {
-				return
-			}
-			key := a.eventKey(event)
-			parent := a.ensureParent(key, event, timestamp, len(trimmed), EntryTypeThinking)
-			a.appendParentContent(parent, strikeContentReasoning, content)
-
-		case strikeEventToolBegin:
-			a.beginTool(event, timestamp, len(trimmed))
-
-		case strikeEventToolOutput:
-			a.appendCallOutput(event.CallID, a.outputText(event))
-
-		case strikeEventProcessStarted:
-			if event.ProcessID != "" && event.CallID != "" {
-				a.processCalls[event.ProcessID] = event.CallID
-			}
-
-		case strikeEventProcessOutput:
-			callID := event.CallID
-			if callID == "" {
-				callID = a.processCalls[event.ProcessID]
-			}
-			a.appendCallOutput(callID, a.outputText(event))
-
-		case strikeEventProcessExited:
-			callID := event.CallID
-			if callID == "" {
-				callID = a.processCalls[event.ProcessID]
-			}
-			a.finishProcess(callID, event)
-
-		case strikeEventToolEnd:
-			a.endTool(event, timestamp, len(trimmed))
-
-		case strikeEventUsageReported:
-			if parent := a.lookupParent(event); parent != nil {
-				in, inKnown, out, outKnown := strikeUsageCounts(event)
-				if inKnown {
-					a.entries[parent.position].TokensIn = &in
-				}
-				if outKnown {
-					a.entries[parent.position].TokensOut = &out
-				}
-			}
-
-		case strikeEventTurnCompleted:
-			if parent := a.lookupParent(event); parent != nil {
-				if reason, ok := strikeStopReason(event.StopReason); ok {
-					a.entries[parent.position].StopReason = &reason
-				}
 			}
 		}
+		event, err := decodeStrikeEvent(envelope.Type, envelope.Data)
+		if err != nil {
+			if completion != nil {
+				parseErr = err
+			}
+			return
+		}
+		if completion != nil {
+			completion.recognized++
+		}
+		a.applyDecodedEvent(envelope, event, len(trimmed))
 	})
 
-	return a.entries
+	return a.entries, parseErr
+}
+
+func (a *strikeAssembly) applyDecodedEvent(envelope strikeEnvelope, event strikeEventData, rawLength int) {
+	timestamp := parseIndexTimestamp(envelope.Time)
+
+	switch envelope.Type {
+	case strikeEventUserMessage:
+		a.beginTurn(event.TurnID)
+		content := strikeEventText(event)
+		if content != "" {
+			a.appendUser(content, timestamp, rawLength)
+		}
+
+	case strikeEventTurnStarted:
+		a.beginTurn(event.TurnID)
+
+	case strikeEventAgentMessage, strikeEventTurnSteered:
+		// A teammate message or a steer is injected into this agent's
+		// context as input; keep it as a user turn rather than dropping it.
+		if event.Text != "" {
+			a.appendUser(event.Text, timestamp, rawLength)
+		}
+
+	case strikeEventAssistantText, strikeEventAssistantTextDelta, strikeEventMessageDelta, strikeEventTextDelta:
+		content := strikeEventText(event)
+		if content == "" {
+			return
+		}
+		key := a.eventKey(event)
+		parent := a.ensureParent(key, event, timestamp, rawLength, EntryTypeText)
+		a.appendParentContent(parent, strikeContentText, content)
+
+	case strikeEventReasoning, strikeEventReasoningDelta, strikeEventReasoningDeltaWire, strikeEventThinkingDelta:
+		content := strikeReasoningText(event)
+		if content == "" {
+			return
+		}
+		key := a.eventKey(event)
+		parent := a.ensureParent(key, event, timestamp, rawLength, EntryTypeThinking)
+		a.appendParentContent(parent, strikeContentReasoning, content)
+
+	case strikeEventToolBegin:
+		a.beginTool(event, timestamp, rawLength)
+
+	case strikeEventToolOutput:
+		a.appendCallOutput(event.CallID, a.outputText(event))
+
+	case strikeEventProcessStarted:
+		if event.ProcessID != "" && event.CallID != "" {
+			a.processCalls[event.ProcessID] = event.CallID
+		}
+
+	case strikeEventProcessOutput:
+		callID := event.CallID
+		if callID == "" {
+			callID = a.processCalls[event.ProcessID]
+		}
+		a.appendCallOutput(callID, a.outputText(event))
+
+	case strikeEventProcessExited:
+		callID := event.CallID
+		if callID == "" {
+			callID = a.processCalls[event.ProcessID]
+		}
+		a.finishProcess(callID, event)
+
+	case strikeEventToolEnd:
+		a.endTool(event, timestamp, rawLength)
+
+	case strikeEventUsageReported:
+		if parent := a.lookupParent(event); parent != nil {
+			in, inKnown, out, outKnown := strikeUsageCounts(event)
+			if inKnown {
+				a.entries[parent.position].TokensIn = &in
+			}
+			if outKnown {
+				a.entries[parent.position].TokensOut = &out
+			}
+		}
+
+	case strikeEventTurnCompleted:
+		if parent := a.lookupParent(event); parent != nil {
+			if reason, ok := strikeStopReason(event.StopReason); ok {
+				a.entries[parent.position].StopReason = &reason
+			}
+		}
+	}
 }
 
 func (a *strikeAssembly) beginTurn(turnID string) {
@@ -527,6 +687,9 @@ func strikeRawValue(raw json.RawMessage) *string {
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil
 	}
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("[]")) {
+		return nil
+	}
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
 		return &text
@@ -606,3 +769,11 @@ func strikeStopReason(raw string) (schema.StopReason, bool) {
 }
 
 func intPointer(value int) *int { return &value }
+
+var _ IndexerSessionNamer = (*StrikeIndexer)(nil)
+
+// ExtractIndexedSessionNames extracts any recorded session_name extension on
+// indexed Strike entries.
+func (idx *StrikeIndexer) ExtractIndexedSessionNames(entries []schema.SessionEntry) (SessionNameCandidates, error) {
+	return ExtractHarnessSessionNameExtra(entries), nil
+}

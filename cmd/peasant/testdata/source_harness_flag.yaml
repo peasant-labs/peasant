@@ -1,0 +1,149 @@
+required_names:
+  - harvest-rejects-old-flag
+  - logs-rejects-old-flag
+  - index-rejects-old-flag
+  - push-rejects-old-flag
+  - harvest-help-uses-harness
+  - logs-help-uses-harness
+  - push-help-uses-harness
+  - harvest-ingests-named-harness
+  - logs-extracts-named-harness
+  - index-help-uses-harness
+  - harvest-all-preserves-source-isolation
+  - logs-all-preserves-source-isolation
+  - harvest-allows-harness-only
+  - logs-allows-harness-only
+  - logs-defaults-enabled-empty-selected-harness
+  - harvest-harness-only-uses-configured-path-and-isolates
+  - harvest-harness-only-activates-disabled-selected-source
+  - harness-only-keeps-other-source-validation
+  - harness-only-keeps-selection-validation
+cases:
+  - name: harness-only-keeps-other-source-validation
+    config_yaml: |
+      version: 1
+      sources:
+        codex: {enabled: true, paths: []}
+        strike: {enabled: true, paths: []}
+    args: [harvest, --source-harness=strike, --dry-run]
+    error_contains: 'enabled source "codex" must have at least one path'
+  - name: harness-only-keeps-selection-validation
+    config_yaml: |
+      version: 1
+      sources:
+        strike: {enabled: true, paths: []}
+      selection:
+        mode: unsupported
+    args: [harvest, --source-harness=strike, --dry-run]
+    error_contains: selection
+  - name: harvest-rejects-old-flag
+    args: [harvest, --source-provider=strike]
+    error_contains: "unknown flag: --source-provider"
+  - name: logs-rejects-old-flag
+    args: [harvest, logs, --source-provider=strike]
+    error_contains: "unknown flag: --source-provider"
+  - name: index-rejects-old-flag
+    args: [harvest, index, --source-provider=strike]
+    error_contains: "unknown flag: --source-provider"
+  - name: push-rejects-old-flag
+    args: [village, push, --source-provider=strike]
+    error_contains: "unknown flag: --source-provider"
+  - name: harvest-help-uses-harness
+    args: [harvest, --help]
+    output_contains: [--source-harness]
+    output_excludes: [--source-provider]
+  - name: logs-help-uses-harness
+    args: [harvest, logs, --help]
+    output_contains: [--source-harness]
+    output_excludes: [--source-provider]
+  - name: push-help-uses-harness
+    args: [village, push, --help]
+    output_contains: [--source-harness]
+    output_excludes: [--source-provider]
+  - name: index-help-uses-harness
+    args: [harvest, index, --help]
+    output_contains: [--source-harness, "--all clears these filters", "No --source-path is required"]
+    output_excludes: [--source-provider]
+  - name: harvest-ingests-named-harness
+    args: [harvest, --source-harness=strike, "--source-path={source}", "--output={output}", --include-active, --json]
+    output_contains: [20260728T123456.123456789Z-AAAAAAAAAAAAAAAAAAAAAAAAAA, BBBBBBBBBBBBBBBBBBBBBBBBBB]
+    stored_session: 20260728T123456.123456789Z-AAAAAAAAAAAAAAAAAAAAAAAAAA
+  - name: logs-extracts-named-harness
+    args: [harvest, logs, --source-harness=strike, "--source-path={source}", "--output={output}", --include-active, --json]
+    output_contains: [20260728T123456.123456789Z-AAAAAAAAAAAAAAAAAAAAAAAAAA, BBBBBBBBBBBBBBBBBBBBBBBBBB]
+    database_absent: true
+  - name: harvest-all-preserves-source-isolation
+    args: [harvest, --all, --source-harness=strike, "--source-path={source}", "--output={output}", --session=invalid/session, --since=invalid, --json]
+    output_contains: [20260728T123456.123456789Z-AAAAAAAAAAAAAAAAAAAAAAAAAA]
+    output_excludes: [&other_id 77777777-7777-4777-8777-777777777777]
+    stored_session: 20260728T123456.123456789Z-AAAAAAAAAAAAAAAAAAAAAAAAAA
+    other_session: *other_id
+    other_transcript: &other_transcript |
+      {"type":"user","sessionId":"77777777-7777-4777-8777-777777777777","timestamp":"2024-02-19T00:00:00Z","message":{"role":"user","content":"unselected native fixture"}}
+  - name: logs-all-preserves-source-isolation
+    args: [harvest, logs, --all, --source-harness=strike, "--source-path={source}", "--output={output}", --session=invalid/session, --since=invalid, --json]
+    output_contains: [20260728T123456.123456789Z-AAAAAAAAAAAAAAAAAAAAAAAAAA]
+    output_excludes: [*other_id]
+    other_session: *other_id
+    other_transcript: *other_transcript
+    database_absent: true
+  - name: harvest-allows-harness-only
+    args: [harvest, --source-harness=strike, "--output={output}"]
+    output_excludes: ["--source-harness requires --source-path"]
+  - name: logs-allows-harness-only
+    args: [harvest, logs, --source-harness=strike, "--output={output}"]
+    output_excludes: ["--source-harness requires --source-path"]
+  - name: logs-defaults-enabled-empty-selected-harness
+    private_home: true
+    default_strike_source: true
+    config_yaml: |
+      version: 1
+      sources:
+        strike:
+          enabled: true
+          paths: []
+      output:
+        basePath: "{output}"
+    args: [harvest, logs, --source-harness=strike, --dry-run, --json]
+    output_contains: [20260728T123456.123456789Z-AAAAAAAAAAAAAAAAAAAAAAAAAA]
+    database_absent: true
+  - name: harvest-harness-only-uses-configured-path-and-isolates
+    config_yaml: |
+      version: 1
+      sources:
+        strike:
+          enabled: true
+          paths: ["{source}"]
+        claude-code:
+          enabled: true
+          paths: ["{other}"]
+      output:
+        basePath: "{output}"
+    args: [harvest, --source-harness=strike, --include-active, --json]
+    output_contains: [20260728T123456.123456789Z-AAAAAAAAAAAAAAAAAAAAAAAAAA]
+    output_excludes: [*other_id]
+    stored_session: 20260728T123456.123456789Z-AAAAAAAAAAAAAAAAAAAAAAAAAA
+    other_session: *other_id
+    other_transcript: *other_transcript
+    other_source_in_config: true
+  - name: harvest-harness-only-activates-disabled-selected-source
+    private_home: true
+    default_strike_source: true
+    config_yaml: |
+      version: 1
+      sources:
+        strike:
+          enabled: false
+          paths: []
+        claude-code:
+          enabled: true
+          paths: ["{other}"]
+      output:
+        basePath: "{output}"
+    args: [harvest, --source-harness=strike, --include-active, --json]
+    output_contains: [20260728T123456.123456789Z-AAAAAAAAAAAAAAAAAAAAAAAAAA]
+    output_excludes: [*other_id]
+    stored_session: 20260728T123456.123456789Z-AAAAAAAAAAAAAAAAAAAAAAAAAA
+    other_session: *other_id
+    other_transcript: *other_transcript
+    other_source_in_config: true

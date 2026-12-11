@@ -5,10 +5,11 @@ requiredNames:
   - native-pi-corrupt-chunk-refuses-consumers
   - native-pi-corrupt-hash-refuses-consumers
   - native-pi-force-backfill-preserves-annotations-and-commits
-  - native-opencode-omission-refuses-publication
+  - native-opencode-retained-unknown-requires-model
+  - unaccounted-source-omission-refuses-publication
   - normal-strike-structured-output-siblings
   - full-user-assistant-unicode-late-secret
-  - incomplete-refuses-all-consumers
+  - incomplete-previews-but-refuses-export-and-publication
   - corrupt-chunk-refuses-all-consumers
   - corrupt-projection-refuses-all-consumers
   - normal-claude-source-denied-publication
@@ -45,9 +46,11 @@ cases:
   - <<: *pi
     name: native-pi-corrupt-chunk-refuses-consumers
     damage: chunk
+    wantremedy: harvest index --force
   - <<: *pi
     name: native-pi-corrupt-hash-refuses-consumers
     damage: hash
+    wantremedy: harvest index --force
   - <<: *pi
     name: native-pi-force-backfill-preserves-annotations-and-commits
     backfill: true
@@ -62,12 +65,23 @@ cases:
     secret: sk-ant-api03-SYNCDOORKEY00000000000x
     pii: synthetic.person@example.test
   - <<: *full
-    name: native-opencode-omission-refuses-publication
-    damage: source-omitted
+    name: native-opencode-retained-unknown-requires-model
+    retainedpayload: '{"time":{"created":2},"text":"SYNTHETIC-LOST-TRACE"}'
+    knownsibling: synthetic known request
+    # The future row is retained, not omitted. Export is partial and lossless;
+    # publication still requires a real observed model, absent from this source.
+    damage: retained-no-model
+    previewable: true
+    wantremedy: no model recorded
     harness: opencode
     sessionid: ses_3cd91f52effeXd3QAJ54jCtrl1
     nativesource: current-unknown-conversation-omission
     source: '{}'
+  - <<: *full
+    name: unaccounted-source-omission-refuses-publication
+    damage: source-omitted
+    previewable: true
+    wantremedy: peasant ingest
   - <<: *full
     name: normal-strike-structured-output-siblings
     roles: []
@@ -115,20 +129,27 @@ cases:
     harness: opencode
     source: |
       {"format":"peasant.opencode.legacy-sqlite","version":2,"session_id":"SESSION_ID","messages":[{"id":"msg_full","session_id":"SESSION_ID","time_created":1,"time_updated":1,"data":{"id":"msg_full","role":"assistant","time":{"created":1}},"parts":[{"id":"part_full","message_id":"msg_full","session_id":"SESSION_ID","time_created":1,"time_updated":1,"data":{"id":"part_full","type":"text","text":TEXT}}]}]}
-  - name: incomplete-refuses-all-consumers
+  # An unfinished capture is not damaged data. The mounted previewer shows the
+  # bounded rows the database holds; only export and publication refuse.
+  - name: incomplete-previews-but-refuses-export-and-publication
     damage: incomplete
+    previewable: true
+    previewstail: true
+    wantremedy: peasant ingest
     prefix: "short original "
     repetitions: 1
     tail: SAFE-DURABLE-TAIL
     secret: sk-ant-api03-SYNCDOORKEY00000000000x
   - name: corrupt-chunk-refuses-all-consumers
     damage: chunk
+    wantremedy: harvest index --force
     prefix: "safe prose "
     repetitions: 300
     tail: SAFE-DURABLE-TAIL
     secret: sk-ant-api03-SYNCDOORKEY00000000000x
   - name: corrupt-projection-refuses-all-consumers
     damage: projection
+    wantremedy: harvest index --force
     prefix: "safe prose "
     repetitions: 300
     tail: SAFE-DURABLE-TAIL

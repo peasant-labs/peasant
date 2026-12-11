@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/tui/ftue"
 	"github.com/peasant-labs/peasant/internal/tui/kit"
@@ -66,6 +67,14 @@ type SessionHasMoreFunc func(sessionID string) bool
 // describes the turns on screen.
 type SessionPreviewNoticeFunc func(sessionID string) string
 
+// SessionPreviewEndNotice reports a plain sentence the preview shows BELOW
+// the turns it loaded, or the empty string. It exists for a preview that ended
+// before the session did - a read bound reached, a record too large to read, a
+// transcript that changed under the preview - or that found the session grown
+// since it opened: the reader meets that sentence where the turns stop, at the
+// bottom of what they scrolled. It is read only after the turns load.
+type SessionPreviewEndNoticeFunc func(sessionID string) string
+
 // EmptySessionPreview is the imported-but-empty session state. SourceJSON is a
 // bounded JSONL excerpt that ListingPreview renders through the JSON highlighter.
 type EmptySessionPreview struct {
@@ -79,27 +88,17 @@ type EmptySessionPreview struct {
 type EmptySessionBodyFunc func(sessionID string) (preview EmptySessionPreview, imported bool, err error)
 
 // ListingPreviewKind identifies the non-session row a scanner preview describes.
-type ListingPreviewKind uint8
+type ListingPreviewKind = discovery.PreviewKind
 
 const (
-	ListingPreviewUnknown ListingPreviewKind = iota
-	ListingPreviewProject
-	ListingPreviewBranch
+	ListingPreviewUnknown = discovery.PreviewUnknown
+	ListingPreviewProject = discovery.PreviewProject
+	ListingPreviewBranch  = discovery.PreviewBranch
 )
 
 // ListingPreviewContext is the resolved repository metadata shown for a project
 // or branch row. It is built from the same forest the selection tree renders.
-type ListingPreviewContext struct {
-	Kind           ListingPreviewKind
-	Project        string
-	Harnesses      []string
-	Remotes        []string
-	GitDirectories []string
-	ClonePaths     []string
-	Branches       []string
-	Branch         string
-	SessionCount   int
-}
+type ListingPreviewContext = discovery.PreviewContext
 
 // ListingPreviewContextSource reads project and branch metadata by tree row ID.
 // ScannerTreeSource implements it from the latest successfully loaded forest.
@@ -117,9 +116,9 @@ type ListingPreviewOption func(*ListingPreview)
 func WithDiscoveryInventory(inventory ftue.ProviderInventory) ListingPreviewOption {
 	return func(preview *ListingPreview) {
 		var notes []string
-		for harness, discovery := range inventory {
-			if discovery.Detail != "" {
-				notes = append(notes, harnessDisplayName(harness.String())+": "+previewMetadataValue(discovery.Detail))
+		for harness, found := range inventory {
+			if found.Detail != "" {
+				notes = append(notes, discovery.HarnessLabel(harness.String())+": "+previewMetadataValue(found.Detail))
 			}
 		}
 		sort.Strings(notes)
@@ -144,6 +143,14 @@ func WithEmptySessionBody(body EmptySessionBodyFunc) ListingPreviewOption {
 func WithSessionPreviewNotice(notice SessionPreviewNoticeFunc) ListingPreviewOption {
 	return func(preview *ListingPreview) {
 		preview.notice = notice
+	}
+}
+
+// WithSessionPreviewEndNotice supplies the sentence the preview shows below
+// the turns of a session whose preview ended before the session did.
+func WithSessionPreviewEndNotice(notice SessionPreviewEndNoticeFunc) ListingPreviewOption {
+	return func(preview *ListingPreview) {
+		preview.endNotice = notice
 	}
 }
 
@@ -178,11 +185,9 @@ func WithListingPreviewContextSource(source ListingPreviewContextSource) Listing
 // store does not hold yet - the normal case on a first run.
 const notImportedBody = "not imported yet. peasant shows the transcript here after it imports this session."
 
-// emptySourceBody is what the preview says for a discovered session whose
-// harness transcript holds no readable turns. The pane can reach that
-// transcript, so it must not repeat the not-imported explanation, which would
-// blame the import for an empty source.
-const emptySourceBody = "no readable turns are in this session's transcript yet."
+// An empty source is described by discovery.PreviewNoTurnsNote. The pane can
+// reach that transcript, so it must not repeat the not-imported explanation,
+// which would blame the import for an empty source.
 
 // notASessionBody is what the preview says for a row that is not a session (a
 // project or a branch).
@@ -211,6 +216,7 @@ type ListingPreview struct {
 	th             theme.Theme
 	contexts       ListingPreviewContextSource
 	notice         SessionPreviewNoticeFunc
+	endNotice      SessionPreviewEndNoticeFunc
 	// firstTurns is the optional quick leading read. When it is nil the
 	// preview loads in one step.
 	firstTurns SessionFirstTurnsFunc
@@ -324,7 +330,7 @@ func (p *ListingPreview) load(id string, read func(string) ([]ingest.Turn, bool,
 	if !ok {
 		if p.contexts != nil {
 			if context, found := p.contexts.ListingPreviewContext(id); found {
-				lines := listingContextLines(context)
+				lines := discovery.RepositoryPreviewLines(context, previewMetadataValue)
 				if context.Kind == ListingPreviewProject && len(p.discoveryNotes) > 0 {
 					lines = append(append([]string{"discovery notes"}, p.discoveryNotes...), lines...)
 				}
@@ -343,6 +349,16 @@ func (p *ListingPreview) load(id string, read func(string) ([]ingest.Turn, bool,
 	recorded, more, err := read(id)
 	if err != nil {
 		return nil, false, err
+	}
+	endNotice := ""
+	if p.endNotice != nil && !more {
+		endNotice = p.endNotice(id)
+	}
+	if len(recorded) == 0 && endNotice != "" {
+		// The preview ended before its first turn: the sentence saying why is
+		// the whole body.
+		body.note = endNotice
+		return body, false, nil
 	}
 	if len(recorded) == 0 {
 		if p.emptyBody != nil {
@@ -363,6 +379,7 @@ func (p *ListingPreview) load(id string, read func(string) ([]ingest.Turn, bool,
 	if p.notice != nil && !more {
 		body.notice = p.notice(id)
 	}
+	body.endNotice = endNotice
 	return body, more, nil
 }
 
@@ -392,7 +409,7 @@ func emptyNote(sess ftue.SessionListing) string {
 	if sess.Source.IsZero() {
 		return notImportedBody
 	}
-	return emptySourceBody
+	return discovery.PreviewNoTurnsNote
 }
 
 func cloneListingPreviewContext(context ListingPreviewContext) ListingPreviewContext {
@@ -402,57 +419,6 @@ func cloneListingPreviewContext(context ListingPreviewContext) ListingPreviewCon
 	context.ClonePaths = append([]string(nil), context.ClonePaths...)
 	context.Branches = append([]string(nil), context.Branches...)
 	return context
-}
-
-func listingContextLines(context ListingPreviewContext) []string {
-	lines := []string{"project: " + previewMetadataValue(context.Project)}
-	if context.Kind == ListingPreviewBranch && context.Branch != "" {
-		lines = append(lines, "branch: "+previewMetadataValue(context.Branch))
-	}
-	if len(context.Harnesses) > 0 {
-		harnesses := make([]string, 0, len(context.Harnesses))
-		for _, harness := range context.Harnesses {
-			harnesses = append(harnesses, harnessDisplayName(harness))
-		}
-		label := "harness: "
-		if len(harnesses) > 1 {
-			label = "harnesses: "
-		}
-		lines = append(lines, label+strings.Join(harnesses, ", "))
-	}
-	if len(context.Remotes) > 0 {
-		label := "remote: "
-		if len(context.Remotes) > 1 {
-			label = "remotes: "
-		}
-		values := make([]string, 0, len(context.Remotes))
-		for _, remote := range context.Remotes {
-			values = append(values, previewMetadataValue(remote))
-		}
-		lines = append(lines, label+strings.Join(values, ", "))
-	}
-	if len(context.GitDirectories) == 1 {
-		lines = append(lines, "git directory: "+previewMetadataValue(context.GitDirectories[0]))
-	} else if len(context.GitDirectories) > 1 {
-		lines = appendPreviewList(lines, "git directories", context.GitDirectories)
-	}
-	lines = appendPreviewList(lines, "worktrees", context.ClonePaths)
-	if context.Kind == ListingPreviewProject {
-		lines = appendPreviewList(lines, "branches", context.Branches)
-	}
-	lines = append(lines, fmt.Sprintf("sessions: %d", context.SessionCount))
-	return lines
-}
-
-func appendPreviewList(lines []string, label string, values []string) []string {
-	if len(values) == 0 {
-		return lines
-	}
-	lines = append(lines, fmt.Sprintf("%s: %d", label, len(values)))
-	for _, value := range values {
-		lines = append(lines, "  "+previewMetadataValue(value))
-	}
-	return lines
 }
 
 func previewMetadataValue(value string) string {
@@ -485,7 +451,7 @@ func (b listingContextBody) Render(width int) string {
 // renders - printing both put the same sentence on screen twice, which is what
 // this header replaced.
 func headerLines(sess ftue.SessionListing) []string {
-	lines := []string{fmt.Sprintf("harness: %s", harnessDisplayName(sess.Harness))}
+	lines := []string{fmt.Sprintf("harness: %s", discovery.HarnessLabel(sess.Harness))}
 	if sess.ProjectName != "" {
 		lines = append(lines, fmt.Sprintf("project: %s", sess.ProjectName))
 	}
@@ -507,9 +473,12 @@ type sessionBody struct {
 	transcript transcriptview.Document
 	// notice stands WITH the transcript rather than instead of it: it says what
 	// the loaded turns leave out. note replaces a transcript that is not there.
-	notice  string
-	note    string
-	rawJSON string
+	notice string
+	// endNotice follows the transcript: why the preview ended before the
+	// session did, where the reader stops.
+	endNotice string
+	note      string
+	rawJSON   string
 }
 
 var _ kit.PreviewBody = sessionBody{}
@@ -538,6 +507,9 @@ func (b sessionBody) Render(width int) string {
 	}
 	if body := b.transcript.Render(width); body != "" {
 		parts = append(parts, body)
+		if b.endNotice != "" {
+			parts = append(parts, styles.Muted.Render(ansi.Wrap(b.endNotice, width, "")))
+		}
 	} else if b.note != "" {
 		// The pane hands its body lines to the viewport UNSTYLED, so a body that
 		// does not color itself is drawn in whatever the terminal's default ink
@@ -565,6 +537,9 @@ func (b sessionBody) plain() string {
 	}
 	if body := b.transcript.Render(0); body != "" {
 		parts = append(parts, body)
+		if b.endNotice != "" {
+			parts = append(parts, b.endNotice)
+		}
 	} else if b.note != "" {
 		parts = append(parts, b.note)
 	}
@@ -588,6 +563,13 @@ func (i sessionItem) FilterValue() string { return i.label }
 // ID implements kit.IdentifiedItem, the identity PreviewSplit requests previews
 // by.
 func (i sessionItem) ID() string { return i.id }
+
+func sessionLabel(sess ftue.SessionListing) string {
+	if sess.Title != "" {
+		return sess.Title
+	}
+	return sess.SessionID
+}
 
 var _ kit.IdentifiedItem = sessionItem{}
 

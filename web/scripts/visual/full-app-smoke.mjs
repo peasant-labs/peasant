@@ -1,7 +1,7 @@
 /* FULL-APP SMOKE — the standing, repeatable gate on the user's canonical path.
  *
  * It builds the real binary the way the user does (`make build` → pnpm primary), boots
- * `bin/peasant web start` with the full mock store, then drives EVERY first-class surface
+ * `peasant web start` with the full mock store, then drives EVERY first-class surface
  * through the REAL Go binary (static-export SPA served from //go:embed web/out, NOT the dev
  * harness) and ASSERTS each is:
  *   1. SERVED        — HTTP 200 on its route,
@@ -14,20 +14,22 @@
  * regression fails CI loudly.
  *
  * Run:  CHROME_PATH=$(command -v google-chrome) node web/scripts/visual/full-app-smoke.mjs
- * Env:  SMOKE_SKIP_BUILD=1  reuse the existing bin/peasant (skip `make build`)
+ * Env:  SMOKE_SKIP_BUILD=1  reuse the existing peasant (skip `make build`)
  *       PEASANT_SMOKE_PORT  server port (default 8699)
  *       SMOKE_PROJECT / SMOKE_SESSION / SMOKE_BRANCH  mock fixture coordinates
  *       PUPPETEER_CORE      explicit puppeteer-core module path
  */
-import { execSync, spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve, join } from 'node:path'
 import { measurePng, MIN_NONBG_RATIO } from './surface-gate.mjs'
-import { SMOKE_MOCKS, SMOKE_THEMES, makeSmokeSurfaces } from './smoke-surfaces.mjs'
+import { SHELL_DEFAULT_SESSION, SMOKE_MOCKS, SMOKE_THEMES, isStoreOnlySessionExtrasMiss, makeSmokeSurfaces } from './smoke-surfaces.mjs'
 import { assertKnownProject } from './validate-mock-coordinates.mjs'
 import { applyDeterminism } from './determinism.mjs'
 import { loadStrikeSmokeFixture } from './strike-smoke-fixture.mjs'
+import { ownedServerSandbox } from './lib/owned-server-sandbox.mjs'
+import { startOwnedServer } from './lib/owned-server-start.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = resolve(HERE, '../../..')            // .../peasant/<worktree>
@@ -41,7 +43,7 @@ const ORIGIN = `http://localhost:${PORT}`
 // which is how this drift was caught — every project surface 404's the
 // project-resolve API and renders blank against an old sample project.
 const PROJECT = process.env.SMOKE_PROJECT || 'fortuna'
-const SESSION = process.env.SMOKE_SESSION || 'sess-c3d4e5f6-a7b8-9012-cdef-123456789012'
+const SESSION = process.env.SMOKE_SESSION || SHELL_DEFAULT_SESSION
 const BRANCH = process.env.SMOKE_BRANCH || 'feat/queue-retry'
 const CHROME = process.env.CHROME_PATH
 const MOCKS = SMOKE_MOCKS
@@ -67,7 +69,7 @@ const consoleLocationUrl = (m) => {
   return loc?.url || ''
 }
 const isHydrationConsoleMessage = (text, locationUrl) => HYDRATION_DIAGNOSTIC.test(text) || HYDRATION_DIAGNOSTIC.test(locationUrl)
-const isKnownBenignConsoleMessage = (text, locationUrl) => !isHydrationConsoleMessage(text, locationUrl) && /favicon/i.test(`${text} ${locationUrl}`)
+const isKnownBenignConsoleMessage = (text, locationUrl) => !isHydrationConsoleMessage(text, locationUrl) && (/favicon/i.test(`${text} ${locationUrl}`) || isStoreOnlySessionExtrasMiss(text, locationUrl))
 const shouldCaptureConsoleMessage = (m) => {
   const text = m.text()
   const locationUrl = consoleLocationUrl(m)
@@ -295,17 +297,22 @@ async function runStrikeFlow(browser, theme) {
 // ── 1. build (the user's exact path) ──────────────────────────────────────────
 if (!process.env.SMOKE_SKIP_BUILD) {
   console.log('[smoke] make build (user canonical path) …')
-  execSync('make build', { cwd: REPO, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  execFileSync('make', ['build'], { cwd: REPO, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   console.log('[smoke] build path: pnpm (required)')
 } else {
-  console.log('[smoke] SMOKE_SKIP_BUILD=1 — reusing existing bin/peasant')
+  console.log('[smoke] SMOKE_SKIP_BUILD=1 — reusing existing ./peasant')
 }
-const BIN = join(REPO, 'bin/peasant')
+const BIN = join(REPO, 'peasant')
 if (!existsSync(BIN)) { console.error(`ERROR [full-app-smoke] ${BIN} not found — run \`make build\` first or unset SMOKE_SKIP_BUILD.`); process.exit(1) }
 
 // ── 2. boot the real binary ───────────────────────────────────────────────────
 console.log(`[smoke] starting ${BIN} on :${PORT} (mock store: ${MOCKS}) …`)
-const server = spawn(BIN, ['web', 'start', '--port', PORT, '--foreground', '--no-browser', `--mock-data-store=${MOCKS}`], { cwd: REPO, stdio: ['ignore', 'ignore', 'inherit'] })
+// The server's configuration, data, state and cache directories and its HOME are a throwaway root of this run,
+// so it never opens the store of the person running the script. The mock data store supplies what it serves.
+const sandbox = ownedServerSandbox('full-app-smoke')
+// It is started only when nothing answers on the port yet, and the wait ends when it answers or has exited,
+// so the pages are never driven against a server this run did not start.
+const server = await startOwnedServer({ port: PORT, portVariable: 'PEASANT_SMOKE_PORT', start: () => spawn(BIN, ['web', 'start', '--port', PORT, '--foreground', '--no-browser', ...sandbox.args, `--mock-data-store=${MOCKS}`], { cwd: REPO, env: sandbox.env, stdio: ['ignore', 'ignore', 'inherit'] }) }).catch((error) => { console.error(`ERROR [full-app-smoke] ${error.message}`); process.exit(2) })
 let serverDown = false
 server.on('exit', () => { serverDown = true })
 
@@ -317,10 +324,6 @@ const httpGet = async (path) => {
   const res = await fetch(ORIGIN + path).catch(() => null)
   return res ? res.status : 0
 }
-// poll health
-let healthy = false
-for (let i = 0; i < 40 && !healthy; i++) { if (await httpGet('/api/v1/health') === 200) healthy = true; else await pause(500) }
-if (!healthy) { console.error('ERROR [full-app-smoke] server never became healthy.'); await teardown(); process.exit(2) }
 
 // Fail-fast coordinate check BEFORE driving any surface — see validate-mock-coordinates.mjs for why
 // (this is the systemic guard against the recurring stale-mock-project-default class of bug).
@@ -344,7 +347,7 @@ try {
       const row = { theme, id: s.id, served: 0, mounted: false, themeAttrs: false, atkinson: false, nonbg: 0, ok: false, note: '' }
       const page = await browser.newPage()
       const clientDiagnostics = []
-      // Capture diagnostics for every first-class surface; only favicon noise is benign.
+      // Capture diagnostics for every first-class surface; only favicon noise and the store-only commits/pull-requests 404s are benign.
       page.on('console', (m) => { if (shouldCaptureConsoleMessage(m)) clientDiagnostics.push(formatConsoleDiagnostic(m)) })
       page.on('pageerror', (e) => clientDiagnostics.push('pageerr: ' + (e.stack || e.message)))
       try {
@@ -396,7 +399,7 @@ try {
 }
 
 // ── 4. verdict ────────────────────────────────────────────────────────────────
-console.log('\n=== FULL-APP SMOKE (real bin/peasant) ===')
+console.log('\n=== FULL-APP SMOKE (real peasant) ===')
 console.log('theme  surface                served  mount  theme  atkinson  nonbg     verdict')
 for (const r of rows) {
   console.log(`${r.theme.padEnd(6)} ${r.id.padEnd(22)} ${String(r.served).padEnd(7)} ${String(r.mounted).padEnd(6)} ${String(r.themeAttrs).padEnd(6)} ${String(r.atkinson).padEnd(9)} ${(r.nonbg * 100).toFixed(1).padStart(5)}%   ${r.ok ? 'OK' : 'FAIL: ' + r.note}`)

@@ -3,8 +3,10 @@ package testutil
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 
+	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/sessionorigin"
 	"github.com/peasant-labs/peasant/internal/store"
@@ -12,6 +14,29 @@ import (
 )
 
 var _ ingest.PublicationInputReader = (*StubPushStore)(nil)
+
+func (s *StubPushStore) WithCommittedPublicationInput(ctx context.Context, id ingest.SessionID, fn func(ingest.PublicationInputBundle) error) error {
+	return s.WithCommittedPublicationInputSelected(ctx, id, ingest.SessionReadSelection{}, fn)
+}
+
+// WithCommittedPublicationInputSelected mirrors the store's selected read for
+// the double: an explicit last-good selection drops only the latest-attempt
+// refusal and serves the authority bundle. The double has no generations, so
+// every other check is the plain read.
+func (s *StubPushStore) WithCommittedPublicationInputSelected(ctx context.Context, id ingest.SessionID, selection ingest.SessionReadSelection, fn func(ingest.PublicationInputBundle) error) error {
+	input, err := s.LoadPublicationInput(ctx, id)
+	if err != nil {
+		return err
+	}
+	if selection.LastGood {
+		input.LatestAttemptPending = false
+	}
+	return fn(input)
+}
+
+func (s *StubPushStore) ReadFullContent(context.Context, schema.SessionID, string, indexformat.ContentRecord) ([]byte, error) {
+	return nil, fmt.Errorf("stub publication store has no managed blobs")
+}
 
 func (s *StubPushStore) LoadPublicationInput(ctx context.Context, id ingest.SessionID) (ingest.PublicationInputBundle, error) {
 	s.mu.Lock()
@@ -60,6 +85,16 @@ func (s *StubPushStore) LoadPublicationMetadata(_ context.Context, ids []ingest.
 
 // SeedReadyPublication persists a synthetic source capture and indexes its exact
 // entries through the production transactions. It creates no source or sidecar.
+//
+// The metadata argument is the ONE seed. Any candidate row a test pairs with it
+// must take its session, project, and harness from this same metadata: the
+// production read refuses a candidate whose recorded identity moved after
+// selection, and a fixture that names the session in one place and its project in
+// another trips that guard while looking like a product defect.
+//
+// Both stamps come from HarvesterVersionRegistry for this harness, so a registry
+// change cannot leave the fixture claiming a producer or a stored format the
+// build no longer targets.
 func SeedReadyPublication(t testing.TB, db *store.Store, meta *schema.UnifiedMetadata, entries []schema.SessionEntry) {
 	t.Helper()
 	content, err := json.Marshal(entries)
@@ -76,10 +111,23 @@ func SeedReadyPublication(t testing.TB, db *store.Store, meta *schema.UnifiedMet
 	if err != nil {
 		t.Fatal(err)
 	}
-	results := db.IndexSessionEntryBatch(context.Background(), []ingest.SessionEntryWrite{{SessionID: meta.SessionID, Entries: entries, RequireFullContent: true, CaptureRevision: revisions[meta.SessionID], IndexVersion: ingest.CurrentIndexVersion, IndexedAtMs: meta.Timestamp.Start}})
+	versions := HarvesterVersionsForSeed(t, meta.ModelHarness)
+	results := db.IndexSessionEntryBatch(context.Background(), []ingest.SessionEntryWrite{{SessionID: meta.SessionID, Result: indexformat.V1{Entries: entries}, IndexVersion: versions.IndexVersion, RequireFullContent: true, CaptureRevision: revisions[meta.SessionID], IndexerVersion: versions.IndexerVersion, IndexedAtMs: meta.Timestamp.Start}})
 	if len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("index captured publication: %+v", results)
 	}
+}
+
+// HarvesterVersionsForSeed returns the registry targets for one harness and
+// fails the test when the harness is not registered, so a fixture can never
+// silently seed the zero versions of an unregistered harness.
+func HarvesterVersionsForSeed(t testing.TB, harness ingest.Harness) ingest.HarvesterVersions {
+	t.Helper()
+	versions, registered := ingest.HarvesterVersionRegistry[harness]
+	if !registered {
+		t.Fatalf("seed harness %q is not in HarvesterVersionRegistry, so it has no adapter, indexer, or index-format target to seed", harness)
+	}
+	return versions
 }
 
 // SeedPublicationInputs migrates existing synthetic metadata fixtures into an

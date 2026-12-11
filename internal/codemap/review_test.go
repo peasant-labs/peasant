@@ -11,7 +11,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/codegraph"
 	"github.com/peasant-labs/peasant/internal/codemap"
 	"github.com/peasant-labs/peasant/internal/gitops"
-	"github.com/peasant-labs/peasant/internal/sessionvisibility"
 	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
@@ -24,6 +23,8 @@ import (
 //	session 3 — commit fxHashB in range, no recorded edits       => candidate
 //	session 4 — git_branch == feat/x only                        => candidate
 //	fxHashC   — in range, linked to no session                   => unrecorded
+
+const reviewFixtureMainBranch = "main"
 
 // TestReviewChanges_BindingAndFacts covers the list payload: the binding
 // rule per session class, task counts over changed files, structure deltas,
@@ -45,7 +46,7 @@ func TestReviewChanges_BindingAndFacts(t *testing.T) {
 	if !payload.RepoFound {
 		t.Fatal("RepoFound = false, want true")
 	}
-	if payload.DefaultBranch != "main" {
+	if payload.DefaultBranch != reviewFixtureMainBranch {
 		t.Errorf("DefaultBranch = %q, want main", payload.DefaultBranch)
 	}
 
@@ -209,7 +210,7 @@ func TestChangeDetail_WorkAndFootnotes(t *testing.T) {
 	if payload.BaseRef != fxMergeBase {
 		t.Errorf("BaseRef = %q, want %q", payload.BaseRef, fxMergeBase)
 	}
-	if payload.DefaultBranch != "main" {
+	if payload.DefaultBranch != reviewFixtureMainBranch {
 		t.Errorf("DefaultBranch = %q", payload.DefaultBranch)
 	}
 
@@ -613,7 +614,7 @@ func TestReviewChanges_StructureDeltaCapAndMemo(t *testing.T) {
 	s := storetest.Open(t)
 	seedActivityFixture(t, s)
 	builder := &countingBuilder{inner: codegraph.NewGraphBuilder()}
-	svc := codemap.NewService(s, func(string) gitops.Repository { return repo }, builder, sessionvisibility.All())
+	svc := codemap.NewService(s, func(string) gitops.Repository { return repo }, builder)
 
 	payload, err := svc.ReviewChanges(context.Background(), fxProjectHash)
 	if err != nil {

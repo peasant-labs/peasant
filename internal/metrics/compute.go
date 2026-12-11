@@ -71,14 +71,27 @@ func computeTokens(_ context.Context, _ ingest.SessionID, entries []schema.Sessi
 	}}
 }
 
-// computeTurns counts user+assistant depth=0 turns, tool calls, and subagent entries.
+// computeTurns counts tool calls and subagent entries. It deliberately reports
+// no turn count: the conversation turn count is producer state computed once
+// during indexing (ingest.ConversationTurnCount), never a derived metric.
 func computeTurns(_ context.Context, _ ingest.SessionID, entries []schema.SessionEntry, _ *ingest.SessionMetrics) *ingest.SessionMetrics {
-	var turnCount, toolCalls, subagents int
+	var toolCalls, subagents int
+	// Claude's full-depth carrier summarizes its tool blocks. Count the
+	// blocks, not that summary again; flat legacy calls have no such children.
+	claudeToolParents := make(map[int]bool)
+	for _, entry := range entries {
+		if entry.Harness != schema.HarnessClaudeCode || entry.Depth != 1 || entry.ParentIndex == nil {
+			continue
+		}
+		if entry.EntryType == schema.EntryTypeToolUse && entry.HasToolUse {
+			claudeToolParents[*entry.ParentIndex] = true
+		}
+	}
 
 	for i := range entries {
-		// Count depth=0 user and assistant entries as turns.
-		if entries[i].Depth == 0 && (entries[i].Role == ingest.RoleUser || entries[i].Role == ingest.RoleAssistant) {
-			turnCount++
+		if entries[i].Harness == schema.HarnessClaudeCode && entries[i].Depth == 0 &&
+			entries[i].ToolCallID == nil && claudeToolParents[entries[i].EntryIndex] {
+			continue
 		}
 		if entries[i].HasToolUse {
 			// Count individual tools from CSV if available.
@@ -96,7 +109,6 @@ func computeTurns(_ context.Context, _ ingest.SessionID, entries []schema.Sessio
 	}
 
 	return &ingest.SessionMetrics{QualityMetrics: schema.QualityMetrics{
-		TurnCount:     &turnCount,
 		SubagentCount: &subagents,
 		ToolCalls:     &toolCalls,
 	}}
@@ -224,7 +236,7 @@ func computeDuration(_ context.Context, _ ingest.SessionID, entries []schema.Ses
 		return nil
 	}
 
-	durationMin := float64(maxTs-minTs) / 60000.0
+	durationMin := ingest.DurationMsToMinutes(maxTs - minTs)
 	return &ingest.SessionMetrics{QualityMetrics: schema.QualityMetrics{DurationMinutes: &durationMin}}
 }
 
@@ -719,37 +731,12 @@ func makeCostFunc(syncer ingest.ModelsSyncer) MetricFunc {
 
 // extractModelID finds the most common model_id from entries' Extra JSON.
 func extractModelID(entries []schema.SessionEntry) string {
-	counts := make(map[string]int)
-	for i := range entries {
-		if entries[i].Extra == nil {
-			continue
-		}
-		var extra map[string]any
-		if json.Unmarshal([]byte(*entries[i].Extra), &extra) != nil {
-			continue
-		}
-		if mid, ok := extra["model_id"].(string); ok && mid != "" {
-			counts[mid]++
-		}
-	}
-	if len(counts) == 0 {
-		return ""
-	}
-	// Return the most common model_id.
-	var bestID string
-	var bestCount int
-	for id, c := range counts {
-		if c > bestCount {
-			bestID = id
-			bestCount = c
-		}
-	}
-	return bestID
+	return ingest.MetricModelID(entries)
 }
 
 // computeTokenOutcomeRatio (M2) calculates total_tokens / outcome_weight.
 // Weight: resolved=1.0, partial=0.5, failed=0.25.
-// Returns nil if existing metrics have no outcome set (ratio computed on next recompute cycle).
+// The engine supplies the outcome computed earlier in this same run.
 func computeTokenOutcomeRatio(_ context.Context, _ ingest.SessionID, entries []schema.SessionEntry, existing *ingest.SessionMetrics) *ingest.SessionMetrics {
 	if existing == nil || existing.Outcome == nil {
 		return nil
@@ -778,7 +765,15 @@ func computeTokenOutcomeRatio(_ context.Context, _ ingest.SessionID, entries []s
 	}
 
 	if totalTokens == 0 {
-		return nil
+		if existing.InputTokens != nil {
+			totalTokens += *existing.InputTokens
+		}
+		if existing.OutputTokens != nil {
+			totalTokens += *existing.OutputTokens
+		}
+		if totalTokens == 0 {
+			return nil
+		}
 	}
 
 	ratio := float64(totalTokens) / weight

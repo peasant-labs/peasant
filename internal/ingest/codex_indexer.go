@@ -1,14 +1,15 @@
 package ingest
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/schema"
 )
 
@@ -24,8 +25,17 @@ import (
 // already atomic — one event = one logical action. We therefore emit depth=0
 // entries directly; there is no depth=1 decomposition pass.
 type CodexIndexer struct {
-	fs          FileSystem
-	fullContent bool
+	fs             FileSystem
+	fullContent    bool
+	historyCapture bool
+	// pointerStore is the injected native current-rollout pointer store for
+	// the capture path. Nil means the capture derives the native state
+	// database from the session's sessions tree.
+	pointerStore CodexNativePointerStore
+	// maxRecordBytes is the per-record read limit. Zero means the
+	// production limit; a test injects a small one so it can prove the
+	// over-limit path without building a record of production size.
+	maxRecordBytes int
 }
 
 // CodexIndexerOption configures a CodexIndexer.
@@ -37,7 +47,165 @@ func WithCodexFullContent(enabled bool) CodexIndexerOption {
 	return func(idx *CodexIndexer) { idx.fullContent = enabled }
 }
 
+// WithCodexHistoryCapture enables the read-only current-history capture
+// path for IndexTranscriptResult: authority selection, bounded capture and
+// fingerprint recheck before entry parsing. It stays disabled by default so
+// existing file indexing keeps its exact retained behavior until the native
+// repair path enables it explicitly. Enabling it also refuses incomplete
+// captures (missing reference proof, unsupported mode, unstable source) so
+// the last good entries are retained instead of replaced.
+func WithCodexHistoryCapture(enabled bool) CodexIndexerOption {
+	return func(idx *CodexIndexer) { idx.historyCapture = enabled }
+}
+
+// WithCodexCaptureNativePointerStore injects the native current-rollout pointer
+// store used by the capture path. It has no effect unless the history capture
+// is enabled. A production caller leaves it unset so the capture derives the
+// native state database from the session's sessions tree.
+func WithCodexCaptureNativePointerStore(store CodexNativePointerStore) CodexIndexerOption {
+	return func(idx *CodexIndexer) { idx.pointerStore = store }
+}
+
+// WithCodexMaxRecordBytes sets the per-record read limit. Zero keeps the
+// production limit defaults.MaxJSONLRecordBytes. Passing the limit here
+// keeps it out of any global, so tests that inject a small one stay safe
+// to run in parallel.
+func WithCodexMaxRecordBytes(limit int) CodexIndexerOption {
+	return func(idx *CodexIndexer) { idx.maxRecordBytes = limit }
+}
+
 var _ TranscriptIndexer = (*CodexIndexer)(nil)
+var _ VersionedTranscriptIndexer = (*CodexIndexer)(nil)
+
+// IndexTranscriptResult verifies completion before authorizing persistent replacement.
+func (idx *CodexIndexer) IndexTranscriptResult(ctx context.Context, session DiscoveredSession) (indexformat.Result, error) {
+	completion := &indexCompletion{ctx: ctx, session: session}
+	if err := ctx.Err(); err != nil {
+		return nil, completion.failure(err)
+	}
+	data, identified, err := idx.readCurrentSource(ctx, session)
+	if err != nil {
+		return nil, completion.failure(err)
+	}
+	return idx.IndexTranscriptBytesResult(ctx, identified, data)
+}
+
+// codexCandidateCompletionRefusal is the safe completion diagnostic for the
+// registered Codex candidate exit. It carries a validated harness and session
+// identity beside the fixed operation, reason, effect, and recovery categories
+// and never contains the native source locator, a raw validator value, or a
+// wrapped dependency, capture, classifier, or filesystem error.
+type codexCandidateCompletionRefusal struct {
+	Operation string
+	Harness   string
+	SessionID string
+	Reason    string
+	Effect    string
+	Recovery  string
+}
+
+func (e *codexCandidateCompletionRefusal) Error() string {
+	return fmt.Sprintf("ingest.%s: harness %s session %s could not emit a native Codex candidate because %s; %s; %s", e.Operation, e.Harness, e.SessionID, e.Reason, e.Effect, e.Recovery)
+}
+
+// codexCandidateCompletionFailure translates a provenance candidate failure
+// into the safe completion diagnostic. A typed candidate refusal keeps its
+// fixed categories; every other failure receives the fixed capture category.
+// The underlying failure is classified here and then dropped, so nothing it
+// carries can reach the diagnostic.
+func codexCandidateCompletionFailure(session DiscoveredSession, failure error) error {
+	refusal := &codexCandidateCompletionRefusal{
+		Operation: "CodexIndexer.BuildGeneration",
+		Harness:   string(HarnessCodex),
+		SessionID: validatedCompletionSessionReference(session),
+		Reason:    "the recorded Codex source could not be read as a complete candidate",
+		Effect:    "no candidate was emitted and the retained generation and producer stamps are unchanged",
+		Recovery:  "restore the recorded Codex source and retry harvest",
+	}
+	var candidateRefusal *codexCandidateRefusal
+	if errors.As(failure, &candidateRefusal) {
+		if candidateRefusal.Operation != "" {
+			refusal.Operation = candidateRefusal.Operation
+		}
+		if candidateRefusal.Reason != "" {
+			refusal.Reason = candidateRefusal.Reason
+		}
+		if candidateRefusal.Effect != "" {
+			refusal.Effect = candidateRefusal.Effect
+		}
+		if candidateRefusal.Recovery != "" {
+			refusal.Recovery = candidateRefusal.Recovery
+		}
+	}
+	return refusal
+}
+
+// validatedCompletionSessionReference returns the session identity only when it
+// is a canonical identifier. An absent or malformed identity reports itself as
+// unidentified rather than echoing the raw value, which may be a private path.
+func validatedCompletionSessionReference(session DiscoveredSession) string {
+	identifier, err := NewSessionID(session.SessionID.String())
+	if err != nil {
+		return "unidentified"
+	}
+	return string(identifier)
+}
+
+// readCurrentSource returns the transcript bytes for the completion-gated
+// path. Without the history capture it reads the file exactly as the
+// stored-file indexer always has: one read, no authority selection, no
+// refusal. With the capture it verifies authority, bounds and stability
+// first, then re-points the session at the stable native identity and
+// authoritative current source the capture selected, so entry parsing
+// consumes the same verified incarnation instead of the discovered path.
+func (idx *CodexIndexer) readCurrentSource(ctx context.Context, session DiscoveredSession) ([]byte, DiscoveredSession, error) {
+	if !idx.historyCapture {
+		data, err := idx.fs.ReadFile(session.SourcePath.String())
+		if err != nil {
+			return nil, session, err
+		}
+		return data, session, nil
+	}
+	return idx.captureCurrentSource(ctx, session)
+}
+
+// captureCurrentSource reads the authoritative current Codex source through the
+// bounded capture, authority and fingerprint-recheck path, and returns the
+// verified decoded prefix together with the discovered session re-identified by
+// the stable native id and current pointer. A capture without a stable id keeps
+// the discovered identity.
+func (idx *CodexIndexer) captureCurrentSource(ctx context.Context, session DiscoveredSession) ([]byte, DiscoveredSession, error) {
+	var options []CodexFileSourceOption
+	if idx.pointerStore != nil {
+		options = append(options, WithCodexNativePointerStore(idx.pointerStore))
+	}
+	history, err := CaptureCodexHistoryWithRetry(ctx, NewCodexFileSource(idx.fs, options...), session, nil)
+	if err != nil {
+		return nil, session, err
+	}
+	if history.Completeness != indexformat.GenerationCompletenessComplete {
+		return nil, session, &CodexIncompleteCaptureError{
+			StableThreadID: history.StableThreadID,
+			Completeness:   history.Completeness,
+			Diagnostics:    history.Diagnostics,
+		}
+	}
+	identified := session
+	if stableID, idErr := NewSessionID(history.StableThreadID); idErr == nil && history.StableThreadID != "" {
+		identified.SessionID = stableID
+	}
+	if history.Pointer != "" {
+		identified.SourcePath = ResolvedPath(history.Pointer)
+	}
+	return history.RawBytes, identified, nil
+}
+
+// IndexTranscriptBytesResult consumes precisely the supplied transcript snapshot.
+func (idx *CodexIndexer) IndexTranscriptBytesResult(ctx context.Context, session DiscoveredSession, data []byte) (indexformat.Result, error) {
+	completion := &indexCompletion{ctx: ctx, session: session}
+	entries, err := idx.parseRolloutWithCompletion(session.SessionID, data, completion)
+	return completion.result(entries, err)
+}
 
 // SourceKind reports that Codex's entries come from a single rollout JSONL file; every entry is in its bytes.
 func (idx *CodexIndexer) SourceKind() TranscriptSourceKind { return TranscriptSourceFile }
@@ -72,43 +240,174 @@ func (idx *CodexIndexer) IndexTranscriptBytes(_ context.Context, session Discove
 // dispatches each envelope on its `type` (and the nested `payload.type` for
 // response_item / event_msg), and produces SessionEntry rows.
 func (idx *CodexIndexer) parseRollout(sessionID SessionID, data []byte) ([]schema.SessionEntry, error) {
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	buf := make([]byte, defaults.ScannerInitBuf)
-	scanner.Buffer(buf, defaults.ScannerMaxLine)
+	return idx.parseRolloutWithCompletion(sessionID, data, nil)
+}
+
+func (idx *CodexIndexer) parseRolloutWithCompletion(sessionID SessionID, data []byte, completion *indexCompletion) ([]schema.SessionEntry, error) {
+	scanner := newJSONLRecordScanner(data, productionJSONLRecordLimit(idx.maxRecordBytes))
 
 	var entries []schema.SessionEntry
 	entryIndex := 0
+	var traversalPosition int64
+	previousLine := 0
+	// currentLevel is the effort of the latest turn_context; it governs the
+	// assistant messages that follow it.
+	var currentLevel thinkingLevelMapping
 
 	for scanner.Scan() {
+		var placeholderErr error
+		entries, placeholderErr = appendOmissionPlaceholders(entries, scanner, sessionID, HarnessCodex, &entryIndex)
+		if placeholderErr != nil {
+			return entries, placeholderErr
+		}
+		if completion != nil {
+			completion.line = scanner.Line()
+		}
 		raw := scanner.Bytes()
 		trimmed := bytes.TrimSpace(raw)
+		traversalPosition += int64(max(0, scanner.Line()-previousLine-1))
+		previousLine = scanner.Line()
 		if len(trimmed) == 0 {
+			traversalPosition++
 			continue
 		}
+		position := UnknownSourcePosition{Line: scanner.Line(), Public: codexPublicPosition(sessionID.String(), scanner.Line(), traversalPosition)}
+		traversalPosition += int64(len(codexTraversalPointers(trimmed)))
+		prepared, unknown, prepareErr := prepareCodexRecord(raw, position, false)
+		if prepareErr != nil {
+			var retentionErr *codexEvidenceRetentionError
+			if completion != nil || errors.As(prepareErr, &retentionErr) {
+				return nil, prepareErr
+			}
+			// Slice-returning compatibility reads historically let the original
+			// envelope/response decoder below skip malformed shapes and preserve
+			// readable siblings. They do not authorize canonical replacement:
+			// versioned reads have completion above, and authoritative capture
+			// validates the complete source before calling this shared kernel.
+			prepared, unknown = raw, nil
+		}
+		if prepared == nil {
+			for _, evidence := range unknown {
+				entry, err := RetainedUnknownEntry(sessionID, entryIndex, evidence)
+				if err != nil {
+					return nil, err
+				}
+				entries = append(entries, entry)
+				entryIndex++
+			}
+			continue
+		}
+		trimmed = prepared
 
 		var env codexRolloutLine
+		if completion != nil {
+			if err := completion.record(trimmed); err != nil {
+				return nil, err
+			}
+		}
 		if err := json.Unmarshal(trimmed, &env); err != nil {
+			if completion != nil {
+				return nil, err
+			}
 			continue // malformed line — skip silently
 		}
+		if completion != nil {
+			if env.Type == "" {
+				return nil, fmt.Errorf("rollout record lacks its type")
+			}
+			if err := requireJSONObject(env.Payload); err != nil {
+				return nil, fmt.Errorf("rollout payload: %w", err)
+			}
+			switch env.Type {
+			case codexTypeSessionMeta, codexTypeTurnContext, codexTypeEventMsg:
+				completion.recognized++
+			}
+		}
 
-		// Only response_item lines become indexed entries. session_meta /
-		// turn_context drive ExtractMetadata; event_msg.{token_count,
-		// task_*} are session-level signals or UI mirrors of response_item
-		// content and would double-count if indexed.
+		if entry, ok, err := codexControlRecordEntry(sessionID, entryIndex, env, len(trimmed), idx.fullContent); err != nil {
+			if completion != nil {
+				return nil, err
+			}
+		} else if ok {
+			entries = append(entries, entry)
+			if completion != nil {
+				completion.recognized++
+			}
+			entryIndex++
+			continue
+		}
+		// Remaining non-response lines are metadata or conversation mirrors.
+		if env.Type == codexTypeTurnContext {
+			currentLevel = thinkingLevelMapping{}
+			var tc codexTurnContext
+			if json.Unmarshal(env.Payload, &tc) == nil {
+				currentLevel, _ = mapCodexEffort(tc.Effort)
+			}
+		}
 		if env.Type != codexTypeResponse {
 			continue
 		}
+		if completion != nil {
+			var header struct {
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal(env.Payload, &header); err != nil {
+				return nil, err
+			}
+			if header.Type == "" {
+				return nil, fmt.Errorf("response item lacks its type")
+			}
+			switch header.Type {
+			case codexResponseMessage, codexResponseReasoning, codexResponseFunctionCall, codexResponseCustomCall, codexResponseFunctionOut, codexResponseCustomCallOut:
+			default:
+				// Future variants are opaque: fields resembling a known variant
+				// need not have that variant's shape. They cannot alone prove completion.
+				continue
+			}
+		}
 
-		entry, ok := parseCodexResponseItem(sessionID, entryIndex, env, len(trimmed), idx.fullContent)
+		var payload codexResponseItemPayload
+		decodeErr := json.Unmarshal(env.Payload, &payload)
+		if completion != nil {
+			if decodeErr != nil {
+				return nil, decodeErr
+			}
+			if payload.Type == "" {
+				return nil, fmt.Errorf("response item lacks its type")
+			}
+		}
+		entry, ok := codexResponseItemEntry(sessionID, entryIndex, env, len(trimmed), idx.fullContent, payload, decodeErr)
 		if !ok {
 			continue
 		}
+		if err := AttachRetainedUnknown(&entry, unknown); err != nil {
+			return nil, err
+		}
+		if len(unknown) > 0 && entry.ContentPreview == nil && entry.ToolInput == nil && entry.ToolOutput == nil {
+			entry.Role, entry.EntryType, entry.HasThinking = RoleSystem, EntryTypeSystem, false
+		}
+		if entry.Role == RoleAssistant && payload.Type == codexResponseMessage {
+			entry.Extra = addThinkingLevelObservation(entry.Extra, currentLevel)
+		}
 		entries = append(entries, entry)
+		if completion != nil {
+			completion.recognized++
+		}
 		entryIndex++
 	}
 
 	if err := scanner.Err(); err != nil {
 		return entries, fmt.Errorf("codex indexer: scanner error for %s: %w", sessionID, err)
+	}
+	if completion != nil && scanner.SawOversized() {
+		return entries, uncertifiableOversizedRecord(scanner.Oversized(), scanner.limit)
+	}
+	entries, err := appendOmissionPlaceholders(entries, scanner, sessionID, HarnessCodex, &entryIndex)
+	if err != nil {
+		return entries, err
+	}
+	if completion != nil {
+		completion.line = scanner.Line()
 	}
 	return entries, nil
 }
@@ -138,12 +437,11 @@ type codexMessageContent struct {
 	Text string `json:"text,omitempty"`
 }
 
-// parseCodexResponseItem converts one response_item envelope into a
+// codexResponseItemEntry converts one decoded response_item envelope into a
 // SessionEntry. Returns (zero, false) for response_item variants the indexer
 // does not surface (e.g. unknown future payload types).
-func parseCodexResponseItem(sessionID SessionID, index int, env codexRolloutLine, rawLen int, fullContent bool) (schema.SessionEntry, bool) {
-	var p codexResponseItemPayload
-	if err := json.Unmarshal(env.Payload, &p); err != nil {
+func codexResponseItemEntry(sessionID SessionID, index int, env codexRolloutLine, rawLen int, fullContent bool, p codexResponseItemPayload, decodeErr error) (schema.SessionEntry, bool) {
+	if decodeErr != nil {
 		return schema.SessionEntry{}, false
 	}
 
@@ -291,4 +589,12 @@ func codexRawJSONToString(raw json.RawMessage) *string {
 	}
 	out := string(raw)
 	return &out
+}
+
+var _ IndexerSessionNamer = (*CodexIndexer)(nil)
+
+// ExtractIndexedSessionNames extracts any recorded session_name extension on
+// indexed Codex entries.
+func (idx *CodexIndexer) ExtractIndexedSessionNames(entries []schema.SessionEntry) (SessionNameCandidates, error) {
+	return ExtractHarnessSessionNameExtra(entries), nil
 }

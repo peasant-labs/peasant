@@ -4,15 +4,17 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 // SQL for the codemap read path. These queries run over existing tables only
 // without a migration; they live here, not in internal/store,
-// because they are Map/Review-specific aggregation inputs.
-const (
+// because they are Map/Review-specific aggregation inputs. Transcript search
+// delegates to the store's canonical reader instead of carrying SQL here.
+var (
 	// sqlProjectCwd resolves a project's canonical working directory and its
 	// git remote (for the projectlabel display-name preference). No row =>
 	// unknown projectHash (ErrProjectNotFound).
@@ -22,11 +24,15 @@ const (
 	// a stable scan order only; ProjectSummaries re-sorts by display name.
 	sqlAllProjects = `SELECT project_hash, COALESCE(canonical_cwd, ''), COALESCE(canonical_remote, '') FROM projects ORDER BY project_hash`
 
-	// sqlSessionsForProject lists the project's sessions, newest first.
+	// sqlSessionsForProject lists the project's sessions, newest first. Its
+	// parent column answers the logical-parent rule, not the raw availability
+	// cache, so an evidenced child whose cache is NULL is never shown as a
+	// root. The rule's rendering lives in store so this read and every other
+	// parent answer share one spelling; the block is vars, not consts.
 	sqlSessionsForProject = `SELECT
 	s.session_id, s.start_ms, s.end_ms, COALESCE(s.git_branch, ''), s.model_harness,
     COALESCE(p.canonical_remote, ''), COALESCE(p.canonical_cwd, ''),
-    COALESCE(s.git_worktree, ''), COALESCE(s.parent_id, '')
+    COALESCE(s.git_worktree, ''), COALESCE(` + store.LogicalParentSQL("s") + `, '')
 FROM sessions s
 LEFT JOIN projects p ON p.project_hash = s.project_hash
 WHERE s.project_hash = ?
@@ -37,9 +43,11 @@ ORDER BY s.start_ms DESC, s.session_id`
 	// retry loops, and nullable total cost.
 	sqlMetricsForProject = `SELECT
     m.session_id, COALESCE(m.title, ''), COALESCE(m.outcome, ''),
-    m.output_tokens, m.retry_loops, m.cost_total_usd
+    CASE WHEN s.active_generation_id IS NOT NULL THEN c.tokens_out ELSE m.output_tokens END,
+    m.retry_loops, m.cost_total_usd
 FROM session_metrics m
 JOIN sessions s ON s.session_id = m.session_id
+LEFT JOIN session_captured_stats c ON c.session_id = m.session_id
 WHERE s.project_hash = ?`
 
 	// sqlCommitsForProject reads every commit linked to any of the project's
@@ -90,54 +98,6 @@ ORDER BY v.target_session_id, v.type_id,
       ELSE 0
     END) DESC,
   v.created_at DESC, v.id`
-
-	// sqlSearch is the FTS5 transcript search. Ranked by bm25 (lower is
-	// better), then stable session and entry coordinates, and paged by the
-	// bound LIMIT/OFFSET. snippet()
-	// brackets the matched terms in the first indexed column group; -1 lets
-	// FTS5 pick the best-matching column. The JOIN back to session_entries by
-	// rowid (external-content) recovers the entry's role; the LEFT JOIN to
-	// projects resolves a display name (raw canonical_cwd, else the hash).
-	//
-	// The NOT-EXISTS clause de-duplicates the message-text echo: full-depth
-	// indexing stores a message's text on BOTH the depth=0 parent row
-	// (content_preview) AND its depth=1 text child (the same block, same
-	// truncation — claude_indexer/opencode_indexer), and the FTS triggers index
-	// every row. Without this filter a single message returns two hits and the
-	// LIMIT fills with duplicates. We drop a depth>0 row only when its
-	// content_preview exactly equals its parent's (the echo): unique
-	// multi-block depth>0 text (parent preview = first block only) and
-	// tool_input/tool_output matches (content_preview NULL or distinct) survive.
-	// The parent lookup is a PK point lookup on (session_id, entry_index).
-	sqlSearch = `SELECT
-    f.session_id,
-    f.entry_index,
-    e.role,
-    COALESCE(p.canonical_cwd, s.project_hash, '') AS project,
-    s.project_hash,
-    snippet(session_entries_fts, -1, '[', ']', '…', 12) AS snippet,
-    bm25(session_entries_fts) AS rank,
-    s.model_harness,
-    COALESCE(s.git_branch, ''),
-    COALESCE(p.canonical_remote, ''),
-    COALESCE(p.canonical_cwd, ''),
-    COALESCE(s.git_worktree, '')
-FROM session_entries_fts f
-JOIN session_entries e ON e.rowid = f.rowid
-JOIN sessions s        ON s.session_id = f.session_id
-LEFT JOIN projects p   ON p.project_hash = s.project_hash
-WHERE session_entries_fts MATCH ?
-  AND COALESCE(e.part_type, '') <> 'pi.carrier'
-  AND NOT (
-    e.depth > 0
-    AND e.content_preview IS NOT NULL
-    AND e.content_preview = (
-      SELECT pe.content_preview FROM session_entries pe
-      WHERE pe.session_id = e.session_id AND pe.entry_index = e.parent_index
-    )
-  )
-ORDER BY rank, f.session_id, f.entry_index
-LIMIT ? OFFSET ?`
 )
 
 // projectRow is one projects row.
@@ -178,7 +138,7 @@ type commitRow struct {
 	associationID schema.AssociationID
 }
 
-// searchRow is one FTS5 hit row (sqlSearch).
+// searchRow is one FTS5 hit row from the store's ranked search.
 type searchRow struct {
 	sessionID   string
 	entryIndex  int
@@ -198,42 +158,96 @@ type searchRow struct {
 // the sanitized FTS5 string; limit is positive and already bounded, and offset
 // counts raw ranked rows rather than visibility-filtered results. An empty
 // result set is returned as a nil slice.
-func (s *Service) querySearch(ctx context.Context, match string, limit, offset int) ([]searchRow, error) {
+//
+// While the rebuild flag is set search refuses with the fix. During the
+// transition window both indexes exist: the legacy mirror index and the
+// consolidated index over the union view. Both are read and merged by rank
+// with the representation filter, so a converted session never returns a
+// duplicate pair. After consolidation only the unified index is read.
+func (s *Service) querySearch(ctx context.Context, match string, limit, offset int, filters SearchFilters) (_ []searchRow, retErr error) {
 	conn, err := s.store.Pool().Take(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("codemap: take connection: %w", err)
 	}
 	defer s.store.Pool().Put(conn)
-
-	var rows []searchRow
-	err = sqlitex.ExecuteTransient(conn, sqlSearch, &sqlitex.ExecOptions{
-		Args: []any{match, limit, offset},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			projectHash, hashErr := schema.NewProjectHash(stmt.ColumnText(4))
-			if hashErr != nil {
-				return fmt.Errorf("codemap: search row %q has invalid stored project hash at raw offset %d: %w; run `peasant ingest verify` and repair the store before retrying", stmt.ColumnText(0), offset, hashErr)
-			}
-			rows = append(rows, searchRow{
-				sessionID:   stmt.ColumnText(0),
-				entryIndex:  stmt.ColumnInt(1),
-				role:        stmt.ColumnText(2),
-				project:     stmt.ColumnText(3),
-				hash:        projectHash,
-				snippet:     stmt.ColumnText(5),
-				bm25:        stmt.ColumnFloat(6),
-				harness:     stmt.ColumnText(7),
-				gitBranch:   stmt.ColumnText(8),
-				gitRemote:   stmt.ColumnText(9),
-				projectName: stmt.ColumnText(10),
-				gitWorktree: stmt.ColumnText(11),
-			})
-			return nil
-		},
-	})
+	endSnapshot := sqlitex.Save(conn)
+	defer endSnapshot(&retErr)
+	if err := s.validateSearchOnConn(conn); err != nil {
+		return nil, err
+	}
+	hits, err := store.SearchMergedOnConn(conn, match, limit, offset, filters)
 	if err != nil {
-		return nil, fmt.Errorf("codemap: search %q at raw offset %d with page limit %d: %w", match, offset, limit, err)
+		return nil, err
+	}
+	rows := make([]searchRow, 0, len(hits))
+	for _, hit := range hits {
+		projectHash, hashErr := schema.NewProjectHash(hit.ProjectHash)
+		if hashErr != nil {
+			return nil, fmt.Errorf("codemap: search row %q has invalid stored project hash at raw offset %d: %w; run `peasant ingest verify` and repair the store before retrying", hit.SessionID, offset, hashErr)
+		}
+		rows = append(rows, searchRow{
+			sessionID: hit.SessionID, entryIndex: hit.EntryIndex, role: hit.Role,
+			project: hit.Project, hash: projectHash, snippet: hit.Snippet, bm25: hit.Rank,
+			harness: hit.Harness, gitBranch: hit.GitBranch, gitRemote: hit.GitRemote,
+			projectName: hit.ProjectName, gitWorktree: hit.GitWorktree,
+		})
 	}
 	return rows, nil
+}
+
+// querySearchMatchesAny keeps the ranked read's snapshot and readiness checks,
+// but delegates to the bounded existence reader instead of materializing hits.
+func (s *Service) querySearchMatchesAny(ctx context.Context, match string, filters SearchFilters) (_ bool, retErr error) {
+	conn, err := s.store.Pool().Take(ctx)
+	if err != nil {
+		return false, fmt.Errorf("codemap: take connection to check for a transcript match: %w; no match determination was made; retry the search when the store is available", err)
+	}
+	defer s.store.Pool().Put(conn)
+	endSnapshot := sqlitex.Save(conn)
+	defer endSnapshot(&retErr)
+	if err := s.validateSearchOnConn(conn); err != nil {
+		return false, err
+	}
+	return store.SearchMatchesAnyOnConn(conn, match, filters)
+}
+
+// validateSearchOnConn applies the same readiness contract to ranked and
+// existence reads inside their snapshot. Neither path repairs the index.
+func (s *Service) validateSearchOnConn(conn *sqlite.Conn) error {
+	if err := s.store.ValidateAllIndexFormatsOnConn(conn); err != nil {
+		return err
+	}
+	if refuse, err := searchNeedsRebuildOnConn(conn); err != nil {
+		return err
+	} else if refuse {
+		return store.SearchRefusalError()
+	}
+	return nil
+}
+
+// searchNeedsRebuildOnConn reports whether search must refuse on the
+// caller's connection. A store without the health table predates the
+// consolidated index and never refuses.
+func searchNeedsRebuildOnConn(conn *sqlite.Conn) (bool, error) {
+	health := false
+	if err := sqlitex.ExecuteTransient(conn, `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'session_search_state'`, &sqlitex.ExecOptions{
+		ResultFunc: func(*sqlite.Stmt) error { health = true; return nil },
+	}); err != nil {
+		return false, fmt.Errorf("codemap: probe the search health table: %w", err)
+	}
+	if !health {
+		return false, nil
+	}
+	needs := false
+	if err := sqlitex.ExecuteTransient(conn, `SELECT needs_rebuild FROM session_search_state WHERE id = 1`, &sqlitex.ExecOptions{
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			needs = stmt.ColumnInt64(0) == 1
+			return nil
+		},
+	}); err != nil {
+		return false, fmt.Errorf("codemap: read the search rebuild flag: %w; run `peasant harvest verify --content` to inspect the index", err)
+	}
+	return needs, nil
 }
 
 // queryProjectCwd returns (canonicalCwd, canonicalRemote, found). found=false

@@ -138,7 +138,7 @@ func (m DashboardModel) computeMetrics() dashMetrics {
 		key := d.Format("2006-01-02")
 		for _, s := range days[key] {
 			dayData[i].tokens += s.Metadata.TotalTokens
-			dayData[i].turns += s.Metadata.TurnCount
+			dayData[i].turns += s.ReaderTurnCount()
 			dayData[i].turnCount++
 			if s.Metadata.Quality != nil {
 				q := s.Metadata.Quality
@@ -173,7 +173,7 @@ func (m DashboardModel) computeMetrics() dashMetrics {
 
 	for _, s := range m.sessions {
 		totalTokens += s.Metadata.TotalTokens
-		totalTurns += s.Metadata.TurnCount
+		totalTurns += s.ReaderTurnCount()
 		if s.Metadata.Quality != nil {
 			q := s.Metadata.Quality
 			if derefOutcome(q.Outcome) == ingest.OutcomeResolved {
@@ -200,13 +200,13 @@ func (m DashboardModel) computeMetrics() dashMetrics {
 	dm.retryWeekly = int(math.Round(float64(totalRetry) / float64(n) * 7))
 	dm.retryWasted = totalWasted
 	if signalN > 0 {
-		dm.signalDensity = signalSum / float64(signalN) * 100
+		dm.signalDensity = signalSum / float64(signalN)
 	}
 	if revertN > 0 {
 		dm.revertRate = float64(revertSum) / float64(revertN)
 	}
 	if specN > 0 {
-		dm.specScore = specSum / float64(specN) * 100
+		dm.specScore = specSum / float64(specN)
 	}
 
 	// Normalize daily arrays and compute trends.
@@ -226,7 +226,7 @@ func (m DashboardModel) computeMetrics() dashMetrics {
 	dm.retryDailyNorm, dm.retryTrend = normAndTrend(extractFloats(dayData, func(d dayAgg) float64 { return float64(d.retryLoops) }))
 	dm.signalDailyNorm, dm.signalTrend = normAndTrend(extractFloats(dayData, func(d dayAgg) float64 {
 		if d.signalCount > 0 {
-			return d.signalSum / float64(d.signalCount) * 100
+			return d.signalSum / float64(d.signalCount)
 		}
 		return 0
 	}))
@@ -238,7 +238,7 @@ func (m DashboardModel) computeMetrics() dashMetrics {
 	}))
 	dm.specDailyNorm, dm.specTrend = normAndTrend(extractFloats(dayData, func(d dayAgg) float64 {
 		if d.specCount > 0 {
-			return d.specSum / float64(d.specCount) * 100
+			return d.specSum / float64(d.specCount)
 		}
 		return 0
 	}))

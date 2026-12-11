@@ -1,0 +1,5 @@
+# The capture's nil-default test hooks and the only functions that may read
+# each. No production file may assign one (internal/testkit/hookguard).
+hooks:
+  - name: onCloseLock
+    readers: [Capture.Close]

@@ -361,6 +361,7 @@ func assertFramingAroundField(t *testing.T, row guidedFramingRow, view string) {
 }
 
 func TestGuidedFramingFixture(t *testing.T) {
+	t.Parallel()
 	doc := loadGuidedFramingDoc(t)
 	for _, row := range doc.Rows {
 		row := row
@@ -381,7 +382,7 @@ func TestGuidedFramingFixture(t *testing.T) {
 						t.Errorf("connect framing does not contain %q:\n%s", want, view)
 					}
 				}
-				choiceAt := strings.Index(view, "connect to a village now?")
+				choiceAt := strings.Index(view, "connect to peasant online now?")
 				if choiceAt < 0 {
 					t.Fatalf("connect framing does not render its choice after the safety explanation:\n%s", view)
 				}
@@ -463,6 +464,7 @@ func TestGuidedFramingFixture(t *testing.T) {
 }
 
 func TestGuidedLifecycleFixture(t *testing.T) {
+	t.Parallel()
 	doc := loadGuidedLifecycleDoc(t)
 	for _, row := range doc.Rows {
 		row := row
@@ -539,6 +541,7 @@ func TestGuidedLifecycleFixture(t *testing.T) {
 }
 
 func TestProgramDependenciesExposeNoPublicationAuthority(t *testing.T) {
+	t.Parallel()
 	doc := loadGuidedLifecycleDoc(t)
 	typ := reflect.TypeOf(kickstart.ProgramDeps{})
 	for index := 0; index < typ.NumField(); index++ {

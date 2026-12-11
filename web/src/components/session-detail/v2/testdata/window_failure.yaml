@@ -1,0 +1,19 @@
+requiredNames:
+  - viewer window failure
+  - route window failure
+cases:
+  - name: viewer window failure
+    route: false
+    copy: 'could not load that part of the transcript.'
+  - name: route window failure
+    route: true
+    copy: 'the transcript window around turn 4 (span 10) could not load'
+coldRoute:
+  name: route window failure before any turn loads
+  failedSegment: 0
+anchor: 4
+failedSegment: 1
+heldTurn: 0
+unrelatedTurn: 8
+unrelatedAnchor: 8
+span: 10

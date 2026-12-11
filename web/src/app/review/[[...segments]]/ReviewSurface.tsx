@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Changes, ChangeDetail } from '@peasant-labs/fairtrade/graph';
+import { Button } from '@/lib/ft-ui';
 import { displayProject } from '@/lib/quality/utils';
 import { fetchChangeDiff, fetchChangeDetail, fetchReviewChanges } from '@/lib/api/map';
 import {
@@ -12,8 +13,11 @@ import {
 } from '@/lib/adapters/changes';
 import type { ReviewListPayload } from '@peasant-labs/schema';
 import { mapHref, returnLocation as makeReturnLocation, type ProjectHash, type ReturnLocation } from '@/lib/navigation/projectRoutes';
-import { useProjectIdentity } from '@/lib/navigation/useProjectIdentity';
+import { ProjectIdentityPhase, useProjectIdentity } from '@/lib/navigation/useProjectIdentity';
+import { ProjectIdentityProblem } from '@/components/ProjectIdentityProblem';
 import { discoveryErrorMessage } from '@/lib/selectionGuidance';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import { resolveTimelineNavigation } from './timelineNavigation';
 
 /** A fetch's three observable phases. `error` carries a message for the actionable state. */
@@ -57,7 +61,7 @@ export function ReviewSurface({
   const router = useRouter();
   const identity = useProjectIdentity(projectHash ?? projectName ?? null);
   const requestedIdentity = projectHash ?? projectName ?? null;
-  const readyIdentity = identity.state.phase === 'ready' && identity.state.requestedIdentity === requestedIdentity
+  const readyIdentity = identity.state.phase === ProjectIdentityPhase.Ready && identity.state.requestedIdentity === requestedIdentity
     ? identity.state
     : null;
   const effectiveHash = readyIdentity?.projectHash ?? null;
@@ -99,51 +103,58 @@ export function ReviewSurface({
 
   // ── lazy per-file diffs ─────────────────────────────────────────────────────
   // The lifted <ChangeDetail> calls `getDiff(file)` for each OPEN file during render;
-  // we return the cached cooked diff (null while it loads), an error sentinel for files
-  // whose fetch failed (the surface renders an error, not a spinner — and we do NOT
-  // retry them), and fetch any requested-but-unresolved file after render. The cache +
+  // we return the cached cooked diff (null while it loads), or an error sentinel.
+  // A child-only file toggle does not rerender this host, so the lookup schedules
+  // its read directly; only the asynchronous result updates React state. The cache +
   // error set are BRANCH-SCOPED: they reset on a branch change so a stale diff from a
   // prior branch can never be served.
-  const requested = useRef<Set<string>>(new Set());
+  const diffRequests = useRef<{
+    projectHash: ProjectHash;
+    branch: string;
+    requested: Set<string>;
+  } | null>(null);
   const [diffCache, setDiffCache] = useState<Record<string, CookedDiff>>({});
   const [diffErrors, setDiffErrors] = useState<Record<string, string>>({});
   useEffect(() => {
-    // branch (or project) changed → drop everything keyed to the old branch.
-    requested.current = new Set();
+    const scope = effectiveHash && branch
+      ? { projectHash: effectiveHash, branch, requested: new Set<string>() }
+      : null;
+    diffRequests.current = scope;
     setDiffCache({});
     setDiffErrors({});
+    return () => { if (diffRequests.current === scope) diffRequests.current = null; };
   }, [effectiveHash, branch]);
 
-  useEffect(() => {
-    if (!effectiveHash || !branch) return;
-    const pending = [...requested.current].filter(
-      (p) => !(p in diffCache) && !(p in diffErrors),
-    );
-    if (pending.length === 0) return;
-    let alive = true;
-    for (const p of pending) {
-      fetchChangeDiff(effectiveHash, branch, p)
+  function requestDiff(path: string) {
+    const scope = diffRequests.current;
+    if (!scope || scope.projectHash !== effectiveHash || scope.branch !== branch || scope.requested.has(path)) return;
+    scope.requested.add(path);
+    queueMicrotask(() => {
+      if (diffRequests.current !== scope) return;
+      fetchChangeDiff(scope.projectHash, scope.branch, path)
         .then((wire) => {
-          if (alive) setDiffCache((c) => ({ ...c, [p]: adaptChangeDiff(wire) }));
+          if (diffRequests.current === scope) setDiffCache((c) => ({ ...c, [path]: adaptChangeDiff(wire) }));
         })
         .catch((e) => {
-          if (alive) setDiffErrors((m) => ({ ...m, [p]: discoveryErrorMessage(e) }));
+          if (diffRequests.current === scope) setDiffErrors((m) => ({ ...m, [path]: discoveryErrorMessage(e) }));
         });
-    }
-    return () => {
-      alive = false;
-    };
-  });
+    });
+  }
+
+  function retryDiffs() {
+    for (const path of Object.keys(diffErrors)) diffRequests.current?.requested.delete(path);
+    setDiffErrors({});
+  }
 
   // Project resolution is the trust boundary for every canonical Changes route.
   // Keep this after all hooks so retry/error rendering never changes hook order,
   // and before list/detail rendering so downstream REST state cannot hide a 404
   // or transient identity failure.
-  if (requestedIdentity && identity.state.phase === 'resolving') {
+  if (requestedIdentity && identity.state.phase === ProjectIdentityPhase.Resolving) {
     return <ReviewState label="resolving project…" />;
   }
-  if (requestedIdentity && (identity.state.phase === 'missing' || identity.state.phase === 'error')) {
-    return <ReviewError label={identity.state.message} onRetry={identity.retry} />;
+  if (requestedIdentity && (identity.state.phase === ProjectIdentityPhase.Missing || identity.state.phase === ProjectIdentityPhase.Error)) {
+    return <ProjectIdentityProblem state={identity.state} onRetry={identity.retry} />;
   }
 
   // ── detail view ─────────────────────────────────────────────────────────────
@@ -172,47 +183,54 @@ export function ReviewSurface({
     const payload = adaptChangeDetail(detail, filesChanged);
     const shareSessionIds = [...new Set(payload.work.map((ws) => ws.sessionId))];
     return (
-      <ChangeDetail
-        payload={payload}
-        getDiff={(f) => {
-          if (f.path in diffErrors) {
-            // error sentinel: a valid (empty) diff shape carrying `error`, which the
-            // lifted surface renders as an error row instead of a spinner.
-            return {
-              branch,
-              file: f.path,
-              oldPath: f.oldPath ?? null,
-              status: f.status,
-              binary: false,
-              truncated: false,
-              hunks: [],
-              error: diffErrors[f.path] || 'couldn’t load this file’s diff.',
-            };
+      <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
+        <ChangeDetail
+          payload={payload}
+          headerActions={Object.keys(diffErrors).length > 0
+            ? <Button variant="secondary" size="sm" onClick={retryDiffs}>retry file diffs</Button>
+            : undefined}
+          getDiff={(f) => {
+            const scope = diffRequests.current;
+            if (!scope || scope.projectHash !== effectiveHash || scope.branch !== branch) return null;
+            if (f.path in diffErrors) {
+              // error sentinel: a valid (empty) diff shape carrying `error`, which the
+              // lifted surface renders as an error row instead of a spinner.
+              return {
+                branch,
+                file: f.path,
+                oldPath: f.oldPath ?? null,
+                status: f.status,
+                binary: false,
+                truncated: false,
+                hunks: [],
+                error: diffErrors[f.path] || 'couldn’t load this file’s diff.',
+              };
+            }
+            if (!(f.path in diffCache)) requestDiff(f.path);
+            return diffCache[f.path] ?? null;
+          }}
+          onOpenMap={() =>
+            effectiveHash && router.push(effectiveReturn?.href ?? mapHref(effectiveHash))
           }
-          requested.current.add(f.path);
-          return diffCache[f.path] ?? null;
-        }}
-        onOpenMap={() =>
-          effectiveHash && router.push(effectiveReturn?.href ?? mapHref(effectiveHash))
-        }
-        onCopyRecap={() => {
-          // copy a concise text recap to the clipboard (best-effort; no-op if the
-          // clipboard API is unavailable, e.g. a non-secure context).
-          void navigator.clipboard?.writeText(buildRecap(detail, filesChanged));
-        }}
-        onShare={() => {
-          router.push(
-            shareSessionIds.length > 0
-              ? `/share?sessions=${shareSessionIds.map(encodeURIComponent).join(',')}`
-              : '/share',
-          );
-        }}
-      />
+          onCopyRecap={() => {
+            // copy a concise text recap to the clipboard (best-effort; no-op if the
+            // clipboard API is unavailable, e.g. a non-secure context).
+            void navigator.clipboard?.writeText(buildRecap(detail, filesChanged));
+          }}
+          onShare={() => {
+            router.push(
+              shareSessionIds.length > 0
+                ? `/share?sessions=${shareSessionIds.map(encodeURIComponent).join(',')}`
+                : '/share',
+            );
+          }}
+        />
+      </div>
     );
   }
 
   // ── list view ──────────────────────────────────────────────────────────────
-  if (!effectiveHash || !effectiveProject) return <ReviewState label="pick a project from Home to see its changes." />;
+  if (!effectiveHash || !effectiveProject) return <ReviewState label="pick a project from home to see its changes." />;
   if (reviewState.phase === 'error') {
     return (
       <ReviewError
@@ -225,24 +243,26 @@ export function ReviewSurface({
   if (reviewState.phase !== 'ready') return <ReviewState label="loading changes…" />;
   const review = reviewState.data;
   return (
-    <Changes
-      payload={adaptChanges(review)}
-      projectLabel={displayProject(effectiveProject)}
-      onNavigate={(action) => {
-        const command = resolveTimelineNavigation(action, {
-          projectHash: effectiveHash,
-          defaultBranch: review.defaultBranch,
-          returnLocation: effectiveReturn,
-          pagination: {
-            cursorAvailable: false,
-            handlerAvailable: false,
-          },
-        });
-        if (command.kind === 'navigate') {
-          router.push(command.href);
-        }
-      }}
-    />
+    <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
+      <Changes
+        payload={adaptChanges(review)}
+        projectLabel={displayProject(effectiveProject)}
+        onNavigate={(action) => {
+          const command = resolveTimelineNavigation(action, {
+            projectHash: effectiveHash,
+            defaultBranch: review.defaultBranch,
+            returnLocation: effectiveReturn,
+            pagination: {
+              cursorAvailable: false,
+              handlerAvailable: false,
+            },
+          });
+          if (command.kind === 'navigate') {
+            router.push(command.href);
+          }
+        }}
+      />
+    </div>
   );
 }
 
@@ -282,7 +302,7 @@ function ReviewError({
     <div className="gmp-root gmp-changes-root">
       <div className="gmp-changes-body gmp-error-body" role="alert">
         <p className="gmp-diff-state gmp-diff-error mono">{label}</p>
-        {detail && <p className="gmp-diff-state mono">{detail}</p>}
+        {detail && <p className="gmp-diff-state mono [overflow-wrap:anywhere]">{detail}</p>}
         <button type="button" className="btn btn-secondary btn-sm" onClick={onRetry}>
           retry
         </button>

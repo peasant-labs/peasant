@@ -5,8 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/auth"
+	"github.com/peasant-labs/peasant/internal/clicommand"
+	"github.com/peasant-labs/peasant/internal/collectiveobservations"
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/githooks"
@@ -22,7 +26,9 @@ import (
 
 func buildKickstartJourneyRunner(cmd *cobra.Command, configPath string, loaded *config.Config, snapshot []byte, existed bool, ingestRunner ftue.IngestRunnerFunc) ftue.JourneyRunner {
 	return buildKickstartJourneyRunnerWithDeps(cmd, configPath, loaded, snapshot, existed, ingestRunner, kickstartJourneyDeps{
-		loadCredentials:  auth.LoadCredentialsFrom,
+		loadCredentials: auth.LoadCredentialsFrom,
+		// Kickstart upgraded the store before discovery, so this open finds
+		// a current store.
 		openReceiptStore: func(path string) (kickstartReceiptStore, error) { return store.Open(path) },
 	})
 }
@@ -40,8 +46,25 @@ type kickstartJourneyDeps struct {
 
 func buildKickstartJourneyRunnerWithDeps(cmd *cobra.Command, configPath string, loaded *config.Config, snapshot []byte, existed bool, ingestRunner ftue.IngestRunnerFunc, deps kickstartJourneyDeps) ftue.JourneyRunner {
 	return ftue.JourneyRunnerFunc(func(ctx context.Context, request ftue.JourneyRequest) (ftue.JourneyResult, error) {
-		operations := buildKickstartJourneyOperations(cmd, configPath, loaded, snapshot, existed, ingestRunner, deps)
-		return (ftue.OrderedJourneyRunner{Operations: operations}).Run(ctx, request)
+		diagnostics := append([]ingest.DiagnosticEntry(nil), request.PriorDiagnostics...)
+		recordingRunner := ingestRunner
+		if ingestRunner != nil {
+			recordingRunner = func(ctx context.Context, answers ftue.WizardAnswers) (*ftue.IngestResult, error) {
+				result, err := ingestRunner(ctx, answers)
+				if result != nil {
+					for _, diagnostic := range result.Diagnostics {
+						if !slices.Contains(diagnostics, diagnostic) {
+							diagnostics = append(diagnostics, diagnostic)
+						}
+					}
+				}
+				return result, err
+			}
+		}
+		operations := buildKickstartJourneyOperations(cmd, configPath, loaded, snapshot, existed, recordingRunner, deps)
+		result, err := (ftue.OrderedJourneyRunner{Operations: operations}).Run(ctx, request)
+		result.Diagnostics = diagnostics
+		return result, err
 	})
 }
 
@@ -72,8 +95,19 @@ func buildKickstartJourneyOperations(cmd *cobra.Command, configPath string, load
 			return nil, []ftue.RetryTarget{{Stage: ftue.StageIngest, SessionIDs: ids}}, fmt.Errorf("run kickstart ingest: the production ingest runner is unavailable; config was saved but no transcript was imported; retry peasant kickstart")
 		}
 		answers := filterJourneyAnswers(request.Answers, ids)
-		if _, err := ingestRunner(ctx, answers); err != nil {
+		result, err := ingestRunner(ctx, answers)
+		if err != nil {
 			return nil, []ftue.RetryTarget{{Stage: ftue.StageIngest, SessionIDs: ids}}, err
+		}
+		if result != nil && len(result.Diagnostics) > 0 {
+			// A warning can be a refused session; aggregate counts cannot identify
+			// which requested IDs succeeded. Do not invent per-session receipts.
+			status := ftue.StatusPersisted
+			if result.New+result.Updated == 0 {
+				status = ftue.StatusSkipped
+			}
+			detail := fmt.Sprintf("local import completed: %d new, %d updated, %d unchanged, %d excluded by selection, %d errors; see warnings for refused sessions", result.New, result.Updated, result.Unchanged, result.ExcludedBySelection, result.Errors)
+			return []ftue.PersistedEffect{{Stage: ftue.StageIngest, Status: status, Detail: detail}}, nil, nil
 		}
 		effects := make([]ftue.PersistedEffect, 0, len(ids))
 		for _, id := range ids {
@@ -87,15 +121,21 @@ func buildKickstartJourneyOperations(cmd *cobra.Command, configPath string, load
 		if request.Answers.Destination != ftue.DestinationVillage || len(ids) == 0 {
 			return []ftue.PersistedEffect{{Stage: ftue.StagePublication, Status: ftue.StatusSkipped, Detail: "local-only destination"}}, nil, nil
 		}
-		cfg, err := loadConfig(configPath)
+		cfg, err := loadCommandConfig(cmd, configPath)
 		if err != nil {
 			return nil, retrySessions(ftue.StagePublication, ids), fmt.Errorf("load saved kickstart config for publication: %w", err)
 		}
 		creds, err := auth.LoadCredentialsFrom(configDirOverride(cmd))
 		if err != nil || creds == nil || !creds.IsValid() {
-			return nil, retrySessions(ftue.StagePublication, ids), fmt.Errorf("authenticate kickstart publication: valid Village credentials were not available after consent; imported sessions remain local; run 'peasant village login' and retry kickstart")
+			return nil, retrySessions(ftue.StagePublication, ids), fmt.Errorf("authenticate kickstart publication: valid peasant online credentials were not available after consent; imported sessions remain local; run 'peasant village login' and retry kickstart")
 		}
-		db, err := store.Open(string(defaults.ResolveDBFilePathWith(dataDirOverride(cmd))))
+		options, err := generationStoreOptionsReadOnly(cfg.Output.BasePath)
+		if err != nil {
+			return nil, retrySessions(ftue.StagePublication, ids), fmt.Errorf("prepare managed readers for kickstart publication at configured output %q: %w; no publication was attempted and imported sessions remain local; repair the configured output path and retry kickstart", cfg.Output.BasePath, err)
+		}
+		// No residue gate: kickstart requires a terminal (cmd_kickstart.go
+		// mounts the wizard only there), so the repair runs visibly.
+		db, err := store.Open(string(defaults.ResolveDBFilePathWith(dataDirOverride(cmd))), options...)
 		if err != nil {
 			return nil, retrySessions(ftue.StagePublication, ids), fmt.Errorf("open authoritative publication store: %w", err)
 		}
@@ -109,7 +149,7 @@ func buildKickstartJourneyOperations(cmd *cobra.Command, configPath string, load
 		if err != nil {
 			return nil, retrySessions(ftue.StagePublication, ids), fmt.Errorf("create kickstart publication redactor: %w", err)
 		}
-		runCfg := push.PipelineConfig{FilterSessionIDs: ids, Visibility: request.Answers.EffectiveVisibility, License: request.Answers.License, CommandBinding: githooks.Binding{ConfigPath: configPath, ConfigDir: configDirOverride(cmd), DataDir: dataDirOverride(cmd)}}
+		runCfg := push.PipelineConfig{FilterSessionIDs: ids, Visibility: request.Answers.EffectiveVisibility, License: request.Answers.License, CommandBinding: clicommand.Binding{ConfigPath: configPath, ConfigDir: configDirOverride(cmd), DataDir: dataDirOverride(cmd)}}
 		if cfg.Selection.Mode == config.SelectionModeSelected {
 			matcher := cfg.SelectionMatcher()
 			selection, selectionErr := preparePushSelection(ctx, db, matcher, ingest.NewPhysicalPathResolver())
@@ -119,7 +159,8 @@ func buildKickstartJourneyOperations(cmd *cobra.Command, configPath string, load
 			runCfg.Selection = selection
 		}
 		client := village.NewVillageClient(creds.VillageURL, creds.APIKey, nil)
-		pipeline, pipelineErr := push.NewPipeline(db, client, creds, cfg, &ingest.OSFileSystem{}, runCfg, redactor, io.Discard)
+		observations := collectiveobservations.New(collectiveobservations.Dependencies{Store: db, ConfigHome: configDirOverride(cmd), NewIdentityReader: func(auth.Credentials) collectiveobservations.IdentityReader { return client }})
+		pipeline, pipelineErr := push.NewPipeline(db, client, creds, cfg, &ingest.OSFileSystem{}, runCfg, redactor, io.Discard, push.WithObservations(observations, time.Now))
 		if pipelineErr != nil {
 			return nil, retrySessions(ftue.StagePublication, ids), fmt.Errorf("create kickstart publication pipeline: %w", pipelineErr)
 		}
@@ -134,7 +175,7 @@ func buildKickstartJourneyOperations(cmd *cobra.Command, configPath string, load
 		}
 		creds, err := deps.loadCredentials(configDirOverride(cmd))
 		if err != nil || creds == nil || !creds.IsValid() {
-			return nil, retrySessions(ftue.StageReceipt, ids), fmt.Errorf("read kickstart receipts: valid Village credentials are unavailable; do not infer remote state; run 'peasant village login' and retry receipt verification")
+			return nil, retrySessions(ftue.StageReceipt, ids), fmt.Errorf("read kickstart receipts: valid peasant online credentials are unavailable; do not infer remote state; run 'peasant village login' and retry receipt verification")
 		}
 		db, err := deps.openReceiptStore(string(defaults.ResolveDBFilePathWith(dataDirOverride(cmd))))
 		if err != nil {

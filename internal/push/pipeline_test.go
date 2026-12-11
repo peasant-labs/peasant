@@ -7,33 +7,33 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/auth"
+	"github.com/peasant-labs/peasant/internal/clicommand"
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
-	"github.com/peasant-labs/peasant/internal/githooks"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
 	storepkg "github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
-	"gopkg.in/yaml.v3"
 )
 
 //go:embed testdata/authoritative-receipt-mismatches.yaml
 var authoritativeReceiptMismatchYAML []byte
 
+//go:embed testdata/authoritative-receipt-mismatches.manifest.yaml
+var authoritativeReceiptMismatchManifestYAML []byte
+
 var _ push.PipelineStore = (*testutil.StubPushStore)(nil)
 var _ push.PipelineStore = (*storepkg.Store)(nil)
 
 type authoritativeReceiptMismatchDocument struct {
-	ExpectedCaseCount int                                `yaml:"expectedCaseCount"`
-	Cases             []authoritativeReceiptMismatchCase `yaml:"cases"`
+	Cases []authoritativeReceiptMismatchCase `yaml:"cases"`
 }
 type authoritativeReceiptMismatchCase struct {
 	Name            string `yaml:"name"`
@@ -46,24 +46,24 @@ type authoritativeReceiptMismatchCase struct {
 func loadAuthoritativeReceiptMismatchCases(t *testing.T) []authoritativeReceiptMismatchCase {
 	t.Helper()
 	var doc authoritativeReceiptMismatchDocument
-	decoder := yaml.NewDecoder(bytes.NewReader(authoritativeReceiptMismatchYAML))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&doc); err != nil {
+	if err := testutil.DecodeFixtureYAML(authoritativeReceiptMismatchYAML, &doc); err != nil {
 		t.Fatal(err)
 	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		t.Fatalf("receipt mismatch corpus must have exact EOF: %v", err)
+	manifest, err := testutil.DecodeRequiredNamesManifest(authoritativeReceiptMismatchManifestYAML, "receipt mismatch")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if doc.ExpectedCaseCount != 3 || len(doc.Cases) != doc.ExpectedCaseCount {
-		t.Fatalf("receipt mismatch rows=%d declared=%d", len(doc.Cases), doc.ExpectedCaseCount)
-	}
+	names := make([]string, 0, len(doc.Cases))
 	seen := map[string]bool{}
 	for _, c := range doc.Cases {
 		if c.Name == "" || c.Replacement == "" || len(c.Replacement) != 64 || c.ErrorContains == "" || seen[c.Name] || (c.Mismatch != "content" && c.Mismatch != "fingerprint" && c.Mismatch != "parent-fingerprint") || (c.Mismatch == "parent-fingerprint" && c.ParentSessionID == "") {
 			t.Fatalf("invalid receipt mismatch row: %+v", c)
 		}
 		seen[c.Name] = true
+		names = append(names, c.Name)
+	}
+	if err := testutil.ValidateRequiredNames(manifest, names, "receipt mismatch"); err != nil {
+		t.Fatal(err)
 	}
 	return doc.Cases
 }
@@ -200,7 +200,25 @@ func TestApplySelection(t *testing.T) {
 // seedMemFS creates the metadata.json and transcript.jsonl files for a session
 // in the given MemFS under /sync/{hostSlug}/{sessionID}/.
 // provider must be a typed constant string (e.g. string(defaults.HarnessClaudeCode)).
+// seedMemFS seeds the recorded metadata of one session with this package's
+// default identity. A test whose candidate row carries a different project must
+// seed from that row with seedMemFSForRow: the production read refuses a
+// candidate whose recorded identity disagrees with the selection, and a fixture
+// is the only place the two can disagree without a session having moved.
 func seedMemFS(t *testing.T, fs *testutil.MemFS, hostSlug, sessionID string, provider defaults.Harness) {
+	t.Helper()
+	seedMemFSIdentity(t, fs, hostSlug, sessionID, provider, string(testutil.TestProjectHash))
+}
+
+// seedMemFSForRow seeds the recorded metadata of the session a candidate row
+// names, from that row: ONE seed for the candidate, its publication bundle, and
+// its receipt.
+func seedMemFSForRow(t *testing.T, fs *testutil.MemFS, row ingest.PushSessionRow) {
+	t.Helper()
+	seedMemFSIdentity(t, fs, row.HostSlug, row.SessionID, defaults.Harness(row.ModelHarness), row.ProjectHash)
+}
+
+func seedMemFSIdentity(t *testing.T, fs *testutil.MemFS, hostSlug, sessionID string, provider defaults.Harness, projectHash string) {
 	t.Helper()
 
 	meta := ingest.NewUnifiedMetadata()
@@ -215,7 +233,7 @@ func seedMemFS(t *testing.T, fs *testutil.MemFS, hostSlug, sessionID string, pro
 		Ingested: &ingested,
 	}
 	meta.Project = ingest.ProjectInfo{
-		Hash:     testutil.TestProjectHash,
+		Hash:     ingest.ProjectHash(projectHash),
 		Name:     "myapp",
 		FilePath: "/home/test/myapp",
 	}
@@ -224,6 +242,7 @@ func seedMemFS(t *testing.T, fs *testutil.MemFS, hostSlug, sessionID string, pro
 		Format:   ingest.SourceFormatJSONL,
 		FilePath: "/source/file.jsonl",
 	}
+	meta.Stats.TurnCount = 1
 
 	metaJSON, err := json.Marshal(meta)
 	if err != nil {
@@ -301,6 +320,7 @@ func seedSubagentMemFS(t *testing.T, fs *testutil.MemFS, hostSlug, sessionID, pa
 		Format:   ingest.SourceFormatJSONL,
 		FilePath: "/source/file.jsonl",
 	}
+	meta.Stats.TurnCount = 1
 
 	metaJSON, err := json.Marshal(meta)
 	if err != nil {
@@ -318,6 +338,7 @@ func seedSubagentMemFS(t *testing.T, fs *testutil.MemFS, hostSlug, sessionID, pa
 // resolve (no "read metadata: no such file") and upload with identity.parentUuid
 // set, alongside its root parent.
 func TestPipeline_Subagent_ResolvesAndUploadsParentUUID(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
 	cc := string(defaults.HarnessClaudeCode)
@@ -425,6 +446,7 @@ func seedEmptyModelMemFS(t *testing.T, fs *testutil.MemFS, hostSlug, sessionID s
 // metadata records no model is a client-side Error (sentinel push.ErrNoModel),
 // is NOT uploaded (no village 400), in BOTH the real push and dry-run paths.
 func TestPipeline_EmptyModel_RefusedNotUploaded(t *testing.T) {
+	t.Parallel()
 	cc := string(defaults.HarnessClaudeCode)
 	const hostSlug = testutil.TestHostSlug
 	sessID := testutil.TestSessionUUID
@@ -514,6 +536,7 @@ func seedMissingHarnessMemFS(t *testing.T, fs *testutil.MemFS, hostSlug, session
 // pre-flight applies before the dry-run upload skip), driving the REAL pipeline +
 // validator + StubPublisher (the publisher is the only mocked dependency).
 func TestPipeline_InvalidBody_RefusedNotUploaded(t *testing.T) {
+	t.Parallel()
 	const hostSlug = testutil.TestHostSlug
 	validID := testutil.TestSessionUUID
 	invalidID := testutil.TestOpenCodeSesID
@@ -592,6 +615,7 @@ func TestPipeline_InvalidBody_RefusedNotUploaded(t *testing.T) {
 // transport failure (statusCode 0 + connection error) classifies as network.
 // This covers the statusCode==0 || isConnectionError branch beyond the unit test.
 func TestPipeline_UploadError_VillageVsNetwork(t *testing.T) {
+	t.Parallel()
 	cc := string(defaults.HarnessClaudeCode)
 	const hostSlug = testutil.TestHostSlug
 	sessID := testutil.TestSessionUUID
@@ -680,6 +704,7 @@ func newTestPipeline(
 // request and the structured transcript content). GitBranch and HostSlug
 // stay off (plain booleans, default false).
 func TestPipeline_DefaultFieldsSendRepositoryLabelAndGitRemote(t *testing.T) {
+	t.Parallel()
 	fs := testutil.NewMemFS()
 	seedMemFS(t, fs, testutil.TestHostSlug, testutil.TestSessionUUID, defaults.HarnessClaudeCode)
 	rawProject, rawWorkdir, rawBranch, remote := plantRawPublicationIdentity(t, fs, testutil.TestHostSlug, testutil.TestSessionUUID)
@@ -737,6 +762,7 @@ func TestPipeline_DefaultFieldsSendRepositoryLabelAndGitRemote(t *testing.T) {
 }
 
 func TestPipelineRejectsAuthoritativeReceiptIdentityMismatch(t *testing.T) {
+	t.Parallel()
 	for _, fixture := range loadAuthoritativeReceiptMismatchCases(t) {
 		t.Run(fixture.Name, func(t *testing.T) {
 			fs := testutil.NewMemFS()
@@ -780,6 +806,7 @@ func TestPipelineRejectsAuthoritativeReceiptIdentityMismatch(t *testing.T) {
 // --- Tests ---
 
 func TestPipeline_Selection_FiltersByBranch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
 	cc := string(defaults.HarnessClaudeCode)
@@ -819,6 +846,7 @@ func TestPipeline_Selection_FiltersByBranch(t *testing.T) {
 }
 
 func TestPipeline_Selection_WithheldConflict_Surfaced(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
 	cc := string(defaults.HarnessClaudeCode)
@@ -860,6 +888,7 @@ func TestPipeline_Selection_WithheldConflict_Surfaced(t *testing.T) {
 }
 
 func TestPipeline_NormalPush_ThreeNew(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
 
@@ -913,6 +942,7 @@ func TestPipeline_NormalPush_ThreeNew(t *testing.T) {
 // published body AND is persisted with the authoritative receipt. Exercises resolveLicense (CLI >
 // config > none) without reaching into the unexported method.
 func TestPipeline_License(t *testing.T) {
+	t.Parallel()
 	const hostSlug = testutil.TestHostSlug
 	sessID := testutil.TestSessionUUID
 
@@ -979,6 +1009,7 @@ func TestPipeline_License(t *testing.T) {
 }
 
 func TestPipeline_DryRun_NoHTTPNoStoreWrites(t *testing.T) {
+	t.Parallel()
 	if push.DryRunCapabilityMutation {
 		t.Skip("the mounted capability fixture owns the dry-run decision mutation")
 	}
@@ -1029,6 +1060,7 @@ func TestPipeline_DryRun_NoHTTPNoStoreWrites(t *testing.T) {
 }
 
 func TestPipeline_DryRun_UpdatedStatus(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
 
@@ -1060,6 +1092,7 @@ func TestPipeline_DryRun_UpdatedStatus(t *testing.T) {
 }
 
 func TestPipeline_Force_CallsAllPushableSessions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
 
@@ -1095,6 +1128,7 @@ func TestPipeline_Force_CallsAllPushableSessions(t *testing.T) {
 }
 
 func TestPipeline_EmptyState_NothingIngested(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
 
@@ -1117,6 +1151,7 @@ func TestPipeline_EmptyState_NothingIngested(t *testing.T) {
 }
 
 func TestPipeline_EmptyState_AllAlreadyPushed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
 
@@ -1277,7 +1312,7 @@ func runScopedEmptyState(t *testing.T, testCase scopedEmptyStateCase, quiet bool
 	runCfg := push.PipelineConfig{
 		Repository:     testScope(testCase.StaleIdentity),
 		Quiet:          quiet,
-		CommandBinding: githooks.Binding{DataDir: "/tmp/bound data"},
+		CommandBinding: clicommand.Binding{DataDir: "/tmp/bound data"},
 	}
 	switch testCase.World {
 	case worldNothingRecorded:
@@ -1299,7 +1334,7 @@ func runScopedEmptyState(t *testing.T, testCase scopedEmptyStateCase, quiet bool
 	var stderr bytes.Buffer
 	fs := testutil.NewMemFS()
 	if testCase.World == worldAllPublished {
-		seedMemFS(t, fs, inScope.HostSlug, inScope.SessionID, defaults.HarnessClaudeCode)
+		seedMemFSForRow(t, fs, inScope)
 	}
 	p := newTestPipeline(store, &testutil.StubPublisher{}, fs, baseTestConfig(), runCfg, &stderr)
 	if testCase.World == worldAllPublished {
@@ -1384,6 +1419,7 @@ func TestPipeline_BoundedRunUploadsSmallestFirst(t *testing.T) {
 // ONE repository; listing unrelated session identifiers there is noise the user
 // cannot act on and disclosure they did not ask for.
 func TestPipeline_HeldBackNoticeIsScopedToTheRepository(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := &testutil.StubPushStore{
 		Sessions: []ingest.PushSessionRow{},
@@ -1440,6 +1476,7 @@ func testScope(stale bool) *push.RepositoryScope {
 }
 
 func TestPipeline_ConnectionAbort_ThreeConsecutiveFailures(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
 
@@ -1478,6 +1515,7 @@ func TestPipeline_ConnectionAbort_ThreeConsecutiveFailures(t *testing.T) {
 }
 
 func TestPipeline_ContinueOnError_NonConnectionError(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
 
@@ -1512,6 +1550,7 @@ func TestPipeline_ContinueOnError_NonConnectionError(t *testing.T) {
 }
 
 func TestPipeline_UnscopedHeldBackSessions_StderrNotice(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
 
@@ -1545,6 +1584,7 @@ func TestPipeline_UnscopedHeldBackSessions_StderrNotice(t *testing.T) {
 }
 
 func TestPipeline_IndividualMethod_Error(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
 
@@ -1567,6 +1607,7 @@ func TestPipeline_IndividualMethod_Error(t *testing.T) {
 }
 
 func TestPipeline_SourceProvider_FiltersCorrectly(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
 
@@ -1602,6 +1643,7 @@ func TestPipeline_SourceProvider_FiltersCorrectly(t *testing.T) {
 }
 
 func TestPipeline_InsertPushLog_ErrorLoggedToStderr(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
 
@@ -1633,6 +1675,7 @@ func TestPipeline_InsertPushLog_ErrorLoggedToStderr(t *testing.T) {
 }
 
 func TestPipeline_ReceiptPersistenceFailureIsPartialFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
 
@@ -1659,7 +1702,7 @@ func TestPipeline_ReceiptPersistenceFailureIsPartialFailure(t *testing.T) {
 		t.Fatalf("receipt persistence failure must remain retryable: %+v", result)
 	}
 	for _, want := range []string{
-		"Village accepted",
+		"Peasant online accepted",
 		"constraint violation",
 		"terminal receipt could not be persisted",
 	} {
@@ -1673,6 +1716,7 @@ func TestPipeline_ReceiptPersistenceFailureIsPartialFailure(t *testing.T) {
 }
 
 func TestPipeline_BySourceMethod(t *testing.T) {
+	t.Parallel()
 	// Verifies the by-source code path in getTargetSessions:
 	// when Method == PushMethodBySource the pipeline calls UnpushedSessionsByProvider
 	// for each configured provider, collects their sessions, and pushes them.
@@ -1725,6 +1769,7 @@ func TestPipeline_BySourceMethod(t *testing.T) {
 }
 
 func TestPipeline_BySourceMethod_SingleProvider(t *testing.T) {
+	t.Parallel()
 	// Verifies by-source with a single provider configured: only that provider's
 	// sessions are fetched; sessions for other providers in the store are not pushed.
 	ctx := context.Background()
@@ -1768,6 +1813,7 @@ func TestPipeline_BySourceMethod_SingleProvider(t *testing.T) {
 }
 
 func TestPipeline_MetricsPresent_QualityIncludedInPayload(t *testing.T) {
+	t.Parallel()
 	// When the store has QualityMetrics for a session, the pipeline should
 	// fetch them via GetQualityMetrics and include them in the publish request
 	// JSON under the "quality" key.
@@ -1838,6 +1884,7 @@ func TestPipeline_MetricsPresent_QualityIncludedInPayload(t *testing.T) {
 }
 
 func TestPipeline_MetricsAbsent_PushSucceedsWithoutQuality(t *testing.T) {
+	t.Parallel()
 	// When the store has NO metrics for a session (GetQualityMetrics returns nil),
 	// the pipeline should still push successfully. The published JSON should
 	// NOT contain the "quality" key (graceful degradation).
@@ -1881,6 +1928,7 @@ func TestPipeline_MetricsAbsent_PushSucceedsWithoutQuality(t *testing.T) {
 }
 
 func TestPipeline_MetricsError_RefusesIncompleteBundle(t *testing.T) {
+	t.Parallel()
 	// A database error must not produce a partially read publication bundle.
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
@@ -1910,6 +1958,7 @@ func TestPipeline_MetricsError_RefusesIncompleteBundle(t *testing.T) {
 }
 
 func TestPipeline_EntriesPresent_IncludedInPayload(t *testing.T) {
+	t.Parallel()
 	// When the store has entries for a session, the pipeline should fetch them
 	// via ListEntries and include them in the published JSON under "entries".
 	//
@@ -1995,6 +2044,7 @@ func TestPipeline_EntriesPresent_IncludedInPayload(t *testing.T) {
 }
 
 func TestPipeline_EntriesAbsent_PushSucceedsWithoutEntries(t *testing.T) {
+	t.Parallel()
 	// When the store has NO entries for a session (ListEntries returns nil),
 	// the pipeline should push successfully. The published JSON should NOT
 	// contain the "entries" key (omitempty).
@@ -2038,6 +2088,7 @@ func TestPipeline_EntriesAbsent_PushSucceedsWithoutEntries(t *testing.T) {
 }
 
 func TestPipeline_EntriesError_FailsBeforeUpload(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
 
@@ -2084,6 +2135,7 @@ func TestPipeline_EntriesError_FailsBeforeUpload(t *testing.T) {
 }
 
 func TestPipeline_EntriesRereadErrorReportsPostNegotiationStage(t *testing.T) {
+	t.Parallel()
 	fs := testutil.NewMemFS()
 	seedMemFS(t, fs, testutil.TestHostSlug, testutil.TestSessionUUID, defaults.HarnessClaudeCode)
 	store := &testutil.StubPushStore{
@@ -2113,6 +2165,7 @@ func TestPipeline_EntriesRereadErrorReportsPostNegotiationStage(t *testing.T) {
 // in GitContext. A store read failure is fail-closed: it must not publish a
 // session with incomplete association ownership context.
 func TestPipeline_PublishesCurrentDurableAssociations(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
 	const hostSlug = testutil.TestHostSlug
@@ -2171,6 +2224,7 @@ func TestPipeline_PublishesCurrentDurableAssociations(t *testing.T) {
 }
 
 func TestPipeline_StatusCode_201New_200Updated(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
 
@@ -2234,6 +2288,7 @@ func TestPipeline_StatusCode_201New_200Updated(t *testing.T) {
 // instead of raw provider JSONL. Village's migrate-on-read path
 // migrate-on-read consumes exactly this shape.
 func TestPipeline_StructuredContentUpload(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fs := testutil.NewMemFS()
 

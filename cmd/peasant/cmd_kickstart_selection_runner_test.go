@@ -21,6 +21,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/tui/ftue"
 )
 
@@ -37,6 +38,8 @@ type selectionRunnerSourceSession struct {
 	WorkingDir  string `yaml:"workingDir"`
 	Branch      string `yaml:"branch"`
 	Title       string `yaml:"title"`
+	Prompt      string `yaml:"prompt,omitempty"`
+	Reply       string `yaml:"reply,omitempty"`
 }
 
 func (s selectionRunnerSourceSession) listing() ftue.SessionListing {
@@ -160,12 +163,19 @@ func writeSelectionRunnerSources(t *testing.T, root string, sessions []selection
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatalf("create selection runner source directory: %v", err)
 		}
+		prompt, reply := session.Prompt, session.Reply
+		if prompt == "" {
+			prompt = "fixture prompt"
+		}
+		if reply == "" {
+			reply = "fixture reply"
+		}
 		user := fmt.Sprintf(
-			`{"sessionId":%q,"version":"2.1.14","cwd":%q,"gitBranch":%q,"type":"user","message":{"role":"user","content":"fixture prompt"},"timestamp":"2026-08-09T12:%02d:00Z","uuid":"fixture-user-%d"}`,
-			session.SessionID, session.WorkingDir, session.Branch, index, index)
+			`{"sessionId":%q,"version":"2.1.14","cwd":%q,"gitBranch":%q,"type":"user","message":{"role":"user","content":%q},"timestamp":"2026-08-09T12:%02d:00Z","uuid":"fixture-user-%d"}`,
+			session.SessionID, session.WorkingDir, session.Branch, prompt, index, index)
 		assistant := fmt.Sprintf(
-			`{"sessionId":%q,"version":"2.1.14","type":"assistant","message":{"role":"assistant","model":"claude-opus-4-6","content":[{"type":"text","text":"fixture reply"}]},"timestamp":"2026-08-09T12:%02d:01Z","uuid":"fixture-assistant-%d"}`,
-			session.SessionID, index, index)
+			`{"sessionId":%q,"version":"2.1.14","type":"assistant","message":{"role":"assistant","model":"claude-opus-4-6","content":[{"type":"text","text":%q}]},"timestamp":"2026-08-09T12:%02d:01Z","uuid":"fixture-assistant-%d"}`,
+			session.SessionID, reply, index, index)
 		if err := os.WriteFile(path, []byte(user+"\n"+assistant+"\n"), 0o600); err != nil {
 			t.Fatalf("write selection runner source %q: %v", session.SessionID, err)
 		}
@@ -185,6 +195,7 @@ func selectionRunnerListings(sessions []selectionRunnerSourceSession) []ftue.Ses
 }
 
 func TestKickstartLocalIngestPreservesCommittedSelectionAtRunnerBoundary(t *testing.T) {
+	t.Parallel()
 	document := loadSelectionRunnerFixture(t)
 	listings := selectionRunnerListings(document.SourceSessions)
 	for _, row := range document.Cases {
@@ -208,6 +219,15 @@ func TestKickstartLocalIngestPreservesCommittedSelectionAtRunnerBoundary(t *test
 			cmd := &cobra.Command{Use: "selection-runner-fixture"}
 			cmd.Flags().String("data-dir", root, "")
 			run, _ := kickstartLocalIngest(cmd, configPath, listings)
+			// The production ingest opens the database at the --data-dir
+			// path; preparing it from the pre-migrated golden copy leaves
+			// that open with no pending migrations. The copy holds no rows,
+			// so the empty-store expectations still read an empty store.
+			selectionRunnerDBPath := defaults.ResolveDBFilePathWith(root).String()
+			if err := os.MkdirAll(filepath.Dir(selectionRunnerDBPath), 0o755); err != nil {
+				t.Fatalf("create selection runner data directory: %v", err)
+			}
+			storetest.CopyGoldenTo(t, selectionRunnerDBPath)
 			result, err := run(context.Background())
 			if err != nil {
 				t.Fatalf("run production kickstart local ingest: %v", err)
@@ -238,6 +258,7 @@ func TestKickstartLocalIngestPreservesCommittedSelectionAtRunnerBoundary(t *test
 }
 
 func TestKickstartSelectedEmptyMutationStaysAllocated(t *testing.T) {
+	t.Parallel()
 	document := loadSelectionRunnerFixture(t)
 	listings := selectionRunnerListings(document.SourceSessions)
 	mutations := 0
@@ -274,6 +295,7 @@ func mutateSelectionRunnerCount(t *testing.T, field string, expected int) []byte
 }
 
 func TestSelectionRunnerFixtureRejectsUnknownFields(t *testing.T) {
+	t.Parallel()
 	mutated := append(append([]byte(nil), selectionRunnerFixtureData...), []byte("\nunknownField: true\n")...)
 	if _, err := decodeSelectionRunnerFixture(mutated); err == nil {
 		t.Fatal("selection runner fixture accepted an unknown field")
@@ -281,6 +303,7 @@ func TestSelectionRunnerFixtureRejectsUnknownFields(t *testing.T) {
 }
 
 func TestSelectionRunnerFixtureRejectsTrailingDocuments(t *testing.T) {
+	t.Parallel()
 	mutated := append(append([]byte(nil), selectionRunnerFixtureData...), []byte("\n---\n{}\n")...)
 	if _, err := decodeSelectionRunnerFixture(mutated); err == nil {
 		t.Fatal("selection runner fixture accepted a trailing document")
@@ -288,6 +311,7 @@ func TestSelectionRunnerFixtureRejectsTrailingDocuments(t *testing.T) {
 }
 
 func TestSelectionRunnerFixturePinsCounts(t *testing.T) {
+	t.Parallel()
 	assertSelectionRunnerCountMutationRejected(t, "expectedSourceSessionCount", expectedSelectionRunnerSourceSessions)
 	assertSelectionRunnerCountMutationRejected(t, "expectedCaseCount", expectedSelectionRunnerCases)
 	assertSelectionRunnerCountMutationRejected(t, "expectedLegacyBroadeningMutationCount", expectedLegacyBroadeningMutations)

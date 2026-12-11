@@ -3,15 +3,18 @@ package config_test
 import (
 	"bytes"
 	_ "embed"
-	"errors"
 	"fmt"
-	"io"
+	regexp "github.com/wasilibs/go-re2"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/config"
+	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/testutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -89,16 +92,34 @@ func loadSelectionExclusionFixtures(t *testing.T) selectionExclusionFixtures {
 	return fixtures
 }
 
-func decodeSelectionExclusionFixtures(data []byte) (selectionExclusionFixtures, error) {
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	decoder.KnownFields(true)
-	var fixtures selectionExclusionFixtures
-	if err := decoder.Decode(&fixtures); err != nil {
-		return selectionExclusionFixtures{}, fmt.Errorf("decode fixture fields: %w", err)
+// platformAbsoluteFixturePaths rewrites the POSIX-absolute clone paths the
+// fixture documents use so they are absolute on the running platform. On unix
+// the document is returned unchanged. On Windows a leading "/workspace/..." is
+// given the current volume, because filepath.IsAbs rejects a path with no volume
+// name there and the selection validator requires absolute, cleaned paths.
+//
+// The replacement only swaps the path separator (via filepath.FromSlash) rather
+// than fully filepath.Clean-ing the match: some fixture rows are deliberately
+// unclean (e.g. an embedded ".." segment, for unclean-clone-path-is-rejected),
+// and lexically resolving those before config.Parse sees them would silently
+// clean the path and defeat the case. A separator swap keeps already-clean
+// fixture paths clean and already-unclean fixture paths unclean.
+func platformAbsoluteFixturePaths(document string) string {
+	volume := filepath.VolumeName(os.TempDir())
+	if volume == "" {
+		return document
 	}
-	var trailing any
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return selectionExclusionFixtures{}, fmt.Errorf("fixture must contain exactly one YAML document: %v", err)
+	return fixtureClonePathPattern.ReplaceAllStringFunc(document, func(path string) string {
+		return volume + filepath.FromSlash(path)
+	})
+}
+
+var fixtureClonePathPattern = regexp.MustCompile(`/workspace(?:/[A-Za-z0-9._-]+)+`)
+
+func decodeSelectionExclusionFixtures(data []byte) (selectionExclusionFixtures, error) {
+	var fixtures selectionExclusionFixtures
+	if err := testutil.DecodeFixtureYAML(data, &fixtures); err != nil {
+		return selectionExclusionFixtures{}, fmt.Errorf("decode fixture fields: %w", err)
 	}
 	return fixtures, nil
 }
@@ -110,7 +131,29 @@ func TestSelectionExclusions_ValidateAndRoundTrip(t *testing.T) {
 		fixture := fixture
 		t.Run(fixture.Name, func(t *testing.T) {
 			t.Parallel()
-			cfg, err := config.Parse([]byte(fixture.Document))
+			document := []byte(platformAbsoluteFixturePaths(fixture.Document))
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, document, 0600); err != nil {
+				t.Fatal(err)
+			}
+			browsing, err := config.LoadForBrowsing(path, &ingest.OSFileSystem{}, nil)
+			if err != nil {
+				t.Fatalf("browsing loader refused saved selection: %v", err)
+			}
+			raw := config.BaseConfig()
+			if err := yaml.Unmarshal(document, raw); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(browsing.Selection, raw.Selection) {
+				t.Fatal("browsing loader changed saved selection evidence")
+			}
+			if _, err := config.Load(path, &ingest.OSFileSystem{}, nil); (err == nil) != fixture.Valid {
+				t.Fatalf("strict Load error = %v, want valid=%v", err, fixture.Valid)
+			}
+			if err := config.ValidateSelection(browsing.Selection); (err == nil) != fixture.Valid {
+				t.Fatalf("publication policy validation error = %v, want valid=%v", err, fixture.Valid)
+			}
+			cfg, err := config.Parse(document)
 			if !fixture.Valid {
 				if err == nil {
 					t.Fatal("configuration unexpectedly accepted invalid exact exclusion evidence")

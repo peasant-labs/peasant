@@ -1,7 +1,9 @@
 package transcript
 
 import (
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -16,14 +18,24 @@ type ProjectedTarget struct {
 
 // Projection is the one fold result for local viewing and all outbound content.
 type Projection struct {
-	Turns          []ingest.Turn
-	NativeMetadata []schema.NativeMetadataRecord
-	UsageOwners    []schema.UsageDetail
-	SourceMap      map[string]ProjectedTarget
+	Diagnostics     *schema.InterpretationDiagnostics
+	RetainedUnknown []schema.RetainedUnknownRecord
+	Turns           []ingest.Turn
+	NativeMetadata  []schema.NativeMetadataRecord
+	UsageOwners     []schema.UsageDetail
+	SourceMap       map[string]ProjectedTarget
 }
 
 // ProjectionOptions can require carrier agreement with the session harness.
-type ProjectionOptions struct{ Harness schema.Harness }
+type ProjectionOptions struct {
+	Harness schema.Harness
+	// BoundedPreview preserves existing local viewing of older private captures.
+	// Never set this for export or publication: missing coordinates remain a refusal.
+	BoundedPreview bool
+	// ImageFacts is the session_attachments join, keyed by the content-addressed
+	// source ref in the entry extra. Nil leaves image media unset.
+	ImageFacts map[string]ingest.ImageFacts
+}
 
 // EntriesToProjectionValidated reconstructs evidence after SQLite reopen.
 func EntriesToProjectionValidated(entries []schema.SessionEntry, opts ProjectionOptions) (Projection, error) {
@@ -32,6 +44,15 @@ func EntriesToProjectionValidated(entries []schema.SessionEntry, opts Projection
 
 func entriesToProjection(entries []schema.SessionEntry, opts ProjectionOptions, validate bool) (Projection, error) {
 	p := Projection{SourceMap: make(map[string]ProjectedTarget)}
+	var err error
+	p.RetainedUnknown, err = ingest.ProjectRetainedUnknown(entries, opts.Harness)
+	if opts.BoundedPreview && errors.Is(err, ingest.ErrUnknownPositionUnavailable) {
+		p.Diagnostics = &schema.InterpretationDiagnostics{Partial: true}
+		err = nil
+	}
+	if err != nil && validate {
+		return p, err
+	}
 	evidence := make(map[int]ingest.PiExtra)
 	indexes := make(map[int]bool)
 	for _, entry := range entries {
@@ -43,6 +64,9 @@ func entriesToProjection(entries []schema.SessionEntry, opts ProjectionOptions, 
 			return p, projectionError("invalid carrier row")
 		}
 		if !pi {
+			if ingest.IsRetainedUnknownCarrier(entry) {
+				continue
+			}
 			if opts.Harness == schema.HarnessPi {
 				return p, projectionError("Pi session contains a row without typed source/usage evidence")
 			}
@@ -77,7 +101,21 @@ func entriesToProjection(entries []schema.SessionEntry, opts ProjectionOptions, 
 			return p, err
 		}
 	}
-	p.Turns = foldEntries(entries, evidence)
+	// Malformed stored thinking-level evidence is dropped, never refused. The
+	// fold's thinkingLevelObservation already serves an out-of-contract value
+	// as absent, so warn once per occurrence (with the entry index and the fix)
+	// instead of failing the read. The producer and wire boundaries still refuse
+	// malformed turns (ValidateThinkingLevelTurnEvidence,
+	// schema.ValidateSessionDetailPayload); only stored read-path evidence is
+	// tolerant.
+	for _, warning := range ThinkingLevelEntryWarnings(entries) {
+		slog.Warn(warning.Message(),
+			"session_id", warning.SessionID,
+			"entry_index", warning.EntryIndex,
+			"role", warning.Role,
+			"fix", warning.Fix)
+	}
+	p.Turns = ingest.FoldEntriesWithImages(entries, evidence, opts.ImageFacts)
 	tools := make(map[string]*ingest.ToolCall)
 	toolTargets := make(map[string]int)
 	for i := range p.Turns {
@@ -172,12 +210,12 @@ func entriesToProjection(entries []schema.SessionEntry, opts ProjectionOptions, 
 		}
 		m.Data = data
 		if m.Kind == schema.NativeMetadataPiCustomData {
-			if _, exists := p.SourceMap[m.Source.EntryRef]; exists {
+			if _, exists := p.SourceMap[string(m.Source.EntryRef)]; exists {
 				return p, projectionError("plain custom metadata collides with a conversational source")
 			}
 			continue
 		}
-		target, ok := p.SourceMap[m.Source.EntryRef]
+		target, ok := p.SourceMap[string(m.Source.EntryRef)]
 		if !ok {
 			return p, projectionError("metadata source has no surviving target")
 		}
@@ -193,7 +231,7 @@ func entriesToProjection(entries []schema.SessionEntry, opts ProjectionOptions, 
 		if extra.Usage == nil {
 			continue
 		}
-		target, ok := p.SourceMap[extra.Usage.SourceEntryRef]
+		target, ok := p.SourceMap[string(extra.Usage.SourceEntryRef)]
 		if !ok {
 			return p, projectionError("usage carrier source has no surviving owner target")
 		}
@@ -256,7 +294,13 @@ func SessionToDetailValidatedWithProjection(session *ingest.Session, p Projectio
 	copy := *session
 	copy.Turns = p.Turns
 	copy.NativeMetadata = p.NativeMetadata
-	return SessionToDetailValidated(&copy)
+	copy.RetainedUnknown = p.RetainedUnknown
+	copy.Diagnostics = p.Diagnostics
+	detail, err := SessionToDetailValidated(&copy)
+	if err != nil {
+		return nil, err
+	}
+	return detail, schema.ValidateRetainedUnknown(*detail)
 }
 
 func projectionError(reason string) error {

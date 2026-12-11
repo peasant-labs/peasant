@@ -5,7 +5,8 @@ import (
 	"fmt"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
-	"zombiezen.com/go/sqlite/sqlitex"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 )
 
 const (
@@ -13,8 +14,8 @@ const (
 
 	sqlInsertSessionCommit = `INSERT OR REPLACE INTO session_commits (
     session_id, commit_hash, author_name, author_email,
-    message, commit_time, author_time
-) VALUES (?, ?, ?, ?, ?, ?, ?)`
+    message, commit_time, author_time, repository
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
 )
 
 // UpsertSessionCommits atomically replaces all commit rows for a session.
@@ -25,11 +26,39 @@ func (s *Store) UpsertSessionCommits(ctx context.Context, sessionID ingest.Sessi
 }
 
 var _ ingest.SessionCommitMergeStore = (*Store)(nil)
+var _ ingest.SessionCommitProjectionStore = (*Store)(nil)
 
 // MergeSessionCommits adds recovered observations without deleting historical
 // bindings merely because current Git inspection could not rediscover them.
 func (s *Store) MergeSessionCommits(ctx context.Context, sessionID ingest.SessionID, commits []ingest.CommitInfo) error {
 	return s.writeSessionCommits(ctx, sessionID, commits, true)
+}
+
+// WriteSessionCommitProjection replaces or merges the current commit
+// projection and leaves sessions.artifact_hash alone. A detection-only
+// refresh has no new file manifest: the saved pair is still the one the
+// hash names, so clearing it would drop provenance and make the next harvest
+// treat a valid pair as unidentified. The extraction path uses the same
+// projection helper inside the mirror transaction, then restores the digest.
+// This write has nothing to restore, so it never clears the column.
+// preserveExisting false replaces the projection. true merges. The
+// association ledger stays append-only either way.
+func (s *Store) WriteSessionCommitProjection(ctx context.Context, sessionID ingest.SessionID, commits []ingest.CommitInfo, preserveExisting bool) (err error) {
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return fmt.Errorf("store.WriteSessionCommitProjection: take connection for session %s: %w; no commit rows were changed and the saved pair identity was left intact; restore database access and retry", sessionID, err)
+	}
+	defer s.pool.Put(conn)
+
+	endFn, err := beginWrite(conn, "write the commits of session "+sessionID.String())
+	if err != nil {
+		return err
+	}
+	defer endFn(&err)
+	if err = upsertSessionCommitsOnConn(conn, sessionID, commits, preserveExisting); err != nil {
+		return fmt.Errorf("store.WriteSessionCommitProjection: write the current commit projection for session %s: %w; the projection write was rolled back and the saved pair identity was left intact; restore database access and retry", sessionID, err)
+	}
+	return nil
 }
 
 func (s *Store) writeSessionCommits(ctx context.Context, sessionID ingest.SessionID, commits []ingest.CommitInfo, preserveExisting bool) (err error) {
@@ -39,9 +68,25 @@ func (s *Store) writeSessionCommits(ctx context.Context, sessionID ingest.Sessio
 	}
 	defer s.pool.Put(conn)
 
-	endFn := sqlitex.Transaction(conn)
+	endFn, err := beginWrite(conn, "write the commits of session "+sessionID.String())
+	if err != nil {
+		return err
+	}
 	defer endFn(&err)
+	if err := upsertSessionCommitsOnConn(conn, sessionID, commits, preserveExisting); err != nil {
+		return err
+	}
+	// A standalone commit update has no validated file manifest. The managed
+	// artifact mirror uses the private helper and restores its exact digest in
+	// its enclosing transaction after metadata and association writes succeed.
+	if err := sqlitex.ExecuteTransient(conn, `UPDATE sessions SET artifact_hash = NULL WHERE session_id = ?`, &sqlitex.ExecOptions{Args: []any{string(sessionID)}}); err != nil {
+		return fmt.Errorf("store.UpsertSessionCommits: clear unverified artifact identity for session %s: %w; commit replacement was rolled back; restore database access and retry", sessionID, err)
+	}
+	return nil
+}
 
+func upsertSessionCommitsOnConn(conn *sqlite.Conn, sessionID ingest.SessionID, commits []ingest.CommitInfo, preserve ...bool) (err error) {
+	preserveExisting := len(preserve) > 0 && preserve[0]
 	// Allocate or replay every durable association before replacing the current
 	// session_commits projection. The association ledger is intentionally
 	// append-only: a later re-ingest may remove a current binding, but it must
@@ -94,6 +139,7 @@ func (s *Store) writeSessionCommits(ctx context.Context, sessionID ingest.Sessio
 				message,
 				commitTime,
 				authorTime,
+				nullableString(c.Repository),
 			},
 		}); err != nil {
 			return fmt.Errorf("store.UpsertSessionCommits: insert commit %s for session %s: %w", c.Hash, sessionID, err)

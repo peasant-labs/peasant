@@ -20,12 +20,13 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest/testfixture"
 	"github.com/peasant-labs/peasant/internal/salt"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	transcriptmodel "github.com/peasant-labs/peasant/internal/transcript"
 	"github.com/peasant-labs/peasant/internal/tui/ftue"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"gopkg.in/yaml.v3"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 type legacySQLiteChannelMutation string
@@ -190,11 +191,16 @@ func loadLegacySQLiteRecoveryDocument(data []byte) (legacySQLiteRecoveryDocument
 		default:
 			return document, errors.New("legacy SQLite recovery fixture contains an unknown envelope mutation")
 		}
-		if testCase.ExpectedRecovery != (testCase.EnvelopeMutation == legacySQLiteEnvelopeNone) {
-			return document, errors.New("legacy SQLite recovery fixture does not distinguish valid and invalid managed envelopes")
-		}
-		if testCase.ExpectedRecovery != (testCase.ExpectedToolCall != nil) {
-			return document, errors.New("legacy SQLite recovery fixture tool expectation does not match recovery outcome")
+		// A missing or damaged pair is repaired by re-ingesting the native
+		// provider source during the routine harvest (URD ruling 2026-09-12).
+		// A case that expects the recovery must declare its evidence, and a
+		// case that expects none must not.
+		if testCase.ExpectedRecovery {
+			if testCase.ExpectedEntries == 0 || testCase.ExpectedTurns == 0 || testCase.ExpectedToolCall == nil {
+				return document, errors.New("legacy SQLite recovery fixture expects a recovery but declares no entries, turns or tool call")
+			}
+		} else if testCase.ExpectedEntries != 0 || testCase.ExpectedTurns != 0 || testCase.ExpectedToolCall != nil {
+			return document, errors.New("legacy SQLite recovery fixture declares recovery evidence without expecting a recovery")
 		}
 	}
 	for label, required := range map[string][]string{
@@ -221,6 +227,7 @@ func mustLegacySQLiteRecoveryDocument(t testing.TB) legacySQLiteRecoveryDocument
 }
 
 func TestLegacyOpenCodeSQLiteCommittedWALUpdateRefreshesMountedState(t *testing.T) {
+	t.Parallel()
 	testCase := mustLegacySQLiteRecoveryDocument(t).FreshnessCases[0]
 	materialized := testfixture.MaterializeByName(t, testCase.SourceFixture)
 	writer := openMountedLegacyWALWriter(t, materialized.Path)
@@ -233,8 +240,16 @@ func TestLegacyOpenCodeSQLiteCommittedWALUpdateRefreshesMountedState(t *testing.
 
 	commandRoot := t.TempDir()
 	outputRoot := filepath.Join(commandRoot, "managed")
-	args := []string{"--source-provider=" + defaults.HarnessOpenCode.String(), "--source-path=" + filepath.Dir(materialized.Path), "--output=" + outputRoot}
+	args := []string{"--source-harness=" + defaults.HarnessOpenCode.String(), "--source-path=" + filepath.Dir(materialized.Path), "--output=" + outputRoot}
 	initialArgs := append(append([]string(nil), args...), "--force", "--include-active")
+	// Prepare the database path the harvest opens with the pre-migrated
+	// golden copy, so the command's version check finds no pending
+	// migrations; the WAL-rerun harvest below reuses the same path.
+	mountedWALDBPath := defaults.ResolveDBFilePathWith(commandRoot).String()
+	if err := os.MkdirAll(filepath.Dir(mountedWALDBPath), 0o755); err != nil {
+		t.Fatalf("create mounted WAL data directory: %v", err)
+	}
+	storetest.CopyGoldenTo(t, mountedWALDBPath)
 	if output, err := executeHarvestCmd(t, commandRoot, initialArgs); err != nil {
 		t.Fatalf("initial mounted WAL harvest: %v\n%s", err, output)
 	}
@@ -245,7 +260,7 @@ func TestLegacyOpenCodeSQLiteCommittedWALUpdateRefreshesMountedState(t *testing.
 	managedPath := findManagedTranscript(t, outputRoot, testCase.TargetSession)
 	initialManaged := mustReadFile(t, managedPath)
 	databasePath := defaults.ResolveDBFilePathWith(commandRoot).String()
-	initialStore, err := store.Open(databasePath, store.WithPoolSize(1))
+	initialStore, err := store.Open(databasePath, store.WithPoolSize(1), store.WithIndexFormats(store.V2IndexFormat()))
 	if err != nil {
 		t.Fatalf("open initial WAL freshness store: %v", err)
 	}
@@ -299,7 +314,7 @@ func TestLegacyOpenCodeSQLiteCommittedWALUpdateRefreshesMountedState(t *testing.
 	if bytes.Equal(updatedManaged, initialManaged) || !bytes.Contains(updatedManaged, []byte(testCase.ExpectedContent)) {
 		t.Fatalf("WAL-only update did not change deterministic managed projection with %q", testCase.ExpectedContent)
 	}
-	updatedStore, err := store.Open(databasePath, store.WithPoolSize(1))
+	updatedStore, err := store.Open(databasePath, store.WithPoolSize(1), store.WithIndexFormats(store.V2IndexFormat()))
 	if err != nil {
 		t.Fatalf("open updated WAL freshness store: %v", err)
 	}
@@ -359,7 +374,14 @@ func TestLegacyOpenCodeSQLiteSelectsAcrossEligibleCandidates(t *testing.T) {
 
 			commandRoot := t.TempDir()
 			outputRoot := filepath.Join(commandRoot, "managed")
-			output, err := executeHarvestCmd(t, commandRoot, []string{"--source-provider=" + defaults.HarnessOpenCode.String(), "--source-path=" + root, "--output=" + outputRoot, "--force", "--include-active"})
+			// Prepared path for the harvest's version check; each candidate
+			// case harvests into its own fresh root exactly once.
+			mountedCandidateDBPath := defaults.ResolveDBFilePathWith(commandRoot).String()
+			if err := os.MkdirAll(filepath.Dir(mountedCandidateDBPath), 0o755); err != nil {
+				t.Fatalf("create mounted candidate data directory: %v", err)
+			}
+			storetest.CopyGoldenTo(t, mountedCandidateDBPath)
+			output, err := executeHarvestCmd(t, commandRoot, []string{"--source-harness=" + defaults.HarnessOpenCode.String(), "--source-path=" + root, "--output=" + outputRoot, "--force", "--include-active"})
 			if err != nil {
 				t.Fatalf("harvest canonical eligible candidates: %v\n%s", err, output)
 			}
@@ -372,7 +394,7 @@ func TestLegacyOpenCodeSQLiteSelectsAcrossEligibleCandidates(t *testing.T) {
 					t.Fatalf("managed candidate artifact for %s contains evidence from a later candidate", sessionID)
 				}
 			}
-			localStore, err := store.Open(defaults.ResolveDBFilePathWith(commandRoot).String(), store.WithPoolSize(1))
+			localStore, err := store.Open(defaults.ResolveDBFilePathWith(commandRoot).String(), store.WithPoolSize(1), store.WithIndexFormats(store.V2IndexFormat()))
 			if err != nil {
 				t.Fatalf("open candidate-selection store: %v", err)
 			}
@@ -389,6 +411,7 @@ func TestLegacyOpenCodeSQLiteSelectsAcrossEligibleCandidates(t *testing.T) {
 }
 
 func TestLegacyOpenCodeSQLiteSourceInfoRecoveryValidatesManagedEnvelope(t *testing.T) {
+	t.Parallel()
 	document := mustLegacySQLiteRecoveryDocument(t)
 	for _, testCase := range document.RecoveryCases {
 		t.Run(testCase.Name, func(t *testing.T) {
@@ -396,8 +419,15 @@ func TestLegacyOpenCodeSQLiteSourceInfoRecoveryValidatesManagedEnvelope(t *testi
 			setSyntheticSQLiteContentModTime(t, materialized.Path, time.UnixMilli(1_700_000_000_000))
 			commandRoot := t.TempDir()
 			outputRoot := filepath.Join(commandRoot, "managed")
-			args := []string{"--source-provider=" + defaults.HarnessOpenCode.String(), "--source-path=" + filepath.Dir(materialized.Path), "--output=" + outputRoot}
+			args := []string{"--source-harness=" + defaults.HarnessOpenCode.String(), "--source-path=" + filepath.Dir(materialized.Path), "--output=" + outputRoot}
 			initialArgs := append(append([]string(nil), args...), "--force", "--include-active")
+			// Prepared path for the initial harvest's version check; the
+			// recovery rerun below reuses the same harvest-written path.
+			mountedRecoveryDBPath := defaults.ResolveDBFilePathWith(commandRoot).String()
+			if err := os.MkdirAll(filepath.Dir(mountedRecoveryDBPath), 0o755); err != nil {
+				t.Fatalf("create mounted recovery data directory: %v", err)
+			}
+			storetest.CopyGoldenTo(t, mountedRecoveryDBPath)
 			if output, err := executeHarvestCmd(t, commandRoot, initialArgs); err != nil {
 				t.Fatalf("initial mounted recovery harvest: %v\n%s", err, output)
 			}
@@ -435,7 +465,7 @@ func TestLegacyOpenCodeSQLiteSourceInfoRecoveryValidatesManagedEnvelope(t *testi
 			if idErr != nil {
 				t.Fatalf("validate recovery target session: %v", idErr)
 			}
-			localStore, err := store.Open(databasePath, store.WithPoolSize(1))
+			localStore, err := store.Open(databasePath, store.WithPoolSize(1), store.WithIndexFormats(store.V2IndexFormat()))
 			if err != nil {
 				t.Fatalf("open recovered store: %v", err)
 			}
@@ -450,11 +480,21 @@ func TestLegacyOpenCodeSQLiteSourceInfoRecoveryValidatesManagedEnvelope(t *testi
 			}
 			if testCase.ExpectedRecovery {
 				if metrics == nil || metrics.TurnCount == nil || *metrics.TurnCount != testCase.ExpectedTurns {
-					t.Fatalf("source-info recovery metrics=%+v, want %d turns", metrics, testCase.ExpectedTurns)
+					got := -1
+					if metrics != nil && metrics.TurnCount != nil {
+						got = *metrics.TurnCount
+					}
+					t.Fatalf("source-info recovery turns=%d, want %d", got, testCase.ExpectedTurns)
 				}
 				assertLegacySQLiteToolFold(t, entries, testCase.ExpectedToolCall)
+				if _, statErr := os.Stat(metadataPath); statErr != nil {
+					t.Fatalf("repair did not restore the managed metadata sidecar: %v", statErr)
+				}
+				// The native source did not change, so the repaired projection
+				// is the same bytes the initial ingest wrote; a mutated managed
+				// envelope is replaced rather than interpreted.
 				if !bytes.Equal(mustReadFile(t, managedPath), managedBefore) {
-					t.Fatal("source-info recovery rewrote intact managed projection bytes")
+					t.Fatal("repair did not restore the managed projection from the native source")
 				}
 			} else if metrics != nil {
 				t.Fatalf("invalid managed envelope unexpectedly recomputed metrics: %+v", metrics)
@@ -464,6 +504,7 @@ func TestLegacyOpenCodeSQLiteSourceInfoRecoveryValidatesManagedEnvelope(t *testi
 }
 
 func TestLegacySQLiteRecoveryFixtureLoaderMutationsAreRejected(t *testing.T) {
+	t.Parallel()
 	unknownField := bytes.Replace(legacySQLiteRecoveryYAML, []byte("source_fixture:"), []byte("unknown_source_fixture:"), 1)
 	if _, err := loadLegacySQLiteRecoveryDocument(unknownField); err == nil {
 		t.Fatal("legacy SQLite recovery fixture accepted an unknown field mutation")

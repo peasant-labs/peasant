@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peasant-labs/peasant/internal/clicontract"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/schema"
@@ -49,6 +50,12 @@ If --session is omitted, recent sessions are listed so you can pick one.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 
+			// A negative radius makes the window empty, which would print
+			// nothing and exit 0; refuse it before any I/O.
+			if radius < 0 {
+				return clicontract.NewUsageError(fmt.Sprintf("invalid -C/--context value %d: must be 0 or more", radius))
+			}
+
 			// Validate --format-tool-calls before opening the DB so invalid values
 			// fail fast without any I/O.
 			formatTC := defaults.ToolCallFormat(formatTCRaw)
@@ -72,6 +79,7 @@ If --session is omitted, recent sessions are listed so you can pick one.`,
 					SortField: defaults.SessionSortDate,
 					SortDesc:  true,
 					Limit:     defaults.SessionListDefaultLimit,
+					MainOnly:  true,
 				}
 				_ = listSessionsShared(cmd, db, f, false)
 				return fmt.Errorf(
@@ -103,10 +111,7 @@ If --session is omitted, recent sessions are listed so you can pick one.`,
 				return fmt.Errorf("sessions context: %w", err)
 			}
 			if maxIdx < 0 {
-				return fmt.Errorf(
-					"session %s not found or not yet indexed — run `peasant ingest` if the session should exist",
-					sid,
-				)
+				return errSessionNotIndexed(sid)
 			}
 
 			// Validate --turn is within bounds before clamping.
@@ -129,7 +134,7 @@ If --session is omitted, recent sessions are listed so you can pick one.`,
 				toIndex = maxIdx
 			}
 
-			entries, err := db.ListEntriesRange(ctx, sid, fromIndex, toIndex)
+			entries, err := readContextEntries(ctx, db, sid, fromIndex, toIndex)
 			if err != nil {
 				return fmt.Errorf("sessions context: %w", err)
 			}
@@ -162,6 +167,14 @@ If --session is omitted, recent sessions are listed so you can pick one.`,
 		"How to render tool calls: verbose (full box), compact (one-line), or quiet (hidden)")
 
 	return cmd
+}
+
+// errSessionNotIndexed is the refusal of a session with no indexed entries.
+func errSessionNotIndexed(sid schema.SessionID) error {
+	return fmt.Errorf(
+		"session %s not found or not yet indexed — run `peasant ingest` if the session should exist",
+		sid,
+	)
 }
 
 // renderSessionContextJSON writes the JSON envelope to cmd's output.

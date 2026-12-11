@@ -18,18 +18,20 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/peasant-labs/peasant/internal/collectiveobservations"
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
-	"gopkg.in/yaml.v3"
 )
 
 // syncDoorSecret is planted in an indexed entry, the field the outward redaction
 // exists to protect.
 const syncDoorSecret = "sk-ant-api03-SYNCDOORKEY00000000000x"
+const publicationFixtureClose = "close"
 
 //go:embed testdata/sync_publication_validation.yaml
 var syncPublicationValidationYAML []byte
@@ -38,25 +40,25 @@ func TestHandleSyncRedactionsRefusesUnpublishableCapture(t *testing.T) {
 	var cases []struct {
 		Name          string `yaml:"name"`
 		Action        string `yaml:"action"`
+		Status        int    `yaml:"status"`
+		Code          string `yaml:"code"`
 		ExpectedError string `yaml:"expectedError"`
 	}
-	if err := yaml.Unmarshal(syncPublicationValidationYAML, &cases); err != nil {
+	if err := testutil.DecodeFixtureYAML(syncPublicationValidationYAML, &cases); err != nil {
 		t.Fatal(err)
 	}
 	seen := make(map[string]bool)
 	for _, tc := range cases {
 		seen[tc.Name] = true
 	}
-	if err := testutil.RequireFixtureNames("Share publication validation", "case", strings.Fields("incomplete-capture missing-model database-unavailable"), seen); err != nil {
+	if err := testutil.RequireFixtureNames("Share publication validation", "case", strings.Fields("incomplete-capture missing-model no-model-reply database-unavailable"), seen); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range cases {
 		t.Run(tc.Name, func(t *testing.T) {
-			home := t.TempDir()
-			t.Setenv(defaults.EnvXDGConfigHome.String(), filepath.Join(home, "config"))
-			t.Setenv(defaults.EnvXDGDataHome.String(), filepath.Join(home, "data"))
-			t.Setenv(defaults.EnvXDGStateHome.String(), filepath.Join(home, "state"))
-			db := seedSyncDoorSession(t, testutil.TestSessionUUID, filepath.Join(home, "output"))
+			t.Parallel()
+			hs := newTestXDGHomes(t)
+			db := seedSyncDoorSession(t, hs.dbPath(), testutil.TestSessionUUID, filepath.Join(hs.Data, "output"))
 			defer db.Close()
 			input, err := db.LoadPublicationInput(t.Context(), testutil.TestSessionUUID)
 			if err != nil {
@@ -69,23 +71,30 @@ func TestHandleSyncRedactionsRefusesUnpublishableCapture(t *testing.T) {
 				}
 			case "missing-model":
 				input.Metadata.Model = ""
+				reply := input.Entries[0]
+				reply.EntryIndex, reply.Role = reply.EntryIndex+1, schema.RoleAssistant
+				testutil.SeedReadyPublication(t, db, &input.Metadata, append(input.Entries, reply))
+			case "no-model-reply":
+				input.Metadata.Model = ""
 				testutil.SeedReadyPublication(t, db, &input.Metadata, input.Entries)
-			case "close":
+			case publicationFixtureClose:
 				if err := db.Close(); err != nil {
 					t.Fatal(err)
 				}
 			default:
 				t.Fatalf("unknown fixture action %q", tc.Action)
 			}
-			handler := &syncHandler{store: db, config: config.BaseConfig()}
+			handler := hs.handler(db, config.BaseConfig())
 			response := httptest.NewRecorder()
 			handler.handleSyncRedactions(response, httptest.NewRequest(http.MethodGet, defaults.RouteSyncRedactions.String()+"?session_id="+testutil.TestSessionUUID, nil))
 			var failure map[string]string
 			if err := json.Unmarshal(response.Body.Bytes(), &failure); err != nil {
 				t.Fatalf("scan did not return an error response: %v; body=%s", err, response.Body)
 			}
-			if tc.ExpectedError == "" || response.Code != http.StatusNotFound || !strings.Contains(failure["error"], tc.ExpectedError) {
-				t.Fatalf("scan status=%d error=%q, want 404 containing %q", response.Code, failure["error"], tc.ExpectedError)
+			refusedAsExpected := response.Code == tc.Status && failure["code"] == tc.Code
+			namesTheCause := tc.ExpectedError != "" && strings.Contains(failure["error"], tc.ExpectedError)
+			if !refusedAsExpected || !namesTheCause {
+				t.Fatalf("scan status=%d code=%q error=%q, want %d %q containing %q", response.Code, failure["code"], failure["error"], tc.Status, tc.Code, tc.ExpectedError)
 			}
 			if strings.Contains(response.Body.String(), syncDoorSecret) {
 				t.Fatal("refused scan included transcript content")
@@ -106,10 +115,15 @@ func TestHandleSyncRedactionsRefusesUnpublishableCapture(t *testing.T) {
 // request, and sweeps EVERY part rather than the one called "metadata", because
 // the transcript text leaves in more than one of them.
 func TestHandleSyncPush_TheShareDoorGivesThePipelineARedactor(t *testing.T) {
+	t.Parallel()
 	captured := &syncCapturedPublish{parts: map[string]string{}}
 	var publications atomic.Int32
 	village := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/auth/me" {
+			_ = json.NewEncoder(w).Encode(schema.VillageUser{ID: testutil.VillageFixtureAccountID})
+			return
+		}
 		if !strings.Contains(r.URL.Path, "/transcripts/publish") {
 			_, _ = w.Write([]byte(`{}`))
 			return
@@ -131,21 +145,18 @@ func TestHandleSyncPush_TheShareDoorGivesThePipelineARedactor(t *testing.T) {
 	}))
 	t.Cleanup(village.Close)
 
-	home := t.TempDir()
-	t.Setenv(defaults.EnvXDGConfigHome.String(), filepath.Join(home, "config"))
-	t.Setenv(defaults.EnvXDGDataHome.String(), filepath.Join(home, "data"))
-	t.Setenv(defaults.EnvXDGStateHome.String(), filepath.Join(home, "state"))
-	writeSyncDoorCredentials(t, village.URL)
+	hs := newTestXDGHomes(t)
+	writeSyncDoorCredentials(t, hs.Config, village.URL)
 
 	const sessionID = "eeee5555-eeee-4eee-8eee-eeeeeeeeeeee"
-	basePath := filepath.Join(home, "peasant-sync")
-	db := seedSyncDoorSession(t, sessionID, basePath)
+	basePath := filepath.Join(hs.Data, "peasant-sync")
+	db := seedSyncDoorSession(t, hs.dbPath(), sessionID, basePath)
 	t.Cleanup(func() { _ = db.Close() })
 
 	cfg := config.BaseConfig()
 	cfg.Output.BasePath = basePath
 	ctx, cancel := context.WithCancel(context.Background())
-	server := NewServer(ServerConfig{Port: 0, Store: db, Config: cfg})
+	server := NewServer(hs.config(ServerConfig{Port: 0, Store: db, Config: cfg}))
 	if err := server.Listen(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +188,7 @@ func TestHandleSyncPush_TheShareDoorGivesThePipelineARedactor(t *testing.T) {
 		t.Fatalf("registered scan missed stored entry: status=%d %s", scan.StatusCode, scanBody)
 	}
 
-	body, err := json.Marshal(pushRequest{SessionIDs: []string{sessionID}, Visibility: "private"})
+	body, err := json.Marshal(schema.SyncPushRequest{SessionIDs: []string{sessionID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,9 +229,18 @@ func TestHandleSyncPush_TheShareDoorGivesThePipelineARedactor(t *testing.T) {
 			t.Fatalf("%s missing redacted stored entry: %v", name, parts)
 		}
 	}
-	first, err := db.Publication(ctx, village.URL, "user-1", testutil.TestProjectHash, sessionID)
+	first, err := db.Publication(ctx, village.URL, testutil.VillageFixtureAccountID.String(), testutil.TestProjectHash, sessionID)
 	if err != nil || first == nil {
 		t.Fatalf("receipt missing: %v", err)
+	}
+	observations := collectiveobservations.New(collectiveobservations.Dependencies{Store: db, ConfigHome: hs.Config})
+	history, err := observations.History(ctx, schema.LocalContributionHistoryQuery{Kind: schema.LocalContributionEvidenceReceipts, Page: 1, Limit: 1})
+	if err != nil || history.Total != 1 || len(history.Receipts) != 1 {
+		t.Fatalf("mounted publish did not record its actual confirmed effect: %+v %v", history, err)
+	}
+	observed := history.Receipts[0]
+	if observed.Operation != schema.CollectiveOperationPublish || observed.Outcome != schema.LocalConfirmedContributionPublished || observed.TranscriptID != first.Receipt.TranscriptID || observed.CollectiveID != nil || observed.SourceReceiptID == nil || *observed.SourceReceiptID != string(first.Receipt.RequestOperationFingerprint) {
+		t.Fatalf("mounted publication evidence does not refer to its authoritative receipt: %+v", observed)
 	}
 	response, err = http.Post(baseURL+defaults.RouteSyncPush.String(), "application/json", bytes.NewReader(body))
 	if err != nil {
@@ -228,12 +248,16 @@ func TestHandleSyncPush_TheShareDoorGivesThePipelineARedactor(t *testing.T) {
 	}
 	repeated, _ := io.ReadAll(response.Body)
 	response.Body.Close()
-	second, err := db.Publication(ctx, village.URL, "user-1", testutil.TestProjectHash, sessionID)
+	second, err := db.Publication(ctx, village.URL, testutil.VillageFixtureAccountID.String(), testutil.TestProjectHash, sessionID)
 	if err != nil || !reflect.DeepEqual(second, first) || publications.Load() != 1 || !bytes.Contains(repeated, []byte(`"skipped":1`)) {
 		t.Fatalf("repeat publication failed: count=%d receipt=%+v err=%v", publications.Load(), second, err)
 	}
 	if second.Receipt.RequestOperationFingerprint != first.Receipt.RequestOperationFingerprint {
 		t.Fatal("repeat changed publication identity")
+	}
+	again, err := observations.History(ctx, schema.LocalContributionHistoryQuery{Kind: schema.LocalContributionEvidenceReceipts, Page: 1, Limit: 1})
+	if err != nil || again.Total != history.Total || again.TraversalRevision != history.TraversalRevision {
+		t.Fatalf("unchanged content fabricated another successful action: %+v %v", again, err)
 	}
 }
 
@@ -276,9 +300,9 @@ func (c *syncCapturedPublish) snapshot() map[string]string {
 	return out
 }
 
-func writeSyncDoorCredentials(t *testing.T, villageURL string) {
+func writeSyncDoorCredentials(t *testing.T, configHome, villageURL string) {
 	t.Helper()
-	dir := string(defaults.ResolveConfigDirPath())
+	dir := string(defaults.ResolveConfigDirPathWith(configHome))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +310,7 @@ func writeSyncDoorCredentials(t *testing.T, villageURL string) {
 		"village_url": villageURL,
 		"api_key":     "test-key",
 		"username":    "tester",
-		"user_id":     "user-1",
+		"user_id":     testutil.VillageFixtureAccountID.String(),
 		"key_id":      "key-1",
 	}
 	raw, err := json.Marshal(creds)
@@ -298,12 +322,12 @@ func writeSyncDoorCredentials(t *testing.T, villageURL string) {
 	}
 }
 
-func seedSyncDoorSession(t *testing.T, sessionID, basePath string) *store.Store {
+func seedSyncDoorSession(t *testing.T, dbPath, sessionID, basePath string) *store.Store {
 	t.Helper()
-	dbPath := string(defaults.ResolveDBFilePath())
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	storetest.CopyGoldenTo(t, dbPath)
 	db, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -317,7 +341,7 @@ func seedSyncDoorSession(t *testing.T, sessionID, basePath string) *store.Store 
 	meta.ModelHarness = defaults.HarnessClaudeCode
 	meta.Model = schema.ModelID("claude-opus-4-6")
 	meta.Timestamp = ingest.TimestampInfo{Start: startMs, End: startMs + 60000, Ingested: &ingested}
-	meta.Source = ingest.SourceInfo{FilePath: "/test/path/" + sessionID + ".jsonl", Format: ingest.SourceFormatJSONL}
+	meta.Source = ingest.SourceInfo{FilePath: testutil.PlatformAbsPath("/test/path/" + sessionID + ".jsonl"), Format: ingest.SourceFormatJSONL}
 	meta.Project = ingest.ProjectInfo{Hash: testutil.TestProjectHash, Name: "myapp", FilePath: "/home/test/myapp"}
 	meta.Stats = ingest.StatsInfo{TurnCount: 5, ToolCallCount: 3, DurationMs: 60000, TokensIn: 100, TokensOut: 50}
 	meta.Git = ingest.GitContext{Remote: &remote, Branch: &branch}

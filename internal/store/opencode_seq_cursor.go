@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 )
 
 // The local store records the OpenCode change cursor, so a rescan re-ingests a
@@ -33,7 +33,7 @@ func (s *Store) BulkLookupOpenCodeSeqCursors(ctx context.Context, sessionIDs []i
 	}
 	defer s.pool.Put(conn)
 	for _, sessionID := range sessionIDs {
-		err := sqlitex.ExecuteTransient(conn, sqlSelectOpenCodeSeqCursor, &sqlitex.ExecOptions{
+		err := sqlitex.Execute(conn, sqlSelectOpenCodeSeqCursor, &sqlitex.ExecOptions{
 			Args: []any{string(sessionID)},
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				cursors[ingest.SessionID(stmt.ColumnText(0))] = stmt.ColumnInt64(1)
@@ -56,10 +56,10 @@ func (s *Store) UpsertOpenCodeSeqCursor(ctx context.Context, sessionID ingest.Se
 		return fmt.Errorf("store.UpsertOpenCodeSeqCursor: take connection: %w", err)
 	}
 	defer s.pool.Put(conn)
-	return upsertOpenCodeSeqCursorConn(conn, sessionID, seq)
+	return upsertOpenCodeSeqCursorOnConn(conn, sessionID, seq)
 }
 
-func upsertOpenCodeSeqCursorConn(conn *sqlite.Conn, sessionID ingest.SessionID, seq int64) error {
+func upsertOpenCodeSeqCursorOnConn(conn *sqlite.Conn, sessionID ingest.SessionID, seq int64) error {
 	if err := sqlitex.ExecuteTransient(conn, sqlUpsertOpenCodeSeqCursor, &sqlitex.ExecOptions{
 		Args: []any{string(sessionID), seq},
 	}); err != nil {

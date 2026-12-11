@@ -11,13 +11,15 @@ import (
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/sessionorigin"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/store/storetest"
+	"github.com/peasant-labs/peasant/internal/testkit/testwait"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
 	"gopkg.in/yaml.v3"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 //go:embed testdata/publication-metadata.yaml
@@ -43,7 +45,7 @@ func loadPublicationMetadataFixtures(t *testing.T) []publicationMetadataFixture 
 	}
 	required := strings.Fields(`exact-root-reopened exact-child-reopened confirmed-absent workspace-is-not-exact worktree-is-not-exact legacy-seed capture-before-index noop-stamps-new-capture stale-writer-refused stale-noop-refused manual-entry-reindex manual-index-state manual-hashed-index-state zero-revision-noop legacy-upsert-invalidates metrics-are-independent unsupported-snapshot malformed-snapshot corrupt-snapshot-digest conflicting-cwd-column conflicting-snapshot-identity unknown-capture-intent exact-without-literal workspace-with-fake-cwd repaired-project-capture model-absence-is-consumer-policy`)
 	seen := make(map[string]bool)
-	required = append(required, strings.Fields("captured-parent-transition repaired-host-capture repaired-remote-capture equivalent-remote-capture incompatible-source-identity corrupt-capture-digest manual-reindex-restamped")...)
+	required = append(required, strings.Fields("captured-parent-transition repaired-host-capture repaired-remote-capture equivalent-remote-capture incompatible-source-identity corrupt-capture-digest manual-reindex-restamped unchanged-recapture-keeps-its-capture-revision")...)
 	for _, c := range cases {
 		if seen[c.Name] {
 			t.Fatalf("duplicate fixture %s", c.Name)
@@ -80,7 +82,7 @@ func capturePublication(t *testing.T, s *store.Store, e ingest.StoreEntry) int64
 
 func indexPublication(t *testing.T, s *store.Store, e ingest.StoreEntry, revision int64, entries []schema.SessionEntry) ingest.SessionEntryWriteResult {
 	t.Helper()
-	results := s.IndexSessionEntryBatch(context.Background(), []ingest.SessionEntryWrite{{SessionID: e.Metadata.SessionID, Entries: entries, RequireFullContent: true, CaptureRevision: revision, IndexVersion: ingest.CurrentIndexVersion, IndexedAtMs: 1700000000001}})
+	results := s.IndexSessionEntryBatch(context.Background(), []ingest.SessionEntryWrite{{SessionID: e.Metadata.SessionID, Result: indexformat.V1{Entries: entries}, IndexVersion: 1, RequireFullContent: true, CaptureRevision: revision, IndexerVersion: ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].IndexerVersion, IndexedAtMs: 1700000000001}})
 	if len(results) != 1 {
 		t.Fatalf("index results: %v", results)
 	}
@@ -155,7 +157,32 @@ func TestPublicationMetadataFixtures(t *testing.T) {
 			}
 			ctx := context.Background()
 			switch tc.Action {
+			case "unchanged-recapture":
+				// Re-ingesting a session nothing has changed is not a new
+				// capture. Allocating one here would put the metadata a
+				// revision ahead of the index stamp after EVERY harvest, so
+				// the session could never be published again without being
+				// re-indexed first, forever, for no reason.
+				next := capturePublication(t, s, e)
+				if next != revision {
+					t.Fatalf("an unchanged re-ingest allocated a new capture: %d -> %d", revision, next)
+				}
+				// A second unchanged re-ingest must also hold the revision.
+				// The first one's upsert cleared the index binding, so a rule
+				// that asked whether the index had caught up would call this
+				// one "changed" and restart the climb on exactly the sessions
+				// whose index write is held.
+				if again := capturePublication(t, s, e); again != revision {
+					t.Fatalf("a second unchanged re-ingest resumed the revision climb: %d -> %d", revision, again)
+				}
+				// The binding is NOT restored by a metadata write; the
+				// readiness expectation below is what states that.
 			case "recapture-noop", "stale-write", "stale-noop":
+				// A second capture is a NEW capture only when the session
+				// actually changed. Grow it, as a later harvest of a session
+				// that was still being written would find it.
+				e.Metadata.Timestamp.End += 1000
+				e.Metadata.MetadataHash = schema.ComputeMetadataHash(e.Metadata)
 				next := capturePublication(t, s, e)
 				if next != revision+1 {
 					t.Fatalf("revision %d -> %d", revision, next)
@@ -170,12 +197,12 @@ func TestPublicationMetadataFixtures(t *testing.T) {
 					if tc.Action == "stale-write" {
 						attempt = batchTestEntries(id, "stale", 1)
 					}
-					result := s.IndexSessionEntryBatch(ctx, []ingest.SessionEntryWrite{{SessionID: id, Entries: attempt, CaptureRevision: revision, IndexVersion: ingest.CurrentIndexVersion + 17, IndexedAtMs: 1700000000999}})[0]
+					result := s.IndexSessionEntryBatch(ctx, []ingest.SessionEntryWrite{{SessionID: id, Result: indexformat.V1{Entries: attempt}, IndexVersion: 1, CaptureRevision: revision, IndexerVersion: ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].IndexerVersion + 17, IndexedAtMs: 1700000000999}})[0]
 					if result.Err == nil || result.Written {
 						t.Fatal("stale revision accepted")
 					}
 					assertEntryContent(t, s, id, "original-0")
-					assertIndexState(t, s, id, ingest.CurrentIndexVersion, 1700000000001)
+					assertIndexState(t, s, id, ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].IndexerVersion, 1700000000001)
 				}
 			case "manual-entries":
 				err = s.IndexSessionEntries(ctx, id, entries)
@@ -192,9 +219,9 @@ func TestPublicationMetadataFixtures(t *testing.T) {
 					t.Fatalf("checked manual index failed to restore full capture: %+v", result)
 				}
 			case "manual-state":
-				err = s.UpdateIndexState(ctx, id, ingest.CurrentIndexVersion, 1700000000002)
+				err = s.UpdateIndexState(ctx, id, ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].IndexerVersion, 1700000000002)
 			case "manual-hash-state":
-				err = s.UpdateIndexStateWithSessionEntriesHash(ctx, id, ingest.CurrentIndexVersion, 1700000000002, sessionEntriesHash(t, s, id))
+				err = s.UpdateIndexStateWithSessionEntriesHash(ctx, id, ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].IndexerVersion, 1700000000002, sessionEntriesHash(t, s, id))
 			case "zero-noop":
 				result := indexPublication(t, s, e, 0, entries)
 				err = result.Err
@@ -210,7 +237,10 @@ func TestPublicationMetadataFixtures(t *testing.T) {
 				if getErr != nil {
 					t.Fatal(getErr)
 				}
-				turns := 777
+				turns, conversationTurns := 780, 777
+				if _, statsErr := s.UpsertCapturedStats(ctx, store.CapturedStats{SessionID: id, TurnCount: &turns, ConversationTurnCount: &conversationTurns, Source: store.StatsSourceHarness, UpdatedAtMs: 1}); statsErr != nil {
+					t.Fatal(statsErr)
+				}
 				m.TurnCount = &turns
 				err = s.SaveMetrics(ctx, m)
 			case "unsupported":
@@ -308,8 +338,28 @@ func TestPublicationMetadataFixtures(t *testing.T) {
 				if bundle.Readiness != tc.Readiness {
 					t.Fatalf("readiness %s, want %s", bundle.Readiness, tc.Readiness)
 				}
-				if bundle.Metadata.SessionID != "" && !reflect.DeepEqual(bundle.Metadata, *e.Metadata) {
+				// Every other field round trips; the two turn counts do not,
+				// because the published envelope carries the store's folded
+				// turn count and conversation turn count while the extracted
+				// document keeps the adapter's raw record count.
+				roundTrip := bundle.Metadata
+				roundTrip.Stats.TurnCount = e.Metadata.Stats.TurnCount
+				roundTrip.Stats.ConversationTurnCount = e.Metadata.Stats.ConversationTurnCount
+				roundTrip.MetadataHash = e.Metadata.MetadataHash
+				if bundle.Metadata.SessionID != "" && !reflect.DeepEqual(roundTrip, *e.Metadata) {
 					t.Fatalf("metadata did not round trip losslessly")
+				}
+				if bundle.Metadata.SessionID != "" && bundle.Metadata.MetadataHash != schema.ComputeMetadataHash(&bundle.Metadata) {
+					t.Fatal("served metadata digest does not sign the served document")
+				}
+				if bundle.Readiness == ingest.PublicationReady {
+					if stats, statsErr := s.ReadCapturedStats(readCtx, id); statsErr != nil || stats.ConversationTurnCount == nil {
+						t.Fatal("a ready publication has no stored conversation count")
+					} else if bundle.Metadata.Stats.ConversationTurnCount == nil || *bundle.Metadata.Stats.ConversationTurnCount != int64(*stats.ConversationTurnCount) {
+						t.Fatalf("published metadata conversationTurnCount = %v, want the stored conversation count %d", bundle.Metadata.Stats.ConversationTurnCount, *stats.ConversationTurnCount)
+					} else if stats.TurnCount != nil && bundle.Metadata.Stats.TurnCount != *stats.TurnCount {
+						t.Fatalf("published metadata turnCount = %d, want the stored folded turn count %d", bundle.Metadata.Stats.TurnCount, *stats.TurnCount)
+					}
 				}
 				if bundle.SessionOrigin != sessionorigin.User || bundle.ReceiptProjectHash != e.Metadata.Project.Hash {
 					t.Fatal("stored attribution lost")
@@ -326,8 +376,19 @@ func TestPublicationMetadataFixtures(t *testing.T) {
 						t.Fatal("unready state changed indexed entries or extension fields")
 					}
 				}
-				if tc.Action == "metrics" && (bundle.Quality == nil || bundle.Quality.TurnCount == nil || *bundle.Quality.TurnCount != 777 || bundle.Metadata.Stats.TurnCount == 777) {
-					t.Fatal("current metrics conflated with extracted stats")
+				if tc.Action == "metrics" {
+					if bundle.Quality == nil || bundle.Quality.TurnCount == nil || *bundle.Quality.TurnCount != 780 {
+						t.Fatal("current metrics did not report the stored folded turn count")
+					}
+					if bundle.Metadata.Stats.TurnCount != 780 {
+						t.Fatal("the published metadata turnCount must be the stored folded turn count")
+					}
+					if bundle.Metadata.Stats.ConversationTurnCount == nil || *bundle.Metadata.Stats.ConversationTurnCount != 777 {
+						t.Fatal("the published metadata conversationTurnCount must be the stored conversation count")
+					}
+					if e.Metadata.Stats.TurnCount == 780 {
+						t.Fatal("the extracted seed must not be rewritten by current metrics")
+					}
 				}
 			}
 			locations, lookupErr := s.BulkLookupSessionLocations(readCtx, []ingest.SessionID{id})
@@ -423,6 +484,11 @@ func TestPublicationBundleRetainsCurrentDurableAssociations(t *testing.T) {
 	}
 }
 
+// publicationRaceRounds is how many capture/index rounds the writer performs
+// while the reader keeps loading bundles. It decides how much interleaving the
+// test observes, not how long it may take.
+const publicationRaceRounds = 30
+
 func TestPublicationBundleNeverReportsMixedRevisionsReady(t *testing.T) {
 	t.Parallel()
 	s := openTestStore(t)
@@ -435,11 +501,10 @@ func TestPublicationBundleNeverReportsMixedRevisionsReady(t *testing.T) {
 	if result := indexPublication(t, s, e, revision, entries); result.Err != nil {
 		t.Fatal(result.Err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	ctx := testwait.Context(t)
 	done := make(chan error, 1)
 	go func() {
-		for i := 1; i <= 30; i++ {
+		for i := 1; i <= publicationRaceRounds; i++ {
 			m := *e.Metadata
 			m.Version = fmt.Sprintf("capture-%d", i)
 			m.MetadataHash = schema.ComputeMetadataHash(&m)
@@ -452,7 +517,7 @@ func TestPublicationBundleNeverReportsMixedRevisionsReady(t *testing.T) {
 			}
 			newEntries := append([]schema.SessionEntry(nil), entries...)
 			newEntries[0].ContentPreview = &m.Version
-			results := s.IndexSessionEntryBatch(ctx, []ingest.SessionEntryWrite{{SessionID: m.SessionID, Entries: newEntries, RequireFullContent: true, CaptureRevision: revisions[m.SessionID]}})
+			results := s.IndexSessionEntryBatch(ctx, []ingest.SessionEntryWrite{{SessionID: m.SessionID, Result: indexformat.V1{Entries: newEntries}, IndexVersion: 1, RequireFullContent: true, CaptureRevision: revisions[m.SessionID]}})
 			if results[0].Err != nil {
 				done <- results[0].Err
 				return
@@ -463,6 +528,9 @@ func TestPublicationBundleNeverReportsMixedRevisionsReady(t *testing.T) {
 	for {
 		bundle, err := s.LoadPublicationInput(ctx, e.Metadata.SessionID)
 		if err != nil {
+			if ctx.Err() != nil {
+				t.Fatalf("the guard budget ran out before the writer finished its %d capture rounds: %v; the budget only exists to stop a hang, so this means the run is genuinely stuck rather than slow", publicationRaceRounds, err)
+			}
 			t.Fatal(err)
 		}
 		if bundle.Readiness == ingest.PublicationReady && (len(bundle.Entries) != 1 || bundle.Entries[0].ContentPreview == nil || *bundle.Entries[0].ContentPreview != bundle.Metadata.Version) {

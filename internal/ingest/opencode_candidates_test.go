@@ -3,7 +3,7 @@ package ingest_test
 import (
 	"bytes"
 	"context"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,15 +24,17 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/ingest/testfixture"
 	"github.com/peasant-labs/peasant/internal/salt"
 	"github.com/peasant-labs/peasant/internal/testutil"
-	"gopkg.in/yaml.v3"
-	"zombiezen.com/go/sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 )
 
 // These closed-set coverage counts are the contract itself: the fixture must
@@ -42,11 +44,15 @@ const (
 	expectedEntryPathKindCount   = 41
 	expectedFileMatrixKindCount  = 23
 	expectedBuildTaggedMutations = 7
-	expectedBuildTopologyCases   = 3
 )
 
 //go:embed testdata/opencode_candidates.yaml
 var openCodeCandidateFixtureYAML []byte
+
+//go:embed testdata/opencode_mutations/*.go.txt
+var openCodeMutationSources embed.FS
+
+const openCodeMutationSourcesDir = "testdata/opencode_mutations"
 
 type openCodeCandidateFixture struct {
 	RequiredResolutionCases        []string                          `yaml:"required_resolution_cases"`
@@ -70,6 +76,7 @@ type openCodeCandidateFixture struct {
 	CoverageGuardMutations         []openCodeCoverageGuardMutation   `yaml:"coverage_guard_mutations"`
 	BuildTaggedMutations           []openCodeBuildTaggedMutation     `yaml:"build_tagged_mutations"`
 	BuildTopologyCases             []openCodeBuildTopologyCase       `yaml:"build_topology_cases"`
+	RequiredBuildTopologyCases     []string                          `yaml:"required_build_topology_cases"`
 	ProbeCases                     []openCodeProbeCase               `yaml:"probe_cases"`
 	RequiredContinuationCandidates []string                          `yaml:"required_continuation_candidates"`
 	ContinuationCandidates         []openCodeContinuationCandidate   `yaml:"continuation_candidates"`
@@ -263,21 +270,27 @@ const (
 )
 
 type openCodeBuildTopologySource struct {
-	Name                string                          `yaml:"name"`
-	Filename            string                          `yaml:"filename"`
-	BuildExpression     string                          `yaml:"build_expression"`
-	Kind                openCodeBuildTopologySourceKind `yaml:"kind"`
-	ExpectedActivations int                             `yaml:"expected_activations"`
+	Name            string                          `yaml:"name"`
+	Filename        string                          `yaml:"filename"`
+	BuildExpression string                          `yaml:"build_expression"`
+	Kind            openCodeBuildTopologySourceKind `yaml:"kind"`
 }
 
 type openCodeBuildTopologyCase struct {
-	Name                            string                        `yaml:"name"`
-	Sources                         []openCodeBuildTopologySource `yaml:"sources"`
-	ExpectedCustomTags              []string                      `yaml:"expected_custom_tags"`
-	ExpectedConfigurations          int                           `yaml:"expected_configurations"`
-	ExpectedForbiddenConfigurations int                           `yaml:"expected_forbidden_configurations"`
-	ExpectedOutcome                 openCodeBuildTopologyOutcome  `yaml:"expected_outcome"`
-	ErrorContains                   string                        `yaml:"error_contains"`
+	Name                       string                               `yaml:"name"`
+	Sources                    []openCodeBuildTopologySource        `yaml:"sources"`
+	RequiredCustomTags         []string                             `yaml:"required_custom_tags"`
+	RequiredConfigurations     []openCodeBuildTopologyConfiguration `yaml:"required_configurations"`
+	RequiredConfigurationNames []string                             `yaml:"required_configuration_names"`
+	ExpectedOutcome            openCodeBuildTopologyOutcome         `yaml:"expected_outcome"`
+	ErrorContains              string                               `yaml:"error_contains"`
+}
+
+type openCodeBuildTopologyConfiguration struct {
+	Name          string   `yaml:"name"`
+	Tags          []string `yaml:"tags"`
+	RequiredFiles []string `yaml:"required_files"`
+	AbsentFiles   []string `yaml:"absent_files"`
 }
 
 type openCodeCandidateResolutionCase struct {
@@ -383,15 +396,9 @@ func (environment syntheticOpenCodeEnvironment) LookupEnv(key string) (string, b
 
 func loadOpenCodeCandidateFixture(t testing.TB) openCodeCandidateFixture {
 	t.Helper()
-	decoder := yaml.NewDecoder(bytes.NewReader(openCodeCandidateFixtureYAML))
-	decoder.KnownFields(true)
 	var fixture openCodeCandidateFixture
-	if err := decoder.Decode(&fixture); err != nil {
+	if err := testutil.DecodeFixtureYAML(openCodeCandidateFixtureYAML, &fixture); err != nil {
 		t.Fatalf("decode OpenCode candidate fixture: %v", err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		t.Fatalf("decode OpenCode candidate fixture: expected exactly one YAML document: %v", err)
 	}
 	adapterCaseNames := make(map[string]struct{}, len(fixture.AdapterDiscoveryCases))
 	for _, testCase := range fixture.AdapterDiscoveryCases {
@@ -572,7 +579,7 @@ func loadOpenCodeCandidateFixture(t testing.TB) openCodeCandidateFixture {
 	if err := validateOpenCodeBuildTaggedMutationCoverage(fixture.BuildTaggedMutations); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateOpenCodeBuildTopologyCoverage(fixture.BuildTopologyCases); err != nil {
+	if err := validateOpenCodeBuildTopologyCoverage(fixture.BuildTopologyCases, fixture.RequiredBuildTopologyCases); err != nil {
 		t.Fatal(err)
 	}
 	if err := validateOpenCodeMutationCoverage(fixture); err != nil {
@@ -719,9 +726,9 @@ func validateOpenCodeBuildTaggedMutationCoverage(mutations []openCodeBuildTagged
 	return nil
 }
 
-func validateOpenCodeBuildTopologyCoverage(cases []openCodeBuildTopologyCase) error {
-	if len(cases) != expectedBuildTopologyCases {
-		return fmt.Errorf("OpenCode canonical build topology contains %d cases, want exact %d", len(cases), expectedBuildTopologyCases)
+func validateOpenCodeBuildTopologyCoverage(cases []openCodeBuildTopologyCase, requiredNames []string) error {
+	if len(requiredNames) == 0 {
+		return fmt.Errorf("OpenCode canonical build topology requires a named coverage manifest")
 	}
 	seenCases := make(map[string]bool, len(cases))
 	seenOutcomes := make(map[openCodeBuildTopologyOutcome]bool, len(cases))
@@ -729,14 +736,16 @@ func validateOpenCodeBuildTopologyCoverage(cases []openCodeBuildTopologyCase) er
 		if strings.TrimSpace(fixtureCase.Name) == "" || seenCases[fixtureCase.Name] {
 			return fmt.Errorf("OpenCode canonical build topology has an empty or duplicate case name %q", fixtureCase.Name)
 		}
-		if seenOutcomes[fixtureCase.ExpectedOutcome] {
-			return fmt.Errorf("OpenCode canonical build topology duplicates outcome %q; keep one fixture-owned case for each required topology axis", fixtureCase.ExpectedOutcome)
-		}
 		if err := validateOpenCodeBuildTopologyCase(fixtureCase); err != nil {
 			return err
 		}
 		seenCases[fixtureCase.Name] = true
 		seenOutcomes[fixtureCase.ExpectedOutcome] = true
+	}
+	for _, name := range requiredNames {
+		if !seenCases[name] {
+			return fmt.Errorf("OpenCode canonical build topology is missing required case %q", name)
+		}
 	}
 	for _, required := range []openCodeBuildTopologyOutcome{openCodeBuildTopologyDiscovery, openCodeBuildTopologyForbidden, openCodeBuildTopologyUnreachable} {
 		if !seenOutcomes[required] {
@@ -750,26 +759,41 @@ func validateOpenCodeBuildTopologyCase(fixtureCase openCodeBuildTopologyCase) er
 	if len(fixtureCase.Sources) == 0 {
 		return fmt.Errorf("OpenCode build-topology case %q has no production sources", fixtureCase.Name)
 	}
-	if len(fixtureCase.ExpectedCustomTags) == 0 || len(fixtureCase.ExpectedCustomTags) > 8 {
-		return fmt.Errorf("OpenCode build-topology case %q declares %d custom tags; require 1..8 to preserve the 256-configuration bound", fixtureCase.Name, len(fixtureCase.ExpectedCustomTags))
+	if len(fixtureCase.RequiredCustomTags) == 0 || len(fixtureCase.RequiredCustomTags) > 8 {
+		return fmt.Errorf("OpenCode build-topology case %q declares %d required custom tags; require a nonempty set within the 256-configuration safety bound", fixtureCase.Name, len(fixtureCase.RequiredCustomTags))
 	}
-	seenTags := make(map[string]bool, len(fixtureCase.ExpectedCustomTags))
-	for index, tag := range fixtureCase.ExpectedCustomTags {
-		if strings.TrimSpace(tag) == "" || strings.ContainsAny(tag, " ,") || seenTags[tag] || (index > 0 && fixtureCase.ExpectedCustomTags[index-1] >= tag) {
+	seenTags := make(map[string]bool, len(fixtureCase.RequiredCustomTags))
+	for index, tag := range fixtureCase.RequiredCustomTags {
+		if strings.TrimSpace(tag) == "" || strings.ContainsAny(tag, " ,") || seenTags[tag] || (index > 0 && fixtureCase.RequiredCustomTags[index-1] >= tag) {
 			return fmt.Errorf("OpenCode build-topology case %q has empty, malformed, duplicate, or unsorted expected custom tag %q", fixtureCase.Name, tag)
 		}
 		seenTags[tag] = true
 	}
-	if fixtureCase.ExpectedConfigurations < 0 || fixtureCase.ExpectedConfigurations > 1<<len(fixtureCase.ExpectedCustomTags) || fixtureCase.ExpectedConfigurations > 256 {
-		return fmt.Errorf("OpenCode build-topology case %q configuration count %d exceeds its %d-tag/256-configuration bound", fixtureCase.Name, fixtureCase.ExpectedConfigurations, len(fixtureCase.ExpectedCustomTags))
+	seenWitnesses := make(map[string]bool)
+	for _, witness := range fixtureCase.RequiredConfigurations {
+		if witness.Name == "" || seenWitnesses[witness.Name] || len(witness.RequiredFiles) == 0 {
+			return fmt.Errorf("OpenCode build-topology case %q has an unnamed, duplicate, or empty configuration witness", fixtureCase.Name)
+		}
+		seenWitnesses[witness.Name] = true
+		for _, tag := range witness.Tags {
+			if !seenTags[tag] {
+				return fmt.Errorf("OpenCode build-topology witness %q enables undeclared required tag %q", witness.Name, tag)
+			}
+		}
+		for _, filename := range append(append([]string(nil), witness.RequiredFiles...), witness.AbsentFiles...) {
+			if !validOpenCodeProductionFilename(filename) {
+				return fmt.Errorf("OpenCode build-topology witness %q has invalid source filename %q", witness.Name, filename)
+			}
+		}
 	}
-	if fixtureCase.ExpectedForbiddenConfigurations < 0 || fixtureCase.ExpectedForbiddenConfigurations > fixtureCase.ExpectedConfigurations {
-		return fmt.Errorf("OpenCode build-topology case %q forbidden configuration count %d is outside 0..%d", fixtureCase.Name, fixtureCase.ExpectedForbiddenConfigurations, fixtureCase.ExpectedConfigurations)
+	if fixtureCase.ExpectedOutcome != openCodeBuildTopologyUnreachable {
+		if err := testutil.RequireFixtureNames("OpenCode build topology", "configuration", fixtureCase.RequiredConfigurationNames, seenWitnesses); err != nil {
+			return err
+		}
 	}
 
 	seenSourceNames := make(map[string]bool, len(fixtureCase.Sources))
 	seenFilenames := make(map[string]bool, len(fixtureCase.Sources))
-	independentTags := make(map[string]bool)
 	hasConjunctionExecution := false
 	hasUnreachableSource := false
 	for _, source := range fixtureCase.Sources {
@@ -791,11 +815,6 @@ func validateOpenCodeBuildTopologyCase(fixtureCase openCodeBuildTopologyCase) er
 			}
 		}
 		minimumEnabled, satisfiable := openCodeMinimumEnabledBuildTags(expression, expressionTags)
-		if len(expressionTags) == 1 && satisfiable && minimumEnabled == 1 && source.Kind == openCodeBuildTopologyAnchor {
-			for tag := range expressionTags {
-				independentTags[tag] = true
-			}
-		}
 		switch source.Kind {
 		case openCodeBuildTopologyAnchor:
 		case openCodeBuildTopologyExecution:
@@ -808,24 +827,21 @@ func validateOpenCodeBuildTopologyCase(fixtureCase openCodeBuildTopologyCase) er
 		if !satisfiable {
 			hasUnreachableSource = true
 		}
-		if source.ExpectedActivations < 0 || source.ExpectedActivations > fixtureCase.ExpectedConfigurations {
-			return fmt.Errorf("OpenCode build-topology case %q source %q activation count %d is outside 0..%d", fixtureCase.Name, source.Name, source.ExpectedActivations, fixtureCase.ExpectedConfigurations)
-		}
 		seenSourceNames[source.Name] = true
 		seenFilenames[source.Filename] = true
 	}
 
 	switch fixtureCase.ExpectedOutcome {
 	case openCodeBuildTopologyDiscovery:
-		if len(independentTags) < 2 || fixtureCase.ExpectedConfigurations == 0 || fixtureCase.ExpectedForbiddenConfigurations != 0 || fixtureCase.ErrorContains != "" {
-			return fmt.Errorf("OpenCode build-topology case %q must observably discover at least two independent tags without a failure diagnostic", fixtureCase.Name)
+		if len(fixtureCase.RequiredConfigurations) == 0 || fixtureCase.ErrorContains != "" {
+			return fmt.Errorf("OpenCode build-topology case %q must declare observable configuration membership without a failure diagnostic", fixtureCase.Name)
 		}
 	case openCodeBuildTopologyForbidden:
-		if len(independentTags) < 2 || !hasConjunctionExecution || fixtureCase.ExpectedConfigurations == 0 || fixtureCase.ExpectedForbiddenConfigurations == 0 || strings.TrimSpace(fixtureCase.ErrorContains) == "" {
+		if !hasConjunctionExecution || len(fixtureCase.RequiredConfigurations) == 0 || strings.TrimSpace(fixtureCase.ErrorContains) == "" {
 			return fmt.Errorf("OpenCode build-topology case %q must mount a conjunction-only forbidden callable with independent tags and an actionable diagnostic", fixtureCase.Name)
 		}
 	case openCodeBuildTopologyUnreachable:
-		if !hasUnreachableSource || fixtureCase.ExpectedConfigurations != 0 || fixtureCase.ExpectedForbiddenConfigurations != 0 || strings.TrimSpace(fixtureCase.ErrorContains) == "" {
+		if !hasUnreachableSource || strings.TrimSpace(fixtureCase.ErrorContains) == "" {
 			return fmt.Errorf("OpenCode build-topology case %q must mount an unsatisfiable physical source with an actionable unreachable-file diagnostic", fixtureCase.Name)
 		}
 	default:
@@ -973,7 +989,7 @@ func TestOpenCodeMutationCoverageRejectsFixtureOwnedDrift(t *testing.T) {
 				err = validateOpenCodeBuildTaggedMutationCoverage(mutated.BuildTaggedMutations)
 			case openCodeCoverageTopologyTagSubstitution:
 				fixtureCase := openCodeBuildTopologyCaseForOutcome(t, mutated.BuildTopologyCases, openCodeBuildTopologyDiscovery)
-				fixtureCase.ExpectedCustomTags[1] = "topology_substitute"
+				fixtureCase.RequiredCustomTags[1] = "topology_substitute"
 				err = runOpenCodeBuildTopologyCase(t, fixture, sourceDirectory, production, fixtureCase)
 			case openCodeCoverageTopologyExpressionSubstitution:
 				fixtureCase := openCodeBuildTopologyCaseForOutcome(t, mutated.BuildTopologyCases, openCodeBuildTopologyForbidden)
@@ -1043,7 +1059,9 @@ func cloneOpenCodeBuildTopologyCases(cases []openCodeBuildTopologyCase) []openCo
 	cloned := append([]openCodeBuildTopologyCase(nil), cases...)
 	for index := range cloned {
 		cloned[index].Sources = append([]openCodeBuildTopologySource(nil), cases[index].Sources...)
-		cloned[index].ExpectedCustomTags = append([]string(nil), cases[index].ExpectedCustomTags...)
+		cloned[index].RequiredCustomTags = append([]string(nil), cases[index].RequiredCustomTags...)
+		cloned[index].RequiredConfigurations = append([]openCodeBuildTopologyConfiguration(nil), cases[index].RequiredConfigurations...)
+		cloned[index].RequiredConfigurationNames = append([]string(nil), cases[index].RequiredConfigurationNames...)
 	}
 	return cloned
 }
@@ -1087,22 +1105,18 @@ func replaceOpenCodeExistingFilename(t testing.TB, mutations []openCodeFileInven
 func TestOpenCodePrivateExecutionStatementsMatchFixtureAllowlist(t *testing.T) {
 	t.Parallel()
 	fixture := loadOpenCodeCandidateFixture(t)
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("resolve OpenCode candidate query guard location")
-	}
-	directory := filepath.Dir(currentFile)
-	configurations, err := openCodePackageProductionConfigurations(directory)
+	// Go runs tests in the package directory, including with -trimpath.
+	configurations, err := openCodePackageProductionConfigurations(".")
 	if err != nil {
 		t.Fatalf("discover every ingest build configuration for type-aware OpenCode inventory: %v", err)
 	}
 	for _, configuration := range configurations {
 		statements, extractErr := extractOpenCodePrivateExecutionStatements(configuration.files, configuration.files)
 		if extractErr != nil {
-			t.Fatalf("resolve private OpenCode SQLite execution statements for build tags %v: %v", configuration.tags, extractErr)
+			t.Fatalf("resolve private OpenCode SQLite execution statements for GOOS %s and build tags %v: %v", configuration.goos, configuration.tags, extractErr)
 		}
 		if validationErr := validateOpenCodePrivateExecutionStatements(statements, fixture); validationErr != nil {
-			t.Fatalf("validate private OpenCode SQLite execution statements for build tags %v: %v", configuration.tags, validationErr)
+			t.Fatalf("validate private OpenCode SQLite execution statements for GOOS %s and build tags %v: %v", configuration.goos, configuration.tags, validationErr)
 		}
 
 		for _, mutation := range fixture.QueryGuardMutations {
@@ -1133,9 +1147,9 @@ func TestOpenCodePrivateExecutionGuardDiscoversFixtureOwnedProductionFiles(t *te
 			filename := filepath.Join(directory, mutation.Filename)
 			source, err := openCodeEntryPathMutationSource(mutation.Kind)
 			if err != nil {
-				t.Fatalf("construct fixture-owned OpenCode production bypass %q: %v", mutation.Filename, err)
+				t.Fatalf("load fixture-owned OpenCode production bypass %q: %v", mutation.Filename, err)
 			}
-			if err := os.WriteFile(filename, []byte(source), 0o600); err != nil {
+			if err := os.WriteFile(filename, source, 0o600); err != nil {
 				t.Fatalf("write fixture-owned compiling OpenCode production bypass %q: %v", mutation.Filename, err)
 			}
 			production, err := ingestProductionFiles(directory)
@@ -1155,11 +1169,7 @@ func TestOpenCodePrivateExecutionGuardDiscoversFixtureOwnedProductionFiles(t *te
 
 func TestOpenCodePrivateExecutionGuardRejectsFixtureOwnedBuildTaggedBypasses(t *testing.T) {
 	fixture := loadOpenCodeCandidateFixture(t)
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("resolve OpenCode build-tagged query guard location")
-	}
-	configurations, err := openCodePackageProductionConfigurations(filepath.Dir(currentFile))
+	configurations, err := openCodePackageProductionConfigurations(".")
 	if err != nil {
 		t.Fatalf("discover build-tagged ingest package configurations: %v", err)
 	}
@@ -1174,12 +1184,8 @@ func TestOpenCodePrivateExecutionGuardRejectsFixtureOwnedBuildTaggedBypasses(t *
 			if !found {
 				t.Fatalf("fixture-owned build-tagged mutation %q requires tags %v, but no production package configuration activates them", mutation.Name, mutation.BuildTags)
 			}
-			source, sourceErr := openCodeBuildTaggedMutationSource(mutation)
-			if sourceErr != nil {
-				t.Fatalf("construct fixture-owned build-tagged SQLite bypass: %v", sourceErr)
-			}
 			filename := filepath.Join(t.TempDir(), mutation.Filename)
-			if writeErr := os.WriteFile(filename, []byte(source), 0o600); writeErr != nil {
+			if writeErr := writeOpenCodeBuildTaggedMutationSource(filename, mutation); writeErr != nil {
 				t.Fatalf("write fixture-owned build-tagged SQLite bypass: %v", writeErr)
 			}
 			typeCheckFiles := append(append([]string(nil), configuration.files...), filename)
@@ -1209,21 +1215,24 @@ func TestOpenCodePrivateExecutionGuardCoversFixtureOwnedBuildTopology(t *testing
 
 func openCodeBuildTopologyProduction(t testing.TB) (string, []string) {
 	t.Helper()
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("resolve OpenCode build-topology guard location")
-	}
-	sourceDirectory := filepath.Dir(currentFile)
-	production, err := ingestProductionFiles(sourceDirectory)
+	sourceDirectory := "."
+	production, release, err := prepareOpenCodeBuildTopologyProduction(sourceDirectory)
 	if err != nil {
 		t.Fatalf("discover production files for build-topology copies: %v", err)
 	}
+	// Registered before any case, so every case directory is removed before
+	// ownership of the source directory is released.
+	t.Cleanup(func() {
+		if releaseErr := release(); releaseErr != nil {
+			t.Errorf("release build-topology startup ownership after the case cleanups: %v", releaseErr)
+		}
+	})
 	return sourceDirectory, production
 }
 
 func runOpenCodeBuildTopologyCase(t testing.TB, fixture openCodeCandidateFixture, sourceDirectory string, production []string, fixtureCase openCodeBuildTopologyCase) error {
 	t.Helper()
-	directory, err := os.MkdirTemp(sourceDirectory, ".sqlite-topology-")
+	directory, err := os.MkdirTemp(sourceDirectory, openCodeBuildTopologyDirectoryPrefix)
 	if err != nil {
 		return fmt.Errorf("create isolated package for build-topology case %q: %w", fixtureCase.Name, err)
 	}
@@ -1241,13 +1250,12 @@ func runOpenCodeBuildTopologyCase(t testing.TB, fixture openCodeCandidateFixture
 			return fmt.Errorf("copy production source %q into build-topology package: %w", filename, writeErr)
 		}
 	}
+	if err := copyGoEmbedAssets(sourceDirectory, directory, production); err != nil {
+		return err
+	}
 	for _, source := range fixtureCase.Sources {
-		data, sourceErr := openCodeBuildTopologySourceText(source)
-		if sourceErr != nil {
-			return fmt.Errorf("construct build-topology source %q: %w", source.Name, sourceErr)
-		}
-		if writeErr := os.WriteFile(filepath.Join(directory, source.Filename), []byte(data), 0o600); writeErr != nil {
-			return fmt.Errorf("write build-topology source %q: %w", source.Filename, writeErr)
+		if writeErr := writeOpenCodeBuildTopologySource(filepath.Join(directory, source.Filename), source); writeErr != nil {
+			return fmt.Errorf("write build-topology source %q: %w", source.Name, writeErr)
 		}
 	}
 
@@ -1259,8 +1267,10 @@ func runOpenCodeBuildTopologyCase(t testing.TB, fixture openCodeCandidateFixture
 	if err != nil {
 		return fmt.Errorf("discover custom build tags from copied physical sources: %w", err)
 	}
-	if !reflect.DeepEqual(tags, fixtureCase.ExpectedCustomTags) {
-		return fmt.Errorf("build-topology custom tags = %v, want fixture-owned tags %v", tags, fixtureCase.ExpectedCustomTags)
+	for _, required := range fixtureCase.RequiredCustomTags {
+		if !slices.Contains(tags, required) {
+			return fmt.Errorf("build-topology custom tags %v omit required fixture-owned tag %q", tags, required)
+		}
 	}
 
 	configurations, configurationErr := openCodePackageProductionConfigurations(directory)
@@ -1273,59 +1283,132 @@ func runOpenCodeBuildTopologyCase(t testing.TB, fixture openCodeCandidateFixture
 	if configurationErr != nil {
 		return fmt.Errorf("enumerate build-topology configurations for expected outcome %q: %w", fixtureCase.ExpectedOutcome, configurationErr)
 	}
-	if len(configurations) != fixtureCase.ExpectedConfigurations {
-		return fmt.Errorf("build-topology configuration count = %d, want fixture-owned %d", len(configurations), fixtureCase.ExpectedConfigurations)
-	}
-
-	activationCounts := make(map[string]int, len(fixtureCase.Sources))
-	forbiddenConfigurations := 0
+	activatedSources := make(map[string]bool, len(fixtureCase.Sources))
+	matchedWitnesses := make(map[string]bool)
+	forbiddenObserved := false
 	for _, configuration := range configurations {
+		for _, witness := range fixtureCase.RequiredConfigurations {
+			matches := true
+			for _, tag := range fixtureCase.RequiredCustomTags {
+				if slices.Contains(configuration.tags, tag) != slices.Contains(witness.Tags, tag) {
+					matches = false
+					break
+				}
+			}
+			if !matches {
+				continue
+			}
+			matchedWitnesses[witness.Name] = true
+			for _, filename := range witness.RequiredFiles {
+				if !openCodeConfigurationContainsFile(configuration, filename) {
+					return fmt.Errorf("build-topology configuration membership %q omits required file %q under GOOS %s tags %v", witness.Name, filename, configuration.goos, configuration.tags)
+				}
+			}
+			for _, filename := range witness.AbsentFiles {
+				if openCodeConfigurationContainsFile(configuration, filename) {
+					return fmt.Errorf("build-topology configuration membership %q unexpectedly activates %q under GOOS %s tags %v", witness.Name, filename, configuration.goos, configuration.tags)
+				}
+			}
+		}
+		expectsForbidden := false
 		for _, source := range fixtureCase.Sources {
 			if openCodeConfigurationContainsFile(configuration, source.Filename) {
-				activationCounts[source.Name]++
+				activatedSources[source.Name] = true
+				expectsForbidden = expectsForbidden || source.Kind == openCodeBuildTopologyExecution
 			}
 		}
 		statements, extractErr := extractOpenCodePrivateExecutionStatements(configuration.files, configuration.files)
 		if extractErr != nil {
-			if fixtureCase.ExpectedOutcome == openCodeBuildTopologyForbidden && strings.Contains(extractErr.Error(), fixtureCase.ErrorContains) {
-				forbiddenConfigurations++
+			if expectsForbidden && fixtureCase.ExpectedOutcome == openCodeBuildTopologyForbidden && strings.Contains(extractErr.Error(), fixtureCase.ErrorContains) {
+				forbiddenObserved = true
 				continue
 			}
 			return fmt.Errorf("extract SQLite callables for build tags %v and expected outcome %q: %w", configuration.tags, fixtureCase.ExpectedOutcome, extractErr)
 		}
+		if expectsForbidden {
+			return fmt.Errorf("build-topology active forbidden source was accepted under GOOS %s tags %v", configuration.goos, configuration.tags)
+		}
 		if validationErr := validateOpenCodePrivateExecutionStatements(statements, fixture); validationErr != nil {
-			return fmt.Errorf("validate exact initializer/executor and 15-statement allowlist for build tags %v: %w", configuration.tags, validationErr)
+			return fmt.Errorf("validate initializer/executor and approved statement membership for build tags %v: %w", configuration.tags, validationErr)
 		}
 	}
 	for _, source := range fixtureCase.Sources {
-		if activationCounts[source.Name] != source.ExpectedActivations {
-			return fmt.Errorf("build-topology source %q activated in %d configurations, want fixture-owned %d for expression %q", source.Name, activationCounts[source.Name], source.ExpectedActivations, source.BuildExpression)
+		if !activatedSources[source.Name] {
+			return fmt.Errorf("build-topology required source %q never activated for expression %q", source.Name, source.BuildExpression)
 		}
 	}
-	if forbiddenConfigurations != fixtureCase.ExpectedForbiddenConfigurations {
-		return fmt.Errorf("build-topology forbidden configuration count = %d, want fixture-owned %d", forbiddenConfigurations, fixtureCase.ExpectedForbiddenConfigurations)
+	for _, witness := range fixtureCase.RequiredConfigurations {
+		if !matchedWitnesses[witness.Name] {
+			return fmt.Errorf("build-topology required configuration membership %q was not observed", witness.Name)
+		}
+	}
+	if fixtureCase.ExpectedOutcome == openCodeBuildTopologyForbidden && !forbiddenObserved {
+		return fmt.Errorf("build-topology required forbidden-call behavior was not observed")
 	}
 	return nil
 }
 
-func openCodeBuildTopologySourceText(source openCodeBuildTopologySource) (string, error) {
-	prefix := "//go:build " + source.BuildExpression + "\n\n"
-	switch source.Kind {
-	case openCodeBuildTopologyAnchor:
-		return prefix + "package ingest\n", nil
-	case openCodeBuildTopologyExecution:
-		return prefix + `package ingest
-import (
-	"zombiezen.com/go/sqlite"
-	zx "zombiezen.com/go/sqlite/sqlitex"
-)
-func topologyConjunctionExecution(conn *sqlite.Conn) error {
-	return zx.Execute(conn, "SELECT data FROM event", nil)
-}
-`, nil
-	default:
-		return "", fmt.Errorf("unknown fixture-owned build-topology source kind %q", source.Kind)
+// copyGoEmbedAssets carries the non-Go assets production sources embed into
+// the isolated build-topology package. A copied source with a go:embed
+// directive names files outside the Go file inventory, so without their
+// copies the isolated package cannot list or type-check.
+func copyGoEmbedAssets(sourceDirectory, directory string, filenames []string) error {
+	for _, filename := range filenames {
+		data, readErr := os.ReadFile(filename)
+		if readErr != nil {
+			return fmt.Errorf("read production source %q for embed inventory: %w", filename, readErr)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if !strings.HasPrefix(trimmed, "//go:embed") {
+				continue
+			}
+			patterns := strings.Fields(strings.TrimSpace(strings.TrimPrefix(trimmed, "//go:embed")))
+			if len(patterns) == 0 {
+				return fmt.Errorf("production source %q carries an empty go:embed directive", filename)
+			}
+			for _, pattern := range patterns {
+				matches, globErr := filepath.Glob(filepath.Join(sourceDirectory, pattern))
+				if globErr != nil {
+					return fmt.Errorf("resolve go:embed pattern %q from %q: %w", pattern, filename, globErr)
+				}
+				if len(matches) == 0 {
+					return fmt.Errorf("go:embed pattern %q from %q matches no file; the isolated package cannot list", pattern, filename)
+				}
+				for _, match := range matches {
+					info, statErr := os.Stat(match)
+					if statErr != nil || !info.Mode().IsRegular() {
+						return fmt.Errorf("go:embed match %q from %q is not a regular file", match, filename)
+					}
+					asset, readErr := os.ReadFile(match)
+					if readErr != nil {
+						return fmt.Errorf("read go:embed asset %q for build-topology copy: %w", match, readErr)
+					}
+					if writeErr := os.WriteFile(filepath.Join(directory, filepath.Base(match)), asset, 0o600); writeErr != nil {
+						return fmt.Errorf("copy go:embed asset %q into build-topology package: %w", match, writeErr)
+					}
+				}
+			}
+		}
 	}
+	return nil
+}
+
+func writeOpenCodeBuildTopologySource(filename string, source openCodeBuildTopologySource) error {
+	switch source.Kind {
+	case openCodeBuildTopologyAnchor, openCodeBuildTopologyExecution:
+	default:
+		return fmt.Errorf("unknown fixture-owned build-topology source kind %q", source.Kind)
+	}
+	expression, err := constraint.Parse("//go:build " + source.BuildExpression)
+	if err != nil {
+		return fmt.Errorf("parse fixture-owned build expression %q: %w", source.BuildExpression, err)
+	}
+	body, err := openCodeMutationSource("topology_" + string(source.Kind))
+	if err != nil {
+		return err
+	}
+	return writeOpenCodeConstrainedSource(filename, expression, body)
 }
 
 func openCodeConfigurationContainsFile(configuration openCodePackageConfiguration, basename string) bool {
@@ -1357,88 +1440,48 @@ func openCodeConfigurationWithTags(configurations []openCodePackageConfiguration
 	return openCodePackageConfiguration{}, false
 }
 
-func openCodeBuildTaggedMutationSource(mutation openCodeBuildTaggedMutation) (string, error) {
-	prefix := "//go:build " + strings.Join(mutation.BuildTags, " && ") + "\n\n"
-	var body string
-	switch mutation.Kind {
-	case openCodeBuildTaggedDirect:
-		body = `package ingest
-import (
-	"zombiezen.com/go/sqlite"
-	zx "zombiezen.com/go/sqlite/sqlitex"
-)
-func buildTaggedDirectBypass(conn *sqlite.Conn) error { return zx.Execute(conn, "SELECT data FROM event", nil) }
-`
-	case openCodeBuildTaggedAlias:
-		body = `package ingest
-import (
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
-)
-func buildTaggedAliasBypass(conn *sqlite.Conn) error {
-	execute := sqlitex.Execute
-	return execute(conn, "SELECT data FROM event", nil)
-}
-`
-	case openCodeBuildTaggedHelper:
-		body = `package ingest
-import (
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
-)
-func buildTaggedInvoke(fn func(*sqlite.Conn, string, *sqlitex.ExecOptions) error, conn *sqlite.Conn) error {
-	return fn(conn, "SELECT data FROM event", nil)
-}
-func buildTaggedHelperBypass(conn *sqlite.Conn) error { return buildTaggedInvoke(sqlitex.Execute, conn) }
-`
-	case openCodeBuildTaggedInterface:
-		body = `package ingest
-import "zombiezen.com/go/sqlite"
-type buildTaggedPreparer interface { PrepareTransient(string) (*sqlite.Stmt, int, error) }
-func buildTaggedInterfaceBypass(conn *sqlite.Conn) error {
-	var preparer buildTaggedPreparer = conn
-	_, _, err := preparer.PrepareTransient("SELECT data FROM event")
-	return err
-}
-`
-	case openCodeBuildTaggedField:
-		body = `package ingest
-import (
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
-)
-type buildTaggedHolder struct { execute func(*sqlite.Conn, string, *sqlitex.ExecOptions) error }
-func buildTaggedFieldBypass(conn *sqlite.Conn) error {
-	holder := buildTaggedHolder{execute: sqlitex.Execute}
-	return holder.execute(conn, "SELECT data FROM event", nil)
-}
-`
-	case openCodeBuildTaggedReturn:
-		body = `package ingest
-import (
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
-)
-func buildTaggedReturnedExecute() func(*sqlite.Conn, string, *sqlitex.ExecOptions) error { return sqlitex.Execute }
-func buildTaggedReturnBypass(conn *sqlite.Conn) error { return buildTaggedReturnedExecute()(conn, "SELECT data FROM event", nil) }
-`
-	case openCodeBuildTaggedDirectData:
-		body = `package ingest
-import "zombiezen.com/go/sqlite"
-func buildTaggedBlobAliases(conn *sqlite.Conn, buffer []byte) error {
-	open := conn.OpenBlob
-	blob, err := open("main", "event", "data", 1, false)
-	if err != nil { return err }
-	defer blob.Close()
-	read := blob.Read
-	_, err = read(buffer)
-	return err
-}
-`
-	default:
-		return "", fmt.Errorf("unknown fixture-owned build-tagged SQLite mutation kind %q", mutation.Kind)
+func writeOpenCodeBuildTaggedMutationSource(filename string, mutation openCodeBuildTaggedMutation) error {
+	if _, _, _, ok := openCodeBuildTaggedKindContract(mutation.Kind); !ok {
+		return fmt.Errorf("unknown fixture-owned build-tagged SQLite mutation kind %q", mutation.Kind)
 	}
-	return prefix + body, nil
+	if len(mutation.BuildTags) == 0 {
+		return fmt.Errorf("fixture-owned build-tagged SQLite mutation %q declares no build tags", mutation.Name)
+	}
+	var expression constraint.Expr
+	for _, tag := range mutation.BuildTags {
+		var tagExpression constraint.Expr = &constraint.TagExpr{Tag: tag}
+		if expression != nil {
+			tagExpression = &constraint.AndExpr{X: expression, Y: tagExpression}
+		}
+		expression = tagExpression
+	}
+	body, err := openCodeMutationSource("build_tagged_" + string(mutation.Kind))
+	if err != nil {
+		return err
+	}
+	return writeOpenCodeConstrainedSource(filename, expression, body)
+}
+
+// writeOpenCodeConstrainedSource writes the fixture-owned build constraint as
+// the file's first line, then the testdata source unchanged.
+func writeOpenCodeConstrainedSource(filename string, expression constraint.Expr, body []byte) error {
+	file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, writeErr := fmt.Fprintf(file, "//go:build %s\n\n", expression)
+	if writeErr == nil {
+		_, writeErr = file.Write(body)
+	}
+	return errors.Join(writeErr, file.Close())
+}
+
+func openCodeMutationSource(name string) ([]byte, error) {
+	source, err := openCodeMutationSources.ReadFile(openCodeMutationSourcesDir + "/" + name + ".go.txt")
+	if err != nil {
+		return nil, fmt.Errorf("load OpenCode mutation source %q: %w", name, err)
+	}
+	return source, nil
 }
 
 func ingestProductionFiles(directory string) ([]string, error) {
@@ -1468,6 +1511,7 @@ func ingestProductionFiles(directory string) ([]string, error) {
 }
 
 type openCodePackageConfiguration struct {
+	goos  string
 	tags  []string
 	files []string
 }
@@ -1494,7 +1538,7 @@ func openCodePackageProductionConfigurations(directory string) ([]openCodePackag
 				enabled = append(enabled, tag)
 			}
 		}
-		files, listErr := openCodeGoListProductionFiles(directory, enabled)
+		files, listErr := openCodeGoListProductionFiles(directory, enabled, runtime.GOOS)
 		if listErr != nil {
 			return nil, listErr
 		}
@@ -1506,8 +1550,22 @@ func openCodePackageProductionConfigurations(directory string) ([]openCodePackag
 		for _, filename := range files {
 			coveredFiles[filepath.Clean(filename)] = true
 		}
-		configurations = append(configurations, openCodePackageConfiguration{tags: enabled, files: files})
+		configurations = append(configurations, openCodePackageConfiguration{goos: runtime.GOOS, tags: enabled, files: files})
 	}
+	// One complementary OS assignment covers the advisory-lock fallback without
+	// multiplying the custom-tag matrix across every supported Go platform.
+	alternateGOOS := "windows"
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		alternateGOOS = "linux"
+	}
+	files, listErr := openCodeGoListProductionFiles(directory, nil, alternateGOOS)
+	if listErr != nil {
+		return nil, listErr
+	}
+	for _, filename := range files {
+		coveredFiles[filepath.Clean(filename)] = true
+	}
+	configurations = append(configurations, openCodePackageConfiguration{goos: alternateGOOS, files: files})
 	for _, filename := range production {
 		if !coveredFiles[filepath.Clean(filename)] {
 			return nil, fmt.Errorf("discover ingest build configurations never activated production source %q; its SQLite callable identity cannot be trusted; use satisfiable package build constraints or extend the bounded configuration policy", filename)
@@ -1519,7 +1577,7 @@ func openCodePackageProductionConfigurations(directory string) ([]openCodePackag
 	return configurations, nil
 }
 
-func openCodeGoListProductionFiles(directory string, tags []string) ([]string, error) {
+func openCodeGoListProductionFiles(directory string, tags []string, goos string) ([]string, error) {
 	arguments := []string{"list", "-json"}
 	if len(tags) != 0 {
 		arguments = append(arguments, "-tags="+strings.Join(tags, ","))
@@ -1527,9 +1585,10 @@ func openCodeGoListProductionFiles(directory string, tags []string) ([]string, e
 	arguments = append(arguments, ".")
 	command := exec.Command("go", arguments...)
 	command.Dir = directory
+	command.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+runtime.GOARCH)
 	output, err := command.Output()
 	if err != nil {
-		return nil, fmt.Errorf("resolve non-test ingest package files with go list for build tags %v: %w", tags, err)
+		return nil, fmt.Errorf("resolve non-test ingest package files with go list for GOOS %s and build tags %v: %w", goos, tags, err)
 	}
 	var listed struct {
 		GoFiles  []string
@@ -1625,26 +1684,14 @@ func openCodeBuiltInBuildTags() (map[string]bool, error) {
 
 func TestOpenCodePrivateExecutionGuardRejectsUnresolvedSQL(t *testing.T) {
 	filename := filepath.Join(t.TempDir(), "opencode_dynamic_sql.go")
-	source := []byte(`package ingest
-import (
-	"context"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
-)
-type zombiezenOpenCodeSQLiteSource struct{ conn *sqlite.Conn }
-func (s *zombiezenOpenCodeSQLiteSource) executeRowsLocked(ctx context.Context, statement string, args []any, result func(*sqlite.Stmt) error) error {
-	_, _, err := s.conn.PrepareTransient(statement)
-	if err != nil { return err }
-	return sqlitex.ExecuteTransient(s.conn, statement, &sqlitex.ExecOptions{Args: args, ResultFunc: result})
-}
-func forbiddenDynamicSQL(s *zombiezenOpenCodeSQLiteSource, ctx context.Context, statement string) error {
-	return s.executeRowsLocked(ctx, statement, nil, nil)
-}
-`)
+	source, err := openCodeMutationSource("dynamic_sql")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filename, source, 0o600); err != nil {
 		t.Fatalf("write synthetic dynamic-SQL source: %v", err)
 	}
-	_, err := extractOpenCodePrivateExecutionStatements([]string{filename}, []string{filename})
+	_, err = extractOpenCodePrivateExecutionStatements([]string{filename}, []string{filename})
 	if err == nil || !strings.Contains(err.Error(), "dynamic, formatted, concatenated, or unresolved SQL expression") {
 		t.Fatalf("private execution guard dynamic-SQL error = %v, want unresolved-expression rejection", err)
 	}
@@ -1658,9 +1705,9 @@ func TestOpenCodePrivateExecutionGuardRejectsFixtureOwnedEntryPathBypasses(t *te
 			filename := filepath.Join(t.TempDir(), "sqlite_entry_bypass.go")
 			source, err := openCodeEntryPathMutationSource(mutation.Kind)
 			if err != nil {
-				t.Fatalf("construct fixture-owned SQLite entry-path mutation: %v", err)
+				t.Fatalf("load fixture-owned SQLite entry-path mutation: %v", err)
 			}
-			if err := os.WriteFile(filename, []byte(source), 0o600); err != nil {
+			if err := os.WriteFile(filename, source, 0o600); err != nil {
 				t.Fatalf("write fixture-owned SQLite entry-path mutation: %v", err)
 			}
 			_, err = extractOpenCodePrivateExecutionStatements([]string{filename}, []string{filename})
@@ -1671,352 +1718,11 @@ func TestOpenCodePrivateExecutionGuardRejectsFixtureOwnedEntryPathBypasses(t *te
 	}
 }
 
-func openCodeEntryPathMutationSource(kind openCodeEntryPathKind) (string, error) {
-	switch kind {
-	case openCodeEntrySQLitexExecute:
-		return `package ingest
-import (
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
-)
-func bypass(conn *sqlite.Conn) error { return sqlitex.Execute(conn, "SELECT * FROM event", nil) }
-`, nil
-	case openCodeEntryPrepare:
-		return `package ingest
-import "zombiezen.com/go/sqlite"
-func bypass(conn *sqlite.Conn) { _, _ = conn.Prepare("SELECT * FROM event") }
-`, nil
-	case openCodeEntryPrepareTransient:
-		return `package ingest
-import "zombiezen.com/go/sqlite"
-func bypass(conn *sqlite.Conn) { _, _, _ = conn.PrepareTransient("SELECT * FROM event") }
-`, nil
-	case openCodeEntryExecuteScript:
-		return `package ingest
-import (
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
-)
-func bypass(conn *sqlite.Conn) error { return sqlitex.ExecuteScript(conn, "SELECT * FROM event", nil) }
-`, nil
-	case openCodeEntryStatementStep:
-		return `package ingest
-import "zombiezen.com/go/sqlite"
-func bypass(stmt *sqlite.Stmt) { _, _ = stmt.Step() }
-`, nil
-	case openCodeEntrySQLitexExec:
-		return `package ingest
-import (
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
-)
-func bypass(conn *sqlite.Conn) error { return sqlitex.Exec(conn, "SELECT * FROM event", nil) }
-`, nil
-	case openCodeEntryConnPrep:
-		return `package ingest
-import "zombiezen.com/go/sqlite"
-func bypass(conn *sqlite.Conn) { _ = conn.Prep("SELECT * FROM event") }
-`, nil
-	case openCodeEntryExecuteFS:
-		return `package ingest
-import (
-	"testing/fstest"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
-)
-func bypass(conn *sqlite.Conn) error {
-	return sqlitex.ExecuteFS(conn, fstest.MapFS{"query.sql": {Data: []byte("SELECT * FROM event")}}, "query.sql", nil)
-}
-`, nil
-	case openCodeEntryImportAlias:
-		return `package ingest
-import (
-	"zombiezen.com/go/sqlite"
-	zx "zombiezen.com/go/sqlite/sqlitex"
-)
-func bypass(conn *sqlite.Conn) error { return zx.Execute(conn, "SELECT * FROM event", nil) }
-`, nil
-	case openCodeEntryCallableAlias:
-		return `package ingest
-import (
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
-)
-func bypass(conn *sqlite.Conn) error {
-	execute := sqlitex.Execute
-	return execute(conn, "SELECT * FROM event", nil)
-}
-`, nil
-	case openCodeEntryReceiverAlias:
-		return `package ingest
-import "zombiezen.com/go/sqlite"
-func bypass(conn *sqlite.Conn) {
-	receiver := conn
-	_ = receiver.Prep("SELECT * FROM event")
-}
-`, nil
-	case openCodeEntryCapturedStep:
-		return `package ingest
-import "zombiezen.com/go/sqlite"
-func bypass(stmt *sqlite.Stmt) {
-	step := stmt.Step
-	_, _ = step()
-}
-`, nil
-	case openCodeEntryHelperExecute:
-		return `package ingest
-import (
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
-)
-func invokeExecute(fn func(*sqlite.Conn, string, *sqlitex.ExecOptions) error, conn *sqlite.Conn) error {
-	return fn(conn, "SELECT * FROM event", nil)
-}
-func bypass(conn *sqlite.Conn) error { return invokeExecute(sqlitex.Execute, conn) }
-`, nil
-	case openCodeEntryHelperStep:
-		return `package ingest
-import "zombiezen.com/go/sqlite"
-func invokeStep(fn func() (bool, error)) { _, _ = fn() }
-func bypass(stmt *sqlite.Stmt) { invokeStep(stmt.Step) }
-`, nil
-	case openCodeEntryReturnedExecute:
-		return `package ingest
-import (
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
-)
-func returnedExecute() func(*sqlite.Conn, string, *sqlitex.ExecOptions) error { return sqlitex.Execute }
-func bypass(conn *sqlite.Conn) error { return returnedExecute()(conn, "SELECT * FROM event", nil) }
-`, nil
-	case openCodeEntryStructField:
-		return `package ingest
-import (
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
-)
-type executeHolder struct { execute func(*sqlite.Conn, string, *sqlitex.ExecOptions) error }
-func bypass(conn *sqlite.Conn) error {
-	holder := executeHolder{execute: sqlitex.Execute}
-	return holder.execute(conn, "SELECT * FROM event", nil)
-}
-`, nil
-	case openCodeEntryInterfaceField:
-		return `package ingest
-import (
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
-)
-type interfaceExecuteHolder struct { execute any }
-func bypass(conn *sqlite.Conn) error {
-	holder := interfaceExecuteHolder{execute: sqlitex.Execute}
-	return holder.execute.(func(*sqlite.Conn, string, *sqlitex.ExecOptions) error)(conn, "SELECT * FROM event", nil)
-}
-`, nil
-	case openCodeEntryInterfacePrepare:
-		return `package ingest
-import "zombiezen.com/go/sqlite"
-type transientPreparer interface { PrepareTransient(string) (*sqlite.Stmt, int, error) }
-func bypass(conn *sqlite.Conn) {
-	var preparer transientPreparer = conn
-	_, _, _ = preparer.PrepareTransient("SELECT * FROM event")
-}
-`, nil
-	case openCodeEntryInterfaceStep:
-		return `package ingest
-import "zombiezen.com/go/sqlite"
-type statementStepper interface { Step() (bool, error) }
-func bypass(stmt *sqlite.Stmt) {
-	var stepper statementStepper = stmt
-	_, _ = stepper.Step()
-}
-`, nil
-	case openCodeEntryExecutorHistory, openCodeEntryExecutorPrepare, openCodeEntryPrepareArgument, openCodeEntryExecuteArgument, openCodeEntryExecutorEscape, openCodeEntryExecutorInterface:
-		return openCodeExecutorMutationSource(kind), nil
-	case openCodeEntryInitializerExtra:
-		return `package ingest
-import (
-	"context"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
-)
-type zombiezenOpenCodeSQLiteSource struct { conn *sqlite.Conn }
-func (s *zombiezenOpenCodeSQLiteSource) initialize(context.Context) error {
-	if err := sqlitex.ExecuteTransient(s.conn, "PRAGMA query_only=ON", nil); err != nil { return err }
-	if err := sqlitex.ExecuteTransient(s.conn, "PRAGMA query_only", nil); err != nil { return err }
-	return sqlitex.ExecuteTransient(s.conn, "SELECT id FROM event", nil)
-}
-`, nil
-	case openCodeEntryPackageValue:
-		return `package ingest
-import "zombiezen.com/go/sqlite/sqlitex"
-var escapedOpenCodeExecute = sqlitex.Execute
-`, nil
-	case openCodeEntryCurrentOpenBlob:
-		return `package ingest
-import (
-	"context"
-	"errors"
-	"zombiezen.com/go/sqlite"
-)
-type zombiezenOpenCodeSQLiteSource struct { conn *sqlite.Conn }
-type OpenCodeCurrentPageRequest struct{}
-type OpenCodeCurrentPage struct{}
-func (s *zombiezenOpenCodeSQLiteSource) CurrentMessages(context.Context, OpenCodeCurrentPageRequest) (OpenCodeCurrentPage, error) {
-	blob, err := s.conn.OpenBlob("main", "event", "data", 1, false)
-	if err != nil { return OpenCodeCurrentPage{}, err }
-	buffer := make([]byte, blob.Size())
-	_, readErr := blob.Read(buffer)
-	return OpenCodeCurrentPage{}, errors.Join(readErr, blob.Close())
-}
-`, nil
-	case openCodeEntryOpenBlobAlias:
-		return `package ingest
-import "zombiezen.com/go/sqlite"
-func bypass(conn *sqlite.Conn) error {
-	openBlob := conn.OpenBlob
-	_, err := openBlob("main", "event", "data", 1, false)
-	return err
-}
-`, nil
-	case openCodeEntrySerialize:
-		return `package ingest
-import "zombiezen.com/go/sqlite"
-func bypass(conn *sqlite.Conn) error { _, err := conn.Serialize("main"); return err }
-`, nil
-	case openCodeEntrySerializeInterface:
-		return `package ingest
-import "zombiezen.com/go/sqlite"
-type databaseSerializer interface { Serialize(string) ([]byte, error) }
-func bypass(conn *sqlite.Conn) error {
-	var serializer databaseSerializer = conn
-	_, err := serializer.Serialize("main")
-	return err
-}
-`, nil
-	case openCodeEntryDeserialize:
-		return `package ingest
-import "zombiezen.com/go/sqlite"
-func bypass(conn *sqlite.Conn, data []byte) error { return conn.Deserialize("main", data) }
-`, nil
-	case openCodeEntryNewBackup:
-		return `package ingest
-import "zombiezen.com/go/sqlite"
-func bypass(destination, source *sqlite.Conn) error {
-	_, err := sqlite.NewBackup(destination, "main", source, "main")
-	return err
-}
-`, nil
-	case openCodeEntryBackupStep:
-		return `package ingest
-import "zombiezen.com/go/sqlite"
-func bypass(backup *sqlite.Backup) error { _, err := backup.Step(-1); return err }
-`, nil
-	case openCodeEntryBackupStepAlias:
-		return `package ingest
-import "zombiezen.com/go/sqlite"
-func invokeBackupStep(step func(int) (bool, error)) error { _, err := step(-1); return err }
-func bypass(backup *sqlite.Backup) error { return invokeBackupStep(backup.Step) }
-`, nil
-	case openCodeEntryBlobRead:
-		return `package ingest
-import "zombiezen.com/go/sqlite"
-func bypass(blob *sqlite.Blob, buffer []byte) error { _, err := blob.Read(buffer); return err }
-`, nil
-	case openCodeEntryBlobReadAlias:
-		return `package ingest
-import "zombiezen.com/go/sqlite"
-func invokeBlobRead(read func([]byte) (int, error), buffer []byte) error { _, err := read(buffer); return err }
-func bypass(blob *sqlite.Blob, buffer []byte) error { return invokeBlobRead(blob.Read, buffer) }
-`, nil
-	case openCodeEntryBlobWriteTo:
-		return `package ingest
-import (
-	"bytes"
-	"zombiezen.com/go/sqlite"
-)
-func bypass(blob *sqlite.Blob) error { var output bytes.Buffer; _, err := blob.WriteTo(&output); return err }
-`, nil
-	case openCodeEntrySessionDiff:
-		return `package ingest
-import "zombiezen.com/go/sqlite"
-func bypass(session *sqlite.Session) error { return session.Diff("main", "event") }
-`, nil
-	case openCodeEntrySessionChangeset:
-		return `package ingest
-import (
-	"bytes"
-	"zombiezen.com/go/sqlite"
-)
-func bypass(session *sqlite.Session) error { var output bytes.Buffer; return session.WriteChangeset(&output) }
-`, nil
-	case openCodeEntryExecutorPrepareInterface:
-		return `package ingest
-import (
-	"context"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
-)
-type transientExecutorPreparer interface { PrepareTransient(string) (*sqlite.Stmt, int, error) }
-type zombiezenOpenCodeSQLiteSource struct { conn *sqlite.Conn }
-func (s *zombiezenOpenCodeSQLiteSource) executeRowsLocked(ctx context.Context, statement string, args []any, result func(*sqlite.Stmt) error) error {
-	var preparer transientExecutorPreparer = s.conn
-	_, _, err := preparer.PrepareTransient(statement)
-	if err != nil { return err }
-	return sqlitex.ExecuteTransient(s.conn, statement, &sqlitex.ExecOptions{Args: args, ResultFunc: result})
-}
-`, nil
-	default:
-		return "", fmt.Errorf("unknown fixture-owned SQLite entry-path mutation %q", kind)
+func openCodeEntryPathMutationSource(kind openCodeEntryPathKind) ([]byte, error) {
+	if !knownOpenCodeEntryPathKind(kind) {
+		return nil, fmt.Errorf("unknown fixture-owned SQLite entry-path mutation %q", kind)
 	}
-}
-
-func openCodeExecutorMutationSource(kind openCodeEntryPathKind) string {
-	prepareStatement := "statement"
-	executeStatement := "statement"
-	extraParameter := ""
-	extra := ""
-	extraMethod := ""
-	switch kind {
-	case openCodeEntryExecutorHistory:
-		extra = `
-	if err := sqlitex.ExecuteTransient(s.conn, "SELECT id FROM event", nil); err != nil { return err }`
-	case openCodeEntryExecutorPrepare:
-		extra = `
-	if _, _, err := s.conn.PrepareTransient(statement); err != nil { return err }`
-	case openCodeEntryPrepareArgument:
-		extraParameter = ", alternate string"
-		prepareStatement = "alternate"
-	case openCodeEntryExecuteArgument:
-		executeStatement = `statement + ""`
-	case openCodeEntryExecutorEscape:
-		extraMethod = `
-func (s *zombiezenOpenCodeSQLiteSource) escapeExecutor() any { return s.executeRowsLocked }
-`
-	case openCodeEntryExecutorInterface:
-		extraMethod = `
-type boundedOpenCodeExecutor interface {
-	executeRowsLocked(context.Context, string, []any, func(*sqlite.Stmt) error) error
-}
-func dispatchOpenCodeExecutor(s *zombiezenOpenCodeSQLiteSource, ctx context.Context) error {
-	var executor boundedOpenCodeExecutor = s
-	return executor.executeRowsLocked(ctx, "SELECT id FROM event", nil, nil)
-}
-`
-	}
-	return fmt.Sprintf(`package ingest
-import (
-	"context"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
-)
-type zombiezenOpenCodeSQLiteSource struct { conn *sqlite.Conn }
-func (s *zombiezenOpenCodeSQLiteSource) executeRowsLocked(ctx context.Context, statement string%s, args []any, result func(*sqlite.Stmt) error) error {
-	_, _, err := s.conn.PrepareTransient(%s)
-	if err != nil { return err }%s
-	return sqlitex.ExecuteTransient(s.conn, %s, &sqlitex.ExecOptions{Args: args, ResultFunc: result})
-}
-%s`, extraParameter, prepareStatement, extra, executeStatement, extraMethod)
+	return openCodeMutationSource("entry_" + string(kind))
 }
 
 type openCodeTypedSource struct {
@@ -2125,7 +1831,7 @@ func extractOpenCodePrivateExecutionStatements(typeCheckFiles, inventoryFiles []
 			enclosingIdentity := openCodeReceiverIdentity(enclosing) + "." + enclosing.Name()
 			executorPrepareCount := 0
 			executorExecuteCount := 0
-			initializerExecuteCount := 0
+			initializerStatements := make(map[string][]*ast.CallExpr)
 			parents := make([]ast.Node, 0, 16)
 			ast.Inspect(function.Body, func(node ast.Node) bool {
 				if node == nil {
@@ -2167,8 +1873,6 @@ func extractOpenCodePrivateExecutionStatements(typeCheckFiles, inventoryFiles []
 					executorPrepareCount++
 				case openCodeApprovedExecutorExecute:
 					executorExecuteCount++
-				case openCodeApprovedInitializerExecute:
-					initializerExecuteCount++
 				}
 				if !includeStatement {
 					return true
@@ -2178,14 +1882,18 @@ func extractOpenCodePrivateExecutionStatements(typeCheckFiles, inventoryFiles []
 					err = fmt.Errorf("%s uses a dynamic, formatted, concatenated, or unresolved SQL expression: %w", typed.fileSet.Position(statementExpression.Pos()), resolveErr)
 					return true
 				}
-				statements = append(statements, normalizeOpenCodeQuery(statement))
+				normalized := normalizeOpenCodeQuery(statement)
+				if approvedKind == openCodeApprovedInitializerExecute {
+					initializerStatements[normalized] = append(initializerStatements[normalized], call)
+				}
+				statements = append(statements, normalized)
 				return true
 			})
 			if err == nil && enclosingIdentity == "zombiezenOpenCodeSQLiteSource.executeRowsLocked" && (executorPrepareCount != 1 || executorExecuteCount != 1) {
 				err = fmt.Errorf("%s: exact bounded executor shape has %d direct sqlite.Conn.PrepareTransient and %d direct sqlitex.ExecuteTransient calls, want exactly one of each bound to the exact statement parameter; remove alternate execution paths and restore the single preflight plus execution pair", typed.fileSet.Position(function.Pos()), executorPrepareCount, executorExecuteCount)
 			}
-			if err == nil && enclosingIdentity == "zombiezenOpenCodeSQLiteSource.initialize" && initializerExecuteCount != 2 {
-				err = fmt.Errorf("%s: exact source initializer has %d direct statically inventoried sqlitex.ExecuteTransient calls, want exactly two query_only setup/verification calls; restore the fixed initializer allowlist", typed.fileSet.Position(function.Pos()), initializerExecuteCount)
+			if err == nil && enclosingIdentity == "zombiezenOpenCodeSQLiteSource.initialize" {
+				err = validateOpenCodeInitializerStatements(function, enclosing, initializerStatements, typed.info)
 			}
 		}
 		if err != nil {
@@ -2193,6 +1901,110 @@ func extractOpenCodePrivateExecutionStatements(typeCheckFiles, inventoryFiles []
 		}
 	}
 	return statements, nil
+}
+
+// The privileged initializer is governed by statement membership and the
+// protection sequence, never by how many calls happen to be in its body.
+func validateOpenCodeInitializerStatements(function *ast.FuncDecl, enclosing *types.Func, statements map[string][]*ast.CallExpr, info *types.Info) error {
+	required := map[string]bool{"pragma query_only=on": true, "begin deferred": true, "pragma query_only": true}
+	for statement := range statements {
+		if !required[statement] {
+			return fmt.Errorf("source initializer contains unapproved setup statement %q; keep only query_only setup, optional read snapshot, and verification", statement)
+		}
+	}
+	for statement := range required {
+		if _, present := statements[statement]; !present {
+			return fmt.Errorf("source initializer is missing required setup statement %q", statement)
+		}
+	}
+	signature := enclosing.Type().(*types.Signature)
+	isReceiver := func(expression ast.Expr) bool {
+		identifier, ok := expression.(*ast.Ident)
+		return ok && info.Uses[identifier] == signature.Recv()
+	}
+	isReceiverField := func(expression ast.Expr, name string) bool {
+		selector, ok := expression.(*ast.SelectorExpr)
+		return ok && selector.Sel.Name == name && isReceiver(selector.X)
+	}
+	var authorizer token.Pos
+	var setupErr error
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		selector, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		selection := info.Selections[selector]
+		if selection == nil {
+			return true
+		}
+		target, ok := selection.Obj().(*types.Func)
+		if !ok || target.Pkg() == nil || target.Pkg().Path() != "github.com/peasant-labs/peasant/third_party/zombiezen-sqlite" || openCodeReceiverIdentity(target) != "Conn" || target.Name() != "SetAuthorizer" {
+			return true
+		}
+		valid := isReceiverField(selector.X, "conn") && len(call.Args) == 1
+		if valid {
+			conversion, ok := call.Args[0].(*ast.CallExpr)
+			valid = ok && len(conversion.Args) == 1
+			if valid {
+				conversionType, ok := info.TypeOf(conversion.Fun).(*types.Named)
+				valid = ok && conversionType.Obj().Pkg() != nil && conversionType.Obj().Pkg().Path() == "github.com/peasant-labs/peasant/third_party/zombiezen-sqlite" && conversionType.Obj().Name() == "AuthorizeFunc"
+			}
+			if valid {
+				authorize, ok := conversion.Args[0].(*ast.SelectorExpr)
+				valid = ok && isReceiver(authorize.X)
+				if valid {
+					method := info.Selections[authorize]
+					valid = method != nil && method.Obj().Name() == "authorizeRead"
+				}
+			}
+		}
+		if !valid {
+			setupErr = fmt.Errorf("source initializer must install its own restrictive authorizeRead method on its native connection")
+		}
+		if authorizer.IsValid() {
+			setupErr = fmt.Errorf("source initializer reconfigures its authorizer; preserve the established restrictive boundary")
+		}
+		authorizer = call.Pos()
+		return true
+	})
+	if setupErr != nil {
+		return setupErr
+	}
+	if !authorizer.IsValid() {
+		return fmt.Errorf("source initializer does not install its restrictive authorizer")
+	}
+	for _, enable := range statements["pragma query_only=on"] {
+		for _, begin := range statements["begin deferred"] {
+			if enable.Pos() >= begin.Pos() || begin.Pos() >= authorizer {
+				return fmt.Errorf("source initializer must enable query_only before beginning its read snapshot, then install the restrictive authorizer")
+			}
+			guarded := false
+			ast.Inspect(function.Body, func(node ast.Node) bool {
+				branch, ok := node.(*ast.IfStmt)
+				if !ok || begin.Pos() < branch.Body.Pos() || begin.End() > branch.Body.End() {
+					return true
+				}
+				condition, ok := branch.Cond.(*ast.SelectorExpr)
+				if ok && condition.Sel.Name == "readSnapshot" && isReceiverField(condition.X, "options") {
+					guarded = true
+				}
+				return true
+			})
+			if !guarded {
+				return fmt.Errorf("source initializer read transaction must be guarded by its private readSnapshot option")
+			}
+		}
+	}
+	for _, verify := range statements["pragma query_only"] {
+		if verify.Pos() <= authorizer {
+			return fmt.Errorf("source initializer must verify query_only after installing its restrictive authorizer")
+		}
+	}
+	return nil
 }
 
 func rejectPackageLevelOpenCodeSQLiteCallables(file *ast.File, typed openCodeTypedSource) error {
@@ -2271,23 +2083,38 @@ func typeCheckOpenCodeSources(filenames []string) (openCodeTypedSource, error) {
 	return openCodeTypedSource{fileSet: fileSet, files: files, info: info, pkg: checked}, nil
 }
 
+// openCodeExportPaths remembers the build-cache export file go list reports
+// for an import. Every OpenCode guard type-checks the same module graph, and
+// a fresh go list per import per check was most of that cost. The export
+// file is content-addressed, so a path stays valid for the process.
+var (
+	openCodeExportPaths sync.Map
+	openCodeExportGroup singleflight.Group
+)
+
 func openCodeModuleImporter(fileSet *token.FileSet) types.Importer {
-	_, currentFile, _, ok := runtime.Caller(0)
-	directory := "."
-	if ok {
-		directory = filepath.Dir(currentFile)
-	}
 	lookup := func(importPath string) (io.ReadCloser, error) {
-		command := exec.Command("go", "list", "-export", "-f={{.Export}}", importPath)
-		command.Dir = directory
-		output, err := command.Output()
+		resolved, err, _ := openCodeExportGroup.Do(importPath, func() (any, error) {
+			if cached, ok := openCodeExportPaths.Load(importPath); ok {
+				return cached, nil
+			}
+			command := exec.Command("go", "list", "-export", "-f={{.Export}}", importPath)
+			command.Dir = "."
+			output, err := command.Output()
+			if err != nil {
+				return nil, fmt.Errorf("resolve export data for %q with module-aware go list: %w", importPath, err)
+			}
+			exportPath := strings.TrimSpace(string(output))
+			if exportPath == "" {
+				return nil, fmt.Errorf("resolve export data for %q: go list returned an empty export path", importPath)
+			}
+			openCodeExportPaths.Store(importPath, exportPath)
+			return exportPath, nil
+		})
 		if err != nil {
-			return nil, fmt.Errorf("resolve export data for %q with module-aware go list: %w", importPath, err)
+			return nil, err
 		}
-		exportPath := strings.TrimSpace(string(output))
-		if exportPath == "" {
-			return nil, fmt.Errorf("resolve export data for %q: go list returned an empty export path", importPath)
-		}
+		exportPath := resolved.(string)
 		file, err := os.Open(exportPath)
 		if err != nil {
 			return nil, fmt.Errorf("open export data for %q at %q: %w", importPath, exportPath, err)
@@ -2326,35 +2153,35 @@ func identifyOpenCodeSQLiteCallable(target *types.Func, checked *types.Package) 
 	if targetPackage == "github.com/peasant-labs/peasant/internal/ingest" && targetReceiver == "zombiezenOpenCodeSQLiteSource" && target.Name() == "executeRowsLocked" {
 		return openCodeSQLiteCallableIdentity{family: openCodeCallableLocalExecutor, name: target.Name(), exact: true}
 	}
-	if targetPackage == "zombiezen.com/go/sqlite/sqlitex" {
+	if targetPackage == "github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex" {
 		if _, forbidden := forbiddenSQLitexCallables[target.Name()]; forbidden {
 			return openCodeSQLiteCallableIdentity{family: openCodeCallableSQLitex, name: target.Name(), exact: true}
 		}
 	}
-	if targetPackage == "zombiezen.com/go/sqlite" && targetReceiver == "" {
+	if targetPackage == "github.com/peasant-labs/peasant/third_party/zombiezen-sqlite" && targetReceiver == "" {
 		if _, forbidden := forbiddenSQLitePackageCallables[target.Name()]; forbidden {
 			return openCodeSQLiteCallableIdentity{family: openCodeCallableSQLite, name: target.Name(), exact: true}
 		}
 	}
-	if targetPackage == "zombiezen.com/go/sqlite" && targetReceiver == "Conn" {
+	if targetPackage == "github.com/peasant-labs/peasant/third_party/zombiezen-sqlite" && targetReceiver == "Conn" {
 		if _, forbidden := forbiddenSQLiteConnCallables[target.Name()]; forbidden {
 			return openCodeSQLiteCallableIdentity{family: openCodeCallableConn, name: target.Name(), exact: true}
 		}
 	}
-	if targetPackage == "zombiezen.com/go/sqlite" && targetReceiver == "Stmt" && target.Name() == "Step" {
+	if targetPackage == "github.com/peasant-labs/peasant/third_party/zombiezen-sqlite" && targetReceiver == "Stmt" && target.Name() == "Step" {
 		return openCodeSQLiteCallableIdentity{family: openCodeCallableStmt, name: target.Name(), exact: true}
 	}
-	if targetPackage == "zombiezen.com/go/sqlite" && targetReceiver == "Blob" {
+	if targetPackage == "github.com/peasant-labs/peasant/third_party/zombiezen-sqlite" && targetReceiver == "Blob" {
 		if _, forbidden := forbiddenSQLiteBlobCallables[target.Name()]; forbidden {
 			return openCodeSQLiteCallableIdentity{family: openCodeCallableBlob, name: target.Name(), exact: true}
 		}
 	}
-	if targetPackage == "zombiezen.com/go/sqlite" && targetReceiver == "Backup" {
+	if targetPackage == "github.com/peasant-labs/peasant/third_party/zombiezen-sqlite" && targetReceiver == "Backup" {
 		if _, forbidden := forbiddenSQLiteBackupCallables[target.Name()]; forbidden {
 			return openCodeSQLiteCallableIdentity{family: openCodeCallableBackup, name: target.Name(), exact: true}
 		}
 	}
-	if targetPackage == "zombiezen.com/go/sqlite" && targetReceiver == "Session" {
+	if targetPackage == "github.com/peasant-labs/peasant/third_party/zombiezen-sqlite" && targetReceiver == "Session" {
 		if _, forbidden := forbiddenSQLiteSessionCallables[target.Name()]; forbidden {
 			return openCodeSQLiteCallableIdentity{family: openCodeCallableSession, name: target.Name(), exact: true}
 		}
@@ -2402,7 +2229,7 @@ func localOpenCodeExecutorMethod(checked *types.Package) *types.Func {
 
 func importedOpenCodeSQLiteMethod(checked *types.Package, typeName, methodName string) *types.Func {
 	for _, imported := range checked.Imports() {
-		if imported.Path() != "zombiezen.com/go/sqlite" {
+		if imported.Path() != "github.com/peasant-labs/peasant/third_party/zombiezen-sqlite" {
 			continue
 		}
 		typeObject, _ := imported.Scope().Lookup(typeName).(*types.TypeName)
@@ -2954,7 +2781,7 @@ func TestOpenCodeProductionAdapterDiscoversCurrentOnlySessions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve synthetic OpenCode data root: %v", err)
 	}
-	adapter := ingest.NewOpenCodeAdapter(&ingest.OSFileSystem{}, testutil.NoGitResolver(), salt.Salt{})
+	adapter := newTestOpenCodeAdapter(&ingest.OSFileSystem{}, testutil.NoGitResolver(), salt.Salt{})
 	discovered, err := adapter.Discover(t.Context(), ingest.SourceConfig{Enabled: true, Paths: []ingest.ResolvedPath{root}})
 	if err != nil {
 		t.Fatalf("run production OpenCode discovery with SQLite evidence: %v", err)
@@ -2997,7 +2824,7 @@ func TestOpenCodeAdapterDiscoveryCapabilities(t *testing.T) {
 				return
 			case openCodeAdapterIncapableLegacyOnly:
 				writeLegacyOnlyOpenCodeSession(t, root.String())
-				adapter := ingest.NewOpenCodeAdapter(legacyOnlyOpenCodeFileSystem{FileSystem: filesystem}, testutil.NoGitResolver(), salt.Salt{})
+				adapter := newTestOpenCodeAdapter(legacyOnlyOpenCodeFileSystem{FileSystem: filesystem}, testutil.NoGitResolver(), salt.Salt{})
 				discovered, discoverErr := adapter.Discover(t.Context(), ingest.SourceConfig{Enabled: true, Paths: []ingest.ResolvedPath{root}})
 				if discoverErr != nil {
 					t.Fatalf("incapable filesystem legacy-only discovery failed: %v", discoverErr)

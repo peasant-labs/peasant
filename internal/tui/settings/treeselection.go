@@ -8,6 +8,7 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/onboarding"
 	"github.com/peasant-labs/peasant/internal/tui/kit"
 )
 
@@ -32,6 +33,11 @@ import (
 //     Checked sessions to Harnesses[h].Sessions instead
 //   - a session leaf Checked whose worktree is not wholly Checked -> the
 //     session id is added to Harnesses[h].Sessions
+//   - a branchless session group -> display-only: its label ("(no branch
+//     detected)") is never persisted as a branch rule, a branch toggle over it
+//     expands to explicit session scopes, and a saved policy that names either
+//     label is rewritten to the explicit session IDs (or exclusions) of the
+//     available sessions it covers
 //   - a Conflict node               -> DISPLAY ONLY: never persisted, and it
 //     fails Validate so Commit is blocked fail-closed
 //   - an Unchecked node             -> omitted everywhere
@@ -45,8 +51,8 @@ type TreeSelection struct {
 
 // MetaRemote and MetaBranch are the Meta keys a scanner attaches to remote and
 // worktree nodes; the round-trip reads them to recover the git remote and branch
-// identity for a selection. They are exported so a real scanner adapter (the
-// kickstart slice) writes the exact keys this round-trip reads back.
+// identity for a selection. They are exported so the real kickstart scanner
+// adapter writes the exact keys this round-trip reads back.
 const (
 	MetaRemote = "remote"
 	MetaBranch = "branch"
@@ -150,6 +156,35 @@ const (
 	metaBranch = MetaBranch
 )
 
+// branchlessPlaceholder is the scanner's display label for a session group
+// whose Git branch could not be resolved. It is a row label only: the canonical
+// matcher compares real branch names, so a discovered session with no branch
+// carries the empty string and this placeholder can never match. The scanner
+// writes the same literal; it is recognized here byte-for-byte and must never
+// reach a persisted branch rule or exclusion.
+const branchlessPlaceholder = "(no branch detected)"
+
+// legacyBranchlessPlaceholder is the label earlier versions rendered for the
+// same group. Saved configurations can still carry it literally, so recognition
+// accepts it exactly as the current label and sanitization rewrites it away.
+const legacyBranchlessPlaceholder = "(unknown branch)"
+
+// isBranchlessPlaceholder reports whether name is a display-only branchless
+// placeholder: the current label or the legacy label a saved file may carry.
+func isBranchlessPlaceholder(name string) bool {
+	return name == branchlessPlaceholder || name == legacyBranchlessPlaceholder
+}
+
+// semanticBranchName maps a scanner branch label to the branch identity the
+// matcher and every persisted rule use: the resolved branch name, or the empty
+// (unknown) branch when the row only carries the display placeholder.
+func semanticBranchName(name string) string {
+	if isBranchlessPlaceholder(name) {
+		return ""
+	}
+	return name
+}
+
 // gitRemoteOf returns the git remote URL a remote node carries, or "" when it
 // only has a folder-name identity.
 func gitRemoteOf(n *kit.TreeNode) string {
@@ -172,7 +207,7 @@ func projectNameOf(n *kit.TreeNode) string {
 }
 
 func clonePathOf(n *kit.TreeNode) ingest.ClonePath {
-	if n.Meta == nil {
+	if n == nil || n.Meta == nil {
 		return ""
 	}
 	return ingest.ClonePath(n.Meta[MetaClonePath])
@@ -213,21 +248,6 @@ func projectSelectionFor(remote *kit.TreeNode, branches []string) config.Project
 	return ps
 }
 
-// allRootsChecked reports whether every root node is cleanly Checked. It is used
-// only by the harness-first compatibility shape; project-first kickstart trees
-// always save an exact selected-mode list. An empty forest is not "all".
-func allRootsChecked(roots []*kit.TreeNode) bool {
-	if len(roots) == 0 {
-		return false
-	}
-	for _, r := range roots {
-		if r.State != kit.Checked {
-			return false
-		}
-	}
-	return true
-}
-
 // HasConflict reports whether any node in the forest is in the display-only
 // Conflict state. A Conflict never persists, and its presence blocks Commit.
 func HasConflict(roots []*kit.TreeNode) bool {
@@ -247,40 +267,6 @@ func HasConflict(roots []*kit.TreeNode) bool {
 	return found
 }
 
-// FromTreeNodes derives a TreeSelection from either forest shape, applying the
-// ratified round-trip rules. It dispatches on the shape detected by
-// [isProjectFirstForest]: a project-first (project->branch->session) forest —
-// the FTUE-faithful onboarding tree — is handled by [fromProjectFirstForest],
-// while a harness-first forest (the general settings fixtures) takes the
-// original harness->project->session derivation below. Conflict nodes are
-// omitted from the persisted shape (they never round-trip); use [HasConflict]
-// to block Commit when any are present.
-func FromTreeNodes(roots []*kit.TreeNode) TreeSelection {
-	if isProjectFirstForest(roots) {
-		return fromProjectFirstForest(roots)
-	}
-	if allRootsChecked(roots) {
-		return TreeSelection{Mode: config.SelectionModeAll}
-	}
-	ts := TreeSelection{
-		Mode:      config.SelectionModeSelected,
-		Harnesses: map[string]config.SelectionHarnessConfig{},
-	}
-	for _, provider := range roots {
-		if provider.State == kit.Unchecked || provider.State == kit.Conflict {
-			continue
-		}
-		hc := harnessSelectionFor(provider)
-		if len(hc.Projects) > 0 || len(hc.Sessions) > 0 {
-			ts.Harnesses[provider.ID] = hc
-		}
-	}
-	if len(ts.Harnesses) == 0 {
-		ts.Harnesses = nil
-	}
-	return ts
-}
-
 // harnessOf returns the harness a session leaf carries in its Meta, or "" when
 // it carries none.
 func harnessOf(n *kit.TreeNode) string {
@@ -288,6 +274,18 @@ func harnessOf(n *kit.TreeNode) string {
 		return ""
 	}
 	return n.Meta[MetaHarness]
+}
+
+// FromTreeNodes derives a TreeSelection from either forest shape by writing the
+// checked node ids through the neutral selection field. Conflict nodes are
+// omitted from the persisted shape; use [HasConflict] to block Commit when any
+// are present.
+func FromTreeNodes(roots []*kit.TreeNode) TreeSelection {
+	derived, err := deriveThroughChain(roots, false, onboarding.Residual{})
+	if err != nil {
+		return TreeSelection{Mode: config.SelectionModeSelected}
+	}
+	return derived
 }
 
 // isProjectFirstForest reports whether roots is the FTUE-faithful
@@ -348,178 +346,6 @@ func rootCarriesExactSessionPath(root *kit.TreeNode) bool {
 	})
 	return found && valid
 }
-
-// harnessesUnder returns the distinct harnesses of every session node in n's
-// subtree, in first-seen order. A session that nests child (subagent) sessions
-// is an interior node that still carries MetaHarness, so the walk collects the
-// harness from every node that carries one, not only leaves.
-func harnessesUnder(n *kit.TreeNode) []string {
-	seen := map[string]bool{}
-	var order []string
-	var walk func(m *kit.TreeNode)
-	walk = func(m *kit.TreeNode) {
-		if h := harnessOf(m); h != "" && !seen[h] {
-			seen[h] = true
-			order = append(order, h)
-		}
-		for _, c := range m.Children {
-			walk(c)
-		}
-	}
-	walk(n)
-	return order
-}
-
-type projectFirstHarnessBuild struct {
-	projects []config.ProjectSelection
-	sessions []string
-}
-
-// fromProjectFirstForest derives the harness-keyed TreeSelection from a
-// PROJECT -> BRANCH -> SESSION forest, recovering each session's harness from
-// its MetaHarness leaf key. Even when every current project is checked, this
-// shape persists Mode=selected with the exact current physical-clone list. A
-// project discovered on a later run therefore starts clear.
-func fromProjectFirstForest(roots []*kit.TreeNode) TreeSelection {
-	builds := map[string]*projectFirstHarnessBuild{}
-	order := []string{}
-	get := func(h string) *projectFirstHarnessBuild {
-		hb, ok := builds[h]
-		if !ok {
-			hb = &projectFirstHarnessBuild{}
-			builds[h] = hb
-			order = append(order, h)
-		}
-		return hb
-	}
-	for _, project := range availableProjectsFromForest(roots) {
-		if len(project.sessions) == 0 {
-			continue
-		}
-		build := get(project.harness.String())
-		allChecked := true
-		allCheckedExplicit := true
-		checkedCount := 0
-		explicitBranch := false
-		branchOrder := []string{}
-		branchSessions := map[string][]availableSession{}
-		for _, session := range project.sessions {
-			branch := session.candidate.Branch
-			if _, known := branchSessions[branch]; !known {
-				branchOrder = append(branchOrder, branch)
-			}
-			branchSessions[branch] = append(branchSessions[branch], session)
-			if session.node.State != kit.Checked {
-				allChecked = false
-				continue
-			}
-			checkedCount++
-			if metaOf(session.node, metaExplicitSessionSelection) != "true" {
-				allCheckedExplicit = false
-			}
-			if metaOf(session.node, metaExplicitBranchSelection) == "true" {
-				explicitBranch = true
-			}
-		}
-		if checkedCount == 0 {
-			continue
-		}
-		if allChecked && allCheckedExplicit {
-			for _, session := range project.sessions {
-				build.sessions = appendUniqueString(build.sessions, session.node.ID)
-			}
-			continue
-		}
-
-		var branches []string
-		if allChecked && !explicitBranch {
-			build.projects = appendEquivalentProjectSelection(build.projects, availableProjectSelection(project, nil))
-			continue
-		}
-		for _, branch := range branchOrder {
-			sessions := branchSessions[branch]
-			branchChecked := len(sessions) > 0
-			branchExplicitOnly := true
-			for _, session := range sessions {
-				if session.node.State != kit.Checked {
-					branchChecked = false
-					continue
-				}
-				if metaOf(session.node, metaExplicitSessionSelection) != "true" {
-					branchExplicitOnly = false
-				}
-			}
-			if branchChecked && !branchExplicitOnly {
-				branches = appendUniqueString(branches, branch)
-				continue
-			}
-			for _, session := range sessions {
-				if session.node.State == kit.Checked {
-					build.sessions = appendUniqueString(build.sessions, session.node.ID)
-				}
-			}
-		}
-		if len(branches) > 0 {
-			sort.Strings(branches)
-			build.projects = appendEquivalentProjectSelection(build.projects, availableProjectSelection(project, branches))
-		}
-	}
-	ts := TreeSelection{Mode: config.SelectionModeSelected, Harnesses: map[string]config.SelectionHarnessConfig{}}
-	for _, h := range order {
-		hb := builds[h]
-		if len(hb.projects) == 0 && len(hb.sessions) == 0 {
-			continue
-		}
-		ts.Harnesses[h] = config.SelectionHarnessConfig{Projects: hb.projects, Sessions: hb.sessions}
-	}
-	if len(ts.Harnesses) == 0 {
-		ts.Harnesses = nil
-	}
-	return ts
-}
-
-func availableProjectSelection(project availableProject, branches []string) config.ProjectSelection {
-	selection := config.ProjectSelection{GitRemote: project.gitRemote, Branches: cloneStrings(branches)}
-	if selection.GitRemote == "" {
-		selection.Name = project.projectName
-	}
-	if project.clonePath != "" {
-		selection.ClonePaths = []string{project.clonePath.String()}
-	}
-	return selection
-}
-
-func appendEquivalentProjectSelection(projects []config.ProjectSelection, incoming config.ProjectSelection) []config.ProjectSelection {
-	key := equivalentProjectSelectionKey(incoming)
-	for index := range projects {
-		if equivalentProjectSelectionKey(projects[index]) != key {
-			continue
-		}
-		if incoming.GitRemote != "" && (projects[index].GitRemote == "" || incoming.GitRemote < projects[index].GitRemote) {
-			projects[index].GitRemote = incoming.GitRemote
-		}
-		for _, clonePath := range incoming.ClonePaths {
-			projects[index].ClonePaths = appendUniqueString(projects[index].ClonePaths, clonePath)
-		}
-		sort.Strings(projects[index].ClonePaths)
-		return projects
-	}
-	return append(projects, cloneProjectSelection(incoming))
-}
-
-func equivalentProjectSelectionKey(project config.ProjectSelection) string {
-	policy := branchPolicyKey(project.Branches)
-	if remote := ingest.NormalizeRemoteForMatch(project.GitRemote); remote != "" {
-		return "remote:" + remote + "\x00" + policy
-	}
-	if len(project.ClonePaths) > 0 {
-		paths := append([]string(nil), project.ClonePaths...)
-		sort.Strings(paths)
-		return "clone:" + strings.Join(paths, "\x00") + "\x00" + policy
-	}
-	return "name:" + ingest.NormalizeProjectNameForMatch(project.Name) + "\x00" + policy
-}
-
 func containsString(ss []string, s string) bool {
 	for _, x := range ss {
 		if x == s {
@@ -527,58 +353,6 @@ func containsString(ss []string, s string) bool {
 		}
 	}
 	return false
-}
-
-// collectCheckedSubtreeIDs appends the ids of the Checked sessions in a session
-// subtree to out. Its harness is fixed by the enclosing provider root (not a
-// per-node meta), so unlike collectCheckedSessionIDs it collects raw ids. A
-// Checked session contributes its whole subtree; a Partial session descends to
-// its Checked descendants. A flat leaf reduces to "add a checked leaf's id".
-func collectCheckedSubtreeIDs(n *kit.TreeNode, out *[]string) {
-	switch n.State {
-	case kit.Checked:
-		var add func(m *kit.TreeNode)
-		add = func(m *kit.TreeNode) {
-			*out = append(*out, m.ID)
-			for _, c := range m.Children {
-				add(c)
-			}
-		}
-		add(n)
-	case kit.Partial:
-		for _, c := range n.Children {
-			collectCheckedSubtreeIDs(c, out)
-		}
-	}
-}
-
-// harnessSelectionFor walks one provider's remotes and produces its allowlist.
-func harnessSelectionFor(provider *kit.TreeNode) config.SelectionHarnessConfig {
-	var hc config.SelectionHarnessConfig
-	for _, remote := range provider.Children {
-		switch remote.State {
-		case kit.Unchecked, kit.Conflict:
-			continue
-		case kit.Checked:
-			hc.Projects = append(hc.Projects, projectSelectionFor(remote, nil))
-		case kit.Partial:
-			var branches []string
-			for _, worktree := range remote.Children {
-				switch worktree.State {
-				case kit.Checked:
-					branches = append(branches, branchOf(worktree))
-				case kit.Partial:
-					for _, session := range worktree.Children {
-						collectCheckedSubtreeIDs(session, &hc.Sessions)
-					}
-				}
-			}
-			if len(branches) > 0 {
-				hc.Projects = append(hc.Projects, projectSelectionFor(remote, branches))
-			}
-		}
-	}
-	return hc
 }
 
 // ToSelectionConfig converts a TreeSelection into the config.SelectionConfig
@@ -618,23 +392,10 @@ func (ts TreeSelection) Validate() error {
 }
 
 // UnmatchedBaseline is the part of a saved selected-mode configuration that the
-// current tree cannot offer for editing. MergeSelection carries it forward so a
-// missing clone, branch, or explicit session is not deleted as a side effect of
-// saving another visible edit.
-type UnmatchedBaseline struct {
-	Harnesses map[string]config.SelectionHarnessConfig
-	// branches are unavailable branch names under an otherwise available
-	// project. They are merged only when that available project remains selected;
-	// clearing the project must not recreate it merely to preserve a child the
-	// user could not see.
-	branches []unmatchedBranchSelection
-}
-
-type unmatchedBranchSelection struct {
-	harness  string
-	project  config.ProjectSelection
-	branches []string
-}
+// current tree cannot offer for editing. It is the neutral residual: harness
+// choices the scan cannot show, plus branch names merged only while a matching
+// project remains selected.
+type UnmatchedBaseline = onboarding.Residual
 
 type availableSession struct {
 	node      *kit.TreeNode
@@ -652,17 +413,6 @@ type availableProject struct {
 	nameMultiplicity   ingest.DiscoveryIdentityMultiplicity
 	branches           map[string]struct{}
 	sessions           []availableSession
-}
-
-func (p availableProject) candidate() ingest.DiscoveryCandidate {
-	return ingest.DiscoveryCandidate{
-		Harness:            p.harness,
-		GitRemote:          p.gitRemote,
-		ProjectName:        p.projectName,
-		ClonePath:          p.clonePath,
-		RemoteMultiplicity: p.remoteMultiplicity,
-		NameMultiplicity:   p.nameMultiplicity,
-	}
 }
 
 // ApplyExistingSelection remains the compatibility entry point for callers that
@@ -691,83 +441,18 @@ func applyExistingProjectFirstSelection(roots []*kit.TreeNode, sel config.Select
 }
 
 // PrepopulateSelection applies one selected-mode configuration to a freshly
-// loaded forest through the canonical candidate matcher and returns the saved
-// choices that are unavailable in that forest. Mode all is deliberately not
-// compiled as selected; conversion of that legacy policy must produce an exact
+// loaded forest through the neutral restore and returns the saved choices that
+// are unavailable in that forest. Mode all is deliberately not compiled as
+// selected; conversion of that legacy policy must produce an exact
 // selected-mode configuration before it reaches this function.
 func PrepopulateSelection(roots []*kit.TreeNode, sel config.SelectionConfig) UnmatchedBaseline {
-	if sel.Mode != config.SelectionModeSelected {
+	restored, residual, err := onboarding.RestoreSelection(selectionForest(roots), sel)
+	if err != nil {
 		return UnmatchedBaseline{}
 	}
-
-	projects := availableProjectsFromForest(roots)
-	markExplicitBranchSelections(sel, projects)
-	markExplicitSessionSelections(sel, projects)
-	matcher := config.CompileSelectionMatcher(sel)
-	for projectIndex := range projects {
-		project := &projects[projectIndex]
-		for sessionIndex := range project.sessions {
-			session := &project.sessions[sessionIndex]
-			switch matcher.MatchDiscoveryCandidate(session.candidate, sel.AutoIngestNewBranches) {
-			case ingest.BranchMatchYes:
-				session.node.State = kit.Checked
-			case ingest.BranchMatchWithheldConflict:
-				session.node.State = kit.Conflict
-			default:
-				session.node.State = kit.Unchecked
-			}
-		}
-	}
-	for _, root := range roots {
-		rollup(root)
-	}
-	return unmatchedSelection(sel, projects)
+	applySelectionForest(roots, restored)
+	return residual
 }
-
-// markExplicitSessionSelections records which available sessions rely only on
-// their explicit saved IDs. A duplicate explicit ID that is also admitted by a
-// project rule does not need session provenance because removing it would not
-// narrow the saved selection.
-func markExplicitSessionSelections(sel config.SelectionConfig, projects []availableProject) {
-	explicit := map[string]map[string]struct{}{}
-	projectHarnesses := map[string]config.SelectionHarnessConfig{}
-	for harness, configured := range sel.Harnesses {
-		if len(configured.Sessions) > 0 {
-			explicit[harness] = map[string]struct{}{}
-			for _, sessionID := range configured.Sessions {
-				explicit[harness][sessionID] = struct{}{}
-			}
-		}
-		if len(configured.Projects) > 0 {
-			projectHarnesses[harness] = config.SelectionHarnessConfig{Projects: configured.Projects}
-		}
-	}
-	projectMatcher := config.CompileSelectionMatcher(config.SelectionConfig{
-		Mode:                  config.SelectionModeSelected,
-		AutoIngestNewBranches: sel.AutoIngestNewBranches,
-		Harnesses:             projectHarnesses,
-	})
-	for projectIndex := range projects {
-		project := &projects[projectIndex]
-		for sessionIndex := range project.sessions {
-			session := &project.sessions[sessionIndex]
-			if session.node.Meta != nil {
-				delete(session.node.Meta, metaExplicitSessionSelection)
-			}
-			if _, selected := explicit[session.candidate.Harness.String()][session.node.ID]; !selected {
-				continue
-			}
-			if projectMatcher.MatchDiscoveryCandidate(session.candidate, sel.AutoIngestNewBranches) == ingest.BranchMatchYes {
-				continue
-			}
-			if session.node.Meta == nil {
-				session.node.Meta = map[string]string{}
-			}
-			session.node.Meta[metaExplicitSessionSelection] = "true"
-		}
-	}
-}
-
 func setExplicitSessionIntent(scope *kit.TreeNode, explicit bool) {
 	if scope == nil {
 		return
@@ -787,35 +472,56 @@ func setExplicitSessionIntent(scope *kit.TreeNode, explicit bool) {
 	}
 }
 
-// markExplicitBranchSelections preserves the distinction between a configured
-// branch list and an unrestricted whole-project rule. Without the marker, a
-// project whose complete current branch set happens to be selected rolls up to
-// Checked and a no-edit save widens its Branches list to nil.
-func markExplicitBranchSelections(sel config.SelectionConfig, projects []availableProject) {
-	for _, project := range projects {
-		walkNodes(project.node, func(node *kit.TreeNode) {
-			if node.Meta != nil {
-				delete(node.Meta, metaExplicitBranchSelection)
-			}
-		})
-	}
-	for harness, configured := range sel.Harnesses {
-		for _, configuredProject := range configured.Projects {
-			if len(configuredProject.Branches) == 0 {
-				continue
-			}
-			for _, project := range matchingAvailableProjects(harness, configuredProject, projects) {
-				for _, session := range project.sessions {
-					if session.node.Meta == nil {
-						session.node.Meta = map[string]string{}
-					}
-					session.node.Meta[metaExplicitBranchSelection] = "true"
-				}
-			}
-		}
-	}
+// sanitizePlaceholderSelection rewrites a saved selection's display-only
+// unknown-branch placeholder policies into the explicit session rules they
+// stand for, so the fixed editor can restore, edit, and re-save the selection
+// without persisting the placeholder.
+//
+// A placeholder branch list describes exactly the available sessions whose
+// branch is unresolved under the entry's matching project: an allow policy
+// keeps those sessions selected as explicit session IDs, and a deny policy
+// keeps them denied as explicit session exclusions whenever the harness
+// admits them. The placeholder is removed from every branch list. A project
+// entry whose branch list becomes empty is dropped, never left branchless:
+// keeping it would silently widen a placeholder-only policy to every named
+// branch of the project. When no available session resolves a placeholder,
+// the entry is dropped rather than carried as an unmatched residual, because
+// a residual merge would reintroduce the placeholder on save.
+//
+// A harness's fate follows its ORIGINAL positive restrictions. A harness that
+// entered sanitization with a positive project or explicit session must never
+// leave with none: the matcher reads a positive-rule-free harness as "every
+// session of this harness", so retaining a denials-only entry would widen it.
+// A harness that was already unrestricted keeps that unrestricted status and
+// the exact denials the rewrite resolved.
+// sanitizePlaceholderSelection resolves a saved selection's display-only
+// branch placeholders against the loaded forest through the neutral rule.
+func sanitizePlaceholderSelection(roots []*kit.TreeNode, sel config.SelectionConfig) (config.SelectionConfig, bool) {
+	return onboarding.SanitizeSelectionPlaceholders(selectionForest(roots), sel)
 }
 
+// sanitizeTreeSelectionPlaceholders is the TreeSelection-facing form of
+// [sanitizePlaceholderSelection]: it resolves any placeholder against the whole
+// loaded forest and reports whether the working value changed.
+func sanitizeTreeSelectionPlaceholders(sel TreeSelection, roots []*kit.TreeNode) (TreeSelection, bool) {
+	if len(sel.Harnesses) == 0 {
+		return sel, false
+	}
+	sanitized, changed := sanitizePlaceholderSelection(roots, config.SelectionConfig{Mode: sel.Mode, Harnesses: sel.Harnesses})
+	if !changed {
+		return sel, false
+	}
+	return TreeSelection{Mode: sanitized.Mode, Harnesses: sanitized.Harnesses}, true
+}
+
+func containsBranchlessPlaceholder(branches []string) bool {
+	for _, branch := range branches {
+		if isBranchlessPlaceholder(branch) {
+			return true
+		}
+	}
+	return false
+}
 func availableProjectsFromForest(roots []*kit.TreeNode) []availableProject {
 	var projects []availableProject
 	if isProjectFirstForest(roots) {
@@ -823,7 +529,14 @@ func availableProjectsFromForest(roots []*kit.TreeNode) []availableProject {
 			byPath := map[string]*availableProject{}
 			var order []string
 			for _, branchNode := range projectNode.Children {
-				branch := branchOf(branchNode)
+				if harnessOf(branchNode) != "" {
+					// A flattened project's child IS a session row: it carries no
+					// branch level, so its semantic branch is the empty
+					// (unresolved) branch.
+					appendAvailableSessionsByPath(&byPath, &order, projectNode, nil, branchNode, "", "")
+					continue
+				}
+				branch := semanticBranchName(branchOf(branchNode))
 				for _, sessionNode := range branchNode.Children {
 					appendAvailableSessionsByPath(&byPath, &order, projectNode, branchNode, sessionNode, branch, "")
 				}
@@ -848,7 +561,7 @@ func availableProjectsFromForest(roots []*kit.TreeNode) []availableProject {
 					branches:           map[string]struct{}{},
 				}
 				for _, branchNode := range projectNode.Children {
-					branch := branchOf(branchNode)
+					branch := semanticBranchName(branchOf(branchNode))
 					project.branches[branch] = struct{}{}
 					for _, sessionNode := range branchNode.Children {
 						appendAvailableSessions(&project, sessionNode, branch)
@@ -1029,191 +742,14 @@ func availableMultiplicity(cohorts map[availableMultiplicityKey]map[string]struc
 	return ingest.DiscoveryIdentityAmbiguous
 }
 
-func unmatchedSelection(sel config.SelectionConfig, projects []availableProject) UnmatchedBaseline {
-	unmatched := UnmatchedBaseline{Harnesses: map[string]config.SelectionHarnessConfig{}}
-	availableSessions := map[string]map[string]struct{}{}
-	for _, project := range projects {
-		for _, session := range project.sessions {
-			harness := session.candidate.Harness.String()
-			if availableSessions[harness] == nil {
-				availableSessions[harness] = map[string]struct{}{}
-			}
-			availableSessions[harness][session.node.ID] = struct{}{}
-		}
-	}
-
-	for harness, configured := range sel.Harnesses {
-		residual := config.SelectionHarnessConfig{Exclusions: cloneSelectionExclusions(configured.Exclusions)}
-		for _, sessionID := range configured.Sessions {
-			if _, available := availableSessions[harness][sessionID]; !available {
-				residual.Sessions = appendUniqueString(residual.Sessions, sessionID)
-			}
-		}
-		for _, configuredProject := range configured.Projects {
-			matching := matchingAvailableProjects(harness, configuredProject, projects)
-			if len(matching) == 0 {
-				residual.Projects = append(residual.Projects, cloneProjectSelection(configuredProject))
-				continue
-			}
-
-			hasMissingPaths := false
-			if len(configuredProject.ClonePaths) > 0 {
-				matchedPaths := map[string]struct{}{}
-				for _, project := range matching {
-					if project.clonePath != "" {
-						matchedPaths[project.clonePath.String()] = struct{}{}
-					}
-				}
-				missingPaths := make([]string, 0, len(configuredProject.ClonePaths))
-				for _, clonePath := range configuredProject.ClonePaths {
-					if _, available := matchedPaths[clonePath]; !available {
-						missingPaths = appendUniqueString(missingPaths, clonePath)
-					}
-				}
-				if len(missingPaths) > 0 {
-					hasMissingPaths = true
-					missing := cloneProjectSelection(configuredProject)
-					missing.ClonePaths = missingPaths
-					residual.Projects = append(residual.Projects, missing)
-				}
-			}
-
-			if len(configuredProject.Branches) > 0 {
-				var missingBranches []string
-				for _, branch := range configuredProject.Branches {
-					available := false
-					for _, project := range matching {
-						if _, ok := project.branches[branch]; ok {
-							available = true
-							break
-						}
-					}
-					if !available {
-						missingBranches = appendUniqueString(missingBranches, branch)
-					}
-				}
-				if len(missingBranches) > 0 {
-					// A missing clone-path residual already carries the complete
-					// configured branch policy. Otherwise preserve missing branches
-					// conditionally: only while an available matching project remains
-					// selected in the current tree.
-					if !hasMissingPaths {
-						target := cloneProjectSelection(configuredProject)
-						target.Branches = nil
-						if len(configuredProject.ClonePaths) > 0 {
-							target.ClonePaths = nil
-							for _, project := range matching {
-								if project.clonePath != "" {
-									target.ClonePaths = appendUniqueString(target.ClonePaths, project.clonePath.String())
-								}
-							}
-						}
-						unmatched.branches = append(unmatched.branches, unmatchedBranchSelection{
-							harness:  harness,
-							project:  target,
-							branches: missingBranches,
-						})
-					}
-				}
-			}
-		}
-		if harnessSelectionPresent(residual) {
-			unmatched.Harnesses[harness] = residual
-		}
-	}
-	if len(unmatched.Harnesses) == 0 {
-		unmatched.Harnesses = nil
-	}
-	return unmatched
-}
-
-func matchingAvailableProjects(harness string, configured config.ProjectSelection, projects []availableProject) []availableProject {
-	selection := config.SelectionConfig{
-		Mode: config.SelectionModeSelected,
-		Harnesses: map[string]config.SelectionHarnessConfig{
-			harness: {Projects: []config.ProjectSelection{configured}},
-		},
-	}
-	matcher := config.CompileSelectionMatcher(selection)
-	var matching []availableProject
-	for _, project := range projects {
-		if string(project.harness) == harness && matcher.MatchesCandidate(project.candidate()) {
-			matching = append(matching, project)
-		}
-	}
-	return matching
-}
-
 // MergeSelection combines the currently visible tree derivation with the
 // unavailable part of the saved baseline. Available choices come only from the
 // tree, so clearing one removes it. Unavailable choices come only from the
 // baseline, so a refresh or unrelated edit cannot remove them.
 func MergeSelection(current TreeSelection, unmatched UnmatchedBaseline) TreeSelection {
-	if current.Mode != config.SelectionModeSelected || (len(unmatched.Harnesses) == 0 && len(unmatched.branches) == 0) {
-		return current
-	}
-	merged := TreeSelection{Mode: current.Mode, Harnesses: cloneHarnessMap(current.Harnesses)}
-	if merged.Harnesses == nil {
-		merged.Harnesses = map[string]config.SelectionHarnessConfig{}
-	}
-	for _, missing := range unmatched.branches {
-		result, ok := merged.Harnesses[missing.harness]
-		if !ok {
-			continue
-		}
-		for index := range result.Projects {
-			project := &result.Projects[index]
-			if !sameAvailableProject(*project, missing.project) {
-				continue
-			}
-			// nil branches already means every branch, including an unavailable
-			// saved one. An explicit list needs the unavailable names restored.
-			if len(project.Branches) > 0 {
-				for _, branch := range missing.branches {
-					project.Branches = appendUniqueString(project.Branches, branch)
-				}
-				sort.Strings(project.Branches)
-			}
-		}
-		merged.Harnesses[missing.harness] = result
-	}
-	for harness, residual := range unmatched.Harnesses {
-		result := merged.Harnesses[harness]
-		for _, sessionID := range residual.Sessions {
-			result.Sessions = appendUniqueString(result.Sessions, sessionID)
-		}
-		for _, project := range residual.Projects {
-			result.Projects = mergeProjectSelection(result.Projects, project)
-		}
-		result.Exclusions = mergeSelectionExclusions(result.Exclusions, residual.Exclusions)
-		if harnessSelectionPresent(result) {
-			merged.Harnesses[harness] = result
-		}
-	}
-	if len(merged.Harnesses) == 0 {
-		merged.Harnesses = nil
-	}
-	return merged
+	merged := onboarding.MergeResidual(current.ToSelectionConfig(false), unmatched)
+	return TreeSelection{Mode: merged.Mode, Harnesses: merged.Harnesses}
 }
-
-func sameAvailableProject(current, target config.ProjectSelection) bool {
-	if len(target.ClonePaths) > 0 {
-		for _, clonePath := range target.ClonePaths {
-			if containsString(current.ClonePaths, clonePath) {
-				return true
-			}
-		}
-		return false
-	}
-	if remote := ingest.NormalizeRemoteForMatch(target.GitRemote); remote != "" {
-		return ingest.NormalizeRemoteForMatch(current.GitRemote) == remote
-	}
-	if name := ingest.NormalizeProjectNameForMatch(target.Name); name != "" {
-		return ingest.NormalizeProjectNameForMatch(current.Name) == name
-	}
-	return false
-}
-
 func cloneHarnessMap(source map[string]config.SelectionHarnessConfig) map[string]config.SelectionHarnessConfig {
 	if source == nil {
 		return nil
@@ -1269,99 +805,11 @@ func cloneSelectionExclusions(exclusions config.SelectionExclusions) config.Sele
 	}
 	return result
 }
-
-func mergeSelectionExclusions(current, residual config.SelectionExclusions) config.SelectionExclusions {
-	if len(current.Branches) == 0 && len(current.Sessions) == 0 {
-		return cloneSelectionExclusions(residual)
-	}
-	result := cloneSelectionExclusions(current)
-	for _, sessionID := range residual.Sessions {
-		result.Sessions = appendUniqueString(result.Sessions, sessionID)
-	}
-	for _, incoming := range residual.Branches {
-		found := false
-		for index := range result.Branches {
-			if result.Branches[index].ClonePath != incoming.ClonePath {
-				continue
-			}
-			for _, branch := range incoming.Branches {
-				result.Branches[index].Branches = appendUniqueString(result.Branches[index].Branches, branch)
-			}
-			found = true
-			break
-		}
-		if !found {
-			result.Branches = append(result.Branches, config.BranchExclusion{
-				ClonePath: incoming.ClonePath,
-				Branches:  cloneStrings(incoming.Branches),
-			})
-		}
-	}
-	return result
-}
-
-func harnessSelectionPresent(configured config.SelectionHarnessConfig) bool {
-	return len(configured.Projects) > 0 || len(configured.Sessions) > 0 ||
-		len(configured.Exclusions.Branches) > 0 || len(configured.Exclusions.Sessions) > 0
-}
-
 func appendUniqueString(values []string, value string) []string {
 	if !containsString(values, value) {
 		return append(values, value)
 	}
 	return values
-}
-
-func mergeProjectSelection(projects []config.ProjectSelection, incoming config.ProjectSelection) []config.ProjectSelection {
-	key := mergeProjectKey(incoming)
-	for index := range projects {
-		if mergeProjectKey(projects[index]) != key {
-			continue
-		}
-		existing := &projects[index]
-		if existing.GitRemote == "" {
-			existing.GitRemote = incoming.GitRemote
-		}
-		if existing.Name == "" {
-			existing.Name = incoming.Name
-		}
-		for _, clonePath := range incoming.ClonePaths {
-			existing.ClonePaths = appendUniqueString(existing.ClonePaths, clonePath)
-		}
-		existing.Branches = mergeBranches(existing.Branches, incoming.Branches)
-		return projects
-	}
-	return append(projects, cloneProjectSelection(incoming))
-}
-
-func mergeProjectKey(project config.ProjectSelection) string {
-	pathBound := len(project.ClonePaths) > 0
-	if remote := ingest.NormalizeRemoteForMatch(project.GitRemote); remote != "" {
-		return fmt.Sprintf("remote:%s|path:%t", remote, pathBound)
-	}
-	// A path-bound non-Git entry is identified by its exact physical path set.
-	// Name fallback is reserved for legacy entries that have no path evidence.
-	if pathBound {
-		paths := append([]string(nil), project.ClonePaths...)
-		sort.Strings(paths)
-		return fmt.Sprintf("clone:%v", paths)
-	}
-	if name := ingest.NormalizeProjectNameForMatch(project.Name); name != "" {
-		return "name:" + name
-	}
-	return "unidentified"
-}
-
-func mergeBranches(existing, incoming []string) []string {
-	if len(existing) == 0 || len(incoming) == 0 {
-		return nil
-	}
-	result := append([]string(nil), existing...)
-	for _, branch := range incoming {
-		result = appendUniqueString(result, branch)
-	}
-	sort.Strings(result)
-	return result
 }
 
 // reconcileTouchedSelection applies only the exact semantic scopes whose live
@@ -1494,6 +942,11 @@ func reconcileSelectionScope(next *TreeSelection, scope selectionScope, autoInge
 	if metaOf(scope.root, MetaProjectIdentity) != scope.projectIdentity {
 		return fmt.Errorf("exact scope %q no longer matches its full-forest repository node", scope.projectIdentity)
 	}
+	if isBranchlessPlaceholder(scope.branch) {
+		return fmt.Errorf(
+			"exact scope for project %q names the branchless display placeholder, which has no matchable branch identity and can never be persisted as a branch rule or exclusion; apply the branchless row as explicit session scopes instead",
+			scope.projectIdentity)
+	}
 	if next.Harnesses == nil {
 		next.Harnesses = map[string]config.SelectionHarnessConfig{}
 	}
@@ -1507,12 +960,30 @@ func reconcileSelectionScope(next *TreeSelection, scope selectionScope, autoInge
 	switch scope.kind {
 	case selectionScopeProject:
 		if scope.selected {
-			replacement := projectReplacement(configured.Projects, scope, nil, true)
-			configured.Projects = spliceExactProjectPath(configured.Projects, scope.clonePath.String(), &replacement)
+			// A harness that entered unrestricted (no positive projects or
+			// explicit sessions) must stay unrestricted: installing a positive
+			// project rule for the touched project would narrow every sibling
+			// project out of the selection. Only a restricted harness gains a
+			// positive project rule; an unrestricted one just clears the touched
+			// candidates' denials and keeps its other exclusions.
+			var checkout onboarding.CheckoutRule
+			if !wasUnrestricted {
+				// Ticking the project row chooses every session of this checkout.
+				// The rule that saves them is the setup page's: the same
+				// derivation over the same chosen sessions.
+				checkout = chosenCheckoutRule(candidates)
+				replacement := projectReplacement(configured.Projects, scope, nil, true)
+				saved, _ := exactProjectTemplate(configured.Projects, scope.clonePath.String())
+				replacement.Branches = checkoutBranches(saved.Branches, checkout, candidates)
+				configured.Projects = spliceExactProjectPath(configured.Projects, scope.clonePath.String(), &replacement)
+			}
 			for _, candidate := range candidates {
 				configured.Sessions = removeString(configured.Sessions, string(candidate.SessionID))
 				configured.Exclusions.Sessions = removeString(configured.Exclusions.Sessions, string(candidate.SessionID))
 				configured.Exclusions.Branches = removeBranchExclusion(configured.Exclusions.Branches, scope.clonePath.String(), candidate.Branch)
+			}
+			for _, sessionID := range checkout.Sessions {
+				configured.Sessions = appendUniqueString(configured.Sessions, sessionID)
 			}
 		} else {
 			configured.Projects = spliceExactProjectPath(configured.Projects, scope.clonePath.String(), nil)
@@ -1520,9 +991,17 @@ func reconcileSelectionScope(next *TreeSelection, scope selectionScope, autoInge
 				configured.Sessions = removeString(configured.Sessions, string(candidate.SessionID))
 			}
 			for _, candidate := range candidates {
-				if positiveSelectionAdmits(*next, scope.harness, configured, candidate, autoIngestNewBranches, wasUnrestricted) {
-					configured.Exclusions.Branches = addBranchExclusion(configured.Exclusions.Branches, scope.clonePath.String(), candidate.Branch)
+				if !positiveSelectionAdmits(*next, scope.harness, configured, candidate, autoIngestNewBranches, wasUnrestricted) {
+					continue
 				}
+				// The matcher ignores an empty-branch exclusion, so a candidate
+				// without a resolved branch must be denied by its exact session
+				// ID; only a real branch name can carry a branch exclusion.
+				if branch := semanticBranchName(candidate.Branch); branch != "" {
+					configured.Exclusions.Branches = addBranchExclusion(configured.Exclusions.Branches, scope.clonePath.String(), branch)
+					continue
+				}
+				configured.Exclusions.Sessions = appendUniqueString(configured.Exclusions.Sessions, string(candidate.SessionID))
 			}
 		}
 	case selectionScopeBranch:
@@ -1530,9 +1009,41 @@ func reconcileSelectionScope(next *TreeSelection, scope selectionScope, autoInge
 			return fmt.Errorf("branch scope for project %q has an empty branch", scope.projectIdentity)
 		}
 		if scope.selected {
-			replacement := projectReplacement(configured.Projects, scope, []string{scope.branch}, false)
-			configured.Projects = spliceExactProjectPath(configured.Projects, scope.clonePath.String(), &replacement)
 			configured.Exclusions.Branches = removeBranchExclusion(configured.Exclusions.Branches, scope.clonePath.String(), scope.branch)
+			// A harness that entered unrestricted (no positive projects or
+			// explicit sessions) must stay unrestricted: installing a positive
+			// project rule for the touched branch would narrow every sibling
+			// project and branch out of the selection. Only a restricted harness
+			// replaces its project rule; an unrestricted one just clears the
+			// touched candidates' denials and keeps its other exclusions.
+			if !wasUnrestricted {
+				_, branchlessTemplate := exactProjectTemplate(configured.Projects, scope.clonePath.String())
+				replacement := projectReplacement(configured.Projects, scope, []string{scope.branch}, false)
+				if branchlessTemplate && len(replacement.Branches) == 0 {
+					// A manual branch toggle states branch-level intent. The
+					// branchless template admits every branch, so replacing it with
+					// an explicit list must reproduce the current selection: every
+					// named branch it still admits, plus the branchless group's
+					// admitted sessions as explicit IDs. A later full derivation
+					// then keeps the branch-level representation because the
+					// re-marked provenance marks the sessions.
+					branches, sessions, err := branchlessTemplatePositives(configured, scope)
+					if err != nil {
+						return err
+					}
+					replacement.Branches = branches
+					for _, sessionID := range sessions {
+						configured.Sessions = appendUniqueString(configured.Sessions, sessionID)
+					}
+				}
+				if len(replacement.Branches) > 1 {
+					// The persisted branch list is canonical (sorted), matching the
+					// full-derivation round-trip, so a later no-op save cannot
+					// reorder it.
+					sort.Strings(replacement.Branches)
+				}
+				configured.Projects = spliceExactProjectPath(configured.Projects, scope.clonePath.String(), &replacement)
+			}
 			for _, candidate := range candidates {
 				configured.Sessions = removeString(configured.Sessions, string(candidate.SessionID))
 				configured.Exclusions.Sessions = removeString(configured.Exclusions.Sessions, string(candidate.SessionID))
@@ -1649,6 +1160,44 @@ func candidatesForSelectionScope(scope selectionScope) ([]ingest.DiscoveryCandid
 	return candidates, nil
 }
 
+// chosenCheckoutRule is the rule that saves a checkout whose every session is
+// chosen. It is onboarding.DeriveCheckout, the derivation the setup page and the
+// terminal's select-all use, so the same sessions chosen give the same rule
+// whichever row was ticked.
+func chosenCheckoutRule(candidates []ingest.DiscoveryCandidate) onboarding.CheckoutRule {
+	sessions := make([]onboarding.CheckoutSession, len(candidates))
+	for index, candidate := range candidates {
+		sessions[index] = onboarding.CheckoutSession{
+			ID:     string(candidate.SessionID),
+			Branch: semanticBranchName(candidate.Branch),
+			Chosen: true,
+		}
+	}
+	return onboarding.DeriveCheckout(sessions)
+}
+
+// checkoutBranches is the branch list a checkout's rule carries once its project
+// row is ticked: the branches the derivation names, plus any branch the saved
+// rule lists that the scan cannot show, which a tick does not remove. A rule that
+// is whole for the checkout has no list.
+func checkoutBranches(saved []string, checkout onboarding.CheckoutRule, candidates []ingest.DiscoveryCandidate) []string {
+	if checkout.Whole || len(checkout.Branches) == 0 {
+		return nil
+	}
+	shown := map[string]bool{}
+	for _, candidate := range candidates {
+		shown[semanticBranchName(candidate.Branch)] = true
+	}
+	branches := append([]string(nil), checkout.Branches...)
+	for _, branch := range saved {
+		if !shown[branch] {
+			branches = appendUniqueString(branches, branch)
+		}
+	}
+	sort.Strings(branches)
+	return branches
+}
+
 func projectReplacement(projects []config.ProjectSelection, scope selectionScope, branches []string, unrestricted bool) config.ProjectSelection {
 	replacement, found := exactProjectTemplate(projects, scope.clonePath.String())
 	if !found {
@@ -1675,6 +1224,67 @@ func exactProjectTemplate(projects []config.ProjectSelection, clonePath string) 
 		}
 	}
 	return config.ProjectSelection{}, false
+}
+
+// branchlessTemplatePositives builds the branch-level positive policy that
+// reproduces the selection a branchless (all-branches) rule plus its exact
+// denials gives the scope's exact project when a manual branch toggle replaces
+// it: every named branch of that harness and clone path the rule still admits,
+// plus the admitted branchless sessions of that same project as explicit IDs.
+// The inputs come from the canonical exact-candidate boundary restricted to the
+// scope's harness and clone path, so a sibling worktree or another harness
+// under the same repository root is never imported.
+func branchlessTemplatePositives(configured config.SelectionHarnessConfig, scope selectionScope) ([]string, []string, error) {
+	candidates, err := candidatesForSelectionScope(selectionScope{
+		kind:            selectionScopeProject,
+		root:            scope.root,
+		projectIdentity: scope.projectIdentity,
+		harness:         scope.harness,
+		clonePath:       scope.clonePath,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	deniedBranches := map[string]bool{}
+	for _, exclusion := range configured.Exclusions.Branches {
+		if exclusion.ClonePath != scope.clonePath.String() {
+			continue
+		}
+		for _, branch := range exclusion.Branches {
+			deniedBranches[branch] = true
+		}
+	}
+	deniedSessions := map[string]bool{}
+	for _, sessionID := range configured.Exclusions.Sessions {
+		deniedSessions[sessionID] = true
+	}
+	admittedBranches := map[string]bool{}
+	var sessions []string
+	for _, candidate := range candidates {
+		sessionID := string(candidate.SessionID)
+		if deniedSessions[sessionID] {
+			continue
+		}
+		if branch := semanticBranchName(candidate.Branch); branch != "" {
+			if !deniedBranches[branch] {
+				admittedBranches[branch] = true
+			}
+			continue
+		}
+		// The branchless group: its rule-level admission must survive as an
+		// explicit session ID once the branchless rule is replaced.
+		sessions = appendUniqueString(sessions, sessionID)
+	}
+	// The toggled branch is admitted by this action: its own exclusions are
+	// cleared by the caller, so it belongs in the list even when every session
+	// it holds was previously denied individually.
+	admittedBranches[scope.branch] = true
+	branches := make([]string, 0, len(admittedBranches))
+	for branch := range admittedBranches {
+		branches = append(branches, branch)
+	}
+	sort.Strings(branches)
+	return branches, sessions, nil
 }
 
 func spliceExactProjectPath(projects []config.ProjectSelection, clonePath string, replacement *config.ProjectSelection) []config.ProjectSelection {

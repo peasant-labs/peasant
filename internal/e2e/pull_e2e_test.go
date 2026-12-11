@@ -1,7 +1,7 @@
 //go:build e2e
 
 // End-to-end pull round-trip + pollution gate. It REUSES the skip-gate harness's
-// provisioning machinery (podman Postgres + MinIO + the real village ./cmd/server
+// provisioning machinery (podman Postgres + RustFS + the real village ./cmd/server
 // + the real peasant CLI in throwaway XDG sandboxes) and adds a SECOND village
 // user (village_users.go) to drive the full pull surface end-to-end.
 //
@@ -53,9 +53,9 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/pull"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 // foreignAnnotationType / foreignAnnotationValue is the manual annotation user2
@@ -91,13 +91,13 @@ func TestPullRoundTripE2E(t *testing.T) {
 	user2XDG, user2Dirs := makeSandbox(t, realStateDir, sandboxToken+1)
 
 	// Ephemeral infra — Postgres (with an open database/sql handle for in-DB SQL),
-	// MinIO, the real village server, user1 via setup-demo, user2 via the sibling
+	// RustFS, the real village server, user1 via setup-demo, user2 via the sibling
 	// mint. startEphemeralPostgres owns container cleanup; the parameterized seed
 	// helpers take the returned *sql.DB.
 	bucket := uniqueName("transcripts")
 	dsn, db := startEphemeralPostgres(t)
-	minioEndpoint := startEphemeralMinIO(t, bucket)
-	villageURL := startVillageServer(t, bins.server, dsn, minioEndpoint, bucket)
+	s3Endpoint := startEphemeralRustFS(t, bucket)
+	villageURL := startVillageServer(t, bins.server, dsn, s3Endpoint, bucket)
 
 	// user1 owns the published transcripts; capture its API key to drive the
 	// owner-authenticated seed steps (group-share + set-public) through the real
@@ -118,14 +118,12 @@ func TestPullRoundTripE2E(t *testing.T) {
 	assertDBUnderSandbox(t, harnessOptions{assert: true}, user1Dirs.root, user1DB)
 	associationFixture := loadAssociationRoundTripFixture(t)
 	ingestedDB := user1DB + ".ingested-fixture"
-	if err := os.Rename(user1DB, ingestedDB); err != nil {
-		t.Fatalf("move ingested fixture database aside before constructing V39 bridge: %v", err)
-	}
+	moveSQLiteDatabase(t, user1DB, ingestedDB)
 	buildV39LegacyFixture(t, user1DB, ingestedDB, associationFixture)
-	if err := os.Remove(ingestedDB); err != nil {
-		t.Fatalf("remove temporary current-schema ingest fixture database: %v", err)
-	}
+	removeSQLiteDatabase(t, ingestedDB)
 	assertV39AssociationFixture(t, user1DB, associationFixture)
+
+	runPeasant(t, peasantBin, user1XDG, "migrate", "--schema-only", "--confirm")
 
 	sessionIDs := readSessionIDs(t, user1DB)
 	if len(sessionIDs) != ExpectedTranscriptCount {
@@ -134,9 +132,8 @@ func TestPullRoundTripE2E(t *testing.T) {
 	for _, sid := range sessionIDs {
 		runPeasant(t, peasantBin, user1XDG, "annotate", "create", sid, systemAnnotationType, systemAnnotationVal)
 	}
-	// The first annotation command above is the current CLI's first open of this
-	// database. Assert its ordinary V40/V41 upgrade created the anchor and made
-	// the already-pushed session eligible before adding the target annotation.
+	// Assert the explicit V40/V41 upgrade created the anchor and made the
+	// already-pushed session eligible before adding the target annotation.
 	associationID := assertMigratedAssociationReplay(t, user1DB, associationFixture, 0)
 	createAssociationRoundTripAnnotation(t, user1DB, associationID, associationFixture)
 	// This deliberately reconstructed pre-content database has only previews.
@@ -190,7 +187,7 @@ func TestPullRoundTripE2E(t *testing.T) {
 	assertUnauthenticatedAPI401(t, villageURL, rootTranscript.ID)
 
 	// ============================ GROUP-SHARE (before user2 annotates) ============================
-	groupShareTranscript(t, villageURL, user1APIKey, user2.Username, rootTranscript.ID, "pull-e2e-group")
+	groupShareTranscript(t, villageURL, user1APIKey, user2, rootTranscript.ID, "pull-e2e-group")
 	assertLatestVisibilityAudit(t, db, rootTranscript.ID, "shared", user1ID)
 	assertRemoteListAssociationCount(t, peasantBin, user2XDG, rootTranscript.ID, associationFixture.ExpectedAnnotationCount)
 
@@ -620,7 +617,7 @@ func createAssociationRoundTripAnnotation(t *testing.T, dbPath string, associati
 
 func runPeasantAssociationPush(t *testing.T, peasantBin string, xdg []string) pushJSON {
 	t.Helper()
-	out, err := runPeasantRaw(peasantBin, xdg, "village", "push", "--source-provider", defaults.HarnessClaudeCode.String(), "--json", "--non-interactive")
+	out, err := runPeasantRaw(peasantBin, xdg, "village", "push", "--source-harness", defaults.HarnessClaudeCode.String(), "--json", "--non-interactive")
 	if err != nil {
 		t.Fatalf("ordinary association push failed: %v\n%s", err, out)
 	}
@@ -813,9 +810,9 @@ func assertPulledAssociationAnnotation(t *testing.T, dbPath, transcriptID, host 
 				t.Fatalf("pulled association annotation values = type=%q value=%q annotator=%q primary=%v, want type=%q value=%q annotator=%q primary=%v",
 					annotation.TypeID, annotation.Value, annotation.AnnotatorName, annotation.IsPrimary, fixture.Annotation.TypeID, fixture.Annotation.Value, fixture.Annotation.Annotator, fixture.Annotation.Primary)
 			}
-			if annotation.AuthorUserID != wantAuthorID || annotation.AuthorUsername != wantAuthorUsername || stmt.ColumnText(1) != wantAuthorID || stmt.ColumnText(2) != wantAuthorUsername {
+			if !annotation.Author.IsAccount(schema.VillageUUID(wantAuthorID)) || annotation.Author.Username != wantAuthorUsername || stmt.ColumnText(1) != wantAuthorID || stmt.ColumnText(2) != wantAuthorUsername {
 				t.Fatalf("pulled association annotation author = payload %s/@%s, row %s/@%s, want %s/@%s",
-					annotation.AuthorUserID, annotation.AuthorUsername, stmt.ColumnText(1), stmt.ColumnText(2), wantAuthorID, wantAuthorUsername)
+					annotation.Author.ID, annotation.Author.Username, stmt.ColumnText(1), stmt.ColumnText(2), wantAuthorID, wantAuthorUsername)
 			}
 			return nil
 		},

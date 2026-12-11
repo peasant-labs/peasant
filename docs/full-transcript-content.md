@@ -5,10 +5,44 @@ content from the local database. Provider source files and retained transcript f
 read by these consumers. Search and list previews remain bounded. Tool input and output keep
 their existing full stored values.
 
-An incomplete or corrupt capture cannot serve as a complete transcript or publication. The
-error identifies the failed read and asks for `peasant harvest index --force` with the retained
-artifacts available. Rebuild the capture before retrying. A short legacy preview is not proof
-that a capture is complete.
+An incomplete or corrupt capture cannot serve as a complete transcript or publication, with one
+exception. The error identifies the failed read and asks for `peasant harvest index --force`
+with the retained artifacts available. Rebuild the capture before retrying. A short legacy
+preview is not proof that a capture is complete.
+
+The exception is a capture whose only gap is oversized source records that ingest omitted. That
+capture holds every entry the source had, with a placeholder standing in each omitted record's
+place, so it is read, exported and published like a complete one; the published metadata declares
+the session partial and carries the omission warning, so a reader is told what is missing. Every
+other incompleteness is refused as before: a strict-parser refusal, a legacy preview-only
+capture, a failed capture, the omitted-record state over a bounded preview rather than the full
+stored text, and an omission that nothing stands in for. That last one is raised by an OpenCode
+part this build cannot render and by an orphan graph part: it carries the same failure code with
+no placeholder, so it stays a bounded preview. What decides is the stored entries, not the code.
+
+## Bounded tool results on served reads
+
+A stored record may be much larger than the wire contract lets a served session detail document
+be. No session is refused for the size of its tool outputs. On the read path each served tool
+result, tool argument document and turn body is bounded for display, and a shortened value carries a plain note saying
+how much is shown, how much was recorded, and that the whole record is still held by the peasant
+store that recorded the session. That wording is deliberate: the same note travels into a published
+transcript, which is read on another machine where nothing about the record is local. The
+same bound applies to the session detail channel, the kickstart preview, `peasant export` and the
+published transcript, because all four come from one projection. Stored entries are never
+changed by it: a full-content read still returns every byte.
+
+The bound is shared across the whole document, so a session with very many recorded fields lowers
+it for all of them. A field is left whole when its note would be no shorter than the text it
+replaces, so bounding can only make the document smaller and a short value is never destroyed to
+save nothing. The note that stands where a source record was omitted is shorter than any bound
+note, so the floor leaves it whole under every pressure: a reader always sees why that tool
+output is missing, and a bound note never replaces it.
+
+The bound applies to text. A session whose turn structure alone, with every text field empty,
+exceeds the document budget is still refused for the full detail by the contract's document cap.
+The cap is a deliberate memory bound, and the store keeps the session whole. Serving such a session
+in pages is planned work, not a promise of this release.
 
 Indexing first attempts recovery of database-listed incomplete captures. It parses retained
 root and subagent artifacts first. `peasant harvest index --force` also reprocesses other
@@ -52,22 +86,30 @@ to replace a publication that its owner has already approved:
    Confirm the account, Village origin, project/session identity, transcript ID and URL, current
    visibility, license, and collective shares. A local receipt alone can be stale.
 2. Rebuild and review the full capture locally. Verify that the share scan can read it.
-3. Run `peasant village push --force --visibility <current-visibility> --license <current-license>`.
-   In the chooser, select **only** the confirmed session. Do not use an unscoped non-interactive
-   force push. Keep the same account, Village, project identity, and session identity.
+3. Run `peasant village push --force`, with no `--visibility` or `--license`. An update keeps
+   the visibility, license, and collective shares the transcript has on the Village. In the
+   chooser, select **only** the confirmed session. Do not use an unscoped non-interactive force
+   push. Keep the same account, Village, project identity, and session identity.
 4. Verify the returned receipt and current owner metadata. Content must change while the
    transcript ID, URL, license, visibility, and shares stay the same. If current remote metadata
    changed during the operation, resolve that change before retrying.
 
 For internal callers of the existing pipeline, the same scoped invocation is
-`PipelineConfig{Force: true, FilterSessionIDs: []string{sessionID}, Visibility: currentVisibility,
-License: currentLicense}`. Supply the verified current values explicitly. The authoritative
-publish operation uses the unchanged project/session identity; it does not mutate collective
-shares. Visibility convergence is a separate owner update only when the requested value differs
-from the returned authoritative visibility.
+`PipelineConfig{Force: true, FilterSessionIDs: []string{sessionID}}`, with neither
+`ChangeVisibility` nor `ChangeLicense`. The authoritative publish operation uses the unchanged
+project/session identity and sends no license; it does not mutate collective shares, and no
+owner update follows.
 
-This is not a new repair API, CLI command, or automatic republish policy. Ordinary pushes still
-honor a user's configured or explicitly supplied license and visibility changes. If the current
-remote license is absent, keep the configuration's license absent too; an empty runtime override
-means “use configuration,” not “remove the remote license.” Do not use this procedure to remove
-an irrevocable license.
+This is not a new repair API, CLI command, or automatic republish policy. An ordinary update
+keeps the visibility and license the transcript has on the Village: the configured
+`push.visibility` and `push.license` apply to a first publication only, and only the
+`--visibility` and `--license` flags change a transcript that is already published. Peasant
+tells an update from a first publication by a local receipt for the session from the same
+Village account, under any project identity, so a session a later harvest re-attributed to a
+new project is still an update. A receipt from another Village account does not count: there
+the upload is a first publication. One exception remains: with no receipt for the session from
+this account on this machine, as after a reset database or on another machine, Peasant cannot
+tell an update from a first publication before the upload, so it sends the configured license;
+and if the latest attempt to publish it from this machine failed before its receipt was saved,
+it also converges a private transcript to the requested visibility. Do not use this procedure
+to remove an irrevocable license.

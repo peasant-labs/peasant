@@ -10,7 +10,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/codemap"
 	"github.com/peasant-labs/peasant/internal/gitops"
 	"github.com/peasant-labs/peasant/internal/ingest"
-	"github.com/peasant-labs/peasant/internal/sessionvisibility"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
@@ -47,6 +46,13 @@ func fxBase() int64 { return testutil.TestSessionStartTime.UnixMilli() }
 // fixture project hash and cwd.
 func seedSession(t *testing.T, s *store.Store, sessionID, gitBranch string, startMs, endMs int64) {
 	t.Helper()
+	seedSessionInProject(t, s, sessionID, gitBranch, startMs, endMs, fxProjectHash)
+}
+
+// seedSessionInProject is seedSession with an explicit project hash, for
+// fixtures that must distinguish two projects.
+func seedSessionInProject(t *testing.T, s *store.Store, sessionID, gitBranch string, startMs, endMs int64, projectHash schema.ProjectHash) {
+	t.Helper()
 	ingested := endMs + 1
 	meta := &schema.UnifiedMetadata{
 		SessionID:    schema.SessionID(sessionID),
@@ -54,7 +60,7 @@ func seedSession(t *testing.T, s *store.Store, sessionID, gitBranch string, star
 		Model:        testutil.TestModel,
 		HostSlug:     schema.HostSlug(testutil.TestHostSlug),
 		Project: schema.ProjectContext{
-			Hash:     schema.ProjectHash(fxProjectHash),
+			Hash:     projectHash,
 			Name:     "repo",
 			FilePath: fxCwd,
 		},
@@ -350,7 +356,7 @@ func newFixtureService(t *testing.T, repo gitops.Repository) (*codemap.Service, 
 	t.Helper()
 	s := storetest.Open(t)
 	seedActivityFixture(t, s)
-	svc := codemap.NewService(s, func(string) gitops.Repository { return repo }, codegraph.NewGraphBuilder(), sessionvisibility.All())
+	svc := codemap.NewService(s, func(string) gitops.Repository { return repo }, codegraph.NewGraphBuilder())
 	return svc, s
 }
 

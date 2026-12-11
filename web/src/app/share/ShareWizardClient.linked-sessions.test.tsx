@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import YAML from 'yaml';
 import fixtureSource from './testdata/mounted-share-linked-sessions.yaml?raw';
+import { buildGroupedSyncResponse } from './testdata/grouped-sync';
 import { ShareWizardClient } from './ShareWizardClient';
+import { PublishProvider } from '@/contexts/PublishContext';
 import * as useMockConfig from '@/hooks/useMockConfig';
 
 // Mockable search params: the deep-link arm sets ?sessions=, the control arm
@@ -88,6 +90,23 @@ function requireIds(list: string, rows: SessionRow[], required: string[]): void 
 
 const fixture = loadFixture();
 const response = (body: unknown) => ({ ok: true, status: 200, json: async () => body, text: async () => '' });
+const refusal = (status: number, body: { error: string; code: string }) => ({
+  ok: false,
+  status,
+  json: async () => body,
+  text: async () => JSON.stringify(body),
+});
+
+// The served by-id route refuses a request that names no identifiers
+// (internal/api.handleSessionSummariesByID, proven by
+// TestMountedLinkedSessionsRejectAnEmptyIdentifierSet). The mock answers with
+// the same status, code and wording, so a surface that calls the route with an
+// empty list fails here exactly as it would against the real server.
+const sessionSummariesRoute = '/api/v1/session-summaries';
+const emptyIdentifierRefusal = {
+  error: `Session summaries could not be resolved because the request named no session identifiers in internal/api.handleSessionSummariesByID, which ran while a linked evidence set was being opened. Nothing was returned, because an empty link is a caller mistake rather than an empty machine. Send GET ${sessionSummariesRoute}?ids=<comma-separated session ids> with at least one identifier, then retry.`,
+  code: 'session_summaries_ids_required',
+};
 
 /**
  * Route the mounted surface's fetches by EXACT path, never by containment.
@@ -101,17 +120,28 @@ function installFetch(): ReturnType<typeof vi.fn> {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const requested = new URL(String(input), 'http://mounted.test');
     switch (requested.pathname) {
-      case '/api/v1/sessions':
-        return response({ sessions: fixture.discoveryOnly });
-      case '/api/v1/session-summaries': {
-        const ids = new Set((requested.searchParams.get('ids') ?? '').split(',').filter(Boolean));
+      case '/api/v1/sync/sessions':
+        return response(buildGroupedSyncResponse(fixture.discoveryOnly.map((row) => ({
+          id: row.id,
+          harness: row.harness,
+          startTime: row.startTime,
+          durationMins: row.durationMins,
+          totalTokens: row.totalTokens,
+          turnCount: row.turnCount,
+          toolCallCount: row.toolCallCount,
+          project: row.project,
+          projectHash: row.projectHash,
+          preview: row.preview,
+          syncStatus: 'new' as const,
+        }))));
+      case sessionSummariesRoute: {
+        const ids = new Set((requested.searchParams.get('ids') ?? '').split(',').map((id) => id.trim()).filter(Boolean));
+        if (ids.size === 0) return refusal(400, emptyIdentifierRefusal);
         const all = [...fixture.discoveryOnly, ...fixture.linkedOnly];
         return response({ sessions: all.filter((row) => ids.has(row.id)) });
       }
       case '/api/v1/web/discovery':
         return response({ items: fixture.items });
-      case '/api/v1/annotations':
-        return response({ annotations: [] });
       case '/api/v1/sync/redactions':
         return response({ categories: [] });
       default:
@@ -140,7 +170,7 @@ describe('mounted Share link resolution', () => {
   it('resolves a link to an agent-driven session the chooser withholds, and offers it for selection', async () => {
     currentSearchParams = new URLSearchParams({ sessions: fixture.linkedSessionId });
     const fetchMock = installFetch();
-    render(<ShareWizardClient />);
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
 
     const checkbox = await screen.findByRole('checkbox', { name: `select session ${fixture.linkedSessionId}` });
     expect(checkbox).toBeEnabled();
@@ -155,12 +185,50 @@ describe('mounted Share link resolution', () => {
 
   it('leaves the same agent-driven session out of the chooser when no link named it', async () => {
     installFetch();
-    render(<ShareWizardClient />);
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
 
     // Wait for the surface to finish loading by finding the browsable row.
     for (const row of fixture.discoveryOnly) {
       expect(await screen.findByRole('checkbox', { name: `select session ${row.id}` })).toBeInTheDocument();
     }
     expect(screen.queryByRole('checkbox', { name: `select session ${fixture.linkedSessionId}` })).not.toBeInTheDocument();
+  });
+
+  function isErrorRefusalBody(value: unknown): value is { error: string; code: string } {
+    return (
+      typeof value === 'object'
+      && value !== null
+      && 'code' in value
+      && typeof value.code === 'string'
+      && 'error' in value
+      && typeof value.error === 'string'
+    );
+  }
+
+  it('stands in for the served refusal of an empty identifier list, and the unlinked surface never asks for one', async () => {
+    const fetchMock = installFetch();
+
+    // The mock refuses ?ids= the way the server does: 400, the shared code, and
+    // wording that names the route and says no identifiers were named.
+    for (const empty of ['', ',', ' , ']) {
+      const refused = await fetch(`http://mounted.test${sessionSummariesRoute}?ids=${encodeURIComponent(empty)}`);
+      expect(refused.ok).toBe(false);
+      expect(refused.status).toBe(400);
+      const body: unknown = await refused.json();
+      if (!isErrorRefusalBody(body)) {
+        throw new Error(`expected { error, code } refusal body, got ${JSON.stringify(body)}`);
+      }
+      expect(body.code).toBe('session_summaries_ids_required');
+      expect(body.error).toContain('named no session identifiers');
+      expect(body.error).toContain(sessionSummariesRoute);
+    }
+    fetchMock.mockClear();
+
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
+    for (const row of fixture.discoveryOnly) {
+      expect(await screen.findByRole('checkbox', { name: `select session ${row.id}` })).toBeInTheDocument();
+    }
+    const byIdCalls = fetchMock.mock.calls.filter(([input]) => new URL(String(input), 'http://mounted.test').pathname === sessionSummariesRoute);
+    expect(byIdCalls).toEqual([]);
   });
 });

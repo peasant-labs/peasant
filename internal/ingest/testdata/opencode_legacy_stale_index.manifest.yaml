@@ -1,0 +1,6 @@
+requiredNames:
+  - managed-unmigrated-settles
+  - managed-control-only-settles
+  - managed-unmigrated-later-clock
+  - legacy-behind-baseline-reindexes
+  - managed-unmigrated-then-migrated-switches

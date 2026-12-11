@@ -96,7 +96,7 @@ func decodeOpenCodeV2File(raw json.RawMessage) (openCodeCurrentFile, error) {
 	if err := decodeOpenCodeCurrentJSON(raw, &file); err != nil {
 		return openCodeCurrentFile{}, err
 	}
-	if err := requireOpenCodeCurrentFields(raw, "data", "mime", "source"); err != nil {
+	if err := requireOpenCodeCurrentObjectFields(fields, "data", "mime", "source"); err != nil {
 		return openCodeCurrentFile{}, err
 	}
 	if _, err := base64.StdEncoding.Strict().DecodeString(file.Data); err != nil {
@@ -150,18 +150,6 @@ type openCodeV2ToolError struct {
 	Metadata map[string]json.RawMessage   `json:"metadata,omitempty"`
 }
 
-type openCodeV2ToolTextContent struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
-}
-
-type openCodeV2ToolFileContent struct {
-	Type string `json:"type"`
-	URI  string `json:"uri"`
-	MIME string `json:"mime"`
-	Name string `json:"name,omitempty"`
-}
-
 func decodeOpenCodeV2ToolState(raw json.RawMessage) (openCodeCurrentToolState, bool, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
@@ -180,7 +168,7 @@ func decodeOpenCodeV2ToolState(raw json.RawMessage) (openCodeCurrentToolState, b
 	if status == "pending" {
 		return state, false, nil
 	}
-	if err := requireOpenCodeCurrentFields(raw, "status", "input"); err != nil {
+	if err := requireOpenCodeCurrentObjectFields(fields, "status", "input"); err != nil {
 		return state, true, err
 	}
 	var contents []json.RawMessage
@@ -192,6 +180,9 @@ func decodeOpenCodeV2ToolState(raw json.RawMessage) (openCodeCurrentToolState, b
 		}
 		state.Status, state.Input = "pending", fields["input"]
 	case openCodeV2ToolRunningStatus:
+		if fields["content"] != nil || fields["error"] != nil {
+			return state, true, errors.New("native running tool carries completed-only content or error")
+		}
 		var value openCodeV2ToolRunning
 		if err := decodeOpenCodeCurrentJSON(raw, &value); err != nil {
 			return state, true, fmt.Errorf("native running tool requires object input and metadata: %w", err)
@@ -201,6 +192,9 @@ func decodeOpenCodeV2ToolState(raw json.RawMessage) (openCodeCurrentToolState, b
 		}
 		state.Input, state.Structured = fields["input"], value.Metadata
 	case openCodeV2ToolCompletedStatus:
+		if fields["error"] != nil {
+			return state, true, errors.New("native completed tool cannot carry error")
+		}
 		var value openCodeV2ToolCompleted
 		if err := decodeOpenCodeCurrentJSON(raw, &value); err != nil {
 			return state, true, fmt.Errorf("native completed tool requires object input: %w", err)
@@ -240,18 +234,14 @@ func decodeOpenCodeV2ToolState(raw json.RawMessage) (openCodeCurrentToolState, b
 		}
 		switch value.Type {
 		case "text":
-			var typed openCodeV2ToolTextContent
-			if err := decodeOpenCodeCurrentJSON(content, &typed); err != nil {
-				return state, true, err
-			}
+			// The common content decode above already validates Type and Text
+			// as strings; only required-field presence/null checks remain.
 			if err := requireOpenCodeCurrentFields(content, "text"); err != nil {
 				return state, true, err
 			}
 		case "file":
-			var typed openCodeV2ToolFileContent
-			if err := decodeOpenCodeCurrentJSON(content, &typed); err != nil {
-				return state, true, err
-			}
+			// URI, MIME and Name have the same string types in the common
+			// shape, so a second whole-content decode adds no validation.
 			if err := requireOpenCodeCurrentFields(content, "uri", "mime"); err != nil {
 				return state, true, err
 			}
@@ -300,13 +290,16 @@ type openCodeV2ShellOutput struct {
 }
 type openCodeV2Compaction struct {
 	openCodeCurrentBase
-	Status        openCodeV2CompactionStatus   `json:"status"`
-	Reason        string                       `json:"reason"`
-	Summary       string                       `json:"summary,omitempty"`
-	Recent        string                       `json:"recent,omitempty"`
-	Model         *openCodeCurrentModel        `json:"model,omitempty"`
-	ProviderState map[string]json.RawMessage   `json:"providerState,omitempty"`
-	Error         *openCodeCurrentUnknownError `json:"error,omitempty"`
+	Status          openCodeV2CompactionStatus   `json:"status"`
+	Reason          string                       `json:"reason"`
+	Summary         string                       `json:"summary,omitempty"`
+	Recent          string                       `json:"recent,omitempty"`
+	Model           *openCodeCurrentModel        `json:"model,omitempty"`
+	Native          map[string]json.RawMessage   `json:"native,omitempty"`
+	ProviderContext map[string]json.RawMessage   `json:"providerContext,omitempty"`
+	Cost            *float64                     `json:"cost,omitempty"`
+	Tokens          *openCodeCurrentTokens       `json:"tokens,omitempty"`
+	Error           *openCodeCurrentUnknownError `json:"error,omitempty"`
 }
 
 func normalizeOpenCodeV2ShellState(value openCodeCurrentShell, fields map[string]json.RawMessage) (openCodeCurrentToolState, error) {
@@ -337,11 +330,14 @@ func normalizeOpenCodeV2StructuralRow(row OpenCodeCurrentMessageRow, raw []byte,
 		if fields["shellID"] == nil {
 			return raw, nil
 		}
+		if fields["callID"] != nil {
+			return nil, errors.New("native shell mixes shellID and callID identities")
+		}
 		var value openCodeV2Shell
 		if err := decodeOpenCodeCurrentJSON(raw, &value); err != nil {
 			return nil, err
 		}
-		if err := requireOpenCodeCurrentFields(raw, "shellID", "command", "status", "time"); err != nil {
+		if err := requireOpenCodeCurrentObjectFields(fields, "shellID", "command", "status", "time"); err != nil {
 			return nil, err
 		}
 		if value.ShellID == "" {
@@ -371,18 +367,21 @@ func normalizeOpenCodeV2StructuralRow(row OpenCodeCurrentMessageRow, raw []byte,
 		if err := decodeOpenCodeCurrentJSON(raw, &value); err != nil {
 			return nil, err
 		}
-		if err := requireOpenCodeCurrentFields(raw, "status", "reason", "time"); err != nil {
+		if err := requireOpenCodeCurrentObjectFields(fields, "status", "reason", "time"); err != nil {
 			return nil, err
 		}
 		switch value.Status {
 		case openCodeV2CompactionRunning, openCodeV2CompactionCompleted:
-			if err := requireOpenCodeCurrentFields(raw, "summary", "recent"); err != nil {
+			// Upstream requires the summary key on both settled and running rows.
+			// The kept text is optional: newer rows carry it in metadata.recent,
+			// and only the older shape carries a top-level recent.
+			if err := requireOpenCodeCurrentObjectFields(fields, "summary"); err != nil {
 				return nil, err
 			}
 			if value.Error != nil {
 				return nil, errors.New("native successful compaction cannot carry error")
 			}
-			if value.Status == openCodeV2CompactionRunning && (value.Model != nil || value.ProviderState != nil) {
+			if value.Status == openCodeV2CompactionRunning && (value.Model != nil || value.Native != nil || value.ProviderContext != nil) {
 				return nil, errors.New("native running compaction cannot carry completed metadata")
 			}
 		case openCodeV2CompactionFailed:
@@ -392,14 +391,25 @@ func normalizeOpenCodeV2StructuralRow(row OpenCodeCurrentMessageRow, raw []byte,
 			if err := validateOpenCodeV2Error(value.Error); err != nil {
 				return nil, err
 			}
-			if fields["summary"] != nil || fields["recent"] != nil || fields["model"] != nil || fields["providerState"] != nil {
+			if fields["summary"] != nil || fields["recent"] != nil || fields["model"] != nil || fields["native"] != nil || fields["providerContext"] != nil {
 				return nil, errors.New("native failed compaction cannot carry summary or completed metadata")
 			}
 			value.Summary = value.Error.Message
 		default:
 			return nil, fmt.Errorf("native compaction status %q is unsupported", value.Status)
 		}
-		return json.Marshal(openCodeCurrentCompaction{openCodeCurrentBase: value.openCodeCurrentBase, Reason: value.Reason, Summary: value.Summary, Recent: value.Recent})
+		return json.Marshal(openCodeCurrentCompaction{
+			openCodeCurrentBase: value.openCodeCurrentBase,
+			Status:              value.Status,
+			Reason:              value.Reason,
+			Summary:             value.Summary,
+			Recent:              value.Recent,
+			Model:               value.Model,
+			Native:              value.Native,
+			ProviderContext:     value.ProviderContext,
+			Cost:                value.Cost,
+			Tokens:              value.Tokens,
+		})
 	}
 	return raw, nil
 }

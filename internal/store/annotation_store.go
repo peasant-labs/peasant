@@ -11,9 +11,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 // ---------------------------------------------------------------------------
@@ -179,8 +179,26 @@ const (
 ) VALUES (?, (SELECT id FROM target_kinds WHERE name = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	// V16 TPT child table INSERTs (one per target kind).
-	sqlInsertTargetSession     = `INSERT INTO annotation_target_sessions (annotation_id, session_id) VALUES (?, ?)`
-	sqlInsertTargetEntry       = `INSERT INTO annotation_target_entries (annotation_id, session_id, entry_index, end_index) VALUES (?, ?, ?, ?)`
+	sqlInsertTargetSession = `INSERT INTO annotation_target_sessions (annotation_id, session_id) VALUES (?, ?)`
+	// sqlInsertTargetEntry is the ONE guarded entry-target insert: it writes
+	// the row only when the target start entry exists in the session's
+	// current representation — the active generation's main-partition mapping
+	// for harmonized sessions, the mirror for non-native and file-backed
+	// ones. It replaces the retired session_entries foreign key at all five
+	// insert sites. Every executing site checks the affected row count (see
+	// insertAnnotationTargetEntryOnConn); no other production statement may
+	// insert into this table (pinned by the ast-grep guard and its gate
+	// test).
+	sqlInsertTargetEntry = `INSERT INTO annotation_target_entries (annotation_id, session_id, entry_index, end_index)
+SELECT ?1, ?2, ?3, ?4
+ WHERE EXISTS (SELECT 1 FROM sessions s
+                 JOIN session_generation_entries m
+                   ON m.session_id = s.session_id
+                  AND m.generation_id = COALESCE((SELECT g.mapping_set_id FROM session_generations g WHERE g.session_id = s.session_id AND g.generation_id = s.active_generation_id), s.active_generation_id)
+                  AND m.partition_id = 0 AND m.entry_index = ?3
+                WHERE s.session_id = ?2)
+    OR EXISTS (SELECT 1 FROM session_entries e
+                WHERE e.session_id = ?2 AND e.entry_index = ?3)`
 	sqlInsertTargetAnnotation  = `INSERT INTO annotation_target_annotations (annotation_id, target_annotation_id) VALUES (?, ?)`
 	sqlInsertTargetProject     = `INSERT INTO annotation_target_projects (annotation_id, project_hash) VALUES (?, ?)`
 	sqlInsertTargetAssociation = `INSERT INTO annotation_target_associations (annotation_id, association_id) VALUES (?, ?)`
@@ -268,6 +286,7 @@ ORDER BY v.created_at DESC`
 	// rejects unknown or user-defined type_ids.
 	sqlListSystemAnnotations = annotationPushRowBase + `
   AND v.superseded_by IS NULL
+  AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
   AND COALESCE(ata.state, 'resolved') = 'resolved'` + annotationPushRowQueryTail
 
 	// sqlListSupersededAnnotations returns system-origin retraction candidates.
@@ -276,7 +295,8 @@ ORDER BY v.created_at DESC`
 	// target-loss path relies on the persisted content hash to retract the exact
 	// annotation Village already stored.
 	sqlListSupersededAnnotations = annotationPushRowBase + `
-  AND (v.superseded_by IS NOT NULL OR ata.state = 'superseded')` + annotationPushRowQueryTail
+  AND (v.superseded_by IS NOT NULL OR ata.state = 'superseded'
+       OR EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL))` + annotationPushRowQueryTail
 
 	// sqlFindExistingSessionAnnotation finds the most recent non-superseded annotation
 	// for a given (annotation_type_id, annotator_id, session_id) triple.
@@ -288,6 +308,7 @@ WHERE a.annotation_type_id = ?
   AND a.annotator_id = ?
   AND ts.session_id = ?
   AND a.superseded_by IS NULL
+  AND a.retired_at IS NULL
 ORDER BY a.created_at DESC
 LIMIT 1`
 
@@ -302,6 +323,7 @@ WHERE a.annotation_type_id = ?
   AND te.session_id = ?
   AND te.entry_index = ?
   AND a.superseded_by IS NULL
+  AND a.retired_at IS NULL
 ORDER BY a.created_at DESC
 LIMIT 1`
 
@@ -313,6 +335,7 @@ WHERE ts.session_id IN (%s)
   AND a.annotation_type_id IN (%s)
   AND a.annotator_id IN (%s)
   AND a.superseded_by IS NULL
+  AND a.retired_at IS NULL
 ORDER BY a.created_at DESC`
 
 	sqlPrefetchExistingEntryAnnotationsFmt = `SELECT a.annotation_type_id, a.annotator_id, te.session_id, te.entry_index,
@@ -323,6 +346,7 @@ WHERE te.session_id IN (%s)
   AND a.annotation_type_id IN (%s)
   AND a.annotator_id IN (%s)
   AND a.superseded_by IS NULL
+  AND a.retired_at IS NULL
 ORDER BY a.created_at DESC`
 
 	// sqlSupersedeAnnotation marks an annotation as superseded by another.
@@ -364,6 +388,7 @@ WHERE id = ?`
 FROM annotations_with_target v
 WHERE v.target_session_id = ?
   AND v.superseded_by IS NULL
+  AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
 ORDER BY v.created_at DESC`
 
 	// sqlGetAssociationAnnotationsForSession resolves a normalized association
@@ -376,6 +401,7 @@ JOIN annotation_target_associations ata ON ata.annotation_id = v.id
 JOIN session_commit_associations sca ON sca.association_id = ata.association_id
 WHERE sca.session_id = ?
   AND v.superseded_by IS NULL
+  AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
 ORDER BY v.created_at DESC`
 
 	// sqlGetAllSessionAnnotations returns every non-superseded session-level
@@ -386,6 +412,7 @@ ORDER BY v.created_at DESC`
 FROM annotations_with_target v
 WHERE v.target_session_id IS NOT NULL
   AND v.superseded_by IS NULL
+  AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
 ORDER BY v.created_at DESC`
 
 	// sqlGetEntryAnnotationsForSession returns every non-superseded entry-level
@@ -396,6 +423,7 @@ ORDER BY v.created_at DESC`
 FROM annotations_with_target v
 WHERE v.target_entry_session_id = ?
   AND v.superseded_by IS NULL
+  AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
 ORDER BY v.created_at DESC`
 
 	sqlGetAnnotationsForEntry = `SELECT ` + sqlAnnotationViewCols + `
@@ -403,6 +431,7 @@ FROM annotations_with_target v
 WHERE v.target_entry_session_id = ?
   AND v.target_entry_index = ?
   AND v.superseded_by IS NULL
+  AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
 ORDER BY v.created_at DESC`
 
 	// sqlGetAnnotationsForProject returns all non-superseded annotations targeting
@@ -411,6 +440,7 @@ ORDER BY v.created_at DESC`
 FROM annotations_with_target v
 WHERE v.target_project_hash = ?
   AND v.superseded_by IS NULL
+  AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
 ORDER BY v.created_at DESC`
 
 	// sqlGetEffectiveAnnotation uses priority_override ordering:
@@ -421,6 +451,7 @@ JOIN annotation_types t ON t.id = v.annotation_type_id
 WHERE v.target_session_id = ?
   AND v.type_id = ?
   AND v.superseded_by IS NULL
+  AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
 ORDER BY
   COALESCE(t.priority_override,
     CASE v.annotator_kind
@@ -652,8 +683,16 @@ func (s *Store) CreateAnnotation(ctx context.Context, params CreateAnnotationPar
 	nowMs := time.Now().UnixMilli()
 
 	// Transaction: parent + TPT child must succeed or fail together.
-	endFn := sqlitex.Transaction(conn)
+	endFn, err := beginWrite(conn, "create an annotation")
+	if err != nil {
+		return "", err
+	}
 	defer endFn(&err)
+	if params.EntryTarget != nil {
+		if err := s.validateIndexFormatIDsOnConn(conn, []string{params.EntryTarget.SessionID}); err != nil {
+			return "", err
+		}
+	}
 
 	// Insert parent annotation row.
 	if err = sqlitex.ExecuteTransient(conn, sqlInsertAnnotation, &sqlitex.ExecOptions{
@@ -667,8 +706,17 @@ func (s *Store) CreateAnnotation(ctx context.Context, params CreateAnnotationPar
 		return "", fmt.Errorf("store: CreateAnnotation: %w", err)
 	}
 
-	// Insert TPT child row.
-	if err = sqlitex.ExecuteTransient(conn, childSQL, &sqlitex.ExecOptions{
+	// Insert TPT child row. Entry targets go through the guarded existence
+	// check; every other kind inserts directly.
+	if params.EntryTarget != nil {
+		endIdx := params.EntryTarget.EndIndex
+		if endIdx == 0 {
+			endIdx = params.EntryTarget.EntryIndex + 1
+		}
+		if err = insertAnnotationTargetEntryOnConn(conn, "CreateAnnotation", newID, params.EntryTarget.SessionID, params.EntryTarget.EntryIndex, endIdx); err != nil {
+			return "", err
+		}
+	} else if err = sqlitex.ExecuteTransient(conn, childSQL, &sqlitex.ExecOptions{
 		Args: childArgs,
 	}); err != nil {
 		return "", fmt.Errorf("store: CreateAnnotation: insert target: %w", err)
@@ -684,6 +732,41 @@ func (s *Store) CreateAnnotation(ctx context.Context, params CreateAnnotationPar
 	}
 
 	return newID, nil
+}
+
+func insertTargetEntrySQL(conn *sqlite.Conn) (string, error) {
+	hasMappingSet, err := mappingSetColumnOnConn(conn)
+	if err != nil {
+		return "", err
+	}
+	if !hasMappingSet {
+		return strings.Replace(sqlInsertTargetEntry,
+			`COALESCE((SELECT g.mapping_set_id FROM session_generations g WHERE g.session_id = s.session_id AND g.generation_id = s.active_generation_id), s.active_generation_id)`,
+			`s.active_generation_id`, 1), nil
+	}
+	return sqlInsertTargetEntry, nil
+}
+
+// insertAnnotationTargetEntryOnConn executes the guarded entry-target
+// insert and refuses when the target start entry does not exist: zero rows
+// change, so the check is the affected count, not an error. The refusal
+// carries all six actionable parts; the caller's transaction rolls the
+// parent annotation row back with it.
+func insertAnnotationTargetEntryOnConn(conn *sqlite.Conn, site, annotationID, sessionID string, entryIndex, endIndex int) error {
+	query, err := insertTargetEntrySQL(conn)
+	if err != nil {
+		return fmt.Errorf("store: %s: insert entry annotation target: %w", site, err)
+	}
+	if err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
+		Args: []any{annotationID, sessionID, entryIndex, endIndex},
+	}); err != nil {
+		return fmt.Errorf("store: %s: insert entry annotation target: %w", site, err)
+	}
+	if changed := conn.Changes(); changed != 1 {
+		return fmt.Errorf("store: %s: entry annotation target [%d, %d) for session %s matches no stored entry (what) because the range starts outside the session's stored entries (why) at insert time (when); the annotation was not created (meaning); re-target the annotation onto a stored entry index, or re-index the session (fix)",
+			site, entryIndex, endIndex, sessionID)
+	}
+	return nil
 }
 
 func validateCreateAnnotationTarget(params CreateAnnotationParams) error {
@@ -802,12 +885,17 @@ func (s *Store) GetSessionAnnotationsBulk(ctx context.Context) (map[string][]Ann
 // GetAnnotationsForSession (which returns only session-level annotations) so the
 // REST endpoint can surface per-turn labels — including ingest-generated rule
 // labels — to the viewer.
-func (s *Store) GetEntryAnnotationsForSession(ctx context.Context, sessionID string) ([]AnnotationRow, error) {
+func (s *Store) GetEntryAnnotationsForSession(ctx context.Context, sessionID string) (_ []AnnotationRow, retErr error) {
 	conn, err := s.pool.Take(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("store: take connection: %w", err)
 	}
 	defer s.pool.Put(conn)
+	endSnapshot := sqlitex.Save(conn)
+	defer endSnapshot(&retErr)
+	if err := s.validateIndexFormatIDsOnConn(conn, []string{sessionID}); err != nil {
+		return nil, err
+	}
 
 	var rows []AnnotationRow
 	if err := sqlitex.ExecuteTransient(conn, sqlGetEntryAnnotationsForSession, &sqlitex.ExecOptions{
@@ -854,12 +942,17 @@ func (s *Store) GetAnnotationsForProject(ctx context.Context, projectHash string
 
 // GetAnnotationsForEntry returns all non-superseded annotations targeting the given
 // entry (sessionID + entryIndex), ordered by created_at DESC.
-func (s *Store) GetAnnotationsForEntry(ctx context.Context, sessionID string, entryIndex int) ([]AnnotationRow, error) {
+func (s *Store) GetAnnotationsForEntry(ctx context.Context, sessionID string, entryIndex int) (_ []AnnotationRow, retErr error) {
 	conn, err := s.pool.Take(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("store: take connection: %w", err)
 	}
 	defer s.pool.Put(conn)
+	endSnapshot := sqlitex.Save(conn)
+	defer endSnapshot(&retErr)
+	if err := s.validateIndexFormatIDsOnConn(conn, []string{sessionID}); err != nil {
+		return nil, err
+	}
 
 	var rows []AnnotationRow
 	if err := sqlitex.ExecuteTransient(conn, sqlGetAnnotationsForEntry, &sqlitex.ExecOptions{
@@ -997,6 +1090,10 @@ func (s *Store) listAnnotationPushRows(ctx context.Context, query, label string)
 	}
 	defer s.pool.Put(conn)
 
+	return listAnnotationPushRowsOnConn(conn, query, label)
+}
+
+func listAnnotationPushRowsOnConn(conn *sqlite.Conn, query, label string) ([]ingest.AnnotationPushRow, error) {
 	var rows []ingest.AnnotationPushRow
 	if err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
 		ResultFunc: func(stmt *sqlite.Stmt) error {
@@ -1258,8 +1355,16 @@ func (s *Store) CreateAnnotationAndSupersede(ctx context.Context, p ingest.Creat
 
 	// Defers run LIFO: endFn (transaction commit/rollback) defers before pool.Put,
 	// so the transaction closes before the connection returns to the pool.
-	endFn := sqlitex.Transaction(conn)
+	endFn, err := beginWrite(conn, "create an annotation superseding "+oldID)
+	if err != nil {
+		return "", err
+	}
 	defer endFn(&err)
+	if p.EntryTarget != nil {
+		if err := s.validateIndexFormatIDsOnConn(conn, []string{p.EntryTarget.SessionID}); err != nil {
+			return "", err
+		}
+	}
 
 	// 1. Insert new annotation parent row (is_primary=0 for import-originated annotations).
 	if err = sqlitex.ExecuteTransient(conn, sqlInsertAnnotation, &sqlitex.ExecOptions{
@@ -1273,8 +1378,17 @@ func (s *Store) CreateAnnotationAndSupersede(ctx context.Context, p ingest.Creat
 		return "", fmt.Errorf("store: CreateAnnotationAndSupersede: insert annotation: %w", err)
 	}
 
-	// 2. Insert TPT child row.
-	if err = sqlitex.ExecuteTransient(conn, childSQL, &sqlitex.ExecOptions{
+	// 2. Insert TPT child row. Entry targets go through the guarded
+	// existence check; every other kind inserts directly.
+	if p.EntryTarget != nil {
+		endIdx := p.EntryTarget.EndIndex
+		if endIdx == 0 {
+			endIdx = p.EntryTarget.EntryIndex + 1
+		}
+		if err = insertAnnotationTargetEntryOnConn(conn, "CreateAnnotationAndSupersede", newID, p.EntryTarget.SessionID, p.EntryTarget.EntryIndex, endIdx); err != nil {
+			return "", err
+		}
+	} else if err = sqlitex.ExecuteTransient(conn, childSQL, &sqlitex.ExecOptions{
 		Args: childArgs,
 	}); err != nil {
 		return "", fmt.Errorf("store: CreateAnnotationAndSupersede: insert target: %w", err)
@@ -1356,7 +1470,13 @@ func (s *Store) applyClassifierAnnotations(ctx context.Context, writes []ingest.
 	defer s.pool.Put(conn)
 
 	txnErr := error(nil)
-	endFn := sqlitex.Transaction(conn)
+	endFn, err := beginWrite(conn, fmt.Sprintf("apply %d classifier annotations", len(writes)))
+	if err != nil {
+		for i := range results {
+			results[i].Err = err
+		}
+		return results
+	}
 	txnOpen := true
 	defer func() {
 		if txnOpen {
@@ -1365,7 +1485,7 @@ func (s *Store) applyClassifierAnnotations(ctx context.Context, writes []ingest.
 	}()
 
 	var fatalErr error
-	results, fatalErr = applyClassifierAnnotationWritesOnConn(conn, writes, stats)
+	results, fatalErr = s.applyClassifierAnnotationWritesOnConn(conn, writes, stats)
 	if fatalErr != nil {
 		txnErr = fatalErr
 	}
@@ -1423,7 +1543,13 @@ func (s *Store) applyClassifierAnnotationBatches(ctx context.Context, batches []
 	defer s.pool.Put(conn)
 
 	txnErr := error(nil)
-	endFn := sqlitex.Transaction(conn)
+	endFn, err := sqlitex.ImmediateTransaction(conn)
+	if err != nil {
+		for i := range results {
+			results[i].Err = err
+		}
+		return results
+	}
 	txnOpen := true
 	defer func() {
 		if txnOpen {
@@ -1439,8 +1565,28 @@ func (s *Store) applyClassifierAnnotationBatches(ctx context.Context, batches []
 	}
 
 	for i, batch := range batches {
+		if batch.Skipped {
+			continue
+		}
+		if batch.Input != nil {
+			results[i].Results, results[i].Err = s.applyCapturedClassifierBatch(conn, batch, stats)
+			if results[i].Err != nil {
+				results[i].Results = classifierAnnotationFailedResults(len(batch.Writes), results[i].Err)
+			}
+			// A captured pass can retire cached rows or roll back its savepoint.
+			// Subsequent batches must resolve dedup against the resulting database.
+			dedupCache = nil
+			continue
+		}
+		if batch.RunState != nil {
+			if err := s.ValidateIndexFormatsOnConn(conn, []schema.SessionID{batch.SessionID}); err != nil {
+				results[i].Err = err
+				results[i].Results = classifierAnnotationFailedResults(len(batch.Writes), err)
+				continue
+			}
+		}
 		storeWrites := sessionAnnotationBatchStoreWrites(batch.Writes)
-		writeResults, fatalErr := applyClassifierAnnotationWritesOnConnWithCache(conn, storeWrites, stats, dedupCache)
+		writeResults, fatalErr := s.applyClassifierAnnotationWritesOnConnWithCache(conn, storeWrites, stats, dedupCache)
 		results[i].Results = writeResults
 		if fatalErr != nil {
 			results[i].Err = fatalErr
@@ -1482,14 +1628,14 @@ func (s *Store) applyClassifierAnnotationBatches(ctx context.Context, batches []
 	return results
 }
 
-func applyClassifierAnnotationWritesOnConn(conn *sqlite.Conn, writes []ingest.ClassifierAnnotationWrite, stats *ingest.AnnotationProfileStats) ([]ingest.ClassifierAnnotationWriteResult, error) {
-	return applyClassifierAnnotationWritesOnConnWithCache(conn, writes, stats, nil)
+func (s *Store) applyClassifierAnnotationWritesOnConn(conn *sqlite.Conn, writes []ingest.ClassifierAnnotationWrite, stats *ingest.AnnotationProfileStats) ([]ingest.ClassifierAnnotationWriteResult, error) {
+	return s.applyClassifierAnnotationWritesOnConnWithCache(conn, writes, stats, nil)
 }
 
-func applyClassifierAnnotationWritesOnConnWithCache(conn *sqlite.Conn, writes []ingest.ClassifierAnnotationWrite, stats *ingest.AnnotationProfileStats, dedupCache *classifierAnnotationDedupCache) ([]ingest.ClassifierAnnotationWriteResult, error) {
+func (s *Store) applyClassifierAnnotationWritesOnConnWithCache(conn *sqlite.Conn, writes []ingest.ClassifierAnnotationWrite, stats *ingest.AnnotationProfileStats, dedupCache *classifierAnnotationDedupCache) ([]ingest.ClassifierAnnotationWriteResult, error) {
 	results := make([]ingest.ClassifierAnnotationWriteResult, len(writes))
 	for i := range writes {
-		outcome, err, fatal := applyClassifierAnnotationSavepoint(conn, writes[i], stats, dedupCache)
+		outcome, err, fatal := s.applyClassifierAnnotationSavepoint(conn, writes[i], stats, dedupCache)
 		results[i] = outcome
 		if err != nil {
 			results[i].Err = err
@@ -1776,7 +1922,7 @@ func classifierAnnotationFailedResults(count int, err error) []ingest.Classifier
 	return results
 }
 
-func applyClassifierAnnotationSavepoint(conn *sqlite.Conn, write ingest.ClassifierAnnotationWrite, stats *ingest.AnnotationProfileStats, dedupCache *classifierAnnotationDedupCache) (ingest.ClassifierAnnotationWriteResult, error, bool) {
+func (s *Store) applyClassifierAnnotationSavepoint(conn *sqlite.Conn, write ingest.ClassifierAnnotationWrite, stats *ingest.AnnotationProfileStats, dedupCache *classifierAnnotationDedupCache) (ingest.ClassifierAnnotationWriteResult, error, bool) {
 	const savepointName = "classifier_annotation_batch_item"
 	result := ingest.ClassifierAnnotationWriteResult{}
 	savepointStarted := annotationBatchProfileStart(stats)
@@ -1786,6 +1932,12 @@ func applyClassifierAnnotationSavepoint(conn *sqlite.Conn, write ingest.Classifi
 	}
 	recordBatchSavepointProfile(stats, &result.Profile, time.Since(savepointStarted))
 
+	if write.Create.EntryTarget != nil {
+		if err := s.validateIndexFormatIDsOnConn(conn, []string{write.Create.EntryTarget.SessionID}); err != nil {
+			rollbackErr, fatal := rollbackClassifierAnnotationSavepoint(conn, savepointName, err, stats, &result.Profile)
+			return result, rollbackErr, fatal
+		}
+	}
 	applied, err := applyClassifierAnnotationOnConn(conn, write, stats, dedupCache)
 	applied.Profile.Add(result.Profile)
 	result = applied
@@ -1911,7 +2063,16 @@ func createClassifierAnnotationOnConn(conn *sqlite.Conn, p ingest.CreateAnnotati
 	}
 	recordBatchInsertParentProfile(stats, profile, time.Since(parentStarted))
 	targetStarted := annotationBatchProfileStart(stats)
-	if err := sqlitex.ExecuteTransient(conn, childSQL, &sqlitex.ExecOptions{Args: childArgs}); err != nil {
+	if p.EntryTarget != nil {
+		endIdx := p.EntryTarget.EndIndex
+		if endIdx == 0 {
+			endIdx = p.EntryTarget.EntryIndex + 1
+		}
+		if err := insertAnnotationTargetEntryOnConn(conn, "classifierAnnotationInsert", newID, p.EntryTarget.SessionID, p.EntryTarget.EntryIndex, endIdx); err != nil {
+			recordBatchInsertTargetProfile(stats, profile, time.Since(targetStarted))
+			return "", err
+		}
+	} else if err := sqlitex.ExecuteTransient(conn, childSQL, &sqlitex.ExecOptions{Args: childArgs}); err != nil {
 		recordBatchInsertTargetProfile(stats, profile, time.Since(targetStarted))
 		return "", fmt.Errorf("store: insert classifier annotation target: %w", err)
 	}
@@ -2080,14 +2241,23 @@ func (s *Store) CountAnnotationsByAnnotator(ctx context.Context, annotatorName s
 //
 // Cleanup collects direct roots, then atomically deletes their full recursive
 // meta-annotation closure. The returned count includes direct roots only.
-func (s *Store) DeleteAnnotationsByAnnotator(ctx context.Context, annotatorName string, sessionIDs []string) (int64, error) {
+func (s *Store) DeleteAnnotationsByAnnotator(ctx context.Context, annotatorName string, sessionIDs []string) (count int64, err error) {
 	conn, err := s.pool.Take(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("store: DeleteAnnotationsByAnnotator %s: take connection: %w", annotatorName, err)
 	}
 	defer s.pool.Put(conn)
 
-	endFn := sqlitex.Transaction(conn)
+	endFn, err := beginWrite(conn, "delete the annotations of annotator "+annotatorName)
+	if err != nil {
+		return 0, err
+	}
+	// Run after the transaction finalizer, so rolled-back deletes report no count.
+	defer func() {
+		if err != nil {
+			count = 0
+		}
+	}()
 	defer endFn(&err)
 
 	// Step 1: Collect annotation IDs matching the filter.
@@ -2868,7 +3038,7 @@ func (s *Store) GetAnnotationTypeID(ctx context.Context, typeID string) (string,
 // All parent + TPT child rows are inserted on a single pooled connection.
 // Returns the UUIDs in the same order as params, or an error if any insert fails.
 // On error, no rows are committed (savepoint rollback).
-func (s *Store) BatchCreateAnnotations(ctx context.Context, params []CreateAnnotationParams) ([]string, error) {
+func (s *Store) BatchCreateAnnotations(ctx context.Context, params []CreateAnnotationParams) (result []string, err error) {
 	if len(params) == 0 {
 		return nil, fmt.Errorf("store: BatchCreateAnnotations: params slice is empty")
 	}
@@ -2879,7 +3049,16 @@ func (s *Store) BatchCreateAnnotations(ctx context.Context, params []CreateAnnot
 	}
 	defer s.pool.Put(conn)
 
-	endFn := sqlitex.Transaction(conn)
+	endFn, err := beginWrite(conn, fmt.Sprintf("create %d annotations", len(params)))
+	if err != nil {
+		return nil, err
+	}
+	// Run after the transaction finalizer, so rolled-back inserts return no IDs.
+	defer func() {
+		if err != nil {
+			result = nil
+		}
+	}()
 	defer endFn(&err)
 
 	ids := make([]string, len(params))
@@ -2887,6 +3066,11 @@ func (s *Store) BatchCreateAnnotations(ctx context.Context, params []CreateAnnot
 		if validationErr := validateCreateAnnotationTarget(p); validationErr != nil {
 			err = fmt.Errorf("store: BatchCreateAnnotations[%d]: %w", i, validationErr)
 			return nil, err
+		}
+		if p.EntryTarget != nil {
+			if err = s.validateIndexFormatIDsOnConn(conn, []string{p.EntryTarget.SessionID}); err != nil {
+				return nil, err
+			}
 		}
 		newID := uuid.New().String()
 		ids[i] = newID
@@ -2955,7 +3139,15 @@ func (s *Store) BatchCreateAnnotations(ctx context.Context, params []CreateAnnot
 			return nil, err
 		}
 
-		if err = sqlitex.ExecuteTransient(conn, childSQL, &sqlitex.ExecOptions{
+		if p.EntryTarget != nil {
+			endIdx := p.EntryTarget.EndIndex
+			if endIdx == 0 {
+				endIdx = p.EntryTarget.EntryIndex + 1
+			}
+			if err = insertAnnotationTargetEntryOnConn(conn, fmt.Sprintf("BatchCreateAnnotations[%d]", i), newID, p.EntryTarget.SessionID, p.EntryTarget.EntryIndex, endIdx); err != nil {
+				return nil, err
+			}
+		} else if err = sqlitex.ExecuteTransient(conn, childSQL, &sqlitex.ExecOptions{
 			Args: childArgs,
 		}); err != nil {
 			err = fmt.Errorf("store: BatchCreateAnnotations[%d]: insert target: %w", i, err)

@@ -1,18 +1,14 @@
 package kickstart_test
 
 import (
-	"bytes"
 	"context"
-	_ "embed"
 	"fmt"
-	"io"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
@@ -24,21 +20,29 @@ import (
 	"github.com/peasant-labs/peasant/internal/tui/theme"
 )
 
-//go:embed testdata/restoration.yaml
-var restorationData []byte
+const restorationFixturePath = "../../onboarding/testdata/restoration.yaml"
 
 type restorationCase struct {
 	Name                   string                 `yaml:"name"`
+	Check                  string                 `yaml:"check"`
 	Listings               []ftue.SessionListing  `yaml:"listings"`
 	Saved                  config.SelectionConfig `yaml:"saved"`
 	ExpectInitiallyChecked []string               `yaml:"expectInitiallyChecked"`
 	ClearProjectPaths      []string               `yaml:"clearProjectPaths"`
 	SelectProjectPaths     []string               `yaml:"selectProjectPaths"`
 	ClearBranches          []restorationBranch    `yaml:"clearBranches"`
+	SelectBranches         []restorationBranch    `yaml:"selectBranches"`
 	SelectAll              bool                   `yaml:"selectAll"`
 	LaterListings          []ftue.SessionListing  `yaml:"laterListings"`
 	ExpectLaterChecked     []string               `yaml:"expectLaterChecked"`
 	Expected               config.SelectionConfig `yaml:"expected"`
+	// The rescan case carries the forest an answer was given over and what the
+	// answer should keep and drop. The onboarding package reads them.
+	PreviousListings    []ftue.SessionListing `yaml:"previousListings"`
+	Answered            []string              `yaml:"answered"`
+	ExpectKept          []string              `yaml:"expectKept"`
+	ExpectDroppedCount  int                   `yaml:"expectDroppedCount"`
+	ExpectDroppedLabels []string              `yaml:"expectDroppedLabels"`
 }
 
 type restorationBranch struct {
@@ -47,29 +51,27 @@ type restorationBranch struct {
 }
 
 type restorationDocument struct {
+	RequiredNames     []string          `yaml:"requiredNames"`
 	ExpectedCaseCount int               `yaml:"expectedCaseCount"`
 	Cases             []restorationCase `yaml:"cases"`
 }
 
 func loadRestorationDocument(t *testing.T) restorationDocument {
 	t.Helper()
-	var document restorationDocument
-	decoder := yaml.NewDecoder(bytes.NewReader(restorationData))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&document); err != nil {
-		t.Fatalf("decode testdata/restoration.yaml: %v", err)
+	data, err := os.ReadFile(restorationFixturePath)
+	if err != nil {
+		t.Fatalf("read %s: %v", restorationFixturePath, err)
 	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		if err == nil {
-			err = fmt.Errorf("found a second YAML document")
-		}
-		t.Fatalf("restoration.yaml must hold exactly one document: %v", err)
+	var document restorationDocument
+	if err := testutil.DecodeFixtureYAML(data, &document); err != nil {
+		t.Fatalf("decode %s: %v", restorationFixturePath, err)
 	}
 	if document.ExpectedCaseCount != len(document.Cases) || len(document.Cases) == 0 {
 		t.Fatalf("expectedCaseCount=%d but %d cases present", document.ExpectedCaseCount, len(document.Cases))
 	}
+	present := make(map[string]bool, len(document.Cases))
 	for _, testCase := range document.Cases {
+		present[testCase.Name] = true
 		testutil.RequireFixtureFields(t, "restoration", testCase.Name, []testutil.FixtureField{
 			{Key: "name", Value: testCase.Name},
 			{Key: "saved.mode", Value: testCase.Saved.Mode.String()},
@@ -82,6 +84,9 @@ func loadRestorationDocument(t *testing.T) restorationDocument {
 			t.Fatalf("restoration case %q must set laterListings and expectLaterChecked together", testCase.Name)
 		}
 	}
+	if err := testutil.RequireFixtureNames(restorationFixturePath, "case", document.RequiredNames, present); err != nil {
+		t.Fatalf("restoration fixture: %v", err)
+	}
 	return document
 }
 
@@ -89,6 +94,9 @@ func TestPrepopulateSelection_RestorationAndMergeMatrix(t *testing.T) {
 	t.Parallel()
 	document := loadRestorationDocument(t)
 	for _, testCase := range document.Cases {
+		if testCase.Check != "" {
+			continue
+		}
 		t.Run(testCase.Name, func(t *testing.T) {
 			t.Parallel()
 			source := kickstart.NewScannerTreeSource(testCase.Listings, withFixturePathResolver())
@@ -110,6 +118,9 @@ func TestPrepopulateSelection_RestorationAndMergeMatrix(t *testing.T) {
 			}
 			for _, branch := range testCase.ClearBranches {
 				setBranchState(t, roots, branch, kit.Unchecked)
+			}
+			for _, branch := range testCase.SelectBranches {
+				setBranchState(t, roots, branch, kit.Checked)
 			}
 			if testCase.SelectAll {
 				for _, root := range roots {
@@ -190,6 +201,7 @@ func TestMountedProgramRestoresSavedSelectionThroughProductionRegistry(t *testin
 }
 
 func TestMountedKickstartNoEditSaveKeepsExplicitSessionsScoped(t *testing.T) {
+	t.Parallel()
 	testCase := restorationCaseNamed(t, loadRestorationDocument(t), "all-current-explicit-sessions-stay-session-scoped")
 	configured := config.BaseConfig()
 	configured.Selection = testCase.Saved
@@ -232,6 +244,7 @@ func TestMountedKickstartNoEditSaveKeepsExplicitSessionsScoped(t *testing.T) {
 }
 
 func TestMountedKickstartSelectAllNamesProjectScopeAndCommitsCurrentClones(t *testing.T) {
+	t.Parallel()
 	testCase := restorationCaseNamed(t, loadRestorationDocument(t), "select-all-saves-exact-current-clones")
 
 	configured := config.BaseConfig()

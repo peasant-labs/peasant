@@ -1,0 +1,4 @@
+# Transcript fixture containing a Bash git commit tool call for pipeline commit detection tests.
+transcript_lines:
+  - '{"sessionId":"test","type":"user","message":{"role":"user","content":"commit the changes"},"timestamp":"2024-02-19T00:00:00Z"}'
+  - '{"sessionId":"test","type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01","name":"Bash","input":{"command":"git commit -m \"feat: add session tracking\""}}]},"timestamp":"2024-02-19T00:00:01Z"}'

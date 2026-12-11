@@ -3,11 +3,14 @@ package ingest
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	regexp "github.com/wasilibs/go-re2"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 )
 
 // FileSystem abstracts file operations for testability.
@@ -35,7 +38,31 @@ type sourcePrefixReader interface {
 	ReadSourcePrefix(string) ([]byte, error)
 }
 
+// fileHeaderReader reads the first bytes of a file without loading the rest of
+// it. It is optional: a filesystem that cannot do it is read in full instead,
+// which is safe for an in-memory one because it holds only what a caller put
+// there. The point of the capability is that a real file of any size can be
+// identified from its first bytes alone.
+type fileHeaderReader interface {
+	ReadFileHeader(path string, limit int) ([]byte, error)
+}
+
+var _ fileHeaderReader = (*OSFileSystem)(nil)
+
 var _ sourcePrefixReader = (*OSFileSystem)(nil)
+
+// HostFileSystem is the OPTIONAL capability of a [FileSystem] backed directly
+// by host files rather than an in-memory tree. Adapters with auxiliary SQLite
+// sidecars check this capability before opening a database path directly so
+// in-memory tests never collide with host files sharing the same path.
+type HostFileSystem interface {
+	IsHostFileSystem() bool
+}
+
+// IsHostFileSystem implements [HostFileSystem] for OS-backed filesystems.
+func (f *OSFileSystem) IsHostFileSystem() bool { return true }
+
+var _ HostFileSystem = (*OSFileSystem)(nil)
 
 func (f capturedSourceFileSystem) ReadFile(path string) ([]byte, error) {
 	if path == f.path {
@@ -44,12 +71,39 @@ func (f capturedSourceFileSystem) ReadFile(path string) ([]byte, error) {
 	return f.FileSystem.ReadFile(path)
 }
 
+// malformedRecordFormat is how a capture names a complete JSONL record it
+// cannot parse, by its line number; MalformedJSONLRecordLine reads it back.
+const malformedRecordFormat = "capture JSONL record %d: malformed complete JSON"
+
+var malformedRecordPattern = regexp.MustCompile(`capture JSONL record (\d+): malformed complete JSON`)
+
+// MalformedJSONLRecordLine reports the line a capture message names as a
+// complete record it could not parse, when the message names one.
+func MalformedJSONLRecordLine(message string) (int, bool) {
+	match := malformedRecordPattern.FindStringSubmatch(message)
+	if match == nil {
+		return 0, false
+	}
+	line, err := strconv.Atoi(match[1])
+	return line, err == nil
+}
+
+// utf8BOM is the byte order mark some editors and tools write at the start of
+// a UTF-8 file.
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
+// trimLeadingUTF8BOM returns a JSONL source without a byte order mark before
+// its first record. A source without one is returned unchanged.
+func trimLeadingUTF8BOM(data []byte) []byte {
+	return bytes.TrimPrefix(data, utf8BOM)
+}
+
 func completeJSONLPrefix(data []byte) ([]byte, error) {
 	lastComplete := bytes.LastIndexByte(data, '\n')
 	records := bytes.Split(data[:lastComplete+1], []byte{'\n'})
 	for i, record := range records {
 		if len(bytes.TrimSpace(record)) > 0 && !json.Valid(record) {
-			return nil, fmt.Errorf("capture JSONL record %d: malformed complete JSON; prior stored snapshot was retained; repair this record and retry ingest", i+1)
+			return nil, fmt.Errorf(malformedRecordFormat+"; prior stored snapshot was retained; repair this record and retry ingest", i+1)
 		}
 	}
 	if len(bytes.TrimSpace(data[lastComplete+1:])) == 0 || json.Valid(data[lastComplete+1:]) {
@@ -75,6 +129,23 @@ func (f *OSFileSystem) ReadSourcePrefix(path string) ([]byte, error) {
 		err = io.ErrUnexpectedEOF
 	}
 	return data, err
+}
+
+// ReadFileHeader returns at most limit bytes from the start of path. A file
+// shorter than limit yields what it holds; that is not an error, because a
+// caller identifying a format needs whatever prefix exists.
+func (f *OSFileSystem) ReadFileHeader(path string, limit int) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	header := make([]byte, limit)
+	read, err := io.ReadFull(file, header)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	return header[:read], nil
 }
 
 // OSFileSystem is the production implementation wrapping os.* calls.
@@ -152,12 +223,9 @@ func (f *OSFileSystem) CopyFile(src, dst string, perm os.FileMode) error {
 		return fmt.Errorf("copy %q -> %q: copy data: %w", src, dst, err)
 	}
 
-	if err := out.Sync(); err != nil {
-		out.Close()
-		os.Remove(dst)
-		return fmt.Errorf("copy %q -> %q: sync: %w", src, dst, err)
-	}
-
+	// No fsync: the write path relies on the database transaction for
+	// durability and on rename for atomicity, so a copied debug file left torn
+	// by a power loss is re-copied on the next ingest, not fsync'd here.
 	if err := out.Close(); err != nil {
 		os.Remove(dst)
 		return fmt.Errorf("copy %q -> %q: close dst: %w", src, dst, err)

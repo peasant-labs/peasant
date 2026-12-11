@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	_ "embed"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,21 +12,65 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/store/storetest"
+	"github.com/peasant-labs/peasant/internal/testkit/gitconfig"
+	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
-	"go.uber.org/goleak"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
+	"gopkg.in/yaml.v3"
 )
+
+//go:embed testdata/schema_catalog.yaml
+var schemaCatalogYAML []byte
+
+type schemaCatalogFixture struct {
+	Tables  []string `yaml:"tables"`
+	Indexes []string `yaml:"indexes"`
+}
+
+// loadSchemaCatalog decodes the exact final-schema name inventory.
+func loadSchemaCatalog(t *testing.T) schemaCatalogFixture {
+	t.Helper()
+	var fixture schemaCatalogFixture
+	decoder := yaml.NewDecoder(strings.NewReader(string(schemaCatalogYAML)))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&fixture); err != nil {
+		t.Fatalf("decode schema_catalog.yaml: %v", err)
+	}
+	if len(fixture.Tables) == 0 || len(fixture.Indexes) == 0 {
+		t.Fatal("schema_catalog.yaml carries no table or index names")
+	}
+	return fixture
+}
+
+// requireExactNameSet fails on any missing OR undeclared name, so the catalog
+// guard is exact membership rather than a count that a rename can satisfy.
+func requireExactNameSet(t *testing.T, label string, want []string, got map[string]struct{}) {
+	t.Helper()
+	wantSet := make(map[string]struct{}, len(want))
+	for _, name := range want {
+		wantSet[name] = struct{}{}
+	}
+	for _, name := range want {
+		if _, ok := got[name]; !ok {
+			t.Errorf("%s is missing required name %q", label, name)
+		}
+	}
+	for name := range got {
+		if _, ok := wantSet[name]; !ok {
+			t.Errorf("%s carries undeclared name %q; add it to testdata/schema_catalog.yaml", label, name)
+		}
+	}
+}
 
 func TestMain(m *testing.M) {
 	// Open a 2-connection pool instead of the default 10: every store.Open
-	// otherwise opens 10 connections, each re-parsing the schema, and these
-	// tests do hundreds of Opens. 2 (not 1) because some store operations take a
-	// second connection while holding the first — a 1-connection pool deadlocks
-	// them. Measured: internal/store -race 29s -> 9s. (Production keeps the
-	// default; this env override is test-only.)
+	// otherwise eagerly opens 10 connections, and these tests do hundreds of
+	// Opens. 2 (not 1) because some store operations take a second connection
+	// while holding the first — a 1-connection pool deadlocks them.
+	// (Production keeps the default; this env override is test-only.)
 	os.Setenv(store.EnvPoolSize, "2")
-	goleak.VerifyTestMain(m)
+	os.Exit(gitconfig.RunWithIsolatedGitConfig(gitconfig.WithGoleak(m)))
 }
 
 // takeConn is a test helper that checks out a pool connection or fails the test.
@@ -147,51 +192,43 @@ func TestStore_Migrations_ApplyV1(t *testing.T) {
 	conn := takeConn(t, s.PoolForTest())
 	defer s.PoolForTest().Put(conn)
 
-	// Verify all expected tables exist:
-	// 34 from v1-v22 + _install_salt from V23 + session_commands from V24
-	// + lessons from V28 + memory_injection_log from V30 + lesson_sources from V32
-	// + pulled_transcripts + pulled_annotations from V34
-	// + session_entries_fts external-content FTS5 virtual table + its shadow tables
-	//   (_data/_idx/_docsize/_config — _content is NOT created in external-content
-	//   mode) from V35. V36 (user.custom_label seed) and V39 (turn_outcome/turn_flag
-	//   seed) are data-only. V40 adds the durable association ledger and V41 adds
-	//   its normalized annotation target table. V43 adds the publication receipt
-	//   and attempt diagnostic tables. V44 adds the Claude discovery evidence
-	//   cache. V45 adds the OpenCode change cursor. V48 adds annotation_run_state.
-	//   V49 adds annotation_target_anchors. V51 adds publication metadata.
-	//   V52 adds three full-content tables.
-	var tableCount int
-	err := sqlitex.ExecuteTransient(conn, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';`, &sqlitex.ExecOptions{
+	// Verify the final schema carries exactly the expected catalog: 34 base
+	// tables from v1-v22 + _install_salt from V23 + session_commands from V24
+	// + lessons from V28 + memory_injection_log from V30 + lesson_sources from
+	// V32 + pulled_transcripts/pulled_annotations from V34 (the V35
+	// session_entries_fts index and its FTS5 shadow tables were retired by
+	// V76), plus the later projection, publication,
+	// annotation, V60 managed-generation and V62 harmonized-content tables. The required NAME set lives
+	// in testdata/schema_catalog.yaml, so a rename, drop or undeclared addition
+	// fails loudly instead of being absorbed by a count.
+	catalog := loadSchemaCatalog(t)
+	tables := map[string]struct{}{}
+	err := sqlitex.ExecuteTransient(conn, `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';`, &sqlitex.ExecOptions{
 		ResultFunc: func(stmt *sqlite.Stmt) error {
-			tableCount = stmt.ColumnInt(0)
+			tables[stmt.ColumnText(0)] = struct{}{}
 			return nil
 		},
 	})
 	if err != nil {
-		t.Fatalf("count tables: %v", err)
+		t.Fatalf("list tables: %v", err)
 	}
-	if tableCount != 58 {
-		t.Errorf("expected 58 tables including publication metadata and full content storage, got %d", tableCount)
-	}
+	requireExactNameSet(t, "final schema tables", catalog.Tables, tables)
 
-	// Verify all 44 indexes exist (v1-v24 base + idx_lessons_session/annotation from V28
-	// + idx_injection_log_project from V30 + idx_lessons_dedup from V31
-	// + idx_lesson_sources_lesson/session from V32
-	// + idx_pulled_annotations_transcript/local_session from V34 + association
-	// ledger and association-target indexes from V40/V41).
-	var indexCount int
-	err = sqlitex.ExecuteTransient(conn, `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name LIKE 'idx_%';`, &sqlitex.ExecOptions{
+	// Verify the index catalog by exact name as well (v1-v24 base + the later
+	// lesson/injection/annotation/association indexes + the V61 reverse
+	// logical-target lookup indexes + the V62 generation body/content and
+	// sweep-pending indexes; the V60 duplicate partition index is dropped).
+	indexes := map[string]struct{}{}
+	err = sqlitex.ExecuteTransient(conn, `SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_%';`, &sqlitex.ExecOptions{
 		ResultFunc: func(stmt *sqlite.Stmt) error {
-			indexCount = stmt.ColumnInt(0)
+			indexes[stmt.ColumnText(0)] = struct{}{}
 			return nil
 		},
 	})
 	if err != nil {
-		t.Fatalf("count indexes: %v", err)
+		t.Fatalf("list indexes: %v", err)
 	}
-	if indexCount != 48 {
-		t.Errorf("expected 48 indexes including content capture status lookup, got %d", indexCount)
-	}
+	requireExactNameSet(t, "final schema indexes", catalog.Indexes, indexes)
 
 	// Verify STRICT mode by inserting TEXT into an INTEGER column on a table
 	// without FK constraints. Using daily_summary avoids FK violations that
@@ -205,6 +242,41 @@ func TestStore_Migrations_ApplyV1(t *testing.T) {
 	err = sqlitex.ExecuteTransient(conn, `INSERT INTO daily_summary_harness (date_utc, model_harness) VALUES ('2026-01-01', 'invalid');`, nil)
 	if err == nil {
 		t.Error("expected CHECK constraint to reject invalid model_harness, but insert succeeded")
+	}
+
+	// Verify session_generations carries the nullable mapping-set column (V82)
+	// with no default: NULL means the generation owns its parsed rows.
+	var mappingSetColumns int
+	err = sqlitex.ExecuteTransient(conn, `SELECT COUNT(*) FROM pragma_table_info('session_generations') WHERE name = 'mapping_set_id' AND type = 'TEXT' AND "notnull" = 0 AND dflt_value IS NULL AND pk = 0;`, &sqlitex.ExecOptions{
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			mappingSetColumns = int(stmt.ColumnInt64(0))
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("read session_generations columns: %v", err)
+	}
+	if mappingSetColumns != 1 {
+		t.Error("session_generations has no nullable TEXT mapping_set_id column without a default")
+	}
+
+	// Verify both commit projections carry the nullable repository column (V85):
+	// absent or empty means the commit belongs to the session's own git_remote.
+	for _, table := range []string{"session_commits", "session_generation_commits"} {
+		var repositoryColumns int
+		err = sqlitex.ExecuteTransient(conn, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = 'repository' AND type = 'TEXT' AND "notnull" = 0 AND dflt_value IS NULL AND pk = 0;`, &sqlitex.ExecOptions{
+			Args: []any{table},
+			ResultFunc: func(stmt *sqlite.Stmt) error {
+				repositoryColumns = int(stmt.ColumnInt64(0))
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("read %s columns: %v", table, err)
+		}
+		if repositoryColumns != 1 {
+			t.Errorf("%s has no nullable TEXT repository column without a default", table)
+		}
 	}
 
 	// Verify user_version was set by the migration framework.
@@ -225,11 +297,7 @@ func TestStore_Migrations_ApplyV1(t *testing.T) {
 
 func TestStore_Close(t *testing.T) {
 	t.Parallel()
-	dbPath := filepath.Join(t.TempDir(), "test.db")
-	s, err := store.Open(dbPath)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
+	s := storetest.Open(t)
 
 	if err := s.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
@@ -267,7 +335,7 @@ func makeStoreEntry(t *testing.T, sessionID, projectHash, hostSlug string, harne
 	if err != nil {
 		t.Fatalf("NewModelID: %v", err)
 	}
-	srcPath, err := ingest.NewResolvedPath("/test/path/session.jsonl")
+	srcPath, err := ingest.NewResolvedPath(testutil.PlatformAbsPath("/test/path/session.jsonl"))
 	if err != nil {
 		t.Fatalf("NewResolvedPath: %v", err)
 	}
@@ -525,11 +593,11 @@ func TestStore_InsertSessions_Idempotent(t *testing.T) {
 	if err := s.InsertSessions(ctx, []ingest.StoreEntry{entry}); err != nil {
 		t.Fatalf("first InsertSessions: %v", err)
 	}
-	if err := s.UpdateIndexState(ctx, entry.Metadata.SessionID, ingest.CurrentIndexVersion, 1700000000001); err != nil {
+	if err := s.UpdateIndexState(ctx, entry.Metadata.SessionID, ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].IndexerVersion, 1700000000001); err != nil {
 		t.Fatal(err)
 	}
 
-	// Modify tokens and re-insert (INSERT OR REPLACE should upsert, not duplicate).
+	// Modify retained token seeds and re-insert without duplicating session rows.
 	entry.Metadata.Stats.TokensIn = 2000
 	entry.Metadata.Stats.TokensOut = 900
 	entry.SourceFingerprint = []byte("later captured source")
@@ -537,14 +605,28 @@ func TestStore_InsertSessions_Idempotent(t *testing.T) {
 		t.Fatalf("second InsertSessions: %v", err)
 	}
 	// Metadata persistence must leave indexing retryable until the separate
-	// streamed index transaction acknowledges this source's entries.
-	stale, err := s.ListStaleIndexSessions(ctx, ingest.CurrentIndexVersion)
-	if err != nil || len(stale) != 1 || stale[0] != entry.Metadata.SessionID {
-		t.Fatalf("changed captured source did not invalidate old index: %v, %v", stale, err)
+	// streamed index transaction acknowledges THIS source's entries. Input
+	// freshness is what changed here, so it is what the assertion reads: the
+	// session now carries the later captured source and NO indexed input proof,
+	// so no build may treat its stored index as current for that source.
+	state, err := s.ReadIndexState(ctx, entry.Metadata.SessionID)
+	if err != nil || state == nil || state.IndexedInputHash != nil {
+		t.Fatalf("changed captured source kept an indexed input proof: %+v, %v", state, err)
+	}
+	// The version-only selector cannot see it, and must not pretend to: the
+	// stamped indexer revision IS the current target, and inventing staleness
+	// there would re-index every unchanged session on every harvest.
+	stale, err := s.ListStaleIndexSessions(ctx, ingest.HarvesterVersionRegistry, ingest.AllStoredSessions())
+	if err != nil || len(stale) != 0 {
+		t.Fatalf("a current indexer revision was reported stale: %v, %v", stale, err)
 	}
 
 	conn := takeConn(t, s.PoolForTest())
 	defer s.PoolForTest().Put(conn)
+
+	if got := queryText(t, conn, `SELECT CAST(source_fingerprint AS TEXT) FROM sessions`); got != "later captured source" {
+		t.Fatalf("stored captured source = %q, want the later capture", got)
+	}
 
 	sessCount := queryInt(t, conn, `SELECT COUNT(*) FROM sessions`)
 	if sessCount != 1 {
@@ -567,12 +649,12 @@ func TestStore_InsertSessions_Idempotent(t *testing.T) {
 		t.Errorf("host_slugs: expected 1 row after double insert, got %d", hostCount)
 	}
 
-	// Verify upsert updated field values to the second insert's values.
-	tokIn := queryInt(t, conn, `SELECT input_tokens FROM session_metrics WHERE session_id = ?`, "44444444-4444-4444-4444-444444444444")
+	// Updated adapter inputs are separate from the prior metrics result.
+	tokIn := queryInt(t, conn, `SELECT json_extract(metric_seed_json, '$.tokensIn') FROM sessions WHERE session_id = ?`, "44444444-4444-4444-4444-444444444444")
 	if tokIn != 2000 {
 		t.Errorf("input_tokens after upsert: expected 2000, got %d", tokIn)
 	}
-	tokOut := queryInt(t, conn, `SELECT output_tokens FROM session_metrics WHERE session_id = ?`, "44444444-4444-4444-4444-444444444444")
+	tokOut := queryInt(t, conn, `SELECT json_extract(metric_seed_json, '$.tokensOut') FROM sessions WHERE session_id = ?`, "44444444-4444-4444-4444-444444444444")
 	if tokOut != 900 {
 		t.Errorf("output_tokens after upsert: expected 900, got %d", tokOut)
 	}
@@ -610,7 +692,7 @@ func TestStore_InsertSessions_PreservesSessionEntriesHashOnUpsert(t *testing.T) 
 	entry.Metadata.Stats.TokensIn = 2000
 	entry.Metadata.Stats.TokensOut = 900
 	entry.Metadata.Timestamp.End = 1700000123456
-	entry.Metadata.Source.FilePath = "/test/path/session-updated.jsonl"
+	entry.Metadata.Source.FilePath = testutil.PlatformAbsPath("/test/path/session-updated.jsonl")
 	if err := s.InsertSessions(ctx, []ingest.StoreEntry{entry}); err != nil {
 		t.Fatalf("second InsertSessions: %v", err)
 	}
@@ -633,7 +715,7 @@ func TestStore_InsertSessions_PreservesSessionEntriesHashOnUpsert(t *testing.T) 
 		t.Errorf("source_path after metadata upsert: expected %q, got %q", entry.Metadata.Source.FilePath, gotSourcePath)
 	}
 
-	tokIn := queryInt(t, conn, `SELECT input_tokens FROM session_metrics WHERE session_id = ?`, sid)
+	tokIn := queryInt(t, conn, `SELECT json_extract(metric_seed_json, '$.tokensIn') FROM sessions WHERE session_id = ?`, sid)
 	if tokIn != 2000 {
 		t.Errorf("input_tokens after upsert: expected 2000, got %d", tokIn)
 	}
@@ -700,9 +782,7 @@ func TestStore_UpdateDailySummary_MultiDay(t *testing.T) {
 		makeStoreEntry(t, "99999999-9999-9999-9999-999999999999", hash, "github.com-test", defaults.HarnessOpenCode, day2Ms, 3000, 1200),
 	}
 
-	if err := s.InsertSessions(ctx, entries); err != nil {
-		t.Fatalf("InsertSessions: %v", err)
-	}
+	insertEntriesWithConversationCounts(t, s, entries)
 
 	// UpdateDailySummary as standalone re-computation (idempotent with InsertSessions).
 	if err := s.UpdateDailySummary(ctx, []string{"2024-01-15", "2024-01-16"}); err != nil {
@@ -777,7 +857,7 @@ func TestStore_UpdateDailySummary_MultiDay(t *testing.T) {
 	}
 }
 
-func TestStore_UpdateDailySummary_RecomputeOnReinsert(t *testing.T) {
+func TestStore_UpdateDailySummary_RecomputeAfterMetricSave(t *testing.T) {
 	t.Parallel()
 	s := openTestStore(t)
 	ctx := context.Background()
@@ -809,11 +889,16 @@ func TestStore_UpdateDailySummary_RecomputeOnReinsert(t *testing.T) {
 		}
 	}()
 
-	// Re-insert with different metrics (INSERT OR REPLACE updates).
+	// Re-insert with different retained seeds, then save the completed metrics.
 	entry.Metadata.Stats.TokensIn = 9999
 	entry.Metadata.Stats.TokensOut = 8888
 	if err := s.InsertSessions(ctx, []ingest.StoreEntry{entry}); err != nil {
 		t.Fatalf("second InsertSessions: %v", err)
+	}
+	if err := s.SaveMetrics(ctx, &ingest.SessionMetrics{SessionID: entry.Metadata.SessionID, QualityMetrics: schema.QualityMetrics{
+		InputTokens: &entry.Metadata.Stats.TokensIn, OutputTokens: &entry.Metadata.Stats.TokensOut,
+	}}); err != nil {
+		t.Fatalf("save updated metrics: %v", err)
 	}
 	if err := s.UpdateDailySummary(ctx, []string{"2024-01-15"}); err != nil {
 		t.Fatalf("second UpdateDailySummary: %v", err)
@@ -872,9 +957,7 @@ func TestStore_AllSessions(t *testing.T) {
 	worktree := "/home/test/project-worktree"
 	entries[2].Metadata.Git.Worktree = &worktree
 
-	if err := s.InsertSessions(ctx, entries); err != nil {
-		t.Fatalf("InsertSessions: %v", err)
-	}
+	insertEntriesWithConversationCounts(t, s, entries)
 
 	rows, err := s.AllSessions(ctx)
 	if err != nil {
@@ -926,8 +1009,11 @@ func TestStore_AllSessions(t *testing.T) {
 	if r.TokensTotal != 4200 {
 		t.Errorf("row[0] tokens_total: expected 4200, got %d", r.TokensTotal)
 	}
-	if r.TurnCount != 10 {
-		t.Errorf("row[0] turn_count: expected 10, got %d", r.TurnCount)
+	if r.ConversationTurnCount != 10 {
+		t.Errorf("row[0] conversation_turn_count: expected 10, got %d", r.ConversationTurnCount)
+	}
+	if r.TurnCount != 10+seededUncountedTurns {
+		t.Errorf("row[0] turn_count: expected the folded %d, got %d", 10+seededUncountedTurns, r.TurnCount)
 	}
 	if r.ToolCalls != 5 {
 		t.Errorf("row[0] tool_calls: expected 5, got %d", r.ToolCalls)
@@ -951,9 +1037,7 @@ func TestStore_SessionByID_Found(t *testing.T) {
 	hash := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	entry := makeStoreEntry(t, "11111111-1111-1111-1111-111111111111", hash, "github.com-user-repo1", defaults.HarnessClaudeCode, 1700000000000, 1000, 500)
 
-	if err := s.InsertSessions(ctx, []ingest.StoreEntry{entry}); err != nil {
-		t.Fatalf("InsertSessions: %v", err)
-	}
+	insertEntriesWithConversationCounts(t, s, []ingest.StoreEntry{entry})
 
 	row, err := s.SessionByID(ctx, "11111111-1111-1111-1111-111111111111")
 	if err != nil {
@@ -997,8 +1081,11 @@ func TestStore_SessionByID_Found(t *testing.T) {
 	if row.TokensTotal != 1500 {
 		t.Errorf("tokens_total: expected 1500, got %d", row.TokensTotal)
 	}
-	if row.TurnCount != 10 {
-		t.Errorf("turn_count: expected 10, got %d", row.TurnCount)
+	if row.ConversationTurnCount != 10 {
+		t.Errorf("conversation_turn_count: expected 10, got %d", row.ConversationTurnCount)
+	}
+	if row.TurnCount != 10+seededUncountedTurns {
+		t.Errorf("turn_count: expected the folded %d, got %d", 10+seededUncountedTurns, row.TurnCount)
 	}
 	if row.ToolCalls != 5 {
 		t.Errorf("tool_calls: expected 5, got %d", row.ToolCalls)
@@ -1052,9 +1139,7 @@ func TestStore_DashboardAggregates(t *testing.T) {
 		makeStoreEntry(t, "33333333-3333-3333-3333-333333333333", hash, "github.com-test", defaults.HarnessOpenCode, day2Ms, 3000, 1200),
 	}
 
-	if err := s.InsertSessions(ctx, entries); err != nil {
-		t.Fatalf("InsertSessions: %v", err)
-	}
+	insertEntriesWithConversationCounts(t, s, entries)
 	if err := s.UpdateDailySummary(ctx, []string{"2024-01-15", "2024-01-16"}); err != nil {
 		t.Fatalf("UpdateDailySummary: %v", err)
 	}
@@ -1180,9 +1265,7 @@ func TestStore_DailySummaries(t *testing.T) {
 		makeStoreEntry(t, "33333333-3333-3333-3333-333333333333", hash, "github.com-test", defaults.HarnessOpenCode, day2Ms, 3000, 1200),
 	}
 
-	if err := s.InsertSessions(ctx, entries); err != nil {
-		t.Fatalf("InsertSessions: %v", err)
-	}
+	insertEntriesWithConversationCounts(t, s, entries)
 	if err := s.UpdateDailySummary(ctx, []string{"2024-01-15", "2024-01-16"}); err != nil {
 		t.Fatalf("UpdateDailySummary: %v", err)
 	}
@@ -1516,6 +1599,44 @@ func seedSession(t *testing.T, s *store.Store, sessionID string) {
 	}
 }
 
+// seededUncountedTurns is how many folded turns seedConversationTurnCount
+// records beyond the conversation turns, so the two stored counts differ and a
+// reader of the wrong column fails its assertion.
+const seededUncountedTurns = 3
+
+// seedConversationTurnCount records the producer's two turn counts the way the
+// capture lane does, for tests that assert a session-list count: count
+// conversation turns, and seededUncountedTurns more folded turns.
+func seedConversationTurnCount(t *testing.T, s *store.Store, sessionID string, count int) {
+	t.Helper()
+	turnCount := count + seededUncountedTurns
+	if _, err := s.UpsertCapturedStats(context.Background(), store.CapturedStats{
+		SessionID:             schema.SessionID(sessionID),
+		TurnCount:             &turnCount,
+		ConversationTurnCount: &count,
+		Source:                store.StatsSourceHarness,
+		UpdatedAtMs:           1,
+	}); err != nil {
+		t.Fatalf("seed conversation turn count: %v", err)
+	}
+}
+
+// insertEntriesWithConversationCounts inserts a batch and records each
+// session's metadata turn count as its stored conversation count, the state a
+// completed harvest produces.
+func insertEntriesWithConversationCounts(t *testing.T, s *store.Store, entries []ingest.StoreEntry) {
+	t.Helper()
+	if err := s.InsertSessions(context.Background(), entries); err != nil {
+		t.Fatalf("InsertSessions: %v", err)
+	}
+	for _, entry := range entries {
+		if entry.Metadata == nil {
+			continue
+		}
+		seedConversationTurnCount(t, s, string(entry.Metadata.SessionID), entry.Metadata.Stats.TurnCount)
+	}
+}
+
 func intPtr(v int) *int             { return &v }
 func int64Ptr(v int64) *int64       { return &v }
 func strPtr(v string) *string       { return &v }
@@ -1708,6 +1829,7 @@ func TestStore_SaveMetrics_RoundTrip(t *testing.T) {
 	ctx := context.Background()
 	sid := "33333333-3333-3333-3333-333333333333"
 	seedSession(t, s, sid)
+	seedConversationTurnCount(t, s, sid, 15)
 
 	sessionID := ingest.SessionID(sid)
 	now := int64(1700000099000)
@@ -1751,8 +1873,10 @@ func TestStore_SaveMetrics_RoundTrip(t *testing.T) {
 	if got.SessionID != sessionID {
 		t.Errorf("session_id: expected %s, got %s", sessionID, got.SessionID)
 	}
-	if got.TurnCount == nil || *got.TurnCount != 15 {
-		t.Errorf("turn_count: expected 15, got %v", got.TurnCount)
+	// The metrics record's turnCount is the folded turn count, not the
+	// conversation count of 15 seeded beside it.
+	if got.TurnCount == nil || *got.TurnCount != 15+seededUncountedTurns {
+		t.Errorf("turn_count: expected the folded %d, got %v", 15+seededUncountedTurns, got.TurnCount)
 	}
 	if got.SubagentCount == nil || *got.SubagentCount != 2 {
 		t.Errorf("subagent_count: expected 2, got %v", got.SubagentCount)
@@ -1838,8 +1962,10 @@ func TestStore_SaveMetrics_NullPreservation(t *testing.T) {
 	}
 
 	// All optional fields should be nil.
-	if got.TurnCount != nil {
-		t.Errorf("turn_count: expected nil, got %v", got.TurnCount)
+	// Turn count is no longer a nullable analysis column: the count surface
+	// reads the NOT NULL conversation column, which is zero here.
+	if got.TurnCount == nil || *got.TurnCount != 0 {
+		t.Errorf("turn_count: expected the stored folded turn column, got %v", got.TurnCount)
 	}
 	if got.TitleGenerated != nil {
 		t.Errorf("title: expected nil, got %v", got.TitleGenerated)
@@ -1891,6 +2017,7 @@ func TestStore_SaveMetrics_NullM7BoolColumns(t *testing.T) {
 	ctx := context.Background()
 	sid := "66666666-6666-6666-6666-666666666666"
 	seedSession(t, s, sid)
+	seedConversationTurnCount(t, s, sid, 5)
 
 	sessionID := ingest.SessionID(sid)
 
@@ -1926,8 +2053,8 @@ func TestStore_SaveMetrics_NullM7BoolColumns(t *testing.T) {
 	}
 
 	// Sanity: non-nil fields should still be correct.
-	if got.TurnCount == nil || *got.TurnCount != 5 {
-		t.Errorf("TurnCount: expected 5, got %v", got.TurnCount)
+	if got.TurnCount == nil || *got.TurnCount != 5+seededUncountedTurns {
+		t.Errorf("TurnCount: expected the folded %d, got %v", 5+seededUncountedTurns, got.TurnCount)
 	}
 
 	// Verify explicit true value round-trips correctly.
@@ -2106,17 +2233,17 @@ func TestStore_LogIndexEntry_RoundTrip(t *testing.T) {
 
 	// Entry 1: fully populated.
 	entry1 := ingest.IndexLogEntry{
-		SessionID:    sessionID,
-		Harness:      defaults.HarnessClaudeCode,
-		Outcome:      ingest.IndexOutcomeIndexed,
-		IndexVersion: 2,
-		EntriesCount: 15,
-		SourcePath:   &srcPath,
-		OriginalRoot: &origRoot,
-		Reason:       nil,
-		StartedAt:    1705276800000,
-		FinishedAt:   &finishedAt,
-		ErrorMessage: nil,
+		SessionID:      sessionID,
+		Harness:        defaults.HarnessClaudeCode,
+		Outcome:        ingest.IndexOutcomeIndexed,
+		IndexerVersion: 2,
+		EntriesCount:   15,
+		SourcePath:     &srcPath,
+		OriginalRoot:   &origRoot,
+		Reason:         nil,
+		StartedAt:      1705276800000,
+		FinishedAt:     &finishedAt,
+		ErrorMessage:   nil,
 	}
 
 	if err := s.LogIndexEntry(ctx, entry1); err != nil {
@@ -2193,17 +2320,17 @@ func TestStore_LogIndexEntry_RoundTrip(t *testing.T) {
 	errMsg := "file not found"
 
 	entry2 := ingest.IndexLogEntry{
-		SessionID:    sessionID2,
-		Harness:      defaults.HarnessOpenCode,
-		Outcome:      ingest.IndexOutcomeError,
-		IndexVersion: 1,
-		EntriesCount: 0,
-		SourcePath:   nil,
-		OriginalRoot: nil,
-		Reason:       &reason,
-		StartedAt:    1705276900000,
-		FinishedAt:   nil,
-		ErrorMessage: &errMsg,
+		SessionID:      sessionID2,
+		Harness:        defaults.HarnessOpenCode,
+		Outcome:        ingest.IndexOutcomeError,
+		IndexerVersion: 1,
+		EntriesCount:   0,
+		SourcePath:     nil,
+		OriginalRoot:   nil,
+		Reason:         &reason,
+		StartedAt:      1705276900000,
+		FinishedAt:     nil,
+		ErrorMessage:   &errMsg,
 	}
 
 	if err := s.LogIndexEntry(ctx, entry2); err != nil {
@@ -2321,7 +2448,7 @@ func TestStore_ListStaleIndexSessions(t *testing.T) {
 
 	// ListStaleIndexSessions(currentVersion=2): sessions with version < 2.
 	// Session 2 (v=1) and Session 3 (v=0) should be returned.
-	stale2, err := s.ListStaleIndexSessions(ctx, 2)
+	stale2, err := s.ListStaleIndexSessions(ctx, map[ingest.Harness]ingest.HarvesterVersions{ingest.HarnessClaudeCode: {IndexerVersion: 2}}, ingest.AllStoredSessions())
 	if err != nil {
 		t.Fatalf("ListStaleIndexSessions(2): %v", err)
 	}
@@ -2344,7 +2471,7 @@ func TestStore_ListStaleIndexSessions(t *testing.T) {
 
 	// ListStaleIndexSessions(currentVersion=1): sessions with version < 1.
 	// Only Session 3 (v=0) should be returned.
-	stale1, err := s.ListStaleIndexSessions(ctx, 1)
+	stale1, err := s.ListStaleIndexSessions(ctx, map[ingest.Harness]ingest.HarvesterVersions{ingest.HarnessClaudeCode: {IndexerVersion: 1}}, ingest.AllStoredSessions())
 	if err != nil {
 		t.Fatalf("ListStaleIndexSessions(1): %v", err)
 	}
@@ -2403,7 +2530,7 @@ func assertOpenCodeSessionAtIndexVersionIsStale(t *testing.T, storedVersion int,
 		t.Fatalf("UpdateIndexState(opencode, %s): %v", versionLabel, err)
 	}
 
-	stale, err := s.ListStaleIndexSessions(ctx, ingest.CurrentIndexVersion)
+	stale, err := s.ListStaleIndexSessions(ctx, ingest.HarvesterVersionRegistry, ingest.AllStoredSessions())
 	if err != nil {
 		t.Fatalf("ListStaleIndexSessions(current): %v", err)
 	}
@@ -2414,6 +2541,6 @@ func assertOpenCodeSessionAtIndexVersionIsStale(t *testing.T, storedVersion int,
 		}
 	}
 	if !found {
-		t.Fatalf("OpenCode session at version %d is not stale under current version %d; the version bump does not re-index it", storedVersion, ingest.CurrentIndexVersion)
+		t.Fatalf("OpenCode session at version %d is not stale under current version %d; the version bump does not re-index it", storedVersion, ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].IndexerVersion)
 	}
 }

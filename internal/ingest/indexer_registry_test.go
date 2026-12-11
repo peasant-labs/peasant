@@ -29,6 +29,27 @@ func TestNewIndexerRegistry_MatchesAdapterRegistry(t *testing.T) {
 	}
 }
 
+// TestNewIndexerRegistry_OutputCarriesBothSurfaces proves the registry's
+// declared output is the composed Indexer map. A consumer takes the
+// compatibility surface AND the strict capture surface straight out of one
+// value with no runtime type assertion; the typed assignment below is the
+// proof, because it is the compiler - not a test-time check - that guarantees
+// the map's element type exposes both surfaces.
+func TestNewIndexerRegistry_OutputCarriesBothSurfaces(t *testing.T) {
+	t.Parallel()
+	var registry map[ingest.Harness]ingest.Indexer = ingest.NewIndexerRegistry(testutil.NewMemFS(), ingest.IndexerRegistryOptions{})
+	if len(registry) == 0 {
+		t.Fatal("the registry is empty, so this guard proved nothing about any indexer")
+	}
+	for harness, indexer := range registry {
+		var compatibility ingest.TranscriptIndexer = indexer
+		var capture ingest.AuthoritativeTranscriptIndexer = indexer
+		if compatibility == nil || capture == nil {
+			t.Fatalf("registry[%q] (%T) does not carry both surfaces", harness, indexer)
+		}
+	}
+}
+
 // TestNewIndexerRegistry_EveryIndexerDeclaresWhereItsEntriesComeFrom makes
 // forgetting impossible rather than merely refusable.
 //
@@ -123,6 +144,37 @@ func TestNewIndexerRegistry_FullContentThreadsThroughEachIndexer(t *testing.T) {
 		}
 		if len(entries) != 1 || entries[0].ContentPreview == nil || *entries[0].ContentPreview != longContent {
 			t.Errorf("codex FullContent registry: expected verbatim content %q, got entries=%v", longContent, entries)
+		}
+	})
+
+	t.Run("antigravity_cli_harness", func(t *testing.T) {
+		t.Parallel()
+		fs := testutil.NewMemFS()
+		line := fmt.Sprintf(
+			`{"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","step_index":0,"content":%q}`,
+			longContent,
+		)
+		regTruncated := ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{FullContent: false})
+		regFull := ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{FullContent: true})
+		session := ingest.DiscoveredSession{
+			SessionID:    ingest.SessionID(testutil.TestSessionUUID),
+			Harness:      ingest.HarnessAntigravityCLI,
+			SourcePath:   "/f",
+			SourceFormat: ingest.SourceFormatJSONL,
+		}
+		entriesTruncated, err := regTruncated[ingest.HarnessAntigravityCLI].IndexTranscriptBytes(ctx, session, []byte(line+"\n"))
+		if err != nil {
+			t.Fatalf("IndexTranscriptBytes (truncated): %v", err)
+		}
+		entriesFull, err := regFull[ingest.HarnessAntigravityCLI].IndexTranscriptBytes(ctx, session, []byte(line+"\n"))
+		if err != nil {
+			t.Fatalf("IndexTranscriptBytes (full): %v", err)
+		}
+		if len(entriesTruncated) != 1 || len(entriesFull) != 1 {
+			t.Fatalf("entry counts: truncated=%d full=%d, want 1 each", len(entriesTruncated), len(entriesFull))
+		}
+		if entriesFull[0].ContentPreview == nil || *entriesFull[0].ContentPreview != longContent {
+			t.Errorf("antigravity-cli FullContent registry: expected verbatim content %q, got %v", longContent, entriesFull[0].ContentPreview)
 		}
 	})
 }

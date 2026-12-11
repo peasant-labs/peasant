@@ -25,6 +25,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/tui/kit"
 	"github.com/peasant-labs/peasant/internal/tui/settings"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
+	"github.com/peasant-labs/peasant/internal/tui/transcriptview"
 )
 
 const kickstartRawSourcePreviewLimit = 16 * 1024
@@ -58,8 +59,21 @@ func runKickstartFlow(
 	// One store handle serves the stored-session snapshot, already-imported marks,
 	// and preview bodies for the whole flow. The snapshot feeds both legacy
 	// conversion and the scanner/store union used by the save gate. It is closed
-	// when the flow returns.
-	db, closeStore, storeOpenErr := openKickstartStoreWithError(cmd)
+	// when the flow returns. The handle is opened at the same owned-artifact root
+	// the post-consent ingest runner writes, read-only, so the pane resolves the
+	// managed generations the writers stored.
+	resolvedRoot, err := resolveKickstartOutputRoot(cmd, loaded)
+	if err != nil {
+		return fmt.Errorf(
+			"prepare the kickstart store root: %w.\n"+
+				"what: Peasant could not resolve the output base path the kickstart store opens at.\n"+
+				"why: the output base path (configured output.basePath, or the data-dir fallback when it is unset) is not a usable absolute path.\n"+
+				"where: runKickstartFlow, before the selection screen opened.\n"+
+				"when: while preparing the stored-session snapshot and preview bodies.\n"+
+				"meaning: Peasant opened no store and started no ingest, so the flow had no preview or already-imported marks.\n"+
+				"fix: set output.basePath in config.yaml to a usable directory, or unset it to use the default output location, then run `peasant kickstart` again.", err)
+	}
+	db, closeStore, storeOpenErr := openKickstartStoreWithError(cmd, string(resolvedRoot))
 	defer closeStore()
 	if storeOpenErr != nil {
 		return kickstartStoreOpenError(loaded.Selection.Mode, storeOpenErr)
@@ -245,20 +259,20 @@ func kickstartStoreOpenError(mode config.SelectionMode, err error) error {
 		return fmt.Errorf(
 			"prepare legacy project selection: %w.\n"+
 				"what: Peasant could not open the stored sessions needed to build exact project choices.\n"+
-				"why: Peasant could not read the local session store as a Peasant database.\n"+
+				"why: the Peasant data directory, the local session store database, or the output base path is not usable.\n"+
 				"where: runKickstartFlow, before the selection screen opened.\n"+
 				"when: while converting the saved all-projects setting.\n"+
 				"meaning: Peasant did not change the saved setting or start setup.\n"+
-				"fix: check the Peasant data directory and database, then run `peasant kickstart` again.", err)
+				"fix: check the Peasant data directory and database, and set output.basePath in config.yaml to a usable directory (or unset it to use the default output location), then run `peasant kickstart` again.", err)
 	}
 	return fmt.Errorf(
 		"prepare saved project availability: %w.\n"+
 			"what: Peasant could not open the stored sessions needed to verify the saved project choice.\n"+
-			"why: Peasant could not read the local session store as a Peasant database.\n"+
+			"why: the Peasant data directory, the local session store database, or the output base path is not usable.\n"+
 			"where: runKickstartFlow, before the selection screen opened.\n"+
 			"when: while aligning the no-project save check with the web viewer and push chooser.\n"+
 			"meaning: Peasant did not change the saved setting or start ingest because project availability is unknown.\n"+
-			"fix: check the Peasant data directory and database, then run `peasant kickstart` again.", err)
+			"fix: check the Peasant data directory and database, and set output.basePath in config.yaml to a usable directory (or unset it to use the default output location), then run `peasant kickstart` again.", err)
 }
 
 func kickstartStoreReadError(mode config.SelectionMode, err error) error {
@@ -286,9 +300,22 @@ func kickstartStoreReadError(mode config.SelectionMode, err error) error {
 // the func that closes it. It is best-effort: on a first run the store may not
 // exist yet, and any open problem yields a nil store and a no-op close, so
 // onboarding runs without the marks and preview bodies it would have provided.
-func openKickstartStore(cmd *cobra.Command) (*store.Store, func()) {
-	db, closeStore, _ := openKickstartStoreWithError(cmd)
+// ownedRoot is the resolved output base path the flow's writers use.
+func openKickstartStore(cmd *cobra.Command, ownedRoot string) (*store.Store, func()) {
+	db, closeStore, _ := openKickstartStoreWithError(cmd, ownedRoot)
 	return db, closeStore
+}
+
+// resolveKickstartOutputRoot resolves the owned-artifact root the kickstart
+// store opens at, from the loaded config's output base path with the data-dir
+// fallback the post-consent ingest runner uses, so the reader and the writer
+// resolve one tree.
+func resolveKickstartOutputRoot(cmd *cobra.Command, cfg *config.Config) (ingest.ResolvedPath, error) {
+	outputPath := effectiveOutputBasePath(cmd, cfg)
+	if outputPath == "" {
+		outputPath = string(defaults.ResolveDataDirPathWith(dataDirOverride(cmd)))
+	}
+	return ingest.NewResolvedPath(outputPath)
 }
 
 // openKickstartStoreWithError is the exact store-open boundary used by legacy
@@ -296,7 +323,13 @@ func openKickstartStore(cmd *cobra.Command) (*store.Store, func()) {
 // that only need preview reads best-effort, while runKickstartFlow rejects an
 // unreadable existing store instead of mistaking unavailable evidence for an
 // empty store.
-func openKickstartStoreWithError(cmd *cobra.Command) (*store.Store, func(), error) {
+//
+// The boundary wires the managed-generation reader rooted at the configured
+// output base path, so the pane reads the same managed generations the writers
+// stored instead of refusing a format-2 session. The options are READ-ONLY:
+// opening kickstart never creates the owned artifact tree, and a missing root
+// simply leaves the stored baseline in force.
+func openKickstartStoreWithError(cmd *cobra.Command, ownedRoot string) (*store.Store, func(), error) {
 	dbPath := string(defaults.ResolveDBFilePathWith(dataDirOverride(cmd)))
 	if _, err := os.Stat(dbPath); err != nil {
 		if os.IsNotExist(err) {
@@ -304,7 +337,25 @@ func openKickstartStoreWithError(cmd *cobra.Command) (*store.Store, func(), erro
 		}
 		return nil, func() {}, err
 	}
-	db, err := store.Open(dbPath)
+	options, err := generationStoreOptionsReadOnly(ownedRoot)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	// The mount only reads. Kickstart upgraded the store before discovery,
+	// so this open finds a current store and writes nothing, not even the
+	// local owner the ordinary writable open would bootstrap. The store still
+	// needs its attachment reader, which the read-only open does not build, so
+	// the writable open is kept with the owner bootstrap suppressed. A store
+	// that is still behind is refused with the same actionable error as the
+	// other entry points.
+	version, err := store.SchemaVersionAt(dbPath)
+	if err != nil {
+		return nil, func() {}, fmt.Errorf("read the schema version of %s before the kickstart mount: %w; no files were changed", dbPath, err)
+	}
+	if head := store.CurrentSchemaVersion(); version < head {
+		return nil, func() {}, &store.SchemaBehindError{DBPath: dbPath, From: version, To: head}
+	}
+	db, err := store.Open(dbPath, append(options, store.WithSkipLocalOwnerBootstrap())...)
 	if err != nil {
 		return nil, func() {}, err
 	}
@@ -340,21 +391,32 @@ func ingestedSessionIDs(cmd *cobra.Command, db *store.Store) []string {
 // The turns come from api.StoreDataProvider.SessionByID - the SAME read the
 // session_detail channel and the transcript viewer use - rather than a second
 // hand-rolled query. That is what gets the preview the full turn bodies:
-// SessionByID folds session_entries into turns and, when anything in the
-// session hit the DB's content-preview limit, overlays the untruncated bodies
-// from the source transcript. A preview built on the stored previews alone
-// would cut turns off mid-word, which is a bug that path already fixed once.
+// SessionByID reads the available stored content and context from one SQL
+// snapshot - full text when the capture is complete, the stored bounded
+// projection otherwise. A session whose capture is not finished is therefore
+// still previewable, which is the whole point of the pane: it shows what
+// Peasant recorded, and it certifies nothing.
 //
-// Visibility is deliberately sessionvisibility.All: kickstart is where a
-// selection is being CHOSEN, so scoping the preview by a selection the user has
-// not committed yet would hide the very rows they are deciding about. This
-// matches the ratified model in which a selection scopes discovery lists rather
-// than access to stored data.
+// Visibility is deliberately sessionvisibility.Browsing: kickstart is where a
+// selection is being CHOSEN, so the preview must never be narrowed by a saved
+// selection at all. Browsing is origin-only, which matches the ratified model:
+// selection controls future ingestion, not access to stored data.
 func kickstartPreview(
 	cmd *cobra.Command,
 	db *store.Store,
 	th theme.Theme,
 	sessions []ftue.SessionListing,
+	options ...kickstart.ListingPreviewOption,
+) kit.BodySource {
+	return kickstartPreviewWithRoot(cmd, db, th, sessions, "", options...)
+}
+
+func kickstartPreviewWithRoot(
+	cmd *cobra.Command,
+	db *store.Store,
+	th theme.Theme,
+	sessions []ftue.SessionListing,
+	managedRoot string,
 	options ...kickstart.ListingPreviewOption,
 ) kit.BodySource {
 	ctx := cmd.Context()
@@ -365,7 +427,7 @@ func kickstartPreview(
 	// "no turns" would report a broken database as an empty session.
 	var storedTurns func(sessionID string) ([]ingest.Turn, bool, error)
 	if db != nil {
-		provider := api.NewStoreDataProvider(db, sessionvisibility.All())
+		provider := api.NewStoreDataProvider(db, sessionvisibility.Browsing(), managedRoot)
 		storedTurns = func(sessionID string) ([]ingest.Turn, bool, error) {
 			row, err := db.SessionDetailByID(ctx, sessionID)
 			if err != nil {
@@ -381,9 +443,11 @@ func kickstartPreview(
 			return session.Turns, true, nil
 		}
 	}
-	// The reader materializes a SQLite-discovered session through the same
-	// adapter dependencies the discovery path uses, so the preview reads one
-	// session's rows rather than the whole provider database.
+	// The reader opens one shared source preview capture per session, under
+	// the terminal's own capture options, and materializes a SQLite-discovered
+	// session through the same adapter dependencies the discovery path uses, so
+	// the preview reads one session's rows rather than the whole provider
+	// database.
 	sourceTurns := kickstart.NewSourceTurns(&ingest.OSFileSystem{}, sessions,
 		kickstart.WithSourceTurnsGitResolver(&ingest.ExecGitResolver{}),
 		kickstart.WithSourceTurnsSalt(salt.Salt{}))
@@ -425,9 +489,18 @@ func kickstartPreview(
 	})
 	// The notice reports what the bounded harness read left out. A session the
 	// store already answered has no harness read behind it, so its notice is
-	// empty and the pane shows the stored turns alone.
+	// empty and the pane shows the stored turns alone - UNLESS what the store
+	// holds is only part of that session, which the stored notice below says.
+	notice := kickstart.SessionPreviewNoticeFunc(sourceTurns.Notice)
+	if db != nil {
+		notice = storedPartialPreviewNotice(ctx, db, notice)
+	}
 	opts := []kickstart.ListingPreviewOption{
-		kickstart.WithSessionPreviewNotice(sourceTurns.Notice),
+		kickstart.WithSessionPreviewNotice(notice),
+		// Why a harness preview ended before its session did - the source
+		// cap, an oversized record, a changed transcript - or that the session
+		// grew. A session the store answered has no capture, so it says nothing.
+		kickstart.WithSessionPreviewEndNotice(sourceTurns.EndNotice),
 		kickstart.WithSessionFirstTurns(firstTurns),
 		// The scrolled continuation. A session the store already answered has no
 		// harness read behind it, so it reports nothing more and the pane offers
@@ -439,6 +512,48 @@ func kickstartPreview(
 	}
 	opts = append(opts, options...)
 	return kickstart.NewListingPreview(th, sessions, turns, opts...)
+}
+
+// sessionCaptureReader reads what the database can prove about one session's
+// stored content. It is declared here, where the preview consumes it, so the
+// pane depends on the one read it needs rather than on everything a Store does.
+type sessionCaptureReader interface {
+	GetSessionContentCapture(ctx context.Context, id ingest.SessionID) (ingest.SessionContentCapture, bool, error)
+}
+
+// storedPartialPreviewNotice says, above the turns, that the preview stands for
+// only part of the session, whenever the stored capture of that session is not
+// complete.
+//
+// Without it the pane draws a bounded projection exactly like a whole session,
+// so a reader cannot tell a short session from a session Peasant has only part
+// of, and has no reason to harvest again. It reads the capture row alone rather
+// than the entries, so naming the state costs one small query on top of the
+// read the pane already does.
+//
+// It takes precedence over the harness notice because the two describe the same
+// gap from different sides, and the stored one is the state the user can act
+// on. A session the store does not hold, or a capture read that fails, falls
+// back to the harness notice: this is chrome, and a notice cannot report an
+// error, so it must never invent a claim about stored content it could not read.
+func storedPartialPreviewNotice(ctx context.Context, captures sessionCaptureReader, harnessNotice kickstart.SessionPreviewNoticeFunc) kickstart.SessionPreviewNoticeFunc {
+	return func(sessionID string) string {
+		fallback := func() string {
+			if harnessNotice == nil {
+				return ""
+			}
+			return harnessNotice(sessionID)
+		}
+		id, err := ingest.NewSessionID(sessionID)
+		if err != nil {
+			return fallback()
+		}
+		capture, found, err := captures.GetSessionContentCapture(ctx, id)
+		if err != nil || !found || !store.PartialPreviewNeeded(capture) {
+			return fallback()
+		}
+		return transcriptview.PartialPreviewNote
+	}
 }
 
 // kickstartImportedEmptySessionBody gives an already stored session with no

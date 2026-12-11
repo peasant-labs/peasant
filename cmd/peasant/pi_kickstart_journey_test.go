@@ -16,7 +16,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/sessionvisibility"
-	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/peasant/internal/tui/kickstart"
 	"github.com/peasant-labs/schema"
@@ -172,7 +171,7 @@ func TestPiKickstartMountedDiscoveryThroughStoredImport(t *testing.T) {
 			if saved.Selection.Mode != config.SelectionModeSelected || len(selected) != 1 || selected[0] != row.SessionID {
 				t.Fatalf("mounted consent did not persist the explicit session choice: %+v", saved.Selection)
 			}
-			db, err := store.Open(defaults.ResolveDBFilePathWith(root).String())
+			db, err := openPreparedStore(t, defaults.ResolveDBFilePathWith(root).String())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -181,7 +180,7 @@ func TestPiKickstartMountedDiscoveryThroughStoredImport(t *testing.T) {
 			if err != nil || len(ids) != 1 || ids[0] != row.SessionID {
 				t.Fatalf("actual import must store selected valid session only: %v %v", ids, err)
 			}
-			session, err := api.NewStoreDataProvider(db, sessionvisibility.All()).SessionByID(t.Context(), row.SessionID)
+			session, err := api.NewStoreDataProvider(db, sessionvisibility.Browsing()).SessionByID(t.Context(), row.SessionID)
 			if err != nil {
 				t.Fatal(err)
 			}

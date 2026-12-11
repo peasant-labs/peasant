@@ -7,8 +7,7 @@ import "github.com/peasant-labs/schema"
 // the single source of truth for the push wire version — both the envelope's
 // ContractVersion and the embedded SchemaVersion are stamped from this constant
 // in lockstep. Typed as schema.PushContractVersion (newtype) so the version
-// flows typed across the codebase, mirroring the ingest.CurrentIndexVersion
-// precedent. Bump for breaking changes; minor/patch for additions.
+// flows typed across the codebase. Bump for breaking changes; minor/patch for additions.
 //
 // 0.1.1: PATCH bump signalling the publish contract strengthening
 // (ModelInfo.Harness/.Model + PublishRequest.Model became `required` in
@@ -27,19 +26,29 @@ const PublishSchemaVersion schema.PushContractVersion = "0.1.1"
 // version until a breaking contract change introduces a back-compat window.
 const MinPushContractVersion schema.PushContractVersion = "0.1.0"
 
-// PullContractVersion is the CURRENT pull ENVELOPE contract version the village
-// advertises and the CLI negotiates against (the PullTranscriptInfo /
-// PullListResponse / PullAnnotation shapes + /api/v1/pull/* endpoint semantics +
-// ETag behaviour). It versions the ENVELOPE ONLY — never the stored blob, which
-// carries its own publish-time PushContractVersion. Distinct window from the push
-// contract because pull is where the village's migrate-on-read floor becomes
-// wire-visible. Typed as schema.PushContractVersion (the shared semver newtype)
-// so the version flows typed; the PullContractVersion NAME disambiguates the axis.
-const PullContractVersion schema.PushContractVersion = "0.1.0"
+// PullContractVersion is the NEWEST pull ENVELOPE contract version this CLI
+// reads (the PullTranscriptInfo / PullListResponse / PullAnnotation shapes +
+// /api/v1/pull/* endpoint semantics + ETag behaviour). It versions the ENVELOPE
+// ONLY — never the stored blob, which carries its own publish-time
+// PushContractVersion. Distinct window from the push contract because pull is
+// where the village's migrate-on-read floor becomes wire-visible. Typed as
+// schema.PushContractVersion (the shared semver newtype) so the version flows
+// typed; the PullContractVersion NAME disambiguates the axis.
+//
+// 0.3.0 replaced the owner and annotation-author account strings with a person
+// as the viewer may see them (a public profile, or anonymous). Every pull read
+// requests it in the schema.PullContractHeader request header, so a village
+// that serves 0.2.0 by default serves this CLI 0.3.0.
+const PullContractVersion schema.PushContractVersion = schema.PublicOwnerPullContractVersion
 
-// MinPullContractVersion is the OLDEST pull envelope version the village still
-// supports on the pull surface (the pull-negotiation floor, advertised in
-// SchemaVersionResponse alongside PullContractVersion). The CLI treats an ABSENT
-// advertisement as "village too old for pull" (actionable error). Held equal to
-// the current version until a breaking pull-envelope change introduces a window.
-const MinPullContractVersion schema.PushContractVersion = "0.1.0"
+// MinPullContractVersion is the OLDEST pull envelope version this CLI still
+// reads. Together with PullContractVersion it is the CLI's pull window
+// [MinPullContractVersion, PullContractVersion]. A pull request asks for
+// PullContractVersion; a village that predates the request header serves its
+// one advertised envelope instead. NegotiatePull accepts a village that serves
+// an envelope in this window and records it as the envelope of the transfer.
+//
+// 0.2.0 is held so this CLI keeps pulling from a village that still serves the
+// account-string envelope. It is also the floor because a 0.1.0 village ignores
+// the collectives filter and would over-pull.
+const MinPullContractVersion schema.PushContractVersion = schema.LegacyPullContractVersion

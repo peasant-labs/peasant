@@ -1,0 +1,66 @@
+cases:
+  - name: settled
+    activeGenerationId: gen-incomplete-1
+    completeness: incomplete_new
+    artifactHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    incompleteArtifactHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    incompleteIndexerVersion: 22
+    activeAdapterVersion: 6
+    targetIndexerVersion: 22
+    targetAdapterVersion: 6
+    wantSettled: true
+
+  - name: source_artifact_changed
+    activeGenerationId: gen-incomplete-1
+    completeness: incomplete_new
+    artifactHash: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    incompleteArtifactHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    incompleteIndexerVersion: 22
+    activeAdapterVersion: 6
+    targetIndexerVersion: 22
+    targetAdapterVersion: 6
+    wantSettled: false
+
+  - name: indexer_bumped
+    activeGenerationId: gen-incomplete-1
+    completeness: incomplete_new
+    artifactHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    incompleteArtifactHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    incompleteIndexerVersion: 22
+    activeAdapterVersion: 6
+    targetIndexerVersion: 23
+    targetAdapterVersion: 6
+    wantSettled: false
+
+  - name: adapter_bumped
+    activeGenerationId: gen-incomplete-1
+    completeness: incomplete_new
+    artifactHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    incompleteArtifactHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    incompleteIndexerVersion: 22
+    activeAdapterVersion: 6
+    targetIndexerVersion: 22
+    targetAdapterVersion: 7
+    wantSettled: false
+
+  - name: non_incomplete_active
+    activeGenerationId: gen-complete-1
+    completeness: complete
+    artifactHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    incompleteArtifactHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    incompleteIndexerVersion: 22
+    activeAdapterVersion: 6
+    targetIndexerVersion: 22
+    targetAdapterVersion: 6
+    wantSettled: false
+
+  - name: missing_active_generation
+    activeGenerationId: ""
+    completeness: incomplete_new
+    artifactHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    incompleteArtifactHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    incompleteIndexerVersion: 22
+    activeAdapterVersion: 6
+    targetIndexerVersion: 22
+    targetAdapterVersion: 6
+    wantSettled: false

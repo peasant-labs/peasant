@@ -25,8 +25,7 @@ func ownAnnotation(hash string) schema.PullAnnotation {
 			Value:       "deny",
 			ContentHash: &h,
 		},
-		AuthorUserID:   testutil.TestPullAuthorUserID, // the requester's own id
-		AuthorUsername: "self",
+		Author: testutil.PublicProfile(testutil.TestPullAuthorUserID, "self"), // the requester's own id
 	}
 }
 
@@ -39,11 +38,11 @@ func ownTranscriptListing() *schema.PullListResponse {
 			{
 				TranscriptID: testutil.TestTranscriptID,
 				LocalID:      testutil.TestSessionUUID,
-				OwnerUserID:  testutil.TestPullAuthorUserID, // OWN
+				Owner:        testutil.PublicProfile(testutil.TestPullAuthorUserID, "self"), // OWN
 			},
 			{
 				TranscriptID: testutil.TestTranscriptID2,
-				OwnerUserID:  testutil.TestAuthorUserID, // someone else — must be skipped
+				Owner:        testutil.PublicProfile(testutil.TestAuthorUserID, testutil.TestAuthorUsername), // someone else — must be skipped
 			},
 		},
 		Page:  1,
@@ -53,6 +52,7 @@ func ownTranscriptListing() *schema.PullListResponse {
 }
 
 func TestRefreshOwnAnnotations_ExcludesOwnAuthor(t *testing.T) {
+	t.Parallel()
 	reader := &testutil.StubVillageReader{
 		ListResponses: []*schema.PullListResponse{ownTranscriptListing()},
 		AnnotationsByID: map[schema.TranscriptID][]schema.PullAnnotation{
@@ -102,6 +102,7 @@ func TestRefreshOwnAnnotations_ExcludesOwnAuthor(t *testing.T) {
 // Real-store integration: refresh classifies created/updated/skipped exactly like
 // the push vocabulary (skipped = payload-identical) via the REAL store path.
 func TestRefreshOwnAnnotations_RealStore_CreatedThenSkipped(t *testing.T) {
+	t.Parallel()
 	st := storetest.Open(t)
 	reader := &testutil.StubVillageReader{
 		ListResponses: []*schema.PullListResponse{ownTranscriptListing()},
@@ -140,11 +141,12 @@ func TestRefreshOwnAnnotations_RealStore_CreatedThenSkipped(t *testing.T) {
 }
 
 func TestRefreshOwnAnnotations_BySession(t *testing.T) {
+	t.Parallel()
 	// Two own transcripts; --session narrows to the one whose LocalID matches.
 	listing := &schema.PullListResponse{
 		Transcripts: []schema.PullTranscriptInfo{
-			{TranscriptID: testutil.TestTranscriptID, LocalID: testutil.TestSessionUUID, OwnerUserID: testutil.TestPullAuthorUserID},
-			{TranscriptID: testutil.TestTranscriptID2, LocalID: testutil.TestSessionUUID2, OwnerUserID: testutil.TestPullAuthorUserID},
+			{TranscriptID: testutil.TestTranscriptID, LocalID: testutil.TestSessionUUID, Owner: testutil.PublicProfile(testutil.TestPullAuthorUserID, "self")},
+			{TranscriptID: testutil.TestTranscriptID2, LocalID: testutil.TestSessionUUID2, Owner: testutil.PublicProfile(testutil.TestPullAuthorUserID, "self")},
 		},
 		Page: 1, Limit: 100, Total: 2,
 	}
@@ -183,6 +185,7 @@ func TestRefreshOwnAnnotations_BySession(t *testing.T) {
 // error mid-enumeration aborts the refresh with the mapped status and performs NO
 // upsert (no phantom partial write). The enumerated count is still reported.
 func TestRefreshOwnAnnotations_AnnotationsFetchError(t *testing.T) {
+	t.Parallel()
 	reader := &testutil.StubVillageReader{
 		ListResponses:  []*schema.PullListResponse{ownTranscriptListing()},
 		AnnotationsErr: village.ErrPullNotFound, // mid-loop fetch failure (mapped status)
@@ -211,6 +214,7 @@ func TestRefreshOwnAnnotations_AnnotationsFetchError(t *testing.T) {
 // TestRefreshOwnAnnotations_UpsertError: an UpsertPulledAnnotations error surfaces
 // as PullStatusError with the persist-error message (StubPullStore.UpsertErr).
 func TestRefreshOwnAnnotations_UpsertError(t *testing.T) {
+	t.Parallel()
 	reader := &testutil.StubVillageReader{
 		ListResponses: []*schema.PullListResponse{ownTranscriptListing()},
 		AnnotationsByID: map[schema.TranscriptID][]schema.PullAnnotation{
@@ -245,6 +249,7 @@ func TestRefreshOwnAnnotations_UpsertError(t *testing.T) {
 // the listOwnTranscripts page loop — both own transcripts (across both pages) are
 // scanned, and ListCalls reflects exactly the page count (no over/under-fetch).
 func TestRefreshOwnAnnotations_MultiPage(t *testing.T) {
+	t.Parallel()
 	// refreshPageLimit (100) full-page entries on page 1, one entry on page 2.
 	const fullPage = 100
 	page1 := make([]schema.PullTranscriptInfo, fullPage)
@@ -252,11 +257,11 @@ func TestRefreshOwnAnnotations_MultiPage(t *testing.T) {
 		page1[i] = schema.PullTranscriptInfo{
 			TranscriptID: testutil.TestTranscriptID,
 			LocalID:      testutil.TestSessionUUID,
-			OwnerUserID:  testutil.TestPullAuthorUserID,
+			Owner:        testutil.PublicProfile(testutil.TestPullAuthorUserID, "self"),
 		}
 	}
 	page2 := []schema.PullTranscriptInfo{
-		{TranscriptID: testutil.TestTranscriptID2, LocalID: testutil.TestSessionUUID2, OwnerUserID: testutil.TestPullAuthorUserID},
+		{TranscriptID: testutil.TestTranscriptID2, LocalID: testutil.TestSessionUUID2, Owner: testutil.PublicProfile(testutil.TestPullAuthorUserID, "self")},
 	}
 	reader := &testutil.StubVillageReader{
 		ListResponses: []*schema.PullListResponse{
@@ -290,13 +295,14 @@ func TestRefreshOwnAnnotations_MultiPage(t *testing.T) {
 // page limit terminates the loop via the len(page)<limit break (the second break
 // condition), distinct from the Total-based break above.
 func TestRefreshOwnAnnotations_ShortPageTermination(t *testing.T) {
+	t.Parallel()
 	// A single SHORT page (1 entry < refreshPageLimit) with Total=0 (unknown total)
 	// must terminate via len(resp.Transcripts) < limit, not loop forever.
 	reader := &testutil.StubVillageReader{
 		ListResponses: []*schema.PullListResponse{
 			{
 				Transcripts: []schema.PullTranscriptInfo{
-					{TranscriptID: testutil.TestTranscriptID, LocalID: testutil.TestSessionUUID, OwnerUserID: testutil.TestPullAuthorUserID},
+					{TranscriptID: testutil.TestTranscriptID, LocalID: testutil.TestSessionUUID, Owner: testutil.PublicProfile(testutil.TestPullAuthorUserID, "self")},
 				},
 				Page: 1, Limit: 100, Total: 0, // Total unknown ⇒ rely on short-page break
 			},
@@ -322,6 +328,7 @@ func TestRefreshOwnAnnotations_ShortPageTermination(t *testing.T) {
 }
 
 func TestRefreshOwnAnnotations_NotLoggedIn(t *testing.T) {
+	t.Parallel()
 	reader := &testutil.StubVillageReader{}
 	st := &testutil.StubPullStore{}
 	res, err := pull.NewPipeline(reader, testutil.NewMemFS(), st, testutil.NewFixedClock(), pull.Credentials{}, testPullsRoot).

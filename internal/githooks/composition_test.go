@@ -4,7 +4,6 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -12,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/githooks"
+	"github.com/peasant-labs/peasant/internal/testkit/executable"
 )
 
 //go:embed testdata/manual_composition.yaml
@@ -199,7 +199,7 @@ func TestManualSnippet_ComposesWithoutChangingTheHooksStatus(t *testing.T) {
 			composed := composeHook(testCase, snippet)
 			assertShellParses(t, testCase.Name, composed)
 			hook := filepath.Join(t.TempDir(), "composed-"+testCase.Event.String())
-			if writeErr := os.WriteFile(hook, []byte(composed), 0o755); writeErr != nil {
+			if writeErr := executable.Write(hook, []byte(composed), 0o755); writeErr != nil {
 				t.Fatalf("write composed hook: %v", writeErr)
 			}
 
@@ -217,7 +217,7 @@ func TestManualSnippet_ComposesWithoutChangingTheHooksStatus(t *testing.T) {
 			if recorded, want := recordedArgs(t, log), wantRepositoryArgv(repo); !slices.Equal(recorded, want) {
 				t.Errorf("the by-hand section did not run the upload: peasant saw %#v, want %#v", recorded, want)
 			}
-			warned := strings.Contains(stderr, "village upload failed for")
+			warned := strings.Contains(stderr, "peasant online upload failed for")
 			if warned != testCase.ExpectWarning {
 				t.Errorf("upload warning printed = %v, want %v; stderr:\n%s", warned, testCase.ExpectWarning, stderr)
 			}
@@ -226,7 +226,9 @@ func TestManualSnippet_ComposesWithoutChangingTheHooksStatus(t *testing.T) {
 }
 
 // composeHook builds the hook the user would end up with after following the
-// snippet's placement instruction.
+// snippet's placement instruction. It stays text: the section is what Peasant
+// prints for the user to paste, so the pasted file is the subject under test,
+// not a stand-in.
 func composeHook(testCase manualCompositionCase, snippet string) string {
 	var body strings.Builder
 	body.WriteString("#!/bin/sh\n")

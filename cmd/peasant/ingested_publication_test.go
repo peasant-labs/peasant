@@ -23,10 +23,10 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
 	"gopkg.in/yaml.v3"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 //go:embed testdata/ingested_publication.yaml
@@ -80,7 +80,7 @@ func TestIngestedPublicationThroughCLIAndRegisteredShare(t *testing.T) {
 			}
 			output := filepath.Join(root, "output")
 			harvest := func() {
-				text, err := executeHarvestCmd(t, dir, []string{"--source-provider", "claude-code", "--source-path", sourceRoot, "--output", output, "--include-active"})
+				text, err := executeHarvestCmd(t, dir, []string{"--source-harness", "claude-code", "--source-path", sourceRoot, "--output", output, "--include-active"})
 				if err != nil {
 					t.Fatalf("canonical ingest: %v\n%s", err, text)
 				}
@@ -88,7 +88,11 @@ func TestIngestedPublicationThroughCLIAndRegisteredShare(t *testing.T) {
 			harvest()
 			dbPath := string(defaults.ResolveDBFilePathWith(dir))
 			open := func() *store.Store {
-				db, err := store.Open(dbPath)
+				options, err := generationStoreOptions(output)
+				if err != nil {
+					t.Fatal(err)
+				}
+				db, err := openPreparedStore(t, dbPath, options...)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -109,7 +113,7 @@ func TestIngestedPublicationThroughCLIAndRegisteredShare(t *testing.T) {
 				if err := os.WriteFile(sourcePath, source, 0600); err != nil {
 					t.Fatal(err)
 				}
-				reindexConfig := writeCfg(t, dir, "reindex.yaml", "version: 1\nsources:\n  claude-code:\n    enabled: true\n    paths: ["+sourceRoot+"]\n  opencode: {enabled: false}\n  cursor: {enabled: false}\n  codex: {enabled: false}\n  strike: {enabled: false}\noutput:\n  basePath: "+output+"\n")
+				reindexConfig := writeCfg(t, dir, "reindex.yaml", "version: 1\nsources:\n  claude-code:\n    enabled: true\n    paths: ["+sourceRoot+"]\n  opencode: {enabled: false}\n  cursor: {enabled: false}\n  codex: {enabled: false}\n  strike: {enabled: false}\n  antigravity-cli: {enabled: false}\noutput:\n  basePath: "+output+"\n")
 				text, err := executeHarvestCmd(t, dir, []string{"--config", reindexConfig, "index", "--force"})
 				if err != nil {
 					t.Fatalf("mounted reindex: %v\n%s", err, text)
@@ -164,11 +168,15 @@ func TestIngestedPublicationThroughCLIAndRegisteredShare(t *testing.T) {
 			if input.Quality == nil || input.Quality.ComputeVersion == nil || *input.Quality.ComputeVersion == 0 {
 				t.Fatal("actual metrics computation did not run")
 			}
+			// Publication sees only the durable database, and the forecast below
+			// requires it: a dry run inspects a closed, checkpointed file and
+			// refuses one with a live write-ahead log rather than reading past a
+			// journal it must not touch. The production harvest command already
+			// closes and checkpoints on exit, so the only open handle here is this
+			// test's own; it closes too, and reopens after the forecast.
 			if err := db.Close(); err != nil {
 				t.Fatal(err)
 			}
-			db = open() // publication sees only the durable reopened database
-			defer db.Close()
 			if err := os.Remove(metadataPath); err != nil {
 				t.Fatal(err)
 			}
@@ -176,8 +184,12 @@ func TestIngestedPublicationThroughCLIAndRegisteredShare(t *testing.T) {
 			var publications atomic.Int32
 			village := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/v1/auth/me" {
+					_ = json.NewEncoder(w).Encode(schema.VillageUser{ID: testutil.VillageFixtureAccountID})
+					return
+				}
 				if !strings.Contains(r.URL.Path, "/transcripts/publish") {
-					json.NewEncoder(w).Encode(schema.SchemaVersionResponse{MinPushContractVersion: "0.1.0", PushContractVersion: defaults.PublishSchemaVersion, ContentCapabilities: []schema.ContentCapability{schema.ContentCapabilityObservedModelV1}})
+					json.NewEncoder(w).Encode(schema.SchemaVersionResponse{MinPushContractVersion: "0.1.0", PushContractVersion: defaults.PublishSchemaVersion, ContentCapabilities: []schema.ContentCapability{schema.ContentCapabilityObservedModelV1, schema.ContentCapabilitySessionGraphProvenanceV1}})
 					return
 				}
 				captured.record(t, r)
@@ -207,6 +219,8 @@ func TestIngestedPublicationThroughCLIAndRegisteredShare(t *testing.T) {
 			if err != nil || !strings.Contains(out, "1 would push") || publications.Load() != 0 {
 				t.Fatalf("dry-run: %v %s %s uploads=%d", err, out, stderr, publications.Load())
 			}
+			db = open()
+			defer db.Close()
 			cfg := config.BaseConfig()
 			cfg.Output.BasePath = output
 			ctx, cancel := context.WithCancel(t.Context())
@@ -246,7 +260,7 @@ func TestIngestedPublicationThroughCLIAndRegisteredShare(t *testing.T) {
 				t.Fatalf("CLI publish: %v %s %s uploads=%d", err, out, stderr, publications.Load())
 			}
 			first := captured.snapshot()
-			firstReceipt, err := db.Publication(t.Context(), village.URL, "user-00001", originalHash, id)
+			firstReceipt, err := db.Publication(t.Context(), village.URL, testutil.VillageFixtureAccountID.String(), originalHash, id)
 			if err != nil || firstReceipt == nil || !firstReceipt.Receipt.Created {
 				t.Fatalf("first receipt missing: %+v %v", firstReceipt, err)
 			}
@@ -259,7 +273,7 @@ func TestIngestedPublicationThroughCLIAndRegisteredShare(t *testing.T) {
 			if !bytes.Contains(statusBody, []byte(`"syncStatus":"synced"`)) {
 				t.Fatalf("publication receipt did not synchronize status: %s; CLI: %s %s", statusBody, out, stderr)
 			}
-			request := fmt.Sprintf(`{"sessionIds":[%q],"visibility":"private"}`, id)
+			request := fmt.Sprintf(`{"sessionIds":[%q]}`, id)
 			resp, err := http.Post(baseURL+defaults.RouteSyncPush.String(), "application/json", strings.NewReader(request))
 			if err != nil {
 				t.Fatal(err)
@@ -270,7 +284,7 @@ func TestIngestedPublicationThroughCLIAndRegisteredShare(t *testing.T) {
 				t.Fatalf("Share repeat: %d %s uploads=%d", resp.StatusCode, raw, publications.Load())
 			}
 			second := captured.snapshot()
-			secondReceipt, err := db.Publication(t.Context(), village.URL, "user-00001", originalHash, id)
+			secondReceipt, err := db.Publication(t.Context(), village.URL, testutil.VillageFixtureAccountID.String(), originalHash, id)
 			if err != nil || !reflect.DeepEqual(secondReceipt, firstReceipt) {
 				t.Fatalf("unchanged Share publication changed the authoritative receipt: first=%+v second=%+v err=%v", firstReceipt, secondReceipt, err)
 			}

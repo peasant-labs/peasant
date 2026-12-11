@@ -71,18 +71,19 @@ func TestPipeline_OpenCodeSessionsAreIndexedOnFreshIngest(t *testing.T) {
 	}
 
 	metricsStore := testutil.NewStubMetricsStore()
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
 	cfg := makePipelineConfig(testOutputDir)
 	cfg.Sources = map[ingest.Harness]ingest.SourceConfig{
 		defaults.HarnessOpenCode: {Enabled: true, Paths: []ingest.ResolvedPath{session.OriginalRoot}},
 	}
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		// The REAL indexer, not a stub: a stub would have returned entries from a
 		// map regardless of which root the pipeline handed it, which is exactly the
 		// blindness that let this ship.
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			defaults.HarnessOpenCode: ingest.NewOpenCodeIndexer(mfs),
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 	)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)

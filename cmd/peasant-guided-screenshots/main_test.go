@@ -53,7 +53,7 @@ func TestCaptureFixtureRejectsTrailingDocuments(t *testing.T) {
 // missing sheet even without a bare sheet-count guard: deleting the "push"
 // sheet block must fail decode with a message naming the missing sheet.
 func TestCaptureFixtureGuardsRequiredSheetDeletion(t *testing.T) {
-	old := []byte("  - name: push\n    kind: push\n    title: \"mounted push wizard: start, selection, published-transcript preview, consent, and receipt in both themes\"\n    theme: dark\n    viewport: {width: 1800, height: 7200}\n")
+	old := []byte("  - name: push\n    kind: push\n    title: \"mounted push wizard: start, selection, published-transcript preview, consent, receipt, and keyboard help in both themes\"\n    theme: dark\n    viewport: {width: 1800, height: 7900}\n")
 	if count := bytes.Count(captureFixtureData, old); count != 1 {
 		t.Fatalf("push-sheet mutation source occurs %d times, want exactly one", count)
 	}
@@ -183,7 +183,7 @@ func TestCaptureFixtureGuardsRequiredSelectionStateDeletion(t *testing.T) {
 // closed set of five required push states (see validatePushMatrix) still
 // catches a missing state even without a bare state-count guard.
 func TestCaptureFixtureGuardsRequiredPushStateDeletion(t *testing.T) {
-	old := []byte("  - key: receipt\n    wantContains: [\"to the village.\", \"nothing is removed from this machine.\", \"sessions in this push\"]\n")
+	old := []byte("  - key: receipt\n    wantContains: [\"to peasant online.\", \"nothing is removed from this machine.\", \"sessions in this push\"]\n")
 	if count := bytes.Count(captureFixtureData, old); count != 1 {
 		t.Fatalf("receipt state mutation source occurs %d times, want exactly one", count)
 	}
@@ -302,6 +302,44 @@ func TestCaptureFixtureRendersOriginHiddenViewActuallyHidesAgentRow(t *testing.T
 		// hide whichever one ran second.
 		if err := validateTerminalCapture(capture.Name, view, size.width, size.height, state.WantContains, state.WantAbsent); err != nil {
 			t.Errorf("%dx%d: %v", size.width, size.height, err)
+		}
+	}
+}
+
+// TestCaptureFixtureRendersRemoteLessProjectSelection is a production render
+// (not just decode validation): it mounts the real selection tree over the
+// fixture listings, applies the remote-less project toggle, and asserts the
+// checked box is rendered beside the relative path label while the sibling Git
+// project stays untouched, at both terminal widths.
+func TestCaptureFixtureRendersRemoteLessProjectSelection(t *testing.T) {
+	document, err := decodeCaptureDocument(captureFixtureData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state selectionStateFixture
+	for _, candidate := range document.SelectionStates {
+		if candidate.Key == selectionStateRemoteLess {
+			state = candidate
+		}
+	}
+	if state.Key == "" {
+		t.Fatal("remote-less selection state not found in fixture")
+	}
+	workingDirectory := t.TempDir()
+	for _, size := range []struct{ width, height int }{{80, 24}, {120, 40}} {
+		capture := selectionCaptureFixture{
+			Name: "mutation-check", State: selectionStateRemoteLess, Theme: captureThemeDark,
+			Width: size.width, Height: size.height,
+		}
+		view, err := renderSelectionCapture(workingDirectory, 0, document.Selection, capture, state)
+		if err != nil {
+			t.Fatalf("render selection capture at %dx%d: %v", size.width, size.height, err)
+		}
+		if err := validateTerminalCapture(capture.Name, view, size.width, size.height, state.WantContains, state.WantAbsent); err != nil {
+			t.Errorf("%dx%d: %v", size.width, size.height, err)
+		}
+		if plain := ansi.Strip(view); strings.Contains(plain, "[✓] github.com:acme/tool") {
+			t.Errorf("%dx%d: the remote-less project toggle also checked the sibling Git project", size.width, size.height)
 		}
 	}
 }

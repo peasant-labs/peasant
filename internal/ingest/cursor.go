@@ -1,10 +1,10 @@
 package ingest
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -13,20 +13,30 @@ import (
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/salt"
 	"github.com/peasant-labs/schema"
 )
 
-const cursorAgentTranscriptsDir = "agent-transcripts"
+const (
+	cursorAgentTranscriptsDir = "agent-transcripts"
+	// cursorAncestorProbeKind is this adapter's one declared ancestor-probe
+	// kind: one stat of the parent's exact file, derived from the child's own
+	// path, and never a directory read.
+	cursorAncestorProbeKind = ProbePath
+)
 
 // CursorAdapter discovers and extracts metadata from Cursor agent JSONL transcripts.
 type CursorAdapter struct {
+	discoveryProgressAttachment
 	fs   FileSystem
 	git  GitResolver
 	salt salt.Salt
 }
 
 var _ SourceAdapter = (*CursorAdapter)(nil)
+var _ DiscoveryProgressReporting = (*CursorAdapter)(nil)
+var _ SessionLocator = (*CursorAdapter)(nil)
 
 // NewCursorAdapter creates a CursorAdapter with injected dependencies.
 func NewCursorAdapter(fs FileSystem, git GitResolver, s salt.Salt) *CursorAdapter {
@@ -68,6 +78,7 @@ func (line cursorJSONLLine) content() json.RawMessage {
 type cursorContentBlock struct {
 	Type      string          `json:"type"`
 	Name      string          `json:"name"`
+	ToolName  string          `json:"tool_name"`
 	ID        string          `json:"id"`
 	ToolUseID string          `json:"tool_use_id"`
 	Text      string          `json:"text"`
@@ -77,147 +88,586 @@ type cursorContentBlock struct {
 	IsError   bool            `json:"is_error"`
 }
 
+// cursorSourcePath is one native Cursor session file read from its path
+// layout:
+//
+//	{root}/{workspace}/agent-transcripts/{id}/{id}.jsonl
+//	{root}/{workspace}/agent-transcripts/{parent}/subagents/{id}.jsonl
+//
+// The path alone names the session, its workspace, its project root and, for a
+// subagent, its parent, so one parser serves the walk, the by-name lookup and
+// the derived ancestor probe.
+type cursorSourcePath struct {
+	Root      string
+	Workspace string
+	ID        SessionID
+	ParentID  SessionID // empty for a root session
+}
+
+// parseCursorSourcePath reads a Cursor transcript path without touching the
+// filesystem. It returns false for a path outside the two known layouts, so a
+// caller never guesses that an unrelated file holds a session.
+func parseCursorSourcePath(path string) (cursorSourcePath, bool) {
+	clean := filepath.Clean(path)
+	ext := defaults.ExtJSONL.String()
+	base := filepath.Base(clean)
+	if !strings.HasSuffix(base, ext) {
+		return cursorSourcePath{}, false
+	}
+	id, err := NewSessionID(strings.TrimSuffix(base, ext))
+	if err != nil {
+		return cursorSourcePath{}, false
+	}
+	dir := filepath.Dir(clean)
+
+	// Subagent session: {parent}/subagents/{id}.jsonl under agent-transcripts.
+	if filepath.Base(dir) == defaults.DirSubagents.String() {
+		parentDir := filepath.Dir(dir)
+		transcriptsDir := filepath.Dir(parentDir)
+		if filepath.Base(transcriptsDir) != cursorAgentTranscriptsDir {
+			return cursorSourcePath{}, false
+		}
+		parentID, err := NewSessionID(filepath.Base(parentDir))
+		if err != nil {
+			return cursorSourcePath{}, false
+		}
+		workspaceDir := filepath.Dir(transcriptsDir)
+		return cursorSourcePath{
+			Root:      filepath.Dir(workspaceDir),
+			Workspace: filepath.Base(workspaceDir),
+			ID:        id,
+			ParentID:  parentID,
+		}, true
+	}
+
+	// Root session: {id}/{id}.jsonl under agent-transcripts.
+	if filepath.Base(dir) != string(id) {
+		return cursorSourcePath{}, false
+	}
+	transcriptsDir := filepath.Dir(dir)
+	if filepath.Base(transcriptsDir) != cursorAgentTranscriptsDir {
+		return cursorSourcePath{}, false
+	}
+	workspaceDir := filepath.Dir(transcriptsDir)
+	return cursorSourcePath{
+		Root:      filepath.Dir(workspaceDir),
+		Workspace: filepath.Base(workspaceDir),
+		ID:        id,
+	}, true
+}
+
+// cursorSource is one native Cursor session file the enumeration found, before
+// the shared build reads it.
+type cursorSource struct {
+	root      ResolvedPath
+	workspace string
+	id        SessionID
+	path      string
+	parent    *SessionID
+	// info is the stat a caller already observed, so the build never stats one
+	// path twice when the caller needed the result first.
+	info os.FileInfo
+}
+
 // Discover walks configured Cursor IDE project roots looking for transcripts.
 // With the default source root ~/.cursor/projects, Cursor IDE stores transcripts at:
 //
 //	~/.cursor/projects/{workspace}/agent-transcripts/{sessionId}/{sessionId}.jsonl
 //	~/.cursor/projects/{workspace}/agent-transcripts/{parentId}/subagents/{sessionId}.jsonl
+//
+// It enumerates by walking each root and hands every file it finds to the same
+// build DiscoverSessionAt uses, so the two paths cannot describe one session
+// two ways.
 func (a *CursorAdapter) Discover(ctx context.Context, cfg SourceConfig) ([]DiscoveredSession, error) {
 	var sessions []DiscoveredSession
-
+	groups := make([][]cursorSource, 0, len(cfg.Paths))
+	total := 0
 	for _, basePath := range cfg.Paths {
-		root := string(basePath)
-		type rootEntry struct {
-			path      string
-			workspace string
-			sessionID string
+		sources, err := a.enumerateCursorRoot(ctx, basePath)
+		if err != nil {
+			return nil, err
 		}
-		type subagentEntry struct {
-			path       string
-			workspace  string
-			parentID   string
-			subagentID string
+		groups = append(groups, sources)
+		total += len(sources)
+	}
+	discoveryTotal(a.progress, HarnessCursor, total)
+	for _, sources := range groups {
+		built, _ := a.buildCursorSessions(sources, a.progress)
+		sessions = append(sessions, built...)
+	}
+	return sessions, nil
+}
+
+// enumerateCursorRoot walks one configured root and returns the native Cursor
+// session files it holds. It reads names only; the shared build reads each one.
+// Roots precede their subagents in the result, so the build links a subagent to
+// its root without reordering the walk.
+func (a *CursorAdapter) enumerateCursorRoot(ctx context.Context, root ResolvedPath) ([]cursorSource, error) {
+	var roots, subagents []cursorSource
+	rootText := string(root)
+	walkErr := a.fs.WalkDir(rootText, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		var rootEntries []rootEntry
-		var subagentEntries []subagentEntry
-
-		walkErr := a.fs.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if err != nil {
-				return nil
-			}
-			if d.Type()&os.ModeSymlink != 0 || d.IsDir() {
-				return nil
-			}
-			if !strings.HasSuffix(path, defaults.ExtJSONL.String()) {
-				return nil
-			}
-
-			rel, err := filepath.Rel(root, path)
-			if err != nil {
-				return nil
-			}
-			parts := strings.Split(rel, string(filepath.Separator))
-
-			// Root session: {workspace}/agent-transcripts/{uuid}/{uuid}.jsonl.
-			if len(parts) == 4 && parts[1] == cursorAgentTranscriptsDir {
-				sessionIDStr := parts[2]
-				filenameID := strings.TrimSuffix(parts[3], defaults.ExtJSONL.String())
-				if sessionIDStr != filenameID {
-					return nil
-				}
-				if _, err := NewSessionID(sessionIDStr); err == nil {
-					rootEntries = append(rootEntries, rootEntry{path: path, workspace: parts[0], sessionID: sessionIDStr})
-				}
-				return nil
-			}
-
-			// Subagent session: {workspace}/agent-transcripts/{parent}/subagents/{uuid}.jsonl.
-			if len(parts) == 5 && parts[1] == cursorAgentTranscriptsDir && parts[3] == defaults.DirSubagents.String() {
-				parentIDStr := parts[2]
-				subagentIDStr := strings.TrimSuffix(parts[4], defaults.ExtJSONL.String())
-				if _, err := NewSessionID(parentIDStr); err == nil {
-					if _, err := NewSessionID(subagentIDStr); err == nil {
-						subagentEntries = append(subagentEntries, subagentEntry{
-							path:       path,
-							workspace:  parts[0],
-							parentID:   parentIDStr,
-							subagentID: subagentIDStr,
-						})
-					}
-				}
-				return nil
-			}
-
+		if err != nil {
 			return nil
-		})
-		if walkErr != nil {
-			return nil, fmt.Errorf("cursor discover: walk %q: %w", root, walkErr)
+		}
+		if d.Type()&os.ModeSymlink != 0 || d.IsDir() {
+			return nil
+		}
+		if !strings.HasSuffix(path, defaults.ExtJSONL.String()) {
+			return nil
+		}
+		parsed, ok := parseCursorSourcePath(path)
+		if !ok || parsed.Root != rootText {
+			return nil
+		}
+		source := cursorSource{root: root, workspace: parsed.Workspace, id: parsed.ID, path: path}
+		if parsed.ParentID != "" {
+			parent := parsed.ParentID
+			source.parent = &parent
+			subagents = append(subagents, source)
+			return nil
+		}
+		roots = append(roots, source)
+		return nil
+	})
+	if walkErr != nil {
+		return nil, fmt.Errorf("cursor discover: walk %q: %w", rootText, walkErr)
+	}
+	return append(roots, subagents...), nil
+}
+
+// LookupSessionSources finds the transcript paths that can hold id BY NAME. It
+// tries the two known layouts under each configured root and never walks a
+// workspace: one directory read names the workspaces, one names the session
+// directories, and one stat per candidate confirms the file.
+//
+// A failed search is recorded ONCE, by the core: on a returned error the core
+// appends the SearchFailed entry and carries the miss, so this method never
+// appends one itself. It returns the entries it gathered for the roots it
+// completed, so the miss still names where else the id was searched. Every
+// adapter's lookup obeys the same convention.
+func (a *CursorAdapter) LookupSessionSources(ctx context.Context, cfg SourceConfig, id SessionID) (SourceLookup, error) {
+	if err := ctx.Err(); err != nil {
+		return SourceLookup{}, err
+	}
+	if _, err := NewSessionID(string(id)); err != nil {
+		return SourceLookup{}, fmt.Errorf("ingest: CursorAdapter.LookupSessionSources was given %q, which is not a session id; no Cursor source can be searched under a name no session can hold; where: ingest.CursorAdapter.LookupSessionSources in internal/ingest/cursor.go; when: locating a named session by name; impact: no Cursor source is searched; fix: pass the session id the user named: %w", id, err)
+	}
+	ext := defaults.ExtJSONL.String()
+	var lookup SourceLookup
+	listed := make(map[ResolvedPath]struct{}, len(cfg.Paths))
+	for _, basePath := range cfg.Paths {
+		if _, duplicate := listed[basePath]; duplicate {
+			// One root named twice would claim the same transcript twice, read
+			// downstream as a duplicate session, and report the same search
+			// twice.
+			continue
+		}
+		listed[basePath] = struct{}{}
+		if err := ctx.Err(); err != nil {
+			return lookup, err
+		}
+		root := string(basePath)
+		searched := SearchedSource{Harness: HarnessCursor, Method: SearchNamePattern, Location: cursorSearchLocation(basePath, id)}
+		workspaces, err := a.fs.ReadDir(root)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				lookup.Searched = append(lookup.Searched, searched)
+				continue
+			}
+			return lookup, cursorLookupFailure(id, "list", root, err)
 		}
 
-		rootIndex := make(map[string]int, len(rootEntries))
-		for _, entry := range rootEntries {
-			sid, _ := NewSessionID(entry.sessionID)
-			info, err := a.fs.Stat(entry.path)
-			if err != nil {
+		transcriptDirs := make([]string, 0, len(workspaces))
+		for _, workspace := range workspaces {
+			if !workspace.IsDir() {
 				continue
 			}
-			sourcePath, err := NewResolvedPath(entry.path)
+			dir := filepath.Join(root, workspace.Name(), cursorAgentTranscriptsDir)
+			transcriptDirs = append(transcriptDirs, dir)
+			candidate := filepath.Join(dir, string(id), string(id)+ext)
+			hit, err := a.cursorSourceExists(candidate)
 			if err != nil {
-				continue
+				return lookup, cursorLookupFailure(id, "stat", candidate, err)
 			}
-			projectDir, projectName := a.decodeCursorWorkspace(root, entry.workspace)
-			hints := a.extractCursorHints(entry.path)
-			rootIndex[entry.sessionID] = len(sessions)
-			sessions = append(sessions, DiscoveredSession{
-				SessionID:     sid,
-				Harness:       HarnessCursor,
-				SourcePath:    sourcePath,
-				SourceFormat:  SourceFormatJSONL,
-				OriginalRoot:  basePath,
-				SubagentPaths: []ResolvedPath{},
-				DebugPaths:    []ResolvedPath{},
-				ModTime:       info.ModTime(),
-				ProjectName:   projectName,
-				Title:         hints.title,
-				CWD:           projectDir,
-			})
+			if hit {
+				resolved, err := NewResolvedPath(candidate)
+				if err != nil {
+					return lookup, cursorLookupFailure(id, "resolve", candidate, err)
+				}
+				lookup.Sources = append(lookup.Sources, resolved)
+			}
 		}
+		for _, dir := range transcriptDirs {
+			sessions, err := a.fs.ReadDir(dir)
+			if err != nil {
+				if errors.Is(err, fs.ErrNotExist) {
+					continue
+				}
+				return lookup, cursorLookupFailure(id, "list", dir, err)
+			}
+			for _, session := range sessions {
+				if !session.IsDir() {
+					continue
+				}
+				candidate := filepath.Join(dir, session.Name(), defaults.DirSubagents.String(), string(id)+ext)
+				hit, err := a.cursorSourceExists(candidate)
+				if err != nil {
+					return lookup, cursorLookupFailure(id, "stat", candidate, err)
+				}
+				if hit {
+					resolved, err := NewResolvedPath(candidate)
+					if err != nil {
+						return lookup, cursorLookupFailure(id, "resolve", candidate, err)
+					}
+					lookup.Sources = append(lookup.Sources, resolved)
+				}
+			}
+		}
+		lookup.Searched = append(lookup.Searched, searched)
+	}
+	return lookup, nil
+}
 
-		for _, entry := range subagentEntries {
-			parentSID, _ := NewSessionID(entry.parentID)
-			subSID, _ := NewSessionID(entry.subagentID)
-			info, err := a.fs.Stat(entry.path)
-			if err != nil {
-				continue
-			}
-			rp, err := NewResolvedPath(entry.path)
-			if err != nil {
-				continue
-			}
-			if idx, ok := rootIndex[entry.parentID]; ok {
-				sessions[idx].SubagentPaths = append(sessions[idx].SubagentPaths, rp)
-			}
-			projectDir, projectName := a.decodeCursorWorkspace(root, entry.workspace)
-			sessions = append(sessions, DiscoveredSession{
-				SessionID:     subSID,
-				Harness:       HarnessCursor,
-				SourcePath:    rp,
-				SourceFormat:  SourceFormatJSONL,
-				OriginalRoot:  basePath,
-				ParentUUID:    &parentSID,
-				SubagentPaths: []ResolvedPath{},
-				DebugPaths:    []ResolvedPath{},
-				ModTime:       info.ModTime(),
-				ProjectName:   projectName,
-				CWD:           projectDir,
-			})
+// cursorSearchLocation is the pattern one configured root was searched with,
+// for the miss error's searched block: the two transcript shapes the lookup
+// enumerates, a root session and a subagent, in one pattern. The block composes
+// one line per source from this value alone, so it carries no resolved folder or
+// file that happens to exist.
+func cursorSearchLocation(root ResolvedPath, id SessionID) string {
+	name := string(id)
+	sep := string(filepath.Separator)
+	return filepath.Join(
+		cursorDisplayPath(string(root)),
+		"*",
+		cursorAgentTranscriptsDir,
+		"{"+name+sep+name+",*"+sep+defaults.DirSubagents.String()+sep+name+"}"+defaults.ExtJSONL.String(),
+	)
+}
+
+// cursorLookupFailure is the one statement of "the by-name lookup could not
+// cover this source". The core records the failure from the returned error, and
+// the detail says why the id cannot be reported absent from this source.
+func cursorLookupFailure(id SessionID, action, path string, err error) error {
+	return fmt.Errorf("ingest: the Cursor lookup for session %s could not %s %q; the search stopped before this source was fully covered, so the id cannot be reported absent from it; where: ingest.CursorAdapter.LookupSessionSources in internal/ingest/cursor.go; when: locating the named session by name; impact: this source was not fully searched, and the miss text names the failure; fix: make the path readable and retry: %w", id, action, path, err)
+}
+
+// cursorSourceExists reports whether path is a readable file. A missing path is
+// not a failure: it is simply not a hit.
+func (a *CursorAdapter) cursorSourceExists(path string) (bool, error) {
+	info, err := a.fs.Stat(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	return !info.IsDir(), nil
+}
+
+// DiscoverSessionAt builds the members for one located Cursor source. It reads
+// the source, the subagents its layout names, and the stored children the core
+// passed in; it never writes, so a refused run has nothing to undo. A stored
+// child that cannot be read comes back with no source and its reason rather
+// than being dropped.
+//
+// The role and the outcome of every member are the core's: only the core knows
+// whether a member was requested, related-only, or an ancestor, so the adapter
+// leaves both at their zero value.
+func (a *CursorAdapter) DiscoverSessionAt(ctx context.Context, cfg SourceConfig, at LocatedSource) (LocatedBuild, error) {
+	if err := ctx.Err(); err != nil {
+		return LocatedBuild{}, err
+	}
+	if at.ID == "" {
+		return LocatedBuild{}, fmt.Errorf("ingest: CursorAdapter.DiscoverSessionAt was given a located source with no session id at %q; a located source must name the session it holds so the member can be matched to its store row; where: ingest.CursorAdapter.DiscoverSessionAt in internal/ingest/cursor.go; when: building a located source; impact: nothing was read and no member was built; fix: pass the id the store or the lookup resolved", at.Path)
+	}
+	parsed, ok := parseCursorSourcePath(at.Path.String())
+	if !ok || parsed.ID != at.ID {
+		return LocatedBuild{}, cursorSourceGoneError(at.Path, at.ID, "the path is outside Cursor's two transcript layouts or names another session id")
+	}
+	root, ok := cursorEnumeratedRoot(cfg, parsed.Root)
+	if !ok {
+		return LocatedBuild{}, fmt.Errorf("ingest: the located Cursor path %q lies outside every configured Cursor source root; a Cursor workspace sits directly below its configured root, so a source no root contains would carry an OriginalRoot no full walk gives it; where: ingest.CursorAdapter.DiscoverSessionAt in internal/ingest/cursor.go; when: resolving the source root of the located path; impact: nothing was read and no member was built; fix: restore the transcript under a configured Cursor source path, or add the path's root to the configured source paths", at.Path)
+	}
+	info, err := a.fs.Stat(at.Path.String())
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return LocatedBuild{}, cursorSourceGoneError(at.Path, at.ID, "the file no longer exists")
+		}
+		return LocatedBuild{}, fmt.Errorf("ingest: the Cursor transcript %q for session %s could not be read; the path exists but its state cannot be observed, so the member cannot be built from it; where: ingest.CursorAdapter.DiscoverSessionAt in internal/ingest/cursor.go; when: re-reading the path a previous discovery recorded; impact: no member was built from this path, and the core records the read failure; fix: make the file readable and retry: %w", at.Path, at.ID, err)
+	}
+	if info.IsDir() {
+		return LocatedBuild{}, cursorSourceGoneError(at.Path, at.ID, "the path is a directory, not a transcript file")
+	}
+	source := cursorSource{root: root, workspace: parsed.Workspace, id: at.ID, path: at.Path.String(), info: info}
+	if parsed.ParentID != "" {
+		parent := parsed.ParentID
+		source.parent = &parent
+	}
+	sources := []cursorSource{source}
+	children, err := a.enumerateCursorSubagents(root, parsed.Workspace, at.ID)
+	if err != nil {
+		return LocatedBuild{}, err
+	}
+	sources = append(sources, children...)
+	unreadable := a.appendCursorStoredChildren(&sources, cfg, at)
+	sessions, built := a.buildCursorSessions(sources, nil)
+	members := make([]LocatedMember, 0, len(sources)+len(unreadable))
+	for index, enumerated := range sources {
+		builtIndex := built[index]
+		if builtIndex < 0 {
+			continue
+		}
+		member := LocatedMember{ID: enumerated.id, Harness: HarnessCursor, Source: &sessions[builtIndex]}
+		if enumerated.id == at.ID && at.Stored.Parent == nil {
+			member.ParentProbe = cursorAncestorProbe(parsed)
+		}
+		members = append(members, member)
+	}
+	members = append(members, unreadable...)
+	return LocatedBuild{Members: members, Deferred: NoDeferredWrites{}}, nil
+}
+
+// cursorSourceGoneError is the one statement of "this recorded path no longer
+// holds the session it was recorded for". It wraps ErrSourceGone, so the core
+// takes the by-name lookup path for the id.
+func cursorSourceGoneError(path ResolvedPath, id SessionID, because string) error {
+	return fmt.Errorf("ingest: the located Cursor path %q no longer holds session %s because %s; a Cursor transcript is named by the session id it holds, so this path is not that session's source; where: ingest.CursorAdapter.DiscoverSessionAt in internal/ingest/cursor.go; when: re-reading the path a previous discovery recorded; impact: no member was built from this path; fix: let the by-name lookup find the source the session is in now: %w", path, id, because, ErrSourceGone)
+}
+
+// cursorEnumeratedRoot returns the configured source root a located path hangs
+// from. A Cursor workspace sits directly below its configured root, so the root
+// the path layout names must be configured exactly; that is the only shape a
+// full walk admits, and therefore the only OriginalRoot it would record.
+func cursorEnumeratedRoot(cfg SourceConfig, parsedRoot string) (ResolvedPath, bool) {
+	for _, configured := range cfg.Paths {
+		if string(configured) == parsedRoot {
+			return configured, true
 		}
 	}
+	return "", false
+}
 
-	return sessions, nil
+// enumerateCursorSubagents reads the subagents directory a located session's
+// own id names, so a subagent of a subagent is built as the walk builds it. A
+// missing directory is no children, not a failure; every other read error is
+// returned so the core can name it.
+func (a *CursorAdapter) enumerateCursorSubagents(root ResolvedPath, workspace string, parent SessionID) ([]cursorSource, error) {
+	dir := filepath.Join(string(root), workspace, cursorAgentTranscriptsDir, string(parent), defaults.DirSubagents.String())
+	entries, err := a.fs.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("ingest: the Cursor subagents directory %q for session %s could not be listed; a directory that cannot be read may hold child transcripts, so the build cannot claim this session has none; where: ingest.CursorAdapter.DiscoverSessionAt in internal/ingest/cursor.go; when: enumerating a located source's layout relatives; impact: nothing was built for this located source; fix: make the directory readable and retry: %w", dir, parent, err)
+	}
+	ext := defaults.ExtJSONL.String()
+	sources := make([]cursorSource, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ext) {
+			continue
+		}
+		id, err := NewSessionID(strings.TrimSuffix(entry.Name(), ext))
+		if err != nil {
+			continue
+		}
+		parentID := parent
+		sources = append(sources, cursorSource{
+			root:      root,
+			workspace: workspace,
+			id:        id,
+			path:      filepath.Join(dir, entry.Name()),
+			parent:    &parentID,
+		})
+	}
+	return sources, nil
+}
+
+// appendCursorStoredChildren adds the stored children the build must re-read.
+// A child whose file is gone, belongs to another harness, or cannot be observed
+// comes back as a member with no source and its reason, because the store still
+// records it and the run's upkeep set must see it.
+func (a *CursorAdapter) appendCursorStoredChildren(sources *[]cursorSource, cfg SourceConfig, at LocatedSource) []LocatedMember {
+	seen := make(map[SessionID]struct{}, len(*sources))
+	for _, source := range *sources {
+		seen[source.id] = struct{}{}
+	}
+	var unreadable []LocatedMember
+	for _, child := range at.Stored.Children {
+		if _, duplicate := seen[child.ID]; duplicate {
+			continue
+		}
+		seen[child.ID] = struct{}{}
+		member, source, ok := a.buildCursorStoredChild(cfg, child)
+		if ok {
+			*sources = append(*sources, source)
+			continue
+		}
+		unreadable = append(unreadable, member)
+	}
+	return unreadable
+}
+
+// buildCursorStoredChild resolves one stored child either to a source the
+// shared build reads or to an unreadable member that names why. A readable
+// child is built from its path, exactly as the full walk builds it, so its
+// OriginalRoot, title and parent come from the source and not from the store's
+// link.
+func (a *CursorAdapter) buildCursorStoredChild(cfg SourceConfig, child StoredSessionSource) (LocatedMember, cursorSource, bool) {
+	member := LocatedMember{ID: child.ID, Harness: child.Harness}
+	if child.Harness != HarnessCursor {
+		// Another harness owns this source, or none was recorded. That is the
+		// cross-harness read failure UnreadableSourceFailed states; the source is
+		// not gone.
+		member.Unreadable = UnreadableSourceFailed
+		if child.Harness == "" {
+			member.Detail = "the store records no harness for this child, so the cursor adapter cannot attribute its source"
+		} else {
+			member.Detail = "a " + string(child.Harness) + " source cannot be read by the cursor adapter"
+		}
+		return member, cursorSource{}, false
+	}
+	parsed, ok := parseCursorSourcePath(child.Path.String())
+	if !ok || parsed.ID != child.ID {
+		member.Unreadable = UnreadableSourceGone
+		return member, cursorSource{}, false
+	}
+	root, ok := cursorEnumeratedRoot(cfg, parsed.Root)
+	if !ok {
+		member.Unreadable = UnreadableSourceFailed
+		member.Detail = "the recorded path is outside every configured Cursor source root"
+		return member, cursorSource{}, false
+	}
+	info, err := a.fs.Stat(child.Path.String())
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			member.Unreadable = UnreadableSourceGone
+			return member, cursorSource{}, false
+		}
+		member.Unreadable = UnreadableSourceFailed
+		member.Detail = firstLine(err.Error())
+		return member, cursorSource{}, false
+	}
+	if info.IsDir() {
+		member.Unreadable = UnreadableSourceFailed
+		member.Detail = "the recorded path is a directory, not a Cursor transcript file"
+		return member, cursorSource{}, false
+	}
+	source := cursorSource{root: root, workspace: parsed.Workspace, id: child.ID, path: child.Path.String(), info: info}
+	if parsed.ParentID != "" {
+		parent := parsed.ParentID
+		source.parent = &parent
+	}
+	return LocatedMember{}, source, true
+}
+
+// cursorAncestorProbe derives one unstored parent's exact source file from the
+// child's own path. It is a pure value: no stat, no directory read.
+func cursorAncestorProbe(parsed cursorSourcePath) *AncestorProbe {
+	if parsed.ParentID == "" {
+		return nil
+	}
+	parentPath := filepath.Join(parsed.Root, parsed.Workspace, cursorAgentTranscriptsDir, string(parsed.ParentID), string(parsed.ParentID)+defaults.ExtJSONL.String())
+	path, err := NewResolvedPath(parentPath)
+	if err != nil {
+		return nil
+	}
+	return &AncestorProbe{Kind: cursorAncestorProbeKind, Harness: HarnessCursor, Path: path}
+}
+
+// buildCursorSessions is the one construction path for Discover and
+// DiscoverSessionAt. It builds a session per source in source order and links
+// each subagent's path onto its root's SubagentPaths, so a walk and a located
+// source cannot describe the same session two ways. built[i] is the index in
+// the returned sessions for sources[i], or -1 when the file was gone by the
+// time the build read it.
+func (a *CursorAdapter) buildCursorSessions(sources []cursorSource, progress DiscoveryProgress) ([]DiscoveredSession, []int) {
+	built := make([]int, len(sources))
+	rootIndex := make(map[SessionID]int, len(sources))
+	sessions := make([]DiscoveredSession, 0, len(sources))
+	for index, source := range sources {
+		if index > 0 {
+			discoveryAdvance(progress, HarnessCursor)
+		}
+		built[index] = -1
+		session, ok := a.buildCursorSession(source)
+		if !ok {
+			continue
+		}
+		built[index] = len(sessions)
+		sessions = append(sessions, session)
+		if source.parent == nil {
+			rootIndex[source.id] = len(sessions) - 1
+		}
+	}
+	if len(sources) > 0 {
+		discoveryAdvance(progress, HarnessCursor)
+	}
+	for index := range sessions {
+		if sessions[index].ParentUUID == nil {
+			continue
+		}
+		if root, ok := rootIndex[*sessions[index].ParentUUID]; ok {
+			sessions[root].SubagentPaths = append(sessions[root].SubagentPaths, sessions[index].SourcePath)
+		}
+	}
+	return sessions, built
+}
+
+// buildCursorSession constructs one discovered session. A root reads its cheap
+// title hint; a subagent carries its parent instead, exactly as a full walk
+// records them.
+func (a *CursorAdapter) buildCursorSession(source cursorSource) (DiscoveredSession, bool) {
+	info := source.info
+	if info == nil {
+		observed, err := a.fs.Stat(source.path)
+		if err != nil {
+			return DiscoveredSession{}, false
+		}
+		info = observed
+	}
+	resolved, err := NewResolvedPath(source.path)
+	if err != nil {
+		return DiscoveredSession{}, false
+	}
+	projectDir, projectName := a.decodeCursorWorkspace(string(source.root), source.workspace)
+	session := DiscoveredSession{
+		SessionID:     source.id,
+		Harness:       HarnessCursor,
+		SourcePath:    resolved,
+		SourceFormat:  SourceFormatJSONL,
+		OriginalRoot:  source.root,
+		SubagentPaths: []ResolvedPath{},
+		DebugPaths:    []ResolvedPath{},
+		ModTime:       info.ModTime(),
+		ProjectName:   projectName,
+		CWD:           projectDir,
+	}
+	if source.parent != nil {
+		parent := *source.parent
+		session.ParentUUID = &parent
+	} else {
+		session.Title = a.extractCursorHints(source.path).title
+	}
+	return session, true
+}
+
+// cursorDisplayPath shortens a path under the user's home for a rendered
+// searched location. It never holds transcript text.
+func cursorDisplayPath(path string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return path
+	}
+	if path == home {
+		return "~"
+	}
+	if strings.HasPrefix(path, home+string(filepath.Separator)) {
+		return "~" + path[len(home):]
+	}
+	return path
 }
 
 type cursorSessionHints struct {
@@ -229,9 +679,7 @@ func (a *CursorAdapter) extractCursorHints(path string) cursorSessionHints {
 	if err != nil {
 		return cursorSessionHints{}
 	}
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	buf := make([]byte, defaults.ScannerInitBuf)
-	scanner.Buffer(buf, defaults.ScannerMaxLine)
+	scanner := newJSONLRecordScanner(data, defaults.MaxJSONLRecordBytes)
 	for i := 0; i < 10 && scanner.Scan(); i++ {
 		var line cursorJSONLLine
 		if err := json.Unmarshal(scanner.Bytes(), &line); err != nil {
@@ -262,8 +710,48 @@ func (a *CursorAdapter) ExtractMetadata(ctx context.Context, session DiscoveredS
 		Format:   SourceFormatJSONL,
 	}
 
+	startMs, endMs := parseCursorTranscriptMetadata(data, &meta)
+	if startMs == 0 {
+		if !session.CreatedAt.IsZero() {
+			startMs = session.CreatedAt.UnixMilli()
+		} else if !session.ModTime.IsZero() {
+			startMs = session.ModTime.UnixMilli()
+		}
+	}
+	if endMs == 0 && !session.ModTime.IsZero() {
+		endMs = session.ModTime.UnixMilli()
+	}
+	if endMs < startMs {
+		endMs = startMs
+	}
+	ingested := time.Now().UnixMilli()
+	meta.Timestamp = TimestampInfo{
+		Start:    startMs,
+		End:      endMs,
+		Ingested: &ingested,
+	}
+	if startMs > 0 && endMs >= startMs {
+		meta.Stats.DurationMs = endMs - startMs
+	}
+	meta.Stats.SubagentCount = len(session.SubagentPaths)
+	for _, sp := range session.SubagentPaths {
+		subIDStr := strings.TrimSuffix(filepath.Base(string(sp)), defaults.ExtJSONL.String())
+		subSID, err := NewSessionID(subIDStr)
+		if err != nil {
+			continue
+		}
+		meta.Subagents = append(meta.Subagents, SubagentRef{
+			SessionID:  subSID,
+			ParentUUID: session.SessionID,
+		})
+	}
+
+	a.enrichCursorProject(ctx, &meta, session, session.CWD)
+	return &meta, nil
+}
+
+func parseCursorTranscriptMetadata(data []byte, meta *UnifiedMetadata) (int64, int64) {
 	var (
-		lineNum        int
 		firstTimestamp json.RawMessage
 		lastTimestamp  json.RawMessage
 		turnCount      int
@@ -272,11 +760,11 @@ func (a *CursorAdapter) ExtractMetadata(ctx context.Context, session DiscoveredS
 		tokensOut      int
 	)
 
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	buf := make([]byte, defaults.ScannerInitBuf)
-	scanner.Buffer(buf, defaults.ScannerMaxLine)
+	scanner := newJSONLRecordScanner(data, defaults.MaxJSONLRecordBytes)
 	for scanner.Scan() {
-		lineNum++
+		// The reader is the one source of the line number, so a diagnostic after
+		// a record the reader passed over still names the physical line.
+		lineNum := scanner.Line()
 		raw := bytes.TrimSpace(scanner.Bytes())
 		if len(raw) == 0 {
 			continue
@@ -319,7 +807,7 @@ func (a *CursorAdapter) ExtractMetadata(ctx context.Context, session DiscoveredS
 	if err := scanner.Err(); err != nil {
 		meta.Diagnostics.Warnings = append(meta.Diagnostics.Warnings, DiagnosticEntry{
 			ErrorType:   "read_error",
-			Location:    fmt.Sprintf("line %d", lineNum),
+			Location:    fmt.Sprintf("line %d", scanner.Line()),
 			Message:     fmt.Sprintf("scanner error reading Cursor transcript: %v", err),
 			Remediation: "Verify the transcript file is not corrupted or truncated.",
 		})
@@ -327,55 +815,17 @@ func (a *CursorAdapter) ExtractMetadata(ctx context.Context, session DiscoveredS
 	if meta.Model == "" {
 		meta.Diagnostics.Warnings = append(meta.Diagnostics.Warnings, DiagnosticEntry{
 			ErrorType:   "missing_model",
-			Location:    fmt.Sprintf("session %s", session.SessionID),
-			Message:     "Cursor transcript omitted message.model; peasant will hold this session from village push because the village requires a recorded model.",
+			Location:    fmt.Sprintf("session %s", meta.SessionID),
+			Message:     "Cursor transcript omitted message.model; peasant will hold this session from village push because peasant online requires a recorded model.",
 			Remediation: "Keep the transcript ingested for local analysis, but do not publish it until Cursor records model metadata or the source transcript is corrected.",
 		})
 	}
 
-	startMs := cursorTimestampMillis(firstTimestamp)
-	endMs := cursorTimestampMillis(lastTimestamp)
-	if startMs == 0 {
-		if !session.CreatedAt.IsZero() {
-			startMs = session.CreatedAt.UnixMilli()
-		} else if !session.ModTime.IsZero() {
-			startMs = session.ModTime.UnixMilli()
-		}
-	}
-	if endMs == 0 && !session.ModTime.IsZero() {
-		endMs = session.ModTime.UnixMilli()
-	}
-	if endMs < startMs {
-		endMs = startMs
-	}
-	ingested := time.Now().UnixMilli()
-	meta.Timestamp = TimestampInfo{
-		Start:    startMs,
-		End:      endMs,
-		Ingested: &ingested,
-	}
-	if startMs > 0 && endMs >= startMs {
-		meta.Stats.DurationMs = endMs - startMs
-	}
 	meta.Stats.TurnCount = turnCount
 	meta.Stats.ToolCallCount = toolCount
-	meta.Stats.SubagentCount = len(session.SubagentPaths)
 	meta.Stats.TokensIn = tokensIn
 	meta.Stats.TokensOut = tokensOut
-	for _, sp := range session.SubagentPaths {
-		subIDStr := strings.TrimSuffix(filepath.Base(string(sp)), defaults.ExtJSONL.String())
-		subSID, err := NewSessionID(subIDStr)
-		if err != nil {
-			continue
-		}
-		meta.Subagents = append(meta.Subagents, SubagentRef{
-			SessionID:  subSID,
-			ParentUUID: session.SessionID,
-		})
-	}
-
-	a.enrichCursorProject(ctx, &meta, session, session.CWD)
-	return &meta, nil
+	return cursorTimestampMillis(firstTimestamp), cursorTimestampMillis(lastTimestamp)
 }
 
 func cursorTimestampMillis(raw json.RawMessage) int64 {
@@ -396,28 +846,22 @@ func (a *CursorAdapter) enrichCursorProject(ctx context.Context, meta *UnifiedMe
 		return
 	}
 
-	branchStr, branchErr := a.git.Branch(ctx, projectDir)
-	branch := session.Branch
-	if branch == "" && branchErr == nil {
-		branch = branchStr
+	// Git is asked about the session's project directory, and the remote is the
+	// one the recorded branch (or, with none, the checkout) names: the same
+	// answers the tree and the import filter give before the session is stored.
+	gitDir := SessionProjectDirectory(session)
+	branch := ResolveGitBranch(ctx, a.git, gitDir, session.Branch)
+	remoteURL, trackingStr := ResolveGitRemote(ctx, a.git, gitDir, session.Branch, "")
+	worktreeStr, worktreeErr := "", error(nil)
+	if gitDir != "" {
+		worktreeStr, worktreeErr = a.git.Worktree(ctx, gitDir)
 	}
-	remoteURL, trackingStr := ResolveGitRemote(ctx, a.git, projectDir, branch, "")
-	remoteErr := error(nil)
-	// Walk up parent directories if direct remote lookup fails — handles cases where
-	// projectDir decoded to a subdirectory of the actual repo root.
-	if remoteErr != nil || remoteURL == "" {
-		if walkedRemote, _, walkErr := a.git.WalkUpRemoteURL(ctx, projectDir); walkErr == nil && walkedRemote != "" {
-			remoteURL = walkedRemote
-			remoteErr = nil
-		}
-	}
-	worktreeStr, worktreeErr := a.git.Worktree(ctx, projectDir)
 
 	gitInfo := GitContext{}
 	if branch != "" {
 		gitInfo.Branch = &branch
 	}
-	if remoteErr == nil && remoteURL != "" {
+	if remoteURL != "" {
 		gitInfo.Remote = &remoteURL
 	}
 	if worktreeErr == nil && worktreeStr != "" {
@@ -473,6 +917,15 @@ func (a *CursorAdapter) enrichCursorProject(ctx context.Context, meta *UnifiedMe
 // Returns (projectDir, projectName):
 //   - projectDir: the matched filesystem path (or the raw workspace path as fallback)
 //   - projectName: repo/directory name for use when git resolution fails
+//
+// A partial decode names a project only when the matched directory is inside a
+// git work tree: the unmatched tail is then a branch or worktree suffix of
+// that repository (workspace "Users-foo-myrepo-feature-branch"). Outside a
+// work tree the matched prefix is just a parent folder of a directory that is
+// gone or could not be decoded, and attributing the session to it would be a
+// guess (a session under "/tmp/claude-501/-Users-x/proj" became a project
+// named "claude-501"), so the workspace stands for itself, as when nothing
+// matched.
 func (a *CursorAdapter) decodeCursorWorkspace(root, workspace string) (projectDir, projectName string) {
 	encoded := "-" + workspace
 	matched, unmatched := DecodeCursorSlug(encoded, a.dirExists)
@@ -480,11 +933,27 @@ func (a *CursorAdapter) decodeCursorWorkspace(root, workspace string) (projectDi
 		return filepath.Join(root, workspace), workspace
 	}
 	if unmatched != "" {
-		// Partial decode: unmatched trailing segments are the project name
-		// (e.g. workspace "Users-foo-Desktop-peasant" → matched "/Users/foo/Desktop", unmatched "peasant")
-		return matched, unmatched
+		if !a.insideGitWorkTree(matched) {
+			return filepath.Join(root, workspace), workspace
+		}
+		return matched, filepath.Base(matched)
 	}
 	return matched, filepath.Base(matched)
+}
+
+// insideGitWorkTree reports whether dir or one of its ancestors holds a .git
+// entry (a directory, or the file a linked worktree carries).
+func (a *CursorAdapter) insideGitWorkTree(dir string) bool {
+	for {
+		if _, err := a.fs.Stat(filepath.Join(dir, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
 }
 
 // cursorSegmentVariants returns the candidate directory names to try for a given
@@ -518,9 +987,14 @@ func (a *CursorAdapter) dirExists(path string) bool {
 
 // CursorIndexer parses Cursor JSONL transcripts into SessionEntry slices.
 type CursorIndexer struct {
-	fs          FileSystem
-	fullDepth   bool
-	fullContent bool
+	retainUnknown bool
+	fs            FileSystem
+	fullDepth     bool
+	fullContent   bool
+	// maxRecordBytes is the per-record read limit. Zero means the
+	// production limit; a test injects a small one so it can prove the
+	// over-limit path without building a record of production size.
+	maxRecordBytes int
 }
 
 // WithCursorFullContent retains source prose before store preview normalization.
@@ -528,7 +1002,36 @@ func WithCursorFullContent(enabled bool) CursorIndexerOption {
 	return func(idx *CursorIndexer) { idx.fullContent = enabled }
 }
 
+// WithCursorMaxRecordBytes sets the per-record read limit. Zero keeps the
+// production limit defaults.MaxJSONLRecordBytes. Passing the limit here
+// keeps it out of any global, so tests that inject a small one stay safe
+// to run in parallel.
+func WithCursorMaxRecordBytes(limit int) CursorIndexerOption {
+	return func(idx *CursorIndexer) { idx.maxRecordBytes = limit }
+}
+
 var _ TranscriptIndexer = (*CursorIndexer)(nil)
+var _ VersionedTranscriptIndexer = (*CursorIndexer)(nil)
+
+// IndexTranscriptResult verifies completion before authorizing persistent replacement.
+func (idx *CursorIndexer) IndexTranscriptResult(ctx context.Context, session DiscoveredSession) (indexformat.Result, error) {
+	completion := &indexCompletion{ctx: ctx, session: session}
+	if err := ctx.Err(); err != nil {
+		return nil, completion.failure(err)
+	}
+	data, err := idx.fs.ReadFile(session.SourcePath.String())
+	if err != nil {
+		return nil, completion.failure(err)
+	}
+	return idx.IndexTranscriptBytesResult(ctx, session, data)
+}
+
+// IndexTranscriptBytesResult consumes precisely the supplied transcript snapshot.
+func (idx *CursorIndexer) IndexTranscriptBytesResult(ctx context.Context, session DiscoveredSession, data []byte) (indexformat.Result, error) {
+	completion := &indexCompletion{ctx: ctx, session: session}
+	entries, err := idx.parseJSONLWithCompletion(session.SessionID, data, completion)
+	return completion.result(entries, err)
+}
 
 // SourceKind reports that Cursor's entries come from a single JSONL file; every entry is in its bytes.
 func (idx *CursorIndexer) SourceKind() TranscriptSourceKind { return TranscriptSourceFile }
@@ -565,27 +1068,80 @@ func (idx *CursorIndexer) IndexTranscriptBytes(_ context.Context, session Discov
 }
 
 func (idx *CursorIndexer) parseJSONL(sessionID SessionID, data []byte) ([]schema.SessionEntry, error) {
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	buf := make([]byte, defaults.ScannerInitBuf)
-	scanner.Buffer(buf, defaults.ScannerMaxLine)
+	return idx.parseJSONLWithCompletion(sessionID, data, nil)
+}
+
+func (idx *CursorIndexer) parseJSONLWithCompletion(sessionID SessionID, data []byte, completion *indexCompletion) ([]schema.SessionEntry, error) {
+	var traversal unknownJSONLTraversal
+	scanner := newJSONLRecordScanner(data, productionJSONLRecordLimit(idx.maxRecordBytes))
 
 	var entries []schema.SessionEntry
 	entryIndex := 0
 	for scanner.Scan() {
+		var placeholderErr error
+		entries, placeholderErr = appendOmissionPlaceholders(entries, scanner, sessionID, HarnessCursor, &entryIndex)
+		if placeholderErr != nil {
+			return entries, placeholderErr
+		}
+		if completion != nil {
+			completion.line = scanner.Line()
+		}
 		raw := bytes.TrimSpace(scanner.Bytes())
 		if len(raw) == 0 {
 			continue
 		}
-		entry, ok := parseCursorLine(sessionID, entryIndex, raw, idx.fullContent)
+		var unknown []RetainedUnknown
+		if idx.retainUnknown {
+			filtered, records, whole, err := prepareUnknownJSONL(HarnessCursor, scanner.Bytes(), scanner.Line(), &traversal)
+			if err != nil {
+				return nil, err
+			}
+			if whole {
+				carrier, err := RetainedUnknownEntry(sessionID, entryIndex, records[0])
+				if err != nil {
+					return nil, err
+				}
+				entries = append(entries, carrier)
+				entryIndex++
+				continue
+			}
+			raw, unknown = filtered, records
+		}
+		var line cursorJSONLLine
+		decodeErr := json.Unmarshal(raw, &line)
+		if completion != nil {
+			if err := completion.record(raw); err != nil {
+				return nil, err
+			}
+			if decodeErr != nil {
+				return nil, decodeErr
+			}
+			control, err := validateCursorTurnEnding(line)
+			if err != nil {
+				return nil, err
+			}
+			if !control && line.Role == "" && line.Message.Role == "" {
+				return nil, fmt.Errorf("record has no transcript role")
+			}
+			if err := validateIndexContent(line.content()); err != nil {
+				return nil, err
+			}
+			completion.recognized++
+		}
+		content := decodeCursorContent(line.content())
+		entry, ok := cursorDecodedLineEntry(sessionID, entryIndex, raw, line, content, decodeErr, idx.fullContent)
 		if !ok {
 			entryIndex++
 			continue
 		}
 		parentIndex := entryIndex
+		if err := AttachRetainedUnknown(&entry, unknown); err != nil {
+			return nil, err
+		}
 		entries = append(entries, entry)
 		entryIndex++
 		if idx.fullDepth {
-			childEntries := decomposeCursorContentBlocks(sessionID, &entryIndex, parentIndex, raw, idx.fullContent)
+			childEntries := decomposeCursorDecodedContent(sessionID, &entryIndex, parentIndex, line, content, idx.fullContent)
 			if entry.Role == RoleSystem {
 				for i := range childEntries {
 					childEntries[i].Role = RoleSystem
@@ -598,12 +1154,38 @@ func (idx *CursorIndexer) parseJSONL(sessionID SessionID, data []byte) ([]schema
 	if err := scanner.Err(); err != nil {
 		return entries, fmt.Errorf("cursor indexer: scanner error for %s: %w", sessionID, err)
 	}
+	if completion != nil && scanner.SawOversized() {
+		return entries, uncertifiableOversizedRecord(scanner.Oversized(), scanner.limit)
+	}
+	entries, err := appendOmissionPlaceholders(entries, scanner, sessionID, HarnessCursor, &entryIndex)
+	if err != nil {
+		return entries, err
+	}
+	if completion != nil {
+		completion.line = scanner.Line()
+	}
 	return entries, nil
 }
 
-func parseCursorLine(sessionID SessionID, index int, raw []byte, fullContent bool) (schema.SessionEntry, bool) {
-	var line cursorJSONLLine
-	if err := json.Unmarshal(raw, &line); err != nil {
+func cursorLineEntry(sessionID SessionID, index int, raw []byte, line cursorJSONLLine, decodeErr error, fullContent bool) (schema.SessionEntry, bool) {
+	return cursorDecodedLineEntry(sessionID, index, raw, line, decodeCursorContent(line.content()), decodeErr, fullContent)
+}
+
+type cursorDecodedContent struct {
+	Blocks    []cursorContentBlock
+	PlainText string
+}
+
+func decodeCursorContent(raw json.RawMessage) cursorDecodedContent {
+	var content cursorDecodedContent
+	if json.Unmarshal(raw, &content.PlainText) != nil {
+		content.Blocks = parseCursorContentBlocks(raw)
+	}
+	return content
+}
+
+func cursorDecodedLineEntry(sessionID SessionID, index int, raw []byte, line cursorJSONLLine, content cursorDecodedContent, decodeErr error, fullContent bool) (schema.SessionEntry, bool) {
+	if decodeErr != nil {
 		return schema.SessionEntry{}, false
 	}
 	role := cursorLineRole(line)
@@ -625,7 +1207,7 @@ func parseCursorLine(sessionID SessionID, index int, raw []byte, fullContent boo
 	if line.ParentUUID != "" {
 		entry.ParentEntryID = &line.ParentUUID
 	}
-	if line.Type == "turn_ended" && line.Status == "aborted" && line.Error != nil {
+	if isCursorSpecialRecordKind(line.Type) && line.Status == "aborted" && line.Error != nil {
 		entry.Role, entry.EntryType, entry.IsError = RoleSystem, EntryTypeError, true
 		text := *line.Error
 		if !fullContent {
@@ -635,13 +1217,10 @@ func parseCursorLine(sessionID SessionID, index int, raw []byte, fullContent boo
 		return entry, true
 	}
 
-	blocks := parseCursorContentBlocks(line.content())
-	plainText := extractCursorPlainText(line.content())
-	if fullContent {
-		var rawText string
-		if json.Unmarshal(line.content(), &rawText) == nil {
-			plainText = rawText
-		}
+	blocks := content.Blocks
+	plainText := content.PlainText
+	if !fullContent {
+		plainText = strings.TrimSpace(plainText)
 	}
 	var toolNames []string
 	var preview strings.Builder
@@ -695,11 +1274,22 @@ func parseCursorLine(sessionID SessionID, index int, raw []byte, fullContent boo
 			entry.Extra = &extra
 		}
 	}
-	if entry.HasToolUse && entry.Role == RoleAssistant {
-		entry.EntryType = EntryTypeToolUse
+	// hasProse is the record's own words: non-blank plain text or a
+	// non-blank text block. A preview filled from a tool result or from
+	// thinking is not prose, so those records stay typed by what they hold.
+	hasProse := strings.TrimSpace(plainText) != ""
+	if !hasProse {
+		for _, block := range blocks {
+			if block.Type == "text" && strings.TrimSpace(block.Text) != "" {
+				hasProse = true
+				break
+			}
+		}
 	}
-	if entry.HasThinking && entry.EntryType == EntryTypeText && entry.Role == RoleAssistant {
-		entry.EntryType = EntryTypeThinking
+	if entry.Role == RoleAssistant {
+		hasToolUse := entry.HasToolUse
+		hasThinking := entry.HasThinking
+		entry.EntryType = assistantEntryType(hasProse, hasToolUse, hasThinking)
 	}
 	if entry.IsError && entry.Role == RoleTool {
 		entry.EntryType = EntryTypeToolResult
@@ -732,7 +1322,11 @@ func decomposeCursorContentBlocks(sessionID SessionID, entryIndex *int, parentIn
 	if err := json.Unmarshal(raw, &line); err != nil {
 		return nil
 	}
-	blocks := parseCursorContentBlocks(line.content())
+	return decomposeCursorDecodedContent(sessionID, entryIndex, parentIndex, line, decodeCursorContent(line.content()), fullContent)
+}
+
+func decomposeCursorDecodedContent(sessionID SessionID, entryIndex *int, parentIndex int, line cursorJSONLLine, content cursorDecodedContent, fullContent bool) []schema.SessionEntry {
+	blocks := content.Blocks
 	if len(blocks) == 0 {
 		return nil
 	}
@@ -924,4 +1518,12 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+var _ IndexerSessionNamer = (*CursorIndexer)(nil)
+
+// ExtractIndexedSessionNames extracts any recorded session_name extension on
+// indexed Cursor entries.
+func (idx *CursorIndexer) ExtractIndexedSessionNames(entries []schema.SessionEntry) (SessionNameCandidates, error) {
+	return ExtractHarnessSessionNameExtra(entries), nil
 }

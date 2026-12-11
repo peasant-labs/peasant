@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -19,13 +20,14 @@ import (
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/export"
+	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/sessionvisibility"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
 	"gopkg.in/yaml.v3"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 //go:embed testdata/full_content_consumers.yaml
@@ -35,14 +37,27 @@ type fullConsumerFixture struct {
 	Name, Damage, Prefix, Tail, Secret, PII string
 	Harness, Source                         string
 	NativeSource, SessionID                 string
+	RetainedPayload, KnownSibling           string
 	ToolFile                                string
 	Backfill                                bool
-	StructuredOutput                        bool
-	IncompleteTail                          bool
-	Mismatch                                bool
-	Annotation, Commit                      string
-	Roles                                   []schema.Role
-	Repetitions                             int
+	// Previewable marks a session whose capture is merely UNFINISHED. Its
+	// stored rows are intact, so every mounted previewer must still show them;
+	// export, the redaction scan and publication still refuse.
+	Previewable bool
+	// WantRemedy is the recovery a refused publication must name. It differs by
+	// CAUSE: damaged stored content is recovered by re-indexing from retained
+	// artifacts, while an unfinished capture is completed by ingesting the
+	// source again. Telling a person the wrong one wastes their time.
+	WantRemedy string
+	// PreviewsTail marks a previewable case whose rows WERE recorded, so the
+	// preview has to carry them. A case without it recorded nothing to show.
+	PreviewsTail       bool
+	StructuredOutput   bool
+	IncompleteTail     bool
+	Mismatch           bool
+	Annotation, Commit string
+	Roles              []schema.Role
+	Repetitions        int
 }
 
 func loadFullConsumerFixtures(t *testing.T) []fullConsumerFixture {
@@ -64,6 +79,15 @@ func loadFullConsumerFixtures(t *testing.T) []fullConsumerFixture {
 	for _, c := range fixture.Cases {
 		if c.Name == "" || seen[c.Name] || c.Repetitions <= 0 || c.Tail == "" || c.Secret == "" {
 			t.Fatal("invalid full consumer fixture")
+		}
+		if (c.Damage != "none") != (c.WantRemedy != "") {
+			t.Fatalf("fixture %q must name the recovery it expects exactly when it refuses publication", c.Name)
+		}
+		if c.Previewable && c.Damage == "none" {
+			t.Fatalf("fixture %q marks an undamaged capture previewable, which says nothing", c.Name)
+		}
+		if c.PreviewsTail && !c.Previewable {
+			t.Fatalf("fixture %q expects preview content from a refused preview", c.Name)
 		}
 		seen[c.Name] = true
 	}
@@ -94,22 +118,20 @@ func (f *deniedTranscriptFS) ReadFile(string) ([]byte, error) {
 func TestFullContentConsumersDatabaseAuthority(t *testing.T) {
 	for _, fixture := range loadFullConsumerFixtures(t) {
 		t.Run(fixture.Name, func(t *testing.T) {
-			home := t.TempDir()
-			t.Setenv(defaults.EnvXDGConfigHome.String(), filepath.Join(home, "config"))
-			t.Setenv(defaults.EnvXDGDataHome.String(), filepath.Join(home, "data"))
-			t.Setenv(defaults.EnvXDGStateHome.String(), filepath.Join(home, "state"))
+			t.Parallel()
+			hs := newTestXDGHomes(t)
 			id := "eeee5555-eeee-4eee-8eee-eeeeeeeeeeee"
 			if fixture.SessionID != "" {
 				id = fixture.SessionID
 			}
 			sid := ingest.SessionID(id)
-			basePath := filepath.Join(home, "retained")
+			basePath := filepath.Join(hs.Data, "retained")
 			text := strings.Repeat(fixture.Prefix, fixture.Repetitions) + fixture.Tail + " key " + fixture.Secret + " email " + fixture.PII
 			var db *store.Store
 			if fixture.Source != "" {
-				db = ingestConsumerSession(t, fixture, id, basePath, text)
+				db = ingestConsumerSession(t, hs.dbPath(), fixture, id, basePath, text)
 			} else {
-				db = seedSyncDoorSession(t, id, basePath)
+				db = seedSyncDoorSession(t, hs.dbPath(), id, basePath)
 			}
 			entries := []schema.SessionEntry{
 				{SessionID: sid, EntryIndex: 0, Role: schema.RoleUser, Harness: defaults.HarnessClaudeCode, EntryType: schema.EntryTypeText, ContentPreview: &text},
@@ -123,7 +145,12 @@ func TestFullContentConsumersDatabaseAuthority(t *testing.T) {
 				testutil.SeedReadyPublication(t, db, &input.Metadata, entries)
 			}
 			switch fixture.Damage {
-			case "none", "source-omitted":
+			case "none", "retained-no-model":
+			case "source-omitted":
+				written := db.IndexSessionEntryBatch(t.Context(), []ingest.SessionEntryWrite{{SessionID: sid, Result: indexformat.V1{Entries: entries}, IndexVersion: 1, ContentCapture: ingest.SessionContentCaptureWrite{Status: ingest.ContentCaptureIncomplete, FailureCode: ingest.ContentCaptureSourceRecordsOmitted, CaptureFormat: ingest.ContentCaptureFormatPreviewOnly}}})
+				if len(written) != 1 || written[0].Err != nil {
+					t.Fatalf("seed unaccounted omission: %+v", written)
+				}
 			case "incomplete":
 				if err := db.IndexSessionEntries(t.Context(), sid, entries); err != nil {
 					t.Fatal(err)
@@ -151,7 +178,7 @@ func TestFullContentConsumersDatabaseAuthority(t *testing.T) {
 			if err := db.Close(); err != nil {
 				t.Fatal(err)
 			}
-			db, err := store.Open(string(defaults.ResolveDBFilePath()))
+			db, err := store.Open(hs.dbPath())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -170,7 +197,8 @@ func TestFullContentConsumersDatabaseAuthority(t *testing.T) {
 					if err := json.Unmarshal([]byte(*entry.ToolOutput), &output); err != nil {
 						t.Fatal(err)
 					}
-					found = output["text"] == "visible" && output["details"] == text
+					const fixtureToolText = "visible"
+					found = output["text"] == fixtureToolText && output["details"] == text
 				}
 				if !found {
 					t.Fatal("structured tool output siblings missing after reopen")
@@ -179,17 +207,26 @@ func TestFullContentConsumersDatabaseAuthority(t *testing.T) {
 			if fixture.ToolFile != "" {
 				assertFullToolSemantics(t, db, sid, fixture.ToolFile, text)
 			}
+			// Damaged data refuses every consumer. An unfinished capture refuses
+			// only the consumers that CERTIFY content; the previewer shows what
+			// the database holds, which is the whole point of a preview.
+			strictRefused := fixture.Damage != "none"
+			previewRefused := strictRefused && !fixture.Previewable
 			denied := &deniedTranscriptFS{MemFS: testutil.NewMemFS()}
-			provider := NewStoreDataProviderWithFS(db, sessionvisibility.All(), denied)
+			provider := NewStoreDataProviderWithFS(db, sessionvisibility.Browsing(), denied)
 			session, detailErr := provider.SessionByID(t.Context(), id)
 			detail, exportErr := export.ExportSession(t.Context(), db, denied, id)
 			cfg := config.BaseConfig()
 			cfg.Output.BasePath = basePath
-			handler := &syncHandler{store: db, config: cfg}
+			handler := hs.handler(db, cfg)
 			scan := httptest.NewRecorder()
 			handler.handleSyncRedactions(scan, httptest.NewRequest("GET", "/api/v1/sync/redactions?session_id="+id+"&level=standard", nil))
 			captured := &syncCapturedPublish{parts: map[string]string{}}
 			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/auth/me" {
+					_ = json.NewEncoder(w).Encode(schema.VillageUser{ID: testutil.VillageFixtureAccountID})
+					return
+				}
 				w.Header().Set("Content-Type", "application/json")
 				if !strings.Contains(r.URL.Path, "/transcripts/publish") {
 					_ = json.NewEncoder(w).Encode(schema.SchemaVersionResponse{ContentCapabilities: schema.AllContentCapabilities})
@@ -206,21 +243,46 @@ func TestFullContentConsumersDatabaseAuthority(t *testing.T) {
 				_, _ = w.Write(receipt)
 			}))
 			defer remote.Close()
-			writeSyncDoorCredentials(t, remote.URL)
-			body, _ := json.Marshal(pushRequest{SessionIDs: []string{id}, Visibility: "private"})
+			writeSyncDoorCredentials(t, hs.Config, remote.URL)
+			body, _ := json.Marshal(schema.SyncPushRequest{SessionIDs: []string{id}})
 			response := httptest.NewRecorder()
 			handler.handleSyncPush(response, httptest.NewRequest("POST", "/api/v1/sync/push", bytes.NewReader(body)))
 			parts := captured.snapshot()
-			if fixture.Damage != "none" {
-				if detailErr == nil || exportErr == nil || scan.Code == http.StatusOK || len(parts) != 0 {
-					t.Fatalf("damaged capture escaped: detail=%v export=%v scan=%d uploads=%d", detailErr, exportErr, scan.Code, len(parts))
+			if (detailErr != nil) != previewRefused {
+				t.Fatalf("mounted previewer outcome=%v, want refused=%t", detailErr, previewRefused)
+			}
+			if fixture.Damage == "retained-no-model" {
+				if exportErr != nil || detail.Diagnostics == nil || !detail.Diagnostics.Partial || len(detail.RetainedUnknown) != 1 || detail.RetainedUnknown[0].Payload != fixture.RetainedPayload {
+					t.Fatalf("retained source did not survive partial export: %v", exportErr)
 				}
-				if !strings.Contains(response.Body.String(), "harvest index --force") {
-					t.Fatalf("push failure lacks remediation: %s", response.Body.String())
+				if len(detail.Turns) != 1 || detail.Turns[0].Content != fixture.KnownSibling || detail.Model != "" {
+					t.Fatal("known sibling lost or model invented")
+				}
+				if scan.Code == http.StatusOK || len(parts) != 0 || !strings.Contains(scan.Body.String(), fixture.WantRemedy) || !strings.Contains(response.Body.String(), fixture.WantRemedy) {
+					t.Fatal("publication was not refused specifically for absent source model")
+				}
+			} else if strictRefused {
+				if exportErr == nil || scan.Code == http.StatusOK || len(parts) != 0 {
+					t.Fatalf("uncertified capture escaped: export=%v scan=%d uploads=%d", exportErr, scan.Code, len(parts))
+				}
+				if !strings.Contains(response.Body.String(), fixture.WantRemedy) {
+					t.Fatalf("push failure does not name %q as the recovery: %s", fixture.WantRemedy, response.Body.String())
+				}
+				if fixture.PreviewsTail {
+					// The preview is not merely "not an error": where rows were
+					// recorded it has to carry the conversation the previewer
+					// exists to show.
+					if len(session.Turns) == 0 {
+						t.Fatal("an unfinished capture previewed no turns at all")
+					}
+					viewerJSON, _ := json.Marshal(session)
+					if !bytes.Contains(viewerJSON, []byte(fixture.Tail)) {
+						t.Fatal("the previewer lost the stored content of an unfinished capture")
+					}
 				}
 			} else {
-				if detailErr != nil || exportErr != nil {
-					t.Fatalf("detail=%v export=%v", detailErr, exportErr)
+				if exportErr != nil {
+					t.Fatalf("export=%v", exportErr)
 				}
 				if fixture.Harness == schema.HarnessPi.String() {
 					assertFullPiWebSocket(t, provider, detail)
@@ -320,12 +382,66 @@ func assertFullPiWebSocket(t *testing.T, provider *StoreDataProvider, expected *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(detail.Turns, expected.Turns) || !reflect.DeepEqual(detail.NativeMetadata, expected.NativeMetadata) || !detail.StartTime.Equal(expected.StartTime) || !detail.EndTime.Equal(expected.EndTime) {
-		t.Fatal("full native WebSocket/export projection diverged after source removal")
+	if len(detail.Turns) != 0 {
+		t.Fatalf("frame turns = %d, want none; the transcript is served by the segment read", len(detail.Turns))
 	}
-	for _, turn := range detail.Turns {
-		if turn.Timestamp.Location() != time.UTC {
-			t.Fatal("native WebSocket turn timestamp is not canonical UTC")
+	if !reflect.DeepEqual(detail.NativeMetadata, sessionLevelNativeMetadata(expected.NativeMetadata)) {
+		t.Fatalf("frame native metadata = %+v, want the attachment-free subset of %+v", detail.NativeMetadata, expected.NativeMetadata)
+	}
+	if detail.ID != expected.ID || !detail.StartTime.Equal(expected.StartTime) || !detail.EndTime.Equal(expected.EndTime) || detail.Model != expected.Model || detail.TurnCount != expected.TurnCount || detail.ToolCallCount != expected.ToolCallCount || detail.TotalTokens != expected.TotalTokens || detail.TokensIn != expected.TokensIn || detail.TokensOut != expected.TokensOut {
+		t.Fatalf("frame metadata diverged from the export: id=%s model=%s counts=%d/%d/%d", detail.ID, detail.Model, detail.TurnCount, detail.ToolCallCount, detail.TotalTokens)
+	}
+	assertConversationOnSegmentReads(t, provider.store, expected)
+}
+
+// assertConversationOnSegmentReads proves the export's conversation is still
+// reachable after the frame stops carrying turns. It uses the directory and
+// segment handlers, not a second copy of the turn list.
+//
+// Tool calls are not compared here. That is a coverage boundary, not an
+// omission: the frame no longer carries them, and folded tool-call fields are
+// asserted on the segment read by TestHub_SessionDetail_ToolCallFields.
+func assertConversationOnSegmentReads(t *testing.T, db *store.Store, expected *schema.SessionDetailPayload) {
+	t.Helper()
+	srv := NewServer(ServerConfig{Store: db})
+	directoryReq := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/"+expected.ID+"/transcript/segments", nil)
+	directoryReq.SetPathValue("id", expected.ID)
+	directoryRec := httptest.NewRecorder()
+	srv.handleTranscriptSegments(directoryRec, directoryReq)
+	if directoryRec.Code != http.StatusOK {
+		t.Fatalf("directory status = %d, body %s", directoryRec.Code, directoryRec.Body.String())
+	}
+	var directory schema.TranscriptSegmentDirectory
+	if err := json.Unmarshal(directoryRec.Body.Bytes(), &directory); err != nil {
+		t.Fatalf("decode directory: %v", err)
+	}
+	var got []schema.TurnDetail
+	for _, ref := range directory.Segments {
+		segmentReq := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/sessions/%s/transcript/segments/%d", expected.ID, ref.Index), nil)
+		segmentReq.SetPathValue("id", expected.ID)
+		segmentReq.SetPathValue("index", fmt.Sprintf("%d", ref.Index))
+		segmentRec := httptest.NewRecorder()
+		srv.handleTranscriptSegment(segmentRec, segmentReq)
+		if segmentRec.Code != http.StatusOK {
+			t.Fatalf("segment %d status = %d, body %s", ref.Index, segmentRec.Code, segmentRec.Body.String())
+		}
+		var segment schema.TranscriptSegment
+		if err := json.Unmarshal(segmentRec.Body.Bytes(), &segment); err != nil {
+			t.Fatalf("decode segment %d: %v", ref.Index, err)
+		}
+		for _, turn := range segment.Turns {
+			if !turn.Timestamp.IsZero() && turn.Timestamp.Location() != time.UTC {
+				t.Fatalf("segment turn %d timestamp is not canonical UTC", turn.Index)
+			}
+			got = append(got, turn.TurnDetail)
+		}
+	}
+	if len(got) != len(expected.Turns) {
+		t.Fatalf("segment reads returned %d turns, want the export's %d", len(got), len(expected.Turns))
+	}
+	for i := range expected.Turns {
+		if got[i].Index != expected.Turns[i].Index || got[i].Role != expected.Turns[i].Role || got[i].Content != expected.Turns[i].Content {
+			t.Fatalf("segment turn %d = index %d role %s content %q, want index %d role %s content %q", i, got[i].Index, got[i].Role, got[i].Content, expected.Turns[i].Index, expected.Turns[i].Role, expected.Turns[i].Content)
 		}
 	}
 }

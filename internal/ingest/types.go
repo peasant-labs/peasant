@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/peasant-labs/schema"
 )
@@ -19,6 +20,16 @@ type SessionID = schema.SessionID
 func NewSessionID(raw string) (SessionID, error) {
 	return schema.NewSessionID(raw)
 }
+
+// --- ThinkingLevel ---
+
+// ThinkingLevel is the canonical thinking/reasoning effort level; empty means
+// unknown (absent), which is distinct from off.
+type ThinkingLevel = schema.ThinkingLevel
+
+// ThinkingLevelRaw is the exact native thinking-level spelling kept as source
+// evidence when it differs from the canonical level.
+type ThinkingLevelRaw = schema.ThinkingLevelRaw
 
 // --- ModelID ---
 
@@ -144,14 +155,16 @@ var AllEntryTypes = schema.AllEntryTypes
 type Harness = schema.Harness
 
 const (
-	HarnessClaudeCode  = schema.HarnessClaudeCode
-	HarnessGeminiCLI   = schema.HarnessGeminiCLI
-	HarnessCodex       = schema.HarnessCodex
-	HarnessOpenCode    = schema.HarnessOpenCode
-	HarnessCursor      = schema.HarnessCursor
-	HarnessAntigravity = schema.HarnessAntigravity
-	HarnessStrike      = schema.HarnessStrike
-	HarnessPi          = schema.HarnessPi
+	HarnessClaudeCode     = schema.HarnessClaudeCode
+	HarnessGeminiCLI      = schema.HarnessGeminiCLI
+	HarnessCodex          = schema.HarnessCodex
+	HarnessOpenCode       = schema.HarnessOpenCode
+	HarnessCursor         = schema.HarnessCursor
+	HarnessAntigravity    = schema.HarnessAntigravity
+	HarnessAntigravityCLI = schema.HarnessAntigravityCLI
+	HarnessAntigravityIDE = schema.HarnessAntigravityIDE
+	HarnessStrike         = schema.HarnessStrike
+	HarnessPi             = schema.HarnessPi
 )
 
 // AllHarnesses is the canonical list of harnesses peasant supports for ingestion.
@@ -168,7 +181,9 @@ var AllHarnesses = schema.AllHarnesses
 // ComputedAt, ComputeVersion, and all quality/cost signal fields.
 // Fields below are SQLite-specific bookkeeping not present in the wire format.
 type SessionMetrics struct {
-	SessionID SessionID
+	SessionID  SessionID
+	InputHash  *string `json:"-"`
+	OutputHash *string `json:"-"`
 	schema.QualityMetrics
 }
 
@@ -209,67 +224,36 @@ func (o IndexOutcome) IsValid() bool {
 // Written during the INDEX stage of pipeline.Run(). Maps 1:1 to a row
 // in the index_log table.
 type IndexLogEntry struct {
-	SessionID    SessionID
-	Harness      Harness
-	Outcome      IndexOutcome
-	IndexVersion int
-	EntriesCount int
-	SourcePath   *string
-	OriginalRoot *string
-	Reason       *string
-	StartedAt    int64  // Unix millis
-	FinishedAt   *int64 // Unix millis — nil if indexing did not complete
-	ErrorMessage *string
+	SessionID      SessionID
+	Harness        Harness
+	Outcome        IndexOutcome
+	IndexerVersion int  `json:"IndexVersion"` // legacy JSON key; SQL index_version stores the producing parser revision
+	IndexVersion   *int `json:"-"`            // attempted concrete output format; stored in index_log only
+	EntriesCount   int
+	SourcePath     *string
+	OriginalRoot   *string
+	Reason         *string
+	StartedAt      int64  // Unix millis
+	FinishedAt     *int64 // Unix millis — nil if indexing did not complete
+	ErrorMessage   *string
+	// ParseDuration, WriteDuration and Bytes are the attempt's measured parse
+	// time, write time and parsed bytes. Nil means not measured: the attempt
+	// did not parse. They are stored in index_log only.
+	ParseDuration *time.Duration `json:"-"`
+	WriteDuration *time.Duration `json:"-"`
+	Bytes         *int64         `json:"-"`
 }
-
-// --- CurrentIndexVersion ---
-
-// CurrentIndexVersion tracks indexer evolution separately from metadata schema.
-// Bump when indexer logic changes and sessions need re-indexing.
-// v1: initial indexing support with index_log tracking.
-// v2: full-depth content block decomposition enabled in production.
-// v3: tool_kind and stop_reason columns populated (push-v2).
-// v4: project walk-up via WalkUpRemoteURL; provider roles reclassified during indexing.
-// v5: content-block detection for skill bodies; depth=1 role propagation; direct/progress/queue-operation types.
-// v6: suppress duplicate user text echo entries in OpenCode indexParts; inherit parent role for non-echo parts.
-// v7: skip empty text/thinking/default parts at index time (both OpenCode and Claude); remove read-time filters from EntriesToTurns.
-// v8: restore empty-part storage at index time; restore read-time empty suppression and consecutive dedup in EntriesToTurns; add part_type column.
-// v9: reclassify Claude compaction/context-continuation messages from role=user to role=system.
-// v10: Claude indexer writes canonical roles at index time: depth-1 tool_result → role=tool,
-//
-//	AskUserQuestion tool_results stay role=user; depth-0 tool_result wrappers → role=tool;
-//	content_preview migrated from depth-0 wrappers to depth-1 tool_result children (R1–R3, R6).
-//
-// v11: reclassify empty progress/direct/queue-operation entries to role=system;
-//
-//	reclassify "Tool loaded." wrappers with tool_result siblings to role=system.
-//
-// v12: preserve exact assistant model observations during Claude indexing and
-// retain observation boundaries through transcript suppression and deduplication.
-//
-// v13: carry the OpenCode message graph on ParentEntryID at depth 0 and render
-// orphan parts as root-level system entries, so already-indexed OpenCode
-// sessions are re-indexed to the new entry shape.
-//
-// v14: honour Claude Code's isMeta marker on user entries: harness-injected
-// user-role entries (skill bodies, image notes, usage-limit notices) are
-// reclassified to role=system regardless of content shape.
-//
-// v15: honour OpenCode's synthetic marker on message parts: messages whose
-// counted parts are all harness-authored are reclassified to role=system, so
-// injected background task results no longer appear as user turns.
-const CurrentIndexVersion = 15
 
 // --- PruneFilter ---
 
 // PruneFilter constrains which sessions are eligible for pruning.
 type PruneFilter struct {
-	SessionIDs  []SessionID // specific session IDs (empty = not filtered by ID)
-	ProjectHash *string     // filter by project hash
-	Harness     *Harness    // filter by provider
-	Before      *int64      // unix ms — sessions started before this time
-	After       *int64      // unix ms — sessions started after this time
-	All         bool        // prune all sessions (ignores other filters)
+	SessionIDs []SessionID // specific session IDs (empty = not filtered by ID)
+	Project    *string     // filter by project: hash, path, directory name or git remote (see store.QueryPrunableSessions)
+	Harness    *Harness    // filter by provider
+	Before     *int64      // unix ms — sessions started before this time
+	After      *int64      // unix ms — sessions started after this time
+	All        bool        // prune all sessions (ignores other filters)
 }
 
 // PruneSessionRow is a session eligible for pruning.
@@ -1027,6 +1011,7 @@ type PruneStore interface {
 // the pipeline panicked before reaching the REPORT stage.
 // It maps 1:1 to a row in the ingest_log table.
 type IngestLogEntry struct {
+	Outcomes          []RunOutcome // payload-free per-session audit, written after the parent row
 	ID                int64
 	StartedAt         int64  // Unix millis — captured at top of Run()
 	FinishedAt        *int64 // Unix millis — nil if pipeline did not complete
@@ -1038,4 +1023,7 @@ type IngestLogEntry struct {
 	ComputedCount     int
 	ErrorMessage      *string // non-nil if Run() returned an error
 	SourcePath        *string // PipelineConfig.SourcePath
+	// Stages is the run's stored profile: one row per stage, written with the
+	// run row in one transaction. Empty when the run had no profiler.
+	Stages []IndexProfileStage
 }

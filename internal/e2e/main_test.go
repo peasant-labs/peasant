@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/testkit/gitconfig"
 )
 
 func TestMain(m *testing.M) {
@@ -21,10 +22,11 @@ func TestMain(m *testing.M) {
 		// Runtime startup precedes TestMain; setting the env alone only affects children.
 		debug.SetMemoryLimit(2 * 1024 * 1024 * 1024)
 	}
-	os.Exit(m.Run())
+	os.Exit(gitconfig.RunWithIsolatedGitConfig(gitconfig.WithCleanup(m, removePeasantBuildDir)))
 }
 
 func TestMemoryBudgetInheritedByChild(t *testing.T) {
+	t.Parallel()
 	// Use the same inheritance as the real CLI's isolated XDG environments.
 	command := exec.Command("env")
 	command.Env = append(os.Environ(), xdgEnvAssignments(t.TempDir(), t.TempDir(), t.TempDir())...)

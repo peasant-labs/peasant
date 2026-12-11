@@ -13,9 +13,11 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"sync/atomic"
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -34,9 +36,6 @@ func traceContext(ctx context.Context) context.Context {
 	}
 	return ctx
 }
-
-// DefaultClientTimeout is the HTTP client timeout for individual upload requests.
-const DefaultClientTimeout = 60 * time.Second
 
 // DefaultPoolSize is the default connection-pool size for a VillageClient built
 // without an injected *http.Client. It mirrors push.DefaultConcurrency (the
@@ -63,7 +62,7 @@ type PublicationError struct {
 }
 
 func (e *PublicationError) Error() string {
-	return fmt.Sprintf("publication failed at %s after HTTP %d; no local applied state was changed and retry remains targeted to this session; fix the Village deployment or response contract, then retry: %v", e.Stage, e.StatusCode, e.Err)
+	return fmt.Sprintf("publication failed at %s after HTTP %d; no local applied state was changed and retry remains targeted to this session; fix the peasant online deployment or response contract, then retry: %v", e.Stage, e.StatusCode, e.Err)
 }
 func (e *PublicationError) Unwrap() error { return e.Err }
 
@@ -77,6 +76,11 @@ const schemaVersionEndpoint = "/api/v1/schema/version"
 // content-hash manifest, which is the server-authoritative skip-gate source.
 const annotationManifestEndpoint = "/api/v1/annotations/manifest"
 
+// promptRequestsEndpoint is the village API path for the caller's waiting
+// prompt requests: pull requests the caller authored whose prompt attachment is
+// still waiting for transcripts from their machine.
+const promptRequestsEndpoint = "/api/v1/users/me/prompt-requests"
+
 // VillageClient uploads legacy and authoritative transcript requests to the
 // Peasant village via multipart/form-data POST.
 type VillageClient struct {
@@ -87,13 +91,20 @@ type VillageClient struct {
 	// before every push-side HTTP attempt. The push CLI uses it to distinguish
 	// failures that happened wholly locally from runs that may have reached the village.
 	beforeRequest func()
+	// retry bounds the re-sends of a publish after a transient failure.
+	retry RetryPolicy
+	// pullEnvelope is the pull envelope version NegotiatePull (or the caller
+	// through SetPullEnvelope) settled for this client; the pull GETs decode
+	// exactly that envelope. Nil means not negotiated.
+	pullEnvelope atomic.Pointer[schema.PushContractVersion]
 }
 
 // NewVillageClient creates a VillageClient targeting the given base URL with the
 // provided API key. If httpClient is nil, a client backed by a shared pooled
-// transport sized to DefaultPoolSize is built (see newPooledHTTPClient); pass
-// a non-nil httpClient to inject one (tests). To size the pool to a specific
-// upload concurrency, use NewVillageClientWithConcurrency.
+// transport sized to DefaultPoolSize is built (see NewPooledHTTPClient); pass
+// a non-nil httpClient to inject one (tests) or to SHARE one, which is what the
+// CLI does: the waiting-request lookup and the upload are handed the same
+// pooled client, so a hook-triggered push opens one set of connections.
 func NewVillageClient(baseURL, apiKey string, httpClient *http.Client) *VillageClient {
 	if httpClient == nil {
 		httpClient = newPooledHTTPClient(baseURL, DefaultPoolSize)
@@ -102,21 +113,19 @@ func NewVillageClient(baseURL, apiKey string, httpClient *http.Client) *VillageC
 		baseURL:    baseURL,
 		apiKey:     apiKey,
 		httpClient: httpClient,
+		retry:      DefaultRetryPolicy(),
 	}
 }
 
-// NewVillageClientWithConcurrency creates a VillageClient whose shared transport
-// is sized to `concurrency`: MaxIdleConnsPerHost and
-// MaxConnsPerHost both equal concurrency, so reruns reuse pooled connections
-// (no fresh TLS handshake per upload) and in-flight uploads are not throttled
-// below the requested parallelism. This is the constructor the CLI uses with the
-// resolved --concurrency value.
-func NewVillageClientWithConcurrency(baseURL, apiKey string, concurrency int) *VillageClient {
-	return &VillageClient{
-		baseURL:    baseURL,
-		apiKey:     apiKey,
-		httpClient: newPooledHTTPClient(baseURL, concurrency),
-	}
+// NewPooledHTTPClient builds the pooled HTTP client the CLI shares between the
+// waiting-request lookup and the upload: MaxIdleConnsPerHost and
+// MaxConnsPerHost both equal poolSize, so reruns reuse pooled connections (no
+// fresh TLS handshake per upload) and in-flight uploads are not throttled below
+// the requested parallelism. The caller chooses poolSize — the CLI passes the
+// concurrency a push resolves to when nothing overrides it — and passes the
+// result to NewVillageClient.
+func NewPooledHTTPClient(baseURL string, poolSize int) *http.Client {
+	return newPooledHTTPClient(baseURL, poolSize)
 }
 
 // SetRequestObserver registers a callback invoked immediately before each
@@ -150,14 +159,20 @@ func (c *VillageClient) do(req *http.Request, operation clientOperation) (*http.
 // MaxIdleConnsPerHost = MaxConnsPerHost = concurrency (floored at
 // 1), ForceAttemptHTTP2 for multiplexing, and — preserved from the original
 // behaviour — TLS verification skipped only when the village is on localhost (for
-// local dev against a self-signed cert).
+// local dev against a self-signed cert). It has no whole-exchange timeout:
+// dial, TLS handshake and response headers each have their own deadline, and a
+// request or response body is cancelled only when it stops making progress
+// for TransferIdleTimeout.
 func newPooledHTTPClient(baseURL string, concurrency int) *http.Client {
 	concurrency = max(concurrency, 1)
 	transport := &http.Transport{
-		MaxIdleConns:        concurrency,
-		MaxIdleConnsPerHost: concurrency,
-		MaxConnsPerHost:     concurrency,
-		ForceAttemptHTTP2:   true,
+		MaxIdleConns:          concurrency,
+		MaxIdleConnsPerHost:   concurrency,
+		MaxConnsPerHost:       concurrency,
+		ForceAttemptHTTP2:     true,
+		DialContext:           (&net.Dialer{Timeout: DialTimeout, KeepAlive: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   TLSHandshakeTimeout,
+		ResponseHeaderTimeout: ResponseHeaderTimeout,
 	}
 	// For local development, allow insecure TLS if the village is on localhost.
 	if u, err := url.Parse(baseURL); err == nil {
@@ -165,7 +180,7 @@ func newPooledHTTPClient(baseURL string, concurrency int) *http.Client {
 			transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 		}
 	}
-	return &http.Client{Timeout: DefaultClientTimeout, Transport: transport}
+	return &http.Client{Transport: &stallTransport{base: transport, idle: TransferIdleTimeout}}
 }
 
 // Publish uploads metadataJSON and transcriptBody to the village.
@@ -225,7 +240,7 @@ func (c *VillageClient) Publish(
 
 	if statusCode != http.StatusOK && statusCode != http.StatusCreated {
 		respBody, _ := io.ReadAll(resp.Body)
-		return nil, statusCode, fmt.Errorf("village returned %d: %s", statusCode, string(respBody))
+		return nil, statusCode, fmt.Errorf("peasant online returned %d: %s", statusCode, string(respBody))
 	}
 
 	var result ingest.PublishResult
@@ -269,31 +284,61 @@ func (c *VillageClient) PublishAuthoritative(ctx context.Context, request schema
 	if err = mw.Close(); err != nil {
 		return schema.AuthoritativePublishResponse{}, 0, fmt.Errorf("authoritative publish: finalize multipart request: %w", err)
 	}
-	httpReq, err := http.NewRequestWithContext(traceContext(ctx), http.MethodPost, c.baseURL+publishEndpoint, &body)
-	if err != nil {
-		return schema.AuthoritativePublishResponse{}, 0, fmt.Errorf("authoritative publish: create HTTP request: %w", err)
+	payload, contentType := body.Bytes(), mw.FormDataContentType()
+	policy := c.retry
+	for attempt := 1; ; attempt++ {
+		receipt, status, outcome, err := c.publishAuthoritativeOnce(ctx, payload, contentType)
+		if err == nil || attempt >= max(policy.MaxAttempts, 1) || ctx.Err() != nil {
+			return receipt, status, retriedError(err, attempt)
+		}
+		wait, ok := policy.delay(attempt, outcome)
+		if !ok {
+			return receipt, status, retriedError(err, attempt)
+		}
+		perf.RecorderFromContext(ctx).Count(perf.CounterPushHTTPRetries, 1, perf.UnitRequests, perf.Attributes{perf.AttrOperation: string(operationPublish)})
+		if sleepErr := policy.Sleep(ctx, wait); sleepErr != nil {
+			return receipt, status, retriedError(err, attempt)
+		}
 	}
-	httpReq.Header.Set("Content-Type", mw.FormDataContentType())
+}
+
+func retriedError(err error, attempts int) error {
+	if err == nil || attempts == 1 {
+		return err
+	}
+	return fmt.Errorf("authoritative publish: gave up after %d attempts: %w", attempts, err)
+}
+
+// publishAuthoritativeOnce sends one publish attempt from the held request
+// bytes and classifies its failure for the retry loop.
+func (c *VillageClient) publishAuthoritativeOnce(ctx context.Context, payload []byte, contentType string) (schema.AuthoritativePublishResponse, int, attemptOutcome, error) {
+	httpReq, err := http.NewRequestWithContext(traceContext(ctx), http.MethodPost, c.baseURL+publishEndpoint, bytes.NewReader(payload))
+	if err != nil {
+		return schema.AuthoritativePublishResponse{}, 0, attemptOutcome{}, fmt.Errorf("authoritative publish: create HTTP request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", contentType)
 	httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
 	resp, err := c.do(httpReq, operationPublish)
 	if err != nil {
-		return schema.AuthoritativePublishResponse{}, 0, fmt.Errorf("authoritative publish: execute HTTP request: %w", err)
+		return schema.AuthoritativePublishResponse{}, 0, attemptOutcome{retryable: retryableTransportError(err)}, fmt.Errorf("authoritative publish: execute HTTP request: %w", err)
 	}
 	defer resp.Body.Close()
 	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if readErr != nil {
 		profileResponseFailure(ctx, operationPublish)
-		return schema.AuthoritativePublishResponse{}, resp.StatusCode, fmt.Errorf("authoritative publish: read terminal response: %w", readErr)
+		return schema.AuthoritativePublishResponse{}, resp.StatusCode, attemptOutcome{retryable: retryableTransportError(readErr)}, fmt.Errorf("authoritative publish: read terminal response: %w", readErr)
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return schema.AuthoritativePublishResponse{}, resp.StatusCode, fmt.Errorf("authoritative publish: village returned %d: %s", resp.StatusCode, string(raw))
+		outcome := attemptOutcome{retryable: retryableStatus(resp.StatusCode)}
+		outcome.retryAfter, outcome.hasRetryAfter = parseRetryAfter(resp.Header, c.retry.Now())
+		return schema.AuthoritativePublishResponse{}, resp.StatusCode, outcome, fmt.Errorf("authoritative publish: peasant online returned %d: %s", resp.StatusCode, string(raw))
 	}
 	receipt, err := schema.DecodePublishResponse(raw)
 	if err != nil {
 		profileResponseFailure(ctx, operationPublish)
-		return schema.AuthoritativePublishResponse{}, resp.StatusCode, &PublicationError{Stage: PublicationStagePublishDecode, StatusCode: resp.StatusCode, Err: fmt.Errorf("authoritative publish: village returned malformed 2xx receipt: %w", err)}
+		return schema.AuthoritativePublishResponse{}, resp.StatusCode, attemptOutcome{}, &PublicationError{Stage: PublicationStagePublishDecode, StatusCode: resp.StatusCode, Err: fmt.Errorf("authoritative publish: peasant online returned malformed 2xx receipt: %w", err)}
 	}
-	return receipt, resp.StatusCode, nil
+	return receipt, resp.StatusCode, attemptOutcome{}, nil
 }
 
 // UpdateOwner applies an owner PATCH and accepts only the complete authoritative response.
@@ -319,12 +364,12 @@ func (c *VillageClient) UpdateOwner(ctx context.Context, id schema.TranscriptID,
 		return schema.OwnerTranscriptUpdateResponse{}, resp.StatusCode, fmt.Errorf("owner update: read terminal response: %w", readErr)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return schema.OwnerTranscriptUpdateResponse{}, resp.StatusCode, fmt.Errorf("owner update: village returned %d: %s", resp.StatusCode, string(raw))
+		return schema.OwnerTranscriptUpdateResponse{}, resp.StatusCode, fmt.Errorf("owner update: peasant online returned %d: %s", resp.StatusCode, string(raw))
 	}
 	var result schema.OwnerTranscriptUpdateResponse
 	if err = json.Unmarshal(raw, &result); err != nil {
 		profileResponseFailure(ctx, operationVisibility)
-		return schema.OwnerTranscriptUpdateResponse{}, resp.StatusCode, &PublicationError{Stage: PublicationStageOwnerDecode, StatusCode: resp.StatusCode, Err: fmt.Errorf("owner update: village returned malformed 2xx response: %w", err)}
+		return schema.OwnerTranscriptUpdateResponse{}, resp.StatusCode, &PublicationError{Stage: PublicationStageOwnerDecode, StatusCode: resp.StatusCode, Err: fmt.Errorf("owner update: peasant online returned malformed 2xx response: %w", err)}
 	}
 	return result, resp.StatusCode, nil
 }
@@ -362,7 +407,7 @@ func (c *VillageClient) UploadAnnotations(
 
 	if statusCode != http.StatusOK && statusCode != http.StatusCreated {
 		respBody, _ := io.ReadAll(resp.Body)
-		return nil, statusCode, fmt.Errorf("village returned %d: %s", statusCode, string(respBody))
+		return nil, statusCode, fmt.Errorf("peasant online returned %d: %s", statusCode, string(respBody))
 	}
 
 	var result schema.AnnotationPushResponse
@@ -395,7 +440,7 @@ func (c *VillageClient) GetSchemaVersion(ctx context.Context) (*schema.SchemaVer
 
 	if statusCode != http.StatusOK {
 		respBody, _ := io.ReadAll(resp.Body)
-		return nil, statusCode, fmt.Errorf("village returned %d: %s", statusCode, string(respBody))
+		return nil, statusCode, fmt.Errorf("peasant online returned %d: %s", statusCode, string(respBody))
 	}
 
 	var result schema.SchemaVersionResponse
@@ -433,13 +478,57 @@ func (c *VillageClient) GetAnnotationManifest(ctx context.Context) (*schema.Anno
 
 	if statusCode != http.StatusOK {
 		respBody, _ := io.ReadAll(resp.Body)
-		return nil, statusCode, fmt.Errorf("village returned %d: %s", statusCode, string(respBody))
+		return nil, statusCode, fmt.Errorf("peasant online returned %d: %s", statusCode, string(respBody))
 	}
 
 	var result schema.AnnotationManifestResponse
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		profileResponseFailure(ctx, operationAnnotationManifest)
 		return nil, statusCode, fmt.Errorf("decode annotation manifest response: %w", err)
+	}
+
+	return &result, statusCode, nil
+}
+
+// GetPromptRequests fetches the caller's waiting prompt requests: the pull
+// requests they authored whose prompt attachment is still waiting for
+// transcripts from this machine. It returns the decoded response, the HTTP
+// status code, and any error.
+//
+// It is a read, and it is never a precondition for a push. The caller reports
+// what it returns and otherwise proceeds exactly as if the lookup had not
+// happened, on every outcome.
+//
+// It deliberately does NOT go through c.do. This lookup is not a stage of the
+// push pipeline: profiling it as one would put a convenience read inside the
+// upload's timing, and counting it as a push-side HTTP attempt would tell the
+// run's request observer that a push reached the village when the lookup — which
+// cannot affect the push — was all that did. It goes through the shared client
+// the way the pull side's reads do. The cost is that this one request is absent
+// from --timing and --profile-output.
+func (c *VillageClient) GetPromptRequests(ctx context.Context) (*schema.VillagePromptRequestsResponse, int, error) {
+	endpoint := c.baseURL + promptRequestsEndpoint
+	httpReq, err := c.newAuthedGet(ctx, endpoint)
+	if err != nil {
+		return nil, 0, fmt.Errorf("create prompt requests request: %w", err)
+	}
+
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, 0, fmt.Errorf("execute prompt requests request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	statusCode := resp.StatusCode
+
+	if statusCode != http.StatusOK {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, statusCode, fmt.Errorf("peasant online returned %d: %s", statusCode, string(respBody))
+	}
+
+	var result schema.VillagePromptRequestsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, statusCode, fmt.Errorf("decode prompt requests response: %w", err)
 	}
 
 	return &result, statusCode, nil

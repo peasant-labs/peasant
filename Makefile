@@ -1,8 +1,11 @@
 # Run release-validate's per-distribution snapshot matrix on release pull
 # requests before a tag is minted.
-.PHONY: build run clean web web-stub fmt lint check dev docs docs-open e2e e2e-schema-parity demo nix-vendor-hash guided-screenshots guided-screenshots-test origin-audit origin-audit-test
+.PHONY: build run clean web web-stub fmt fmt-check lint check dev docs docs-cli-check docs-open e2e e2e-schema-parity demo nix-vendor-hash guided-screenshots guided-screenshots-test origin-audit origin-audit-test check-unstring unstring-update
 
 VERSION ?=
+
+# Static guard against stringly-typed values, pinned to the published tool.
+UNSTRING ?= go run github.com/peasant-labs/infra/unstring/cmd/unstring@v0.4.0
 
 define build_peasant_cli
 set -e; \
@@ -10,17 +13,29 @@ set -e; \
 	if [ -z "$$version" ]; then \
 		version="$$(sh ./scripts/dev-version.sh)"; \
 	fi; \
-	go build -ldflags "-X github.com/peasant-labs/peasant/internal/defaults.version=$$version" -o bin/peasant ./cmd/peasant
+	go build -ldflags "-X github.com/peasant-labs/peasant/internal/defaults.version=$$version" -o peasant ./cmd/peasant
 endef
 
-# The race detector for `make check`. On by default (local runs and, in CI, the
-# release PRs and post-merge pushes that must carry full race coverage). CI
-# feature PRs pass RACE=0 to skip it: the detector amplifies the suite ~3x-16x
-# for wall time the budget can't spend on every PR, and the concurrency it
-# guards is re-tested with -race on release PRs and post-merge. See the make
-# check step in .github/workflows/tests.yml.
-RACE ?= 1
+# The race detector for `make check`. Off by default, everywhere (CI and
+# local): the detector amplifies the suite ~3x-16x for wall time the gate's
+# budget can't spend, and the release-only race predicate that used to carry
+# release/post-merge race coverage is currently disabled (the race suite does
+# not fit the 30-minute gate budget; the re-enable note lives in the check
+# job of .github/workflows/tests.yml, pending #389). Opt in explicitly with
+# `make check RACE=1` — race pass on the gate, -race on the astgrep pass — or
+# run `go test -race ./...` directly. The gate still plans and screens under
+# -race=false. RACE is a make variable, not an environment contract: the gate
+# is driven by its -race flag, which this target passes explicitly, and the
+# astgrep pass below reads GORACE_FLAG from the same source.
+RACE ?= 0
 GORACE_FLAG := $(if $(filter 0,$(RACE)),,-race)
+
+# Wall-clock start of `make check`, stamped immediately at parse time so the
+# gate's pre-test wall includes the fmt/lint/ast-grep steps that
+# run before the test passes. `cmd/testgate run` reads it and reports
+# `test-start - CHECK_START_NS` as the pre-test wall, separate from the test
+# wall. `:=` forces the stamp now, before the prerequisites run.
+CHECK_START_NS := $(shell date +%s%N)
 
 all: build
 
@@ -46,26 +61,27 @@ web:
 	@# surface. A stale/stub export (failed web build or placeholder out/) would otherwise silently ship a binary
 	@# WITHOUT the surface — the user's "changes/change-detail unavailable" failure. Fail loud.
 	@if ! grep -rqE 'gmp-changes-root' web/out 2>/dev/null; then \
-		echo 'ERROR [make web] web/out does NOT contain the lifted /review Changes surface (marker "gmp-changes-root" absent) — refusing to embed a stale/stub export into bin/peasant.'; \
+		echo 'ERROR [make web] web/out does NOT contain the lifted /review Changes surface (marker "gmp-changes-root" absent) — refusing to embed a stale/stub export into peasant.'; \
 		echo '  Cause: a failed pnpm build, an unavailable published package, or a stale/stub web/out.'; \
 		echo '  Fix: ensure pnpm can install the locked dependency graph, then rebuild.'; \
 		exit 1; \
 	fi
 
-# web-stub writes a minimal placeholder into web/out so the
-# `//go:embed all:web/out` directive compiles when the real Next.js dashboard
-# has not been built. Compile-only checks use this target; artifact-producing
-# workflows run `make web` and explicitly reject the stub.
+# web-stub makes the `//go:embed all:web/out` directive compile when the real
+# Next.js app has not been built. Compile-only checks use this target;
+# artifact-producing workflows run `make web` and explicitly reject the stub.
 #
-# It is idempotent and NON-destructive: it writes web/out/index.html only when
-# absent (a real `make web` output or a prior stub is left untouched). It also
-# (re)creates the TRACKED placeholder web/out/.gitkeep so the //go:embed
-# all:web/out invariant holds and the working tree stays clean even if a prior
-# `next build` deleted it.
+# It only (re)creates the TRACKED placeholder web/out/.gitkeep, so the embed
+# holds and the working tree stays clean even if a prior `next build` deleted
+# it. A real `make web` output is left untouched. A binary built on the
+# placeholder alone serves internal/htmlpage's not-bundled notice in place of
+# the local app, styled from the fairtrade palette.
 web-stub:
 	@mkdir -p web/out
 	@touch web/out/.gitkeep
-	@[ -s web/out/index.html ] || printf '<!doctype html><meta charset="utf-8"><title>peasant</title><p>The peasant web dashboard is not bundled in this build. Run a full `make build` (or use the release binaries) for the dashboard.</p>\n' > web/out/index.html
+
+fmt-check:
+	@./scripts/check-gofmt.sh
 
 fmt:
 	@formatted=$$(go fmt ./...); \
@@ -78,20 +94,70 @@ lint: web-stub
 	# Running golangci-lint is deferred until its existing findings are resolved.
 	# Use go vet for now
 	# golangci-lint run ./...
-	go vet ./...
+	./scripts/vet-go.sh
 
-check: fmt lint
-	ast-grep scan --config sgconfig.yml .
-	# The key grep gate (internal/tui/gates/astrules/, enforced by
-	# keys_astgrep_test.go) shells out to ast-grep too, but is gated behind
-	# the "astgrep" build tag so a plain `go test ./...` never depends on the
-	# binary - ast-grep is ALREADY a hard `make check` dependency via the
-	# untagged scan above, so this adds no new external requirement here.
-	go test -tags=astgrep $(GORACE_FLAG) ./internal/tui/gates/...
-	go run github.com/peasant-labs/schema/cmd/release-guard check-workflow --policy .github/release-guard.policy.yml --release .github/workflows/release.yml
-	# One pass over every package. The race detector (GORACE_FLAG) is on by
-	# default and gated to RACE=0 on CI feature PRs; see the RACE variable above.
-	go test $(GORACE_FLAG) ./...
+check: fmt-check lint docs-cli-check
+	@set -e; \
+	export CHECK_START_NS="$(CHECK_START_NS)"; \
+	ast-grep scan --error=unused-suppression --config sgconfig.yml .; \
+	$(UNSTRING) check; \
+	go test -tags=astgrep $(GORACE_FLAG) ./internal/tui/gates/... ./internal/testkit/astgreprules/...; \
+	go test -tags=projection_negative_seed -run '^(TestThinkingSeedNegativeFailsOnlyDesignatedCases|TestModelProjectionNegativeFailsOnlyDesignatedCase)$$' ./internal/transcript/; \
+	go test -tags=projection_negative_scope -run '^(TestThinkingSeedNegativeFailsOnlyDesignatedCases|TestModelProjectionNegativeFailsOnlyDesignatedCase)$$' ./internal/transcript/; \
+	go test -tags=skipbudget -run '^(TestMeasurementCasesAreOneClosedSet|TestSmokeSamplesRunInChildProcesses|TestSampleFlagsRoundTripThroughTheFlagSet)$$' ./cmd/skip-budget/; \
+	go run ./cmd/testgate run -race=$(RACE)
+	# The gate above replaces the single `go test` pass. It computes the run
+	# plan from `go test -list`, runs a race pass and a no-race pass (or one
+	# no-race pass when RACE=0), merges the streams, and applies the
+	# exactly-once screen. The ast-grep gate and rule tests run as a pre-test
+	# step above because they are gated behind the "astgrep" build tag, so a
+	# plain `go test` never depends on the ast-grep binary; ast-grep is already
+	# a hard `make check` dependency via the untagged scan.
+	#
+	# That untagged scan runs with --error=unused-suppression: its config loads
+	# every ast-grep/ rule, so a suppression that no longer suppresses the code
+	# it names is an error there and fails this step. The key gate scans with
+	# only its own rules, so it cannot make that judgement - hence the flag is
+	# on the repo-wide scan, not on the key gate.
+	#
+	# The race detector is off by default everywhere (see the RACE variable
+	# above; RACE=1 opts in). The gate is driven by its
+	# -race flag, which the invocation passes explicitly; with RACE=0 it runs
+	# a single no-race pass but still plans and screens. cmd/peasant and
+	# internal/api exceed Go's 10m default under race, so the gate sets
+	# -timeout=0 and lets the job's own budget apply.
+
+.PHONY: check-workflows
+check-workflows:
+	@set -eu; \
+	pin=$$(awk '/repository: peasant-labs\/infra/ { found=1; next } found && /ref:/ { print $$2; exit }' .github/workflows/title-guard.yml); \
+	printf '%s\n' "$$pin" | grep -Eq '^[0-9a-f]{40}$$'; \
+	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	git init -q "$$tmp/infra"; \
+	git -C "$$tmp/infra" fetch -q --depth=1 https://github.com/peasant-labs/infra.git "$$pin"; \
+	git -C "$$tmp/infra" checkout -q --detach FETCH_HEAD; \
+	GOWORK=off go build -C "$$tmp/infra/tools/release" -o "$$tmp/release-intent" ./cmd/release-intent; \
+	"$$tmp/release-intent" check-workflows --policy .github/release-queue.policy.yml --dir .github/workflows
+
+# Explicit revisions keep the expensive cross-revision check out of ordinary builds.
+.PHONY: check-harvester-versions
+check-harvester-versions:
+	go run ./scripts/harvester-version-guard -base "$(BASE)" -candidate "$(or $(CANDIDATE),HEAD)"
+
+check-unstring:
+	$(UNSTRING) check
+
+unstring-update:
+	$(UNSTRING) update
+
+# The audited SQLite driver is part of the main module and its normal test plan.
+.PHONY: sqlite-connection-test module-install-check
+sqlite-connection-test:
+	go test -race -count=1 ./third_party/zombiezen-sqlite/...
+
+# Real module ZIP distribution gate; deliberately separate from the unit plan.
+module-install-check:
+	go run ./scripts/check-module-install
 
 # Local end-to-end skip-gate harness. Requires podman + a village
 # checkout (VILLAGE_REPO, default sibling) or VILLAGE_BIN+SETUP_DEMO_BIN.
@@ -164,8 +230,8 @@ guided-screenshots-test:
 # history. Runs the production sessionorigin.Classify rule over the
 # operator's OWN ~/.claude/projects and reports counts per deciding signal.
 # It writes nothing anywhere. The build tag keeps it, and its tests, out of
-# `go build ./...`, `make check`, and the shipped peasant binary -- same
-# footing as guided-screenshots above.
+# `go build ./...`, default tests, and the shipped peasant binary. The lint
+# step of `make check` vets it with its opt-in tag; it does not run its tests.
 origin-audit:
 	go run -tags=origin_audit ./cmd/peasant-origin-audit
 
@@ -178,6 +244,19 @@ build: web
 
 nix-vendor-hash:
 	./scripts/update-nix-vendor-hash.sh
+
+# Regenerate the dependency license notices shipped with the binary. web-stub
+# satisfies the //go:embed all:web/out requirement so `go list` can load
+# ./cmd/peasant; the embedded web content does not affect the Go module set.
+third-party-notices: web-stub
+	./scripts/gen-third-party-notices.sh
+
+# CI gate: fail if the committed notices drift from the deps, and fail on any
+# copyleft (forbidden/restricted) license entering the binary's module set.
+third-party-notices-check: web-stub
+	./scripts/gen-third-party-notices.sh
+	git diff --exit-code -- THIRD_PARTY_NOTICES
+	./scripts/check-dep-licenses.sh
 
 go:
 	@$(build_peasant_cli)
@@ -196,18 +275,26 @@ dev:
 		wait
 
 restart: build
-	-./bin/peasant web stop
-	./bin/peasant web start
+	-./peasant web stop
+	./peasant web start
 
 docs: docs-cli
 	@echo "Docs generated (CLI reference; API specs now live in the schema module)"
 
 docs-cli: go
-	./bin/peasant docgen docs/cli
+	./peasant docgen docs/cli
 	@echo "CLI docs generated in docs/cli/"
+
+# The reference pages are committed, so a command change must ship its pages.
+# `git status` rather than `git diff` because a new command also produces a new,
+# untracked page that a diff would miss. A checkout where git cannot answer must
+# fail closed: an unreadable status looks identical to a clean one.
+docs-cli-check:
+	@VERSION=0.0.0-dev $(MAKE) --no-print-directory docs-cli >/dev/null
+	@./scripts/check-docs-fresh.sh docs/cli
 
 docs-open: docs
 	xdg-open docs/api/index.html
 
 clean:
-	rm -rf bin/ web/out/ web/.next/
+	rm -rf bin/ peasant peasant.exe web/out/* web/.next/

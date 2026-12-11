@@ -266,6 +266,7 @@ func loadMountedSelectionSafety(t *testing.T) mountedSelectionSafetyDocument {
 }
 
 func TestMountedSelectionSafetyFixtureRejectsSemanticMutation(t *testing.T) {
+	t.Parallel()
 	mutated := bytes.Replace(mountedSelectionSafetyYAML, []byte("role: unique-name"), []byte("role: unknown-name-role"), 1)
 	if _, err := decodeMountedSelectionSafety(mutated); err == nil {
 		t.Fatal("a count-preserving selection-role mutation unexpectedly validated")
@@ -343,7 +344,7 @@ func seedMountedSelectionWorld(t *testing.T, fixture mountedSelectionSafetyCase)
 	if err := os.MkdirAll(filepath.Dir(world.DBPath), defaults.PrivateDirPerm); err != nil {
 		t.Fatalf("create mounted selection data directory: %v", err)
 	}
-	db, err := store.Open(world.DBPath)
+	db, err := openPreparedStore(t, world.DBPath)
 	if err != nil {
 		t.Fatalf("open mounted selection store: %v", err)
 	}
@@ -405,15 +406,10 @@ func seedMountedSelectionWorld(t *testing.T, fixture mountedSelectionSafetyCase)
 
 func mountedViewerIDs(t *testing.T, world mountedSelectionWorld) map[string]bool {
 	t.Helper()
-	cfg, err := loadConfig(world.ConfigPath)
-	if err != nil {
-		t.Fatalf("load mounted viewer config: %v", err)
-	}
-	policy, err := sessionvisibility.New(cfg.Selection)
-	if err != nil {
-		t.Fatalf("build mounted viewer policy: %v", err)
-	}
-	db, err := store.Open(world.DBPath)
+	// The mounted viewer browses the ingested library: the saved selector is
+	// deliberately not part of this policy.
+	policy := sessionvisibility.Browsing()
+	db, err := openPreparedStore(t, world.DBPath)
 	if err != nil {
 		t.Fatalf("open mounted viewer store: %v", err)
 	}
@@ -510,7 +506,7 @@ func mountedChooserIDs(t *testing.T, fixture mountedSelectionSafetyCase, world m
 	if err != nil {
 		t.Fatalf("load mounted chooser config: %v", err)
 	}
-	db, err := store.Open(world.DBPath)
+	db, err := openPreparedStore(t, world.DBPath)
 	if err != nil {
 		t.Fatalf("open mounted chooser store: %v", err)
 	}
@@ -586,6 +582,7 @@ func mountedPipelineIDs(t *testing.T, fixture mountedSelectionSafetyCase, world 
 }
 
 func TestMountedSelectionPushChooserPipelineAndPruneKeepTheCloneBoundary(t *testing.T) {
+	t.Parallel()
 	fixtures := loadMountedSelectionSafety(t)
 	for _, fixture := range fixtures.Cases {
 		fixture := fixture
@@ -593,10 +590,11 @@ func TestMountedSelectionPushChooserPipelineAndPruneKeepTheCloneBoundary(t *test
 			t.Parallel()
 			world := seedMountedSelectionWorld(t, fixture)
 			wantPushed := mountedExpectedIDs(fixture, func(row mountedSelectionRow) bool { return row.ExpectedPush })
-			if len(fixture.BranchExclusions) > 0 || len(fixture.SessionExclusions) > 0 {
-				viewerIDs := mountedViewerIDs(t, world)
-				assertMountedIDSet(t, "mounted viewer", viewerIDs, wantPushed)
-			}
+			// Browsing shows every ingested row; the saved selector still decides
+			// which rows the push chooser and the push pipeline publish.
+			wantViewer := mountedExpectedIDs(fixture, func(mountedSelectionRow) bool { return true })
+			viewerIDs := mountedViewerIDs(t, world)
+			assertMountedIDSet(t, "mounted viewer", viewerIDs, wantViewer)
 
 			chooserIDs := mountedChooserIDs(t, fixture, world)
 			assertMountedIDSet(t, "mounted chooser selected", chooserIDs, wantPushed)
@@ -604,7 +602,7 @@ func TestMountedSelectionPushChooserPipelineAndPruneKeepTheCloneBoundary(t *test
 			pipelineIDs := mountedPipelineIDs(t, fixture, world)
 			assertMountedIDSet(t, "mounted push pipeline", pipelineIDs, wantPushed)
 
-			beforePrune, err := store.Open(world.DBPath)
+			beforePrune, err := openPreparedStore(t, world.DBPath)
 			if err != nil {
 				t.Fatalf("open mounted selection store before manual prune: %v", err)
 			}
@@ -638,7 +636,7 @@ func TestMountedSelectionPushChooserPipelineAndPruneKeepTheCloneBoundary(t *test
 				t.Fatalf("mounted prune result = deleted %d errors %v, want deleted %d and no errors", pruneResult.Deleted, pruneResult.Errors, len(wantDeleted))
 			}
 
-			verify, err := store.Open(world.DBPath)
+			verify, err := openPreparedStore(t, world.DBPath)
 			if err != nil {
 				t.Fatalf("reopen mounted selection store after prune: %v", err)
 			}

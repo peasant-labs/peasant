@@ -10,6 +10,7 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/redact"
 )
@@ -178,7 +179,7 @@ func ingestOneSessionAtMaximum(t *testing.T, slug string, redactor ingest.TextRe
 		ModTime:      time.Now().Add(-time.Hour),
 	}
 
-	database, err := store.Open(filepath.Join(root, "peasant.db"))
+	database, err := store.Open(storetest.CopyGoldenDB(t))
 	if err != nil {
 		t.Fatalf("open the analytics store: %v", err)
 	}
@@ -201,7 +202,7 @@ func ingestOneSessionAtMaximum(t *testing.T, slug string, redactor ingest.TextRe
 		OutputDir:          ingest.ResolvedPath(outputDir),
 		StalenessThreshold: 5 * time.Minute,
 	}
-	pipeline, err := ingest.NewPipeline(filesystem, testutil.DefaultGitResolver(), adapters, cfg,
+	pipeline, err := newTestPipeline(filesystem, testutil.DefaultGitResolver(), adapters, cfg,
 		ingest.WithRedactor(redactor), ingest.WithStore(database))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
@@ -222,7 +223,7 @@ func ingestOneSessionAtMaximum(t *testing.T, slug string, redactor ingest.TextRe
 	}
 	var directories []string
 	for _, entry := range entries {
-		if entry.IsDir() {
+		if entry.IsDir() && entry.Name() != ".peasant-state" {
 			directories = append(directories, entry.Name())
 		}
 	}

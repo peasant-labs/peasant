@@ -1,0 +1,128 @@
+# Screen rule 3 cases: liveness is scoped to the plan.
+#
+# A registered package the plan does not contain is outside the run (a subset
+# run deliberately excluded it) and must not be required to emit events; a
+# registered package the plan DOES contain and that emits none still fails.
+# required_names is the deletion-protection manifest.
+required_names:
+  - registered-unplanned-ignored
+  - registered-planned-empty-fails
+  - unregistered-planned-empty-reported
+  - listing-failure-registered-single-finding
+  - listing-failure-keeps-registered-liveness
+  - listing-failure-unregistered-fails
+
+cases:
+  # sub is registered and planned and emitted its test; out is registered but
+  # the plan does not contain it. out emitted nothing, yet must not fail.
+  - name: registered-unplanned-ignored
+    race: false
+    plan:
+      - { import_path: example.com/m/sub, dir: sub, tests: [TestSub], registered: true }
+    registry:
+      partition:
+        - { package: sub, test: TestSub, class: single-threaded-bytes }
+        - { package: out, test: TestOut, class: single-threaded-bytes }
+    events:
+      - { package: example.com/m/sub, test: TestSub }
+    want_rules: {}
+    want_fail: false
+
+  # sub is registered and planned but emitted no events: rule 3 still fails.
+  - name: registered-planned-empty-fails
+    race: false
+    plan:
+      - { import_path: example.com/m/sub, dir: sub, tests: [TestSub], registered: true }
+    registry:
+      partition:
+        - { package: sub, test: TestSub, class: single-threaded-bytes }
+    events: []
+    want_rules: { registered-liveness: FAIL }
+    want_fail: true
+
+  # An unregistered planned package with no events is reported, not failed.
+  - name: unregistered-planned-empty-reported
+    race: false
+    plan:
+      - { import_path: example.com/m/other, dir: other, tests: [TestOther], registered: false }
+    registry: {}
+    events: []
+    want_rules: { unregistered-liveness: REPORT }
+    want_fail: false
+
+  # A registered package with multiple registered tests whose listing failed
+  # produces one listing-failure finding, not one registered-liveness finding
+  # per registered test.
+  - name: listing-failure-registered-single-finding
+    race: false
+    module_path: example.com/m
+    plan:
+      - { import_path: example.com/m/good, dir: good, tests: [TestGood], registered: true }
+    listing_failures:
+      - package: example.com/m/broken
+        dir: broken
+        command: "go test -list .* -json ./..."
+        exit_code: 1
+        stderr: "broken/broken.go:4:2: undefined: missingSym"
+    registry:
+      partition:
+        - { package: good, test: TestGood, class: single-threaded-bytes }
+        - { package: broken, test: TestBrokenOne, class: single-threaded-bytes }
+        - { package: broken, test: TestBrokenTwo, class: single-threaded-bytes }
+      protected:
+        - { package: broken, test: TestBrokenProtected, class: single-threaded-bytes }
+    events:
+      - { package: example.com/m/good, test: TestGood }
+    want_rules: { listing-failure: FAIL }
+    want_counts: { listing-failure: 1 }
+    want_contains: ["broken", "undefined: missingSym", "exit status 1"]
+    want_fail: true
+
+  # A failed listing emits listing-failure for the broken package, while a
+  # package that DID list keeps its registered-liveness finding for missing tests.
+  - name: listing-failure-keeps-registered-liveness
+    race: false
+    module_path: example.com/m
+    plan:
+      - { import_path: example.com/m/good, dir: good, tests: [TestGood], registered: true }
+    missing_registered:
+      - good/TestRenamed
+    listing_failures:
+      - package: example.com/m/broken
+        dir: broken
+        command: "go test -list .* -json ./..."
+        exit_code: 1
+        stderr: "broken/broken.go:4:2: undefined: missingSym"
+    registry:
+      partition:
+        - { package: good, test: TestGood, class: single-threaded-bytes }
+        - { package: good, test: TestRenamed, class: single-threaded-bytes }
+        - { package: broken, test: TestBrokenOne, class: single-threaded-bytes }
+    events:
+      - { package: example.com/m/good, test: TestGood }
+    want_rules: { listing-failure: FAIL, registered-liveness: FAIL }
+    want_counts: { listing-failure: 1, registered-liveness: 2 }
+    want_contains: ["broken", "good/TestRenamed", "undefined: missingSym"]
+    want_fail: true
+
+  # An unregistered package whose listing failed still fails the gate closed.
+  - name: listing-failure-unregistered-fails
+    race: false
+    module_path: example.com/m
+    plan:
+      - { import_path: example.com/m/good, dir: good, tests: [TestGood], registered: true }
+    listing_failures:
+      - package: example.com/m/extra
+        dir: extra
+        command: "go test -list .* -json ./..."
+        exit_code: 1
+        stderr: "extra/extra.go:2:1: syntax error"
+    registry:
+      partition:
+        - { package: good, test: TestGood, class: single-threaded-bytes }
+    events:
+      - { package: example.com/m/good, test: TestGood }
+    want_rules: { listing-failure: FAIL }
+    want_counts: { listing-failure: 1 }
+    want_contains: ["extra", "syntax error"]
+    want_fail: true

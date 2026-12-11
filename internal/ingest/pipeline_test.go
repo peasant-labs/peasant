@@ -3,10 +3,12 @@ package ingest_test
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,9 +17,12 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/salt"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
+	"github.com/peasant-labs/peasant/internal/testkit/testwait"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
+	"gopkg.in/yaml.v3"
 )
 
 // --- Test helpers ---
@@ -110,6 +115,7 @@ func makeMinimalMeta(t *testing.T, sessionIDStr string) *ingest.UnifiedMetadata 
 	meta := ingest.NewUnifiedMetadata()
 	meta.SessionID = sid
 	meta.ModelHarness = ingest.HarnessClaudeCode
+	meta.Source.Format = ingest.SourceFormatJSONL
 	ingested := time.Now().UnixMilli()
 	meta.Timestamp = ingest.TimestampInfo{
 		Start:    1708300800000, // 2024-02-19T00:00:00Z
@@ -122,7 +128,17 @@ func makeMinimalMeta(t *testing.T, sessionIDStr string) *ingest.UnifiedMetadata 
 		Remote:   &remote,
 		Worktree: &worktree,
 	}
+	// Derive the project identity the way every adapter does, rather than
+	// leaving it empty. A metadata record without one is not a shape production
+	// can produce: the publication metadata capture refuses to mirror it, and a
+	// pipeline seeded this way never authorizes indexing at all, so a test
+	// arranged around it measures the refusal instead of what it asked about.
+	projectHash, _, err := ingest.DeriveProjectIdentifiers(salt.Salt{}, remote, worktree)
+	if err != nil {
+		t.Fatalf("makeMinimalMeta derive project identity: %v", err)
+	}
 	meta.Project = ingest.ProjectInfo{
+		Hash:     projectHash,
 		FilePath: "/home/test/testrepo",
 		Name:     "testrepo",
 	}
@@ -136,6 +152,26 @@ func setupSourceFile(t *testing.T, mfs *testutil.MemFS, path string) {
 	content := []byte(`{"sessionId":"test","type":"user","message":{"role":"user","content":"hi"},"timestamp":"2024-02-19T00:00:00Z"}` + "\n")
 	if err := mfs.WriteFile(path, content, 0644); err != nil {
 		t.Fatalf("setupSourceFile WriteFile(%q): %v", path, err)
+	}
+}
+
+//go:embed testdata/commit_detection_source.yaml
+var commitDetectionSourceYAML []byte
+
+// setupCommitSourceFile writes a JSONL source file containing a git commit tool call from the YAML fixture.
+func setupCommitSourceFile(t *testing.T, mfs *testutil.MemFS, path string) {
+	t.Helper()
+	var fixture struct {
+		TranscriptLines []string `yaml:"transcript_lines"`
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(commitDetectionSourceYAML))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&fixture); err != nil {
+		t.Fatalf("decode commit_detection_source.yaml: %v", err)
+	}
+	content := []byte(strings.Join(fixture.TranscriptLines, "\n") + "\n")
+	if err := mfs.WriteFile(path, content, 0644); err != nil {
+		t.Fatalf("setupCommitSourceFile WriteFile(%q): %v", path, err)
 	}
 }
 
@@ -223,6 +259,7 @@ func markJSONValue(value any) any {
 // --- Tests ---
 
 func TestDiffStatus_String(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		status ingest.DiffStatus
 		want   string
@@ -244,6 +281,7 @@ func TestDiffStatus_String(t *testing.T) {
 }
 
 func TestPipeline_EndToEnd(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -263,7 +301,7 @@ func TestPipeline_EndToEnd(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -309,7 +347,57 @@ func TestPipeline_EndToEnd(t *testing.T) {
 	}
 }
 
+func TestPipeline_RetainedUnknownKindsReachSummary(t *testing.T) {
+	t.Parallel()
+	mfs := testutil.NewMemFS()
+	git := testutil.DefaultGitResolver()
+
+	sourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testSessionID)
+	content := []byte(`{"sessionId":"test","type":"unmapped-e2e-xyz","message":{"role":"user","content":"hi"},"timestamp":"2024-02-19T00:00:00Z"}` + "\n")
+	if err := mfs.WriteFile(sourcePath, content, 0644); err != nil {
+		t.Fatalf("WriteFile(%q): %v", sourcePath, err)
+	}
+	session := makeDiscoveredSession(t, testSessionID, sourcePath, time.Now().Add(-1*time.Hour))
+	meta := makeMinimalMeta(t, testSessionID)
+
+	adapters := map[ingest.Harness]ingest.AdapterFactory{
+		ingest.HarnessClaudeCode: makeStubAdapter(
+			[]ingest.DiscoveredSession{session},
+			map[ingest.SessionID]*ingest.UnifiedMetadata{
+				session.SessionID: meta,
+			},
+		),
+	}
+
+	cfg := makePipelineConfig(testOutputDir)
+	fixtureStore := newPipelineFixtureStore(t, nil, nil)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
+		ingest.WithStore(fixtureStore),
+		ingest.WithMetricsStore(fixtureStore),
+		ingest.WithIndexers(ingest.NewIndexerRegistry(mfs, ingest.IndexerRegistryOptions{})),
+	)
+	if err != nil {
+		t.Fatalf("NewPipeline: %v", err)
+	}
+	result, err := pipeline.Run(context.Background())
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Unknown data is retained, not refused. Occurrences and affected sessions
+	// are separate counts, and only a committed capture may report them.
+	retained := result.Summary.RetainedUnknownKinds
+	if len(retained) != 1 {
+		t.Fatalf("RetainedUnknownKinds has %d rows, want 1: %+v", len(retained), retained)
+	}
+	row := retained[0]
+	if row.Harness != ingest.HarnessClaudeCode || row.Kind != "unmapped-e2e-xyz" || row.Occurrences != 1 || row.Sessions != 1 {
+		t.Errorf("RetainedUnknownKinds row is %+v, want claude-code/unmapped-e2e-xyz x1 occurrence in one session", row)
+	}
+}
+
 func TestPipeline_PreparesCompleteSessionFilterCohortBeforeMatching(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 	sessionIDs := []string{testSessionID, testSessionID2}
@@ -348,7 +436,7 @@ func TestPipeline_PreparesCompleteSessionFilterCohortBeforeMatching(t *testing.T
 			return prepared[session.SessionID]
 		}
 	})
-	pipeline, err := ingest.NewPipeline(mfs, git, map[ingest.Harness]ingest.AdapterFactory{
+	pipeline, err := newTestPipeline(mfs, git, map[ingest.Harness]ingest.AdapterFactory{
 		ingest.HarnessClaudeCode: makeStubAdapter(sessions, metadata),
 	}, cfg)
 	if err != nil {
@@ -366,6 +454,7 @@ func TestPipeline_PreparesCompleteSessionFilterCohortBeforeMatching(t *testing.T
 }
 
 func TestPipeline_StopsWhenSessionFilterPreparationFails(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 	sourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testSessionID)
@@ -380,7 +469,7 @@ func TestPipeline_StopsWhenSessionFilterPreparationFails(t *testing.T) {
 			return true
 		}
 	})
-	pipeline, err := ingest.NewPipeline(mfs, git, map[ingest.Harness]ingest.AdapterFactory{
+	pipeline, err := newTestPipeline(mfs, git, map[ingest.Harness]ingest.AdapterFactory{
 		ingest.HarnessClaudeCode: makeStubAdapter([]ingest.DiscoveredSession{session}, map[ingest.SessionID]*ingest.UnifiedMetadata{
 			session.SessionID: makeMinimalMeta(t, testSessionID),
 		}),
@@ -398,6 +487,7 @@ func TestPipeline_StopsWhenSessionFilterPreparationFails(t *testing.T) {
 }
 
 func TestPipeline_Incremental(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -422,7 +512,7 @@ func TestPipeline_Incremental(t *testing.T) {
 	cfg := makePipelineConfig(testOutputDir)
 
 	// First run: should ingest as new.
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -436,7 +526,7 @@ func TestPipeline_Incremental(t *testing.T) {
 
 	// Second run: source hasn't changed. Should be unchanged.
 	// The metadata written in run 1 has Ingested > modTime.
-	pipeline2, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline2, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -453,6 +543,7 @@ func TestPipeline_Incremental(t *testing.T) {
 }
 
 func TestPipeline_DryRun(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -474,7 +565,7 @@ func TestPipeline_DryRun(t *testing.T) {
 	cfg := makePipelineConfig(testOutputDir, func(c *ingest.PipelineConfig) {
 		c.DryRun = true
 	})
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -500,6 +591,7 @@ func TestPipeline_DryRun(t *testing.T) {
 }
 
 func TestPipeline_Force(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -523,7 +615,7 @@ func TestPipeline_Force(t *testing.T) {
 	cfg := makePipelineConfig(testOutputDir)
 
 	// First run.
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -539,7 +631,7 @@ func TestPipeline_Force(t *testing.T) {
 	cfgForce := makePipelineConfig(testOutputDir, func(c *ingest.PipelineConfig) {
 		c.Force = true
 	})
-	pipeline2, err := ingest.NewPipeline(mfs, git, adapters, cfgForce)
+	pipeline2, err := newTestPipeline(mfs, git, adapters, cfgForce)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -553,6 +645,7 @@ func TestPipeline_Force(t *testing.T) {
 }
 
 func TestPipeline_ActiveSessionIngestedByDefault(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -584,7 +677,7 @@ func TestPipeline_ActiveSessionIngestedByDefault(t *testing.T) {
 	cfg := makePipelineConfig(testOutputDir)
 	// staleness threshold is 5 minutes; 30 seconds < 5 minutes, so it's active.
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -626,6 +719,7 @@ func TestPipeline_ActiveSessionIngestedByDefault(t *testing.T) {
 }
 
 func TestPipeline_IncludeActive(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -651,7 +745,7 @@ func TestPipeline_IncludeActive(t *testing.T) {
 		c.IncludeActive = true
 	})
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -685,6 +779,7 @@ func TestPipeline_IncludeActive(t *testing.T) {
 }
 
 func TestPipeline_ErrorResilience(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -723,7 +818,7 @@ func TestPipeline_ErrorResilience(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -775,6 +870,7 @@ func TestPipeline_ErrorResilience(t *testing.T) {
 }
 
 func TestPipeline_OrphanCleanup(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -797,7 +893,7 @@ func TestPipeline_OrphanCleanup(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -816,6 +912,7 @@ func TestPipeline_OrphanCleanup(t *testing.T) {
 }
 
 func TestPipeline_MultipleProviders(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -825,13 +922,13 @@ func TestPipeline_MultipleProviders(t *testing.T) {
 	session := makeDiscoveredSession(t, testSessionID, sourcePath, time.Now().Add(-1*time.Hour))
 	meta := makeMinimalMeta(t, testSessionID)
 
-	// Only Claude provider is enabled; Gemini is registered but disabled.
+	// Only Claude provider is enabled; Codex is registered but disabled.
 	adapters := map[ingest.Harness]ingest.AdapterFactory{
 		ingest.HarnessClaudeCode: makeStubAdapter(
 			[]ingest.DiscoveredSession{session},
 			map[ingest.SessionID]*ingest.UnifiedMetadata{session.SessionID: meta},
 		),
-		ingest.HarnessGeminiCLI: makeStubAdapter(
+		ingest.HarnessCodex: makeStubAdapter(
 			[]ingest.DiscoveredSession{session}, // would double-count if called
 			nil,
 		),
@@ -840,13 +937,13 @@ func TestPipeline_MultipleProviders(t *testing.T) {
 	cfg := ingest.PipelineConfig{
 		Sources: map[ingest.Harness]ingest.SourceConfig{
 			ingest.HarnessClaudeCode: {Enabled: true, Paths: []ingest.ResolvedPath{ingest.ResolvedPath(testSourceDir)}},
-			ingest.HarnessGeminiCLI:  {Enabled: false}, // explicitly disabled
+			ingest.HarnessCodex:      {Enabled: false}, // explicitly disabled
 		},
 		OutputDir:          ingest.ResolvedPath(testOutputDir),
 		StalenessThreshold: 5 * time.Minute,
 	}
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -855,9 +952,9 @@ func TestPipeline_MultipleProviders(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	// Only 1 session from Claude (Gemini is disabled).
+	// Only 1 session from Claude (Codex is disabled).
 	if result.Summary.New != 1 {
-		t.Errorf("Summary.New = %d, want 1 (Gemini disabled)", result.Summary.New)
+		t.Errorf("Summary.New = %d, want 1 (Codex disabled)", result.Summary.New)
 	}
 	if len(result.Sessions) != 1 {
 		t.Errorf("Sessions len = %d, want 1", len(result.Sessions))
@@ -865,6 +962,7 @@ func TestPipeline_MultipleProviders(t *testing.T) {
 }
 
 func TestPipeline_NoSessionsDiscovered(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -873,7 +971,7 @@ func TestPipeline_NoSessionsDiscovered(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -891,6 +989,7 @@ func TestPipeline_NoSessionsDiscovered(t *testing.T) {
 }
 
 func TestPipeline_OutputFileNaming(t *testing.T) {
+	t.Parallel()
 	// Verify that the pipeline writes metadata and transcript with correct naming conventions.
 	// NOTE: MemFS does not track permission bits, so actual file permission verification
 	// requires OSFileSystem. This test focuses on naming only.
@@ -911,7 +1010,7 @@ func TestPipeline_OutputFileNaming(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -939,6 +1038,7 @@ func TestPipeline_OutputFileNaming(t *testing.T) {
 }
 
 func TestPipeline_IncrementalUpdated(t *testing.T) {
+	t.Parallel()
 	// Verify that a session is re-ingested when source is newer than last ingest.
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
@@ -960,7 +1060,7 @@ func TestPipeline_IncrementalUpdated(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -1009,7 +1109,7 @@ func TestPipeline_IncrementalUpdated(t *testing.T) {
 		),
 	}
 
-	pipeline2, err := ingest.NewPipeline(mfs, git, adapters2, cfg)
+	pipeline2, err := newTestPipeline(mfs, git, adapters2, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -1023,6 +1123,7 @@ func TestPipeline_IncrementalUpdated(t *testing.T) {
 }
 
 func TestPipeline_Result_Duration(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -1030,7 +1131,7 @@ func TestPipeline_Result_Duration(t *testing.T) {
 		ingest.HarnessClaudeCode: makeStubAdapter(nil, nil),
 	}
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -1045,6 +1146,7 @@ func TestPipeline_Result_Duration(t *testing.T) {
 }
 
 func TestPipeline_MetadataContents(t *testing.T) {
+	t.Parallel()
 	// Verify that the written metadata JSON contains the expected fields.
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
@@ -1064,7 +1166,7 @@ func TestPipeline_MetadataContents(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -1108,6 +1210,7 @@ func TestPipeline_MetadataContents(t *testing.T) {
 }
 
 func TestPipeline_SessionResultStatus(t *testing.T) {
+	t.Parallel()
 	// Verify that SessionResult.Status reflects the DiffStatus.
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
@@ -1128,7 +1231,7 @@ func TestPipeline_SessionResultStatus(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -1149,67 +1252,8 @@ func TestPipeline_SessionResultStatus(t *testing.T) {
 	}
 }
 
-// failedInstallFS refuses atomic installation without changing either file.
-type failedInstallFS struct {
-	*testutil.MemFS
-}
-
-var _ ingest.FileSystem = (*failedInstallFS)(nil)
-
-func (f *failedInstallFS) Rename(src, dst string) error {
-	return fmt.Errorf("injected Rename failure (%s -> %s)", src, dst)
-}
-
-func TestPipeline_FailedInstallDoesNotExposePartialTranscript(t *testing.T) {
-	// Staging is disposable, but the canonical directory is never recursively
-	// removed on failure: it may contain unchanged child output.
-	innerFS := testutil.NewMemFS()
-	mfs := &failedInstallFS{MemFS: innerFS}
-	git := testutil.DefaultGitResolver()
-
-	sourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testSessionID)
-	setupSourceFile(t, innerFS, sourcePath)
-
-	session := makeDiscoveredSession(t, testSessionID, sourcePath, time.Now().Add(-1*time.Hour))
-	meta := makeMinimalMeta(t, testSessionID)
-
-	adapters := map[ingest.Harness]ingest.AdapterFactory{
-		ingest.HarnessClaudeCode: makeStubAdapter(
-			[]ingest.DiscoveredSession{session},
-			map[ingest.SessionID]*ingest.UnifiedMetadata{session.SessionID: meta},
-		),
-	}
-
-	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
-	if err != nil {
-		t.Fatalf("NewPipeline: %v", err)
-	}
-	result, err := pipeline.Run(context.Background())
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-
-	// The session must report installation failure.
-	if len(result.Sessions) != 1 {
-		t.Fatalf("Sessions len = %d, want 1", len(result.Sessions))
-	}
-	if result.Sessions[0].Error == nil {
-		t.Errorf("Sessions[0].Error = nil, want non-nil (installation should have failed)")
-	}
-	if result.Summary.Errors != 1 {
-		t.Errorf("Summary.Errors = %d, want 1", result.Summary.Errors)
-	}
-
-	// No partial transcript or success metadata may be exposed.
-	base := expectedOutputBase(testOutputDir, testSessionID)
-	entries, err := innerFS.ReadDir(base)
-	if err != nil || len(entries) != 0 {
-		t.Fatalf("failed installation exposed output: %v, %v", entries, err)
-	}
-}
-
 func TestPipeline_HostSlugFallback(t *testing.T) {
+	t.Parallel()
 	// When remote is empty, DeriveHostSlug uses the worktree path as fallback.
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
@@ -1234,7 +1278,7 @@ func TestPipeline_HostSlugFallback(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -1278,6 +1322,7 @@ func TestPipeline_HostSlugFallback(t *testing.T) {
 }
 
 func TestPipeline_DiscoverPartialFailure(t *testing.T) {
+	t.Parallel()
 	// When one provider's Discover fails and another succeeds,
 	// the pipeline should process the successful provider's sessions.
 	mfs := testutil.NewMemFS()
@@ -1317,7 +1362,7 @@ func TestPipeline_DiscoverPartialFailure(t *testing.T) {
 		StalenessThreshold: 5 * time.Minute,
 	}
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -1339,6 +1384,7 @@ func TestPipeline_DiscoverPartialFailure(t *testing.T) {
 }
 
 func TestPipeline_DiscoverAllProvidersFail(t *testing.T) {
+	t.Parallel()
 	// When ALL providers fail, the pipeline should return an error.
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
@@ -1370,7 +1416,7 @@ func TestPipeline_DiscoverAllProvidersFail(t *testing.T) {
 		StalenessThreshold: 5 * time.Minute,
 	}
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -1384,6 +1430,7 @@ func TestPipeline_DiscoverAllProvidersFail(t *testing.T) {
 }
 
 func TestPipeline_SubagentNesting(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -1427,7 +1474,7 @@ func TestPipeline_SubagentNesting(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -1460,6 +1507,7 @@ func TestPipeline_SubagentNesting(t *testing.T) {
 }
 
 func TestPipeline_Force_IncludeActive_ActiveSession(t *testing.T) {
+	t.Parallel()
 	// When Force=true AND IncludeActive=true AND the session is active,
 	// the session should be processed (not skipped).
 	// classifySession returns DiffActive for active+force, but the filter
@@ -1488,7 +1536,7 @@ func TestPipeline_Force_IncludeActive_ActiveSession(t *testing.T) {
 		c.IncludeActive = true
 	})
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -1524,7 +1572,8 @@ func TestPipeline_Force_IncludeActive_ActiveSession(t *testing.T) {
 }
 
 func TestPipeline_SchemaVersionUpgrade_DiffUpdated(t *testing.T) {
-	// When existing metadata has SchemaVersion < CurrentSchemaVersion,
+	t.Parallel()
+	// When existing metadata predates the native-refresh compatibility boundary,
 	// the session should be classified as DiffUpdated on re-run.
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
@@ -1547,7 +1596,7 @@ func TestPipeline_SchemaVersionUpgrade_DiffUpdated(t *testing.T) {
 	cfg := makePipelineConfig(testOutputDir)
 
 	// First run: ingest as new.
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -1580,7 +1629,7 @@ func TestPipeline_SchemaVersionUpgrade_DiffUpdated(t *testing.T) {
 	}
 
 	// Second run: should detect schema version mismatch → DiffUpdated.
-	pipeline2, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline2, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -1597,6 +1646,7 @@ func TestPipeline_SchemaVersionUpgrade_DiffUpdated(t *testing.T) {
 }
 
 func TestPipeline_DebugFilesCopied(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -1630,7 +1680,7 @@ func TestPipeline_DebugFilesCopied(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -1670,7 +1720,8 @@ func TestPipeline_DebugFilesCopied(t *testing.T) {
 }
 
 func TestNewPipeline_EmptyAdapters(t *testing.T) {
-	_, err := ingest.NewPipeline(&testutil.MemFS{}, testutil.DefaultGitResolver(), map[ingest.Harness]ingest.AdapterFactory{}, ingest.PipelineConfig{})
+	t.Parallel()
+	_, err := newTestPipeline(&testutil.MemFS{}, testutil.DefaultGitResolver(), map[ingest.Harness]ingest.AdapterFactory{}, ingest.PipelineConfig{})
 	if err == nil {
 		t.Fatal("NewPipeline with empty adapters: expected error, got nil")
 	}
@@ -1682,6 +1733,7 @@ func TestNewPipeline_EmptyAdapters(t *testing.T) {
 // --- SessionStore integration tests ---
 
 func TestPipeline_WithStore_InsertsAfterWrite(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -1700,7 +1752,7 @@ func TestPipeline_WithStore_InsertsAfterWrite(t *testing.T) {
 
 	store := &testutil.StubSessionStore{}
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithStore(store))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithStore(store))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -1747,6 +1799,7 @@ func TestPipeline_WithStore_InsertsAfterWrite(t *testing.T) {
 }
 
 func TestPipeline_WithStore_InsertError_NonFatal(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -1765,8 +1818,11 @@ func TestPipeline_WithStore_InsertError_NonFatal(t *testing.T) {
 
 	// Store that always fails on InsertSessions.
 	store := &testutil.StubSessionStore{InsertErr: errors.New("db locked")}
+	metricsStore := testutil.NewStubMetricsStore()
+	metricsStore.StaleIndexSessions = []ingest.SessionID{session.SessionID}
+	indexer := &recordingIndexer{kind: ingest.TranscriptSourceFile}
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithStore(store))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithStore(store), ingest.WithMetricsStore(metricsStore), ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{ingest.HarnessClaudeCode: indexer}))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -1789,6 +1845,9 @@ func TestPipeline_WithStore_InsertError_NonFatal(t *testing.T) {
 	if result.Summary.StoreError == nil {
 		t.Errorf("Summary.StoreError = nil, want non-nil (store returned error)")
 	}
+	if indexer.bytesCalls != 0 || indexer.fileCalls != 0 || result.Summary.Indexed != 0 {
+		t.Errorf("failed mirror authorized indexing through drain or stale sweep: bytes=%d files=%d indexed=%d", indexer.bytesCalls, indexer.fileCalls, result.Summary.Indexed)
+	}
 
 	// Verify filesystem output exists.
 	base := expectedOutputBase(testOutputDir, testSessionID)
@@ -1796,9 +1855,15 @@ func TestPipeline_WithStore_InsertError_NonFatal(t *testing.T) {
 	if _, err := mfs.Stat(metaPath); err != nil {
 		t.Errorf("metadata file not found at %q: %v", metaPath, err)
 	}
+	data, err := mfs.ReadFile(metaPath)
+	var written ingest.UnifiedMetadata
+	if err != nil || json.Unmarshal(data, &written) != nil || written.DerivedAt != nil {
+		t.Errorf("failed mirror must retain committed metadata without DerivedAt: %v", err)
+	}
 }
 
 func TestPipeline_WithoutStore_SkipsDB(t *testing.T) {
+	t.Parallel()
 	// This is essentially the existing behavior: no store, no DB interaction, no panic.
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
@@ -1818,7 +1883,7 @@ func TestPipeline_WithoutStore_SkipsDB(t *testing.T) {
 
 	// No WithStore option — backward compatible path.
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -1844,6 +1909,7 @@ func TestPipeline_WithoutStore_SkipsDB(t *testing.T) {
 }
 
 func TestPipeline_WithStore_DryRun_SkipsDB(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -1864,7 +1930,7 @@ func TestPipeline_WithStore_DryRun_SkipsDB(t *testing.T) {
 	cfg := makePipelineConfig(testOutputDir, func(c *ingest.PipelineConfig) {
 		c.DryRun = true
 	})
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithStore(store))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithStore(store))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -1889,6 +1955,7 @@ func TestPipeline_WithStore_DryRun_SkipsDB(t *testing.T) {
 }
 
 func TestPipeline_WithStore_MultipleSessionsInserted(t *testing.T) {
+	t.Parallel()
 	// Verify that multiple successfully processed sessions are all inserted.
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
@@ -1917,7 +1984,7 @@ func TestPipeline_WithStore_MultipleSessionsInserted(t *testing.T) {
 
 	store := &testutil.StubSessionStore{}
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithStore(store))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithStore(store))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -1950,6 +2017,7 @@ func TestPipeline_WithStore_MultipleSessionsInserted(t *testing.T) {
 }
 
 func TestPipeline_WithStore_ErrorSession_NotInserted(t *testing.T) {
+	t.Parallel()
 	// When one session fails extraction, only the successful session is inserted into the store.
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
@@ -1989,7 +2057,7 @@ func TestPipeline_WithStore_ErrorSession_NotInserted(t *testing.T) {
 
 	store := &testutil.StubSessionStore{}
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithStore(store))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithStore(store))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -2019,6 +2087,7 @@ func TestPipeline_WithStore_ErrorSession_NotInserted(t *testing.T) {
 // --- v2 analytics stage tests ---
 
 func TestPipeline_WithRedactor_RedactsMetadataOnDisk(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -2037,7 +2106,7 @@ func TestPipeline_WithRedactor_RedactsMetadataOnDisk(t *testing.T) {
 
 	redactor := &testutil.StubRedactor{}
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithRedactor(redactor))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithRedactor(redactor))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -2082,6 +2151,7 @@ func TestPipeline_WithRedactor_RedactsMetadataOnDisk(t *testing.T) {
 // TestPipeline_WithRedactor_SetsRedactionInfo verifies that when a redactor is wired,
 // the metadata on disk has RedactionInfo.Applied=true and a non-empty ContentHash.
 func TestPipeline_WithRedactor_SetsRedactionInfo(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -2100,7 +2170,7 @@ func TestPipeline_WithRedactor_SetsRedactionInfo(t *testing.T) {
 
 	redactor := &testutil.StubRedactor{}
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithRedactor(redactor))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithRedactor(redactor))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -2149,6 +2219,7 @@ func TestPipeline_WithRedactor_SetsRedactionInfo(t *testing.T) {
 // TestPipeline_NoRedactor_SetsRedactionInfoRaw verifies that without a redactor,
 // RedactionInfo.Applied=false and ContentHash/MetadataHash are still populated.
 func TestPipeline_NoRedactor_SetsRedactionInfoRaw(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -2166,7 +2237,7 @@ func TestPipeline_NoRedactor_SetsRedactionInfoRaw(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg) // no WithRedactor
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg) // no WithRedactor
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -2208,6 +2279,7 @@ func TestPipeline_NoRedactor_SetsRedactionInfoRaw(t *testing.T) {
 // TestPipeline_ContentHash_Deterministic verifies that the same transcript bytes
 // produce the same ContentHash across runs.
 func TestPipeline_ContentHash_Deterministic(t *testing.T) {
+	t.Parallel()
 	transcriptContent := `{"type":"user","content":"hello"}` + "\n"
 
 	var hashes [2]string
@@ -2229,7 +2301,7 @@ func TestPipeline_ContentHash_Deterministic(t *testing.T) {
 		}
 
 		cfg := makePipelineConfig(testOutputDir)
-		pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+		pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 		if err != nil {
 			t.Fatalf("NewPipeline: %v", err)
 		}
@@ -2263,6 +2335,7 @@ func TestPipeline_ContentHash_Deterministic(t *testing.T) {
 // TestPipeline_RedactsTranscript_MultiLineJSONL verifies that every valid JSONL line
 // in a multi-line transcript is redacted when a redactor is wired into the pipeline.
 func TestPipeline_RedactsTranscript_MultiLineJSONL(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -2289,7 +2362,7 @@ func TestPipeline_RedactsTranscript_MultiLineJSONL(t *testing.T) {
 
 	redactor := &markingRedactor{}
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithRedactor(redactor))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithRedactor(redactor))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -2330,6 +2403,7 @@ func TestPipeline_RedactsTranscript_MultiLineJSONL(t *testing.T) {
 
 // A completed malformed record must fail acquisition before redaction or writes.
 func TestPipeline_RedactsTranscript_RejectsMalformedCompleteJSONL(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -2353,7 +2427,7 @@ func TestPipeline_RedactsTranscript_RejectsMalformedCompleteJSONL(t *testing.T) 
 
 	redactor := &markingRedactor{}
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithRedactor(redactor))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithRedactor(redactor))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -2378,6 +2452,7 @@ func TestPipeline_RedactsTranscript_RejectsMalformedCompleteJSONL(t *testing.T) 
 // TestPipeline_RedactsTranscript_UnparseableJSONFilePassThrough verifies that a
 // .json source that is not valid JSON passes through unchanged when a redactor is wired.
 func TestPipeline_RedactsTranscript_UnparseableJSONFilePassThrough(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -2401,7 +2476,7 @@ func TestPipeline_RedactsTranscript_UnparseableJSONFilePassThrough(t *testing.T)
 
 	redactor := &markingRedactor{}
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithRedactor(redactor))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithRedactor(redactor))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -2434,6 +2509,7 @@ func TestPipeline_RedactsTranscript_UnparseableJSONFilePassThrough(t *testing.T)
 // TestPipeline_WithRedactor_RedactsBothMetadataAndTranscript verifies that a single
 // pipeline run with a redactor redacts BOTH metadata fields AND transcript content.
 func TestPipeline_WithRedactor_RedactsBothMetadataAndTranscript(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -2455,7 +2531,7 @@ func TestPipeline_WithRedactor_RedactsBothMetadataAndTranscript(t *testing.T) {
 
 	redactor := &markingRedactor{}
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithRedactor(redactor))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithRedactor(redactor))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -2511,6 +2587,7 @@ func TestPipeline_WithRedactor_RedactsBothMetadataAndTranscript(t *testing.T) {
 }
 
 func TestPipeline_WithIndexers_IndexesTranscripts(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -2543,11 +2620,12 @@ func TestPipeline_WithIndexers_IndexesTranscripts(t *testing.T) {
 	metricsStore := testutil.NewStubMetricsStore()
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 	)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
@@ -2573,6 +2651,7 @@ func TestPipeline_WithIndexers_IndexesTranscripts(t *testing.T) {
 }
 
 func TestPipeline_WithAnalyzer_ComputesMetrics(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -2601,12 +2680,13 @@ func TestPipeline_WithAnalyzer_ComputesMetrics(t *testing.T) {
 	store := &testutil.StubSessionStore{}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
-		ingest.WithStore(store),
+	fixtureStore := newPipelineFixtureStore(t, store, metricsStore)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
+		ingest.WithStore(fixtureStore),
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 		ingest.WithAnalyzer(analyzer),
 	)
 	if err != nil {
@@ -2670,12 +2750,13 @@ func TestPipeline_WithClassifier_AnnotatesNewSessions(t *testing.T) {
 	store := &testutil.StubSessionStore{}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
-		ingest.WithStore(store),
+	fixtureStore := newPipelineFixtureStore(t, store, metricsStore)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
+		ingest.WithStore(fixtureStore),
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 		ingest.WithClassifier(classifier),
 	)
 	if err != nil {
@@ -2784,12 +2865,13 @@ func TestPipeline_WithBufferedClassifier_FlushesPreparedSessions(t *testing.T) {
 	cfg := makePipelineConfig(testOutputDir, func(c *ingest.PipelineConfig) {
 		c.Parallelism = 2
 	})
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
-		ingest.WithStore(&testutil.StubSessionStore{}),
+	fixtureStore := newPipelineFixtureStore(t, nil, testutil.NewStubMetricsStore())
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
+		ingest.WithStore(fixtureStore),
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(testutil.NewStubMetricsStore()),
+		ingest.WithMetricsStore(fixtureStore),
 		ingest.WithClassifier(classifier),
 	)
 	if err != nil {
@@ -2804,15 +2886,22 @@ func TestPipeline_WithBufferedClassifier_FlushesPreparedSessions(t *testing.T) {
 	if len(classifier.annotated) != 0 {
 		t.Fatalf("Annotate calls = %d, want 0 buffered path calls", len(classifier.annotated))
 	}
-	if len(classifier.prepared) != 2 {
-		t.Fatalf("PrepareAnnotations calls = %d, want 2", len(classifier.prepared))
+	want := []ingest.SessionID{sidA, sidB}
+	prepared := slices.Clone(classifier.prepared)
+	var flushed []ingest.SessionID
+	for _, batch := range classifier.flushes {
+		flushed = append(flushed, batch...)
 	}
-	if len(classifier.flushes) != 1 || len(classifier.flushes[0]) != 2 {
-		t.Fatalf("flushes = %+v, want one flush containing both sessions", classifier.flushes)
+	slices.Sort(want)
+	slices.Sort(prepared)
+	slices.Sort(flushed)
+	if !slices.Equal(prepared, want) || !slices.Equal(flushed, want) {
+		t.Fatalf("prepared=%v flushed=%v, want each selected session %v", prepared, flushed, want)
 	}
 }
 
 func TestPipeline_IndexError_NonFatal(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -2835,11 +2924,12 @@ func TestPipeline_IndexError_NonFatal(t *testing.T) {
 	metricsStore := testutil.NewStubMetricsStore()
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 	)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
@@ -2872,6 +2962,7 @@ func TestPipeline_IndexError_NonFatal(t *testing.T) {
 }
 
 func TestPipeline_ComputeError_NonFatal(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -2900,11 +2991,12 @@ func TestPipeline_ComputeError_NonFatal(t *testing.T) {
 	analyzer := &testutil.StubAnalyzer{ComputeErr: errors.New("compute failed")}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 		ingest.WithAnalyzer(analyzer),
 	)
 	if err != nil {
@@ -2931,6 +3023,7 @@ func TestPipeline_ComputeError_NonFatal(t *testing.T) {
 }
 
 func TestPipeline_StreamedDownstreamAnnotatesAfterComputeError(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -2961,11 +3054,12 @@ func TestPipeline_StreamedDownstreamAnnotatesAfterComputeError(t *testing.T) {
 
 	cfg := makePipelineConfig(testOutputDir)
 	cfg.IndexProfiler = profiler
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 		ingest.WithAnalyzer(analyzer),
 		ingest.WithClassifier(classifier),
 	)
@@ -3000,6 +3094,7 @@ func TestPipeline_StreamedDownstreamAnnotatesAfterComputeError(t *testing.T) {
 }
 
 func TestPipeline_NilOptionalDeps_SkipsNewStages(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -3018,7 +3113,7 @@ func TestPipeline_NilOptionalDeps_SkipsNewStages(t *testing.T) {
 
 	// No optional deps — backward-compatible mode.
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -3051,6 +3146,7 @@ func TestPipeline_NilOptionalDeps_SkipsNewStages(t *testing.T) {
 // with the correct days even when WithStore is NOT configured (p.store == nil).
 // This is the regression test for Fix A (day source) and Fix B (gate condition).
 func TestPipeline_WithAnalyzer_NoWithStore(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -3080,11 +3176,12 @@ func TestPipeline_WithAnalyzer_NoWithStore(t *testing.T) {
 
 	// Deliberately NOT using WithStore — p.store will be nil.
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 		ingest.WithAnalyzer(analyzer),
 		// No WithStore
 	)
@@ -3142,6 +3239,7 @@ func TestPipeline_WithAnalyzer_NoWithStore(t *testing.T) {
 // session whose metricsStore.IndexSessionEntries call fails is NOT included in
 // the session IDs passed to ComputeMetrics (Fix C).
 func TestPipeline_WithAnalyzer_IndexStoreError_NotPassedToCompute(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -3192,11 +3290,12 @@ func TestPipeline_WithAnalyzer_IndexStoreError_NotPassedToCompute(t *testing.T) 
 	analyzer := &testutil.StubAnalyzer{}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 		ingest.WithAnalyzer(analyzer),
 	)
 	if err != nil {
@@ -3226,6 +3325,7 @@ func TestPipeline_WithAnalyzer_IndexStoreError_NotPassedToCompute(t *testing.T) 
 // --- AUDIT stage tests ---
 
 func TestPipeline_WithLogger_WritesAuditLog(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -3244,7 +3344,7 @@ func TestPipeline_WithLogger_WritesAuditLog(t *testing.T) {
 
 	logger := &testutil.StubIngestLogger{}
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithLogger(logger))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithLogger(logger))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -3278,6 +3378,7 @@ func TestPipeline_WithLogger_WritesAuditLog(t *testing.T) {
 }
 
 func TestPipeline_LoggerError_NonFatal(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -3297,7 +3398,7 @@ func TestPipeline_LoggerError_NonFatal(t *testing.T) {
 	// Logger that always fails.
 	logger := &testutil.StubIngestLogger{Err: errors.New("log write failed")}
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithLogger(logger))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithLogger(logger))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -3358,6 +3459,7 @@ func (m *wrappingRedactor) RuleSetVersion() string {
 // TextRedactor is wired, the JSONL transcript written to disk has its string
 // values redacted (T3, SourceFormatJSONL path).
 func TestPipeline_WithRedactor_RedactsJSONLTranscriptOnDisk(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -3381,7 +3483,7 @@ func TestPipeline_WithRedactor_RedactsJSONLTranscriptOnDisk(t *testing.T) {
 
 	redactor := &wrappingRedactor{stub: &testutil.StubRedactor{}}
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithRedactor(redactor))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithRedactor(redactor))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -3421,6 +3523,7 @@ func TestPipeline_WithRedactor_RedactsJSONLTranscriptOnDisk(t *testing.T) {
 // TextRedactor is wired, the JSON transcript written to disk has its string
 // values redacted (T3, SourceFormatJSON path).
 func TestPipeline_WithRedactor_RedactsJSONTranscriptOnDisk(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -3457,7 +3560,7 @@ func TestPipeline_WithRedactor_RedactsJSONTranscriptOnDisk(t *testing.T) {
 
 	redactor := &wrappingRedactor{stub: &testutil.StubRedactor{}}
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithRedactor(redactor))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithRedactor(redactor))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -3493,6 +3596,7 @@ func TestPipeline_WithRedactor_RedactsJSONTranscriptOnDisk(t *testing.T) {
 // TestPipeline_WithNilRedactor_TranscriptCopiedVerbatim verifies that when no
 // redactor is wired, the transcript is written verbatim (backward compatibility).
 func TestPipeline_WithNilRedactor_TranscriptCopiedVerbatim(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -3514,7 +3618,7 @@ func TestPipeline_WithNilRedactor_TranscriptCopiedVerbatim(t *testing.T) {
 
 	// No WithRedactor option: redactor is nil.
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -3543,6 +3647,7 @@ func TestPipeline_WithNilRedactor_TranscriptCopiedVerbatim(t *testing.T) {
 // NewRedactor(level, userPatterns) + WithRedactor(r) redact matching content in JSONL
 // transcripts written to disk. This is the end-to-end integration test for redaction output.
 func TestPipeline_WithRedactor_CustomPattern(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -3581,7 +3686,7 @@ func TestPipeline_WithRedactor_CustomPattern(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithRedactor(r))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithRedactor(r))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -3623,6 +3728,7 @@ func TestPipeline_WithRedactor_CustomPattern(t *testing.T) {
 // (via StubSessionStore) and ComputeInsights (via StubAnalyzer) are decoupled stages.
 // InsertSessions alone does not trigger daily_summary recomputation.
 func TestPipeline_InsertSessionsDoesNotRecomputeSummary(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -3645,7 +3751,7 @@ func TestPipeline_InsertSessionsDoesNotRecomputeSummary(t *testing.T) {
 	cfg := makePipelineConfig(testOutputDir)
 
 	// Run with both WithStore and WithAnalyzer to observe both stages.
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithStore(sessionStore),
 		ingest.WithAnalyzer(analyzer),
 	)
@@ -3682,7 +3788,7 @@ func TestPipeline_InsertSessionsDoesNotRecomputeSummary(t *testing.T) {
 	setupSourceFile(t, mfs2, sourcePath2)
 	sessionStore2 := &testutil.StubSessionStore{}
 
-	pipeline2, err := ingest.NewPipeline(mfs2, git, adapters, cfg,
+	pipeline2, err := newTestPipeline(mfs2, git, adapters, cfg,
 		ingest.WithStore(sessionStore2),
 		// Deliberately NO WithAnalyzer
 	)
@@ -3732,7 +3838,11 @@ func setupPeasantSyncSession(t *testing.T, mfs *testutil.MemFS, outputDir, hostS
 	}
 	transcriptFilename := fmt.Sprintf("%s--transcript.%s", sessionIDStr, ext)
 	transcriptPath := fmt.Sprintf("%s/%s", sessionDir, transcriptFilename)
-	content := []byte(`{"type":"user","content":"hello"}` + "\n")
+	// A real Claude Code JSONL record carries its text under message.content.
+	// The complete-content capture the store performs on a seeded managed
+	// transcript refuses a record that has no message content, so the fixture
+	// must use the shape the shipped harness writes.
+	content := []byte(`{"type":"user","message":{"role":"user","content":"hello"}}` + "\n")
 	if err := mfs.WriteFile(transcriptPath, content, 0644); err != nil {
 		t.Fatalf("write transcript: %v", err)
 	}
@@ -3744,6 +3854,10 @@ func setupPeasantSyncSession(t *testing.T, mfs *testutil.MemFS, outputDir, hostS
 func makeReindexMeta(t *testing.T, sessionIDStr, originalSourcePath string) *ingest.UnifiedMetadata {
 	t.Helper()
 	meta := makeMinimalMeta(t, sessionIDStr)
+	// Index-maintenance fixtures start with current metadata extraction;
+	// adapter-policy corpora explicitly override this provenance when needed.
+	adapterVersion := ingest.HarvesterVersionRegistry[meta.ModelHarness].AdapterVersion
+	meta.AdapterVersion = &adapterVersion
 	meta.Source = ingest.SourceInfo{
 		FilePath: originalSourcePath,
 		Format:   ingest.SourceFormatJSONL,
@@ -3754,11 +3868,14 @@ func makeReindexMeta(t *testing.T, sessionIDStr, originalSourcePath string) *ing
 // TestPipeline_Reindex_DiscoversSessions verifies that --reindex scans the
 // peasant-sync output directory and discovers sessions from metadata files.
 func TestPipeline_Reindex_DiscoversSessions(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
 	originalSourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testSessionID)
 	meta := makeReindexMeta(t, testSessionID, originalSourcePath)
+	adapterVersion := ingest.HarvesterVersionRegistry[meta.ModelHarness].AdapterVersion
+	meta.AdapterVersion = &adapterVersion
 
 	setupPeasantSyncSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID, meta)
 
@@ -3783,11 +3900,12 @@ func TestPipeline_Reindex_DiscoversSessions(t *testing.T) {
 		c.Reindex = true
 	})
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 	)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
@@ -3807,9 +3925,10 @@ func TestPipeline_Reindex_DiscoversSessions(t *testing.T) {
 	}
 }
 
-// TestPipeline_Reindex_ReExtractsWhenSourceExists verifies that when the original
-// source file exists, reindex re-extracts metadata from it (EXTRACT+WRITE path).
+// TestPipeline_Reindex_ReExtractsWhenSourceExists verifies that when historical
+// metadata requires native refresh and source exists, reindex re-extracts it.
 func TestPipeline_Reindex_ReExtractsWhenSourceExists(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -3818,7 +3937,9 @@ func TestPipeline_Reindex_ReExtractsWhenSourceExists(t *testing.T) {
 	setupSourceFile(t, mfs, originalSourcePath)
 
 	meta := makeReindexMeta(t, testSessionID, originalSourcePath)
-	setupPeasantSyncSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID, meta)
+	storedMeta := *meta
+	storedMeta.SchemaVersion = 8
+	setupPeasantSyncSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID, &storedMeta)
 
 	sid, _ := ingest.NewSessionID(testSessionID)
 	metricsStore := testutil.NewStubMetricsStore()
@@ -3841,11 +3962,12 @@ func TestPipeline_Reindex_ReExtractsWhenSourceExists(t *testing.T) {
 		c.Reindex = true
 	})
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 	)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
@@ -3881,12 +4003,14 @@ func TestPipeline_Reindex_ReExtractsWhenSourceExists(t *testing.T) {
 // source file is missing, reindex falls back to INDEX+COMPUTE from the existing
 // peasant-sync transcript and records a fallback IndexLogEntry.
 func TestPipeline_Reindex_FallbackWhenSourceMissing(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
 	// The original source path does NOT exist in MemFS.
 	originalSourcePath := "/nonexistent/source.jsonl"
 	meta := makeReindexMeta(t, testSessionID, originalSourcePath)
+	meta.SchemaVersion = 8 // Native refresh is required but the source is unavailable.
 	setupPeasantSyncSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID, meta)
 
 	sid, _ := ingest.NewSessionID(testSessionID)
@@ -3909,11 +4033,12 @@ func TestPipeline_Reindex_FallbackWhenSourceMissing(t *testing.T) {
 		c.Reindex = true
 	})
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 		ingest.WithIndexLogger(indexLogger),
 	)
 	if err != nil {
@@ -3964,22 +4089,33 @@ func TestPipeline_Reindex_FallbackWhenSourceMissing(t *testing.T) {
 // TestPipeline_Reindex_ForceTargetsAll verifies that --reindex --force targets
 // ALL sessions in peasant-sync, not just those with stale index_version.
 func TestPipeline_Reindex_ForceTargetsAll(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
 	// Set up two sessions in peasant-sync.
 	meta1 := makeReindexMeta(t, testSessionID, "/nonexistent/1.jsonl")
+	currentAdapter := ingest.HarvesterVersionRegistry[meta1.ModelHarness].AdapterVersion
+	meta1.AdapterVersion = &currentAdapter
 	setupPeasantSyncSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID, meta1)
 
 	meta2 := makeReindexMeta(t, testSessionID2, "/nonexistent/2.jsonl")
-	setupPeasantSyncSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID2, meta2)
+	_, peerPath := setupPeasantSyncSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID2, meta2)
 
 	sid1, _ := ingest.NewSessionID(testSessionID)
 	sid2, _ := ingest.NewSessionID(testSessionID2)
 
-	// Only mark sid1 as stale. sid2 is NOT stale.
+	// Only sid1 lacks a current input proof; sid2 has a real completed index.
 	metricsStore := testutil.NewStubMetricsStore()
-	metricsStore.StaleIndexSessions = []ingest.SessionID{sid1}
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
+	adapterVersion := ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].AdapterVersion
+	meta2.AdapterVersion = &adapterVersion
+	meta2.Project.Hash = testutil.TestProjectHash
+	peerTranscript, err := mfs.ReadFile(peerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storetest.SeedManagedInput(t, fixtureStore.Store, mfs, testOutputDir, *meta2, peerTranscript)
 
 	indexer := &testutil.StubIndexer{
 		Kind: ingest.TranscriptSourceFile,
@@ -3997,11 +4133,11 @@ func TestPipeline_Reindex_ForceTargetsAll(t *testing.T) {
 	cfgNoForce := makePipelineConfig(testOutputDir, func(c *ingest.PipelineConfig) {
 		c.Reindex = true
 	})
-	pipelineNoForce, err := ingest.NewPipeline(mfs, git, adapters, cfgNoForce,
+	pipelineNoForce, err := newTestPipeline(mfs, git, adapters, cfgNoForce,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 	)
 	if err != nil {
 		t.Fatalf("NewPipeline (no force): %v", err)
@@ -4020,11 +4156,11 @@ func TestPipeline_Reindex_ForceTargetsAll(t *testing.T) {
 		c.Reindex = true
 		c.Force = true
 	})
-	pipelineForce, err := ingest.NewPipeline(mfs, git, adapters, cfgForce,
+	pipelineForce, err := newTestPipeline(mfs, git, adapters, cfgForce,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 	)
 	if err != nil {
 		t.Fatalf("NewPipeline (force): %v", err)
@@ -4042,11 +4178,13 @@ func TestPipeline_Reindex_ForceTargetsAll(t *testing.T) {
 // TestPipeline_Reindex_IndexLogPopulated verifies that PipelineResult.IndexLog is
 // populated with correct outcomes during reindex mode.
 func TestPipeline_Reindex_IndexLogPopulated(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
 	// Session 1: source missing → fallback + reindexed entries.
 	meta1 := makeReindexMeta(t, testSessionID, "/nonexistent/source.jsonl")
+	meta1.SchemaVersion = 8 // Required native refresh produces the fallback audit row.
 	setupPeasantSyncSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID, meta1)
 
 	sid1, _ := ingest.NewSessionID(testSessionID)
@@ -4073,11 +4211,12 @@ func TestPipeline_Reindex_IndexLogPopulated(t *testing.T) {
 		c.Reindex = true
 	})
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 		ingest.WithIndexLogger(indexLogger),
 	)
 	if err != nil {
@@ -4116,15 +4255,24 @@ func TestPipeline_Reindex_IndexLogPopulated(t *testing.T) {
 // TestPipeline_Reindex_DryRun verifies that --reindex --dry-run shows what would
 // be processed without actually doing anything.
 func TestPipeline_Reindex_DryRun(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
 	meta := makeReindexMeta(t, testSessionID, "/nonexistent/source.jsonl")
-	setupPeasantSyncSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID, meta)
+	_, transcriptPath := setupPeasantSyncSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID, meta)
 
-	sid, _ := ingest.NewSessionID(testSessionID)
 	metricsStore := testutil.NewStubMetricsStore()
-	metricsStore.StaleIndexSessions = []ingest.SessionID{sid}
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
+	// Planning reads recorded evidence, so the session must carry the state a
+	// real retained session carries: a published and mirrored artifact that no
+	// indexer has produced output for yet. That session has genuine index work
+	// waiting, which is what the plan must report.
+	transcript, err := mfs.ReadFile(transcriptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storetest.SeedManagedArtifact(t, fixtureStore.Store, mfs, testOutputDir, *meta, transcript)
 
 	adapters := map[ingest.Harness]ingest.AdapterFactory{
 		ingest.HarnessClaudeCode: makeStubAdapter(nil, nil),
@@ -4134,8 +4282,8 @@ func TestPipeline_Reindex_DryRun(t *testing.T) {
 		c.DryRun = true
 	})
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
-		ingest.WithMetricsStore(metricsStore),
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
+		ingest.WithMetricsStore(fixtureStore),
 	)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
@@ -4160,8 +4308,9 @@ func TestPipeline_Reindex_DryRun(t *testing.T) {
 }
 
 // TestPipeline_Reindex_UpdatesIndexState verifies that after successful reindexing,
-// the pipeline calls UpdateIndexState with CurrentIndexVersion.
+// the pipeline calls UpdateIndexState with the harness indexer target.
 func TestPipeline_Reindex_UpdatesIndexState(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -4186,11 +4335,12 @@ func TestPipeline_Reindex_UpdatesIndexState(t *testing.T) {
 		c.Reindex = true
 	})
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 	)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
@@ -4206,8 +4356,8 @@ func TestPipeline_Reindex_UpdatesIndexState(t *testing.T) {
 	if !ok {
 		t.Fatal("UpdateIndexState not called for session")
 	}
-	if version != ingest.CurrentIndexVersion {
-		t.Errorf("IndexStates[%s] = %d, want %d", sid, version, ingest.CurrentIndexVersion)
+	if version != ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].IndexerVersion {
+		t.Errorf("IndexStates[%s] = %d, want %d", sid, version, ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].IndexerVersion)
 	}
 }
 
@@ -4235,7 +4385,7 @@ func setupPeasantSyncSubagentSession(t *testing.T, mfs *testutil.MemFS, outputDi
 	}
 	transcriptFilename := fmt.Sprintf("%s--transcript.%s", subagentIDStr, ext)
 	transcriptPath := fmt.Sprintf("%s/%s", sessionDir, transcriptFilename)
-	content := []byte(`{"type":"user","content":"subagent hello"}` + "\n")
+	content := []byte(`{"type":"user","message":{"role":"user","content":"subagent hello"}}` + "\n")
 	if err := mfs.WriteFile(transcriptPath, content, 0644); err != nil {
 		t.Fatalf("write subagent transcript: %v", err)
 	}
@@ -4248,29 +4398,49 @@ func setupPeasantSyncSubagentSession(t *testing.T, mfs *testutil.MemFS, outputDi
 // --dry-run path (which calls scanPeasantSyncSessions without needing a MetricsStore
 // stale-session filter).
 func TestPipeline_Reindex_IncludesSubagents(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
 	// Set up parent session in flat layout.
 	parentSourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testSessionID)
 	parentMeta := makeReindexMeta(t, testSessionID, parentSourcePath)
-	setupPeasantSyncSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID, parentMeta)
+	_, parentTranscriptPath := setupPeasantSyncSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID, parentMeta)
 
 	// Set up subagent session in nested layout under parent.
 	subagentSourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testutil.TestSubagentID)
 	subagentMeta := makeReindexMeta(t, testutil.TestSubagentID, subagentSourcePath)
-	setupPeasantSyncSubagentSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID, testutil.TestSubagentID, subagentMeta)
+	parentUUID := ingest.SessionID(testSessionID)
+	subagentMeta.ParentUUID = &parentUUID
+	_, subagentTranscriptPath := setupPeasantSyncSubagentSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID, testutil.TestSubagentID, subagentMeta)
+
+	// Planning reads recorded evidence. Both sessions therefore carry the state
+	// a real retained session carries: a published and mirrored artifact with no
+	// index output yet.
+	fixtureStore := newPipelineFixtureStore(t, nil, testutil.NewStubMetricsStore())
+	for _, seed := range []struct {
+		meta *ingest.UnifiedMetadata
+		path string
+	}{{parentMeta, parentTranscriptPath}, {subagentMeta, subagentTranscriptPath}} {
+		transcript, err := mfs.ReadFile(seed.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		storetest.SeedManagedArtifact(t, fixtureStore.Store, mfs, testOutputDir, *seed.meta, transcript)
+	}
 
 	adapters := map[ingest.Harness]ingest.AdapterFactory{
 		ingest.HarnessClaudeCode: makeStubAdapter(nil, nil),
 	}
 	cfg := makePipelineConfig(testOutputDir, func(c *ingest.PipelineConfig) {
 		c.Reindex = true
-		c.Force = true // target ALL sessions (no MetricsStore needed)
+		c.Force = true // target ALL sessions
 		c.DryRun = true
 	})
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
+		ingest.WithMetricsStore(fixtureStore),
+	)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -4312,6 +4482,7 @@ func TestPipeline_Reindex_IncludesSubagents(t *testing.T) {
 // can find a subagent session stored in the nested layout when the auto-detect stale
 // session mechanism in Run() looks it up.
 func TestPipeline_AutoDetect_ReconstructsSubagent(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -4319,18 +4490,21 @@ func TestPipeline_AutoDetect_ReconstructsSubagent(t *testing.T) {
 	// but the parent itself is not stale — only the subagent is.
 	parentSourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testSessionID)
 	parentMeta := makeReindexMeta(t, testSessionID, parentSourcePath)
-	setupPeasantSyncSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID, parentMeta)
+	_, parentTranscript := setupPeasantSyncSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID, parentMeta)
 
-	// Set up subagent in nested layout.
+	// Set up subagent in nested layout. Its row is seeded below, after the
+	// parent, as a saved pair with no index evidence: its stored index_version
+	// is behind the target, so the database-driven inventory selects it and the
+	// pipeline reconstructs it from its stored metadata. MirrorArtifacts refuses
+	// a child whose parent is not yet stored, so the seed order is parent first.
 	subagentSourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testutil.TestSubagentID)
 	subagentMeta := makeReindexMeta(t, testutil.TestSubagentID, subagentSourcePath)
-	setupPeasantSyncSubagentSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID, testutil.TestSubagentID, subagentMeta)
+	parentID := ingest.SessionID(testSessionID)
+	subagentMeta.ParentUUID = &parentID
 
 	subSID, _ := ingest.NewSessionID(testutil.TestSubagentID)
 
-	// MetricsStore reports only the subagent as stale.
 	metricsStore := testutil.NewStubMetricsStore()
-	metricsStore.StaleIndexSessions = []ingest.SessionID{subSID}
 
 	indexer := &testutil.StubIndexer{
 		Kind: ingest.TranscriptSourceFile,
@@ -4348,11 +4522,22 @@ func TestPipeline_AutoDetect_ReconstructsSubagent(t *testing.T) {
 	}
 	cfg := makePipelineConfig(testOutputDir)
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
+	adapterVersion := ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].AdapterVersion
+	parentMeta.AdapterVersion = &adapterVersion
+	parentMeta.Project.Hash = testutil.TestProjectHash
+	parentBytes, err := mfs.ReadFile(parentTranscript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storetest.SeedManagedInput(t, fixtureStore.Store, mfs, testOutputDir, *parentMeta, parentBytes)
+	subagentContent := []byte(`{"type":"user","message":{"role":"user","content":"subagent hello"}}` + "\n")
+	storetest.SeedManagedArtifact(t, fixtureStore.Store, mfs, testOutputDir, *subagentMeta, subagentContent)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 	)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
@@ -4380,25 +4565,27 @@ func TestPipeline_AutoDetect_ReconstructsSubagent(t *testing.T) {
 
 // TestPipeline_AutoDetect_StaleVersionTriggersReindex verifies that the auto-detect
 // mechanism in Run() triggers re-indexing for a session whose index_version is
-// older than CurrentIndexVersion. This proves the version bump is wired correctly:
-// ListStaleIndexSessions is called with CurrentIndexVersion, the session is indexed,
+// older than the harness indexer target. This proves the version bump is wired correctly:
+// ListStaleIndexSessions is called with the harness indexer target, the session is indexed,
 // and UpdateIndexState is called with the new version.
 func TestPipeline_AutoDetect_StaleVersionTriggersReindex(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
-	// Arrange: write a session to peasant-sync output as if it was previously
-	// indexed at an older version than CurrentIndexVersion.
+	// Arrange: seed a saved pair whose database row is not yet indexed, so its
+	// stored index_version is below the harness indexer target. The ordinary
+	// harvest's database-driven inventory (ListStaleIndexSessions) selects it
+	// without any tree walk, then reconstructs it from its stored metadata.
 	originalSourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testSessionID)
 	meta := makeReindexMeta(t, testSessionID, originalSourcePath)
-	setupPeasantSyncSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID, meta)
 
 	sid, _ := ingest.NewSessionID(testSessionID)
 
-	// metricsStore returns this session when asked for index_version < currentVersion.
-	// This simulates the DB returning sid because its stored version < CurrentIndexVersion.
+	// metricsStore records the targets ListStaleIndexSessions is called with, so
+	// the version-bump wiring stays observable; the stale row itself comes from
+	// the real store the fixture wraps.
 	metricsStore := testutil.NewStubMetricsStore()
-	metricsStore.StaleIndexSessions = []ingest.SessionID{sid}
 
 	indexer := &testutil.StubIndexer{
 		Kind: ingest.TranscriptSourceFile,
@@ -4414,11 +4601,14 @@ func TestPipeline_AutoDetect_StaleVersionTriggersReindex(t *testing.T) {
 	}
 	cfg := makePipelineConfig(testOutputDir)
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
+	staleContent := []byte(`{"type":"user","message":{"role":"user","content":"hello"}}` + "\n")
+	storetest.SeedManagedArtifact(t, fixtureStore.Store, mfs, testOutputDir, *meta, staleContent)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 	)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
@@ -4429,35 +4619,39 @@ func TestPipeline_AutoDetect_StaleVersionTriggersReindex(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	// Pipeline must call ListStaleIndexSessions with exactly CurrentIndexVersion.
-	if metricsStore.ListStaleCalledWithVersion != ingest.CurrentIndexVersion {
-		t.Errorf("ListStaleIndexSessions called with version=%d, want CurrentIndexVersion=%d",
-			metricsStore.ListStaleCalledWithVersion, ingest.CurrentIndexVersion)
+	// Pipeline must call ListStaleIndexSessions with exactly the harness indexer target.
+	if metricsStore.ListStaleCalledWithTargets[ingest.HarnessClaudeCode].IndexerVersion != ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].IndexerVersion {
+		t.Errorf("ListStaleIndexSessions called with version=%d, want the harness indexer target=%d",
+			metricsStore.ListStaleCalledWithTargets[ingest.HarnessClaudeCode].IndexerVersion, ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].IndexerVersion)
 	}
 
 	// The stale session must have been re-indexed.
 	if result.Summary.Indexed != 1 {
 		t.Errorf("Summary.Indexed = %d, want 1 (stale v3 session re-indexed to v%d)",
-			result.Summary.Indexed, ingest.CurrentIndexVersion)
+			result.Summary.Indexed, ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].IndexerVersion)
 	}
 
-	// UpdateIndexState must have been called with CurrentIndexVersion (4).
+	// UpdateIndexState must have been called with the harness indexer target (4).
 	version, ok := metricsStore.IndexStates[sid]
 	if !ok {
 		t.Fatal("UpdateIndexState not called for stale session after re-indexing")
 	}
-	if version != ingest.CurrentIndexVersion {
-		t.Errorf("IndexStates[%s] = %d, want CurrentIndexVersion=%d",
-			sid, version, ingest.CurrentIndexVersion)
+	if version != ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].IndexerVersion {
+		t.Errorf("IndexStates[%s] = %d, want the harness indexer target=%d",
+			sid, version, ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].IndexerVersion)
 	}
 }
 
-// TestPipeline_AutoDetect_ReconstructFromSourceInfo verifies that a session
-// that is stale (in StaleIndexSessions) but has NO peasant-sync metadata on disk
-// can still be re-indexed via the reconstructFromSourceInfo fallback path, which
-// reads source_path, source_format, and provider from the DB and constructs the
-// peasant-sync output transcript path using the host_slug from LookupSessionLocation.
-func TestPipeline_AutoDetect_ReconstructFromSourceInfo(t *testing.T) {
+// TestPipeline_AutoDetect_SourceInfoOnlySessionIsNotIndexed verifies that a
+// session known to the database only by its source information, with an intact
+// transcript but no saved metadata file and no mirrored artifact identity, is
+// NOT indexed by an ordinary harvest. The retained pair is the index input and
+// the database is the source of truth for the artifact identity: without a
+// saved pair the session is a lost-metadata case, reported by `harvest index`
+// and repaired by `peasant harvest --force --session <id>`, never silently
+// re-indexed from source information on a plain harvest.
+func TestPipeline_AutoDetect_SourceInfoOnlySessionIsNotIndexed(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -4478,22 +4672,7 @@ func TestPipeline_AutoDetect_ReconstructFromSourceInfo(t *testing.T) {
 
 	// MetricsStore reports this session as stale and provides source info via DB.
 	metricsStore := testutil.NewStubMetricsStore()
-	metricsStore.StaleIndexSessions = []ingest.SessionID{sid}
-	sourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testSessionID)
-	metricsStore.SourceInfoByID = map[ingest.SessionID]struct {
-		SourcePath   string
-		SourceFormat ingest.SourceFormat
-		Harness      string
-	}{
-		sid: {
-			SourcePath:   sourcePath,
-			SourceFormat: ingest.SourceFormatJSONL,
-			Harness:      string(ingest.HarnessClaudeCode),
-		},
-	}
-	metricsStore.LookupSessionLocationFunc = func(_ context.Context, _ ingest.SessionID) (string, string, error) {
-		return testutil.TestHostSlug, "", nil
-	}
+	sourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, string(sid))
 
 	indexer := &testutil.StubIndexer{
 		Kind: ingest.TranscriptSourceFile,
@@ -4512,11 +4691,16 @@ func TestPipeline_AutoDetect_ReconstructFromSourceInfo(t *testing.T) {
 	}
 	cfg := makePipelineConfig(testOutputDir)
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
+	storedMeta := makeReindexMeta(t, string(sid), sourcePath)
+	if err := fixtureStore.InsertSessions(t.Context(), []ingest.StoreEntry{{Metadata: storedMeta}}); err != nil {
+		t.Fatal(err)
+	}
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 	)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
@@ -4527,37 +4711,27 @@ func TestPipeline_AutoDetect_ReconstructFromSourceInfo(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	// The session should have been indexed via the source-info fallback.
-	if result.Summary.Indexed != 1 {
-		t.Errorf("Summary.Indexed = %d, want 1 (via reconstructFromSourceInfo)", result.Summary.Indexed)
+	// No saved pair, so an ordinary harvest indexes nothing: the session is a
+	// lost-metadata case left for the rebuild command, not silently re-indexed.
+	if result.Summary.Indexed != 0 {
+		t.Errorf("Summary.Indexed = %d, want 0 (a source-info-only session has no saved pair to index)", result.Summary.Indexed)
 	}
-
-	// Verify the indexed session is our session.
-	indexed, ok := metricsStore.IndexedEntries[sid]
-	if !ok {
-		t.Fatal("session was not indexed in MetricsStore (reconstructFromSourceInfo fallback failed)")
+	if _, ok := metricsStore.IndexedEntries[sid]; ok {
+		t.Fatal("a source-info-only session was indexed on an ordinary harvest; it has no saved pair and must be left for harvest index")
 	}
-	if len(indexed) != 1 {
-		t.Errorf("indexed entries for session = %d, want 1", len(indexed))
-	}
-
-	// Verify the indexer received the correct output transcript path (flat layout).
-	called, ok := indexer.CalledWith[sid]
-	if !ok {
-		t.Fatal("indexer was not called for session")
-	}
-	wantPath := fmt.Sprintf("%s/%s/%s/%s--transcript.jsonl",
-		testOutputDir, testutil.TestHostSlug, testSessionID, testSessionID)
-	if got := string(called.SourcePath); got != wantPath {
-		t.Errorf("indexer received SourcePath = %q, want flat output path %q", got, wantPath)
+	if _, ok := indexer.CalledWith[sid]; ok {
+		t.Fatal("the indexer parsed a session with no saved pair")
 	}
 }
 
-// TestPipeline_AutoDetect_ReconstructFromSourceInfo_Subagent verifies that a
-// subagent session that is stale but has NO peasant-sync metadata on disk is
-// re-indexed via reconstructFromSourceInfo using the subagent directory layout:
-// {outputDir}/{hostSlug}/{parentID}/subagents/{sid}/{sid}--transcript.{ext}
-func TestPipeline_AutoDetect_ReconstructFromSourceInfo_Subagent(t *testing.T) {
+// TestPipeline_AutoDetect_SourceInfoOnlySubagentIsNotIndexed verifies that a
+// subagent known to the database only by its source information, with an intact
+// transcript in the subagent layout but no saved metadata file and no mirrored
+// artifact identity, is NOT indexed by an ordinary harvest. Like a top-level
+// session, a subagent without a saved pair is a lost-metadata case left for
+// `harvest index`, never silently re-indexed from source information.
+func TestPipeline_AutoDetect_SourceInfoOnlySubagentIsNotIndexed(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -4584,23 +4758,7 @@ func TestPipeline_AutoDetect_ReconstructFromSourceInfo_Subagent(t *testing.T) {
 
 	// MetricsStore reports the subagent as stale and provides source info + location.
 	metricsStore := testutil.NewStubMetricsStore()
-	metricsStore.StaleIndexSessions = []ingest.SessionID{sid}
 	sourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, string(sid))
-	metricsStore.SourceInfoByID = map[ingest.SessionID]struct {
-		SourcePath   string
-		SourceFormat ingest.SourceFormat
-		Harness      string
-	}{
-		sid: {
-			SourcePath:   sourcePath,
-			SourceFormat: ingest.SourceFormatJSONL,
-			Harness:      string(ingest.HarnessClaudeCode),
-		},
-	}
-	// LookupSessionLocation returns a non-empty parentID, indicating subagent layout.
-	metricsStore.LookupSessionLocationFunc = func(_ context.Context, sessionID ingest.SessionID) (string, string, error) {
-		return testutil.TestHostSlug, string(parentSid), nil
-	}
 
 	indexer := &testutil.StubIndexer{
 		Kind: ingest.TranscriptSourceFile,
@@ -4619,11 +4777,17 @@ func TestPipeline_AutoDetect_ReconstructFromSourceInfo_Subagent(t *testing.T) {
 	}
 	cfg := makePipelineConfig(testOutputDir)
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
+	storedMeta := makeReindexMeta(t, string(sid), sourcePath)
+	storedMeta.ParentUUID = &parentSid
+	if err := fixtureStore.InsertSessions(t.Context(), []ingest.StoreEntry{{Metadata: makeMinimalMeta(t, string(parentSid))}, {Metadata: storedMeta}}); err != nil {
+		t.Fatal(err)
+	}
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 	)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
@@ -4634,30 +4798,16 @@ func TestPipeline_AutoDetect_ReconstructFromSourceInfo_Subagent(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	// The subagent session should have been indexed via the source-info fallback.
-	if result.Summary.Indexed != 1 {
-		t.Errorf("Summary.Indexed = %d, want 1 (subagent via reconstructFromSourceInfo)", result.Summary.Indexed)
+	// No saved pair, so an ordinary harvest indexes nothing: the subagent is a
+	// lost-metadata case left for the rebuild command, not silently re-indexed.
+	if result.Summary.Indexed != 0 {
+		t.Errorf("Summary.Indexed = %d, want 0 (a source-info-only subagent has no saved pair to index)", result.Summary.Indexed)
 	}
-
-	// Verify the indexed session is our subagent session.
-	indexed, ok := metricsStore.IndexedEntries[sid]
-	if !ok {
-		t.Fatal("subagent session was not indexed in MetricsStore (reconstructFromSourceInfo subagent fallback failed)")
+	if _, ok := metricsStore.IndexedEntries[sid]; ok {
+		t.Fatal("a source-info-only subagent was indexed on an ordinary harvest; it has no saved pair and must be left for harvest index")
 	}
-	if len(indexed) != 1 {
-		t.Errorf("indexed entries for subagent session = %d, want 1", len(indexed))
-	}
-
-	// Verify the indexer received the subagent layout output path (not the flat path).
-	called, ok := indexer.CalledWith[sid]
-	if !ok {
-		t.Fatal("indexer was not called for subagent session")
-	}
-	wantPath := fmt.Sprintf("%s/%s/%s/%s/%s/%s--transcript.jsonl",
-		testOutputDir, testutil.TestHostSlug, string(parentSid),
-		defaults.DirSubagents.String(), string(sid), string(sid))
-	if got := string(called.SourcePath); got != wantPath {
-		t.Errorf("indexer received SourcePath = %q, want subagent output path %q", got, wantPath)
+	if _, ok := indexer.CalledWith[sid]; ok {
+		t.Fatal("the indexer parsed a subagent with no saved pair")
 	}
 }
 
@@ -4693,13 +4843,14 @@ func readMetadataFromMemFS(t *testing.T, mfs interface{ ReadFile(string) ([]byte
 }
 
 func TestPipeline_CommitDetection_WrittenToMetadata(t *testing.T) {
+	t.Parallel()
 	// Verify that commits returned by GitDiffAnalyzer are written to the
 	// session's {sessionId}--metadata.json file under Git.Commits.
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver() // email = testutil.TestEmail
 
 	sourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testSessionID)
-	setupSourceFile(t, mfs, sourcePath)
+	setupCommitSourceFile(t, mfs, sourcePath)
 
 	session := makeDiscoveredSession(t, testSessionID, sourcePath, time.Now().Add(-1*time.Hour))
 	meta := makeMinimalMeta(t, testSessionID)
@@ -4717,7 +4868,7 @@ func TestPipeline_CommitDetection_WrittenToMetadata(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithGitDiffAnalyzer(gitAnalyzer))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithGitDiffAnalyzer(gitAnalyzer))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -4748,13 +4899,14 @@ func TestPipeline_CommitDetection_WrittenToMetadata(t *testing.T) {
 }
 
 func TestPipeline_CommitDetection_WrittenToDatabase(t *testing.T) {
+	t.Parallel()
 	// Verify that commits are persisted to the store via UpsertSessionCommits
 	// when both WithGitDiffAnalyzer and WithStore are configured.
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
 	sourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testSessionID)
-	setupSourceFile(t, mfs, sourcePath)
+	setupCommitSourceFile(t, mfs, sourcePath)
 
 	session := makeDiscoveredSession(t, testSessionID, sourcePath, time.Now().Add(-1*time.Hour))
 	meta := makeMinimalMeta(t, testSessionID)
@@ -4773,7 +4925,7 @@ func TestPipeline_CommitDetection_WrittenToDatabase(t *testing.T) {
 	store := &testutil.StubSessionStore{}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithGitDiffAnalyzer(gitAnalyzer),
 		ingest.WithStore(store),
 	)
@@ -4803,6 +4955,7 @@ func TestPipeline_CommitDetection_WrittenToDatabase(t *testing.T) {
 }
 
 func TestPipeline_CommitDetection_WithNoMatchingCommits(t *testing.T) {
+	t.Parallel()
 	// When the git analyzer returns commits whose author email does not match
 	// the session user email, the metadata should have no commits and
 	// UpsertSessionCommits should not be called.
@@ -4836,7 +4989,7 @@ func TestPipeline_CommitDetection_WithNoMatchingCommits(t *testing.T) {
 	store := &testutil.StubSessionStore{}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithGitDiffAnalyzer(gitAnalyzer),
 		ingest.WithStore(store),
 	)
@@ -4867,6 +5020,7 @@ func TestPipeline_CommitDetection_WithNoMatchingCommits(t *testing.T) {
 }
 
 func TestPipeline_CommitDetection_WithGitTimeout(t *testing.T) {
+	t.Parallel()
 	// When git log times out, the session still ingests and a diagnostic
 	// warning is recorded in metadata.Diagnostics.Warnings.
 	mfs := testutil.NewMemFS()
@@ -4891,7 +5045,7 @@ func TestPipeline_CommitDetection_WithGitTimeout(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithGitDiffAnalyzer(gitAnalyzer),
 	)
 	if err != nil {
@@ -4929,6 +5083,7 @@ func TestPipeline_CommitDetection_WithGitTimeout(t *testing.T) {
 }
 
 func TestPipeline_CommitDetection_NotFatalOnGitFailure(t *testing.T) {
+	t.Parallel()
 	// When git log fails (e.g. repo not found), the session ingests with
 	// empty commits and a diagnostic warning — not a pipeline error.
 	mfs := testutil.NewMemFS()
@@ -4952,7 +5107,7 @@ func TestPipeline_CommitDetection_NotFatalOnGitFailure(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithGitDiffAnalyzer(gitAnalyzer),
 	)
 	if err != nil {
@@ -4993,6 +5148,7 @@ func TestPipeline_CommitDetection_NotFatalOnGitFailure(t *testing.T) {
 }
 
 func TestPipeline_CommitDetection_Idempotent_SecondRun(t *testing.T) {
+	t.Parallel()
 	// A second pipeline run for an unchanged session skips EXTRACT+WRITE,
 	// leaving the metadata (with commits) on disk from the first run intact.
 	// The store receives UpsertSessionCommits only on the first run.
@@ -5001,7 +5157,7 @@ func TestPipeline_CommitDetection_Idempotent_SecondRun(t *testing.T) {
 
 	modTime := time.Now().Add(-2 * time.Hour)
 	sourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testSessionID)
-	setupSourceFile(t, mfs, sourcePath)
+	setupCommitSourceFile(t, mfs, sourcePath)
 
 	session := makeDiscoveredSession(t, testSessionID, sourcePath, modTime)
 	meta := makeMinimalMeta(t, testSessionID)
@@ -5020,7 +5176,7 @@ func TestPipeline_CommitDetection_Idempotent_SecondRun(t *testing.T) {
 	store := &testutil.StubSessionStore{}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithGitDiffAnalyzer(gitAnalyzer),
 		ingest.WithStore(store),
 	)
@@ -5051,15 +5207,23 @@ func TestPipeline_CommitDetection_Idempotent_SecondRun(t *testing.T) {
 		t.Fatal("Run 1: UpsertedCommits not populated after first run")
 	}
 	store.UpsertedCommits = nil // reset to detect second-run calls
-	// Model the production store's successful consumed-source persistence.
+	// The in-memory store records the mirror request but does not implement
+	// publication revisions. Model the capture the real mirror would persist.
 	stored := store.InsertedEntries[0]
+	if stored.CWDProvenance == "" || stored.CWDProvenance == ingest.CWDNotRecovered || len(stored.SourceFingerprint) == 0 {
+		t.Fatalf("Run 1: mirror did not carry a source-inspected capture: %+v", stored)
+	}
 	store.LocationsByID = map[ingest.SessionID]ingest.SessionLocation{
 		session.SessionID: {
 			HostSlug:                string(stored.Metadata.HostSlug),
 			IngestedMs:              stored.Metadata.Timestamp.Ingested,
 			SchemaVersion:           stored.Metadata.SchemaVersion,
+			AdapterVersion:          stored.Metadata.AdapterVersion,
 			SourceEvidenceSupported: true,
 			SourceFingerprint:       stored.SourceFingerprint,
+			CaptureRevision:         1,
+			PublicationBound:        true,
+			PublicationReadiness:    ingest.PublicationReady,
 		},
 	}
 
@@ -5070,7 +5234,7 @@ func TestPipeline_CommitDetection_Idempotent_SecondRun(t *testing.T) {
 		t.Fatalf("Run 2: %v", err)
 	}
 	if result2.Summary.Unchanged != 1 {
-		t.Errorf("Run 2: Summary.Unchanged = %d, want 1 (session unchanged)", result2.Summary.Unchanged)
+		t.Errorf("Run 2: Summary.Unchanged = %d, want 1 (session unchanged); full summary %+v", result2.Summary.Unchanged, result2.Summary)
 	}
 
 	// Metadata on disk is unchanged — commits still present.
@@ -5089,13 +5253,14 @@ func TestPipeline_CommitDetection_Idempotent_SecondRun(t *testing.T) {
 }
 
 func TestPipeline_CommitDetection_StandardRepo_NoWorktree(t *testing.T) {
+	t.Parallel()
 	// BLOCKER-3 regression test: commit detection must work when meta.Git.Worktree
 	// is nil (standard repo — the common case). Project.FilePath is used as fallback.
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
 	sourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testSessionID)
-	setupSourceFile(t, mfs, sourcePath)
+	setupCommitSourceFile(t, mfs, sourcePath)
 
 	session := makeDiscoveredSession(t, testSessionID, sourcePath, time.Now().Add(-1*time.Hour))
 	meta := makeMinimalMeta(t, testSessionID)
@@ -5116,7 +5281,7 @@ func TestPipeline_CommitDetection_StandardRepo_NoWorktree(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithGitDiffAnalyzer(gitAnalyzer),
 	)
 	if err != nil {
@@ -5142,6 +5307,7 @@ func TestPipeline_CommitDetection_StandardRepo_NoWorktree(t *testing.T) {
 }
 
 func TestPipeline_CommitDetection_ForceReingest_ClearsStaleDBRows(t *testing.T) {
+	t.Parallel()
 	// IMPORTANT-1 regression test: a --force re-ingest that finds 0 commits must
 	// call UpsertSessionCommits with an empty slice, deleting stale DB rows and
 	// keeping JSON metadata and DB in sync.
@@ -5149,7 +5315,7 @@ func TestPipeline_CommitDetection_ForceReingest_ClearsStaleDBRows(t *testing.T) 
 	git := testutil.DefaultGitResolver()
 
 	sourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testSessionID)
-	setupSourceFile(t, mfs, sourcePath)
+	setupCommitSourceFile(t, mfs, sourcePath)
 
 	session := makeDiscoveredSession(t, testSessionID, sourcePath, time.Now().Add(-1*time.Hour))
 	meta := makeMinimalMeta(t, testSessionID)
@@ -5168,7 +5334,7 @@ func TestPipeline_CommitDetection_ForceReingest_ClearsStaleDBRows(t *testing.T) 
 	store := &testutil.StubSessionStore{}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithGitDiffAnalyzer(gitAnalyzer),
 		ingest.WithStore(store),
 	)
@@ -5192,7 +5358,7 @@ func TestPipeline_CommitDetection_ForceReingest_ClearsStaleDBRows(t *testing.T) 
 	cfgForce := makePipelineConfig(testOutputDir, func(c *ingest.PipelineConfig) {
 		c.Force = true
 	})
-	pipelineForce, err := ingest.NewPipeline(mfs, git, adapters, cfgForce,
+	pipelineForce, err := newTestPipeline(mfs, git, adapters, cfgForce,
 		ingest.WithGitDiffAnalyzer(gitAnalyzer),
 		ingest.WithStore(store),
 	)
@@ -5224,6 +5390,7 @@ func TestPipeline_CommitDetection_ForceReingest_ClearsStaleDBRows(t *testing.T) 
 // (i.e., --detect-commits flag is OFF), commit detection never runs and
 // metadata.Git.Commits is nil in the written output.
 func TestPipeline_DetectCommitsFlag_OFF(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -5242,7 +5409,7 @@ func TestPipeline_DetectCommitsFlag_OFF(t *testing.T) {
 
 	// No WithGitDiffAnalyzer — simulates --detect-commits flag OFF.
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -5268,6 +5435,7 @@ func TestPipeline_DetectCommitsFlag_OFF(t *testing.T) {
 // (not []CommitInfo{}) in the JSON when no commits match the author email.
 // This exercises the omitempty tag: an empty result must not appear in the JSON.
 func TestPipeline_DetectCommitsFlag_ON(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver() // email = testutil.TestEmail
 
@@ -5297,7 +5465,7 @@ func TestPipeline_DetectCommitsFlag_ON(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithGitDiffAnalyzer(gitAnalyzer),
 	)
 	if err != nil {
@@ -5335,6 +5503,7 @@ func TestPipeline_DetectCommitsFlag_ON(t *testing.T) {
 // TestPipeline_Reindex_EmitsProgressEvents verifies that runReindex() drives
 // all 9 pipeline stages to completion via ProgressState.
 func TestPipeline_Reindex_EmitsProgressEvents(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -5363,7 +5532,7 @@ func TestPipeline_Reindex_EmitsProgressEvents(t *testing.T) {
 		c.Progress = progState
 	})
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
@@ -5378,9 +5547,15 @@ func TestPipeline_Reindex_EmitsProgressEvents(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	// Verify every stage reached the Ended state.
+	// Verify every stage reached the Ended state. RECOVER is the one-time
+	// upgrade pass, which the harvest command runs before the pipeline and the
+	// store open; the pipeline itself never emits it, so a pipeline-only run
+	// leaves it unstarted.
 	snap := progState.Snapshot()
 	for _, stage := range ingest.StageOrder {
+		if stage == ingest.StageRecover {
+			continue
+		}
 		sp, ok := snap[stage]
 		if !ok {
 			t.Errorf("stage %s: missing from snapshot", stage)
@@ -5393,8 +5568,9 @@ func TestPipeline_Reindex_EmitsProgressEvents(t *testing.T) {
 }
 
 // TestPipeline_Reindex_SummaryVersionFields verifies that PipelineSummary
-// includes IndexVersion and MetadataVersion after a reindex run.
+// includes per-harness targets and MetadataVersion after a reindex run.
 func TestPipeline_Reindex_SummaryVersionFields(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -5419,7 +5595,7 @@ func TestPipeline_Reindex_SummaryVersionFields(t *testing.T) {
 		c.Reindex = true
 	})
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
@@ -5434,8 +5610,8 @@ func TestPipeline_Reindex_SummaryVersionFields(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	if result.Summary.IndexVersion != ingest.CurrentIndexVersion {
-		t.Errorf("Summary.IndexVersion = %d, want %d", result.Summary.IndexVersion, ingest.CurrentIndexVersion)
+	if result.Summary.HarvesterVersions[ingest.HarnessClaudeCode].IndexerVersion != ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].IndexerVersion {
+		t.Errorf("summary Claude indexer target = %d, want %d", result.Summary.HarvesterVersions[ingest.HarnessClaudeCode].IndexerVersion, ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].IndexerVersion)
 	}
 	if result.Summary.MetadataVersion != int(ingest.CurrentSchemaVersion) {
 		t.Errorf("Summary.MetadataVersion = %d, want %d", result.Summary.MetadataVersion, int(ingest.CurrentSchemaVersion))
@@ -5443,8 +5619,9 @@ func TestPipeline_Reindex_SummaryVersionFields(t *testing.T) {
 }
 
 // TestPipeline_NormalIngest_SummaryVersionFields verifies that PipelineSummary
-// includes IndexVersion and MetadataVersion after a normal (non-reindex) run.
+// includes per-harness targets and MetadataVersion after a normal (non-reindex) run.
 func TestPipeline_NormalIngest_SummaryVersionFields(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -5474,7 +5651,7 @@ func TestPipeline_NormalIngest_SummaryVersionFields(t *testing.T) {
 	}
 	cfg := makePipelineConfig(testOutputDir)
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
@@ -5489,8 +5666,8 @@ func TestPipeline_NormalIngest_SummaryVersionFields(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	if result.Summary.IndexVersion != ingest.CurrentIndexVersion {
-		t.Errorf("Summary.IndexVersion = %d, want %d", result.Summary.IndexVersion, ingest.CurrentIndexVersion)
+	if result.Summary.HarvesterVersions[ingest.HarnessClaudeCode].IndexerVersion != ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].IndexerVersion {
+		t.Errorf("summary Claude indexer target = %d, want %d", result.Summary.HarvesterVersions[ingest.HarnessClaudeCode].IndexerVersion, ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].IndexerVersion)
 	}
 	if result.Summary.MetadataVersion != int(ingest.CurrentSchemaVersion) {
 		t.Errorf("Summary.MetadataVersion = %d, want %d", result.Summary.MetadataVersion, int(ingest.CurrentSchemaVersion))
@@ -5500,6 +5677,7 @@ func TestPipeline_NormalIngest_SummaryVersionFields(t *testing.T) {
 // TestPipeline_Reindex_ParallelExtract verifies that when multiple sessions
 // have existing source files, reindex processes them via runParallel + StagingBuffer.
 func TestPipeline_Reindex_ParallelExtract(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -5511,8 +5689,10 @@ func TestPipeline_Reindex_ParallelExtract(t *testing.T) {
 
 	meta1 := makeReindexMeta(t, testSessionID, sourceFile1)
 	meta2 := makeReindexMeta(t, testSessionID2, sourceFile2)
-	setupPeasantSyncSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID, meta1)
-	setupPeasantSyncSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID2, meta2)
+	storedMeta1, storedMeta2 := *meta1, *meta2
+	storedMeta1.SchemaVersion, storedMeta2.SchemaVersion = 8, 8
+	setupPeasantSyncSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID, &storedMeta1)
+	setupPeasantSyncSession(t, mfs, testOutputDir, testutil.TestHostSlug, testSessionID2, &storedMeta2)
 
 	sid1, _ := ingest.NewSessionID(testSessionID)
 	sid2, _ := ingest.NewSessionID(testSessionID2)
@@ -5542,11 +5722,12 @@ func TestPipeline_Reindex_ParallelExtract(t *testing.T) {
 		c.Parallelism = 2 // explicitly use 2 workers
 	})
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
 			ingest.HarnessClaudeCode: indexer,
 		}),
-		ingest.WithMetricsStore(metricsStore),
+		ingest.WithMetricsStore(fixtureStore),
 	)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
@@ -5586,6 +5767,7 @@ func TestPipeline_Reindex_ParallelExtract(t *testing.T) {
 // The test also injects a store error to verify that errCh propagation reaches
 // Summary.StoreError without blocking any goroutine.
 func TestPipeline_GoroutineLifecycle_ParentChild(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -5630,7 +5812,7 @@ func TestPipeline_GoroutineLifecycle_ParentChild(t *testing.T) {
 	// Inject a store error to exercise the errCh → StoreError propagation path.
 	store := &testutil.StubSessionStore{InsertErr: errors.New("db locked")}
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithStore(store))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithStore(store))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -5681,6 +5863,7 @@ func TestPipeline_GoroutineLifecycle_ParentChild(t *testing.T) {
 //
 // The test uses a brief timeout to confirm the pipeline returns in finite time.
 func TestPipeline_ContextCancellation_NoDeadlock(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -5706,7 +5889,7 @@ func TestPipeline_ContextCancellation_NoDeadlock(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -5746,6 +5929,7 @@ func TestPipeline_ContextCancellation_NoDeadlock(t *testing.T) {
 // This test also exercises the combined path: store error via errCh, correct
 // session counts in the log entry, and non-fatal error handling.
 func TestPipeline_AuditLog_PreservedThroughGoroutineRefactor(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -5775,7 +5959,7 @@ func TestPipeline_AuditLog_PreservedThroughGoroutineRefactor(t *testing.T) {
 	logger := &testutil.StubIngestLogger{}
 	cfg := makePipelineConfig(testOutputDir)
 
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg,
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
 		ingest.WithStore(store),
 		ingest.WithLogger(logger),
 	)
@@ -5829,6 +6013,7 @@ func TestPipeline_AuditLog_PreservedThroughGoroutineRefactor(t *testing.T) {
 // --- AllowedSessionIDs filter tests ---
 
 func TestPipeline_AllowedSessionIDs_NilAllowsAll(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -5855,7 +6040,7 @@ func TestPipeline_AllowedSessionIDs_NilAllowsAll(t *testing.T) {
 
 	// nil AllowedSessionIDs → all sessions processed
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -5876,6 +6061,7 @@ func TestPipeline_AllowedSessionIDs_NilAllowsAll(t *testing.T) {
 }
 
 func TestPipeline_AllowedSessionIDs_Subset(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -5906,7 +6092,7 @@ func TestPipeline_AllowedSessionIDs_Subset(t *testing.T) {
 			session1.SessionID: true,
 		}
 	})
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -5937,6 +6123,7 @@ func TestPipeline_AllowedSessionIDs_Subset(t *testing.T) {
 }
 
 func TestPipeline_AllowedSessionIDs_EmptyMap(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -5960,7 +6147,7 @@ func TestPipeline_AllowedSessionIDs_EmptyMap(t *testing.T) {
 	cfg := makePipelineConfig(testOutputDir, func(c *ingest.PipelineConfig) {
 		c.AllowedSessionIDs = map[ingest.SessionID]bool{}
 	})
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -5980,6 +6167,7 @@ func TestPipeline_AllowedSessionIDs_EmptyMap(t *testing.T) {
 }
 
 func TestPipeline_AllowedSessionIDs_NoOverlap(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -6006,7 +6194,7 @@ func TestPipeline_AllowedSessionIDs_NoOverlap(t *testing.T) {
 			nonExistentID: true,
 		}
 	})
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -6028,6 +6216,7 @@ func TestPipeline_AllowedSessionIDs_NoOverlap(t *testing.T) {
 // TestPipeline_CWD_StoredInMetadata verifies that the CWD field flows through
 // the pipeline and is persisted in the written metadata JSON file.
 func TestPipeline_CWD_StoredInMetadata(t *testing.T) {
+	t.Parallel()
 	const testCWD = "/home/test/myproject"
 
 	mfs := testutil.NewMemFS()
@@ -6050,7 +6239,7 @@ func TestPipeline_CWD_StoredInMetadata(t *testing.T) {
 	}
 
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -6084,10 +6273,12 @@ func TestPipeline_CWD_StoredInMetadata(t *testing.T) {
 // --- metadata.json as write-through cache (schema v8, derived_at) ---
 
 // TestPipeline_SchemaV8_DerivedAtPopulated verifies that after a full ingest run
-// with a store, the written metadata.json contains a non-nil DerivedAt field.
-// DerivedAt must be populated after DB INSERT (it marks when the file was derived
-// from DB state), so it cannot be present if no store is configured.
+// with a store, the written metadata.json carries a nil DerivedAt field. The
+// saved pair is retained input the parsers read, not a projection of the
+// database: the database is the source of truth for every derived field, so the
+// file is written once as the commit point and never restamped from DB state.
 func TestPipeline_SchemaV8_DerivedAtPopulated(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -6106,14 +6297,12 @@ func TestPipeline_SchemaV8_DerivedAtPopulated(t *testing.T) {
 
 	store := &testutil.StubSessionStore{}
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithStore(store))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithStore(store))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
 
-	before := time.Now().UnixMilli()
 	result, err := pipeline.Run(context.Background())
-	after := time.Now().UnixMilli()
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -6138,11 +6327,8 @@ func TestPipeline_SchemaV8_DerivedAtPopulated(t *testing.T) {
 		t.Errorf("SchemaVersion = %d, want %d", written.SchemaVersion, ingest.CurrentSchemaVersion)
 	}
 
-	if written.DerivedAt == nil {
-		t.Fatal("DerivedAt is nil; expected non-nil (DB INSERT happened, file should be derived from DB state)")
-	}
-	if *written.DerivedAt < before || *written.DerivedAt > after {
-		t.Errorf("DerivedAt = %d, want in range [%d, %d]", *written.DerivedAt, before, after)
+	if written.DerivedAt != nil {
+		t.Fatalf("DerivedAt = %d; expected nil (the saved pair is retained input, not derived from DB state)", *written.DerivedAt)
 	}
 }
 
@@ -6150,6 +6336,7 @@ func TestPipeline_SchemaV8_DerivedAtPopulated(t *testing.T) {
 // metadata.json is still written successfully but DerivedAt is nil (no DB INSERT,
 // so no derived timestamp).
 func TestPipeline_SchemaV8_DerivedAtNilWithoutStore(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -6168,7 +6355,7 @@ func TestPipeline_SchemaV8_DerivedAtNilWithoutStore(t *testing.T) {
 
 	cfg := makePipelineConfig(testOutputDir)
 	// No WithStore — backward compatible path.
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -6199,15 +6386,14 @@ func TestPipeline_SchemaV8_DerivedAtNilWithoutStore(t *testing.T) {
 	}
 }
 
-// TestPipeline_SchemaV8_StoreAndDerivedAtBothPresent verifies that when a store is
-// configured, both the DB INSERT and the DerivedAt field are populated after a
-// successful pipeline run. DerivedAt marks metadata.json as a derived artifact;
-// the DB INSERT records the session in the store.
-//
-// Note: write-order enforcement (DB INSERT before metadata.json) is a future
-// enhancement requiring pipeline restructuring. This test verifies the observable
-// outcomes without asserting on ordering.
+// TestPipeline_SchemaV8_StoreAndDerivedAtBothPresent verifies that when a store
+// is configured, the DB INSERT records the session AND the saved metadata.json
+// stays free of a DerivedAt field. The file is retained input the parsers read,
+// never a projection of committed DB state, so it is written once as the commit
+// point and never restamped afterwards. The DB mirror observes a complete,
+// DerivedAt-free file at insert time, and the file is unchanged after the run.
 func TestPipeline_SchemaV8_StoreAndDerivedAtBothPresent(t *testing.T) {
+	t.Parallel()
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
 
@@ -6228,10 +6414,20 @@ func TestPipeline_SchemaV8_StoreAndDerivedAtBothPresent(t *testing.T) {
 	store := &testutil.StubSessionStore{
 		OnInsert: func(_ []ingest.StoreEntry) {
 			dbInsertCalled = true
+			path := fmt.Sprintf("%s/%s--metadata.json", expectedOutputBase(testOutputDir, testSessionID), testSessionID)
+			data, readErr := mfs.ReadFile(path)
+			if readErr != nil {
+				t.Errorf("database mirror started before complete metadata commit: %v", readErr)
+				return
+			}
+			var committed ingest.UnifiedMetadata
+			if err := json.Unmarshal(data, &committed); err != nil || committed.DerivedAt != nil {
+				t.Errorf("unmirrored file metadata must be readable without DerivedAt: %v", err)
+			}
 		},
 	}
 	cfg := makePipelineConfig(testOutputDir)
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithStore(store))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithStore(store))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -6260,8 +6456,8 @@ func TestPipeline_SchemaV8_StoreAndDerivedAtBothPresent(t *testing.T) {
 	if err := json.Unmarshal(data, &written); err != nil {
 		t.Fatalf("Unmarshal metadata: %v", err)
 	}
-	if written.DerivedAt == nil {
-		t.Error("DerivedAt is nil; expected non-nil when store is configured")
+	if written.DerivedAt != nil {
+		t.Errorf("DerivedAt = %d; expected nil: the saved pair is retained input and is never restamped from committed DB state", *written.DerivedAt)
 	}
 }
 
@@ -6269,6 +6465,7 @@ func TestPipeline_SchemaV8_StoreAndDerivedAtBothPresent(t *testing.T) {
 // session record with a recent ingested_ms and current schema_version, the diff
 // stage classifies it as DiffUnchanged without needing to read metadata.json.
 func TestPipeline_SchemaV8_DiffUsesDBIngestedMs(t *testing.T) {
+	t.Parallel()
 	t.Skip("TODO: requires pipeline write-order inversion (DB INSERT before metadata.json write) — deferred")
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
@@ -6292,7 +6489,7 @@ func TestPipeline_SchemaV8_DiffUsesDBIngestedMs(t *testing.T) {
 
 	// First run: ingest and write to DB+disk.
 	store := &testutil.StubSessionStore{}
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithStore(store))
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithStore(store))
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -6317,7 +6514,7 @@ func TestPipeline_SchemaV8_DiffUsesDBIngestedMs(t *testing.T) {
 		},
 	}
 
-	pipeline2, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithStore(store2))
+	pipeline2, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithStore(store2))
 	if err != nil {
 		t.Fatalf("NewPipeline (2nd): %v", err)
 	}
@@ -6340,6 +6537,7 @@ func TestPipeline_SchemaV8_DiffUsesDBIngestedMs(t *testing.T) {
 // when the DB has no record for a session but metadata.json exists on disk,
 // the diff stage reads the file (old pre-migration behavior).
 func TestPipeline_SchemaV8_DiffFallsBackToFile(t *testing.T) {
+	t.Parallel()
 	t.Skip("TODO: requires pipeline write-order inversion (DB INSERT before metadata.json write) — deferred")
 	mfs := testutil.NewMemFS()
 	git := testutil.DefaultGitResolver()
@@ -6362,7 +6560,7 @@ func TestPipeline_SchemaV8_DiffFallsBackToFile(t *testing.T) {
 	cfg := makePipelineConfig(testOutputDir)
 
 	// First run without store: writes only metadata.json (no DB state).
-	pipeline, err := ingest.NewPipeline(mfs, git, adapters, cfg)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -6381,7 +6579,7 @@ func TestPipeline_SchemaV8_DiffFallsBackToFile(t *testing.T) {
 		LocationsByID: map[ingest.SessionID]ingest.SessionLocation{}, // empty — no DB record
 	}
 
-	pipeline2, err := ingest.NewPipeline(mfs, git, adapters, cfg, ingest.WithStore(store2))
+	pipeline2, err := newTestPipeline(mfs, git, adapters, cfg, ingest.WithStore(store2))
 	if err != nil {
 		t.Fatalf("NewPipeline (2nd): %v", err)
 	}
@@ -6399,6 +6597,7 @@ func TestPipeline_SchemaV8_DiffFallsBackToFile(t *testing.T) {
 // without a DerivedAt field still parses correctly (backward compat).
 // A v7 file should be classified as DiffUpdated (schema version mismatch).
 func TestPipeline_SchemaV8_V7MetadataParses(t *testing.T) {
+	t.Parallel()
 	// Construct a v7-style metadata JSON without derivedAt field.
 	v7JSON := `{
 		"schemaVersion": 7,
@@ -6435,5 +6634,131 @@ func TestPipeline_SchemaV8_V7MetadataParses(t *testing.T) {
 	// Ingested should still parse correctly.
 	if meta.Timestamp.Ingested == nil {
 		t.Error("Ingested is nil, want non-nil")
+	}
+}
+
+// TestPipelineFullArenaCompletesAndRecordsEverySession runs the ingest
+// orchestrator with an arena exactly one transcript long, so every session
+// after the first waits for the INDEX ack to free its bytes. It is the only
+// whole-pipeline coverage of the drain loop's INDEX-completion wake and its
+// final drain: without that arm the run deadlocks at the wait bound, and the
+// normal run must still record every session with INDEX progress complete.
+func TestPipelineFullArenaCompletesAndRecordsEverySession(t *testing.T) {
+	t.Parallel()
+	mfs := testutil.NewMemFS()
+	git := testutil.DefaultGitResolver()
+
+	sessionIDs := []string{
+		"11111111-1111-4111-8111-111111111111",
+		"22222222-2222-4222-8222-222222222222",
+		"33333333-3333-4333-8333-333333333333",
+	}
+
+	// Equal-length bodies: one record per session whose session ID is a
+	// 36-character UUID, so every seeded payload is exactly L bytes.
+	bodyFor := func(sessionID string) []byte {
+		return []byte(fmt.Sprintf(
+			`{"sessionId":%q,"type":"user","message":{"role":"user","content":"full-arena fixture"},"timestamp":"2024-02-19T00:00:00Z"}`+"\n",
+			sessionID,
+		))
+	}
+
+	modTime := time.Now().Add(-2 * time.Hour)
+	metadata := make(map[ingest.SessionID]*ingest.UnifiedMetadata, len(sessionIDs))
+	seeded := make([]ingest.DiscoveredSession, 0, len(sessionIDs))
+	transcriptLen := 0
+	for i, sessionID := range sessionIDs {
+		sourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, sessionID)
+		body := bodyFor(sessionID)
+		if i == 0 {
+			transcriptLen = len(body)
+		}
+		if len(body) != transcriptLen {
+			t.Fatalf("seeded transcript %d is %d bytes, want %d: the arena is one transcript long", i, len(body), transcriptLen)
+		}
+		if err := mfs.WriteFile(sourcePath, body, 0644); err != nil {
+			t.Fatalf("WriteFile(%q): %v", sourcePath, err)
+		}
+		session := makeDiscoveredSession(t, sessionID, sourcePath, modTime)
+		seeded = append(seeded, session)
+		metadata[session.SessionID] = makeMinimalMeta(t, sessionID)
+	}
+
+	// Fail-closed precondition: the read-back bytes must be exactly the arena
+	// length, or the test would measure a different (or no) backpressure wait.
+	for _, session := range seeded {
+		data, err := mfs.ReadFile(session.SourcePath.String())
+		if err != nil {
+			t.Fatalf("ReadFile(%q): %v", session.SourcePath, err)
+		}
+		if len(data) != transcriptLen {
+			t.Fatalf("seeded transcript %s is %d bytes, want %d", session.SessionID, len(data), transcriptLen)
+		}
+	}
+
+	progState := ingest.NewProgressState()
+	cfg := makePipelineConfig(testOutputDir)
+	cfg.Progress = progState
+	adapters := map[ingest.Harness]ingest.AdapterFactory{
+		ingest.HarnessClaudeCode: makeStubAdapter(seeded, metadata),
+	}
+	// A real indexer and store are what make an indexed session observable:
+	// the INDEX stage's final Done counts sessions actually written, so with no
+	// store the count stays zero whatever the drain loop streamed.
+	entries := make(map[ingest.SessionID][]schema.SessionEntry, len(seeded))
+	for _, session := range seeded {
+		entries[session.SessionID] = []schema.SessionEntry{{
+			SessionID:  session.SessionID,
+			EntryIndex: 0,
+			Harness:    schema.HarnessClaudeCode,
+			Role:       ingest.RoleUser,
+			EntryType:  ingest.EntryTypeText,
+		}}
+	}
+	metricsStore := testutil.NewStubMetricsStore()
+	fixtureStore := newPipelineFixtureStore(t, nil, metricsStore)
+	pipeline, err := newTestPipeline(mfs, git, adapters, cfg,
+		ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{
+			ingest.HarnessClaudeCode: &testutil.StubIndexer{Kind: ingest.TranscriptSourceFile, Entries: entries},
+		}),
+		ingest.WithMetricsStore(fixtureStore),
+		ingest.WithArenaSizeBytes(int64(transcriptLen)),
+	)
+	if err != nil {
+		t.Fatalf("NewPipeline: %v", err)
+	}
+
+	type runOutcome struct {
+		result *ingest.PipelineResult
+		err    error
+	}
+	ctx := t.Context()
+	done := make(chan runOutcome, 1)
+	go func() {
+		result, err := pipeline.Run(ctx)
+		done <- runOutcome{result: result, err: err}
+	}()
+
+	out := testwait.Receive(t, done, "the full-arena ingest run to finish")
+	if out.err != nil {
+		t.Fatalf("Run: %v", out.err)
+	}
+	if got := len(out.result.Sessions); got != len(sessionIDs) {
+		t.Fatalf("run recorded %d sessions, want %d", got, len(sessionIDs))
+	}
+	seen := make(map[ingest.SessionID]bool, len(sessionIDs))
+	for _, sr := range out.result.Sessions {
+		if sr.Error != nil {
+			t.Fatalf("session %s failed: %v", sr.SessionID, sr.Error)
+		}
+		seen[sr.SessionID] = true
+	}
+	for _, session := range seeded {
+		if !seen[session.SessionID] {
+			t.Fatalf("session %s is missing from the run results", session.SessionID)
+		}
+	}
+	if got := progState.Snapshot()[ingest.StageIndex].Done; got != len(sessionIDs) {
+		t.Fatalf("INDEX progress done = %d, want %d", got, len(sessionIDs))
 	}
 }

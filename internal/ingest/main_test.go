@@ -2,21 +2,19 @@ package ingest_test
 
 import (
 	"os"
-	"strconv"
 	"testing"
 
-	"github.com/peasant-labs/peasant/internal/ingest"
-	"go.uber.org/goleak"
+	"github.com/peasant-labs/peasant/internal/testkit/gitconfig"
 )
 
+// TestMain checks for leaked goroutines and gives every child git a hermetic
+// configuration. The git resolver inherits the process environment, so a
+// developer's ~/.gitconfig (for example a url.<base>.insteadof rewrite) would
+// otherwise change what `git remote get-url` prints in the resolver tests.
+// Tests that need a bounded staging arena or a deterministic OpenCode
+// environment inject it through the WithArenaSizeBytes and
+// WithOpenCodeEnvironment options; production keeps the environment default at
+// the composition root.
 func TestMain(m *testing.M) {
-	// Use a small staging arena so pipeline tests don't allocate the 2 GiB
-	// production slab per run — the dominant race-test memory cost.
-	os.Setenv(ingest.EnvArenaSizeBytes, strconv.Itoa(64*1024*1024)) // 64 MiB
-	// Candidate discovery must never inherit a developer's explicit OpenCode
-	// database override while tests exercise the production adapter wiring.
-	os.Setenv("OPENCODE_DB", "")
-	os.Setenv("OPENCODE_DISABLE_CHANNEL_DB", "")
-	os.Setenv("OPENCODE_CHANNEL", "latest")
-	goleak.VerifyTestMain(m)
+	os.Exit(gitconfig.RunWithIsolatedGitConfig(gitconfig.WithGoleak(m)))
 }

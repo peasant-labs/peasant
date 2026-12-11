@@ -24,7 +24,9 @@ vi.mock('@/contexts/WebSocketContext', () => ({
   useChannel: () => ({
     data: channelData,
     connected: channelConnected,
-    error: channelError,
+    channelFault: channelError ? { message: channelError } : null,
+    connectionFault: null,
+    refresh: () => undefined,
   }),
 }));
 
@@ -53,6 +55,9 @@ describe('AnalyticsPageClient', () => {
     expect(overviewProps).toHaveBeenCalledTimes(1);
     const props = overviewProps.mock.calls[0][0] as OverviewProps;
     expect(props.sections).toBeUndefined();
+    // The page frame carries the one page title; the overview draws none.
+    expect(screen.getByRole('heading', { level: 1, name: 'analytics' })).toBeInTheDocument();
+    expect(props.title).toBeUndefined();
     expect(props.payload.sessions).toHaveLength(qualitySessions.length);
     expect(props.payload.sessions).toEqual(
       expect.arrayContaining([
@@ -68,6 +73,16 @@ describe('AnalyticsPageClient', () => {
         }),
       ]),
     );
+  });
+
+  it('shows the nothing-recorded state instead of empty charts when no session is recorded', () => {
+    channelData = { sessions: [] };
+
+    render(<AnalyticsPageClient />);
+
+    expect(screen.getByRole('heading', { level: 1, name: 'analytics' })).toBeInTheDocument();
+    expect(screen.getByText('no ai work recorded yet')).toBeInTheDocument();
+    expect(screen.queryByTestId('project-overview')).not.toBeInTheDocument();
   });
 
   it('shows the shared loading skeleton before the quality feed arrives', () => {
@@ -93,14 +108,17 @@ describe('AnalyticsPageClient', () => {
     expect(overviewProps).not.toHaveBeenCalled();
   });
 
-  it('renders the disconnected state on a quality-channel error even while nominally connected', () => {
+  it('renders the channel fault with a retry while the socket is connected', () => {
     channelData = undefined;
     channelConnected = true;
     channelError = 'Lost the connection to the Peasant app on this computer.';
 
     render(<AnalyticsPageClient />);
 
-    expect(screen.getByText('waiting for the peasant app')).toBeInTheDocument();
+    // A channel topic error is local; it is not the offline state.
+    expect(screen.getByText('Lost the connection to the Peasant app on this computer.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'try again' })).toBeInTheDocument();
+    expect(screen.queryByText('waiting for the peasant app')).not.toBeInTheDocument();
     expect(overviewProps).not.toHaveBeenCalled();
   });
 

@@ -20,7 +20,7 @@ import (
 //
 // It is exported so both the internal (package api) and external (package
 // api_test) test files can share the one definition.
-func MarkStoredSessionsIndexed(t *testing.T, db *store.Store) {
+func MarkStoredSessionsIndexed(t testing.TB, db *store.Store) {
 	t.Helper()
 	rows, err := db.AllSessions(t.Context())
 	if err != nil {
@@ -33,7 +33,7 @@ func MarkStoredSessionsIndexed(t *testing.T, db *store.Store) {
 		if err := db.UpdateIndexState(
 			t.Context(),
 			ingest.SessionID(rows[i].SessionID),
-			ingest.CurrentIndexVersion,
+			ingest.HarvesterVersionRegistry[ingest.Harness(rows[i].ModelHarness)].IndexerVersion,
 			indexedAtMs,
 		); err != nil {
 			t.Fatalf("mark stored sessions indexed: %s: %v", rows[i].SessionID, err)

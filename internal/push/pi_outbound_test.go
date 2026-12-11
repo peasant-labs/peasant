@@ -5,7 +5,6 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -15,7 +14,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
-	"gopkg.in/yaml.v3"
 )
 
 //go:embed testdata/pi_redaction_outbound.yaml
@@ -44,19 +42,19 @@ type piOutboundFixture struct {
 		Namespace string `yaml:"namespace"`
 		Want      string `yaml:"want"`
 	} `yaml:"namespaces"`
+	StoredThinkingLevel []struct {
+		Name      string `yaml:"name"`
+		Overlay   string `yaml:"overlay"`
+		WantLevel string `yaml:"wantLevel"`
+		WantRaw   string `yaml:"wantRaw"`
+	} `yaml:"storedThinkingLevel"`
 }
 
 func loadPiOutboundFixtures(t *testing.T) piOutboundFixture {
 	t.Helper()
 	var f piOutboundFixture
-	d := yaml.NewDecoder(bytes.NewReader(piOutboundYAML))
-	d.KnownFields(true)
-	if err := d.Decode(&f); err != nil {
+	if err := testutil.DecodeFixtureYAML(piOutboundYAML, &f); err != nil {
 		t.Fatal(err)
-	}
-	var trailing any
-	if err := d.Decode(&trailing); err != io.EOF {
-		t.Fatalf("trailing YAML: %v", err)
 	}
 	m, err := testutil.DecodeRequiredNamesManifest(piOutboundManifest, "Pi outbound")
 	if err != nil {
@@ -72,6 +70,9 @@ func loadPiOutboundFixtures(t *testing.T) piOutboundFixture {
 	for _, c := range f.Namespaces {
 		names = append(names, c.Name)
 	}
+	for _, c := range f.StoredThinkingLevel {
+		names = append(names, c.Name)
+	}
 	if err := testutil.ValidateRequiredNames(m, names, "Pi outbound"); err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +80,7 @@ func loadPiOutboundFixtures(t *testing.T) piOutboundFixture {
 }
 
 func TestPiOutboundNamespaceRedaction(t *testing.T) {
+	t.Parallel()
 	for _, c := range loadPiOutboundFixtures(t).Namespaces {
 		t.Run(c.Name, func(t *testing.T) {
 			entries, err := piOutboundEntries(`{"safe":true}`)
@@ -106,7 +108,55 @@ func TestPiOutboundNamespaceRedaction(t *testing.T) {
 	}
 }
 
+func TestPiOutboundStoredThinkingLevelReencode(t *testing.T) {
+	t.Parallel()
+	for _, c := range loadPiOutboundFixtures(t).StoredThinkingLevel {
+		t.Run(c.Name, func(t *testing.T) {
+			entries, err := piOutboundEntries(`{"safe":true}`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entries[0].Extra = piOutboundExtraWithOverlay(t, entries[0].Extra, c.Overlay)
+			entries, err = push.RedactEntries(piRewriteRedactor{}, entries)
+			if err != nil {
+				t.Fatalf("stored malformed thinking-level evidence must re-encode, not refuse publication: %v", err)
+			}
+			extra, pi, err := ingest.DecodePiExtra(entries[0].Extra)
+			if err != nil || !pi {
+				t.Fatalf("decode re-encoded evidence: error=%v pi=%t", err, pi)
+			}
+			if string(extra.ThinkingLevel) != c.WantLevel || string(extra.ThinkingLevelRaw) != c.WantRaw {
+				t.Fatalf("re-encoded level=%q raw=%q, want level=%q raw=%q", extra.ThinkingLevel, extra.ThinkingLevelRaw, c.WantLevel, c.WantRaw)
+			}
+		})
+	}
+}
+
+// piOutboundExtraWithOverlay merges the fixture's overlay JSON onto an encoded
+// typed Pi row, modeling stored evidence corrupted after indexing.
+func piOutboundExtraWithOverlay(t *testing.T, extra *string, overlay string) *string {
+	t.Helper()
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(*extra), &fields); err != nil {
+		t.Fatal(err)
+	}
+	var corrupt map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(overlay), &corrupt); err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range corrupt {
+		fields[key] = value
+	}
+	merged, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := string(merged)
+	return &result
+}
+
 func TestPiOutboundMetadataRedaction(t *testing.T) {
+	t.Parallel()
 	for _, c := range loadPiOutboundFixtures(t).Cases {
 		t.Run(c.Name, func(t *testing.T) {
 			entries, err := piOutboundEntries(c.Data + strings.Repeat(" ", c.Padding))
@@ -141,6 +191,7 @@ func TestPiOutboundMetadataRedaction(t *testing.T) {
 }
 
 func TestPiPipelineCapabilityAndMultipartPreservation(t *testing.T) {
+	t.Parallel()
 	for _, c := range loadPiOutboundFixtures(t).Capabilities {
 		t.Run(c.Name, func(t *testing.T) {
 			fs := testutil.NewMemFS()
@@ -207,7 +258,7 @@ func piOutboundEntries(data string) ([]schema.SessionEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	extra, err := ingest.EncodePiExtra(ingest.PiExtra{Kind: ingest.PiExtraUsage, Harness: schema.HarnessPi, SourceRef: u.SourceEntryRef, Usage: &u, ModelID: "fixture-model"})
+	extra, err := ingest.EncodePiExtra(ingest.PiExtra{Kind: ingest.PiExtraUsage, Harness: schema.HarnessPi, SourceRef: string(u.SourceEntryRef), Usage: &u, ModelID: "fixture-model"})
 	if err != nil {
 		return nil, err
 	}
@@ -215,13 +266,13 @@ func piOutboundEntries(data string) ([]schema.SessionEntry, error) {
 	entry := schema.SessionEntry{SessionID: sid, Harness: schema.HarnessPi, EntryIndex: 0, Role: schema.RoleAssistant, EntryType: schema.EntryTypeText, ContentPreview: &text, Extra: extra}
 	namespace := "extension"
 	toolID, toolName, toolInput, parent := ingest.PiPublicRef(string(sid), "tool", "tool"), "search", "{}", 0
-	toolExtra, err := ingest.EncodePiExtra(ingest.PiExtra{Kind: ingest.PiExtraState, Harness: schema.HarnessPi, SourceRef: u.SourceEntryRef, Namespace: &namespace})
+	toolExtra, err := ingest.EncodePiExtra(ingest.PiExtra{Kind: ingest.PiExtraState, Harness: schema.HarnessPi, SourceRef: string(u.SourceEntryRef), Namespace: &namespace})
 	if err != nil {
 		return nil, err
 	}
 	toolEntry := schema.SessionEntry{SessionID: sid, Harness: schema.HarnessPi, EntryIndex: 1, Role: schema.RoleAssistant, EntryType: schema.EntryTypeToolUse, Depth: 1, ParentIndex: &parent, ToolCallID: &toolID, ToolNamesCSV: &toolName, ToolInput: &toolInput, Extra: toolExtra}
 	ref := ingest.PiPublicRef(string(sid), "entry", "custom")
-	carrier, err := ingest.NewPiCarrier(sid, 2, ingest.PiExtra{Kind: ingest.PiExtraCarrier, Harness: schema.HarnessPi, SourceRef: ref, Metadata: []schema.NativeMetadataRecord{{ID: ingest.PiPublicRef(string(sid), "metadata", "custom"), Kind: schema.NativeMetadataPiCustomData, Source: schema.NativeSourceRef{EntryRef: ref, SourceType: schema.NativeSourcePiCustom}, CustomType: "extension", Data: json.RawMessage(data)}}})
+	carrier, err := ingest.NewPiCarrier(sid, 2, ingest.PiExtra{Kind: ingest.PiExtraCarrier, Harness: schema.HarnessPi, SourceRef: ref, Metadata: []schema.NativeMetadataRecord{{ID: ingest.PiPublicRef(string(sid), "metadata", "custom"), Kind: schema.NativeMetadataPiCustomData, Source: schema.NativeSourceRef{EntryRef: schema.SourceEntryRef(ref), SourceType: schema.NativeSourcePiCustom}, CustomType: "extension", Data: json.RawMessage(data)}}})
 	return []schema.SessionEntry{entry, toolEntry, carrier}, err
 }
 
