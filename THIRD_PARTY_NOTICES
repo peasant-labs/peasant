@@ -4948,7 +4948,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-Package: @next/env@15.5.19
+Package: @next/env@15.5.29
 License: MIT  (Next.js Team)
 No license file is distributed with this package; the license above
 is the identifier declared in its package.json.
@@ -12875,7 +12875,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Package: next@15.5.19
+Package: next@15.5.29
 File:    license.md
 ================================================================================
 The MIT License (MIT)
@@ -14246,7 +14246,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-Package: source-map-js@1.2.1
+Package: source-map-js@1.3.0
 File:    LICENSE
 ================================================================================
 
