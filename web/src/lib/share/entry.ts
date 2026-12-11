@@ -6,3 +6,6 @@
  * people here.
  */
 export const SHARE_CHOOSE_ROUTE = '/share?step=select';
+
+/** The home header's label for that action, shared with its tests. */
+export const SHARE_CHOOSE_LABEL = 'publish sessions';

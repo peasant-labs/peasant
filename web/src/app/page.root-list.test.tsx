@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import HomePage from './page';
-import { SHARE_CHOOSE_ROUTE } from '@/lib/share/entry';
+import { SHARE_CHOOSE_LABEL, SHARE_CHOOSE_ROUTE } from '@/lib/share/entry';
 vi.mock('@/contexts/PublishContext', () => ({ usePublishState: () => ({ settled: stableSettled }) }));
 const stableSettled = new Map();
 import type { DecodedProjectSummariesPayload } from '@/lib/api/map';
@@ -585,9 +585,10 @@ describe('root page list reads', () => {
   it('starts publishing several sessions from the header, outside the sidebar', async () => {
     serve(SPECS);
     render(<HomePage />);
-    await screen.findByRole('region', { name: 'sessions' });
-    const header = screen.getByRole('heading', { level: 1, name: 'sessions' }).closest('header')!;
-    expect(within(header).getByRole('link', { name: 'publish sessions' })).toHaveAttribute('href', SHARE_CHOOSE_ROUTE);
+    const link = await screen.findByRole('link', { name: SHARE_CHOOSE_LABEL });
+    expect(link).toHaveAttribute('href', SHARE_CHOOSE_ROUTE);
+    // It sits in the page header beside the page title, not in the sidebar.
+    expect(link.closest('header')?.querySelector('h1')).not.toBeNull();
   });
 
   it('renders the stored sync row title instead of the session id', async () => {
