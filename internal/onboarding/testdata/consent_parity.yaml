@@ -50,6 +50,8 @@ cases:
       - "publish automatically: not now"
       - "publication privacy: standard redaction; local imports remain original unless you run `peasant redact`"
       - "later publish license: none; all rights remain and reuse requires permission"
+      - "a later push will publish without a license when it first publishes a session, unless an auto-publish rule shares it with collectives"
+      - "privacy notice with the publishing terms: https://village.peasantlabs.org/privacy"
     effects:
       - save the visible choices to peasant configuration
       - import the selected transcripts into the local peasant store
@@ -69,6 +71,8 @@ cases:
       - "publish automatically: not now"
       - "publication privacy: standard redaction; local imports remain original unless you run `peasant redact`"
       - "later publish license: none; all rights remain and reuse requires permission"
+      - "a later push will publish without a license when it first publishes a session, unless an auto-publish rule shares it with collectives"
+      - "privacy notice with the publishing terms: https://village.peasantlabs.org/privacy"
       - "default visibility after a later publish: private"
       - "claude code source retention: 30 days"
     effects:
@@ -87,6 +91,8 @@ cases:
       - "publish automatically: not now"
       - "publication privacy: standard redaction; local imports remain original unless you run `peasant redact`"
       - "later publish license: none; all rights remain and reuse requires permission"
+      - "a later push will publish without a license when it first publishes a session, unless an auto-publish rule shares it with collectives"
+      - "privacy notice with the publishing terms: https://village.peasantlabs.org/privacy"
     effects:
       - save the visible choices to peasant configuration
       - import the selected transcripts into the local peasant store
@@ -103,6 +109,8 @@ cases:
       - "publish automatically: yes; you choose which folders go to which collectives in settings later"
       - "publication privacy: standard redaction; local imports remain original unless you run `peasant redact`"
       - "later publish license: none; all rights remain and reuse requires permission"
+      - "a later push will publish without a license when it first publishes a session, unless an auto-publish rule shares it with collectives"
+      - "privacy notice with the publishing terms: https://village.peasantlabs.org/privacy"
     effects:
       - save the visible choices to peasant configuration
       - import the selected transcripts into the local peasant store
@@ -120,6 +128,8 @@ cases:
       - "publish automatically: not now"
       - "publication privacy: standard redaction; local imports remain original unless you run `peasant redact`"
       - "later publish license: none; all rights remain and reuse requires permission"
+      - "a later push will publish without a license when it first publishes a session, unless an auto-publish rule shares it with collectives"
+      - "privacy notice with the publishing terms: https://village.peasantlabs.org/privacy"
     effects:
       - save the visible choices to peasant configuration
       - import the selected transcripts into the local peasant store
@@ -135,6 +145,8 @@ cases:
       - "publish automatically: not now"
       - "publication privacy: standard redaction; local imports remain original unless you run `peasant redact`"
       - "later publish license: none; all rights remain and reuse requires permission"
+      - "a later push will publish without a license when it first publishes a session, unless an auto-publish rule shares it with collectives"
+      - "privacy notice with the publishing terms: https://village.peasantlabs.org/privacy"
     effects:
       - save the visible choices to peasant configuration
       - import the selected transcripts into the local peasant store
@@ -156,6 +168,8 @@ cases:
       - "publish automatically: not now"
       - "publication privacy: standard redaction; local imports remain original unless you run `peasant redact`"
       - "later publish license: none; all rights remain and reuse requires permission"
+      - "a later push will publish without a license when it first publishes a session, unless an auto-publish rule shares it with collectives"
+      - "privacy notice with the publishing terms: https://village.peasantlabs.org/privacy"
     effects:
       - save the visible choices to peasant configuration
       - import the selected transcripts into the local peasant store
@@ -176,6 +190,8 @@ cases:
       - "publish automatically: not now"
       - "publication privacy: standard redaction; local imports remain original unless you run `peasant redact`"
       - "later publish license: none; all rights remain and reuse requires permission"
+      - "a later push will publish without a license when it first publishes a session, unless an auto-publish rule shares it with collectives"
+      - "privacy notice with the publishing terms: https://village.peasantlabs.org/privacy"
       - "claude code source retention: never expire"
     effects:
       - save the visible choices to peasant configuration
@@ -197,6 +213,8 @@ cases:
       - "publish automatically: not now"
       - "publication privacy: standard redaction; local imports remain original unless you run `peasant redact`"
       - "later publish license: none; all rights remain and reuse requires permission"
+      - "a later push will publish without a license when it first publishes a session, unless an auto-publish rule shares it with collectives"
+      - "privacy notice with the publishing terms: https://village.peasantlabs.org/privacy"
       - "claude code source retention: 9998 days"
     effects:
       - save the visible choices to peasant configuration

@@ -1,0 +1,13 @@
+# License decisions the interactive public-consent prompt must restate, each
+# with the privacy-notice line, before "Continue?". The wording itself is
+# pinned in internal/push/testdata/license_consent.yaml; this corpus proves the
+# prompt prints it. Guarded by a required-NAME manifest, not a count. "" is no
+# license.
+cases:
+  - name: default-cc-by
+    license: "CC-BY-4.0"
+  - name: default-none
+    license: ""
+  - name: flag-cc0
+    license: "CC0-1.0"
+    explicit: true

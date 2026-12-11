@@ -11,6 +11,8 @@ consent:
       - 'selection: all discovered sessions'
       - 'publication privacy: standard redaction; local imports remain original unless you run `peasant redact`'
       - 'later publish license: none; all rights remain and reuse requires permission'
+      - 'a later push will publish without a license when it first publishes a session, unless an auto-publish rule shares it with collectives'
+      - 'privacy notice with the publishing terms: https://village.peasantlabs.org/privacy'
       - save the visible choices to peasant configuration
       - import the selected transcripts into the local peasant store
       - publish nothing; sharing requires a later explicit push
@@ -31,6 +33,8 @@ consent:
       - 'auto-ingest future branches in fully-selected projects: on'
       - 'publication privacy: standard redaction; local imports remain original unless you run `peasant redact`'
       - 'later publish license: CC-BY-SA-4.0'
+      - 'a later push will publish under CC BY-SA 4.0 when it first publishes a session, unless an auto-publish rule shares it with collectives'
+      - 'privacy notice with the publishing terms: https://village.peasantlabs.org/privacy'
       - 'default visibility after a later publish: group'
       - 'claude code source retention: 90 days'
       - save the visible choices to peasant configuration
@@ -49,6 +53,8 @@ consent:
       - 'auto-ingest future branches in fully-selected projects: off'
       - 'publication privacy: standard redaction; local imports remain original unless you run `peasant redact`'
       - 'later publish license: CC-BY-4.0'
+      - 'a later push will publish under CC BY 4.0 when it first publishes a session, unless an auto-publish rule shares it with collectives'
+      - 'privacy notice with the publishing terms: https://village.peasantlabs.org/privacy'
       - save the visible choices to peasant configuration
       - import the selected transcripts into the local peasant store
       - publish nothing; sharing requires a later explicit push

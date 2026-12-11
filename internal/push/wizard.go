@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/peasant-labs/peasant/internal/config"
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/tui/keymap"
 	"github.com/peasant-labs/peasant/internal/tui/kit"
@@ -175,6 +176,11 @@ type PushWizardModel struct {
 	page     wizardPage
 	sessions []PushWizardSession
 
+	// license is the run's license decision, resolved by the caller with
+	// NewLicenseChoice. The notice page restates it, so the consent copy names
+	// the grant the pipeline will actually make.
+	license LicenseChoice
+
 	// tree is held by pointer because the split drives the SAME forest; both
 	// must never work on diverging copies.
 	tree   *kit.Tree
@@ -200,12 +206,13 @@ type PushWizardModel struct {
 // turns is the preview read: it returns the transcript of one session as the
 // push will publish it. The selection page draws it beside the tree, loaded
 // asynchronously per highlighted row.
-func NewPushWizard(th theme.Theme, sessions []PushWizardSession, turns PublishedTurnsFunc) PushWizardModel {
+func NewPushWizard(th theme.Theme, sessions []PushWizardSession, turns PublishedTurnsFunc, license LicenseChoice) PushWizardModel {
 	tree, leaves := newSelectionTree(th, sessions)
 	m := PushWizardModel{
 		th:       th,
 		page:     pageInitialConfirm,
 		sessions: sessions,
+		license:  license,
 		tree:     tree,
 		leaves:   leaves,
 		confirm:  kit.NewConfirm(th, startPrompt(publishableSessionCount(sessions))),
@@ -904,6 +911,11 @@ func (m PushWizardModel) noticePanel(width int) kit.Panel {
 	panel.Wrapped(styles.Warning, "source code is published with matched tokens replaced, so a published transcript can differ from what you see locally. read what you share.")
 	panel.Blank()
 	panel.Wrapped(styles.Base, "if a session holds something you do not want published, deselect it: press esc to go back, then space to toggle it off.")
+	panel.Blank()
+	// The license this push applies, and the notice that states what that
+	// grant is, at the last screen before the confirm.
+	panel.Wrapped(styles.Base, m.license.ConsentLine())
+	panel.Wrapped(styles.Base, "read the privacy notice: "+defaults.CommonsNoticeURL())
 	return panel
 }
 

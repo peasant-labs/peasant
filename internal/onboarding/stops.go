@@ -2,6 +2,7 @@ package onboarding
 
 import (
 	"github.com/peasant-labs/peasant/internal/config"
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
 )
@@ -151,6 +152,7 @@ func fullStops() []Stop {
 				Hints: []string{
 					"no license is the default unless your loaded config already chose one.",
 					"no license keeps all rights; anyone who wants to reuse the transcript must ask.",
+					"a later push names this license when it asks for consent; the privacy notice states the terms: " + defaults.CommonsNoticeURL(),
 				},
 			},
 			Section: &Section{},
