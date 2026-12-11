@@ -52,6 +52,7 @@ requiredNames:
   - children-per-page-outside-set
   - children-per-page-empty
   - children-per-page-repeated
+  - children-page-past-largest-exact-integer
   - children-per-page-malformed
   - sessions-accepted-page-gathers-once
   - search-accepted-page-gathers-once
@@ -237,6 +238,12 @@ cases:
     status: 400
     code: page_query_invalid
     fragment: perPage is repeated
+    gathers: 0
+  - name: children-page-past-largest-exact-integer
+    path: /api/v1/sessions/agent-c9/children?page=9007199254740992
+    status: 400
+    code: page_query_invalid
+    fragment: past the largest page this read can address (2^53 - 1)
     gathers: 0
   - name: children-per-page-malformed
     path: /api/v1/sessions/agent-c9/children?perPage=many
