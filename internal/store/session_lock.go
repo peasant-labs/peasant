@@ -113,8 +113,10 @@ func (l *fileSessionLocker) lock(ctx context.Context, id schema.SessionID, mode 
 //     os.Root issues it, can fail with ENOENT for the opener that lost the
 //     creation instead of opening the file the winner made.
 //
-// Three attempts cover both in sequence. The bound only stops a namespace that
-// keeps disappearing from looping forever.
+// Three attempts cover both in sequence, and three is the most seen with 32
+// first-use openers of one session. The bound of eight is deliberate headroom
+// over that; it only stops an open that keeps reporting not-exist from looping
+// forever.
 const sessionLockOpenAttempts = 8
 
 // sessionLockOpenSeam is the nil production hook a test sets to stand in for

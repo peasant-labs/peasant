@@ -158,8 +158,8 @@ func TestSessionLockConcurrentFirstUse(t *testing.T) {
 // creation race produces, so the retry is proven on every platform and not
 // only where the operating system reports the race. The worst case seen is one
 // failure for the missing namespace followed by one for the lost creation; the
-// lock must still be taken. A namespace that never appears is refused after
-// the bounded attempts instead of looping.
+// lock must still be taken. An open that keeps reporting not-exist is refused
+// after the bounded attempts instead of looping.
 func TestSessionLockRetriesLostCreationRace(t *testing.T) {
 	t.Cleanup(func() { sessionLockOpenSeam = nil })
 	id, err := schema.NewSessionID("66666666-6666-4666-8666-666666666666")
@@ -192,7 +192,7 @@ func TestSessionLockRetriesLostCreationRace(t *testing.T) {
 		return lost
 	}
 	if _, err := locker.LockExclusive(t.Context(), id); err == nil || !strings.Contains(err.Error(), "open exclusive session lock") {
-		t.Fatalf("a namespace that never appears was not refused as an open failure: %v", err)
+		t.Fatalf("an open that keeps reporting not-exist was not refused as an open failure: %v", err)
 	}
 	if attempts != sessionLockOpenAttempts {
 		t.Fatalf("open attempts = %d, want the bound %d", attempts, sessionLockOpenAttempts)
