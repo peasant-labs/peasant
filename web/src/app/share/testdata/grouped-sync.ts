@@ -147,6 +147,8 @@ export interface GroupedSyncPageOptions {
   /** The next page's sessions, so the chooser's pager drain can be exercised. */
   nextSessions?: GroupedSyncSessionSpec[];
   nextContexts?: GroupedSyncContextSpec[];
+  /** The store revision the page was cut under. Defaults to '0'. */
+  revision?: string;
 }
 
 export function buildGroupedSyncResponse(
@@ -162,7 +164,7 @@ export function buildGroupedSyncResponse(
     page: options.page ?? 1,
     perPage: options.perPage ?? 25,
     total: options.total ?? items.length + nextItems.length,
-    revision: '0',
+    revision: options.revision ?? '0',
     ordinarySessionTotal: sessions.length + (options.nextSessions?.length ?? 0),
     helperThreadTotal: [...sessions, ...(options.nextSessions ?? [])].reduce((total, session) => total + (session.helperGroups?.reduce((count, group) => count + group.helperThreadCount, 0) ?? 0), 0),
   };

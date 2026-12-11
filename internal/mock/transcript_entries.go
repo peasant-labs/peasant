@@ -1,91 +1,11 @@
 package mock
 
 import (
-	"context"
 	"fmt"
 
-	"github.com/peasant-labs/peasant/internal/api"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/schema"
 )
-
-// The mock store serves the stored entries of its sessions, so the transcript
-// segment reads open a mock session the way they open a stored one. The server
-// cuts, folds and serves those entries with the same segment producer it runs
-// against the analytics store; the mock only supplies the entries.
-var _ api.SegmentReader = (*Provider)(nil)
-
-// Revision is the one store revision the mock serves. The mock has no writes,
-// so every segment directory and segment is cut under the same revision the
-// mock detail read reports.
-func (p *Provider) Revision(context.Context) (string, error) {
-	return mockReadRevision, nil
-}
-
-// LoadAvailableSessionEntries returns every stored entry of one mock session,
-// whole: the mock holds full content, so the available read is the full read.
-// An identifier the mock does not hold has no stored entries, exactly as the
-// analytics store answers for a session it never indexed.
-func (p *Provider) LoadAvailableSessionEntries(_ context.Context, id ingest.SessionID) ([]schema.SessionEntry, error) {
-	session := p.storedSession(id)
-	if session == nil {
-		return nil, nil
-	}
-	return storedEntries(session)
-}
-
-// ReadSessionEntries pages one mock session's stored entries the way the
-// analytics store pages them: entries at or after FromIndex in entry order, at
-// most Limit of them, stopping before an entry that would carry the page past
-// SoftMaxBytes once it holds at least one entry. A zero Limit reads the
-// store's default page of 100 entries; a zero SoftMaxBytes sets no byte bound,
-// because the mock holds a handful of short turns.
-func (p *Provider) ReadSessionEntries(_ context.Context, id ingest.SessionID, opts ingest.SessionEntryReadOptions) (ingest.SessionEntryReadPage, error) {
-	page := ingest.SessionEntryReadPage{FromIndex: opts.FromIndex}
-	if _, err := ingest.NewSessionEntryReadMode(string(opts.Mode)); err != nil {
-		return page, fmt.Errorf("mock store entry page for session %s: %w; no entries were read; request one of the read modes ingest.SessionEntryReadMode names", id, err)
-	}
-	if opts.FromIndex < 0 || opts.Limit < 0 || opts.SoftMaxBytes < 0 {
-		return page, fmt.Errorf("mock store entry page for session %s: from index %d, limit %d or byte budget %d is negative; no entries were read; send non-negative read options", id, opts.FromIndex, opts.Limit, opts.SoftMaxBytes)
-	}
-	session := p.storedSession(id)
-	if session == nil {
-		return page, nil
-	}
-	entries, err := storedEntries(session)
-	if err != nil {
-		return page, err
-	}
-	limit := opts.Limit
-	if limit == 0 {
-		limit = 100
-	}
-	for _, entry := range entries {
-		if entry.EntryIndex < opts.FromIndex {
-			continue
-		}
-		size := storedEntryBytes(entry)
-		full := len(page.Entries) >= limit
-		overBudget := opts.SoftMaxBytes > 0 && page.BytesRead+size > opts.SoftMaxBytes
-		if full || (overBudget && len(page.Entries) > 0) {
-			next := entry.EntryIndex
-			page.NextIndex = &next
-			break
-		}
-		page.Entries = append(page.Entries, entry)
-		page.BytesRead += size
-	}
-	return page, nil
-}
-
-func (p *Provider) storedSession(id ingest.SessionID) *ingest.Session {
-	for i := range p.sessions {
-		if p.sessions[i].ID == id {
-			return &p.sessions[i]
-		}
-	}
-	return nil
-}
 
 // storedEntries lays one mock session out as the entries a harvest stores for
 // it: each turn is one top-level entry, followed by one tool_use child entry per
@@ -177,14 +97,4 @@ func storedTimestamp(turn ingest.Turn) *int64 {
 	}
 	ms := turn.Timestamp.UnixMilli()
 	return &ms
-}
-
-func storedEntryBytes(entry schema.SessionEntry) int64 {
-	var size int64
-	for _, field := range []*string{entry.ContentPreview, entry.ToolInput, entry.ToolOutput} {
-		if field != nil {
-			size += int64(len(*field))
-		}
-	}
-	return size
 }

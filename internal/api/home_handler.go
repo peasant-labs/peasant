@@ -453,14 +453,14 @@ func (h *homeHandler) handleSessions(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
 	query, err := schema.ParseLocalSyncSessionsQuery(req.URL.Query())
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, err.Error(), "sync_page_query_invalid")
+		writeAPIError(w, http.StatusBadRequest, err.Error(), syncQueryInvalidCode)
 		return
 	}
 	for name := range req.URL.Query() {
 		switch name {
 		case "view", "maxItems", "page", "pageToken", "parentSessionId", "projectHash", "publication":
 		default:
-			writeAPIError(w, http.StatusBadRequest, "api.syncHomePageReader: unknown query field "+name+"; no page returned; use the published sync view query fields", "sync_page_query_invalid")
+			writeAPIError(w, http.StatusBadRequest, "api.syncHomePageReader: unknown query field "+name+"; no page returned; use the published sync view query fields", syncQueryInvalidCode)
 			return
 		}
 	}

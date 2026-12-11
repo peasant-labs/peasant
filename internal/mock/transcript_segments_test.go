@@ -64,15 +64,28 @@ func loadTranscriptSegmentsFixture(t *testing.T) transcriptSegmentsFixture {
 
 // startMockSessionsServer starts the production server the way `peasant web
 // start --mock-data-store=...` does: a progressive provider over the mock store
-// and an empty analytics store, both handed to the server.
+// and an empty analytics store, both handed to the server, and the transcript
+// wiring the command runs (ServeTranscripts), which serves the mock transcript
+// store when the sessions section is mocked.
 func startMockSessionsServer(t *testing.T, mocked []defaults.MockSection) string {
 	t.Helper()
 	db := storetest.Open(t)
 	cfg := config.BaseConfig()
 	cfg.Sources.Mock = config.MockConfig{Enabled: true, Web: mocked}
-	provider := api.NewProgressiveProvider(cfg, defaults.MockComponents.Web, NewProvider(), api.NewStoreDataProvider(db, sessionvisibility.Browsing()))
+	mock := NewProvider()
+	provider := api.NewProgressiveProvider(cfg, defaults.MockComponents.Web, mock, api.NewStoreDataProvider(db, sessionvisibility.Browsing()))
+	serverCfg := api.ServerConfig{Port: 0, Provider: provider, Store: db, Config: cfg}
+	closeTranscripts, err := ServeTranscripts(context.Background(), &serverCfg, mock, t.TempDir())
+	if err != nil {
+		t.Fatalf("serve the mock transcripts: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := closeTranscripts(); err != nil {
+			t.Errorf("close the mock transcript store: %v", err)
+		}
+	})
 	ctx, cancel := context.WithCancel(context.Background())
-	srv := api.NewServer(api.ServerConfig{Port: 0, Provider: provider, Store: db, Config: cfg})
+	srv := api.NewServer(serverCfg)
 	if err := srv.Listen(ctx); err != nil {
 		cancel()
 		t.Fatalf("listen: %v", err)
@@ -191,8 +204,8 @@ func assertServesMockTurns(t *testing.T, c transcriptSegmentsCase, session *inge
 	}
 }
 
-// TestMockStoreEntriesFoldIntoTheMockTurns checks the mock store's stored
-// entries against the production fold: every fixture session folds back into
+// TestMockStoreEntriesFoldIntoTheMockTurns checks the stored entries the mock
+// transcript store is written from against the production fold: every fixture session folds back into
 // its own mock turns, tool calls included, with its conversation turn count.
 func TestMockStoreEntriesFoldIntoTheMockTurns(t *testing.T) {
 	fixture := loadTranscriptSegmentsFixture(t)
@@ -203,9 +216,9 @@ func TestMockStoreEntriesFoldIntoTheMockTurns(t *testing.T) {
 			if err != nil {
 				t.Fatalf("fixture session %s is not a mock session: %v", c.SessionID, err)
 			}
-			entries, err := provider.LoadAvailableSessionEntries(context.Background(), ingest.SessionID(c.SessionID))
+			entries, err := storedEntries(session)
 			if err != nil {
-				t.Fatalf("load the mock store entries of %s: %v", c.SessionID, err)
+				t.Fatalf("lay out the stored entries of %s: %v", c.SessionID, err)
 			}
 			folded := ingest.EntriesToTurns(entries)
 			if got := ingest.ConversationTurnCount(folded); got != c.ConversationTurns {
@@ -285,7 +298,80 @@ func TestMockSessionsServeTranscriptSegments(t *testing.T) {
 				t.Errorf("segment conversation turn counts sum to %d, want %d", before, c.ConversationTurns)
 			}
 			assertServesMockTurns(t, c, session, servedFromSegments(served))
+			assertServesPositionedMockTurns(t, base, c, session)
 		})
+	}
+}
+
+// positionedSegment is the part of a v=2 positioned segment a reader shows:
+// each row's turn.
+type positionedSegment struct {
+	Rows []struct {
+		Turn schema.TranscriptTurn `json:"turn"`
+	} `json:"rows"`
+}
+
+// assertServesPositionedMockTurns reads the session the way the session page
+// does, with the v=2 positioned directory, its segments, the first-page outline
+// and the default window, and checks the positioned segments serve the mock
+// session's turns in order.
+func assertServesPositionedMockTurns(t *testing.T, base string, c transcriptSegmentsCase, session *ingest.Session) {
+	t.Helper()
+	const positioned = "?v=2&partition=main"
+	directoryPath, err := route.LocalGetSessionTranscriptSegmentsPath(c.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var directory schema.PositionedDirectory
+	getMockJSON(t, base+directoryPath+positioned, &directory)
+	if directory.Context.TotalConversationTurns == nil || *directory.Context.TotalConversationTurns != c.ConversationTurns {
+		t.Errorf("positioned totalConversationTurns = %v, want %d", directory.Context.TotalConversationTurns, c.ConversationTurns)
+	}
+	var served []schema.TranscriptTurn
+	for _, ref := range directory.Segments {
+		segmentPath, err := route.LocalGetSessionTranscriptSegmentPath(c.SessionID, ref.Index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var segment positionedSegment
+		getMockJSON(t, base+segmentPath+positioned, &segment)
+		for _, row := range segment.Rows {
+			served = append(served, row.Turn)
+		}
+	}
+	assertServesMockTurns(t, c, session, servedFromSegments(served))
+
+	outlinePath, err := route.LocalGetSessionTranscriptOutlinePath(c.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var outline schema.TranscriptPageOutline
+	getMockJSON(t, base+outlinePath, &outline)
+	if len(outline.Rows) == 0 {
+		t.Errorf("the transcript outline of %s holds no rows", c.SessionID)
+	}
+	windowPath, err := route.LocalGetSessionTranscriptWindowPath(c.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var window schema.PositionedWindow
+	getMockJSON(t, base+windowPath+positioned, &window)
+	if window.Context.TotalConversationTurns == nil || *window.Context.TotalConversationTurns != c.ConversationTurns {
+		t.Errorf("window totalConversationTurns = %v, want %d", window.Context.TotalConversationTurns, c.ConversationTurns)
+	}
+	ordinals := make(map[int]bool, len(directory.Segments))
+	for _, ref := range directory.Segments {
+		ordinals[ref.Index] = true
+	}
+	anchored := false
+	for _, ordinal := range window.Segments {
+		if !ordinals[ordinal] {
+			t.Errorf("the opening window names segment %d, which the positioned directory does not list", ordinal)
+		}
+		anchored = anchored || ordinal == window.AnchorSegment
+	}
+	if !anchored {
+		t.Errorf("the opening window's anchor segment %d is not one of its segments %v", window.AnchorSegment, window.Segments)
 	}
 }
 
@@ -302,5 +388,14 @@ func TestUnmockedSessionsReadTheAnalyticsStore(t *testing.T) {
 	getMockJSON(t, base+directoryPath, &directory)
 	if directory.TotalTurns != 0 || directory.TotalSegments != 0 {
 		t.Fatalf("with only the dashboard mocked the segment directory of mock session %s holds %d turns in %d segments; the transcript reads must stay on the analytics store", canonicalContextNavigationFixture.Child.ID, directory.TotalTurns, directory.TotalSegments)
+	}
+	response, err := http.Get(base + directoryPath + "?v=2&partition=main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusNotFound {
+		body, _ := io.ReadAll(response.Body)
+		t.Fatalf("with only the dashboard mocked the positioned directory of mock session %s answered %d, want 404 from the analytics store, which does not hold it: %s", canonicalContextNavigationFixture.Child.ID, response.StatusCode, body)
 	}
 }

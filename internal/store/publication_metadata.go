@@ -34,6 +34,18 @@ func publicationRepairError(reason string) error {
 	return fmt.Errorf("store: %s during publication metadata capture/read; publication is held to avoid mixing source evidence; run peasant ingest with stored sources and retry", reason)
 }
 
+// publicationSessionMissingError is the publication read's refusal of a
+// session the store does not hold. It keeps the repair message, and it is
+// ErrSessionNotFound, so a caller tells a missing session from a damaged
+// capture without reading the message.
+type publicationSessionMissingError struct{}
+
+func (publicationSessionMissingError) Error() string {
+	return publicationRepairError("session is missing from database").Error()
+}
+
+func (publicationSessionMissingError) Is(target error) bool { return target == ErrSessionNotFound }
+
 // Bulk discovery uses the same integrity rules without acquiring a connection
 // per session. A damaged capture is selected for normal-ingest repair.
 func publicationLocationSnapshotValid(stmt *sqlite.Stmt) bool {
@@ -349,7 +361,7 @@ func (s *Store) loadPublicationInputOnConn(ctx context.Context, conn *sqlite.Con
 		return bundle, err
 	}
 	if !found {
-		return bundle, publicationRepairError("session is missing from database")
+		return bundle, publicationSessionMissingError{}
 	}
 	if bundle.Readiness != ingest.PublicationReady {
 		return bundle, nil
@@ -565,7 +577,7 @@ func (s *Store) LoadPublicationMetadata(ctx context.Context, ids []ingest.Sessio
 	if len(ids) == 0 {
 		return result, nil
 	}
-	missing := publicationRepairError("session is missing from database")
+	var missing error = publicationSessionMissingError{}
 	for _, id := range ids {
 		result[id] = ingest.PublicationMetadata{Readiness: ingest.PublicationNeedsIngest, Error: missing}
 	}

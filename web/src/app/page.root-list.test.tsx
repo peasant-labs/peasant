@@ -276,10 +276,6 @@ function serve(specs: SessionSpec[], options: ServeOptions = {}) {
         audienceChecks.push({ id, rendered: !!document.querySelector(`[data-session-id="${id}"], [data-session-group-child="${id}"]`) });
       }
     }
-    if (url.pathname === '/api/v1/sync/sessions') {
-      await options.syncPending;
-      return json({ sessions: specs.map(syncRow) });
-    }
     if (url.pathname === '/api/v1/publications') {
       if (options.publicationsError) {
         return json({ error: options.publicationsError.error, code: options.publicationsError.code }, options.publicationsError.status);

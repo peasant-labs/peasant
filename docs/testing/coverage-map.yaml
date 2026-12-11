@@ -741,7 +741,7 @@ entries:
   - { name: "internal/api.TestSyncRetainedUnknownConsent", destination: retained-in-place }
   - { name: "internal/api.TestSyncReviewPublicationMirrors", destination: retained-in-place }
   - { name: "internal/api.TestSyncSessionListNeverLoadsTranscriptBundles", destination: retained-in-place }
-  - { name: "internal/api.TestSyncSessionResponse_UnifiedHarnessKey", destination: retained-in-place }
+  - { name: "internal/api.TestSyncSessionResponse_UnifiedHarnessKey", destination: moved:internal/api/home_handler_test.go }
   - { name: "internal/api.TestSyncValidationLoaders_RejectABlankExpectedError", destination: retained-in-place }
   - { name: "internal/api.TestSyncValidationLoaders_RejectAnUnknownField", destination: retained-in-place }
   - { name: "internal/api.TestUICapabilities_Canonicalize", destination: retained-in-place }

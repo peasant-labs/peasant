@@ -13,13 +13,13 @@ import (
 	"github.com/peasant-labs/schema"
 )
 
-// TestSegmentReader_ServesEveryMockSessionHeaderTurn reads every mock session
+// TestTranscriptStore_ServesEveryMockSessionHeaderTurn reads every mock session
 // the transcript routes accept through the production segment routes and
 // checks the contract the detail page relies on: the directory's totalTurns
 // equals the detail header's turnCount at the same revision, and every segment
 // it names is served. The context-navigation sessions the visual scripts open
 // must be among them.
-func TestSegmentReader_ServesEveryMockSessionHeaderTurn(t *testing.T) {
+func TestTranscriptStore_ServesEveryMockSessionHeaderTurn(t *testing.T) {
 	ctx := context.Background()
 	provider := mock.NewProvider()
 	base := serveMockSegments(t, provider)
@@ -71,7 +71,16 @@ func TestSegmentReader_ServesEveryMockSessionHeaderTurn(t *testing.T) {
 func serveMockSegments(t *testing.T, provider *mock.Provider) string {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	srv := api.NewServer(api.ServerConfig{Port: 0, Provider: provider, SegmentReader: mock.NewSegmentReader(provider)})
+	transcripts, err := mock.OpenTranscriptStore(context.Background(), provider, t.TempDir())
+	if err != nil {
+		t.Fatalf("OpenTranscriptStore: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := transcripts.Close(); err != nil {
+			t.Errorf("close the mock transcript store: %v", err)
+		}
+	})
+	srv := api.NewServer(api.ServerConfig{Port: 0, Provider: provider, SegmentReader: transcripts})
 	if err := srv.Listen(ctx); err != nil {
 		cancel()
 		t.Fatalf("Listen: %v", err)

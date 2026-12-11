@@ -1,21 +1,17 @@
 import { LocalPublicationState as SchemaLocalPublicationState, LocalSyncPublicationFilter as SchemaLocalSyncPublicationFilter, SyncStatus as SchemaSyncStatus } from '@peasant-labs/schema';
 /**
- * The root page's session rows and their publish state, computed from two
- * answers the page already receives: the flat sync list and the publications
- * read. Nothing here re-derives a server rule. Each function compares fields
- * the server returned:
+ * The root page's session rows and their publish state, computed from the
+ * sync summary and the publication each Home row carries. Nothing here
+ * re-derives a server rule. Each function compares fields the server returned:
  *
- * - Visibility: the flat sync list is the stored library, so every row it
- *   returns is browsable. A sync row without a publication row cannot have its
- *   publish state stated, so it is left out; a row the server marks
- *   `outsideSelection` is ingestion metadata and stays browsable.
  * - Published or not: the publication `state`.
  * - Auto: the publication `autoPublish` flag.
  * - New turns: a published session whose sync status is `updated`, meaning the
  *   server recorded turns after its last publish.
  */
 
-import type { LocalPublication, LocalSyncSummary } from '@/lib/api/publications';
+import type { LocalPublication } from '@/lib/api/publications';
+import type { LocalSyncSummary } from '@peasant-labs/schema';
 import { AllLocalSyncPublicationFilters, isLocalSyncPublicationFilter, type LocalSyncPublicationFilter } from '@peasant-labs/schema';
 
 /** The filters over the list, in the order the page shows them. */
@@ -41,25 +37,6 @@ export type RowPublishState = 'not-published' | 'published' | 'new-turns' | 'aut
 export interface RootSessionRow {
   sync: LocalSyncSummary;
   publication: LocalPublication;
-}
-
-/**
- * The sessions the root list shows, in the sync list's order (newest first):
- * each sync row the publications read returned. `outsideSelection` is
- * ingestion and push metadata; it is never used to hide a stored row here.
- */
-export function visibleRootRows(
-  sync: readonly LocalSyncSummary[],
-  publications: readonly LocalPublication[],
-): RootSessionRow[] {
-  const byId = new Map(publications.map((publication) => [publication.sessionId, publication]));
-  const rows: RootSessionRow[] = [];
-  for (const session of sync) {
-    const publication = byId.get(session.id);
-    if (!publication) continue;
-    rows.push({ sync: session, publication });
-  }
-  return rows;
 }
 
 export function matchesPublishFilter(row: RootSessionRow, filter: PublishFilter): boolean {

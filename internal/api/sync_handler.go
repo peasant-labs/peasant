@@ -46,18 +46,28 @@ type syncHandler struct {
 	configHome string
 	dataHome   string
 	stateHome  string
-	// scopeIssuer mints the opaque member scope a rendered sync helper group
-	// carries. The server owns the bounded scope cache; the sync route only
-	// consumes the issuer seam so its members replay the sync predicate.
-	scopeIssuer groupedScopeIssuer
-	home        *homeHandler
+	// groupedReads gathers the grouped sync candidate set through the server's
+	// registered sync source and mints the opaque member scope a rendered sync
+	// helper group carries. The server owns the gather and scope caches; the
+	// sync route only consumes the seam, so its members replay the sync
+	// predicate.
+	groupedReads groupedListReader
+	home         *homeHandler
 	// detectReview allows the scan's detector dependency to be supplied without
 	// changing the offered redaction policy. Nil uses the configured engine.
 	detectReview func(string) []redact.Match
+	// redactReview is the redactor the review scan's two redaction passes run
+	// through, supplied the same way. Nil uses the configured engine.
+	redactReview redact.JSONRedactor
 
 	// sessionIngestTimeout bounds one session re-index. Zero uses
 	// defaultSessionIngestTimeout; only tests set it.
 	sessionIngestTimeout time.Duration
+	// reviewInputCapBytes, when set, is the redaction input cap the review
+	// scan holds the session's entries to. Zero redacts them as publication
+	// does, under publication's own cap; only tests set it, to reach the
+	// too-large refusal without a session of that size.
+	reviewInputCapBytes int
 
 	// Ingest state (protected by mu).
 	mu             sync.Mutex
@@ -134,38 +144,29 @@ func syncUserPatterns(cfg *config.Config) ([]redact.UserPattern, error) {
 // GET /api/v1/sync/sessions — pushable sessions with sync status
 // --------------------------------------------------------------------------
 
-type syncSessionResponse struct {
-	ParentSessionID  *string `json:"parentSessionId,omitempty"`
-	ParentUnresolved *bool   `json:"parentUnresolved,omitempty"`
-	ID               string  `json:"id"`
-	Harness          string  `json:"harness"`
-	ProjectName      string  `json:"projectName"`
-	ProjectHash      string  `json:"projectHash"`
-	HostSlug         string  `json:"hostSlug"`
-	StartTime        string  `json:"startTime"`
-	DurationMs       int64   `json:"durationMs"`
-	TotalTokens      int     `json:"totalTokens"`
-	// TurnCount is the count the sync row shows: the conversation turn count.
-	TurnCount  int               `json:"turnCount"`
-	Model      string            `json:"model"`
-	SyncStatus schema.SyncStatus `json:"syncStatus"`
-	// HoldReason says why a held row waits. Only a held row carries one.
-	HoldReason schema.SyncHoldReason `json:"holdReason,omitempty"`
-	// PreviouslyPushed reports that this session was published before, whatever
-	// its status now: a held row can have been published.
-	PreviouslyPushed bool `json:"previouslyPushed"`
-}
+// syncQueryInvalidCode is the one code the sync sessions route answers a
+// refused query with, whichever read the query asked for and whichever rule it
+// broke: an unknown view, a page size outside the closed set, a page below one,
+// a repeated field, a field the chosen view does not take, or, on a Home or
+// project-options read, a field the route does not publish. A grouped read
+// ignores a field the contract does not name. The message names the rule. The
+// code is a free string in the contract, so a caller that needs to tell the
+// rules apart reads the message; typed reasons would be a contract change. The
+// value is the code the Home reader already answered with before the route had
+// one code, so a caller of a Home read sees no change.
+const syncQueryInvalidCode = "sync_page_query_invalid"
 
 func (h *syncHandler) handleSyncSessions(w http.ResponseWriter, r *http.Request) {
-	// view is opt-in, exactly as on the sessions route. Omission preserves the
-	// exact legacy flat envelope; only the published grouped value selects the
-	// grouped sync payload, and any other value is refused rather than served
-	// as flat under a name the caller did not ask for.
+	// The query is parsed and validated against the contract here to choose
+	// the view. An omitted view is a Home read and serves the same bounded
+	// offset page as view=home; view=project-options serves the project
+	// picker; both go to homeHandler, which parses the query again. view=grouped
+	// serves the grouped payload from this parse. Any query the contract
+	// refuses answers 400 with syncQueryInvalidCode, the code homeHandler's own
+	// parse answers with, so the route names a refused query one way.
 	query, queryErr := schema.ParseLocalSyncSessionsQuery(r.URL.Query())
 	if queryErr != nil {
-		writeAPIError(w, http.StatusBadRequest,
-			queryErr.Error(),
-			"grouped_view_unknown")
+		writeAPIError(w, http.StatusBadRequest, queryErr.Error(), syncQueryInvalidCode)
 		return
 	}
 	view := query.View
@@ -181,16 +182,17 @@ func (h *syncHandler) handleSyncSessions(w http.ResponseWriter, r *http.Request)
 		home.handleSessions(w, r)
 		return
 	}
-	if view == groupedViewValue {
-		h.serveGroupedSyncSessions(w, r)
+	if query.Grouped() {
+		h.serveGroupedSyncSessions(w, r, query)
 		return
 	}
-
-	var reader syncSessionReader
-	if h.store != nil {
-		reader = h.store
-	}
-	serveSyncSessions(w, r, reader)
+	// The contract's view menu is home, grouped and project-options, and the
+	// parse above refuses any other view, so no query reaches this point. A
+	// view the contract adds before this route serves it is refused here
+	// rather than answered with another view's shape.
+	writeAPIError(w, http.StatusBadRequest,
+		fmt.Sprintf("Sync sessions could not be listed because view %q has no reader in api.syncHandler.handleSyncSessions. No rows were returned, because answering with another view's shape would misstate the response. Omit view for Home, or request view=grouped or view=project-options, then retry.", query.View),
+		syncQueryInvalidCode)
 }
 
 type syncSessionReader interface {
@@ -201,47 +203,6 @@ type syncSessionReader interface {
 }
 
 var _ syncSessionReader = (*store.Store)(nil)
-
-func serveSyncSessions(w http.ResponseWriter, r *http.Request, db syncSessionReader) {
-	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
-
-	if db == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "store not available")
-		return
-	}
-
-	entries, err := loadSyncEntries(r.Context(), db)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("query sessions: %s", err))
-		return
-	}
-
-	result := make([]syncSessionResponse, 0, len(entries))
-	for _, entry := range entries {
-		s := entry.row
-		parentID, unresolved := syncParentMarkers(entry.identity)
-		result = append(result, syncSessionResponse{
-			ParentSessionID:  parentID,
-			ParentUnresolved: unresolved,
-			ID:               s.SessionID,
-			Harness:          s.ModelHarness,
-			ProjectName:      s.ProjectName,
-			ProjectHash:      s.ProjectHash,
-			HostSlug:         s.HostSlug,
-			StartTime:        time.UnixMilli(s.StartMs).UTC().Format(time.RFC3339),
-			DurationMs:       s.DurationMs,
-			TotalTokens:      s.TokensTotal,
-			TurnCount:        s.ConversationTurnCount,
-			Model:            s.ModelID,
-			SyncStatus:       entry.status,
-			HoldReason:       entry.hold,
-			PreviouslyPushed: s.PushedAt != nil,
-		})
-	}
-
-	data, _ := json.Marshal(map[string]any{"sessions": result})
-	w.Write(data)
-}
 
 // computeSyncStatus determines the sync status for a session row, and why a held
 // row waits. A session whose metrics are not computed yet is held for its
@@ -328,6 +289,10 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 		writeJSONError(w, http.StatusBadRequest, "missing session_id parameter")
 		return
 	}
+	if _, err := ingest.NewSessionID(sessionID); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid session_id parameter: "+err.Error())
+		return
+	}
 
 	// An omitted level is passed through UNFILLED. This door names no level of its
 	// own, and neither does its sibling on the push path: what a missing setting
@@ -351,11 +316,12 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 	redactLevel := config.ResolveRedactionPolicy(requestedLevel).Effective
 	userPatterns, err := syncUserPatterns(h.currentConfig())
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		refuseScan(w, failedScan(err.Error()))
 		return
 	}
 
 	if h.store == nil {
+		// A server with no store answers before any scan, with no code.
 		writeJSONError(w, http.StatusServiceUnavailable, "store not available")
 		return
 	}
@@ -368,12 +334,20 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 	}
 	redactor, err := redact.NewRedactor(redactLevel, userPatterns, xdg)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "create redactor: "+err.Error())
+		refuseScan(w, failedScan("create redactor: "+err.Error()))
 		return
 	}
-	document, err := h.readReviewDocument(r.Context(), sessionID, redactor)
+	var redactPasses redact.JSONRedactor = redactor
+	if h.redactReview != nil {
+		redactPasses = h.redactReview
+	}
+	// The scan runs in passes on the request's context. When the client
+	// leaves (the popup gave up, or the page closed), the pass in progress
+	// runs to its end and no later pass starts.
+	ctx := r.Context()
+	document, err := h.readReviewDocument(ctx, sessionID, redactPasses)
 	if err != nil {
-		writeJSONError(w, http.StatusNotFound, err.Error())
+		refuseScan(w, scanRefusalFor(ctx, err))
 		return
 	}
 	content := document.text
@@ -383,7 +357,18 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 	if h.detectReview != nil {
 		detect = h.detectReview
 	}
+	// Detection is the last long pass: it starts only for a client still
+	// waiting, and a client that left during it is logged as gone rather
+	// than answered.
+	if ctx.Err() != nil {
+		refuseScan(w, canceledScan)
+		return
+	}
 	matches := detect(content)
+	if ctx.Err() != nil {
+		refuseScan(w, canceledScan)
+		return
+	}
 
 	// Build replacement lookup.
 	replacements := buildReplacementLookup()
@@ -437,7 +422,7 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 
 	for _, m := range deduped {
 		if err := m.Category.Validate(); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			refuseScan(w, failedScan(err.Error()))
 			return
 		}
 		cat := m.Category.String()
@@ -535,7 +520,7 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 	// The preview is what the consent step shows, so a preview that breaks
 	// its own contract is refused rather than shown.
 	if err := resp.Validate(); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "redaction preview: "+err.Error())
+		refuseScan(w, failedScan("redaction preview: "+err.Error()))
 		return
 	}
 
@@ -604,6 +589,20 @@ func (d reviewDocument) locate(offset int) (entryIndex int, toolCallID string, o
 	return d.spans.Locate(offset - d.transcriptStart)
 }
 
+// readReviewDocument builds the text the consent scan runs over. It runs in
+// passes: the load reads the store on ctx, and the two long passes each
+// redact a whole document of the session in one engine call that cannot stop
+// part way, the entries and then the transcript content. ctx is checked
+// before each long pass and as the entries pass returns, so a scan whose
+// client left stops after the pass it is in instead of running every
+// remaining pass for nobody; the handler checks it again around detection.
+//
+// TestReviewScanStopsWithItsClient proves, through the handler, that a client
+// leaving during each long pass stops the scan after it. Two checks here have
+// a neighbour that stops the same client first, so no test tells them apart:
+// a client already gone is stopped by the load or by the check before the
+// entries pass, and the check as the entries pass returns only spares the
+// builds that run before the check ahead of the document pass.
 func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr string, redactor redact.JSONRedactor) (reviewDocument, error) {
 	input, detail, err := push.LoadPublicationInput(ctx, h.store, sessionIDStr)
 	if err != nil {
@@ -616,10 +615,16 @@ func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr strin
 	if cfg := h.currentConfig(); cfg != nil {
 		fields = cfg.Push.Fields
 	}
+	if err := ctx.Err(); err != nil {
+		return reviewDocument{}, err
+	}
 	// Validate the same recursive redaction used by publication before reporting
 	// a successful scan. A metadata key collision must remain a failed scan.
-	redacted, err := push.RedactEntries(redactor, input.Entries)
+	redacted, err := h.redactReviewEntries(redactor, input.Entries)
 	if err != nil {
+		return reviewDocument{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return reviewDocument{}, err
 	}
 	if _, err := push.BuildTranscriptContentValidated(&input.Metadata, redacted, defaults.PublishSchemaVersion, fields, input.SessionOrigin); err != nil {
@@ -639,6 +644,9 @@ func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr strin
 	if _, err := push.ScanPublication(content); err != nil {
 		return reviewDocument{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return reviewDocument{}, err
+	}
 	data, err := push.PublicationReviewText(content, redactor)
 	if err != nil {
 		return reviewDocument{}, err
@@ -648,6 +656,17 @@ func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr strin
 		return reviewDocument{}, err
 	}
 	return reviewDocument{text: string(metadata) + "\n" + data, transcriptStart: len(metadata) + 1, spans: spans}, nil
+}
+
+// redactReviewEntries redacts the session's entries as publication does, under
+// the cap publication holds them to. A test that sets reviewInputCapBytes
+// holds them to that smaller cap instead, to reach the too-large refusal
+// without a document of that size.
+func (h *syncHandler) redactReviewEntries(redactor redact.JSONRedactor, entries []schema.SessionEntry) ([]schema.SessionEntry, error) {
+	if h.reviewInputCapBytes > 0 {
+		return push.RedactEntriesWithInputCap(redactor, entries, h.reviewInputCapBytes)
+	}
+	return push.RedactEntries(redactor, entries)
 }
 
 // buildReplacementLookup builds a map from rule ID to replacement string.

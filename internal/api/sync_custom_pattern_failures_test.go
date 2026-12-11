@@ -94,6 +94,11 @@ func TestSyncEndpointsRejectInvalidCustomPatternsBeforeSideEffects(t *testing.T)
 			previewResponse := httptest.NewRecorder()
 			handler.handleSyncRedactions(previewResponse, previewRequest)
 			assertSyncCustomPatternFailure(t, "preview", previewResponse, fixture.ExpectedErrorContains)
+			// The scan names why it failed, for the popup and the request log.
+			var refusal map[string]string
+			if err := json.Unmarshal(previewResponse.Body.Bytes(), &refusal); err != nil || refusal["code"] != schema.SyncRedactionsErrorScanFailed.String() {
+				t.Errorf("preview refusal = %s, want code %s", previewResponse.Body, schema.SyncRedactionsErrorScanFailed)
+			}
 
 			body, marshalErr := json.Marshal(schema.SyncPushRequest{SessionIDs: []string{"11111111-1111-1111-1111-111111111111"}})
 			if marshalErr != nil {

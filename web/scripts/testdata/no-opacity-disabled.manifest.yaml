@@ -1,0 +1,24 @@
+requiredCaseNames:
+  - tailwind-disabled-opacity
+  - tailwind-aria-disabled-opacity
+  - tailwind-group-disabled-opacity
+  - tailwind-stacked-variant
+  - tailwind-important-opacity
+  - tailwind-bracketed-disabled-variants
+  - tailwind-enabled-restores-opacity
+  - tailwind-enabled-hover-opacity
+  - conditional-class-and-flag
+  - ternary-class-on-aria-disabled-flag
+  - inline-opacity-on-flag
+  - conditional-glyph-hidden-on-flag
+  - fairtrade-button-classes
+  - token-disabled-color
+  - opacity-beside-disabled-prop
+  - css-disabled-opacity
+  - css-aria-disabled-opacity
+  - css-disabled-in-media
+  - css-disabled-in-layer-selector-list
+  - css-disabled-opacity-filter
+  - css-disabled-color
+  - css-enabled-hover-opacity
+  - css-comment-names-disabled

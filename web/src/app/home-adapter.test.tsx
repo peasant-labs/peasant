@@ -14,7 +14,7 @@ import type { useHomeSessions } from '@/hooks/useHomeSessions';
 // surfaces and the retired local markers, and the test proves both the rendered
 // body and the adapter sources.
 
-vi.mock('@/hooks/useRootSessions', () => ({ usePublicationAudience: () => new Map() }));
+vi.mock('@/hooks/usePublicationAudience', () => ({ usePublicationAudience: () => new Map() }));
 
 type Surface = 'sessions' | 'flat';
 interface AdapterCase {

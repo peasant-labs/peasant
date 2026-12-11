@@ -27,7 +27,7 @@ import {
   HomeGroupBy,
   type HomeSavedView,
 } from './homeColumns';
-import { usePublicationAudience } from '@/hooks/useRootSessions';
+import { usePublicationAudience } from '@/hooks/usePublicationAudience';
 import {
   rowPublishState,
   type PublishFilter,
