@@ -6,6 +6,11 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.31.2] - 2026-12-11
+
+- link home to publishing several sessions (#1375)
+- re-pin schema 0.71.1 and fairtrade 0.7.8, read offset page queries through the contract, and keep the claim prompt inside the page margin (#1374)
+
 ## [0.31.1] - 2026-12-11
 
 - re-read annotation authors after a day and advance the manifest on a confirming read (#1372)
