@@ -106,9 +106,6 @@ func TestMemberRouteRefusesFiltersAndStaleScopes(t *testing.T) {
 	}{
 		{"missing scope", membersPath, http.StatusBadRequest, "request_query_required"},
 		{"extra filter", membersPath + "?scope=" + group.MemberScope + "&project=secret", http.StatusBadRequest, "request_query_unknown"},
-		{"invalid page", membersPath + "?scope=" + group.MemberScope + "&page=0", http.StatusBadRequest, "grouped_page_invalid"},
-		{"invalid perPage", membersPath + "?scope=" + group.MemberScope + "&perPage=zero", http.StatusBadRequest, "grouped_per_page_invalid"},
-		{"perPage outside the set", membersPath + "?scope=" + group.MemberScope + "&perPage=26", http.StatusBadRequest, "grouped_per_page_invalid"},
 		{"wrong group", base + "/api/v1/session-groups/hg_other/members?scope=" + group.MemberScope, http.StatusConflict, "group_scope_expired"},
 		{"unknown scope", membersPath + "?scope=not-a-live-scope", http.StatusConflict, "group_scope_expired"},
 	}

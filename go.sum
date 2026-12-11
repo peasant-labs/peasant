@@ -124,8 +124,8 @@ github.com/ncruces/go-strftime v0.1.9 h1:bY0MQC28UADQmHmaF5dgpLmImcShSi2kHU9XLdh
 github.com/ncruces/go-strftime v0.1.9/go.mod h1:Fwc5htZGVVkseilnfgOVb9mKy6w1naJmn9CehxcKcls=
 github.com/peasant-labs/redact v0.2.1 h1:yD2JzUPWYxX+HjTXrRXJ+JyIL0wze2YV4aXMTlPiO84=
 github.com/peasant-labs/redact v0.2.1/go.mod h1:IWeNwgzVVMD5ZjhMtqToC/qDICQYjEATzxcTop0hJWc=
-github.com/peasant-labs/schema v0.70.0 h1:HFW4EX0Tu3js9wzbkksC8YeXDgBcpsrlakOc5xuQenY=
-github.com/peasant-labs/schema v0.70.0/go.mod h1:Y9aoLyYsAibp7KDbYdMX7eQRck9WzTRumhOQ5b28cPk=
+github.com/peasant-labs/schema v0.71.1 h1:VNBuK6TbJQWqZ6kKK+ddOF9MttU7q+Wl474y2YLSyEw=
+github.com/peasant-labs/schema v0.71.1/go.mod h1:Y9aoLyYsAibp7KDbYdMX7eQRck9WzTRumhOQ5b28cPk=
 github.com/philhofer/fwd v1.2.0 h1:e6DnBTl7vGY+Gz322/ASL4Gyp1FspeMvx1RNDoToZuM=
 github.com/philhofer/fwd v1.2.0/go.mod h1:RqIHx9QI14HlwKwm98g9Re5prTQ6LdeRQn+gXJFxsJM=
 github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=
