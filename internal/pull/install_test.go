@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -227,6 +228,31 @@ func loadReplacementAnnotations(t *testing.T) []schema.PullAnnotation {
 
 var errInstallInjected = errors.New("injected filesystem/index interruption")
 
+// advanceFixtureRevision is the annotation identity revision the "advance"
+// install mode lists on the update; the first pull recorded none.
+const advanceFixtureRevision int64 = 7
+
+// manifestAdvancedFrom reports whether next is old advanced to the "advance"
+// mode's revision and the fixed clock's confirmation time, with every other
+// manifest field unchanged.
+func manifestAdvancedFrom(t *testing.T, old, next []byte) bool {
+	t.Helper()
+	var before, after pull.PullManifest
+	if err := json.Unmarshal(old, &before); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(next, &after); err != nil {
+		t.Fatal(err)
+	}
+	if after.AnnotationIdentityRevision == nil || *after.AnnotationIdentityRevision != advanceFixtureRevision ||
+		after.AnnotationsConfirmedAt != testutil.TestPulledAtMillis {
+		return false
+	}
+	before.AnnotationIdentityRevision, before.AnnotationsConfirmedAt = nil, 0
+	after.AnnotationIdentityRevision, after.AnnotationsConfirmedAt = nil, 0
+	return reflect.DeepEqual(before, after)
+}
+
 // This decorator faults actual OS operations, never the pipeline under test.
 type installFaultFS struct {
 	ingest.FileSystem
@@ -251,6 +277,8 @@ func (f *installFaultFS) operation(op, path string, run func() error) error {
 		match = path == f.final
 	case "metadataPublish":
 		match = path == filepath.Join(f.final, pull.MetadataFilename)
+	case "manifestPublish":
+		match = path == filepath.Join(f.final, pull.ManifestFilename)
 	case "metadataBackup":
 		match = filepath.Base(path) == "previous-metadata.json"
 	case "metadataBackupTemp":
@@ -460,6 +488,13 @@ func TestContentInstallRestartRecovery(t *testing.T) {
 				reader.ContentErr = village.ErrNotModified
 			case "download":
 				reader.Meta.ContentHash = ""
+			case "advance":
+				// The village now lists a known identity revision the first pull
+				// did not record, so the update re-reads the annotations, finds
+				// them unchanged, and stages an advanced manifest beside the new
+				// metadata.
+				revision := advanceFixtureRevision
+				reader.Meta.AnnotationIdentityRevision = &revision
 			}
 			filesystem := &installFaultFS{FileSystem: osfs, fixture: fixture, final: final}
 			audit := &installAuditStore{PullStore: db}
@@ -516,10 +551,15 @@ func TestContentInstallRestartRecovery(t *testing.T) {
 					}
 				}
 				got, err := os.ReadFile(filepath.Join(final, pull.ManifestFilename))
-				if err != nil || string(got) != string(oldManifest) {
-					t.Fatalf("metadata-only update changed provenance: %v", err)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(got) != string(oldManifest) &&
+					(fixture.Mode != "advance" || !manifestAdvancedFrom(t, oldManifest, got)) {
+					t.Fatalf("metadata-only update changed provenance: %s", got)
 				}
 				if (fixture.Mode == "hash" && reader.ContentCalls != 0) ||
+					(fixture.Mode == "advance" && reader.ContentCalls != 0) ||
 					(fixture.Mode == "etag" && reader.ContentCalls != 1) {
 					t.Fatal("metadata-only update transferred blob")
 				}
@@ -555,6 +595,15 @@ func TestContentInstallRestartRecovery(t *testing.T) {
 				t.Fatal("remote transfer masked failed local journal recovery")
 			}
 			assertInstalledContent(t, db, final, reader)
+			if fixture.Mode == "advance" {
+				repaired, err := os.ReadFile(filepath.Join(final, pull.ManifestFilename))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !manifestAdvancedFrom(t, oldManifest, repaired) {
+					t.Fatalf("repair did not publish the advanced manifest: %s", repaired)
+				}
+			}
 			row, err := db.GetPulledTranscript(ctx, testutil.TestVillageHost, ref.ID)
 			if err != nil || row == nil || row.Title != reader.Meta.Title {
 				t.Fatalf("index projection was not repaired: row=%+v error=%v", row, err)

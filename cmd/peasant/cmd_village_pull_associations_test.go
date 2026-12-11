@@ -535,7 +535,12 @@ func TestPullAssociationActionFixtures(t *testing.T) {
 								manifestPlan = append(manifestPlan, pull.ManifestAnnotation{ContentHash: fixture.Hash, AuthorUserID: fixture.AuthorUserID, AuthorUsername: fixture.AuthorUsername})
 							}
 						}
-						expectedManifest := pull.PullManifest{ManifestVersion: pull.PullManifestVersion, VillageURL: server.URL, VillageHost: expected.VillageHost, TranscriptID: content.ID, LocalSessionID: content.LocalSessionID, OwnerUserID: content.OwnerUserID, OwnerUsername: content.OwnerUsername, ServedETag: `"` + hash + `"`, ServedBlobHash: hash, BlobContractVersion: defaults.PublishSchemaVersion, PullEnvelopeVersion: defaults.PullContractVersion, PulledAt: row.FirstPulledAt, Annotations: manifestPlan}
+						// The annotation read is stamped on the wall clock just before it
+						// runs, so it is recorded and no later than the pull's write time.
+						if manifest.AnnotationsConfirmedAt <= 0 || manifest.AnnotationsConfirmedAt > manifest.PulledAt {
+							t.Fatalf("annotation read time %d is unrecorded or after the pull time %d", manifest.AnnotationsConfirmedAt, manifest.PulledAt)
+						}
+						expectedManifest := pull.PullManifest{ManifestVersion: pull.PullManifestVersion, VillageURL: server.URL, VillageHost: expected.VillageHost, TranscriptID: content.ID, LocalSessionID: content.LocalSessionID, OwnerUserID: content.OwnerUserID, OwnerUsername: content.OwnerUsername, ServedETag: `"` + hash + `"`, ServedBlobHash: hash, BlobContractVersion: defaults.PublishSchemaVersion, PullEnvelopeVersion: defaults.PullContractVersion, PulledAt: row.FirstPulledAt, AnnotationsConfirmedAt: manifest.AnnotationsConfirmedAt, Annotations: manifestPlan}
 						if !reflect.DeepEqual(manifest, expectedManifest) {
 							t.Fatalf("full content manifest identity changed: got=%+v want=%+v", manifest, expectedManifest)
 						}

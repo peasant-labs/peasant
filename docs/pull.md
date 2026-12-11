@@ -197,6 +197,22 @@ hash, all against the same hash. Tested by `TestPullTranscript_UpToDate_HashMatc
 `TestPullTranscript_UpToDate_Via304`, and `TestPullTranscript_ETagHashSplit`
 (peasant) and `TestPull_Content_ETag_And_304` (village `pull_test.go`).
 
+**Annotation authors on an up-to-date copy.** A stored copy whose manifest names
+a profile annotation author re-reads the annotations before either fast path,
+unless the stored `annotationIdentityRevision` equals the listed one **and**
+`annotationsConfirmedAt` is younger than
+`defaults.PullAnnotationIdentityConfirmationMaxAge` (24 hours). The age bound
+exists because the village does not move the revision when a viewer gains or
+loses sight of a profile through a collective (peasant-labs/village#472): after
+a day the re-read drops an author the viewer can no longer see. An author shown
+differently triggers a full re-pull. A re-read that finds exactly the recorded
+annotations and authors, under a known listed revision, advances the manifest's
+revision and `annotationsConfirmedAt` in the same recoverable install as the
+metadata update, so the next pull skips the read again. The bulk skip gate
+(`pull.HeldIdentityCurrent`) applies the same rule. Pinned by
+`internal/pull/testdata/annotation-identity-revision.yaml` and the `advance`
+rows of `internal/pull/testdata/content-install.yaml`.
+
 ---
 
 ## 4. Failure + compensation — the rename ↔ DB-TX window
@@ -382,7 +398,8 @@ round-trip shape-pin test.
 | `blobContractVersion` | push contract the blob was published under (empty ⇒ legacy → `context` errors) |
 | `pullEnvelopeVersion` | pull-contract version the transfer negotiated under |
 | `pulledAt` | unix-millis at WRITE time |
-| `annotationIdentityRevision` | server-held annotation-author identity revision listed at pull time (absent = unknown; only equality against the listed revision is meaningful) |
+| `annotationIdentityRevision` | server-held annotation-author identity revision listed when the recorded authors were last read (absent = unknown; only equality against the listed revision is meaningful) |
+| `annotationsConfirmedAt` | unix-millis just before the annotation read that last wrote or confirmed the recorded authors (absent = never recorded) |
 | `annotations[]` | per-annotation `{contentHash, authorUserId, authorUsername}` provenance |
 
 ---
