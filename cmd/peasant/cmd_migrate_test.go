@@ -9,6 +9,7 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/upgrade"
 	"github.com/peasant-labs/schema"
 	"github.com/spf13/cobra"
 )
@@ -100,7 +101,7 @@ func TestWriteMigratePlanJSON(t *testing.T) {
 		DiskFreeOK:               true,
 		Advisory:                 "no other writer running is recommended",
 	}
-	if err := writeMigratePlan(cmd, plan, true); err != nil {
+	if err := writeMigratePlan(cmd, plan, store.UpgradePlan{}, summarizeSessionWork(upgrade.RefreshPlan{}, nil), true); err != nil {
 		t.Fatalf("writeMigratePlan(json): %v", err)
 	}
 	var decoded struct {
@@ -154,8 +155,8 @@ func TestWriteMigrateResultJSON(t *testing.T) {
 			Dimension: "bounded-shape",
 			Reason:    "the shim shapes differently",
 		}},
-		Warnings:           []string{"drain session x: busy"},
-		SearchConsolidated: true,
+		Warnings:            []string{"drain session x: busy"},
+		SearchConsolidation: store.SearchConsolidationConsolidated,
 		Preconditions: []store.RetirementPreconditionStatus{{
 			Name:     store.RetirementPreconditionProjectionGenerationsEmpty,
 			Passed:   false,
@@ -178,9 +179,10 @@ func TestWriteMigrateResultJSON(t *testing.T) {
 			Dimension string `json:"dimension"`
 			Reason    string `json:"reason"`
 		} `json:"rollbacks"`
-		Warnings           []string `json:"warnings"`
-		SearchConsolidated bool     `json:"search_consolidated"`
-		Preconditions      []struct {
+		Warnings            []string `json:"warnings"`
+		SearchConsolidated  bool     `json:"search_consolidated"`
+		SearchConsolidation string   `json:"search_consolidation"`
+		Preconditions       []struct {
 			Name     string `json:"name"`
 			Passed   bool   `json:"passed"`
 			RowCount int64  `json:"row_count"`
@@ -201,6 +203,9 @@ func TestWriteMigrateResultJSON(t *testing.T) {
 	}
 	if len(decoded.Preconditions) != 1 || decoded.Preconditions[0].Passed || decoded.ReadyForRelease {
 		t.Errorf("preconditions = %+v ready=%v, want one failing guard", decoded.Preconditions, decoded.ReadyForRelease)
+	}
+	if !decoded.SearchConsolidated || decoded.SearchConsolidation != store.SearchConsolidationConsolidated.String() {
+		t.Errorf("search_consolidated/search_consolidation = %v/%q, want true/consolidated", decoded.SearchConsolidated, decoded.SearchConsolidation)
 	}
 	if decoded.Database == "" || decoded.Vacuum == "" {
 		t.Errorf("database/vacuum = %q/%q, want both set", decoded.Database, decoded.Vacuum)

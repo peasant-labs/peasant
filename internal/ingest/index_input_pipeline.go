@@ -31,8 +31,15 @@ type CapturedIndexInput struct {
 	artifactHash string
 	inputHash    string
 	expected     *SessionIndexState
-	transcript   []byte
-	tree         *openCodeJSONInput
+	// managedGenerationRefresh marks input this run produced on the
+	// adapter-behind / adapter-stamp-absent stored-metadata lane for a harness
+	// whose declared output is a managed generation. It is the marker the
+	// unchanged proof and settle read; it is not a general permission for a
+	// managed generation to bind without a re-parse.
+	managedGenerationRefresh bool
+	transcript               []byte
+	tree                     *openCodeJSONInput
+	openCodeSnapshot         *memoizedOpenCodeSnapshotAccess
 }
 
 // Only OpenCode's native JSON layout needs a provider-specific capture method.
@@ -96,6 +103,7 @@ func (p *Pipeline) captureIndexInput(ctx context.Context, im indexedMeta, indexe
 	}
 	input.expected, input.metadataPath, input.published = state, metadataPath, im.published
 	input.metadataData = im.metadataData
+	input.managedGenerationRefresh = im.managedGenerationRefresh
 	return input, nil
 }
 
@@ -149,8 +157,16 @@ func CaptureIndexInput(ctx context.Context, indexer TranscriptIndexer, session D
 	input := &CapturedIndexInput{session: session, artifactHash: artifact.ArtifactHash, transcript: artifact.Transcript, metadata: &artifact.Metadata}
 	input.session.SourceFormat = artifact.Metadata.Source.Format
 	input.session.ParentUUID = artifact.Metadata.ParentUUID
+	input.session.openCodeRecognition = nil
+	input.session.antigravitySubagentRole = nil
+	if session.Harness == HarnessAntigravityCLI {
+		if agy, ok := indexer.(*AntigravityCLIIndexer); ok {
+			role := agy.lookupSubagentRole(input.session)
+			input.session.antigravitySubagentRole = &role
+		}
+	}
 	if session.Harness == HarnessOpenCode {
-		origin, err := recognizeManagedOpenCodeProjection(artifact.Transcript, session.SessionID)
+		origin, err := session.openCodeRecognition.recognize(artifact.Transcript, session.SessionID)
 		if err != nil {
 			return nil, err
 		}

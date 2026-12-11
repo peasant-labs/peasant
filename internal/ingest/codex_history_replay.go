@@ -202,7 +202,7 @@ type codexHistoryRecord struct {
 }
 
 func codexNativeEnvelopeKinds() []string {
-	return []string{codexTypeSessionMeta, codexTypeTurnContext, codexTypeResponse, codexTypeEventMsg, codexTypeCompacted, codexTypeWorldState}
+	return []string{codexTypeSessionMeta, codexTypeTurnContext, codexTypeResponse, codexTypeEventMsg, CodexTypeCompacted, codexTypeWorldState}
 }
 
 // recognizedCodexEnvelopeType reports whether an envelope type advances the
@@ -555,6 +555,7 @@ func replayCodexHistory(ctx context.Context, source CodexReadOnlySource, authori
 	}
 
 	completeness := indexformat.GenerationCompletenessComplete
+	incompleteSettle := IncompleteSettleAllowed
 	if mode == CodexHistoryModeUnsupported {
 		completeness = indexformat.GenerationCompletenessIncompleteNew
 		diagnostics = append(diagnostics, DiagnosticEntry{
@@ -564,12 +565,20 @@ func replayCodexHistory(ctx context.Context, source CodexReadOnlySource, authori
 			Remediation: "Upgrade Peasant to a build that recognizes this Codex history mode; the capture stays incomplete and no legacy fallback was applied.",
 		})
 	}
-	if authority.DerivationIncomplete {
+	switch authority.DerivationIncomplete {
+	case CodexDerivationComplete:
+	case CodexDerivationIncompleteOwnFile:
 		completeness = indexformat.GenerationCompletenessIncompleteNew
+	case CodexDerivationIncompleteCrossFile:
+		fallthrough
+	default:
+		completeness = indexformat.GenerationCompletenessIncompleteNew
+		incompleteSettle = IncompleteSettleRetryRequired
 	}
 	for _, segment := range decoded {
 		if segment.readFailed || segment.proofFailed {
 			completeness = indexformat.GenerationCompletenessIncompleteNew
+			incompleteSettle = IncompleteSettleRetryRequired
 			continue
 		}
 		if segment.isCurrent && segment.descriptor.CopyBoundary != nil {
@@ -587,6 +596,7 @@ func replayCodexHistory(ctx context.Context, source CodexReadOnlySource, authori
 
 	if state.incomplete {
 		completeness = indexformat.GenerationCompletenessIncompleteNew
+		incompleteSettle = IncompleteSettleRetryRequired
 	}
 
 	state.diagnostics = append(diagnostics, state.diagnostics...)
@@ -597,6 +607,7 @@ func replayCodexHistory(ctx context.Context, source CodexReadOnlySource, authori
 		PhysicalSourceID: authority.PhysicalSourceID,
 		Mode:             mode,
 		Completeness:     completeness,
+		IncompleteSettle: incompleteSettle,
 		Nodes:            state.nodes,
 		Correlations:     state.correlations,
 		Controls:         state.controls,
@@ -1176,6 +1187,7 @@ const (
 	codexNativeEventPatchApplyEnd    codexNativeEventType = codexEventPatchApplyEnd
 	codexNativeEventSettingsApplied  codexNativeEventType = codexEventThreadSettingsApplied
 	codexNativeEventWebSearchEnd     codexNativeEventType = codexEventWebSearchEnd
+	codexNativeEventContextCompacted codexNativeEventType = codexEventContextCompacted
 )
 
 // codexNativeEventHandler is one arm of the native event_msg dispatch: the
@@ -1205,6 +1217,7 @@ var codexNativeEventDispatch = map[codexNativeEventType]codexNativeEventHandler{
 	codexNativeEventPatchApplyEnd:    (*codexReplayState).replayControlEvent,
 	codexNativeEventSettingsApplied:  (*codexReplayState).replayControlEvent,
 	codexNativeEventWebSearchEnd:     (*codexReplayState).replayControlEvent,
+	codexNativeEventContextCompacted: (*codexReplayState).replayMirroredEvent,
 }
 
 // codexNativeOnlyEventTypes are the declared native event types the
@@ -1519,9 +1532,6 @@ func (state *codexReplayState) replayCompaction(threadID string, segment codexDe
 			Message:     "the replacement-history and its metadata arrays cannot be paired; no positional pairing was invented and the reconstruction is incomplete",
 			Remediation: "Repair the native checkpoint metadata and rerun; the existing active generation is retained and the checkpoint summary is not paired.",
 		})
-	}
-	if payload.Summary == nil || *payload.Summary == "" {
-		return nil
 	}
 	index, _, err := state.emitNode(threadID, segment, record, ownership, "compacted_summary", "system", "", "", "")
 	if err != nil {

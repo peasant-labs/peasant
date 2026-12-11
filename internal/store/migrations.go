@@ -273,6 +273,31 @@ var migrationV24 = createSessionCommands + ";\n" +
 // See schema_v67.go.
 // migrationV69 rebuilds session_source_unavailability so its reason CHECK
 // admits a present-but-unusable source as well as a missing one. See schema_v69.go.
+// migrationV70 adds the trigger-maintained parent lane (parent_state,
+// resolved_parent_id), the one-row store_state revision, the root and child
+// page indexes, and the backfill. See schema_v70.go.
+// migrationV71 adds derived lookups for scoped harvest.
+// migrationV72 compacts Claude identity facts.
+// migrationV73 widens stored harness checks.
+// migrationV74 adds the conversation turn count.
+// migrationV75 adds image entries and session attachments.
+// migrationV76 repairs the v75 search triggers: session_entries_ai/ad/au
+// point at session_search_fts again, the union entries half is rebuilt when
+// the v75 window left residue (cheap re-sync otherwise), and
+// session_entries_fts is dropped. See schema_v76.go.
+// migrationV77 marks the stored turn counts for one recount. See schema_v77.go.
+// migrationV78 widens stored harness checks to the sixteen known values. See schema_v78.go.
+// migrationV79 stores the import profile (index_log timing columns and
+// ingest_run_stages) and gives run outcomes stable reason ids through two
+// lookup tables. See schema_v79.go.
+// migrationV80 adds the missing-publication-capture outcome. See schema_v80.go.
+// migrationV81 separates source-unavailability diagnostics by lane. See schema_v81.go.
+// migrationV82 lets a generation name the generation whose parsed rows it reads. See schema_v82.go.
+// migrationV83 adds the permanent local owner, the append-only claim log, and
+// nullable current owner pointers on sessions and annotations. See schema_v83.go.
+// migrationV84 records the pair identity and producer revision of an
+// incomplete_new active generation so unchanged running sessions settle
+// between harvests. See schema_v84.go.
 
 // dbSchema is the sqlitemigration schema applied on Open().
 var dbSchema = sqlitemigration.Schema{
@@ -346,6 +371,22 @@ var dbSchema = sqlitemigration.Schema{
 		migrationV67,
 		migrationV68,
 		migrationV69,
+		migrationV70,
+		migrationV71,
+		migrationV72,
+		migrationV73,
+		migrationV74,
+		migrationV75,
+		migrationV76,
+		migrationV77,
+		migrationV78,
+		migrationV79,
+		migrationV80,
+		migrationV81,
+		migrationV82,
+		migrationV83,
+		migrationV84,
+		migrationV85,
 	},
 	// V16 rebuilds annotation tables with new FKs; disable FK checking during
 	// the migration transaction so renamed/recreated tables don't cause violations.
@@ -409,5 +450,21 @@ var dbSchema = sqlitemigration.Schema{
 		nil,                        // V67: latest-attempt pointer columns (additive, no backfill)
 		nil,                        // V68: scoped collective observations (additive, no backfill)
 		{DisableForeignKeys: true}, // V69: rebuild session_source_unavailability for the widened reason CHECK
+		nil,                        // V70: parent lane, store revision, page indexes, and backfill (additive, no FK)
+		nil,                        // V71: derived lookups
+		nil,                        // V72: compact Claude identity facts
+		{DisableForeignKeys: true}, // V73: widen stored harness checks
+		nil,                        // V74: conversation turn count
+		{DisableForeignKeys: true}, // V75: image entries and session attachments
+		nil,                        // V76: search trigger repair (trigger + FTS DML only, no FK-bearing tables)
+		nil,                        // V77: turn count recount marker (new table, no data rewrite)
+		{DisableForeignKeys: true}, // V78: widen stored harness checks to the sixteen known values
+		nil,                        // V79: import profile tables and the run-outcome rebuild (the rebuilt table is a leaf; FKs stay on so the copy is checked)
+		nil,                        // V80: add one run-outcome reason
+		{DisableForeignKeys: true}, // V81: rebuild source-unavailability evidence by diagnostic lane
+		nil,                        // V82: one nullable column on session_generations (no rebuild; FKs stay on)
+		nil,                        // V83: local owner, append-only claim log, owner pointers (additive, no FK on pointers)
+		nil,                        // V84: incomplete_new active generation settle columns (additive, no FK)
+		nil,                        // V85: one nullable repository column on the two commit projections (no rebuild; FKs stay on)
 	},
 }

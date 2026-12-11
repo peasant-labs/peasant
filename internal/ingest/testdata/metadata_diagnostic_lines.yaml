@@ -13,6 +13,7 @@ requiredNames:
   - claude_parse_error_after_an_omitted_record
   - cursor_parse_error_after_an_omitted_record
   - codex_parse_error_after_an_omitted_record
+  - antigravity_cli_parse_error_after_an_omitted_record
 cases:
   - name: claude_parse_error_after_an_omitted_record
     harness: claude-code
@@ -41,3 +42,12 @@ cases:
       - text: '{"timestamp":"2026-09-10T12:00:02Z","type":'
     expectedLocation: line 4
     expectedMessageContains: failed to parse rollout line
+  - name: antigravity_cli_parse_error_after_an_omitted_record
+    harness: antigravity-cli
+    lines:
+      - text: '{"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","step_index":0,"created_at":"2026-09-10T12:00:00Z","content":"first"}'
+      - oversized: true
+      - text: '{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":1,"created_at":"2026-09-10T12:00:01Z","content":"second"}'
+      - text: '{"type":"USER_INPUT","content":'
+    expectedLocation: line 4
+    expectedMessageContains: failed to parse Antigravity CLI JSONL line

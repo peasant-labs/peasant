@@ -1,4 +1,12 @@
 requiredNames:
+  - v72-compact-identity-facts
+  - v75-image-attachments
+  - v77-turn-count-recount-marker
+  - v76-search-trigger-repair
+  - v78-harness-check-widening
+  - v74-conversation-turn-count
+  - v70-parent-state
+  - v71-derived-lookups
   - v69-source-unavailability-cause
   - v68-collective-observations
   - v01-initial-schema
@@ -68,6 +76,14 @@ requiredNames:
   - v65-claude-identity-proof
   - v66-session-thinking-level
   - v67-latest-attempt-pointer
+  - v73-harness-check-widening
+  - v79-import-profile-and-outcome-reasons
+  - v80-publication-capture-outcome
+  - v81-source-diagnostic-lanes
+  - v82-generation-mapping-set
+  - v83-owner-claims
+  - v84-incomplete-settle
+  - v85-commit-repository
 requiredGuardNames:
   - deleted-required-slot
   - shared-needle

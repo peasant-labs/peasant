@@ -1,5 +1,7 @@
 'use client';
 
+import { ProjectRouteKind } from '@/lib/navigation/projectRoutes';
+
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
 import { WebSocketProvider } from '@/contexts/WebSocketContext';
@@ -7,11 +9,13 @@ import { ServerCapabilitiesProvider } from '@/contexts/ServerCapabilitiesContext
 import { PublishProvider } from '@/contexts/PublishContext';
 import { AppSidebarLayout } from '@/lib/ft-ui';
 import { LocalSidebar } from '@/components/LocalSidebar';
-import { LocalOfflineNotice } from '@/components/LocalOfflineNotice';
+import { PageNotices } from '@/components/PageNotices';
 import { CommandPalette } from '@/components/command/CommandPalette';
+import { FeedbackWidget } from '@/components/feedback/FeedbackWidget';
 import { DevAnnotateOverlay } from '@/components/dev/DevAnnotateOverlay';
 import { playEnter } from '@/lib/motion/enter';
 import { parseTranscriptRoute } from '@/lib/navigation/projectRoutes';
+import { FirstRunProvider } from '@/hooks/useFirstRun';
 
 /** The transcript holds dialogs that position against the screen, so it only fades in. */
 const FADE_ONLY = ['/projects'];
@@ -64,16 +68,21 @@ export function LayoutShell({ children }: { children: ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => setHydrated(true), []);
   const route = parseTranscriptRoute(pathname);
-  const viewport = hydrated && (route.kind === 'canonical' || route.kind === 'legacy');
+  const viewport = hydrated && (route.kind === ProjectRouteKind.Canonical || route.kind === ProjectRouteKind.Legacy);
   return (
     <WebSocketProvider>
       <ServerCapabilitiesProvider>
         <PublishProvider>
-          <AppSidebarLayout sidebar={<LocalSidebar />} viewport={viewport} notice={<LocalOfflineNotice />} mainAs="main">
-            {children}
-          </AppSidebarLayout>
+          {/* Sends the person to setup from any top-level page until setup has been saved,
+              and holds a page that starts something on mount until that is decided. */}
+          <FirstRunProvider>
+            <AppSidebarLayout sidebar={<LocalSidebar />} viewport={viewport} notice={<PageNotices />} mainAs="main">
+              {children}
+            </AppSidebarLayout>
+          </FirstRunProvider>
           <PageEnter />
           <CommandPalette />
+          <FeedbackWidget />
           {process.env.NODE_ENV === 'development' && <DevAnnotateOverlay />}
         </PublishProvider>
       </ServerCapabilitiesProvider>

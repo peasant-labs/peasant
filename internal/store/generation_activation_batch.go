@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
 )
 
@@ -74,14 +73,12 @@ func (s *Store) ActivateGenerationBatch(ctx context.Context, activations []Gener
 			results[i].Err = activeErr
 			continue
 		}
-		unchanged := active.found && refreshEqualsActive(p, active.view)
+		unchanged := active.found && refreshEqualsActive(p, a.PriorEvidence, active.view)
 		if already != nil || repair || unchanged {
 			results[i].Outcome, results[i].Err = s.ActivateGeneration(ctx, a)
 			continue
 		}
-		if a.Generation.Generation.Completeness == indexformat.GenerationCompletenessIncompleteNew {
-			a.IndexerVersion, a.IndexedAtMs, a.IndexedInputHash = 0, 0, nil
-		}
+		normalizeIncompleteActivation(&a)
 		if a.Prepared == nil || !a.Prepared.claim(sid, id) {
 			unstaged = append(unstaged, p)
 		}
@@ -169,7 +166,8 @@ func generationActivationWrite(a GenerationActivation) ingest.SessionEntryWrite 
 	return ingest.SessionEntryWrite{
 		SessionID: v2.Generation.Metadata.SessionID, Result: v2, IndexVersion: 2, Mode: mode,
 		RequireFullContent: captureRequiresFullContent(a.ContentCapture), ContentCapture: a.ContentCapture,
-		IndexerVersion: a.IndexerVersion, IndexedAtMs: a.IndexedAtMs, ExpectedState: a.ExpectedState,
+		IndexerVersion: a.IndexerVersion, IncompleteIndexerVersion: a.incompleteIndexerVersion,
+		IndexedAtMs: a.IndexedAtMs, ExpectedState: a.ExpectedState,
 		CaptureRevision: a.CaptureRevision, IndexedInputHash: a.IndexedInputHash,
 		ArtifactIdentity: a.ArtifactIdentity, PublicationCapture: a.Capture,
 	}

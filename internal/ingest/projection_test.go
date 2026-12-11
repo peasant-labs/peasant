@@ -161,13 +161,14 @@ type fixtureEntryExpect struct {
 }
 
 type fixtureNativeExpect struct {
-	ID               string `yaml:"id"`
-	Kind             string `yaml:"kind"`
-	SourceType       string `yaml:"sourceType"`
-	EntryRef         string `yaml:"entryRef"`
-	CustomType       string `yaml:"customType"`
-	Data             string `yaml:"data"`
-	AttachmentToolID string `yaml:"attachmentToolId"`
+	ID                  string `yaml:"id"`
+	Kind                string `yaml:"kind"`
+	SourceType          string `yaml:"sourceType"`
+	EntryRef            string `yaml:"entryRef"`
+	CustomType          string `yaml:"customType"`
+	Data                string `yaml:"data"`
+	AttachmentToolID    string `yaml:"attachmentToolId"`
+	AttachmentTurnIndex *int   `yaml:"attachmentTurnIndex"`
 }
 
 type fixtureEarlierExpect struct {
@@ -622,8 +623,8 @@ func assertProjectionEntry(t *testing.T, label string, want fixtureEntryExpect, 
 
 func assertProjectionWant(t *testing.T, label string, want fixtureWant, generation indexformat.Generation) {
 	t.Helper()
-	if generation.Metadata.Stats.TurnCount != want.TurnCount {
-		t.Fatalf("%s turnCount = %d, want %d", label, generation.Metadata.Stats.TurnCount, want.TurnCount)
+	if got := generationConversationTurnCount(generation.Metadata.Stats); got != want.TurnCount {
+		t.Fatalf("%s conversationTurnCount = %d, want %d", label, got, want.TurnCount)
 	}
 	if want.InputSubmissionAbsent {
 		if generation.Metadata.Stats.InputSubmissionCount != nil {
@@ -722,6 +723,13 @@ func assertProjectionNativeMetadata(t *testing.T, label string, want []fixtureNa
 		}
 		if gotTool != recordWant.AttachmentToolID {
 			t.Fatalf("%s[%d] attachmentToolId = %q, want %q", label, i, gotTool, recordWant.AttachmentToolID)
+		}
+		var gotTurn *int
+		if record.Attachment != nil {
+			gotTurn = record.Attachment.TurnIndex
+		}
+		if (gotTurn == nil) != (recordWant.AttachmentTurnIndex == nil) || (gotTurn != nil && *gotTurn != *recordWant.AttachmentTurnIndex) {
+			t.Fatalf("%s[%d] attachmentTurnIndex = %v, want %v", label, i, gotTurn, recordWant.AttachmentTurnIndex)
 		}
 	}
 }

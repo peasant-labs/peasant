@@ -10,7 +10,7 @@ export const REDACTION_STEP_SESSION: ShareSession = {
   startTime: '2026-02-24T09:00:00Z',
   durationMins: 30,
   totalTokens: 10_000,
-  turnCount: 10,
+  conversationTurns: 10,
   model: 'claude-sonnet-4-6',
   shareStatus: 'new',
   preview: 'demo',
@@ -69,6 +69,8 @@ export const REDACTION_STEP_FAILURE_EXPECTATIONS = {
     progressText: '0 / 1 sessions scanned successfully',
     incompleteTitle: 'redaction scan incomplete',
   },
+  // The failure box's count row, whatever its numbers.
+  countLine: /^\d+ \/ \d+ sessions scanned successfully$/,
   mixed: {
     scannedLabel: 'scanned 1 of 2',
     progressText: '1 / 2',
@@ -110,7 +112,7 @@ export const REDACTION_STEP_DISCOVERY_PAYLOAD = {
       startTime: REDACTION_STEP_SESSION.startTime,
       durationMins: REDACTION_STEP_SESSION.durationMins,
       totalTokens: REDACTION_STEP_SESSION.totalTokens,
-      turnCount: REDACTION_STEP_SESSION.turnCount,
+      turnCount: REDACTION_STEP_SESSION.conversationTurns,
       toolCallCount: 0,
       project: REDACTION_STEP_SESSION.projectName,
       projectHash: REDACTION_STEP_SESSION.projectHash,

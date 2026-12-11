@@ -10,16 +10,21 @@
    Env:
      PEASANT_BIN               binary to boot (default <repo>/peasant; build it with make build)
      PEASANT_OFFLINE_PORT      port to boot it on (default 8698; must be free)
-     PEASANT_OFFLINE_CONFIG_DIR config dir for the booted server (default a fresh temp dir, removed
-                               afterwards; a supplied dir is kept)
+     PEASANT_OFFLINE_CONFIG_DIR config dir for the booted server (default inside the run's own temp
+                               sandbox, removed afterwards; a supplied dir is kept)
+     PEASANT_OFFLINE_DATA_DIR  data dir for the booted server (default inside the same sandbox). The
+                               server never opens your own store: its data, state and cache
+                               directories and its HOME are the sandbox's unless you name a data dir
+                               here, and naming a config dir does not change that
      SHELL_OFFLINE_CAPTURE_DIR output root for the offline frames (default <base>/shell-offline)
      CHROME_PATH               Chrome/Chromium binary (required)
      PUPPETEER_CORE            explicit puppeteer-core module path (optional)
  */
 import { spawn } from 'node:child_process'
 import YAML from 'yaml'
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs'
+import { directoryNamedBy, ownedServerSandbox } from './lib/owned-server-sandbox.mjs'
+import { startOwnedServer } from './lib/owned-server-start.mjs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
 import { SurfaceGate } from './surface-gate.mjs'
@@ -113,8 +118,15 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const STILL_PATTERN = new RegExp(`^${escapeRegExp(ANNOUNCE.stillStopped)} \\d{2}:\\d{2}:\\d{2}\\.$`)
 
 // ── the server this gate owns ────────────────────────────────────────────────────────────────────
-const ownConfigDir = !process.env.PEASANT_OFFLINE_CONFIG_DIR
-const configDir = process.env.PEASANT_OFFLINE_CONFIG_DIR || mkdtempSync(join(tmpdir(), 'peasant-offline-gate-'))
+// Every directory the server reads or writes is under one throwaway root, so it never opens the store,
+// the configuration or the recordings of the person running the gate. A configuration or data directory
+// the caller names is theirs: it is used as given and kept. Naming only a configuration directory still
+// leaves the data directory in the sandbox. A relative path is taken from the directory the gate was run
+// in. The root is removed when the gate's process exits; a directory the caller named lies outside it.
+const sandbox = ownedServerSandbox('offline-gate', {
+  configDir: directoryNamedBy('PEASANT_OFFLINE_CONFIG_DIR'),
+  dataDir: directoryNamedBy('PEASANT_OFFLINE_DATA_DIR'),
+})
 mkdirSync(OUT, { recursive: true })
 const serverLog = join(OUT, 'server.log')
 closeSync(openSync(serverLog, 'w')) // one run per log: earlier runs never mix into the one a failure points to
@@ -129,18 +141,23 @@ const healthAnswers = async () => {
   }
 }
 
+// Refused when something already answers on the port, so the gate never judges a server it did not start.
 const startServer = async () => {
-  if (await healthAnswers()) throw new Error(`something already answers on ${ORIGIN}; stop it or set PEASANT_OFFLINE_PORT to a free port`)
   const log = openSync(serverLog, 'a')
-  server = spawn(BIN, ['web', 'start', '--port', String(PORT), '--foreground', '--no-browser', '--config-dir', configDir, `--mock-data-store=${SMOKE_MOCKS}`], { stdio: ['ignore', log, log] })
-  closeSync(log)
-  const started = Date.now()
-  while (Date.now() - started < 20000) {
-    if (server.exitCode !== null) throw new Error(`${BIN} exited with ${server.exitCode} before answering; see ${serverLog}`)
-    if (await healthAnswers()) return
-    await pause(200)
+  try {
+    server = await startOwnedServer({
+      port: PORT,
+      portVariable: 'PEASANT_OFFLINE_PORT',
+      log: serverLog,
+      // Save the child immediately so a signal can stop it before it answers health.
+      start: () => server = spawn(BIN, ['web', 'start', '--port', String(PORT), '--foreground', '--no-browser', ...sandbox.args, `--mock-data-store=${SMOKE_MOCKS}`], { env: sandbox.env, stdio: ['ignore', log, log] }),
+    })
+  } catch (error) {
+    console.error(`ERROR [shell-nav-default-gate.mjs] ${error.message}`)
+    process.exit(2)
+  } finally {
+    closeSync(log)
   }
-  throw new Error(`${BIN} did not answer ${ORIGIN}/api/v1/health within 20s; see ${serverLog}`)
 }
 
 const stopServer = async () => {
@@ -154,16 +171,9 @@ const stopServer = async () => {
   if (await healthAnswers()) throw new Error(`${ORIGIN} still answers after the server was stopped`)
 }
 
-const removeOwnConfigDir = () => {
-  if (ownConfigDir) {
-    try { rmSync(configDir, { recursive: true, force: true }) } catch {}
-  }
-}
-
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
     try { server?.kill('SIGKILL') } catch {}
-    removeOwnConfigDir()
     process.exit(130)
   })
 }
@@ -172,10 +182,16 @@ process.on('exit', () => {
 })
 
 // ── page probes ──────────────────────────────────────────────────────────────────────────────────
+// Waits for the page to render two frames. Headless Chrome can answer a layout read with style it has
+// not yet recomputed for a change React just made (a rule matched by `:has()`, or one reading a custom
+// property set on the root), until the next rendered frame; a geometry read taken before that frame can
+// pass a layout the screen never shows. Every read below that decides a verdict waits for it first.
+const renderedFrame = (page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+
 // What the notice says and offers. Its position and the page's clearance come from
 // chromeClearance, the same probe the chrome gate and the component contract share.
 const noticeState = async (page) => ({
-  ...await page.evaluate(({ notice, retry, live }) => {
+  ...await renderedFrame(page).then(() => page.evaluate(({ notice, retry, live }) => {
     const section = document.querySelector(notice)
     const status = section?.querySelector('[role="status"]')
     return {
@@ -189,7 +205,7 @@ const noticeState = async (page) => ({
       documentOverflow: document.documentElement.scrollHeight - window.innerHeight,
       scrollY: window.scrollY,
     }
-  }, { notice: NOTICE, retry: RETRY, live: LIVE }),
+  }, { notice: NOTICE, retry: RETRY, live: LIVE })),
   clearance: await page.evaluate(chromeClearance, PINNED_QUERY),
 })
 
@@ -205,6 +221,7 @@ const waitFor = async (page, predicate, timeoutMs, what) => {
 }
 
 const assertChromeHolds = async (page, theme, where) => {
+  await renderedFrame(page)
   const failures = [...await page.evaluate(chromeFailures, manifest, { theme, shipped }), ...(await page.evaluate(chromeClearance, PINNED_QUERY)).failures]
   if (failures.length) throw new Error(`the ${theme} sidebar at ${where} breaks the shell manifest: ${JSON.stringify(failures)}`)
 }
@@ -357,9 +374,9 @@ const drivePage = async (theme, spec, seen) => {
     await startFrameSampler(page)
   }
 
-  // stopped: the notice at the top of the page, saying the right thing, the page under it
+  // stopped: the notice at the top of the page column, saying the right thing, the page body under it
   await stopServer()
-  await waitFor(page, (s) => s.shown && s.noticeHeight !== '' && s.clearance.failures.length === 0, OFFLINE_WITHIN_MS, `the ${where} offline notice (placed at the top of the page, <main> under it)`)
+  await waitFor(page, (s) => s.shown && s.noticeHeight !== '' && s.clearance.failures.length === 0, OFFLINE_WITHIN_MS, `the ${where} offline notice (at the top of <main>, the page body under it)`)
   // The live region is written by a passive effect after the notice paints; give it that render.
   const state = await waitFor(page, (s) => s.live !== '', 2000, `the ${where} live region announcing the stop`)
   const failures = []
@@ -429,7 +446,7 @@ const drivePage = async (theme, spec, seen) => {
       captured.push(await capture(page, gate, theme, spec.name))
   }
   const c = state.clearance
-  console.log(`OK offline ${where}: notice ${c.notice}px under the ${c.header}px chrome (${c.noticePinned ? 'pinned' : 'in the page flow'}), <main> starts at ${c.mainTop}px, scroll padding ${c.scrollPaddingTop}px, command "${state.command}"${note}`)
+  console.log(`OK offline ${where}: notice ${c.notice}px under the ${c.header}px chrome (${c.noticePinned ? 'pinned' : 'in the page flow'}), <main> starts at ${c.mainTop}px with the notice at its top, the page body at ${c.bodyTop}px, scroll padding ${c.scrollPaddingTop}px, command "${state.command}"${note}`)
 
   // still down: a failed `try again` is announced, with the time of the check
   if (!await pressRetry(page)) throw new Error(`the ${where} notice has no \`try again\` to press`)
@@ -452,7 +469,7 @@ const drivePage = async (theme, spec, seen) => {
   } else {
     pressed = await pressRetry(page)
   }
-  await waitFor(page, (s) => !s.shown && s.noticeHeight === '' && s.clearance.failures.length === 0, RECOVER_WITHIN_MS, `the ${where} notice clearing after the restart (with <main> back under the chrome)`)
+  await waitFor(page, (s) => !s.shown && s.noticeHeight === '' && s.clearance.failures.length === 0, RECOVER_WITHIN_MS, `the ${where} notice clearing after the restart (with the page body back under the chrome)`)
   const back = await waitFor(page, (s) => s.live === ANNOUNCE.back, 2000, `the ${where} live region announcing the return`)
   if (keepsPlace) {
     const went = await frameTransition(page, false)
@@ -510,7 +527,6 @@ try {
 } finally {
   try { await browser?.close() } catch {}
   try { await stopServer() } catch {}
-  removeOwnConfigDir()
 }
 
 if (!process.exitCode) {

@@ -4,8 +4,8 @@ import (
 	_ "embed"
 	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	regexp "github.com/wasilibs/go-re2"
 	"reflect"
-	"regexp"
 	"sort"
 	"testing"
 
@@ -16,6 +16,8 @@ import (
 
 //go:embed testdata/collective_cache_menus.yaml
 var cacheMenusYAML []byte
+
+const collectiveFixtureSourceMenu = "source"
 
 func menuStrings[T ~string](values []T) []string {
 	result := make([]string, 0, len(values))
@@ -76,7 +78,7 @@ func TestCollectiveCacheSQLMenusMatchCanonicalSets(t *testing.T) {
 				expected = menuStrings(schema.AllOperationIssueCodes)
 			case "coverage":
 				expected = menuStrings(schema.AllCollectiveEvidenceCoverages)
-			case "source":
+			case collectiveFixtureSourceMenu:
 				expected = menuStrings(schema.AllCollectiveObservationSources)
 			case "domain":
 				expected = menuStrings(schema.AllCollectiveFetchDomains)

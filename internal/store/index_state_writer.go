@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
@@ -46,7 +45,11 @@ func (s *Store) UpdateIndexState(ctx context.Context, sessionID ingest.SessionID
 		return fmt.Errorf("store: take connection: %w", err)
 	}
 	defer s.pool.Put(conn)
-	defer sqlitex.Transaction(conn)(&err)
+	endFn, err := beginWrite(conn, "stamp the index state of session "+sessionID.String())
+	if err != nil {
+		return err
+	}
+	defer endFn(&err)
 	if err := validateIndexerRevisionOnConn(conn, sessionID, version); err != nil {
 		return err
 	}
@@ -68,7 +71,11 @@ func (s *Store) UpdateIndexStateWithSessionEntriesHash(ctx context.Context, sess
 		return fmt.Errorf("store: take connection: %w", err)
 	}
 	defer s.pool.Put(conn)
-	defer sqlitex.Transaction(conn)(&err)
+	endFn, err := beginWrite(conn, "stamp the index state of session "+sessionID.String())
+	if err != nil {
+		return err
+	}
+	defer endFn(&err)
 	if err := validateIndexerRevisionOnConn(conn, sessionID, version); err != nil {
 		return err
 	}
@@ -92,6 +99,56 @@ func updateIndexStateWithSessionEntriesHashOnConn(conn *sqlite.Conn, sessionID i
 	return nil
 }
 
+// buildListStaleIndexSessionsQuery renders the stale-index work list for the
+// given targets and scope. Production and its query-plan guard call the same
+// builder, so the guarded statement is the statement production runs.
+func buildListStaleIndexSessionsQuery(targets map[ingest.Harness]ingest.HarvesterVersions, scope ingest.StoreScope) (string, []any, error) {
+	if len(targets) == 0 {
+		return "", nil, nil
+	}
+	conditions := make([]string, 0, len(targets))
+	args := make([]any, 0, len(targets)*7)
+	for _, harness := range slices.Sorted(maps.Keys(targets)) {
+		target := targets[harness]
+		version := target.IndexerVersion
+		if !harness.IsKnown() || version < 1 {
+			return "", nil, fmt.Errorf("store: select stale indexes: harness %q has invalid indexer target %d; supply registered positive harvester versions", harness, version)
+		}
+		condition := "(s.model_harness = ? AND "
+		args = append(args, string(harness))
+		origin, limited := ingest.GenerationTargetOrigin(harness)
+		if limited && target.IndexVersion > 1 {
+			baseline := ingest.HarvesterVersionRegistry[harness]
+			if baseline.IndexerVersion > 0 && baseline.IndexerVersion < version {
+				// The managed-generation target applies only to sessions stored
+				// from one origin; a session of any other origin settles at the
+				// baseline indexer target.
+				clause, clauseArgs := originLimitedVersionClause("s", "s.index_version", baseline.IndexerVersion, version, origin)
+				condition += clause
+				args = append(args, clauseArgs...)
+			} else {
+				condition += "s.index_version < ?"
+				args = append(args, version)
+			}
+		} else {
+			condition += "s.index_version < ?"
+			args = append(args, version)
+		}
+		if clause, clauseArgs := latestAttemptSettledClause("s", target); clause != "" {
+			condition += " AND " + clause
+			args = append(args, clauseArgs...)
+		}
+		conditions = append(conditions, condition+")")
+	}
+	predicate, narrowedArgs := narrowedSessionPredicate("s", scope)
+	args = append(args, narrowedArgs...)
+	where, err := scopedWhere(conditions, predicate)
+	if err != nil {
+		return "", nil, err
+	}
+	return "SELECT s.session_id FROM sessions s WHERE " + where + " ORDER BY s.session_id", args, nil
+}
+
 // ListStaleIndexSessions selects only registered harness targets. The legacy SQL
 // index_version column records the actual indexer revision, not an index format.
 //
@@ -101,24 +158,19 @@ func updateIndexStateWithSessionEntriesHashOnConn(conn *sqlite.Conn, sessionID i
 // pure churn. A facet that moved (a newer pair, a producer or adapter target
 // bump) keeps the session selected, and the following run replaces the latest
 // attempt once.
-func (s *Store) ListStaleIndexSessions(ctx context.Context, targets map[ingest.Harness]ingest.HarvesterVersions) ([]ingest.SessionID, error) {
-	if len(targets) == 0 {
+func (s *Store) ListStaleIndexSessions(ctx context.Context, targets map[ingest.Harness]ingest.HarvesterVersions, scope ingest.StoreScope) ([]ingest.SessionID, error) {
+	if err := scope.Validate("ListStaleIndexSessions"); err != nil {
+		return nil, err
+	}
+	if narrowedSessionsEmpty(scope) {
 		return nil, nil
 	}
-	conditions := make([]string, 0, len(targets))
-	args := make([]any, 0, len(targets)*4)
-	for _, harness := range slices.Sorted(maps.Keys(targets)) {
-		version := targets[harness].IndexerVersion
-		if !harness.IsKnown() || version < 1 {
-			return nil, fmt.Errorf("store: select stale indexes: harness %q has invalid indexer target %d; supply registered positive harvester versions", harness, version)
-		}
-		condition := "(s.model_harness = ? AND s.index_version < ?"
-		args = append(args, string(harness), version)
-		if clause, clauseArgs := latestAttemptSettledClause("s", targets[harness]); clause != "" {
-			condition += " AND " + clause
-			args = append(args, clauseArgs...)
-		}
-		conditions = append(conditions, condition+")")
+	query, args, err := buildListStaleIndexSessionsQuery(targets, scope)
+	if err != nil {
+		return nil, err
+	}
+	if query == "" {
+		return nil, nil
 	}
 	conn, err := s.pool.Take(ctx)
 	if err != nil {
@@ -127,7 +179,7 @@ func (s *Store) ListStaleIndexSessions(ctx context.Context, targets map[ingest.H
 	defer s.pool.Put(conn)
 
 	var sessions []ingest.SessionID
-	if err := sqlitex.ExecuteTransient(conn, "SELECT s.session_id FROM sessions s WHERE "+strings.Join(conditions, " OR ")+" ORDER BY s.session_id", &sqlitex.ExecOptions{
+	if err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
 		Args: args,
 		ResultFunc: func(stmt *sqlite.Stmt) error {
 			raw := stmt.ColumnText(0)

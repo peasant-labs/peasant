@@ -1,11 +1,15 @@
 package ingest
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/peasant-labs/schema"
 )
 
 // claudeControlRecordTypes is the closed set of Claude record kinds whose
@@ -57,8 +61,14 @@ var claudeControlRecordEnvelopeKeys = map[string]bool{
 }
 
 // claudeControlPayloadLimit caps the retained payload. A larger payload keeps
-// only an identity object so one oversized record cannot bloat the index.
-const claudeControlPayloadLimit = 8192
+// only an identity object so one oversized record cannot bloat the index. The
+// limit is generous enough to retain a whole attachment record minus its image
+// bytes; embedded image data is stripped before this cap applies.
+const claudeControlPayloadLimit = 256 * 1024
+
+// claudeAttachmentTextLimit bounds a free-text attachment value (an output
+// style) in the preview.
+const claudeAttachmentTextLimit = 120
 
 // claudeOwnerRotationRecordTypes are the record kinds that prove a file with no
 // session records is still a Claude owner file. Membership is NOT the
@@ -69,6 +79,21 @@ const claudeControlPayloadLimit = 8192
 var claudeOwnerRotationRecordTypes = map[string]bool{
 	"summary":               true,
 	"file-history-snapshot": true,
+}
+
+// claudeUnmarkedRequestRecordTypes is the admission-proof set of
+// request-accounting record kinds Claude Code writes into subagent transcripts
+// carrying sessionId and agentId but no isSidechain scope marker. This is an
+// admission-proof set, not a parser vocabulary change: the kinds still resolve
+// to opaque retained evidence. An admitted session is therefore a partial
+// capture whose retained evidence requires retained_unknown_v1 to transfer. An
+// absent marker on these kinds does not break native subagent proof; an
+// explicit false still contradicts it, and the agentId must still agree with
+// every other record.
+var claudeUnmarkedRequestRecordTypes = map[string]bool{
+	"api-request":       true,
+	"api-request-blob":  true,
+	"api-request-shape": true,
 }
 
 // isClaudeOwnerRotationRecord reports whether a record kind is one this build
@@ -85,6 +110,12 @@ func isClaudeControlRecordType(recordType string) bool {
 	}
 	return claudeControlRecordTypes[recordType]
 }
+
+// ClaudeCompactBoundaryLabel is the stored part type of a Claude Code
+// compact_boundary system record. The writer stores it, ControlRecordKindFor
+// names it as a notice rather than a control kind, and package store spells its
+// compaction facet from here, so the vocabulary has one definition.
+const ClaudeCompactBoundaryLabel = "compact-boundary"
 
 // claudeControlKindLabels names every provider kind this build retains as a
 // control entry: the closed control map, the artifact- prefix family, and the
@@ -105,7 +136,7 @@ func claudeControlKindLabels() []string {
 // compact_boundary system subtype is labeled "compact-boundary".
 func claudeControlRecordKind(line claudeIndexLine) string {
 	if line.Type == "system" && line.Subtype == "compact_boundary" {
-		return "compact-boundary"
+		return ClaudeCompactBoundaryLabel
 	}
 	if isClaudeControlRecordType(line.Type) {
 		return line.Type
@@ -156,12 +187,22 @@ func stripClaudeControlEnvelope(payload map[string]json.RawMessage) map[string]j
 // one record would fail every complete-content read of the session, the share
 // scan among them. rawBytes records the stripped payload size.
 func claudeControlRetainedPayload(kind string, payload map[string]json.RawMessage) *string {
+	payload = claudeControlPayloadWithoutImageBytes(payload)
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		return nil
 	}
+	rawBytes := len(encoded)
+	if kind == ClaudeCompactBoundaryLabel && len(encoded) > claudeControlPayloadLimit {
+		if trimmed, changed := claudeCompactPayloadWithoutPreservedMessages(payload); changed {
+			if trimmedEncoded, err := json.Marshal(trimmed); err == nil {
+				payload = trimmed
+				encoded = trimmedEncoded
+			}
+		}
+	}
 	if len(encoded) > claudeControlPayloadLimit || ScanRawEvidenceDocument(encoded, "extra") != nil {
-		encoded, err = claudeControlIdentity(kind, payload, len(encoded))
+		encoded, err = claudeControlIdentity(kind, payload, rawBytes)
 		if err != nil {
 			return nil
 		}
@@ -184,8 +225,138 @@ func claudeControlIdentity(kind string, payload map[string]json.RawMessage, rawB
 			}
 		}
 	}
+	if kind == ClaudeCompactBoundaryLabel {
+		if facts, ok := claudeCompactBoundaryFacts(payload); ok {
+			if encoded, err := json.Marshal(facts); err == nil && len(encoded) <= claudeCompactFactsLimit && ScanRawEvidenceDocument(encoded, "extra") == nil {
+				identity["compactMetadata"] = encoded
+			}
+		}
+	}
 	identity["rawBytes"] = json.RawMessage(strconv.Itoa(rawBytes))
 	return json.Marshal(identity)
+}
+
+const claudeCompactFactsLimit = 1024
+
+type claudeCompactFacts struct {
+	Trigger                 string `json:"trigger,omitempty"`
+	PreTokens               *int   `json:"preTokens,omitempty"`
+	PostTokens              *int   `json:"postTokens,omitempty"`
+	DurationMs              *int   `json:"durationMs,omitempty"`
+	CumulativeDroppedTokens *int   `json:"cumulativeDroppedTokens,omitempty"`
+}
+
+func claudeCompactBoundaryFacts(payload map[string]json.RawMessage) (claudeCompactFacts, bool) {
+	raw, ok := payload["compactMetadata"]
+	if !ok {
+		return claudeCompactFacts{}, false
+	}
+	var facts claudeCompactFacts
+	if json.Unmarshal(raw, &facts) != nil {
+		return claudeCompactFacts{}, false
+	}
+	hasTokens := facts.PreTokens != nil || facts.PostTokens != nil || facts.CumulativeDroppedTokens != nil
+	if facts.Trigger == "" && !hasTokens && facts.DurationMs == nil {
+		return claudeCompactFacts{}, false
+	}
+	return facts, true
+}
+
+// ClaudeCompactionDetailsDroppedErrorType names the diagnostic warning emitted
+// when a compact_boundary record carries compactMetadata whose trigger or bounds
+// cannot be represented as schema.ClaudeCodeCompactionDetails.
+const ClaudeCompactionDetailsDroppedErrorType = "claude_compaction_details_dropped"
+
+// claudeCompactionDetailsFromRaw validates one compactMetadata JSON object into
+// a serialized schema.ClaudeCodeCompactionDetails payload. Absent or JSON-null
+// metadata returns ("", false, nil). An unknown trigger or invalid numeric
+// bound drops the metadata and returns a diagnostic warning so ingest keeps the
+// boundary turn without fabricating or storing raw enum strings.
+func claudeCompactionDetailsFromRaw(raw json.RawMessage) (string, bool, *DiagnosticEntry) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", false, nil
+	}
+	var facts struct {
+		Trigger    string `json:"trigger"`
+		PreTokens  *int64 `json:"preTokens,omitempty"`
+		PostTokens *int64 `json:"postTokens,omitempty"`
+		DurationMs *int64 `json:"durationMs,omitempty"`
+	}
+	if err := json.Unmarshal(trimmed, &facts); err != nil {
+		return "", false, &DiagnosticEntry{
+			ErrorType:   ClaudeCompactionDetailsDroppedErrorType,
+			Location:    "Claude Code compact_boundary",
+			Message:     fmt.Sprintf("compactMetadata is malformed, so claude-code.compaction.details was dropped: %v", err),
+			Remediation: "No action is needed for ingest: the boundary turn is kept without compaction details.",
+		}
+	}
+	trigger, err := schema.NewClaudeCodeCompactionTrigger(facts.Trigger)
+	if err != nil {
+		return "", false, &DiagnosticEntry{
+			ErrorType:   ClaudeCompactionDetailsDroppedErrorType,
+			Location:    "Claude Code compact_boundary",
+			Message:     fmt.Sprintf("compactMetadata trigger %q is outside the closed set, so claude-code.compaction.details was dropped: %v", facts.Trigger, err),
+			Remediation: "No action is needed for ingest: the boundary turn is kept without compaction details. If Claude Code introduced a new trigger, update the schema closed set.",
+		}
+	}
+	details := schema.ClaudeCodeCompactionDetails{
+		Trigger:    trigger,
+		PreTokens:  facts.PreTokens,
+		PostTokens: facts.PostTokens,
+		DurationMs: facts.DurationMs,
+	}
+	if err := schema.ValidateClaudeCodeCompactionDetails(details); err != nil {
+		return "", false, &DiagnosticEntry{
+			ErrorType:   ClaudeCompactionDetailsDroppedErrorType,
+			Location:    "Claude Code compact_boundary",
+			Message:     fmt.Sprintf("compactMetadata failed validation, so claude-code.compaction.details was dropped: %v", err),
+			Remediation: "No action is needed for ingest: the boundary turn is kept without compaction details.",
+		}
+	}
+	encoded, err := json.Marshal(details)
+	if err != nil {
+		return "", false, nil
+	}
+	return string(encoded), true, nil
+}
+
+// claudeCompactionDetailsFromExtra extracts and validates compactMetadata from
+// a compact-boundary entry's retained Extra JSON.
+func claudeCompactionDetailsFromExtra(extra *string) (string, bool) {
+	if extra == nil || *extra == "" {
+		return "", false
+	}
+	var payload map[string]json.RawMessage
+	if json.Unmarshal([]byte(*extra), &payload) != nil {
+		return "", false
+	}
+	raw, ok := payload["compactMetadata"]
+	if !ok {
+		return "", false
+	}
+	encoded, ok, _ := claudeCompactionDetailsFromRaw(raw)
+	return encoded, ok
+}
+
+func claudeCompactPayloadWithoutPreservedMessages(payload map[string]json.RawMessage) (map[string]json.RawMessage, bool) {
+	raw, ok := payload["compactMetadata"]
+	if !ok {
+		return payload, false
+	}
+	var meta map[string]json.RawMessage
+	if json.Unmarshal(raw, &meta) != nil {
+		return payload, false
+	}
+	if _, hasPreserved := meta["preservedMessages"]; !hasPreserved {
+		return payload, false
+	}
+	delete(meta, "preservedMessages")
+	encoded, err := json.Marshal(meta)
+	if err != nil {
+		return payload, false
+	}
+	return claudePayloadWithField(payload, "compactMetadata", encoded), true
 }
 
 // claudeAttachmentType returns an attachment's own kind: the nested attachment
@@ -208,9 +379,234 @@ func claudeAttachmentType(payload map[string]json.RawMessage) string {
 	return ""
 }
 
+// claudeControlPayloadWithoutImageBytes returns the payload with an embedded
+// image's base64 source data replaced by its decoded byte size. It handles both
+// attachment shapes: the nested attachment object the real Claude record uses,
+// and the flat fallback that carries attachmentType and source at the top
+// level. The retained control payload keeps the image's identity (media type
+// and size) and never its bytes, so a stored or published Extra cannot carry a
+// screenshot. The caller's payload map is not modified.
+func claudeControlPayloadWithoutImageBytes(payload map[string]json.RawMessage) map[string]json.RawMessage {
+	if rawAttachment, ok := payload["attachment"]; ok {
+		var attachment map[string]json.RawMessage
+		if json.Unmarshal(rawAttachment, &attachment) == nil {
+			if stripped, changed := claudeFieldsWithoutImageBytes(attachment); changed {
+				encoded, err := json.Marshal(stripped)
+				if err == nil {
+					return claudePayloadWithField(payload, "attachment", encoded)
+				}
+			}
+		}
+	}
+	stripped, changed := claudeFieldsWithoutImageBytes(payload)
+	if !changed {
+		return payload
+	}
+	return stripped
+}
+
+// claudeFieldsWithoutImageBytes returns a copy of fields with an embedded
+// image's base64 source data replaced by its decoded byte size, reporting
+// whether it changed anything. fields is never mutated.
+func claudeFieldsWithoutImageBytes(fields map[string]json.RawMessage) (map[string]json.RawMessage, bool) {
+	rawSource, ok := fields["source"]
+	if !ok {
+		return fields, false
+	}
+	var source map[string]json.RawMessage
+	if json.Unmarshal(rawSource, &source) != nil {
+		return fields, false
+	}
+	rawData, ok := source["data"]
+	if !ok {
+		return fields, false
+	}
+	var data string
+	if json.Unmarshal(rawData, &data) != nil {
+		return fields, false
+	}
+	mediaType := claudeControlValue(source, "media_type", "mediaType")
+	if !strings.HasPrefix(mediaType, "image/") {
+		return fields, false
+	}
+	delete(source, "data")
+	source["byteSize"] = json.RawMessage(strconv.Itoa(claudeBase64ByteSize(data)))
+	encodedSource, err := json.Marshal(source)
+	if err != nil {
+		return fields, false
+	}
+	return claudePayloadWithField(fields, "source", encodedSource), true
+}
+
+// claudePayloadWithField returns a shallow copy of payload with one field
+// replaced.
+func claudePayloadWithField(payload map[string]json.RawMessage, key string, value json.RawMessage) map[string]json.RawMessage {
+	clone := make(map[string]json.RawMessage, len(payload))
+	for existing, field := range payload {
+		clone[existing] = field
+	}
+	clone[key] = value
+	return clone
+}
+
+// claudeBase64ByteSize returns the decoded byte size of base64 data, falling
+// back to the padded-length estimate when the data is not strict base64.
+func claudeBase64ByteSize(data string) int {
+	cleaned := strings.Map(func(r rune) rune {
+		switch r {
+		case '\n', '\r', ' ', '\t':
+			return -1
+		}
+		return r
+	}, data)
+	if decoded, err := base64.StdEncoding.DecodeString(cleaned); err == nil {
+		return len(decoded)
+	}
+	return len(cleaned) * 3 / 4
+}
+
+// claudeAttachmentPayload returns the nested attachment object a record carries,
+// or the payload itself for the flat fallback shape. The returned map is never
+// mutated.
+func claudeAttachmentPayload(payload map[string]json.RawMessage) map[string]json.RawMessage {
+	if raw, ok := payload["attachment"]; ok {
+		var attachment map[string]json.RawMessage
+		if json.Unmarshal(raw, &attachment) == nil {
+			return attachment
+		}
+	}
+	return payload
+}
+
+// claudeAttachmentPreview builds the shape-only preview for one attachment
+// sub-kind. It reads only whitelisted shape fields (hook event, exit code,
+// duration, counts, style, date); a command, stdout, stderr, path, prompt,
+// address, instruction or file text never enters it. An empty, absent or
+// unlisted sub-kind renders the kind alone.
+func claudeAttachmentPreview(payload map[string]json.RawMessage) string {
+	fields := claudeAttachmentPayload(payload)
+	switch claudeAttachmentType(payload) {
+	case "hook_success":
+		return claudeHookSuccessPreview(fields)
+	case "skill_listing":
+		if count, ok := claudeAttachmentCount(fields, "skillCount", "count", "skills"); ok {
+			return strconv.Itoa(count) + " skills listed"
+		}
+		return "attachment"
+	case "deferred_tools_delta":
+		return claudeDeferredToolsPreview(fields)
+	case "output_style":
+		if style := claudeSingleLine(claudeControlValue(fields, "style", "outputStyle", "value")); style != "" {
+			return "style: " + truncateString(style, claudeAttachmentTextLimit)
+		}
+		return "attachment"
+	case "total_tokens_reminder":
+		if count, ok := claudeAttachmentCount(fields, "tokensLeft", "tokensRemaining", "remainingTokens"); ok {
+			return strconv.Itoa(count) + " tokens left"
+		}
+		return "attachment"
+	case "environment":
+		return "environment snapshot"
+	case "date", "date_change":
+		if value := claudeSingleLine(claudeControlValue(fields, "date", "newDate", "currentDate", "value")); value != "" {
+			return value
+		}
+		return "attachment"
+	case "diagnostics":
+		if count, ok := claudeAttachmentCount(fields, "fileCount", "count", "files", "diagnostics"); ok {
+			return strconv.Itoa(count) + " files with diagnostics"
+		}
+		return "attachment"
+	default:
+		return "attachment"
+	}
+}
+
+// claudeHookSuccessPreview joins the safe hook shape parts with a middle dot.
+// Only the hook name/event, exit code and duration are safe; the hook's
+// command and output are not.
+func claudeHookSuccessPreview(fields map[string]json.RawMessage) string {
+	parts := make([]string, 0, 3)
+	if value := claudeControlValue(fields, "hookName", "hookEvent"); value != "" {
+		parts = append(parts, value)
+	}
+	if value := claudeControlValue(fields, "exitCode"); value != "" {
+		parts = append(parts, "exit "+value)
+	}
+	if value := claudeControlValue(fields, "durationMs"); value != "" {
+		parts = append(parts, value+"ms")
+	}
+	if len(parts) == 0 {
+		return "attachment"
+	}
+	return strings.Join(parts, " · ")
+}
+
+// claudeDeferredToolsPreview summarizes a deferred-tool delta by count. A
+// present delta with no added or removed items is an update.
+func claudeDeferredToolsPreview(fields map[string]json.RawMessage) string {
+	added, addedPresent := claudeAttachmentCount(fields, "addedTools", "toolsAdded", "added")
+	removed, removedPresent := claudeAttachmentCount(fields, "removedTools", "toolsRemoved", "removed")
+	switch {
+	case added > 0:
+		return strconv.Itoa(added) + " tools added"
+	case removed > 0:
+		return strconv.Itoa(removed) + " tools removed"
+	}
+	if addedPresent || removedPresent {
+		return "tools updated"
+	}
+	if _, updated := claudeAttachmentCount(fields, "updatedTools", "toolsUpdated", "updated"); updated {
+		return "tools updated"
+	}
+	return "attachment"
+}
+
+// claudeAttachmentCount reads a count from a numeric field or from the length
+// of a field holding a list. present reports that the field existed, even when
+// its count is zero.
+func claudeAttachmentCount(fields map[string]json.RawMessage, keys ...string) (int, bool) {
+	for _, key := range keys {
+		raw, ok := fields[key]
+		if !ok {
+			continue
+		}
+		if count, ok := claudeScalarCount(raw); ok {
+			return count, true
+		}
+		var items []json.RawMessage
+		if json.Unmarshal(raw, &items) == nil {
+			return len(items), true
+		}
+	}
+	return 0, false
+}
+
+// claudeScalarCount decodes a JSON number or numeric string.
+func claudeScalarCount(raw json.RawMessage) (int, bool) {
+	var number json.Number
+	if json.Unmarshal(raw, &number) == nil {
+		if value, err := number.Int64(); err == nil {
+			return int(value), true
+		}
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		if value, err := strconv.Atoi(strings.TrimSpace(text)); err == nil {
+			return value, true
+		}
+	}
+	return 0, false
+}
+
+// claudeSingleLine collapses embedded line breaks so a free-text value cannot
+// spread a control preview across lines.
+func claudeSingleLine(value string) string {
+	return strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(value))
+}
+
 // claudeControlPreview builds the short, factual preview for a control kind. An
-// empty result means the kind keeps no preview (attachment) or carries no
-// readable value.
+// empty result means the kind carries no readable value.
 func claudeControlPreview(kind string, payload map[string]json.RawMessage) string {
 	switch kind {
 	case "permission-mode":
@@ -250,7 +646,7 @@ func claudeControlPreview(kind string, payload map[string]json.RawMessage) strin
 			return "PR linked (" + repository + ")"
 		}
 		return "PR linked"
-	case "compact-boundary":
+	case ClaudeCompactBoundaryLabel:
 		return claudeCompactBoundaryPreview(payload)
 	case "cost-state":
 		return claudeCostStatePreview(payload)
@@ -260,8 +656,7 @@ func claudeControlPreview(kind string, payload map[string]json.RawMessage) strin
 		}
 		return "started"
 	case "attachment":
-		// Attachments are tracked through the retained payload only.
-		return ""
+		return claudeAttachmentPreview(payload)
 	default:
 		if value := claudeControlFirstValue(payload); value != "" {
 			return kind + ": " + value
@@ -273,15 +668,7 @@ func claudeControlPreview(kind string, payload map[string]json.RawMessage) strin
 // claudeCompactBoundaryPreview summarizes a context compaction, omitting parts
 // the payload does not carry.
 func claudeCompactBoundaryPreview(payload map[string]json.RawMessage) string {
-	var metadata struct {
-		Trigger    string `json:"trigger"`
-		PreTokens  *int   `json:"preTokens"`
-		PostTokens *int   `json:"postTokens"`
-		DurationMs *int   `json:"durationMs"`
-	}
-	if raw, ok := payload["compactMetadata"]; ok {
-		_ = json.Unmarshal(raw, &metadata)
-	}
+	metadata, _ := claudeCompactBoundaryFacts(payload)
 	text := "Context compacted"
 	if metadata.Trigger != "" {
 		text += " (" + metadata.Trigger + ")"

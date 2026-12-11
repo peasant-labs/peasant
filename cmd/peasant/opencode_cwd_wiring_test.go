@@ -15,8 +15,10 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/ingest/testfixture"
+	"github.com/peasant-labs/peasant/internal/selectionfilter"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
@@ -222,7 +224,7 @@ func TestKickstartReuseFallsBackToRecordedOpenCodeDirectories(t *testing.T) {
 	writeMountedOpenCodeSession(t, root, "recorded-canonical", canonicalSession, "", "recorded canonical cwd")
 
 	ingestedMs := time.Now().Add(time.Hour).UnixMilli()
-	known := knownSessionIndex{
+	known := discovery.StoreKnownSessions{
 		worktreeSession: {
 			GitRemote:     mountedOpenCodeRemote,
 			Branch:        "main",
@@ -275,7 +277,7 @@ func TestOpenCodeProjectDirectoriesReachHarvestCohortPreparation(t *testing.T) {
 			},
 		},
 	}
-	filter, _ := buildSelectionFilterWithResolver(cfg, git, ingest.NewPhysicalPathResolver())
+	filter, _ := selectionfilter.New(cfg, git, ingest.NewPhysicalPathResolver())
 	outputDir, err := ingest.NewResolvedPath(world.outputDir)
 	if err != nil {
 		t.Fatalf("resolve harvest output directory: %v", err)

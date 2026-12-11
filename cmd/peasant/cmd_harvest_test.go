@@ -15,6 +15,8 @@ import (
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/selectionfilter"
+	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/spf13/cobra"
 )
@@ -32,6 +34,8 @@ sources:
   cursor:
     enabled: false
   pi:
+    enabled: false
+  antigravity-cli:
     enabled: false
 output:
   basePath: ""
@@ -98,6 +102,7 @@ func TestHarvestCmd_Flags(t *testing.T) {
 
 	stringFlags := []flagCheck{
 		{"source-harness", ""},
+		{"harness", ""},
 		{"source-path", ""},
 		{"output", ""},
 		{"since", ""},
@@ -112,6 +117,7 @@ func TestHarvestCmd_Flags(t *testing.T) {
 		{defaults.JSONFlagName, "false"},
 		{"all", "false"},
 		{"detect-commits", "true"},
+		{"no-related", "false"},
 	}
 
 	sliceFlags := []flagCheck{
@@ -1120,9 +1126,9 @@ func TestHarvestVerify_AnnotationEngineSection(t *testing.T) {
 		t.Fatalf("ingest verify: unexpected error: %v\noutput: %s", err, output)
 	}
 
-	// Schema version updated to v1-v16.
-	if !strings.Contains(output, "v1-v20 (migrations)") {
-		t.Errorf("verify output should show 'v1-v20 (migrations)' schema version\noutput: %s", output)
+	// The header names the current schema version.
+	if want := fmt.Sprintf("Expected schema: v%d", store.CurrentSchemaVersion()); !strings.Contains(output, want) {
+		t.Errorf("verify output should show %q\noutput: %s", want, output)
 	}
 
 	// Annotation Engine subsection header present (subsection of section 4).
@@ -1296,8 +1302,8 @@ func TestParseSinceDuration_Valid(t *testing.T) {
 		{"2w", 14},
 		{"1w", 7},
 		{"4w", 28},
-		{"3m", 90}, // approximate
-		{"1m", 30}, // approximate
+		{"3mo", 90}, // approximate
+		{"1mo", 30}, // approximate
 	}
 
 	for _, tc := range tests {
@@ -1326,11 +1332,11 @@ func TestParseSinceDuration_Invalid(t *testing.T) {
 	}{
 		{"", "invalid duration"},
 		{"d", "invalid duration"},
-		{"abc", "positive integer"},
-		{"0d", "positive integer"},
-		{"-1w", "positive integer"},
-		{"2x", "invalid duration unit"},
-		{"2y", "invalid duration unit"},
+		{"abc", "invalid duration"},
+		{"0d", "invalid duration"},
+		{"-1w", "invalid duration"},
+		{"2x", "invalid duration"},
+		{"2x5", "invalid duration"},
 	}
 
 	for _, tc := range tests {
@@ -1446,7 +1452,7 @@ func TestHarvestCmd_SinceFlag_ValidDuration(t *testing.T) {
 // exercise a withheld conflict discard the recorder
 // explicitly here, so the discard is visible in the test that chooses it.
 
-func prepareHarvestFilterForTest(t *testing.T, filter *harvestSelectionFilter, sessions ...ingest.DiscoveredSession) {
+func prepareHarvestFilterForTest(t *testing.T, filter *selectionfilter.Filter, sessions ...ingest.DiscoveredSession) {
 	t.Helper()
 	if err := filter.Prepare(context.Background(), sessions); err != nil {
 		t.Fatalf("prepare harvest selection cohort: %v", err)
@@ -1463,7 +1469,7 @@ func TestBuildSelectionFilter_ProviderNotInSelection(t *testing.T) {
 		string(defaults.HarnessClaudeCode): {},
 	}
 
-	filter, _ := buildSelectionFilterWithResolver(cfg, nil, fixturePathIdentityResolver{})
+	filter, _ := selectionfilter.New(cfg, nil, fixturePathIdentityResolver{})
 	session := ingest.DiscoveredSession{
 		SessionID: "sess-1",
 		Harness:   ingest.HarnessOpenCode,
@@ -1484,7 +1490,7 @@ func TestBuildSelectionFilter_ProviderImportAll(t *testing.T) {
 		string(defaults.HarnessClaudeCode): {}, // empty = import all
 	}
 
-	filter, _ := buildSelectionFilterWithResolver(cfg, nil, fixturePathIdentityResolver{})
+	filter, _ := selectionfilter.New(cfg, nil, fixturePathIdentityResolver{})
 	session := ingest.DiscoveredSession{
 		SessionID:   "any-session",
 		Harness:     ingest.HarnessClaudeCode,
@@ -1507,7 +1513,7 @@ func TestBuildSelectionFilter_ExplicitSessionID(t *testing.T) {
 		},
 	}
 
-	filter, _ := buildSelectionFilterWithResolver(cfg, nil, fixturePathIdentityResolver{})
+	filter, _ := selectionfilter.New(cfg, nil, fixturePathIdentityResolver{})
 
 	// Matching session ID should pass.
 	target := ingest.DiscoveredSession{
@@ -1543,7 +1549,7 @@ func TestBuildSelectionFilter_ProjectMatchByName(t *testing.T) {
 		},
 	}
 
-	filter, _ := buildSelectionFilterWithResolver(cfg, nil, fixturePathIdentityResolver{})
+	filter, _ := selectionfilter.New(cfg, nil, fixturePathIdentityResolver{})
 
 	selected := ingest.DiscoveredSession{
 		SessionID:   "sess-1",
@@ -1585,7 +1591,7 @@ func TestBuildSelectionFilter_ProjectMatchByGitRemote_MixedFormsNormalize(t *tes
 	}
 
 	stubGit := &stubBranchGitResolver{remote: "git@github.com:example-org/garden-app.git"}
-	filter, _ := buildSelectionFilterWithResolver(cfg, stubGit, fixturePathIdentityResolver{})
+	filter, _ := selectionfilter.New(cfg, stubGit, fixturePathIdentityResolver{})
 
 	session := ingest.DiscoveredSession{
 		SessionID:  "sess-1",
@@ -1600,7 +1606,7 @@ func TestBuildSelectionFilter_ProjectMatchByGitRemote_MixedFormsNormalize(t *tes
 
 	// A different repo, in the same SSH form family, must not match.
 	stubGitOther := &stubBranchGitResolver{remote: "git@github.com:example-org/other-repo.git"}
-	filterOther, _ := buildSelectionFilterWithResolver(cfg, stubGitOther, fixturePathIdentityResolver{})
+	filterOther, _ := selectionfilter.New(cfg, stubGitOther, fixturePathIdentityResolver{})
 	other := ingest.DiscoveredSession{
 		SessionID:  "sess-2",
 		Harness:    ingest.HarnessClaudeCode,
@@ -1631,7 +1637,7 @@ func TestBuildSelectionFilter_BranchFilter(t *testing.T) {
 		},
 	}
 
-	filter, _ := buildSelectionFilterWithResolver(cfg, nil, fixturePathIdentityResolver{})
+	filter, _ := selectionfilter.New(cfg, nil, fixturePathIdentityResolver{})
 
 	// Without a git resolver, branch cannot be resolved, so even a matching project
 	// with branch filtering won't pass (branch is empty, not in allowlist).
@@ -1667,7 +1673,7 @@ func TestBuildSelectionFilter_AutoIngestNewBranches(t *testing.T) {
 
 	// Use a stub git resolver that returns a "feature" branch (not in allowlist).
 	stubGit := &stubBranchGitResolver{branch: "feature-xyz"}
-	filter, _ := buildSelectionFilterWithResolver(cfg, stubGit, fixturePathIdentityResolver{})
+	filter, _ := selectionfilter.New(cfg, stubGit, fixturePathIdentityResolver{})
 
 	session := ingest.DiscoveredSession{
 		SessionID:   "sess-1",
@@ -1683,7 +1689,7 @@ func TestBuildSelectionFilter_AutoIngestNewBranches(t *testing.T) {
 
 	// Disable auto-ingest: same session should now be rejected.
 	cfg.Selection.AutoIngestNewBranches = false
-	filter2, _ := buildSelectionFilterWithResolver(cfg, stubGit, fixturePathIdentityResolver{})
+	filter2, _ := selectionfilter.New(cfg, stubGit, fixturePathIdentityResolver{})
 	prepareHarvestFilterForTest(t, filter2, session)
 	if filter2.Match(session) {
 		t.Error("filter should reject new branch when AutoIngestNewBranches is false")
@@ -1743,7 +1749,7 @@ func TestBuildSelectionFilter_ProjectMatchByGitRemote(t *testing.T) {
 	}
 
 	stubGit := &stubBranchGitResolver{remote: "https://github.com/org/repo.git"}
-	filter, _ := buildSelectionFilterWithResolver(cfg, stubGit, fixturePathIdentityResolver{})
+	filter, _ := selectionfilter.New(cfg, stubGit, fixturePathIdentityResolver{})
 
 	session := ingest.DiscoveredSession{
 		SessionID:  "sess-1",
@@ -1758,7 +1764,7 @@ func TestBuildSelectionFilter_ProjectMatchByGitRemote(t *testing.T) {
 
 	// Different remote should not match.
 	stubGit2 := &stubBranchGitResolver{remote: "https://github.com/org/other-repo.git"}
-	filter2, _ := buildSelectionFilterWithResolver(cfg, stubGit2, fixturePathIdentityResolver{})
+	filter2, _ := selectionfilter.New(cfg, stubGit2, fixturePathIdentityResolver{})
 	other := ingest.DiscoveredSession{
 		SessionID:  "sess-2",
 		Harness:    ingest.HarnessOpenCode,
@@ -1838,10 +1844,12 @@ func TestIsolateSourceHarness(t *testing.T) {
 		wantCC  bool
 		wantOC  bool
 		wantCdx bool
+		wantAG  bool
 	}{
-		{defaults.HarnessClaudeCode, true, false, false},
-		{defaults.HarnessOpenCode, false, true, false},
-		{defaults.HarnessCodex, false, false, true},
+		{defaults.HarnessClaudeCode, true, false, false, false},
+		{defaults.HarnessOpenCode, false, true, false, false},
+		{defaults.HarnessCodex, false, false, true, false},
+		{defaults.HarnessAntigravityCLI, false, false, false, true},
 	}
 	for _, tc := range cases {
 		// Start with ALL providers enabled (the leak scenario the fix prevents).
@@ -1849,17 +1857,35 @@ func TestIsolateSourceHarness(t *testing.T) {
 		cfg.Sources.ClaudeCode.Enabled = true
 		cfg.Sources.OpenCode.Enabled = true
 		cfg.Sources.Codex.Enabled = true
+		cfg.Sources.AntigravityCLI.Enabled = true
 
 		isolateSourceHarness(cfg, tc.named)
 
 		if cfg.Sources.ClaudeCode.Enabled != tc.wantCC ||
 			cfg.Sources.OpenCode.Enabled != tc.wantOC ||
-			cfg.Sources.Codex.Enabled != tc.wantCdx {
-			t.Errorf("isolateSourceHarness(%s): enabled = {cc:%v oc:%v codex:%v}, want {cc:%v oc:%v codex:%v} — only the named provider must stay active",
+			cfg.Sources.Codex.Enabled != tc.wantCdx ||
+			cfg.Sources.AntigravityCLI.Enabled != tc.wantAG {
+			t.Errorf("isolateSourceHarness(%s): enabled = {cc:%v oc:%v codex:%v ag:%v}, want {cc:%v oc:%v codex:%v ag:%v} — only the named provider must stay active",
 				tc.named,
-				cfg.Sources.ClaudeCode.Enabled, cfg.Sources.OpenCode.Enabled, cfg.Sources.Codex.Enabled,
-				tc.wantCC, tc.wantOC, tc.wantCdx)
+				cfg.Sources.ClaudeCode.Enabled, cfg.Sources.OpenCode.Enabled, cfg.Sources.Codex.Enabled, cfg.Sources.AntigravityCLI.Enabled,
+				tc.wantCC, tc.wantOC, tc.wantCdx, tc.wantAG)
 		}
+	}
+}
+
+func TestApplySourceOverride_AntigravityCLI(t *testing.T) {
+	t.Parallel()
+	cfg := config.BaseConfig()
+	cfg.Sources.AntigravityCLI.Enabled = false
+	override := ingest.ResolvedPath(filepath.Join(t.TempDir(), "antigravity-cli"))
+
+	applySourceOverride(cfg, defaults.HarnessAntigravityCLI, override)
+
+	if !cfg.Sources.AntigravityCLI.Enabled {
+		t.Error("Sources.AntigravityCLI.Enabled = false, want true")
+	}
+	if len(cfg.Sources.AntigravityCLI.Paths) != 1 || cfg.Sources.AntigravityCLI.Paths[0] != string(override) {
+		t.Errorf("Sources.AntigravityCLI.Paths = %v, want [%s]", cfg.Sources.AntigravityCLI.Paths, override)
 	}
 }
 

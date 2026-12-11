@@ -657,6 +657,7 @@ func TestVillageAuto(t *testing.T) {
 			if c.Unrecorded {
 				target = w.fresh
 			}
+			// The hook in the slot is data auto reads to decide; the test never runs it.
 			foreign := c.ForeignHook
 			if c.HandAdded {
 				slot := filepath.Join(target, ".git", "hooks", "pre-push")
@@ -667,6 +668,8 @@ func TestVillageAuto(t *testing.T) {
 				foreign = "#!/bin/sh\n" + section
 			}
 			if foreign != "" {
+				// not executed: auto setup inspects and preserves the foreign hook.
+				// ast-grep-ignore: no-unsafe-executable-write -- foreign hook refusal fixture.
 				if err := os.WriteFile(filepath.Join(target, ".git", "hooks", "pre-push"), []byte(foreign), 0o755); err != nil {
 					t.Fatal(err)
 				}

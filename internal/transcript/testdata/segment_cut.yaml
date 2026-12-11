@@ -1,0 +1,21 @@
+# The cut rule, its byte measure and its conversation turn spans are the wire
+# contract's (schema.CutTranscriptSegments); their cases live with the contract.
+# This file keeps one case for what peasant owns: CutSegments projects folded
+# turns, tool calls included, and hands them to the contract's cut. The
+# byteLength literals were recorded before the rule was shared and must not
+# change.
+cases:
+  # The segment's byteLength is the sum of its turns' pre-bound sizes, including
+  # tool-call arguments and results, which are each JSON-encoded with quotes.
+  - name: cut-includes-tool-call-bytes
+    budgetBytes: 1048576
+    turns:
+      - {index: 4, role: user, contentBytes: 8}
+      - {index: 7, role: assistant, contentBytes: 16, argumentsBytes: [1048576], resultBytes: [1048576]}
+      - {index: 11, role: user, contentBytes: 8}
+    expected:
+      segments:
+        - {index: 0, firstTurn: 4, lastTurn: 4, byteLength: 10, conversationTurns: {before: 0, count: 1}}
+        - {index: 1, firstTurn: 7, lastTurn: 7, byteLength: 2097174, conversationTurns: {before: 1, count: 1}}
+        - {index: 2, firstTurn: 11, lastTurn: 11, byteLength: 10, conversationTurns: {before: 2, count: 1}}
+      crossingTurn: 7

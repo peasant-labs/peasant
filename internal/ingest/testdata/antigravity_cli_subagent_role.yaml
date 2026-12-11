@@ -1,0 +1,196 @@
+requiredLookupNames:
+  - debug_snapshot_precedence_over_live_sidecar
+  - decided_empty_debug_snapshot_overrides_live_sidecar
+  - live_sidecar_fallback_skips_retained_unknown_carrier
+  - omission_placeholder_skipped_attaches_to_next_entry
+  - empty_whitespace_role_ignores_typename
+  - mismatched_conversation_id_ignored
+
+lookupCases:
+  - name: debug_snapshot_precedence_over_live_sidecar
+    useManagedSourcePath: true
+    debugJSON: '{"conversationId":"22222222-2222-4222-8222-222222222222","spawnStepIndex":0,"workspaceUris":["file:///synthetic/proj"],"subagentDescriptor":{"role":"  Debug Snapshot Role  ","typeName":"self"}}'
+    liveJSON: '{"conversationId":"22222222-2222-4222-8222-222222222222","spawnStepIndex":0,"workspaceUris":["file:///synthetic/proj"],"subagentDescriptor":{"role":"Live Sidecar Role","typeName":"self"}}'
+    mutatedDebugJSON: '{"conversationId":"22222222-2222-4222-8222-222222222222","spawnStepIndex":0,"workspaceUris":["file:///synthetic/proj"],"subagentDescriptor":{"role":"Mutated Debug Role","typeName":"self"}}'
+    transcript: |
+      {"type":"SYSTEM_MESSAGE","status":"DONE","step_index":0,"content":"System prompt"}
+      {"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":1,"model":"gemini-2.5-pro","content":"All clear."}
+    wantEntryCount: 2
+    wantRoleEntryIndex: 0
+    wantRole: Debug Snapshot Role
+    wantAssistantModelID: gemini-2.5-pro
+
+  - name: decided_empty_debug_snapshot_overrides_live_sidecar
+    useManagedSourcePath: true
+    debugJSON: '{"conversationId":"22222222-2222-4222-8222-222222222222","spawnStepIndex":0,"subagentDescriptor":{"role":"   ","typeName":"research"}}'
+    liveJSON: '{"conversationId":"22222222-2222-4222-8222-222222222222","spawnStepIndex":0,"subagentDescriptor":{"role":"Live Sidecar Should Not Override"}}'
+    transcript: |
+      {"type":"SYSTEM_MESSAGE","status":"DONE","step_index":0,"content":"System prompt"}
+      {"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":1,"model":"gemini-2.5-pro","content":"Done."}
+    wantEntryCount: 2
+    wantRoleEntryIndex: -1
+
+  - name: live_sidecar_fallback_skips_retained_unknown_carrier
+    useCaptureEntries: true
+    liveJSON: '{"conversationId":"22222222-2222-4222-8222-222222222222","spawnStepIndex":0,"workspaceUris":["file:///synthetic/proj"],"subagentDescriptor":{"role":"  Wave 2 Reviewer B  ","typeName":"self"}}'
+    transcript: |
+      {"type":"FUTURE_ANTIGRAVITY_EVENT","step_index":0,"payload":{"k":1}}
+      {"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":1,"model":"gemini-2.5-pro","content":"Assistant text"}
+    wantEntryCount: 2
+    wantRoleEntryIndex: 1
+    wantRole: Wave 2 Reviewer B
+    wantAssistantModelID: gemini-2.5-pro
+
+  - name: omission_placeholder_skipped_attaches_to_next_entry
+    useCaptureEntries: true
+    liveJSON: '{"conversationId":"22222222-2222-4222-8222-222222222222","spawnStepIndex":0,"subagentDescriptor":{"role":"After Omission Role","typeName":"research"}}'
+    transcript: |
+      {"peasantOmittedRecord":{"reason":"record_too_large","line":1,"bytes":999,"limitBytes":512}}
+      {"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":1,"model":"gemini-2.5-pro","content":"Continued cleanly."}
+    wantEntryCount: 2
+    wantRoleEntryIndex: 1
+    wantRole: After Omission Role
+    wantAssistantModelID: gemini-2.5-pro
+
+  - name: empty_whitespace_role_ignores_typename
+    liveJSON: '{"conversationId":"22222222-2222-4222-8222-222222222222","spawnStepIndex":0,"subagentDescriptor":{"role":"   ","typeName":"research"}}'
+    transcript: |
+      {"type":"SYSTEM_MESSAGE","status":"DONE","step_index":0,"content":"System prompt"}
+      {"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":1,"model":"gemini-2.5-pro","content":"Done."}
+    wantEntryCount: 2
+    wantRoleEntryIndex: -1
+
+  - name: mismatched_conversation_id_ignored
+    liveJSON: '{"conversationId":"33333333-3333-4333-8333-333333333333","spawnStepIndex":0,"subagentDescriptor":{"role":"Wrong Child Role","typeName":"research"}}'
+    transcript: |
+      {"type":"SYSTEM_MESSAGE","status":"DONE","step_index":0,"content":"System prompt"}
+      {"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":1,"model":"gemini-2.5-pro","content":"Done."}
+    wantEntryCount: 2
+    wantRoleEntryIndex: -1
+
+requiredDecodeNames:
+  - nil_extra_noop
+  - carrier_skipped
+  - omission_placeholder_skipped
+  - non_antigravity_harness_noop
+  - valid_sole_subagent_role_stripped_to_nil
+  - valid_subagent_role_with_model_id_preserves_model_id
+  - extra_without_subagent_role_returns_original_pointer
+  - root_null_extra_rejected
+  - null_subagent_role_rejected
+  - numeric_subagent_role_rejected
+  - empty_subagent_role_rejected
+  - whitespace_subagent_role_rejected
+  - invalid_json_rejected
+  - raw_invalid_utf8_rejected
+  - lone_utf16_surrogate_rejected
+  - duplicate_keys_rejected
+  - trailing_json_rejected
+
+decodeCases:
+  - name: nil_extra_noop
+    harness: antigravity-cli
+    extraPresent: false
+    wantStripNil: true
+
+  - name: carrier_skipped
+    harness: antigravity-cli
+    entryKind: carrier
+    extraPresent: true
+    extra: '{"retainedUnknown":[{"harness":"antigravity-cli","namespace":"antigravity","kind":"FUTURE_EVENT","position":{"line":1},"payload":{"subagent_role":"bad"}}]}'
+    wantSamePointer: true
+
+  - name: omission_placeholder_skipped
+    harness: antigravity-cli
+    entryKind: omission
+    extraPresent: true
+    extra: '{"omittedRecord":{"reason":"record_too_large","line":1,"bytes":999,"limitBytes":512},"subagent_role":"   "}'
+    wantSamePointer: true
+
+  - name: non_antigravity_harness_noop
+    harness: claude-code
+    extraPresent: true
+    extra: '{"subagent_role":null}'
+    wantSamePointer: true
+
+  - name: valid_sole_subagent_role_stripped_to_nil
+    harness: antigravity-cli
+    extraPresent: true
+    extra: '{"subagent_role":"  researcher  "}'
+    wantPresent: true
+    wantRole: researcher
+    wantStripNil: true
+
+  - name: valid_subagent_role_with_model_id_preserves_model_id
+    harness: antigravity-cli
+    extraPresent: true
+    extra: '{"model_id":"gemini-2.5-pro","subagent_role":"researcher"}'
+    wantPresent: true
+    wantRole: researcher
+    wantStripJSON: '{"model_id":"gemini-2.5-pro"}'
+
+  - name: extra_without_subagent_role_returns_original_pointer
+    harness: antigravity-cli
+    extraPresent: true
+    extra: '{"model_id":"gemini-2.5-pro"}'
+    wantSamePointer: true
+
+  - name: root_null_extra_rejected
+    harness: antigravity-cli
+    extraPresent: true
+    extra: 'null'
+    wantErr: true
+
+  - name: null_subagent_role_rejected
+    harness: antigravity-cli
+    extraPresent: true
+    extra: '{"subagent_role":null}'
+    wantErr: true
+
+  - name: numeric_subagent_role_rejected
+    harness: antigravity-cli
+    extraPresent: true
+    extra: '{"subagent_role":123}'
+    wantErr: true
+
+  - name: empty_subagent_role_rejected
+    harness: antigravity-cli
+    extraPresent: true
+    extra: '{"subagent_role":""}'
+    wantErr: true
+
+  - name: whitespace_subagent_role_rejected
+    harness: antigravity-cli
+    extraPresent: true
+    extra: '{"subagent_role":"   "}'
+    wantErr: true
+
+  - name: invalid_json_rejected
+    harness: antigravity-cli
+    extraPresent: true
+    extra: '{invalid'
+    wantErr: true
+
+  - name: raw_invalid_utf8_rejected
+    harness: antigravity-cli
+    extraPresent: true
+    extra: '{"subagent_role":"bad{{RAW_0XFF}}"}'
+    wantErr: true
+
+  - name: lone_utf16_surrogate_rejected
+    harness: antigravity-cli
+    extraPresent: true
+    extra: '{"subagent_role":"bad\ud83d"}'
+    wantErr: true
+
+  - name: duplicate_keys_rejected
+    harness: antigravity-cli
+    extraPresent: true
+    extra: '{"subagent_role":"a","subagent_role":"b"}'
+    wantErr: true
+
+  - name: trailing_json_rejected
+    harness: antigravity-cli
+    extraPresent: true
+    extra: '{"subagent_role":"a"}{}'
+    wantErr: true

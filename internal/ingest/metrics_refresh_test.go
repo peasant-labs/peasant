@@ -34,7 +34,7 @@ func (s *metricsRefreshStore) SaveMetricsForInput(ctx context.Context, input *in
 }
 
 func TestPersistentHarvestRetriesStoredDownstreamWithoutIndexing(t *testing.T) {
-	db, err := store.Open(storetest.CopyGoldenDB(t), store.WithSkipMigrations(), store.WithPoolSize(1))
+	db, err := store.Open(storetest.CopyGoldenDB(t), store.WithPoolSize(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func (s *metricsRefreshStore) SaveMetrics(ctx context.Context, value *ingest.Ses
 // sessions the run excluded while every rule-level test stayed green.
 func TestStoredMetricRefreshAppliesTheRunSessionFilter(t *testing.T) {
 	t.Parallel()
-	db, err := store.Open(storetest.CopyGoldenDB(t), store.WithSkipMigrations(), store.WithPoolSize(1))
+	db, err := store.Open(storetest.CopyGoldenDB(t), store.WithPoolSize(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestPipelineRetainsNonfatalMetricRefreshDiagnostics(t *testing.T) {
 		seen[row.Name] = true
 		t.Run(row.Name, func(t *testing.T) {
 			t.Parallel()
-			db, err := store.Open(storetest.CopyGoldenDB(t), store.WithSkipMigrations(), store.WithPoolSize(1))
+			db, err := store.Open(storetest.CopyGoldenDB(t), store.WithPoolSize(1))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -240,8 +240,20 @@ func TestPipelineRetainsNonfatalMetricRefreshDiagnostics(t *testing.T) {
 					t.Fatalf("suppressed-log caller lost metric refusal: %+v", result.Diagnostics)
 				}
 				after, err := db.GetMetrics(t.Context(), sid)
-				if err != nil || !reflect.DeepEqual(before, after) {
-					t.Fatalf("failed/refused computation changed last-good metrics: %+v %v", after, err)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The turn count is the producer's captured conversation count,
+				// not a computed metric: indexing the session records it, so it
+				// may differ while every computed field must survive untouched.
+				if before == nil || after == nil {
+					t.Fatalf("missing metrics around a failed computation: before=%+v after=%+v", before, after)
+				}
+				beforeQ, afterQ := before.QualityMetrics, after.QualityMetrics
+				beforeQ.TurnCount, afterQ.TurnCount = nil, nil
+				before.QualityMetrics, after.QualityMetrics = beforeQ, afterQ
+				if !reflect.DeepEqual(before, after) {
+					t.Fatalf("failed/refused computation changed last-good metrics: %+v", after)
 				}
 			}
 		})

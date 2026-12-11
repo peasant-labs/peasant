@@ -115,6 +115,7 @@ func buildMirrorGeneration(t *testing.T, sid schema.SessionID, genID, text strin
 // typed fixture, and an unknown case fails rather than doing nothing, so
 // deleting a runner branch cannot leave the manifest guard green.
 func TestGenerationMirrors(t *testing.T) {
+	t.Parallel()
 	fixture := loadMirrorsFixture(t)
 	id, err := schema.NewSessionID(fixture.Session.ID)
 	if err != nil {
@@ -383,7 +384,7 @@ func assertMirrorRow(t *testing.T, s *Store, sid schema.SessionID, wantStart, wa
 	var gotAdapter *int
 	var gotTurns, gotTools int
 	var gotTitle *string
-	if err := sqlitex.ExecuteTransient(conn, `SELECT s.start_ms, s.end_ms, s.parent_id, s.input_submission_count, s.adapter_version, COALESCE(m.turn_count, -1), COALESCE(m.tool_calls, -1), m.title FROM sessions s LEFT JOIN session_metrics m ON m.session_id = s.session_id WHERE s.session_id = ?`, &sqlitex.ExecOptions{
+	if err := sqlitex.ExecuteTransient(conn, `SELECT s.start_ms, s.end_ms, s.parent_id, s.input_submission_count, s.adapter_version, COALESCE(c.turn_count, -1), COALESCE(m.tool_calls, -1), m.title FROM sessions s LEFT JOIN session_metrics m ON m.session_id = s.session_id LEFT JOIN session_captured_stats c ON c.session_id = s.session_id WHERE s.session_id = ?`, &sqlitex.ExecOptions{
 		Args: []any{string(sid)},
 		ResultFunc: func(stmt *sqlite.Stmt) error {
 			gotStart = stmt.ColumnInt64(0)

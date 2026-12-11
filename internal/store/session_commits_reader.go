@@ -16,7 +16,8 @@ import (
 // and commit hash breaks any remaining tie. A consumer therefore renders the
 // same sequence on every read.
 const sqlListSessionCommits = `SELECT
-    commit_hash, author_name, author_email, message, commit_time, author_time
+    commit_hash, author_name, author_email, message, commit_time, author_time,
+    COALESCE(repository, '')
 FROM session_commits
 WHERE session_id = ?
 ORDER BY author_time IS NULL, author_time, commit_hash`
@@ -55,6 +56,7 @@ func (s *Store) ListSessionCommits(ctx context.Context, sessionID ingest.Session
 			if stmt.ColumnType(5) != sqlite.TypeNull {
 				commit.AuthorTime = stmt.ColumnInt64(5)
 			}
+			commit.Repository = stmt.ColumnText(6)
 			commits = append(commits, commit)
 			return nil
 		},

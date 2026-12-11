@@ -1,0 +1,210 @@
+# Per-directory and child-session commit attribution (peasant-labs/peasant#1182).
+#
+# Every case drives the production Claude adapter through the pipeline into a
+# real store, over real git repositories created on disk for the run. The
+# session runs in a workspace directory that is not itself a repository, so
+# the session's own git resolution records no remote, exactly like an agent
+# working from a workspace root.
+#
+# A case lists:
+#
+#   repositories  the git repositories to create: an origin remote and one
+#                 commit whose subject is commit_message.
+#   files         transcript files written under the Claude source root.
+#   expect        the observable outcome per session: the stored metadata's
+#                 git remote (empty when none), the stored commit projection
+#                 as message + repository pairs, and the durable association
+#                 hashes named by commit message. A commit recorded for a
+#                 repository other than the session's own carries that
+#                 repository; the roll-up of a subagent's commit into its
+#                 parent carries the child's repository.
+#
+# In transcript lines the placeholders @workspace@, @<repository name>@ and
+# @ts@ stand for the case's workspace directory, the named repository's path,
+# and the session timestamp.
+#
+# required_names is a deletion-protection manifest: every listed case must be
+# present. It does not bound how many cases exist.
+required_names:
+  - commit-in-other-directory-recorded
+  - child-session-commit-rolls-up
+  - workspace-root-session-without-commits-stays-unmatched
+  - refresh-preserves-adopted-repository
+  - refresh-parent-preserves-child-commits
+  - multi-repository-session-keeps-per-commit-repositories
+  - routine-harvest-reextracts-commits
+cases:
+  - name: commit-in-other-directory-recorded
+    repositories:
+      - name: repo-a
+        remote: https://git.example.com/org/repo-a.git
+        commit_message: add the feature
+    files:
+      - path: -home-user-workspace/11111111-1111-4111-8111-111111111111.jsonl
+        lines:
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","type":"user","cwd":"@workspace@","timestamp":"@ts@","message":{"role":"user","content":"land the feature in repo a"}}'
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","type":"assistant","cwd":"@workspace@","timestamp":"@ts@","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_0001","name":"Bash","input":{"command":"cd @repo-a@ && git add -A && git commit -m \"add the feature\""}}]}}'
+    expect:
+      - id: 11111111-1111-4111-8111-111111111111
+        # The session's cwd has no repository, and the evidence commits to
+        # exactly one repository: that repository is recorded as the session's
+        # own, so the commit stops carrying a repository of its own.
+        remote: https://git.example.com/org/repo-a.git
+        commits:
+          - message: add the feature
+            repository: ""
+        associations:
+          - add the feature
+
+  - name: child-session-commit-rolls-up
+    repositories:
+      - name: repo-b
+        remote: https://git.example.com/org/repo-b.git
+        commit_message: fix the bug in the worktree
+    files:
+      - path: -home-user-workspace/22222222-2222-4222-8222-222222222222.jsonl
+        lines:
+          - '{"sessionId":"22222222-2222-4222-8222-222222222222","type":"user","cwd":"@workspace@","timestamp":"@ts@","message":{"role":"user","content":"have a subagent fix the bug in repo b"}}'
+          - '{"sessionId":"22222222-2222-4222-8222-222222222222","type":"assistant","cwd":"@workspace@","timestamp":"@ts@","message":{"role":"assistant","content":[{"type":"text","text":"dispatching the fix subagent"}]}}'
+      - path: -home-user-workspace/22222222-2222-4222-8222-222222222222/subagents/agent-b1b1b1b1b1b1b1b1b.jsonl
+        lines:
+          - '{"sessionId":"22222222-2222-4222-8222-222222222222","agentId":"b1b1b1b1b1b1b1b1b","isSidechain":true,"type":"user","cwd":"@repo-b@","timestamp":"@ts@","message":{"role":"user","content":"fix the bug in the worktree"}}'
+          - '{"sessionId":"22222222-2222-4222-8222-222222222222","agentId":"b1b1b1b1b1b1b1b1b","isSidechain":true,"type":"assistant","cwd":"@repo-b@","timestamp":"@ts@","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_0001","name":"Bash","input":{"command":"git add -A && git commit -m \"fix the bug in the worktree\""}}]}}'
+    expect:
+      # The child works in the repository, so its own record is the plain one:
+      # its remote, its commits, no per-commit repository.
+      - id: agent-b1b1b1b1b1b1b1b1b
+        remote: https://git.example.com/org/repo-b.git
+        commits:
+          - message: fix the bug in the worktree
+            repository: ""
+        associations:
+          - fix the bug in the worktree
+      # The parent runs in the workspace root with no commits of its own, and
+      # must still be published with the commit its child made: the child's
+      # commit reaches the parent's projection and durable associations,
+      # carrying the child's repository.
+      - id: 22222222-2222-4222-8222-222222222222
+        remote: ""
+        check_artifact_identity: true
+        commits:
+          # The repository is the canonical (normalized) remote form the
+          # store records for the child's project.
+          - message: fix the bug in the worktree
+            repository: git.example.com/org/repo-b
+        associations:
+          - fix the bug in the worktree
+
+  - name: workspace-root-session-without-commits-stays-unmatched
+    repositories: []
+    files:
+      - path: -home-user-workspace/33333333-3333-4333-8333-333333333333.jsonl
+        lines:
+          - '{"sessionId":"33333333-3333-4333-8333-333333333333","type":"user","cwd":"@workspace@","timestamp":"@ts@","message":{"role":"user","content":"summarize the workspace notes"}}'
+          - '{"sessionId":"33333333-3333-4333-8333-333333333333","type":"assistant","cwd":"@workspace@","timestamp":"@ts@","message":{"role":"assistant","content":[{"type":"text","text":"notes summarized"}]}}'
+    expect:
+      # No repository, no commits, no associations: a session whose evidence
+      # names no repository must not fabricate one.
+      - id: 33333333-3333-4333-8333-333333333333
+        remote: ""
+        commits: []
+        associations: []
+
+  - name: refresh-preserves-adopted-repository
+    repositories:
+      - name: repo-a
+        remote: https://git.example.com/org/repo-a.git
+        commit_message: add the feature
+    files:
+      - path: -home-user-workspace/44444444-4444-4444-8444-444444444444.jsonl
+        lines:
+          - '{"sessionId":"44444444-4444-4444-8444-444444444444","type":"user","cwd":"@workspace@","timestamp":"@ts@","message":{"role":"user","content":"land the feature in repo a"}}'
+          - '{"sessionId":"44444444-4444-4444-8444-444444444444","type":"assistant","cwd":"@workspace@","timestamp":"@ts@","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_0001","name":"Bash","input":{"command":"cd @repo-a@ && git add -A && git commit -m \"add the feature\""}}]}}'
+    clear_stored_remote: true
+    refresh_session: 44444444-4444-4444-8444-444444444444
+    expect:
+      - id: 44444444-4444-4444-8444-444444444444
+        remote: ""
+        commits:
+          - message: add the feature
+            repository: https://git.example.com/org/repo-a.git
+        associations:
+          - add the feature
+
+  - name: refresh-parent-preserves-child-commits
+    repositories:
+      - name: repo-parent
+        remote: https://git.example.com/org/repo-parent.git
+        commit_message: parent repository commit
+      - name: repo-b
+        remote: https://git.example.com/org/repo-b.git
+        commit_message: fix the bug in the worktree
+    files:
+      - path: -home-user-workspace/55555555-5555-4555-8555-555555555555.jsonl
+        lines:
+          - '{"sessionId":"55555555-5555-4555-8555-555555555555","type":"user","cwd":"@repo-parent@","timestamp":"@ts@","message":{"role":"user","content":"have a subagent fix the bug in repo b"}}'
+          - '{"sessionId":"55555555-5555-4555-8555-555555555555","type":"assistant","cwd":"@repo-parent@","timestamp":"@ts@","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_0001","name":"Bash","input":{"command":"git add -A && git commit -m \"parent repository commit\""}}]}}'
+      - path: -home-user-workspace/55555555-5555-4555-8555-555555555555/subagents/agent-c1c1c1c1c1c1c1c1c.jsonl
+        lines:
+          - '{"sessionId":"55555555-5555-4555-8555-555555555555","agentId":"c1c1c1c1c1c1c1c1c","isSidechain":true,"type":"user","cwd":"@repo-b@","timestamp":"@ts@","message":{"role":"user","content":"fix the bug in the worktree"}}'
+          - '{"sessionId":"55555555-5555-4555-8555-555555555555","agentId":"c1c1c1c1c1c1c1c1c","isSidechain":true,"type":"assistant","cwd":"@repo-b@","timestamp":"@ts@","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_0001","name":"Bash","input":{"command":"git add -A && git commit -m \"fix the bug in the worktree\""}}]}}'
+    refresh_session: 55555555-5555-4555-8555-555555555555
+    expect_refresh_projection_writes: 0
+    expect:
+      - id: 55555555-5555-4555-8555-555555555555
+        remote: https://git.example.com/org/repo-parent.git
+        check_artifact_identity: true
+        commits:
+          - message: parent repository commit
+            repository: ""
+          - message: fix the bug in the worktree
+            repository: git.example.com/org/repo-b
+        associations:
+          - parent repository commit
+          - fix the bug in the worktree
+
+  - name: multi-repository-session-keeps-per-commit-repositories
+    repositories:
+      - name: repo-a
+        remote: https://git.example.com/org/repo-a.git
+        commit_message: land repo a change
+      - name: repo-b
+        remote: https://git.example.com/org/repo-b.git
+        commit_message: land repo b change
+    files:
+      - path: -home-user-workspace/77777777-7777-4777-8777-777777777777.jsonl
+        lines:
+          - '{"sessionId":"77777777-7777-4777-8777-777777777777","type":"user","cwd":"@workspace@","timestamp":"@ts@","message":{"role":"user","content":"commit in both repos"}}'
+          - '{"sessionId":"77777777-7777-4777-8777-777777777777","type":"assistant","cwd":"@workspace@","timestamp":"@ts@","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_0001","name":"Bash","input":{"command":"cd @repo-a@ && git add -A && git commit -m \"land repo a change\""}},{"type":"tool_use","id":"toolu_0002","name":"Bash","input":{"command":"git -C @repo-b@ add -A && git -C @repo-b@ commit -m \"land repo b change\""}}]}}'
+    expect:
+      - id: 77777777-7777-4777-8777-777777777777
+        remote: ""
+        commits:
+          - message: land repo a change
+            repository: https://git.example.com/org/repo-a.git
+          - message: land repo b change
+            repository: https://git.example.com/org/repo-b.git
+        associations:
+          - land repo a change
+          - land repo b change
+
+  - name: routine-harvest-reextracts-commits
+    repositories:
+      - name: repo-a
+        remote: https://git.example.com/org/repo-a.git
+        commit_message: add the feature
+    files:
+      - path: -home-user-workspace/88888888-8888-4888-8888-888888888888.jsonl
+        lines:
+          - '{"sessionId":"88888888-8888-4888-8888-888888888888","type":"user","cwd":"@workspace@","timestamp":"@ts@","message":{"role":"user","content":"land the feature in repo a"}}'
+          - '{"sessionId":"88888888-8888-4888-8888-888888888888","type":"assistant","cwd":"@workspace@","timestamp":"@ts@","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_0001","name":"Bash","input":{"command":"cd @repo-a@ && git add -A && git commit -m \"add the feature\""}}]}}'
+    downgrade_adapter_version: true
+    routine_harvest: true
+    expect:
+      - id: 88888888-8888-4888-8888-888888888888
+        remote: https://git.example.com/org/repo-a.git
+        commits:
+          - message: add the feature
+            repository: ""
+        associations:
+          - add the feature

@@ -1,0 +1,7 @@
+requiredNames:
+  - retained_unknown_27_7_mib_stress_session_opens_without_8mib_refusal
+  - many_subagents_session_hydrates_fairtrade_subagent_cards_after_first_paint
+  - dashboard_download_json_delivers_lossless_session_with_no_drawer
+  - download_json_revision_mismatch_and_network_error_show_clear_toast
+  - subagent_card_link_navigates_and_back_restores_parent_reading_state
+  - later_segment_row_subagent_stubs_hydrate_without_outline_or_regex

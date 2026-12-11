@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/peasant-labs/peasant/internal/testkit/executable"
 )
 
 const webServerStandInEnv = "PEASANT_TEST_WEB_SERVER_STAND_IN"
@@ -98,6 +100,30 @@ func assertNotSignalled(t *testing.T, what string, cmd *exec.Cmd, exited <-chan 
 	}
 }
 
+// TestStopWebTreatsAnAlreadyGoneServerAsStopped covers the race where the
+// HTTP shutdown request reaches a server that exits before the response is
+// read. The PID is gone, so stop must report success and remove the file
+// instead of calling it a stale PID.
+func TestStopWebTreatsAnAlreadyGoneServerAsStopped(t *testing.T) {
+	t.Parallel()
+	port := freePort(t)
+	cmd := exec.Command("sleep", "1")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	writePIDFile(t, port, pid)
+	if err := stopWeb(port); err != nil {
+		t.Fatalf("stopWeb after the server exited = %v, want nil", err)
+	}
+	if _, statErr := os.Stat(pidFilePath(port)); !os.IsNotExist(statErr) {
+		t.Fatalf("PID file still exists after the already-stopped stop (stat err %v)", statErr)
+	}
+}
+
 // TestStopWebLeavesAnUnrelatedProcessAlone guards #671: a stale PID file that
 // names some other process (here `sleep`) must not get it signalled. The file
 // is removed and the error says it was stale. Ports are per test, so the
@@ -119,31 +145,57 @@ func TestStopWebLeavesAnUnrelatedProcessAlone(t *testing.T) {
 	}
 }
 
+const programWithServerArgsFixture = "testdata/program_with_server_args.sh"
+
 // TestStopWebLeavesAnotherProgramWithServerArgsAlone is the #714 review repro:
 // a different executable started with the server's own trailing arguments
-// (`python3 -c … web start --foreground --port P`) must not be signalled.
+// (`sh program_with_server_args.sh web start --foreground --port P`) must not
+// be signalled. The program is a real file; it blocks on a pipe this test holds
+// open, so it starts no child that could outlive the test.
 func TestStopWebLeavesAnotherProgramWithServerArgsAlone(t *testing.T) {
 	t.Parallel()
-	python, err := exec.LookPath("python3")
+	shell, err := exec.LookPath("sh")
 	if err != nil {
-		t.Skip("python3 not installed")
+		t.Skip("sh not installed")
 	}
+	program, err := filepath.Abs(programWithServerArgsFixture)
+	if err != nil {
+		t.Fatalf("resolve fixture %s: %v", programWithServerArgsFixture, err)
+	}
+	stdin, hold, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = hold.Close() })
 	port := freePort(t)
-	cmd := exec.Command(python, "-c", "import time; time.sleep(300)", "web", "start", "--foreground", "--port", strconv.Itoa(port))
+	cmd := exec.Command(shell, program, "web", "start", "--foreground", "--port", strconv.Itoa(port))
+	cmd.Stdin = stdin
 	exited := startChild(t, cmd)
+	_ = stdin.Close()
 	writePIDFile(t, port, cmd.Process.Pid)
 	deadline := time.Now().Add(10 * time.Second)
-	for !commandLineShows(cmd.Process.Pid, "time.sleep") {
+	for !commandLineShows(cmd.Process.Pid, "program_with_server_args.sh web start --foreground --port "+strconv.Itoa(port)) {
 		if time.Now().After(deadline) {
-			t.Fatal("python3 stand-in never started")
+			t.Fatal("the program with the server's arguments never started")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	assertNotSignalled(t, "python3 with the server's arguments", cmd, exited, stopWeb(port))
+	assertNotSignalled(t, "another program with the server's arguments", cmd, exited, stopWeb(port))
 }
 
-// commandLineShows reports whether ps shows want in pid's command line.
+// procCmdlineRoot is the kernel's process view. A test points it at an empty
+// directory to exercise the fallback the helper takes where that view is
+// absent.
+var procCmdlineRoot = "/proc"
+
+// commandLineShows reports whether pid's command line contains want, reading the
+// kernel's own view first and falling back to ps where that view is absent.
 func commandLineShows(pid int, want string) bool {
+	// No external process-listing tool in the common case, so this also works in
+	// minimal build sandboxes that carry no procps.
+	if raw, err := os.ReadFile(filepath.Join(procCmdlineRoot, strconv.Itoa(pid), "cmdline")); err == nil {
+		return strings.Contains(strings.ReplaceAll(string(raw), "\x00", " "), want)
+	}
 	out, err := exec.Command("ps", "-ww", "-o", "args=", "-p", strconv.Itoa(pid)).Output()
 	return err == nil && strings.Contains(string(out), want)
 }
@@ -183,7 +235,7 @@ func TestStopWebLeavesSameNamedExecutableAtAnotherPathAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := filepath.Join(t.TempDir(), filepath.Base(self))
-	if err := os.WriteFile(other, data, 0o755); err != nil {
+	if err := executable.Write(other, data, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	port := freePort(t)
@@ -193,4 +245,24 @@ func TestStopWebLeavesSameNamedExecutableAtAnotherPathAlone(t *testing.T) {
 	writePIDFile(t, port, cmd.Process.Pid)
 	waitForCommandLine(t, cmd.Process.Pid, port)
 	assertNotSignalled(t, "a same-named executable at another path", cmd, exited, stopWeb(port))
+}
+
+// TestCommandLineShowsFallsBackToPs covers the helper's own fallback: with the
+// kernel's view unavailable it still reads this process's command line through
+// ps, and still refuses a string no argument carries.
+func TestCommandLineShowsFallsBackToPs(t *testing.T) {
+	if _, err := exec.LookPath("ps"); err != nil {
+		t.Skip("this host has no ps, so the fallback cannot run; the kernel path is covered by the tests above")
+	}
+	previous := procCmdlineRoot
+	procCmdlineRoot = t.TempDir()
+	t.Cleanup(func() { procCmdlineRoot = previous })
+
+	self := os.Getpid()
+	if !commandLineShows(self, filepath.Base(os.Args[0])) {
+		t.Fatalf("ps fallback did not find %q in the command line of pid %d", filepath.Base(os.Args[0]), self)
+	}
+	if commandLineShows(self, "no-process-argument-carries-this-string") {
+		t.Fatal("ps fallback matched a string that is not in the command line")
+	}
 }

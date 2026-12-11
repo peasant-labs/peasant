@@ -1333,8 +1333,13 @@ func runMigrateThresholdCase(t *testing.T, c contentMigrationCase) {
 // runMigrateConsolidateCase proves the Phase 3 shapes: the rebuild over
 // the union view, the dropped old index with its retargeted triggers,
 // and the cleared flag. The unconverted variant keeps a settled
-// file-backed session searchable through the consolidated index; the
-// twice variant proves the re-run skips the phase.
+// runMigrateConsolidateCase proves the converted file-backed session stays
+// searchable through the consolidated index. V76 consolidates at open (the
+// retired index is dropped and the entries triggers point at the union
+// index), so the migrate pass must report no consolidation work; the case
+// still pins the consolidated end state (no retired index, retargeted
+// triggers, cleared flag, union serving) and the twice variant proves the
+// re-run is a second no-op.
 func runMigrateConsolidateCase(t *testing.T, c contentMigrationCase) {
 	t.Helper()
 	s, root := openGenerationStore(t)
@@ -1355,8 +1360,8 @@ func runMigrateConsolidateCase(t *testing.T, c contentMigrationCase) {
 	if result.Converted != 1 {
 		t.Fatalf("converted = %d; want 1", result.Converted)
 	}
-	if !result.SearchConsolidated {
-		t.Fatal("search consolidation did not run")
+	if result.SearchConsolidation != SearchConsolidationAlreadyConsolidated {
+		t.Fatalf("search consolidation = %q; want already_consolidated (V76 already consolidates at open)", result.SearchConsolidation)
 	}
 	conn, err := s.pool.Take(context.Background())
 	if err != nil {
@@ -1405,8 +1410,8 @@ func runMigrateConsolidateCase(t *testing.T, c contentMigrationCase) {
 		if err != nil {
 			t.Fatalf("second Migrate: %v", err)
 		}
-		if again.Converted != 0 || again.SearchConsolidated {
-			t.Fatalf("second pass converted %d and consolidated %v; want no work", again.Converted, again.SearchConsolidated)
+		if again.Converted != 0 || again.SearchConsolidation != SearchConsolidationAlreadyConsolidated {
+			t.Fatalf("second pass converted %d and search consolidation = %q; want 0 and already_consolidated", again.Converted, again.SearchConsolidation)
 		}
 	}
 }
@@ -1602,5 +1607,31 @@ func TestPlanMigrationSamplesMismatches(t *testing.T) {
 	}
 	if plan.SampledMismatchedRefs == 0 {
 		t.Fatal("sampled mismatched refs = 0; want the divergent ref counted")
+	}
+}
+
+// TestMigrateConsolidateSearchMissingTableWithUntargetedTrigger proves Phase 3
+// evaluates searchConsolidatedOnConn rather than only checking whether
+// session_entries_fts is absent: when the retired table is absent but
+// session_entries_ai does not target session_search_fts, Phase 3 repairs the
+// triggers and rebuilds instead of reporting already_consolidated.
+func TestMigrateConsolidateSearchMissingTableWithUntargetedTrigger(t *testing.T) {
+	s, _ := openGenerationStore(t)
+	execMigrateSQL(t, s, `DROP TRIGGER IF EXISTS session_entries_ai`)
+
+	consolidation, err := s.migrateConsolidateSearch(context.Background())
+	if err != nil {
+		t.Fatalf("migrateConsolidateSearch: %v", err)
+	}
+	if consolidation != SearchConsolidationConsolidated {
+		t.Fatalf("consolidation = %q; want consolidated", consolidation)
+	}
+
+	consolidation, err = s.migrateConsolidateSearch(context.Background())
+	if err != nil {
+		t.Fatalf("second migrateConsolidateSearch: %v", err)
+	}
+	if consolidation != SearchConsolidationAlreadyConsolidated {
+		t.Fatalf("second consolidation = %q; want already_consolidated", consolidation)
 	}
 }

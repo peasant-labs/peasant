@@ -50,15 +50,8 @@ func LoadSourceAvailabilityFixtures(t *testing.T) []sourceAvailabilityCase {
 
 func TestMigrationV63SourceAvailability(t *testing.T) {
 	t.Parallel()
-	conn, err := sqlite.OpenConn(filepath.Join(t.TempDir(), "upgrade.db"), sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, filepath.Join(t.TempDir(), "upgrade.db"), 62, false, true)
 	defer conn.Close()
-	predecessor := sqlitemigration.Schema{Migrations: dbSchema.Migrations[:62], MigrationOptions: dbSchema.MigrationOptions[:62]}
-	if err := sqlitemigration.Migrate(t.Context(), conn, predecessor); err != nil {
-		t.Fatal(err)
-	}
 	if err := sqlitex.ExecuteScript(conn, `
 INSERT INTO host_slugs(opaque_id, host_slug) VALUES('source-host','source-host');
 INSERT INTO projects(project_hash) VALUES('source-project');
@@ -68,7 +61,7 @@ INSERT INTO session_entries(session_id, entry_index, provider, entry_type, role,
 VALUES('source-session',0,'claude-code','text','user','prior readable content');`, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := sqlitemigration.Migrate(t.Context(), conn, dbSchema); err != nil {
+	if err := sqlitemigration.Migrate(t.Context(), conn, frozenSchema(69)); err != nil {
 		t.Fatal(err)
 	}
 	if err := sqlitex.ExecuteTransient(conn, `PRAGMA foreign_keys = ON`, nil); err != nil {

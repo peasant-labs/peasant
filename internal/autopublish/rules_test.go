@@ -169,7 +169,11 @@ func TestEveryDriverHasOneTest(t *testing.T) {
 	root := testutil.ModuleRoot(t)
 	calls := map[string]int{}
 	for _, dir := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry os.DirEntry, err error) error {
+		treeRoot := filepath.Join(root, dir)
+		err := filepath.WalkDir(treeRoot, func(path string, entry os.DirEntry, err error) error {
+			if err == nil && entry.IsDir() && path != treeRoot && testutil.GoToolIgnoresDir(entry.Name()) {
+				return filepath.SkipDir
+			}
 			if err != nil || entry.IsDir() || !strings.HasSuffix(path, "_test.go") {
 				return err
 			}
@@ -309,10 +313,6 @@ func TestFolderGlobNamesAFolderThroughASymlink(t *testing.T) {
 func git(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	// Keep the host's git configuration out of the fixture repositories: a
-	// global commit.gpgsign can block on a pinentry prompt, and host hooks or
-	// URL rewrites would change what the test observes.
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}

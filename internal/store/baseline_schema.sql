@@ -132,7 +132,7 @@ CREATE TABLE annotations (
     created_at         INTEGER NOT NULL,
     updated_at         INTEGER,
     superseded_by      TEXT REFERENCES annotations(id)
-, retired_at INTEGER) STRICT;
+, retired_at INTEGER, owner_claim_id TEXT) STRICT;
 
 CREATE TABLE annotator_kinds (
     id   INTEGER PRIMARY KEY,
@@ -155,6 +155,13 @@ CREATE TABLE annotators (
     CHECK (kind_id = 2 OR (model_id IS NULL AND provider_key IS NULL))
 ) STRICT;
 
+CREATE TABLE claude_teammate_spawns (
+  spawner_path TEXT NOT NULL REFERENCES claude_transcript_evidence(source_path) ON DELETE CASCADE,
+  team         TEXT NOT NULL,
+  name         TEXT NOT NULL,
+  PRIMARY KEY (spawner_path, team, name)
+) STRICT;
+
 CREATE TABLE claude_transcript_evidence (
   source_path TEXT PRIMARY KEY,
   scope TEXT NOT NULL CHECK(scope IN ('root', 'subagent')),
@@ -167,8 +174,13 @@ CREATE TABLE claude_transcript_evidence (
   title TEXT NOT NULL,
   branch TEXT NOT NULL,
   cwd TEXT NOT NULL, origin TEXT NOT NULL DEFAULT ''
-  CHECK (origin IN ('', 'user', 'agent', 'unknown')), proof_version INTEGER NOT NULL DEFAULT 0 CHECK(proof_version >= 0), native_agent_id TEXT NOT NULL DEFAULT '', native_agent_valid INTEGER NOT NULL DEFAULT 0 CHECK(native_agent_valid IN (0, 1)), content_digest TEXT NOT NULL DEFAULT '', identity_records_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(identity_records_json)),
+  CHECK (origin IN ('', 'user', 'agent', 'unknown')), proof_version INTEGER NOT NULL DEFAULT 0 CHECK(proof_version >= 0), native_agent_id TEXT NOT NULL DEFAULT '', native_agent_valid INTEGER NOT NULL DEFAULT 0 CHECK(native_agent_valid IN (0, 1)), content_digest TEXT NOT NULL DEFAULT '', identity_records_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(identity_records_json)), identity_session_ids_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(identity_session_ids_json)), identity_spawn_agent_ids_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(identity_spawn_agent_ids_json)), identity_legacy_agent_proof INTEGER NOT NULL DEFAULT 0 CHECK(identity_legacy_agent_proof IN (0, 1)), identity_contradictory_sidechain INTEGER NOT NULL DEFAULT 0 CHECK(identity_contradictory_sidechain IN (0, 1)), identity_chain_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(identity_chain_json)),
   CHECK((identity_team IS NULL) = (identity_name IS NULL))
+) STRICT;
+
+CREATE TABLE codex_rollout_catalog (
+  source_path TEXT PRIMARY KEY,
+  session_id  TEXT NOT NULL
 ) STRICT;
 
 CREATE TABLE collective_attempt_sources (
@@ -278,7 +290,7 @@ CREATE TABLE daily_summary_by_project (
 
 CREATE TABLE daily_summary_harness (
     date_utc TEXT NOT NULL,
-    model_harness TEXT NOT NULL CHECK (model_harness IN ('claude-code','opencode','codex','gemini-cli','cursor','antigravity','strike','pi')),
+    model_harness TEXT NOT NULL CHECK (model_harness IN ('claude-code','opencode','codex','gemini-cli','cursor','antigravity','strike','pi','grok-build','devin-desktop','cline','kiro','kiro-cli','kiro-crew','antigravity-cli','antigravity-ide')),
     session_count INTEGER NOT NULL DEFAULT 0,
     tokens_in INTEGER NOT NULL DEFAULT 0,
     tokens_out INTEGER NOT NULL DEFAULT 0,
@@ -321,7 +333,7 @@ CREATE TABLE index_log (
     started_at        INTEGER NOT NULL,
     finished_at       INTEGER,
     error_message     TEXT
-, index_format_version INTEGER CHECK (index_format_version > 0)) STRICT;
+, index_format_version INTEGER CHECK (index_format_version > 0), parse_ms INTEGER CHECK (parse_ms IS NULL OR parse_ms >= 0), write_ms INTEGER CHECK (write_ms IS NULL OR write_ms >= 0), bytes    INTEGER CHECK (bytes    IS NULL OR bytes    >= 0)) STRICT;
 
 CREATE TABLE ingest_log (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -337,14 +349,36 @@ CREATE TABLE ingest_log (
     source_path       TEXT
 ) STRICT;
 
-CREATE TABLE ingest_run_outcomes (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    run_id INTEGER NOT NULL REFERENCES ingest_log(id) ON DELETE CASCADE,
+CREATE TABLE ingest_outcome_kinds (
+    id   INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE
+) STRICT;
+
+CREATE TABLE ingest_outcome_reasons (
+    id      INTEGER PRIMARY KEY,
+    kind_id INTEGER NOT NULL REFERENCES ingest_outcome_kinds(id),
+    code    TEXT    NOT NULL UNIQUE,
+    retired INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0,1))
+) STRICT;
+
+CREATE TABLE "ingest_run_outcomes" (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id     INTEGER NOT NULL REFERENCES ingest_log(id) ON DELETE CASCADE,
     session_id TEXT,
-    kind TEXT NOT NULL CHECK(kind IN ('worker_error', 'diagnostic')),
-    reason_code TEXT NOT NULL CHECK(length(reason_code) > 0),
+    reason_id  INTEGER NOT NULL REFERENCES ingest_outcome_reasons(id),
     created_at INTEGER NOT NULL
 ) STRICT;
+
+CREATE TABLE ingest_run_stages (
+    run_id       INTEGER NOT NULL REFERENCES ingest_log(id) ON DELETE CASCADE,
+    stage        TEXT    NOT NULL CHECK (length(stage) > 0),
+    duration_ms  INTEGER NOT NULL CHECK (duration_ms  >= 0),
+    done         INTEGER NOT NULL DEFAULT 0 CHECK (done         >= 0),
+    total        INTEGER NOT NULL DEFAULT 0 CHECK (total        >= 0),
+    bytes        INTEGER NOT NULL DEFAULT 0 CHECK (bytes        >= 0),
+    lane_wait_ms INTEGER NOT NULL DEFAULT 0 CHECK (lane_wait_ms >= 0),
+    PRIMARY KEY (run_id, stage)
+) STRICT, WITHOUT ROWID;
 
 CREATE TABLE lesson_sources (
     id                    TEXT PRIMARY KEY,
@@ -389,6 +423,12 @@ CREATE TABLE local_operation_diagnostics (
     FOREIGN KEY(village_url,user_id) REFERENCES collective_observation_scopes(village_url,user_id)
 ) WITHOUT ROWID;
 
+CREATE TABLE local_owner (
+    id          TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 64),
+    singleton   INTEGER NOT NULL DEFAULT 1 CHECK (singleton = 1) UNIQUE,
+    created_at  INTEGER NOT NULL CHECK (created_at > 0)
+) STRICT;
+
 CREATE TABLE memory_injection_log (
     id           TEXT PRIMARY KEY,
     project_path TEXT NOT NULL,
@@ -420,6 +460,18 @@ CREATE TABLE opencode_session_seq_cursor (
   last_seq INTEGER NOT NULL CHECK(last_seq >= 0)
 ) STRICT;
 
+CREATE TABLE owner_claims (
+    id                TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 64),
+    local_owner_id    TEXT NOT NULL REFERENCES local_owner(id),
+    village_url       TEXT NOT NULL,
+    user_id           TEXT NOT NULL,
+    username_snapshot TEXT NOT NULL,
+    claimed_at        INTEGER NOT NULL CHECK (claimed_at > 0),
+    source            TEXT NOT NULL CHECK (source IN ('sign_in_prompt','automatic','manual')),
+    FOREIGN KEY (village_url, user_id)
+        REFERENCES collective_observation_scopes(village_url, user_id)
+) STRICT;
+
 CREATE TABLE pending_annotations (
     id          TEXT PRIMARY KEY,
     session_id  TEXT NOT NULL,
@@ -429,6 +481,10 @@ CREATE TABLE pending_annotations (
     end_index   INTEGER,
     created_at  INTEGER NOT NULL
 ) STRICT;
+
+CREATE TABLE pending_recounts (
+    name TEXT PRIMARY KEY
+);
 
 CREATE TABLE projects (
     project_hash     TEXT PRIMARY KEY,
@@ -514,6 +570,19 @@ CREATE TABLE scale_kinds (
     name TEXT NOT NULL UNIQUE
 ) STRICT;
 
+CREATE TABLE session_attachments (
+    session_id       TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    source_entry_ref TEXT NOT NULL,
+    partition_id     TEXT NOT NULL DEFAULT '',
+    sha256           TEXT,
+    media_type       TEXT,
+    byte_size        INTEGER NOT NULL DEFAULT 0 CHECK (byte_size >= 0),
+    width            INTEGER NOT NULL DEFAULT 0 CHECK (width >= 0),
+    height           INTEGER NOT NULL DEFAULT 0 CHECK (height >= 0),
+    omitted_reason   TEXT CHECK (omitted_reason IS NULL OR omitted_reason IN ('too_large','unsupported','missing')),
+    PRIMARY KEY (session_id, source_entry_ref)
+) STRICT;
+
 CREATE TABLE session_captured_stats (
   session_id             TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
   turn_count             INTEGER,
@@ -530,7 +599,8 @@ CREATE TABLE session_captured_stats (
   source                 TEXT NOT NULL CHECK(source IN ('harness','derived')),
   updated_at_ms          INTEGER NOT NULL CHECK(updated_at_ms >= 0),
   overflow               TEXT
-) STRICT;
+, conversation_turn_count INTEGER NOT NULL DEFAULT 0
+ CHECK(conversation_turn_count >= 0)) STRICT;
 
 CREATE TABLE session_commands (
     session_id   TEXT NOT NULL,
@@ -559,7 +629,7 @@ CREATE TABLE session_commits (
     message      TEXT,
     commit_time  INTEGER,
     author_time  INTEGER,
-    created_at   INTEGER NOT NULL DEFAULT (unixepoch('now') * 1000),
+    created_at   INTEGER NOT NULL DEFAULT (unixepoch('now') * 1000), repository TEXT,
     PRIMARY KEY (session_id, commit_hash)
 ) STRICT;
 
@@ -622,11 +692,11 @@ CREATE TABLE "session_context_segments" (
   PRIMARY KEY (session_id, generation_id, segment_ordinal)
 ) STRICT;
 
-CREATE TABLE session_entries (
+CREATE TABLE "session_entries" (
     session_id      TEXT NOT NULL REFERENCES sessions(session_id),
     entry_index     INTEGER NOT NULL,
     provider        TEXT NOT NULL,
-    entry_type      TEXT NOT NULL CHECK (entry_type IN ('text','tool_use','tool_result','thinking','system','error','result')),
+    entry_type      TEXT NOT NULL CHECK (entry_type IN ('text','tool_use','tool_result','thinking','system','error','result','image')),
     role            TEXT NOT NULL CHECK (role IN ('user','assistant','tool','system')),
     timestamp_ms    INTEGER,
     content_preview TEXT,
@@ -637,10 +707,17 @@ CREATE TABLE session_entries (
     has_thinking    INTEGER NOT NULL DEFAULT 0 CHECK (has_thinking IN (0,1)),
     is_error        INTEGER NOT NULL DEFAULT 0 CHECK (is_error IN (0,1)),
     raw_byte_length INTEGER,
-    tool_call_id     TEXT,
+    tool_call_id    TEXT,
     entry_id        TEXT,
     parent_entry_id TEXT,
-    extra           TEXT, depth INTEGER NOT NULL DEFAULT 0, parent_index INTEGER, tool_input TEXT, tool_output TEXT, tool_kind TEXT, stop_reason TEXT, part_type TEXT,
+    extra           TEXT,
+    depth           INTEGER NOT NULL DEFAULT 0,
+    parent_index    INTEGER,
+    tool_input      TEXT,
+    tool_output     TEXT,
+    tool_kind       TEXT,
+    stop_reason     TEXT,
+    part_type       TEXT,
     PRIMARY KEY (session_id, entry_index)
 ) STRICT;
 
@@ -655,17 +732,6 @@ CREATE TABLE session_entries_ext (
     FOREIGN KEY (session_id, entry_index)
       REFERENCES session_entries(session_id, entry_index) ON DELETE CASCADE
 ) STRICT;
-
-CREATE VIRTUAL TABLE session_entries_fts USING fts5(
-    content_preview,
-    tool_input,
-    tool_output,
-    session_id UNINDEXED,
-    entry_index UNINDEXED,
-    content='session_entries',
-    content_rowid='rowid',
-    tokenize='unicode61 remove_diacritics 2'
-);
 
 CREATE TABLE session_entry_bodies (
   body_id          INTEGER PRIMARY KEY CHECK(body_id >= 1125899906842624),
@@ -766,7 +832,7 @@ CREATE TABLE session_generation_commits (
   author_name TEXT NOT NULL,
   author_email TEXT NOT NULL,
   commit_time INTEGER NOT NULL,
-  author_time INTEGER NOT NULL,
+  author_time INTEGER NOT NULL, repository TEXT,
   PRIMARY KEY (session_id, generation_id, ordinal),
   FOREIGN KEY (session_id, generation_id) REFERENCES session_generations(session_id, generation_id) ON DELETE CASCADE
 ) STRICT;
@@ -863,7 +929,7 @@ CREATE TABLE session_generations (
   candidate_digest       TEXT NOT NULL CHECK(length(candidate_digest) = 64),
   prior_evidence         BLOB,
   installed_at_ms        INTEGER NOT NULL CHECK(installed_at_ms >= 0),
-  activated_at_ms        INTEGER CHECK(activated_at_ms IS NULL OR activated_at_ms >= 0),
+  activated_at_ms        INTEGER CHECK(activated_at_ms IS NULL OR activated_at_ms >= 0), mapping_set_id TEXT CHECK (mapping_set_id IS NULL OR (length(mapping_set_id) > 0 AND mapping_set_id <> generation_id)),
   PRIMARY KEY (session_id, generation_id)
 ) STRICT;
 
@@ -1050,14 +1116,16 @@ CREATE TABLE session_section_native_metadata (
 ) STRICT;
 
 CREATE TABLE session_source_unavailability (
- session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
- reason TEXT NOT NULL CHECK (reason IN ('original-source-unavailable-no-usable-saved-copy','original-source-present-record-unusable'))
+ session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+ lane TEXT NOT NULL CHECK (lane IN ('stored_content','pair_repair','publication_capture','index')),
+ reason TEXT NOT NULL CHECK (reason IN ('original-source-unavailable-no-usable-saved-copy','original-source-present-record-unusable')),
+ PRIMARY KEY (session_id, lane)
 ) STRICT;
 
 CREATE TABLE sessions (
     session_id TEXT PRIMARY KEY,
     parent_id TEXT REFERENCES sessions(session_id),
-    model_harness TEXT NOT NULL CHECK (model_harness IN ('claude-code','opencode','codex','gemini-cli','cursor','antigravity','strike','pi')),
+    model_harness TEXT NOT NULL CHECK (model_harness IN ('claude-code','opencode','codex','gemini-cli','cursor','antigravity','strike','pi','grok-build','devin-desktop','cline','kiro','kiro-cli','kiro-crew','antigravity-cli','antigravity-ide')),
     model_id TEXT NOT NULL,
     opaque_host_id TEXT NOT NULL REFERENCES host_slugs(opaque_id),
     project_hash TEXT NOT NULL REFERENCES projects(project_hash),
@@ -1100,7 +1168,20 @@ CREATE TABLE sessions (
     latest_attempt_captured_at_ms IS NULL OR latest_attempt_captured_at_ms >= 0
 ), latest_attempt_stats_json TEXT CHECK (
     latest_attempt_stats_json IS NULL OR json_valid(latest_attempt_stats_json)
+), parent_state TEXT NOT NULL DEFAULT 'root'
+  CHECK (parent_state IN ('root','resolved','unresolved')), resolved_parent_id TEXT
+  CHECK ((parent_state = 'resolved') = (resolved_parent_id IS NOT NULL)), owner_claim_id TEXT, incomplete_artifact_hash TEXT CHECK (
+    incomplete_artifact_hash IS NULL OR (
+        length(incomplete_artifact_hash) = 64 AND incomplete_artifact_hash NOT GLOB '*[^0-9a-f]*'
+    )
+), incomplete_indexer_version INTEGER CHECK (
+    incomplete_indexer_version IS NULL OR incomplete_indexer_version > 0
 )) STRICT;
+
+CREATE TABLE store_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0)
+) STRICT;
 
 CREATE TABLE target_kinds (
     id   INTEGER PRIMARY KEY,
@@ -1164,6 +1245,8 @@ CREATE INDEX idx_annfam_class_id ON annotation_families(class_id);
 CREATE INDEX idx_annotation_target_anchors_session_state
     ON annotation_target_anchors(session_id, state);
 
+CREATE INDEX idx_annotations_owner_claim ON annotations(owner_claim_id);
+
 CREATE INDEX idx_annotator_kind ON annotators(kind_id);
 
 CREATE INDEX idx_annotator_model ON annotators(model_id, provider_key) WHERE model_id IS NOT NULL;
@@ -1173,6 +1256,14 @@ CREATE INDEX idx_anntype_deps_reverse ON annotation_type_deps(depends_on_id);
 CREATE INDEX idx_anntype_family_id ON annotation_types(family_id);
 
 CREATE INDEX idx_anntype_status ON annotation_types(status_id);
+
+CREATE INDEX idx_claude_evidence_identity_root
+  ON claude_transcript_evidence(identity_team, identity_name)
+  WHERE scope = 'root' AND identity_team IS NOT NULL;
+
+CREATE INDEX idx_claude_teammate_spawns_identity ON claude_teammate_spawns(team, name);
+
+CREATE INDEX idx_codex_rollout_catalog_session ON codex_rollout_catalog(session_id);
 
 CREATE UNIQUE INDEX idx_collective_observation_versions_current ON collective_observation_versions(village_url,user_id,collective_id) WHERE current=1;
 
@@ -1221,6 +1312,8 @@ CREATE INDEX idx_pulled_annotations_transcript ON pulled_annotations(village_hos
 CREATE INDEX idx_relationship_evidence_started_by_target
   ON session_relationship_evidence(kind, target_local_id, session_id, target_state);
 
+CREATE INDEX idx_session_attachments_sha ON session_attachments(sha256) WHERE sha256 IS NOT NULL;
+
 CREATE INDEX idx_session_commands_name ON session_commands(command_name);
 
 CREATE INDEX idx_session_commit_associations_session
@@ -1250,13 +1343,23 @@ CREATE INDEX idx_session_publication_parent_uuid
 
 CREATE INDEX idx_session_publications_project ON session_publications(project_hash);
 
+CREATE INDEX idx_sessions_child_page
+  ON sessions(resolved_parent_id, start_ms DESC, session_id ASC)
+  WHERE parent_state = 'resolved';
+
 CREATE INDEX idx_sessions_harness ON sessions(model_harness);
 
 CREATE INDEX idx_sessions_host ON sessions(opaque_host_id);
 
+CREATE INDEX idx_sessions_owner_claim ON sessions(owner_claim_id);
+
 CREATE INDEX idx_sessions_parent ON sessions(parent_id) WHERE parent_id IS NOT NULL;
 
 CREATE INDEX idx_sessions_project ON sessions(project_hash);
+
+CREATE INDEX idx_sessions_root_page
+  ON sessions(start_ms DESC, session_id ASC)
+  WHERE parent_state = 'root';
 
 CREATE INDEX idx_sessions_start ON sessions(start_ms);
 
@@ -1300,20 +1403,54 @@ CREATE VIEW session_search_source(rid, session_id, entry_index, content_preview,
   SELECT body_id, session_id, entry_index, content_preview, tool_input, tool_output
     FROM session_entry_bodies;
 
+CREATE TRIGGER local_owner_no_delete
+BEFORE DELETE ON local_owner BEGIN
+    SELECT RAISE(ABORT, 'local_owner holds exactly one row for the life of the store');
+END;
+
+CREATE TRIGGER local_owner_no_second
+BEFORE INSERT ON local_owner
+WHEN EXISTS (SELECT 1 FROM local_owner)
+BEGIN
+    SELECT RAISE(ABORT, 'local_owner holds exactly one row for the life of the store');
+END;
+
+CREATE TRIGGER local_owner_no_update
+BEFORE UPDATE ON local_owner BEGIN
+    SELECT RAISE(ABORT, 'local_owner holds exactly one row for the life of the store');
+END;
+
+CREATE TRIGGER owner_claims_no_delete
+BEFORE DELETE ON owner_claims BEGIN
+    SELECT RAISE(ABORT, 'owner_claims is append-only; claims are retained');
+END;
+
+CREATE TRIGGER owner_claims_no_replace
+BEFORE INSERT ON owner_claims
+WHEN EXISTS (SELECT 1 FROM owner_claims WHERE id = NEW.id)
+BEGIN
+    SELECT RAISE(ABORT, 'owner_claims is append-only; a claim id is never reused');
+END;
+
+CREATE TRIGGER owner_claims_no_update
+BEFORE UPDATE ON owner_claims BEGIN
+    SELECT RAISE(ABORT, 'owner_claims is append-only; append a new claim');
+END;
+
 CREATE TRIGGER session_entries_ad AFTER DELETE ON session_entries BEGIN
-    INSERT INTO session_entries_fts(session_entries_fts, rowid, content_preview, tool_input, tool_output, session_id, entry_index)
+    INSERT INTO session_search_fts(session_search_fts, rowid, content_preview, tool_input, tool_output, session_id, entry_index)
     VALUES ('delete', old.rowid, old.content_preview, old.tool_input, old.tool_output, old.session_id, old.entry_index);
 END;
 
 CREATE TRIGGER session_entries_ai AFTER INSERT ON session_entries BEGIN
-    INSERT INTO session_entries_fts(rowid, content_preview, tool_input, tool_output, session_id, entry_index)
+    INSERT INTO session_search_fts(rowid, content_preview, tool_input, tool_output, session_id, entry_index)
     VALUES (new.rowid, new.content_preview, new.tool_input, new.tool_output, new.session_id, new.entry_index);
 END;
 
 CREATE TRIGGER session_entries_au AFTER UPDATE ON session_entries BEGIN
-    INSERT INTO session_entries_fts(session_entries_fts, rowid, content_preview, tool_input, tool_output, session_id, entry_index)
+    INSERT INTO session_search_fts(session_search_fts, rowid, content_preview, tool_input, tool_output, session_id, entry_index)
     VALUES ('delete', old.rowid, old.content_preview, old.tool_input, old.tool_output, old.session_id, old.entry_index);
-    INSERT INTO session_entries_fts(rowid, content_preview, tool_input, tool_output, session_id, entry_index)
+    INSERT INTO session_search_fts(rowid, content_preview, tool_input, tool_output, session_id, entry_index)
     VALUES (new.rowid, new.content_preview, new.tool_input, new.tool_output, new.session_id, new.entry_index);
 END;
 
@@ -1337,6 +1474,737 @@ END;
 CREATE TRIGGER session_generations_immutable BEFORE UPDATE ON session_generations
 BEGIN
   SELECT RAISE(ABORT, 'generation rows are immutable; a new generation gets a new row');
+END;
+
+CREATE TRIGGER session_publication_metadata_parent_state_ad
+AFTER DELETE ON session_publication_metadata
+BEGIN
+  UPDATE sessions
+   SET parent_state = CASE
+         WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence r
+   WHERE r.session_id = sessions.session_id
+     AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND r.kind = 'started_by'
+     AND r.target_state IN ('unknown','conflicting_current_native_evidence')
+) THEN 'unresolved'
+         WHEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END IS NOT NULL THEN 'resolved'
+         ELSE 'root'
+       END,
+       resolved_parent_id = CASE
+         WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence r
+   WHERE r.session_id = sessions.session_id
+     AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND r.kind = 'started_by'
+     AND r.target_state IN ('unknown','conflicting_current_native_evidence')
+) THEN NULL
+         WHEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END IS NOT NULL THEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END
+         ELSE NULL
+       END
+ WHERE sessions.session_id = OLD.session_id;
+  UPDATE store_state SET revision = revision + 1 WHERE id = 1 AND revision < 9223372036854775807;
+  SELECT RAISE(ABORT, 'store: store_state.revision cannot advance past its integer ceiling; export the store and start a new one')
+   WHERE changes() = 0;
+END;
+
+CREATE TRIGGER session_publication_metadata_parent_state_ai
+AFTER INSERT ON session_publication_metadata
+BEGIN
+  UPDATE sessions
+   SET parent_state = CASE
+         WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence r
+   WHERE r.session_id = sessions.session_id
+     AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND r.kind = 'started_by'
+     AND r.target_state IN ('unknown','conflicting_current_native_evidence')
+) THEN 'unresolved'
+         WHEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END IS NOT NULL THEN 'resolved'
+         ELSE 'root'
+       END,
+       resolved_parent_id = CASE
+         WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence r
+   WHERE r.session_id = sessions.session_id
+     AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND r.kind = 'started_by'
+     AND r.target_state IN ('unknown','conflicting_current_native_evidence')
+) THEN NULL
+         WHEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END IS NOT NULL THEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END
+         ELSE NULL
+       END
+ WHERE sessions.session_id = NEW.session_id;
+  UPDATE store_state SET revision = revision + 1 WHERE id = 1 AND revision < 9223372036854775807;
+  SELECT RAISE(ABORT, 'store: store_state.revision cannot advance past its integer ceiling; export the store and start a new one')
+   WHERE changes() = 0;
+END;
+
+CREATE TRIGGER session_publication_metadata_parent_state_au
+AFTER UPDATE OF metadata_json ON session_publication_metadata
+BEGIN
+  UPDATE sessions
+   SET parent_state = CASE
+         WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence r
+   WHERE r.session_id = sessions.session_id
+     AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND r.kind = 'started_by'
+     AND r.target_state IN ('unknown','conflicting_current_native_evidence')
+) THEN 'unresolved'
+         WHEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END IS NOT NULL THEN 'resolved'
+         ELSE 'root'
+       END,
+       resolved_parent_id = CASE
+         WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence r
+   WHERE r.session_id = sessions.session_id
+     AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND r.kind = 'started_by'
+     AND r.target_state IN ('unknown','conflicting_current_native_evidence')
+) THEN NULL
+         WHEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END IS NOT NULL THEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END
+         ELSE NULL
+       END
+ WHERE sessions.session_id = NEW.session_id;
+  UPDATE store_state SET revision = revision + 1 WHERE id = 1 AND revision < 9223372036854775807;
+  SELECT RAISE(ABORT, 'store: store_state.revision cannot advance past its integer ceiling; export the store and start a new one')
+   WHERE changes() = 0;
+END;
+
+CREATE TRIGGER session_relationship_evidence_parent_state_ad
+AFTER DELETE ON session_relationship_evidence
+BEGIN
+  UPDATE sessions
+   SET parent_state = CASE
+         WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence r
+   WHERE r.session_id = sessions.session_id
+     AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND r.kind = 'started_by'
+     AND r.target_state IN ('unknown','conflicting_current_native_evidence')
+) THEN 'unresolved'
+         WHEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END IS NOT NULL THEN 'resolved'
+         ELSE 'root'
+       END,
+       resolved_parent_id = CASE
+         WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence r
+   WHERE r.session_id = sessions.session_id
+     AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND r.kind = 'started_by'
+     AND r.target_state IN ('unknown','conflicting_current_native_evidence')
+) THEN NULL
+         WHEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END IS NOT NULL THEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END
+         ELSE NULL
+       END
+ WHERE sessions.session_id = OLD.session_id;
+  UPDATE store_state SET revision = revision + 1 WHERE id = 1 AND revision < 9223372036854775807;
+  SELECT RAISE(ABORT, 'store: store_state.revision cannot advance past its integer ceiling; export the store and start a new one')
+   WHERE changes() = 0;
+END;
+
+CREATE TRIGGER session_relationship_evidence_parent_state_ai
+AFTER INSERT ON session_relationship_evidence
+BEGIN
+  UPDATE sessions
+   SET parent_state = CASE
+         WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence r
+   WHERE r.session_id = sessions.session_id
+     AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND r.kind = 'started_by'
+     AND r.target_state IN ('unknown','conflicting_current_native_evidence')
+) THEN 'unresolved'
+         WHEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END IS NOT NULL THEN 'resolved'
+         ELSE 'root'
+       END,
+       resolved_parent_id = CASE
+         WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence r
+   WHERE r.session_id = sessions.session_id
+     AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND r.kind = 'started_by'
+     AND r.target_state IN ('unknown','conflicting_current_native_evidence')
+) THEN NULL
+         WHEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END IS NOT NULL THEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END
+         ELSE NULL
+       END
+ WHERE sessions.session_id = NEW.session_id;
+  UPDATE store_state SET revision = revision + 1 WHERE id = 1 AND revision < 9223372036854775807;
+  SELECT RAISE(ABORT, 'store: store_state.revision cannot advance past its integer ceiling; export the store and start a new one')
+   WHERE changes() = 0;
+END;
+
+CREATE TRIGGER session_relationship_evidence_parent_state_au
+AFTER UPDATE ON session_relationship_evidence
+BEGIN
+  UPDATE sessions
+   SET parent_state = CASE
+         WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence r
+   WHERE r.session_id = sessions.session_id
+     AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND r.kind = 'started_by'
+     AND r.target_state IN ('unknown','conflicting_current_native_evidence')
+) THEN 'unresolved'
+         WHEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END IS NOT NULL THEN 'resolved'
+         ELSE 'root'
+       END,
+       resolved_parent_id = CASE
+         WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence r
+   WHERE r.session_id = sessions.session_id
+     AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND r.kind = 'started_by'
+     AND r.target_state IN ('unknown','conflicting_current_native_evidence')
+) THEN NULL
+         WHEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END IS NOT NULL THEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END
+         ELSE NULL
+       END
+ WHERE sessions.session_id = NEW.session_id;
+  UPDATE store_state SET revision = revision + 1 WHERE id = 1 AND revision < 9223372036854775807;
+  SELECT RAISE(ABORT, 'store: store_state.revision cannot advance past its integer ceiling; export the store and start a new one')
+   WHERE changes() = 0;
+END;
+
+CREATE TRIGGER sessions_parent_state_ad AFTER DELETE ON sessions
+BEGIN
+  UPDATE store_state SET revision = revision + 1 WHERE id = 1 AND revision < 9223372036854775807;
+  SELECT RAISE(ABORT, 'store: store_state.revision cannot advance past its integer ceiling; export the store and start a new one')
+   WHERE changes() = 0;
+END;
+
+CREATE TRIGGER sessions_parent_state_ai AFTER INSERT ON sessions
+BEGIN
+  UPDATE sessions
+   SET parent_state = CASE
+         WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence r
+   WHERE r.session_id = sessions.session_id
+     AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND r.kind = 'started_by'
+     AND r.target_state IN ('unknown','conflicting_current_native_evidence')
+) THEN 'unresolved'
+         WHEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END IS NOT NULL THEN 'resolved'
+         ELSE 'root'
+       END,
+       resolved_parent_id = CASE
+         WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence r
+   WHERE r.session_id = sessions.session_id
+     AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND r.kind = 'started_by'
+     AND r.target_state IN ('unknown','conflicting_current_native_evidence')
+) THEN NULL
+         WHEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END IS NOT NULL THEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END
+         ELSE NULL
+       END
+ WHERE sessions.session_id = NEW.session_id;
+  UPDATE store_state SET revision = revision + 1 WHERE id = 1 AND revision < 9223372036854775807;
+  SELECT RAISE(ABORT, 'store: store_state.revision cannot advance past its integer ceiling; export the store and start a new one')
+   WHERE changes() = 0;
+END;
+
+CREATE TRIGGER sessions_parent_state_au
+AFTER UPDATE OF parent_id, model_harness, model_id, opaque_host_id,
+  project_hash, start_ms, end_ms, ingested_ms, source_path, source_format,
+  schema_version, git_branch, git_worktree, git_tracking, tool_version,
+  pushed_at, tags, index_version, indexed_at, license_id, session_origin,
+  origin_version, session_entries_hash, source_fingerprint, session_cwd,
+  publication_capture_revision, index_format_version, adapter_version,
+  artifact_hash, metric_seed_json, indexed_input_hash, active_generation_id,
+  root_session_id, session_purpose, input_submission_count,
+  content_sweep_pending, thinking_level, thinking_level_raw,
+  thinking_level_history, latest_attempt_generation_id,
+  latest_attempt_artifact_hash, latest_attempt_indexer_version,
+  latest_attempt_failure_code, latest_attempt_failure_message,
+  latest_attempt_captured_at_ms, latest_attempt_stats_json, owner_claim_id,
+  incomplete_artifact_hash, incomplete_indexer_version ON sessions
+BEGIN
+  UPDATE sessions
+   SET parent_state = CASE
+         WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence r
+   WHERE r.session_id = sessions.session_id
+     AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND r.kind = 'started_by'
+     AND r.target_state IN ('unknown','conflicting_current_native_evidence')
+) THEN 'unresolved'
+         WHEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END IS NOT NULL THEN 'resolved'
+         ELSE 'root'
+       END,
+       resolved_parent_id = CASE
+         WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence r
+   WHERE r.session_id = sessions.session_id
+     AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND r.kind = 'started_by'
+     AND r.target_state IN ('unknown','conflicting_current_native_evidence')
+) THEN NULL
+         WHEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END IS NOT NULL THEN CASE
+  WHEN EXISTS (
+  SELECT 1 FROM session_relationship_evidence e
+   WHERE e.session_id = sessions.session_id
+     AND e.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+     AND e.kind IN ('started_by','context_from')
+) THEN (
+    SELECT r.target_local_id FROM session_relationship_evidence r
+     WHERE r.session_id = sessions.session_id
+       AND r.generation_id = COALESCE(sessions.active_generation_id, sessions.latest_attempt_generation_id)
+       AND r.kind = 'started_by'
+       AND r.target_state IN ('target_known','target_known_retained')
+       AND r.target_local_id IS NOT NULL AND r.target_local_id <> ''
+  )
+  ELSE COALESCE(
+    NULLIF((SELECT CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.parentUuid') END
+              FROM session_publication_metadata p
+             WHERE p.session_id = sessions.session_id), ''),
+    sessions.parent_id)
+END
+         ELSE NULL
+       END
+ WHERE sessions.session_id = NEW.session_id;
+  UPDATE store_state SET revision = revision + 1 WHERE id = 1 AND revision < 9223372036854775807;
+  SELECT RAISE(ABORT, 'store: store_state.revision cannot advance past its integer ceiling; export the store and start a new one')
+   WHERE changes() = 0;
 END;
 
 CREATE TRIGGER sessions_publication_metadata_changed
@@ -1396,10 +2264,104 @@ INSERT INTO "annotators" ("id", "kind_id", "name", "display_name", "description"
 INSERT INTO "annotators" ("id", "kind_id", "name", "display_name", "description", "model_id", "provider_key", "status", "created_at") VALUES ('835e67a0-c0f3-5023-88cd-2d59cd15313e', 1, 'human-web', 'Web Dashboard User', 'Human annotations created through the Peasant web dashboard.', NULL, NULL, 'active', CAST(strftime('%s','now') AS INTEGER) * 1000);
 INSERT INTO "annotators" ("id", "kind_id", "name", "display_name", "description", "model_id", "provider_key", "status", "created_at") VALUES ('2537b2d1-6a47-57a1-a7e1-72568bfe3975', 3, 'frustration-signal-classifier', 'Frustration Signal Classifier', 'Rule-based classifier that detects frustration signals at individual entry level.', NULL, NULL, 'active', CAST(strftime('%s','now') AS INTEGER) * 1000);
 INSERT INTO "annotators" ("id", "kind_id", "name", "display_name", "description", "model_id", "provider_key", "status", "created_at") VALUES ('32238cf8-cd88-5927-adbb-d94843a1872b', 3, 'resolution-evidence-classifier', 'Resolution Evidence Classifier', 'Rule-based classifier that detects resolution evidence at individual entry level.', NULL, NULL, 'active', CAST(strftime('%s','now') AS INTEGER) * 1000);
+INSERT INTO "ingest_outcome_kinds" ("id", "name") VALUES (1, 'worker_error');
+INSERT INTO "ingest_outcome_kinds" ("id", "name") VALUES (2, 'diagnostic');
+INSERT INTO "ingest_outcome_kinds" ("id", "name") VALUES (3, 'refresh');
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (1, 1, 'error', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (2, 1, 'adapter_capture_failed', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (100, 2, 'adapter_refresh_unavailable', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (101, 2, 'artifact_cleanup', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (102, 2, 'artifact_mirror_pending', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (103, 2, 'artifact_relocation', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (104, 2, 'codex_checkpoint_metadata_misaligned', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (105, 2, 'codex_copied_prefix_incomplete', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (106, 2, 'codex_copy_boundary_malformed', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (107, 2, 'codex_history_envelope_malformed', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (108, 2, 'codex_history_mode_unsupported', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (109, 2, 'codex_item_body_malformed', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (110, 2, 'codex_item_variant_unknown', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (111, 2, 'codex_lifecycle_unbalanced', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (112, 2, 'codex_native_pointer_identity_mismatch', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (113, 2, 'codex_native_pointer_unreadable', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (114, 2, 'codex_ordinal_regression', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (115, 2, 'codex_paginated_rollback_anomaly', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (116, 2, 'codex_record_malformed', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (117, 2, 'codex_reference_ambiguous', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (118, 2, 'codex_reference_bounds_invalid', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (119, 2, 'codex_reference_byte_boundary_invalid', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (120, 2, 'codex_reference_coverage_incomplete', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (121, 2, 'codex_reference_cycle', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (122, 2, 'codex_reference_depth_exceeded', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (123, 2, 'codex_reference_mode_unsupported', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (124, 2, 'codex_reference_segments_bounded', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (125, 2, 'codex_reference_unavailable', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (126, 2, 'codex_reference_unreadable', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (127, 2, 'codex_rollback_beyond_history', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (128, 2, 'codex_turn_aborted', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (129, 2, 'content_capture_incomplete', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (130, 2, 'content_recovery_refused', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (131, 2, 'content_recovery_unavailable', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (132, 2, 'copy_failed', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (133, 2, 'derive_identity_error', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (134, 2, 'dry_run_unindexed', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (135, 2, 'duplicate_session_id', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (136, 2, 'event_data_parse_error', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (137, 2, 'git_failure', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (138, 2, 'git_timeout', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (139, 2, 'inactive_dangling_parent', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (140, 2, 'incomplete_tail', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (141, 2, 'index_coverage_unavailable', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (142, 2, 'index_empty_unverified', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (143, 2, 'index_refused', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (144, 2, 'invalid_model', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (145, 2, 'invalid_parent_cycle', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (146, 2, 'invalid_parent_session_id', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (147, 2, 'metadata_refused', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (148, 2, 'metrics_incomplete', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (149, 2, 'missing_model', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (150, 2, 'missing_project', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (151, 2, 'missing_session_meta', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (152, 2, 'missing_sidecar', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (153, 2, 'missing_user_email', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (154, 2, 'native_cursor_unavailable', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (155, 2, 'native_discovery_unavailable', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (156, 2, 'native_refresh_unavailable', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (157, 2, 'opencode_missing_parent', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (158, 2, 'opencode_orphan_part_dropped', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (159, 2, 'opencode_unknown_part_type', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (160, 2, 'oversize_write_advisory', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (161, 2, 'pair_repair_unavailable', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (162, 2, 'parent_session_mismatch', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (163, 2, 'parse_error', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (164, 2, 'read_error', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (165, 2, 'record_too_large', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (166, 2, 'sidecar_parse_error', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (167, 2, 'sidecar_session_mismatch', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (168, 2, 'stale_index_missing_input', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (169, 2, 'stale_index_outside_selection', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (170, 2, 'stats-overflow', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (171, 2, 'transcript_read_failed', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (172, 2, 'transcript_read_timeout', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (173, 2, 'unknown_data_retained', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (174, 2, 'child_commit_rollup_failed', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (175, 2, 'commit_refresh_failed', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (300, 3, 'new', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (301, 3, 'source_changed', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (302, 3, 'pair_missing', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (303, 3, 'metadata_schema', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (304, 3, 'forced', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (305, 3, 'adapter_behind', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (306, 3, 'adapter_behind_native_only', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (307, 3, 'adapter_stamp_absent', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (308, 3, 'indexer_behind', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (309, 3, 'refusal_reopened', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (310, 3, 'publication_unbound', 0);
+INSERT INTO "ingest_outcome_reasons" ("id", "kind_id", "code", "retired") VALUES (311, 3, 'publication_capture_missing', 0);
 INSERT INTO "scale_kinds" ("id", "name") VALUES (1, 'nominal');
 INSERT INTO "scale_kinds" ("id", "name") VALUES (2, 'ordinal');
 INSERT INTO "scale_kinds" ("id", "name") VALUES (3, 'continuous');
 INSERT INTO "session_search_state" ("id", "needs_rebuild") VALUES (1, 0);
+INSERT INTO "store_state" ("id", "revision") VALUES (1, 0);
 INSERT INTO "target_kinds" ("id", "name") VALUES (1, 'session');
 INSERT INTO "target_kinds" ("id", "name") VALUES (2, 'entry');
 INSERT INTO "target_kinds" ("id", "name") VALUES (3, 'annotation');
@@ -1410,18 +2372,11 @@ INSERT INTO "type_origins" ("id", "name") VALUES (2, 'user');
 INSERT INTO "type_origins" ("id", "name") VALUES (3, 'group');
 INSERT INTO "value_domain_kinds" ("id", "name") VALUES (1, 'enumerated');
 INSERT INTO "value_domain_kinds" ("id", "name") VALUES (2, 'described');
-DELETE FROM "session_entries_fts_config";
-INSERT INTO "session_entries_fts_config" ("k", "v") VALUES ('version', 4);
-
-DELETE FROM "session_entries_fts_data";
-INSERT INTO "session_entries_fts_data" ("id", "block") VALUES (1, X'000000000000');
-INSERT INTO "session_entries_fts_data" ("id", "block") VALUES (10, X'00000000000000');
-
 DELETE FROM "session_search_fts_config";
 INSERT INTO "session_search_fts_config" ("k", "v") VALUES ('version', 4);
 
 DELETE FROM "session_search_fts_data";
-INSERT INTO "session_search_fts_data" ("id", "block") VALUES (1, X'');
+INSERT INTO "session_search_fts_data" ("id", "block") VALUES (1, X'000000000000');
 INSERT INTO "session_search_fts_data" ("id", "block") VALUES (10, X'00000000000000');
 
-PRAGMA user_version = 69;
+PRAGMA user_version = 85;

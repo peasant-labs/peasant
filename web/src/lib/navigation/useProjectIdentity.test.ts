@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { StrictMode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DiscoveryRequestError } from '@/lib/api/errors';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 import { useProjectIdentity } from './useProjectIdentity';
@@ -129,5 +130,52 @@ describe.each(cases)('$name', (fixture) => {
       return;
     }
     throw new Error(`project identity fixture scenario ${fixture.scenario} is unsupported`);
+  });
+});
+
+describe('useProjectIdentity boot resolution under React StrictMode', () => {
+  const originalPath = window.location.pathname;
+
+  beforeEach(() => {
+    fetchProjectResolution.mockReset();
+  });
+
+  afterEach(() => {
+    window.history.replaceState(null, '', originalPath);
+  });
+
+  it('adopts a settled module-eval boot resolution with a single resolve request under StrictMode', async () => {
+    window.history.replaceState(null, '', `/projects/${alphaHash}/sess_strict_boot`);
+    fetchProjectResolution
+      .mockResolvedValueOnce({ project: '/repo/alpha', projectHash: alphaHash })
+      .mockResolvedValueOnce({ project: '/repo/alpha-retry', projectHash: alphaHash });
+
+    vi.resetModules();
+    const { useProjectIdentity: freshUseProjectIdentity } = await import('./useProjectIdentity');
+    // Let the module-eval boot resolution settle before mount.
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const { result } = renderHook(() => freshUseProjectIdentity(alphaHash), { wrapper: StrictMode });
+
+    expect(result.current.state).toEqual({
+      phase: 'ready',
+      requestedIdentity: alphaHash,
+      projectHash: alphaHash,
+      label: '/repo/alpha',
+    });
+    expect(fetchProjectResolution).toHaveBeenCalledTimes(1);
+
+    // Explicit retry changes revision and performs a fresh resolve request.
+    act(() => result.current.retry());
+    await waitFor(() => {
+      expect(result.current.state).toEqual({
+        phase: 'ready',
+        requestedIdentity: alphaHash,
+        projectHash: alphaHash,
+        label: '/repo/alpha-retry',
+      });
+    });
+    expect(fetchProjectResolution).toHaveBeenCalledTimes(2);
   });
 });

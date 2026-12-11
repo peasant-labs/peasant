@@ -10,10 +10,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/peasant-labs/peasant/internal/attachments"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/salt"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
-	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitemigration"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 )
 
@@ -48,6 +48,23 @@ func resolvePoolSize(optPoolSize int) int {
 		}
 	}
 	return DefaultPoolSize
+}
+
+// BlobReadCount returns the total number of immutable content blob reads
+// executed by this Store instance since open or the last ResetBlobReadCount.
+func (s *Store) BlobReadCount() int64 {
+	if s == nil {
+		return 0
+	}
+	return s.blobReads.Load()
+}
+
+// ResetBlobReadCount resets the content blob read counter to zero.
+func (s *Store) ResetBlobReadCount() {
+	if s == nil {
+		return
+	}
+	s.blobReads.Store(0)
 }
 
 // AllTableNamesFromDB retrieves the list of tables from the database.
@@ -271,6 +288,7 @@ type Store struct {
 	salt                salt.Salt
 	annotationWriteMu   sync.Mutex
 	closed              atomic.Bool
+	blobReads           atomic.Int64
 	// sessionMembershipChunk is the per-store seam described in
 	// index_coverage.go. Production leaves it nil, and SessionsWithoutEntries
 	// then runs the real SQLite query.
@@ -279,9 +297,48 @@ type Store struct {
 	// the reclaim after its row transaction commits and before any generation
 	// directory is removed. It proves the row-first ordering is crash-safe.
 	reclaimSeam func(stage string) error
+	// searchRebuildSeam is a nil production hook a test sets to make the search
+	// rebuild's transaction fail at COMMIT deterministically. It runs inside
+	// that transaction, before the rebuild statements, so a caller that loses
+	// the COMMIT error fails the test instead of reporting success.
+	searchRebuildSeam func(conn *sqlite.Conn) error
 	// writeConfig carries the resolved write.* budgets for the staging and
 	// activation lanes (see WithWriteConfig).
 	writeConfig ingest.WriteConfig
+	// attachmentDir is the content-addressed image directory beside the database.
+	attachmentDir string
+	// dbPath is the analytics database file this store opened. It anchors the
+	// owner permanence file beside it across a database rebuild.
+	dbPath string
+	// claimBatchSize bounds one claim-pointer transaction. Production uses
+	// claimUpdateBatchSize; a store-internal test lowers it to prove the loop.
+	claimBatchSize int
+	// claimBatchSeam is a nil production hook a store-internal test sets to
+	// interrupt a claim after a bounded batch, proving the next run resumes.
+	claimBatchSeam func(table string, batch, changed int) error
+	// attachments is the one file-and-row store for this database. Put, GC, and
+	// prune share its lock. It is constructed in Open and never replaced.
+	attachments *attachments.Store
+	// poolSize is the connection count of pool; the read-slot cap of the
+	// context validator is derived from it.
+	poolSize int
+	// refreshReadSlots is the semaphore of the read-only refresh work (see
+	// acquireRefreshReadSlot), made on first use.
+	refreshReadSlotsOnce sync.Once
+	refreshReadSlots     chan struct{}
+	// refreshReadSlotSeam is a nil production hook a test sets to observe a
+	// caller waiting for a read slot and to hold one once taken, so the slot
+	// cap is observed through a wake source instead of a sleep.
+	refreshReadSlotSeam func(ctx context.Context, stage refreshReadSlotStage)
+	// settleValidatedMutation is nil in production. A test sets it to remove
+	// one write from this store's validated settles; only a settle that
+	// carries a validated answer reads it, and no production file assigns it
+	// (a source guard enforces that).
+	settleValidatedMutation func() unchangedSettleMutation
+	// referenceInstallSeam is zero in production. A test sets it to observe
+	// the reference install's connection or to add a read inside its
+	// transaction.
+	referenceInstallSeam referenceInstallSeam
 }
 
 // InstallationSalt returns the salt used by ingestion to derive canonical,
@@ -307,20 +364,39 @@ type OpenOption func(*openOptions)
 type openOptions struct {
 	indexFormats        []IndexFormat
 	indexConversions    []IndexFormatConversion
-	migrationConsent    MigrationConsent
 	poolSize            int
-	skipMigrations      bool
 	generationArtifacts GenerationArtifactStore
 	sessionLocker       SessionLocker
 	// walAutocheckpointDisabled keeps every committed frame in the write-ahead
 	// log for the life of the pool. It exists so a test can count commits by
 	// reading the log, and is never set on a production open.
 	walAutocheckpointDisabled bool
+	// skipLocalOwnerBootstrap suppresses the owner row/file bootstrap. It is
+	// used only to build the pristine test template; production opens always
+	// create or adopt the owner.
+	skipLocalOwnerBootstrap bool
 	// writeConfig carries the write.* budgets the staging and activation
 	// lanes enforce. Nil means the shipped defaults at the host's worker
 	// count; the pipeline passes its resolved configuration so the store
 	// lanes ask the same splitter over the same knobs.
 	writeConfig *ingest.WriteConfig
+	// immutable opens a read-only store with SQLite's immutable=1 so it
+	// needs no -shm file; see WithImmutableReadOnly.
+	immutable bool
+}
+
+// WithImmutableReadOnly makes OpenReadOnlyWithOptions open the database with
+// SQLite's immutable=1, for a data directory the process cannot write. A WAL
+// database otherwise needs to create its -shm file next to the database even
+// to read, and fails with "attempt to write a readonly database". The open is
+// refused while a non-empty -wal file exists, because immutable reads would
+// skip the committed frames in it.
+// immutable=1 also tells SQLite no other process writes the file while it is
+// open; on a directory this process cannot write that is normally true, but a
+// writer with more permissions changing the file meanwhile would not be seen
+// and could make reads inconsistent.
+func WithImmutableReadOnly() OpenOption {
+	return func(o *openOptions) { o.immutable = true }
 }
 
 // WithWriteConfig gives the store's staging and activation lanes their
@@ -331,13 +407,11 @@ func WithWriteConfig(cfg ingest.WriteConfig) OpenOption {
 	return func(o *openOptions) { o.writeConfig = &cfg }
 }
 
-// WithSkipMigrations skips the migration-state check on Open. The caller MUST
-// guarantee the database is already at the current schema (e.g. a copy of a
-// freshly-migrated golden DB in tests). Using it on an unmigrated or stale DB
-// will surface as missing-table / missing-column errors at query time. Intended
-// for test helpers that open many copies of an already-migrated template.
-func WithSkipMigrations() OpenOption {
-	return func(o *openOptions) { o.skipMigrations = true }
+// WithSkipLocalOwnerBootstrap suppresses the local owner row/file bootstrap.
+// It exists only for a pristine test template; production opens always create
+// or adopt the owner when the store opens.
+func WithSkipLocalOwnerBootstrap() OpenOption {
+	return func(o *openOptions) { o.skipLocalOwnerBootstrap = true }
 }
 
 // WithPoolSize sets the SQLite connection-pool size for this Open. Use a small
@@ -392,14 +466,6 @@ func ManagedGenerationOptions(ownedRoot string) ([]OpenOption, error) {
 	return append(options, WithGenerationArtifacts(artifacts, locker)), nil
 }
 
-// WithMigrationConsent supplies a callback that gates running the V33 harness
-// rename migration on a database that already contains session data. The
-// callback may prompt the user. If nil or omitted, the migration runs without
-// confirmation (legacy behavior; appropriate for fresh DBs and tests).
-func WithMigrationConsent(consent MigrationConsent) OpenOption {
-	return func(o *openOptions) { o.migrationConsent = consent }
-}
-
 // newSQLitePool opens the connection pool, retrying briefly when two first
 // opens of the same brand-new file race the write-ahead-log conversion. SQLite
 // returns SQLITE_BUSY when one connection tries to switch a database to WAL
@@ -427,8 +493,16 @@ func isTransientOpenContention(err error) bool {
 	return strings.Contains(message, "database is locked") || strings.Contains(message, "SQLITE_BUSY")
 }
 
-// Open creates or opens the SQLite database at dbPath, applies migrations,
-// and configures PRAGMAs. The caller must call Close when done.
+// Open creates or opens the SQLite database at dbPath and configures its
+// PRAGMAs. The caller must call Close when done.
+//
+// Open never changes the schema of a store that holds data. It creates a new
+// store at the head schema from the committed baseline, opens a store that is
+// already current, refuses a store a newer build upgraded, and refuses a
+// behind store with a *SchemaBehindError, changing nothing. A store at the
+// head schema that still owes a recount an earlier upgrade marked is behind
+// too. Upgrade is the only function that applies migrations and runs
+// recounts.
 func Open(dbPath string, opts ...OpenOption) (*Store, error) {
 	o := openOptions{}
 	for _, opt := range opts {
@@ -443,11 +517,21 @@ func Open(dbPath string, opts ...OpenOption) (*Store, error) {
 		return nil, err
 	}
 
-	// V33 is a breaking migration (renames harness identifiers in sessions).
-	// If a consent callback was supplied AND the DB already has data,
-	// invoke it and create a backup before opening for write.
-	if err := maybeRunV33Consent(dbPath, o.migrationConsent); err != nil {
-		return nil, err
+	// A behind or newer store is refused before any connection that could
+	// write is opened: a writable WAL connection creates sidecar files and
+	// checkpoints the log when it closes, and a refusal must change no byte.
+	head := CurrentSchemaVersion()
+	if isStoreFilePath(dbPath) {
+		version, exists, err := peekSchemaVersion(dbPath)
+		if err != nil {
+			return nil, err
+		}
+		if exists && version > head {
+			return nil, newerSchemaError(dbPath, version)
+		}
+		if exists && version > 0 && version < head {
+			return nil, &SchemaBehindError{DBPath: dbPath, From: version, To: head}
+		}
 	}
 
 	prepare := preparePragmas
@@ -467,70 +551,82 @@ func Open(dbPath string, opts ...OpenOption) (*Store, error) {
 		return nil, fmt.Errorf("store: open pool: %w", err)
 	}
 
-	// Apply migrations on a single connection — unless the caller guarantees the
-	// DB is already at the current schema (WithSkipMigrations). Skipping avoids
-	// the per-Open migration-state re-check (~16% of store.Open CPU), which is
-	// pure waste for a copy of a freshly-migrated golden DB in tests.
 	conn, err := pool.Take(context.Background())
 	if err != nil {
 		_ = pool.Close()
-		return nil, fmt.Errorf("store: take connection for migration: %w", err)
+		return nil, fmt.Errorf("store: take connection for the schema check: %w", err)
 	}
-	// A database upgraded by a newer release is refused before any
-	// migration, backfill, or salt load: the migrator only moves forward,
-	// so opening it would silently serve a schema this build cannot
-	// understand.
-	if err := refuseNewerSchemaOnConn(conn, dbPath); err != nil {
+	fail := func(err error) (*Store, error) {
 		pool.Put(conn)
 		_ = pool.Close()
 		return nil, err
 	}
-	if !o.skipMigrations {
-		if err := refuseUnmappableCaptureFormats(conn); err != nil {
-			pool.Put(conn)
-			_ = pool.Close()
-			return nil, err
-		}
+	// A database upgraded by a newer release is refused before the salt
+	// load: opening it would silently serve a schema this build cannot
+	// understand.
+	if err := refuseNewerSchemaOnConn(conn, dbPath); err != nil {
+		return fail(err)
+	}
+	version, err := readPragmaInt(conn, "PRAGMA user_version")
+	if err != nil {
+		return fail(fmt.Errorf("store: read the schema version of %s: %w", dbPath, err))
+	}
+	if version == 0 {
 		// A brand-new database is created at head from the committed baseline
-		// snapshot instead of replaying the 61-migration chain. The read-only
-		// probe is only an optimization: applyBaselineIfStillFresh re-checks the
-		// full predicate inside its immediate transaction and rolls back when the
-		// database stopped being fresh, so an existing (or foreign-identity)
-		// database falls through to the chain, which stays the only upgrade path.
+		// snapshot. The read-only probe is only an optimization:
+		// applyBaselineIfStillFresh re-checks the full predicate inside its
+		// immediate transaction and rolls back when the database stopped being
+		// fresh. A version-zero database that already holds objects is not
+		// new: it is behind, and only Upgrade may change it.
 		fresh, err := databaseIsFresh(conn)
 		if err != nil {
-			pool.Put(conn)
-			_ = pool.Close()
-			return nil, fmt.Errorf("store: probe whether the database is fresh: %w", err)
+			return fail(fmt.Errorf("store: probe whether the database is fresh: %w", err))
 		}
 		if fresh {
 			if _, err := applyBaselineIfStillFresh(conn); err != nil {
-				pool.Put(conn)
-				_ = pool.Close()
-				return nil, err
+				return fail(err)
 			}
 		}
-		if err := sqlitemigration.Migrate(context.Background(), conn, dbSchema); err != nil {
-			pool.Put(conn)
-			_ = pool.Close()
-			return nil, fmt.Errorf("store: run migrations: %w", err)
+		version, err = readPragmaInt(conn, "PRAGMA user_version")
+		if err != nil {
+			return fail(fmt.Errorf("store: read the schema version of %s after creating it: %w", dbPath, err))
 		}
-		pool.Put(conn)
-
-		// V23 Go-driven phase: populate v2 tables with HMAC-SHA256 opaque IDs,
-		// drop old tables, and rename v2 → final names.
-		// This is idempotent: applyV23DataMigration checks migration state before running.
-		if err := applyV23DataMigration(pool); err != nil {
-			_ = pool.Close()
-			return nil, fmt.Errorf("store: apply V23 data migration: %w", err)
-		}
-	} else {
-		// The caller guarantees the schema: the newer-schema check above
-		// already ran on this connection, so return it before the salt
-		// load takes its own.
-		pool.Put(conn)
 	}
+	if version == 0 {
+		// Version zero and not new: a file with another application's
+		// identity is not a peasant store at all, and gets the migration
+		// library's own refusal instead of an offer to upgrade it.
+		appID, err := readPragmaInt(conn, "PRAGMA application_id")
+		if err != nil {
+			return fail(fmt.Errorf("store: read the application_id of %s: %w", dbPath, err))
+		}
+		if appID != int64(dbSchema.AppID) && appID != 0 {
+			return fail(fmt.Errorf("store: open %s: database application_id = %#x (expected %#x); the file is not a peasant store; nothing was changed; point peasant at its own data directory, or move this file aside", dbPath, int32(appID), dbSchema.AppID))
+		}
+	}
+	if int(version) != head {
+		return fail(&SchemaBehindError{DBPath: dbPath, From: int(version), To: head})
+	}
+	// A store at the head schema can still owe a recount that an earlier
+	// upgrade marked and did not finish (a 0.17.0 open that was killed part
+	// way, or a cancelled upgrade). Open never runs it: the store is behind
+	// until Upgrade does.
+	owed, err := owedRecountTitlesOnConn(conn)
+	if err != nil {
+		return fail(fmt.Errorf("store: open %s: %w", dbPath, err))
+	}
+	if len(owed) > 0 {
+		return fail(&SchemaBehindError{DBPath: dbPath, From: head, To: head, Owed: owed})
+	}
+	pool.Put(conn)
 
+	return newStoreOnPool(pool, dbPath, o, formats, conversions)
+}
+
+// newStoreOnPool finishes an open on a pool whose schema was already
+// accepted: it loads the installation salt and wires the store's parts. It
+// closes the pool when it fails.
+func newStoreOnPool(pool *sqlitex.Pool, dbPath string, o openOptions, formats map[int]IndexFormat, conversions map[indexConversionKey]IndexFormatConversion) (*Store, error) {
 	// Load the installation salt. Required by InsertSessions to compute opaque_host_id.
 	// salt.Load is idempotent and creates the salt on first call.
 	s, _, err := salt.Load(pool)
@@ -539,7 +635,32 @@ func Open(dbPath string, opts ...OpenOption) (*Store, error) {
 		return nil, fmt.Errorf("store: load installation salt: %w", err)
 	}
 
-	opened := &Store{pool: pool, salt: s, indexFormats: formats, indexConversions: conversions, generationArtifacts: o.generationArtifacts, sessionLocker: o.sessionLocker}
+	if !o.skipLocalOwnerBootstrap {
+		// A skip-migrations open may point at a pre-V83 database (a migration
+		// fixture that seeds an old version), and Open never migrates. Only
+		// bootstrap once the owner table exists; an explicit Upgrade creates the
+		// owner row and file itself.
+		version, err := readUserVersion(pool)
+		if err != nil {
+			_ = pool.Close()
+			return nil, fmt.Errorf("store: read the schema version for the local owner: %w", err)
+		}
+		if version >= localOwnerSchemaVersion {
+			conn, err := pool.Take(context.Background())
+			if err != nil {
+				_ = pool.Close()
+				return nil, fmt.Errorf("store: take connection for the local owner: %w", err)
+			}
+			_, ownerErr := bootstrapLocalOwnerOnConn(conn, LocalOwnerFilePath(dbPath), time.Now().UnixMilli())
+			pool.Put(conn)
+			if ownerErr != nil {
+				_ = pool.Close()
+				return nil, fmt.Errorf("store: create or adopt the local owner: %w", ownerErr)
+			}
+		}
+	}
+	opened := &Store{pool: pool, salt: s, indexFormats: formats, indexConversions: conversions, generationArtifacts: o.generationArtifacts, sessionLocker: o.sessionLocker, attachmentDir: AttachmentDir(dbPath), dbPath: dbPath, claimBatchSize: claimUpdateBatchSize, poolSize: resolvePoolSize(o.poolSize)}
+	opened.attachments = attachments.New(opened.attachmentDir, attachmentRows{opened}, attachments.Hooks{})
 	opened.writeConfig = resolveStoreWriteConfig(o.writeConfig)
 	return opened, nil
 }

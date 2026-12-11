@@ -39,11 +39,12 @@ type IndexerRegistryOptions struct {
 // full content.
 func NewIndexerRegistry(fs FileSystem, opts IndexerRegistryOptions) map[Harness]Indexer {
 	return map[Harness]Indexer{
-		HarnessPi:         NewPiIndexer(fs, WithPiFullContent(opts.FullContent)),
-		HarnessClaudeCode: NewClaudeIndexer(fs, WithClaudeFullDepth(true), WithClaudeFullContent(opts.FullContent), WithClaudeMaxRecordBytes(opts.MaxRecordBytes)),
-		HarnessOpenCode:   NewOpenCodeIndexer(fs, WithOpenCodeFullDepth(true), WithOpenCodeFullContent(opts.FullContent)),
-		HarnessCodex:      NewCodexIndexer(fs, WithCodexFullContent(opts.FullContent), WithCodexMaxRecordBytes(opts.MaxRecordBytes)),
-		HarnessCursor:     NewCursorIndexer(fs, WithCursorFullDepth(true), WithCursorFullContent(opts.FullContent), WithCursorMaxRecordBytes(opts.MaxRecordBytes)),
-		HarnessStrike:     NewStrikeIndexer(fs, WithStrikeFullContent(opts.FullContent), WithStrikeMaxRecordBytes(opts.MaxRecordBytes)),
+		HarnessPi:             NewPiIndexer(fs, WithPiFullContent(opts.FullContent)),
+		HarnessClaudeCode:     NewClaudeIndexer(fs, WithClaudeFullDepth(true), WithClaudeFullContent(opts.FullContent), WithClaudeMaxRecordBytes(opts.MaxRecordBytes)),
+		HarnessOpenCode:       NewOpenCodeIndexer(fs, WithOpenCodeFullDepth(true), WithOpenCodeFullContent(opts.FullContent)),
+		HarnessCodex:          NewCodexIndexer(fs, WithCodexFullContent(opts.FullContent), WithCodexMaxRecordBytes(opts.MaxRecordBytes)),
+		HarnessCursor:         NewCursorIndexer(fs, WithCursorFullDepth(true), WithCursorFullContent(opts.FullContent), WithCursorMaxRecordBytes(opts.MaxRecordBytes)),
+		HarnessStrike:         NewStrikeIndexer(fs, WithStrikeFullContent(opts.FullContent), WithStrikeMaxRecordBytes(opts.MaxRecordBytes)),
+		HarnessAntigravityCLI: NewAntigravityCLIIndexer(fs, WithAntigravityCLIFullContent(opts.FullContent), WithAntigravityCLIMaxRecordBytes(opts.MaxRecordBytes)),
 	}
 }

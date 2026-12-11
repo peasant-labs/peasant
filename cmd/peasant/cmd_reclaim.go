@@ -68,7 +68,7 @@ func BuildReclaimCommand() *cobra.Command {
 			}
 
 			dbPath := string(defaults.ResolveDBFilePathWith(dataDirOverride(cmd)))
-			db, closeStore, err := openReclaimStore(cmd, dryRun, string(ownedRoot), dbPath)
+			db, closeStore, err := openReclaimStore(cmd, dryRun, confirm, string(ownedRoot), dbPath)
 			if err != nil {
 				return err
 			}
@@ -94,6 +94,11 @@ func BuildReclaimCommand() *cobra.Command {
 				}
 			}
 
+			release, err := takeHarvestRunLock(cmd, "reclaim")
+			if err != nil {
+				return err
+			}
+			defer release()
 			result, err := db.ReclaimSupersededGenerations(ctx, limit)
 			if err != nil {
 				return fmt.Errorf("reclaim superseded generations: %w", err)
@@ -112,8 +117,10 @@ func BuildReclaimCommand() *cobra.Command {
 
 // openReclaimStore opens the analytics store with the managed-generation
 // artifact store rooted at the configured output base. A dry run opens
-// read-only and creates no file; a real run opens read-write.
-func openReclaimStore(cmd *cobra.Command, dryRun bool, ownedRoot, dbPath string) (*store.Store, func(), error) {
+// read-only and creates no file; a real run opens read-write, refusing a
+// non-interactive run without confirm before the open when the open would
+// rebuild the whole search index.
+func openReclaimStore(cmd *cobra.Command, dryRun, confirm bool, ownedRoot, dbPath string) (*store.Store, func(), error) {
 	if dryRun {
 		options, err := generationStoreOptionsReadOnly(ownedRoot)
 		if err != nil {
@@ -133,7 +140,13 @@ func openReclaimStore(cmd *cobra.Command, dryRun bool, ownedRoot, dbPath string)
 	if err != nil {
 		return nil, func() {}, err
 	}
-	options = append(options, store.WithMigrationConsent(store.PromptMigrationConsentOnTTY()))
+	// A behind store is upgraded first. An explicit --confirm is the user's
+	// own consent, so the upgrade runs without a prompt, also off-terminal.
+	// Without it the entry-point policy applies: a terminal asks before a
+	// long step, and a run with no terminal refuses one.
+	if err := ensureStoreCurrentConfirmed(cmd, dbPath, storeEntryModeFor(cmd), confirm); err != nil {
+		return nil, func() {}, err
+	}
 	db, err := store.Open(dbPath, options...)
 	if err != nil {
 		return nil, func() {}, fmt.Errorf("open analytics store: %w", err)

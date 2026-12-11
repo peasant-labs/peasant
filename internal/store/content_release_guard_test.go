@@ -145,6 +145,11 @@ func runReleaseGuardCase(t *testing.T, c contentReleaseGuardCase) {
 	t.Helper()
 	ctx := context.Background()
 	s, root := openGenerationStore(t)
+	// V76 drops the retired index at open, so rebuild the pre-consolidation
+	// dual-index state the guard fixtures model: consolidation, the
+	// fts-absent precondition, and the dual-index probe keep their exact
+	// pre-V76 meaning.
+	seedLegacySearchIndex(t, s)
 	sid := migrateCaseSessionID(t, c.Name, 0)
 	seedGenerationSession(t, s, string(sid))
 	switch c.Seed {
@@ -170,12 +175,12 @@ func runReleaseGuardCase(t *testing.T, c contentReleaseGuardCase) {
 		if outcome != MigrateOutcomeConverted {
 			t.Fatalf("MigrateSession outcome = %q, want converted", outcome)
 		}
-		if consolidated, err := s.migrateConsolidateSearch(ctx); err != nil || !consolidated {
-			t.Fatalf("consolidate after conversion: consolidated=%v err=%v; want the retired index dropped", consolidated, err)
+		if consolidation, err := s.migrateConsolidateSearch(ctx); err != nil || consolidation != SearchConsolidationConsolidated {
+			t.Fatalf("consolidate after conversion: consolidation=%q err=%v; want the retired index dropped", consolidation, err)
 		}
 	} else if c.Consolidate {
-		if consolidated, err := s.migrateConsolidateSearch(ctx); err != nil || !consolidated {
-			t.Fatalf("consolidate search: consolidated=%v err=%v; want the retired index dropped", consolidated, err)
+		if consolidation, err := s.migrateConsolidateSearch(ctx); err != nil || consolidation != SearchConsolidationConsolidated {
+			t.Fatalf("consolidate search: consolidation=%q err=%v; want the retired index dropped", consolidation, err)
 		}
 	}
 	if c.WantDualIndex {
@@ -192,8 +197,8 @@ func runReleaseGuardCase(t *testing.T, c contentReleaseGuardCase) {
 		t.Fatalf("unknown drop disposition %q", c.Drop)
 	}
 	if c.ThenConsolidate {
-		if consolidated, err := s.migrateConsolidateSearch(ctx); err != nil || !consolidated {
-			t.Fatalf("consolidate a fresh install: consolidated=%v err=%v; want the retired index dropped", consolidated, err)
+		if consolidation, err := s.migrateConsolidateSearch(ctx); err != nil || consolidation != SearchConsolidationConsolidated {
+			t.Fatalf("consolidate a fresh install: consolidation=%q err=%v; want the retired index dropped", consolidation, err)
 		}
 		assertReleaseGuardAllPassed(t, s)
 		if err := s.DropRetiredProjectionTables(ctx); err != nil {
@@ -388,6 +393,9 @@ func TestEvaluateRetirementPreconditionsOnConn(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s, _ := openGenerationStore(t)
+	// V76 drops the retired index at open, so rebuild the pre-consolidation
+	// dual-index state this evaluation pins.
+	seedLegacySearchIndex(t, s)
 	conn, err := s.pool.Take(ctx)
 	if err != nil {
 		t.Fatal(err)

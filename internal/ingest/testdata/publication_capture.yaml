@@ -14,6 +14,9 @@ cases:
   - <<: *claude
     name: claude_source_absent
     cwd: ""
+    # No recorded working directory and a transcript folder that decodes to none:
+    # no project directory, so git is asked nothing and there is no remote.
+    no_git_remote: true
     provenance: source_absent
     files:
       project/00000000-0000-4000-8000-000000000020.jsonl: |
@@ -37,6 +40,9 @@ cases:
     name: codex_directory_fallback_not_exact
     strip_cwd: true
     cwd: ""
+    # The rollout records no working directory; the folder it sits in is a
+    # storage folder and is never asked, so there is no remote.
+    no_git_remote: true
     provenance: source_absent
   - name: cursor_workspace_not_exact
     harness: cursor
@@ -49,6 +55,17 @@ cases:
       synthetic-project/agent-transcripts/00000000-0000-4000-8000-000000000020/00000000-0000-4000-8000-000000000020.jsonl: |
         {"role":"user","timestamp":"2024-01-02T03:12:00Z","message":{"content":[{"type":"text","text":"synthetic request"}]}}
         {"role":"assistant","timestamp":"2024-01-02T03:12:01Z","message":{"model":"cursor-agent","content":[{"type":"text","text":"synthetic response"}]}}
+  - name: antigravity_cli_workspace_not_exact
+    harness: antigravity-cli
+    id: 00000000-0000-4000-8000-000000000020
+    cwd: ""
+    provenance: source_workspace
+    expected_manual_indexed: 1
+    expected_manual_readiness: ready
+    files:
+      brain/00000000-0000-4000-8000-000000000020/.system_generated/logs/transcript.jsonl: |
+        {"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","step_index":0,"created_at":"2024-01-02T03:12:00Z","content":"synthetic request"}
+        {"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":1,"created_at":"2024-01-02T03:12:01Z","model":"gemini-2.5-pro","content":"synthetic response","input_tokens":10,"output_tokens":5}
   - name: strike_worktree_not_exact
     harness: strike
     id: 00000000-0000-4000-8000-000000000020

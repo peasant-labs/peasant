@@ -275,11 +275,49 @@ type CodexSourceAuthority struct {
 	// malformed history envelopes). The replay merges them into the captured
 	// diagnostics; derivation never invents a bound it could not decode.
 	DerivationDiagnostics []DiagnosticEntry
-	// DerivationIncomplete marks that the native envelope could not prove a
-	// bound the replay needs (malformed history envelope or malformed copy
-	// boundary). The capture replays the proven records and reports
+	// DerivationIncomplete classifies why the native envelope could not prove a
+	// bound the replay needs (own-file malformation or a cross-file dependency
+	// failure). The capture replays the proven records and reports
 	// incomplete_new; the caller retains last-good state.
-	DerivationIncomplete bool
+	DerivationIncomplete CodexDerivationIncompleteCause
+}
+
+// CodexDerivationIncompleteCause classifies why native Codex authority
+// derivation could not prove a complete capture.
+type CodexDerivationIncompleteCause uint8
+
+const (
+	// CodexDerivationComplete means authority derivation proved all bounds.
+	CodexDerivationComplete CodexDerivationIncompleteCause = iota
+	// CodexDerivationIncompleteOwnFile means derivation failed because of a
+	// malformed envelope or copy boundary in the session's own rollout file.
+	CodexDerivationIncompleteOwnFile
+	// CodexDerivationIncompleteCrossFile means derivation failed because of a
+	// dependency on another file or external native state.
+	CodexDerivationIncompleteCrossFile
+)
+
+// String returns the canonical name of the derivation-incomplete cause.
+func (c CodexDerivationIncompleteCause) String() string {
+	switch c {
+	case CodexDerivationComplete:
+		return "complete"
+	case CodexDerivationIncompleteOwnFile:
+		return "own_file"
+	case CodexDerivationIncompleteCrossFile:
+		return "cross_file"
+	default:
+		return "unknown"
+	}
+}
+
+func (a *CodexSourceAuthority) markDerivationIncomplete(cause CodexDerivationIncompleteCause) {
+	if cause == CodexDerivationComplete {
+		return
+	}
+	if cause == CodexDerivationIncompleteCrossFile || a.DerivationIncomplete == CodexDerivationComplete {
+		a.DerivationIncomplete = cause
+	}
 }
 
 // CodexReadOnlySource is the read-only access the capture path uses. A
@@ -367,6 +405,7 @@ type CodexCapturedHistory struct {
 	PhysicalSourceID string
 	Mode             CodexHistoryMode
 	Completeness     indexformat.GenerationCompleteness
+	IncompleteSettle IncompleteSettlePolicy
 	Nodes            []CodexCapturedNode
 	Segments         []indexformat.ContextSegment
 	CapturedSegments []CodexCapturedSegment
@@ -741,6 +780,13 @@ func WithCodexNativePointerStore(store CodexNativePointerStore) CodexFileSourceO
 	return func(s *CodexFileSource) { s.pointerStore = store }
 }
 
+// WithCodexSessionsRoot sets the fallback native sessions root used when a
+// session is re-indexed from a non-native path (such as a stored managed
+// transcript copy).
+func WithCodexSessionsRoot(root string) CodexFileSourceOption {
+	return func(s *CodexFileSource) { s.sessionsRoot = root }
+}
+
 // CodexFileSource is the production read-only source. It resolves the stable
 // session_meta.id and exactly one current pointer before any diff, in the
 // ratified order: a native live-writer pointer when the read-only source
@@ -754,6 +800,7 @@ func WithCodexNativePointerStore(store CodexNativePointerStore) CodexFileSourceO
 type CodexFileSource struct {
 	fs           FileSystem
 	pointerStore CodexNativePointerStore
+	sessionsRoot string
 }
 
 // NewCodexFileSource creates the production read-only Codex source over fs.
@@ -794,7 +841,7 @@ func (s *CodexFileSource) ResolveCodexAuthority(ctx context.Context, session Dis
 		return CodexSourceAuthority{}, err
 	}
 	if pointerErr != nil {
-		detached.DerivationIncomplete = true
+		detached.markDerivationIncomplete(CodexDerivationIncompleteCrossFile)
 		detached.DerivationDiagnostics = append(detached.DerivationDiagnostics, DiagnosticEntry{
 			ErrorType:   "codex_native_pointer_unreadable",
 			Location:    fmt.Sprintf("thread %s", detached.StableThreadID),
@@ -838,7 +885,7 @@ func (s *CodexFileSource) resolveNativeAuthority(ctx context.Context, session Di
 	}
 	authority := s.deriveAuthority(stableID, CodexAuthorityNativeCurrentPointer, pointer, meta, hasMeta)
 	if stableID != key {
-		authority.DerivationIncomplete = true
+		authority.markDerivationIncomplete(CodexDerivationIncompleteCrossFile)
 		authority.DerivationDiagnostics = append(authority.DerivationDiagnostics, DiagnosticEntry{
 			ErrorType:   "codex_native_pointer_identity_mismatch",
 			Location:    fmt.Sprintf("thread %s", key),
@@ -864,8 +911,8 @@ func (s *CodexFileSource) nativePointerStoreFor(session DiscoveredSession) Codex
 	if s.pointerStore != nil {
 		return s.pointerStore
 	}
-	sessionsRoot := codexSessionsRoot(session.SourcePath.String())
-	if filepath.Base(sessionsRoot) != "sessions" {
+	sessionsRoot, ok := s.resolveSessionsRoot(session.SourcePath.String())
+	if !ok {
 		return nil
 	}
 	home := filepath.Dir(sessionsRoot)
@@ -972,7 +1019,7 @@ func (s *CodexFileSource) deriveAuthority(stableID string, kind CodexSourceAutho
 		authority.CopyBoundary = meta.CopyBoundary
 		authority.OriginalOwnershipProven = meta.ForkedFromID != "" || len(meta.History) > 0
 	} else if meta.CopyBoundary != nil {
-		authority.DerivationIncomplete = true
+		authority.markDerivationIncomplete(CodexDerivationIncompleteOwnFile)
 		authority.DerivationDiagnostics = append(authority.DerivationDiagnostics, DiagnosticEntry{
 			ErrorType:   "codex_copy_boundary_malformed",
 			Location:    fmt.Sprintf("thread %s", stableID),
@@ -981,7 +1028,7 @@ func (s *CodexFileSource) deriveAuthority(stableID string, kind CodexSourceAutho
 		})
 	}
 	if meta.HistoryMalformed {
-		authority.DerivationIncomplete = true
+		authority.markDerivationIncomplete(CodexDerivationIncompleteOwnFile)
 		authority.DerivationDiagnostics = append(authority.DerivationDiagnostics, DiagnosticEntry{
 			ErrorType:   "codex_history_envelope_malformed",
 			Location:    fmt.Sprintf("thread %s", stableID),
@@ -1025,7 +1072,7 @@ func (s *CodexFileSource) resolveDerivedReferences(ctx context.Context, authorit
 		return nil
 	}
 	if depth >= maxCodexHistoryDepth {
-		authority.DerivationIncomplete = true
+		authority.markDerivationIncomplete(CodexDerivationIncompleteCrossFile)
 		authority.DerivationDiagnostics = append(authority.DerivationDiagnostics, DiagnosticEntry{
 			ErrorType:   "codex_reference_depth_exceeded",
 			Location:    fmt.Sprintf("thread %s", authority.StableThreadID),
@@ -1059,7 +1106,9 @@ func (s *CodexFileSource) resolveSibling(ctx context.Context, authority *CodexSo
 	if err := s.resolveDerivedReferences(ctx, &sibling, meta, depth+1, resolution); err != nil {
 		return nil, err
 	}
-	authority.DerivationIncomplete = authority.DerivationIncomplete || sibling.DerivationIncomplete
+	if sibling.DerivationIncomplete != CodexDerivationComplete {
+		authority.markDerivationIncomplete(CodexDerivationIncompleteCrossFile)
+	}
 	authority.DerivationDiagnostics = append(authority.DerivationDiagnostics, sibling.DerivationDiagnostics...)
 	return sibling.References, nil
 }
@@ -1127,7 +1176,7 @@ func (s *CodexFileSource) resolveHistoryEntries(ctx context.Context, authority *
 			return err
 		}
 		if len(ordered)+len(authority.References) >= maxCodexHistorySegments {
-			authority.DerivationIncomplete = true
+			authority.markDerivationIncomplete(CodexDerivationIncompleteCrossFile)
 			authority.DerivationDiagnostics = append(authority.DerivationDiagnostics, DiagnosticEntry{
 				ErrorType:   "codex_reference_segments_bounded",
 				Location:    fmt.Sprintf("thread %s", authority.StableThreadID),
@@ -1223,7 +1272,7 @@ func (s *CodexFileSource) resolveHistoryEntries(ctx context.Context, authority *
 // lexical order, marks the derivation incomplete, and returns the incomplete
 // reference the replay can never read.
 func (s *CodexFileSource) ambiguousDependencyReference(authority *CodexSourceAuthority, kind, threadID string) CodexReference {
-	authority.DerivationIncomplete = true
+	authority.markDerivationIncomplete(CodexDerivationIncompleteCrossFile)
 	authority.DerivationDiagnostics = append(authority.DerivationDiagnostics, DiagnosticEntry{
 		ErrorType:   "codex_reference_ambiguous",
 		Location:    fmt.Sprintf("thread %s %s dependency", authority.StableThreadID, kind),
@@ -1244,7 +1293,7 @@ func (s *CodexFileSource) ambiguousDependencyReference(authority *CodexSourceAut
 // incomplete evidence instead of being discarded, so a dependency that cannot
 // be traversed never certifies the parent complete.
 func (s *CodexFileSource) unreadableDependencyReference(authority *CodexSourceAuthority, kind string) {
-	authority.DerivationIncomplete = true
+	authority.markDerivationIncomplete(CodexDerivationIncompleteCrossFile)
 	authority.DerivationDiagnostics = append(authority.DerivationDiagnostics, DiagnosticEntry{
 		ErrorType:   "codex_reference_unreadable",
 		Location:    fmt.Sprintf("thread %s %s dependency", authority.StableThreadID, kind),
@@ -1258,7 +1307,7 @@ func (s *CodexFileSource) unreadableDependencyReference(authority *CodexSourceAu
 // evidence instead of silently dropped, and the derivation is marked
 // incomplete so the capture can never certify the unresolved graph complete.
 func (s *CodexFileSource) cycleDependencyReference(authority *CodexSourceAuthority, coordinateKind indexformat.CoordinateKind, pointer string, start, endExclusive, decodedByteStart, decodedByteEndExclusive *int64, historyKind string, mode CodexHistoryMode) CodexReference {
-	authority.DerivationIncomplete = true
+	authority.markDerivationIncomplete(CodexDerivationIncompleteCrossFile)
 	authority.DerivationDiagnostics = append(authority.DerivationDiagnostics, DiagnosticEntry{
 		ErrorType:   "codex_reference_cycle",
 		Location:    fmt.Sprintf("thread %s", authority.StableThreadID),
@@ -1315,12 +1364,24 @@ func (s *CodexFileSource) scanThreadCandidates(ctx context.Context, pointer, sta
 	return candidates
 }
 
+func (s *CodexFileSource) resolveSessionsRoot(pointer string) (string, bool) {
+	root := codexSessionsRoot(pointer)
+	isSessions := func(p string) bool { return filepath.Base(p) == "sessions" }
+	if isSessions(root) {
+		return root, true
+	}
+	if s.sessionsRoot != "" {
+		return s.sessionsRoot, isSessions(s.sessionsRoot)
+	}
+	return root, false
+}
+
 // scanThreadIndex maps native session_meta.id to every rollout path that
 // claims it, oldest path first, over the native sessions tree that contains
 // pointer. The scan is read-only and bounded to header reads.
 func (s *CodexFileSource) scanThreadIndex(ctx context.Context, pointer string) map[string][]string {
 	index := map[string][]string{}
-	root := codexSessionsRoot(pointer)
+	root, _ := s.resolveSessionsRoot(pointer)
 	_ = s.fs.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()

@@ -12,8 +12,67 @@ import {
   type ReactNode,
 } from 'react';
 import type { ChannelName, ClientMessage, ServerMessage, SubscriptionMessage } from '@/types/messages';
-import { subscriptionKey, subscribe as mkSub, ChannelTopic } from '@/types/messages';
-import { parseServerMessageRaw } from '@peasant-labs/schema';
+import { subscriptionKey, subscribe as mkSub, ChannelTopic, MessageType } from '@/types/messages';
+import {
+  LocalKickstartPreviewEventKind,
+  LocalKickstartPreviewOp,
+  parseLocalKickstartPreviewRequest,
+  parseServerMessageRaw,
+  type ClientMessage as SchemaClientMessage,
+  type LocalKickstartPreviewRequest,
+} from '@peasant-labs/schema';
+import { parseKickstartEvent, type KickstartEvent } from '@/lib/kickstart/model';
+import { DiscoveryErrorCode } from '@/lib/api/errors';
+import {
+  codeFromFault,
+  FaultCause,
+  FaultOperation,
+  FaultStore,
+  faultOperationForMessageType,
+  faultOperationForTopic,
+  frameByteLength,
+  MAX_FRAME_BYTES,
+  peekMessageType,
+  schemaPathDetail,
+  WebFault,
+} from '@/lib/faults';
+
+/**
+ * Validate a raw WebSocket server frame via @peasant-labs/schema and carry a
+ * session_detail frame's childSessionCount through.
+ *
+ * The schema parser validates the durable detail and keeps the local
+ * SessionDetailReadPayload additions (adapterVersion, medians, owner,
+ * relationshipNavigation, revision, teammate, title). childSessionCount is a
+ * local read field the contract does not declare yet, so the parser drops it;
+ * it is read from the raw frame and validated here until Peasant re-pins a
+ * schema release that declares it on SessionDetailReadPayload.
+ */
+export function parseServerMessagePreservingReadDetail(raw: string): ServerMessage {
+  const msg = parseServerMessageRaw(raw);
+  if (msg.type !== MessageType.SessionDetail || typeof msg.data !== 'object' || msg.data === null || Array.isArray(msg.data)) {
+    return msg as ServerMessage;
+  }
+
+  const parsedRaw = JSON.parse(raw) as unknown;
+  if (typeof parsedRaw !== 'object' || parsedRaw === null) {
+    return msg as ServerMessage;
+  }
+  const rawData = (parsedRaw as Record<string, unknown>).data;
+  if (typeof rawData !== 'object' || rawData === null || Array.isArray(rawData)) {
+    return msg as ServerMessage;
+  }
+
+  const recordData = rawData as Record<string, unknown>;
+  if (!Object.hasOwn(recordData, 'childSessionCount') || recordData.childSessionCount === undefined) {
+    return msg as ServerMessage;
+  }
+  const count = recordData.childSessionCount;
+  if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
+    throw new TypeError('invalid childSessionCount on session_detail frame');
+  }
+  return { ...(msg as ServerMessage), data: { ...(msg.data as Record<string, unknown>), childSessionCount: count } };
+}
 
 /** Derive WebSocket URL from the current page origin so any --port value works. */
 function defaultWsUrl(): string {
@@ -31,7 +90,6 @@ const BACKOFF_MULTIPLIER = 2;
 // ---------------------------------------------------------------------------
 
 type ChannelListener = () => void;
-type ChannelError = { message: string; code?: 'selection_visibility' };
 
 /**
  * ChannelStore holds per-channel data outside React state. Components
@@ -39,43 +97,52 @@ type ChannelError = { message: string; code?: 'selection_visibility' };
  * update does NOT re-render a component that only cares about `dashboard`.
  *
  * Keyed by subscriptionKey() strings (e.g. "dashboard", "session_detail:abc123").
+ * A retained fault is keyed by operation plus that same request key, so a
+ * success for one operation or one session never clears another.
  */
 class ChannelStore {
   private data = new Map<string, unknown>();
-  private errors = new Map<string, ChannelError>();
+  private readonly faults = new FaultStore();
   private listeners = new Map<string, Set<ChannelListener>>();
 
   get(key: string): unknown {
     return this.data.get(key);
   }
 
-  getError(key: string): ChannelError | null {
-    return this.errors.get(key) ?? null;
+  getFault(operation: FaultOperation, key: string): WebFault | null {
+    return this.faults.get(operation, key);
   }
 
-  set(key: string, value: unknown): void {
+  set(operation: FaultOperation, key: string, value: unknown): void {
     const prev = JSON.stringify(this.data.get(key));
     const next = JSON.stringify(value);
-    const hadError = this.errors.delete(key);
-    if (prev === next && !hadError) return; // no-op if unchanged
+    const hadFault = this.faults.clear(operation, key);
+    if (prev === next && !hadFault) return; // no-op if unchanged
     this.data.set(key, value);
     // Notify only listeners for this specific channel.
+    this.notify(key);
+  }
+
+  /** Clear one operation's fault and publish the change to that channel only. */
+  clearFault(operation: FaultOperation, key: string): void {
+    if (this.faults.clear(operation, key)) this.notify(key);
+  }
+
+  /**
+   * Store one operation-scoped failure and publish it to that channel only. The
+   * channel's last snapshot is RETAINED: a failed refresh is a note above the
+   * rows the reader already has, not a reason to blank them.
+   */
+  fail(operation: FaultOperation, key: string, fault: WebFault): void {
+    if (!this.faults.set(operation, key, fault)) return;
+    this.notify(key);
+  }
+
+  private notify(key: string): void {
     const subs = this.listeners.get(key);
     if (subs) {
       for (const fn of subs) fn();
     }
-  }
-
-  /** Clear stale data and publish one topic-scoped failure notification. */
-  fail(key: string, error: ChannelError): void {
-    const previous = this.errors.get(key);
-    const changed = this.data.delete(key)
-      || previous?.message !== error.message
-      || previous?.code !== error.code;
-    this.errors.set(key, error);
-    if (!changed) return;
-    const subs = this.listeners.get(key);
-    if (subs) for (const fn of subs) fn();
   }
 
   subscribe(key: string, listener: ChannelListener): () => void {
@@ -98,7 +165,13 @@ class ChannelStore {
 
 interface WebSocketContextValue {
   connected: boolean;
-  error: string | null;
+  /**
+   * The peasant binary version the server reported in its `connected` frame,
+   * or null before the first frame. It is display data only.
+   */
+  serverVersion: string | null;
+  /** The socket's fault: a frame failure, a socket error, or a non-topic refusal. */
+  connectionFault: WebFault | null;
   store: ChannelStore;
   /** Subscribe to WS channels on the server. */
   wsSubscribe: (channels: SubscriptionMessage[]) => void;
@@ -114,6 +187,35 @@ interface WebSocketContextValue {
   /** Send an arbitrary client message. */
   sendMessage: (msg: ClientMessage) => void;
   /**
+   * Listen for the live setup events. They are discrete events, not a snapshot
+   * of a channel: the channel store keeps only the last value and drops a
+   * repeat, which would lose a scan tick or a second tab's answer. Returns the
+   * function that stops listening.
+   */
+  onKickstartEvent: (listener: (event: KickstartEvent) => void) => () => void;
+  /**
+   * Put one raw-preview request on this tab's socket. The request is checked
+   * against the contract first; a request the contract refuses, or a socket
+   * that is not open, sends nothing and answers false. The caller holds no
+   * other channel to the server for the preview, so false means the request
+   * did not leave this tab.
+   */
+  sendKickstartPreview: (request: LocalKickstartPreviewRequest) => boolean;
+  /**
+   * Listen for raw-preview frames. The server sends them to this connection
+   * only, so they never pass through the channel store: each frame is handed
+   * to every listener once, unparsed, and the listener applies it with the
+   * contract's merge. Returns the function that stops listening.
+   */
+  onKickstartPreview: (listener: (data: unknown) => void) => () => void;
+  /**
+   * Say that the `open` sent with this request id is no longer wanted. If the
+   * server still opens it, the provider closes that capture as soon as the
+   * `opened` frame names it, so a row the reader left before its preview
+   * arrived does not keep a capture open on the server.
+   */
+  abandonKickstartPreview: (requestId: string, sessionId: string) => void;
+  /**
    * Connect again now instead of waiting out the reconnect backoff. A no-op
    * while a socket is open or still connecting.
    */
@@ -128,7 +230,8 @@ const WebSocketContext = createContext<WebSocketContextValue | null>(null);
 
 export function WebSocketProvider({ children }: { children: ReactNode }) {
   const [connected, setConnected] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [serverVersion, setServerVersion] = useState<string | null>(null);
+  const [connectionFault, setConnectionFault] = useState<WebFault | null>(null);
 
   // Stable refs — never trigger React re-renders.
   const storeRef = useRef(new ChannelStore());
@@ -138,6 +241,11 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
   const mountedRef = useRef(true);
   // Keyed by subscriptionKey(); stores the full subscription + ref-count for reconnect.
   const subsRef = useRef<Map<string, { sub: SubscriptionMessage; count: number }>>(new Map());
+  const kickstartListenersRef = useRef(new Set<(event: KickstartEvent) => void>());
+  const previewListenersRef = useRef(new Set<(data: unknown) => void>());
+  // Request ids of `open`s the page left before the server answered, keyed to
+  // the setup session they named. Bounded: one capture lives per connection.
+  const abandonedPreviewsRef = useRef(new Map<string, string>());
 
   const sendRaw = useCallback((msg: ClientMessage) => {
     const ws = wsRef.current;
@@ -172,7 +280,8 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     ws.onopen = () => {
       if (!mountedRef.current) return;
       setConnected(true);
-      setError(null);
+      // A reconnect is the connection fault's only healthy transition.
+      setConnectionFault(null);
       backoffRef.current = INITIAL_BACKOFF_MS;
 
       const activeSubs = Array.from(subsRef.current.values())
@@ -186,24 +295,50 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     ws.onmessage = (event: MessageEvent) => {
       if (!mountedRef.current) return;
 
-      let msg: ServerMessage;
-      try {
-        if (typeof event.data !== 'string') throw new TypeError('Expected a text WebSocket frame');
-        // Schema scans the original text before decoding can collapse duplicate
-        // keys, then validates detail data only for session_detail messages.
-        msg = parseServerMessageRaw(event.data);
-      } catch {
-        // Do not echo untrusted transcript bytes or schema exception values.
-        setError('A server message failed contract validation in WebSocketProvider while receiving an update and was not applied. Retry the connection; if this continues, update the Peasant app and reload this page.');
+      const raw: unknown = event.data;
+      if (typeof raw !== 'string') {
+        setConnectionFault(
+          WebFault.frameInvalid(FaultOperation.Socket, 'the socket delivered a non-text frame'),
+        );
         return;
       }
 
+      let msg: ServerMessage;
+      try {
+        // Schema scans the original text before decoding can collapse duplicate
+        // keys, then validates detail data only for session_detail messages.
+        msg = parseServerMessagePreservingReadDetail(raw);
+      } catch (error) {
+        // Classify without echoing untrusted transcript bytes or exception
+        // values: measure the frame, peek its operation, and carry a bounded
+        // schema path at most.
+        const operation = faultOperationForMessageType(peekMessageType(raw) ?? '');
+        const bytes = frameByteLength(raw);
+        setConnectionFault(
+          bytes > MAX_FRAME_BYTES
+            ? WebFault.payloadTooLarge(operation, bytes, MAX_FRAME_BYTES)
+            : WebFault.frameInvalid(operation, schemaPathDetail(error)),
+        );
+        return;
+      }
+
+      const acknowledge = (operation: FaultOperation, key: string) => {
+        // A success clears only its own operation's data fault, and clears the
+        // connection fault only when that fault named the same operation. An
+        // unrelated success never clears a retained failure.
+        storeRef.current.clearFault(operation, key);
+        setConnectionFault((current) => (current && current.operation === operation ? null : current));
+      };
+
       switch (msg.type) {
-        case 'connected':
-          setError(null);
+        case MessageType.Connected:
+          if (msg.version) setServerVersion(msg.version);
+          // The socket is alive, but a valid message is not a recovery signal
+          // for a retained data fault; only a reconnect clears a connection
+          // fault, and only the same operation's success clears a data fault.
           break;
 
-        case 'error':
+        case MessageType.Error:
           if (msg.topic) {
             const key = msg.topic === ChannelTopic.SessionDetail && msg.id
               ? `${msg.topic}:${msg.id}`
@@ -212,47 +347,111 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
                 : msg.topic === ChannelTopic.ProjectFamiliarity && msg.id
                   ? `${msg.topic}:${msg.id}`
                   : msg.topic;
-            storeRef.current.fail(key, {
-              message: msg.message ?? 'This data could not be loaded because the server returned an error without details. Retry, then inspect the Peasant server logs if the failure continues.',
-        code: (msg.data as { code?: string } | undefined)?.code === 'selection_visibility'
-        ? 'selection_visibility'
-        : undefined,
-            });
+            const operation = faultOperationForTopic(msg.topic);
+            const detail = typeof msg.message === 'string' && msg.message.trim().length > 0
+              ? msg.message
+              : 'the server returned no error detail';
+            const code = (msg.data as { code?: string } | undefined)?.code === DiscoveryErrorCode.SelectionVisibility
+              ? DiscoveryErrorCode.SelectionVisibility
+              : undefined;
+            storeRef.current.fail(operation, key, WebFault.topicError(operation, msg.topic, detail, code));
           } else {
-            setError(msg.message ?? 'Unknown server error');
+            // A refusal with no topic is not one channel's data failure.
+            const detail = typeof msg.message === 'string' && msg.message.trim().length > 0
+              ? msg.message
+              : 'the server returned no error detail';
+            setConnectionFault(WebFault.connection(FaultCause.TopicError, detail));
           }
           break;
 
-        case 'dashboard':
-        case 'sessions':
-        case 'trends':
-        case 'quality':
+        case MessageType.Kickstart: {
+          // A setup event is delivered to every listener once, in order. One the
+          // contract refuses is a bad frame, not a reason to stop listening.
+          let event: KickstartEvent;
+          try {
+            event = parseKickstartEvent(msg.data);
+          } catch (error) {
+            setConnectionFault(
+              WebFault.frameInvalid(
+                FaultOperation.Socket,
+                error instanceof Error ? error.message : 'a setup update did not match the contract',
+              ),
+            );
+            break;
+          }
+          for (const listener of Array.from(kickstartListenersRef.current)) listener(event);
+          break;
+        }
+
+        case MessageType.KickstartPreview: {
+          // Raw transcript text for one previewed row, sent to this connection
+          // only. It is never written to the channel store: listeners hold it
+          // in memory and drop it with the pane.
+          const data = msg.data as { kind?: unknown; requestId?: unknown; captureId?: unknown; sessionId?: unknown } | undefined;
+          const requestId = typeof data?.requestId === 'string' ? data.requestId : null;
+          if (requestId !== null && abandonedPreviewsRef.current.has(requestId)) {
+            const sessionId = abandonedPreviewsRef.current.get(requestId)!;
+            abandonedPreviewsRef.current.delete(requestId);
+            if (data?.kind === LocalKickstartPreviewEventKind.Opened && typeof data.captureId === 'string') {
+              try {
+                const close = parseLocalKickstartPreviewRequest({ op: LocalKickstartPreviewOp.Close, requestId, sessionId, captureId: data.captureId });
+                const message: SchemaClientMessage = { type: MessageType.KickstartPreview, preview: close };
+                if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+              } catch {
+                // An opened frame whose capture id the contract refuses names
+                // no capture to close; the server's idle limit frees it.
+              }
+            }
+            break;
+          }
+          for (const listener of Array.from(previewListenersRef.current)) listener(msg.data);
+          break;
+        }
+
+        case MessageType.Dashboard:
+        case MessageType.Sessions:
+        case MessageType.Trends:
+        case MessageType.Quality: {
           // Write to the ref-based store — only listeners for THIS channel
           // are notified. No React state change at the provider level.
-          setError(null);
-          storeRef.current.set(msg.type, msg.data);
+          const operation = faultOperationForMessageType(msg.type);
+          acknowledge(operation, msg.type);
+          storeRef.current.set(operation, msg.type, msg.data);
           break;
+        }
 
-        case 'session_detail': {
+        case MessageType.SessionDetail: {
           // Write to both bare key and ID-qualified key so both the
           // legacy ChannelName[] API and typed subscribe.sessionDetail(id) work.
-          setError(null);
-          storeRef.current.set(msg.type, msg.data);
+          acknowledge(FaultOperation.SessionDetailRead, msg.type);
+          storeRef.current.set(FaultOperation.SessionDetailRead, msg.type, msg.data);
           const payload = msg.data as { id?: string } | undefined;
           if (payload?.id) {
-            storeRef.current.set(`session_detail:${payload.id}`, msg.data);
+            const key = `session_detail:${payload.id}`;
+            acknowledge(FaultOperation.SessionDetailRead, key);
+            storeRef.current.set(FaultOperation.SessionDetailRead, key, msg.data);
           }
           break;
         }
 
-        case 'annotations': {
+        case MessageType.Annotations: {
           // Key must match subscriptionKey() format: "annotations:{axis}:{id}"
-          setError(null);
           const ann = msg.data as { axis?: string; id?: string } | undefined;
           const annKey = ann?.axis && ann?.id
             ? `${msg.type}:${ann.axis}:${ann.id}`
             : msg.type;
-          storeRef.current.set(annKey, msg.data);
+          acknowledge(FaultOperation.AnnotationsRead, annKey);
+          storeRef.current.set(FaultOperation.AnnotationsRead, annKey, msg.data);
+          break;
+        }
+
+        case MessageType.ProjectFamiliarity: {
+          // Key must match subscriptionKey() format: "project_familiarity:{id}".
+          // The payload's project identity is `projectHash`, not an `id` member.
+          const payload = msg.data as { projectHash?: string } | undefined;
+          const key = payload?.projectHash ? `${msg.type}:${payload.projectHash}` : msg.type;
+          acknowledge(FaultOperation.ProjectFamiliarity, key);
+          storeRef.current.set(FaultOperation.ProjectFamiliarity, key, msg.data);
           break;
         }
 
@@ -263,14 +462,28 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 
     ws.onerror = () => {
       if (!mountedRef.current) return;
-      // User-facing copy stays jargon-free; the connected flag drives the UI.
-      setError('Lost the connection to the Peasant app on this computer.');
+      // An error on an OPEN socket is not a failed connect: the socket is up and
+      // the provider's reconnect loop does not apply. Derive the cause from the
+      // socket state so the banner copy stays accurate.
+      const connecting = ws.readyState === WebSocket.CONNECTING;
+      setConnectionFault(
+        WebFault.connection(
+          connecting ? FaultCause.ConnectFailed : FaultCause.SocketClosed,
+          connecting ? 'the socket could not connect' : 'the socket reported an error',
+        ),
+      );
     };
 
     ws.onclose = () => {
       if (!mountedRef.current) return;
       setConnected(false);
+      setConnectionFault(
+        WebFault.connection(FaultCause.SocketClosed, 'the socket closed'),
+      );
       wsRef.current = null;
+      // A capture lives and dies with its connection, so nothing abandoned on
+      // this one can still be answered.
+      abandonedPreviewsRef.current.clear();
 
       const delay = backoffRef.current;
       backoffRef.current = Math.min(delay * BACKOFF_MULTIPLIER, MAX_BACKOFF_MS);
@@ -351,21 +564,65 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     }
   }, [sendRaw]);
 
-  // Context value changes ONLY when connected/error change (infrequent).
-  // Channel data lives in the ChannelStore ref and is accessed via
-  // useSyncExternalStore — it never triggers context re-renders.
+  const onKickstartEvent = useCallback((listener: (event: KickstartEvent) => void) => {
+    kickstartListenersRef.current.add(listener);
+    return () => {
+      kickstartListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const sendKickstartPreview = useCallback((request: LocalKickstartPreviewRequest): boolean => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    let checked: LocalKickstartPreviewRequest;
+    try {
+      checked = parseLocalKickstartPreviewRequest(request);
+    } catch {
+      return false;
+    }
+    const message: SchemaClientMessage = { type: MessageType.KickstartPreview, preview: checked };
+    ws.send(JSON.stringify(message));
+    return true;
+  }, []);
+
+  const onKickstartPreview = useCallback((listener: (data: unknown) => void) => {
+    previewListenersRef.current.add(listener);
+    return () => {
+      previewListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const abandonKickstartPreview = useCallback((requestId: string, sessionId: string) => {
+    // Only the open this tab has outstanding can be abandoned; the map never
+    // holds more than a handful, and a reconnect clears it.
+    if (abandonedPreviewsRef.current.size >= 8) {
+      const oldest = abandonedPreviewsRef.current.keys().next().value;
+      if (oldest !== undefined) abandonedPreviewsRef.current.delete(oldest);
+    }
+    abandonedPreviewsRef.current.set(requestId, sessionId);
+  }, []);
+
+  // Context value changes ONLY when connected or the connection fault changes
+  // (infrequent). Channel data and channel faults live in the ChannelStore ref
+  // and are accessed via useSyncExternalStore — they never trigger context
+  // re-renders.
   const value: WebSocketContextValue = useMemo(
     () => ({
       connected,
-      error,
+      serverVersion,
+      connectionFault,
       store: storeRef.current,
       wsSubscribe,
       wsUnsubscribe,
       wsRefresh,
       sendMessage: sendRaw,
+      onKickstartEvent,
+      sendKickstartPreview,
+      onKickstartPreview,
+      abandonKickstartPreview,
       reconnect,
     }),
-    [connected, error, wsSubscribe, wsUnsubscribe, wsRefresh, sendRaw, reconnect],
+    [connected, serverVersion, connectionFault, wsSubscribe, wsUnsubscribe, wsRefresh, sendRaw, onKickstartEvent, sendKickstartPreview, onKickstartPreview, abandonKickstartPreview, reconnect],
   );
 
   return (
@@ -428,8 +685,10 @@ function toSubsArray(
  * on unmount. Channel data is delivered via useSyncExternalStore so that a
  * `sessions` update does NOT re-render a component subscribed to `dashboard`.
  *
- * Returns the latest data for the FIRST subscription in the array (primary).
- * Connection state (connected, error) is also returned.
+ * Returns the latest data for the FIRST subscription in the array (primary),
+ * this channel's own topic error (`channelFault`), and the provider-wide
+ * socket failure (`connectionFault`). The two faults are separate members: a
+ * socket failure is never reported as this channel's data failure.
  *
  * Accepts both the new SubscriptionMessage API and the legacy ChannelName[] + sessionId? API.
  */
@@ -441,6 +700,7 @@ export function useChannel<T = unknown>(
   const subsArray = toSubsArray(subs, sessionId);
   const channelsKey = JSON.stringify(subsArray) + (sessionId ?? '');
   const primaryKey = subscriptionKey(subsArray[0]);
+  const primaryOperation = faultOperationForTopic(subsArray[0].topic);
 
   // Server-side subscribe/unsubscribe.
   useEffect(() => {
@@ -450,7 +710,7 @@ export function useChannel<T = unknown>(
   }, [channelsKey]);
 
   // Subscribe to the primary subscription's data via useSyncExternalStore.
-  // Only re-renders when THIS channel's data changes.
+  // Only re-renders when THIS channel's data or fault changes.
   const channelSubscribe = useCallback(
     (onStoreChange: () => void) => ctx.store.subscribe(primaryKey, onStoreChange),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -462,12 +722,12 @@ export function useChannel<T = unknown>(
     [primaryKey],
   );
   const data = useSyncExternalStore(channelSubscribe, getSnapshot, getSnapshot);
-  const getErrorSnapshot = useCallback(
-    () => ctx.store.getError(primaryKey),
+  const getFaultSnapshot = useCallback(
+    () => ctx.store.getFault(primaryOperation, primaryKey),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [primaryKey],
+    [primaryKey, primaryOperation],
   );
-  const channelError = useSyncExternalStore(channelSubscribe, getErrorSnapshot, getErrorSnapshot);
+  const channelFault = useSyncExternalStore(channelSubscribe, getFaultSnapshot, getFaultSnapshot);
   const refresh = useCallback(
     () => ctx.wsRefresh(subsArray),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -478,8 +738,11 @@ export function useChannel<T = unknown>(
     /** Latest data for the primary channel, or undefined if none received yet. */
     data,
     connected: ctx.connected,
-    error: channelError?.message ?? ctx.error,
-    errorCode: channelError?.code,
+    /** This channel's own topic error, or null. A channel never reads another's. */
+    channelFault,
+    /** The socket's fault, shared by every consumer and rendered once app-wide. */
+    connectionFault: ctx.connectionFault,
+    errorCode: codeFromFault(channelFault),
     /** Read this channel again from the server, keeping the current data until the new snapshot lands. */
     refresh,
   };
@@ -487,9 +750,60 @@ export function useChannel<T = unknown>(
 
 /**
  * Access connection state without subscribing to any channel data, plus the
- * reconnect-now control the local offline notice's `try again` uses.
+ * reconnect-now control the local offline notice's `try again` uses. The
+ * connection fault is the one provider-wide failure signal the global banner
+ * renders.
  */
 export function useConnectionState() {
   const ctx = useWsContext();
-  return { connected: ctx.connected, reconnect: ctx.reconnect };
+  return {
+    connected: ctx.connected,
+    serverVersion: ctx.serverVersion,
+    connectionFault: ctx.connectionFault,
+    reconnect: ctx.reconnect,
+  };
+}
+
+/**
+ * Subscribe to the live setup topic and hand every event to `listener`.
+ *
+ * The topic carries no session id: each event names its own, so the caller
+ * filters. The subscription is shared with every other page that listens, and
+ * the server sends the current snapshot of each open session when it starts.
+ * `connected` is returned so a caller can re-read its snapshot after the
+ * socket comes back.
+ */
+export function useKickstartTopic(listener: (event: KickstartEvent) => void): { connected: boolean } {
+  const ctx = useWsContext();
+  const latest = useRef(listener);
+  useEffect(() => {
+    latest.current = listener;
+  });
+  const { wsSubscribe, wsUnsubscribe, onKickstartEvent } = ctx;
+  useEffect(() => {
+    const subscription = [mkSub.kickstart()];
+    wsSubscribe(subscription);
+    const stop = onKickstartEvent((event) => latest.current(event));
+    return () => {
+      stop();
+      wsUnsubscribe(subscription);
+    };
+  }, [wsSubscribe, wsUnsubscribe, onKickstartEvent]);
+  return { connected: ctx.connected };
+}
+
+/**
+ * The raw-preview transport of this tab's socket: send a request, listen for
+ * the frames the server sends this connection, and abandon an open the page
+ * no longer wants. `connected` tells a pane that its capture died with the
+ * socket. Nothing here subscribes to a channel or touches the channel store.
+ */
+export function useKickstartPreviewTransport() {
+  const ctx = useWsContext();
+  return {
+    connected: ctx.connected,
+    send: ctx.sendKickstartPreview,
+    listen: ctx.onKickstartPreview,
+    abandon: ctx.abandonKickstartPreview,
+  };
 }

@@ -221,9 +221,10 @@ func (idx *CodexIndexer) buildCodexGeneration(ctx context.Context, in Generation
 		return GenerationCandidate{}, err
 	}
 	return GenerationCandidate{
-		Result:      candidate.V2,
-		Blobs:       candidate.Content,
-		Diagnostics: candidate.Diagnostics,
+		Result:           candidate.V2,
+		Blobs:            candidate.Content,
+		Diagnostics:      candidate.Diagnostics,
+		IncompleteSettle: candidate.IncompleteSettle,
 	}, nil
 }
 
@@ -270,8 +271,9 @@ type CodexCandidate struct {
 	// Content holds the full bytes for every content record the generation
 	// names, including retained inherited evidence, so an activation can stage
 	// a self-contained candidate without reopening the native source.
-	Content     map[schema.SourceEntryRef][]byte
-	Diagnostics []DiagnosticEntry
+	Content          map[schema.SourceEntryRef][]byte
+	Diagnostics      []DiagnosticEntry
+	IncompleteSettle IncompleteSettlePolicy
 }
 
 // CodexCandidateInput is the typed seam for Codex candidate emission: the
@@ -375,8 +377,9 @@ func BuildCodexCandidate(input CodexCandidateInput) (CodexCandidate, error) {
 			Completeness:     input.History.Completeness,
 			GenerationID:     input.GenerationID,
 		},
-		Content:     content,
-		Diagnostics: input.History.Diagnostics,
+		Content:          content,
+		Diagnostics:      input.History.Diagnostics,
+		IncompleteSettle: input.History.IncompleteSettle,
 	}, nil
 }
 
@@ -394,6 +397,9 @@ func (idx *CodexIndexer) BuildCodexCandidateForSession(ctx context.Context, sess
 	var options []CodexFileSourceOption
 	if idx.pointerStore != nil {
 		options = append(options, WithCodexNativePointerStore(idx.pointerStore))
+	}
+	if session.OriginalRoot != "" {
+		options = append(options, WithCodexSessionsRoot(session.OriginalRoot.String()))
 	}
 	history, err := CaptureCodexHistoryWithRetry(ctx, NewCodexFileSource(idx.fs, options...), session, nil)
 	if err != nil {

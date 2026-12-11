@@ -27,17 +27,18 @@ import (
 // generation's counts cannot pass by coincidence. Only the count fields are
 // replaced: a complete generation must keep its input-submission count.
 var (
-	authorityStats     = countsFor(11, 22, 33, 66000)
-	latestAttemptStats = countsFor(44, 55, 66, 132000)
+	authorityStats     = countsFor(11, 9, 22, 33, 66000)
+	latestAttemptStats = countsFor(44, 41, 55, 66, 132000)
 )
 
 // countsFor builds a producer-stat document with the supplied counts.
-func countsFor(turnCount, toolCallCount, tokensOut int, durationMs int64) schema.SessionStats {
+func countsFor(turnCount int, conversationTurnCount int64, toolCallCount, tokensOut int, durationMs int64) schema.SessionStats {
 	return schema.SessionStats{
-		TurnCount:     turnCount,
-		ToolCallCount: toolCallCount,
-		TokensOut:     tokensOut,
-		DurationMs:    durationMs,
+		TurnCount:             turnCount,
+		ConversationTurnCount: &conversationTurnCount,
+		ToolCallCount:         toolCallCount,
+		TokensOut:             tokensOut,
+		DurationMs:            durationMs,
 	}
 }
 
@@ -45,6 +46,7 @@ func countsFor(turnCount, toolCallCount, tokensOut int, durationMs int64) schema
 // keeping the fields a complete generation must carry.
 func applyCounts(base, counts schema.SessionStats) schema.SessionStats {
 	base.TurnCount = counts.TurnCount
+	base.ConversationTurnCount = counts.ConversationTurnCount
 	base.ToolCallCount = counts.ToolCallCount
 	base.TokensOut = counts.TokensOut
 	base.DurationMs = counts.DurationMs
@@ -137,6 +139,9 @@ func TestLatestAttemptRefusesFullReadsUniformly(t *testing.T) {
 	snapshot, err := s.ReadSessionContentSelected(ctx, string(sid), ingest.SessionReadSelection{LastGood: true})
 	if err != nil {
 		t.Fatalf("ReadSessionContentSelected(LastGood): %v", err)
+	}
+	if int64(snapshot.Detail.ConversationTurnCount) != *authorityStats.ConversationTurnCount {
+		t.Fatalf("last-good conversation turn count = %d, want the authority's %d", snapshot.Detail.ConversationTurnCount, *authorityStats.ConversationTurnCount)
 	}
 	if snapshot.Detail.TurnCount != authorityStats.TurnCount || snapshot.Detail.ToolCalls != authorityStats.ToolCallCount {
 		t.Fatalf("last-good counts = %d/%d, want the authority's %d/%d", snapshot.Detail.TurnCount, snapshot.Detail.ToolCalls, authorityStats.TurnCount, authorityStats.ToolCallCount)
@@ -292,6 +297,9 @@ func TestLatestAttemptAvailableReadBindsLatestAttempt(t *testing.T) {
 	if first := snapshot.Entries[0]; first.ContentPreview == nil || !strings.Contains(*first.ContentPreview, "preview text") {
 		t.Fatalf("available entry 0 = %+v, want the latest attempt's own content", first.ContentPreview)
 	}
+	if int64(snapshot.Detail.ConversationTurnCount) != *latestAttemptStats.ConversationTurnCount {
+		t.Fatalf("available conversation turn count = %d, want the latest attempt's %d", snapshot.Detail.ConversationTurnCount, *latestAttemptStats.ConversationTurnCount)
+	}
 	if snapshot.Detail.TurnCount != latestAttemptStats.TurnCount || snapshot.Detail.ToolCalls != latestAttemptStats.ToolCallCount || snapshot.Detail.OutputTokens != latestAttemptStats.TokensOut {
 		t.Fatalf("available counts = %d/%d/%d, want the latest attempt's %d/%d/%d",
 			snapshot.Detail.TurnCount, snapshot.Detail.ToolCalls, snapshot.Detail.OutputTokens,
@@ -302,6 +310,29 @@ func TestLatestAttemptAvailableReadBindsLatestAttempt(t *testing.T) {
 	// detail row rather than reporting the raw value.
 	if want := float64(latestAttemptStats.DurationMs) / 60000.0; snapshot.Detail.DurationMinutes != want {
 		t.Fatalf("available duration minutes = %v, want %v", snapshot.Detail.DurationMinutes, want)
+	}
+}
+
+// TestLatestAttemptAvailableReadFallsBackForStatsWithoutConversationCount
+// proves a latest attempt whose producer stats document was recorded before
+// the conversation turn count existed reports the session's stored
+// conversation count, never 0, while its other counts stay the attempt's own.
+func TestLatestAttemptAvailableReadFallsBackForStatsWithoutConversationCount(t *testing.T) {
+	s, _ := openGenerationStore(t)
+	sid := schema.SessionID("44445555-6666-4777-8888-99990000aaaa")
+	seedLatestAttemptCoexistence(t, s, sid)
+	execGenerationSQL(t, s, `UPDATE sessions SET latest_attempt_stats_json = json_remove(latest_attempt_stats_json, '$.conversationTurnCount') WHERE session_id = '`+string(sid)+`';`)
+
+	snapshot, err := s.ReadSessionAvailable(context.Background(), ingest.SessionID(sid))
+	if err != nil {
+		t.Fatalf("ReadSessionAvailable: %v", err)
+	}
+	if int64(snapshot.Detail.ConversationTurnCount) != *authorityStats.ConversationTurnCount {
+		t.Fatalf("available conversation turn count = %d, want the session's stored %d: the attempt's stats document has no conversationTurnCount", snapshot.Detail.ConversationTurnCount, *authorityStats.ConversationTurnCount)
+	}
+	if snapshot.Detail.TurnCount != latestAttemptStats.TurnCount || snapshot.Detail.ToolCalls != latestAttemptStats.ToolCallCount {
+		t.Fatalf("available counts = %d/%d, want the latest attempt's %d/%d",
+			snapshot.Detail.TurnCount, snapshot.Detail.ToolCalls, latestAttemptStats.TurnCount, latestAttemptStats.ToolCallCount)
 	}
 }
 
@@ -330,6 +361,40 @@ func TestLatestAttemptPreviewSnapshotReportsLatestAttemptStats(t *testing.T) {
 	}
 	if snapshot.Session.TurnCount != latestAttemptStats.TurnCount {
 		t.Fatalf("preview session turns = %d, want the latest attempt's %d", snapshot.Session.TurnCount, latestAttemptStats.TurnCount)
+	}
+}
+
+// TestLatestAttemptPreviewSnapshotFallsBackForStatsWithoutConversationCount
+// proves the preview snapshot of a latest attempt whose producer stats
+// document was recorded before the conversation turn count existed reports the
+// session's stored conversation count, the same answer the available read
+// gives, while its other counts stay the attempt's own.
+func TestLatestAttemptPreviewSnapshotFallsBackForStatsWithoutConversationCount(t *testing.T) {
+	s, _ := openGenerationStore(t)
+	sid := schema.SessionID("44445555-6666-4777-8888-99990000bbbb")
+	seedLatestAttemptCoexistence(t, s, sid)
+	execGenerationSQL(t, s, `UPDATE sessions SET latest_attempt_stats_json = json_remove(latest_attempt_stats_json, '$.conversationTurnCount') WHERE session_id = '`+string(sid)+`';`)
+
+	var snapshot indexformat.ReadSnapshot
+	if err := s.WithSessionPreviewSnapshot(context.Background(), sid, func(s indexformat.ReadSnapshot) error {
+		snapshot = s
+		return nil
+	}); err != nil {
+		t.Fatalf("WithSessionPreviewSnapshot: %v", err)
+	}
+	if snapshot.GenerationID != "gen_preview_b" {
+		t.Fatalf("preview snapshot generation = %q, want the latest attempt", snapshot.GenerationID)
+	}
+	want := *authorityStats.ConversationTurnCount
+	if got := snapshot.Metadata.Stats.ConversationTurnCount; got == nil || *got != want {
+		t.Fatalf("preview stats conversation turn count = %v, want the session's stored %d: the attempt's stats document has no conversationTurnCount", got, want)
+	}
+	if got := snapshot.Session.ConversationTurnCount; got == nil || *got != want {
+		t.Fatalf("preview session conversation turn count = %v, want the session's stored %d: the attempt's stats document has no conversationTurnCount", got, want)
+	}
+	if snapshot.Session.TurnCount != latestAttemptStats.TurnCount || snapshot.Session.ToolCallCount != latestAttemptStats.ToolCallCount {
+		t.Fatalf("preview session counts = %d/%d, want the latest attempt's %d/%d",
+			snapshot.Session.TurnCount, snapshot.Session.ToolCallCount, latestAttemptStats.TurnCount, latestAttemptStats.ToolCallCount)
 	}
 }
 
@@ -446,6 +511,11 @@ func TestLatestAttemptSettleGatesSelection(t *testing.T) {
 	s, _ := openGenerationStore(t)
 	sid := schema.SessionID("88889999-0000-4111-8222-333344445555")
 	seedLatestAttemptCoexistence(t, s, sid)
+	// A row retained by the previously shipped build: the stamp was not
+	// advanced, so the adapter arm matches and only the settle clause can
+	// hide it. Without this the settled legs pass from the adapter
+	// comparison alone.
+	execGenerationSQL(t, s, `UPDATE sessions SET adapter_version = 1 WHERE session_id = '`+string(sid)+`';`)
 	ctx := context.Background()
 	settled := map[ingest.Harness]ingest.HarvesterVersions{
 		ingest.Harness("claude-code"): {IndexerVersion: 18, AdapterVersion: 2},
@@ -467,29 +537,29 @@ func TestLatestAttemptSettleGatesSelection(t *testing.T) {
 		}
 	}
 
-	ids, err := s.ListStaleIndexSessions(ctx, settled)
+	ids, err := s.ListStaleIndexSessions(ctx, settled, ingest.AllStoredSessions())
 	if err != nil {
 		t.Fatalf("ListStaleIndexSessions: %v", err)
 	}
 	assertSelected("stale index (settled)", ids, false)
-	ids, err = s.ListStaleIndexSessions(ctx, bumped)
+	ids, err = s.ListStaleIndexSessions(ctx, bumped, ingest.AllStoredSessions())
 	if err != nil {
 		t.Fatalf("ListStaleIndexSessions bumped: %v", err)
 	}
 	assertSelected("stale index (adapter target bumped)", ids, true)
 
-	ids, err = s.ListStaleAdapterSessions(ctx, settled, nil)
+	ids, err = s.ListStaleAdapterSessions(ctx, settled, nil, ingest.AllStoredSessions())
 	if err != nil {
 		t.Fatalf("ListStaleAdapterSessions: %v", err)
 	}
 	assertSelected("stale adapter (settled)", ids, false)
-	ids, err = s.ListStaleAdapterSessions(ctx, bumped, nil)
+	ids, err = s.ListStaleAdapterSessions(ctx, bumped, nil, ingest.AllStoredSessions())
 	if err != nil {
 		t.Fatalf("ListStaleAdapterSessions bumped: %v", err)
 	}
 	assertSelected("stale adapter (adapter target bumped)", ids, true)
 
-	ids, err = s.ListSessionsNeedingRepair(ctx, settled)
+	ids, err = s.ListSessionsNeedingRepair(ctx, settled, ingest.AllStoredSessions())
 	if err != nil {
 		t.Fatalf("ListSessionsNeedingRepair: %v", err)
 	}
@@ -501,20 +571,23 @@ func TestLatestAttemptSettleGatesSelection(t *testing.T) {
 	zeroAdapter := map[ingest.Harness]ingest.HarvesterVersions{
 		ingest.Harness("claude-code"): {IndexerVersion: 18, AdapterVersion: 0},
 	}
+	// A zero producer target cannot express a settle decision, so the clause is
+	// omitted. The row is behind the attempt's revision, so only the adapter
+	// arm can list it; a wrongly bound fragment would hide it.
 	zeroIndexer := map[ingest.Harness]ingest.HarvesterVersions{
 		ingest.Harness("claude-code"): {IndexerVersion: 0, AdapterVersion: 2},
 	}
-	ids, err = s.ListStaleIndexSessions(ctx, zeroAdapter)
+	ids, err = s.ListStaleIndexSessions(ctx, zeroAdapter, ingest.AllStoredSessions())
 	if err != nil {
 		t.Fatalf("ListStaleIndexSessions with a zero adapter target: %v", err)
 	}
 	assertSelected("stale index (zero adapter target)", ids, true)
-	ids, err = s.ListStaleAdapterSessions(ctx, zeroIndexer, nil)
+	ids, err = s.ListStaleAdapterSessions(ctx, zeroIndexer, nil, ingest.AllStoredSessions())
 	if err != nil {
 		t.Fatalf("ListStaleAdapterSessions with a zero producer target: %v", err)
 	}
 	assertSelected("stale adapter (zero producer target)", ids, true)
-	ids, err = s.ListSessionsNeedingRepair(ctx, zeroAdapter)
+	ids, err = s.ListSessionsNeedingRepair(ctx, zeroAdapter, ingest.AllStoredSessions())
 	if err != nil {
 		t.Fatalf("ListSessionsNeedingRepair with a zero adapter target: %v", err)
 	}
@@ -527,11 +600,96 @@ func TestLatestAttemptSettleGatesSelection(t *testing.T) {
 UPDATE sessions SET publication_capture_revision = 7, indexed_publication_capture_revision = 0, cwd_provenance_kind = 'source_exact', session_cwd = '/tmp/gen' WHERE session_id = '`+string(sid)+`';
 INSERT INTO session_publication_metadata(capture_revision, schema_version, metadata_json, metadata_hash, content_hash, captured_at, session_id)
 VALUES (7, `+strconv.Itoa(int(ingest.CurrentSchemaVersion))+`, '{"seed":true}', '`+strings.Repeat("c", 64)+`', '`+strings.Repeat("d", 64)+`', 1700000000000, '`+string(sid)+`');`)
-	ids, err = s.ListSessionsNeedingRepair(ctx, settled)
+	ids, err = s.ListSessionsNeedingRepair(ctx, settled, ingest.AllStoredSessions())
 	if err != nil {
 		t.Fatalf("ListSessionsNeedingRepair with a pending binding: %v", err)
 	}
 	assertSelected("repair publication arm (settled)", ids, true)
+}
+
+// TestIncompleteActiveSettledSQLInvalidation proves all three invalidation arms
+// of incompleteActiveSettledSQL: while an incomplete_new active generation is
+// settled, none of the selection surfaces list it; changing the source artifact
+// hash, bumping the indexer target, or bumping the adapter target re-selects it
+// on every surface.
+func TestIncompleteActiveSettledSQLInvalidation(t *testing.T) {
+	s, _ := openGenerationStore(t)
+	ctx := context.Background()
+	sid := schema.SessionID("77778888-9999-4000-8111-222233334444")
+	parsedID := ingest.SessionID(sid)
+	seedGenerationSession(t, s, string(sid))
+
+	artifactHash := strings.Repeat("a", 64)
+	execGenerationSQL(t, s, `UPDATE sessions SET model_harness = 'claude-code', artifact_hash = '`+artifactHash+`' WHERE session_id = '`+string(sid)+`';`)
+
+	gen, blobs := buildIncompleteGeneration(t, parsedID, "gen-incomplete-inval", "prefix", "in", "out")
+	adapterVer := 6
+	gen.Generation.Metadata.AdapterVersion = &adapterVer
+	if _, err := s.ActivateGeneration(ctx, GenerationActivation{
+		Generation:       gen,
+		Blobs:            blobs,
+		IndexerVersion:   22,
+		IndexedAtMs:      1000,
+		IncompleteSettle: ingest.IncompleteSettleAllowed,
+	}); err != nil {
+		t.Fatalf("activate incomplete_new: %v", err)
+	}
+	// Reset adapter_version behind the target so the adapter arm matches and
+	// only the incompleteActiveSettledSQL clause hides the settled session.
+	execGenerationSQL(t, s, `UPDATE sessions SET adapter_version = 1 WHERE session_id = '`+string(sid)+`';`)
+
+	assertSelected := func(label string, ids []ingest.SessionID, want bool) {
+		t.Helper()
+		got := false
+		for _, id := range ids {
+			if id == parsedID {
+				got = true
+			}
+		}
+		if got != want {
+			t.Fatalf("%s selected=%v, want %v (ids=%v)", label, got, want, ids)
+		}
+	}
+
+	settled := map[ingest.Harness]ingest.HarvesterVersions{
+		ingest.HarnessClaudeCode: {IndexerVersion: 22, AdapterVersion: 6},
+	}
+	indexerBumped := map[ingest.Harness]ingest.HarvesterVersions{
+		ingest.HarnessClaudeCode: {IndexerVersion: 23, AdapterVersion: 6},
+	}
+	adapterBumped := map[ingest.Harness]ingest.HarvesterVersions{
+		ingest.HarnessClaudeCode: {IndexerVersion: 22, AdapterVersion: 7},
+	}
+
+	assertAllSurfaces := func(label string, targets map[ingest.Harness]ingest.HarvesterVersions, want bool) {
+		t.Helper()
+		ids, err := s.ListStaleIndexSessions(ctx, targets, ingest.AllStoredSessions())
+		if err != nil {
+			t.Fatalf("%s ListStaleIndexSessions: %v", label, err)
+		}
+		assertSelected(label+" ListStaleIndexSessions", ids, want)
+
+		ids, err = s.ListStaleAdapterSessions(ctx, targets, nil, ingest.AllStoredSessions())
+		if err != nil {
+			t.Fatalf("%s ListStaleAdapterSessions: %v", label, err)
+		}
+		assertSelected(label+" ListStaleAdapterSessions", ids, want)
+
+		ids, err = s.ListSessionsNeedingRepair(ctx, targets, ingest.AllStoredSessions())
+		if err != nil {
+			t.Fatalf("%s ListSessionsNeedingRepair: %v", label, err)
+		}
+		assertSelected(label+" ListSessionsNeedingRepair", ids, want)
+	}
+
+	assertAllSurfaces("settled", settled, false)
+	assertAllSurfaces("indexer_bumped", indexerBumped, true)
+	assertAllSurfaces("adapter_bumped", adapterBumped, true)
+
+	// Source artifact changed: re-selected even at the settled target versions.
+	changedHash := strings.Repeat("b", 64)
+	execGenerationSQL(t, s, `UPDATE sessions SET artifact_hash = '`+changedHash+`' WHERE session_id = '`+string(sid)+`';`)
+	assertAllSurfaces("source_artifact_changed", settled, true)
 }
 
 // TestLatestAttemptStaleAttemptStillServesItsOwnContent proves the stale-attempt

@@ -8,7 +8,9 @@ file hashes, modified Go files, and metadata renames; `connection-lifetime.patch
 complete changes to upstream files. Go import literals are mechanically rewritten to the in-module package path.
 The original go.mod, go.sum, go.work and go.work.sum bytes are retained as
 UPSTREAM.*.txt, so they do not create an excluded nested module. All other
-upstream bytes are unchanged.
+upstream bytes are unchanged, except three formatting directives in `func_test.go` and
+`sqlite_test.go` that Go 1.26's printf analyzer rejects (`%q` on integer operands,
+now `%d`); behaviour is unchanged and the changes are part of the patch.
 
 This is an ordinary package in the Peasant module; no local replace or nested
 module is used. A real Go module ZIP therefore carries this source and supports
@@ -142,3 +144,22 @@ unsafeptr; all its other analyzers run. The source audit additionally requires
 its exact original unsafe.Pointer source lines (including multiplicity) from the
 official v1.4.2 distribution and rejects any new conversions in added fork files.
 No upstream pointer operation is rewritten or new operation exempted.
+
+## Migration script hooks
+
+`sqlitemigration` gains one optional entry point, `MigrateWithScriptHooks`,
+with two callbacks in `ScriptHooks`. Each is called once per applied
+migration, inside that migration's transaction: `Before` after its `BEGIN`
+and before its script, `After` after its script and before its `COMMIT`. An
+error from either rolls the migration back; a `Before` error stops before the
+script runs. Zero hooks are identical to `Migrate`, and `Migrate` and
+`NewPool` behave as upstream. Peasant uses `After` so a data fill commits with
+the schema step that needs it and the store upgrade can report each step, and
+`Before` so the search trigger repair can set the search index's rebuild
+budget inside the same transaction as the shipped script that rebuilds it.
+(The hook replaced an earlier `MigrateWithAfterScript`, which had only the
+`After` callback.) `TestMigrateWithScriptHooks` covers the commit, the order,
+the rollback of either hook and the nil case. The change is part of
+`connection-lifetime.patch` and the manifest digests; the two
+`sqlitemigration` sections of the patch are `diff -u` of the v1.4.2 files
+against the fork.

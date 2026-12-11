@@ -29,6 +29,10 @@ import (
 	"github.com/peasant-labs/schema"
 )
 
+// SearchFilters narrows the session set before transcript ranking and pagination.
+// Store owns the predicates; the zero value preserves unfiltered search.
+type SearchFilters = store.SearchFilters
+
 // Sentinel errors. The API layer maps ErrProjectNotFound to 404; the others
 // surface as request errors on the Review endpoints.
 var (
@@ -80,16 +84,27 @@ const (
 	// Search caps. A query shorter than searchMinQueryLen (after
 	// trimming) short-circuits to an empty payload without touching the index.
 	searchDefaultLimit = 20
-	searchMaxLimit     = 50
+	searchMaxLimit     = 500
 	searchMinQueryLen  = 2
 
-	// SearchDefaultLimit and SearchMaxLimit publish the flat search route's page
-	// bounds. The grouped local search view pages ranked windows of at most
-	// SearchMaxLimit entries through SearchRankedWindow and applies
-	// SearchDefaultLimit when the request named no limit. Sharing the constants
-	// keeps the grouped page and the flat page in the same units.
+	// searchMaxOffset bounds how far into the ranked stream one page may start.
+	// Reading a page at an offset does work proportional to the rows it skips:
+	// the merged path materialises limit+offset rows from every index while both
+	// indexes exist, and the SQL path still walks the rows an FTS offset skips.
+	// A caller that needs a deeper position narrows the query instead.
+	searchMaxOffset = 5000
+
+	// SearchDefaultLimit and SearchMaxLimit publish the page bounds every search
+	// surface shares: the flat HTTP route, the grouped local view and the CLI all
+	// page in the same units. The HTTP route enforces SearchMaxLimit because the
+	// published contract documents that number, so changing it is a contract
+	// change (schema PR, tag, re-pin), not a local edit.
 	SearchDefaultLimit = searchDefaultLimit
 	SearchMaxLimit     = searchMaxLimit
+
+	// SearchMaxOffset publishes the offset bound so a caller can name it in its
+	// refusal instead of repeating the number.
+	SearchMaxOffset = searchMaxOffset
 )
 
 // Service computes the Map/Review payloads for one peasant store.
@@ -246,46 +261,71 @@ func (s *Service) ChangeDiff(ctx context.Context, projectHash schema.ProjectHash
 // clamped to searchMaxLimit. Search is global (no projectHash), so it has no
 // ErrProjectNotFound path.
 func (s *Service) Search(ctx context.Context, query string, limit int) (*schema.SearchPayload, error) {
+	return s.searchRankedWindow(ctx, query, ClampSearchLimit(limit), 0, SearchFilters{})
+}
+
+// ClampSearchLimit applies the one page-size rule every search consumer shares:
+// a non-positive limit means "use the default", and a limit above the maximum
+// is clamped rather than refused. Callers reject a non-integer before this;
+// they must not invent their own bound.
+func ClampSearchLimit(limit int) int {
 	switch {
 	case limit <= 0:
-		limit = searchDefaultLimit
+		return searchDefaultLimit
 	case limit > searchMaxLimit:
-		limit = searchMaxLimit
+		return searchMaxLimit
 	}
-	return s.searchRankedWindow(ctx, query, limit, 0)
+	return limit
 }
 
 // SearchRankedWindow reads ONE page of the same ranked global full-text search
 // Search serves, addressed by a raw offset into the ranked stream rather than a
-// position inside an already-filtered set. The grouped local search view walks
-// successive windows and counts its page limit over the entries it keeps, so a
-// grouped page and the flat page stay in the same units.
+// position inside an already-filtered set. The grouped local search view reads
+// one page sized to its requested limit, so a grouped page and the flat page
+// stay in the same units.
 //
-// window must be within (0, SearchMaxLimit]; offset must be non-negative. The
-// ordering is the same deterministic (rank, session, entry) order Search uses,
-// so successive windows neither skip nor repeat a row while the index is
-// unchanged. window is the raw ranked row cap, exactly like the flat route's
-// limit: a window shorter than requested means the ranked stream is exhausted.
+// window must be within (0, SearchMaxLimit]; offset must be within
+// 0..SearchMaxOffset. The ordering is the same deterministic
+// (rank, session, entry) order Search uses, so successive pages neither skip nor
+// repeat a row while the index is unchanged. window is the raw ranked row cap,
+// exactly like the flat route's limit: a window shorter than requested means the
+// ranked stream is exhausted.
 func (s *Service) SearchRankedWindow(ctx context.Context, query string, window, offset int) (*schema.SearchPayload, error) {
+	return s.SearchRankedWindowFiltered(ctx, query, window, offset, SearchFilters{})
+}
+
+// SearchRankedWindowFiltered reads one ranked page after narrowing the session
+// set in SQL. Identity lookups remain filter-blind. window must be in
+// 1..SearchMaxLimit and offset must be in 0..SearchMaxOffset; neither is
+// silently clamped.
+func (s *Service) SearchRankedWindowFiltered(ctx context.Context, query string, window, offset int, filters SearchFilters) (*schema.SearchPayload, error) {
+	// Name the actual guard site for both entry points: SearchRankedWindow
+	// delegates here, so a refusal identifies the function that rejected it.
 	if window <= 0 || window > searchMaxLimit {
 		return nil, fmt.Errorf(
-			"codemap: ranked search window %d is outside the supported 1..%d range in codemap.Service.SearchRankedWindow; a caller iterating the ranked stream cannot page a window the flat search contract does not allow, and no search results were read; clamp the window to the flat search bounds and retry",
+			"codemap: ranked search window %d is outside the supported 1..%d range in codemap.Service.SearchRankedWindowFiltered (also used by codemap.Service.SearchRankedWindow); a caller iterating the ranked stream cannot page a window the flat search contract does not allow, and no search results were read; clamp the window to the flat search bounds and retry",
 			window, searchMaxLimit,
 		)
 	}
 	if offset < 0 {
 		return nil, fmt.Errorf(
-			"codemap: ranked search offset %d is negative in codemap.Service.SearchRankedWindow; a ranked offset addresses a position in the search stream and cannot be negative, and no search results were read; pass the count of ranked rows already consumed and retry",
+			"codemap: ranked search offset %d is negative in codemap.Service.SearchRankedWindowFiltered (also used by codemap.Service.SearchRankedWindow); a ranked offset addresses a position in the search stream and cannot be negative, and no search results were read; pass the count of ranked rows already consumed and retry",
 			offset,
 		)
 	}
-	return s.searchRankedWindow(ctx, query, window, offset)
+	if offset > searchMaxOffset {
+		return nil, fmt.Errorf(
+			"codemap: ranked search offset %d exceeds the supported maximum %d in codemap.Service.SearchRankedWindowFiltered (also used by codemap.Service.SearchRankedWindow); reading a page at an offset does work proportional to the rows it skips, so a deeper position is unbounded work, and no search results were read; narrow the query or start from a smaller offset and page forward",
+			offset, searchMaxOffset,
+		)
+	}
+	return s.searchRankedWindow(ctx, query, window, offset, filters)
 }
 
 // searchRankedWindow is the shared implementation behind Search and
 // SearchRankedWindow: classify a raw id or hash ahead of the FTS path, then
 // sanitize, read one ranked page, and shape the payload.
-func (s *Service) searchRankedWindow(ctx context.Context, query string, limit, offset int) (*schema.SearchPayload, error) {
+func (s *Service) searchRankedWindow(ctx context.Context, query string, limit, offset int, filters SearchFilters) (*schema.SearchPayload, error) {
 	payload := schema.NewSearchPayload(query)
 
 	if len(strings.TrimSpace(query)) < searchMinQueryLen {
@@ -299,7 +339,7 @@ func (s *Service) searchRankedWindow(ctx context.Context, query string, limit, o
 		return payload, nil
 	}
 
-	rows, err := s.querySearch(ctx, match, limit, offset)
+	rows, err := s.querySearch(ctx, match, limit, offset, filters)
 	if err != nil {
 		return nil, err
 	}
@@ -317,6 +357,20 @@ func (s *Service) searchRankedWindow(ctx context.Context, query string, limit, o
 		})
 	}
 	return payload, nil
+}
+
+// SearchMatchesAny reports whether indexed transcript text matches query within
+// filters, without ranking, snippets, or payload shaping. This diagnostic probe
+// is independent of page offset and does not perform identity lookups.
+func (s *Service) SearchMatchesAny(ctx context.Context, query string, filters SearchFilters) (bool, error) {
+	if len(strings.TrimSpace(query)) < searchMinQueryLen {
+		return false, nil
+	}
+	match := sanitizeFTSQuery(query)
+	if match == "" {
+		return false, nil
+	}
+	return s.querySearchMatchesAny(ctx, match, filters)
 }
 
 // sanitizeFTSQuery turns raw user input into a safe FTS5 MATCH string: each

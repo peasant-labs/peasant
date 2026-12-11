@@ -82,8 +82,8 @@ type helperGroupListingExpected struct {
 	ReListIdentical      bool                             `yaml:"reListIdentical"`
 	DistinctGroupIDs     bool                             `yaml:"distinctGroupIDs"`
 	Page                 int                              `yaml:"page"`
-	Limit                int                              `yaml:"limit"`
-	TotalItems           int                              `yaml:"totalItems"`
+	PerPage              int                              `yaml:"perPage"`
+	Total                int                              `yaml:"total"`
 	OrdinarySessionTotal int                              `yaml:"ordinarySessionTotal"`
 	HelperThreadTotal    int                              `yaml:"helperThreadTotal"`
 	Items                []helperGroupListingItem         `yaml:"items"`
@@ -101,7 +101,7 @@ type helperGroupListingItem struct {
 	MemberIDs          []string                        `yaml:"memberIds"`
 	NestedMemberGroups []helperGroupListingNestedGroup `yaml:"nestedMemberGroups"`
 	// SyncStatus is asserted on the sync route only: the grouped sync row must
-	// carry the same status the flat sync route computes for that session.
+	// carry the status the sync status policy computes for that session.
 	SyncStatus schema.SyncStatus `yaml:"syncStatus"`
 }
 
@@ -116,9 +116,10 @@ type helperGroupListingNestedGroup struct {
 }
 
 type helperGroupListingTopLevelPage struct {
-	Page       int      `yaml:"page"`
-	Limit      int      `yaml:"limit"`
-	SessionIDs []string `yaml:"sessionIds"`
+	Page           int      `yaml:"page"`
+	PerPage        int      `yaml:"perPage"`
+	SessionIDs     []string `yaml:"sessionIds"`
+	NextSessionIDs []string `yaml:"nextSessionIds"`
 }
 
 type helperGroupListingMemberPages struct {
@@ -127,22 +128,34 @@ type helperGroupListingMemberPages struct {
 }
 
 type helperGroupListingMemberPage struct {
-	Page      int      `yaml:"page"`
-	Limit     int      `yaml:"limit"`
-	Total     int      `yaml:"total"`
-	MemberIDs []string `yaml:"memberIds"`
+	Page          int      `yaml:"page"`
+	PerPage       int      `yaml:"perPage"`
+	Total         int      `yaml:"total"`
+	MemberIDs     []string `yaml:"memberIds"`
+	NextMemberIDs []string `yaml:"nextMemberIds"`
 }
 
 type helperGroupListingAfterList struct {
 	Purposes map[string]string `yaml:"purposes"`
+	// Page2 asks the same route for the second grouped page, so the HTTP route
+	// (not only the payload builder) proves page > 1 is served.
+	Page2 *helperGroupListingRoutePage `yaml:"page2"`
+}
+
+// helperGroupListingRoutePage is a later top-level page read through the HTTP
+// route with explicit page and perPage fields: the exact units it must carry,
+// and that it is the last page.
+type helperGroupListingRoutePage struct {
+	PerPage    int      `yaml:"perPage"`
+	SessionIDs []string `yaml:"sessionIds"`
 }
 
 // groupedScopeIssuerFunc adapts a function to the grouping issuer seam so a
 // test can assert the core pager without minting real opaque scopes.
-type groupedScopeIssuerFunc func(groupID string, variant GroupedRouteVariant, filters GroupedFilters) (string, error)
+type groupedScopeIssuerFunc func(groupID string, filters GroupedFilters) (string, error)
 
-func (fn groupedScopeIssuerFunc) issueMemberScope(groupID string, variant GroupedRouteVariant, filters GroupedFilters) (string, error) {
-	return fn(groupID, variant, filters)
+func (fn groupedScopeIssuerFunc) issueMemberScope(groupID string, filters GroupedFilters) (string, error) {
+	return fn(groupID, filters)
 }
 
 func loadHelperGroupListingFixture(t *testing.T) helperGroupListingFixture {
@@ -242,14 +255,14 @@ func runHelperGroupListingCase(t *testing.T, tc testcase.Case[helperGroupListing
 		t.Fatalf("decode grouped list: %v (body %s)", err, firstBody)
 	}
 	if tc.Expected.Page > 0 {
-		if payload.Page != tc.Expected.Page || payload.Limit != tc.Expected.Limit {
-			t.Fatalf("list page/limit = (%d,%d), want (%d,%d)", payload.Page, payload.Limit, tc.Expected.Page, tc.Expected.Limit)
+		if payload.Page != tc.Expected.Page || int(payload.PerPage) != tc.Expected.PerPage {
+			t.Fatalf("list page/perPage = (%d,%d), want (%d,%d)", payload.Page, payload.PerPage, tc.Expected.Page, tc.Expected.PerPage)
 		}
 	}
-	if payload.TotalItems != tc.Expected.TotalItems || payload.OrdinarySessionTotal != tc.Expected.OrdinarySessionTotal || payload.HelperThreadTotal != tc.Expected.HelperThreadTotal {
+	if payload.Total != tc.Expected.Total || payload.OrdinarySessionTotal != tc.Expected.OrdinarySessionTotal || payload.HelperThreadTotal != tc.Expected.HelperThreadTotal {
 		t.Fatalf("list totals = (total %d, ordinary %d, helper %d), want (%d,%d,%d)",
-			payload.TotalItems, payload.OrdinarySessionTotal, payload.HelperThreadTotal,
-			tc.Expected.TotalItems, tc.Expected.OrdinarySessionTotal, tc.Expected.HelperThreadTotal)
+			payload.Total, payload.OrdinarySessionTotal, payload.HelperThreadTotal,
+			tc.Expected.Total, tc.Expected.OrdinarySessionTotal, tc.Expected.HelperThreadTotal)
 	}
 	if len(payload.Items) != len(tc.Expected.Items) {
 		t.Fatalf("list items = %d, want %d (%+v)", len(payload.Items), len(tc.Expected.Items), payload.Items)
@@ -296,7 +309,7 @@ func runHelperGroupListingCase(t *testing.T, tc testcase.Case[helperGroupListing
 			if group.HelperThreadCount != expected.HelperThreadCount {
 				t.Fatalf("item[%d] group count = %d, want %d", i, group.HelperThreadCount, expected.HelperThreadCount)
 			}
-			members := helperGroupMembers(t, base, group.GroupID, group.MemberScope, 1, 50)
+			members := helperGroupMembers(t, base, group.GroupID, group.MemberScope, 1, 25)
 			if members.Total != expected.HelperThreadCount {
 				t.Fatalf("item[%d] member total = %d, want %d", i, members.Total, expected.HelperThreadCount)
 			}
@@ -337,6 +350,33 @@ func runHelperGroupListingCase(t *testing.T, tc testcase.Case[helperGroupListing
 	}
 
 	if tc.Expected.AfterList != nil {
+		if want := tc.Expected.AfterList.Page2; want != nil {
+			pageTwoURL := fmt.Sprintf("%s&page=2&perPage=%d", listURL, want.PerPage)
+			pageTwoBody, pageTwoStatus := helperGroupGET(t, pageTwoURL)
+			if pageTwoStatus != http.StatusOK {
+				t.Fatalf("GET %s status = %d, want 200 (body %s)", pageTwoURL, pageTwoStatus, pageTwoBody)
+			}
+			var pageTwo schema.LocalSessionListPayload
+			if err := json.Unmarshal(pageTwoBody, &pageTwo); err != nil {
+				t.Fatalf("decode grouped page 2: %v", err)
+			}
+			if pageTwo.Page != 2 || int(pageTwo.PerPage) != want.PerPage || pageTwo.Total != tc.Expected.Total {
+				t.Fatalf("page 2 page/perPage/total = (%d,%d,%d), want (2,%d,%d)", pageTwo.Page, pageTwo.PerPage, pageTwo.Total, want.PerPage, tc.Expected.Total)
+			}
+			got := make([]string, 0, len(pageTwo.Items))
+			for _, item := range pageTwo.Items {
+				if item.Transcript == nil {
+					t.Fatalf("page 2 item %+v carries no transcript", item)
+				}
+				got = append(got, item.Transcript.Session.ID)
+			}
+			if !reflect.DeepEqual(got, want.SessionIDs) {
+				t.Fatalf("page 2 items = %v, want %v", got, want.SessionIDs)
+			}
+			if len(pageTwo.NextItems) != 0 {
+				t.Fatalf("page 2 nextItems = %d, want 0", len(pageTwo.NextItems))
+			}
+		}
 		for id, purpose := range tc.Expected.AfterList.Purposes {
 			helperGroupSetPurpose(t, db, id, purpose)
 		}
@@ -349,12 +389,23 @@ func runHelperGroupListingCase(t *testing.T, tc testcase.Case[helperGroupListing
 		}
 		group := item.HelperGroups[0]
 		for _, page := range memberPages.Pages {
-			members := helperGroupMembers(t, base, group.GroupID, group.MemberScope, page.Page, page.Limit)
+			members := helperGroupMembers(t, base, group.GroupID, group.MemberScope, page.Page, page.PerPage)
 			if members.Total != page.Total {
-				t.Fatalf("member page (%d,%d) total = %d, want %d", page.Page, page.Limit, members.Total, page.Total)
+				t.Fatalf("member page (%d,%d) total = %d, want %d", page.Page, page.PerPage, members.Total, page.Total)
 			}
 			if got := helperGroupMemberIDs(members); !reflect.DeepEqual(got, page.MemberIDs) {
-				t.Fatalf("member page (%d,%d) members = %v, want %v", page.Page, page.Limit, got, page.MemberIDs)
+				t.Fatalf("member page (%d,%d) members = %v, want %v", page.Page, page.PerPage, got, page.MemberIDs)
+			}
+			if page.NextMemberIDs != nil {
+				next := make([]string, 0, len(members.NextItems))
+				for _, item := range members.NextItems {
+					if item.Transcript != nil {
+						next = append(next, item.Transcript.Session.ID)
+					}
+				}
+				if !reflect.DeepEqual(next, page.NextMemberIDs) {
+					t.Fatalf("member page (%d,%d) nextItems = %v, want %v", page.Page, page.PerPage, next, page.NextMemberIDs)
+				}
 			}
 		}
 	}
@@ -365,11 +416,15 @@ func runHelperGroupListingCase(t *testing.T, tc testcase.Case[helperGroupListing
 		if err != nil {
 			t.Fatalf("provider grouped candidates: %v", err)
 		}
-		issuer := groupedScopeIssuerFunc(func(string, GroupedRouteVariant, GroupedFilters) (string, error) { return "scope-stub", nil })
+		issuer := groupedScopeIssuerFunc(func(string, GroupedFilters) (string, error) { return "scope-stub", nil })
 		for _, page := range tc.Expected.TopLevelPages {
-			paged, err := buildGroupedListPayload(filters, candidates, page.Page, page.Limit, issuer)
+			perPage, sizeErr := schema.NewPageSize(page.PerPage)
+			if sizeErr != nil {
+				t.Fatalf("fixture perPage %d is outside the closed set: %v", page.PerPage, sizeErr)
+			}
+			paged, err := buildGroupedListPayload(filters, candidates, page.Page, perPage, "4213", issuer)
 			if err != nil {
-				t.Fatalf("build page (%d,%d): %v", page.Page, page.Limit, err)
+				t.Fatalf("build page (%d,%d): %v", page.Page, page.PerPage, err)
 			}
 			got := make([]string, 0, len(paged.Items))
 			for _, item := range paged.Items {
@@ -378,47 +433,81 @@ func runHelperGroupListingCase(t *testing.T, tc testcase.Case[helperGroupListing
 				}
 			}
 			if !reflect.DeepEqual(got, page.SessionIDs) {
-				t.Fatalf("page (%d,%d) items = %v, want %v", page.Page, page.Limit, got, page.SessionIDs)
+				t.Fatalf("page (%d,%d) items = %v, want %v", page.Page, page.PerPage, got, page.SessionIDs)
+			}
+			if page.NextSessionIDs != nil {
+				next := make([]string, 0, len(paged.NextItems))
+				for _, item := range paged.NextItems {
+					if item.Transcript != nil {
+						next = append(next, item.Transcript.Session.ID)
+					}
+				}
+				if !reflect.DeepEqual(next, page.NextSessionIDs) {
+					t.Fatalf("page (%d,%d) nextItems = %v, want %v", page.Page, page.PerPage, next, page.NextSessionIDs)
+				}
 			}
 		}
 	}
 }
 
 // TestMemberScopeCacheExpiresAndBounds proves the scope cache is a bounded
-// TTL lookup: an expired entry is refused and the oldest entry is evicted at
-// capacity so a scope never silently outlives its originating list.
+// TTL lookup: an expired entry is refused, issuing a live record again hands
+// back its token and restarts its lifetime, a lookup does not, and at capacity
+// the least recently issued entry is evicted first.
 func TestMemberScopeCacheExpiresAndBounds(t *testing.T) {
+	record := func(groupID string) memberScopeRecord {
+		return memberScopeRecord{GroupID: groupID, Filters: GroupedFilters{Variant: GroupedRouteSessions}, BrowsingRevision: "r1"}
+	}
 	expiring := newMemberScopeCache(time.Minute, 8)
 	now := time.Unix(0, 0)
 	expiring.now = func() time.Time { return now }
-	scope, err := expiring.issue("hg_a", GroupedRouteSessions, GroupedFilters{Variant: GroupedRouteSessions}, "r1")
+	scope, err := expiring.issue(record("hg_a"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := expiring.lookup(scope); !ok {
 		t.Fatal("freshly issued scope did not resolve")
 	}
-	now = now.Add(time.Minute + time.Second)
+	now = now.Add(50 * time.Second)
+	again, err := expiring.issue(record("hg_a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != scope {
+		t.Fatalf("issuing a live record again = %s, want its live scope %s", again, scope)
+	}
+	now = now.Add(50 * time.Second)
+	if _, ok := expiring.lookup(scope); !ok {
+		t.Fatal("a scope issued again 50s ago expired after its first lifetime; issuing must restart it")
+	}
+	now = now.Add(11 * time.Second)
 	if _, ok := expiring.lookup(scope); ok {
-		t.Fatal("expired scope still resolved")
+		t.Fatal("expired scope still resolved; a lookup must not extend a scope")
 	}
 
 	bounded := newMemberScopeCache(time.Hour, 2)
 	bounded.now = func() time.Time { return now }
-	first, _ := bounded.issue("hg_a", GroupedRouteSessions, GroupedFilters{Variant: GroupedRouteSessions}, "r1")
+	first, _ := bounded.issue(record("hg_a"))
 	now = now.Add(time.Second)
-	second, _ := bounded.issue("hg_b", GroupedRouteSessions, GroupedFilters{Variant: GroupedRouteSessions}, "r1")
+	second, _ := bounded.issue(record("hg_b"))
 	now = now.Add(time.Second)
-	third, _ := bounded.issue("hg_c", GroupedRouteSessions, GroupedFilters{Variant: GroupedRouteSessions}, "r1")
-	if _, ok := bounded.lookup(first); ok {
-		t.Fatal("oldest scope survived capacity eviction")
+	if reissued, _ := bounded.issue(record("hg_a")); reissued != first {
+		t.Fatalf("issuing hg_a again = %s, want %s", reissued, first)
 	}
-	if _, ok := bounded.lookup(second); !ok {
-		t.Fatal("middle scope was evicted before the oldest")
+	now = now.Add(time.Second)
+	third, _ := bounded.issue(record("hg_c"))
+	if _, ok := bounded.lookup(second); ok {
+		t.Fatal("the least recently issued scope survived capacity eviction")
 	}
-	entry, ok := bounded.lookup(third)
-	if !ok || entry.GroupID != "hg_c" {
-		t.Fatalf("newest scope = %+v ok=%v, want hg_c", entry, ok)
+	if _, ok := bounded.lookup(first); !ok {
+		t.Fatal("a scope issued again was evicted before the least recently issued one")
+	}
+	got, ok := bounded.lookup(third)
+	if !ok || got.GroupID != "hg_c" {
+		t.Fatalf("newest scope = %+v ok=%v, want hg_c", got, ok)
+	}
+	if n := bounded.len(); n != 2 {
+		t.Fatalf("bounded cache holds %d entries, want its cap of 2", n)
 	}
 }
 
@@ -457,7 +546,7 @@ func helperGroupListURL(t *testing.T, base string, input helperGroupListingInput
 	}
 }
 
-func helperGroupGET(t *testing.T, rawURL string) ([]byte, int) {
+func helperGroupGET(t testing.TB, rawURL string) ([]byte, int) {
 	t.Helper()
 	response, err := http.Get(rawURL)
 	if err != nil {
@@ -479,9 +568,9 @@ func helperGroupErrorCode(body []byte) string {
 	return envelope.Code
 }
 
-func helperGroupMembers(t *testing.T, base, groupID, scope string, page, limit int) schema.LocalHelperMembersPayload {
+func helperGroupMembers(t *testing.T, base, groupID, scope string, page, perPage int) schema.LocalHelperMembersPayload {
 	t.Helper()
-	values := url.Values{"scope": {scope}, "page": {fmt.Sprintf("%d", page)}, "limit": {fmt.Sprintf("%d", limit)}}
+	values := url.Values{"scope": {scope}, "page": {fmt.Sprintf("%d", page)}, "perPage": {fmt.Sprintf("%d", perPage)}}
 	rawURL := base + "/api/v1/session-groups/" + groupID + "/members?" + values.Encode()
 	body, status := helperGroupGET(t, rawURL)
 	if status != http.StatusOK {
@@ -533,7 +622,7 @@ func assertNestedMemberGroups(t *testing.T, base string, itemIndex int, members 
 		if group.HelperThreadCount != nested.HelperThreadCount {
 			t.Fatalf("item[%d] member %q group count = %d, want %d", itemIndex, nested.SessionID, group.HelperThreadCount, nested.HelperThreadCount)
 		}
-		child := helperGroupMembers(t, base, group.GroupID, group.MemberScope, 1, 50)
+		child := helperGroupMembers(t, base, group.GroupID, group.MemberScope, 1, 25)
 		if got := helperGroupMemberIDs(child); !reflect.DeepEqual(got, nested.MemberIDs) {
 			t.Fatalf("item[%d] member %q nested members = %v, want %v", itemIndex, nested.SessionID, got, nested.MemberIDs)
 		}
@@ -571,6 +660,33 @@ func helperGroupListShape(payload schema.LocalSessionListPayload) []helperGroupL
 }
 
 func seedHelperGroupSession(t *testing.T, db *store.Store, spec helperGroupListingSession, sequence int64) {
+	t.Helper()
+	storeHelperGroupSessionRow(t, db, spec, sequence)
+	MarkStoredSessionsIndexed(t, db)
+	writeHelperGroupSearchText(t, db, spec)
+}
+
+// seedHelperGroupSessions seeds many sessions with the same rows and entries
+// seedHelperGroupSession writes, but marks the store indexed once instead of
+// once per session. MarkStoredSessionsIndexed stamps EVERY stored session, so
+// calling it per seed costs one write transaction per stored row per seed:
+// seeding n sessions that way is n²/2 transactions. Each session's search text
+// is written after the single stamp, as an ingest writes its entries after the
+// session row.
+func seedHelperGroupSessions(t testing.TB, db *store.Store, specs []helperGroupListingSession) {
+	t.Helper()
+	for i, spec := range specs {
+		storeHelperGroupSessionRow(t, db, spec, int64(i))
+	}
+	MarkStoredSessionsIndexed(t, db)
+	for _, spec := range specs {
+		writeHelperGroupSearchText(t, db, spec)
+	}
+}
+
+// storeHelperGroupSessionRow inserts the session row and the optional grouping
+// evidence and pushable metrics a fixture session asks for.
+func storeHelperGroupSessionRow(t testing.TB, db *store.Store, spec helperGroupListingSession, sequence int64) {
 	t.Helper()
 	start := spec.StartMs
 	if start == 0 {
@@ -619,7 +735,12 @@ func seedHelperGroupSession(t *testing.T, db *store.Store, spec helperGroupListi
 	if spec.Pushable {
 		seedHelperGroupMetrics(t, db, spec)
 	}
-	MarkStoredSessionsIndexed(t, db)
+}
+
+// writeHelperGroupSearchText stores the session's one searchable entry, when the
+// fixture names search text.
+func writeHelperGroupSearchText(t testing.TB, db *store.Store, spec helperGroupListingSession) {
+	t.Helper()
 	if spec.Text != "" {
 		preview := spec.Text
 		entry := schema.SessionEntry{
@@ -640,7 +761,7 @@ func seedHelperGroupSession(t *testing.T, db *store.Store, spec helperGroupListi
 // grouped query reads: the durable purpose mirror and the active generation's
 // started_by evidence. It seeds the same rows the activation writer produces so
 // the test exercises the real read path rather than a parallel one.
-func seedHelperGroupingEvidence(t *testing.T, db *store.Store, spec helperGroupListingSession) {
+func seedHelperGroupingEvidence(t testing.TB, db *store.Store, spec helperGroupListingSession) {
 	t.Helper()
 	var purpose any
 	if spec.Purpose != "" {
@@ -690,7 +811,7 @@ func helperGroupSetPurpose(t *testing.T, db *store.Store, id, purpose string) {
 // seedHelperGroupMetrics writes the session_metrics row the sync chooser route
 // requires: a session without metrics is not pushable and never reaches the
 // sync list. It is the same row the production metrics writer produces.
-func seedHelperGroupMetrics(t *testing.T, db *store.Store, spec helperGroupListingSession) {
+func seedHelperGroupMetrics(t testing.TB, db *store.Store, spec helperGroupListingSession) {
 	t.Helper()
 	turnCount := 1
 	durationMinutes := 1.0
@@ -698,12 +819,19 @@ func seedHelperGroupMetrics(t *testing.T, db *store.Store, spec helperGroupListi
 	if err := db.SaveMetrics(context.Background(), &ingest.SessionMetrics{
 		SessionID: ingest.SessionID(spec.ID),
 		QualityMetrics: schema.QualityMetrics{
-			TurnCount:       &turnCount,
 			DurationMinutes: &durationMinutes,
 			TotalTokens:     &totalTokens,
 		},
 	}); err != nil {
 		t.Fatalf("seed metrics for pushable session %q: %v", spec.ID, err)
+	}
+	// A pushable fixture is listed before it carries entries, so the count is
+	// seeded directly; a real V1 ingest derives it in the entry write.
+	if _, err := db.UpsertCapturedStats(context.Background(), store.CapturedStats{
+		SessionID: schema.SessionID(spec.ID), ConversationTurnCount: &turnCount,
+		Source: store.StatsSourceHarness, UpdatedAtMs: 1,
+	}); err != nil {
+		t.Fatalf("seed conversation count for pushable session %q: %v", spec.ID, err)
 	}
 }
 
@@ -729,7 +857,14 @@ func startHelperGroupServer(t *testing.T, cfg ServerConfig) string {
 
 func startHelperGroupServerHandle(t *testing.T, cfg ServerConfig) (*Server, string) {
 	t.Helper()
-	server := NewServer(cfg)
+	return serveHelperGroupServer(t, NewServer(cfg))
+}
+
+// serveHelperGroupServer listens on the server's configured port and serves
+// until the test ends. A test that must adjust the server before it serves, such
+// as capping its member scope cache, builds the server itself and calls this.
+func serveHelperGroupServer(t testing.TB, server *Server) (*Server, string) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := server.Listen(ctx); err != nil {
 		cancel()

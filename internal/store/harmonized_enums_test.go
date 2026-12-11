@@ -37,6 +37,7 @@ type harmonizedEnumsCorpus struct {
 	MigrationPhases         harmonizedPhaseFixtures     `yaml:"migration_phases"`
 	RetirementPreconditions harmonizedStringSetFixtures `yaml:"retirement_preconditions"`
 	MigrateOutcomes         harmonizedStringSetFixtures `yaml:"migrate_outcomes"`
+	SearchConsolidations    harmonizedStringSetFixtures `yaml:"search_consolidations"`
 }
 
 func loadHarmonizedEnumsFixtures(t *testing.T) harmonizedEnumsCorpus {
@@ -53,6 +54,7 @@ func loadHarmonizedEnumsFixtures(t *testing.T) harmonizedEnumsCorpus {
 		corpus.MigrationPhases.Name,
 		corpus.RetirementPreconditions.Name,
 		corpus.MigrateOutcomes.Name,
+		corpus.SearchConsolidations.Name,
 	} {
 		if name == "" || sections[name] {
 			t.Fatal("duplicate or blank harmonized enums fixture section")
@@ -245,6 +247,44 @@ func TestHarmonizedMigrateOutcomeSet(t *testing.T) {
 	}
 	assertClosedStringSet(t, "migrate outcomes", fixture.ClosedSet, members, func(raw string) bool {
 		return store.MigrateOutcome(raw).IsValid()
+	})
+}
+
+// TestHarmonizedSearchConsolidationSet pins the three Phase 3 outcomes:
+// every accepted name builds through NewSearchConsolidation, every rejected
+// name fails it, Consolidated() matches the closed set, and
+// AllSearchConsolidations holds exactly the fixture closed set.
+func TestHarmonizedSearchConsolidationSet(t *testing.T) {
+	t.Parallel()
+	fixture := loadHarmonizedEnumsFixtures(t).SearchConsolidations
+	for _, raw := range fixture.Accept {
+		consolidation, err := store.NewSearchConsolidation(raw)
+		if err != nil {
+			t.Errorf("NewSearchConsolidation(%q): expected accept, got %v", raw, err)
+			continue
+		}
+		if !consolidation.IsValid() || consolidation.String() != raw {
+			t.Errorf("NewSearchConsolidation(%q): IsValid or String drifted", raw)
+		}
+		wantConsolidated := consolidation != store.SearchConsolidationNotRun
+		if consolidation.Consolidated() != wantConsolidated {
+			t.Errorf("SearchConsolidation(%q).Consolidated() = %v, want %v", raw, consolidation.Consolidated(), wantConsolidated)
+		}
+	}
+	for _, raw := range fixture.Reject {
+		if _, err := store.NewSearchConsolidation(raw); err == nil {
+			t.Errorf("NewSearchConsolidation(%q): expected reject, got accept", raw)
+		}
+		if store.SearchConsolidation(raw).IsValid() {
+			t.Errorf("SearchConsolidation(%q).IsValid: expected false", raw)
+		}
+	}
+	members := make([]string, 0, len(store.AllSearchConsolidations))
+	for _, consolidation := range store.AllSearchConsolidations {
+		members = append(members, string(consolidation))
+	}
+	assertClosedStringSet(t, "search consolidations", fixture.ClosedSet, members, func(raw string) bool {
+		return store.SearchConsolidation(raw).IsValid()
 	})
 }
 

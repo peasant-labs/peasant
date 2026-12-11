@@ -120,6 +120,7 @@ func latestAttemptFixtureDefault(value, fallback string) string {
 // passing value, and asserts the disposition plus the latest-attempt-pointer state on
 // every route it names.
 func TestLatestAttemptEligibilityMatrix(t *testing.T) {
+	t.Parallel()
 	fixture := loadLatestAttemptFixture(t)
 	for _, c := range fixture.Cases {
 		t.Run(c.Name, func(t *testing.T) {

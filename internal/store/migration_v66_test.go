@@ -103,19 +103,8 @@ func TestMigrationV66UpgradeFromV61(t *testing.T) {
 	t.Parallel()
 	fixture := loadV66Fixture(t)
 	ctx := t.Context()
-	conn, err := sqlite.OpenConn(filepath.Join(t.TempDir(), "v66.db"), sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, filepath.Join(t.TempDir(), "v66.db"), 61, false, true)
 	defer conn.Close()
-
-	predecessor := sqlitemigration.Schema{
-		Migrations:       dbSchema.Migrations[:61],
-		MigrationOptions: dbSchema.MigrationOptions[:61],
-	}
-	if err := sqlitemigration.Migrate(ctx, conn, predecessor); err != nil {
-		t.Fatalf("migrate to V61: %v", err)
-	}
 	if err := sqlitex.ExecuteScript(conn, `
 INSERT INTO host_slugs(opaque_id, host_slug) VALUES('h','h');
 INSERT INTO projects(project_hash, canonical_cwd) VALUES('p','/synthetic/v66');

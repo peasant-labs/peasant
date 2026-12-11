@@ -25,19 +25,8 @@ func TestMigrationV61AddsReverseLookupIndexes(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "reverse-lookup-index.db")
-	conn, err := sqlite.OpenConn(dbPath, sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, dbPath, 60, false, true)
 	defer conn.Close()
-
-	predecessor := sqlitemigration.Schema{
-		Migrations:       dbSchema.Migrations[:60],
-		MigrationOptions: dbSchema.MigrationOptions[:60],
-	}
-	if err := sqlitemigration.Migrate(ctx, conn, predecessor); err != nil {
-		t.Fatalf("migrate to V60: %v", err)
-	}
 
 	requireSQLiteExpressionIndexSupport(t, conn)
 

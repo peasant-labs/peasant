@@ -186,7 +186,9 @@ func runInstallCommand(t *testing.T, w installWorld, command string, filesystem 
 	root.SetOut(&out)
 	root.SetErr(&diagnostics)
 	root.SetArgs(w.args(command))
-	if err := root.Execute(); err != nil {
+	// A failed session still prints the full JSON document; the command then
+	// exits non-zero for it, which the callers assert through result.Sessions.
+	if err := root.Execute(); err != nil && !errors.Is(err, errSessionsFailed) {
 		t.Fatalf("mounted %s: %v\n%s\n%s", command, err, &out, &diagnostics)
 	}
 	var result jsonPipelineResult
@@ -293,7 +295,7 @@ func snapshotInstall(t *testing.T, w installWorld, id ingest.SessionID) installS
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Repair, err = db.ListSessionsNeedingRepair(t.Context(), ingest.GenerationTargets(ingest.HarvesterVersionRegistry))
+	s.Repair, err = db.ListSessionsNeedingRepair(t.Context(), ingest.GenerationTargets(ingest.HarvesterVersionRegistry), ingest.AllStoredSessions())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +346,7 @@ func setupInstallWorld(t *testing.T, fixture interruptedPairFixtures) installWor
 			w.native, w.nativeBytes, w.nativeClock = path, []byte(data), clock
 		}
 	}
-	config := fmt.Sprintf("version: 1\nsources:\n  claude-code:\n    enabled: true\n    paths: [%q]\n  opencode:\n    enabled: false\n  codex:\n    enabled: false\n  cursor:\n    enabled: false\n  strike:\n    enabled: false\n  pi:\n    enabled: false\noutput:\n  basePath: %q\nredaction:\n  level: standard\n", source, w.output)
+	config := fmt.Sprintf("version: 1\nsources:\n  claude-code:\n    enabled: true\n    paths: [%q]\n  opencode:\n    enabled: false\n  codex:\n    enabled: false\n  cursor:\n    enabled: false\n  strike:\n    enabled: false\n  pi:\n    enabled: false\n  antigravity-cli:\n    enabled: false\noutput:\n  basePath: %q\nredaction:\n  level: standard\n", source, w.output)
 	if err := os.WriteFile(w.config, []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}

@@ -2,9 +2,9 @@ package store_test
 
 import (
 	"fmt"
+	regexp "github.com/wasilibs/go-re2"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 )
@@ -52,6 +52,9 @@ func TestDeprecatedStatsColumnsGuarded(t *testing.T) {
 		// The current activation's legacy mirrors; the activation commit
 		// records them alongside the generation rows.
 		{file: "internal/store/index_format_v2.go", contains: "INSERT INTO session_metrics (session_id, turn_count, tool_calls, title)", why: "activation legacy mirrors"},
+		// The one-time V74 upgrade fallback reads the legacy value only for a
+		// session whose entries are gone and cannot be folded.
+		{file: "internal/store/conversation_turn_count_backfill.go", contains: "SELECT COALESCE(COALESCE(c.turn_count, m.turn_count), 0)", why: "V74 entry-less session legacy fallback"},
 	}
 	var violations []string
 	walkErr := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
@@ -61,6 +64,13 @@ func TestDeprecatedStatsColumnsGuarded(t *testing.T) {
 		if info.IsDir() {
 			switch info.Name() {
 			case ".git", "vendor", "third_party", "testdata", "web", "node_modules", ".beads":
+				return filepath.SkipDir
+			}
+			// The go tool ignores directories that start with "." or "_", so
+			// no production package lives there. Other tests create and remove
+			// temporary package copies under such names while this walk runs.
+			// Mirrors testutil.GoToolIgnoresDir (store internal tests cannot import testutil).
+			if path != root && (strings.HasPrefix(info.Name(), ".") || strings.HasPrefix(info.Name(), "_")) {
 				return filepath.SkipDir
 			}
 			// A nested checkout (a linked worktree or a submodule) carries its

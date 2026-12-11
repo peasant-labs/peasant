@@ -157,7 +157,7 @@ func runConvergencePush(t *testing.T, binary string, sandbox disposableSandbox, 
 }
 
 func writeConvergenceConfig(t *testing.T, sandbox disposableSandbox, controlSource, targetSource string, license schema.License, visibility schema.Visibility) {
-	writeDisposableSandboxConfig(t, sandbox, fmt.Sprintf("version: 1\nredaction:\n  level: standard\nsources:\n  claude-code:\n    enabled: true\n    paths: [%q, %q]\n  opencode: {enabled: false}\n  codex: {enabled: false}\n  cursor: {enabled: false}\n  strike: {enabled: false}\noutput:\n  basePath: %q\npush:\n  visibility: %s\n  license: %s\n", controlSource, targetSource, sandbox.transcriptOutputPath(), visibility, license))
+	writeDisposableSandboxConfig(t, sandbox, fmt.Sprintf("version: 1\nredaction:\n  level: standard\nsources:\n  claude-code:\n    enabled: true\n    paths: [%q, %q]\n  opencode: {enabled: false}\n  codex: {enabled: false}\n  cursor: {enabled: false}\n  strike: {enabled: false}\n  antigravity-cli: {enabled: false}\noutput:\n  basePath: %q\npush:\n  visibility: %s\n  license: %s\n", controlSource, targetSource, sandbox.transcriptOutputPath(), visibility, license))
 }
 
 func mutateConvergenceSource(t *testing.T, root string, want publicationConvergenceCase) {
@@ -261,7 +261,7 @@ func assertExactAssociations(t *testing.T, surface string, got, want []schema.Pu
 }
 func openLocalPublicationStore(t *testing.T, path string) *store.Store {
 	t.Helper()
-	local, err := store.Open(path, store.WithSkipMigrations(), store.WithPoolSize(1))
+	local, err := store.Open(path, store.WithPoolSize(1))
 	if err != nil {
 		t.Fatal(err)
 	}

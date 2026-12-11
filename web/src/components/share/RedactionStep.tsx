@@ -16,6 +16,8 @@ import {
   type RedactionCacheUpdate,
 } from '@/lib/share/redactionScan';
 import type { SetShareFooterActions } from '@/components/share/footer-actions';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 
 // ---------------------------------------------------------------------------
 // Redaction pipeline — the shared local scan (lib/share/redactionScan). Its
@@ -122,7 +124,23 @@ export function RedactionStep({
     reviewMatches(session.id, sessionRedactions.get(session.id) ?? []).map((match) => ({ ...match, kept: kept.has(match.id) })),
   ));
   const { matches } = adaptation;
-  const reviewError = scanError ?? adaptation.error;
+  // A failed scan shows the popup's line, and a reason the line does not say
+  // waits behind details, as it does in the popup. A failure no scan can
+  // change, such as a session over the size limit, offers no re-scan.
+  const failure = scanError ?? adaptation.failure;
+  const reviewError = failure?.line ?? null;
+  const failureDetails = failure != null && !failure.lineSaysAll ? (
+    <details className="project-problem-details mt-2">
+      <summary>details</summary>
+      <p>{failure.message}</p>
+    </details>
+  ) : null;
+  const canRescan = failure == null || failure.code.retryable;
+  // The count says how many sessions came back with findings this review can
+  // read. When the review could not read what the scans returned, no session
+  // did, and a count of finished requests would contradict the failure above
+  // it, so none is shown.
+  const countKnown = adaptation.failure === null;
 
   const isScanning = phase === 'scanning';
   const isReady = phase === 'ready';
@@ -147,15 +165,15 @@ export function RedactionStep({
         title: isScanning
           ? 'Scanning in progress…'
           : hasScanFailure
-            ? 'Re-scan the failed sessions before continuing'
+            ? canRescan ? 'Re-scan the failed sessions before continuing' : 'Go back and leave out the session that cannot be published'
             : undefined,
       },
-      secondary: isReady
+      secondary: isReady && canRescan
         ? { label: 'Re-scan', onClick: () => runScan(true), title: 'Re-run the scan at this level' }
         : undefined,
     });
     return () => onFooterActionsChange(null);
-  }, [continueDisabled, continueReview, hasScanFailure, isReady, isScanning, onFooterActionsChange, runScan]);
+  }, [canRescan, continueDisabled, continueReview, hasScanFailure, isReady, isScanning, onFooterActionsChange, runScan]);
 
   return (
     <div className="flex flex-col gap-5">
@@ -184,42 +202,48 @@ export function RedactionStep({
             <div>
               <p className="text-sm font-medium text-ink">redaction scan incomplete</p>
               <p className="mt-1 text-sm text-ink-2">{reviewError}</p>
+              {failureDetails}
             </div>
           </div>
-          <div>
-            <p className="text-xs text-ink-3 tabular-nums">
-              {scannedCount} / {sessionCount} sessions scanned successfully
-            </p>
-            <div
-              className="mt-2 h-1.5 bg-surface-hover overflow-hidden"
-              role="progressbar"
-              aria-valuenow={scannedCount}
-              aria-valuemin={0}
-              aria-valuemax={sessionCount}
-              aria-label={`scanned ${scannedCount} of ${sessionCount}`}
-            >
+          {countKnown ? (
+            <div>
+              <p className="text-xs text-ink-3 tabular-nums">
+                {scannedCount} / {sessionCount} sessions scanned successfully
+              </p>
               <div
-                className="h-full bg-rule-strong"
-                style={{ width: `${scanProgress * 100}%` }}
-              />
+                className="mt-2 h-1.5 bg-surface-hover overflow-hidden"
+                role="progressbar"
+                aria-valuenow={scannedCount}
+                aria-valuemin={0}
+                aria-valuemax={sessionCount}
+                aria-label={`scanned ${scannedCount} of ${sessionCount}`}
+              >
+                <div
+                  className="h-full bg-rule-strong"
+                  style={{ width: `${scanProgress * 100}%` }}
+                />
+              </div>
             </div>
-          </div>
+          ) : null}
           <p className="text-sm text-ink-2">
             sharing status is unknown until every selected session is scanned successfully.
           </p>
         </section>
       ) : (
-        <RedactionReview
-          className="w-full"
-          level={redactionLevel}
-          availableLevels={SELECTABLE_REDACTION_LEVELS}
-          onLevel={handleLevelChange}
-          matches={matches}
-          onToggle={handleToggle}
-          scanned={scannedCount}
-          total={sessionCount}
-          failure={reviewError ?? false}
-        />
+        <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>
+          <RedactionReview
+            className="w-full"
+            level={redactionLevel}
+            availableLevels={SELECTABLE_REDACTION_LEVELS}
+            onLevel={handleLevelChange}
+            matches={matches}
+            onToggle={handleToggle}
+            scanned={scannedCount}
+            total={sessionCount}
+            failure={reviewError ?? false}
+          />
+          {failureDetails}
+        </div>
       )}
     </div>
   );

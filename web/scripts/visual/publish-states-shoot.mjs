@@ -3,7 +3,7 @@
  * Boots this worktree's `peasant` (assets embedded from this branch's
  * `web/out`) with the mock data store, opens a stored session's transcript
  * through the real route (project resolution -> SessionDetailV2 -> the
- * WebSocket session_detail -> fairtrade's TranscriptViewer and publish parts),
+ * transcript segment reads -> fairtrade's TranscriptViewer and publish parts),
  * and shoots every case of src/app/share/testdata/publish-popup-states.yaml in
  * both themes: the bar in each status and the popup in each state.
  *
@@ -33,11 +33,14 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join, relative, resolve } from 'node:path'
+import { LocalRoute } from '@peasant-labs/schema/local-api'
 import { SurfaceGate } from './surface-gate.mjs'
 import { applyDeterminism } from './determinism.mjs'
-import { SMOKE_MOCKS, SMOKE_THEMES } from './smoke-surfaces.mjs'
-import { createPublishWorld, expectedPushBody, loadPublishStates } from '../../src/app/share/testdata/publish-popup-states.mjs'
+import { SHELL_DEFAULT_SESSION, SMOKE_MOCKS, SMOKE_THEMES } from './smoke-surfaces.mjs'
+import { createPublishWorld, expectedPushBody, loadPublishStates, SCAN_LIMIT_MS, STALLED_SCANS } from '../../src/app/share/testdata/publish-popup-states.mjs'
 import { createAutomaticConsentWorld, loadAutomaticConsent } from '../../src/app/share/testdata/publish-automatic-consent.mjs'
+import { ownedServerSandbox } from './lib/owned-server-sandbox.mjs'
+import { startOwnedServer } from './lib/owned-server-start.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = resolve(HERE, '../../..')
@@ -54,13 +57,13 @@ const ONLY = (process.env.PEASANT_PUBLISH_STATES_ONLY || '').split(',').map((nam
 
 /** The stored mock session the states are shown on, and its project label. */
 const PROJECT = 'fortuna'
-const SESSION = 'sess-c3d4e5f6-a7b8-9012-cdef-123456789012'
+const SESSION = SHELL_DEFAULT_SESSION
 /** Bytes only this change introduces, located in the binary and the served chunk. */
-const FEATURE_BYTES = ['your collectives can’t load', 'redaction review could not classify the scan while preparing publication', 'confirming automatic publishing consent']
+const FEATURE_BYTES = ['your collectives can’t load', 'redaction review could not classify the scan while preparing publication', 'confirming automatic publishing consent', 'the scan ran past its', 'scan_timed_out', 'the scan failed. re-scan to try again.']
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const DESKTOP = { width: 1440, height: 1080, deviceScaleFactor: 1 }
 const MOBILE = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
-/** The cases also shot at phone width: the bar, a first publish, and an update. */
+/** The cases also shot at phone width (fixture mobileCases): the bar, a first publish, an update, and the longest failure lines. */
 
 const THEME_ATTRIBUTES = ['data-theme', 'data-tb-theme']
 const PUBLISHING_ROUTES = /\/api\/v1\/(settings|sync\/auth|sync\/login|publications|village\/collectives|sync\/redactions|sync\/push)(\/|\?|$)/
@@ -112,29 +115,29 @@ async function assertServedChunk(chunkPath) {
 }
 
 /**
- * The stored session's turns, as the page receives them over the WebSocket
- * session_detail channel, for "N new turns". The mock store serves the detail
- * only there, so a warm-up visit reads it off the socket's frames.
+ * The stored session's turns, for "N new turns", read the way the page reads
+ * them: the transcript segment directory, then every segment it names, all
+ * under the directory's revision. The WebSocket session_detail frame carries
+ * the session metadata only, with an empty turn list.
  */
-async function sessionTurns(browser) {
-  const page = await browser.newPage()
-  try {
-    const client = await page.createCDPSession()
-    await client.send('Network.enable')
-    let turns = null
-    client.on('Network.webSocketFrameReceived', ({ response }) => {
-      try {
-        const message = JSON.parse(response.payloadData)
-        if (message.type === 'session_detail' && message.data?.id === SESSION && Array.isArray(message.data.turns)) turns = message.data.turns
-      } catch { /* a frame that is not a session detail */ }
-    })
-    await page.goto(`${ORIGIN}/projects/${PROJECT}/${SESSION}/`, { waitUntil: 'domcontentloaded' })
-    for (let attempt = 0; attempt < 80 && !turns; attempt += 1) await pause(250)
-    if (!turns?.length) throw fail('reading the mock session', `no session_detail frame for ${SESSION} arrived with turns`)
-    return turns
-  } finally {
-    await page.close()
+async function sessionTurns() {
+  const base = `${ORIGIN}${LocalRoute.GetSessionTranscriptSegments.path({ id: SESSION })}`
+  const read = async (url, what) => {
+    const response = await fetch(url).catch((error) => { throw fail('reading the mock session', `${what} could not be fetched: ${error.message}`) })
+    const body = await response.json().catch(() => null)
+    if (!response.ok || !body) throw fail('reading the mock session', `${what} answered ${response.status} ${JSON.stringify(body)}`)
+    return body
   }
+  const directory = await read(base, `the transcript segment directory of ${SESSION}`)
+  if (!Array.isArray(directory.segments) || !directory.segments.length) throw fail('reading the mock session', `the transcript segment directory of ${SESSION} names no segments`)
+  const turns = []
+  for (const segment of directory.segments) {
+    const body = await read(`${base}/${segment.index}?revision=${encodeURIComponent(directory.revision)}`, `segment ${segment.index} of ${SESSION}`)
+    if (!Array.isArray(body.turns)) throw fail('reading the mock session', `segment ${segment.index} of ${SESSION} carries no turn list`)
+    turns.push(...body.turns)
+  }
+  if (!turns.length) throw fail('reading the mock session', `the transcript segments of ${SESSION} carry no turns`)
+  return turns
 }
 
 /** Answer the publishing routes from the case; everything else reaches the real server. */
@@ -205,6 +208,7 @@ async function assertExpected(page, entry) {
     if (heading?.textContent !== expect.popup.heading.replace('{title}', title)) problems.push(`heading ${JSON.stringify(heading?.textContent)}`)
     if (expect.popup.link && ![...dialog.querySelectorAll('a')].some((link) => link.textContent.trim() === expect.popup.link.text && link.href === expect.popup.link.href)) problems.push('wrong recovery link')
     for (const text of expect.popup.texts) if (!dialog.textContent.includes(text)) problems.push(`missing ${JSON.stringify(text)}`)
+    for (const name of expect.popup.noButtons ?? []) if ([...dialog.querySelectorAll('button')].some((button) => button.textContent.trim() === name)) problems.push(`unexpected button ${JSON.stringify(name)}`)
     const primaries = [...dialog.querySelectorAll('.pub-foot .btn-primary')]
     const primary = primaries[primaries.length - 1] ?? null
     if (expect.popup.primary === null) {
@@ -261,6 +265,21 @@ async function shoot(browser, gate, fixture, entry, theme, viewport, turns, evid
     await applyDeterminism(page)
     await page.setViewport(viewport)
     await page.evaluateOnNewDocument((value) => { try { localStorage.setItem('peasant-theme', value) } catch { /* storage disabled */ } }, theme)
+    // A stalled scan is given up on after a moment instead of the popup's real
+    // limit; the abort and the failure line run as they do in the app. The
+    // timer is found by its delay, so the page counts the timers it shortened
+    // and the shot requires exactly the scan's one.
+    const stalled = STALLED_SCANS.includes(entry.scan)
+    if (stalled) {
+      await page.evaluateOnNewDocument((limit) => {
+        const realSetTimeout = window.setTimeout
+        window.__shortenedScanTimers = 0
+        window.setTimeout = (handler, delay, ...rest) => {
+          if (delay === limit) window.__shortenedScanTimers += 1
+          return realSetTimeout(handler, delay === limit ? 1500 : delay, ...rest)
+        }
+      }, SCAN_LIMIT_MS)
+    }
     const automatic = entry.automatic ? createAutomaticConsentWorld(fixture, automaticFixture, entry.automatic, { sessionId: SESSION, turns }) : null
     const world = automatic?.world ?? createPublishWorld(fixture, entry, { sessionId: SESSION, turns })
     const requests = []
@@ -285,6 +304,10 @@ async function shoot(browser, gate, fixture, entry, theme, viewport, turns, evid
     }
     try {
       await assertExpected(page, entry)
+      if (stalled) {
+        const shortened = await page.evaluate(() => window.__shortenedScanTimers)
+        if (shortened !== 1) throw fail(`asserting ${entry.name}`, `${shortened} timers of the scan's length were shortened, want the scan's one`)
+      }
       const expected = expectedPushBody(fixture, entry, SESSION)
       const actual = world.pushRequests.at(-1) ?? null
       if (JSON.stringify(expected) !== JSON.stringify(actual)) throw fail(`checking ${entry.name}`, 'the mounted push request differs from the fixture')
@@ -338,9 +361,11 @@ function automaticVisualCase(automatic) {
   const entry = { ...base, name: `${automatic.name}-${AUTOMATIC_STAGE}`, automatic, steps: ['open'], expect: structuredClone(base.expect) }
   if (AUTOMATIC_STAGE === 'result') {
     const published = fixture.cases.find((entry) => entry.name === 'published-done')
+    const automaticExpect = 'automatic'
+    const isAutomatic = automatic.expect === automaticExpect
     entry.expect.request = structuredClone(published.expect.request)
-    entry.expect.bar = automatic.expect === 'automatic' ? { state: 'auto-publish', text: `auto-publish on · ${published.expect.request.add.join(', ')}`, action: 'manage' } : structuredClone(published.expect.bar)
-    entry.expect.popup = automatic.expect === 'automatic' ? structuredClone(published.expect.popup) : { heading: base.expect.popup.heading, texts: ['the transcript was published', automatic.expect], primary: null }
+    entry.expect.bar = isAutomatic ? { state: 'auto-publish', text: `auto-publish on · ${published.expect.request.add.join(', ')}`, action: 'manage' } : structuredClone(published.expect.bar)
+    entry.expect.popup = isAutomatic ? structuredClone(published.expect.popup) : { heading: base.expect.popup.heading, texts: ['the transcript was published', automatic.expect], primary: null }
   }
   return entry
 }
@@ -355,9 +380,12 @@ const chunkPath = chunkPaths[0]
 console.log(`[publish-states-shoot] provenance OK: ${chunkPaths.map((path) => relative(REPO, path)).join(', ')} carry ${FEATURE_BYTES.join(', ')}`)
 
 console.log(`[publish-states-shoot] starting ${relative(REPO, BIN)} on :${PORT} (mock store: ${SMOKE_MOCKS}) …`)
-const server = spawn(BIN, ['web', 'start', '--port', PORT, '--foreground', '--no-browser', `--mock-data-store=${SMOKE_MOCKS}`], { cwd: REPO, stdio: ['ignore', 'ignore', 'pipe'] })
-let serverError = ''
-server.stderr.on('data', (data) => { serverError += data.toString() })
+// The server's configuration, data, state and cache directories and its HOME are a throwaway root of this run,
+// so it never opens the store of the person running the script. The mock data store supplies what it serves.
+const sandbox = ownedServerSandbox('publish-states-shoot')
+// It is started only when nothing answers on the port yet, and the wait ends when it answers or has exited,
+// so the pages are never driven against a server this run did not start.
+const server = await startOwnedServer({ port: PORT, portVariable: 'PEASANT_PUBLISH_STATES_PORT', start: () => spawn(BIN, ['web', 'start', '--port', PORT, '--foreground', '--no-browser', ...sandbox.args, `--mock-data-store=${SMOKE_MOCKS}`], { cwd: REPO, env: sandbox.env, stdio: ['ignore', 'ignore', 'pipe'] }) }).catch((error) => { console.error(`ERROR [publish-states-shoot] ${error.message}`); process.exit(2) })
 let serverDown = false
 server.on('exit', () => { serverDown = true })
 
@@ -368,13 +396,6 @@ const teardown = async () => {
   try { if (!serverDown) server.kill('SIGTERM') } catch { /* already gone */ }
 }
 
-let healthy = false
-for (let i = 0; i < 60 && !healthy && !serverDown; i++) { healthy = (await fetch(`${ORIGIN}/api/v1/health`).catch(() => null))?.status === 200; if (!healthy) await pause(250) }
-// A healthy answer from a server this run did not start (another process on
-// the port) would put a stale build under the captures.
-await pause(500)
-if (serverDown) healthy = false
-if (!healthy) { console.error(`ERROR [publish-states-shoot] the real binary did not become healthy on ${ORIGIN}: ${serverError.trim()}`); await teardown(); process.exit(2) }
 
 const evidence = { sourceHead: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).trim(), binarySha256: hash(readFileSync(BIN)), packagePins: JSON.parse(readFileSync(join(WEB, 'package.json'), 'utf8')).dependencies, fixture: AUTOMATIC_ONLY.length ? 'web/src/app/share/testdata/publish-automatic-consent.yaml' : 'web/src/app/share/testdata/publish-popup-states.yaml', automaticStage: AUTOMATIC_ONLY.length ? AUTOMATIC_STAGE : null, chunk: relative(REPO, chunkPath), featureBytes: FEATURE_BYTES, servedChunk: null, captures: [] }
 try {
@@ -382,7 +403,7 @@ try {
   evidence.chunks = chunkPaths.map((path) => relative(REPO, path))
   evidence.servedChunks = await Promise.all(chunkPaths.map(assertServedChunk))
   browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new' })
-  const turns = await sessionTurns(browser)
+  const turns = await sessionTurns()
   evidence.turns = turns.length
   const gate = new SurfaceGate(await browser.newPage())
   for (const theme of SMOKE_THEMES) {

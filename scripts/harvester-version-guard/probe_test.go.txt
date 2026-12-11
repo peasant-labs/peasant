@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest/testfixture"
 	"github.com/peasant-labs/peasant/internal/salt"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/schema"
 	"gopkg.in/yaml.v3"
 )
 
@@ -23,6 +26,17 @@ import (
 // in memory; the behavior under test, that an over-limit record is never
 // certified, does not depend on the limit's value.
 const probeOversizedRecordLimit = 8192
+
+// guardGenerationSuffix names the managed-generation lane of a harness in the
+// version map and the observation names. A store that can persist a managed
+// generation indexes with GenerationRepairTargets through the indexer's
+// BuildGeneration, not with the baseline entry exit, so that lane is compared
+// against its own IndexerVersion.
+const guardGenerationSuffix = "@generation"
+
+// guardGenerationID is the fixed installed identity of every probed managed
+// generation; production mints a random one per attempt.
+const guardGenerationID = "g_guard"
 
 // guardCorpusDirs are the checkout-relative directories that hold the fixture
 // families the probe reads. A fixture moves with the test that owns it, so a
@@ -51,8 +65,9 @@ func guardCorpusPath(corpus, name string) (string, bool) {
 
 type versions struct{ AdapterVersion, IndexerVersion int }
 type guardSnapshot struct {
-	Versions map[string]versions
-	Outputs  map[string]json.RawMessage
+	Versions       map[string]versions
+	Outputs        map[string]json.RawMessage
+	NativeObserved []string
 }
 
 // Only the runner injects this test into temporary archived revisions.
@@ -88,9 +103,11 @@ func TestHarvesterGuardCapture(t *testing.T) {
 		}
 		session.ModTime = time.UnixMilli(1700000000000)
 		session.CreatedAt = session.ModTime
+		var metadata *ingest.UnifiedMetadata
 		if session.TranscriptOrigin == ingest.TranscriptOriginFile {
 			adapter := ingest.DefaultAdapterRegistry[session.Harness](filesystem, testutil.DefaultGitResolver(), salt.Salt{})
-			metadata, adapterErr := adapter.ExtractMetadata(t.Context(), session)
+			var adapterErr error
+			metadata, adapterErr = adapter.ExtractMetadata(t.Context(), session)
 			guardRecord(t, &result, string(session.Harness)+"/AdapterVersion/"+name, guardMetadata(t, metadata, ""), adapterErr)
 		}
 		// The probe runs inside every compared revision, so it may only name
@@ -141,6 +158,15 @@ func TestHarvesterGuardCapture(t *testing.T) {
 			}
 		}
 		guardRecord(t, &result, string(session.Harness)+"/IndexerVersion/"+name, output, indexErr)
+		// The managed-generation lane reads the same captured bytes through a
+		// separate classifier, so a change there must answer to that lane's
+		// own IndexerVersion. A case with an injected record limit is not
+		// observed here: the builder reads with the production limit.
+		generation := string(session.Harness) + guardGenerationSuffix
+		if _, declared := result.Versions[generation]; declared && session.TranscriptOrigin == ingest.TranscriptOriginFile && maxRecordBytes == 0 {
+			built, buildErr := guardBuildGeneration(t, indexer, session, filesystem, metadata)
+			guardRecord(t, &result, generation+"/IndexerVersion/"+name, built, buildErr)
+		}
 	}
 	observe := func(name string, session ingest.DiscoveredSession, filesystem ingest.FileSystem) {
 		observeWithLimit(name, session, filesystem, 0)
@@ -197,6 +223,7 @@ func TestHarvesterGuardCapture(t *testing.T) {
 	}
 	observe("strike_protocol", ingest.DiscoveredSession{SessionID: testutil.TestSessionUUID, Harness: ingest.HarnessStrike, SourcePath: "/synthetic/strike_protocol.jsonl", SourceFormat: ingest.SourceFormatJSONL}, filesystem)
 	guardPiCorpus(t, corpus, result.Versions, observe)
+	guardAntigravityCLICorpus(t, corpus, result.Versions, observe)
 
 	// Reuse the named completion cases, including old failure/new success and
 	// successful empty versus failed parses. Expectations are never digests.
@@ -349,11 +376,34 @@ func TestHarvesterGuardCapture(t *testing.T) {
 			nativeNames[row.SourceFixture] = true
 		}
 	}
-	for name := range nativeNames {
-		source := testfixture.MaterializeByName(t, name)
+	// The runner hands over every source case the candidate corpus declares,
+	// so a behavior change exercised by any of them is visible to both parsers.
+	// All of them exist in the candidate-derived shared builder.
+	if observed := os.Getenv("PEASANT_GUARD_OBSERVED_NATIVE"); observed != "" {
+		var names []string
+		if err := json.Unmarshal([]byte(observed), &names); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range names {
+			if name != "" {
+				nativeNames[name] = true
+			}
+		}
+	}
+	observeNative := func(t *testing.T, name string, source testfixture.MaterializedSource) {
+		t.Helper()
 		// Reuse the exact same physical locator and file clock across runs:
 		// unattributed sessions derive project identity from this path.
+		if name == "" || name != filepath.Base(name) || name == "." || name == ".." {
+			t.Fatalf("native case name %q is not a single path element", name)
+		}
 		nativePath := filepath.Join(os.Getenv("PEASANT_GUARD_NATIVE"), name, "opencode.db")
+		// The native root is shared by the two compared captures of one pass,
+		// but each case directory must be clean: a stale -wal/-shm sidecar must
+		// never be read with the second capture's main file.
+		if err := os.RemoveAll(filepath.Dir(nativePath)); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.MkdirAll(filepath.Dir(nativePath), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -391,24 +441,205 @@ func TestHarvesterGuardCapture(t *testing.T) {
 		}
 		guardRecord(t, &result, "opencode/AdapterVersion/native/"+name, outputs, discoverErr)
 	}
-	for harness := range result.Versions {
-		for _, stage := range []string{"AdapterVersion", "IndexerVersion"} {
-			found := false
-			for name := range result.Outputs {
-				found = found || strings.HasPrefix(name, harness+"/"+stage+"/")
+	// Each case is independent and builds its own database, so run them in
+	// parallel: the full corpus is too slow serially for the job budget.
+	for name := range nativeNames {
+		name := name
+		t.Run("native/"+name, func(t *testing.T) {
+			t.Parallel()
+			// Every name here must exist: the anchors and the candidate's
+			// declared cases are all part of the candidate-derived builder. A
+			// typo or a dropped case is a guard error, not a historical shape.
+			observeNative(t, name, testfixture.MaterializeByName(t, name))
+			guardMu.Lock()
+			result.NativeObserved = append(result.NativeObserved, name)
+			guardMu.Unlock()
+		})
+	}
+	// Parallel subtests finish after the parent body, so the aggregate check
+	// and the snapshot write belong to cleanup, which runs after them.
+	t.Cleanup(func() {
+		sort.Strings(result.NativeObserved)
+		for harness := range result.Versions {
+			stages := []string{"AdapterVersion", "IndexerVersion"}
+			if strings.HasSuffix(harness, guardGenerationSuffix) {
+				stages = []string{"IndexerVersion"}
 			}
-			if !found {
-				t.Fatalf("registered harness %s has no %s corpus; add native fixture coverage", harness, stage)
+			for _, stage := range stages {
+				found := false
+				for name := range result.Outputs {
+					found = found || strings.HasPrefix(name, harness+"/"+stage+"/")
+				}
+				if !found {
+					t.Fatalf("registered harness %s has no %s corpus; add native fixture coverage", harness, stage)
+				}
 			}
 		}
+		data, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(os.Getenv("PEASANT_GUARD_OUTPUT"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// guardBuildGeneration runs the indexer's managed-generation builder the way
+// the pipeline does for a file-sourced attempt: the verified captured bytes,
+// the committed metadata, no prior evidence, and a fixed identity and
+// allocator so two revisions mint the same refs. The build input is filled by
+// field name so the probe still compiles against a revision whose input grew
+// fields the probe does not set.
+func guardBuildGeneration(t *testing.T, indexer any, session ingest.DiscoveredSession, filesystem ingest.FileSystem, metadata *ingest.UnifiedMetadata) (any, error) {
+	t.Helper()
+	method := reflect.ValueOf(indexer).MethodByName("BuildGeneration")
+	if !method.IsValid() {
+		t.Fatalf("harness %s declares a managed-generation target but its indexer has no BuildGeneration; update the probe before comparing parsers", session.Harness)
 	}
-	data, err := json.Marshal(result)
+	signature := method.Type()
+	if signature.NumIn() != 2 || signature.NumOut() != 2 || signature.In(1).Kind() != reflect.Struct {
+		t.Fatal("generation builder API changed; update the probe before comparing parsers")
+	}
+	transcript, err := filesystem.ReadFile(session.SourcePath.String())
+	if err != nil {
+		// The pipeline builds no generation without a verified capture.
+		return nil, err
+	}
+	input := reflect.New(signature.In(1)).Elem()
+	fields := []struct {
+		name  string
+		value any
+	}{
+		{"Session", session},
+		{"GenerationID", guardGenerationID},
+		{"CapturedTranscript", transcript},
+		{"RecordedMetadata", metadata},
+		{"Allocator", &guardRefAllocator{}},
+	}
+	for _, field := range fields {
+		target := input.FieldByName(field.name)
+		value := reflect.ValueOf(field.value)
+		if !target.IsValid() || !value.Type().AssignableTo(target.Type()) {
+			t.Fatalf("generation build input field %s changed; update the probe before comparing parsers", field.name)
+		}
+		target.Set(value)
+	}
+	values := method.Call([]reflect.Value{reflect.ValueOf(t.Context()), input})
+	if !values[1].IsNil() {
+		return nil, values[1].Interface().(error)
+	}
+	data, err := json.Marshal(values[0].Interface())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(os.Getenv("PEASANT_GUARD_OUTPUT"), data, 0600); err != nil {
+	var candidate map[string]any
+	if err := json.Unmarshal(data, &candidate); err != nil {
 		t.Fatal(err)
 	}
+	// Diagnostic wording is not persisted parser behavior.
+	delete(candidate, "Diagnostics")
+	// A build without the incomplete-settle policy recorded the settle stamp
+	// for every incomplete generation, which is IncompleteSettleAllowed. Before
+	// the unset zero value was introduced, Allowed had numeric value 0; once
+	// IncompleteSettlePolicy implements fmt.Stringer, Allowed reports
+	// "allowed" (numeric value 1) while unset (0) behaves like retry_required.
+	guardStripDefaultIncompleteSettle(values[0], candidate)
+	if result, ok := candidate["Result"].(map[string]any); ok {
+		if generation, ok := result["Generation"].(map[string]any); ok {
+			if recorded, ok := generation["Metadata"].(map[string]any); ok {
+				guardNormalizeMetadata(recorded)
+			}
+			guardNormalizeCapturedRefs(generation)
+		}
+	}
+	return candidate, nil
+}
+
+func guardIsIncompleteNewCandidate(candidate map[string]any) bool {
+	result, ok := candidate["Result"].(map[string]any)
+	if !ok {
+		return false
+	}
+	generation, ok := result["Generation"].(map[string]any)
+	if !ok {
+		return false
+	}
+	completeness, _ := generation["Completeness"].(string)
+	return completeness == "incomplete_new"
+}
+
+func guardStripDefaultIncompleteSettle(raw reflect.Value, candidate map[string]any) {
+	field := raw.FieldByName("IncompleteSettle")
+	if !field.IsValid() {
+		return
+	}
+	if stringer, ok := field.Interface().(fmt.Stringer); ok {
+		name := stringer.String()
+		if name == "allowed" || (name == "unset" && !guardIsIncompleteNewCandidate(candidate)) {
+			delete(candidate, "IncompleteSettle")
+			return
+		}
+		candidate["IncompleteSettle"] = name
+		return
+	}
+	policy, ok := candidate["IncompleteSettle"].(float64)
+	if !ok {
+		return
+	}
+	switch policy {
+	case 0:
+		delete(candidate, "IncompleteSettle")
+	case 1:
+		candidate["IncompleteSettle"] = "retry_required"
+	}
+}
+
+// guardNormalizeCapturedRefs replaces random opaque CapturedRefs (such as
+// Codex capture-time node refs) with deterministic sequential placeholders
+// while preserving ref count, order, and aliasing.
+func guardNormalizeCapturedRefs(generation map[string]any) {
+	segments, ok := generation["Segments"].([]any)
+	if !ok {
+		return
+	}
+	seen := make(map[string]string)
+	for _, item := range segments {
+		segment, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		refs, ok := segment["CapturedRefs"].([]any)
+		if !ok {
+			continue
+		}
+		for i, raw := range refs {
+			ref, ok := raw.(string)
+			if !ok {
+				continue
+			}
+			norm, exists := seen[ref]
+			if !exists {
+				norm = fmt.Sprintf("e_CAPTURED%08d", len(seen)+1)
+				seen[ref] = norm
+			}
+			refs[i] = norm
+		}
+	}
+}
+
+// guardRefAllocator mints sequential opaque refs, so the same build in two
+// revisions allocates the same identities.
+type guardRefAllocator struct{ entries, submissions int }
+
+func (a *guardRefAllocator) NewEntryRef() (schema.SourceEntryRef, error) {
+	a.entries++
+	return schema.SourceEntryRef(fmt.Sprintf("e_GUARD%08d", a.entries)), nil
+}
+
+func (a *guardRefAllocator) NewSubmissionRef() (schema.SubmissionRef, error) {
+	a.submissions++
+	return schema.SubmissionRef(fmt.Sprintf("s_GUARD%08d", a.submissions)), nil
 }
 
 // Both historical APIs execute the real adapter. Only their return envelope
@@ -531,6 +762,60 @@ func guardPiCorpus(t *testing.T, corpus string, registered map[string]versions, 
 	}
 }
 
+func guardAntigravityCLICorpus(t *testing.T, corpus string, registered map[string]versions, observe func(string, ingest.DiscoveredSession, ingest.FileSystem)) {
+	t.Helper()
+	if _, ok := registered["antigravity-cli"]; !ok {
+		return
+	}
+	path, ok := guardCorpusPath(corpus, "antigravity_cli_indexer.yaml")
+	if !ok {
+		path, ok = guardCorpusPath(os.Getenv("PEASANT_GUARD_FALLBACK_CORPUS"), "antigravity_cli_indexer.yaml")
+	}
+	if !ok {
+		t.Fatalf("registered Antigravity CLI requires native corpus antigravity_cli_indexer.yaml")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Cases []struct {
+			Name          string `yaml:"name"`
+			Transcript    string `yaml:"transcript"`
+			WantStrictErr bool   `yaml:"wantStrictErr"`
+			Oversized     bool   `yaml:"oversized"`
+			ContentOmit   bool   `yaml:"contentOmitted"`
+			UseNilFS      bool   `yaml:"useNilFS"`
+			UTF8BOM       bool   `yaml:"utf8BOM"`
+		} `yaml:"cases"`
+	}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	seen := make(map[string]bool)
+	for _, row := range doc.Cases {
+		if row.WantStrictErr || row.Oversized || row.ContentOmit || row.UseNilFS || row.Transcript == "" {
+			continue
+		}
+		guardName(t, seen, row.Name)
+		filesystem := testutil.NewMemFS()
+		source := row.Transcript
+		if row.UTF8BOM {
+			source = "\xef\xbb\xbf" + source
+		}
+		transcriptPath := "/synthetic/antigravity-cli/brain/" + string(testutil.TestSessionUUID) + "/.system_generated/logs/transcript_full.jsonl"
+		if err := filesystem.WriteFile(transcriptPath, []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+		observe("antigravity-cli/"+row.Name, ingest.DiscoveredSession{
+			SessionID:    testutil.TestSessionUUID,
+			Harness:      ingest.Harness("antigravity-cli"),
+			SourcePath:   ingest.ResolvedPath(transcriptPath),
+			SourceFormat: ingest.SourceFormatJSONL,
+		}, filesystem)
+	}
+}
+
 func guardName(t *testing.T, seen map[string]bool, name string) {
 	t.Helper()
 	if name == "" || seen[name] {
@@ -555,23 +840,32 @@ func guardMetadata(t *testing.T, metadata *ingest.UnifiedMetadata, temporaryRoot
 	if err := json.Unmarshal(data, &object); err != nil {
 		t.Fatal(err)
 	}
-	// Serialization/producer bookkeeping and hashes derived from it are not
-	// adapter semantics. Keep all actual extracted timestamps, stats and context.
+	guardNormalizeMetadata(object)
+	return object
+}
+
+// guardNormalizeMetadata removes serialization/producer bookkeeping and the
+// hashes derived from it, which are not parser semantics. All actual
+// extracted timestamps, stats and context stay compared.
+func guardNormalizeMetadata(object map[string]any) {
 	for _, key := range []string{"schemaVersion", "adapterVersion", "contentHash", "metadataHash", "artifactHash", "derivedAt"} {
 		delete(object, key)
 	}
 	if timestamp, ok := object["timestamp"].(map[string]any); ok {
 		delete(timestamp, "ingested")
 	}
-	return object
 }
 
 type guardEnvironment map[string]string
 
 func (e guardEnvironment) LookupEnv(key string) (string, bool) { value, ok := e[key]; return value, ok }
 
+var guardMu sync.Mutex
+
 func guardRecord(t *testing.T, result *guardSnapshot, name string, value any, err error) {
 	t.Helper()
+	guardMu.Lock()
+	defer guardMu.Unlock()
 	if _, exists := result.Outputs[name]; exists {
 		t.Fatalf("duplicate observation %s", name)
 	}

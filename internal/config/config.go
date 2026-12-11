@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
+	"regexp/syntax"
 	"runtime"
 	"slices"
 	"sort"
@@ -626,12 +626,13 @@ type RedactionConfig struct {
 // SourcesConfig defines which conversation harnesses are enabled and where their
 // data lives on disk. YAML keys use canonical bestiary.Harness identifiers.
 type SourcesConfig struct {
-	ClaudeCode SourceProviderConfig `yaml:"claude-code"`
-	OpenCode   SourceProviderConfig `yaml:"opencode"`
-	Codex      SourceProviderConfig `yaml:"codex"`
-	Cursor     SourceProviderConfig `yaml:"cursor"`
-	Strike     SourceProviderConfig `yaml:"strike"`
-	Pi         SourceProviderConfig `yaml:"pi"`
+	ClaudeCode     SourceProviderConfig `yaml:"claude-code"`
+	OpenCode       SourceProviderConfig `yaml:"opencode"`
+	Codex          SourceProviderConfig `yaml:"codex"`
+	Cursor         SourceProviderConfig `yaml:"cursor"`
+	Strike         SourceProviderConfig `yaml:"strike"`
+	Pi             SourceProviderConfig `yaml:"pi"`
+	AntigravityCLI SourceProviderConfig `yaml:"antigravity-cli"`
 
 	// deprecatedClaude captures the legacy "claude:" key for error reporting.
 	// Parsing errors out if this is set; the field exists only so the YAML
@@ -656,6 +657,8 @@ func (s *SourcesConfig) Provider(harness defaults.Harness) (*SourceProviderConfi
 		return &s.Strike, true
 	case defaults.HarnessPi:
 		return &s.Pi, true
+	case defaults.HarnessAntigravityCLI:
+		return &s.AntigravityCLI, true
 	default:
 		return nil, false
 	}
@@ -722,6 +725,10 @@ func BaseConfig() *Config {
 			Strike: SourceProviderConfig{
 				Enabled: false,
 				Paths:   []string{defaults.DefaultStrikePath.String()},
+			},
+			AntigravityCLI: SourceProviderConfig{
+				Enabled: true,
+				Paths:   []string{defaults.DefaultAntigravityCLIPath.String()},
 			},
 			Mock: MockConfig{
 				Enabled: defaults.DefaultMockEnabled,
@@ -906,7 +913,11 @@ func CustomPatternsToUserPatterns(patterns []CustomPattern) ([]redact.UserPatter
 		if !cat.IsValid() {
 			return nil, fmt.Errorf("config: custom pattern %q: unknown category %q", p.ID, p.Category)
 		}
-		if _, err := regexp.Compile(p.Pattern); err != nil {
+		// Deliberately keep the stdlib parser: the pinned redact executor uses
+		// stdlib regexp, which rejects RE2-only syntax such as \C. regexp.Compile's
+		// accept set is syntax.Parse with Perl flags: simplifying the parsed tree
+		// and syntax.Compile add no errors. Remove when redact uses go-re2.
+		if _, err := syntax.Parse(p.Pattern, syntax.Perl); err != nil {
 			return nil, fmt.Errorf("config: custom pattern %q: invalid regex: %w", p.ID, err)
 		}
 		out = append(out, redact.UserPattern{
@@ -977,6 +988,9 @@ func validate(cfg *Config, selectionRequired bool) error {
 	}
 	if cfg.Sources.Pi.Enabled && len(cfg.Sources.Pi.Paths) == 0 {
 		return fmt.Errorf("config: enabled source %q must have at least one path", defaults.HarnessPi)
+	}
+	if cfg.Sources.AntigravityCLI.Enabled && len(cfg.Sources.AntigravityCLI.Paths) == 0 {
+		return fmt.Errorf("config: enabled source %q must have at least one path", defaults.HarnessAntigravityCLI)
 	}
 
 	// Validate mock section values when mock is enabled.

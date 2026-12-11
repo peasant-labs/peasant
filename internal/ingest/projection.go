@@ -145,7 +145,8 @@ type ClassifiedBlock struct {
 	Extra string
 	// RawByteLength is the producer-measured source size of this block's
 	// content. Nil means the producer measured no size. When set it is written
-	// straight to the stored entry.
+	// straight to the stored entry. What a producer measures for a block carved
+	// from one source record is stated at that producer.
 	RawByteLength *int
 	// Omitted is the source record this block stands in for: a record left out
 	// before redaction. It is valid only at depth 0 in the main partition,
@@ -300,7 +301,7 @@ func buildGenerationAndContent(capture ClassifiedCapture, allocator RefAllocator
 		Aliases:              aliases,
 		SourceEvidenceDigest: capture.SourceEvidenceDigest,
 	}
-	applyStrictCounts(&generation, capture.Completeness)
+	applyStrictCounts(&generation, capture.Completeness, EntriesToTurns(hydrateProjectionEntriesForCount(partitions.main.Entries, contentBytes)))
 	if err := generation.Validate(); err != nil {
 		return indexformat.Generation{}, nil, err
 	}
@@ -1041,7 +1042,14 @@ func projectionEntry(capture ClassifiedCapture, rb *resolvedBlock) (schema.Sessi
 	}
 	switch block.EntryType {
 	case schema.EntryTypeToolUse:
-		entry.HasToolUse = true
+		// A depth-0 tool_use block with no tool call key and no tool name is
+		// a prose-less managed carrier (opencode, codex): it groups the tool
+		// calls below it but makes none itself, so it carries no countable
+		// tool use. Claude carriers always name their tools, so this guard
+		// never touches them.
+		if block.Depth != 0 || block.ToolCallKey != "" || block.ToolName != "" {
+			entry.HasToolUse = true
+		}
 		entry.ToolInput = nonEmptyString(block.ToolArguments)
 		entry.ContentPreview = nonEmptyString(block.ToolArguments)
 	case schema.EntryTypeToolResult:
@@ -1189,6 +1197,31 @@ func attachProjectionNativeMetadata(partitions *projectionPartitions, resolved [
 		}
 		toolIDs[callKey{partition: rb.section, native: rb.block.ToolCallKey}] = string(rb.ref)
 	}
+	turnIndexByRef := func(entries []schema.SessionEntry) map[schema.SourceEntryRef]int {
+		turns := EntriesToTurns(entries)
+		byRef := make(map[schema.SourceEntryRef]int, len(turns))
+		for _, turn := range turns {
+			if turn.SourceEntryRef != "" {
+				byRef[schema.SourceEntryRef(turn.SourceEntryRef)] = turn.Index
+			}
+		}
+		return byRef
+	}
+	var mainTurnIndex map[schema.SourceEntryRef]int
+	earlierTurnIndex := make([]map[schema.SourceEntryRef]int, len(partitions.earlier))
+	turnIndexForSection := func(section int) map[schema.SourceEntryRef]int {
+		if section == 0 {
+			if mainTurnIndex == nil {
+				mainTurnIndex = turnIndexByRef(partitions.main.Entries)
+			}
+			return mainTurnIndex
+		}
+		idx := section - 1
+		if earlierTurnIndex[idx] == nil {
+			earlierTurnIndex[idx] = turnIndexByRef(partitions.earlier[idx].Content.Entries)
+		}
+		return earlierTurnIndex[idx]
+	}
 	for _, rb := range resolved {
 		if rb.dropped || rb.inherited || len(rb.block.NativeAttachments) == 0 {
 			continue
@@ -1214,6 +1247,13 @@ func attachProjectionNativeMetadata(partitions *projectionPartitions, resolved [
 					return fmt.Errorf("ingest.BuildGeneration: native key %q native attachment %q names tool call %q with no tool_use in the same partition; the attachment would be split; supply the call block in its partition", rb.block.NativeKey, supplied.ID, supplied.AttachmentToolCallKey)
 				}
 				record.Attachment = &schema.NativeAttachmentRef{ToolCallID: toolID}
+			} else if supplied.Kind != schema.NativeMetadataPiCustomData {
+				turnIdx, ok := turnIndexForSection(rb.section)[rb.ref]
+				if !ok {
+					return fmt.Errorf("ingest.BuildGeneration: native key %q native attachment %q has no folded turn in its partition", rb.block.NativeKey, supplied.ID)
+				}
+				idx := turnIdx
+				record.Attachment = &schema.NativeAttachmentRef{TurnIndex: &idx}
 			}
 			if rb.section == 0 {
 				partitions.main.NativeMetadata = append(partitions.main.NativeMetadata, record)
@@ -1434,12 +1474,48 @@ func buildProjectionAliases(resolved []*resolvedBlock) ([]indexformat.NativeAlia
 	return aliases, nil
 }
 
-// applyStrictCounts writes the single count authority and the prose-title refs.
-// TurnCount is the emitted main entry cardinality after folding; the input
-// count is the distinct submission refs that satisfy the strict predicate.
-func applyStrictCounts(generation *indexformat.Generation, completeness indexformat.GenerationCompleteness) {
+// hydrateProjectionEntriesForCount fills each emitted entry's display field
+// from its captured content bytes before the count fold, exactly as every
+// reader hydrates a served projection. A native carrier can hold no preview of
+// its own; counting the raw rows would suppress every carrier and report zero
+// turns for a transcript a reader sees. Retained-unknown carriers are left
+// alone: their bytes are evidence, never display prose.
+func hydrateProjectionEntriesForCount(entries []schema.SessionEntry, content map[schema.SourceEntryRef][]byte) []schema.SessionEntry {
+	out := make([]schema.SessionEntry, len(entries))
+	for i := range entries {
+		entry := entries[i]
+		if entry.SourceEntryRef == "" || IsRetainedUnknownCarrier(entry) {
+			out[i] = entry
+			continue
+		}
+		full, ok := content[entry.SourceEntryRef]
+		if !ok {
+			out[i] = entry
+			continue
+		}
+		text := string(full)
+		switch entry.EntryType {
+		case schema.EntryTypeToolUse:
+			entry.ToolInput = &text
+		case schema.EntryTypeToolResult:
+			entry.ToolOutput = &text
+		default:
+			entry.ContentPreview = &text
+		}
+		out[i] = entry
+	}
+	return out
+}
+
+// applyStrictCounts writes the count authorities and the prose-title refs.
+// TurnCount is the number of folded turns, system and tool rows included, and
+// ConversationTurnCount is the folded turns on the contract's allowed list.
+// Both are computed here, once, from the same fold every reader uses, so a
+// stored or published count is never a raw record count and every count
+// surface reports the same thing. The input count is the
+// distinct submission refs that satisfy the strict predicate.
+func applyStrictCounts(generation *indexformat.Generation, completeness indexformat.GenerationCompleteness, turns []Turn) {
 	main := generation.Main.Entries
-	turnCount := 0
 	submissions := make(map[schema.SubmissionRef]struct{})
 	var titleRefs []schema.SourceEntryRef
 	for i := range main {
@@ -1453,9 +1529,6 @@ func applyStrictCounts(generation *indexformat.Generation, completeness indexfor
 			// from the count the same way an evidence-only carrier is.
 			continue
 		}
-		if entry.Depth == 0 {
-			turnCount++
-		}
 		if !eligibleInputProvenance(entry.Provenance) {
 			continue
 		}
@@ -1464,7 +1537,9 @@ func applyStrictCounts(generation *indexformat.Generation, completeness indexfor
 			titleRefs = append(titleRefs, entry.SourceEntryRef)
 		}
 	}
-	generation.Metadata.Stats.TurnCount = turnCount
+	generation.Metadata.Stats.TurnCount = len(turns)
+	conversationTurnCount := int64(ConversationTurnCount(turns))
+	generation.Metadata.Stats.ConversationTurnCount = &conversationTurnCount
 	generation.TitleRefs = titleRefs
 	if completeness == indexformat.GenerationCompletenessComplete {
 		count := int64(len(submissions))

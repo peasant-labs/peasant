@@ -76,6 +76,10 @@ type GenerationCommit struct {
 	AuthorEmail string
 	CommitTime  int64
 	AuthorTime  int64
+	// Repository is the canonical repository the commit belongs to (remote URL
+	// or owner/name, as ingest defines remote identity). Empty means the
+	// commit belongs to the session's own git_remote.
+	Repository string
 }
 
 // GenerationAssociation is one session_generation_associations row, in
@@ -184,21 +188,30 @@ type GenerationChildren struct {
 // per-field provenance. SeedJSON is the harness-only seed home: written only
 // by the harness updates and the migration backfills, never by COMPUTE.
 type CapturedStats struct {
-	SessionID            schema.SessionID
-	TurnCount            *int
-	InputSubmissionCount *int64
-	ToolCallCount        *int
-	SubagentCount        *int
-	DurationMs           *int64
-	TokensIn             *int
-	TokensOut            *int
-	ThoughtTokens        *int
-	CachedReadTokens     *int
-	CachedWriteTokens    *int
-	SeedJSON             *string // harness-only seed document; never written by COMPUTE
-	Source               StatsSource
-	UpdatedAtMs          int64
-	Overflow             *string // opaque: stat kinds not yet promoted
+	SessionID schema.SessionID
+	// TurnCount is the number of folded turns of the session's main
+	// partition, system and tool rows included. The index-time fold and the
+	// upgrade recount write it. On a session whose entries are gone it still
+	// holds the value an earlier store kept, which may be a raw harness
+	// record count.
+	TurnCount *int
+	// ConversationTurnCount is the producer's conversation turn count: the
+	// folded turns on the contract's allowed list. It is the turn count every
+	// list, sort, filter, average and reader-facing surface reports.
+	ConversationTurnCount *int
+	InputSubmissionCount  *int64
+	ToolCallCount         *int
+	SubagentCount         *int
+	DurationMs            *int64
+	TokensIn              *int
+	TokensOut             *int
+	ThoughtTokens         *int
+	CachedReadTokens      *int
+	CachedWriteTokens     *int
+	SeedJSON              *string // harness-only seed document; never written by COMPUTE
+	Source                StatsSource
+	UpdatedAtMs           int64
+	Overflow              *string // opaque: stat kinds not yet promoted
 }
 
 // SeedWriteAllowed is the seed rule: it reports whether an origin may write
@@ -321,6 +334,7 @@ func serializeMetadata(gen GenerationRecord, children GenerationChildren, stats 
 			Hash: commit.Hash, Message: commit.Message,
 			AuthorName: commit.AuthorName, AuthorEmail: commit.AuthorEmail,
 			CommitTime: commit.CommitTime, AuthorTime: commit.AuthorTime,
+			Repository: commit.Repository,
 		})
 	}
 	for _, association := range children.Associations {
@@ -372,9 +386,16 @@ func serializeMetadata(gen GenerationRecord, children GenerationChildren, stats 
 // NULL-to-wire mapping) and as absent for the optional pointers.
 func capturedStatsToSessionStats(stats CapturedStats) schema.SessionStats {
 	out := schema.SessionStats{}
+	// The rebuilt metadata document is reused as prior evidence and, during
+	// migration, compared with the retained document it was built from. It
+	// carries each turn number exactly as the stats it is given hold it: the
+	// folded turn count, and the conversation turn count only when present, so
+	// a retained document without the count rebuilds without it. The adapter's
+	// own raw value stays in seed_json.
 	if stats.TurnCount != nil {
 		out.TurnCount = *stats.TurnCount
 	}
+	out.ConversationTurnCount = intPtrToInt64(stats.ConversationTurnCount)
 	out.InputSubmissionCount = stats.InputSubmissionCount
 	if stats.ToolCallCount != nil {
 		out.ToolCallCount = *stats.ToolCallCount

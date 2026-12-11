@@ -158,14 +158,14 @@ type orphanTransientReconcileStore struct {
 
 var _ ingest.OrphanParentReconciler = (*orphanTransientReconcileStore)(nil)
 
-func (s *orphanTransientReconcileStore) InvalidateStaleParentOrigins(ctx context.Context) (int64, error) {
+func (s *orphanTransientReconcileStore) InvalidateStaleParentOrigins(ctx context.Context, scope ingest.StoreScope) (int64, error) {
 	if s.invalidateFault != "" {
 		fault := s.invalidateFault
 		s.invalidateFault = ""
 		s.invalidateInjections++
 		return 0, errors.New(fault)
 	}
-	return s.Store.InvalidateStaleParentOrigins(ctx)
+	return s.Store.InvalidateStaleParentOrigins(ctx, scope)
 }
 
 func (s *orphanTransientReconcileStore) ReconcileParentCache(ctx context.Context, updates []ingest.ParentCacheReconcile) error {
@@ -409,7 +409,7 @@ func runOrphanCaseWith(t *testing.T, byID map[string]orphanSessionFixture, tc or
 		t.Fatalf("create output directory %q: %v", env.outputDir, err)
 	}
 	dbPath := storetest.CopyGoldenDB(t)
-	db, err := store.Open(dbPath, store.WithSkipMigrations())
+	db, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -554,7 +554,7 @@ func runOrphanCaseWith(t *testing.T, byID map[string]orphanSessionFixture, tc or
 	if err := db.Close(); err != nil {
 		t.Fatalf("close store before reopen: %v", err)
 	}
-	reopened, err := store.Open(dbPath, store.WithSkipMigrations())
+	reopened, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatalf("reopen store: %v", err)
 	}
@@ -832,16 +832,25 @@ func assertOrphanExpectations(
 func assertOrphanParentCache(t *testing.T, ctx context.Context, db *store.Store, label string, want map[string]*string) {
 	t.Helper()
 	for id, wantCache := range want {
-		row, err := db.SessionByID(ctx, id)
+		// Read the raw availability cache, not the logical parent answer:
+		// SessionByID renders LogicalParentSQL, which is a different question
+		// and may name an evidence or snapshot parent while the cache is NULL.
+		rawCache, err := db.ParentCacheForSession(ctx, id)
 		if err != nil {
-			t.Fatalf("case %q: SessionByID(%q): %v", label, id, err)
+			t.Fatalf("case %q: ParentCacheForSession(%q): %v", label, id, err)
 		}
-		if row == nil {
-			t.Fatalf("case %q: cannot check parent cache of missing session %q", label, id)
+		if rawCache == nil {
+			row, err := db.SessionByID(ctx, id)
+			if err != nil {
+				t.Fatalf("case %q: SessionByID(%q): %v", label, id, err)
+			}
+			if row == nil {
+				t.Fatalf("case %q: cannot check parent cache of missing session %q", label, id)
+			}
 		}
 		var gotCache *string
-		if row.ParentID != nil && *row.ParentID != "" {
-			gotCache = row.ParentID
+		if rawCache != nil && *rawCache != "" {
+			gotCache = rawCache
 		}
 		if !orphanOptionalEqual(gotCache, wantCache) {
 			t.Fatalf("case %q: parent cache of %q = %v, want %v", label, id, orphanDisplay(gotCache), orphanDisplay(wantCache))
@@ -858,7 +867,7 @@ func assertOrphanOrigins(t *testing.T, ctx context.Context, db *store.Store, lab
 	if len(want) == 0 {
 		return
 	}
-	rows, err := db.ListStaleOriginSessions(ctx, ingest.OriginRuleVersion+1)
+	rows, err := db.ListStaleOriginSessions(ctx, ingest.OriginRuleVersion+1, ingest.AllStoredSessions())
 	if err != nil {
 		t.Fatalf("case %q: ListStaleOriginSessions: %v", label, err)
 	}

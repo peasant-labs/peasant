@@ -3,9 +3,9 @@ package kickstart_test
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -31,13 +31,15 @@ type listingsDoc struct {
 	Listings             []ftue.SessionListing `yaml:"listings"`
 }
 
-//go:embed testdata/listings.yaml
-var listingsData []byte
+func listingsData(t *testing.T) []byte {
+	t.Helper()
+	return readMovedDiscoveryFixture(t, "listings.yaml")
+}
 
 func loadListings(t *testing.T) listingsDoc {
 	t.Helper()
 	var doc listingsDoc
-	if err := decodeStrictFixture(listingsData, &doc); err != nil {
+	if err := decodeStrictFixture(listingsData(t), &doc); err != nil {
 		t.Fatalf("decode listings fixture: %v", err)
 	}
 	if doc.ExpectedListingCount != len(doc.Listings) || len(doc.Listings) == 0 {
@@ -48,8 +50,9 @@ func loadListings(t *testing.T) listingsDoc {
 
 func TestListingsFixtureRejectsUnknownCloneIdentityKey(t *testing.T) {
 	t.Parallel()
-	malformed := bytes.Replace(listingsData, []byte("workingDir:"), []byte("workingDirectoryTypo:"), 1)
-	if bytes.Equal(malformed, listingsData) {
+	raw := listingsData(t)
+	malformed := bytes.Replace(raw, []byte("workingDir:"), []byte("workingDirectoryTypo:"), 1)
+	if bytes.Equal(malformed, raw) {
 		t.Fatal("listings fixture has no workingDir key to mutate")
 	}
 	var document listingsDoc
@@ -163,8 +166,11 @@ func TestScannerTreeSource_MetaRoundTripsToProjectSelection(t *testing.T) {
 		t.Fatalf("project git remote = %q, want %q (from node meta)",
 			hc.Projects[0].GitRemote, project.Meta[settings.MetaRemote])
 	}
-	if hc.Projects[0].Branches != nil {
-		t.Fatalf("a wholly-checked project must carry nil Branches (all branches), got %v", hc.Projects[0].Branches)
+	// Choosing every branch of a project saves each of them; a branch that
+	// appears later is admitted by the new-branch setting, not by a rule with no
+	// branch list.
+	if want := []string{"feature/x", "main"}; !reflect.DeepEqual(hc.Projects[0].Branches, want) {
+		t.Fatalf("a wholly-checked project must carry every branch it shows, got %v, want %v", hc.Projects[0].Branches, want)
 	}
 }
 
@@ -260,7 +266,8 @@ func TestScannerTreeSource_RepositoryRootAndBranchSpanHarnesses(t *testing.T) {
 	if project.Meta[settings.MetaProjectHarness] != "" {
 		t.Fatalf("cross-harness project root carries one misleading harness %q", project.Meta[settings.MetaProjectHarness])
 	}
-	if len(project.Children) != 1 || project.Children[0].Meta[settings.MetaBranch] != "main" {
+	const fixtureBranch = "main"
+	if len(project.Children) != 1 || project.Children[0].Meta[settings.MetaBranch] != fixtureBranch {
 		t.Fatalf("same branch across harnesses was not coalesced: %#v", project.Children)
 	}
 	sessions := project.Children[0].Children

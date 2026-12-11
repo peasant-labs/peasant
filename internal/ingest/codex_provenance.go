@@ -778,6 +778,8 @@ func (c *codexBlockClassifier) classifyNode(node CodexCapturedNode) error {
 		c.classifyToolUse(node, payload, metadata)
 	case "function_call_output", "custom_tool_call_output":
 		c.classifyToolResult(node, payload, metadata)
+	case "compacted_summary":
+		c.classifyCompactedSummary(node, metadata)
 	default:
 		c.classifyUnlistedNative(node, payload, metadata)
 	}
@@ -1006,7 +1008,7 @@ type codexContextOverride struct {
 // developer's configuration, never a person; harness_authored_configuration is
 // the harness itself.
 func (c *codexBlockClassifier) envelopeContext(node CodexCapturedNode, metadata codexEnvelopeMetadata, ownership schema.ContentOwnership) (codexContextOverride, bool) {
-	roleContext := node.NativeRole == "developer" || node.NativeRole == "system"
+	roleContext := node.NativeRole == string(codexRoleDeveloper) || node.NativeRole == string(codexRoleSystem)
 	harnessConfig := metadata.HasHarnessAuthored && metadata.HarnessAuthoredConfiguration
 	clientConfig := metadata.HasClientAuthored && metadata.ClientAuthored
 	if !roleContext && !harnessConfig && !clientConfig {
@@ -1155,7 +1157,7 @@ func (c *codexBlockClassifier) resolveDelivery(node CodexCapturedNode, payload c
 func (c *codexBlockClassifier) classifyEmptyMessage(node CodexCapturedNode, payload codexItemPayload, metadata codexEnvelopeMetadata, ownership schema.ContentOwnership) {
 	origin, actor, delivery := schema.ContentOriginUnknown, schema.ActorOriginUnknown, schema.DeliveryOriginUnknown
 	role, entryType := codexPresentation(node.NativeRole, origin)
-	if payload.Role == "developer" || payload.Role == "system" || metadata.HasHarnessAuthored && metadata.HarnessAuthoredConfiguration || metadata.HasClientAuthored && metadata.ClientAuthored {
+	if payload.Role == string(codexRoleDeveloper) || payload.Role == string(codexRoleSystem) || metadata.HasHarnessAuthored && metadata.HarnessAuthoredConfiguration || metadata.HasClientAuthored && metadata.ClientAuthored {
 		origin = schema.ContentOriginHarnessContext
 		actor = schema.ActorOriginHarness
 		delivery = schema.DeliveryOriginSystemLifecycle
@@ -1343,10 +1345,11 @@ func (c *codexBlockClassifier) classifyReasoning(node CodexCapturedNode, payload
 
 // classifyToolUse emits the depth-1 tool_use block under the assistant carrier
 // its segment belongs to. The first local agent-output text/thinking block
-// after a non-assistant block is that carrier; a tool-only segment creates an
-// empty assistant carrier with its own ref. The carrier counts as the tool-only
-// turn without claiming content, and one folded tool adds exactly one main
-// record. Correlation is the native call identity, never text equality.
+// after a non-assistant block is that carrier; a tool-only segment creates a
+// prose-less assistant carrier with its own ref. The carrier is typed tool_use
+// and holds no tool call of its own, so it leaves the conversation count while
+// its tool calls keep their own turns. Correlation is the native call
+// identity, never text equality.
 func (c *codexBlockClassifier) classifyToolUse(node CodexCapturedNode, payload codexItemPayload, metadata codexEnvelopeMetadata) {
 	ownership := ownershipOf(node, metadata)
 	if ownership == schema.ContentOwnershipUncertain {
@@ -1358,12 +1361,18 @@ func (c *codexBlockClassifier) classifyToolUse(node CodexCapturedNode, payload c
 	}
 	if carrierKey == "" {
 		carrierKey = node.NativeKey + "/carrier"
+		// A tool-only segment holds no prose, so its carrier is a tool_use
+		// turn with no countable tool use of its own: no call key, no tool
+		// name, no content.
+		hasProse := false
+		hasToolUse := true
+		hasThinking := false
 		c.emit(ClassifiedBlock{
 			NativeKey: carrierKey,
 			Section:   sectionOf(ownership),
 			Uncertain: ownership == schema.ContentOwnershipUncertain,
 			Role:      RoleAssistant,
-			EntryType: EntryTypeText,
+			EntryType: assistantEntryType(hasProse, hasToolUse, hasThinking),
 		})
 		if ownership == schema.ContentOwnershipLocal {
 			c.carrierKey = carrierKey
@@ -1473,6 +1482,54 @@ func (c *codexBlockClassifier) classifyToolResult(node CodexCapturedNode, payloa
 // table does not name. Content and the valid source role survive with
 // unknown provenance: no text-derived repair, no invented authorship, and no
 // count or title contribution.
+type codexCompactionExtraJSON struct {
+	KeptMessageCount int `json:"kept_message_count"`
+}
+
+func (c *codexBlockClassifier) classifyCompactedSummary(node CodexCapturedNode, metadata codexEnvelopeMetadata) {
+	var payload struct {
+		Message            string          `json:"message"`
+		Summary            string          `json:"summary"`
+		ReplacementHistory json.RawMessage `json:"replacement_history"`
+	}
+	_ = json.Unmarshal(node.Payload, &payload)
+
+	ownership := ownershipOf(node, metadata)
+	partType := CodexTypeCompacted
+	rawLen := int(node.ByteEndExclusive - node.ByteStart)
+	summaryText := firstNonEmpty(payload.Message, payload.Summary)
+
+	var content string
+	if summaryText == "" {
+		content = codexControlPreview(CodexTypeCompacted, nil)
+	} else {
+		content = summaryText
+	}
+	provenance := compactionLifecycleProvenance(ownership, summaryText != "")
+
+	var extra string
+	if keptCount, present, malformed := codexArrayState(payload.ReplacementHistory); present && !malformed {
+		if encoded, err := json.Marshal(codexCompactionExtraJSON{KeptMessageCount: keptCount}); err == nil {
+			extra = string(encoded)
+		}
+	}
+
+	nativeKey := fmt.Sprintf("%s/b0", node.NativeKey)
+	c.emit(ClassifiedBlock{
+		NativeKey:     nativeKey,
+		Section:       sectionOf(ownership),
+		Uncertain:     ownership == schema.ContentOwnershipUncertain,
+		Role:          RoleSystem,
+		EntryType:     EntryTypeSystem,
+		PartType:      &partType,
+		Content:       content,
+		Extra:         extra,
+		RawByteLength: &rawLen,
+		Provenance:    provenance,
+	})
+	c.observeCarrier(provenance.Origin, nativeKey, ownership)
+}
+
 func (c *codexBlockClassifier) classifyUnlistedNative(node CodexCapturedNode, payload codexItemPayload, metadata codexEnvelopeMetadata) {
 	ownership := ownershipOf(node, metadata)
 	text := codexJoinBlockTexts(payload.Content)

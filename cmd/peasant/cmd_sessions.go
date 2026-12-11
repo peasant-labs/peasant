@@ -164,5 +164,7 @@ func BuildSessionsCommand() *cobra.Command {
 	sessionsCmd.AddCommand(buildSessionsContextCommand())
 	sessionsCmd.AddCommand(buildSessionsPromptsCommand())
 	sessionsCmd.AddCommand(buildSessionsGrepCommand())
+	sessionsCmd.AddCommand(buildSessionsSearchCommand())
+	sessionsCmd.AddCommand(buildSessionsReviewCommand())
 	return sessionsCmd
 }

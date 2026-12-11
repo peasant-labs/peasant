@@ -280,20 +280,28 @@ WHERE g.session_id = ? AND g.generation_id = ?`, &sqlitex.ExecOptions{
 	if latestAttemptStats, ok, err := readLatestAttemptStatsOnConn(conn, sessionID, generationID); err != nil {
 		return metadata, session, err
 	} else if ok {
+		// A producer stats document recorded before the conversation turn
+		// count existed has no such key. The session's stored count stands in
+		// for it, the same fallback the available detail row applies, so both
+		// reads of one session agree.
+		if latestAttemptStats.ConversationTurnCount == nil {
+			latestAttemptStats.ConversationTurnCount = metadata.Stats.ConversationTurnCount
+		}
 		metadata.Stats = latestAttemptStats
 	}
 	session = schema.SessionDetailPayload{
-		ID:                   string(sessionID),
-		Harness:              metadata.ModelHarness,
-		StartTime:            time.UnixMilli(metadata.Timestamp.Start),
-		EndTime:              time.UnixMilli(metadata.Timestamp.End),
-		TurnCount:            metadata.Stats.TurnCount,
-		InputSubmissionCount: metadata.Stats.InputSubmissionCount,
-		ToolCallCount:        metadata.Stats.ToolCallCount,
-		ParentSessionID:      snapshotLogicalParent(metadata),
-		RootSessionID:        metadata.RootSessionID,
-		Purpose:              metadata.Purpose,
-		Relationships:        metadata.Relationships,
+		ID:                    string(sessionID),
+		Harness:               metadata.ModelHarness,
+		StartTime:             time.UnixMilli(metadata.Timestamp.Start),
+		EndTime:               time.UnixMilli(metadata.Timestamp.End),
+		TurnCount:             metadata.Stats.TurnCount,
+		ConversationTurnCount: metadata.Stats.ConversationTurnCount,
+		InputSubmissionCount:  metadata.Stats.InputSubmissionCount,
+		ToolCallCount:         metadata.Stats.ToolCallCount,
+		ParentSessionID:       snapshotLogicalParent(metadata),
+		RootSessionID:         metadata.RootSessionID,
+		Purpose:               metadata.Purpose,
+		Relationships:         metadata.Relationships,
 	}
 	return metadata, session, nil
 }
@@ -355,7 +363,7 @@ WHERE session_id = ? AND generation_id = ? ORDER BY ordinal`, func(stmt *sqlite.
 			})
 			return nil
 		}},
-		{`SELECT hash, message, author_name, author_email, commit_time, author_time FROM session_generation_commits
+		{`SELECT hash, message, author_name, author_email, commit_time, author_time, COALESCE(repository, '') FROM session_generation_commits
 WHERE session_id = ? AND generation_id = ? ORDER BY ordinal`, func(stmt *sqlite.Stmt) error {
 			children.commits = append(children.commits, schema.CommitInfo{
 				Hash:        stmt.ColumnText(0),
@@ -364,6 +372,7 @@ WHERE session_id = ? AND generation_id = ? ORDER BY ordinal`, func(stmt *sqlite.
 				AuthorEmail: stmt.ColumnText(3),
 				CommitTime:  stmt.ColumnInt64(4),
 				AuthorTime:  stmt.ColumnInt64(5),
+				Repository:  stmt.ColumnText(6),
 			})
 			return nil
 		}},
@@ -445,9 +454,13 @@ FROM session_relationship_evidence WHERE session_id = ? AND generation_id = ? OR
 // harmonizedTitleRefsOnConn reads the ordered title refs for one generation.
 func harmonizedTitleRefsOnConn(conn *sqlite.Conn, sessionID schema.SessionID, generationID string) ([]schema.SourceEntryRef, error) {
 	var refs []schema.SourceEntryRef
-	err := sqlitex.Execute(conn, `SELECT source_entry_ref FROM session_generation_title_refs
+	rowsID, err := rowsGenerationIDOnConn(conn, sessionID, generationID)
+	if err != nil {
+		return nil, err
+	}
+	err = sqlitex.Execute(conn, `SELECT source_entry_ref FROM session_generation_title_refs
 WHERE session_id = ? AND generation_id = ? ORDER BY ordinal`, &sqlitex.ExecOptions{
-		Args: []any{string(sessionID), generationID},
+		Args: []any{string(sessionID), rowsID},
 		ResultFunc: func(stmt *sqlite.Stmt) error {
 			ref, err := schema.NewSourceEntryRef(stmt.ColumnText(0))
 			if err != nil {
@@ -491,8 +504,15 @@ func harmonizedPartitionsOnConn(conn *sqlite.Conn, sessionID schema.SessionID, g
 	return harmonizedPartitionsModeOnConn(conn, sessionID, generationID, false)
 }
 
+// The sections, the mapping and the native metadata are parsed rows, read
+// under the id the resolver names; generationID still names the generation in
+// errors.
 func harmonizedPartitionsModeOnConn(conn *sqlite.Conn, sessionID schema.SessionID, generationID string, authoritative bool) (generationPartitions, []indexformat.ContentRecord, error) {
 	partitions := generationPartitions{}
+	rowsID, err := rowsGenerationIDOnConn(conn, sessionID, generationID)
+	if err != nil {
+		return partitions, nil, err
+	}
 	type section struct {
 		partitionID int
 		state       string
@@ -500,7 +520,7 @@ func harmonizedPartitionsModeOnConn(conn *sqlite.Conn, sessionID schema.SessionI
 	var sections []section
 	if err := sqlitex.Execute(conn, `SELECT partition_id, COALESCE(earlier_state, '') FROM session_projection_sections
 WHERE session_id = ? AND generation_id = ? ORDER BY partition_id`, &sqlitex.ExecOptions{
-		Args: []any{string(sessionID), generationID},
+		Args: []any{string(sessionID), rowsID},
 		ResultFunc: func(stmt *sqlite.Stmt) error {
 			sections = append(sections, section{stmt.ColumnInt(0), stmt.ColumnText(1)})
 			return nil
@@ -526,7 +546,7 @@ LEFT JOIN session_entry_bodies b
   ON b.session_id = m.session_id AND b.body_digest = m.body_digest
 WHERE m.session_id = ? AND m.generation_id = ?
 ORDER BY m.partition_id, m.entry_index`, &sqlitex.ExecOptions{
-		Args: []any{string(sessionID), generationID},
+		Args: []any{string(sessionID), rowsID},
 		ResultFunc: func(stmt *sqlite.Stmt) error {
 			partitionID := stmt.ColumnInt(0)
 			if stmt.ColumnType(1) == sqlite.TypeNull {
@@ -557,7 +577,7 @@ ORDER BY m.partition_id, m.entry_index`, &sqlitex.ExecOptions{
 	}
 	var content []indexformat.ContentRecord
 	for _, s := range sections {
-		native, err := harmonizedNativeMetadataOnConn(conn, sessionID, generationID, s.partitionID)
+		native, err := harmonizedNativeMetadataOnConn(conn, sessionID, rowsID, s.partitionID)
 		if err != nil {
 			return partitions, nil, err
 		}
@@ -783,10 +803,15 @@ func harmonizedContentField(entry schema.SessionEntry) string {
 func readHarmonizedBodyOnConn(conn *sqlite.Conn, sessionID schema.SessionID, generationID string, ref schema.SourceEntryRef, digest string) (EntryRecord, error) {
 	// The mapping binds the read to the generation; the digest addresses the
 	// exact body, so a superseded generation's identical entry can never leak
-	// into this generation's hydration.
+	// into this generation's hydration. The mapping is a parsed row, read
+	// under the id the resolver names.
 	var row EntryRecord
 	found := false
-	err := sqlitex.Execute(conn, `SELECT
+	rowsID, err := rowsGenerationIDOnConn(conn, sessionID, generationID)
+	if err != nil {
+		return EntryRecord{}, err
+	}
+	err = sqlitex.Execute(conn, `SELECT
     b.body_id, b.session_id, b.body_digest, b.entry_index, b.harness, b.entry_type, b.role,
     b.timestamp_ms, b.content_preview, b.tokens_in, b.tokens_out,
     b.has_tool_use, b.tool_kind, b.tool_names_csv,
@@ -801,7 +826,7 @@ FROM session_generation_entries m
 JOIN session_entry_bodies b
   ON b.session_id = m.session_id AND b.body_digest = m.body_digest
 WHERE m.session_id = ? AND m.generation_id = ? AND m.source_entry_ref = ? AND m.body_digest = ?`, &sqlitex.ExecOptions{
-		Args: []any{string(sessionID), generationID, string(ref), digest},
+		Args: []any{string(sessionID), rowsID, string(ref), digest},
 		ResultFunc: func(stmt *sqlite.Stmt) error {
 			scanned, err := scanBodyRow(stmt, 0)
 			if err != nil {
@@ -821,6 +846,21 @@ WHERE m.session_id = ? AND m.generation_id = ? AND m.source_entry_ref = ? AND m.
 	return row, nil
 }
 
+// verifyHarmonizedContentRow re-verifies the stored body digest against the
+// recomputed canonical text and checks the content-field byte length against
+// expectedLen. Both readHarmonizedContentOnConn and ReadSessionPartitionEntries
+// share this single verification path.
+func verifyHarmonizedContentRow(sessionID schema.SessionID, row EntryRecord, expectedLen int64) ([]byte, error) {
+	if err := verifySnapshotBody(row); err != nil {
+		return nil, err
+	}
+	field := harmonizedContentField(entryFromRow(row))
+	if int64(len(field)) != expectedLen {
+		return nil, fmt.Errorf("store: entry at index %d for session %s fails length verification (%d against %d); no partial transcript was emitted; run harvest verify --content and re-index the session to repair", row.EntryIndex, sessionID, len(field), expectedLen)
+	}
+	return []byte(field), nil
+}
+
 // readHarmonizedContentOnConn serves one entry's content-field bytes after
 // re-verifying the stored body digest against the recomputed canonical text.
 // A column altered under the stored digest refuses here, so a full read never
@@ -833,14 +873,7 @@ func readHarmonizedContentOnConn(conn *sqlite.Conn, sessionID schema.SessionID, 
 	if err != nil {
 		return nil, err
 	}
-	if err := verifySnapshotBody(row); err != nil {
-		return nil, err
-	}
-	field := harmonizedContentField(entryFromRow(row))
-	if int64(len(field)) != record.ByteLength {
-		return nil, fmt.Errorf("store: entry at index %d for session %s fails length verification (%d against %d); no partial transcript was emitted; run harvest verify --content and re-index the session to repair", row.EntryIndex, sessionID, len(field), record.ByteLength)
-	}
-	return []byte(field), nil
+	return verifyHarmonizedContentRow(sessionID, row, record.ByteLength)
 }
 
 // WithHarmonizedSessionSnapshot is the harmonized side of the one read

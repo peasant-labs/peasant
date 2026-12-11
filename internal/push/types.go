@@ -3,8 +3,8 @@ package push
 import (
 	"context"
 
+	"github.com/peasant-labs/peasant/internal/clicommand"
 	"github.com/peasant-labs/peasant/internal/clicontract"
-	"github.com/peasant-labs/peasant/internal/githooks"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/perf"
 	"github.com/peasant-labs/schema"
@@ -43,8 +43,8 @@ type PipelineConfig struct {
 	// also sends License. Only an explicit request sets it (the --license flag),
 	// and it takes effect only with a License to send.
 	ChangeLicense bool
-	// Concurrency is the maximum number of parallel uploads.
-	// 0 means DefaultConcurrency.
+	// Concurrency is the maximum number of parallel uploads, or of parallel
+	// session scans in a dry run. 0 means DefaultConcurrency.
 	Concurrency int
 	// JSONOutput requests machine-readable JSON on stdout.
 	JSONOutput bool
@@ -92,7 +92,7 @@ type PipelineConfig struct {
 	Repository *RepositoryScope
 	// CommandBinding is the typed, explicitly-bound config/data/state context
 	// used to render recovery commands. Its zero value uses Peasant's defaults.
-	CommandBinding githooks.Binding
+	CommandBinding clicommand.Binding
 	// Recorder optionally overrides the context recorder for direct pipeline
 	// callers. The CLI supplies its shared recorder through the run context.
 	// Nil resolves through perf.RecorderFromContext (Nop when disabled).

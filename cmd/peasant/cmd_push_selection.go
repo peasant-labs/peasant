@@ -32,7 +32,11 @@ const (
 
 // explicitSelection is what --session and --sessions-from named, in the order
 // given, without duplicates.
-type explicitSelection struct{ IDs []string }
+type explicitSelection struct {
+	IDs []string
+	// Warnings names the sessions a review document left out of the list.
+	Warnings []clicontract.Warning
+}
 
 // resolveExplicitSelection merges --session and --sessions-from: the
 // repeated --session values first, then the list, de-duplicated in order.
@@ -49,7 +53,7 @@ func resolveExplicitSelection(cmd *cobra.Command) (explicitSelection, bool, erro
 	}
 	seen := map[string]bool{}
 	var ids []string
-	for _, raw := range append(append([]string{}, named...), fromList...) {
+	for _, raw := range append(append([]string{}, named...), fromList.IDs...) {
 		id := strings.TrimSpace(raw)
 		if id == "" {
 			return explicitSelection{}, true, clicontract.NewUsageError(fmt.Sprintf(
@@ -65,7 +69,10 @@ func resolveExplicitSelection(cmd *cobra.Command) (explicitSelection, bool, erro
 		seen[id] = true
 		ids = append(ids, id)
 	}
-	return explicitSelection{IDs: ids}, true, nil
+	// --session is the developer's own choice, so a session named there is not
+	// reported as left out, even when the document it also appears in dropped it.
+	warnings := slices.DeleteFunc(fromList.Warnings(), func(w clicontract.Warning) bool { return seen[w.SessionID] })
+	return explicitSelection{IDs: ids, Warnings: warnings}, true, nil
 }
 
 // selectedSession is one session the run is pinned to. Parent is the
@@ -247,6 +254,12 @@ func collectiveConfirmationRefusal(cmd *cobra.Command) error {
 func promptCollectiveConfirmation(r io.Reader, w io.Writer, sessions int, names []string) (bool, error) {
 	fmt.Fprintf(w, "Publish %d session(s) privately to %s? This skips your auto-publish rules for these sessions. [y/N] ",
 		sessions, strings.Join(names, ", "))
+	return readConfirmation(r)
+}
+
+// readConfirmation reads one answer. Anything but y or Y declines, end of
+// input included.
+func readConfirmation(r io.Reader) (bool, error) {
 	scanner := bufio.NewScanner(r)
 	if !scanner.Scan() {
 		if err := scanner.Err(); err != nil {
@@ -302,13 +315,14 @@ const (
 	ReasonTranscriptIsPublic  PlanReason = "transcript_is_public"
 	ReasonNoMetrics           PlanReason = "no_metrics"
 	ReasonNoModelReply        PlanReason = "no_model_reply"
+	ReasonTooLargeToPublish   PlanReason = "too_large_to_publish"
 )
 
 // AllPlanReasons is the closed set of plan reasons.
 var AllPlanReasons = []PlanReason{
 	ReasonNotInStore, ReasonOutsideRepository, ReasonHarnessMismatch, ReasonBranchSelectionExcl, ReasonNeedsIngest,
 	ReasonCohortNotReady, ReasonLatestAttemptKept, ReasonUnchangedContent, ReasonTranscriptIsPublic, ReasonNoMetrics,
-	ReasonNoModelReply,
+	ReasonNoModelReply, ReasonTooLargeToPublish,
 }
 
 // NewPlanReason parses a reason, refusing any value outside the set.
@@ -512,7 +526,10 @@ func explainOne(id string, in planInputs, rows map[string]ingest.PushSessionRow,
 					entry.Detail = "a newer incomplete attempt is kept beside the last-good transcript; re-index the complete source, or publish the last-good with --last-good"
 				case push.NotReadyNoModelReply:
 					entry.Reason = ReasonNoModelReply
-					entry.Detail = "the session never reached a model: it holds no assistant reply, only setup or local commands, so its source names no model; peasant online requires one and re-indexing cannot add it; leave the session out of the push"
+					entry.Detail = "the session has not reached a model yet: it holds no assistant reply, only setup or local commands, so its source names no model; peasant online requires one; a later reply in the session can add one, but re-indexing alone cannot; leave the session out of the push until it has one"
+				case push.NotReadyTooLargeToPublish:
+					entry.Reason = ReasonTooLargeToPublish
+					entry.Detail = sr.Error.Error()
 				default:
 					entry.Reason = ReasonNeedsIngest
 					// --force: a plain harvest skips a source it has

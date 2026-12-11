@@ -51,13 +51,14 @@ func (p *StoreDataProvider) GroupedCandidates(ctx context.Context, filters Group
 	}
 }
 
-// indexedGroupedRows keeps only the rows whose entries were indexed. A row
-// without a completed index pass has no transcript to open, so it never enters a
-// grouped candidate set or its counts.
+// indexedGroupedRows keeps only the rows whose entries are viewable (completed
+// an index pass or hold an active managed generation). A row without either
+// has no transcript to open, so it never enters a grouped candidate set or its
+// counts.
 func indexedGroupedRows(rows []store.SessionRow) []store.SessionRow {
 	indexed := make([]store.SessionRow, 0, len(rows))
 	for i := range rows {
-		if rows[i].IndexedAt == nil {
+		if !rows[i].Viewable() {
 			continue
 		}
 		indexed = append(indexed, rows[i])
@@ -83,8 +84,13 @@ func scopeGroupedRowsToProject(rows []store.SessionRow, project schema.ProjectHa
 	return scoped
 }
 
-// groupedSearchRows reads the flat ranked search stream in windows and keeps the
-// first `limit` matched entries, exactly like the flat search page. No
+// groupedSearchRows reads the flat ranked search page and groups its matched
+// entries by session. The requested page IS the read: the ranked window is the
+// page size, so one read serves the grouped view and the grouped page measures
+// its limit in the same units as the flat page. Only the absent limit is filled
+// in here; a positive limit is passed through, because the route clamps it to
+// the documented cap and the ranked reader refuses a window above that cap, so a
+// caller that skips the route fails closed instead of being silently widened. No
 // eligibility judgement is applied: the grouped view shows the same stored
 // matches the flat route shows, so an ingested hit can never be displaced by a
 // selection decision. A session whose entries were never indexed keeps no
@@ -94,32 +100,16 @@ func (p *StoreDataProvider) groupedSearchRows(ctx context.Context, query string,
 		limit = codemap.SearchDefaultLimit
 	}
 	matches := make(map[string][]schema.SearchResult)
-	rankedIDs := make([]string, 0)
-	entries := 0
-	offset := 0
-	for {
-		page, err := p.codemap.SearchRankedWindow(ctx, query, codemap.SearchMaxLimit, offset)
-		if err != nil {
-			return nil, nil, fmt.Errorf("store adapter: grouped search ranked window at offset %d: %w", offset, err)
+	page, err := p.codemap.SearchRankedWindow(ctx, query, limit, 0)
+	if err != nil {
+		return nil, nil, fmt.Errorf("store adapter: grouped search ranked page: %w", err)
+	}
+	rankedIDs := make([]string, 0, len(page.Results))
+	for _, result := range page.Results {
+		if _, kept := matches[result.SessionID]; !kept {
+			rankedIDs = append(rankedIDs, result.SessionID)
 		}
-		window := page.Results
-		if len(window) == 0 {
-			break
-		}
-		for _, result := range window {
-			if entries >= limit {
-				break
-			}
-			if _, kept := matches[result.SessionID]; !kept {
-				rankedIDs = append(rankedIDs, result.SessionID)
-			}
-			matches[result.SessionID] = append(matches[result.SessionID], result)
-			entries++
-		}
-		offset += len(window)
-		if entries >= limit || len(window) < codemap.SearchMaxLimit {
-			break
-		}
+		matches[result.SessionID] = append(matches[result.SessionID], result)
 	}
 	if len(rankedIDs) == 0 {
 		return matches, []store.SessionRow{}, nil
@@ -130,7 +120,7 @@ func (p *StoreDataProvider) groupedSearchRows(ctx context.Context, query string,
 	}
 	byID := make(map[string]store.SessionRow, len(fetched))
 	for i := range fetched {
-		if fetched[i].IndexedAt == nil {
+		if !fetched[i].Viewable() {
 			continue
 		}
 		byID[fetched[i].SessionID] = fetched[i]
@@ -185,6 +175,7 @@ func (p *StoreDataProvider) groupedCandidatesFromRows(ctx context.Context, rows 
 
 		candidate := GroupedCandidate{
 			Summary:    summary,
+			Title:      storedTitle(row.Title),
 			StartMs:    row.StartMs,
 			StableID:   row.SessionID,
 			HostSlug:   row.HostSlug,

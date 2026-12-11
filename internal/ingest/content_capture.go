@@ -64,7 +64,7 @@ func captureContentBlockKinds(harness Harness) []string {
 		"tool_result",
 	}
 	if harness == HarnessClaudeCode {
-		kinds = append(kinds, "tool_reference")
+		kinds = append(kinds, "tool_reference", "image")
 	}
 	return kinds
 }
@@ -87,7 +87,7 @@ func codexStrictEnvelopeKinds() []string {
 		codexTypeTurnContext,
 		codexTypeEventMsg,
 		codexTypeResponse,
-		codexTypeCompacted,
+		CodexTypeCompacted,
 		codexTypeWorldState,
 	}
 }
@@ -105,6 +105,7 @@ func codexStrictEventMsgKinds() []string {
 		codexEventPatchApplyEnd,
 		codexEventThreadSettingsApplied,
 		codexEventWebSearchEnd,
+		codexEventContextCompacted,
 	}
 }
 
@@ -301,7 +302,7 @@ func captureContentOmitted(meta *UnifiedMetadata) bool {
 		return false
 	}
 	for _, diagnostic := range meta.Diagnostics.Warnings {
-		if diagnostic.ErrorType == "record_too_large" || diagnostic.ErrorType == string(OpenCodeUnknownPartType) || diagnostic.ErrorType == string(OpenCodeGraphOrphanPartDropped) {
+		if diagnostic.ErrorType == "record_too_large" || diagnostic.ErrorType == string(OpenCodeUnknownPartType) || diagnostic.ErrorType == string(OpenCodeMalformedPartRow) || diagnostic.ErrorType == string(OpenCodeGraphOrphanPartDropped) {
 			return true
 		}
 	}
@@ -357,6 +358,10 @@ func validateCaptureContent(harness Harness, raw json.RawMessage, requireToolID 
 		case "text":
 			if fields[i]["text"] == nil {
 				return fmt.Errorf("text block requires text")
+			}
+		case "image":
+			if !imageSourceFromFields(fields[i]).OK {
+				return fmt.Errorf("image block requires an image source")
 			}
 		case "thinking":
 			if fields[i]["thinking"] == nil && fields[i]["text"] == nil {
@@ -417,7 +422,7 @@ func (idx *ClaudeIndexer) IndexTranscriptBytesForCapture(ctx context.Context, s 
 	copy.fullContent = true
 	copy.fullDepth = true
 	copy.retainUnknown = true
-	entries, err := copy.parseJSONL(s.SessionID, data)
+	entries, err := copy.parseJSONL(ctx, s.SessionID, data)
 	if err != nil {
 		return TranscriptCaptureResult{}, captureFailure(s, 0, err)
 	}
@@ -601,7 +606,7 @@ func (idx *CodexIndexer) IndexTranscriptBytesForCapture(ctx context.Context, s D
 				return nil, &UnrepresentedRecordError{Harness: HarnessCodex, Kind: event.Type}
 			}
 			switch event.Type {
-			case "token_count", "task_started", "task_complete", "turn_aborted":
+			case "token_count", "task_started", "task_complete", "turn_aborted", codexEventContextCompacted:
 				return &IgnoredSourceRecord{Kind: event.Type, Reason: IgnoredRecordControl}, nil
 			case "user_message", "agent_message", "agent_reasoning":
 				text := firstNonEmpty(event.Message, event.Text)
@@ -746,7 +751,16 @@ func (v *strikeCaptureValidation) observe(env strikeEnvelope, event strikeEventD
 	if slices.Contains(strikeMetadataEventKinds(), env.Type) {
 		return &IgnoredSourceRecord{Kind: string(env.Type), Reason: IgnoredRecordMetadata}, nil
 	}
+	if slices.Contains(strikeControlEventKinds(), env.Type) {
+		return &IgnoredSourceRecord{Kind: string(env.Type), Reason: IgnoredRecordControl}, nil
+	}
 	switch env.Type {
+	case strikeEventAgentMessage, strikeEventTurnSteered:
+		// A steer may be recorded without its guidance text; it is then
+		// control state, not an empty conversation turn.
+		if event.Text == "" {
+			return &IgnoredSourceRecord{Kind: string(env.Type), Reason: IgnoredRecordControl}, nil
+		}
 	case strikeEventToolBegin:
 		if event.CallID == "" || firstNonEmpty(event.Name, event.Title) == "" || (len(event.Args) == 0 && len(event.Input) == 0) {
 			return nil, fmt.Errorf("tool begin requires callId, name and input")

@@ -1,0 +1,7 @@
+requiredNames:
+  - dot-prefixed-temporary-copy
+  - underscore-prefixed
+  - git-directory
+  - ordinary-package
+  - testdata-is-not-dot-prefixed
+  - dot-inside-the-name

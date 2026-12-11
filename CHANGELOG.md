@@ -2,12 +2,480 @@
 
 All notable changes to Peasant are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Peasant follows
-[Semantic Versioning](https://semver.org/). Each version links to its GitHub
-Release, which holds the signed artifacts and checksums.
+[Semantic Versioning](https://semver.org/). Published versions link to their
+GitHub Releases, which hold the signed artifacts and checksums. A version that
+was tagged but not published links to its tag instead.
 
-## [Unreleased]
+## [0.29.2] - 2026-12-10
+
+- disabled controls use fairtrade's unavailable state (#1350)
+- remove the unreachable flat sync list and check grouped paging before the gather (#1346)
+- reuse helper scopes, restart the chooser when the library moves, and gather once per read (#1353)
+
+## [0.29.1] - 2026-12-10
+
+- make disabled buttons read as unavailable in both themes (fairtrade 0.7.6) (#1341)
+- word an over-cap size one way, and drop the scanned count when the review cannot read the scan (#1347)
+
+## [0.29.0] - 2026-12-10
+
+- wire Antigravity CLI defaults, config, and settings (#1311)
+- add Antigravity CLI session adapter and transcript indexer (#1312)
+- wire Antigravity CLI surfaces and layout docs (#1313)
+- page the share chooser's grouped sync read through the contract (#1333)
+- say why a publish scan failed, and stop the scan when the popup gives up (#1332)
+
+## [0.28.2] - 2026-12-07
+
+- unify GitHub issue form prefill, multi-capture flow, and text-only masking (#1317)
+- unify session name candidates and preserve read detail fields (#1318)
+
+## [0.28.1] - 2026-12-01
+
+- serve subagent links on segment rows and load one lazy schema copy (#1300)
+
+## [0.28.0] - 2026-11-30
+
+- open long sessions with Fairtrade's progressive reader (#1292)
+- open sessions from a metadata-only frame with progressive subagents and Download JSON (#1296)
+- close progressive-read review gaps and show compaction boundaries by default (#1298)
+
+## [0.27.0] - 2026-11-30
+
+- serve Claude Code compaction details as native metadata (#1276)
+- retry by default for an unset incomplete-settle policy, and cover every cause (#1277)
+- report an already consolidated search index instead of asking for a re-run (#1279)
+- roll child commits up through every parent level, with review follow-ups (#1283)
+- keep the opening session frame under the browser limit (#1285)
+- let a Codex session with a malformed own session_meta settle (#1284)
+- serve metadata-only and progressive timeline reads for long sessions (#1286)
+
+## [0.26.0] - 2026-11-30
+
+- record commits per repository directory and roll child commits up (#1202)
+- retry a Codex session whose parent rollout could not be read (#1274)
+
+## [0.25.0] - 2026-11-29
+
+- raise the upgrade size limits to 512 MiB (#1220)
+- mask the publish dialog and project group rows precisely in feedback captures (#1224)
+- give a malformed-record capture failure one remedy (#1157)
+- report explicit annotate session outcomes in index profiles (#1172)
+- run dry-run sessions through the bounded worker pool (#1174)
+- make the dashboard readiness wait cancellable (#1156)
+- print usage only for invocation errors and refuse unknown group subcommands (#1159)
+- answer status plainly for a worktree's shared hooks directory (#1028)
+- write per-run harvest warnings and errors to the state log directory (#1173)
+- start the observation writer hold target once the lock is held (#1024)
+- report sessions over the redaction input cap as too large to publish (#1018)
+- bound the served transcript blob read at the publication cap (#1026)
+- scope stored-session upkeep to the --source-harness of a native harvest (#1027)
+- refuse a read-only data dir before harvest and verify --repair run (#1020)
+- ingest a JSONL transcript that starts with a UTF-8 BOM (#1019)
+- retry transient publish failures and use per-phase deadlines (#1022)
+- serve mock sessions' turns on the transcript segment reads (#1012)
+- maintenance writers take the harvest run lock (#1023)
+- switch stored OpenCode v1 sessions to their migrated v2 copies (#1225)
+- wire the session detail to the store and annotation types (#1015)
+- write one session transcript to stdout with --stdout (#1011)
+- wait for the clear in every Capture.Close call (#1235)
+- keep Claude Code tool calls and results in sessions search (#1168)
+- shrink the binary under the 0.23.0 upgrade limit and guard every release (#1237)
+- stop retrying stored-content recovery for running OpenCode sessions (#1234)
+- open a valid mock session in the visual scripts and read turns from segments (#1016)
+- add --orphans to remove sync directories with no database row (#1152)
+- let --source-harness scope the timer without --source-path (#1155)
+- commit detection parses the captured transcript bytes (#1014)
+- settle legacy-derived OpenCode sessions at their own index target on managed stores (#1248)
+- give Claude Code and Codex compactions generated-summary provenance (#1233)
+- re-anchor stale transcript-position mutations and gate them in CI (#1006)
+- stop an unready forked server and harden the review follow-ups (#1158)
+- compare the managed-generation lane against its own indexer version (#1025)
+- limit the OpenCode managed adapter target to its stored origin (#1254)
+- serve a running OpenCode session and stop the refused recovery (#1245)
+
+## [0.24.0] - 2026-11-29
+
+- preview a raw session while choosing sessions to import (#1144)
+- install a context change by referencing the existing parsed generation (#1179)
+- store every agent reply as one entry with its thinking and tool calls as children (#1094)
+- preview review follow-ups and skip nested worktrees in the import boundary test (#1186)
+- settle and reference OpenCode context-only refreshes without a parse (#1198)
+- ingest OpenCode 2.4 split assistant parts (#1184)
+- send the preview byte extent and served turn numbers, and draw the hollow minimap tail (#1196)
+- add an in-app feedback button that opens a pre-filled GitHub issue (#1191)
+- mask feedback captures at mount points and always mask the redaction review (#1206)
+- local owner identity and claim log (#951)
+- mask paths, branch names and settings data in feedback captures (#1210)
+- feedback button tests for risky paths and review cleanups (#1212)
+- feedback button polish from the final review (#1214)
+- report a completed shutdown as stopped in web stop (#1211)
+
+## [0.23.0] - 2026-11-21
+
+- settle a context-only change after validating it instead of parsing (#1149)
+
+## [0.22.0] - 2026-11-20
+
+- return a failed commit instead of reporting success (#1134)
+- rebuild the search index with a wider postings budget and estimate it in the upgrade plan (#1136)
+
+## [0.21.3] - 2026-11-20
+
+- take the SQLite writer before any store write reads (#1130)
+- label an empty dry-run census as a forecast and tidy review follow-ups (#1132)
+
+## [0.21.2] - 2026-11-20
+
+- drop the empty forecast header and tidy progress follow-ups (#1126)
+- let the sweep wait for the SQLite writer instead of failing as locked (#1127)
+
+## [0.21.1] - 2026-11-19
+
+- create the release draft and its assets in one command (#1103)
+- annotate sessions whose duration lost a millisecond on save (#1104)
+
+## [0.21.0] - 2026-11-18
+
+- ask a validator before re-parsing an unproven managed refresh (#1088)
+- name undeclared adapters and build the skip-budget measurement (#1093)
+
+## [0.20.0] - 2026-11-18
+
+- prove and settle unchanged managed generations without parsing (#1081)
+- declare producers, plan refresh, and show session work in dry-run (#1083)
+
+## [0.19.0] - 2026-11-18
+
+- handle interactive consent read errors (#1069)
+- complete the live import profile and clear the upgrade review follow-ups (#1071)
+- settle a managed-generation metadata refresh without parsing (#1078)
+
+## [0.18.2] - 2026-11-17
+
+- cut a release (#1060)
+- treat an already-gone web server as stopped (#1064)
+
+## [0.18.1] - 2026-11-17
+
+This version was tagged but never published as a GitHub release. Checksum
+verification failed because the bare Windows `.exe` was not staged at its
+checksummed name. Its changes shipped to users in 0.18.2.
+
+- cut a release (#1057)
+
+## [0.18.0] - 2026-11-16
+
+This version was tagged but never published as a GitHub release. The
+cross-repository schema-parity gate failed before any artifacts were created.
+Its changes shipped to users in 0.18.2.
 
 ### Added
+- `peasant migrate --schema-only` upgrades the store schema and stops before
+  converting sessions.
+
+### Changed
+- Commands now show the store upgrade steps instead of running them silently.
+  At a terminal, a quick upgrade runs without asking when disk space is not
+  tight; an upgrade with a long step or tight free disk asks first.
+- A git hook that encounters a long upgrade skips publishing and exits 0, so
+  it does not block git. It names `peasant migrate --schema-only` to run in a
+  terminal before pushing again. A script or CI run also skips a long upgrade
+  and exits non-zero; `peasant migrate --schema-only --confirm` permits it
+  without a prompt.
+- The local web server refuses to start when the store needs an upgrade and
+  names `peasant migrate --schema-only` to run in a terminal. Run
+  `peasant web start` in a terminal to upgrade first and then start the server.
+  An import the local web app starts, including the one its setup starts when
+  it is saved, refuses a store that needs an upgrade the same way and changes
+  nothing.
+- `peasant migrate` runs the schema upgrade as its first phase, before its
+  session conversion phases. `peasant migrate --dry-run` prints the upgrade
+  plan for a store that needs it without changing anything.
+- An import no longer rewrites a transcript file whose bytes did not change.
+  For example, after an adapter version bump only the metadata file is
+  rewritten. A session stored in the older index format is also not
+  re-indexed when only its metadata changed. A session stored as a managed
+  generation, which is most sessions, is still re-indexed after a
+  metadata-only change, because the generation keeps a copy of that
+  metadata. An indexer upgrade or an explicit re-index re-indexes every
+  session.
+- Unreferenced image files are collected once at the end of an import instead
+  of after every session. If a run stops early, the next completed run retries
+  the collection.
+- Discovery shows how many files it has processed out of the total and how many
+  required re-reading, for example:
+  `discovering claude code sessions... (812/13631) · 219 required re-read`.
+  The setup in the local web app shows the same file count while it scans.
+- Every import keeps its timing profile: `peasant harvest`, the kickstart
+  import and the imports started from the local web app (its import and its
+  setup) each store it with the run's audit row. `harvest --profile-index` now
+  only decides whether the profile is also printed. Each run also records one
+  `refresh` row for every session it refreshed, with the reason.
+- A session whose native source could not be read is recorded in the run audit
+  as `adapter_capture_failed`. `adapter_refresh_unavailable` now names only the
+  warning that a refresh could not run and the previous copy was kept.
+- An import that is cancelled before it finishes records its run row and the
+  stages it measured.
+
+### Fixed
+- A publishable partial capture with missing publication metadata is repaired
+  by an ordinary harvest. Unchanged, unpublishable refusals remain settled.
+- Pair-repair and publication-capture failures each report once, even when
+  both concern the same unavailable source. Restoring the source permits a
+  retry; a forced retry reports again.
+
+### Database
+- A store upgrade estimates the free disk it needs and refuses before the first
+  step if available space is below that estimate. Actual usage can differ. If
+  free space is unknown, it warns before a long step and continues. Ctrl-C rolls
+  back the running step and keeps the finished steps; run
+  `peasant migrate --schema-only` to resume.
+- The turn count recount that 0.17.0 ran when it first opened the store is
+  now a step of the store upgrade, right after migration 77, and the open no
+  longer runs it. Its time grows with the number of stored sessions, so at a
+  terminal the upgrade asks first, and a script or a git hook leaves it for
+  `peasant migrate --schema-only`. A store whose 0.17.0 recount did not finish
+  is behind until that command runs it.
+- Migration 78 admits the Antigravity CLI and IDE in the stored harness set.
+  It copies the sessions and daily summary tables, so its time and the free
+  disk it asks for grow with the number of stored sessions (about half a
+  second for 20,000 sessions in one synthetic run). Its estimate is twice the
+  modeled tables and indexes, and the upgrade counts
+  it as a long step on every store. Upgrading from 0.17.0 or earlier, a git
+  hook skips publishing (git is not blocked) and a script refuses until
+  `peasant migrate --schema-only` runs in a terminal.
+- Migration 79 stores a profile of every import. `ingest_run_stages` holds one
+  row per pipeline stage per run (duration, counts, bytes, time spent waiting
+  for the write lane), kept for the latest 100 runs, and `index_log` gains
+  `parse_ms`, `write_ms` and `bytes`. `ingest_run_outcomes` now holds a
+  `reason_id` in place of the `kind` and `reason_code` text: the kinds and
+  reasons live in `ingest_outcome_kinds` and `ingest_outcome_reasons`, each
+  reason with a stable id. A query that read `kind` or `reason_code` must join
+  those tables; `docs/harvest-audit.md` has the new queries. The upgrade
+  rebuilds that one small table and keeps every row of the latest 100 runs.
+- Migration 81 separates source-unavailability evidence by diagnostic lane.
+  Existing reasons are retained in the stored-content lane. The rebuild is a
+  long step when that ledger has rows and quick when it is empty.
+
+## [0.17.0] - 2026-11-12
+
+### Added
+- Load-more boundaries in a long transcript, the scrubber ticks and the jump
+  alert name conversation turn ranges, such as "turns 20–43 of 77", in place
+  of segment and byte sizes.
+
+### Changed
+- Session lists, the transcript header, analytics and exports show a session's
+  conversation turns: the user and assistant turns that hold text or an image.
+  System and tool rows are no longer counted, so the number shown for a
+  session can drop, for example from 69 to 60. In the API, `turnCount` again
+  counts every folded turn and the new `conversationTurnCount` carries the
+  conversation count. This requires a Village deployed with schema 0.51.0;
+  deploy Village first.
+- An assistant reply is typed by whether it holds prose, for cursor, opencode
+  and Claude sessions (closes #959).
+
+### Database
+- Migration 77 recounts both turn counts of every stored session, once, the
+  first time the store is opened after the upgrade. A session with no stored
+  entries keeps the counts it had.
+
+## [0.16.2] - 2026-11-12
+
+### Fixed
+- Search finds entries again after the 0.16.1 upgrade. The 0.16.1 store
+  upgrade pointed the transcript-entry search triggers at a retired index, so
+  entries written afterwards were missing from search, and an entry deleted
+  afterwards could leave its words behind, where they could match an unrelated
+  entry that later reused its row. Opening the store repairs this once: a store
+  without leftover words only adds the missing entries, which takes moments; a
+  store with leftover words rebuilds the whole search index once, which reads
+  all stored text and can take several minutes.
+- Only a command run in a terminal performs that one-time rebuild, and it
+  prints a line before it starts. A git hook, a script, a CI job or the
+  background web server that finds a store needing it skips its work and names
+  the command to run: `peasant harvest` or `peasant web start` in a terminal.
+  `village push` reports the run as nothing attempted, so a git hook never
+  blocks the push; other commands exit non-zero. `peasant migrate` and
+  `peasant reclaim` refuse it without a terminal unless `--confirm` is given,
+  which runs the rebuild as the user's explicit choice.
+- A failed transcript window load shows one alert, not two, with a retry.
+
+### Database
+- Migration 76 (`schema-76`) repairs the search index left by migration 75.
+  Upgrading from 0.16.1: the first command you run in a terminal may rebuild
+  the search index once, which needs free disk space for a new index. A store
+  that never ran 0.16.0 or 0.16.1, including one upgraded straight from
+  0.15.x, does not need this repair rebuild. The earlier migration 75 can still
+  rebuild the search indexes while upgrading from 0.15.x; see 0.16.0 below.
+  As a small-scale estimate, on 2026-11-12 a synthetic store containing 70 MiB
+  of repetitive indexed text took about 0.9 seconds to repair. Real times vary
+  with the amount and content of text, hardware and disk, and can be much longer.
+- If an interrupted 0.16.0 or 0.16.1 upgrade left conversation turn counts at
+  zero, `peasant harvest index --all` can rebuild them from the saved files.
+  This forces a re-index of all saved sessions and can itself take a long time.
+
+## [0.16.1] - 2026-11-11
+
+This is the first published release containing the changes listed under
+0.16.0. Its upgrade has the same store migration and refresh costs; see the
+database notes below.
+
+### Fixed
+- The web provider display follows the complete schema inventory instead of a
+  fixed count, and harvest help derives the list of supported sources from the
+  adapter registry. Release validation also fixes source-root handling under
+  `-trimpath` and pins the matching Village contract.
+
+### Database
+- **Upgrade from 0.15.x:** this release applies the 0.16.0 store migrations,
+  including a turn-count backfill and a search-index rebuild over stored text.
+  Discovery can re-read cached Claude sources, and the next harvest can also
+  refresh and re-index older Claude and OpenCode sessions. The work grows with
+  stored text and affected sessions; the store upgrade does not show
+  step-by-step progress. Allow time and free disk space; the 0.16.0 notes below
+  describe the individual changes.
+
+## [0.16.0] - 2026-11-11
+
+This version was tagged but never published as a GitHub release. Its changes
+shipped to users in 0.16.1, with the additional fixes noted above.
+
+### Added
+- `harvest --session` and `harvest index --session` process the named sessions
+  together with their child sessions and any ancestors that are not recorded
+  yet. `--no-related` narrows the run to the named sessions themselves.
+- `--harness` is accepted as an alias for `--source-harness` on `harvest` and
+  `harvest index`; both names set the same filter.
+- The transcript shows local images in order with text. Image bytes stay in the
+  local content-addressed store; published transcripts report omitted images
+  without uploading those bytes. Attachment control records have shape-only
+  previews, and retained control payloads are capped at 256 KiB.
+- `peasant layout list` and `peasant layout capture` describe observed session
+  layouts for Grok Build, Devin Desktop, Cline, Kiro and Cursor. These probes
+  do not add ingestion for the observed tools; their default reports omit
+  transcript content and identifying metadata.
+
+### Changed
+- `open --session` no longer passes `--force`. An unchanged session is not
+  re-extracted or re-indexed; opening it still refreshes that session's commits.
+  `harvest` gains `--refresh-commits`, off by default, for the same refresh
+  without opening the dashboard.
+- `harvest --session <unknown>` now exits non-zero and prints the reason it
+  could not use the session. It used to exit 0 and report the session as
+  unchanged.
+- A `--source-harness`/`--harness` or `--since` that excludes a named session is
+  now an error naming the filter that excluded it. It used to be silent.
+- The dashboard's one-session re-index now processes that session's related
+  sessions too, matching `harvest --session`.
+- `open --session` and `harvest --session` re-capture the named session's
+  subagents as well, so `open` time grows with the session's subagent count.
+- A named session that is recorded but can no longer be read keeps its stored
+  transcript, receives the same store-side upkeep a full harvest gives it,
+  exits 0, and prints one warning on stderr. `open` opens the stored copy and
+  says so on stderr; `harvest index --session` names the saved pair it could
+  not read instead of a source. It used to be silent.
+- A plain `harvest index` now keeps the Codex rollout catalog current as it
+  walks the Codex source for canonical facts. It used to walk Codex and write
+  nothing, so a database maintained only through `harvest index` never gained
+  the catalog.
+- Home reads sessions in bounded pages, remembers its view and groups, and
+  keeps the reader's place. Large transcripts load in segments, with more
+  content read on demand; earlier history remains available on request.
+- Conversation turn counts agree across the list, transcript, export and
+  publication. The web remembers the system-entries toggle and shows a channel
+  failure separately from the connection notice.
+
+### Fixed
+- A harvest that finds a stored transcript written by an older adapter revision
+  now re-reads and republishes it once, then settles. This includes
+  `harvest logs`, which has no database and used to keep the old projection
+  forever, and rows that recorded no adapter revision at all. A retained latest
+  attempt parsed at the current revision also advances the stored stamp, so the
+  row is not re-read on every harvest.
+- OpenCode idle markers are interpreted instead of reported as unknown;
+  failed markers retain their failure text when available.
+- A full web import applies the saved session selection instead of importing
+  every discovered session. Claude subagents with API-request records that
+  omit `isSidechain` are no longer left out solely for that reason.
+- Transcript failures name their operation and remain local to the failed
+  channel. Per-turn duplicate files-read panels are removed; the session-wide
+  Files tab remains available.
+
+### Database
+- **Upgrade from 0.15.x:** migrations 70–75 (`schema-70`, `schema-71`,
+  `schema-72`, `schema-73`, `schema-74`, `schema-75`) update the local store.
+  The turn-count backfill folds stored sessions, and migration 75 rebuilds
+  search indexes over stored text. Time and temporary disk use grow with the
+  size of the store. The upgrade runs when a command opens the store; these
+  versions do not show step-by-step progress during it.
+- The next harvest may also re-read and re-index stored sessions. The OpenCode
+  adapter targets increase (`opencode-adapter-4`, `opencode-adapter-5`), and
+  the Claude indexer targets increase (`claude-indexer-24`,
+  `claude-indexer-25`). Older or missing adapter stamps can also make sessions
+  eligible for a one-time refresh. The cost grows with the number and size of
+  affected sessions; harvest shows its normal import stages, not a prior
+  estimate of all the work.
+- Claude discovery may re-mine cached source files once as its identity proof
+  changes, so discovery time can grow with the files it needs to read again.
+
+## [0.15.0] - 2026-11-08
+
+### Added
+- `peasant sessions review` checks named sessions for what redaction leaves
+  behind, in memory and writing nothing: credentials in formats no rule knows,
+  passwords on a `mysql -p<password>` command line, tool calls that read or
+  wrote a credential file, other people's email addresses in any message or
+  tool call, link-shareable documents, and the redaction module's advisory
+  hits. A finding shows a masked preview, never the matched text; an address
+  keeps only its top-level domain and a tenant link host only its fixed suffix.
+  It exits 4 on findings and 1 when a session could not be reviewed.
+- Residue hits that ordinary git, go and build output triggers are advisory:
+  `residue_base64_long`, `residue_hex_long`, `residue_go_import_path`,
+  `residue_git_branch_output`, `residue_git_remote_ssh` and
+  `residue_git_remote_https` are listed with `"advisory": true` and never change
+  a session's status from `clean` or make the review exit 4, so ordinary coding
+  sessions review clean. Every other residue rule blocks, `residue_bearer_token`
+  and any rule added later included.
+- Review credential coverage: line numbers a Read tool prints are removed and
+  JSON tool output is decoded before the line patterns run; `.env.<name>`
+  files (templates excepted) and `.kube/config` count as credential files,
+  written through Write or Edit as well as read; and a value with symbols or
+  no digit is caught when its name ends in `password`, `passwd`, `passphrase`,
+  `secret` or `token`.
+- `--sessions-from` accepts a `sessions review --json` document and takes only
+  its clean sessions. Each session left out is a `session_refused` warning, and
+  a document with no clean session is refused. Any object whose `status` is a
+  review status is held to that rule whatever key names it, and a reshaped
+  review is refused: a finding, a row without its status, conflicting id keys,
+  a repeated key, or a key that differs from a known key only in case.
+- `village share` offers transcripts you already published to collectives, named
+  by UUID, page URL, `--session` or `--sessions-from`, without pushing again. It
+  asks once; `--yes` confirms in advance, and with `--json` or no terminal and no
+  `--yes` it refuses, exits 3 and shares nothing. A collective that already has a
+  share, live, rejected or taken back, is not asked again. `--dry-run --json`
+  prints the plan. It uploads nothing and changes no visibility or license. It
+  exits 3 whenever it sent no share request, every target failing included,
+  and 1 only when it sent one and something failed.
+- `sessions search --tag` filters search results by tag, like `sessions list`.
+
+### Changed
+- Transcripts focus on conversation: empty top-level system entries no longer
+  project, and system records carry their producer's control kind. Turn counts
+  in transcript detail, export and publication exclude system turns.
+
+### Fixed
+- Grouped search uses the ranked page and its documented result cap. Search
+  offsets above 5000 are refused instead of advertising an unusable next page.
+
+## [0.14.0] - 2026-11-04
+
+### Added
+- Every publish to Village states which client built it: `client.name` is `peasant` and `client.version` is the running
+  binary's version. A build whose version is not SemVer, such as a `dev`
+  build, leaves `client` out. The field does not change a held transcript's
+  fingerprint, so an upgrade does not make a published transcript look changed.
 - `sessions list` selects sessions by what happened inside them. `--has` takes
   `subagent`, `skill`, `mcp`, `compact`, `clear`, `model-switch`, `background`
   and `partial`, and every named facet must hold. `--min-turns` and `--max-turns`
@@ -16,17 +484,54 @@ Release, which holds the signed artifacts and checksums.
   session, with `--json`, `--max-chars` and `--include-commands`. It reads both
   stored representations, and it warns with `capture_bounded` when a session's
   stored text is a bounded preview.
-- `sessions grep <pattern>` searches entry content, tool input and tool output
-  across sessions, by literal string or regular expression, and prints each
-  match with a bounded snippet. It streams the store in batches, reads both
-  stored representations, and warns with `capture_bounded` when a session's
-  stored text is a bounded preview. It does not redact its output.
+- `peasant service install|status|uninstall` (Linux) manages a systemd user
+  timer that runs `peasant harvest` and then `peasant redact --all` on a
+  schedule (`--interval`, default 1h, or `--on-calendar`; `--randomized-delay`;
+  `--no-redact` for harvest only). Scheduled runs are local and never publish.
+  `--dry-run` prints the units. `uninstall` removes only the units peasant
+  wrote. Redact runs as `ExecStopPost=`, so it runs after a failed harvest too.
 
 ### Changed
+- **Exit code:** `peasant harvest --json` now exits 1 when a session fails,
+  as the human output already did. Stdout is still one JSON document
+  (`summary.Errors` counts the failures) and stderr gets
+  `Error: N session(s) failed`. Scripts that treated exit 0 as "JSON was
+  printed" should read `summary.Errors` or accept exit 1.
+- Strike sessions holding lifecycle, control or metadata events
+  (permissions, questions, child and team events, phases, verification,
+  scheduling, retries, engine errors, selections and the `session.header`
+  line) now capture complete instead of partial with retained unknown
+  evidence. Teammate messages and steer guidance appear as user turns.
+  A child Strike session links to its parent from the parent's `child.*`
+  events when its sidecar names no parent, `leadSessionId` becomes the
+  root session, `forkedFrom` becomes a `context_from` relationship, and
+  prompt-cache read and write token counts are recorded. Existing Strike
+  sessions re-extract and re-index on the next harvest.
 - `sessions list` shows main sessions only by default, so a script that counts
   its rows now sees fewer. `--include-subagents` lists every session, and
   `--session <id>` still finds a subagent session. Each `--json` row now states
   `parentSessionId`, `parentUnresolved` and `rootSessionId`.
+- `export sessions` exits 1 when it refuses any session, not only when it refuses all of them. The sessions it could export stay written. Its summary line counts refusals by reason, and `--json` carries the same counts in `refused` and `refusal_reasons`.
+- The local web commands accept decimal TCP ports from 1 to 65535 and reject
+  invalid values before starting a server. Base-prefixed values such as `0x50`
+  are refused; `080` means port 80.
+- `peasant harvest --json`: `Summary.Unchanged` no longer counts sessions
+  the saved selection leaves out. They are counted in a new
+  `Summary.ExcludedBySelection` key, and each such session in `Sessions`
+  carries a new `excludedBySelection: true` key; its `status` stays
+  `"unchanged"`, so readers of `status` see no change. Scripts that add up
+  `Unchanged` to get the total must add `ExcludedBySelection`. The text
+  summary and kickstart's completion screen show "N excluded by
+  selection". The local web API's sync status is unchanged: its
+  `unchanged` count still includes excluded sessions.
+- `harvest --since`, `sessions list --since/--until` and `prune --before/--after`
+  now share positive unsigned Go durations (such as `30m` and `1h30m`), integer
+  calendar units `d`, `w`, `mo`, `y`, and `YYYY-MM-DD`/RFC3339 dates. Harvest
+  formerly interpreted `m` as months; use `mo` for months. `prune` accepts
+  relative values and `harvest --since` accepts dates for the first time.
+  For `sessions list --until`, a date includes the whole UTC day, while an
+  RFC3339 timestamp is the exact exclusive cutoff; timestamps previously had
+  24 hours incorrectly added.
 
 ### Fixed
 - Only one writing harvest runs at a time per data directory. Two harvests
@@ -42,33 +547,38 @@ Release, which holds the signed artifacts and checksums.
   no lock. Other commands that write the data directory, such as `prune`,
   `redact` and `kickstart --reset`, do not take this lock; do not run them
   during a harvest.
+- A Claude subagent left out because another session's subagent has the same
+  agent id now raises a `claude_agent_id_collision` warning naming both, in the
+  summary and in `discoveryDiagnostics`. The subagent is still not stored.
 - Claude discovery skips harness-injected `isMeta` notices when choosing session titles. Existing cached transcripts are read again once to refresh their titles.
+- `harvest verify` checks every table of the current schema instead of a fixed
+  list of 35, prints the expected and found schema versions, and `--content`
+  fails on a missing table. A database that passed before can now fail.
+- `harvest verify --content` now fails on content whose `sessions` row is gone
+  and on saved transcripts that are deleted, truncated or no longer match the
+  database, and it names each session with the command that repairs it.
+- Two Claude or Codex source files that claim one session id now fail that
+  session with a reason naming both files, instead of storing a row mixed from
+  both while reporting 0 errors. Neither file is ingested until one is moved
+  aside; a copy stored earlier stays as it was. `harvest` and `harvest
+  --dry-run` count one error and exit 1, and a run scoped to another session
+  is not affected.
+- Claude Code main sessions keep their harness version when the transcript starts with a record that has no version.
+- Claude Code entries stored as managed generations keep `rawByteLength`, and thinking blocks keep their thinking flag. The next harvest refreshes existing sessions; a session that is already published needs `peasant village push --force` to send the new values.
+- A harvest now applies an adapter revision bump to a session whose stored row already has an older revision. Before, the refresh was skipped and the session stayed stale.
 - A session `export sessions` or publication refuses now states the reason stored for its capture and the one command that repairs it, `peasant harvest index --session <id>`, or says that this build cannot lift the refusal. Damaged content names `peasant harvest index --force`, the only run that replaces it.
 - `harvest --since` reports the stored sessions outside its window that still need index maintenance, which it used to skip without saying so. Run `peasant harvest index` to process them; this is what repairs sessions an older build stored as bounded previews.
 - A stale session the index stage repairs is no longer reported, in the same run, as a capture that stays incomplete.
-
-### Changed
-- `export sessions` exits 1 when it refuses any session, not only when it refuses all of them. The sessions it could export stay written. Its summary line counts refusals by reason, and `--json` carries the same counts in `refused` and `refusal_reasons`.
-
-### Fixed
 - `--data-dir` now keeps default transcript copies beside its database under
   `<data-dir>/peasant/peasant-sync`, including web publication and reindexing.
   A configured custom output path is preserved. Existing copies are not moved;
   installations that previously used `--data-dir` can run `harvest --force`
   with that same data directory once to recreate them in the corrected location.
-### Changed
-- The local web commands accept decimal TCP ports from 1 to 65535 and reject
-  invalid values before starting a server. Base-prefixed values such as `0x50`
-  are refused; `080` means port 80.
-- `peasant harvest --json`: `Summary.Unchanged` no longer counts sessions
-  the saved selection leaves out. They are counted in a new
-  `Summary.ExcludedBySelection` key, and each such session in `Sessions`
-  carries a new `excludedBySelection: true` key; its `status` stays
-  `"unchanged"`, so readers of `status` see no change. Scripts that add up
-  `Unchanged` to get the total must add `ExcludedBySelection`. The text
-  summary and kickstart's completion screen show "N excluded by
-  selection". The local web API's sync status is unchanged: its
-  `unchanged` count still includes excluded sessions.
+- `peasant redact` now reads and redacts the transcript copies in
+  `output.basePath` when the config sets one. Before, it reported those
+  sessions "not ingested" and left the copies as recorded. Redact now writes
+  the redacted transcript and metadata by rename, so an interrupted run never
+  leaves a truncated file.
 
 ## [0.13.5] - 2026-10-29
 
@@ -1006,6 +1516,14 @@ Second public release. See the
 Initial public release. See the
 [v0.1.0 release](https://github.com/peasant-labs/peasant/releases/tag/v0.1.0).
 
+[0.18.1]: https://github.com/peasant-labs/peasant/tree/v0.18.1
+[0.18.0]: https://github.com/peasant-labs/peasant/tree/v0.18.0
+[0.17.0]: https://github.com/peasant-labs/peasant/releases/tag/v0.17.0
+[0.16.2]: https://github.com/peasant-labs/peasant/releases/tag/v0.16.2
+[0.16.1]: https://github.com/peasant-labs/peasant/releases/tag/v0.16.1
+[0.16.0]: https://github.com/peasant-labs/peasant/tree/v0.16.0
+[0.15.0]: https://github.com/peasant-labs/peasant/releases/tag/v0.15.0
+[0.14.0]: https://github.com/peasant-labs/peasant/releases/tag/v0.14.0
 [0.13.5]: https://github.com/peasant-labs/peasant/releases/tag/v0.13.5
 [0.13.4]: https://github.com/peasant-labs/peasant/releases/tag/v0.13.4
 [0.13.3]: https://github.com/peasant-labs/peasant/releases/tag/v0.13.3

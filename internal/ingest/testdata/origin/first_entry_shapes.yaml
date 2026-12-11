@@ -257,3 +257,14 @@ cases:
     expected:
       - session_id: 3c3c3c3c-3c3c-4c3c-8c3c-3c3c3c3c3c3c
         origin: unknown
+
+  - name: a_compact_summary_is_skipped_for_first_user_text
+    arm: first-entry-shape
+    files:
+      - path: -workspace/4d4d4d4d-4d4d-4d4d-8d4d-4d4d4d4d4d4d.jsonl
+        lines:
+          - '{"sessionId":"4d4d4d4d-4d4d-4d4d-8d4d-4d4d4d4d4d4d","type":"user","cwd":"/workspace","isCompactSummary":true,"message":{"role":"user","content":"Summary of earlier conversation."}}'
+          - '{"sessionId":"4d4d4d4d-4d4d-4d4d-8d4d-4d4d4d4d4d4d","type":"user","message":{"role":"user","content":"<command-name>/compact</command-name>"}}'
+    expected:
+      - session_id: 4d4d4d4d-4d4d-4d4d-8d4d-4d4d4d4d4d4d
+        origin: user

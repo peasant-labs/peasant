@@ -8,15 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/peasant-labs/peasant/internal/auth"
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/metrics"
-	"github.com/peasant-labs/peasant/internal/salt"
 	"github.com/peasant-labs/peasant/internal/sessionorigin"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/tui/ftue"
@@ -53,6 +52,9 @@ type kickstartCommandDeps struct {
 	// flowIngest is a focused test seam for the post-save callback. Production
 	// uses localIngest so the runner and progress source always share one attempt.
 	flowIngest kickstart.IngestFunc
+	// ensureStore upgrades a behind store before discovery reads it. A nil
+	// value selects the production check, so no dependency set can skip it.
+	ensureStore func(*cobra.Command, string) error
 }
 
 func defaultKickstartCommandDeps() kickstartCommandDeps {
@@ -81,6 +83,7 @@ func defaultKickstartCommandDeps() kickstartCommandDeps {
 			return villageAlreadyConnected(configDir)
 		},
 		localIngest: kickstartLocalIngest,
+		ensureStore: ensureKickstartStore,
 		existingUser: func(configDir string) string {
 			if creds, err := auth.LoadCredentialsFrom(configDir); err == nil && creds != nil && creds.IsValid() {
 				return creds.Username
@@ -88,6 +91,12 @@ func defaultKickstartCommandDeps() kickstartCommandDeps {
 			return ""
 		},
 	}
+}
+
+// ensureKickstartStore is kickstart's store upgrade check, under the
+// entry-point policy.
+func ensureKickstartStore(cmd *cobra.Command, dbPath string) error {
+	return ensureStoreCurrent(cmd, dbPath, storeEntryModeFor(cmd))
 }
 
 func BuildKickstartCommand() *cobra.Command {
@@ -153,8 +162,21 @@ func buildKickstartCommand(deps kickstartCommandDeps) *cobra.Command {
 			// Show a progress spinner during discovery since git resolution can take several seconds.
 			// A database this build can reuse turns that resolution into a lookup
 			// for every session already recorded and unchanged since.
-			spinner := newDiscoverySpinner(os.Stderr)
 			dbPath := string(defaults.ResolveDBFilePathWith(dataDirOverride(cmd)))
+			// Upgrade first, then discover, then mount read-only. A store
+			// that is current when discovery asks to reuse it keeps its
+			// saved scan results, and the mount never migrates behind the
+			// screen. A declined or refused upgrade ends here with nothing
+			// changed.
+			ensureStore := deps.ensureStore
+			if ensureStore == nil {
+				ensureStore = ensureKickstartStore
+			}
+			if err := ensureStore(cmd, dbPath); err != nil {
+				cmd.SilenceUsage = true
+				return err
+			}
+			spinner := newDiscoverySpinner(os.Stderr)
 			inventory, sessions, subagents := deps.discover(ctx, configPath, dbPath, spinner)
 			spinner.Stop()
 
@@ -343,10 +365,8 @@ func removeAllIfExists(path string) error {
 // Errors are silenced — the wizard shows zero counts instead of failing.
 // The optional spinner is updated with progress during discovery and git resolution.
 //
-// dbPath names the local analytics database. When it already carries this
-// build's schema, the sessions it recorded are reused instead of being resolved
-// from git again (see loadKnownSessions); a missing or unusable database simply
-// resolves everything.
+// dbPath names the local analytics database. Compatible stored sessions and
+// evidence are reused; a missing or unusable database resolves everything.
 func ftueDiscover(ctx context.Context, configPath, dbPath string, spinner *discoverySpinner) (ftue.ProviderInventory, []ftue.SessionListing, kickstart.SubagentRelation) {
 	cfg, err := loadConfig(configPath)
 	if err != nil {
@@ -356,12 +376,18 @@ func ftueDiscover(ctx context.Context, configPath, dbPath string, spinner *disco
 	// resolved from git, and what discovery already mined from the transcripts.
 	db := openReusableStore(dbPath)
 	var cache ingest.ClaudeEvidenceCache
+	var known ingest.KnownSessionIndex
 	if db != nil {
 		defer db.Close()
-		cache = db
+		known = loadKnownSessionsFrom(ctx, db)
+		evidence := &scanEvidenceCache{reader: db}
+		if db.IsCurrent() {
+			evidence.writePath = dbPath
+		}
+		cache = evidence
 	}
 	return ftueDiscoverWith(ctx, cfg, &ingest.OSFileSystem{}, &ingest.ExecGitResolver{},
-		loadKnownSessionsFrom(ctx, db), cache, spinner)
+		known, cache, spinner)
 }
 
 // ftueDiscoverWith is the discovery core, with the filesystem, the git resolver,
@@ -378,217 +404,32 @@ func ftueDiscover(ctx context.Context, configPath, dbPath string, spinner *disco
 // discovered set. The relation resolves a parent row's child count, which the
 // roots-only listing cannot answer on its own. It never widens the listing, so
 // no subagent session becomes selectable or ingestable through it.
+var _ discovery.ScanProgress = (*discoverySpinner)(nil)
+
 func ftueDiscoverWith(
 	ctx context.Context,
 	cfg *config.Config,
 	fs ingest.FileSystem,
 	git ingest.GitResolver,
-	known knownSessionIndex,
+	known ingest.KnownSessionIndex,
 	evidence ingest.ClaudeEvidenceCache,
 	spinner *discoverySpinner,
 ) (ftue.ProviderInventory, []ftue.SessionListing, kickstart.SubagentRelation) {
-	inventory := ftue.ProviderInventory{}
-	var sessions []ftue.SessionListing
-	subagents := kickstart.SubagentRelation{}
-
-	staleness := configStaleness(cfg)
-
-	for provider, factory := range ingest.DefaultAdapterRegistry {
-		src, _, ok := resolveConfiguredSource(cfg, provider)
-		if !ok {
-			continue
-		}
-		discovery := ftue.ProviderDiscovery{Enabled: src.Enabled}
-		inventory[provider] = discovery
-		if len(src.Paths) == 0 {
-			discovery.State = ftue.DiscoveryUnavailable
-			discovery.Detail = "no transcript paths are configured"
-			inventory[provider] = discovery
-			continue
-		}
-		// Kickstart inventories available data before the user chooses providers.
-		// The saved selection still controls which providers ingestion enables.
-		src.Enabled = true
-		spinner.SetPhase(fmt.Sprintf("Discovering %s sessions...", schema.HarnessDisplayName(provider)))
-		adapter := factory(fs, git, salt.Salt{})
-		ingest.AttachClaudeEvidenceCache(adapter, evidence)
-		discovered, err := adapter.Discover(ctx, src)
-		if err != nil {
-			discovery.State = ftue.DiscoveryFailed
-			discovery.Detail = err.Error()
-			inventory[provider] = discovery
-			continue
-		}
-		// Build parent → child session ID map from ALL discovered sessions.
-		childMap := buildChildMap(discovered)
-		// Record the relation for EVERY discovered session, including the
-		// children the listing below drops. A present key is the proof that
-		// discovery surfaced that session, which is what keeps a child count
-		// from being invented out of a bare identifier.
-		for _, d := range discovered {
-			subagents[string(d.SessionID)] = childMap[string(d.SessionID)]
-		}
-
-		roots := filterRootSessions(discovered)
-		rootCount := len(roots)
-		spinner.SetPhase(fmt.Sprintf("Resolving %s project info...", schema.HarnessDisplayName(provider)))
-		spinner.SetProgress(0, rootCount)
-		for idx, d := range roots {
-			spinner.SetProgress(idx+1, rootCount)
-			date := d.ModTime
-			if !d.CreatedAt.IsZero() {
-				date = d.CreatedAt
-			}
-			projectName := d.ProjectName
-			title := d.Title
-			branchName := d.Branch // prefer per-session branch from session data
-			workingDir := d.CWD
-			var gitRemote string
-			// claudeProjectDir is the decoded project directory for a Claude
-			// session, kept so the git resolution below can read its remote.
-			claudeProjectDir := ""
-
-			// Claude-specific: decode project slug to filesystem path for project name.
-			if provider == defaults.HarnessClaudeCode {
-				slug := filepath.Base(filepath.Dir(string(d.SourcePath)))
-				if decoded := decodeClaudeSlugToPath(slug); decoded != "" {
-					claudeProjectDir = decoded
-					if projectName == "" {
-						projectName = shortenPath(decoded)
-					}
-				}
-				if projectName == "" {
-					projectName = claudeSlugToProjectName(slug)
-				}
-			}
-
-			if record, ok := known.reusable(d, staleness); ok {
-				// The store already resolved this session and its source has not
-				// moved since, so reuse what it recorded rather than paying for
-				// git again. Values discovery itself carries still win: they come
-				// from the source file, which is never staler than the record.
-				gitRemote = record.GitRemote
-				if branchName == "" {
-					branchName = record.Branch
-				}
-				if title == "" {
-					title = record.Title
-				}
-				if workingDir == "" {
-					workingDir = record.workingDirectory()
-				}
-			} else {
-				gitRemote, branchName = resolveSessionGit(ctx, git, d, claudeProjectDir, branchName)
-			}
-
-			sessions = append(sessions, ftue.SessionListing{
-				Harness:     provider.String(),
-				ProjectName: projectName,
-				GitRemote:   gitRemote,
-				Branch:      branchName,
-				Title:       title,
-				Agent:       d.Agent,
-				Date:        date,
-				SessionID:   string(d.SessionID),
-				SubagentIDs: childMap[string(d.SessionID)],
-				WorkingDir:  workingDir,
-				Origin:      resolveListingOrigin(d.Origin),
-				// The transcript location travels with the listing so the
-				// selection step can preview a session before any import. The
-				// file stays where the harness wrote it.
-				Source: kickstart.ListingSource(d),
-			})
-		}
-		discovery.SessionCount = rootCount
-		// A provider can enumerate some sources and skip others without failing.
-		// Name the skipped databases so a short session count is explained rather
-		// than silent.
-		if reporter, ok := adapter.(ingest.DiscoveryDiagnosticReporter); ok {
-			if diagnostics := reporter.DiscoveryDiagnostics(); len(diagnostics) > 0 {
-				skipped := make([]string, 0, len(diagnostics))
-				for _, diagnostic := range diagnostics {
-					skipped = append(skipped, fmt.Sprintf("%s (%s)", diagnostic.Location, diagnostic.Summary))
-				}
-				discovery.Detail = fmt.Sprintf("%d source(s) could not be fully read: %s", len(diagnostics), strings.Join(skipped, "; "))
-			}
-		}
-		inventory[provider] = discovery
-	}
-	return inventory, sessions, subagents
-}
-
-// resolveSessionGit walks git for one discovered session's remote and branch.
-// This is the multi-second part of a scan: one process per lookup, per session.
-// claudeProjectDir is the decoded Claude project directory when there is one,
-// and branchName is the branch the session data already carries.
-func resolveSessionGit(
-	ctx context.Context,
-	git ingest.GitResolver,
-	d ingest.DiscoveredSession,
-	claudeProjectDir string,
-	branchName string,
-) (string, string) {
-	var gitRemote string
-
-	// Claude records the project directory in its path, which is the most
-	// precise place to ask.
-	if claudeProjectDir != "" {
-		if remote, err := git.RemoteURL(ctx, claudeProjectDir); err == nil && remote != "" {
-			gitRemote = remote
-		}
-	}
-
-	// For all providers: if we still need git remote, try to resolve
-	// from the session's CWD or project directory.
-	if gitRemote == "" {
-		// Try the session's working directory first (most accurate).
-		if d.CWD != "" {
-			if remote, err := git.RemoteURL(ctx, d.CWD); err == nil && remote != "" {
-				gitRemote = remote
-			}
-		}
-		// Fall back to OriginalRoot or source file directory.
-		if gitRemote == "" && d.ProjectName != "" {
-			dir := string(d.OriginalRoot)
-			if dir == "" {
-				dir = filepath.Dir(string(d.SourcePath))
-			}
-			if remote, err := git.RemoteURL(ctx, dir); err == nil && remote != "" {
-				gitRemote = remote
-			}
-		}
-	}
-
-	// If we still don't have a branch, try resolving from CWD.
-	// This is a last resort — prefers session-recorded branch above.
-	if branchName == "" && d.CWD != "" {
-		if branch, err := git.Branch(ctx, d.CWD); err == nil && branch != "" {
-			branchName = branch
-		}
-	}
-	return gitRemote, branchName
+	return discovery.Scan(ctx, cfg, fs, git, known, evidence, spinner)
 }
 
 // resolveListingOrigin turns discovery's typed origin evidence into the menu
-// value the kickstart listing carries, re-validated through
-// sessionorigin.Parse at this boundary rather than forwarded as a bare
-// string. An adapter that mined no evidence (every non-Claude adapter today)
+// value the kickstart listing carries, checked directly with
+// sessionorigin.Origin.Valid at this boundary rather than forwarded
+// unchecked. An adapter that mined no evidence (every non-Claude adapter today)
 // leaves the field empty; that resolves to the visible fail-safe Unknown,
 // the same rule internal/store/writer.go applies before a session is ever
-// persisted. Parse can only fail here if the classifier produced a token
+// persisted. Valid can only be false here if the classifier produced a token
 // outside its own closed menu — a programming error, not a user one — and
 // kickstart is best-effort discovery, so it fails safe to Unknown (never
 // crashes the picker) rather than propagate a corrupt value.
 func resolveListingOrigin(discovered sessionorigin.Origin) sessionorigin.Origin {
-	token := discovered.String()
-	if token == "" {
-		token = sessionorigin.Unknown.String()
-	}
-	resolved, err := sessionorigin.Parse(token)
-	if err != nil {
-		return sessionorigin.Unknown
-	}
-	return resolved
+	return discovery.ResolveListingOrigin(discovered)
 }
 
 // filterRootSessions returns only root sessions (no subagents). This is what
@@ -597,55 +438,25 @@ func resolveListingOrigin(discovered sessionorigin.Origin) sessionorigin.Origin 
 // over the whole discovered set travels separately, so a listed parent can still
 // report how many subagent sessions were found beneath it.
 func filterRootSessions(discovered []ingest.DiscoveredSession) []ingest.DiscoveredSession {
-	var roots []ingest.DiscoveredSession
-	for _, d := range discovered {
-		if d.ParentUUID == nil {
-			roots = append(roots, d)
-		}
-	}
-	return roots
+	return discovery.FilterRootSessions(discovered)
 }
 
 // decodeClaudeSlugToPath decodes a Claude project slug to the real filesystem path.
 // Delegates to ingest.DecodeClaudeSlug with an os.Stat-based directory checker.
 func decodeClaudeSlugToPath(encoded string) string {
-	return ingest.DecodeClaudeSlug(encoded, func(path string) bool {
-		info, err := os.Stat(path)
-		return err == nil && info.IsDir()
-	})
+	return discovery.DecodeClaudeSlugToPath(encoded)
 }
 
 // shortenPath replaces the home directory prefix with "~" for display.
 func shortenPath(path string) string {
-	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(path, home) {
-		return "~" + path[len(home):]
-	}
-	return path
+	return discovery.ShortenPath(path)
 }
 
 // claudeSlugToProjectName converts a Claude project slug (e.g. "-Users-alice-GitHub-my-repo")
 // to a human-readable name (e.g. "my-repo"). It mirrors the logic in the village's
 // extractProjectDisplayName for the dash-delimited slug case.
 func claudeSlugToProjectName(slug string) string {
-	if slug == "" {
-		return ""
-	}
-	knownDirs := []string{"github", "documents", "projects", "repos", "src", "code", "dev", "home"}
-	stripped := strings.TrimPrefix(slug, "-")
-	segments := strings.Split(stripped, "-")
-	lastKnownIdx := -1
-	for i, seg := range segments {
-		for _, known := range knownDirs {
-			if strings.EqualFold(seg, known) {
-				lastKnownIdx = i
-				break
-			}
-		}
-	}
-	if lastKnownIdx >= 0 && lastKnownIdx < len(segments)-1 {
-		return strings.Join(segments[lastKnownIdx+1:], "-")
-	}
-	return slug
+	return discovery.ClaudeSlugToProjectName(slug)
 }
 
 // progressAdapter wraps ingest.ProgressState to satisfy ftue.ProgressSnapshot.
@@ -715,7 +526,7 @@ func buildFTUEIngestRunnerWithProgress(cmd *cobra.Command, configPath string) (f
 			return nil, fmt.Errorf("resolve output path: %w", err)
 		}
 
-		staleness := configStaleness(cfg)
+		staleness := cfg.StalenessWindow()
 
 		// Map selected sessions to AllowedSessionIDs filter, expanding
 		// parent sessions to include their subagent children.
@@ -727,8 +538,10 @@ func buildFTUEIngestRunnerWithProgress(cmd *cobra.Command, configPath string) (f
 			StalenessThreshold: staleness,
 			Parallelism:        0,
 			Write:              cfg.Write,
-			Progress:           progState,
-			AllowedSessionIDs:  allowedIDs,
+			// Always on: the pipeline stores the run's profile with its audit row.
+			IndexProfiler:     &ingest.IndexProfiler{},
+			Progress:          progState,
+			AllowedSessionIDs: allowedIDs,
 			// The wizard's allowlist is the user's selection.
 			AllowedSessionIDsIsSelection: true,
 		}
@@ -742,11 +555,18 @@ func buildFTUEIngestRunnerWithProgress(cmd *cobra.Command, configPath string) (f
 		if generationErr != nil {
 			return nil, generationErr
 		}
-		db, err := store.Open(string(defaults.ResolveDBFilePathWith(dataDirOverride(cmd))), generationOptions...)
+		dbPath := string(defaults.ResolveDBFilePathWith(dataDirOverride(cmd)))
+		// Kickstart upgraded the store before discovery; this check is a
+		// no-op then, and it covers a runner started any other way.
+		if err := ensureStoreCurrentPlain(cmd, dbPath, storeEntryModeFor(cmd)); err != nil {
+			return nil, err
+		}
+		db, err := store.Open(dbPath, generationOptions...)
 		if err != nil {
 			return nil, fmt.Errorf("open analytics store: %w", err)
 		}
 		defer db.Close()
+		pipelineCfg.Validator = db
 
 		pipelineOpts := []ingest.PipelineOption{
 			ingest.WithStore(db),
@@ -765,6 +585,19 @@ func buildFTUEIngestRunnerWithProgress(cmd *cobra.Command, configPath string) (f
 			// without the evidence that makes it reachable from its PR.
 			ingest.WithGitDiffAnalyzer(ingest.NewExecGitDiffAnalyzer()),
 		)
+
+		// Automatically assign ownership of the sessions onboarding writes when
+		// this computer is already signed in. The wizard asks no ownership
+		// question: it runs in an alt-screen, so the one-time prompt belongs to
+		// the standalone sign-in command only. Reuse the harvest claimer wiring
+		// so a real credential read failure is reported instead of silently
+		// disabling ownership.
+		claimer, claimErr := automaticSessionClaimer(ctx, configDirOverride(cmd), db)
+		if claimErr != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: local ownership claim is off for onboarding: %v\n", claimErr)
+		} else if claimer != nil {
+			pipelineOpts = append(pipelineOpts, ingest.WithSessionClaimer(claimer))
+		}
 
 		pipelineOpts = append(pipelineOpts, ingest.WithRunLock(filepath.Join(string(defaults.ResolveDataDirPathWith(dataDirOverride(cmd))), ingest.RunLockFileName)))
 		pipeline, err := ingest.NewPipeline(fs, git, ingest.DefaultAdapterRegistry, pipelineCfg, pipelineOpts...)
@@ -785,7 +618,7 @@ func buildFTUEIngestRunnerWithProgress(cmd *cobra.Command, configPath string) (f
 // add up.
 func kickstartIngestResult(result *ingest.PipelineResult) *ftue.IngestResult {
 	s := result.Summary
-	return &ftue.IngestResult{
+	view := &ftue.IngestResult{
 		New:                 s.New,
 		Updated:             s.Updated,
 		Unchanged:           s.Unchanged,
@@ -794,7 +627,12 @@ func kickstartIngestResult(result *ingest.PipelineResult) *ftue.IngestResult {
 		Duration:            result.Duration,
 		ProviderCounts:      aggregateProviderCounts(result.Sessions),
 		Diagnostics:         append([]ingest.DiagnosticEntry(nil), result.Diagnostics...),
+		CensusReported:      true,
 	}
+	if result.CensusStored {
+		view.Census = result.Census
+	}
+	return view
 }
 
 // kickstartAllowedSessionIDs preserves the difference between unrestricted
@@ -881,32 +719,11 @@ func aggregateProviderCounts(sessions []ingest.SessionResult) []ftue.ProviderIng
 // expanding each parent session to include its subagent child session IDs.
 // Returns nil when no sessions are selected (nil means "allow all" in the pipeline).
 func expandAllowedSessionIDs(selected []ftue.SessionListing) map[ingest.SessionID]bool {
-	if len(selected) == 0 {
-		return nil
-	}
-	allowed := make(map[ingest.SessionID]bool, len(selected))
-	for _, s := range selected {
-		if sid, err := ingest.NewSessionID(s.SessionID); err == nil {
-			allowed[sid] = true
-		}
-		for _, childID := range s.SubagentIDs {
-			if sid, err := ingest.NewSessionID(childID); err == nil {
-				allowed[sid] = true
-			}
-		}
-	}
-	return allowed
+	return discovery.ExpandAllowedSessionIDs(selected)
 }
 
 // buildChildMap builds a mapping from parent session ID to child session IDs
 // from the full (unfiltered) discovery results.
 func buildChildMap(discovered []ingest.DiscoveredSession) map[string][]string {
-	childMap := make(map[string][]string)
-	for _, d := range discovered {
-		if d.ParentUUID != nil {
-			parentID := string(*d.ParentUUID)
-			childMap[parentID] = append(childMap[parentID], string(d.SessionID))
-		}
-	}
-	return childMap
+	return discovery.BuildChildMap(discovered)
 }

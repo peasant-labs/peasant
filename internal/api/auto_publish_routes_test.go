@@ -15,6 +15,7 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/autopublish"
 	"github.com/peasant-labs/peasant/internal/autopublish/autopublishtest"
+	"github.com/peasant-labs/peasant/internal/clicommand"
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/githooks"
@@ -87,7 +88,7 @@ func newAutoPublishWorld(t *testing.T, options autoPublishWorldOptions) *autoPub
 		t.Fatal(err)
 	}
 	storetest.CopyGoldenTo(t, hs.dbPath())
-	db, err := store.Open(hs.dbPath(), store.WithSkipMigrations())
+	db, err := store.Open(hs.dbPath())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,10 +126,6 @@ func newAutoPublishWorld(t *testing.T, options autoPublishWorldOptions) *autoPub
 func runGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	// Keep the host's git configuration out of the fixture repositories: a
-	// global commit.gpgsign can block on a pinentry prompt, and host hooks or
-	// URL rewrites would change what the test observes.
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %s in %s: %v\n%s", strings.Join(args, " "), dir, err, out)
 	}
@@ -197,6 +194,8 @@ func TestAutoPublishInstallRoutes(t *testing.T) {
 			t.Parallel()
 			world := newAutoPublishWorld(t, autoPublishWorldOptions{remote: c.RemoteRecorded})
 			if c.ForeignHook != "" {
+				// not executed: the route inspects and preserves the foreign hook.
+				// ast-grep-ignore: no-unsafe-executable-write -- foreign hook refusal fixture.
 				if err := os.WriteFile(filepath.Join(world.recorded, ".git", "hooks", "pre-push"), []byte(c.ForeignHook), 0o755); err != nil {
 					t.Fatal(err)
 				}
@@ -387,7 +386,7 @@ func TestAutoPublishRoutesChangeNoHookOnTheirOwn(t *testing.T) {
 	if installed.Hooks[0].Status != schema.AutoPublishHookInstalled {
 		t.Fatalf("install = %+v", installed)
 	}
-	if hook := string(prePushHook(t, world.recorded)); !strings.Contains(hook, "--config-dir "+githooks.ShellQuote(world.hs.Config)) || !strings.Contains(hook, "--data-dir "+githooks.ShellQuote(world.hs.Data)) || !strings.Contains(hook, "--state-dir "+githooks.ShellQuote(world.hs.State)) {
+	if hook := string(prePushHook(t, world.recorded)); !strings.Contains(hook, "--config-dir "+clicommand.ShellQuote(world.hs.Config)) || !strings.Contains(hook, "--data-dir "+clicommand.ShellQuote(world.hs.Data)) || !strings.Contains(hook, "--state-dir "+clicommand.ShellQuote(world.hs.State)) {
 		t.Errorf("the installed hook does not bind this server's config and data directories, so it would not read its rules and store:\n%s", hook)
 	}
 	if got := autoPublish(); !got[recordedInsideSessionID] || got[recordedOutsideSessionID] {
@@ -483,10 +482,13 @@ func TestPublicationHookBindingFixtures(t *testing.T) {
 			binding := githooks.Binding{ConfigDir: world.hs.Config, DataDir: world.hs.Data, StateDir: world.hs.State, RequireAutoPublishRule: c.Guarded}
 			hookPath := filepath.Join(world.recorded, ".git", "hooks", "pre-push")
 			if c.Manual {
+				// Data: the hook reader inspects the pasted section; nothing runs it.
 				snippet, err := githooks.ManualSnippet(githooks.EventPrePush, world.recorded, hookPath, binding)
 				if err != nil {
 					t.Fatal(err)
 				}
+				// not executed: publication status reads the hook to identify its binding.
+				// ast-grep-ignore: no-unsafe-executable-write -- publication status fixture.
 				if err := os.WriteFile(hookPath, []byte("#!/bin/sh\n"+snippet), 0o755); err != nil {
 					t.Fatal(err)
 				}
@@ -503,10 +505,12 @@ func TestPublicationHookBindingFixtures(t *testing.T) {
 			}
 			if c.Moved {
 				written := prePushHook(t, world.recorded)
-				moved := strings.Replace(string(written), "peasant_hook_repository="+githooks.ShellQuote(world.recorded), "peasant_hook_repository="+githooks.ShellQuote(world.dir+"/moved"), 1)
+				moved := strings.Replace(string(written), "peasant_hook_repository="+clicommand.ShellQuote(world.recorded), "peasant_hook_repository="+clicommand.ShellQuote(world.dir+"/moved"), 1)
 				if moved == string(written) || !githooks.IsManaged([]byte(moved)) {
 					t.Fatal("the hook could not be pointed at a moved repository")
 				}
+				// not executed: publication status reads the altered hook binding.
+				// ast-grep-ignore: no-unsafe-executable-write -- publication status fixture.
 				if err := os.WriteFile(hookPath, []byte(moved), 0o755); err != nil {
 					t.Fatal(err)
 				}

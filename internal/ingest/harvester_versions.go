@@ -17,12 +17,13 @@ type HarvesterVersions struct {
 // Indexer revision 15 preserves the former global parser baseline. Index format
 // 1 is the relational representation, not that parser revision.
 var HarvesterVersionRegistry = map[Harness]HarvesterVersions{
-	HarnessPi:         {AdapterVersion: 3, IndexerVersion: 18, IndexVersion: 1},
-	HarnessClaudeCode: {AdapterVersion: 3, IndexerVersion: 21, IndexVersion: 1},
-	HarnessOpenCode:   {AdapterVersion: 3, IndexerVersion: 18, IndexVersion: 1},
-	HarnessCodex:      {AdapterVersion: 2, IndexerVersion: 19, IndexVersion: 1},
-	HarnessCursor:     {AdapterVersion: 1, IndexerVersion: 18, IndexVersion: 1},
-	HarnessStrike:     {AdapterVersion: 1, IndexerVersion: 17, IndexVersion: 1},
+	HarnessPi:             {AdapterVersion: 4, IndexerVersion: 18, IndexVersion: 1},
+	HarnessClaudeCode:     {AdapterVersion: 6, IndexerVersion: 31, IndexVersion: 1},
+	HarnessOpenCode:       {AdapterVersion: 6, IndexerVersion: 21, IndexVersion: 1},
+	HarnessCodex:          {AdapterVersion: 4, IndexerVersion: 23, IndexVersion: 1},
+	HarnessCursor:         {AdapterVersion: 2, IndexerVersion: 19, IndexVersion: 1},
+	HarnessStrike:         {AdapterVersion: 4, IndexerVersion: 18, IndexVersion: 1},
+	HarnessAntigravityCLI: {AdapterVersion: 1, IndexerVersion: 1, IndexVersion: 1},
 }
 
 // GenerationRepairTargets declares the adapter, indexer and format
@@ -33,9 +34,9 @@ var HarvesterVersionRegistry = map[Harness]HarvesterVersions{
 // baseline, so the managed-generation path is never advertised before its writer and reader
 // exist. When a harness is absent from the baseline it is also absent here.
 var GenerationRepairTargets = map[Harness]HarvesterVersions{
-	HarnessClaudeCode: {AdapterVersion: 3, IndexerVersion: 22, IndexVersion: 2},
-	HarnessCodex:      {AdapterVersion: 3, IndexerVersion: 21, IndexVersion: 2},
-	HarnessOpenCode:   {AdapterVersion: 4, IndexerVersion: 19, IndexVersion: 2},
+	HarnessClaudeCode: {AdapterVersion: 6, IndexerVersion: 32, IndexVersion: 2},
+	HarnessCodex:      {AdapterVersion: 5, IndexerVersion: 24, IndexVersion: 2},
+	HarnessOpenCode:   {AdapterVersion: 7, IndexerVersion: 22, IndexVersion: 2},
 }
 
 // generationTargetApplicable reports whether this build can read one
@@ -46,10 +47,19 @@ var GenerationRepairTargets = map[Harness]HarvesterVersions{
 // instead of failing the managed-generation lane. A harness without a declared native
 // target is always served by its stored path.
 func generationTargetApplicable(session DiscoveredSession) bool {
-	if session.Harness != HarnessOpenCode {
-		return true
+	origin, limited := GenerationTargetOrigin(session.Harness)
+	return !limited || session.TranscriptOrigin == origin
+}
+
+// GenerationTargetOrigin reports the stored transcript origin that a harness's
+// managed-generation target is limited to. limited is false when the target
+// applies to every origin. A session of any other origin keeps the baseline
+// target. The store's stale-index selection reads the same rule.
+func GenerationTargetOrigin(harness Harness) (origin TranscriptOrigin, limited bool) {
+	if harness == HarnessOpenCode {
+		return TranscriptOriginOpenCodeCurrentSQLite, true
 	}
-	return session.TranscriptOrigin == TranscriptOriginOpenCodeCurrentSQLite
+	return TranscriptOriginFile, false
 }
 
 // GenerationTargets overlays the managed-generation targets on a baseline
@@ -157,6 +167,28 @@ func (p *Pipeline) resolveVersionTargets() map[Harness]HarvesterVersions {
 	return HarvesterVersionRegistry
 }
 
+// storedAdapterRevision is the revision a stored artifact records, or baseline
+// 1 when the producer omitted it. The selector's COALESCE(adapter_version, 1)
+// is the SQL twin; provenance keeps an omitted stamp unknown until an actual
+// extraction succeeds.
+func storedAdapterRevision(version *int) int {
+	if version == nil {
+		return 1
+	}
+	return *version
+}
+
+// adapterRevisionBehind reports whether a stored artifact was produced by an
+// adapter revision older than target. An absent harness yields a zero target
+// and is not behind, the same answer the previous map miss gave; declared
+// targets are validated positive.
+func adapterRevisionBehind(version *int, target HarvesterVersions) bool {
+	if target.AdapterVersion < 1 {
+		return false
+	}
+	return storedAdapterRevision(version) < target.AdapterVersion
+}
+
 func (p *Pipeline) versionTargets() map[Harness]HarvesterVersions {
 	if p.resolvedVersions != nil {
 		return p.resolvedVersions
@@ -174,8 +206,7 @@ func (p *Pipeline) versionTargets() map[Harness]HarvesterVersions {
 // returned unchanged.
 func (p *Pipeline) sessionVersionTarget(session DiscoveredSession) HarvesterVersions {
 	target := p.versionTargets()[session.Harness]
-	native, declared := GenerationRepairTargets[session.Harness]
-	if declared && target == native && !generationTargetApplicable(session) {
+	if target.IndexVersion != strictIndexFormat && !generationTargetApplicable(session) {
 		if baseline, ok := HarvesterVersionRegistry[session.Harness]; ok {
 			return baseline
 		}

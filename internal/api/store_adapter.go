@@ -50,6 +50,9 @@ type StoreDataProvider struct {
 	pathIdentityResolver ingest.PathIdentityResolver
 	fs                   ingest.FileSystem
 	managedRoot          string
+	// qualityAnalysis caches the library summary and the personal medians at
+	// one store revision; the quality page and the transcript read share it.
+	qualityAnalysis qualityAnalysisCache
 }
 
 // NewStoreDataProvider creates a StoreDataProvider backed by the given store,
@@ -127,14 +130,16 @@ func (p *StoreDataProvider) SessionSummaries(ctx context.Context) ([]SessionSumm
 
 	visibleRows := make([]store.SessionRow, 0, len(rows))
 	for i := range rows {
-		// A session that has not completed an index pass has a metrics row (so a
-		// turn count exists) but no entries yet, so opening it would show no
-		// turns. Withhold it from every discovery list until it is viewable. This
-		// is a discovery gate, not access control: SessionSummariesByID (the
-		// deep-link path) deliberately does not apply it, so a held identifier
-		// still resolves. Counts derive from this same visible set, so the list
-		// and its "N sessions" total cannot disagree.
-		if rows[i].IndexedAt == nil {
+		// A session that has neither completed an index pass nor activated a
+		// managed generation has a metrics row (so a turn count exists) but no
+		// entries yet, so opening it would show no turns. Withhold it from
+		// every discovery list until it is viewable; a session with an active
+		// managed generation (including incomplete_new) is viewable via its
+		// settled prefix preview. This is a discovery gate, not access control:
+		// SessionSummariesByID (the deep-link path) deliberately does not apply
+		// it, so a held identifier still resolves. Counts derive from this same
+		// visible set, so the list and its "N sessions" total cannot disagree.
+		if !rows[i].Viewable() {
 			continue
 		}
 		visible, err := p.discoverableSessionRow(&rows[i])
@@ -175,23 +180,7 @@ func (p *StoreDataProvider) SessionSummariesByID(ctx context.Context, ids []stri
 	if err != nil {
 		return nil, fmt.Errorf("store adapter: session summaries by id: %w", err)
 	}
-	byID := make(map[string]store.SessionRow, len(rows))
-	for i := range rows {
-		byID[rows[i].SessionID] = rows[i]
-	}
-	requested := make([]store.SessionRow, 0, len(ids))
-	seen := make(map[string]struct{}, len(ids))
-	for _, id := range ids {
-		if _, duplicate := seen[id]; duplicate {
-			continue
-		}
-		seen[id] = struct{}{}
-		row, ok := byID[id]
-		if !ok {
-			continue
-		}
-		requested = append(requested, row)
-	}
+	requested := ResolveByID(rows, ids, func(row store.SessionRow) string { return row.SessionID })
 	return p.summariesFromRows(ctx, requested)
 }
 
@@ -229,16 +218,17 @@ func (p *StoreDataProvider) summariesFromRows(ctx context.Context, rows []store.
 			return nil, fmt.Errorf("store adapter: session summary %q has invalid stored project hash %q while mapping the sessions wire payload: %w; run `peasant ingest verify` and repair the store before retrying", row.SessionID, row.ProjectHash, hashErr)
 		}
 		s := SessionSummary{
-			ID:            row.SessionID,
-			Harness:       defaults.Harness(row.ModelHarness),
-			StartTime:     time.UnixMilli(row.StartMs).UTC(),
-			DurationMins:  row.DurationMinutes,
-			TotalTokens:   row.TokensTotal,
-			TurnCount:     row.TurnCount,
-			ToolCallCount: row.ToolCalls,
-			Project:       displayProjectName(row.CanonicalRemote, row.ProjectName),
-			ProjectHash:   projectHash,
-			Preview:       previews[row.SessionID],
+			ID:                    row.SessionID,
+			Harness:               defaults.Harness(row.ModelHarness),
+			StartTime:             time.UnixMilli(row.StartMs).UTC(),
+			DurationMins:          row.DurationMinutes,
+			TotalTokens:           row.TokensTotal,
+			TurnCount:             row.TurnCount,
+			ConversationTurnCount: conversationTurnCountWire(row.ConversationTurnCount),
+			ToolCallCount:         row.ToolCalls,
+			Project:               displayProjectName(row.CanonicalRemote, row.ProjectName),
+			ProjectHash:           projectHash,
+			Preview:               previews[row.SessionID],
 			// The producer's declaration travels with the summary, so a consumer
 			// reads a decision instead of re-deriving one from turn shapes.
 			SessionOrigin: schema.SessionOrigin(row.SessionOrigin),
@@ -386,7 +376,11 @@ func (p *StoreDataProvider) SessionByID(ctx context.Context, id string) (*ingest
 		full := snapshot.Metrics.QualityMetrics
 		s.Metadata.Quality = &full
 	}
-	projection, validationErr := transcript.EntriesToProjectionValidated(snapshot.Entries, transcript.ProjectionOptions{Harness: s.Harness, BoundedPreview: !store.PublishableWithOmissions(snapshot.Capture)})
+	imageFacts, factErr := p.store.ImageFacts(ctx, sessionID)
+	if factErr != nil {
+		return nil, fmt.Errorf("store adapter: session %q image rows could not be joined before session-detail emission: %w", id, factErr)
+	}
+	projection, validationErr := transcript.EntriesToProjectionValidated(snapshot.Entries, transcript.ProjectionOptions{Harness: s.Harness, BoundedPreview: !store.PublishableWithOmissions(snapshot.Capture), ImageFacts: imageFacts})
 	if validationErr != nil {
 		return nil, fmt.Errorf("store adapter: session %q observed model evidence is invalid before session-detail emission: %w", id, validationErr)
 	}
@@ -428,7 +422,7 @@ func (p *StoreDataProvider) DashboardMetrics(ctx context.Context) (*DashboardPay
 	for i := range rows {
 		row := &rows[i]
 		totalTokens += row.TokensTotal
-		totalTurns += row.TurnCount
+		totalTurns += row.ConversationTurnCount
 		totalDuration += row.DurationMinutes
 		harnessBreakdown[defaults.Harness(row.ModelHarness)]++
 	}
@@ -765,6 +759,7 @@ func sessionRowToSession(row *store.SessionRow) ingest.Session {
 			TurnCount:     row.TurnCount,
 			ToolCallCount: row.ToolCalls,
 		},
+		ConversationTurnCount: conversationTurnCountWire(row.ConversationTurnCount),
 	}
 	s.GitBranch = ""
 	if row.GitBranch != nil {
@@ -785,14 +780,30 @@ func sessionRowToSession(row *store.SessionRow) ingest.Session {
 	return s
 }
 
+// conversationTurnCountWire carries a stored conversation turn count to the
+// optional wire field. A stored row always holds the count, so the field is
+// always present on a row read from the store.
+func conversationTurnCountWire(count int) *int64 {
+	wire := int64(count)
+	return &wire
+}
+
+// hasQuality reports whether a session row carries any computed quality
+// signal. The conversation turn count is deliberately not one: it is producer
+// state carried on every indexed session, so treating it as a quality signal
+// would report "quality computed" for a session whose metrics never ran. When
+// quality does exist, rowToQualityMetrics still carries the count alongside it.
+func hasQuality(row *store.SessionRow) bool {
+	return row.TokensTotal != 0 || row.FilesTouched != 0 ||
+		row.LinesChanged != 0 || row.RetryLoops != 0 ||
+		row.SignalDensity != 0 || row.SpecQualityScore != 0 ||
+		row.Outcome != nil || row.Title != nil
+}
+
 // rowToQualityMetrics converts quality columns from a SessionRow to a schema.QualityMetrics.
-// Returns nil when all quality fields are zero/nil (i.e. not yet computed).
+// Returns nil when no computed quality signal is present (i.e. not yet computed).
 func rowToQualityMetrics(row *store.SessionRow) *schema.QualityMetrics {
-	hasQuality := row.TurnCount != 0 || row.TokensTotal != 0 ||
-		row.FilesTouched != 0 || row.LinesChanged != 0 ||
-		row.RetryLoops != 0 || row.SignalDensity != 0 ||
-		row.SpecQualityScore != 0 || row.Outcome != nil || row.Title != nil
-	if !hasQuality {
+	if !hasQuality(row) {
 		return nil
 	}
 	q := &schema.QualityMetrics{
@@ -826,25 +837,26 @@ func rowToQualityMetrics(row *store.SessionRow) *schema.QualityMetrics {
 // sessionRowToQuality maps a store.SessionRow to a QualitySession.
 func sessionRowToQuality(row *store.SessionRow) QualitySession {
 	qs := QualitySession{
-		ID:                   row.SessionID,
-		Date:                 time.UnixMilli(row.StartMs).UTC().Format("2006-01-02"),
-		Project:              displayProjectName(row.CanonicalRemote, row.ProjectName),
-		TotalTokens:          row.TokensTotal,
-		InputTokens:          row.InputTokens,
-		OutputTokens:         row.OutputTokens,
-		TurnCount:            row.TurnCount,
-		ToolCalls:            row.ToolCalls,
-		DurationMinutes:      row.DurationMinutes,
-		FilesTouched:         row.FilesTouched,
-		LinesChanged:         row.LinesChanged,
-		RetryLoops:           row.RetryLoops,
-		RetryTokensWasted:    row.RetryTokensWasted,
-		WithinSessionReverts: row.WithinSessionReverts,
-		SignalDensity:        row.SignalDensity,
-		SpecQualityScore:     row.SpecQualityScore,
-		ExplorationRatio:     row.ExplorationRatio,
-		ScopeBreadth:         row.ScopeBreadth,
-		DiscoveryTurns:       row.DiscoveryTurns,
+		ID:                    row.SessionID,
+		Date:                  time.UnixMilli(row.StartMs).UTC().Format("2006-01-02"),
+		Project:               displayProjectName(row.CanonicalRemote, row.ProjectName),
+		TotalTokens:           row.TokensTotal,
+		InputTokens:           row.InputTokens,
+		OutputTokens:          row.OutputTokens,
+		TurnCount:             row.TurnCount,
+		ConversationTurnCount: conversationTurnCountWire(row.ConversationTurnCount),
+		ToolCalls:             row.ToolCalls,
+		DurationMinutes:       row.DurationMinutes,
+		FilesTouched:          row.FilesTouched,
+		LinesChanged:          row.LinesChanged,
+		RetryLoops:            row.RetryLoops,
+		RetryTokensWasted:     row.RetryTokensWasted,
+		WithinSessionReverts:  row.WithinSessionReverts,
+		SignalDensity:         row.SignalDensity,
+		SpecQualityScore:      row.SpecQualityScore,
+		ExplorationRatio:      row.ExplorationRatio,
+		ScopeBreadth:          row.ScopeBreadth,
+		DiscoveryTurns:        row.DiscoveryTurns,
 	}
 	if row.Title != nil {
 		qs.Title = *row.Title

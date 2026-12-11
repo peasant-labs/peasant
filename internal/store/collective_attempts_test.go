@@ -4,9 +4,9 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	regexp "github.com/wasilibs/go-re2"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -83,6 +83,7 @@ func loadCollectiveAttemptFixtures(t *testing.T) collectiveAttemptFixtureSet {
 }
 
 func TestCollectiveAttemptSourceTransactions(t *testing.T) {
+	t.Parallel()
 	for _, fixture := range loadCollectiveAttemptFixtures(t).Cases {
 		t.Run(fixture.Name, func(t *testing.T) {
 			ctx := t.Context()
@@ -268,16 +269,10 @@ func TestCollectiveAttemptSQLMenus(t *testing.T) {
 }
 
 func TestMigrationV68UpgradeAndBaseline(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "upgrade.db")
-	conn, err := sqlite.OpenConn(path, sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	predecessor := sqlitemigration.Schema{Migrations: dbSchema.Migrations[:67], MigrationOptions: dbSchema.MigrationOptions[:67]}
-	if err := sqlitemigration.Migrate(ctx, conn, predecessor); err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, path, 67, false, true)
 	if err := sqlitex.ExecuteScript(conn, `CREATE TABLE prior_observation_upgrade_sentinel(value TEXT); INSERT INTO prior_observation_upgrade_sentinel(value) VALUES('retained');`, nil); err != nil {
 		t.Fatal(err)
 	}

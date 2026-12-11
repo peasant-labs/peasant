@@ -13,7 +13,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
-	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitemigration"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
 	"gopkg.in/yaml.v3"
@@ -32,6 +31,13 @@ type statsOverflowCase struct {
 	RefreshCount   int              `yaml:"refreshCount"`
 	LegacySeedOnly bool             `yaml:"legacySeedOnly"`
 	CheckSkip      bool             `yaml:"checkSkip"`
+	// RecountedTurnCounts, when set, are written to the stats row before the
+	// conversion, the way the upgrade recount leaves them. They differ from
+	// the retained document's numbers and must survive the conversion.
+	RecountedTurnCounts *struct {
+		TurnCount             int `yaml:"turnCount"`
+		ConversationTurnCount int `yaml:"conversationTurnCount"`
+	} `yaml:"recountedTurnCounts"`
 }
 
 //go:embed testdata/stats_overflow.yaml
@@ -70,10 +76,24 @@ func LoadStatsOverflowFixtures(t *testing.T) []statsOverflowCase {
 	return fixtures.Cases
 }
 
-func assertStatsPresence(t *testing.T, got CapturedStats, want v62ExpectedStats) {
+func assertStatsPresence(t *testing.T, got CapturedStats, want v62ExpectedStats, recountedConversationTurnCount ...int) {
 	t.Helper()
-	expected := CapturedStats{TurnCount: want.TurnCount, InputSubmissionCount: want.InputSubmissionCount,
-		ToolCallCount: want.ToolCallCount, SubagentCount: want.SubagentCount, DurationMs: want.DurationMs,
+	// These sessions hold no stored entries, so the V74 upgrade backfill copies
+	// the legacy turn count into the conversation column and the V77 recount
+	// keeps both. A document with no turn count leaves the column at its NOT
+	// NULL default zero. A row that states recounted counts passes its
+	// conversation count explicitly.
+	conversation := want.TurnCount
+	if conversation == nil {
+		zero := 0
+		conversation = &zero
+	}
+	if len(recountedConversationTurnCount) == 1 {
+		conversation = &recountedConversationTurnCount[0]
+	}
+	expected := CapturedStats{TurnCount: want.TurnCount, ConversationTurnCount: conversation,
+		InputSubmissionCount: want.InputSubmissionCount,
+		ToolCallCount:        want.ToolCallCount, SubagentCount: want.SubagentCount, DurationMs: want.DurationMs,
 		TokensIn: want.TokensIn, TokensOut: want.TokensOut, ThoughtTokens: want.ThoughtTokens,
 		CachedReadTokens: want.CachedReadTokens, CachedWriteTokens: want.CachedWriteTokens}
 	got.SessionID, got.Source, got.UpdatedAtMs, got.SeedJSON, got.Overflow = "", "", 0, nil, nil
@@ -82,9 +102,17 @@ func assertStatsPresence(t *testing.T, got CapturedStats, want v62ExpectedStats)
 	}
 }
 
+// TestStatsOverflowFamily stays sequential relative to other top-level tests
+// because cases with Damage set swap the process-global migrateShadowSeam hook.
+// Non-damage subtests own isolated t.TempDir() databases and run in parallel
+// after the sequential damage subtests finish and restore the hook.
 func TestStatsOverflowFamily(t *testing.T) {
 	for _, c := range LoadStatsOverflowFixtures(t) {
+		c := c
 		t.Run(c.Name, func(t *testing.T) {
+			if c.Damage == "" {
+				t.Parallel()
+			}
 			runStatsOverflowCase(t, c)
 		})
 	}
@@ -98,14 +126,7 @@ func runStatsOverflowCase(t *testing.T, c statsOverflowCase) {
 		t.Fatal(err)
 	}
 	genID := "gen_stats_raw"
-	conn, err := sqlite.OpenConn(filepath.Join(dir, "generations.db"), sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	predecessor := sqlitemigration.Schema{Migrations: dbSchema.Migrations[:61], MigrationOptions: dbSchema.MigrationOptions[:61]}
-	if err := sqlitemigration.Migrate(t.Context(), conn, predecessor); err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, filepath.Join(dir, "generations.db"), 61, false, true)
 	seedV62Predecessor(t, conn, v62Fixtures{StatsCases: []v62StatsCase{{SessionID: string(sid), ActiveGeneration: &genID, Generations: []v62GenerationSeed{{ID: genID, MetadataJSON: `{"stats":` + c.StatsJSON + `}`, InstalledAtMs: 1}}}}})
 	if err := conn.Close(); err != nil {
 		t.Fatal(err)
@@ -202,6 +223,9 @@ func runStatsOverflowCase(t *testing.T, c statsOverflowCase) {
 			migrateShadowSeam = previous
 		})
 	}
+	if recounted := c.RecountedTurnCounts; recounted != nil {
+		execMigrateSQL(t, s, fmt.Sprintf(`UPDATE session_captured_stats SET turn_count=%d, conversation_turn_count=%d WHERE session_id='%s'`, recounted.TurnCount, recounted.ConversationTurnCount, sid))
+	}
 	var result MigrateResult
 	var outcome MigrateOutcome
 	if c.ReportDriver {
@@ -226,7 +250,18 @@ func runStatsOverflowCase(t *testing.T, c statsOverflowCase) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertStatsPresence(t, got, c.Want)
+	if recounted := c.RecountedTurnCounts; recounted != nil {
+		wantAfterConversion := c.Want
+		wantAfterConversion.TurnCount = &recounted.TurnCount
+		assertStatsPresence(t, got, wantAfterConversion, recounted.ConversationTurnCount)
+	} else {
+		assertStatsPresence(t, got, c.Want)
+	}
+	if recounted := c.RecountedTurnCounts; recounted != nil {
+		if got.TurnCount == nil || *got.TurnCount != recounted.TurnCount || got.ConversationTurnCount == nil || *got.ConversationTurnCount != recounted.ConversationTurnCount {
+			t.Fatalf("the conversion overwrote the recounted turn counts: stored (%v, %v), want (%d, %d)", got.TurnCount, got.ConversationTurnCount, recounted.TurnCount, recounted.ConversationTurnCount)
+		}
+	}
 	if !reflect.DeepEqual(got.Overflow, c.Overflow) || got.SeedJSON == nil || *got.SeedJSON != c.StatsJSON {
 		t.Fatalf("raw stats retention: %+v", got)
 	}

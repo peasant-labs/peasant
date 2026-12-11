@@ -79,9 +79,10 @@ privacy boundaries, and recovery behavior.
 |---------|-------------|
 | `peasant harvest` | Run the data ingestion pipeline |
 | `peasant harvest verify` | Verify database schema integrity |
+| `peasant service install` / `status` / `uninstall` | Run `peasant harvest` on a schedule with a systemd user timer (Linux; see [scheduled harvest](#scheduled-harvest-peasant-service)) |
 | `peasant village push` | Push ingested transcripts + annotations to the Peasant village (incremental — server-manifest skip-gate + retraction; see [flags](#peasant-village-push-flags)) |
 | `peasant village auto` | Publish this repository's sessions on every `git push`, redacted and private, to the collectives you published to last: saves an auto-publish rule in `hooks.yaml` (see [the network reference](docs/NETWORK.md#6-hook-triggered-push)) and installs the pre-push hook here |
-| `peasant login` / `peasant logout` | Authenticate with / disconnect from the village |
+| `peasant village login` / `peasant village logout` | Authenticate with / disconnect from the village (reference: [login](docs/cli/peasant_village_login.md), [logout](docs/cli/peasant_village_logout.md), [auth model](docs/auth.md)) |
 | `peasant models sync` | Fetch and sync model reference data from models.dev |
 | `peasant sessions context` | Print grep-C-style turns around a session turn (terminal-rendered) |
 | `peasant sessions list` | List ingested sessions |
@@ -177,21 +178,82 @@ are replayed once through the ordinary push candidate path.
 | `--force` | Force re-process sessions that match current filters |
 | `--all` | Process ALL sessions (clears filters, implies `--force`) |
 | `--session <ids>` | Filter to specific session IDs (repeatable, comma-separated). Overrides the selection index. |
-| `--since <duration>` | Filter to sessions from the last N period (e.g. `2w`, `3m`, `7d`) |
-| `--source-harness <h>` | Discover only this harness using its configured or default path (`claude-code`, `opencode`, `codex`, `cursor`, `strike`, `pi`) |
+| `--no-related` | Process only the named sessions. By default a session-scoped run also processes each named session's child sessions and its ancestors that are not recorded yet. |
+| `--since <time>` | Only sessions newer than this: positive Go durations such as `30m`, `1h30m`, or integer calendar units `7d`, `2w`, `3mo` (months), `1y`, or `YYYY-MM-DD`/RFC3339. `sessions list --since/--until` and `prune --before/--after` accept the same values. Relative spans must be positive and unsigned. Harvest formerly treated `m` as months; use `mo` for months now. |
+| `--source-harness <h>` | Discover only this harness using its configured or default path (`peasant harvest --help` lists the values) |
+| `--harness <h>` | Alias for `--source-harness`; both names set the same filter |
 | `--source-path <path>` | Override the named harness's source paths (requires `--source-harness`; replaces config, not additive) |
 | `--output <path>` | Override output base path |
 | `--json` | Output as JSON instead of human-readable |
 | `--verbose` | Show file-level detail |
 | `--profile-index` | Print INDEX parse/write timing diagnostics |
 | `--detect-commits` | Detect and store git commits linked to each session (default on; pass `--detect-commits=false` to skip) |
+| `--refresh-commits` | For a named unchanged session, refresh its commit rows without re-extracting or re-indexing (default off) |
 | `--include-active` | Deprecated and has no effect: active sessions are processed by default |
 | `--config <path>` | Path to config file (global flag) |
 | `--data-dir`, `--config-dir`, `--state-dir` | Override the data, config and state directories (global flags; see [`peasant`](docs/cli/peasant.md)) |
 
+For `sessions list --until`, a date includes the whole UTC day; an RFC3339 timestamp is the exact exclusive cutoff. Previously, timestamp cutoffs incorrectly included another 24 hours.
+
 When a selection index is configured (via `peasant kickstart`), harvest automatically filters to only
 the selected projects, branches, and sessions. The `--session` flag overrides this filter.
 
+### Scheduled harvest (`peasant service`)
+
+On Linux with systemd, `peasant service install` writes a user timer. Each run is
+`peasant harvest` followed by `peasant redact --all`, the same commands you would run by hand.
+
+- Harvest imports new and changed sessions with your kickstart selection.
+- Redact then redacts the transcript copies at your configured redaction level. These are in
+  `peasant-sync`, or in `output.basePath` when your config sets one. Redact skips sessions
+  that are already current. It runs even when harvest fails, for example because one session
+  could not be read.
+- The run is reported as failed when harvest fails, when redact fails, or both. When both
+  fail, `systemctl --user status` shows only harvest's failure (systemd keeps the first one);
+  redact's error and exit status are only in `journalctl --user -u peasant-harvest`.
+- The unit sets `TimeoutStopSec=30min`, which caps the redact step only (harvest has no time
+  limit). A redact stopped at the limit leaves whole files, the run is reported as failed
+  (`Result=timeout`, unless harvest already failed), and the next run continues where it
+  stopped.
+- As after a manual harvest, the local database index keeps transcript content as recorded.
+- `--no-redact` runs harvest only.
+- The timer never publishes to the Village.
+
+```bash
+peasant service install --dry-run           # print both unit files; change nothing
+peasant service install                     # every 1h (+ up to 5min random delay)
+peasant service install --interval 15m      # or: --on-calendar '*-*-* 09:00'
+peasant service status
+journalctl --user -u peasant-harvest        # each run's harvest summary
+peasant service uninstall
+```
+
+- The units are `peasant-harvest.service` (`Type=oneshot`) and `peasant-harvest.timer`. They
+  are written to `$XDG_CONFIG_HOME/systemd/user` (default `~/.config/systemd/user`).
+- `install` resolves the data, config, and state directories and writes them into both
+  commands. It also writes `--config` when you pass it, and sets the same directories as
+  `XDG_*` in the unit's environment. The timer then uses the database and config that the
+  `install` command resolved, whatever environment the user manager has. The copies go to
+  `output.basePath` if your config sets it, and otherwise to `peasant-sync` under that data
+  directory.
+- `install` refuses a directory or binary path that contains a control character, such as a
+  newline. It also refuses a binary path that contains `"`, `\`, `'`, or `$`, because systemd
+  cannot run such a path.
+- When `peasant` on your `PATH` is a link to the running binary, the unit names that `PATH`
+  entry. A Nix profile or Homebrew `bin` link is an example. A package-manager upgrade then
+  keeps the timer working. Otherwise the unit names the binary file itself, and you re-run
+  `install` after you move or upgrade it.
+- Re-running `install` replaces the units. `install` and `uninstall` touch only files that
+  start with peasant's marker comment. A unit you wrote by hand under the same name is never
+  overwritten or removed.
+- systemd starts at most one run of the service at a time. A manual `peasant harvest` or
+  `peasant redact` can still run at the same time as the timer. Redact writes each file by
+  rename, so no file is left half-written. However, a copy that a concurrent harvest writes
+  after redact has passed it stays unredacted until the next run.
+- Interval timers (`--interval`) count from the last run and do not catch up on runs missed
+  while the machine was off or asleep. `--on-calendar` timers do.
+- The timer runs only while your user manager runs. For it to run while you are logged out,
+  run `loginctl enable-linger`.
 
 ### `peasant web start` flags
 
@@ -243,11 +305,17 @@ The step is one of `session check`, `harvest`, `session lookup`, `dashboard star
 `--data-dir`, and `--state-dir` the run was given. The command never opens the dashboard root in place of the
 session.
 
+Ctrl-C (SIGINT) or SIGTERM cancels the command: the step it interrupts, including the wait for a
+dashboard the command started, fails with a reason that says it was canceled, not timed out. A
+dashboard the command started keeps running in the background with its PID file, because it may
+still be coming up; stop it with `peasant web stop`.
+
 | Flag | Description |
 |------|-------------|
 | `--session <id>` | The session to record and open (required) |
 | `--port <n>` | Port of the web dashboard, 1-65535 (default 8690, as for `peasant web start`) |
-| `--hook` | Print the Claude Code hook response `{"continue":false,"stopReason":"..."}` as one line on stdout instead, with the same lines in `stopReason`. Nothing goes to stderr, and the exit status is 0 on every outcome |
+| `--hook` | Print the Claude Code hook response `{"continue":false,"stopReason":"..."}` as one line on stdout instead, with the same lines in `stopReason`. Nothing goes to stderr, and the exit status is 0 on every outcome of the run. A flag or argument error, such as an extra argument, stops the command before it runs: it exits 1 with the usage on stderr, as for every command |
+| `--no-related` | Process only the named sessions. By default a session-scoped run also processes each named session's child sessions and its ancestors that are not recorded yet. |
 
 ### `peasant tui` flags (deprecated)
 
@@ -259,16 +327,12 @@ session.
 
 ## Supported providers
 
-| Harness | Wire value | Session format |
-|---------|------------|----------------|
-| Claude Code | `claude-code` | JSONL |
-| OpenCode | `opencode` | JSON |
-| Codex | `codex` | JSONL (`rollout-*.jsonl`) |
-| Pi Coding Agent | `pi` | [JSONL v3; delivery status and limits](docs/pi.md) |
-
-Harness identity comes from [`peasant-labs/bestiary`](https://github.com/peasant-labs/bestiary)
-(`Harness` is a type alias re-exported via `internal/defaults`). Further harnesses
-(`gemini-cli`, `antigravity`) are known to the schema for forthcoming support.
+Peasant harvests the harnesses its adapter registry contains; `peasant harvest --help` prints
+that set. Harness identity comes from the `github.com/dayvidpham/bestiary` module
+(https://github.com/dayvidpham/bestiary), re-exported through `internal/defaults`. Session
+formats are documented per harness (for example [`docs/pi.md`](docs/pi.md)). Membership, counts,
+and deferrals are in
+[`docs/bestiary.md`](docs/bestiary.md#known-harnesses-declared-support-and-this-build).
 (The legacy bare wire values `claude`/`gemini` were renamed to `claude-code`/`gemini-cli`
 in the bestiary migration; temporary `LegacyHarness*` deprecation shims remain until launch.)
 

@@ -1,7 +1,11 @@
 'use client';
 
 import { useCallback, useState, type ReactNode } from 'react';
+import { PageSize } from '@peasant-labs/schema';
 import { HelperGroup, HelperGroupListItem, HelperThreadRow } from '@/lib/ft-ui';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
+import { helperGroupStateKey, type ListGeneration } from '@/lib/sessions/listGeneration';
 import type { ShareHelperGroup, ShareSession } from '@/lib/share/types';
 
 /**
@@ -33,27 +37,27 @@ export interface HelperMembersPage {
   members: HelperMemberRow[];
   total: number;
   page: number;
-  limit: number;
+  perPage: PageSize;
 }
 
 interface GroupState {
   rows: HelperMemberRow[];
   total: number;
   page: number;
-  limit: number;
+  perPage: PageSize;
   loading: boolean;
   loaded: boolean;
   expired: boolean;
   error: string | null;
 }
 
-const HELPER_MEMBERS_LIMIT = 20;
+const HELPER_MEMBERS_PER_PAGE = PageSize.P25;
 
 const EMPTY_GROUP: GroupState = {
   rows: [],
   total: 0,
   page: 1,
-  limit: HELPER_MEMBERS_LIMIT,
+  perPage: HELPER_MEMBERS_PER_PAGE,
   loading: false,
   loaded: false,
   expired: false,
@@ -62,9 +66,15 @@ const EMPTY_GROUP: GroupState = {
 
 export interface HelperGroupTreeProps {
   groups: ShareHelperGroup[];
+  /**
+   * The list read these groups came from. Each group's loaded members, paging
+   * and expiry are held per read, so a refreshed list starts every group from
+   * nothing even when it hands back the same scope.
+   */
+  listGeneration: ListGeneration;
   selectedIds: Set<string>;
   onMemberToggle: (id: string, checked: boolean) => void;
-  loadMembers: (group: ShareHelperGroup, page: number, limit: number) => Promise<HelperMembersPage>;
+  loadMembers: (group: ShareHelperGroup, page: number, perPage: PageSize) => Promise<HelperMembersPage>;
   /**
    * The originating grouped list must be refreshed when a member scope is
    * refused. The tree never falls back to an all-members request.
@@ -76,48 +86,44 @@ export interface HelperGroupTreeProps {
 
 interface HelperGroupBranchProps {
   groups: ShareHelperGroup[];
+  listGeneration: ListGeneration;
   selectedIds: Set<string>;
   onMemberToggle: (id: string, checked: boolean) => void;
-  loadMembers: (group: ShareHelperGroup, page: number, limit: number) => Promise<HelperMembersPage>;
+  loadMembers: (group: ShareHelperGroup, page: number, perPage: PageSize) => Promise<HelperMembersPage>;
   onScopeExpired: () => void;
-}
-
-/** One group's key is its identity AND its scope: a re-minted scope is a new query. */
-function groupKey(group: ShareHelperGroup): string {
-  return `${group.groupId}:${group.memberScope}`;
 }
 
 /**
  * The member rows and their own nested helper groups for ONE disclosure level.
  *
  * Each level owns the paging and expiry state of exactly the groups it renders,
- * keyed by group id and scope, so paging a nested group never disturbs its
+ * keyed by list read and group, so paging a nested group never disturbs its
  * parent or a sibling. A member that anchors further groups renders those under
  * its own row, where the fairtrade tree deepens one more indent column. State
  * lives here (never in the fairtrade components), and selection always stays an
  * explicit transcript id with the chooser.
  */
-function HelperGroupBranch({ groups, selectedIds, onMemberToggle, loadMembers, onScopeExpired }: HelperGroupBranchProps) {
+function HelperGroupBranch({ groups, listGeneration, selectedIds, onMemberToggle, loadMembers, onScopeExpired }: HelperGroupBranchProps) {
   const [stateByGroup, setStateByGroup] = useState<Record<string, GroupState>>({});
   const [expandedByGroup, setExpandedByGroup] = useState<Record<string, boolean>>({});
 
   const fetchPage = useCallback(
     async (group: ShareHelperGroup, page: number) => {
-      const limit = HELPER_MEMBERS_LIMIT;
-      const key = groupKey(group);
+      const perPage = HELPER_MEMBERS_PER_PAGE;
+      const key = helperGroupStateKey(listGeneration, group.groupId);
       setStateByGroup((previous) => ({
         ...previous,
         [key]: { ...(previous[key] ?? EMPTY_GROUP), loading: true, expired: false, error: null },
       }));
       try {
-        const result = await loadMembers(group, page, limit);
+        const result = await loadMembers(group, page, perPage);
         setStateByGroup((previous) => ({
           ...previous,
           [key]: {
             rows: result.members,
             total: result.total,
             page: result.page,
-            limit: result.limit,
+            perPage: result.perPage,
             loading: false,
             loaded: true,
             expired: false,
@@ -147,53 +153,56 @@ function HelperGroupBranch({ groups, selectedIds, onMemberToggle, loadMembers, o
         }));
       }
     },
-    [loadMembers, onScopeExpired],
+    [listGeneration, loadMembers, onScopeExpired],
   );
 
   const handleExpandedChange = useCallback(
     (group: ShareHelperGroup, expanded: boolean) => {
-      const key = groupKey(group);
+      const key = helperGroupStateKey(listGeneration, group.groupId);
       setExpandedByGroup((previous) => ({ ...previous, [key]: expanded }));
       if (!expanded) return;
       const state = stateByGroup[key] ?? EMPTY_GROUP;
       if (state.loaded || state.loading || state.expired) return;
       void fetchPage(group, 1);
     },
-    [fetchPage, stateByGroup],
+    [fetchPage, listGeneration, stateByGroup],
   );
 
   const renderMember = useCallback(
     (row: HelperMemberRow) => (
-      <HelperThreadRow
-        id={row.id}
-        title={row.title}
-        provider={row.provider}
-        inputSubmissionCount={row.inputSubmissionCount}
-        turnCount={row.turnCount}
-        selected={selectedIds.has(row.id)}
-        selectionDisabled={!row.selectable}
-        onSelect={onMemberToggle}
-      >
-        {row.helperGroups?.length ? (
-          <HelperGroupBranch
-            groups={row.helperGroups}
-            selectedIds={selectedIds}
-            onMemberToggle={onMemberToggle}
-            loadMembers={loadMembers}
-            onScopeExpired={onScopeExpired}
-          />
-        ) : null}
-      </HelperThreadRow>
+      <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
+        <HelperThreadRow
+          id={row.id}
+          title={row.title}
+          provider={row.provider}
+          inputSubmissionCount={row.inputSubmissionCount}
+          turnCount={row.turnCount}
+          selected={selectedIds.has(row.id)}
+          selectionDisabled={!row.selectable}
+          onSelect={onMemberToggle}
+        >
+          {row.helperGroups?.length ? (
+            <HelperGroupBranch
+              groups={row.helperGroups}
+              listGeneration={listGeneration}
+              selectedIds={selectedIds}
+              onMemberToggle={onMemberToggle}
+              loadMembers={loadMembers}
+              onScopeExpired={onScopeExpired}
+            />
+          ) : null}
+        </HelperThreadRow>
+      </div>
     ),
-    [loadMembers, onMemberToggle, onScopeExpired, selectedIds],
+    [listGeneration, loadMembers, onMemberToggle, onScopeExpired, selectedIds],
   );
 
   return (
     <>
       {groups.map((group) => {
-        const key = groupKey(group);
+        const key = helperGroupStateKey(listGeneration, group.groupId);
         const state = stateByGroup[key] ?? EMPTY_GROUP;
-        const pageCount = Math.max(1, Math.ceil(state.total / state.limit));
+        const pageCount = Math.max(1, Math.ceil(state.total / state.perPage));
         return (
           <HelperGroup
             key={key}
@@ -213,14 +222,16 @@ function HelperGroupBranch({ groups, selectedIds, onMemberToggle, loadMembers, o
                 <p className="share-helper-error text-xs text-danger" role="alert">
                   {state.error}
                 </p>
-              ) : state.loaded && state.total > state.limit ? (
-                <div className="share-helper-paging flex items-center gap-3 font-mono text-xs text-ink-3">
-                  <span className="tabular-nums">
+              ) : state.loaded && state.total > state.perPage ? (
+                <div className="share-helper-paging flex flex-wrap items-center gap-x-3 gap-y-2 font-mono text-xs text-ink-3">
+                  {/* Below sm the tree keeps its natural width inside a horizontal scroller, so
+                      the count takes its own line and both buttons stay in view. */}
+                  <span className="tabular-nums whitespace-nowrap basis-full sm:basis-auto">
                     page {state.page} of {pageCount}
                   </span>
                   <button
                     type="button"
-                    className="underline underline-offset-2 disabled:opacity-40"
+                    className="btn btn-secondary btn-sm"
                     disabled={state.page <= 1 || state.loading}
                     onClick={() => void fetchPage(group, state.page - 1)}
                   >
@@ -228,7 +239,7 @@ function HelperGroupBranch({ groups, selectedIds, onMemberToggle, loadMembers, o
                   </button>
                   <button
                     type="button"
-                    className="underline underline-offset-2 disabled:opacity-40"
+                    className="btn btn-secondary btn-sm"
                     disabled={state.page >= pageCount || state.loading}
                     onClick={() => void fetchPage(group, state.page + 1)}
                   >
@@ -254,6 +265,7 @@ function HelperGroupBranch({ groups, selectedIds, onMemberToggle, loadMembers, o
  */
 export function HelperGroupTree({
   groups,
+  listGeneration,
   selectedIds,
   onMemberToggle,
   loadMembers,
@@ -265,6 +277,7 @@ export function HelperGroupTree({
     <HelperGroupListItem owner={owner} ownerStatus={owner ? undefined : ownerStatus}>
       <HelperGroupBranch
         groups={groups}
+        listGeneration={listGeneration}
         selectedIds={selectedIds}
         onMemberToggle={onMemberToggle}
         loadMembers={loadMembers}

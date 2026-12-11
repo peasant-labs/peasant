@@ -21,20 +21,33 @@ var sessionCapturedStatsYAML []byte
 var sessionCapturedStatsManifestYAML []byte
 
 type capturedStatsValues struct {
-	TurnCount            *int              `yaml:"turnCount"`
-	ToolCallCount        *int              `yaml:"toolCallCount"`
-	InputSubmissionCount *int64            `yaml:"inputSubmissionCount"`
-	TokensOut            *int              `yaml:"tokensOut"`
-	SeedJSON             *string           `yaml:"seedJSON"`
-	Overflow             *string           `yaml:"overflow"`
-	Source               store.StatsSource `yaml:"source"`
-	UpdatedAtMs          int64             `yaml:"updatedAtMs"`
+	TurnCount             *int              `yaml:"turnCount"`
+	ConversationTurnCount *int              `yaml:"conversationTurnCount"`
+	ToolCallCount         *int              `yaml:"toolCallCount"`
+	InputSubmissionCount  *int64            `yaml:"inputSubmissionCount"`
+	TokensOut             *int              `yaml:"tokensOut"`
+	SeedJSON              *string           `yaml:"seedJSON"`
+	Overflow              *string           `yaml:"overflow"`
+	Source                store.StatsSource `yaml:"source"`
+	UpdatedAtMs           int64             `yaml:"updatedAtMs"`
 }
 
 func (v capturedStatsValues) row(id schema.SessionID) store.CapturedStats {
-	return store.CapturedStats{SessionID: id, TurnCount: v.TurnCount, ToolCallCount: v.ToolCallCount,
-		InputSubmissionCount: v.InputSubmissionCount, TokensOut: v.TokensOut, SeedJSON: v.SeedJSON,
-		Overflow: v.Overflow, Source: v.Source, UpdatedAtMs: v.UpdatedAtMs}
+	return store.CapturedStats{SessionID: id, TurnCount: v.TurnCount, ConversationTurnCount: v.ConversationTurnCount,
+		ToolCallCount: v.ToolCallCount, InputSubmissionCount: v.InputSubmissionCount, TokensOut: v.TokensOut,
+		SeedJSON: v.SeedJSON, Overflow: v.Overflow, Source: v.Source, UpdatedAtMs: v.UpdatedAtMs}
+}
+
+// wantRow is row with the NOT NULL conversation column's zero default filled
+// in, so a fixture that does not exercise the conversation count still states
+// the value a read returns.
+func (v capturedStatsValues) wantRow(id schema.SessionID) store.CapturedStats {
+	out := v.row(id)
+	if out.ConversationTurnCount == nil {
+		zero := 0
+		out.ConversationTurnCount = &zero
+	}
+	return out
 }
 
 type capturedStatsUpdate struct {
@@ -50,21 +63,26 @@ type capturedStatsSeed struct {
 }
 
 type capturedStatsCase struct {
-	Name         string                `yaml:"name"`
-	Action       string                `yaml:"action"`
-	Updates      []capturedStatsUpdate `yaml:"updates"`
-	Want         capturedStatsValues   `yaml:"want"`
-	WantMirror   *int64                `yaml:"wantMirror"`
-	WantSeed     *capturedStatsSeed    `yaml:"wantSeed"`
-	CheckSeed    bool                  `yaml:"checkSeed"`
-	NativeTurns  int                   `yaml:"nativeTurns"`
-	NativeTools  int                   `yaml:"nativeTools"`
-	NativeOutput int                   `yaml:"nativeOutput"`
-	LegacyTurns  int                   `yaml:"legacyTurns"`
-	LegacyTools  int                   `yaml:"legacyTools"`
-	LegacyOutput int                   `yaml:"legacyOutput"`
-	PeakInput    int                   `yaml:"peakInput"`
-	DurationMs   int64                 `yaml:"durationMs"`
+	Name        string                `yaml:"name"`
+	Action      string                `yaml:"action"`
+	Updates     []capturedStatsUpdate `yaml:"updates"`
+	Want        capturedStatsValues   `yaml:"want"`
+	WantMirror  *int64                `yaml:"wantMirror"`
+	WantSeed    *capturedStatsSeed    `yaml:"wantSeed"`
+	CheckSeed   bool                  `yaml:"checkSeed"`
+	NativeTurns int                   `yaml:"nativeTurns"`
+	// NativeConversationTurns and LegacyConversationTurns are the stored
+	// conversation turn counts. They differ from the folded turn counts so a
+	// read of the wrong column fails.
+	NativeConversationTurns int   `yaml:"nativeConversationTurns"`
+	LegacyConversationTurns int   `yaml:"legacyConversationTurns"`
+	NativeTools             int   `yaml:"nativeTools"`
+	NativeOutput            int   `yaml:"nativeOutput"`
+	LegacyTurns             int   `yaml:"legacyTurns"`
+	LegacyTools             int   `yaml:"legacyTools"`
+	LegacyOutput            int   `yaml:"legacyOutput"`
+	PeakInput               int   `yaml:"peakInput"`
+	DurationMs              int64 `yaml:"durationMs"`
 }
 
 func LoadSessionCapturedStatsFixtures(t *testing.T) []capturedStatsCase {
@@ -158,7 +176,7 @@ func TestSessionCapturedStatsFamily(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := c.Want.row(id); !reflect.DeepEqual(got, want) {
+			if want := c.Want.wantRow(id); !reflect.DeepEqual(got, want) {
 				t.Fatalf("captured row = %+v, want %+v", got, want)
 			}
 			var mirror any

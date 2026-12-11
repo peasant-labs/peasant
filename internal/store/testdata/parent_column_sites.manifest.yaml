@@ -3,7 +3,12 @@
 # with no listed name fails. Removing a classified site without updating this
 # manifest is a deletion, and the guard refuses it.
 requiredResidual:
+  - store-upgrade-disk-measure
+  - store-upgrade-disk-index-keys
+  - store-upgrade-disk-index-inventory
+  - store-upgrade-disk-future-parent-size
   - store-home-identity-parent-cache
+  - store-parent-cache-reader
   - store-logical-parent-renderer
   - store-push-sessions-parent
   - store-lookup-session-location
@@ -27,7 +32,20 @@ requiredResidual:
   - store-migration-v42
   - store-migration-v53
   - store-migration-v51
+  - store-stored-cached-children
+  - store-stored-relationship-children
+  - store-stored-publication-children
+  - store-parent-state-projection-update
+  - store-parent-state-trigger-columns
+  - store-migration-v70
+  - store-migration-v73
+  - store-migration-v78
+  - store-migration-v83
+  - store-migration-v84
+  - store-offset-page-child-filter
+  - store-offset-page-child-count
 requiredRouted:
+  - store-parent-state-logical-parent
   - store-all-sessions
   - store-session-detail-query
   - store-child-sessions
@@ -40,13 +58,25 @@ requiredRouted:
   - codemap-sessions-for-project
   - cmd-annotate-research-root-filter
 requiredForeign:
-  - api-websocket-log-attribute
   - ingest-opencode-candidate
   - ingest-opencode-cursor-record
   - ingest-opencode-v2-cursor-record
   - ingest-opencode-session-record-decode
   - ingest-opencode-attribution-after
   - ingest-opencode-attribution-first
+  - ingest-opencode-children-attribution
+  - ingest-opencode-children-clock
+  - ingest-opencode-children-extended-model
+  - ingest-opencode-children-extended
+  - ingest-opencode-children-parent-clock
+  - ingest-opencode-children-parent
+  - ingest-opencode-v2-children-attribution
+  - ingest-opencode-v2-children-clock
+  - ingest-opencode-v2-children-extended-model
+  - ingest-opencode-v2-children-extended
+  - ingest-opencode-v2-children-ids
+  - ingest-opencode-v2-children-parent-clock
+  - ingest-opencode-v2-children-parent
   - ingest-opencode-columns
   - ingest-opencode-extended-after
   - ingest-opencode-extended-first
@@ -74,3 +104,4 @@ requiredForeign:
   - ingest-testfixture-session
   - ingest-testfixture-session-attribution
   - ingest-testfixture-session-extended
+  - skip-budget-opencode-corpus-schema

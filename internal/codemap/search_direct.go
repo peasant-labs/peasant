@@ -3,7 +3,7 @@ package codemap
 import (
 	"context"
 	"fmt"
-	"regexp"
+	regexp "github.com/wasilibs/go-re2"
 	"strings"
 
 	"github.com/peasant-labs/schema"
@@ -56,6 +56,14 @@ func classifyDirectLookup(query string) (directLookupKind, string, schema.Projec
 		return directLookupSession, trimmed, ""
 	}
 	return directLookupNone, "", ""
+}
+
+// IsIdentityQuery reports whether search resolves query as a complete session id
+// or project hash without consulting the full-text index. Session filters do not
+// narrow an identity lookup; callers can use this predicate to explain that fact.
+func IsIdentityQuery(query string) bool {
+	kind, _, _ := classifyDirectLookup(query)
+	return kind != directLookupNone
 }
 
 // directLookup resolves one well-formed session id or project hash without

@@ -67,7 +67,7 @@ func TestPermanentRefusalReachesASteadyState(t *testing.T) {
 		t.Run(fixture.Name, func(t *testing.T) {
 			ctx := context.Background()
 			fs := testutil.NewCountingFS(testutil.NewMemFS())
-			database, err := store.Open(storetest.CopyGoldenDB(t), store.WithSkipMigrations())
+			database, err := store.Open(storetest.CopyGoldenDB(t))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -79,6 +79,10 @@ func TestPermanentRefusalReachesASteadyState(t *testing.T) {
 			meta := makeMinimalMeta(t, id.String())
 			meta.Project.Hash = testutil.TestProjectHash
 			meta.ModelHarness = ingest.HarnessStrike
+			// The seeded session was extracted by this build's adapter, so the
+			// harvests below owe no adapter refresh; only the refusal is under test.
+			adapterVersion := ingest.HarvesterVersionRegistry[ingest.HarnessStrike].AdapterVersion
+			meta.AdapterVersion = &adapterVersion
 			if fixture.Omitted {
 				// The state ingest leaves when it removes a record longer than the
 				// scanner's line limit: the artifact is short that record and the

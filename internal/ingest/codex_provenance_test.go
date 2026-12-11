@@ -60,9 +60,12 @@ type codexEntryFixture struct {
 	Ref              string                 `yaml:"ref"`
 	Role             string                 `yaml:"role"`
 	EntryType        string                 `yaml:"entryType"`
+	PartType         string                 `yaml:"partType"`
 	Depth            int                    `yaml:"depth"`
 	ParentIndex      *int                   `yaml:"parentIndex"`
 	Content          string                 `yaml:"content"`
+	ExtraContains    string                 `yaml:"extraContains"`
+	ExtraNotContains string                 `yaml:"extraNotContains"`
 	ToolInput        string                 `yaml:"toolInput"`
 	ToolOutput       string                 `yaml:"toolOutput"`
 	ToolCallID       string                 `yaml:"toolCallId"`
@@ -535,6 +538,19 @@ func codexAssertEntries(t *testing.T, label string, want []codexEntryFixture, go
 				t.Errorf("%s submissionRef = %v, want %q", where, g.Provenance, w.SubmissionRef)
 			}
 		}
+		if w.PartType != "" && (g.PartType == nil || *g.PartType != w.PartType) {
+			t.Errorf("%s partType = %v, want %q", where, g.PartType, w.PartType)
+		}
+		if w.ExtraContains != "" {
+			if g.Extra == nil || !strings.Contains(*g.Extra, w.ExtraContains) {
+				t.Errorf("%s extra = %v, want it to contain %q", where, g.Extra, w.ExtraContains)
+			}
+		}
+		if w.ExtraNotContains != "" {
+			if g.Extra != nil && strings.Contains(*g.Extra, w.ExtraNotContains) {
+				t.Errorf("%s extra = %v, want it not to contain %q", where, *g.Extra, w.ExtraNotContains)
+			}
+		}
 		switch g.EntryType {
 		case schema.EntryTypeToolUse:
 			if w.ToolInput != "" && (g.ToolInput == nil || *g.ToolInput != w.ToolInput) {
@@ -593,8 +609,8 @@ func codexAssertCase(t *testing.T, c codexProvenanceCase, candidate ingest.Codex
 			t.Errorf("relationships = %+v, want %+v", metadata.Relationships, c.Expected.Relationships)
 		}
 	}
-	if generation.Metadata.Stats.TurnCount != c.Expected.TurnCount {
-		t.Errorf("turnCount = %d, want %d", generation.Metadata.Stats.TurnCount, c.Expected.TurnCount)
+	if got := generationConversationTurnCount(generation.Metadata.Stats); got != c.Expected.TurnCount {
+		t.Errorf("conversationTurnCount = %d, want %d", got, c.Expected.TurnCount)
 	}
 	switch {
 	case c.Expected.InputSubmissionAbsent:
@@ -907,8 +923,11 @@ func TestCodexInheritedPrefixConversionKeepsChildMain(t *testing.T) {
 	}
 	generation := candidate.V2.Generation
 	turns := transcript.EntriesToTurns(generation.Main.Entries)
-	if len(turns) != testCase.Expected.TurnCount {
-		t.Fatalf("converted turns = %d, want %d", len(turns), testCase.Expected.TurnCount)
+	if len(turns) != len(testCase.Expected.Main) {
+		t.Fatalf("converted turns = %d, want %d served entries", len(turns), len(testCase.Expected.Main))
+	}
+	if got := ingest.ConversationTurnCount(turns); got != testCase.Expected.TurnCount {
+		t.Fatalf("conversation turn count = %d, want %d", got, testCase.Expected.TurnCount)
 	}
 	for _, turn := range turns {
 		for _, inherited := range testCase.Expected.Inherited {
@@ -928,8 +947,8 @@ func TestCodexInheritedPrefixConversionKeepsChildMain(t *testing.T) {
 	if detail == nil {
 		t.Fatal("converted detail payload is nil")
 	}
-	if len(detail.Turns) != testCase.Expected.TurnCount {
-		t.Errorf("detail turns = %d, want %d", len(detail.Turns), testCase.Expected.TurnCount)
+	if len(detail.Turns) != len(testCase.Expected.Main) {
+		t.Errorf("detail turns = %d, want %d served entries", len(detail.Turns), len(testCase.Expected.Main))
 	}
 	for _, turn := range detail.Turns {
 		for _, inherited := range testCase.Expected.Inherited {
@@ -967,8 +986,11 @@ func TestCodexExactPastedWrapperConversionKeepsLiteralBodies(t *testing.T) {
 	}
 	generation := candidate.V2.Generation
 	turns := transcript.EntriesToTurns(generation.Main.Entries)
-	if len(turns) != testCase.Expected.TurnCount {
-		t.Fatalf("converted turns = %d, want %d", len(turns), testCase.Expected.TurnCount)
+	if len(turns) != len(testCase.Expected.Main) {
+		t.Fatalf("converted turns = %d, want %d served entries", len(turns), len(testCase.Expected.Main))
+	}
+	if got := ingest.ConversationTurnCount(turns); got != testCase.Expected.TurnCount {
+		t.Fatalf("conversation turn count = %d, want %d", got, testCase.Expected.TurnCount)
 	}
 	for i, want := range testCase.Expected.Main {
 		if string(turns[i].Role) != want.Role {
@@ -986,8 +1008,8 @@ func TestCodexExactPastedWrapperConversionKeepsLiteralBodies(t *testing.T) {
 	if detail == nil {
 		t.Fatal("converted detail payload is nil")
 	}
-	if len(detail.Turns) != testCase.Expected.TurnCount {
-		t.Fatalf("detail turns = %d, want %d", len(detail.Turns), testCase.Expected.TurnCount)
+	if len(detail.Turns) != len(testCase.Expected.Main) {
+		t.Fatalf("detail turns = %d, want %d served entries", len(detail.Turns), len(testCase.Expected.Main))
 	}
 	for i, want := range testCase.Expected.Main {
 		if string(detail.Turns[i].Role) != want.Role {
@@ -1102,8 +1124,8 @@ func TestCodexProvenanceIndexerAdmitsV2Candidate(t *testing.T) {
 		t.Fatalf("BuildGeneration: %v", err)
 	}
 	v2 := candidate.Result
-	if v2.Generation.Metadata.Stats.TurnCount != 2 {
-		t.Errorf("turnCount = %d, want 2", v2.Generation.Metadata.Stats.TurnCount)
+	if got := generationConversationTurnCount(v2.Generation.Metadata.Stats); got != 1 {
+		t.Errorf("conversationTurnCount = %d, want 1", got)
 	}
 	if v2.Generation.Metadata.Stats.InputSubmissionCount == nil || *v2.Generation.Metadata.Stats.InputSubmissionCount != 1 {
 		t.Errorf("inputSubmissionCount = %v, want 1", v2.Generation.Metadata.Stats.InputSubmissionCount)

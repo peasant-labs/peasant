@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -18,7 +19,7 @@ import (
 
 // CurrentComputeVersion is the compute_version written by this build.
 // Increment when MetricFunc logic changes to trigger recomputation.
-const CurrentComputeVersion = 9
+const CurrentComputeVersion = 10
 
 // MetricFunc computes a partial SessionMetrics update from session entries.
 // It receives the session's entries and existing metrics, and returns a
@@ -127,61 +128,105 @@ func (e *Engine) computeTitleWithContext(sessionID ingest.SessionID, entries []s
 	return &ingest.SessionMetrics{QualityMetrics: schema.QualityMetrics{TitleGenerated: &result.Text}}
 }
 
-// applyNativeSessionName overrides the generated title with the session name
-// the harness itself recorded, when the indexed rows carry one. It is the one
-// rule for both compute paths: the stored-input path and the older
-// list-entries path call it, so a session shows the same title whichever path
-// computed it, and a native name can never reach the store unsanitized.
+// applySessionNames overrides the generated first-turn title using the unified
+// session name candidate priority: CustomName > HarnessName > FirstTurnName.
+// Both the stored-input path and the direct-entries path call it so a session
+// displays the same title regardless of computation path and non-turn names
+// always pass the title privacy policy before storage.
 //
-// An explicit clear (a recorded empty name) clears the title rather than
-// falling back to generated prose: the user removed the name on purpose.
-// A recorded non-empty name is user-written text from outside Peasant, so it
-// passes the same title privacy policy as every outward title before it is
-// stored. resolveTitleContext is called only when there is a name to sanitize,
-// so a session with no native name costs no extra lookup.
-func (e *Engine) applyNativeSessionName(merged *ingest.SessionMetrics, indexed []schema.SessionEntry, resolveTitleContext func() (schema.Harness, string, error)) error {
-	nativeName, err := recordedNativeSessionName(indexed)
-	if err != nil {
-		return err
+// An explicit empty CustomName clears the title rather than falling back to
+// first-turn prose; a candidate that sanitizes to blank falls through to the
+// next lower priority tier. resolveTitleContext is evaluated lazily at most once
+// only when a non-empty candidate requires sanitization or harness discovery.
+func (e *Engine) applySessionNames(
+	ctx context.Context,
+	merged *ingest.SessionMetrics,
+	harnessHint schema.Harness,
+	indexed []schema.SessionEntry,
+	captured *ingest.SessionNameCandidates,
+	resolveTitleContext func() (schema.Harness, string, error),
+) error {
+	var candidates ingest.SessionNameCandidates
+	var titleHarness schema.Harness
+	var titleProjectPath string
+	var titleContextResolved bool
+	loadTitleContext := func() (schema.Harness, string, error) {
+		if titleContextResolved {
+			return titleHarness, titleProjectPath, nil
+		}
+		h, p, err := resolveTitleContext()
+		if err != nil {
+			return "", "", err
+		}
+		titleHarness = h
+		titleProjectPath = p
+		titleContextResolved = true
+		return h, p, nil
 	}
-	if nativeName == nil {
+
+	if captured != nil {
+		candidates = *captured
+	} else {
+		harness := harnessHint
+		if harness == "" && len(indexed) > 0 {
+			harness = indexed[0].Harness
+		}
+		if harness != "" {
+			var err error
+			candidates, err = ingest.CollectSessionNames(ctx, harness, merged.SessionID, "", indexed)
+			if err != nil {
+				return err
+			}
+		} else if len(indexed) > 0 {
+			candidates = ingest.ExtractHarnessSessionNameExtra(indexed)
+		}
+	}
+
+	if candidates.IsEmpty() {
 		return nil
 	}
-	name := ""
-	if *nativeName != "" && e.titles != nil {
-		harness, projectPath, err := resolveTitleContext()
-		if err != nil {
-			return fmt.Errorf("read the title context of session %s before applying its recorded harness-native name: %w; prior metrics were preserved; restore the session's stored harness and project path, then recompute", merged.SessionID, err)
-		}
-		result, err := e.titles.Sanitize(*nativeName, redact.TitleContext{Harness: harness, ProjectPath: projectPath})
-		if err != nil {
-			return fmt.Errorf("apply the title privacy policy to the recorded harness-native name of session %s: %w; the unsanitized name was not stored; correct the policy input and recompute", merged.SessionID, err)
-		}
-		name = result.Text
-	}
-	merged.TitleGenerated = &name
-	return nil
-}
 
-// recordedNativeSessionName reports the last harness-native session name the
-// indexed rows carry, or nil when no row records one. A recorded empty name is
-// an explicit clear and is reported as a non-nil empty string, which is why the
-// result is a pointer.
-func recordedNativeSessionName(indexed []schema.SessionEntry) (*string, error) {
-	var nativeName *string
-	for _, entry := range indexed {
-		if entry.Harness != schema.HarnessPi {
-			continue
+	tryApplyCandidate := func(raw string, explicitEmptyClears bool) (bool, error) {
+		if raw == "" {
+			if explicitEmptyClears {
+				empty := ""
+				merged.TitleGenerated = &empty
+				return true, nil
+			}
+			return false, nil
 		}
-		extra, _, err := ingest.DecodePiEntryExtra(entry)
+		if e.titles == nil {
+			return false, nil
+		}
+		harness, projectPath, err := loadTitleContext()
 		if err != nil {
-			return nil, fmt.Errorf("read the typed evidence of indexed row %d of session %s while looking for its harness-native name: %w; prior metrics were preserved; reindex the session, then recompute", entry.EntryIndex, entry.SessionID, err)
+			return false, fmt.Errorf("read the title context of session %s before applying its session names: %w; prior metrics were preserved; restore the session's stored harness and project path, then recompute", merged.SessionID, err)
 		}
-		if extra.SessionName != nil {
-			nativeName = extra.SessionName
+		result, err := e.titles.Sanitize(raw, redact.TitleContext{Harness: harness, ProjectPath: projectPath})
+		if err != nil {
+			return false, fmt.Errorf("apply the title privacy policy to the session name of session %s: %w; the unsanitized name was not stored; correct the policy input and recompute", merged.SessionID, err)
+		}
+		if strings.TrimSpace(result.Text) == "" {
+			return false, nil
+		}
+		name := result.Text
+		merged.TitleGenerated = &name
+		return true, nil
+	}
+
+	if candidates.CustomName != nil {
+		applied, err := tryApplyCandidate(*candidates.CustomName, true)
+		if err != nil || applied {
+			return err
 		}
 	}
-	return nativeName, nil
+	if candidates.HarnessName != nil && strings.TrimSpace(*candidates.HarnessName) != "" {
+		applied, err := tryApplyCandidate(*candidates.HarnessName, false)
+		if err != nil || applied {
+			return err
+		}
+	}
+	return nil
 }
 
 // SetForce enables or disables force mode. When true, ComputeMetrics
@@ -295,7 +340,8 @@ func (e *Engine) computeMetrics(ctx context.Context, sessionIDs []ingest.Session
 				continue
 			}
 			if seed != nil {
-				merged.TurnCount = &seed.TurnCount
+				// The retired seed turn count is not carried forward; the
+				// conversation count is producer state, not a derived metric.
 				merged.SubagentCount = &seed.SubagentCount
 				merged.InputTokens = &seed.TokensIn
 				merged.OutputTokens = &seed.TokensOut
@@ -311,7 +357,7 @@ func (e *Engine) computeMetrics(ctx context.Context, sessionIDs []ingest.Session
 				mergeSessionMetrics(merged, result)
 			}
 		}
-		if err := e.applyNativeSessionName(merged, indexed, func() (schema.Harness, string, error) {
+		if err := e.applySessionNames(ctx, merged, "", indexed, nil, func() (schema.Harness, string, error) {
 			return e.store.GetTitleContext(ctx, sid)
 		}); err != nil {
 			return computed, err
@@ -325,7 +371,11 @@ func (e *Engine) computeMetrics(ctx context.Context, sessionIDs []ingest.Session
 
 		// Persist.
 		if err := e.store.SaveMetrics(ctx, merged); err != nil {
-			return computed, fmt.Errorf("metrics: save %s: %w", sid, err)
+			if reportFailures {
+				return computed, fmt.Errorf("metrics: save %s: %w", sid, err)
+			}
+			slog.Warn("metrics: save failed; prior metrics preserved for retry", "session_id", sid, "error", err)
+			continue
 		}
 		computed++
 	}

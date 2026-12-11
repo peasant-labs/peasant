@@ -35,6 +35,21 @@ var openCodeVocabulary = recordKindAdapterVocabulary{
 		},
 		{
 			Context:   RecordKindRetained,
+			Namespace: "session_part",
+			Sources: []RecordKindSource{
+				recordKindListSource("opencode_sqlite_source.go", "openCodeCurrentPartTypeKinds"),
+			},
+			Rules: []recordKindRule{
+				recordKindLiteral("text", indexformat.OutcomeText),
+				recordKindLiteral("reasoning", indexformat.OutcomeText),
+				recordKindLiteral("tool", indexformat.OutcomeToolCall),
+			},
+			Production: func() recordKindProductionSet {
+				return recordKindProductionLiterals(openCodeCurrentPartTypeKinds())
+			},
+		},
+		{
+			Context:   RecordKindRetained,
 			Namespace: "row",
 			Sources: []RecordKindSource{
 				recordKindCompleteSource("opencode_current_projection.go", "normalizeOpenCodeCurrentRowAt", "row.Type.String()"),
@@ -50,6 +65,7 @@ var openCodeVocabulary = recordKindAdapterVocabulary{
 				recordKindLiteral("compaction", indexformat.OutcomeText),
 				recordKindLiteral("agent-switched", indexformat.OutcomeText),
 				recordKindLiteral("model-switched", indexformat.OutcomeText),
+				recordKindLiteral("idle", indexformat.OutcomeText),
 			},
 			Production: func() recordKindProductionSet {
 				return recordKindProductionLiterals(knownOpenCodeCurrentRowKinds())
@@ -88,6 +104,7 @@ var openCodeVocabulary = recordKindAdapterVocabulary{
 				recordKindLiteral("compaction", indexformat.OutcomeText),
 				recordKindLiteral("agent-switched", indexformat.OutcomeText),
 				recordKindLiteral("model-switched", indexformat.OutcomeText),
+				recordKindLiteral("idle", indexformat.OutcomeText),
 			},
 			Production: func() recordKindProductionSet {
 				return recordKindProductionLiterals(knownOpenCodeCurrentRowKinds())

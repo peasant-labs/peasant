@@ -2,10 +2,61 @@ package ingest
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/schema"
 )
+
+// IncompleteSettlePolicy records whether an incomplete_new generation may
+// settle on an unchanged source. Only incompleteness caused by the session's
+// own source (such as an unsettled OpenCode row, an unproven fork boundary, or
+// a Codex copied prefix not yet persisted) may settle; a read or proof failure
+// of another file must retry on the next harvest even when the session's own
+// source is unchanged.
+type IncompleteSettlePolicy uint8
+
+const (
+	// IncompleteSettleUnset is the zero value when a producer leaves the
+	// policy unset. The store treats unset as IncompleteSettleRetryRequired so
+	// an unconfigured producer never settles an incomplete generation.
+	IncompleteSettleUnset IncompleteSettlePolicy = iota
+	// IncompleteSettleAllowed permits recording the unchanged-source settle
+	// stamp when the generation's completeness is incomplete_new.
+	IncompleteSettleAllowed
+	// IncompleteSettleRetryRequired skips the unchanged-source settle stamp so
+	// the next harvest re-parses the session even if its own source is
+	// unchanged.
+	IncompleteSettleRetryRequired
+)
+
+// String returns the canonical name of the incomplete-settle policy.
+func (p IncompleteSettlePolicy) String() string {
+	switch p {
+	case IncompleteSettleUnset:
+		return "unset"
+	case IncompleteSettleAllowed:
+		return "allowed"
+	case IncompleteSettleRetryRequired:
+		return "retry_required"
+	default:
+		return "unknown"
+	}
+}
+
+// NewIncompleteSettlePolicy parses a named incomplete-settle policy.
+func NewIncompleteSettlePolicy(raw string) (IncompleteSettlePolicy, error) {
+	switch raw {
+	case "unset":
+		return IncompleteSettleUnset, nil
+	case "allowed":
+		return IncompleteSettleAllowed, nil
+	case "retry_required":
+		return IncompleteSettleRetryRequired, nil
+	default:
+		return IncompleteSettleUnset, fmt.Errorf("ingest: unknown incomplete-settle policy %q", raw)
+	}
+}
 
 // GenerationCandidate is one validated managed generation plus the full
 // captured bytes its content records address and the opaque prior evidence a
@@ -20,8 +71,9 @@ type GenerationCandidate struct {
 	// PriorEvidence is the harness-owned, activation-persisted document a
 	// later candidate reloads to reuse identities and retained prefixes. Nil
 	// means the generation alone carries the reusable evidence.
-	PriorEvidence []byte
-	Diagnostics   []DiagnosticEntry
+	PriorEvidence    []byte
+	Diagnostics      []DiagnosticEntry
+	IncompleteSettle IncompleteSettlePolicy
 }
 
 // GenerationBuilder is implemented by a harness indexer that can produce a
@@ -31,6 +83,21 @@ type GenerationCandidate struct {
 // output format declares a managed generation.
 type GenerationBuilder interface {
 	BuildGeneration(ctx context.Context, in GenerationBuildInput) (GenerationCandidate, error)
+}
+
+// GenerationMetadataCandidate holds the builder's metadata before entry parsing,
+// including its stats, completeness and source-evidence digest.
+type GenerationMetadataCandidate struct {
+	Metadata             UnifiedMetadata
+	Completeness         indexformat.GenerationCompleteness
+	SourceEvidenceDigest string
+}
+
+// GenerationMetadataBuilder is an optional indexer capability for building the
+// metadata used by BuildGeneration before its entry parse. Any error means no
+// candidate is available and the session must be parsed.
+type GenerationMetadataBuilder interface {
+	BuildGenerationMetadata(ctx context.Context, in GenerationBuildInput) (GenerationMetadataCandidate, error)
 }
 
 // GenerationBuildInput carries the per-attempt evidence, identity and access
@@ -125,7 +192,8 @@ type GenerationActivation struct {
 	// --force, Reindex) that deliberately replaces full read authority with a
 	// preview. It exempts the last-good preview-over-full refusal on the same
 	// principle as a format conversion; accidental previews stay refused.
-	ExplicitRebuild bool
+	ExplicitRebuild  bool
+	IncompleteSettle IncompleteSettlePolicy
 	// Capture is the publication-capture agreement this activation records in
 	// the same transaction as the generation install, from the metadata
 	// snapshot and the provenance kind the pipeline certifies. Nil records no

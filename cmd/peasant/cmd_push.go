@@ -24,6 +24,7 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/animation"
 	"github.com/peasant-labs/peasant/internal/auth"
+	"github.com/peasant-labs/peasant/internal/clicommand"
 	"github.com/peasant-labs/peasant/internal/clicontract"
 	"github.com/peasant-labs/peasant/internal/collectiveobservations"
 	"github.com/peasant-labs/peasant/internal/config"
@@ -204,6 +205,12 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 			if selectionErr != nil {
 				return &pushNothingAttemptedError{cause: selectionErr}
 			}
+			// A session a review document left out is reported at once, so a
+			// run that stops later has still said so.
+			inputWarnings := clicontract.NewCollector(cmd.ErrOrStderr(), false)
+			for _, warning := range selection.Warnings {
+				inputWarnings.Warn(warning)
+			}
 			explicitCollective := len(collectiveRefs) > 0
 			collectiveDecision := clicontract.ConfirmSkippedDryRun
 			if explicitCollective {
@@ -217,7 +224,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				if collectiveDecision == clicontract.ConfirmRefusedNoTTY {
 					refusal := collectiveConfirmationRefusal(cmd)
 					if jsonOutput {
-						if err := printPushRefusalJSON(cmd.OutOrStdout(), refusal.Error()); err != nil {
+						if err := printPushRefusalJSON(cmd.OutOrStdout(), refusal.Error(), selection.Warnings); err != nil {
 							return err
 						}
 					}
@@ -397,8 +404,14 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				}
 				cfg.Output.BasePath = string(resolvedOutput)
 
-				db, err := openRunStore(cmd, dryRun, string(resolvedOutput), cfg.Write)
+				db, err := openRunStore(cmd, dryRun, string(resolvedOutput), cfg.Write, storeUpgradeProgressAuto)
 				if err != nil {
+					// A store whose open would run the one-time search index
+					// repair is refused here, before any village request, so the
+					// run-level nothing-attempted wrap below marks it for every
+					// caller: a generated hook with or without a rule reports
+					// that nothing reached peasant online, and a script gets
+					// the nothing-attempted status.
 					return fmt.Errorf("open analytics store: %w", err)
 				}
 				defer db.Close()
@@ -446,7 +459,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					Verbose:          verbose,
 					Quiet:            level == outputQuiet,
 					Concurrency:      resolvedConcurrency,
-					CommandBinding:   run.binding,
+					CommandBinding:   run.binding.Command(),
 					LastGood:         lastGood,
 				}
 				if cmd.Flags().Changed("repository") {
@@ -507,7 +520,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					if len(unknown) > 0 && !dryRun {
 						refusal := unknownSessionRefusal(unknown)
 						if jsonOutput {
-							if err := printPushRefusalJSON(cmd.OutOrStdout(), refusal.Error()); err != nil {
+							if err := printPushRefusalJSON(cmd.OutOrStdout(), refusal.Error(), selection.Warnings); err != nil {
 								return err
 							}
 						}
@@ -600,7 +613,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					if refErr != nil {
 						refusal := fmt.Errorf("village push: %w", refErr)
 						if jsonOutput {
-							if err := printPushRefusalJSON(cmd.OutOrStdout(), refusal.Error()); err != nil {
+							if err := printPushRefusalJSON(cmd.OutOrStdout(), refusal.Error(), selection.Warnings); err != nil {
 								return err
 							}
 						}
@@ -717,7 +730,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				// the refusal exits as "nothing attempted".
 				publicPush := !dryRun && effectiveVisibility == config.VisibilityPublic
 				if publicPush && jsonOutput && !nonInteractive {
-					if err := printPushRefusalJSON(cmd.OutOrStdout(), publicConsentJSONRefusal); err != nil {
+					if err := printPushRefusalJSON(cmd.OutOrStdout(), publicConsentJSONRefusal, selection.Warnings); err != nil {
 						return err
 					}
 					return errors.New("village push: " + publicConsentJSONRefusal)
@@ -868,7 +881,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					},
 				)
 				if annSummary != nil {
-					prefix := githooks.CommandPrefix(run.binding)
+					prefix := clicommand.Prefix(run.binding.Command())
 					for index := range annSummary.Unpublishable {
 						annSummary.Unpublishable[index] = annSummary.Unpublishable[index].WithCommandPrefix(prefix)
 					}
@@ -912,6 +925,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 						Visibility:        string(config.EffectiveVisibility(runCfg.Visibility, cfg).Effective),
 						NeedsConfirmation: explicitCollective && !nonInteractive,
 						Plan:              entries,
+						inputWarnings:     selection.Warnings,
 					}
 					for i, id := range collectiveIDs {
 						plan.Collectives = append(plan.Collectives, planCollective{ID: id, Name: collectiveNames[i]})
@@ -1110,6 +1124,9 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 	cmd.Flags().BoolVar(&requireAutoPublishRule, "require-auto-publish-rule", false, "Publish only sessions currently bound by an active auto-publish rule (used by rule-installed hooks)")
 	cmd.Flags().BoolVar(&lastGood, "last-good", false, "Publish the last-good full transcript when a newer incomplete attempt is kept beside it. A hand-run choice: it skips the push wizard (the wizard previews the newer attempt, while this flag publishes the last-good authority) and does not imply --non-interactive, so the public-consent prompt still applies. It is refused together with --auto-publish-event/--require-auto-publish-rule and is never written into a hook file, so an automatic publication never sends stale last-good content. The store resolves the last-good authority server-side, so no session or generation identifier is accepted")
 	cmd.Flags().BoolVar(&nonInteractiveFlag, "non-interactive", false, "Run without the interactive wizard or public-consent prompt (for CI/scripts)")
+	// Generated git hooks run this command with --non-interactive; the
+	// store upgrade check treats that run as a hook.
+	declareStoreEntryHookFlag(cmd, "non-interactive")
 	clicontract.AddYesFlag(cmd, &yesFlag, "(alias for --non-interactive)")
 	cmd.Flags().StringArrayVar(&annotationIDs, "annotation-id", nil, "Only push these annotation IDs (repeatable; default: all). Counterpart to the share wizard's label selection.")
 	cmd.Flags().StringArrayVar(&annotationHash, "annotation-hash", nil, "Only push annotations with these content hashes (repeatable; default: all).")
@@ -1506,7 +1523,7 @@ func (r pushRun) repository() string {
 // repositoryCommand renders the by-hand push for whatever this run was confined
 // to, quoted so it survives a path with a space.
 func (r pushRun) repositoryCommand() string {
-	return githooks.ManualCommand(r.repository(), r.binding)
+	return clicommand.ManualPush(r.repository(), r.binding.Command())
 }
 
 // scopeSuffix names the repository a scoped push was confined to, so a message
@@ -1517,7 +1534,7 @@ func (r pushRun) scopeSuffix() string {
 	if repository == "" {
 		return ""
 	}
-	return " --repository " + githooks.ShellQuote(repository)
+	return " --repository " + clicommand.ShellQuote(repository)
 }
 
 // pushNothingAttemptedError marks a push failure that happened before a single
@@ -1747,17 +1764,25 @@ func firstPushStageError(transcriptErr, annotationErr error) error {
 	return annotationErr
 }
 
-// sourceHarnessHelp builds the --source-harness flag help text by deriving
-// the provider list from schema.AllHarnesses (the canonical ingestion-supported
-// harness set). Deriving — rather than hardcoding — means adding a new harness
-// to AllHarnesses updates this help string automatically, so it can never drift
-// out of sync with the providers peasant actually supports.
+// sourceHarnessHelp builds the --source-harness flag help text from
+// ingest.HarvestableHarnesses(), the harnesses this build has an adapter for.
+// Deriving it from the adapter registry, rather than hardcoding it or reading
+// the wider declared set, means the help lists exactly the harnesses whose
+// sessions this build can have stored, and changes when an adapter is added or
+// removed.
 func sourceHarnessHelp() string {
-	names := make([]string, len(schema.AllHarnesses))
-	for i, h := range schema.AllHarnesses {
+	return fmt.Sprintf("Filter to a specific harness (%s)", harvestableHarnessList())
+}
+
+// harvestableHarnessList renders ingest.HarvestableHarnesses() as the
+// comma-separated list that harness-filter help text embeds.
+func harvestableHarnessList() string {
+	harvestable := ingest.HarvestableHarnesses()
+	names := make([]string, len(harvestable))
+	for i, h := range harvestable {
 		names[i] = h.String()
 	}
-	return fmt.Sprintf("Filter to a specific harness (%s)", strings.Join(names, ", "))
+	return strings.Join(names, ", ")
 }
 
 // buildAnnotationSelection assembles a push.AnnotationSelection from the
@@ -1811,10 +1836,12 @@ const publicConsentJSONRefusal = "a public push needs explicit consent, and --js
 
 // printPushRefusalJSON writes the one JSON document of a push refused before
 // any peasant online request: zero counts, no sessions, and the refusal.
-func printPushRefusalJSON(w io.Writer, refusal string) error {
+func printPushRefusalJSON(w io.Writer, refusal string, warnings []clicontract.Warning) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
-	return enc.Encode(jsonPushResult{Sessions: []jsonPushSession{}, Meta: clicontract.NewMeta(), Refusal: refusal})
+	meta := clicontract.NewMeta()
+	meta.Warnings = append(meta.Warnings, warnings...)
+	return enc.Encode(jsonPushResult{Sessions: []jsonPushSession{}, Meta: meta, Refusal: refusal})
 }
 
 // jsonAnnotResult is the JSON-safe annotation push summary.
@@ -1871,6 +1898,8 @@ type jsonPushPlan struct {
 	NotReady       int `json:"not_ready"`
 	Excluded       int `json:"excluded"`
 	UnknownSession int `json:"unknown_session"`
+	// inputWarnings goes into the document's warnings, beside the plan.
+	inputWarnings []clicontract.Warning
 }
 
 // printPushJSON outputs the push result as JSON including annotation summary.
@@ -1914,6 +1943,7 @@ func printPushJSONWithPlan(w io.Writer, result *push.PushResult, annSummary *pus
 	}
 	counts := runCounts(result, plan)
 	if plan != nil {
+		meta.Warnings = append(meta.Warnings, plan.inputWarnings...)
 		counted := *plan
 		counted.NotReady, counted.Excluded, counted.UnknownSession = counts.NotReady, counts.Excluded, counts.UnknownSession
 		plan = &counted

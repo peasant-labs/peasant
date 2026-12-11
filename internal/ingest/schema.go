@@ -45,7 +45,12 @@ type Session struct {
 	RootSessionID        *schema.SessionID
 	ParentSessionID      *schema.SessionID
 	InputSubmissionCount *int64
-	EarlierHistory       []EarlierHistorySection
+	// ConversationTurnCount is the session's stored conversation turn count,
+	// the number a reader is shown. Nil means unmeasured: the session came
+	// from a producer or publication older than the count. Metadata.TurnCount
+	// is the number of folded turns and is never shown in its place.
+	ConversationTurnCount *int64
+	EarlierHistory        []EarlierHistorySection
 }
 
 // EarlierHistorySection is one retained uncertain-history partition carried on
@@ -104,6 +109,33 @@ type Turn struct {
 	TokensIn    *int               // input tokens for this turn
 	TokensOut   *int               // output tokens for this turn
 	PartType    *string            // provider's original part type label; a depth=0 control record keeps its kind here
+
+	// Parts are the ordered text and image blocks of this turn. Content remains
+	// the concatenated text fallback. Nil means the turn has no ordered parts.
+	Parts []TurnPart
+
+	// ControlKind is the producer's control-record kind for this turn, or nil.
+	// The fold sets it only on a depth-0 turn, from the entry's harness and part
+	// type through ControlRecordKindFor. A compaction notice keeps its stored
+	// part type but is never a control kind.
+	ControlKind *string
+}
+
+// TurnPartKind is the closed kind of one ordered turn content block.
+type TurnPartKind string
+
+const (
+	TurnPartText  TurnPartKind = "text"
+	TurnPartImage TurnPartKind = "image"
+)
+
+// TurnPart is one ordered text or image block. Image is the local image shape.
+// ImageRef is the content address when the bytes were stored.
+type TurnPart struct {
+	Kind     TurnPartKind
+	Text     string
+	ImageRef string
+	Image    *schema.ImagePart
 }
 
 // ToolCall represents a tool invocation within a turn.
@@ -139,4 +171,14 @@ type SessionMetadata struct {
 	TurnCount     int
 	ToolCallCount int
 	Quality       *schema.QualityMetrics // nil when quality data not available
+}
+
+// ReaderTurnCount is the turn count a reader is shown for this session: the
+// conversation turn count when it was measured, and the folded turn count for a
+// session from a producer or publication older than the conversation count.
+func (s Session) ReaderTurnCount() int {
+	if s.ConversationTurnCount != nil {
+		return int(*s.ConversationTurnCount)
+	}
+	return s.Metadata.TurnCount
 }

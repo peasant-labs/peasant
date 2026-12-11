@@ -110,7 +110,7 @@ func (fs *captureFileSystem) ReadDir(path string) ([]os.DirEntry, error) {
 
 func publicationCWDProvenance(meta *UnifiedMetadata, session DiscoveredSession) CWDProvenanceKind {
 	switch meta.ModelHarness {
-	case HarnessCursor:
+	case HarnessCursor, HarnessAntigravityCLI:
 		if session.CWD != "" {
 			return CWDSourceWorkspace
 		}

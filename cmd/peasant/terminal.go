@@ -38,9 +38,12 @@ func terminalAvailable() bool {
 	return term.IsTerminal(int(os.Stdout.Fd())) && inputTerminalAvailable()
 }
 
-// requireTerminal is the check every production Bubble Tea boundary runs
-// before it starts a program.
-func requireTerminal(command string) error {
+// requireTerminal is the one terminal check: every production Bubble Tea
+// boundary runs it before it starts a program, and the store upgrade policy
+// runs it to tell a terminal from a pipe. It is a variable so a test can
+// drive the interactive and non-interactive paths without a PTY; production
+// always uses the real terminal probe.
+var requireTerminal = func(command string) error {
 	if !terminalAvailable() {
 		return noTerminalError{command: command}
 	}

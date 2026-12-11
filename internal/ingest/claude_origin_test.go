@@ -43,6 +43,7 @@ var requiredClaudeOriginCaseNames = []string{
 	"the_same_command_wrapper_without_the_leading_caveat",
 	"a_command_wrapper_is_never_read_past",
 	"a_longer_wrapper_name_is_not_the_injected_one",
+	"a_compact_summary_is_skipped_for_first_user_text",
 }
 
 type claudeOriginFixture struct {
@@ -223,6 +224,16 @@ func (c *fakeClaudeEvidenceCache) LoadClaudeEvidence(context.Context) (map[inges
 	loaded := make(map[ingest.ResolvedPath]ingest.ClaudeTranscriptEvidence, len(c.records))
 	for path, record := range c.records {
 		loaded[path] = record
+	}
+	return loaded, nil
+}
+
+func (c *fakeClaudeEvidenceCache) LoadClaudeEvidenceFor(_ context.Context, paths []ingest.ResolvedPath) (map[ingest.ResolvedPath]ingest.ClaudeTranscriptEvidence, error) {
+	loaded := make(map[ingest.ResolvedPath]ingest.ClaudeTranscriptEvidence, len(paths))
+	for _, path := range paths {
+		if record, ok := c.records[path]; ok {
+			loaded[path] = record
+		}
 	}
 	return loaded, nil
 }

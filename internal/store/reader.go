@@ -22,22 +22,27 @@ import (
 // SessionRow is a store-native session representation.
 // Joins sessions + session_metrics + projects for common queries.
 type SessionRow struct {
-	SessionID       string
-	ModelHarness    string
-	ModelID         string
-	HostSlug        string
-	ProjectHash     string
-	ProjectName     string
-	StartMs         int64
-	EndMs           int64
-	GitBranch       *string
-	ToolVersion     *string
-	TurnCount       int
-	ToolCalls       int
-	InputTokens     int
-	OutputTokens    int
-	TokensTotal     int
-	DurationMinutes float64
+	SessionID    string
+	ModelHarness string
+	ModelID      string
+	HostSlug     string
+	ProjectHash  string
+	ProjectName  string
+	StartMs      int64
+	EndMs        int64
+	GitBranch    *string
+	ToolVersion  *string
+	// TurnCount is the number of folded turns, system and tool rows included.
+	// It feeds the wire turnCount only.
+	TurnCount int
+	// ConversationTurnCount is the conversation turn count: the number a
+	// reader is shown and every list sorts, bounds and averages by.
+	ConversationTurnCount int
+	ToolCalls             int
+	InputTokens           int
+	OutputTokens          int
+	TokensTotal           int
+	DurationMinutes       float64
 
 	// Quality-specific columns from session_metrics (nullable).
 	Title                *string
@@ -79,6 +84,12 @@ type SessionRow struct {
 	// a session from lists until it is actually viewable; it is NOT an access
 	// control (a deep link still resolves the session, see SessionSummariesByID).
 	IndexedAt *int64
+
+	// HasActiveGeneration reports whether sessions.active_generation_id is
+	// populated. A session with an active managed generation (including
+	// incomplete_new) has materialized entries and a servable transcript preview
+	// even while IndexedAt remains nil until the generation settles.
+	HasActiveGeneration bool
 
 	// SessionOrigin is who drove the session (sessionorigin.User / Agent /
 	// Unknown, stored as its wire token) — the sessions.session_origin column
@@ -163,11 +174,20 @@ type SessionListFilter struct {
 // ---------------------------------------------------------------------------
 
 const (
-	// sqlSessionTurnCount is the one turn count a session list reports, sorts
-	// by and bounds: the captured row for native sessions, the legacy metrics
-	// columns otherwise. It needs the sessions s, session_metrics m and
-	// session_captured_stats c joins.
-	sqlSessionTurnCount = `CASE WHEN s.active_generation_id IS NOT NULL THEN c.turn_count ELSE m.turn_count END`
+	// sqlSessionTurnCount is the stored folded turn count: every folded turn
+	// of the session's main partition, system and tool rows included. It
+	// feeds the wire turnCount and nothing else; no query sorts, bounds,
+	// filters, averages or classifies by it. It needs the
+	// session_captured_stats c join.
+	sqlSessionTurnCount = `COALESCE(c.turn_count, 0)`
+
+	// sqlSessionConversationTurnCount is the one turn count a reader is shown:
+	// the producer's stored conversation turn count. It feeds the wire
+	// conversationTurnCount and everything that sorts, bounds, filters,
+	// averages or classifies by turns. It needs the session_captured_stats c
+	// join. Every such surface splices this one expression, so no query can
+	// use a different definition of a conversation turn.
+	sqlSessionConversationTurnCount = `COALESCE(c.conversation_turn_count, 0)`
 
 	// sqlDashboardAggregates is the dashboard aggregate query.
 	sqlDashboardAggregates = `SELECT
@@ -208,7 +228,8 @@ var (
 	// signal_density(24), spec_quality_score(25), exploration_ratio(26),
 	// scope_breadth(27), discovery_turns(28), parent_id(29), canonical_remote(30),
 	// git_worktree(31), session_origin(32), indexed_at(33), thinking_level(34),
-	// thinking_level_raw(35), thinking_level_history(36)
+	// thinking_level_raw(35), thinking_level_history(36),
+	// conversation_turn_count(37)
 	//
 	// V23+: sessions stores opaque_host_id FK, but we JOIN host_slugs and return
 	// the human-readable h.host_slug at col 3 for backward-compatible SessionRow.HostSlug.
@@ -220,6 +241,7 @@ var (
 	// from the captured stats row; sessions without one keep the legacy
 	// metrics columns. Input tokens stay on the analysis record everywhere:
 	// they are peak context usage, not the harness-reported total.
+	// The SQL duration division mirrors ingest.DurationMsToMinutes.
 	//
 	// Column 29 is the logical-parent rule, not the raw cache: a child whose
 	// generation carries started_by evidence answers its target even while the
@@ -244,7 +266,9 @@ var (
     COALESCE(s.git_worktree, ''),
     s.session_origin,
     s.indexed_at,
-    s.thinking_level, s.thinking_level_raw, s.thinking_level_history
+    s.thinking_level, s.thinking_level_raw, s.thinking_level_history,
+    ` + sqlSessionConversationTurnCount + `,
+    s.active_generation_id IS NOT NULL
 FROM sessions s
 JOIN session_metrics m ON s.session_id = m.session_id
 JOIN projects p ON s.project_hash = p.project_hash
@@ -268,10 +292,11 @@ ORDER BY s.start_ms ASC`
 )
 
 // sqlSessionDetailByID extends sqlAllSessions with extra columns for the detail
-// view. Columns 0-36 are the sqlAllSessions shape (scanned by scanSessionRow),
-// including column 33 s.indexed_at and columns 34-36 the thinking level;
-// column 37 is h.git_remote (nullable, from the host_slugs JOIN on opaque_id);
-// column 38 is s.pushed_at (nullable); and column 39 is p.canonical_cwd (the
+// view. Columns 0-38 are the sqlAllSessions shape (scanned by scanSessionRow),
+// including column 33 s.indexed_at, columns 34-36 the thinking level,
+// column 37 the conversation turn count, and column 38 active_generation_id;
+// column 39 is h.git_remote (nullable, from the host_slugs JOIN on opaque_id);
+// column 40 is s.pushed_at (nullable); and column 41 is p.canonical_cwd (the
 // project working dir).
 var sqlSessionDetailByID = sqlSessionDetailByIDQuery(false)
 
@@ -290,9 +315,10 @@ func sqlSessionDetailByIDQuery(latestAttemptCounts bool) string {
 	// The authority expressions are the dual-path CASE the stats drop guard
 	// recognizes: a managed active generation reads the captured stats row, and
 	// every other session reads the legacy analysis record.
-	turnAuthority := "CASE WHEN s.active_generation_id IS NOT NULL THEN c.turn_count ELSE m.turn_count END"
+	turnAuthority := sqlSessionTurnCount
 	toolAuthority := "CASE WHEN s.active_generation_id IS NOT NULL THEN c.tool_call_count ELSE m.tool_calls END"
 	outAuthority := "CASE WHEN s.active_generation_id IS NOT NULL THEN c.tokens_out ELSE m.output_tokens END"
+	// SQL duration divisions mirror ingest.DurationMsToMinutes.
 	durationAuthority := "CASE WHEN s.active_generation_id IS NOT NULL THEN CAST(c.duration_ms AS REAL) / 60000.0 ELSE m.duration_minutes END"
 	latestAttemptExpr := func(key, fallback string) string {
 		if !latestAttemptCounts {
@@ -301,6 +327,13 @@ func sqlSessionDetailByIDQuery(latestAttemptCounts bool) string {
 		return "CASE WHEN s.latest_attempt_generation_id IS NOT NULL THEN json_extract(s.latest_attempt_stats_json,'$." + key + "') ELSE " + fallback + " END"
 	}
 	turnCount := latestAttemptExpr("turnCount", turnAuthority)
+	// A latest attempt recorded before producers wrote conversationTurnCount
+	// has no such key in its stats document. That attempt falls back to the
+	// session's stored conversation count instead of reading as 0.
+	conversationTurnCount := sqlSessionConversationTurnCount
+	if latestAttemptCounts {
+		conversationTurnCount = "CASE WHEN s.latest_attempt_generation_id IS NOT NULL THEN COALESCE(json_extract(s.latest_attempt_stats_json,'$.conversationTurnCount'), " + sqlSessionConversationTurnCount + ") ELSE " + sqlSessionConversationTurnCount + " END"
+	}
 	toolCalls := latestAttemptExpr("toolCallCount", toolAuthority)
 	tokensOut := latestAttemptExpr("tokensOut", outAuthority)
 	// The latest attempt's producer stats record the attempt duration in
@@ -331,6 +364,8 @@ func sqlSessionDetailByIDQuery(latestAttemptCounts bool) string {
     s.session_origin,
     s.indexed_at,
     s.thinking_level, s.thinking_level_raw, s.thinking_level_history,
+    ` + conversationTurnCount + `,
+    s.active_generation_id IS NOT NULL,
     h.git_remote, s.pushed_at, COALESCE(p.canonical_cwd, '')
 FROM sessions s
 JOIN session_metrics m ON s.session_id = m.session_id
@@ -346,6 +381,12 @@ type ChildSessionRow struct {
 	StartMs         int64
 	ProjectName     string
 	CanonicalRemote string // "" when the project has no recorded git remote
+}
+
+// Viewable reports whether the session has indexed entries or an active
+// managed generation that can be opened and served.
+func (r SessionRow) Viewable() bool {
+	return r.IndexedAt != nil || r.HasActiveGeneration
 }
 
 // ---------------------------------------------------------------------------
@@ -449,6 +490,34 @@ func (s *Store) ChildSessionsForParent(ctx context.Context, parentID string) ([]
 	return rows, nil
 }
 
+// ChildCommitSessions answers the ingest child-commit roll-up pass: the stored
+// children of one parent with the canonical remote each child's project
+// resolved. It reads the same rendering as ChildSessionsForParent (a parent
+// answer the accessor would give), mapped onto the ingest-side row type.
+func (s *Store) ChildCommitSessions(ctx context.Context, parentID ingest.SessionID) ([]ingest.ChildCommitSession, error) {
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store: child commit sessions take connection: %w", err)
+	}
+	defer s.pool.Put(conn)
+
+	var rows []ingest.ChildCommitSession
+	err = sqlitex.ExecuteTransient(conn, sqlChildSessions, &sqlitex.ExecOptions{
+		Args: []any{string(parentID)},
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			rows = append(rows, ingest.ChildCommitSession{
+				SessionID: ingest.SessionID(stmt.ColumnText(0)),
+				Remote:    stmt.ColumnText(3),
+			})
+			return nil
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store: child commit sessions query: %w", err)
+	}
+	return rows, nil
+}
+
 // AllSessionIDs returns all session IDs from the sessions table.
 // Unlike AllSessions, this does NOT join on session_metrics, so it returns
 // sessions that have not yet been computed — exactly what metrics compute needs.
@@ -489,6 +558,11 @@ type IngestedSessionRow struct {
 	SchemaVersion int
 }
 
+// knownSessionsReuseFloor is the first version whose harness names and other
+// values selected by sqlAllIngestedSessions survive the remaining migrations.
+// Version 33 renamed the legacy harness values in that query's result.
+const knownSessionsReuseFloor = 33
+
 // sqlAllIngestedSessions reads every session with the dimension values a
 // re-scan reuses. The metrics join is LEFT because a session can outlive its
 // metrics row (prune deletes the metrics row before the session row), and a
@@ -525,8 +599,12 @@ func (s *Store) AllIngestedSessions(ctx context.Context) ([]IngestedSessionRow, 
 	}
 	defer s.pool.Put(conn)
 
+	return allIngestedSessionsOnConn(conn)
+}
+
+func allIngestedSessionsOnConn(conn *sqlite.Conn) ([]IngestedSessionRow, error) {
 	var rows []IngestedSessionRow
-	err = sqlitex.ExecuteTransient(conn, sqlAllIngestedSessions, &sqlitex.ExecOptions{
+	err := sqlitex.ExecuteTransient(conn, sqlAllIngestedSessions, &sqlitex.ExecOptions{
 		ResultFunc: func(stmt *sqlite.Stmt) error {
 			rows = append(rows, IngestedSessionRow{
 				SessionID:     stmt.ColumnText(0),
@@ -828,7 +906,7 @@ s.project_hash,s.opaque_host_id,h.git_remote,s.publication_capture_revision,
 CASE WHEN ` + publicationBindingSQL + ` AND p.schema_version IN (` + strings.Join(schemaPlaceholders, ",") + `) THEN 1 ELSE 0 END,
 p.metadata_json,p.metadata_hash,p.content_hash,COALESCE(s.session_cwd,''),s.cwd_provenance_kind,s.source_fingerprint,
 c.status,c.full_capture_sha256,c.publication_capture_revision,COALESCE(c.failure_code,''),COALESCE(c.capture_format,''),s.adapter_version,
-s.index_version,s.indexed_input_hash
+s.index_version,s.indexed_input_hash,COALESCE(c.transcript_origin,0)
 FROM sessions s
 JOIN host_slugs h ON s.opaque_host_id = h.opaque_id
 LEFT JOIN session_publication_metadata p ON p.session_id=s.session_id
@@ -849,7 +927,8 @@ WHERE s.session_id IN (` +
 				return parseErr
 			}
 			readiness := ingest.PublicationNeedsIngest
-			eligible, captureErr := publicationContentEligible(stmt, 16, stmt.ColumnInt64(8))
+			contentPublishable, contentRevision, captureErr := publicationContentCertificate(stmt, 16)
+			eligible := publicationContentBound(contentPublishable, contentRevision, stmt.ColumnInt64(8))
 			if stmt.ColumnInt(9) == 1 && publicationLocationSnapshotValid(stmt) && captureErr == nil && eligible {
 				readiness = ingest.PublicationReady
 			}
@@ -879,11 +958,16 @@ WHERE s.session_id IN (` +
 				hash := stmt.ColumnText(23)
 				indexedInputHash = &hash
 			}
+			transcriptOrigin, originErr := ingest.NewTranscriptOrigin(stmt.ColumnInt(24))
+			if originErr != nil {
+				return fmt.Errorf("bulk lookup session locations: stored transcript origin for session %s is not recognized: %w; restore valid capture state", id, originErr)
+			}
 			result[id] = ingest.SessionLocation{
 				ProjectHash:             projectHash,
 				OpaqueHostID:            stmt.ColumnText(6),
 				GitRemote:               nullableColumnText(stmt, 7),
 				CaptureRevision:         stmt.ColumnInt64(8),
+				PublicationBound:        stmt.ColumnInt(9) == 1,
 				PublicationReadiness:    readiness,
 				HostSlug:                stmt.ColumnText(1),
 				ParentID:                stmt.ColumnText(2),
@@ -893,8 +977,10 @@ WHERE s.session_id IN (` +
 				SourceFingerprint:       sourceFingerprint,
 				SourceEvidenceSupported: true,
 				ContentFailureCode:      failureCode,
+				ContentPublishable:      captureErr == nil && contentPublishable,
 				IndexerVersion:          stmt.ColumnInt(22),
 				IndexedInputHash:        indexedInputHash,
+				TranscriptOrigin:        transcriptOrigin,
 			}
 			return nil
 		},
@@ -916,6 +1002,10 @@ WHERE s.session_id IN (` +
 //
 // Tag filtering (f.Tag) uses SQLite json_each() over the sessions.tags JSON array.
 func buildSessionListFilterWhere(f SessionListFilter) (conditions []string, args []any) {
+	return buildSessionListFilterWhereForSchema(f, true)
+}
+
+func buildSessionListFilterWhereForSchema(f SessionListFilter, hasMappingSet bool) (conditions []string, args []any) {
 	// Exact session id — the most selective filter (primary key).
 	if f.SessionID != nil {
 		conditions = append(conditions, "s.session_id = ?")
@@ -976,17 +1066,17 @@ func buildSessionListFilterWhere(f SessionListFilter) (conditions []string, args
 
 	// Workflow facets: every named facet must hold.
 	for _, facet := range f.Facets {
-		conditions = append(conditions, sessionFacetSQL(facet))
+		conditions = append(conditions, sessionFacetSQL(facet, hasMappingSet))
 	}
 
 	// Turn bounds read the turns column a row shows, which prints a missing
 	// count as 0, so a session with no count is a session with no turns.
 	if f.MinTurns != nil {
-		conditions = append(conditions, "COALESCE("+sqlSessionTurnCount+", 0) >= ?")
+		conditions = append(conditions, "COALESCE("+sqlSessionConversationTurnCount+", 0) >= ?")
 		args = append(args, *f.MinTurns)
 	}
 	if f.MaxTurns != nil {
-		conditions = append(conditions, "COALESCE("+sqlSessionTurnCount+", 0) <= ?")
+		conditions = append(conditions, "COALESCE("+sqlSessionConversationTurnCount+", 0) <= ?")
 		args = append(args, *f.MaxTurns)
 	}
 	return conditions, args
@@ -1001,7 +1091,14 @@ func (s *Store) ListSessionsFiltered(ctx context.Context, f SessionListFilter) (
 	}
 	defer s.pool.Put(conn)
 
-	conditions, args := buildSessionListFilterWhere(f)
+	hasMappingSet := true
+	if len(f.Facets) > 0 {
+		hasMappingSet, err = mappingSetColumnOnConn(conn)
+		if err != nil {
+			return nil, fmt.Errorf("store: ListSessionsFiltered inspect schema: %w", err)
+		}
+	}
+	conditions, args := buildSessionListFilterWhereForSchema(f, hasMappingSet)
 
 	// Build ORDER BY clause.
 	sortCol := sortFieldToColumn(f.SortField)
@@ -1044,7 +1141,14 @@ func (s *Store) CountSessionsFiltered(ctx context.Context, f SessionListFilter) 
 	}
 	defer s.pool.Put(conn)
 
-	conditions, args := buildSessionListFilterWhere(f)
+	hasMappingSet := true
+	if len(f.Facets) > 0 {
+		hasMappingSet, err = mappingSetColumnOnConn(conn)
+		if err != nil {
+			return 0, fmt.Errorf("store: CountSessionsFiltered inspect schema: %w", err)
+		}
+	}
+	conditions, args := buildSessionListFilterWhereForSchema(f, hasMappingSet)
 
 	// COUNT(*) over the same JOIN as sqlAllSessions. We omit session_metrics columns
 	// because COUNT only needs the FK join for WHERE predicates that reference metric cols.
@@ -1076,10 +1180,10 @@ LEFT JOIN session_captured_stats c ON c.session_id = s.session_id`
 func sortFieldToColumn(f defaults.SessionSortField) string {
 	switch f {
 	case defaults.SessionSortTurns:
-		// Sorts the moved turn count both homes serve: the captured row for
-		// native sessions, the legacy metrics columns otherwise. sqlAllSessions
-		// carries both joins, so this expression is valid wherever it sorts.
-		return sqlSessionTurnCount
+		// Sorts by the conversation turn count, the turns column a row shows.
+		// sqlAllSessions carries the captured stats join, so this expression
+		// is valid wherever it sorts.
+		return sqlSessionConversationTurnCount
 	case defaults.SessionSortTokens:
 		// tokens_total in sqlAllSessions is COALESCE(m.input_tokens, 0); use m.input_tokens for sort.
 		return "COALESCE(m.input_tokens, 0)"
@@ -1221,6 +1325,47 @@ WHERE role = 'user' AND depth = 0
 	return result, nil
 }
 
+// SessionTitlesBulk returns the stored display title for each named session
+// that has one, keyed by session id. A session with no stored title is absent
+// from the map so a caller falls back to its preview or identifier. It is one
+// bounded statement per batch, so a grouped page carries titles without a
+// per-row read.
+func (s *Store) SessionTitlesBulk(ctx context.Context, sessionIDs []string) (map[string]string, error) {
+	if len(sessionIDs) == 0 {
+		return map[string]string{}, nil
+	}
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store: SessionTitlesBulk take connection: %w; no stored titles were read; restore database access and retry", err)
+	}
+	defer s.pool.Put(conn)
+
+	result := make(map[string]string, len(sessionIDs))
+	for start := 0; start < len(sessionIDs); start += indexFormatReadBatchSize {
+		selected := sessionIDs[start:min(start+indexFormatReadBatchSize, len(sessionIDs))]
+		placeholders := make([]string, len(selected))
+		args := make([]any, len(selected))
+		for i, id := range selected {
+			placeholders[i] = "?"
+			args[i] = id
+		}
+		query := `SELECT session_id, title FROM session_metrics
+WHERE title IS NOT NULL AND session_id IN (` + strings.Join(placeholders, ", ") + `)`
+		if err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
+			Args: args,
+			ResultFunc: func(stmt *sqlite.Stmt) error {
+				if stmt.ColumnType(1) != sqlite.TypeNull {
+					result[stmt.ColumnText(0)] = stmt.ColumnText(1)
+				}
+				return nil
+			},
+		}); err != nil {
+			return nil, fmt.Errorf("store: SessionTitlesBulk query: %w; no stored titles were read; inspect the store and retry", err)
+		}
+	}
+	return result, nil
+}
+
 // LeadingUserMessagesBulk returns at most perSession leading depth-zero user
 // previews per session, in entry_index order. Sessions without user entries are
 // omitted; NULL previews are empty elements, not missing records. Each element
@@ -1330,24 +1475,25 @@ func TruncateToRunes(s string, maxRunes int) string {
 // ---------------------------------------------------------------------------
 
 // scanSessionDetailRow reads a SessionDetailRow from the current statement.
-// Columns 0-36 are scanned by scanSessionRow (33 = s.indexed_at, 34-36 = the
-// thinking level); columns 37-39 are the extra detail fields.
+// Columns 0-38 are scanned by scanSessionRow (33 = s.indexed_at, 34-36 = the
+// thinking level, 37 = the conversation turn count, 38 = active_generation_id);
+// columns 39-41 are the extra detail fields.
 func scanSessionDetailRow(stmt *sqlite.Stmt) SessionDetailRow {
 	row := SessionDetailRow{
 		SessionRow: scanSessionRow(stmt),
 	}
-	// Column 37: h.git_remote (nullable)
-	if stmt.ColumnType(37) != sqlite.TypeNull {
-		v := stmt.ColumnText(37)
+	// Column 39: h.git_remote (nullable)
+	if stmt.ColumnType(39) != sqlite.TypeNull {
+		v := stmt.ColumnText(39)
 		row.GitRemote = &v
 	}
-	// Column 38: s.pushed_at (nullable)
-	if stmt.ColumnType(38) != sqlite.TypeNull {
-		v := stmt.ColumnInt64(38)
+	// Column 40: s.pushed_at (nullable)
+	if stmt.ColumnType(40) != sqlite.TypeNull {
+		v := stmt.ColumnInt64(40)
 		row.PushedAt = &v
 	}
-	// Column 39: p.canonical_cwd (V23+: was project_path)
-	row.ProjectPath = stmt.ColumnText(39)
+	// Column 41: p.canonical_cwd (V23+: was project_path)
+	row.ProjectPath = stmt.ColumnText(41)
 	return row
 }
 
@@ -1355,20 +1501,21 @@ func scanSessionDetailRow(stmt *sqlite.Stmt) SessionDetailRow {
 // Column order must match sqlAllSessions.
 func scanSessionRow(stmt *sqlite.Stmt) SessionRow {
 	row := SessionRow{
-		SessionID:       stmt.ColumnText(0),
-		ModelHarness:    stmt.ColumnText(1),
-		ModelID:         stmt.ColumnText(2),
-		HostSlug:        stmt.ColumnText(3),
-		ProjectHash:     stmt.ColumnText(4),
-		ProjectName:     stmt.ColumnText(5),
-		StartMs:         stmt.ColumnInt64(6),
-		EndMs:           stmt.ColumnInt64(7),
-		TurnCount:       stmt.ColumnInt(10),
-		ToolCalls:       stmt.ColumnInt(11),
-		InputTokens:     stmt.ColumnInt(12),
-		OutputTokens:    stmt.ColumnInt(13),
-		TokensTotal:     stmt.ColumnInt(14),
-		DurationMinutes: stmt.ColumnFloat(15),
+		SessionID:             stmt.ColumnText(0),
+		ModelHarness:          stmt.ColumnText(1),
+		ModelID:               stmt.ColumnText(2),
+		HostSlug:              stmt.ColumnText(3),
+		ProjectHash:           stmt.ColumnText(4),
+		ProjectName:           stmt.ColumnText(5),
+		StartMs:               stmt.ColumnInt64(6),
+		EndMs:                 stmt.ColumnInt64(7),
+		TurnCount:             stmt.ColumnInt(10),
+		ConversationTurnCount: stmt.ColumnInt(37),
+		ToolCalls:             stmt.ColumnInt(11),
+		InputTokens:           stmt.ColumnInt(12),
+		OutputTokens:          stmt.ColumnInt(13),
+		TokensTotal:           stmt.ColumnInt(14),
+		DurationMinutes:       stmt.ColumnFloat(15),
 	}
 
 	// Nullable columns: git_branch (col 8), tool_version (col 9)
@@ -1473,6 +1620,9 @@ func scanSessionRow(stmt *sqlite.Stmt) SessionRow {
 			row.ThinkingLevelHistory = nil
 		}
 	}
+
+	// Column 38: s.active_generation_id IS NOT NULL
+	row.HasActiveGeneration = stmt.ColumnInt(38) == 1
 
 	return row
 }

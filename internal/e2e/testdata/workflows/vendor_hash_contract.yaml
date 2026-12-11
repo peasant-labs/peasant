@@ -1,0 +1,90 @@
+# Vendor-hash blocking contract in .github/workflows/tests.yml, checked by
+# TestVendorHashContract. The required-name manifest beside this file guards
+# the case list against deletion.
+workflow_file: .github/workflows/tests.yml
+classifier_job: changes
+diff_step_id: diff
+gomod_output_name: gomod
+gomod_output_expr: "${{ steps.diff.outputs.gomod }}"
+vendor_hash_job: vendor-hash
+vendor_hash_if: "github.event_name == 'pull_request' || needs.changes.outputs.release == 'true'"
+vendor_hash_step: Check vendor hash
+continue_on_error_expr: "${{ needs.changes.outputs.release != 'true' && needs.changes.outputs.gomod != 'true' }}"
+
+cases:
+  - name: go-mod-pr-is-blocking
+    event: pull_request
+    release: "false"
+    changed_paths:
+      - go.mod
+    expected_code: "true"
+    expected_gomod: "true"
+    expected_continue_on_error: false
+  - name: go-sum-pr-is-blocking
+    event: pull_request
+    release: "false"
+    changed_paths:
+      - go.sum
+    expected_code: "true"
+    expected_gomod: "true"
+    expected_continue_on_error: false
+  - name: flake-nix-pr-is-blocking
+    event: pull_request
+    release: "false"
+    changed_paths:
+      - flake.nix
+    expected_code: "true"
+    expected_gomod: "true"
+    expected_continue_on_error: false
+  - name: go-mod-and-sum-pr-is-blocking
+    event: pull_request
+    release: "false"
+    changed_paths:
+      - go.mod
+      - go.sum
+      - internal/ingest/foo.go
+    expected_code: "true"
+    expected_gomod: "true"
+    expected_continue_on_error: false
+  - name: unrelated-go-pr-is-advisory
+    event: pull_request
+    release: "false"
+    changed_paths:
+      - internal/ingest/foo.go
+    expected_code: "true"
+    expected_gomod: "false"
+    expected_continue_on_error: true
+  - name: dependabot-npm-pr-is-advisory
+    event: pull_request
+    release: "false"
+    changed_paths:
+      - web/package.json
+      - web/pnpm-lock.yaml
+    expected_code: "true"
+    expected_gomod: "false"
+    expected_continue_on_error: true
+  - name: docs-only-pr-is-advisory
+    event: pull_request
+    release: "false"
+    changed_paths:
+      - docs/README.md
+    expected_code: "false"
+    expected_gomod: "false"
+    expected_continue_on_error: true
+  - name: release-merge-group-is-blocking
+    event: merge_group
+    release: "true"
+    changed_paths:
+      - CHANGELOG.md
+    expected_code: "true"
+    expected_gomod: "true"
+    expected_continue_on_error: false
+  - name: ordinary-merge-group-gomod-sets-gomod
+    event: merge_group
+    release: "false"
+    changed_paths:
+      - go.mod
+      - go.sum
+    expected_code: "true"
+    expected_gomod: "true"
+    expected_continue_on_error: false

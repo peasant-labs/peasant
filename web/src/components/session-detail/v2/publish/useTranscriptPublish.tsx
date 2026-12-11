@@ -1,10 +1,13 @@
 'use client';
+import { LocalPublicationState as SchemaLocalPublicationState, SyncLoginStatus as SchemaSyncLoginStatus, SyncPushSessionStatus as SchemaSyncPushSessionStatus, SyncPushStep as SchemaSyncPushStep, SyncPushStepOutcome as SchemaSyncPushStepOutcome } from '@peasant-labs/schema';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MoreHorizontal, RotateCw } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import type { LocalPublication, LocalPublicationAudienceMember, LocalVillageCollective } from '@peasant-labs/schema';
 import { Menu, PublishBar, PublishDialog, type MenuItem, type PublishDialogState } from '@/lib/ft-ui';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import { usePublishState } from '@/contexts/PublishContext';
 import {
   fetchPublicationState,
@@ -15,10 +18,11 @@ import {
   PublishingRequestError,
   startVillageSignIn,
 } from '@/lib/share/publishing';
+import { watchVillageSignIn } from '@/lib/share/villageSignIn';
 import { useRedactionPipeline, type RedactionScanTarget } from '@/lib/share/redactionScan';
 import { DEFAULT_REDACTION_LEVEL } from '@/lib/share/redactions';
 import { guardReviewMatches } from '@/lib/share/reviewMatches';
-import { classifyScanFailure, REINDEX_DID_NOT_REPAIR, reindexFailureLine, reindexRetryable, type ReindexFailureCode } from '@/lib/share/scanFailure';
+import { REINDEX_DID_NOT_REPAIR, ReindexActionLabels, ReindexFailureCode, reindexFailureLine, reindexRetryable, ScanFailureCode } from '@/lib/share/scanFailure';
 import { checkingStage, type CheckingStep } from '@/lib/share/checkingStage';
 import { stepWithReason, unreadableNote } from '@/lib/share/publishFailure';
 import { reindexSession, SessionReindexError, unreadableAfterReindex, type UnreadableLine } from '@/lib/api/ingest';
@@ -32,7 +36,8 @@ import {
   barModel,
   changesSummary,
   collectiveNames,
-  countNewTurns,
+  compareLoadedTurns,
+  scanVersion,
   currentReaderIds,
   initialDraft,
   NO_ACCESS_CHANGE,
@@ -46,9 +51,6 @@ import {
   type AccessDraft,
   type PublishOutcome,
 } from './publishModel';
-
-/** How often the popup asks whether the browser sign-in finished. */
-const SIGN_IN_POLL_MS = 2000;
 
 /** The recovery when village no longer holds the transcript a receipt names. */
 const TRANSCRIPT_MISSING = 'peasant online no longer holds this transcript: run peasant village push --force for this session';
@@ -84,8 +86,14 @@ export interface TranscriptPublishOptions {
   sessionId: string;
   /** The session title, kept in its case. */
   title: string;
-  /** Every turn the page received, for the "N new turns" count and the scan version. */
+  /** Every turn the page received. Counted only when the directory is fully loaded. */
   turns: readonly { timestamp: string }[];
+  /** Store revision, when provided. Otherwise the per-session turn count versions the scan. */
+  revision: string;
+  /** The detail's recorded count, never the number of turns loaded on this page. */
+  turnCount?: number;
+  /** How much of the directory this page holds. A short read cannot claim there are no new turns. */
+  coverage: { loadedSegments: number; totalSegments: number };
   /** Whether the page has the session's detail yet; nothing is scanned before it. */
   loaded: boolean;
   /** The transcript's overflow actions, alongside publishing settings when available. */
@@ -115,7 +123,7 @@ export interface TranscriptPublish {
  */
 export function useTranscriptPublish(options: TranscriptPublishOptions): TranscriptPublish {
   const router = useRouter();
-  const { sessionId, title, turns, loaded, moreItems, openOnArrival, onArrivalHandled, onReindexed } = options;
+  const { sessionId, title, turns, revision, turnCount, coverage, loaded, moreItems, openOnArrival, onArrivalHandled, onReindexed } = options;
   const { redactionCache, updateRedactionCache, publishing, settled, publish } = usePublishState();
 
   // ── the publication state ────────────────────────────────────────────────
@@ -147,8 +155,12 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   }, [sessionId, settledCount, readNonce]);
 
   const publication = read.status === 'ready' ? read.publication : null;
-  const publishedNow: 'publish' | 'update' = publication?.state === 'published' ? 'update' : 'publish';
-  const newTurns = useMemo(() => countNewTurns(turns, publication?.publishedAt), [turns, publication?.publishedAt]);
+  const publishedNow: 'publish' | 'update' = publication?.state === SchemaLocalPublicationState.Published ? 'update' : 'publish';
+  const comparison = useMemo(
+    () => compareLoadedTurns({ ...coverage, turns, publishedAt: publication?.publishedAt }),
+    [coverage, publication?.publishedAt, turns],
+  );
+  const newTurns = comparison.comparable ? comparison.newTurns : undefined;
   const publishingTo = publishing.get(sessionId);
   const readers = useMemo(() => currentReaderIds(publication), [publication]);
 
@@ -272,27 +284,11 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   // After `continue with github`, wait for the browser sign-in to land.
   useEffect(() => {
     if (!open || signIn !== 'waiting') return;
-    let live = true;
-    let timer = 0;
-    const tick = async () => {
-      try {
-        const auth = await fetchVillageAuth();
-        if (!live) return;
-        if (auth.authenticated) {
-          setSignIn('signed-in');
-          return;
-        }
-      } catch {
-        // A missed poll is not a failed sign-in: the browser flow still runs.
-      }
-      if (!live) return;
-      timer = window.setTimeout(tick, SIGN_IN_POLL_MS);
-    };
-    timer = window.setTimeout(tick, SIGN_IN_POLL_MS);
-    return () => {
-      live = false;
-      window.clearTimeout(timer);
-    };
+    const stop = new AbortController();
+    void watchVillageSignIn({ signal: stop.signal }).then((outcome) => {
+      if (outcome === 'signed-in') setSignIn('signed-in');
+    });
+    return () => stop.abort();
   }, [open, signIn]);
 
   const connect = useCallback(() => {
@@ -302,7 +298,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
     startVillageSignIn()
       .then((result) => {
         if (generation !== openGeneration.current) return;
-        if (result.status === 'already_authenticated') setSignIn('unknown');
+        if (result.status === SchemaSyncLoginStatus.AlreadyAuthenticated) setSignIn('unknown');
       })
       .catch((error: unknown) => {
         if (generation !== openGeneration.current) return;
@@ -349,18 +345,19 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
 
   // ── what leaves the machine: the cached local scan ───────────────────────
   // The scan starts when the popup opens and the session's detail is here,
-  // whatever the sign-in: it runs on this computer. Its version is the turn
-  // count, so a session that grew is scanned again; a failure stays until an
-  // explicit re-scan.
+  // whatever the sign-in: it runs on this computer. Its version uses the store
+  // revision or the recorded turn count, never the currently loaded turns.
+  // A failure stays until an explicit re-scan.
+  const version = scanVersion(revision, turnCount);
   const scanTargets = useMemo<RedactionScanTarget[]>(
-    () => (open && loaded ? [{ id: sessionId, version: String(turns.length) }] : []),
-    [loaded, open, sessionId, turns.length],
+    () => (open && loaded && version !== null ? [{ id: sessionId, version }] : []),
+    [loaded, open, version, sessionId],
   );
   const scan = useRedactionPipeline(scanTargets, DEFAULT_REDACTION_LEVEL, false, redactionCache, updateRedactionCache);
   const scanResult = scan.sessionRedactions.get(sessionId);
   const adaptation = guardReviewMatches(() => scanResult ? reviewMatches(sessionId, scanResult) : []);
-  const reviewError = scan.scanError ?? adaptation.error;
-  const failure = reviewError != null ? classifyScanFailure(reviewError) : null;
+  const failure = scan.scanError ?? adaptation.failure;
+  const needsReindex = failure?.code === ScanFailureCode.NeedsReindex;
 
   // A stale local index is healed on request: the scan failed because the
   // session's stored evidence is one the strict publication reader refuses, or
@@ -380,7 +377,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   }, [open]);
   const healing = reindex.status === 'running';
   const rescan = useCallback(() => {
-    if (failure?.kind !== 'needs-reindex') {
+    if (!needsReindex) {
       runScan(true);
       return;
     }
@@ -397,12 +394,33 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        setReindex({ status: 'failed', code: error instanceof SessionReindexError ? error.code : 'other', message: messageOf(error) });
+        setReindex({ status: 'failed', code: error instanceof SessionReindexError ? error.code : ReindexFailureCode.Other, message: messageOf(error) });
       })
       .finally(() => { if (reindexRun.current === controller) reindexRun.current = null; });
-  }, [failure?.kind, onReindexed, runScan, sessionId]);
+  }, [needsReindex, onReindexed, runScan, sessionId]);
 
-  const scanClean = scan.phase === 'ready' && reviewError == null && scanResult !== undefined;
+  // Whether running the re-scan again can change the answer. A failure no
+  // scan can change, such as a session over the size limit, offers none. A
+  // stale index re-scans by re-indexing, so a re-index that cannot run here,
+  // or one that ran while the scan still refuses, offers none either.
+  const reindexDone = reindex.status === 'done';
+  const reindexFailed = reindex.status === 'failed';
+  // A re-index's outcome answers the refusal it ran for, and holds only until
+  // a scan of this session settles without that refusal. A stale-index refusal
+  // after that, once another ingest moves the version, is a new one: it offers
+  // the re-index again. A ready scan with no target settles nothing: no read
+  // empties the targets today, so that only guards a refresh that would.
+  const reindexOutcome = reindexDone || reindexFailed;
+  const scanReady = scan.phase === 'ready';
+  const scanSettled = scanReady && scanTargets.length > 0;
+  useEffect(() => {
+    if (reindexOutcome && scanSettled && !needsReindex) setReindex({ status: 'idle' });
+  }, [needsReindex, reindexOutcome, scanSettled]);
+  const retryHelps = failure == null || (needsReindex
+    ? !reindexDone && (!reindexFailed || reindexRetryable(reindex.code))
+    : failure.code.retryable);
+
+  const scanClean = scanReady && failure == null && scanResult !== undefined;
   // A failed scan shows one short line, and its whole reason behind details,
   // never the transport status or JSON envelope. A stale index offers the one
   // action that fixes it: re-index this session, here. A re-index that did not
@@ -411,20 +429,21 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   // A re-index that could not read a recording line leaves the copy before
   // it: said once, never a reason to block the publish. The re-index may have
   // run here or from the transcript page's not-indexed state.
-  const unreadable = unreadableNote(reindex.status === 'done' ? reindex.unreadable : unreadableAfterReindex(sessionId));
-  const failureShown: { line: string; detail: string; action?: { label: string; onSelect: () => void } } | null = failure == null
+  const unreadable = unreadableNote(reindexDone ? reindex.unreadable : unreadableAfterReindex(sessionId));
+  const failureShown: { line: string; detail?: string; action?: { label: string; onSelect: () => void } } | null = failure == null
     ? null
-    : failure.kind === 'needs-reindex' && reindex.status === 'failed'
+    : needsReindex && reindexFailed
       ? {
         line: reindexFailureLine(reindex.code),
         detail: `${reindex.message}\n\n${failure.message}`,
-        action: reindexRetryable(reindex.code) ? { label: 're-index again', onSelect: rescan } : undefined,
+        action: retryHelps ? { label: ReindexActionLabels.Again, onSelect: rescan } : undefined,
       }
-      : failure.kind === 'needs-reindex' && reindex.status === 'done'
+      : needsReindex && reindexDone
         ? { line: REINDEX_DID_NOT_REPAIR, detail: [failure.message, ...reindex.notes].join('\n\n') }
-        : failure.kind === 'needs-reindex'
-          ? { line: failure.line, detail: failure.message, action: { label: 're-index this session', onSelect: rescan } }
-          : { line: failure.line, detail: failure.message };
+        : needsReindex
+          ? { line: failure.line, detail: failure.message, action: { label: ReindexActionLabels.Reindex, onSelect: rescan } }
+          // A line that already says the whole reason has no details behind it.
+          : { line: failure.line, detail: failure.lineSaysAll ? undefined : failure.message };
   const scanProp = healing
     ? undefined
     : failureShown != null
@@ -448,7 +467,9 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   // and its audience must be known before anything is offered: a popup that
   // guessed them would publish as a first publish, or update a list it cannot
   // show.
-  const blocked: Blocked | null = automaticFailure !== null
+  const blocked: Blocked | null = loaded && version === null
+    ? { stoppedAt: 'checking this session: its revision and turn count are missing; refresh the session or re-index it before publishing' }
+    : automaticFailure !== null
     ? automaticFailure
     : signInFailure != null
     ? {
@@ -464,7 +485,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       }
       : read.status === 'ready' && publication === null
         ? { stoppedAt: 'reading this session: it is not recorded on this computer yet; run peasant ingest, then retry', retry: reread }
-        : read.status === 'ready' && publication?.state === 'published' && !read.audienceKnown
+        : read.status === 'ready' && publication?.state === SchemaLocalPublicationState.Published && !read.audienceKnown
         ? { stoppedAt: 'reading who can read it online', retry: reread }
         : null;
 
@@ -493,7 +514,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   // Recovery only re-reads a prerequisite. It may run before an audience or
   // scan exists, but never through an explicitly refused review or stale open.
   const recoveryGuard = useRef<{ allowed: boolean; run?: () => void }>({ allowed: false });
-  recoveryGuard.current = { allowed: open && reviewError === null && !submitting && publishingTo === undefined, run: blocked?.retry };
+  recoveryGuard.current = { allowed: open && failure === null && !submitting && publishingTo === undefined, run: blocked?.retry };
   const recover = useCallback(() => {
     const current = recoveryGuard.current;
     if (current.allowed) current.run?.();
@@ -513,7 +534,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       const selectedCollectives = access.filter((item) => item.pending !== 'removal').map((item) => item.id);
       const response = await publish(sessionId, request, readerCount, enableAutomatic ? async (response) => {
         const result = response.sessions.find((item) => item.sessionId === sessionId);
-        if (!result || result.status === 'error' || result.status === 'held') return;
+        if (!result || result.status === SchemaSyncPushSessionStatus.Error || result.status === SchemaSyncPushSessionStatus.Held) return;
         const accepted = publishOutcome({ response, sessionId, names, audienceBefore, requestedAdds: request.collectives?.add ?? [], fallbackUrl: publication?.transcriptUrl });
         if (accepted.kind === 'stopped') return;
         let ruleId = automaticRuleIds.current.get(sessionId);
@@ -530,7 +551,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
         // The popup's rows follow this read at once, so a reader removed on
         // the next screen is a reader the push takes the transcript back from.
         setRead({ status: 'ready', publication: after.publication, audienceKnown: after.audienceKnown });
-        if (after.audienceKnown && after.publication?.state === 'published') audienceAfter = after.publication.audience ?? [];
+        if (after.audienceKnown && after.publication?.state === SchemaLocalPublicationState.Published) audienceAfter = after.publication.audience ?? [];
       } catch {
         // The bar re-reads on its own; the push's steps stand in here.
       }
@@ -546,7 +567,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       // The draft now describes what was asked; a retry starts from what
       // village holds, keeping the adds village did not take.
       const removed = new Set(response.sessions.find((item) => item.sessionId === sessionId)?.steps
-        ?.filter((step) => step.step === 'remove_collective' && step.outcome === 'succeeded')
+        ?.filter((step) => step.step === SchemaSyncPushStep.RemoveCollective && step.outcome === SchemaSyncPushStepOutcome.Succeeded)
         .map((step) => step.collectiveId) ?? []);
       setDraft((current) => (current ? { add: current.add, remove: current.remove.filter((id) => !removed.has(id)) } : current));
     } catch (error) {
@@ -574,7 +595,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
     if (signIn === 'waiting') return 'waiting-github';
     if (signIn === 'signed-out') return 'connect';
     if (signIn === 'unknown' || read.status === 'loading' || scan.phase === 'scanning' || healing) return 'checking';
-    if (reviewError != null) return 'scan-failed';
+    if (failure != null) return 'scan-failed';
     if (outcome?.kind === 'stopped') return 'stopped';
     if (collectivesRead.status === 'ready' && collectivesRead.collectives.length === 0 && access.length === 0) return 'no-collective';
     return 'ready';
@@ -587,7 +608,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       ? 'reindexing'
       : scan.phase === 'scanning'
         ? 'scanning'
-        : scanResult === undefined && reviewError == null
+        : scanResult === undefined && failure == null
           ? 'preparing'
           : 'reading';
   const [stepClock, setStepClock] = useState<{ step: CheckingStep | null; startedAt: number; now: number }>({ step: null, startedAt: 0, now: 0 });
@@ -600,7 +621,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   }, [checkingStep]);
   // A step's first render, before its clock starts, has run for no time yet.
   const stepElapsedMs = stepClock.step === checkingStep ? stepClock.now - stepClock.startedAt : 0;
-  const stage = checkingStep === null ? undefined : checkingStage(checkingStep, { turns: turns.length, elapsedMs: stepElapsedMs });
+  const stage = checkingStep === null ? undefined : checkingStage(checkingStep, { turns: comparison.comparable ? turns.length : 0, elapsedMs: stepElapsedMs });
   const checking = stage && checkingStep === 'scanning' && unreadable && !stage.note ? { ...stage, note: unreadable.line } : stage;
 
   const stopped = dialogState === 'stopped'
@@ -666,8 +687,8 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       scan={scanProp}
       checking={checking}
       primaryLabel={checkingStep !== null && checkingStep !== 'reading' ? 'scanning…' : undefined}
-      onRescan={rescan}
-      changes={mode === 'update' ? { summary: changesSummary(newTurns) } : undefined}
+      onRescan={retryHelps ? rescan : undefined}
+      changes={mode === 'update' ? { summary: comparison.comparable ? changesSummary(comparison.newTurns) : comparison.reason } : undefined}
       access={access}
       onRemove={(id) => setDraft((current) => removeFromDraft(current ?? NO_ACCESS_CHANGE, id, readers))}
       onRestore={(id) => setDraft((current) => restoreInDraft(current ?? NO_ACCESS_CHANGE, id))}
@@ -693,6 +714,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       onRecover={blocked?.retry ? recover : undefined}
       onRetry={blocked === null ? stopped?.retry : undefined}
       done={outcome && outcome.kind !== 'stopped' ? outcome.done : undefined}
+      panelProps={feedbackMaskProps(MaskCategory.SensitiveInputs)}
     />
   );
 

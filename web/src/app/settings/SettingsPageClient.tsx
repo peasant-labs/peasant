@@ -29,6 +29,8 @@ import { CustomPatterns } from '@/components/settings/CustomPatterns';
 import { AutoPublishRules, type CollectiveNames } from '@/components/settings/AutoPublishRules';
 import { RedactionCategories } from '@/components/settings/RedactionCategories';
 import { onlineCollectivesHref } from '@/lib/village/links';
+import { KickstartOrigin, SELECTION_ROUTE, kickstartHref } from '@/lib/kickstart/entry';
+import { MaskCategory } from '@/lib/feedback/types';
 import './settings.css';
 
 /** The glyph each settings section leads with in the section bar. */
@@ -264,7 +266,12 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
               label="record sessions from"
               value={optionLabel('selection.mode', String(shownValue(mode)))}
               help={selectionSummary(mode, harnesses).trim()}
-              action={<DocsLink topic="selection">change the selection</DocsLink>}
+              action={(
+                <>
+                  <Link className="btn btn-secondary btn-sm" href={SELECTION_ROUTE}>choose sessions</Link>
+                  <DocsLink topic="selection">change the selection</DocsLink>
+                </>
+              )}
             />
           ) : null,
           // Part of the selection, so it changes with it, not here: the switch
@@ -304,7 +311,7 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
         rows: harnesses.map((harness) => (
           <div key={harness} className="stg-source">
             {row(`sources.${harness}.enabled`, { label: isHarness(harness) ? <ProviderName harness={harness} /> : harness, help: '' })}
-            {row(`sources.${harness}.paths`, { label: `${harness} folders`, help: 'separate folders with commas. empty uses the default.' })}
+            {row(`sources.${harness}.paths`, { label: `${harness} folders`, help: 'separate folders with commas. empty uses the default.', maskCategory: MaskCategory.SensitiveInputs })}
           </div>
         )),
       };
@@ -324,13 +331,13 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
       return {
         rows: [
           row('display.theme'),
-          row('user.email'),
-          row('village.url'),
+          row('user.email', { maskCategory: MaskCategory.SensitiveInputs }),
+          row('village.url', { maskCategory: MaskCategory.SensitiveInputs }),
           row('push.method'),
           row('push.sources'),
           row('push.concurrency', concurrency ? { help: `empty uses half your cpu cores: ${describeValue(concurrency)} on this computer.` } : {}),
           row('output.stalenessThresholdSec'),
-          basePath ? <ReadOnlyRow key="base-path" keys={[basePath.key]} label="import folder" value={describeValue(basePath)} help={basePath.description} /> : null,
+          basePath ? <ReadOnlyRow key="base-path" keys={[basePath.key]} label="import folder" value={describeValue(basePath)} help={basePath.description} maskCategory={MaskCategory.SensitiveInputs} /> : null,
           mock.length > 0 ? (
             <ReadOnlyRow
               key="mock"
@@ -457,6 +464,7 @@ function SettingsFrame({ section, children }: { section: SettingsSection; childr
     <div className="asb-page stg-page" data-settings-section={section.id}>
       <header className="iu-page-head">
         <h1 className="iu-page-title page-title">settings</h1>
+        <Link className="btn btn-secondary btn-sm stg-rerun" href={kickstartHref(KickstartOrigin.Settings)}>run setup again</Link>
       </header>
       <SettingsLayout sections={NAV_SECTIONS} currentId={section.id} LinkComponent={NextLink} label="settings sections">
         {children}

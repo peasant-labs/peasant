@@ -4,10 +4,10 @@
 version: 3
 harnesses:
   claude-code:
-    adapter_version: 3
-    indexer_version: 21
+    adapter_version: 6
+    indexer_version: 31
     index_version: 1
-    native_versions: {adapter_version: 3, indexer_version: 22, index_version: 2}
+    native_versions: {adapter_version: 6, indexer_version: 32, index_version: 2}
     fallback: &fallback
       status: retained-unknown
       preview: no
@@ -39,7 +39,7 @@ harnesses:
           - {<<: *control, kind: agent-name}
           - {<<: *control, kind: ai-title}
           - {<<: *control, kind: atis-latch}
-          - {kind: attachment, status: tracked-only, preview: no, payload: bounded control extra}
+          - {<<: *control, kind: attachment}
           - {<<: *control, kind: bridge-session}
           - {<<: *control, kind: started}
           - {<<: *control, kind: cost-state}
@@ -72,6 +72,7 @@ harnesses:
           - &tool {kind: tool_use, status: represented, preview: no, payload: tool name and arguments}
           - &result {kind: tool_result, status: represented, preview: yes, payload: tool output}
           - {<<: *ignored, kind: tool_reference}
+          - {<<: *text, kind: image, payload: textual media marker}
       - context: native-generation
         namespace: record
         sources:
@@ -96,7 +97,7 @@ harnesses:
           - {<<: *control, kind: agent-name}
           - {<<: *control, kind: ai-title}
           - {<<: *control, kind: atis-latch}
-          - {kind: attachment, status: tracked-only, preview: no, payload: bounded control extra}
+          - {<<: *control, kind: attachment}
           - {<<: *control, kind: bridge-session}
           - {<<: *control, kind: started}
           - {<<: *control, kind: cost-state}
@@ -129,9 +130,10 @@ harnesses:
           - {<<: *tool, kind: tool_use}
           - {<<: *result, kind: tool_result}
           - {<<: *ignored, kind: tool_reference}
+          - {<<: *text, kind: image, payload: textual media marker}
   cursor:
-    adapter_version: 1
-    indexer_version: 18
+    adapter_version: 2
+    indexer_version: 19
     index_version: 1
     fallback: &fallback
       status: retained-unknown
@@ -167,8 +169,8 @@ harnesses:
           - &tool {kind: tool_use, status: represented, preview: no, payload: tool name and arguments}
           - &result {kind: tool_result, status: represented, preview: yes, payload: tool output}
   strike:
-    adapter_version: 1
-    indexer_version: 17
+    adapter_version: 4
+    indexer_version: 18
     index_version: 1
     fallback: &fallback
       status: retained-unknown
@@ -205,6 +207,55 @@ harnesses:
           - {<<: *result, kind: process.output}
           - {<<: *result, kind: process.exited}
           - {<<: *structural, kind: usage.reported}
+          - {<<: *ignored, kind: session.header}
+          - {<<: *ignored, kind: agent.selected}
+          - {<<: *ignored, kind: effort.selected}
+          - {<<: *ignored, kind: autonomy.selected}
+          - {<<: *ignored, kind: permission.mode}
+          - {<<: *ignored, kind: fast.selected}
+          - {<<: *ignored, kind: context.controls}
+          - {<<: *ignored, kind: session.meta}
+          - {<<: *ignored, kind: prompt.effective}
+          - {<<: *ignored, kind: permission.asked}
+          - {<<: *ignored, kind: permission.resolved}
+          - {<<: *ignored, kind: permission.decided}
+          - {<<: *ignored, kind: admission.decided}
+          - {<<: *ignored, kind: question.asked}
+          - {<<: *ignored, kind: question.resolved}
+          - {<<: *text, kind: turn.steered}
+          - {<<: *ignored, kind: verification.started}
+          - {<<: *ignored, kind: verification.completed}
+          - {<<: *ignored, kind: harness.progress}
+          - {<<: *ignored, kind: phase.changed}
+          - {<<: *ignored, kind: plan.handoff}
+          - {<<: *ignored, kind: artifact.updated}
+          - {<<: *ignored, kind: ledger.updated}
+          - {<<: *ignored, kind: phase.grant_approved}
+          - {<<: *ignored, kind: files.invalidated}
+          - {<<: *ignored, kind: path.overlap}
+          - {<<: *ignored, kind: engine.error}
+          - {<<: *ignored, kind: child.started}
+          - {<<: *ignored, kind: child.completed}
+          - {<<: *ignored, kind: child.escalated}
+          - {<<: *ignored, kind: delegation.changed}
+          - {<<: *ignored, kind: wait.started}
+          - {<<: *ignored, kind: wait.resolved}
+          - {<<: *ignored, kind: agent.contract.timeout}
+          - {<<: *ignored, kind: team.roster}
+          - {<<: *ignored, kind: provider.retrying}
+          - {<<: *ignored, kind: tool.retrying}
+          - {<<: *ignored, kind: tool.loop_detected}
+          - {<<: *ignored, kind: scheduler.queued}
+          - {<<: *ignored, kind: scheduler.admitted}
+          - {<<: *ignored, kind: scheduler.canceled}
+          - {<<: *ignored, kind: compaction.started}
+          - {<<: *ignored, kind: compaction.completed}
+          - {<<: *ignored, kind: session.rewound}
+          - {<<: *ignored, kind: hook.matched}
+          - {<<: *ignored, kind: diagnostic.bundle}
+          - {<<: *ignored, kind: context.fit_warning}
+          - {<<: *ignored, kind: session.budget_warning}
+          - {<<: *text, kind: agent.message}
       - context: retained-format-1
         namespace: content_block
         sources:
@@ -215,7 +266,7 @@ harnesses:
           - {<<: *tool, kind: tool_use}
           - {<<: *result, kind: tool_result}
   pi:
-    adapter_version: 3
+    adapter_version: 4
     indexer_version: 18
     index_version: 1
     fallback: &fallback
@@ -260,10 +311,10 @@ harnesses:
           - {<<: *text, kind: image, payload: textual media marker}
           - &tool {kind: toolCall, status: represented, preview: no, payload: tool name and arguments}
   codex:
-    adapter_version: 2
-    indexer_version: 19
+    adapter_version: 4
+    indexer_version: 23
     index_version: 1
-    native_versions: {adapter_version: 3, indexer_version: 21, index_version: 2}
+    native_versions: {adapter_version: 5, indexer_version: 24, index_version: 2}
     fallback: &fallback
       status: retained-unknown
       preview: no
@@ -299,6 +350,7 @@ harnesses:
           - {<<: *control, kind: sub_agent_activity}
           - {<<: *control, kind: patch_apply_end}
           - {<<: *control, kind: thread_settings_applied}
+          - {<<: *ignored, kind: context_compacted}
           - {<<: *control, kind: web_search_end}
       - context: retained-format-1
         namespace: response_item
@@ -367,6 +419,7 @@ harnesses:
           - {<<: *control, kind: sub_agent_activity}
           - {<<: *control, kind: patch_apply_end}
           - {<<: *control, kind: thread_settings_applied}
+          - {<<: *structural, kind: context_compacted}
           - {<<: *control, kind: web_search_end}
       - context: native-generation
         namespace: response_item
@@ -501,10 +554,10 @@ harnesses:
           - {<<: *text, kind: network_proxy.rule_saved}
           - {<<: *text, kind: user_verification.notice}
   opencode:
-    adapter_version: 3
-    indexer_version: 18
+    adapter_version: 6
+    indexer_version: 21
     index_version: 1
-    native_versions: {adapter_version: 4, indexer_version: 19, index_version: 2}
+    native_versions: {adapter_version: 7, indexer_version: 22, index_version: 2}
     fallback: &fallback
       status: retained-unknown
       preview: no
@@ -531,6 +584,14 @@ harnesses:
           - {<<: *text, kind: subtask}
           - {<<: *text, kind: agent}
       - context: retained-format-1
+        namespace: session_part
+        sources:
+          - {file: opencode_sqlite_source.go, symbol: openCodeCurrentPartTypeKinds, lists_only: true}
+        kinds:
+          - {<<: *text, kind: text}
+          - {<<: *text, kind: reasoning}
+          - {<<: *tool, kind: tool}
+      - context: retained-format-1
         namespace: row
         sources:
           - {file: opencode_current_projection.go, symbol: normalizeOpenCodeCurrentRowAt, switch: row.Type.String(), complete: true}
@@ -545,6 +606,7 @@ harnesses:
           - {<<: *text, kind: compaction}
           - {<<: *text, kind: agent-switched}
           - {<<: *text, kind: model-switched}
+          - {<<: *text, kind: idle}
       - context: retained-format-1
         namespace: assistant_content
         sources:
@@ -569,6 +631,7 @@ harnesses:
           - {<<: *text, kind: compaction}
           - {<<: *text, kind: agent-switched}
           - {<<: *text, kind: model-switched}
+          - {<<: *text, kind: idle}
       - context: native-generation
         namespace: assistant_content
         sources:
@@ -600,3 +663,26 @@ harnesses:
         kinds:
           - {<<: *result, kind: text}
           - {kind: file, status: represented, preview: no, payload: structured tool output URI/MIME}
+  antigravity-cli:
+    adapter_version: 1
+    indexer_version: 1
+    index_version: 1
+    fallback: &fallback
+      status: retained-unknown
+      preview: no
+      payload: complete raw JSON and source coordinates in retainedUnknown
+      reason: Retain uninterpreted evidence and mark partial interpretation.
+      source: internal/ingest/retained_unknown.go NewRetainedUnknown
+    inventories:
+      - context: retained-format-1
+        namespace: record
+        sources:
+          - {file: antigravity_cli_vocabulary.go, symbol: antigravityCLIStrictRecordKinds}
+          - {file: antigravity_cli_indexer.go, symbol: antigravityCLIParseAssembly.applyRecord, switch: recordType}
+        kinds:
+          - &text {kind: USER_INPUT, status: represented, preview: yes, payload: session entries}
+          - {<<: *text, kind: PLANNER_RESPONSE}
+          - &result {kind: GENERIC, status: represented, preview: yes, payload: tool output}
+          - {<<: *text, kind: SYSTEM_MESSAGE}
+          - &ignored {kind: CHECKPOINT, status: ignored-control, preview: no, payload: none, reason: Entryless control; unexpected conversation content remains a validation error.}
+          - {<<: *text, kind: ERROR_MESSAGE}

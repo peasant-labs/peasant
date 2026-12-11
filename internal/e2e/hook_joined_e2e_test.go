@@ -128,7 +128,7 @@ func TestPostCommitHookPublishesConfiguredRepositoryToRealVillage(t *testing.T) 
 func assertLocalPublicationReceiptsMatchVillage(t *testing.T, sandbox disposableSandbox, origin, ownerID string, rows []villageTranscript) {
 	t.Helper()
 	dbPath := filepath.Join(sandbox.dataHome, string(defaults.AppName), "peasant.db")
-	local, err := store.Open(dbPath, store.WithSkipMigrations())
+	local, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatalf("open V43 receipt store %s: %v", dbPath, err)
 	}
@@ -334,6 +334,7 @@ sources:
   codex: {enabled: false}
   cursor: {enabled: false}
   strike: {enabled: false}
+  antigravity-cli: {enabled: false}
 output:
   basePath: %q
 push:

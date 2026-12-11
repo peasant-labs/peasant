@@ -668,7 +668,8 @@ func TestExecuteHarvestCommitsOutcomeBeforeFinalDelivery(t *testing.T) {
 			if !errors.Is(err, wantError) {
 				t.Fatalf("output error = %v, want %v", err, wantError)
 			}
-			if cmd.SilenceUsage != (c.WantError == "context" || c.WantError == "ui") {
+			// A JSON session failure silences usage so stdout stays one document.
+			if cmd.SilenceUsage != (c.WantError == "context" || c.WantError == "ui" || (c.WantError == "sessions" && c.JSON)) {
 				t.Fatalf("unexpected usage suppression for %v", err)
 			}
 			if len(c.Contains) == 0 && output.Len() != 0 {
@@ -688,8 +689,10 @@ func awaitHarvestEvent[T any](t *testing.T, ch <-chan T) T {
 	return testwait.Receive(t, ch, "harvest lifecycle reached the expected dependency boundary")
 }
 
+// TestHarvestCommandCanceledBeforeSetup asserts on the process-global logger, so
+// it cannot run concurrently with the tests in this package that install one;
+// that interleaving made it fail as "pre-canceled command changed logger".
 func TestHarvestCommandCanceledBeforeSetup(t *testing.T) {
-	t.Parallel()
 	for _, c := range loadIngestProgressFixtures(t).CommandStartup.Cases {
 		t.Run(c.Name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -1103,23 +1106,21 @@ func TestHarvestInterruptMounted(t *testing.T) {
 					}
 				})
 			}
-			// Only shell builtins: cancellation kills the actual CommandContext
-			// dependency, with no sleep process retaining its output pipes.
-			// Scope the block to this source's project: startup Git probes must
-			// finish before harvest registers its signal handler and renderer.
-			git := "#!/bin/sh\n[ \"$1\" = -C ] && [ \"$2\" = \"$PEASANT_INTERRUPT_PROJECT\" ] || exit 1\nprintf ready > \"$PEASANT_INTERRUPT_READY\"\nread value < \"$PEASANT_INTERRUPT_FIFO\"\n"
+			gitVariant := "blocking"
 			if c.DiffSession != "" {
-				git = "#!/bin/sh\nexit 1\n"
+				gitVariant = "failing"
 			}
-			if err := os.WriteFile(filepath.Join(dir, "git"), []byte(git), 0o700); err != nil {
-				t.Fatal(err)
+			const interruptGitFixtureDir = "testdata/interrupt-git"
+			gitDir, absErr := filepath.Abs(filepath.Join(filepath.FromSlash(interruptGitFixtureDir), gitVariant))
+			if absErr != nil {
+				t.Fatal(absErr)
 			}
 			args := []string{"harvest", "--source-harness=opencode", "--source-path=" + filepath.Dir(source.Path), "--output=" + filepath.Join(dir, "output"), "--data-dir=" + dir, "--config-dir=" + dir}
 			if c.JSON {
 				args = append(args, "--json")
 			}
 			child := exec.Command(os.Args[0], "-test.run=^TestHarvestInterruptProcess$")
-			child.Env = append(os.Environ(), "PEASANT_INTERRUPT_CHILD=1", "PEASANT_INTERRUPT_ARGS="+strings.Join(args, "\n"), "PEASANT_INTERRUPT_READY="+ready, "PEASANT_INTERRUPT_FIFO="+fifo, "PATH="+dir+":"+os.Getenv("PATH"), "HOME="+dir, defaults.EnvXDGConfigHome.String()+"="+dir, defaults.EnvXDGDataHome.String()+"="+dir, "TERM=xterm-256color")
+			child.Env = append(os.Environ(), "PEASANT_INTERRUPT_CHILD=1", "PEASANT_INTERRUPT_ARGS="+strings.Join(args, "\n"), "PEASANT_INTERRUPT_READY="+ready, "PEASANT_INTERRUPT_FIFO="+fifo, "PATH="+gitDir+":"+os.Getenv("PATH"), "HOME="+dir, defaults.EnvXDGConfigHome.String()+"="+dir, defaults.EnvXDGDataHome.String()+"="+dir, "TERM=xterm-256color")
 			child.SysProcAttr = interruptGroupAttr()
 			child.Env = append(child.Env, "PEASANT_INTERRUPT_PROJECT="+project, defaults.EnvXDGStateHome.String()+"="+dir, "XDG_CACHE_HOME="+dir)
 			stdout := newSignalWriter("")

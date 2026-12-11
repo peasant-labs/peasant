@@ -3,6 +3,7 @@ package ingest
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,12 +69,12 @@ type openCodeLegacyProjectionPart struct {
 	Data        json.RawMessage `json:"data"`
 }
 
-func (a *OpenCodeAdapter) discoverLegacySQLite(ctx context.Context, source OpenCodeSQLiteSource, candidate OpenCodeCandidate) ([]DiscoveredSession, error) {
+func (a *OpenCodeAdapter) discoverLegacySQLite(ctx context.Context, source OpenCodeSQLiteSource, candidate OpenCodeCandidate) ([]openCodeSessionSource, error) {
 	pageSize, err := NewOpenCodeLegacyPageSize(openCodeLegacyMaterializePage)
 	if err != nil {
 		return nil, err
 	}
-	var discovered []DiscoveredSession
+	var discovered []openCodeSessionSource
 	var cursor *OpenCodeLegacySessionCursor
 	for {
 		page, readErr := source.LegacySessionIDs(ctx, OpenCodeLegacySessionPageRequest{PageSize: pageSize, After: cursor})
@@ -85,15 +86,7 @@ func (a *OpenCodeAdapter) discoverLegacySQLite(ctx context.Context, source OpenC
 			if idErr != nil {
 				return nil, fmt.Errorf("discover legacy OpenCode SQLite candidate %q found session identifier %q that Peasant cannot store: %w; no partial discovery result is eligible; repair the upstream identifier or use a supported export", candidate.Path, legacyID.String(), idErr)
 			}
-			session := DiscoveredSession{
-				SessionID:        sessionID,
-				Harness:          HarnessOpenCode,
-				SourcePath:       ResolvedPath(candidate.Path),
-				SourceFormat:     SourceFormatJSON,
-				OriginalRoot:     ResolvedPath(filepath.Dir(candidate.Path)),
-				TranscriptOrigin: TranscriptOriginOpenCodeLegacySQLite,
-			}
-			discovered = append(discovered, session)
+			discovered = append(discovered, openCodeSQLiteSessionSource(candidate, sessionID, TranscriptOriginOpenCodeLegacySQLite))
 		}
 		if page.Next == nil {
 			break
@@ -200,6 +193,7 @@ func (a *OpenCodeAdapter) materializeTranscriptInput(ctx context.Context, sessio
 		}
 		var projection openCodeCurrentProjection
 		var unknown map[string]int
+		var partOmissions []openCodeCurrentPartOmission
 		eventSeqObserved := false
 		if err := a.withOpenCodeMaterializationSource(ctx, session.SourcePath.String(), captureCursor, func(source OpenCodeSQLiteSource) error {
 			var readErr error
@@ -207,7 +201,7 @@ func (a *OpenCodeAdapter) materializeTranscriptInput(ctx context.Context, sessio
 			if readErr != nil {
 				return readErr
 			}
-			projection, unknown, _, readErr = readOpenCodeCurrentProjectionCore(ctx, source, currentID, pageSize, 0, OpenCodePayloadSize{})
+			projection, unknown, partOmissions, _, readErr = readOpenCodeCurrentProjectionCoreWithOmissions(ctx, source, currentID, pageSize, 0, OpenCodePayloadSize{})
 			if readErr != nil {
 				return readErr
 			}
@@ -215,7 +209,7 @@ func (a *OpenCodeAdapter) materializeTranscriptInput(ctx context.Context, sessio
 		}); err != nil {
 			return MaterializedTranscript{}, nil, fmt.Errorf("materialize current OpenCode SQLite session %q failed while reading one captured source view: %w; no managed state was written; retry after the source is readable", session.SessionID, err)
 		}
-		metadata, data, err := a.finishCurrentManagedProjection(ctx, session, projection, unknown)
+		metadata, data, err := a.finishCurrentManagedProjection(ctx, session, projection, unknown, partOmissions)
 		if err != nil {
 			return MaterializedTranscript{}, nil, err
 		}
@@ -951,19 +945,19 @@ func (a *OpenCodeAdapter) metadataFromManagedProjection(ctx context.Context, ses
 		}
 	}
 	var gitBranch, gitRemote, gitWorktree, gitTracking *string
-	if workDir != "" {
-		value := session.Branch
-		if value == "" {
-			value, _ = a.git.Branch(ctx, workDir)
-		}
+	// Git is asked about the session's project directory and the remote follows
+	// the recorded branch, as the tree and the import filter ask before the
+	// session is stored.
+	if gitDir := ExtractionDirectory(session, workDir, osDirectoryExists); gitDir != "" {
+		value := ResolveGitBranch(ctx, a.git, gitDir, session.Branch)
 		if value != "" {
 			gitBranch = &value
 		}
-		remote, tracking := ResolveGitRemote(ctx, a.git, workDir, value, "")
+		remote, tracking := ResolveGitRemote(ctx, a.git, gitDir, session.Branch, "")
 		if value := remote; value != "" {
 			gitRemote = &value
 		}
-		if value, gitErr := a.git.Worktree(ctx, workDir); gitErr == nil && value != "" {
+		if value, gitErr := a.git.Worktree(ctx, gitDir); gitErr == nil && value != "" {
 			gitWorktree = &value
 		}
 		if value := tracking; value != "" {
@@ -1045,6 +1039,29 @@ func recognizeManagedOpenCodeProjection(data []byte, sessionID SessionID) (Trans
 		return candidate.origin, nil
 	}
 	return TranscriptOriginFile, nil
+}
+
+// openCodeProjectionRecognition records successful recognition of exact bytes
+// for one session. It owns no source buffers or decoded messages.
+type openCodeProjectionRecognition struct {
+	sessionID SessionID
+	digest    [sha256.Size]byte
+	origin    TranscriptOrigin
+}
+
+func captureOpenCodeProjectionRecognition(data []byte, sessionID SessionID) (*openCodeProjectionRecognition, error) {
+	origin, err := recognizeManagedOpenCodeProjection(data, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return &openCodeProjectionRecognition{sessionID: sessionID, digest: sha256.Sum256(data), origin: origin}, nil
+}
+
+func (r *openCodeProjectionRecognition) recognize(data []byte, sessionID SessionID) (TranscriptOrigin, error) {
+	if r != nil && r.sessionID == sessionID && r.digest == sha256.Sum256(data) {
+		return r.origin, nil
+	}
+	return recognizeManagedOpenCodeProjection(data, sessionID)
 }
 
 func managedOpenCodeFormatMarker(data []byte) string {

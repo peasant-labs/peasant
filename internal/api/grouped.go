@@ -68,6 +68,11 @@ type GroupedFilters struct {
 type GroupedCandidate struct {
 	// Summary is the ordinary session row projection for the transcript item.
 	Summary schema.SessionSummary
+	// Title is the stored display title of the session. A grouped or sync row
+	// carries it so the client renders titles without the retired full sessions
+	// channel; the search variant omits it because its match rows already carry
+	// the matched content.
+	Title string
 	// StartMs orders the item. It is the stored session start, never a page or
 	// query artifact.
 	StartMs int64
@@ -190,7 +195,7 @@ func groupedGroupID(parts ...string) string {
 // groupedScopeIssuer mints the opaque member scope a rendered helper group
 // carries. The production implementation is the bounded cache on the server.
 type groupedScopeIssuer interface {
-	issueMemberScope(groupID string, variant GroupedRouteVariant, filters GroupedFilters) (string, error)
+	issueMemberScope(groupID string, filters GroupedFilters) (string, error)
 }
 
 // groupedView is the deterministic partition of one candidate set.
@@ -364,13 +369,48 @@ func candidateIndex(candidates []GroupedCandidate) map[string]bool {
 	return index
 }
 
+// storedTitle reads the nullable stored session title into a wire row. An
+// absent stored title stays an empty string so the row's omitempty field is
+// absent and the client falls back to the preview or id.
+func storedTitle(title *string) string {
+	if title == nil {
+		return ""
+	}
+	return *title
+}
+
+// groupedRowTitle is the stored title one grouped row carries. The search
+// variant omits it because its match rows already carry the matched content;
+// every list and sync row sets it so a client can render titles from the
+// bounded page instead of the retired full sessions channel.
+func groupedRowTitle(candidate GroupedCandidate, variant GroupedRouteVariant) string {
+	if variant == GroupedRouteSearch {
+		return ""
+	}
+	return candidate.Title
+}
+
 // buildGroupedListPayload assembles the opt-in grouped list response. It orders
-// and counts exactly the route candidates, attaches each rendered group's opaque
-// member scope, and pages the TOP-LEVEL units only. Helper expansion pages
-// through the member operation.
-func buildGroupedListPayload(filters GroupedFilters, candidates []GroupedCandidate, page, limit int, issuer groupedScopeIssuer) (*schema.LocalSessionListPayload, error) {
+// and counts exactly the route candidates, pages the TOP-LEVEL units only, and
+// attaches an opaque member scope to each group the response carries: the
+// groups of the page's items and of its nextItems. A group on another page gets
+// no scope. The issuer hands back the live scope of a group it has already
+// scoped under the same filters and browsing revision, which a store write does
+// not change (the revision parameter is the store revision the page carries),
+// so a group that appears in one page's nextItems and the next page's items
+// costs one cache entry, and so does re-reading the whole list. A full read of
+// a list with N top-level helper groups therefore holds N entries, and keeps
+// every scope it returned live while the distinct groups rendered by every
+// reader of the server fit in the cache. The web keys a group's loaded member
+// state on the list read that rendered it, not on the scope, so a refresh that
+// hands back the same scope still drops stale member state. Helper expansion
+// pages through the member operation.
+func buildGroupedListPayload(filters GroupedFilters, candidates []GroupedCandidate, page int, perPage schema.PageSize, revision string, issuer groupedScopeIssuer) (*schema.LocalSessionListPayload, error) {
 	if !filters.Variant.IsValid() {
 		return nil, fmt.Errorf("api.buildGroupedListPayload: originating route %q is outside the closed set; no grouped list was assembled and the caller cannot replay a member scope; request view=grouped from a registered route", filters.Variant)
+	}
+	if !perPage.IsValid() {
+		return nil, fmt.Errorf("api.buildGroupedListPayload: perPage %d is outside the closed 25/50/100 set; no grouped list was assembled; validate the requested page size before building the payload", int(perPage))
 	}
 	view := buildGroupedView(candidates)
 	present := candidateIndex(candidates)
@@ -379,21 +419,20 @@ func buildGroupedListPayload(filters GroupedFilters, candidates []GroupedCandida
 		startMs int64
 		stable  string
 		item    schema.LocalSessionListItem
+		// groups are the item's helper groups. Their summaries, and so their
+		// member scopes, are built only if the item lands in the response.
+		groups []*helperGroup
 	}
 	items := make([]topLevelItem, 0, len(view.ordinary)+len(view.groups))
 	for _, candidate := range view.ordinary {
-		groups, err := view.helperGroupSummaries(view.groupsNestedUnder(candidate.StableID), filters, issuer)
-		if err != nil {
-			return nil, err
-		}
 		items = append(items, topLevelItem{
 			startMs: candidate.StartMs,
 			stable:  candidate.StableID,
 			item: schema.LocalSessionListItem{
-				Kind:         schema.SessionListItemTranscript,
-				Transcript:   &schema.LocalSessionRow{Session: candidate.Summary, Sync: candidate.Sync, Matches: candidate.Matches},
-				HelperGroups: groups,
+				Kind:       schema.SessionListItemTranscript,
+				Transcript: &schema.LocalSessionRow{Session: candidate.Summary, Sync: candidate.Sync, Matches: candidate.Matches, Title: groupedRowTitle(candidate, filters.Variant)},
 			},
+			groups: view.groupsNestedUnder(candidate.StableID),
 		})
 	}
 	for _, group := range view.groups {
@@ -410,10 +449,6 @@ func buildGroupedListPayload(filters GroupedFilters, candidates []GroupedCandida
 			// instead of claiming the owner is merely unavailable.
 			ownerStatus = schema.RelationshipNavigationConflicting
 		}
-		groups, err := view.helperGroupSummaries([]*helperGroup{group}, filters, issuer)
-		if err != nil {
-			return nil, err
-		}
 		items = append(items, topLevelItem{
 			startMs: group.latestStart(),
 			stable:  group.groupID,
@@ -423,42 +458,48 @@ func buildGroupedListPayload(filters GroupedFilters, candidates []GroupedCandida
 					GroupID:     group.groupID,
 					OwnerStatus: ownerStatus,
 				},
-				HelperGroups: groups,
 			},
+			groups: []*helperGroup{group},
 		})
 	}
 	sort.SliceStable(items, func(i, j int) bool {
 		return itemOrderLess(items[i].startMs, items[i].stable, items[j].startMs, items[j].stable)
 	})
 
-	totalItems := len(items)
-	if limit <= 0 {
-		limit = totalItems
-		if limit < 1 {
-			limit = 1
+	total := len(items)
+	page = clampPage(page, total, int(perPage))
+	start := (page - 1) * int(perPage)
+	end := start + int(perPage)
+	if end > total {
+		end = total
+	}
+	nextEnd := end + int(perPage)
+	if nextEnd > total {
+		nextEnd = total
+	}
+	for i := start; i < nextEnd; i++ {
+		groups, err := view.helperGroupSummaries(items[i].groups, filters, issuer)
+		if err != nil {
+			return nil, err
 		}
-	}
-	if page < 1 {
-		page = 1
-	}
-	start := (page - 1) * limit
-	if start > len(items) {
-		start = len(items)
-	}
-	end := start + limit
-	if end > len(items) {
-		end = len(items)
+		items[i].item.HelperGroups = groups
 	}
 	pageItems := make([]schema.LocalSessionListItem, 0, end-start)
 	for _, item := range items[start:end] {
 		pageItems = append(pageItems, item.item)
 	}
+	nextItems := make([]schema.LocalSessionListItem, 0, nextEnd-end)
+	for _, item := range items[end:nextEnd] {
+		nextItems = append(nextItems, item.item)
+	}
 
 	payload := &schema.LocalSessionListPayload{
 		Items:                pageItems,
+		NextItems:            nextItems,
 		Page:                 page,
-		Limit:                limit,
-		TotalItems:           totalItems,
+		PerPage:              perPage,
+		Total:                total,
+		Revision:             revision,
 		OrdinarySessionTotal: len(view.ordinary),
 		HelperThreadTotal:    len(view.helpers),
 	}
@@ -479,8 +520,8 @@ func (g *helperGroup) latestStart() int64 {
 	return latest
 }
 
-// helperGroupSummaries renders the collapsed group summaries for one owner with
-// a freshly issued member scope per group.
+// helperGroupSummaries renders the collapsed group summaries for one owner, each
+// with the live member scope for its group under these filters.
 func (v *groupedView) helperGroupSummaries(groups []*helperGroup, filters GroupedFilters, issuer groupedScopeIssuer) ([]schema.HelperGroupSummary, error) {
 	if len(groups) == 0 {
 		return nil, nil
@@ -490,7 +531,7 @@ func (v *groupedView) helperGroupSummaries(groups []*helperGroup, filters Groupe
 		if len(group.members) == 0 {
 			continue
 		}
-		scope, err := issuer.issueMemberScope(group.groupID, filters.Variant, filters)
+		scope, err := issuer.issueMemberScope(group.groupID, filters)
 		if err != nil {
 			return nil, err
 		}
@@ -511,9 +552,12 @@ func (v *groupedView) helperGroupSummaries(groups []*helperGroup, filters Groupe
 // predicate-applied candidates and pages them. It returns errGroupedGroupUnknown
 // when the group key no longer matches, so the handler refuses with an
 // actionable refresh instead of an empty lie.
-func buildGroupedMembersPayload(groupID string, filters GroupedFilters, candidates []GroupedCandidate, page, limit int, issuer groupedScopeIssuer) (*schema.LocalHelperMembersPayload, error) {
+func buildGroupedMembersPayload(groupID string, filters GroupedFilters, candidates []GroupedCandidate, page int, perPage schema.PageSize, revision string, issuer groupedScopeIssuer) (*schema.LocalHelperMembersPayload, error) {
 	if !filters.Variant.IsValid() {
 		return nil, fmt.Errorf("api.buildGroupedMembersPayload: originating route %q is outside the closed set; member paging cannot replay the predicate; refresh the grouped list", filters.Variant)
+	}
+	if !perPage.IsValid() {
+		return nil, fmt.Errorf("api.buildGroupedMembersPayload: perPage %d is outside the closed 25/50/100 set; no member page was assembled; validate the requested page size before building the payload", int(perPage))
 	}
 	view := buildGroupedView(candidates)
 	var group *helperGroup
@@ -527,23 +571,19 @@ func buildGroupedMembersPayload(groupID string, filters GroupedFilters, candidat
 		return nil, fmt.Errorf("api.buildGroupedMembersPayload: group %q has no members under the replayed %s predicate: %w", groupID, filters.Variant, errGroupedGroupUnknown)
 	}
 
-	if limit <= 0 {
-		limit = groupedMembersDefaultLimit
-	}
-	if limit > groupedMembersMaxLimit {
-		limit = groupedMembersMaxLimit
-	}
-	if page < 1 {
-		page = 1
-	}
 	total := len(group.members)
-	start := (page - 1) * limit
+	page = clampPage(page, total, int(perPage))
+	start := (page - 1) * int(perPage)
 	if start > total {
 		start = total
 	}
-	end := start + limit
+	end := start + int(perPage)
 	if end > total {
 		end = total
+	}
+	nextEnd := end + int(perPage)
+	if nextEnd > total {
+		nextEnd = total
 	}
 
 	members := make([]schema.LocalSessionListItem, 0, end-start)
@@ -554,16 +594,30 @@ func buildGroupedMembersPayload(groupID string, filters GroupedFilters, candidat
 		}
 		members = append(members, schema.LocalSessionListItem{
 			Kind:         schema.SessionListItemTranscript,
-			Transcript:   &schema.LocalSessionRow{Session: member.Summary, Sync: member.Sync, Matches: member.Matches},
+			Transcript:   &schema.LocalSessionRow{Session: member.Summary, Sync: member.Sync, Matches: member.Matches, Title: groupedRowTitle(member, filters.Variant)},
+			HelperGroups: groups,
+		})
+	}
+	nextItems := make([]schema.LocalSessionListItem, 0, nextEnd-end)
+	for _, member := range group.members[end:nextEnd] {
+		groups, err := view.helperGroupSummaries(view.groupsNestedUnder(member.StableID), filters, issuer)
+		if err != nil {
+			return nil, err
+		}
+		nextItems = append(nextItems, schema.LocalSessionListItem{
+			Kind:         schema.SessionListItemTranscript,
+			Transcript:   &schema.LocalSessionRow{Session: member.Summary, Sync: member.Sync, Matches: member.Matches, Title: groupedRowTitle(member, filters.Variant)},
 			HelperGroups: groups,
 		})
 	}
 
 	payload := &schema.LocalHelperMembersPayload{
-		Members: members,
-		Page:    page,
-		Limit:   limit,
-		Total:   total,
+		Members:   members,
+		NextItems: nextItems,
+		Page:      page,
+		PerPage:   perPage,
+		Total:     total,
+		Revision:  revision,
 	}
 	if err := payload.Validate(); err != nil {
 		return nil, fmt.Errorf("api.buildGroupedMembersPayload: validate members of group %q: %w; no member page was emitted", groupID, err)

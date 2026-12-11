@@ -70,6 +70,7 @@ func loadNativeCLIFixtures(t *testing.T) []nativeCLICase {
 // created by testfixture. Neither the OpenCode executable nor a user's source
 // database is involved. The child process receives only test-owned directories.
 func TestOpenCodeNativeCLI(t *testing.T) {
+	t.Parallel()
 	cases := loadNativeCLIFixtures(t)
 	bin := filepath.Join(t.TempDir(), "peasant")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
@@ -211,7 +212,7 @@ func (run nativeCLIRun) assertStored(t *testing.T, c nativeCLICase, project, use
 	// The production harvest activates the managed-generation representation for
 	// a native OpenCode session, so the reader registers that representation and
 	// still reads the canonical rows the detail and export exits serve.
-	db, err := store.Open(string(defaults.ResolveDBFilePathWith(run.dataDir)), store.WithSkipMigrations(), store.WithIndexFormats(store.V2IndexFormat()))
+	db, err := store.Open(string(defaults.ResolveDBFilePathWith(run.dataDir)), store.WithIndexFormats(store.V2IndexFormat()))
 	if err != nil {
 		t.Fatalf("open test-owned harvest store: %v", err)
 	}

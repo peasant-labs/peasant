@@ -35,7 +35,8 @@ type GenerationActivation struct {
 	// --force, Reindex) that deliberately replaces full read authority with a
 	// preview. It exempts the last-good preview-over-full refusal on the same
 	// principle as a format conversion; accidental previews stay refused.
-	ExplicitRebuild bool
+	ExplicitRebuild  bool
+	IncompleteSettle ingest.IncompleteSettlePolicy
 	// PriorEvidence is the opaque activation-owned document the commit
 	// persists beside the generation row. Nil leaves prior evidence absent;
 	// the committed generation rows still supply aliases.
@@ -56,6 +57,25 @@ type GenerationActivation struct {
 	// ArtifactIdentity is the pair identity this parse consumed, established
 	// when the captured state records none.
 	ArtifactIdentity *string
+	// incompleteIndexerVersion preserves the caller's producer revision for
+	// incomplete_new settle tracking while IndexerVersion is zeroed.
+	incompleteIndexerVersion int
+}
+
+// normalizeIncompleteActivation clears settled index stamps for an
+// incomplete_new generation and preserves the producer revision for
+// unchanged-source settle tracking only when IncompleteSettleAllowed is
+// explicitly set. Unset or unknown policies default to retry-required.
+func normalizeIncompleteActivation(activation *GenerationActivation) {
+	if activation.Generation.Generation.Completeness != indexformat.GenerationCompletenessIncompleteNew {
+		return
+	}
+	if activation.IncompleteSettle == ingest.IncompleteSettleAllowed {
+		activation.incompleteIndexerVersion = activation.IndexerVersion
+	}
+	activation.IndexerVersion = 0
+	activation.IndexedAtMs = 0
+	activation.IndexedInputHash = nil
 }
 
 // ActivateGeneration is the production V2 activation entry point (design
@@ -88,11 +108,7 @@ func (s *Store) ActivateGeneration(ctx context.Context, activation GenerationAct
 		return notCommitted(err)
 	}
 	sessionID := activation.Generation.Generation.Metadata.SessionID
-	if activation.Generation.Generation.Completeness == indexformat.GenerationCompletenessIncompleteNew {
-		activation.IndexerVersion = 0
-		activation.IndexedAtMs = 0
-		activation.IndexedInputHash = nil
-	}
+	normalizeIncompleteActivation(&activation)
 	prepared, err := prepareHarmonizedCandidate(sessionID, activation.Generation.Generation, activation.Blobs)
 	if err != nil {
 		return notCommitted(err)
@@ -127,7 +143,7 @@ func (s *Store) ActivateGeneration(ctx context.Context, activation GenerationAct
 		}
 		if active, err := s.readActiveView(ctx, sessionID); err != nil {
 			return notCommitted(err)
-		} else if active.found && refreshEqualsActive(prepared, active.view) {
+		} else if active.found && refreshEqualsActive(prepared, activation.PriorEvidence, active.view) {
 			stamps := activationStamps(activation, prepared)
 			if err := s.lockedSkip(ctx, prepared, active.generationID, stamps); err != nil {
 				if errors.Is(err, errSkipPointerMoved) {

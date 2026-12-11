@@ -280,7 +280,7 @@ func (w *selectedWorld) seed(t *testing.T, seed selectedSeed, order int64) {
 		testutil.SeedReadyPublication(t, db, entry.Metadata, nil)
 	case "no_model_reply", "model_gap":
 		// A verified capture whose source names no model: with only a user
-		// entry the session never reached a model; with an assistant reply
+		// entry the session has not reached a model; with an assistant reply
 		// the model is an ingest gap.
 		entry.Metadata.Model = ""
 		role := schema.RoleUser

@@ -1,0 +1,44 @@
+# A client that leaves GET /api/v1/sync/redactions, and how far the scan goes
+# after. The scan runs on the request's context in passes: the load, the
+# whole-entries redaction, the whole-document redaction, then detection. The
+# pass in progress when the client leaves runs to its end, no later pass
+# starts, and the scan is answered 499 scan_canceled for the request log.
+#
+# internal/api/sync_redactions_refusal_test.go drives each case through the
+# handler with a redactor and a detector that play the client leaving at the
+# start of the pass named by leaves: before is a client already gone when the
+# scan starts, and never is the control, whose client waits for the answer.
+# passes are the redaction passes that started, in order; detected says
+# whether detection started.
+requiredNames:
+  - gone-before-the-scan
+  - leaves-during-the-entries-pass
+  - leaves-during-the-document-pass
+  - leaves-during-detection
+  - stays
+cases:
+  - name: gone-before-the-scan
+    leaves: before
+    passes: []
+    detected: false
+    status: 499
+  - name: leaves-during-the-entries-pass
+    leaves: entries
+    passes: [entries]
+    detected: false
+    status: 499
+  - name: leaves-during-the-document-pass
+    leaves: document
+    passes: [entries, document]
+    detected: false
+    status: 499
+  - name: leaves-during-detection
+    leaves: detect
+    passes: [entries, document]
+    detected: true
+    status: 499
+  - name: stays
+    leaves: never
+    passes: [entries, document]
+    detected: true
+    status: 200

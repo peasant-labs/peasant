@@ -93,8 +93,13 @@ func openDB(cmd *cobra.Command) (*store.Store, func(), error) {
 	if err := os.MkdirAll(dataDir, defaults.PrivateDirPerm); err != nil {
 		return nil, func() {}, fmt.Errorf("create data directory: %w", err)
 	}
-	db, err := store.Open(dbPath,
-		append(contentIndexFormats(), store.WithMigrationConsent(store.PromptMigrationConsentOnTTY()))...)
+	if err := refuseUnwritableDataDir(cmd); err != nil {
+		return nil, func() {}, err
+	}
+	if err := ensureStoreCurrent(cmd, dbPath, storeEntryModeFor(cmd)); err != nil {
+		return nil, func() {}, err
+	}
+	db, err := store.Open(dbPath, contentIndexFormats()...)
 	if err != nil {
 		return nil, func() {}, fmt.Errorf("open analytics store: %w", err)
 	}

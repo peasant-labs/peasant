@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -128,7 +127,7 @@ func (p *Pipeline) backfillIncompleteContent(ctx context.Context, budgetBytes in
 		if err := ctx.Err(); err != nil {
 			return recovered, stoppedOnBudget, remaining, err
 		}
-		targets, err := store.ListContentCaptureIncompleteSessionsAfter(ctx, after, contentBackfillPageSize)
+		targets, err := store.ListContentCaptureIncompleteSessionsAfter(ctx, after, contentBackfillPageSize, p.runStoreScope())
 		if cancelErr := pipelineCancellation(ctx, err); cancelErr != nil {
 			return recovered, stoppedOnBudget, remaining, cancelErr
 		}
@@ -203,6 +202,14 @@ func (p *Pipeline) backfillIncompleteContent(ctx context.Context, budgetBytes in
 			if permanentRefusalIsSettled(state, p.versionTargets()[state.Harness]) {
 				continue
 			}
+			// Stored-content recovery only writes format-1 (strictIndexFormat)
+			// entries. A session whose stored representation is a newer format
+			// (such as a format-2 managed generation) is maintained by the
+			// managed-generation path and can never be replaced by format-1
+			// output; skip it quietly without logging a refused recovery.
+			if state.IndexVersion != nil && *state.IndexVersion > strictIndexFormat {
+				continue
+			}
 			recovery, err := p.backfillContentSession(ctx, store, id, state)
 			if err != nil {
 				if cancelErr := pipelineCancellation(ctx, err); cancelErr != nil {
@@ -217,7 +224,7 @@ func (p *Pipeline) backfillIncompleteContent(ctx context.Context, budgetBytes in
 					// The forced run replaces this projection through the ordinary
 					// captured-input parse in the same invocation; a content-only
 					// refusal is not something the user must act on here.
-					slog.Debug("content backfill deferred to forced index replacement", "session_id", id)
+					p.log().Debug("content backfill deferred to forced index replacement", "session_id", id)
 					continue
 				}
 				var incomplete *StoredContentIncompleteError
@@ -226,7 +233,7 @@ func (p *Pipeline) backfillIncompleteContent(ctx context.Context, budgetBytes in
 					// session's producer is stale, so the index stage of this same
 					// run replaces it. "The capture stays incomplete" would be false
 					// by the end of the run; if that stage fails, it reports why.
-					slog.Debug("content backfill deferred to stale producer index", "session_id", id)
+					p.log().Debug("content backfill deferred to stale producer index", "session_id", id)
 					continue
 				}
 				var torn *TornRetainedPairError
@@ -238,16 +245,13 @@ func (p *Pipeline) backfillIncompleteContent(ctx context.Context, budgetBytes in
 					continue
 				}
 				if cause, ok := sourceUnavailableCause(err); ok {
-					if !p.settleUnavailableSource(ctx, id, cause, nil) || p.laneCauseAlreadyReported(id, cause) {
-						// An earlier harvest already reported this cause, or the
-						// pair-repair lane already reported it in this harvest.
-						// Recovery already ran above, so repaired bytes are
-						// still seen. A different cause still reports.
+					if !p.settleUnavailableSource(ctx, id, SourceLaneStoredContent, cause, nil, StageContent) {
+						// Only the diagnostic settles. Recovery already ran,
+						// so repaired bytes are still seen.
 						continue
 					}
-					p.markLaneCauseReported(id, cause)
 				}
-				slog.Warn("content backfill failed; existing canonical state unchanged", "session_id", id, "error", err)
+				p.log().Warn("content backfill failed; existing canonical state unchanged", "session_id", id, "error", err)
 				// Preserving the prior content is only a promise the database can
 				// keep once an index has finished. Before that the reader gets
 				// nothing, so the text says so instead of offering a copy.
@@ -281,7 +285,7 @@ func (p *Pipeline) countIncompleteContentWork(ctx context.Context, store Content
 		if err := ctx.Err(); err != nil {
 			return count, err
 		}
-		targets, err := store.ListContentCaptureIncompleteSessionsAfter(ctx, after, contentBackfillPageSize)
+		targets, err := store.ListContentCaptureIncompleteSessionsAfter(ctx, after, contentBackfillPageSize, p.runStoreScope())
 		if cancelErr := pipelineCancellation(ctx, err); cancelErr != nil {
 			return count, cancelErr
 		}
@@ -368,6 +372,11 @@ func (p *Pipeline) backfillContentSession(ctx context.Context, store ContentBack
 			return contentRecovery{}, err
 		}
 		session = DiscoveredSession{SessionID: id, Harness: harness, SourcePath: resolved, SourceFormat: format}
+		if parent != "" {
+			if pid, pidErr := NewSessionID(parent); pidErr == nil && pid != id {
+				session.ParentUUID = &pid
+			}
+		}
 		authority = ContentSourceProviderSource
 	}
 	// A stored pair is the content source only while its bytes still hash to

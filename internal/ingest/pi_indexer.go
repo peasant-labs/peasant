@@ -562,3 +562,25 @@ func insertPiOmissionPlaceholders(rows []schema.SessionEntry, doc piDocument, se
 	}
 	return out, nil
 }
+
+var _ IndexerSessionNamer = (*PiIndexer)(nil)
+
+// ExtractIndexedSessionNames extracts Pi session_info.name custom names from
+// typed Pi entry extensions, preserving explicit "" clears.
+func (i *PiIndexer) ExtractIndexedSessionNames(entries []schema.SessionEntry) (SessionNameCandidates, error) {
+	var candidates SessionNameCandidates
+	for _, entry := range entries {
+		if entry.Harness != schema.HarnessPi {
+			continue
+		}
+		extra, _, err := DecodePiEntryExtra(entry)
+		if err != nil {
+			return SessionNameCandidates{}, fmt.Errorf("read the typed evidence of indexed row %d of session %s while looking for its harness-native name: %w; prior metrics were preserved; reindex the session, then recompute", entry.EntryIndex, entry.SessionID, err)
+		}
+		if extra.SessionName != nil {
+			v := *extra.SessionName
+			candidates.CustomName = &v
+		}
+	}
+	return candidates, nil
+}

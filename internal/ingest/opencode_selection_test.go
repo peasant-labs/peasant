@@ -399,7 +399,7 @@ func TestCanonicalOpenCodeSelectionMountedMatrix(t *testing.T) {
 		t.Fatal(err)
 	}
 	databasePathStored := storetest.CopyGoldenDB(t)
-	database, err := store.Open(databasePathStored, store.WithSkipMigrations())
+	database, err := store.Open(databasePathStored)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +415,7 @@ func TestCanonicalOpenCodeSelectionMountedMatrix(t *testing.T) {
 	if err := database.Close(); err != nil {
 		t.Fatal(err)
 	}
-	database, err = store.Open(databasePathStored, store.WithSkipMigrations())
+	database, err = store.Open(databasePathStored)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +436,7 @@ func TestCanonicalOpenCodeSelectionMountedMatrix(t *testing.T) {
 	// target came back; a truncated page would drop entries and read as a
 	// mismatch for the wrong reason.
 	incompleteLimit := len(fixture.Cases) + 1
-	incomplete, err := database.ListContentCaptureIncompleteSessionsAfter(t.Context(), "", incompleteLimit)
+	incomplete, err := database.ListContentCaptureIncompleteSessionsAfter(t.Context(), "", incompleteLimit, ingest.AllStoredSessions())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/transcript"
 	"github.com/peasant-labs/schema"
@@ -16,93 +18,36 @@ import (
 // already-stored session.
 type StoredTargetLookup func(ctx context.Context, ids []string) ([]StoredTarget, error)
 
-// knownRelationshipTarget reports whether a durable relationship target state
-// names a specific owner-local session that navigation may link to.
-func knownRelationshipTarget(state schema.RelationshipTargetState) bool {
-	return state == schema.RelationshipTargetKnown || state == schema.RelationshipTargetKnownRetained
-}
-
 // resolveRelationshipNavigation maps the durable session relationships carried
 // on a validated detail payload to the additive read-only navigation the local
-// host renders before the first main turn.
-//
-// Local resolution uses the stored exact target identifier, never a browsing
-// list: a parent that is stored stays linkable. A known target that is absent
-// from the store becomes
-// known_unavailable with NO identifier, so an unresolved link can never leak a
-// hidden title or route to the wrong session. An unknown or conflicting target
-// state stays explicit rather than guessed. An explicit-none relationship
-// carries no linkable target and contributes no navigation entry.
-//
-// Navigation pairs by relationship kind, so a context_from and a started_by
-// relationship that name different sessions produce two distinct entries.
+// host renders before the first main turn, delegating to the single shared
+// store.ResolveRelationshipNavigation implementation.
 func resolveRelationshipNavigation(ctx context.Context, relationships []schema.SessionRelationship, lookup StoredTargetLookup) ([]schema.SessionRelationshipNavigation, error) {
-	linkable := make([]schema.SessionRelationship, 0, len(relationships))
-	for _, relationship := range relationships {
-		if knownRelationshipTarget(relationship.TargetState) && relationship.TargetLocalID != nil {
-			linkable = append(linkable, relationship)
-		}
-	}
-	found := make(map[string]struct{}, len(linkable))
-	if len(linkable) > 0 {
-		ids := make([]string, 0, len(linkable))
-		for _, relationship := range linkable {
-			ids = append(ids, string(*relationship.TargetLocalID))
-		}
+	nav, err := store.ResolveRelationshipNavigation(relationships, func(ids []string) (map[string]bool, error) {
 		targets, err := lookup(ctx, ids)
 		if err != nil {
-			return nil, fmt.Errorf("api.resolveRelationshipNavigation: resolve stored navigation targets for %d relationship(s): %w; relationship links are unavailable and no navigation was emitted",
-				len(linkable), err)
+			return nil, err
 		}
+		found := make(map[string]bool, len(targets))
 		for _, target := range targets {
 			if target.Found {
-				found[target.ID] = struct{}{}
+				found[target.ID] = true
 			}
 		}
-	}
-
-	nav := make([]schema.SessionRelationshipNavigation, 0, len(relationships))
-	for _, relationship := range relationships {
-		entry := schema.SessionRelationshipNavigation{Kind: relationship.Kind}
-		switch {
-		case knownRelationshipTarget(relationship.TargetState):
-			if relationship.TargetLocalID != nil {
-				if _, ok := found[string(*relationship.TargetLocalID)]; ok {
-					localID := *relationship.TargetLocalID
-					entry.Status = schema.RelationshipNavigationResolved
-					entry.LocalID = &localID
-					break
-				}
-			}
-			entry.Status = schema.RelationshipNavigationKnownUnavailable
-		case relationship.TargetState == schema.RelationshipTargetConflictingCurrentNativeEvidence:
-			entry.Status = schema.RelationshipNavigationConflicting
-		case relationship.TargetState == schema.RelationshipTargetUnknown:
-			entry.Status = schema.RelationshipNavigationUnknown
-		case relationship.TargetState == schema.RelationshipTargetExplicitNone:
-			// explicit_none names no linkable target; nothing to navigate to.
-			continue
-		default:
-			return nil, fmt.Errorf("api.resolveRelationshipNavigation: relationship %s carries target state %q outside the closed set; no navigation was emitted; repair the stored generation before reading its links",
-				relationship.Kind, relationship.TargetState)
-		}
-		if err := entry.Validate(); err != nil {
-			return nil, fmt.Errorf("api.resolveRelationshipNavigation: emit navigation for %s relationship: %w; the link was withheld rather than routed to the wrong session",
-				relationship.Kind, err)
-		}
-		nav = append(nav, entry)
-	}
-	if len(nav) == 0 {
-		return nil, nil
+		return found, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("api.resolveRelationshipNavigation: %w", err)
 	}
 	return nav, nil
 }
 
 // DetailReadPayload returns the local read projection for one stored session:
-// the validated durable detail, authorized current-target navigation, and the
-// recorded Claude Code teammate identity. The durable content is untouched;
-// navigation and the teammate are read-only metadata the host uses to build
-// links and an identity line. Selection never widens or narrows it.
+// the validated durable detail, the stored title, the library-wide personal
+// medians at the current store revision, and the recorded Claude Code teammate
+// identity. The durable content is untouched; the title, medians, revision,
+// navigation, and teammate are read-only metadata the host renders beside it.
+// Selection never widens or narrows it.
 func (p *StoreDataProvider) DetailReadPayload(ctx context.Context, id string) (*schema.SessionDetailReadPayload, error) {
 	detail, err := p.DetailPayload(ctx, id)
 	if err != nil {
@@ -117,11 +62,39 @@ func (p *StoreDataProvider) DetailReadPayload(ctx context.Context, id string) (*
 	if err != nil {
 		return nil, err
 	}
+	// The read payload is the only place the transcript can get its stored title
+	// and the personal-medians baseline now that no transcript surface subscribes
+	// to the full quality topic. Read the revision once so the title, the medians
+	// and the revision all describe the same store state.
+	if row.Title != nil {
+		read.Title = *row.Title
+	}
+	revision, err := p.store.Revision(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store adapter: detail read revision for session %s: %w; the local read was withheld because its medians could not be tied to a store revision", id, err)
+	}
+	read.Revision = revision
+	medians, err := p.personalMediansAt(ctx, revision)
+	if err != nil {
+		return nil, fmt.Errorf("store adapter: detail read medians for session %s: %w; the local read was withheld because the transcript scorecard baseline could not be read", id, err)
+	}
+	read.Medians = readPayloadMedians(medians)
 	teammates, err := p.store.ClaudeTeammates(ctx, []string{id})
 	if err != nil {
 		return nil, fmt.Errorf("store adapter: detail read teammate evidence for session %s: %w", id, err)
 	}
 	read.Teammate = teammateFor(teammates, id)
+	// Attach every stored child (subagent) session reference on the lossless
+	// local read so GET /api/v1/sessions/{id} and Download JSON carry them even
+	// though the opening session_detail WebSocket frame omits childSessions.
+	// Publication builds from DetailPayload directly and is untouched.
+	childRefs, err := p.ChildSessionsForParent(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("store adapter: detail read child sessions for session %s: %w", id, err)
+	}
+	if len(childRefs) > 0 {
+		read.ChildSessions = childRefs
+	}
 	// Only the local addition is checked here. The composite payload validator
 	// belongs to the contract tests: re-walking every turn on a served read
 	// would pay for a check the durable detail already passed.
@@ -129,6 +102,17 @@ func (p *StoreDataProvider) DetailReadPayload(ctx context.Context, id string) (*
 		return nil, fmt.Errorf("store adapter: local detail read for session %s carries an invalid teammate identity: %w; the read was withheld rather than served with evidence the contract refuses", id, err)
 	}
 	return read, nil
+}
+
+// readPayloadMedians returns the personal-medians baseline the read payload
+// carries, or nil when the library holds no metric sample. An empty baseline is
+// absent rather than a fabricated zero, so the scorecard degrades instead of
+// comparing every session against a baseline nobody recorded.
+func readPayloadMedians(medians schema.PersonalMedians) *schema.PersonalMedians {
+	if medians.RetryShare == nil && medians.SpecQualityScore == nil && medians.WithinSessionReverts == nil {
+		return nil
+	}
+	return &medians
 }
 
 // withStoredTotals fills the token and duration totals a detail built from a
@@ -186,6 +170,106 @@ type storedTargetResolver interface {
 	ResolveStoredTargets(ctx context.Context, ids []string) ([]StoredTarget, error)
 }
 
+// detailHeaderProvider is implemented by providers that can serve the
+// metadata-only session detail header directly without hydrating content blobs.
+type detailHeaderProvider interface {
+	DetailHeaderPayload(ctx context.Context, id string) (*schema.SessionDetailHeaderPayload, []schema.NativeMetadataRecord, error)
+}
+
+// DetailHeaderPayload builds the metadata-only opening header for one stored
+// session using Store.ReadSessionDetailHeader (zero content blob reads) plus
+// the cached personal-medians baseline and attachment-free session-level native
+// metadata.
+func (p *StoreDataProvider) DetailHeaderPayload(ctx context.Context, id string) (*schema.SessionDetailHeaderPayload, []schema.NativeMetadataRecord, error) {
+	sid, err := ingest.NewSessionID(id)
+	if err != nil {
+		return nil, nil, fmt.Errorf("store adapter: session %s: %w", id, ErrSessionNotFound)
+	}
+	harmonized, err := p.store.HasActiveHarmonizedGeneration(ctx, sid)
+	if err != nil {
+		return nil, nil, fmt.Errorf("store adapter: check harmonized generation for session %s: %w", id, err)
+	}
+	if !harmonized {
+		detail, err := p.DetailReadPayload(ctx, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		count := len(detail.ChildSessions)
+		return metadataOnlyHeaderFromRead(detail, &count), detail.NativeMetadata, nil
+	}
+	header, err := p.store.ReadSessionDetailHeader(ctx, sid)
+	if err != nil {
+		if errors.Is(err, store.ErrSessionNotFound) {
+			return nil, nil, fmt.Errorf("store adapter: session %s: %w", id, ErrSessionNotFound)
+		}
+		return nil, nil, fmt.Errorf("store adapter: detail header for session %s: %w", id, err)
+	}
+	if header.Revision != "" {
+		medians, err := p.personalMediansAt(ctx, header.Revision)
+		if err != nil {
+			return nil, nil, fmt.Errorf("store adapter: detail header medians for session %s: %w", id, err)
+		}
+		header.Medians = readPayloadMedians(medians)
+	}
+	sessionNative, err := p.store.ReadSessionLevelNativeMetadata(ctx, sid)
+	if err != nil {
+		return nil, nil, fmt.Errorf("store adapter: detail header native metadata for session %s: %w", id, err)
+	}
+	if err := header.Teammate.Validate(); err != nil {
+		return nil, nil, fmt.Errorf("store adapter: local detail header for session %s carries an invalid teammate identity: %w", id, err)
+	}
+	return header, sessionNative, nil
+}
+
+// SessionDetailHeaderForProvider loads the metadata-only opening header for a
+// session_detail WebSocket frame. Store-backed providers serve it via
+// ReadSessionDetailHeader with zero content blob reads; non-store providers
+// (such as mock providers in tests) project from SessionDetailReadForProvider.
+func SessionDetailHeaderForProvider(ctx context.Context, provider DataProvider, id string) (*schema.SessionDetailHeaderPayload, []schema.NativeMetadataRecord, error) {
+	if headerProv, ok := provider.(detailHeaderProvider); ok {
+		return headerProv.DetailHeaderPayload(ctx, id)
+	}
+	detail, err := SessionDetailReadForProvider(ctx, provider, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	var childCount *int
+	if refs, childErr := provider.ChildSessionsForParent(ctx, id); childErr == nil {
+		count := len(refs)
+		childCount = &count
+	}
+	return metadataOnlyHeaderFromRead(detail, childCount), detail.NativeMetadata, nil
+}
+
+// metadataOnlyHeaderFromRead projects a full local read payload onto the
+// metadata-only opening header for a session_detail WebSocket frame: Title,
+// Medians, and Revision are carried; EarlierHistory, ChildSessions, and
+// RetainedUnknown are cleared (marking Diagnostics.Partial when RetainedUnknown
+// was omitted); and childCount (when non-nil) sets ChildSessionCount.
+func metadataOnlyHeaderFromRead(detail *schema.SessionDetailReadPayload, childCount *int) *schema.SessionDetailHeaderPayload {
+	header := SessionDetailHeaderPayloadFromRead(detail)
+	if header == nil {
+		return nil
+	}
+	header.Title = detail.Title
+	header.Medians = detail.Medians
+	header.Revision = detail.Revision
+	header.EarlierHistory = nil
+	header.ChildSessions = nil
+	header.RetainedUnknown = nil
+	if len(detail.RetainedUnknown) > 0 {
+		header.Diagnostics = &schema.InterpretationDiagnostics{Partial: true}
+	}
+	header.ChildSessionCount = childCount
+	return header
+}
+
+// Compile-time interface guards.
+var (
+	_ detailHeaderProvider = (*StoreDataProvider)(nil)
+	_ detailHeaderProvider = (*ProgressiveProvider)(nil)
+)
+
 // SessionDetailReadForProvider loads one flat local detail read payload. A
 // provider that can resolve navigation (the generation-backed store, and the
 // progressive provider that fronts it) serves the durable read projection; any
@@ -211,4 +295,72 @@ func SessionDetailReadForProvider(ctx context.Context, provider DataProvider, id
 		return &schema.SessionDetailReadPayload{SessionDetailPayload: *detail}, nil
 	}
 	return DecorateDetailReadPayload(ctx, detail, resolver.ResolveStoredTargets)
+}
+
+// SessionDetailHeaderPayloadFromRead projects a local read payload onto the
+// metadata-only frame body. Turn content, earlier-history turns, and native
+// metadata stay on the durable payload: the section's native metadata is
+// validated against the turns it annotates, so it does not belong on a
+// projection that carries no turns. What remains is the session's metadata,
+// the earlier-history section states, and the local navigation and teammate
+// evidence the push payload never carries.
+func SessionDetailHeaderPayloadFromRead(read *schema.SessionDetailReadPayload) *schema.SessionDetailHeaderPayload {
+	if read == nil {
+		return nil
+	}
+	detail := read.SessionDetailPayload
+	header := schema.SessionDetailHeaderPayload{
+		SessionDetailHeader: schema.SessionDetailHeader{
+			SchemaVersion:         detail.SchemaVersion,
+			ID:                    detail.ID,
+			Harness:               detail.Harness,
+			StartTime:             detail.StartTime,
+			EndTime:               detail.EndTime,
+			DurationMins:          detail.DurationMins,
+			TotalTokens:           detail.TotalTokens,
+			TokensIn:              detail.TokensIn,
+			TokensOut:             detail.TokensOut,
+			TurnCount:             detail.TurnCount,
+			ConversationTurnCount: detail.ConversationTurnCount,
+			InputSubmissionCount:  detail.InputSubmissionCount,
+			ToolCallCount:         detail.ToolCallCount,
+			Source:                detail.Source,
+			Status:                detail.Status,
+			Project:               detail.Project,
+			Model:                 detail.Model,
+			ThinkingLevel:         detail.ThinkingLevel,
+			ThinkingLevelRaw:      detail.ThinkingLevelRaw,
+			ThinkingLevelHistory:  detail.ThinkingLevelHistory,
+			WorkingDirectory:      detail.WorkingDirectory,
+			GitBranch:             detail.GitBranch,
+			GitRemote:             detail.GitRemote,
+			ChildSessions:         detail.ChildSessions,
+			ParentSessionID:       detail.ParentSessionID,
+			RootSessionID:         detail.RootSessionID,
+			Purpose:               detail.Purpose,
+			Relationships:         detail.Relationships,
+			EarlierHistory:        earlierHistoryStates(detail.EarlierHistory),
+			Outcome:               detail.Outcome,
+			SessionOrigin:         detail.SessionOrigin,
+			Scorecard:             detail.Scorecard,
+			RetainedUnknown:       detail.RetainedUnknown,
+			Diagnostics:           detail.Diagnostics,
+		},
+		RelationshipNavigation: read.RelationshipNavigation,
+		Teammate:               read.Teammate,
+	}
+	return &header
+}
+
+// earlierHistoryStates keeps only the section states, which is all the header
+// can vouch for without the turns they annotate.
+func earlierHistoryStates(sections []schema.EarlierHistorySection) []schema.EarlierHistoryState {
+	if sections == nil {
+		return nil
+	}
+	states := make([]schema.EarlierHistoryState, len(sections))
+	for i := range sections {
+		states[i] = sections[i].State
+	}
+	return states
 }

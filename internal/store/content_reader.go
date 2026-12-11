@@ -199,8 +199,47 @@ func effectiveCaptureOnConn(conn *sqlite.Conn, id ingest.SessionID) (ingest.Sess
 	return readCapture(conn, id)
 }
 
+// contentRecoveryIndexFormat is the one index format stored-content recovery
+// writes.
+const contentRecoveryIndexFormat = 1
+
+// buildListContentCaptureIncompleteSessionsQuery renders one content-recovery
+// page for the given cursor, limit and scope. Production and its query-plan
+// guard call the same builder.
+func buildListContentCaptureIncompleteSessionsQuery(after ingest.SessionID, limit int, scope ingest.StoreScope) (string, []any) {
+	// Ineligible rows are excluded by the QUERY, not after it: a row this build
+	// cannot harness-parse must not consume a LIMIT slot, or a page made only of
+	// such rows would come back empty and read as the end of the table, ending
+	// the recovery walk before the sessions behind it are ever visited. The
+	// eligible harnesses are the ones this build can harvest: content is
+	// recovered by parsing the session again with this build's code for its
+	// harness, so a stored row of a harness this build cannot harvest can
+	// never be recovered here. Recovery writes index format 1 only, and the
+	// store refuses that for a session already stored at a newer format, such
+	// as a managed generation of a session that is still running; those rows
+	// are excluded the same way.
+	harvestable := ingest.HarvestableHarnesses()
+	placeholders := make([]string, 0, len(harvestable))
+	args := make([]any, 0, len(harvestable)+3)
+	args = append(args, string(after))
+	for _, harness := range harvestable {
+		placeholders = append(placeholders, "?")
+		args = append(args, string(harness))
+	}
+	predicate, narrowedArgs := narrowedSessionPredicate("s", scope)
+	args = append(args, narrowedArgs...)
+	args = append(args, contentRecoveryIndexFormat, limit)
+	return `SELECT s.session_id,s.model_harness,s.start_ms FROM sessions s LEFT JOIN session_content_captures c ON c.session_id=s.session_id WHERE s.session_id>? AND s.model_harness IN (` + strings.Join(placeholders, ",") + `)` + predicate + ` AND (c.status IS NULL OR c.status!='complete') AND COALESCE(s.index_format_version,0)<=? ORDER BY s.session_id LIMIT ?`, args
+}
+
 // After is an exclusive keyset cursor. Failed targets cannot starve later ones.
-func (s *Store) ListContentCaptureIncompleteSessionsAfter(ctx context.Context, after ingest.SessionID, limit int) ([]ingest.ContentCaptureIncompleteSession, error) {
+func (s *Store) ListContentCaptureIncompleteSessionsAfter(ctx context.Context, after ingest.SessionID, limit int, scope ingest.StoreScope) ([]ingest.ContentCaptureIncompleteSession, error) {
+	if err := scope.Validate("ListContentCaptureIncompleteSessionsAfter"); err != nil {
+		return nil, err
+	}
+	if narrowedSessionsEmpty(scope) {
+		return nil, nil
+	}
 	if limit <= 0 {
 		limit = 100
 	}
@@ -209,33 +248,22 @@ func (s *Store) ListContentCaptureIncompleteSessionsAfter(ctx context.Context, a
 		return nil, err
 	}
 	defer s.pool.Put(conn)
-	// Ineligible rows are excluded by the QUERY, not after it: a row this build
-	// cannot harness-parse must not consume a LIMIT slot, or a page made only of
-	// such rows would come back empty and read as the end of the table, ending
-	// the recovery walk before the sessions behind it are ever visited.
-	placeholders := make([]string, 0, len(ingest.AllHarnesses))
-	args := make([]any, 0, len(ingest.AllHarnesses)+2)
-	args = append(args, string(after))
-	for _, known := range ingest.AllHarnesses {
-		placeholders = append(placeholders, "?")
-		args = append(args, string(known))
-	}
-	args = append(args, limit)
+	query, args := buildListContentCaptureIncompleteSessionsQuery(after, limit, scope)
 	var targets []ingest.ContentCaptureIncompleteSession
-	err = sqlitex.ExecuteTransient(conn, `SELECT s.session_id,s.model_harness,s.start_ms FROM sessions s LEFT JOIN session_content_captures c ON c.session_id=s.session_id WHERE s.session_id>? AND s.model_harness IN (`+strings.Join(placeholders, ",")+`) AND (c.status IS NULL OR c.status!='complete') ORDER BY s.session_id LIMIT ?`, &sqlitex.ExecOptions{Args: args, ResultFunc: func(st *sqlite.Stmt) error {
+	err = sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{Args: args, ResultFunc: func(st *sqlite.Stmt) error {
 		id, e := ingest.NewSessionID(st.ColumnText(0))
 		if e != nil {
 			return e
 		}
 		var harness schema.Harness
 		if e := harness.UnmarshalText([]byte(st.ColumnText(1))); e != nil || !harness.IsKnown() {
-			// The WHERE clause binds ingest.AllHarnesses, so every selected row
-			// is parseable. That list is a SUBSET of what this parser accepts,
-			// not the same set, and it must not be widened here: a harness this
-			// build recognises but does not bind is one it does not recover
-			// content for. Reaching this branch means a BOUND harness cannot be
-			// parsed at all, which no stored data can express and which
-			// silently skipping would hide.
+			// The WHERE clause binds ingest.HarvestableHarnesses(), so every
+			// selected row is parseable. That list is a SUBSET of what this
+			// parser accepts, not the same set, and it must not be widened
+			// here: a harness this build recognises but does not bind is one it
+			// does not recover content for. Reaching this branch means a BOUND
+			// harness cannot be parsed at all, which no stored data can express
+			// and which silently skipping would hide.
 			return fmt.Errorf("store content recovery targets: session %s passed the bound known-harness filter but its harness %q cannot be parsed; the bound harness list and the harness parser disagree inside this build, so no target list can be trusted; upgrade Peasant to a build whose harness list and parser agree", id, st.ColumnText(1))
 		}
 		targets = append(targets, ingest.ContentCaptureIncompleteSession{SessionID: id, Harness: harness, StartMs: st.ColumnInt64(2)})
@@ -339,7 +367,7 @@ func verifyCaptureProjection(ctx context.Context, conn *sqlite.Conn, id ingest.S
 		return shimErr
 	}
 	if shimmed {
-		_, err := verifyShimCaptureProjection(ctx, conn, id, c)
+		_, err := verifyShimCaptureProjection(ctx, conn, id, c, false)
 		return err
 	}
 	err := sqlitex.Execute(conn, sqlListEntries, &sqlitex.ExecOptions{Args: []any{string(id)}, ResultFunc: func(st *sqlite.Stmt) error {
@@ -416,8 +444,10 @@ func verifyStoredContent(ctx context.Context, conn *sqlite.Conn, id ingest.Sessi
 // without touching the retired mirror or chunks: every mapped body proves
 // its stored digest, and the full-capture hash recomputes over the decoded
 // active main entries — the write-time domain — against the capture row. It
-// returns the verified full entries for callers that keep reading.
-func verifyShimCaptureProjection(ctx context.Context, conn *sqlite.Conn, id ingest.SessionID, c ingest.SessionContentCapture) ([]schema.SessionEntry, error) {
+// returns the verified full entries for callers that keep reading. The entries
+// are the ref-less mirror projection unless generationRefs is set, in which case
+// each keeps its stored source ref and provenance.
+func verifyShimCaptureProjection(ctx context.Context, conn *sqlite.Conn, id ingest.SessionID, c ingest.SessionContentCapture, generationRefs bool) ([]schema.SessionEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -490,6 +520,10 @@ func verifyShimCaptureProjection(ctx context.Context, conn *sqlite.Conn, id inge
 		return nil, err
 	}
 	for i := range shaped {
+		if generationRefs {
+			shaped[i] = legacyShape(records[i], false)
+			continue
+		}
 		shaped[i] = mirrorShape(records[i], false)
 	}
 	return shaped, nil
@@ -550,7 +584,7 @@ func (s *Store) ReadSessionEntries(ctx context.Context, id ingest.SessionID, opt
 			return page, shimErr
 		}
 		if shimmed {
-			verified, verifyErr := verifyShimCaptureProjection(ctx, conn, id, c)
+			verified, verifyErr := verifyShimCaptureProjection(ctx, conn, id, c, opts.GenerationRefs)
 			if verifyErr != nil {
 				return page, verifyErr
 			}
@@ -653,6 +687,41 @@ func contentPageBudget(from int, override int64) int64 {
 	return defaults.TranscriptContinuationReadBytes
 }
 
+// LoadAvailableSessionEntries returns the entries an Available-mode read
+// serves, whole, from one snapshot. That mode is the one the transcript segment
+// read serves: verified full text when the capture is complete, and the bounded
+// stored projection otherwise. The segment directory must measure exactly this
+// content, because a directory built from the preview projection would declare a
+// byte length the segment read can never match.
+//
+// The entries keep their managed generation's source refs and provenance, as a
+// ReadSessionEntries page with GenerationRefs does. The directory's turn totals
+// must equal the session's stored turn counts, and those are folded from the
+// generation's entries; without the refs the fold drops a turn that has no text
+// of its own.
+func (s *Store) LoadAvailableSessionEntries(ctx context.Context, id ingest.SessionID) (_ []schema.SessionEntry, retErr error) {
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store available content read: take a connection: %w; no transcript directory was measured; restore database access and retry", err)
+	}
+	defer s.pool.Put(conn)
+	end := sqlitex.Transaction(conn)
+	defer func() {
+		end(&retErr)
+		if retErr != nil {
+			retErr = fmt.Errorf("store available content read for session %s: %w; no transcript directory was measured; re-index the session and retry", id, retErr)
+		}
+	}()
+	if err := s.ValidateIndexFormatsOnConn(conn, []schema.SessionID{id}); err != nil {
+		return nil, err
+	}
+	entries, _, err := loadAvailableSessionEntriesShapedOnConn(ctx, conn, id, true)
+	if err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
 // LoadFullSessionEntries releases its snapshot and pooled connection before
 // returning entries to rendering, redaction or network consumers.
 func (s *Store) LoadFullSessionEntries(ctx context.Context, id ingest.SessionID, softMaxBytes int64) (entries []schema.SessionEntry, capture ingest.SessionContentCapture, err error) {
@@ -680,6 +749,13 @@ func (s *Store) LoadFullSessionEntries(ctx context.Context, id ingest.SessionID,
 // loadFullSessionEntriesOnConn borrows an already-open read transaction. This
 // also lets publication load its metadata and content from the same snapshot.
 func loadFullSessionEntriesOnConn(ctx context.Context, conn *sqlite.Conn, id ingest.SessionID, softMaxBytes int64) (entries []schema.SessionEntry, capture ingest.SessionContentCapture, err error) {
+	return loadFullSessionEntriesShapedOnConn(ctx, conn, id, softMaxBytes, false)
+}
+
+// loadFullSessionEntriesShapedOnConn is loadFullSessionEntriesOnConn with the
+// choice of entry shape: generationRefs keeps each entry's source ref and
+// provenance when the session reads from a managed generation.
+func loadFullSessionEntriesShapedOnConn(ctx context.Context, conn *sqlite.Conn, id ingest.SessionID, softMaxBytes int64, generationRefs bool) (entries []schema.SessionEntry, capture ingest.SessionContentCapture, err error) {
 	fail := func(cause error) ([]schema.SessionEntry, ingest.SessionContentCapture, error) {
 		if ctx.Err() != nil {
 			cause = ctx.Err()
@@ -718,7 +794,7 @@ func loadFullSessionEntriesOnConn(ctx context.Context, conn *sqlite.Conn, id ing
 		return fail(shimErr)
 	}
 	if shimmed {
-		return loadShimFullSessionEntries(ctx, conn, id, capture, softMaxBytes, fail)
+		return loadShimFullSessionEntries(ctx, conn, id, capture, softMaxBytes, generationRefs, fail)
 	}
 	if err := verifyCaptureProjection(ctx, conn, id, capture, false); err != nil {
 		return fail(err)
@@ -761,7 +837,11 @@ func shimPreviewPage(conn *sqlite.Conn, id ingest.SessionID, opts ingest.Session
 	if err != nil {
 		return page, err
 	}
-	entries, err := shimListEntries(records, bounded)
+	shape := shimListEntries
+	if opts.GenerationRefs {
+		shape = shimListEntriesWithRefs
+	}
+	entries, err := shape(records, bounded)
 	if err != nil {
 		return page, err
 	}
@@ -778,8 +858,8 @@ func shimPreviewPage(conn *sqlite.Conn, id ingest.SessionID, opts ingest.Session
 // cursor contract as the mirror pager: entries slice by index cursor and
 // byte budget, and the cursor refuses to stall or run past the capture's
 // entry count.
-func loadShimFullSessionEntries(ctx context.Context, conn *sqlite.Conn, id ingest.SessionID, capture ingest.SessionContentCapture, softMaxBytes int64, fail func(cause error) ([]schema.SessionEntry, ingest.SessionContentCapture, error)) ([]schema.SessionEntry, ingest.SessionContentCapture, error) {
-	verified, err := verifyShimCaptureProjection(ctx, conn, id, capture)
+func loadShimFullSessionEntries(ctx context.Context, conn *sqlite.Conn, id ingest.SessionID, capture ingest.SessionContentCapture, softMaxBytes int64, generationRefs bool, fail func(cause error) ([]schema.SessionEntry, ingest.SessionContentCapture, error)) ([]schema.SessionEntry, ingest.SessionContentCapture, error) {
+	verified, err := verifyShimCaptureProjection(ctx, conn, id, capture, generationRefs)
 	if err != nil {
 		return fail(err)
 	}
@@ -839,6 +919,14 @@ func shimContentPage(verified []schema.SessionEntry, from, limit int, softMaxByt
 // evidence and never echo raw payload bytes, labels, or position strings into
 // diagnostics, counts, logs, or errors.
 func loadAvailableSessionEntriesOnConn(ctx context.Context, conn *sqlite.Conn, id ingest.SessionID) (entries []schema.SessionEntry, capture ingest.SessionContentCapture, err error) {
+	return loadAvailableSessionEntriesShapedOnConn(ctx, conn, id, false)
+}
+
+// loadAvailableSessionEntriesShapedOnConn is loadAvailableSessionEntriesOnConn
+// with the choice of entry shape: generationRefs keeps each entry's source ref
+// and provenance when the session reads from a managed generation, on the
+// complete path and on the bounded one.
+func loadAvailableSessionEntriesShapedOnConn(ctx context.Context, conn *sqlite.Conn, id ingest.SessionID, generationRefs bool) (entries []schema.SessionEntry, capture ingest.SessionContentCapture, err error) {
 	capture, found, err := readCapture(conn, id)
 	if err != nil {
 		return nil, capture, err
@@ -847,9 +935,13 @@ func loadAvailableSessionEntriesOnConn(ctx context.Context, conn *sqlite.Conn, i
 	// preview of an omitted-record session shows the placeholders in place
 	// rather than the bounded projection.
 	if found && PublishableWithOmissions(capture) {
-		return loadFullSessionEntriesOnConn(ctx, conn, id, 0)
+		return loadFullSessionEntriesShapedOnConn(ctx, conn, id, 0, generationRefs)
 	}
-	entries, err = listEntriesOnConn(conn, id)
+	if generationRefs {
+		entries, err = listEntriesWithGenerationRefsOnConn(conn, id)
+	} else {
+		entries, err = listEntriesOnConn(conn, id)
+	}
 	if err != nil {
 		return nil, capture, err
 	}
@@ -864,6 +956,33 @@ func loadAvailableSessionEntriesOnConn(ctx context.Context, conn *sqlite.Conn, i
 		return nil, capture, fmt.Errorf("store available content read: stored retained evidence is corrupt; no preview was served; re-index the source with a position-aware adapter")
 	}
 	return entries, capture, nil
+}
+
+// listEntriesWithGenerationRefsOnConn lists a session's stored projection as
+// listEntriesOnConn does. For a session that reads from a managed generation it
+// keeps each entry's source ref and provenance; any other session has none and
+// is listed unchanged.
+func listEntriesWithGenerationRefsOnConn(conn *sqlite.Conn, id ingest.SessionID) ([]schema.SessionEntry, error) {
+	shimmed, err := shimmedOnConn(conn, string(id))
+	if err != nil {
+		return nil, err
+	}
+	if !shimmed {
+		return listEntriesOnConn(conn, id)
+	}
+	records, err := shimBodyRecordsOnConn(conn, string(id), nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	bounded, err := shimBoundedOnConn(conn, string(id))
+	if err != nil {
+		return nil, err
+	}
+	entries, err := shimListEntriesWithRefs(records, bounded)
+	if err != nil {
+		return nil, fmt.Errorf("store: list shim entries with their source refs for %s: %w", id, err)
+	}
+	return entries, nil
 }
 
 // loadLatestAttemptAvailableEntriesOnConn serves the latest attempt to an

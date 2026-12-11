@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -516,5 +517,133 @@ func repoRoot(t *testing.T) string {
 			t.Fatalf("no go.mod found above %s", dir)
 		}
 		dir = parent
+	}
+}
+
+// TestCLI_ListingFailureFailsClosed verifies that when a registered package
+// fails `go test -list` in a temporary module, `testgate plan` and `testgate run`
+// fail closed with a clear listing-failure report naming the package, command,
+// exit status, and compiler stderr, rather than reporting missing registered tests.
+func TestCLI_ListingFailureFailsClosed(t *testing.T) {
+	root := repoRoot(t)
+	bin := filepath.Join(t.TempDir(), "testgate")
+	build := exec.Command("go", "build", "-o", bin, "./cmd/testgate")
+	build.Dir = root
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build the gate binary: %v\n%s", err, out)
+	}
+
+	mod := t.TempDir()
+	writeTempFile(t, mod, "go.mod", "module example.com/e2elist\n\ngo 1.26\n")
+	writeTempFile(t, mod, "good/good_test.go", "package good\n\nimport \"testing\"\n\nfunc TestGood(t *testing.T) {}\n")
+	writeTempFile(t, mod, "bad/bad.go", "package bad\n\nfunc Broken() int { return brokenInTestgateModule }\n")
+	writeTempFile(t, mod, "bad/bad_test.go", "package bad\n\nimport \"testing\"\n\nfunc TestBadOne(t *testing.T) {}\nfunc TestBadTwo(t *testing.T) {}\n")
+	writeTempFile(t, mod, "no-race-partition.yaml", `version: 1
+partition:
+  - package: good
+    test: TestGood
+    class: single-threaded-bytes
+    evidence: "#TestGood"
+    justification: "fixture partition member"
+    cost: { wall_ms: 1, cpu_ms: 1 }
+  - package: bad
+    test: TestBadOne
+    class: single-threaded-bytes
+    evidence: "#TestBadOne"
+    justification: "fixture partition member"
+    cost: { wall_ms: 1, cpu_ms: 1 }
+  - package: bad
+    test: TestBadTwo
+    class: single-threaded-bytes
+    evidence: "#TestBadTwo"
+    justification: "fixture partition member"
+    cost: { wall_ms: 1, cpu_ms: 1 }
+protected: []
+`)
+
+	t.Run("plan", func(t *testing.T) {
+		cmd := exec.Command(bin, "plan")
+		cmd.Dir = mod
+		out, err := cmd.CombinedOutput()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+			t.Fatalf("plan exit = %v, want exit 2\n%s", err, out)
+		}
+		text := string(out)
+		for _, want := range []string{"LISTING FAILURES", "bad", "go test -list", "exit status 1", "brokenInTestgateModule"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("plan output missing %q:\n%s", want, text)
+			}
+		}
+		if strings.Contains(text, "MISSING registered tests") {
+			t.Fatalf("plan misreported listing failure as missing registered tests:\n%s", text)
+		}
+	})
+
+	t.Run("run", func(t *testing.T) {
+		outDir := filepath.Join(t.TempDir(), "out")
+		cmd := exec.Command(bin, "run", "-race=false", "-out", outDir)
+		cmd.Dir = mod
+		out, err := cmd.CombinedOutput()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+			t.Fatalf("run exit = %v, want exit 1\n%s", err, out)
+		}
+		text := string(out)
+		for _, want := range []string{"[FAIL] listing-failure:", "bad", "go test -list", "exit status 1", "brokenInTestgateModule", "testgate: FAIL"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("run output missing %q:\n%s", want, text)
+			}
+		}
+		if strings.Contains(text, "registered-liveness") {
+			t.Fatalf("run misreported listing failure as registered-liveness:\n%s", text)
+		}
+
+		data, err := os.ReadFile(filepath.Join(outDir, "report.json"))
+		if err != nil {
+			t.Fatalf("read report.json: %v", err)
+		}
+		var rep testgate.Report
+		if err := json.Unmarshal(data, &rep); err != nil {
+			t.Fatalf("decode report.json: %v", err)
+		}
+		if len(rep.Findings) != 1 {
+			t.Fatalf("report findings = %+v, want 1 listing-failure finding", rep.Findings)
+		}
+		if rep.Findings[0].Rule != testgate.RuleListingFailure.String() || rep.Findings[0].Severity != testgate.SeverityFail.String() {
+			t.Fatalf("report finding[0] = %+v, want listing-failure FAIL", rep.Findings[0])
+		}
+	})
+
+	t.Run("broken-go-mod-run", func(t *testing.T) {
+		fatalMod := t.TempDir()
+		writeTempFile(t, fatalMod, "go.mod", "module example.com/fatalmod\nbogus directive\n")
+		writeTempFile(t, fatalMod, "pkg/pkg_test.go", "package pkg\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) {}\n")
+		writeTempFile(t, fatalMod, "no-race-partition.yaml", "version: 1\npartition: []\nprotected: []\n")
+
+		cmd := exec.Command(bin, "run", "-race=false", "-out", filepath.Join(t.TempDir(), "out"))
+		cmd.Dir = fatalMod
+		out, err := cmd.CombinedOutput()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+			t.Fatalf("broken go.mod run exit = %v, want exit 2\n%s", err, out)
+		}
+		text := string(out)
+		for _, want := range []string{"plan failed", "go test -list", "exit status 1", "go.mod"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("broken go.mod run output missing %q:\n%s", want, text)
+			}
+		}
+	})
+}
+
+func writeTempFile(t *testing.T, root, rel, content string) {
+	t.Helper()
+	path := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

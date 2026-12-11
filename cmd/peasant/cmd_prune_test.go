@@ -134,19 +134,19 @@ func TestPruneCmd_InvalidHarness_Error(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for invalid harness")
 	}
-	wantSubstr := "must be one of " + joinHarnesses(defaults.AllHarnesses)
+	wantSubstr := "must be one of " + joinHarnesses(defaults.Harnesses())
 	if !strings.Contains(err.Error(), wantSubstr) {
 		t.Errorf("invalid --harness error should contain %q; got: %v", wantSubstr, err)
 	}
 }
 
-func TestPruneCmd_InvalidDate_Error(t *testing.T) {
+func TestPruneCmd_InvalidTime_Error(t *testing.T) {
 	t.Parallel()
 	_, _, err := executePruneCmd(t, t.TempDir(), []string{"--before", "not-a-date"})
 	if err == nil {
 		t.Fatal("expected error for invalid date")
 	}
-	if !strings.Contains(err.Error(), "invalid --before date") {
+	if !strings.Contains(err.Error(), "invalid --before time") {
 		t.Errorf("unexpected error: %v", err)
 	}
 }
@@ -831,6 +831,9 @@ sources:
     enabled: true
     paths: ["~/.claude/projects"]
   opencode:
+    enabled: false
+    paths: []
+  antigravity-cli:
     enabled: false
     paths: []
 output:

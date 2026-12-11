@@ -722,18 +722,8 @@ func runGCFlagCompleteAfterV62(t *testing.T, c contentGCCase) {
 	}
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "gc-flag.db")
-	conn, err := sqlite.OpenConn(dbPath, sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, dbPath, 61, false, true)
 	defer conn.Close()
-	predecessor := sqlitemigration.Schema{
-		Migrations:       dbSchema.Migrations[:61],
-		MigrationOptions: dbSchema.MigrationOptions[:61],
-	}
-	if err := sqlitemigration.Migrate(ctx, conn, predecessor); err != nil {
-		t.Fatalf("migrate to V61: %v", err)
-	}
 	execGCV61SQL(t, conn, `PRAGMA foreign_keys=OFF`)
 	execGCV61SQL(t, conn, `
 INSERT INTO host_slugs(opaque_id, host_slug) VALUES('gc-flag-host','gc-flag-host');

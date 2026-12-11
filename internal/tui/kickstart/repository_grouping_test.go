@@ -2,7 +2,6 @@ package kickstart_test
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"os"
 	"os/exec"
@@ -24,8 +23,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-//go:embed testdata/repository_grouping.yaml
-var repositoryGroupingData []byte
+func repositoryGroupingData(t *testing.T) []byte {
+	t.Helper()
+	return readMovedDiscoveryFixture(t, "repository_grouping.yaml")
+}
 
 type repositoryGroupingAction string
 
@@ -95,7 +96,7 @@ type repositoryFacetExpectation struct {
 func loadRepositoryGroupingDocument(t *testing.T) repositoryGroupingDocument {
 	t.Helper()
 	var document repositoryGroupingDocument
-	if err := decodeStrictFixture(repositoryGroupingData, &document); err != nil {
+	if err := decodeStrictFixture(repositoryGroupingData(t), &document); err != nil {
 		t.Fatalf("decode repository grouping fixture: %v", err)
 	}
 	if document.ExpectedCaseCount != len(document.Cases) || document.ExpectedCaseCount != len(document.ExpectedNames) || len(document.Cases) == 0 {
@@ -587,7 +588,8 @@ func TestProductionRepositoryResolverGroupsLinkedWorktreeSubmodulesByTopology(t 
 		t.Fatalf("real submodule topology roots=%d, want 4", len(roots))
 	}
 	grouped := repositoryRootByCohortKey(t, roots, linkedAIdentity.CohortKey.String())
-	if len(grouped.Children) != 1 || grouped.Children[0].Meta[settings.MetaBranch] != "main" || len(grouped.Children[0].Children) != 2 {
+	const primaryFixtureBranch = "main"
+	if len(grouped.Children) != 1 || grouped.Children[0].Meta[settings.MetaBranch] != primaryFixtureBranch || len(grouped.Children[0].Children) != 2 {
 		t.Fatalf("same-path linked submodules did not share one main branch: %#v", grouped.Children)
 	}
 	context, ok := source.ListingPreviewContext(grouped.ID)
@@ -646,7 +648,6 @@ func runRepositoryGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v in %q: %v\n%s", args, dir, err, output)
 	}

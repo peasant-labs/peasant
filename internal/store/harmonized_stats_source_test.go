@@ -57,8 +57,8 @@ VALUES(?, 'opencode', 'list-model', 'list-host', 'list-project', 1, 2, 3, '/synt
 VALUES(?, ?, ?, ?, ?, 0.5)`, nativeID, c.LegacyTurns, c.LegacyTools, c.PeakInput, c.LegacyOutput)
 	exec(`INSERT INTO session_metrics(session_id, turn_count, tool_calls, input_tokens, output_tokens, duration_minutes)
 VALUES(?, ?, ?, ?, ?, 0.5)`, legacyID, c.LegacyTurns, c.LegacyTools, c.PeakInput, c.LegacyOutput)
-	exec(`INSERT INTO session_captured_stats(session_id, turn_count, tool_call_count, tokens_out, duration_ms, tokens_in, source, updated_at_ms)
-VALUES(?, ?, ?, ?, ?, 111, 'harness', 100)`, nativeID, c.NativeTurns, c.NativeTools, c.NativeOutput, c.DurationMs)
+	exec(`INSERT INTO session_captured_stats(session_id, turn_count, tool_call_count, tokens_out, duration_ms, tokens_in, conversation_turn_count, source, updated_at_ms)
+VALUES(?, ?, ?, ?, ?, 111, ?, 'harness', 100)`, nativeID, c.NativeTurns, c.NativeTools, c.NativeOutput, c.DurationMs, c.NativeConversationTurns)
 }
 
 // runListDetailStatsSource pins list-detail-stats-source: list and detail
@@ -71,6 +71,18 @@ func runListDetailStatsSource(t *testing.T, c capturedStatsCase) {
 	seedStatsListSuite(t, s, c)
 	nativeID := "0a999aaa-36bc-424c-a789-8be54d9702e1"
 	legacyID := "0a999aaa-36bc-424c-a789-8be54d9702e2"
+	// The upgrade recount gives a legacy session the same two turn count
+	// columns; only the other moved measurements stay on the legacy row.
+	conn, err := s.PoolForTest().Take(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlitex.ExecuteTransient(conn, `INSERT INTO session_captured_stats(session_id, turn_count, conversation_turn_count, source, updated_at_ms) VALUES(?, ?, ?, 'harness', 100)`,
+		&sqlitex.ExecOptions{Args: []any{legacyID, c.LegacyTurns, c.LegacyConversationTurns}}); err != nil {
+		s.PoolForTest().Put(conn)
+		t.Fatal(err)
+	}
+	s.PoolForTest().Put(conn)
 	rows, err := s.ListSessionsFiltered(ctx, store.SessionListFilter{})
 	if err != nil {
 		t.Fatalf("list: %v", err)
@@ -86,6 +98,9 @@ func runListDetailStatsSource(t *testing.T, c capturedStatsCase) {
 	if native.TurnCount != c.NativeTurns || native.ToolCalls != c.NativeTools || native.OutputTokens != c.NativeOutput {
 		t.Fatalf("native list = (%d, %d, %d), want captured (10, 20, 300)",
 			native.TurnCount, native.ToolCalls, native.OutputTokens)
+	}
+	if native.ConversationTurnCount != c.NativeConversationTurns {
+		t.Fatalf("native list conversation turns = %d, want the stored %d", native.ConversationTurnCount, c.NativeConversationTurns)
 	}
 	if native.InputTokens != c.PeakInput {
 		t.Fatalf("native input tokens = %d, want peak 700", native.InputTokens)
@@ -103,12 +118,18 @@ func runListDetailStatsSource(t *testing.T, c capturedStatsCase) {
 	if legacy.TurnCount != c.LegacyTurns || legacy.ToolCalls != c.LegacyTools || legacy.OutputTokens != c.LegacyOutput || legacy.TokensTotal != c.PeakInput+c.LegacyOutput {
 		t.Fatalf("legacy list = %+v, want legacy values", legacy)
 	}
+	if legacy.ConversationTurnCount != c.LegacyConversationTurns {
+		t.Fatalf("legacy list conversation turns = %d, want the stored %d", legacy.ConversationTurnCount, c.LegacyConversationTurns)
+	}
 	detail, err := s.SessionByID(ctx, nativeID)
 	if err != nil {
 		t.Fatalf("detail: %v", err)
 	}
 	if detail.TurnCount != c.NativeTurns || detail.ToolCalls != c.NativeTools || detail.OutputTokens != c.NativeOutput {
 		t.Fatalf("native detail = %+v, want captured values", detail)
+	}
+	if detail.ConversationTurnCount != c.NativeConversationTurns {
+		t.Fatalf("native detail conversation turns = %d, want the stored %d", detail.ConversationTurnCount, c.NativeConversationTurns)
 	}
 }
 
@@ -147,8 +168,13 @@ func TestComputeDerivedScopeNativeVsLegacy(t *testing.T) {
 	if stats.Source != store.StatsSourceDerived {
 		t.Fatalf("captured source = %s, want derived", stats.Source)
 	}
-	if stats.TurnCount == nil || *stats.TurnCount != 12 {
-		t.Fatalf("captured turn = %v, want 12", stats.TurnCount)
+	// The derived save no longer owns a turn count: the harness measurement and
+	// the producer's conversation count both survive untouched.
+	if stats.TurnCount == nil || *stats.TurnCount != 10 {
+		t.Fatalf("captured harness turn = %v, want 10", stats.TurnCount)
+	}
+	if stats.ConversationTurnCount == nil || *stats.ConversationTurnCount != 7 {
+		t.Fatalf("captured conversation turn = %v, want 7", stats.ConversationTurnCount)
 	}
 	if stats.DurationMs == nil || *stats.DurationMs != 120000 {
 		t.Fatalf("captured duration = %v, want 120000ms", stats.DurationMs)
@@ -157,8 +183,8 @@ func TestComputeDerivedScopeNativeVsLegacy(t *testing.T) {
 	if err != nil || got == nil {
 		t.Fatalf("get metrics: %v %v", got, err)
 	}
-	if got.TurnCount == nil || *got.TurnCount != 12 {
-		t.Fatalf("metrics turn = %v, want derived 12", got.TurnCount)
+	if got.TurnCount == nil || *got.TurnCount != 10 {
+		t.Fatalf("metrics turn = %v, want the stored conversation count 10", got.TurnCount)
 	}
 	if got.InputTokens == nil || *got.InputTokens != 700 {
 		t.Fatalf("metrics peak input = %v, want analysis 700", got.InputTokens)
@@ -172,8 +198,10 @@ func TestComputeDerivedScopeNativeVsLegacy(t *testing.T) {
 		t.Fatal("legacy save created a captured row, want none")
 	}
 	legacyGot, err := s.GetMetrics(ctx, legacyID)
-	if err != nil || legacyGot == nil || legacyGot.TurnCount == nil || *legacyGot.TurnCount != 12 {
-		t.Fatalf("legacy metrics = %+v, %v; want turn 12", legacyGot, err)
+	// A legacy save writes no turn count at all; the count surface reads the
+	// captured conversation column, which this session does not have.
+	if err != nil || legacyGot == nil || legacyGot.TurnCount == nil || *legacyGot.TurnCount != 0 {
+		t.Fatalf("legacy metrics = %+v, %v; want no stored turn count", legacyGot, err)
 	}
 }
 
@@ -226,9 +254,13 @@ func TestStoredMetadataSeedSource(t *testing.T) {
 	seedStatsListSuite(t, s)
 	nativeID := ingest.SessionID("0a999aaa-36bc-424c-a789-8be54d9702e1")
 	legacyID := ingest.SessionID("0a999aaa-36bc-424c-a789-8be54d9702e2")
+	// The seed document's raw count (999) deliberately differs from both stored
+	// counts (13 folded turns, 7 conversation turns), so the read cannot pass
+	// by echoing the seed document: each served number comes from its own
+	// column.
 	if _, err := s.UpsertCapturedStats(ctx, store.CapturedStats{
-		SessionID: schema.SessionID(nativeID), TurnCount: statsInt(10),
-		SeedJSON: statsString(`{"turnCount":10,"toolCallCount":20}`),
+		SessionID: schema.SessionID(nativeID), TurnCount: statsInt(13),
+		SeedJSON: statsString(`{"turnCount":999,"toolCallCount":20}`),
 		Source:   store.StatsSourceHarness, UpdatedAtMs: 200,
 	}); err != nil {
 		t.Fatalf("upsert: %v", err)
@@ -243,8 +275,11 @@ func TestStoredMetadataSeedSource(t *testing.T) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatalf("decode stored metadata: %v", err)
 	}
-	if doc.Stats == nil || doc.Stats.TurnCount != 10 || doc.Stats.ToolCallCount != 20 {
-		t.Fatalf("native embedded stats = %+v, want {10 20}", doc.Stats)
+	if doc.Stats == nil || doc.Stats.TurnCount != 13 || doc.Stats.ToolCallCount != 20 {
+		t.Fatalf("native embedded stats = %+v, want the folded turn count 13 and the seed's 20 tool calls", doc.Stats)
+	}
+	if doc.Stats.ConversationTurnCount == nil || *doc.Stats.ConversationTurnCount != 7 {
+		t.Fatalf("native embedded conversation turn count = %v, want the stored 7", doc.Stats.ConversationTurnCount)
 	}
 	legacyData, err := s.ReadStoredMetadata(ctx, legacyID)
 	if err != nil {

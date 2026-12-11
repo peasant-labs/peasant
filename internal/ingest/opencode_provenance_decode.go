@@ -117,10 +117,27 @@ func decodeOpenCodeProvenanceRow(row OpenCodeProvenanceRow, scope OpenCodeProven
 		return decodeOpenCodeProvenanceAssistant(row, msg, data, envelope)
 	case "synthetic", "system", "skill":
 		return decodeOpenCodeProvenanceSystem(row, msg, data, envelope)
-	case "compaction":
+	case openCodeCompactionMessageType:
 		return decodeOpenCodeProvenanceCompaction(row, msg, data, envelope)
 	case "agent-switched", "model-switched":
 		return decodeOpenCodeProvenanceControl(row, msg, data, envelope)
+	case "idle":
+		var value openCodeCurrentIdle
+		if err := decodeOpenCodeCurrentJSON(data, &value); err != nil {
+			return OpenCodeProvenanceMessage{}, false, fmt.Errorf("ingest.DecodeOpenCodeProvenanceRow: message %q idle marker failed to decode: %v; verify the source row and retry", row.ID, err)
+		}
+		if err := requireOpenCodeCurrentObjectFields(envelope, "time", "outcome"); err != nil {
+			return OpenCodeProvenanceMessage{}, false, fmt.Errorf("ingest.DecodeOpenCodeProvenanceRow: message %q idle marker misses a required field: %v; verify the source row and retry", row.ID, err)
+		}
+		text, ignored, err := openCodeIdleDisposition(value.Outcome, value.Error)
+		if err != nil {
+			return OpenCodeProvenanceMessage{}, false, fmt.Errorf("ingest.DecodeOpenCodeProvenanceRow: message %q idle marker is malformed: %w", row.ID, err)
+		}
+		if ignored {
+			return OpenCodeProvenanceMessage{}, false, errOpenCodeIgnoredControlRow
+		}
+		msg.SystemText = text
+		return msg, true, nil
 	default:
 		hasID := requireOpenCodeCurrentFields(data, "id") == nil
 		hasTime := requireOpenCodeCurrentFields(data, "time") == nil
@@ -324,7 +341,7 @@ func decodeOpenCodeProvenanceCompaction(row OpenCodeProvenanceRow, msg OpenCodeP
 	if err := decodeOpenCodeCurrentJSON(data, &value); err != nil {
 		return OpenCodeProvenanceMessage{}, false, fmt.Errorf("ingest.DecodeOpenCodeProvenanceRow: message %q compaction payload failed to decode: %v; verify the source row and retry", row.ID, err)
 	}
-	if err := requireOpenCodeCurrentFields(data, "reason", "summary", "recent", "time"); err != nil {
+	if err := requireOpenCodeCurrentObjectFields(envelope, "reason", "time"); err != nil {
 		return OpenCodeProvenanceMessage{}, false, fmt.Errorf("ingest.DecodeOpenCodeProvenanceRow: message %q compaction payload misses a required field: %v; verify the source row and retry", row.ID, err)
 	}
 	if value.Reason != "auto" && value.Reason != "manual" {
@@ -352,6 +369,25 @@ func decodeOpenCodeProvenanceCompaction(row OpenCodeProvenanceRow, msg OpenCodeP
 			settled = false
 		default:
 			return OpenCodeProvenanceMessage{}, false, fmt.Errorf("ingest.DecodeOpenCodeProvenanceRow: message %q compaction status is outside the running/completed/failed set; verify the source row and retry", row.ID)
+		}
+	}
+	if settled && msg.CompactionSummary == "" {
+		// A settled compaction with no summary text must not become a blank
+		// system row. A provider-native window gets a short notice naming the
+		// provider and model; any other completed empty summary gets a notice
+		// too. Neither copies the encrypted checkpoint.
+		if keptMessages, native := openCodeCompactionNativeMessageCount(value.Native, value.ProviderContext); native {
+			msg.CompactionSummary = openCodeCompactionNativeNotice(value.Model, keptMessages)
+			msg.CompactionNative = true
+			msg.CompactionNotice = true
+			extra, err := openCodeCompactionNativeExtra(value.Model, keptMessages, value.Cost, value.Tokens)
+			if err != nil {
+				return OpenCodeProvenanceMessage{}, false, fmt.Errorf("ingest.DecodeOpenCodeProvenanceRow: message %q provider-native compaction extra: %w", row.ID, err)
+			}
+			msg.CompactionExtra = extra
+		} else if msg.CompactionCompleted {
+			msg.CompactionSummary = openCodeCompactionEmptyNotice(value.Reason)
+			msg.CompactionNotice = true
 		}
 	}
 	return msg, settled, nil

@@ -1,0 +1,77 @@
+# Member scopes stay live while a client reads a grouped list page by page.
+#
+# Each case seeds `owners` ordinary pushable sessions, each owning one helper
+# thread, so every top-level unit of the grouped sync list carries one helper
+# group. It caps the server's member scope cache at `scopeCacheMax`, or keeps
+# the production cap when `productionCap` is true. It reads the grouped sync
+# list `passes` times the way the share chooser does: page 1, then every next
+# page while nextItems is non-empty, at `perPage`. `pagesRead: 0` reads every
+# page; any other value stops after that many pages. Each page must answer
+# with the page asked for, and a pass may not read past the last page the
+# seeded library fills.
+#
+# A read reuses the live scope of a group it renders again. A group in one
+# page's nextItems and the next page's items has one scope, and a later pass
+# hands back the scope an earlier pass did. After the passes the cache must
+# hold exactly `scopesIssued` scopes, one per distinct group the reads
+# returned. Every case leaves the cache room above that count, so a scope
+# issued for a unit no read returned raises the count instead of being
+# evicted out of sight.
+#
+# Every scope the last pass returned, in its items and its nextItems, must
+# still resolve in the cache, which is the first thing the member route
+# checks. `expand: every` then expands each group over the member route and
+# expects 200. Expanding a thousand groups would replay the whole library a
+# thousand times, so `expand: first-and-last` expands the first and the last
+# group the pass returned, and the cache check covers the rest.
+#
+# Before a read reused live scopes, a full read issued each group's scope
+# twice (once in a page's nextItems, again in the next page's items), and
+# every refresh issued them all again. At the production cap, a list of more
+# than about 1,024 groups then evicted the scopes of its own first page.
+requiredNames:
+  - first-page-of-a-library-larger-than-the-cache
+  - every-page-then-refresh-reuses-every-scope
+  - every-page-at-the-production-cap-above-1024-groups
+cases:
+  - name: first-page-of-a-library-larger-than-the-cache
+    why: >-
+      A list read issued a scope for every helper group in the library before
+      cutting the page, so a library with more groups than the cache evicted
+      the scopes of the very page it returned. Page 1 returns 50 groups (25
+      items and 25 nextItems) of a 100-group library over a 60-entry cache.
+    owners: 100
+    perPage: 25
+    scopeCacheMax: 60
+    pagesRead: 1
+    passes: 1
+    scopesIssued: 50
+    expand: every
+  - name: every-page-then-refresh-reuses-every-scope
+    why: >-
+      The share chooser reads every page and reads them all again on refresh.
+      A full read of 30 units at 25 per page returns 35 scopes (25 items and 5
+      nextItems on page 1, 5 items on page 2) for 30 groups, and the refresh
+      returns the same 30 again, so the cache holds 30 entries. Issuing a new
+      scope per read would hold 70 entries and evict the first page's scopes
+      from a 35-entry cache.
+    owners: 30
+    perPage: 25
+    scopeCacheMax: 35
+    pagesRead: 0
+    passes: 2
+    scopesIssued: 30
+    expand: every
+  - name: every-page-at-the-production-cap-above-1024-groups
+    why: >-
+      At the production cap of 2,048 entries, a full read of 1,100 units at
+      100 per page issued 2,100 scopes when each read issued its own, and
+      evicted the scopes of its first page. Reusing live scopes holds 1,100
+      entries for the read and for its refresh.
+    owners: 1100
+    perPage: 100
+    productionCap: true
+    pagesRead: 0
+    passes: 2
+    scopesIssued: 1100
+    expand: first-and-last

@@ -3,6 +3,7 @@ package ingest_test
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
+	"gopkg.in/yaml.v3"
 )
 
 // --- Test helpers ---
@@ -150,6 +152,26 @@ func setupSourceFile(t *testing.T, mfs *testutil.MemFS, path string) {
 	content := []byte(`{"sessionId":"test","type":"user","message":{"role":"user","content":"hi"},"timestamp":"2024-02-19T00:00:00Z"}` + "\n")
 	if err := mfs.WriteFile(path, content, 0644); err != nil {
 		t.Fatalf("setupSourceFile WriteFile(%q): %v", path, err)
+	}
+}
+
+//go:embed testdata/commit_detection_source.yaml
+var commitDetectionSourceYAML []byte
+
+// setupCommitSourceFile writes a JSONL source file containing a git commit tool call from the YAML fixture.
+func setupCommitSourceFile(t *testing.T, mfs *testutil.MemFS, path string) {
+	t.Helper()
+	var fixture struct {
+		TranscriptLines []string `yaml:"transcript_lines"`
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(commitDetectionSourceYAML))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&fixture); err != nil {
+		t.Fatalf("decode commit_detection_source.yaml: %v", err)
+	}
+	content := []byte(strings.Join(fixture.TranscriptLines, "\n") + "\n")
+	if err := mfs.WriteFile(path, content, 0644); err != nil {
+		t.Fatalf("setupCommitSourceFile WriteFile(%q): %v", path, err)
 	}
 }
 
@@ -4828,7 +4850,7 @@ func TestPipeline_CommitDetection_WrittenToMetadata(t *testing.T) {
 	git := testutil.DefaultGitResolver() // email = testutil.TestEmail
 
 	sourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testSessionID)
-	setupSourceFile(t, mfs, sourcePath)
+	setupCommitSourceFile(t, mfs, sourcePath)
 
 	session := makeDiscoveredSession(t, testSessionID, sourcePath, time.Now().Add(-1*time.Hour))
 	meta := makeMinimalMeta(t, testSessionID)
@@ -4884,7 +4906,7 @@ func TestPipeline_CommitDetection_WrittenToDatabase(t *testing.T) {
 	git := testutil.DefaultGitResolver()
 
 	sourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testSessionID)
-	setupSourceFile(t, mfs, sourcePath)
+	setupCommitSourceFile(t, mfs, sourcePath)
 
 	session := makeDiscoveredSession(t, testSessionID, sourcePath, time.Now().Add(-1*time.Hour))
 	meta := makeMinimalMeta(t, testSessionID)
@@ -5135,7 +5157,7 @@ func TestPipeline_CommitDetection_Idempotent_SecondRun(t *testing.T) {
 
 	modTime := time.Now().Add(-2 * time.Hour)
 	sourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testSessionID)
-	setupSourceFile(t, mfs, sourcePath)
+	setupCommitSourceFile(t, mfs, sourcePath)
 
 	session := makeDiscoveredSession(t, testSessionID, sourcePath, modTime)
 	meta := makeMinimalMeta(t, testSessionID)
@@ -5185,15 +5207,23 @@ func TestPipeline_CommitDetection_Idempotent_SecondRun(t *testing.T) {
 		t.Fatal("Run 1: UpsertedCommits not populated after first run")
 	}
 	store.UpsertedCommits = nil // reset to detect second-run calls
-	// Model the production store's successful consumed-source persistence.
+	// The in-memory store records the mirror request but does not implement
+	// publication revisions. Model the capture the real mirror would persist.
 	stored := store.InsertedEntries[0]
+	if stored.CWDProvenance == "" || stored.CWDProvenance == ingest.CWDNotRecovered || len(stored.SourceFingerprint) == 0 {
+		t.Fatalf("Run 1: mirror did not carry a source-inspected capture: %+v", stored)
+	}
 	store.LocationsByID = map[ingest.SessionID]ingest.SessionLocation{
 		session.SessionID: {
 			HostSlug:                string(stored.Metadata.HostSlug),
 			IngestedMs:              stored.Metadata.Timestamp.Ingested,
 			SchemaVersion:           stored.Metadata.SchemaVersion,
+			AdapterVersion:          stored.Metadata.AdapterVersion,
 			SourceEvidenceSupported: true,
 			SourceFingerprint:       stored.SourceFingerprint,
+			CaptureRevision:         1,
+			PublicationBound:        true,
+			PublicationReadiness:    ingest.PublicationReady,
 		},
 	}
 
@@ -5230,7 +5260,7 @@ func TestPipeline_CommitDetection_StandardRepo_NoWorktree(t *testing.T) {
 	git := testutil.DefaultGitResolver()
 
 	sourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testSessionID)
-	setupSourceFile(t, mfs, sourcePath)
+	setupCommitSourceFile(t, mfs, sourcePath)
 
 	session := makeDiscoveredSession(t, testSessionID, sourcePath, time.Now().Add(-1*time.Hour))
 	meta := makeMinimalMeta(t, testSessionID)
@@ -5285,7 +5315,7 @@ func TestPipeline_CommitDetection_ForceReingest_ClearsStaleDBRows(t *testing.T) 
 	git := testutil.DefaultGitResolver()
 
 	sourcePath := fmt.Sprintf("%s/%s.jsonl", testSourceDir, testSessionID)
-	setupSourceFile(t, mfs, sourcePath)
+	setupCommitSourceFile(t, mfs, sourcePath)
 
 	session := makeDiscoveredSession(t, testSessionID, sourcePath, time.Now().Add(-1*time.Hour))
 	meta := makeMinimalMeta(t, testSessionID)

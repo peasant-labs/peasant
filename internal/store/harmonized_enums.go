@@ -262,3 +262,63 @@ func NewMigrateOutcome(raw string) (MigrateOutcome, error) {
 }
 
 func (o MigrateOutcome) String() string { return string(o) }
+
+// SearchConsolidation is the Phase 3 outcome of one Migrate run:
+// consolidated by this pass, already consolidated beforehand (retired index
+// absent and session_entries triggers already targeting session_search_fts),
+// or not run (stopped or interrupted before Phase 3).
+type SearchConsolidation string
+
+const (
+	// SearchConsolidationConsolidated marks a pass where Phase 3 retargeted
+	// triggers, rebuilt session_search_fts, and dropped session_entries_fts.
+	SearchConsolidationConsolidated SearchConsolidation = "consolidated"
+	// SearchConsolidationAlreadyConsolidated marks a pass where Phase 3
+	// observed the retired index already absent and triggers already
+	// targeting session_search_fts, so nothing remained to consolidate.
+	SearchConsolidationAlreadyConsolidated SearchConsolidation = "already_consolidated"
+	// SearchConsolidationNotRun marks a pass that stopped or was interrupted
+	// before Phase 3 completed.
+	SearchConsolidationNotRun SearchConsolidation = "not_run"
+)
+
+// AllSearchConsolidations is the exact closed set of Phase 3 outcomes.
+var AllSearchConsolidations = []SearchConsolidation{
+	SearchConsolidationConsolidated,
+	SearchConsolidationAlreadyConsolidated,
+	SearchConsolidationNotRun,
+}
+
+// IsValid reports whether the value is a member of AllSearchConsolidations.
+func (c SearchConsolidation) IsValid() bool {
+	switch c {
+	case SearchConsolidationConsolidated, SearchConsolidationAlreadyConsolidated, SearchConsolidationNotRun:
+		return true
+	default:
+		return false
+	}
+}
+
+// NewSearchConsolidation validates a raw search-consolidation outcome at an input boundary.
+func NewSearchConsolidation(raw string) (SearchConsolidation, error) {
+	v := SearchConsolidation(raw)
+	if !v.IsValid() {
+		return "", fmt.Errorf("store.NewSearchConsolidation: value %q is outside the closed search-consolidation set %v; Phase 3 outcome cannot be reported; use consolidated, already_consolidated, or not_run", raw, AllSearchConsolidations)
+	}
+	return v, nil
+}
+
+func (c SearchConsolidation) String() string { return string(c) }
+
+// Consolidated reports whether the search index is in the consolidated state
+// (either consolidated by this run or already consolidated beforehand).
+func (c SearchConsolidation) Consolidated() bool {
+	switch c {
+	case SearchConsolidationConsolidated, SearchConsolidationAlreadyConsolidated:
+		return true
+	case SearchConsolidationNotRun:
+		return false
+	default:
+		return false
+	}
+}

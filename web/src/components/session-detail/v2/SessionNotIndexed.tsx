@@ -5,7 +5,7 @@ import { FileClock } from 'lucide-react';
 import { EmptyState } from '@/lib/ft-ui';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { reindexSession, SessionReindexError } from '@/lib/api/ingest';
-import { reindexReason, reindexRetryable, type ReindexFailureCode } from '@/lib/share/scanFailure';
+import { ReindexFailureCode, reindexReason, reindexRetryable } from '@/lib/share/scanFailure';
 import type { CrumbItem } from './lib/scopeTurns';
 
 type Run =
@@ -17,11 +17,14 @@ type Run =
 /**
  * A session this computer recorded but holds no indexed turns for: its turn
  * count comes from the recording, while the index has nothing to show (an
- * earlier build refused the recording, or indexing stopped partway). A count
- * above an empty transcript reads as a broken viewer, so the page says what is
- * missing and offers the one fix, a re-index of this session, here. When the
- * re-index lands, `onReindexed` reads the session again and the transcript
- * replaces this state.
+ * earlier build refused the recording, or indexing stopped partway). That
+ * recorded count is the one this page states, as "recorded turns": the
+ * conversation turn count lists print is measured from indexed entries, and
+ * this session has none, so it cannot say how much is waiting to be indexed.
+ * A count above an empty transcript reads as a broken viewer, so the page says
+ * what is missing and offers the one fix, a re-index of this session, here.
+ * When the re-index lands, `onReindexed` reads the session again and the
+ * transcript replaces this state.
  */
 export function SessionNotIndexed({
   sessionId,
@@ -53,7 +56,7 @@ export function SessionNotIndexed({
         if (current.signal.aborted) return;
         setRun({
           status: 'failed',
-          code: error instanceof SessionReindexError ? error.code : 'other',
+          code: error instanceof SessionReindexError ? error.code : ReindexFailureCode.Other,
           message: error instanceof Error ? error.message : String(error),
         });
       })

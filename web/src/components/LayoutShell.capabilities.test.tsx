@@ -8,8 +8,10 @@ import {
   shippedItems,
 } from '../../scripts/visual/shell-chrome-manifest.mjs';
 import { usePublishState } from '@/contexts/PublishContext';
+import { otherScanFailure } from '@/lib/share/scanFailure';
 import { LayoutShell } from './LayoutShell';
 import { OPEN_COMMAND_PALETTE_EVENT } from './command/CommandPalette';
+import { FeedbackLauncherLabels } from './feedback/FeedbackLauncher';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { renderToString } from 'react-dom/server';
@@ -96,6 +98,7 @@ describe('static shell hydration', () => {
 
 afterEach(() => {
   cleanup();
+  window.history.replaceState({}, '', '/');
   vi.unstubAllGlobals();
   globalThis.WebSocket = originalWebSocket;
   vi.resetAllMocks();
@@ -144,12 +147,12 @@ describe('LayoutShell — the code map stays route-only whatever the server adve
 
 function CacheWriter() {
   const store = usePublishState();
-  return <button onClick={() => store.updateRedactionCache((cache) => new Map(cache).set('standard:session', { status: 'failure', error: 'scan failed' }))}>save scan failure</button>;
+  return <button onClick={() => store.updateRedactionCache((cache) => new Map(cache).set('standard:session', { status: 'failure', failure: otherScanFailure('scan failed') }))}>save scan failure</button>;
 }
 function CacheReader() {
   const store = usePublishState();
   const entry = store.redactionCache.get('standard:session');
-  return <p>{entry?.status === 'failure' ? entry.error : 'no cached scan'}</p>;
+  return <p>{entry?.status === 'failure' ? entry.failure.message : 'no cached scan'}</p>;
 }
 it('shares the publish cache between consumers through the production shell', async () => {
   mockHttp(UI_CAPABILITY_CASES[0]);
@@ -168,4 +171,31 @@ it('is the composition that supplies the publish provider: a consumer outside th
     return null;
   }
   expect(() => render(<BareConsumer />)).toThrow(/PublishProvider/);
+});
+
+it('mounts the feedback launcher outside <main> and omits it under ?fb=off', async () => {
+  mockHttp(UI_CAPABILITY_CASES[0]);
+  render(
+    <LayoutShell>
+      <div>page content</div>
+    </LayoutShell>,
+  );
+
+  const launcher = await screen.findByRole('button', { name: FeedbackLauncherLabels.Trigger });
+  const main = document.querySelector('main');
+  expect(main).not.toBeNull();
+  expect(main?.contains(launcher)).toBe(false);
+  expect(launcher.closest('[data-feedback-widget]')).not.toBeNull();
+
+  cleanup();
+  window.history.replaceState({}, '', '/?fb=off');
+  render(
+    <LayoutShell>
+      <div>page content</div>
+    </LayoutShell>,
+  );
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  expect(screen.queryByRole('button', { name: FeedbackLauncherLabels.Trigger })).toBeNull();
 });

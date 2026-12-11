@@ -16,10 +16,10 @@ remain errors, not successful unknown-kind captures.
 - **Namespace** separates discriminator domains. Equal record and block names
   are not the same key. **Match** is literal unless explicitly marked prefix.
 - **Status** is the closed set below, listed with what this build declares.
-  **represented** (interpreted entries or owning-entry state) — 275 rows;
+  **represented** (interpreted entries or owning-entry state) — 292 rows;
   **tracked-only** (stored non-conversation evidence outside interpreted
-  transcript entries) — 7 rows; **ignored-control** (no row; the capture
-  accounts for the kind and can still certify complete) — 35 rows;
+  transcript entries) — 5 rows; **ignored-control** (no row; the capture
+  accounts for the kind and can still certify complete) — 84 rows;
   **retained-unknown** (complete redacted evidence without interpretation) — 0
   rows, declared by no kind in this build, and the unseen-valid-kind fallback of
   every harness; **refused** (an explicit known-unsupported disposition that
@@ -57,11 +57,26 @@ integration suites. Publication requires validated retained evidence, partial
 signaling and the receiver's preservation capability; failed or oversized
 transfer must not silently discard evidence. Schema release/tag precedes pins.
 
-## claude-code (adapter 3, indexer 21)
+## antigravity-cli (adapter 1, indexer 1)
 
 Baseline index format: 1.
 
-Managed generation: adapter 3, indexer 22, index format 2.
+Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted evidence and mark partial interpretation. Payload: complete raw JSON and source coordinates in retainedUnknown. Source: `internal/ingest/retained_unknown.go NewRetainedUnknown`.
+
+| Context | Namespace | Kind | Match | Status | Preview | Payload | Detail | Source |
+|---|---|---|---|---|---|---|---|---|
+| retained-format-1 | record | `USER_INPUT` | literal | represented | yes | session entries |  | `antigravity_cli_vocabulary.go antigravityCLIStrictRecordKinds; antigravity_cli_indexer.go antigravityCLIParseAssembly.applyRecord` |
+| retained-format-1 | record | `PLANNER_RESPONSE` | literal | represented | yes | session entries |  | `antigravity_cli_vocabulary.go antigravityCLIStrictRecordKinds; antigravity_cli_indexer.go antigravityCLIParseAssembly.applyRecord` |
+| retained-format-1 | record | `GENERIC` | literal | represented | yes | tool output |  | `antigravity_cli_vocabulary.go antigravityCLIStrictRecordKinds; antigravity_cli_indexer.go antigravityCLIParseAssembly.applyRecord` |
+| retained-format-1 | record | `SYSTEM_MESSAGE` | literal | represented | yes | session entries |  | `antigravity_cli_vocabulary.go antigravityCLIStrictRecordKinds; antigravity_cli_indexer.go antigravityCLIParseAssembly.applyRecord` |
+| retained-format-1 | record | `CHECKPOINT` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `antigravity_cli_vocabulary.go antigravityCLIStrictRecordKinds; antigravity_cli_indexer.go antigravityCLIParseAssembly.applyRecord` |
+| retained-format-1 | record | `ERROR_MESSAGE` | literal | represented | yes | session entries |  | `antigravity_cli_vocabulary.go antigravityCLIStrictRecordKinds; antigravity_cli_indexer.go antigravityCLIParseAssembly.applyRecord` |
+
+## claude-code (adapter 6, indexer 31)
+
+Baseline index format: 1.
+
+Managed generation: adapter 6, indexer 32, index format 2.
 
 Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted evidence and mark partial interpretation. Payload: complete raw JSON and source coordinates in retainedUnknown. Source: `internal/ingest/retained_unknown.go NewRetainedUnknown`.
 
@@ -83,7 +98,7 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | retained-format-1 | record | `agent-name` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go claudeStrictRecordKinds; content_capture.go claudeCaptureRecordValidator; claude_control_records.go claudeControlRecordTypes; claude_control_records.go isClaudeControlRecordType` |
 | retained-format-1 | record | `ai-title` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go claudeStrictRecordKinds; content_capture.go claudeCaptureRecordValidator; claude_control_records.go claudeControlRecordTypes; claude_control_records.go isClaudeControlRecordType` |
 | retained-format-1 | record | `atis-latch` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go claudeStrictRecordKinds; content_capture.go claudeCaptureRecordValidator; claude_control_records.go claudeControlRecordTypes; claude_control_records.go isClaudeControlRecordType` |
-| retained-format-1 | record | `attachment` | literal | tracked-only | no | bounded control extra |  | `content_capture.go claudeStrictRecordKinds; content_capture.go claudeCaptureRecordValidator; claude_control_records.go claudeControlRecordTypes; claude_control_records.go isClaudeControlRecordType` |
+| retained-format-1 | record | `attachment` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go claudeStrictRecordKinds; content_capture.go claudeCaptureRecordValidator; claude_control_records.go claudeControlRecordTypes; claude_control_records.go isClaudeControlRecordType` |
 | retained-format-1 | record | `bridge-session` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go claudeStrictRecordKinds; content_capture.go claudeCaptureRecordValidator; claude_control_records.go claudeControlRecordTypes; claude_control_records.go isClaudeControlRecordType` |
 | retained-format-1 | record | `started` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go claudeStrictRecordKinds; content_capture.go claudeCaptureRecordValidator; claude_control_records.go claudeControlRecordTypes; claude_control_records.go isClaudeControlRecordType` |
 | retained-format-1 | record | `cost-state` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go claudeStrictRecordKinds; content_capture.go claudeCaptureRecordValidator; claude_control_records.go claudeControlRecordTypes; claude_control_records.go isClaudeControlRecordType` |
@@ -104,6 +119,7 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | retained-format-1 | content_block | `tool_use` | literal | represented | no | tool name and arguments |  | `content_capture.go captureContentBlockKinds; content_capture.go validateCaptureContent` |
 | retained-format-1 | content_block | `tool_result` | literal | represented | yes | tool output |  | `content_capture.go captureContentBlockKinds; content_capture.go validateCaptureContent` |
 | retained-format-1 | content_block | `tool_reference` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `content_capture.go captureContentBlockKinds; content_capture.go validateCaptureContent` |
+| retained-format-1 | content_block | `image` | literal | represented | yes | textual media marker |  | `content_capture.go captureContentBlockKinds; content_capture.go validateCaptureContent` |
 | native-generation | record | `user` | literal | represented | yes | session entries |  | `content_capture.go claudeStrictRecordKinds; content_capture.go claudeCaptureRecordValidator; claude_control_records.go claudeControlRecordTypes; claude_control_records.go isClaudeControlRecordType` |
 | native-generation | record | `assistant` | literal | represented | yes | session entries |  | `content_capture.go claudeStrictRecordKinds; content_capture.go claudeCaptureRecordValidator; claude_control_records.go claudeControlRecordTypes; claude_control_records.go isClaudeControlRecordType` |
 | native-generation | record | `human` | literal | represented | yes | session entries |  | `content_capture.go claudeStrictRecordKinds; content_capture.go claudeCaptureRecordValidator; claude_control_records.go claudeControlRecordTypes; claude_control_records.go isClaudeControlRecordType` |
@@ -120,7 +136,7 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | native-generation | record | `agent-name` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go claudeStrictRecordKinds; content_capture.go claudeCaptureRecordValidator; claude_control_records.go claudeControlRecordTypes; claude_control_records.go isClaudeControlRecordType` |
 | native-generation | record | `ai-title` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go claudeStrictRecordKinds; content_capture.go claudeCaptureRecordValidator; claude_control_records.go claudeControlRecordTypes; claude_control_records.go isClaudeControlRecordType` |
 | native-generation | record | `atis-latch` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go claudeStrictRecordKinds; content_capture.go claudeCaptureRecordValidator; claude_control_records.go claudeControlRecordTypes; claude_control_records.go isClaudeControlRecordType` |
-| native-generation | record | `attachment` | literal | tracked-only | no | bounded control extra |  | `content_capture.go claudeStrictRecordKinds; content_capture.go claudeCaptureRecordValidator; claude_control_records.go claudeControlRecordTypes; claude_control_records.go isClaudeControlRecordType` |
+| native-generation | record | `attachment` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go claudeStrictRecordKinds; content_capture.go claudeCaptureRecordValidator; claude_control_records.go claudeControlRecordTypes; claude_control_records.go isClaudeControlRecordType` |
 | native-generation | record | `bridge-session` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go claudeStrictRecordKinds; content_capture.go claudeCaptureRecordValidator; claude_control_records.go claudeControlRecordTypes; claude_control_records.go isClaudeControlRecordType` |
 | native-generation | record | `started` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go claudeStrictRecordKinds; content_capture.go claudeCaptureRecordValidator; claude_control_records.go claudeControlRecordTypes; claude_control_records.go isClaudeControlRecordType` |
 | native-generation | record | `cost-state` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go claudeStrictRecordKinds; content_capture.go claudeCaptureRecordValidator; claude_control_records.go claudeControlRecordTypes; claude_control_records.go isClaudeControlRecordType` |
@@ -141,12 +157,13 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | native-generation | content_block | `tool_use` | literal | represented | no | tool name and arguments |  | `content_capture.go captureContentBlockKinds; claude_indexer.go decomposeClaudeContentBlocks` |
 | native-generation | content_block | `tool_result` | literal | represented | yes | tool output |  | `content_capture.go captureContentBlockKinds; claude_indexer.go decomposeClaudeContentBlocks` |
 | native-generation | content_block | `tool_reference` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `content_capture.go captureContentBlockKinds; claude_indexer.go decomposeClaudeContentBlocks` |
+| native-generation | content_block | `image` | literal | represented | yes | textual media marker |  | `content_capture.go captureContentBlockKinds; claude_indexer.go decomposeClaudeContentBlocks` |
 
-## codex (adapter 2, indexer 19)
+## codex (adapter 4, indexer 23)
 
 Baseline index format: 1.
 
-Managed generation: adapter 3, indexer 21, index format 2.
+Managed generation: adapter 5, indexer 24, index format 2.
 
 Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted evidence and mark partial interpretation. Payload: complete raw JSON and source coordinates in retainedUnknown. Source: `internal/ingest/retained_unknown.go NewRetainedUnknown`.
 
@@ -168,6 +185,7 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | retained-format-1 | event | `sub_agent_activity` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go codexStrictEventMsgKinds; content_capture.go CodexIndexer.IndexTranscriptBytesForCapture` |
 | retained-format-1 | event | `patch_apply_end` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go codexStrictEventMsgKinds; content_capture.go CodexIndexer.IndexTranscriptBytesForCapture` |
 | retained-format-1 | event | `thread_settings_applied` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go codexStrictEventMsgKinds; content_capture.go CodexIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | event | `context_compacted` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `content_capture.go codexStrictEventMsgKinds; content_capture.go CodexIndexer.IndexTranscriptBytesForCapture` |
 | retained-format-1 | event | `web_search_end` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `content_capture.go codexStrictEventMsgKinds; content_capture.go CodexIndexer.IndexTranscriptBytesForCapture` |
 | retained-format-1 | response_item | `message` | literal | represented | yes | session entries |  | `content_capture.go codexStrictResponsePayloadKinds; content_capture.go CodexIndexer.IndexTranscriptBytesForCapture` |
 | retained-format-1 | response_item | `reasoning` | literal | represented | yes | session entries |  | `content_capture.go codexStrictResponsePayloadKinds; content_capture.go CodexIndexer.IndexTranscriptBytesForCapture` |
@@ -201,6 +219,7 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | native-generation | event | `sub_agent_activity` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `codex_history_replay.go codexNativeEventDispatch; codex_history_replay.go codexReplayState.replayEventMessage; codex_history_replay.go codexNativeOnlyEventTypes; content_capture.go codexStrictEventMsgKinds` |
 | native-generation | event | `patch_apply_end` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `codex_history_replay.go codexNativeEventDispatch; codex_history_replay.go codexReplayState.replayEventMessage; codex_history_replay.go codexNativeOnlyEventTypes; content_capture.go codexStrictEventMsgKinds` |
 | native-generation | event | `thread_settings_applied` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `codex_history_replay.go codexNativeEventDispatch; codex_history_replay.go codexReplayState.replayEventMessage; codex_history_replay.go codexNativeOnlyEventTypes; content_capture.go codexStrictEventMsgKinds` |
+| native-generation | event | `context_compacted` | literal | represented | no | state on owning entry; no independent row |  | `codex_history_replay.go codexNativeEventDispatch; codex_history_replay.go codexReplayState.replayEventMessage; codex_history_replay.go codexNativeOnlyEventTypes; content_capture.go codexStrictEventMsgKinds` |
 | native-generation | event | `web_search_end` | literal | represented | yes | bounded control extra (oversized known controls retain identity only) |  | `codex_history_replay.go codexNativeEventDispatch; codex_history_replay.go codexReplayState.replayEventMessage; codex_history_replay.go codexNativeOnlyEventTypes; content_capture.go codexStrictEventMsgKinds` |
 | native-generation | response_item | `message` | literal | represented | yes | session entries |  | `codex_history_replay.go codexResponseNativeType` |
 | native-generation | response_item | `agent_message` | literal | represented | yes | session entries |  | `codex_history_replay.go codexResponseNativeType` |
@@ -302,7 +321,7 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | native-generation | content_kind | `network_proxy.rule_saved` | literal | represented | yes | session entries |  | `codex_provenance.go codexContentKindRegistry` |
 | native-generation | content_kind | `user_verification.notice` | literal | represented | yes | session entries |  | `codex_provenance.go codexContentKindRegistry` |
 
-## cursor (adapter 1, indexer 18)
+## cursor (adapter 2, indexer 19)
 
 Baseline index format: 1.
 
@@ -321,11 +340,11 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | retained-format-1 | content_block | `tool_use` | literal | represented | no | tool name and arguments |  | `content_capture.go captureContentBlockKinds` |
 | retained-format-1 | content_block | `tool_result` | literal | represented | yes | tool output |  | `content_capture.go captureContentBlockKinds` |
 
-## opencode (adapter 3, indexer 18)
+## opencode (adapter 6, indexer 21)
 
 Baseline index format: 1.
 
-Managed generation: adapter 4, indexer 19, index format 2.
+Managed generation: adapter 7, indexer 22, index format 2.
 
 Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted evidence and mark partial interpretation. Payload: complete raw JSON and source coordinates in retainedUnknown. Source: `internal/ingest/retained_unknown.go NewRetainedUnknown`.
 
@@ -343,6 +362,9 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | retained-format-1 | part | `compaction` | literal | represented | yes | session entries |  | `opencode_capture.go openCodeCaptureControlKinds; opencode_indexer.go knownOpenCodeSemanticPartKinds` |
 | retained-format-1 | part | `subtask` | literal | represented | yes | session entries |  | `opencode_capture.go openCodeCaptureControlKinds; opencode_indexer.go knownOpenCodeSemanticPartKinds` |
 | retained-format-1 | part | `agent` | literal | represented | yes | session entries |  | `opencode_capture.go openCodeCaptureControlKinds; opencode_indexer.go knownOpenCodeSemanticPartKinds` |
+| retained-format-1 | session_part | `text` | literal | represented | yes | session entries |  | `opencode_sqlite_source.go openCodeCurrentPartTypeKinds` |
+| retained-format-1 | session_part | `reasoning` | literal | represented | yes | session entries |  | `opencode_sqlite_source.go openCodeCurrentPartTypeKinds` |
+| retained-format-1 | session_part | `tool` | literal | represented | no | tool name and arguments |  | `opencode_sqlite_source.go openCodeCurrentPartTypeKinds` |
 | retained-format-1 | row | `user` | literal | represented | yes | session entries |  | `opencode_current_projection.go normalizeOpenCodeCurrentRowAt; opencode_unknown.go knownOpenCodeCurrentRow` |
 | retained-format-1 | row | `assistant` | literal | represented | yes | session entries |  | `opencode_current_projection.go normalizeOpenCodeCurrentRowAt; opencode_unknown.go knownOpenCodeCurrentRow` |
 | retained-format-1 | row | `shell` | literal | represented | yes | session entries |  | `opencode_current_projection.go normalizeOpenCodeCurrentRowAt; opencode_unknown.go knownOpenCodeCurrentRow` |
@@ -352,6 +374,7 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | retained-format-1 | row | `compaction` | literal | represented | yes | session entries |  | `opencode_current_projection.go normalizeOpenCodeCurrentRowAt; opencode_unknown.go knownOpenCodeCurrentRow` |
 | retained-format-1 | row | `agent-switched` | literal | represented | yes | session entries |  | `opencode_current_projection.go normalizeOpenCodeCurrentRowAt; opencode_unknown.go knownOpenCodeCurrentRow` |
 | retained-format-1 | row | `model-switched` | literal | represented | yes | session entries |  | `opencode_current_projection.go normalizeOpenCodeCurrentRowAt; opencode_unknown.go knownOpenCodeCurrentRow` |
+| retained-format-1 | row | `idle` | literal | represented | yes | session entries |  | `opencode_current_projection.go normalizeOpenCodeCurrentRowAt; opencode_unknown.go knownOpenCodeCurrentRow` |
 | retained-format-1 | assistant_content | `text` | literal | represented | yes | session entries |  | `opencode_current_projection.go appendOpenCodeCurrentAssistantContent; opencode_unknown.go prepareOpenCodeCurrent` |
 | retained-format-1 | assistant_content | `reasoning` | literal | represented | yes | session entries |  | `opencode_current_projection.go appendOpenCodeCurrentAssistantContent; opencode_unknown.go prepareOpenCodeCurrent` |
 | retained-format-1 | assistant_content | `tool` | literal | represented | no | tool name and arguments |  | `opencode_current_projection.go appendOpenCodeCurrentAssistantContent; opencode_unknown.go prepareOpenCodeCurrent` |
@@ -364,6 +387,7 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | native-generation | row | `compaction` | literal | represented | yes | session entries |  | `opencode_provenance_decode.go DecodeOpenCodeProvenanceRow; opencode_unknown.go knownOpenCodeCurrentRow` |
 | native-generation | row | `agent-switched` | literal | represented | yes | session entries |  | `opencode_provenance_decode.go DecodeOpenCodeProvenanceRow; opencode_unknown.go knownOpenCodeCurrentRow` |
 | native-generation | row | `model-switched` | literal | represented | yes | session entries |  | `opencode_provenance_decode.go DecodeOpenCodeProvenanceRow; opencode_unknown.go knownOpenCodeCurrentRow` |
+| native-generation | row | `idle` | literal | represented | yes | session entries |  | `opencode_provenance_decode.go DecodeOpenCodeProvenanceRow; opencode_unknown.go knownOpenCodeCurrentRow` |
 | native-generation | assistant_content | `text` | literal | represented | yes | session entries |  | `opencode_current_projection.go appendOpenCodeCurrentAssistantContent; opencode_unknown.go prepareOpenCodeCurrent` |
 | native-generation | assistant_content | `reasoning` | literal | represented | yes | session entries |  | `opencode_current_projection.go appendOpenCodeCurrentAssistantContent; opencode_unknown.go prepareOpenCodeCurrent` |
 | native-generation | assistant_content | `tool` | literal | represented | no | tool name and arguments |  | `opencode_current_projection.go appendOpenCodeCurrentAssistantContent; opencode_unknown.go prepareOpenCodeCurrent` |
@@ -373,7 +397,7 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | native-generation | tool_content | `text` | literal | represented | yes | tool output |  | `opencode_v2_projection.go decodeOpenCodeV2ToolState; opencode_unknown.go prepareOpenCodeToolContent` |
 | native-generation | tool_content | `file` | literal | represented | no | structured tool output URI/MIME |  | `opencode_v2_projection.go decodeOpenCodeV2ToolState; opencode_unknown.go prepareOpenCodeToolContent` |
 
-## pi (adapter 3, indexer 18)
+## pi (adapter 4, indexer 18)
 
 Baseline index format: 1.
 
@@ -400,7 +424,7 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | retained-format-1 | content_block | `image` | literal | represented | yes | textual media marker |  | `pi_indexer.go piBlockType.UnmarshalJSON; pi_indexer.go piContent` |
 | retained-format-1 | content_block | `toolCall` | literal | represented | no | tool name and arguments |  | `pi_indexer.go piBlockType.UnmarshalJSON; pi_indexer.go piContent` |
 
-## strike (adapter 1, indexer 17)
+## strike (adapter 4, indexer 18)
 
 Baseline index format: 1.
 
@@ -429,6 +453,55 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | retained-format-1 | record | `process.output` | literal | represented | yes | tool output |  | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
 | retained-format-1 | record | `process.exited` | literal | represented | yes | tool output |  | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
 | retained-format-1 | record | `usage.reported` | literal | represented | no | state on owning entry; no independent row |  | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `session.header` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `agent.selected` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `effort.selected` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `autonomy.selected` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `permission.mode` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `fast.selected` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `context.controls` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `session.meta` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `prompt.effective` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `permission.asked` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `permission.resolved` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `permission.decided` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `admission.decided` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `question.asked` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `question.resolved` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `turn.steered` | literal | represented | yes | session entries |  | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `verification.started` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `verification.completed` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `harness.progress` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `phase.changed` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `plan.handoff` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `artifact.updated` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `ledger.updated` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `phase.grant_approved` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `files.invalidated` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `path.overlap` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `engine.error` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `child.started` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `child.completed` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `child.escalated` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `delegation.changed` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `wait.started` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `wait.resolved` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `agent.contract.timeout` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `team.roster` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `provider.retrying` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `tool.retrying` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `tool.loop_detected` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `scheduler.queued` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `scheduler.admitted` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `scheduler.canceled` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `compaction.started` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `compaction.completed` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `session.rewound` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `hook.matched` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `diagnostic.bundle` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `context.fit_warning` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `session.budget_warning` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
+| retained-format-1 | record | `agent.message` | literal | represented | yes | session entries |  | `strike.go knownStrikeEventKinds; strike_indexer.go StrikeIndexer.parseWithCompletion; content_capture.go StrikeIndexer.IndexTranscriptBytesForCapture` |
 | retained-format-1 | content_block | `text` | literal | represented | yes | session entries |  | `content_capture.go captureContentBlockKinds` |
 | retained-format-1 | content_block | `thinking` | literal | represented | yes | session entries |  | `content_capture.go captureContentBlockKinds` |
 | retained-format-1 | content_block | `tool_use` | literal | represented | no | tool name and arguments |  | `content_capture.go captureContentBlockKinds` |

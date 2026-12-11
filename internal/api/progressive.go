@@ -59,6 +59,11 @@ func (p *ProgressiveProvider) isMocked(section defaults.MockSection) bool {
 	return slices.Contains(sections, section)
 }
 
+// Mocked reports whether the section reads from the mock provider.
+func (p *ProgressiveProvider) Mocked(section defaults.MockSection) bool {
+	return p.isMocked(section)
+}
+
 func (p *ProgressiveProvider) getProvider(section defaults.MockSection) (DataProvider, error) {
 	if p.isMocked(section) {
 		if p.mock == nil {
@@ -128,6 +133,21 @@ func (p *ProgressiveProvider) QualitySessions(ctx context.Context, f QualityFilt
 	return prov.QualitySessions(ctx, f)
 }
 
+// QualityPage routes the paginated quality read to the provider that backs the
+// quality section, so a mocked quality section serves its own page and a real
+// one serves the store page.
+func (p *ProgressiveProvider) QualityPage(ctx context.Context, page int, perPage schema.PageSize) (*schema.QualityPage, error) {
+	prov, err := p.getProvider(defaults.MockSections.QualitySessions)
+	if err != nil {
+		return nil, err
+	}
+	quality, ok := prov.(QualityPageProvider)
+	if !ok {
+		return nil, fmt.Errorf("progressive provider: quality page: provider %T has no paginated quality read; the full-library topic is retired for this surface; disable the mocked quality section or restart Peasant with its store provider configured, then retry", prov)
+	}
+	return quality.QualityPage(ctx, page, perPage)
+}
+
 func (p *ProgressiveProvider) AnnotationsForSession(ctx context.Context, sessionID string) ([]schema.AnnotationSummary, error) {
 	prov, err := p.getProvider(defaults.MockSections.Annotations)
 	if err != nil {
@@ -162,6 +182,17 @@ func (p *ProgressiveProvider) DetailReadPayload(ctx context.Context, id string) 
 		return nil, err
 	}
 	return SessionDetailReadForProvider(ctx, prov, id)
+}
+
+// DetailHeaderPayload forwards the metadata-only opening header read to the
+// provider backing the sessions section, keeping WebSocket session_detail
+// snapshots off the full blob-hydrating read path.
+func (p *ProgressiveProvider) DetailHeaderPayload(ctx context.Context, id string) (*schema.SessionDetailHeaderPayload, []schema.NativeMetadataRecord, error) {
+	prov, err := p.getProvider(defaults.MockSections.Sessions)
+	if err != nil {
+		return nil, nil, err
+	}
+	return SessionDetailHeaderForProvider(ctx, prov, id)
 }
 
 func (p *ProgressiveProvider) ProjectSummaries(ctx context.Context) (*codemap.ProjectSummariesResult, error) {
@@ -282,6 +313,7 @@ func (p *ProgressiveProvider) SelectionScopeByID(ctx context.Context, ids []stri
 
 // Ensure implementation of DataProvider interface.
 var _ DataProvider = (*ProgressiveProvider)(nil)
+var _ QualityPageProvider = (*ProgressiveProvider)(nil)
 
 // The publication read reaches the stored sessions through the provider the
 // server is started with, which is a ProgressiveProvider in production.

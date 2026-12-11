@@ -1,6 +1,6 @@
 package ingest
 
-import "regexp"
+import regexp "github.com/wasilibs/go-re2"
 
 // CommandParser scans transcript bytes for git command patterns to validate
 // whether a session contained intentional git activity.
@@ -30,6 +30,7 @@ func newCommandParser() *CommandParser {
 func (cp *CommandParser) hasGitActivity(data []byte) bool {
 	s := string(data)
 	return cp.commitRe.MatchString(s) ||
+		commitDashCDirectoryRe.Match(data) ||
 		cp.pushRe.MatchString(s) ||
 		cp.rebaseRe.MatchString(s) ||
 		cp.mergeRe.MatchString(s)

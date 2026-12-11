@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -13,8 +15,9 @@ import (
 )
 
 type subscribeMsg struct {
-	conn *Conn
-	subs []ChannelSubscription
+	conn    *Conn
+	subs    []ChannelSubscription
+	applied chan struct{}
 }
 
 type unsubscribeMsg struct {
@@ -32,6 +35,36 @@ type Hub struct {
 	subscribeCh   chan subscribeMsg
 	unsubscribeCh chan unsubscribeMsg
 	broadcastCh   chan broadcastMsg
+
+	// kickstart answers a kickstart subscription with the live sessions. The
+	// server attaches it before the hub runs; a hub with none sends no
+	// kickstart snapshot.
+	kickstartMu sync.RWMutex
+	kickstart   kickstartSnapshotSource
+	previews    *previewRegistry
+}
+
+// kickstartSnapshotSource yields one session event per live kickstart session.
+// An empty sessionID names every live session; otherwise only that session.
+type kickstartSnapshotSource interface {
+	snapshotEvents(sessionID string) []schema.LocalKickstartEvent
+}
+
+// attachKickstart sets the source a kickstart subscription is answered from.
+func (h *Hub) attachKickstart(source kickstartSnapshotSource) {
+	h.kickstartMu.Lock()
+	h.kickstart = source
+	if sessions, ok := source.(*kickstartSessions); ok {
+		h.previews = newPreviewRegistry(sessions)
+		sessions.previews = h.previews
+	}
+	h.kickstartMu.Unlock()
+}
+
+func (h *Hub) kickstartSource() kickstartSnapshotSource {
+	h.kickstartMu.RLock()
+	defer h.kickstartMu.RUnlock()
+	return h.kickstart
 }
 
 type broadcastMsg struct {
@@ -101,6 +134,9 @@ func (h *Hub) Run(ctx context.Context) {
 			}
 			slog.Info("ws: subscribe", "topics", topics, "count", len(topics))
 			msg.conn.Subscribe(topics)
+			if msg.applied != nil {
+				close(msg.applied)
+			}
 			// Snapshot-on-subscribe: push current data for each subscription.
 			// Off the hub loop: a cold snapshot build (the quality payload
 			// reads the whole store) must never block the tick or every
@@ -201,6 +237,18 @@ func (h *Hub) Broadcast(topic ChannelTopic, msg ServerMessage) {
 	h.broadcastCh <- broadcastMsg{topic: topic, message: msg}
 }
 
+// broadcastContext is Broadcast that gives up when ctx is done, so a task that
+// outlives the hub loop at shutdown never blocks on a channel nobody drains.
+// It reports whether the hub accepted the message.
+func (h *Hub) broadcastContext(ctx context.Context, topic ChannelTopic, msg ServerMessage) bool {
+	select {
+	case h.broadcastCh <- broadcastMsg{topic: topic, message: msg}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 // RefreshQuality fetches current quality data and broadcasts to subscribers.
 // Called after annotation mutations that affect quality metrics.
 func (h *Hub) RefreshQuality(ctx context.Context) {
@@ -246,6 +294,165 @@ func (h *Hub) HandleUpgrade(w http.ResponseWriter, r *http.Request) {
 	slog.Info("ws: client disconnected", "remote", r.RemoteAddr)
 }
 
+// sessionDetailOpeningFrame is the wire body for the WebSocket session_detail
+// snapshot: session-level metadata, turns: [], diagnostics.partial, and
+// childSessionCount, with earlierHistory, retainedUnknown, and childSessions
+// omitted so opening any session stays a few KiB.
+type sessionDetailOpeningFrame struct {
+	schema.SessionDetailReadPayload
+	ChildSessionCount *int `json:"childSessionCount,omitempty"`
+}
+
+// sessionDetailFrameFromHeader builds the metadata-only opening session_detail
+// WebSocket frame from ReadSessionDetailHeader without hydrating content blobs.
+// Turn content, earlier-history turns, retained-unknown records, and child
+// session lists are omitted; the dashboard reads turns and earlier history via
+// v=2 positioned endpoints, child sessions via /children, and lossless full
+// evidence via GET /api/v1/sessions/{id}.
+func sessionDetailFrameFromHeader(sub ChannelSubscription, header *schema.SessionDetailHeaderPayload, sessionNative []schema.NativeMetadataRecord) ServerMessage {
+	if header == nil {
+		return ServerMessage{Type: MsgSessionDetail}
+	}
+	h := header.SessionDetailHeader
+	served := &sessionDetailOpeningFrame{
+		SessionDetailReadPayload: schema.SessionDetailReadPayload{
+			SessionDetailPayload: schema.SessionDetailPayload{
+				SchemaVersion:         h.SchemaVersion,
+				ID:                    h.ID,
+				Harness:               h.Harness,
+				StartTime:             h.StartTime,
+				EndTime:               h.EndTime,
+				DurationMins:          h.DurationMins,
+				TotalTokens:           h.TotalTokens,
+				TokensIn:              h.TokensIn,
+				TokensOut:             h.TokensOut,
+				TurnCount:             h.TurnCount,
+				InputSubmissionCount:  h.InputSubmissionCount,
+				ConversationTurnCount: h.ConversationTurnCount,
+				ToolCallCount:         h.ToolCallCount,
+				Turns:                 []schema.TurnDetail{},
+				Source:                h.Source,
+				Status:                h.Status,
+				Project:               h.Project,
+				Model:                 h.Model,
+				ThinkingLevel:         h.ThinkingLevel,
+				ThinkingLevelRaw:      h.ThinkingLevelRaw,
+				ThinkingLevelHistory:  h.ThinkingLevelHistory,
+				WorkingDirectory:      h.WorkingDirectory,
+				GitBranch:             h.GitBranch,
+				GitRemote:             h.GitRemote,
+				ParentSessionID:       h.ParentSessionID,
+				RootSessionID:         h.RootSessionID,
+				Purpose:               h.Purpose,
+				Relationships:         h.Relationships,
+				Outcome:               h.Outcome,
+				SessionOrigin:         h.SessionOrigin,
+				Scorecard:             h.Scorecard,
+				NativeMetadata:        sessionLevelNativeMetadata(sessionNative),
+				Diagnostics:           h.Diagnostics,
+			},
+			Title:                  header.Title,
+			Medians:                header.Medians,
+			Revision:               header.Revision,
+			RelationshipNavigation: header.RelationshipNavigation,
+			Teammate:               header.Teammate,
+		},
+		ChildSessionCount: header.ChildSessionCount,
+	}
+	if err := header.Validate(); err != nil {
+		slog.Error("session detail header projection is invalid; serving metadata with empty turns", "session_id", sub.ID, "err", err)
+	}
+	return ServerMessage{Type: MsgSessionDetail, Data: served}
+}
+
+// sessionDetailFrame builds the metadata-only opening session_detail WebSocket
+// frame from a full SessionDetailReadPayload (used by non-store providers and
+// unit tests). Turns are emptied, earlierHistory, retainedUnknown, and
+// childSessions are omitted, session-level nativeMetadata is kept, and
+// diagnostics.partial is set when retainedUnknown was present. The input read
+// is never mutated.
+func sessionDetailFrame(sub ChannelSubscription, detail *schema.SessionDetailReadPayload) ServerMessage {
+	if detail == nil {
+		return ServerMessage{Type: MsgSessionDetail}
+	}
+	var childCount *int
+	if len(detail.ChildSessions) > 0 {
+		count := len(detail.ChildSessions)
+		childCount = &count
+	}
+	return sessionDetailFrameFromHeader(sub, metadataOnlyHeaderFromRead(detail, childCount), detail.NativeMetadata)
+}
+
+// warnIfOversizedSessionDetailFrame measures the encoded session_detail frame
+// and logs one structured warning if it still exceeds defaults.WebSocketFrameCapBytes.
+// Only top-level data member byte lengths and aggregate counts are logged;
+// never values, text, ids, or paths.
+func warnIfOversizedSessionDetailFrame(msg ServerMessage) {
+	encoded, err := json.Marshal(msg)
+	if err != nil || len(encoded) <= defaults.WebSocketFrameCapBytes {
+		return
+	}
+	memberBytes := map[string]int{}
+	var envelope struct {
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(encoded, &envelope); err == nil {
+		for k, v := range envelope.Data {
+			memberBytes[k] = len(v)
+		}
+	}
+	counts := map[string]int{}
+	switch detail := msg.Data.(type) {
+	case *sessionDetailOpeningFrame:
+		if detail != nil {
+			counts["turns"] = len(detail.Turns)
+			counts["earlierHistory"] = len(detail.EarlierHistory)
+			counts["childSessions"] = len(detail.ChildSessions)
+			counts["relationships"] = len(detail.Relationships)
+			counts["nativeMetadata"] = len(detail.NativeMetadata)
+			counts["retainedUnknown"] = len(detail.RetainedUnknown)
+			if detail.ChildSessionCount != nil {
+				counts["childSessionCount"] = *detail.ChildSessionCount
+			}
+		}
+	case *schema.SessionDetailReadPayload:
+		if detail != nil {
+			counts["turns"] = len(detail.Turns)
+			counts["earlierHistory"] = len(detail.EarlierHistory)
+			counts["childSessions"] = len(detail.ChildSessions)
+			counts["relationships"] = len(detail.Relationships)
+			counts["nativeMetadata"] = len(detail.NativeMetadata)
+			counts["retainedUnknown"] = len(detail.RetainedUnknown)
+		}
+	}
+	slog.Warn("ws: session_detail frame exceeds browser limit",
+		"frame_bytes", len(encoded),
+		"limit_bytes", defaults.WebSocketFrameCapBytes,
+		"data_member_bytes", memberBytes,
+		"counts", counts,
+	)
+}
+
+// sessionLevelNativeMetadata keeps records that do not name a turn. An empty
+// result is nil so the frame omits the field instead of sending an empty array
+// the decoder would still have to explain.
+func sessionLevelNativeMetadata(records []schema.NativeMetadataRecord) []schema.NativeMetadataRecord {
+	if len(records) == 0 {
+		return nil
+	}
+	kept := make([]schema.NativeMetadataRecord, 0, len(records))
+	for _, record := range records {
+		if record.Attachment != nil {
+			continue
+		}
+		kept = append(kept, record)
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return kept
+}
+
 // sendSnapshots pushes current data for each subscription.
 // Each ChannelSubscription carries the topic and any topic-specific fields (ID, Axis).
 func (h *Hub) sendSnapshots(ctx context.Context, conn *Conn, subs []ChannelSubscription) {
@@ -281,18 +488,27 @@ func (h *Hub) sendSnapshots(ctx context.Context, conn *Conn, subs []ChannelSubsc
 				msg = ServerMessage{Type: MsgQuality, Data: &QualityPayload{Sessions: sessions}}
 			}
 		case TopicSessionDetail:
-			detail, detailErr := SessionDetailReadForProvider(ctx, h.provider, sub.ID)
-			if detailErr != nil {
-				conn.Send(topicError(sub, "failed to load session detail", detailErr))
+			header, sessionNative, headerErr := SessionDetailHeaderForProvider(ctx, h.provider, sub.ID)
+			if headerErr != nil {
+				conn.Send(topicError(sub, "failed to load session detail", headerErr))
 				continue
 			}
-			refs, childErr := h.provider.ChildSessionsForParent(ctx, sub.ID)
-			if childErr != nil {
-				slog.Error("failed to load child sessions", "parent_id", sub.ID, "err", childErr)
-			} else if len(refs) > 0 {
-				detail.ChildSessions = refs
+			// The opening session_detail frame is metadata only: turns: [],
+			// session-level native metadata, diagnostics.partial, and
+			// childSessionCount, with earlierHistory, retainedUnknown, and
+			// childSessions omitted. Turns and earlier history load via v=2
+			// positioned endpoints, child sessions via /children, and lossless
+			// full evidence via GET /api/v1/sessions/{id}.
+			msg = sessionDetailFrameFromHeader(sub, header, sessionNative)
+			warnIfOversizedSessionDetailFrame(msg)
+		case TopicKickstart:
+			// One session snapshot per live session id, never a map of sessions.
+			if source := h.kickstartSource(); source != nil {
+				for _, event := range source.snapshotEvents(sub.ID) {
+					conn.Send(ServerMessage{Type: MsgKickstart, Data: &event})
+				}
 			}
-			msg = ServerMessage{Type: MsgSessionDetail, Data: detail}
+			continue
 		case TopicProjectFamiliarity:
 			projectHash, hashErr := schema.NewProjectHash(sub.ID)
 			if hashErr != nil {

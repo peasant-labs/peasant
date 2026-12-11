@@ -3,6 +3,7 @@
 # comparison. Tables exclude sqlite_% internals; the FTS5 shadow tables are
 # listed because they are real schema objects in this catalog.
 tables:
+  - store_state
   - collective_observation_scopes
   - collective_attempt_sources
   - remote_contribution_attempts
@@ -34,6 +35,8 @@ tables:
   - annotator_kinds
   - annotators
   - claude_transcript_evidence
+  - claude_teammate_spawns
+  - codex_rollout_catalog
   - daily_summary
   - daily_summary_by_project
   - daily_summary_harness
@@ -41,14 +44,20 @@ tables:
   - host_slugs
   - index_log
   - ingest_log
+  - ingest_outcome_kinds
+  - ingest_outcome_reasons
   - ingest_run_outcomes
+  - ingest_run_stages
   - _install_salt
   - lessons
+  - local_owner
+  - owner_claims
   - lesson_sources
   - memory_injection_log
   - models
   - opencode_session_seq_cursor
   - pending_annotations
+  - pending_recounts
   - projects
   - publication_attempt_diagnostics
   - pulled_annotations
@@ -56,6 +65,7 @@ tables:
   - push_log
   - scale_kinds
   - session_commands
+  - session_attachments
   - session_commit_associations
   - session_commits
   - session_captured_stats
@@ -66,11 +76,6 @@ tables:
   - session_context_segments
   - session_entries
   - session_entries_ext
-  - session_entries_fts
-  - session_entries_fts_config
-  - session_entries_fts_data
-  - session_entries_fts_docsize
-  - session_entries_fts_idx
   - session_entry_bodies
   - session_entry_full_content
   - session_entry_full_content_chunks
@@ -105,6 +110,13 @@ tables:
   - type_origins
   - value_domain_kinds
 indexes:
+  - idx_sessions_owner_claim
+  - idx_annotations_owner_claim
+  - idx_claude_evidence_identity_root
+  - idx_claude_teammate_spawns_identity
+  - idx_codex_rollout_catalog_session
+  - idx_sessions_root_page
+  - idx_sessions_child_page
   - idx_collective_observation_versions_current
   - idx_transcript_collective_evidence_current
   - idx_local_contribution_receipts_order
@@ -147,6 +159,7 @@ indexes:
   - idx_pulled_annotations_transcript
   - idx_relationship_evidence_started_by_target
   - idx_session_commands_name
+  - idx_session_attachments_sha
   - idx_session_commit_associations_session
   - idx_session_commits_author
   - idx_session_commits_time

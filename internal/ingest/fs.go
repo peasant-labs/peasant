@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	regexp "github.com/wasilibs/go-re2"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 )
 
@@ -51,6 +51,19 @@ var _ fileHeaderReader = (*OSFileSystem)(nil)
 
 var _ sourcePrefixReader = (*OSFileSystem)(nil)
 
+// HostFileSystem is the OPTIONAL capability of a [FileSystem] backed directly
+// by host files rather than an in-memory tree. Adapters with auxiliary SQLite
+// sidecars check this capability before opening a database path directly so
+// in-memory tests never collide with host files sharing the same path.
+type HostFileSystem interface {
+	IsHostFileSystem() bool
+}
+
+// IsHostFileSystem implements [HostFileSystem] for OS-backed filesystems.
+func (f *OSFileSystem) IsHostFileSystem() bool { return true }
+
+var _ HostFileSystem = (*OSFileSystem)(nil)
+
 func (f capturedSourceFileSystem) ReadFile(path string) ([]byte, error) {
 	if path == f.path {
 		return append([]byte(nil), f.data...), nil
@@ -73,6 +86,16 @@ func MalformedJSONLRecordLine(message string) (int, bool) {
 	}
 	line, err := strconv.Atoi(match[1])
 	return line, err == nil
+}
+
+// utf8BOM is the byte order mark some editors and tools write at the start of
+// a UTF-8 file.
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
+// trimLeadingUTF8BOM returns a JSONL source without a byte order mark before
+// its first record. A source without one is returned unchanged.
+func trimLeadingUTF8BOM(data []byte) []byte {
+	return bytes.TrimPrefix(data, utf8BOM)
 }
 
 func completeJSONLPrefix(data []byte) ([]byte, error) {

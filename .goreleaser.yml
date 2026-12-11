@@ -4,10 +4,9 @@
 # binaries (CGO_ENABLED=0, pure-Go SQLite — no C toolchain), tar.gz archives,
 # checksums.txt, deb + rpm (nfpm), an AUR -bin package, and a Homebrew cask.
 #
-# External publisher safety: the Homebrew cask publishes via skip_upload: "auto"
-# (final tags only — "auto" also keeps every -rcN off the tap forever). The AUR
-# package stays skip_upload: "true" (disabled) until AUR publishing is separately
-# approved; flipping it before then hard-fails on the placeholder AUR_KEY.
+# External publisher safety: AUR and Homebrew uploads stay disabled here.
+# The Homebrew tap publisher is a separate deployment; this config still
+# generates the cask for packaging validation.
 #
 # The real web dashboard (//go:embed all:web/out) must be built before Goreleaser
 # runs its `go build`. Artifact-producing workflows fail if that build is absent
@@ -35,6 +34,8 @@ builds:
       - goos: windows
         goarch: arm64
     mod_timestamp: "{{ .CommitTimestamp }}"
+    flags:
+      - -trimpath
     ldflags:
       - -s -w -X github.com/peasant-labs/peasant/internal/defaults.version={{ .Version }}
 
@@ -83,8 +84,12 @@ snapshot:
 release:
   # rc tags (vX.Y.Z-rcN) publish as GitHub prereleases; finals as full releases.
   prerelease: auto
-  # Re-runs must recover a partial publish: keep the existing release notes and
-  # replace assets that a re-run uploads again. See docs/release-runbook.md §5.
+  # The release workflow supplies the exact CHANGELOG section for the tag.
+  # GoReleaser's normal generated commit list follows this header.
+  header: "{{ .Env.PEASANT_RELEASE_HEADER }}\n"
+  # Inert: release.yml's build job runs `goreleaser release --skip=publish`, and
+  # its publish job owns publishing the GitHub Release. See
+  # docs/release-runbook.md §5.
   mode: keep-existing
   replace_existing_artifacts: true
 
@@ -176,7 +181,6 @@ homebrew_casks:
       owner: peasant-labs
       name: homebrew-tap
       branch: main
-      token: "{{ .Env.TAP_GITHUB_TOKEN }}"
     commit_author:
       name: peasant-release-bot
       email: noreply@peasantlabs.org
@@ -184,9 +188,8 @@ homebrew_casks:
     homepage: "https://github.com/peasant-labs/peasant"
     description: "Agent-session ingest, analytics, and publishing CLI"
     license: "Apache-2.0"
-    # Publish the cask on final tags only. "auto" additionally keeps every -rcN
-    # off the tap forever, so release candidates never update the tap.
-    skip_upload: "auto"
+    # The separate tap publisher owns external publication.
+    skip_upload: "true"
     # Two thin per-arch darwin binaries (no universal_binaries) — goreleaser emits
     # per-arch url/sha256 stanzas when both darwin archives exist.
     hooks:

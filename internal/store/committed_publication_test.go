@@ -83,9 +83,9 @@ func openCommittedPublicationStore(t *testing.T, path, root string, supported bo
 		if err != nil {
 			t.Fatal(err)
 		}
-		db, err = store.Open(path, store.WithSkipMigrations(), store.WithPoolSize(1), store.WithIndexFormats(store.V2IndexFormat()), store.WithGenerationArtifacts(artifacts, locker))
+		db, err = store.Open(path, store.WithPoolSize(1), store.WithIndexFormats(store.V2IndexFormat()), store.WithGenerationArtifacts(artifacts, locker))
 	} else {
-		db, err = store.Open(path, store.WithSkipMigrations(), store.WithPoolSize(1), store.WithIndexFormats(store.V2IndexFormat()))
+		db, err = store.Open(path, store.WithPoolSize(1), store.WithIndexFormats(store.V2IndexFormat()))
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -283,5 +283,21 @@ func TestCommittedPublicationInputReleasesConnectionAndRetainsLock(t *testing.T)
 	}
 	if err := unlock(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestPublicationInputOfAMissingSessionIsNotFound holds the publication read's
+// answer for a session the store does not hold to ErrSessionNotFound, so the
+// review scan can answer it as not found, while its repair message stays the
+// one every caller already shows.
+func TestPublicationInputOfAMissingSessionIsNotFound(t *testing.T) {
+	t.Parallel()
+	db := openTestStore(t)
+	_, err := db.LoadPublicationInput(t.Context(), ingest.SessionID("44445555-6666-4777-8888-9999aaaabbbb"))
+	if !errors.Is(err, store.ErrSessionNotFound) {
+		t.Fatalf("LoadPublicationInput(missing) = %v, want ErrSessionNotFound", err)
+	}
+	if !strings.Contains(err.Error(), "session is missing from database") {
+		t.Fatalf("LoadPublicationInput(missing) message = %q, want the repair message", err)
 	}
 }

@@ -6,23 +6,26 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	regexp "github.com/wasilibs/go-re2"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/auth"
+	"github.com/peasant-labs/peasant/internal/clicommand"
 	"github.com/peasant-labs/peasant/internal/collectiveobservations"
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/metrics"
 	"github.com/peasant-labs/peasant/internal/push"
+	"github.com/peasant-labs/peasant/internal/selectionfilter"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/village"
 	"github.com/peasant-labs/redact"
@@ -39,31 +42,56 @@ type syncHandler struct {
 	// resolves config, data, and state paths under. Empty keeps the process
 	// environment as the default, so only tests inject explicit roots and the
 	// CLI keeps its environment-derived defaults. Mirrors ServerConfig.
+	configPath string
 	configHome string
 	dataHome   string
 	stateHome  string
-	// scopeIssuer mints the opaque member scope a rendered sync helper group
-	// carries. The server owns the bounded scope cache; the sync route only
-	// consumes the issuer seam so its members replay the sync predicate.
-	scopeIssuer groupedScopeIssuer
-	home        *homeHandler
+	// groupedReads gathers the grouped sync candidate set through the server's
+	// registered sync source and mints the opaque member scope a rendered sync
+	// helper group carries. The server owns the gather and scope caches; the
+	// sync route only consumes the seam, so its members replay the sync
+	// predicate.
+	groupedReads groupedListReader
+	home         *homeHandler
 	// detectReview allows the scan's detector dependency to be supplied without
 	// changing the offered redaction policy. Nil uses the configured engine.
 	detectReview func(string) []redact.Match
+	// redactReview is the redactor the review scan's two redaction passes run
+	// through, supplied the same way. Nil uses the configured engine.
+	redactReview redact.JSONRedactor
 
 	// sessionIngestTimeout bounds one session re-index. Zero uses
 	// defaultSessionIngestTimeout; only tests set it.
 	sessionIngestTimeout time.Duration
+	// reviewInputCapBytes, when set, is the redaction input cap the review
+	// scan holds the session's entries to. Zero redacts them as publication
+	// does, under publication's own cap; only tests set it, to reach the
+	// too-large refusal without a session of that size.
+	reviewInputCapBytes int
 
 	// Ingest state (protected by mu).
 	mu             sync.Mutex
 	ingestStatus   string // "idle", "running", "done", "error"
 	ingestProgress *ingest.ProgressState
 	ingestResult   *ingest.PipelineResult
-	ingestError    error
+	// ingestWritten is what the finished run wrote, counting a session that was
+	// still being written when the run read it.
+	ingestWritten ingest.WrittenCounts
+	// ingestNote is what the finished run says beside its counts: how many
+	// sessions the saved selection withheld because its rules disagree. It is
+	// empty when none were.
+	ingestNote  string
+	ingestError error
 	// sessionIngest is set while a one-session re-index runs, so it and the
 	// whole-machine ingest never run at once in this process.
 	sessionIngest bool
+
+	// kickstartFeed carries the import's state to the finish panels of saved
+	// setup sessions. Nil publishes nothing.
+	kickstartFeed *kickstartImportFeed
+	// ingestRun runs one whole-machine import. Nil runs the pipeline. A test
+	// replaces it to hold a run or to observe what it starts with.
+	ingestRun func(*ingest.ProgressState)
 }
 
 // configDir resolves the config directory this handler reads and writes under,
@@ -116,41 +144,33 @@ func syncUserPatterns(cfg *config.Config) ([]redact.UserPattern, error) {
 // GET /api/v1/sync/sessions — pushable sessions with sync status
 // --------------------------------------------------------------------------
 
-type syncSessionResponse struct {
-	ParentSessionID  *string           `json:"parentSessionId,omitempty"`
-	ParentUnresolved *bool             `json:"parentUnresolved,omitempty"`
-	ID               string            `json:"id"`
-	Harness          string            `json:"harness"`
-	ProjectName      string            `json:"projectName"`
-	ProjectHash      string            `json:"projectHash"`
-	HostSlug         string            `json:"hostSlug"`
-	StartTime        string            `json:"startTime"`
-	DurationMs       int64             `json:"durationMs"`
-	TotalTokens      int               `json:"totalTokens"`
-	TurnCount        int               `json:"turnCount"`
-	Model            string            `json:"model"`
-	SyncStatus       schema.SyncStatus `json:"syncStatus"`
-	// HoldReason says why a held row waits. Only a held row carries one.
-	HoldReason schema.SyncHoldReason `json:"holdReason,omitempty"`
-	// PreviouslyPushed reports that this session was published before, whatever
-	// its status now: a held row can have been published.
-	PreviouslyPushed bool `json:"previouslyPushed"`
-}
+// syncQueryInvalidCode is the one code the sync sessions route answers a
+// refused query with, whichever read the query asked for and whichever rule it
+// broke: an unknown view, a page size outside the closed set, a page below one,
+// a repeated field, a field the chosen view does not take, or, on a Home or
+// project-options read, a field the route does not publish. A grouped read
+// ignores a field the contract does not name. The message names the rule. The
+// code is a free string in the contract, so a caller that needs to tell the
+// rules apart reads the message; typed reasons would be a contract change. The
+// value is the code the Home reader already answered with before the route had
+// one code, so a caller of a Home read sees no change.
+const syncQueryInvalidCode = "sync_page_query_invalid"
 
 func (h *syncHandler) handleSyncSessions(w http.ResponseWriter, r *http.Request) {
-	// view is opt-in, exactly as on the sessions route. Omission preserves the
-	// exact legacy flat envelope; only the published grouped value selects the
-	// grouped sync payload, and any other value is refused rather than served
-	// as flat under a name the caller did not ask for.
+	// The query is parsed and validated against the contract here to choose
+	// the view. An omitted view is a Home read and serves the same bounded
+	// offset page as view=home; view=project-options serves the project
+	// picker; both go to homeHandler, which parses the query again. view=grouped
+	// serves the grouped payload from this parse. Any query the contract
+	// refuses answers 400 with syncQueryInvalidCode, the code homeHandler's own
+	// parse answers with, so the route names a refused query one way.
 	query, queryErr := schema.ParseLocalSyncSessionsQuery(r.URL.Query())
 	if queryErr != nil {
-		writeAPIError(w, http.StatusBadRequest,
-			queryErr.Error(),
-			"grouped_view_unknown")
+		writeAPIError(w, http.StatusBadRequest, queryErr.Error(), syncQueryInvalidCode)
 		return
 	}
 	view := query.View
-	if view == "home" || view == "project-options" {
+	if query.Home() || view == "project-options" {
 		home := h.home
 		if home == nil {
 			var reader homeReader
@@ -162,16 +182,17 @@ func (h *syncHandler) handleSyncSessions(w http.ResponseWriter, r *http.Request)
 		home.handleSessions(w, r)
 		return
 	}
-	if view == groupedViewValue {
-		h.serveGroupedSyncSessions(w, r)
+	if query.Grouped() {
+		h.serveGroupedSyncSessions(w, r, query)
 		return
 	}
-
-	var reader syncSessionReader
-	if h.store != nil {
-		reader = h.store
-	}
-	serveSyncSessions(w, r, reader)
+	// The contract's view menu is home, grouped and project-options, and the
+	// parse above refuses any other view, so no query reaches this point. A
+	// view the contract adds before this route serves it is refused here
+	// rather than answered with another view's shape.
+	writeAPIError(w, http.StatusBadRequest,
+		fmt.Sprintf("Sync sessions could not be listed because view %q has no reader in api.syncHandler.handleSyncSessions. No rows were returned, because answering with another view's shape would misstate the response. Omit view for Home, or request view=grouped or view=project-options, then retry.", query.View),
+		syncQueryInvalidCode)
 }
 
 type syncSessionReader interface {
@@ -182,47 +203,6 @@ type syncSessionReader interface {
 }
 
 var _ syncSessionReader = (*store.Store)(nil)
-
-func serveSyncSessions(w http.ResponseWriter, r *http.Request, db syncSessionReader) {
-	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
-
-	if db == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "store not available")
-		return
-	}
-
-	entries, err := loadSyncEntries(r.Context(), db)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("query sessions: %s", err))
-		return
-	}
-
-	result := make([]syncSessionResponse, 0, len(entries))
-	for _, entry := range entries {
-		s := entry.row
-		parentID, unresolved := syncParentMarkers(entry.identity)
-		result = append(result, syncSessionResponse{
-			ParentSessionID:  parentID,
-			ParentUnresolved: unresolved,
-			ID:               s.SessionID,
-			Harness:          s.ModelHarness,
-			ProjectName:      s.ProjectName,
-			ProjectHash:      s.ProjectHash,
-			HostSlug:         s.HostSlug,
-			StartTime:        time.UnixMilli(s.StartMs).UTC().Format(time.RFC3339),
-			DurationMs:       s.DurationMs,
-			TotalTokens:      s.TokensTotal,
-			TurnCount:        s.TurnCount,
-			Model:            s.ModelID,
-			SyncStatus:       entry.status,
-			HoldReason:       entry.hold,
-			PreviouslyPushed: s.PushedAt != nil,
-		})
-	}
-
-	data, _ := json.Marshal(map[string]any{"sessions": result})
-	w.Write(data)
-}
 
 // computeSyncStatus determines the sync status for a session row, and why a held
 // row waits. A session whose metrics are not computed yet is held for its
@@ -309,6 +289,10 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 		writeJSONError(w, http.StatusBadRequest, "missing session_id parameter")
 		return
 	}
+	if _, err := ingest.NewSessionID(sessionID); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid session_id parameter: "+err.Error())
+		return
+	}
 
 	// An omitted level is passed through UNFILLED. This door names no level of its
 	// own, and neither does its sibling on the push path: what a missing setting
@@ -332,11 +316,12 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 	redactLevel := config.ResolveRedactionPolicy(requestedLevel).Effective
 	userPatterns, err := syncUserPatterns(h.currentConfig())
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		refuseScan(w, failedScan(err.Error()))
 		return
 	}
 
 	if h.store == nil {
+		// A server with no store answers before any scan, with no code.
 		writeJSONError(w, http.StatusServiceUnavailable, "store not available")
 		return
 	}
@@ -349,12 +334,20 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 	}
 	redactor, err := redact.NewRedactor(redactLevel, userPatterns, xdg)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "create redactor: "+err.Error())
+		refuseScan(w, failedScan("create redactor: "+err.Error()))
 		return
 	}
-	document, err := h.readReviewDocument(r.Context(), sessionID, redactor)
+	var redactPasses redact.JSONRedactor = redactor
+	if h.redactReview != nil {
+		redactPasses = h.redactReview
+	}
+	// The scan runs in passes on the request's context. When the client
+	// leaves (the popup gave up, or the page closed), the pass in progress
+	// runs to its end and no later pass starts.
+	ctx := r.Context()
+	document, err := h.readReviewDocument(ctx, sessionID, redactPasses)
 	if err != nil {
-		writeJSONError(w, http.StatusNotFound, err.Error())
+		refuseScan(w, scanRefusalFor(ctx, err))
 		return
 	}
 	content := document.text
@@ -364,7 +357,18 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 	if h.detectReview != nil {
 		detect = h.detectReview
 	}
+	// Detection is the last long pass: it starts only for a client still
+	// waiting, and a client that left during it is logged as gone rather
+	// than answered.
+	if ctx.Err() != nil {
+		refuseScan(w, canceledScan)
+		return
+	}
 	matches := detect(content)
+	if ctx.Err() != nil {
+		refuseScan(w, canceledScan)
+		return
+	}
 
 	// Build replacement lookup.
 	replacements := buildReplacementLookup()
@@ -418,7 +422,7 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 
 	for _, m := range deduped {
 		if err := m.Category.Validate(); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			refuseScan(w, failedScan(err.Error()))
 			return
 		}
 		cat := m.Category.String()
@@ -516,7 +520,7 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 	// The preview is what the consent step shows, so a preview that breaks
 	// its own contract is refused rather than shown.
 	if err := resp.Validate(); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "redaction preview: "+err.Error())
+		refuseScan(w, failedScan("redaction preview: "+err.Error()))
 		return
 	}
 
@@ -585,6 +589,20 @@ func (d reviewDocument) locate(offset int) (entryIndex int, toolCallID string, o
 	return d.spans.Locate(offset - d.transcriptStart)
 }
 
+// readReviewDocument builds the text the consent scan runs over. It runs in
+// passes: the load reads the store on ctx, and the two long passes each
+// redact a whole document of the session in one engine call that cannot stop
+// part way, the entries and then the transcript content. ctx is checked
+// before each long pass and as the entries pass returns, so a scan whose
+// client left stops after the pass it is in instead of running every
+// remaining pass for nobody; the handler checks it again around detection.
+//
+// TestReviewScanStopsWithItsClient proves, through the handler, that a client
+// leaving during each long pass stops the scan after it. Two checks here have
+// a neighbour that stops the same client first, so no test tells them apart:
+// a client already gone is stopped by the load or by the check before the
+// entries pass, and the check as the entries pass returns only spares the
+// builds that run before the check ahead of the document pass.
 func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr string, redactor redact.JSONRedactor) (reviewDocument, error) {
 	input, detail, err := push.LoadPublicationInput(ctx, h.store, sessionIDStr)
 	if err != nil {
@@ -597,10 +615,16 @@ func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr strin
 	if cfg := h.currentConfig(); cfg != nil {
 		fields = cfg.Push.Fields
 	}
+	if err := ctx.Err(); err != nil {
+		return reviewDocument{}, err
+	}
 	// Validate the same recursive redaction used by publication before reporting
 	// a successful scan. A metadata key collision must remain a failed scan.
-	redacted, err := push.RedactEntries(redactor, input.Entries)
+	redacted, err := h.redactReviewEntries(redactor, input.Entries)
 	if err != nil {
+		return reviewDocument{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return reviewDocument{}, err
 	}
 	if _, err := push.BuildTranscriptContentValidated(&input.Metadata, redacted, defaults.PublishSchemaVersion, fields, input.SessionOrigin); err != nil {
@@ -620,6 +644,9 @@ func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr strin
 	if _, err := push.ScanPublication(content); err != nil {
 		return reviewDocument{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return reviewDocument{}, err
+	}
 	data, err := push.PublicationReviewText(content, redactor)
 	if err != nil {
 		return reviewDocument{}, err
@@ -629,6 +656,17 @@ func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr strin
 		return reviewDocument{}, err
 	}
 	return reviewDocument{text: string(metadata) + "\n" + data, transcriptStart: len(metadata) + 1, spans: spans}, nil
+}
+
+// redactReviewEntries redacts the session's entries as publication does, under
+// the cap publication holds them to. A test that sets reviewInputCapBytes
+// holds them to that smaller cap instead, to reach the too-large refusal
+// without a document of that size.
+func (h *syncHandler) redactReviewEntries(redactor redact.JSONRedactor, entries []schema.SessionEntry) ([]schema.SessionEntry, error) {
+	if h.reviewInputCapBytes > 0 {
+		return push.RedactEntriesWithInputCap(redactor, entries, h.reviewInputCapBytes)
+	}
+	return push.RedactEntries(redactor, entries)
 }
 
 // buildReplacementLookup builds a map from rule ID to replacement string.
@@ -1106,28 +1144,149 @@ func (h *syncHandler) handleSyncLogin(w http.ResponseWriter, _ *http.Request) {
 func (h *syncHandler) handleSyncIngest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
 
-	if h.currentConfig() == nil {
+	start, launch, err := h.reserveIngest(false)
+	switch {
+	case errors.Is(err, errIngestNoConfig):
 		writeJSONError(w, http.StatusServiceUnavailable, "config not available")
 		return
+	case err != nil:
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	case start.AlreadyRunning:
+		writeJSONError(w, http.StatusConflict, "ingest already running")
+		return
+	}
+	// Every saved setup session whose finish panel is still open watches this run
+	// too: the run reports its start and its end under each session's id.
+	h.kickstartFeed.run(launch, nil)
+
+	json.NewEncoder(w).Encode(map[string]string{"status": "running"})
+}
+
+// errIngestNoConfig is the refusal to import without a configuration.
+var errIngestNoConfig = errors.New("config not available")
+
+// ingestStart is what claiming the import found: AlreadyRunning is true when an
+// import was already running and nothing was claimed.
+type ingestStart struct {
+	AlreadyRunning bool
+}
+
+// reserveIngest claims the whole-machine import POST /api/v1/sync/ingest runs.
+// The claim is made (a request that arrives now finds an import running) and the
+// returned launch starts the run, which reports its final state to observe when
+// observe is not nil: idle with the counts of sessions written, or failed with
+// the reason. launch is nil unless the import was claimed. A caller that must
+// publish something before the import can speak, such as the end of a saved
+// setup session, launches after it has.
+//
+// preflight refuses to claim, with the reason, when the import could not start
+// (see ingestPreflight): an invalid saved selection, a redaction level this
+// version cannot apply, or a store that is behind and needs the upgrade a
+// server never runs. preflight false keeps the route's
+// long-standing behavior: such a configuration is reported by the run, in the
+// status route, not by the request that started it.
+func (h *syncHandler) reserveIngest(preflight bool) (ingestStart, func(observe func(schema.LocalKickstartIngest)), error) {
+	cfg := h.currentConfig()
+	if cfg == nil {
+		return ingestStart{}, nil, errIngestNoConfig
+	}
+	if preflight {
+		if err := h.ingestPreflight(cfg); err != nil {
+			return ingestStart{}, nil, err
+		}
 	}
 
 	h.mu.Lock()
 	if h.ingestStatus == "running" || h.sessionIngest {
 		h.mu.Unlock()
-		writeJSONError(w, http.StatusConflict, "ingest already running")
-		return
+		return ingestStart{AlreadyRunning: true}, nil, nil
 	}
 
 	progState := ingest.NewProgressState()
 	h.ingestStatus = "running"
 	h.ingestProgress = progState
 	h.ingestResult = nil
+	h.ingestWritten = ingest.WrittenCounts{}
+	h.ingestNote = ""
 	h.ingestError = nil
 	h.mu.Unlock()
 
-	go h.runIngestPipeline(progState)
+	launch := func(observe func(schema.LocalKickstartIngest)) {
+		run := h.ingestRun
+		if run == nil {
+			run = h.runIngestPipeline
+		}
+		go func() {
+			run(progState)
+			if observe != nil {
+				observe(h.ingestWire())
+			}
+		}()
+	}
+	return ingestStart{}, launch, nil
+}
 
-	json.NewEncoder(w).Encode(map[string]string{"status": "running"})
+// ingestWire is the finished import as the kickstart topic reports it: idle with
+// the counts of sessions written and, when the saved selection withheld
+// sessions, the note that says so, or failed with the reason.
+func (h *syncHandler) ingestWire() schema.LocalKickstartIngest {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.ingestStatus == "error" || h.ingestError != nil {
+		message := "the import ended without a reason"
+		if h.ingestError != nil {
+			message = h.ingestError.Error()
+		}
+		return schema.LocalKickstartIngest{State: schema.LocalKickstartIngestFailed, Error: message}
+	}
+	return schema.LocalKickstartIngest{State: schema.LocalKickstartIngestIdle, Note: h.ingestNote, New: h.ingestWritten.New, Updated: h.ingestWritten.Updated}
+}
+
+// ingestPreflight is the one place that decides whether an import can start. It
+// runs the checks the run itself makes before it reads a source or opens the
+// store, so a caller that asks first is told what the run would be told, and
+// nothing is claimed for an import that would refuse at once.
+func (h *syncHandler) ingestPreflight(cfg *config.Config) error {
+	if err := checkIngestable(cfg); err != nil {
+		return err
+	}
+	return h.refuseBehindStore()
+}
+
+// refuseBehindStore refuses an import while the store is behind the schema
+// this build needs, or still owes a recount an earlier upgrade did not
+// finish. A server never upgrades the store: there is no terminal watching
+// it. The check only reads, so a refused import changes no byte, and the
+// refusal is the one store.Open gives a behind store: it names the terminal
+// command that runs the upgrade. This is defensive: the server refuses a
+// behind store at start, so the refusal means the store fell behind under a
+// running server.
+func (h *syncHandler) refuseBehindStore() error {
+	return store.RefuseBehind(string(h.dbPath()))
+}
+
+// checkIngestable refuses a configuration the import cannot apply, before any
+// source is read: an invalid saved selection, or a redaction level this version
+// cannot apply.
+func checkIngestable(cfg *config.Config) error {
+	if err := config.ValidateSelection(cfg.Selection); err != nil {
+		return fmt.Errorf("the import was not started because the saved selection is invalid, found in internal/api.checkIngestable before any source was read: %w; no source was read or imported and nothing was changed; choose the sessions to import again in setup (or run `peasant kickstart`), then import again", err)
+	}
+	// Refuse an import under a level this version cannot apply, rather than
+	// storing transcripts the user believes were anonymised at import time. No
+	// supported level redacts while ingest writes: that is the deferred redaction
+	// model, and redaction happens on the way out.
+	if !config.RedactionLevelSupported(cfg.Redaction.Level) {
+		return &config.UnsupportedRedactionLevelError{
+			Level:     cfg.Redaction.Level,
+			Source:    "the loaded configuration",
+			Operation: "the web ingest",
+			Step:      "before any transcript was read or written",
+			Impact:    "Nothing was imported and nothing already imported was changed.",
+		}
+	}
+	return nil
 }
 
 // --------------------------------------------------------------------------
@@ -1191,14 +1350,14 @@ func (h *syncHandler) handleSyncIngestSession(w http.ResponseWriter, r *http.Req
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	pipeline, closeStore, err := h.newIngestPipeline(ingest.NewProgressState(), &ingestSessionScope{id: id, harness: harness})
+	built, err := h.newIngestPipeline(ingest.NewProgressState(), &ingestSessionScope{id: id, harness: harness})
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, err.Error(), "session_ingest_failed")
 		return
 	}
-	defer closeStore()
+	defer built.release()
 	started := time.Now()
-	result, err := pipeline.Run(ctx)
+	result, err := built.pipeline.Run(ctx)
 	if errors.Is(err, ingest.ErrHarvestRunning) {
 		writeAPIError(w, http.StatusConflict, "another harvest is running on this data dir (for example `peasant harvest` in a terminal); the previous index was kept; retry when it finishes", "ingest_running")
 		return
@@ -1208,6 +1367,14 @@ func (h *syncHandler) handleSyncIngestSession(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if err != nil {
+		// A scope miss already states why the id could not be used and the
+		// command that fixes it; the popup shows both instead of a quoted Go
+		// error.
+		var scopeErr *ingest.SessionScopeError
+		if errors.As(err, &scopeErr) {
+			writeAPIError(w, http.StatusUnprocessableEntity, fmt.Sprintf("re-indexing this session: %s; %s", scopeErr.Reason(), scopeErr.FixLine()), "session_ingest_refused")
+			return
+		}
 		writeAPIError(w, http.StatusInternalServerError, fmt.Sprintf("re-indexing this session: %v; the previous index was kept", err), "session_ingest_failed")
 		return
 	}
@@ -1229,6 +1396,16 @@ func (h *syncHandler) handleSyncIngestSession(w http.ResponseWriter, r *http.Req
 			notes = append(notes, diagnostic.Message)
 			if line, ok := ingest.MalformedJSONLRecordLine(diagnostic.Message); ok {
 				unreadable = append(unreadable, sessionIngestUnreadable{Line: line, Reason: diagnostic.Message})
+			}
+		}
+	}
+	// A recording that is recorded but no longer readable keeps its stored copy.
+	// `open` says so on one stderr line; the popup shows the same line as a note,
+	// so the user knows why the copy it is about to publish did not change.
+	if result.ScopeReport != nil {
+		if member, ok := result.ScopeReport.SelectedMember(id); ok {
+			if line := member.UnreadableOpenLine(); line != "" {
+				notes = append(notes, line)
 			}
 		}
 	}
@@ -1294,6 +1471,13 @@ func storedEvidenceStillRefusedNote(evidenceErr error) string {
 }
 
 func sessionIngestFailure(result *ingest.PipelineResult, id ingest.SessionID) string {
+	// A recorded session whose source is gone is not a failure: the run kept the
+	// stored copy, and the response carries the same warning `open` prints.
+	if result.ScopeReport != nil {
+		if member, ok := result.ScopeReport.SelectedMember(id); ok && member.Outcome == ingest.LocateStoredUnreadable {
+			return ""
+		}
+	}
 	reached := false
 	for _, session := range result.Sessions {
 		if session.SessionID != id {
@@ -1318,14 +1502,15 @@ func sessionIngestFailure(result *ingest.PipelineResult, id ingest.SessionID) st
 // runIngestPipeline constructs and runs the full ingest pipeline, mirroring
 // the pattern from buildFTUEIngestRunner in cmd/peasant/cmd_kickstart.go.
 func (h *syncHandler) runIngestPipeline(progState *ingest.ProgressState) {
-	pipeline, closeStore, err := h.newIngestPipeline(progState, nil)
+	built, err := h.newIngestPipeline(progState, nil)
 	if err != nil {
 		h.setIngestError(err)
 		return
 	}
-	defer closeStore()
+	defer built.release()
 
-	result, err := pipeline.Run(context.Background())
+	result, err := built.pipeline.Run(context.Background())
+	appendSelectionConflictDiagnostics(result, built.conflicts, h.selectionConfigPath())
 	if errors.Is(err, ingest.ErrHarvestRunning) {
 		h.setIngestError(fmt.Errorf("another harvest is running on this data dir (for example `peasant harvest` in a terminal); retry when it finishes"))
 		return
@@ -1335,9 +1520,12 @@ func (h *syncHandler) runIngestPipeline(progState *ingest.ProgressState) {
 		return
 	}
 
+	written := result.Written(func(id ingest.SessionID) bool { return built.storedBefore[id.String()] })
 	h.mu.Lock()
 	h.ingestStatus = "done"
 	h.ingestResult = result
+	h.ingestWritten = written
+	h.ingestNote = built.conflicts.Summary(h.selectionConfigPath())
 	h.mu.Unlock()
 }
 
@@ -1347,17 +1535,37 @@ type ingestSessionScope struct {
 	harness ingest.Harness
 }
 
-// newIngestPipeline builds the ingest pipeline the web routes run, and the
-// release of the store it opened. A nil scope runs every configured source; a
-// session scope reads that session's harness source only and processes that
-// session only, re-reading its recording even when the index looks current.
-func (h *syncHandler) newIngestPipeline(progState *ingest.ProgressState, scope *ingestSessionScope) (*ingest.Pipeline, func(), error) {
+// selectionConfigPath is the configuration file a withheld-conflict notice names.
+func (h *syncHandler) selectionConfigPath() string {
+	return h.configPath
+}
+
+// builtIngest is an import ready to run, with what it needs around the run.
+type builtIngest struct {
+	pipeline *ingest.Pipeline
+	// release closes the store the pipeline writes through.
+	release func()
+	// conflicts names sessions the saved selection withheld because its rules
+	// disagree. It is nil unless the selection filter was installed.
+	conflicts *selectionfilter.ConflictRecorder
+	// storedBefore holds the ids of the sessions the store held before the run.
+	// Only a whole-machine import reads the store for it; a session scope leaves
+	// it nil.
+	storedBefore map[string]bool
+}
+
+// newIngestPipeline builds the ingest pipeline the web routes run. A nil scope
+// runs every configured source and, when the saved selection is selected,
+// applies that selection. A session scope reads that session's harness source
+// only and processes that session only, re-reading its recording even when the
+// index looks current, and does not apply the saved selection.
+func (h *syncHandler) newIngestPipeline(progState *ingest.ProgressState, scope *ingestSessionScope) (*builtIngest, error) {
 	cfg := h.currentConfig()
 	if cfg == nil {
-		return nil, nil, fmt.Errorf("config not available")
+		return nil, errIngestNoConfig
 	}
-	if err := config.ValidateSelection(cfg.Selection); err != nil {
-		return nil, nil, fmt.Errorf("web ingest: invalid saved selection while preparing the pipeline in internal/api.newIngestPipeline: %w; no source was read or imported; run `peasant kickstart` to repair the saved selection, then retry", err)
+	if err := checkIngestable(cfg); err != nil {
+		return nil, err
 	}
 	fs := &ingest.OSFileSystem{}
 	git := &ingest.ExecGitResolver{}
@@ -1367,7 +1575,7 @@ func (h *syncHandler) newIngestPipeline(progState *ingest.ProgressState, scope *
 	if scope != nil {
 		source, ok := sources[scope.harness]
 		if !ok {
-			return nil, nil, fmt.Errorf("the %s source is not enabled in config.yaml, so this session's recording cannot be read again; nothing was changed; enable sources.%s and retry", scope.harness, scope.harness)
+			return nil, fmt.Errorf("the %s source is not enabled in config.yaml, so this session's recording cannot be read again; nothing was changed; enable sources.%s and retry", scope.harness, scope.harness)
 		}
 		sources = map[defaults.Harness]ingest.SourceConfig{scope.harness: source}
 	}
@@ -1378,59 +1586,95 @@ func (h *syncHandler) newIngestPipeline(progState *ingest.ProgressState, scope *
 	}
 	resolvedOutput, err := ingest.NewResolvedPath(outputPath)
 	if err != nil {
-		return nil, nil, fmt.Errorf("resolve output path: %w", err)
+		return nil, fmt.Errorf("resolve output path: %w", err)
 	}
 
-	staleness := time.Duration(cfg.Output.StalenessThresholdSec) * time.Second
-	if staleness == 0 {
-		staleness = time.Duration(defaults.ConfigStalenessThresholdSec) * time.Second
-	}
+	staleness := cfg.StalenessWindow()
 
 	pipelineCfg := ingest.PipelineConfig{
 		Sources:            sources,
 		OutputDir:          resolvedOutput,
 		StalenessThreshold: staleness,
 		Write:              cfg.Write,
-		Progress:           progState,
+		// Always on: the pipeline stores the run's profile with its audit row.
+		IndexProfiler: &ingest.IndexProfiler{},
+		Progress:      progState,
 	}
 	if scope != nil {
-		// The same scope as `peasant harvest --session <id> --force`.
-		pipelineCfg.AllowedSessionIDs = map[ingest.SessionID]bool{scope.id: true}
+		// The same scope as `peasant harvest --session <id> --force`: related
+		// sessions are included by default, the harness narrows the source, and
+		// the force re-reads a recording whose index looks current. The command
+		// prefix always carries this handler's data directory, so a message's
+		// suggested commands read the store this run wrote.
+		sessionScope, err := ingest.NewSessionScope([]ingest.SessionID{scope.id}, ingest.RelatedInclude)
+		if err != nil {
+			return nil, fmt.Errorf("build the one-session scope for the web ingest: %w; nothing was changed", err)
+		}
+		pipelineCfg.Scope = &sessionScope
+		pipelineCfg.Command = "harvest"
+		pipelineCfg.CommandPrefix = clicommand.Prefix(clicommand.Binding{DataDir: string(h.dataDir())})
 		pipelineCfg.Harness = &scope.harness
 		pipelineCfg.Force = true
-	}
-
-	// Refuse an import under a level this version cannot apply, rather than
-	// storing transcripts the user believes were anonymised at import time. No
-	// supported level redacts while ingest writes: that is the deferred redaction
-	// model, and redaction happens on the way out.
-	if !config.RedactionLevelSupported(cfg.Redaction.Level) {
-		return nil, nil, &config.UnsupportedRedactionLevelError{
-			Level:     cfg.Redaction.Level,
-			Source:    "the loaded configuration",
-			Operation: "the web ingest",
-			Step:      "before any transcript was read or written",
-			Impact:    "Nothing was imported and nothing already imported was changed.",
-		}
 	}
 
 	// Open DB and wire analytics stages.
 	dataDir := string(h.dataDir())
 	if err := os.MkdirAll(dataDir, defaults.PrivateDirPerm); err != nil {
-		return nil, nil, fmt.Errorf("create data directory: %w", err)
+		return nil, fmt.Errorf("create data directory: %w", err)
 	}
 	// The same store a CLI harvest writes through, so this run indexes at the
 	// managed revision and can re-index what a harvest stored.
 	storeOptions, err := store.ManagedGenerationOptions(string(resolvedOutput))
 	if err != nil {
-		return nil, nil, err
+		return nil, err
+	}
+	// A server never upgrades the store: there is no terminal watching it.
+	// The run asks again at the point it would open the store: a run that was
+	// not asked first (the import route, a one-session re-index) is refused
+	// here, and so is a store that fell behind since the caller asked, or
+	// under a running server. The refusal names the terminal command that
+	// runs the upgrade, and the store is not opened.
+	if err := h.refuseBehindStore(); err != nil {
+		return nil, err
 	}
 	db, err := store.Open(string(h.dbPath()), append(storeOptions, store.WithWriteConfig(cfg.Write))...)
 	if err != nil {
-		return nil, nil, fmt.Errorf("open analytics store: %w", err)
+		return nil, fmt.Errorf("open analytics store: %w", err)
 	}
 
-	pipeline, err := ingest.NewPipeline(fs, git, ingest.DefaultAdapterRegistry, pipelineCfg,
+	// A full import reads what the store holds before it writes anything: the
+	// finish panel counts a session as new or updated by whether its row was
+	// there, and the selection filter judges a stored session by the branch the
+	// setup tree lists it under.
+	var storedBefore map[string]bool
+	var selectionConflicts *selectionfilter.ConflictRecorder
+	if scope == nil {
+		stored, readErr := db.AllIngestedSessions(context.Background())
+		if readErr != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("read the sessions the local store already holds: %w; the import did not start and nothing was changed; fix the store error above and retry", readErr)
+		}
+		storedBefore = make(map[string]bool, len(stored))
+		for _, row := range stored {
+			storedBefore[row.SessionID] = true
+		}
+		// The saved selection applies to a full import. An explicit session
+		// re-index keeps the allowlist scope of `peasant harvest --session`
+		// and does not.
+		if cfg.Selection.Mode == config.SelectionModeSelected {
+			filter, recorder := selectionfilter.New(cfg, git, ingest.NewPhysicalPathResolver(),
+				selectionfilter.WithKnownSessions(discovery.NewStoreKnownSessions(stored), staleness))
+			pipelineCfg.PrepareSessionFilter = filter.Prepare
+			pipelineCfg.SessionFilter = filter.Match
+			pipelineCfg.SessionExclusionFilter = filter.Excludes
+			selectionConflicts = recorder
+		}
+	}
+
+	pipelineCfg.Validator = db
+	// Automatic ownership follows the signed-in account, from the same store
+	// this run writes. A signed-out server keeps working and claims nothing.
+	pipelineOptions := []ingest.PipelineOption{
 		ingest.WithRunLock(filepath.Join(string(h.dataDir()), ingest.RunLockFileName)),
 		ingest.WithRunLockNoWait(),
 		ingest.WithStore(db),
@@ -1446,12 +1690,18 @@ func (h *syncHandler) newIngestPipeline(progState *ingest.ProgressState, scope *
 		// the transcript it publishes can never match the pull requests its own
 		// commits are in.
 		ingest.WithGitDiffAnalyzer(ingest.NewExecGitDiffAnalyzer()),
-	)
+	}
+	if snapshot, claimErr := auth.CaptureCredentials(context.Background(), h.configHome); claimErr == nil {
+		pipelineOptions = append(pipelineOptions, ingest.WithSessionClaimer(db.AutomaticSessionClaimer(snapshot)))
+	} else if !errors.Is(claimErr, auth.ErrSignedOut) {
+		slog.Warn("web ingest: local ownership claim is off for this run", "error", claimErr)
+	}
+	pipeline, err := ingest.NewPipeline(fs, git, ingest.DefaultAdapterRegistry, pipelineCfg, pipelineOptions...)
 	if err != nil {
 		_ = db.Close()
-		return nil, nil, fmt.Errorf("create pipeline: %w", err)
+		return nil, fmt.Errorf("create pipeline: %w", err)
 	}
-	return pipeline, func() { _ = db.Close() }, nil
+	return &builtIngest{pipeline: pipeline, release: func() { _ = db.Close() }, conflicts: selectionConflicts, storedBefore: storedBefore}, nil
 }
 
 // setIngestError records a pipeline error under the mutex.
@@ -1496,6 +1746,7 @@ func (h *syncHandler) handleSyncIngestStatus(w http.ResponseWriter, _ *http.Requ
 	status := h.ingestStatus
 	prog := h.ingestProgress
 	result := h.ingestResult
+	written := h.ingestWritten
 	ingestErr := h.ingestError
 	h.mu.Unlock()
 
@@ -1520,8 +1771,8 @@ func (h *syncHandler) handleSyncIngestStatus(w http.ResponseWriter, _ *http.Requ
 
 	if result != nil {
 		resp["result"] = map[string]any{
-			"new":     result.Summary.New,
-			"updated": result.Summary.Updated,
+			"new":     written.New,
+			"updated": written.Updated,
 			// Local API contract unchanged: excluded sessions stay in "unchanged".
 			"unchanged": result.Summary.Unchanged + result.Summary.ExcludedBySelection,
 			"errors":    result.Summary.Errors,

@@ -31,6 +31,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/observationinventory"
 	"github.com/peasant-labs/peasant/internal/store"
 	schema "github.com/peasant-labs/schema"
+	schemaroute "github.com/peasant-labs/schema/route"
 )
 
 // Package-local response bodies.
@@ -59,6 +60,14 @@ type ServerConfig struct {
 	// Store is the SQLite analytics store, used to wire the annotation REST handlers.
 	// Nil disables annotation endpoints (returns 503).
 	Store *store.Store
+	// SegmentReader reads stored entries for the transcript segment producer.
+	// Nil falls back to Store; when neither is set the segment reads answer
+	// 503. A reader that is also a full store (the mock transcript store a
+	// mocked sessions section is served from) serves the v=2 positioned reads
+	// too, so every transcript read of a session comes from one store. It is
+	// an interface so a focused test can drive the cut, the short-page arm, and
+	// the single-flight guard without a real database.
+	SegmentReader SegmentReader
 	// Config is the loaded application config. Used by the sync handler for
 	// redaction settings and push configuration. Nil disables sync endpoints.
 	Config *config.Config
@@ -105,15 +114,38 @@ type Server struct {
 	groupedRevision string
 	// memberScopes is the bounded server-local TTL cache of opaque member scopes.
 	memberScopes *memberScopeCache
+	// groupedGathers holds the candidate sets of recent grouped list reads, so
+	// the later pages of one read at one store revision do not gather again.
+	groupedGathers *groupedGatherCache
+
+	// segments computes and caches transcript segment directories for the
+	// transcript read path. It is nil when the server has no stored-session
+	// reader, and the three segment reads then answer 503.
+	segments *segmentProducer
 
 	// live is the configuration the handlers apply: Config plus every setting
 	// saved through the settings routes since the server started.
 	live *liveConfig
 
+	// kickstart holds the live setup sessions, one per scope. Listen creates it.
+	kickstart *kickstartSessions
+	// kickstartTune lets a test replace members of the session environment
+	// before the sessions are created. Production leaves it nil.
+	kickstartTune func(*kickstartEnv)
+	// syncTune lets a test replace members of the sync handler before its routes
+	// are mounted. Production leaves it nil.
+	syncTune func(*syncHandler)
+
 	// bg tracks background tasks spawned by request handlers (WebSocket
 	// broadcasts after a mutation). Shutdown drains it so no task can touch
 	// the store after the owner closes it.
 	bg sync.WaitGroup
+
+	// shutdownOnce/shutdownDone coordinate Serve returning after an
+	// asynchronous Shutdown (such as handleShutdown) finishes draining active
+	// HTTP responses and background tasks.
+	shutdownOnce sync.Once
+	shutdownDone chan struct{}
 }
 
 // spawnBackground runs fn on its own goroutine, tracked in s.bg so Shutdown
@@ -143,10 +175,19 @@ func NewServer(cfg ServerConfig) *Server {
 		hub:             cfg.Hub,
 		groupedVariants: make(map[GroupedRouteVariant]GroupedVariantSource),
 		memberScopes:    newMemberScopeCache(memberScopeTTL, memberScopeMaxEntries),
+		groupedGathers:  newGroupedGatherCache(groupedGatherTTL, groupedGatherMaxEntries),
 		live:            newLiveConfig(cfg.Config),
+		shutdownDone:    make(chan struct{}),
 	}
 	if provider, ok := cfg.Provider.(groupedCandidateProvider); ok {
 		s.groupedRevision = provider.GroupedScopeRevision()
+	}
+	segmentReader := cfg.SegmentReader
+	if segmentReader == nil && cfg.Store != nil {
+		segmentReader = cfg.Store
+	}
+	if segmentReader != nil {
+		s.segments = newSegmentProducer(segmentReader)
 	}
 	return s
 }
@@ -175,6 +216,9 @@ func (s *Server) Listen(ctx context.Context) error {
 
 	// API routes
 	mux.HandleFunc("GET "+defaults.RouteHealth.String(), s.handleHealth)
+	if s.cfg.Store != nil {
+		mux.Handle("GET "+defaults.RouteAttachment.String(), s.handleAttachment())
+	}
 	mux.HandleFunc("POST "+defaults.RouteShutdown.String(), s.handleShutdown(ctx))
 	mux.HandleFunc(defaults.RouteWS.String(), s.handleWebSocket)
 	mux.HandleFunc("GET "+defaults.RouteConfigMock.String(), s.handleMockConfig)
@@ -186,6 +230,11 @@ func (s *Server) Listen(ctx context.Context) error {
 	mux.HandleFunc("GET "+defaults.RouteSessionSummaries.String(), s.handleSessionSummariesByID)
 	mux.HandleFunc("GET /api/v1/web/discovery", s.handleWebDiscovery)
 	mux.HandleFunc("GET "+defaults.RouteSessionTranscript.String(), s.handleSessionTranscript)
+	mux.HandleFunc("GET "+defaults.RouteSessionTranscriptSegments.String(), s.handleTranscriptSegments)
+	mux.HandleFunc("GET "+defaults.RouteSessionTranscriptSegment.String(), s.handleTranscriptSegment)
+	mux.HandleFunc("GET "+defaults.RouteSessionTranscriptWindow.String(), s.handleTranscriptWindow)
+	mux.HandleFunc(schemaroute.LocalGetSessionTranscriptOutline.MuxPattern(), s.handleTranscriptOutline)
+	mux.HandleFunc(schemaroute.LocalListSessionChildren.MuxPattern(), s.handleSessionChildren)
 	mux.HandleFunc("GET /api/v1/annotations/review-sessions", s.handleReviewSessions)
 	mux.HandleFunc("POST "+defaults.RouteLocalFeedback.String(), s.handleLocalFeedback)
 
@@ -199,6 +248,7 @@ func (s *Server) Listen(ctx context.Context) error {
 	mux.HandleFunc("GET "+defaults.RouteReviewChange.String(), s.handleReviewChange)
 	mux.HandleFunc("GET "+defaults.RouteReviewDiff.String(), s.handleReviewDiff)
 	mux.HandleFunc("GET "+defaults.RouteSearch.String(), s.handleSearch)
+	mux.HandleFunc("GET "+defaults.RouteQuality.String(), s.handleQualityPage)
 	mux.HandleFunc("GET "+groupedMembersRoute, s.handleHelperGroupMembers)
 
 	// Annotation REST routes
@@ -206,6 +256,7 @@ func (s *Server) Listen(ctx context.Context) error {
 		annotationStore: s.cfg.Store,
 		hub:             s.hub,
 		spawn:           func(fn func(context.Context)) { s.spawnBackground(ctx, fn) },
+		configHome:      s.cfg.ConfigHome,
 	}
 	if s.cfg.Store != nil {
 		ah.typeReader = annotations.NewTypeReader(s.cfg.Store)
@@ -217,12 +268,19 @@ func (s *Server) Listen(ctx context.Context) error {
 
 	// Sync/push routes
 	sh := &syncHandler{
-		store:       s.cfg.Store,
-		config:      s.live,
-		scopeIssuer: s,
-		configHome:  s.cfg.ConfigHome,
-		dataHome:    s.cfg.DataHome,
-		stateHome:   s.cfg.StateHome,
+		store:        s.cfg.Store,
+		config:       s.live,
+		groupedReads: s,
+		configHome:   s.cfg.ConfigHome,
+		configPath:   s.cfg.ConfigPath,
+		dataHome:     s.cfg.DataHome,
+		stateHome:    s.cfg.StateHome,
+	}
+	// The import reports its state to every saved setup session that is kept.
+	kickstartFeed := newKickstartImportFeed()
+	sh.kickstartFeed = kickstartFeed
+	if s.syncTune != nil {
+		s.syncTune(sh)
 	}
 	// The grouped sync chooser view registers the exact sync predicate on the
 	// same member seam the sessions and search routes use, so expanding a sync
@@ -279,6 +337,22 @@ func (s *Server) Listen(ctx context.Context) error {
 	mux.HandleFunc("GET "+defaults.RouteSettings.String(), settingsRoutes.handleGetSettings)
 	mux.HandleFunc("PATCH "+defaults.RouteSettings.String(), settingsRoutes.handleUpdateSetting)
 
+	// Kickstart routes: the local setup sessions and their live topic.
+	sessionEnv := s.kickstartEnv(ctx)
+	if s.kickstartTune != nil {
+		s.kickstartTune(&sessionEnv)
+	}
+	s.kickstart = newKickstartSessions(sessionEnv)
+	kickstartFeed.attach(s.kickstart)
+	if s.hub != nil {
+		s.hub.attachKickstart(s.kickstart)
+	}
+	registerKickstartRoutes(mux, &kickstartHandler{
+		sessions:   s.kickstart,
+		configPath: s.cfg.ConfigPath,
+		commit:     &kickstartCommitter{sessions: s.kickstart, ingest: sh, live: s.live, catalog: catalog, feed: kickstartFeed},
+	})
+
 	// Static assets or dev proxy
 	if s.cfg.DevMode && s.cfg.DevProxyAddr != "" {
 		proxyURL, err := url.Parse("http://" + s.cfg.DevProxyAddr)
@@ -297,7 +371,7 @@ func (s *Server) Listen(ctx context.Context) error {
 	}
 
 	s.server = &http.Server{
-		Handler: requestLogger(localRequestGuard(mux)),
+		Handler: requestLogger(localRequestGuard(mux), mux),
 	}
 
 	lns, err := listenLoopback(s.cfg.Port)
@@ -338,6 +412,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		return s.Shutdown(shutdownCtx)
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {
+			<-s.shutdownDone
 			return nil
 		}
 		// One listener failed; stop the others so none keeps serving alone.
@@ -359,9 +434,13 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 // Shutdown gracefully stops the server, then waits for every tracked
 // background task so the caller can safely close the store afterwards.
 func (s *Server) Shutdown(ctx context.Context) error {
+	defer s.shutdownOnce.Do(func() { close(s.shutdownDone) })
 	var err error
 	if s.server != nil {
 		err = s.server.Shutdown(ctx)
+	}
+	if s.kickstart != nil {
+		s.kickstart.shutdown()
 	}
 	s.bg.Wait()
 	return err
@@ -630,18 +709,13 @@ func (s *Server) handleReviewSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pool := s.cfg.Store.Pool()
-	conn, err := pool.Take(r.Context())
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "db connection failed")
-		return
-	}
-	defer pool.Put(conn)
-
 	// Query sessions that have agent (llm-judge) friction annotations,
-	// with counts of agent and human episodes.
+	// with counts of agent and human episodes. The store owns the read so the
+	// queue shares the session turn count definition instead of re-deriving it.
 	type reviewRow struct {
-		ID            string `json:"id"`
+		ID string `json:"id"`
+		// TurnCount is the count the queue row shows: the conversation
+		// turn count.
 		TurnCount     int    `json:"turnCount"`
 		Project       string `json:"project"`
 		AgentEpisodes int    `json:"agentEpisodes"`
@@ -649,58 +723,27 @@ func (s *Server) handleReviewSessions(w http.ResponseWriter, r *http.Request) {
 		Status        string `json:"status"`
 	}
 
-	query := `SELECT
-		COALESCE(ats.session_id, ate.session_id) as sid,
-		COALESCE(CASE WHEN s.active_generation_id IS NOT NULL THEN c.turn_count ELSE m.turn_count END, 0),
-		COALESCE(p.canonical_cwd, p.project_hash, ''),
-		SUM(CASE WHEN ak.name = 'agent' THEN 1 ELSE 0 END) as agent_count,
-		SUM(CASE WHEN ak.name = 'human' THEN 1 ELSE 0 END) as human_count
-	FROM annotations a
-	JOIN annotation_types t ON t.id = a.annotation_type_id
-	JOIN annotators ann ON ann.id = a.annotator_id
-	JOIN annotator_kinds ak ON ak.id = ann.kind_id
-	LEFT JOIN annotation_target_sessions ats ON ats.annotation_id = a.id
-	LEFT JOIN annotation_target_entries ate ON ate.annotation_id = a.id
-	LEFT JOIN sessions s ON s.session_id = COALESCE(ats.session_id, ate.session_id)
-	LEFT JOIN session_metrics m ON m.session_id = s.session_id
-	LEFT JOIN session_captured_stats c ON c.session_id = s.session_id
-	LEFT JOIN projects p ON s.project_hash = p.project_hash
-	WHERE t.type_id = 'research.friction_episode'
-	AND a.superseded_by IS NULL
-	GROUP BY sid
-	HAVING agent_count > 0
-	ORDER BY sid`
-
-	var rows []reviewRow
-	stmt, _, stmtErr := conn.PrepareTransient(query)
-	if stmtErr != nil {
-		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("query failed: %s", stmtErr))
+	stored, err := s.cfg.Store.ListFrictionReviewSessions(r.Context())
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("query failed: %s", err))
 		return
 	}
-	defer stmt.Finalize()
-
-	for {
-		hasRow, stepErr := stmt.Step()
-		if stepErr != nil {
-			break
-		}
-		if !hasRow {
-			break
-		}
-		project := stmt.ColumnText(2)
+	rows := make([]reviewRow, 0, len(stored))
+	for _, row := range stored {
+		project := row.Project
 		if idx := strings.LastIndex(project, "/"); idx >= 0 {
 			project = project[idx+1:]
 		}
 		status := "pending"
-		if stmt.ColumnInt(4) > 0 {
+		if row.HumanEpisodes > 0 {
 			status = "done"
 		}
 		rows = append(rows, reviewRow{
-			ID:            stmt.ColumnText(0),
-			TurnCount:     stmt.ColumnInt(1),
+			ID:            row.SessionID,
+			TurnCount:     row.TurnCount,
 			Project:       project,
-			AgentEpisodes: stmt.ColumnInt(3),
-			HumanEpisodes: stmt.ColumnInt(4),
+			AgentEpisodes: row.AgentEpisodes,
+			HumanEpisodes: row.HumanEpisodes,
 			Status:        status,
 		})
 	}
@@ -755,10 +798,10 @@ type spaHandler struct {
 	fs http.FileSystem
 }
 
-type spaRoutePrefix string
+type spaRoutePrefix = defaults.SPARoutePrefix
 
 const (
-	spaProjectsRoute spaRoutePrefix = "/projects/"
+	spaProjectsRoute                = defaults.SPARouteProjects
 	spaMapRoute      spaRoutePrefix = "/map/"
 	spaReviewRoute   spaRoutePrefix = "/review/"
 )
@@ -927,32 +970,80 @@ func pathExt(p string) string {
 	return path.Ext(p)
 }
 
+// diagnosticPathKey lets the pre-mux local guard use the same private route
+// description as the request logger. It is set only for sensitive paths.
+type diagnosticPathKey struct{}
+
+// requestDiagnosticPath uses the actual mux to identify preview requests even
+// before the guard runs. Unknown or unclean paths under the setup-session route
+// are conservatively masked: a malformed preview may not match any mux route.
+// Other registered, canonical routes retain their existing path diagnostics.
+func requestDiagnosticPath(mux *http.ServeMux, r *http.Request) string {
+	prefix := defaults.RouteKickstartSessions.String() + "/"
+	if !strings.HasPrefix(r.URL.Path, prefix) && !strings.HasPrefix(path.Clean(r.URL.Path), prefix) {
+		return r.URL.Path
+	}
+	_, pattern := mux.Handler(r)
+	if pattern == "GET "+defaults.RouteKickstartPreview.String() {
+		return defaults.RouteKickstartPreview.String()
+	}
+	if pattern != "" && pattern != "/" && path.Clean(r.URL.EscapedPath()) == r.URL.EscapedPath() {
+		return r.URL.Path
+	}
+	return defaults.RouteKickstartSessions.String() + "/{path omitted}"
+}
+
+// diagnosticPath returns the safe route description supplied before the guard,
+// or the ordinary path for unrelated requests such as WebSocket handshakes.
+func diagnosticPath(r *http.Request) string {
+	if description, ok := r.Context().Value(diagnosticPathKey{}).(string); ok {
+		return description
+	}
+	return r.URL.Path
+}
+
 // requestLogger wraps an http.Handler with slog-based request logging.
-// Logs method, path, status, and duration for every request.
-func requestLogger(next http.Handler) http.Handler {
+// Logs method, path, status, and duration for every request, and the error
+// code of a refusal that names one.
+func requestLogger(next http.Handler, mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		if description := requestDiagnosticPath(mux, r); description != r.URL.Path {
+			r = r.WithContext(context.WithValue(r.Context(), diagnosticPathKey{}, description))
+		}
 		rw := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rw, r)
-		slog.Info("http",
+		attrs := []any{
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", diagnosticPath(r),
 			"status", rw.status,
-			"dur", time.Since(start).Round(time.Millisecond),
-		)
+		}
+		if rw.code != "" {
+			attrs = append(attrs, "code", rw.code)
+		}
+		attrs = append(attrs, "dur", time.Since(start).Round(time.Millisecond))
+		slog.Info("http", attrs...)
 	})
 }
 
-// statusRecorder captures the HTTP status code written by the handler.
+// statusRecorder captures the HTTP status code written by the handler, and
+// the error code of a refusal written through writeAPIError.
 // It implements http.Hijacker so WebSocket upgrades work through the wrapper.
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
+	code   string
 }
+
+var _ errorCodeRecorder = (*statusRecorder)(nil)
 
 func (r *statusRecorder) WriteHeader(code int) {
 	r.status = code
 	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *statusRecorder) recordErrorCode(code string) {
+	r.code = code
 }
 
 func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {

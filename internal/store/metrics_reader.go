@@ -12,6 +12,7 @@ import (
 )
 
 // SQL constants for the metrics read path.
+// Duration divisions below mirror ingest.DurationMsToMinutes.
 const (
 	// V23+: host_slug is no longer a column on sessions; must JOIN host_slugs.
 	sqlLookupSessionLocation = `SELECT h.host_slug, s.parent_id
@@ -21,7 +22,7 @@ WHERE s.session_id = ? LIMIT 1`
 
 	sqlGetMetrics = `SELECT
     m.session_id,
-    CASE WHEN s.active_generation_id IS NOT NULL THEN c.turn_count ELSE m.turn_count END,
+    ` + sqlSessionTurnCount + `,
     CASE WHEN s.active_generation_id IS NOT NULL THEN c.subagent_count ELSE m.subagent_count END,
     title, outcome,
     total_tokens, input_tokens,

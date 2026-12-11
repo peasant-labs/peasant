@@ -1,0 +1,81 @@
+required_names:
+  - header_outline_and_directory_open_zero_content_blobs
+  - claude_compacted_session_opens_on_pre_compaction_first_turn
+  - codex_resumed_session_is_one_timeline_with_inline_resume_marker
+  - opencode_fork_opens_at_fork_turn_with_history_partition_for_parent_prefix
+  - zero_blob_directory_cut_matches_segment_hydration_bytes
+  - paged_child_sessions_order_and_validation
+  - session_scoped_representation_coherence_ignores_unrelated_writes
+  - v1_endpoints_and_full_durable_read_remain_byte_compatible
+  - claude_folded_tool_wrappers_and_represented_text_hydrate_200
+  - unknown_session_returns_404_across_all_progressive_endpoints
+  - bad_params_and_out_of_range_indices_return_400_and_404
+
+cases:
+  - name: header_outline_and_directory_open_zero_content_blobs
+    harness: claude-code
+    mode: v2
+    turn_count: 40
+    child_count: 10
+    diagnostics_partial: true
+    compaction_at: 4
+    outline_limit: 20
+
+  - name: claude_compacted_session_opens_on_pre_compaction_first_turn
+    harness: claude-code
+    mode: v2
+    turn_count: 20
+    compaction_at: 6
+
+  - name: codex_resumed_session_is_one_timeline_with_inline_resume_marker
+    harness: codex
+    mode: v2
+    earlier_state: uncertain_migrated
+    earlier_turns: 4
+    turn_count: 6
+
+  - name: opencode_fork_opens_at_fork_turn_with_history_partition_for_parent_prefix
+    harness: opencode
+    mode: v2
+    earlier_state: uncertain_unresolved
+    earlier_turns: 5
+    turn_count: 7
+
+  - name: zero_blob_directory_cut_matches_segment_hydration_bytes
+    harness: claude-code
+    mode: v2
+    turn_count: 24
+    large_turn_bytes: 200000
+
+  - name: paged_child_sessions_order_and_validation
+    harness: claude-code
+    mode: v2
+    turn_count: 4
+    child_count: 60
+
+  - name: session_scoped_representation_coherence_ignores_unrelated_writes
+    harness: claude-code
+    mode: v2
+    turn_count: 10
+
+  - name: v1_endpoints_and_full_durable_read_remain_byte_compatible
+    harness: claude-code
+    mode: v1
+    turn_count: 6
+
+  - name: claude_folded_tool_wrappers_and_represented_text_hydrate_200
+    harness: claude-code
+    mode: v2
+    turn_count: 3
+    folded_tool_pattern: true
+
+  - name: unknown_session_returns_404_across_all_progressive_endpoints
+    harness: claude-code
+    mode: v2
+    turn_count: 2
+
+  - name: bad_params_and_out_of_range_indices_return_400_and_404
+    harness: claude-code
+    mode: v2
+    turn_count: 6
+    child_count: 4

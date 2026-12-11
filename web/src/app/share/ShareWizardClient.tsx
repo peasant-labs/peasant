@@ -1,5 +1,7 @@
 'use client';
+import { SessionListItemKind as SchemaSessionListItemKind } from '@peasant-labs/schema';
 
+import { displayedTurnCount } from '@/lib/sessions/displayedTurnCount';
 import { useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -8,6 +10,7 @@ import type {
   LocalSessionListItem,
   LocalSessionListPayload,
   LocalSessionRow,
+  SessionSummary,
 } from '@peasant-labs/schema';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { IngestTeach } from '@/components/IngestTeach';
@@ -32,7 +35,9 @@ import { fetchMockSessions } from '@/lib/share/mock-data';
 import { useMockConfig } from '@/hooks/useMockConfig';
 import { getApiBaseUrl } from '@/lib/api/base';
 import { decodeGroupedSyncList, decodeHelperMembers } from '@/lib/api/grouped-sync';
+import { PageSize } from '@peasant-labs/schema';
 import { fetchDiscovery, requireDiscoveryItem } from '@/lib/api/discovery';
+import { INITIAL_LIST_GENERATION, nextListGeneration } from '@/lib/sessions/listGeneration';
 import type { ShareFooterActions } from '@/components/share/footer-actions';
 
 // Prior-version Contribute wizard: a deprecation candidate. A single transcript
@@ -40,25 +45,18 @@ import type { ShareFooterActions } from '@/components/share/footer-actions';
 // reachable for publishing several sessions at once and for the evidence exits
 // (?sessions=) the changes and code-map pages link here.
 
-interface BackendSessionSummary {
-  id: string;
-  harness: string;
-  startTime: string;
-  durationMins: number;
-  totalTokens: number;
-  turnCount: number;
-  toolCallCount: number;
-  /** Optional measured input submissions (present includes a measured zero). */
-  inputSubmissionCount?: number;
-  project?: string;
-  /** Canonical project identity from the schema-owned SessionSummary wire. */
-  projectHash?: string;
-  /** Redaction-safe first user message — see SessionSummary.preview (Go). */
-  preview?: string;
-  /** Heuristic outcome — see SessionSummary.outcome (Go). */
-  outcome?: string;
+/**
+ * The session fields the chooser reads from the sessions route. Their types
+ * are the contract's; only `shareStatus` is this route's own addition.
+ */
+type BackendSessionSummary = Pick<
+  SessionSummary,
+  | 'id' | 'harness' | 'startTime' | 'durationMins' | 'totalTokens'
+  | 'turnCount' | 'conversationTurnCount' | 'toolCallCount' | 'inputSubmissionCount'
+  | 'project' | 'projectHash' | 'preview' | 'outcome'
+> & {
   shareStatus?: ShareSession['shareStatus'];
-}
+};
 
 /**
  * Map the sync route's status menu onto the chooser's contribution status.
@@ -99,7 +97,7 @@ function mapBackendToShareSession(backend: BackendSessionSummary): ShareSession 
     startTime: backend.startTime,
     durationMins: Math.round(backend.durationMins),
     totalTokens: backend.totalTokens,
-    turnCount: backend.turnCount,
+    conversationTurns: displayedTurnCount(backend),
     model: '',
     shareStatus: backend.shareStatus ?? 'new',
     preview: backend.preview ?? '',
@@ -123,7 +121,7 @@ function mapGroupedToShareSession(row: LocalSessionRow): ShareSession {
     startTime: backend.startTime,
     durationMins: Math.round(backend.durationMins),
     totalTokens: backend.totalTokens,
-    turnCount: backend.turnCount,
+    conversationTurns: displayedTurnCount(backend),
     model: row.sync?.model ?? '',
     shareStatus: shareStatusFromSync(row.sync?.syncStatus),
     preview: backend.preview ?? '',
@@ -154,8 +152,65 @@ async function fetchSessionSummaries(requestUrl: string, failure: string): Promi
   return payload.sessions ?? [];
 }
 
+/**
+ * How many times the chooser restarts its page loop when the library changes
+ * between two page reads. A change while ingest is writing is expected; one
+ * that outlasts this many restarts is reported instead of read forever.
+ */
+export const GROUPED_SYNC_RESTART_LIMIT = 3;
+
 async function fetchGroupedSyncSessions(): Promise<LocalSessionListPayload> {
-  const path = '/api/v1/sync/sessions?view=grouped';
+  // The grouped sync list answers one page at a time. The chooser must offer
+  // every publishable session, so it follows the grouped pager to the last
+  // page and unions the pages rather than silently dropping later units. It
+  // reads the largest page the contract offers, so a library takes the fewest
+  // round trips.
+  //
+  // Every page carries a store revision that bounds the state its rows show;
+  // the server decides it (internal/api groupedListCandidates). Two pages with
+  // one revision show the same library only when each page is asked for after
+  // the previous one answered, so the pages are read one after another. A page
+  // whose revision differs from page 1's was cut from a different library: its
+  // rows can have shifted, so the union could skip a session or offer one
+  // twice. The chooser then reads again from page 1, up to the restart limit.
+  for (let restarts = 0; restarts <= GROUPED_SYNC_RESTART_LIMIT; restarts++) {
+    const read = await readGroupedSyncPages();
+    if (read) return read;
+  }
+  throw new Error(`Session discovery stopped while loading the Share chooser because the session library changed while its pages were read, ${GROUPED_SYNC_RESTART_LIMIT + 1} times in a row. No chooser was rendered, because pages read across a change can skip or repeat a session. Wait for Peasant to finish ingesting, then retry.`);
+}
+
+/**
+ * Read every grouped sync page once. Returns the union, or null when a page
+ * was cut from a different store revision than page 1, so the caller restarts.
+ */
+async function readGroupedSyncPages(): Promise<LocalSessionListPayload | null> {
+  const first = await fetchGroupedSyncPage(1);
+  const items = [...first.items];
+  const seenPages = new Set<number>([first.page]);
+  let page = first.page;
+  let next = first.nextItems;
+  while (next.length > 0) {
+    const requested = page + 1;
+    const following = await fetchGroupedSyncPage(requested);
+    if (following.revision !== first.revision) return null;
+    if (following.items.length === 0) break;
+    if (seenPages.has(following.page)) {
+      throw new Error('Session discovery stopped while loading the Share chooser because the grouped sync pager repeated a page. No chooser was rendered, because a looping page cannot prove every publishable session was offered. Confirm the server pager and retry.');
+    }
+    items.push(...following.items);
+    seenPages.add(following.page);
+    page = following.page;
+    next = following.nextItems;
+    if (seenPages.size > 1000) {
+      throw new Error('Session discovery stopped while loading the Share chooser because the grouped sync pager did not converge after 1000 pages. No chooser was rendered, because a partial list would hide publishable sessions. Confirm the server pager and retry.');
+    }
+  }
+  return { ...first, items, nextItems: [], page: 1, perPage: first.perPage, total: first.total };
+}
+
+async function fetchGroupedSyncPage(page: number): Promise<LocalSessionListPayload> {
+  const path = `/api/v1/sync/sessions?view=grouped&page=${page}&perPage=${PageSize.P100}`;
   const response = await fetch(`${getApiBaseUrl()}${path}`);
   if (!response.ok) {
     let detail = `the server returned HTTP ${response.status} without an actionable response body`;
@@ -187,8 +242,10 @@ async function fetchGroupedSyncSessions(): Promise<LocalSessionListPayload> {
  * build), so the link still resolves it explicitly.
  */
 async function fetchRealSessions(linkedIds: readonly string[]): Promise<ShareDiscoveryResult<ShareHierarchySession>> {
-  const [grouped, linked, metadata] = await Promise.all([
-    fetchGroupedSyncSessions(),
+  // Read the grouped list first: its network fault must surface as the
+  // discovery error, not be masked by a dependent hierarchy read.
+  const grouped = await fetchGroupedSyncSessions();
+  const [linked, metadata] = await Promise.all([
     linkedIds.length > 0
       ? fetchSessionSummaries(
           `${getApiBaseUrl()}/api/v1/session-summaries?ids=${encodeURIComponent(linkedIds.join(','))}`,
@@ -201,7 +258,7 @@ async function fetchRealSessions(linkedIds: readonly string[]): Promise<ShareDis
   const helperContexts: ShareHelperContext[] = [];
   const groupedItems: LocalSessionListItem[] = grouped.items;
   for (const item of groupedItems) {
-    if (item.kind === 'context_container') {
+    if (item.kind === SchemaSessionListItemKind.ContextContainer) {
       if (!item.context) continue;
       helperContexts.push({
         groupId: item.context.groupId,
@@ -246,9 +303,9 @@ async function fetchRealSessions(linkedIds: readonly string[]): Promise<ShareDis
  * scope. Paging and totals come from the decoded contract, never a fabricated
  * fallback.
  */
-async function loadHelperMembers(group: ShareHelperGroup, page: number, limit: number): Promise<HelperMembersPage> {
+async function loadHelperMembers(group: ShareHelperGroup, page: number, perPage: number): Promise<HelperMembersPage> {
   const path = `/api/v1/session-groups/${encodeURIComponent(group.groupId)}/members`;
-  const url = `${getApiBaseUrl()}${path}?scope=${encodeURIComponent(group.memberScope)}&page=${page}&limit=${limit}`;
+  const url = `${getApiBaseUrl()}${path}?scope=${encodeURIComponent(group.memberScope)}&page=${page}&perPage=${perPage}`;
   const response = await fetch(url);
   if (response.status === 409) {
     let code: string | undefined;
@@ -283,7 +340,7 @@ async function loadHelperMembers(group: ShareHelperGroup, page: number, limit: n
       title: sessionPreviewTitle(session.preview, session.id),
       provider: session.provider,
       inputSubmissionCount: row.session.inputSubmissionCount,
-      turnCount: session.turnCount,
+      turnCount: session.conversationTurns,
       selectable: isSelectableStatus(session.shareStatus),
       session,
       // A member may itself anchor saved helper groups. They are carried through
@@ -292,7 +349,7 @@ async function loadHelperMembers(group: ShareHelperGroup, page: number, limit: n
       helperGroups: mapHelperGroups(item.helperGroups),
     };
   });
-  return { members, total: payload.total, page: payload.page, limit: payload.limit };
+  return { members, total: payload.total, page: payload.page, perPage: payload.perPage };
 }
 
 
@@ -377,6 +434,9 @@ export function ShareWizardClient() {
 
   // Config-aware data fetching
   const [discovery, setDiscovery] = useState<ShareDiscoveryResult<ShareHierarchySession> | null>(null);
+  // Every committed list read advances the generation, so each helper group's
+  // loaded members belong to the read that rendered the group.
+  const [listGeneration, setListGeneration] = useState(INITIAL_LIST_GENERATION);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
 
@@ -402,11 +462,13 @@ export function ShareWizardClient() {
         setFetchError(null);
         const result = fetchMockSessions();
         setDiscovery({ ...result, sessions: result.sessions.map((session) => ({ ...session, locationLabel: 'mock repository', repositoryLocationId: `mock:${session.projectHash || session.projectName}`, branch: 'main' })) });
+        setListGeneration(nextListGeneration);
       } else {
         fetchRealSessions(linkedIds)
           .then((result) => {
             setFetchError(null);
             setDiscovery(result);
+            setListGeneration(nextListGeneration);
           })
           .catch((err) => {
             setDiscovery(null);
@@ -496,7 +558,9 @@ export function ShareWizardClient() {
 
   // A refused member scope refreshes the ORIGINATING grouped list. The refresh
   // re-runs the loader and deliberately invalidates every member page fetched
-  // for the old scopes; the reconciliation effect above then prunes the
+  // before it: the fresh list advances the list generation, so every helper
+  // group starts empty and fetches its members again even when the server
+  // hands back the same scope. The reconciliation effect above then prunes the
   // selection to ids the fresh list confirms, so a stale or ineligible id is
   // never pushed.
   const refreshSessions = useCallback(() => {
@@ -506,8 +570,8 @@ export function ShareWizardClient() {
 
   // Fetch one member page and remember the member sessions it returned, so the
   // downstream steps can resolve a selected member by its transcript id.
-  const loadMembersForWizard = useCallback(async (group: ShareHelperGroup, page: number, limit: number): Promise<HelperMembersPage> => {
-    const result = await loadHelperMembers(group, page, limit);
+  const loadMembersForWizard = useCallback(async (group: ShareHelperGroup, page: number, perPage: number): Promise<HelperMembersPage> => {
+    const result = await loadHelperMembers(group, page, perPage);
     setMemberSessions((previous) => {
       const next = new Map(previous);
       for (const member of result.members) next.set(member.id, member.session);
@@ -581,7 +645,7 @@ export function ShareWizardClient() {
   // Show loading while config is being fetched
   if (loading || (!discovery && !fetchError)) {
     return (
-      <div className="asb-page share-page">
+      <div className="asb-page share-page wizard-page">
         <Breadcrumbs items={[{ label: 'home', href: '/' }, { label: 'publish' }]} />
         <h1 className="iu-page-title page-title">publish</h1>
         <div className="flex items-center justify-center py-20">
@@ -594,7 +658,7 @@ export function ShareWizardClient() {
   // Show error UI when fetch failed (no mock fallback)
   if (fetchError) {
     return (
-      <div className="asb-page share-page">
+      <div className="asb-page share-page wizard-page">
         <Breadcrumbs items={[{ label: 'home', href: '/' }, { label: 'publish' }]} />
         <h1 className="iu-page-title page-title">publish</h1>
         <div className="flex flex-col items-center justify-center py-20 gap-4">
@@ -631,21 +695,21 @@ export function ShareWizardClient() {
   const chooseSessions = evidenceSessions ?? disc.sessions;
 
   return (
-    <div className="asb-page share-page animate-fade-up">
+    <div className="asb-page share-page wizard-page animate-fade-up">
       <Breadcrumbs items={[{ label: 'home', href: '/' }, { label: 'publish' }]} />
       <h1 className="iu-page-title page-title">publish</h1>
 
       {/* Wizard shell: steps register their actions; the shell renders those tools
           with back and progress in the persistent footer. */}
-        <section className="swz share-wizard" aria-label="publish online" data-tour="share-nav">
+        <section className="swz share-wizard wizard-host" aria-label="publish online" data-tour="share-nav">
 
         {/* Step rail — completed = olive+check, current = amber, locked = dim/disabled. */}
         <div className="swz-head">
           <StepIndicator
             steps={WIZARD_STEPS}
             current={step}
-            completed={completed as Set<string>}
-            reachable={reachable as Set<string>}
+            completed={completed}
+            reachable={reachable}
             onJump={(id) => setStep(id as WizardStep)}
             aria-label="publish progress"
           />
@@ -707,6 +771,7 @@ export function ShareWizardClient() {
               onMemberToggle={toggleMember}
               loadMembers={loadMembersForWizard}
               onScopeExpired={refreshSessions}
+              listGeneration={listGeneration}
             />
           )}
 

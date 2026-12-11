@@ -60,16 +60,38 @@ func latestAttemptSettledSQL(alias string) string {
     )`
 }
 
+// incompleteActiveSettledSQL builds the settle fragment for an incomplete_new
+// active generation: it has settled when its pair, producer revision, and
+// active generation adapter revision all match the current facts.
+func incompleteActiveSettledSQL(alias string) string {
+	return alias + `.active_generation_id IS NOT NULL
+    AND ` + alias + `.incomplete_artifact_hash IS NOT NULL
+    AND ` + alias + `.incomplete_artifact_hash = ` + alias + `.artifact_hash
+    AND ` + alias + `.incomplete_indexer_version IS NOT NULL
+    AND ` + alias + `.incomplete_indexer_version >= ?
+    AND EXISTS (
+        SELECT 1 FROM session_generations g
+        WHERE g.session_id = ` + alias + `.session_id
+          AND g.generation_id = ` + alias + `.active_generation_id
+          AND g.completeness = 'incomplete_new'
+          AND g.adapter_version IS NOT NULL
+          AND g.adapter_version >= ?
+    )`
+}
+
 // latestAttemptSettleFragment returns the bare settle fragment for one
-// harness alias and the arguments it binds (the producer target, then the
-// adapter target), or ok=false when the harness's targets cannot express a
-// settle decision. A target that cannot settle must never hide work: the caller
-// keeps listing the session, which is the pre-latest-attempt behavior.
+// harness alias and the arguments it binds (covering both a settled latest
+// attempt and a settled incomplete_new active generation), or ok=false when
+// the harness's targets cannot express a settle decision. A caller that cannot
+// settle must never hide work: the caller keeps listing the session, which is
+// the pre-latest-attempt behavior.
 func latestAttemptSettleFragment(alias string, target ingest.HarvesterVersions) (string, []any, bool) {
 	if target.IndexerVersion < 1 || target.AdapterVersion < 1 {
 		return "", nil, false
 	}
-	return latestAttemptSettledSQL(alias), []any{target.IndexerVersion, target.AdapterVersion}, true
+	fragment := "((" + latestAttemptSettledSQL(alias) + ") OR (" + incompleteActiveSettledSQL(alias) + "))"
+	args := []any{target.IndexerVersion, target.AdapterVersion, target.IndexerVersion, target.AdapterVersion}
+	return fragment, args, true
 }
 
 // latestAttemptSettledClause returns the settle NOT clause for one harness
@@ -315,6 +337,20 @@ func retainLatestAttemptOnConn(conn *sqlite.Conn, prepared *preparedHarmonized, 
 		return err
 	}
 	candidateAdapter := prepared.record.AdapterVersion
+	// The retained attempt is stored work parsed at this adapter revision even
+	// though the active authority stays untouched. Advance the session stamp in
+	// the same transaction: the selector already treats a settled attempt as
+	// consumed, so a classifier reading the active authority's older stamp would
+	// republish the same attempt on every harvest. Only a NULL or behind row is
+	// written, so an identical retry changes nothing. The immutable generation
+	// row keeps its own revision, exactly as the skip path does.
+	if candidateAdapter != nil {
+		if err := sqlitex.Execute(conn, `UPDATE sessions SET adapter_version = ? WHERE session_id = ? AND (adapter_version IS NULL OR adapter_version < ?)`, &sqlitex.ExecOptions{
+			Args: []any{*candidateAdapter, string(sessionID), *candidateAdapter},
+		}); err != nil {
+			return fmt.Errorf("store: advance the adapter revision for retained session %s: %w; the latest-attempt transaction rolled back and the prior state is unchanged", sessionID, err)
+		}
+	}
 	if pointer.found() &&
 		pointer.candidateDigest == prepared.binding &&
 		pointer.artifactHash == verifiedIdentity &&
@@ -421,44 +457,20 @@ func (s *Store) releaseLatestAttemptSavepoint(conn *sqlite.Conn, write ingest.Se
 // pointer behind.
 const clearLatestAttemptPointer = `latest_attempt_generation_id = NULL, latest_attempt_artifact_hash = NULL, latest_attempt_indexer_version = NULL, latest_attempt_failure_code = NULL, latest_attempt_failure_message = NULL, latest_attempt_captured_at_ms = NULL, latest_attempt_stats_json = NULL`
 
-// supersededGenerationPredicate excludes the two live generations from a
-// superseded-row predicate: the active read authority and the latest attempt.
-// Both parameters are bound positionally (active then latest attempt), and
-// IS NOT is NULL-safe, so a session with no latest attempt keeps every
-// non-active generation as superseded.
-const supersededGenerationPredicate = `generation_id IS NOT ? AND generation_id IS NOT ?`
-
-// generationKeepSetOnConn reads the two generation identifiers a sweep or
-// reclaim must keep for one session: the active read authority and the latest
-// attempt. Both are live; every other committed generation is superseded.
-func generationKeepSetOnConn(conn *sqlite.Conn, sessionID schema.SessionID) (active, latestAttempt string, err error) {
-	found := false
-	if err := sqlitex.Execute(conn, `SELECT active_generation_id, latest_attempt_generation_id FROM sessions WHERE session_id = ?`, &sqlitex.ExecOptions{
-		Args: []any{string(sessionID)},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			found = true
-			if stmt.ColumnType(0) != sqlite.TypeNull {
-				active = stmt.ColumnText(0)
-			}
-			if stmt.ColumnType(1) != sqlite.TypeNull {
-				latestAttempt = stmt.ColumnText(1)
-			}
-			return nil
-		},
-	}); err != nil {
-		return "", "", fmt.Errorf("store: read the generation keep set for session %s: %w", sessionID, err)
-	}
-	if !found {
-		return "", "", fmt.Errorf("store: session %s has no metadata row; import the session before sweeping or reclaiming its generations", sessionID)
-	}
-	return active, latestAttempt, nil
-}
+// supersededGenerationPredicate is the one superseded-row predicate the
+// sweep, the bounded sweep and the reclaim plan and apply share. It excludes
+// the session's keep set: the active read authority, the latest attempt, and
+// the owner whose parsed rows each of them reads. Every caller binds the four
+// slots with supersededGenerationArgs; IS NOT is NULL-safe, so an empty
+// member keeps nothing and a session with no latest attempt and no reference
+// keeps exactly its active generation.
+const supersededGenerationPredicate = `generation_id IS NOT ? AND generation_id IS NOT ? AND generation_id IS NOT ? AND generation_id IS NOT ?`
 
 // generationKeepSet takes a pooled connection and reads the session's keep set.
-func (s *Store) generationKeepSet(ctx context.Context, sessionID schema.SessionID) (string, string, error) {
+func (s *Store) generationKeepSet(ctx context.Context, sessionID schema.SessionID) (generationKeepSet, error) {
 	conn, err := s.pool.Take(ctx)
 	if err != nil {
-		return "", "", fmt.Errorf("store: take connection to read the generation keep set for session %s: %w", sessionID, err)
+		return generationKeepSet{}, fmt.Errorf("store: take connection to read the generation keep set for session %s: %w", sessionID, err)
 	}
 	defer s.pool.Put(conn)
 	return generationKeepSetOnConn(conn, sessionID)
@@ -467,6 +479,6 @@ func (s *Store) generationKeepSet(ctx context.Context, sessionID schema.SessionI
 // latestAttemptGenerationID returns the session's latest-attempt generation
 // identifier, or the empty string when no attempt exists.
 func (s *Store) latestAttemptGenerationID(ctx context.Context, sessionID schema.SessionID) (string, error) {
-	_, latestAttempt, err := s.generationKeepSet(ctx, sessionID)
-	return latestAttempt, err
+	keep, err := s.generationKeepSet(ctx, sessionID)
+	return keep.latest, err
 }

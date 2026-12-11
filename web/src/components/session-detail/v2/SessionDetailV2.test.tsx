@@ -406,7 +406,7 @@ describe('SessionDetailV2 — the "showing every step" prelude is gone', () => {
     expect(host?.className).not.toMatch(/metrics/);
 
     fireEvent.click(within(utilities).getByRole('button', { name: 'more' }));
-    expect(within(utilities).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['copy link']);
+    expect(within(utilities).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['copy link', 'download json']);
     fireEvent.click(within(utilities).getByRole('menuitem', { name: 'copy link' }));
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/projects/${PROJECT_HASH}/sess-12345678`);
   });

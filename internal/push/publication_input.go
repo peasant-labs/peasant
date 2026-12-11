@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/transcript"
@@ -61,12 +63,76 @@ const (
 	// attempt beside its last-good generation. It is published only with an
 	// explicit --last-good.
 	NotReadyLatestAttemptKept NotReadyReason = "latest_attempt_kept"
-	// NotReadyNoModelReply is a session that never reached a model: it holds
-	// no assistant reply, only setup or local commands, so its source names no
-	// model. A publication requires one and a re-index cannot add it, so the
-	// session stays unpublishable.
+	// NotReadyNoModelReply is a session that has not reached a model: it
+	// holds no assistant reply yet, only setup or local commands, so its
+	// source names no model. A publication requires one, so the session stays
+	// unpublishable until a model reply exists: a later turn in a live session
+	// can add one, but re-indexing alone cannot.
 	NotReadyNoModelReply NotReadyReason = "no_model_reply"
+	// NotReadyTooLargeToPublish is a session whose entries or transcript
+	// content document is larger than the publication redaction input cap. It
+	// is committed locally but cannot be redacted for publication, and no
+	// re-index makes it smaller, so the session stays unpublishable.
+	NotReadyTooLargeToPublish NotReadyReason = "too_large_to_publish"
 )
+
+// TooLargeToPublish is the refusal of a publication document over its
+// redaction input cap, raised before the document is decoded: a not-ready
+// refusal whose cause is a TooLargeToPublishError.
+func TooLargeToPublish(what string, documentBytes, capBytes int) error {
+	return &NotReadyError{Reason: NotReadyTooLargeToPublish, err: &TooLargeToPublishError{What: what, DocumentBytes: documentBytes, CapBytes: capBytes}}
+}
+
+// TooLargeToPublishError is the cause inside a NotReadyTooLargeToPublish
+// refusal: the document that was refused, its size, and the cap it is over. A
+// caller that words the refusal for a reader takes the sizes from here instead
+// of parsing the message.
+type TooLargeToPublishError struct {
+	// What names the refused document, such as "transcript entries".
+	What string
+	// DocumentBytes is the size of the refused document.
+	DocumentBytes int
+	// CapBytes is the publication redaction input cap it is over.
+	CapBytes int
+}
+
+func (e *TooLargeToPublishError) Error() string {
+	size, limit := e.Sizes()
+	return fmt.Sprintf(
+		"the %s document is too large to publish (%s > %s cap): the document is %d bytes and publication redaction materializes at most %d; "+
+			"nothing uploaded and nothing local changed; re-indexing cannot shrink it, so leave the session out of the push",
+		e.What, size, limit, e.DocumentBytes, e.CapBytes)
+}
+
+// Sizes renders the document's size and the cap in MiB. It is the one
+// rendering of this refusal's sizes: the push plan prints them through Error,
+// and the publish popup's line (internal/api) names them too. Each is rounded
+// to one decimal, without a trailing ".0": 64 MiB, 80.1 MiB. A size over the
+// cap that would then read as no more than the cap reads one tenth above it
+// instead, so an over-cap document never reads as equal to its limit, even
+// for a cap that is not a whole tenth of a MiB.
+//
+// The unit is fixed at MiB, unlike defaults.HumanByteSize, which picks one:
+// the round-up compares the two sizes as printed, so both must be in the same
+// unit, and the cap is MiB-sized wherever push enforces it.
+func (e *TooLargeToPublishError) Sizes() (size, limit string) {
+	limitTenths := tenthsOfMiB(e.CapBytes)
+	sizeTenths := tenthsOfMiB(e.DocumentBytes)
+	if e.DocumentBytes > e.CapBytes && sizeTenths <= limitTenths {
+		sizeTenths = limitTenths + 1
+	}
+	return mebibytes(sizeTenths), mebibytes(limitTenths)
+}
+
+// tenthsOfMiB is a byte count in tenths of a MiB, rounded to the nearest.
+func tenthsOfMiB(n int) float64 {
+	return math.Round(float64(n) * 10 / (1 << 20))
+}
+
+// mebibytes renders a count of tenths of a MiB with at most one decimal.
+func mebibytes(tenths float64) string {
+	return strconv.FormatFloat(tenths/10, 'f', -1, 64) + " MiB"
+}
 
 // NotReadyError is the refusal ValidatePublicationInput returns. It carries
 // the reason as a value, so a caller that reports a refusal per session reads
@@ -106,7 +172,7 @@ func ValidatePublicationInput(input ingest.PublicationInputBundle) error {
 			"run peasant ingest with the stored source available and retry", ErrMetadataMissing)}
 	}
 	if input.Metadata.Model == "" && !hasModelReply(input.Entries) {
-		return &NotReadyError{Reason: NotReadyNoModelReply, err: fmt.Errorf("load publication input from peasant.db: %w; the session holds no assistant reply, only setup or local commands, so its source names no model and re-indexing cannot add one; nothing uploaded; leave the session out of the push", ErrNoModel)}
+		return &NotReadyError{Reason: NotReadyNoModelReply, err: fmt.Errorf("load publication input from peasant.db: %w; the session holds no assistant reply, only setup or local commands, so its source names no model; a later reply in the session can add one, but re-indexing alone cannot; nothing uploaded; leave the session out of the push until it has one", ErrNoModel)}
 	}
 	if input.Metadata.Model == "" {
 		return &NotReadyError{Reason: NotReadyNeedsIngest, err: fmt.Errorf("load publication input from peasant.db: %w; nothing uploaded; run peasant ingest with source model evidence and retry", ErrNoModel)}

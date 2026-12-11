@@ -36,14 +36,10 @@ const (
     tool_kind, stop_reason, part_type
 ) VALUES `
 
-	sqlSessionEntriesExist = `SELECT 1 FROM session_entries WHERE session_id = ? LIMIT 1`
-
-	// sqlShimEntriesExist covers the harmonized representation: an active
+	// shimEntriesExistSQL covers the harmonized representation: an active
 	// generation's main-partition mapping rows. The mirror holds no rows for
 	// converted sessions, so existence checks both homes.
-	sqlShimEntriesExist = `SELECT 1 FROM session_generation_entries m
-JOIN sessions s ON s.session_id = m.session_id
-WHERE m.session_id = ? AND m.generation_id = s.active_generation_id AND m.partition_id = 0 LIMIT 1`
+	sqlSessionEntriesExist = `SELECT 1 FROM session_entries WHERE session_id = ? LIMIT 1`
 
 	// sqlSelectTargetEntriesForSession reads the entry-annotation attachments a
 	// re-index has to carry across its DELETE. Ordered so a restore is
@@ -147,6 +143,19 @@ func (s *Store) IndexSessionEntryBatch(ctx context.Context, writes []ingest.Sess
 	}
 	defer s.pool.Put(conn)
 
+	// Acquire the writer before the first read. A deferred transaction takes a
+	// read snapshot first and its first write then needs a lock upgrade, which
+	// returns BUSY immediately despite busy_timeout when another connection
+	// (such as a concurrent harvest's post-commit delete) holds the writer.
+	// IMMEDIATE waits on the bounded busy backoff instead.
+	endFn, err := sqlitex.ImmediateTransaction(conn)
+	if err != nil {
+		for i := range results {
+			results[i].Err = fmt.Errorf("store: begin session entry batch: %w; no session in this batch was written", err)
+		}
+		return results
+	}
+
 	txnErr := error(nil)
 	// This cleanup runs after transaction finalization, so a failed COMMIT can
 	// never leave a successful completion result for rolled-back entries.
@@ -164,7 +173,6 @@ func (s *Store) IndexSessionEntryBatch(ctx context.Context, writes []ingest.Sess
 			}
 		}
 	}()
-	endFn := sqlitex.Transaction(conn)
 	// Keep this a direct defer: sqlitex must recover an active handler panic
 	// here, roll back the entire outer transaction, then propagate the panic.
 	defer endFn(&txnErr)
@@ -347,6 +355,19 @@ func (s *Store) indexSessionEntryWriteSavepoint(ctx context.Context, conn *sqlit
 			return outcome, rollbackErr, fatal
 		}
 	}
+	if v2, ok := asV2Value(write.Result); ok && v2.Generation.Completeness == indexformat.GenerationCompletenessIncompleteNew && !outcome.latestAttemptPreview {
+		if write.IncompleteIndexerVersion > 0 {
+			if err := sqlitex.Execute(conn, `UPDATE sessions SET incomplete_artifact_hash = artifact_hash, incomplete_indexer_version = ? WHERE session_id = ?`, &sqlitex.ExecOptions{Args: []any{write.IncompleteIndexerVersion, string(write.SessionID)}}); err != nil {
+				rollbackErr, fatal := rollbackSessionEntrySavepoint(conn, savepointName, err, write.SessionID)
+				return outcome, rollbackErr, fatal
+			}
+		} else {
+			if err := sqlitex.Execute(conn, `UPDATE sessions SET incomplete_artifact_hash = NULL, incomplete_indexer_version = NULL WHERE session_id = ?`, &sqlitex.ExecOptions{Args: []any{string(write.SessionID)}}); err != nil {
+				rollbackErr, fatal := rollbackSessionEntrySavepoint(conn, savepointName, err, write.SessionID)
+				return outcome, rollbackErr, fatal
+			}
+		}
+	}
 	if write.IndexerVersion > 0 && write.Mode != ingest.SessionEntryWriteContentBackfill {
 		if err := updateIndexStateWithSessionEntriesHashOnConn(conn, write.SessionID, write.IndexerVersion, write.IndexedAtMs, outcome.sessionEntriesHash, write.IndexedInputHash); err != nil {
 			rollbackErr, fatal := rollbackSessionEntrySavepoint(conn, savepointName, fmt.Errorf("store: update index state for %s: %w", write.SessionID, err), write.SessionID)
@@ -400,7 +421,27 @@ func rollbackSessionEntrySavepoint(conn *sqlite.Conn, savepointName string, caus
 	return cause, false
 }
 
+// indexSessionEntriesOnConn replaces the V1 mirror rows and records the
+// producer's two turn counts for a session that has no activation lane.
 func indexSessionEntriesOnConn(conn *sqlite.Conn, sessionID ingest.SessionID, entries []schema.SessionEntry, stmts *sessionEntryWriteStatements) (sessionEntryWriteOutcome, error) {
+	outcome, err := indexSessionEntriesRowsOnConn(conn, sessionID, entries, stmts)
+	if err != nil {
+		return outcome, err
+	}
+	native, err := isNativeSessionOnConn(conn, sessionID)
+	if err != nil {
+		return outcome, err
+	}
+	if !native {
+		turns := ingest.EntriesToTurns(entries)
+		if err := writeTurnCountsOnConn(conn, sessionID, len(turns), ingest.ConversationTurnCount(turns)); err != nil {
+			return outcome, err
+		}
+	}
+	return outcome, nil
+}
+
+func indexSessionEntriesRowsOnConn(conn *sqlite.Conn, sessionID ingest.SessionID, entries []schema.SessionEntry, stmts *sessionEntryWriteStatements) (sessionEntryWriteOutcome, error) {
 	for _, entry := range entries {
 		if entry.SessionID != sessionID {
 			return sessionEntryWriteOutcome{}, publicationRepairError("entry session identity differs from index request; existing entries were not changed")
@@ -516,7 +557,7 @@ func indexSessionEntriesOnConn(conn *sqlite.Conn, sessionID ingest.SessionID, en
 				"what: failed to delete existing %s rows before re-indexing; "+
 				"why: FK constraint or DB corruption; "+
 				"user impact: session %s will not be re-indexed, stale data persists; "+
-				"how to fix: re-run peasant ingest after upgrading; if persistent, delete the DB at ~/.local/share/peasant/peasant.db and re-ingest",
+				"how to fix: re-run peasant ingest after upgrading; if persistent, delete the DB at ~/.local/share/peasant/peasant.db and re-ingest; local ownership claims are lost with the database, but the local owner id is kept in local-owner.json beside it",
 				q.table, sessionID, err, q.table, sessionID)
 		}
 	}
@@ -1357,7 +1398,7 @@ JOIN session_entry_bodies b
   ON b.session_id = m.session_id AND b.body_digest = m.body_digest
 JOIN sessions s ON s.session_id = m.session_id
 WHERE m.session_id = ?
-AND m.generation_id = s.active_generation_id AND m.partition_id = 0
+AND ` + activeRowsOfM(conn) + ` AND m.partition_id = 0
 ORDER BY m.entry_index`
 	}
 	err = sqlitex.Execute(conn, query, &sqlitex.ExecOptions{
@@ -1652,7 +1693,7 @@ func (s *Store) SessionEntriesExist(ctx context.Context, sessionID ingest.Sessio
 		return false, fmt.Errorf("store: check session_entries for %s: %w", sessionID, err)
 	}
 	if !exists {
-		err = sqlitex.Execute(conn, sqlShimEntriesExist, &sqlitex.ExecOptions{
+		err = sqlitex.Execute(conn, shimEntriesExistSQL(conn), &sqlitex.ExecOptions{
 			Args: []any{string(sessionID)},
 			ResultFunc: func(_ *sqlite.Stmt) error {
 				exists = true
@@ -1667,6 +1708,12 @@ func (s *Store) SessionEntriesExist(ctx context.Context, sessionID ingest.Sessio
 }
 
 // --- helpers ---
+
+func shimEntriesExistSQL(conn *sqlite.Conn) string {
+	return `SELECT 1 FROM session_generation_entries m
+JOIN sessions s ON s.session_id = m.session_id
+WHERE m.session_id = ? AND ` + activeRowsOfM(conn) + ` AND m.partition_id = 0 LIMIT 1`
+}
 
 func boolToInt(b bool) int {
 	if b {

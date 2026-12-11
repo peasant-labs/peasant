@@ -176,9 +176,9 @@ type MigrateResult struct {
 	// Phase 4 continue past (a warned session keeps its state, so the
 	// next pass retries it).
 	Warnings []string
-	// SearchConsolidated reports whether Phase 3 rebuilt and dropped the
-	// old index on this pass.
-	SearchConsolidated bool
+	// SearchConsolidation reports the Phase 3 outcome: consolidated by
+	// this pass, already consolidated beforehand, or not run.
+	SearchConsolidation SearchConsolidation
 	// Preconditions evaluates the five Release N+1 guards.
 	Preconditions []RetirementPreconditionStatus
 	// ReadyForNextRelease reports whether every guard holds.
@@ -383,10 +383,11 @@ func (p MigratePlan) CheckDisk() error {
 // dbMainFileOnConn reads the main database file from the connection's
 // own database list, so the disk probe needs no stored path.
 func dbMainFileOnConn(conn *sqlite.Conn) string {
+	const mainDatabase = "main"
 	file := ""
 	_ = sqlitex.ExecuteTransient(conn, `PRAGMA database_list`, &sqlitex.ExecOptions{
 		ResultFunc: func(stmt *sqlite.Stmt) error {
-			if stmt.ColumnText(1) == "main" {
+			if stmt.ColumnText(1) == mainDatabase {
 				file = stmt.ColumnText(2)
 			}
 			return nil
@@ -405,7 +406,7 @@ func dbMainFileOnConn(conn *sqlite.Conn) string {
 // phase boundary: an interrupt finishes the current session's transaction
 // and returns the partial report.
 func (s *Store) Migrate(ctx context.Context, opts MigrateOptions) (MigrateResult, error) {
-	var result MigrateResult
+	result := MigrateResult{SearchConsolidation: SearchConsolidationNotRun}
 	if err := s.requireGenerationSupport(); err != nil {
 		return result, err
 	}
@@ -495,11 +496,11 @@ func (s *Store) Migrate(ctx context.Context, opts MigrateOptions) (MigrateResult
 	if err := ctx.Err(); err != nil {
 		return result, fmt.Errorf("store: migration interrupted before search consolidation: %w; converted sessions keep their state and the next pass resumes at Phase 3", err)
 	}
-	consolidated, err := s.migrateConsolidateSearch(context.WithoutCancel(ctx))
+	consolidation, err := s.migrateConsolidateSearch(context.WithoutCancel(ctx))
 	if err != nil {
 		return result, err
 	}
-	result.SearchConsolidated = consolidated
+	result.SearchConsolidation = consolidation
 	report(MigrationPhaseConsolidateSearch, total, result.BytesFreed)
 
 	if err := ctx.Err(); err != nil {
@@ -900,51 +901,65 @@ func (s *Store) clearIndexedInputHash(ctx context.Context, sessionID schema.Sess
 // migrateConsolidateSearch runs Phase 3 in one transaction (design §7.2):
 // drop the three session_entries triggers, re-create them against
 // session_search_fts, rebuild over the union view, drop the old index,
-// and clear needs_rebuild (this rebuild supersedes any pending one). It
-// reports whether it consolidated; a missing old index skips the phase.
-// A crash rolls the one transaction back and the old index stays intact,
-// so the re-run repeats Phase 3.
-func (s *Store) migrateConsolidateSearch(ctx context.Context) (bool, error) {
+// and clear needs_rebuild (this rebuild supersedes any pending one).
+//
+// It evaluates searchConsolidatedOnConn (schema_v76.go searchConsolidatedPredicate):
+// when the retired index session_entries_fts is absent AND session_entries_ai
+// already targets session_search_fts, it returns SearchConsolidationAlreadyConsolidated.
+// After v76 this is the normal case on every store. If the retired index is
+// absent but the trigger does not target session_search_fts, the predicate is
+// false, so Phase 3 runs the repair transaction (retargeting the triggers,
+// rebuilding session_search_fts, dropping session_entries_fts if it exists,
+// and clearing needs_rebuild) and returns SearchConsolidationConsolidated.
+// A crash or error rolls the one transaction back and returns
+// SearchConsolidationNotRun, so the re-run repeats Phase 3.
+func (s *Store) migrateConsolidateSearch(ctx context.Context) (consolidation SearchConsolidation, txnErr error) {
 	conn, err := s.pool.Take(ctx)
 	if err != nil {
-		return false, fmt.Errorf("store: take connection for search consolidation: %w; the index is unchanged", err)
+		return SearchConsolidationNotRun, fmt.Errorf("store: take connection for search consolidation: %w; the index is unchanged", err)
 	}
 	defer s.pool.Put(conn)
-	if !tableExistsOnConn(conn, "session_entries_fts") {
-		return false, nil
+	alreadyConsolidated, err := searchConsolidatedOnConn(conn)
+	if err != nil {
+		return SearchConsolidationNotRun, err
 	}
-	txnErr := error(nil)
-	endFn := sqlitex.Transaction(conn)
+	if alreadyConsolidated {
+		return SearchConsolidationAlreadyConsolidated, nil
+	}
+	endFn, err := beginWrite(conn, "consolidate the search index")
+	if err != nil {
+		return SearchConsolidationNotRun, fmt.Errorf("%w; the index is unchanged", err)
+	}
 	defer endFn(&txnErr)
 	for _, trigger := range []string{"session_entries_ai", "session_entries_ad", "session_entries_au"} {
 		if err := sqlitex.ExecuteTransient(conn, `DROP TRIGGER IF EXISTS `+trigger, nil); err != nil {
 			txnErr = fmt.Errorf("store: drop trigger %s for search consolidation: %w; the index is unchanged", trigger, err)
-			return false, txnErr
+			return SearchConsolidationNotRun, txnErr
 		}
 	}
 	for _, trigger := range []string{migrateSearchTriggerAI, migrateSearchTriggerAD, migrateSearchTriggerAU} {
 		if err := sqlitex.ExecuteTransient(conn, trigger, nil); err != nil {
 			txnErr = fmt.Errorf("store: retarget a session_entries trigger at session_search_fts for search consolidation: %w; the index is unchanged", err)
-			return false, txnErr
+			return SearchConsolidationNotRun, txnErr
 		}
 	}
 	if err := sqlitex.ExecuteTransient(conn, `INSERT INTO session_search_fts(session_search_fts) VALUES('rebuild')`, nil); err != nil {
 		txnErr = fmt.Errorf("store: rebuild the consolidated search index: %w; the old index is intact and the re-run repeats Phase 3", err)
-		return false, txnErr
+		return SearchConsolidationNotRun, txnErr
 	}
-	if err := sqlitex.ExecuteTransient(conn, `DROP TABLE session_entries_fts`, nil); err != nil {
+	if err := sqlitex.ExecuteTransient(conn, `DROP TABLE IF EXISTS session_entries_fts`, nil); err != nil {
 		txnErr = fmt.Errorf("store: drop the retired search index: %w; the rebuilt index stands and the re-run finishes the drop", err)
-		return false, txnErr
+		return SearchConsolidationNotRun, txnErr
 	}
 	if err := sqlitex.ExecuteTransient(conn, `UPDATE session_search_state SET needs_rebuild = 0 WHERE id = 1`, nil); err != nil {
 		txnErr = fmt.Errorf("store: clear the search rebuild flag after consolidation: %w; the index is rebuilt but search still refuses until the flag clears", err)
-		return false, txnErr
+		return SearchConsolidationNotRun, txnErr
 	}
 	if err := ctx.Err(); err != nil {
 		txnErr = fmt.Errorf("store: search consolidation interrupted: %w; the transaction rolled back and the old index is intact", err)
-		return false, txnErr
+		return SearchConsolidationNotRun, txnErr
 	}
-	return true, nil
+	return SearchConsolidationConsolidated, nil
 }
 
 // The three retargeted session_entries triggers (design §7.2 Phase 3):

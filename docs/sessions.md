@@ -5,8 +5,6 @@ analytics database. It is the terminal-first counterpart to the web dashboard:
 `list` answers *"what sessions do I have?"*, `context` answers *"what happened
 around this point in one session?"*, and `prompts` answers *"what did the person
 ask for?"*.
-around this point in one session?"*, and `grep` answers *"which sessions contain
-this text?"*.
 
 > **`sessions context` vs `export sessions`:** `sessions context` produces
 > **human-readable terminal rendering** of a window of a transcript. `peasant
@@ -39,11 +37,11 @@ Flags:
 | Flag | Default | Meaning |
 |------|---------|---------|
 | `--limit <n>` | `20` | Maximum sessions to show (`0` = no limit) |
-| `--harness <h>` | — | Filter by harness: `claude-code`, `gemini-cli`, `codex`, `opencode` |
+| `--harness <h>` | — | Filter by harness wire value (any known harness; see [`bestiary.md`](bestiary.md#known-harnesses-declared-support-and-this-build)) |
 | `--project <name>` | — | Filter by project name (matches git remote URL or directory basename) |
 | `--tag <tag>` | — | Filter by session tag (see [Tags](#peasant-sessions-tag)) |
 | `--since <when>` | — | Sessions starting after a date (`7d`, `24h`, `2026-01-01`) |
-| `--until <when>` | — | Sessions starting before a date |
+| `--until <when>` | — | Sessions starting before a cutoff; a date includes its entire UTC day, while an RFC3339 timestamp is the exact exclusive cutoff |
 | `--has <facet>[,<facet>...]` | — | Only sessions where every named facet holds; repeat it or use commas |
 | `--min-turns <n>` | — | Only sessions with at least `n` turns, using the `turns` column |
 | `--max-turns <n>` | — | Only sessions with at most `n` turns, using the `turns` column |
@@ -53,6 +51,9 @@ Flags:
 
 Use `--harness` with the canonical harness values; see
 [`docs/bestiary.md`](bestiary.md) for the full harness set and display names.
+
+An RFC3339 `--until` timestamp no longer has 24 hours added to it. Use a date
+alone when you want to include the whole UTC day.
 
 ### Workflow facets
 
@@ -135,18 +136,6 @@ peasant sessions prompts <session-id>
 peasant sessions prompts <session-id> --max-chars 200
 peasant sessions prompts <session-id> --include-commands
 peasant sessions prompts <session-id> --json | jq -r '.prompts[].text'
-## `peasant sessions grep`
-
-Search the stored entries of many sessions for a literal string or a regular
-expression. Use it to find which sessions printed a credential, or where a topic
-came up, without exporting every session. Pass a hit's session id and entry
-index to `sessions context --session <id> --turn <n>` to read around it.
-
-```bash
-peasant sessions grep AKIA
-peasant sessions grep --regexp 'AKIA[0-9A-Z]{16}' --role tool --since 30d
-peasant sessions grep --ignore-case 'password' --project peasant --json
-peasant sessions list --json --limit 20 | peasant sessions grep TODO --sessions-from -
 ```
 
 Flags:
@@ -165,24 +154,6 @@ Claude Code, the command lists it; the fix belongs in the indexer.
 
 A slash-command or skill invocation stays in the list with `command` set, and
 its `text` is `/name args`.
-| `--regexp` | — | Treat the pattern as a Go (RE2) regular expression. The default is a literal substring |
-| `--ignore-case` | — | Match without regard to case |
-| `--role <r,...>` | — | Only search these roles: `user`, `assistant`, `tool`, `system` |
-| `--entry-type <t,...>` | — | Only search these entry types: `text`, `tool_use`, `tool_result`, `thinking`, `system`, `error`, `result` |
-| `--max-matches <n>` | `100` | Stop after this many matches (`0` = no limit) |
-| `--max-per-session <n>` | `10` | Keep at most this many matches per session (`0` = no limit) |
-| `--snippet-chars <n>` | `200` | Characters of text in each snippet, from 1 to 2000 |
-| `--sessions-from <file\|->` | — | Search only these sessions. Intersects with the filters below |
-| `--session <id>` | — | Search one session. Cannot be combined with `--sessions-from` |
-| `--project`, `--since`, `--until`, `--harness` | — | The same filters as `sessions list` |
-| `--json` | — | Emit one JSON document instead of one line per match |
-
-The text view prints one line per match, with control characters shown as
-escapes:
-
-```text
-<session id> [<entry index>] <role> depth=<n>  <snippet>
-```
 
 ```json
 {
@@ -211,6 +182,46 @@ escapes:
   `sessions context`.
 
 The output is local and is not redacted.
+## `peasant sessions grep`
+
+Search the stored entries of many sessions for a literal string or a regular
+expression. Use it to find which sessions printed a credential, or where a topic
+came up, without exporting every session. Pass a hit's session id and entry
+index to `sessions context --session <id> --turn <n>` to read around it.
+
+```bash
+peasant sessions grep AKIA
+peasant sessions grep --regexp 'AKIA[0-9A-Z]{16}' --role tool --since 30d
+peasant sessions grep --ignore-case 'password' --project peasant --json
+peasant sessions list --json --limit 20 | peasant sessions grep TODO --sessions-from -
+```
+
+Flags:
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--regexp` | — | Treat the pattern as a Go (RE2) regular expression. The default is a literal substring |
+| `--ignore-case` | — | Match without regard to case |
+| `--role <r,...>` | — | Only search these roles: `user`, `assistant`, `tool`, `system` |
+| `--entry-type <t,...>` | — | Only search these entry types: `text`, `tool_use`, `tool_result`, `thinking`, `system`, `error`, `result` |
+| `--max-matches <n>` | `100` | Stop after this many matches (`0` = no limit) |
+| `--max-per-session <n>` | `10` | Keep at most this many matches per session (`0` = no limit) |
+| `--snippet-chars <n>` | `200` | Characters of text in each snippet, from 1 to 2000 |
+| `--sessions-from <file\|->` | — | Search only these sessions. Intersects with the filters below |
+| `--session <id>` | — | Search one session. Cannot be combined with `--sessions-from` |
+| `--project`, `--since`, `--until`, `--harness` | — | The same filters as `sessions list` |
+| `--json` | — | Emit one JSON document instead of one line per match |
+
+The text view prints one line per match, with control characters shown as
+escapes:
+
+```text
+<session id> [<entry index>] <role> depth=<n>  <snippet>
+```
+
+```json
+{
+  "warnings": [],
   "pattern": "AKIA",
   "mode": "literal",
   "ignoreCase": false,
@@ -248,6 +259,92 @@ The command prints text from the store and does not redact it. The output is
 local and is as sensitive as `sessions context`. It does not search session
 files on disk.
 
+## `peasant sessions review`
+
+Redaction removes what its rules know. `sessions review` looks for what is left
+in sessions you name, before you publish them. It reads each session, runs your
+configured redactor on it in memory, and scans the result. It writes nothing,
+and it does not stop a publish on its own.
+
+```bash
+peasant sessions review --session <id>
+peasant sessions review --session <id> --owner-email you@example.org
+peasant sessions list --json --limit 20 | peasant sessions review --sessions-from - --json
+```
+
+| kind | what it found |
+|---|---|
+| `credential_assignment` | A secret-named `name: value` whose value is long, high in entropy, and known to no rule; a password-named value with symbols in it or no digit; or a password written on a `mysql -p<password>` command line. |
+| `credential_file_output` | A tool result from reading a credential-shaped file, a tool call that writes content to one, or a tool result listing two or more secret-named `NAME=value` lines. |
+| `foreign_email` | An address that survived redaction and is not yours, in a prompt, an assistant reply, a tool call's input or a tool result. Your addresses are your git identity and each `--owner-email`. |
+| `shareable_document_link` | A link on a closed list of document hosts that anyone holding it can open. |
+| `redaction_residue` | A hit from the redaction module's residue rules. Some are advisory: see below. |
+
+The rules are closed lists, kept in `internal/sessionreview`:
+
+- A credential-shaped file is one named `.env`, `.netrc`, `.npmrc`, `.pgpass`,
+  `.pypirc`, `credentials`, `credentials.json`, `.credentials.json`,
+  `application_default_credentials.json`, `auth.json`, `id_rsa`, `id_ed25519`,
+  `secrets.json`, `secrets.yaml`, `secrets.yml`, `service-account.json`,
+  `service_account.json` or `token.json`; any `.env.<name>`, such as
+  `.env.local` or `.env.production`, except a template ending in `.example`,
+  `.sample`, `.template` or `.dist`; and a path ending in `.kube/config`. A
+  Write or Edit call that writes content to one is a finding on the call, as
+  reading one is a finding on its result.
+- A password-named value belongs to a name ending in `password`, `passwd`,
+  `passphrase`, `secret` or `token`, such as `DB_PASSWORD` or `client_secret`.
+  Its value may hold symbols and no digit, but it must be at least 8
+  characters, not low in entropy, and not a placeholder, a `$` reference, a
+  path, a URL, an identifier such as `hashedPassword`, or a code expression.
+  A name that only contains the word, such as `PASSWORD_MIN_LENGTH` or
+  `TOKEN_TTL`, does not count.
+- An inline password is the value of `-p` written against the flag on a
+  `mysql`, `mysqldump`, `mysqladmin`, `mariadb` or `mariadb-dump` command line.
+  A `-p` followed by a space asks for the password and is not a finding.
+
+Before the patterns run, a JSON tool result or input is decoded to its
+strings, so an escaped newline is a line again, and the line numbers a Read
+tool prints ahead of each line (`     1<TAB>` or `1→`) are removed.
+
+Some `redaction_residue` findings are advisory. A closed allowlist of the
+redaction module's residue rules hits ordinary git, go and build output
+(commit ids, `sha256:` digests, `go: downloading` and test lines, and the git
+branch and remote listings that standard redaction keeps on purpose):
+`residue_base64_long`, `residue_hex_long`, `residue_go_import_path`,
+`residue_git_branch_output`, `residue_git_remote_ssh` and
+`residue_git_remote_https`. A finding from one of them is listed with
+`"advisory": true`, and it never changes a session's status from `clean` or
+makes the review exit 4. Every other finding blocks and carries
+`"advisory": false`, including every other residue rule, such as
+`residue_bearer_token`, and any residue rule the module adds later until it is
+allowlisted. The summary's `findings` counts every
+finding and its `advisory` counts the advisory ones.
+
+A finding shows a masked preview, such as `secret_key=**** (len 32-63)`, and
+never the matched text. An address keeps only its top-level domain
+(`***@***.de`), and a link on a tenant host only the host's fixed suffix
+(`****.sharepoint.com/:w:/****`). Text output is one line per finding,
+`<session> entry <n> <role> <kind> <preview>`, with ` (advisory)` after an
+advisory one, then a total.
+
+Each session gets a status. `clean` means it was read in full and nothing
+blocking was found; it can still list advisory findings. `findings` means it
+has at least one blocking finding. `error` means it could not
+be reviewed, and `reason` says why: a session stored only as a bounded preview
+is an error, never clean. A session's subagent sessions are reviewed with it, as
+`village push` sends them with it, so its status covers them. A finding's
+`sessionId` names the session it is in, and `subagents` counts the subagent
+sessions reviewed.
+
+The exit status is 0 when every session is clean, advisory findings or not, 4
+when at least one has blocking findings and none failed, and 1 when at least one could not be reviewed. With
+no session named it exits 2 and reads nothing.
+
+The `--json` document can be piped into a command that takes `--sessions-from`,
+which then takes only the clean sessions.
+[The CLI contract](cli-contract.md#piping-a-review-into-a-publish) explains why
+that holds even when the shell ignores the exit status.
+
 ## `peasant sessions tag`
 
 Session tags are free-form labels you can attach to sessions and then filter on
@@ -264,8 +361,9 @@ peasant sessions tag list <session-id>           # show a session's tags
 
 - [`docs/cli/peasant_sessions_list.md`](cli/peasant_sessions_list.md),
   [`docs/cli/peasant_sessions_context.md`](cli/peasant_sessions_context.md),
-  [`docs/cli/peasant_sessions_prompts.md`](cli/peasant_sessions_prompts.md) —
-  [`docs/cli/peasant_sessions_grep.md`](cli/peasant_sessions_grep.md) —
+  [`docs/cli/peasant_sessions_prompts.md`](cli/peasant_sessions_prompts.md),
+  [`docs/cli/peasant_sessions_grep.md`](cli/peasant_sessions_grep.md),
+  [`docs/cli/peasant_sessions_review.md`](cli/peasant_sessions_review.md) —
   auto-generated flag references
 - [Annotation CLI reference](cli/peasant_annotate.md) — commands for creating and importing
   annotations

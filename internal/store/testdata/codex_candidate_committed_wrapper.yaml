@@ -18,7 +18,12 @@ generation:
   submissionRefs:
     - s_wrap1
 expected:
+  # The number of folded turns: all three main entries are served.
   turnCount: 3
+  # The producer's conversation count: e_wrap2 stays in main (role=system,
+  # entryType=system, agents_md.instructions) but is harness bookkeeping, not
+  # a conversation turn, so the committed detail and generation stats report 2.
+  conversationTurnCount: 2
   inputSubmissionCount: 1
   title: "<thinking>literal excerpt</thinking>"
   titleRefs:

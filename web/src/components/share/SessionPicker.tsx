@@ -8,6 +8,9 @@ import { decodeProjectPath, displayProject } from '@/lib/quality/utils';
 import { sessionDay, sessionPreviewTitle, shortSessionId } from '@/lib/share/sessionLabel';
 import { HelperGroupTree, type HelperMembersPage } from '@/components/share/HelperGroupTree';
 import type { SetShareFooterActions } from '@/components/share/footer-actions';
+import type { ListGeneration } from '@/lib/sessions/listGeneration';
+import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -47,6 +50,12 @@ interface SessionPickerProps {
   loadMembers?: (group: ShareHelperGroup, page: number, limit: number) => Promise<HelperMembersPage>;
   /** Refresh the originating grouped list after a refused scope. */
   onScopeExpired?: () => void;
+  /**
+   * The list read the helper groups came from. Helper trees render only when
+   * it is given with the member callbacks above, so a refreshed list always
+   * starts each group's members from nothing.
+   */
+  listGeneration?: ListGeneration;
 }
 
 interface DescendantSelectionState {
@@ -74,6 +83,11 @@ const projectNodeKey = (projectKey: string) => `p:${projectKey}`;
 const locationNodeKey = (projectKey: string, locationId: string) => `l:${projectKey}:${locationId}`;
 const branchNodeKey = (projectKey: string, locationId: string, branch: string) => `b:${projectKey}:${locationId}:${branch}`;
 
+/** The accessible name of a session's checkbox on the share chooser. */
+export function sessionCheckboxLabel(sessionId: string): string {
+  return `select session ${sessionId}`;
+}
+
 const SessionRow = memo(function SessionRow({ session, checked, disabled, setRowElement, onToggle }: {
   session: ShareHierarchySession;
   checked: boolean;
@@ -83,8 +97,8 @@ const SessionRow = memo(function SessionRow({ session, checked, disabled, setRow
 }) {
   const rowRef = useCallback((element: HTMLDivElement | null) => setRowElement(`s:${session.id}`, element), [session.id, setRowElement]);
   return <div ref={rowRef} className="flex items-center gap-3 px-4 py-3">
-    <Checkbox checked={checked} disabled={disabled} onChange={(nextChecked) => onToggle(session.id, nextChecked)} aria-label={`select session ${session.id}`} />
-    <div className="min-w-0"><div>{sessionPreviewTitle(session.preview, session.id)}</div><div className="font-mono text-xs text-ink-3 tabular-nums">{sessionMeta(session)} · {session.totalTokens.toLocaleString()} tokens</div></div>
+    <Checkbox checked={checked} disabled={disabled} onChange={(nextChecked) => onToggle(session.id, nextChecked)} aria-label={sessionCheckboxLabel(session.id)} />
+    <div className="min-w-0"><div {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(session.preview?.trim()))}>{sessionPreviewTitle(session.preview, session.id)}</div><div className="font-mono text-xs text-ink-3 tabular-nums">{sessionMeta(session)} · {session.totalTokens.toLocaleString()} tokens</div></div>
   </div>;
 });
 
@@ -170,6 +184,7 @@ export function SessionPicker({
   onMemberToggle,
   loadMembers,
   onScopeExpired,
+  listGeneration,
 }: SessionPickerProps) {
   const groups = useMemo(() => groupShareHierarchy(sessions), [sessions]);
 
@@ -359,7 +374,7 @@ export function SessionPicker({
     const ordinary = (
       <SessionRow key={session.id} session={session} checked={selectedIds.has(session.id)} disabled={!selectableIds.has(session.id)} setRowElement={setRowElement} onToggle={toggleSession} />
     );
-    if (!session.helperGroups?.length || !onMemberToggle || !loadMembers || !onScopeExpired) {
+    if (!session.helperGroups?.length || !onMemberToggle || !loadMembers || !onScopeExpired || listGeneration === undefined) {
       return ordinary;
     }
     return (
@@ -367,6 +382,7 @@ export function SessionPicker({
         <HelperGroupTree
           key={session.id}
           groups={session.helperGroups}
+          listGeneration={listGeneration}
           owner={
             <SessionRow session={session} checked={selectedIds.has(session.id)} disabled={!selectableIds.has(session.id)} setRowElement={setRowElement} onToggle={toggleSession} />
           }
@@ -403,20 +419,20 @@ export function SessionPicker({
           return <section key={project.key} className="border-b border-rule last:border-b-0" aria-label={`project ${cleanName}`}>
             <h2 ref={setRowRef(`p:${project.key}`)} className="px-4 py-3 font-mono font-semibold flex items-center gap-3" title={fullPath !== cleanName ? fullPath : undefined}>
                <TriStateCheckbox {...projectState} onChange={() => toggleDescendants(projectIds)} label={`select project ${cleanName}`} />
-              {cleanName}
+              <span {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{cleanName}</span>
             </h2>
             <div className="share-subtree">
             {project.locations.map((location) => {
                const locationKey = locationNodeKey(project.key, location.repositoryLocationId);
                const locationIds = selectionIndex.eligibleIds.get(locationKey) ?? [];
               return <section key={location.repositoryLocationId} className="share-node" aria-label={`repository location ${location.locationLabel}`}>
-               <h3 ref={setRowRef(locationKey)} className="px-4 py-2 font-mono text-sm text-ink-2 flex items-center gap-3"><TriStateCheckbox {...selectionState(locationKey)} onChange={() => toggleDescendants(locationIds)} label={`select repository location ${location.locationLabel}`} />repository location · {location.locationLabel}</h3>
+               <h3 ref={setRowRef(locationKey)} className="px-4 py-2 font-mono text-sm text-ink-2 flex items-center gap-3"><TriStateCheckbox {...selectionState(locationKey)} onChange={() => toggleDescendants(locationIds)} label={`select repository location ${location.locationLabel}`} /><span>repository location · <span {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{location.locationLabel}</span></span></h3>
               <div className="share-subtree">
               {location.branches.map((branch) => {
                  const branchKey = branchNodeKey(project.key, location.repositoryLocationId, branch.branch);
                  const branchIds = selectionIndex.eligibleIds.get(branchKey) ?? [];
                 return <section key={branch.branch} className="share-node" aria-label={`branch ${branch.branch || 'unknown'}`}>
-                 <h4 ref={setRowRef(branchKey)} className="px-4 py-2 font-mono text-sm text-ink-3 flex items-center gap-3"><TriStateCheckbox {...selectionState(branchKey)} onChange={() => toggleDescendants(branchIds)} label={`select branch ${branch.branch || 'unknown'}`} />branch · {branch.branch || 'unknown'}</h4>
+                 <h4 ref={setRowRef(branchKey)} className="px-4 py-2 font-mono text-sm text-ink-3 flex items-center gap-3"><TriStateCheckbox {...selectionState(branchKey)} onChange={() => toggleDescendants(branchIds)} label={`select branch ${branch.branch || 'unknown'}`} /><span>branch · {branch.branch ? <span {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{branch.branch}</span> : 'unknown'}</span></h4>
                 <div className="share-subtree">
                   {branch.sessions.map((session) => renderSessionRow(session))}
                 </div>
@@ -428,13 +444,14 @@ export function SessionPicker({
         })}
           </div>
         </div>
-        {helperContexts && helperContexts.length > 0 && onMemberToggle && loadMembers && onScopeExpired ? (
+        {helperContexts && helperContexts.length > 0 && onMemberToggle && loadMembers && onScopeExpired && listGeneration !== undefined ? (
           <div className="share-helper-contexts border-t border-rule" aria-label="helpers without a visible owner">
             <div className="px-4 py-3 border-b border-rule font-mono text-sm">helpers without a visible owner</div>
             {helperContexts.map((context) => (
               <div className="share-helper-tree-scroll" key={context.groupId}>
                 <HelperGroupTree
                   groups={context.helperGroups}
+                  listGeneration={listGeneration}
                   ownerStatus={context.ownerStatus}
                   selectedIds={selectedIds}
                   onMemberToggle={onMemberToggle}

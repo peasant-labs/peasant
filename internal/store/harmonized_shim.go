@@ -124,10 +124,14 @@ func shimBodyRecordsForGenerationOnConn(conn *sqlite.Conn, sessionID, generation
 WHERE m.session_id = ? AND m.partition_id = 0`
 	args := []any{sessionID}
 	if generationID == "" {
-		query += ` AND m.generation_id = s.active_generation_id`
+		query += ` AND ` + activeRowsOfM(conn)
 	} else {
+		rowsID, err := rowsGenerationIDOnConn(conn, ingest.SessionID(sessionID), generationID)
+		if err != nil {
+			return nil, err
+		}
 		query += ` AND m.generation_id = ?`
-		args = append(args, generationID)
+		args = append(args, rowsID)
 	}
 	if minIndex != nil {
 		query += ` AND m.entry_index >= ?`
@@ -187,6 +191,23 @@ func shimListEntries(records []EntryRecord, bounded bool) ([]schema.SessionEntry
 	return entries, nil
 }
 
+// shimListEntriesWithRefs shapes rows as shimListEntries does, bounded or not,
+// and then puts back each entry's stored source ref and provenance. The turn
+// fold decides whether an empty turn survives by its source ref, so a reader
+// that must fold the turns the stored counts count needs them.
+func shimListEntriesWithRefs(records []EntryRecord, bounded bool) ([]schema.SessionEntry, error) {
+	entries, err := shimListEntries(records, bounded)
+	if err != nil {
+		return nil, err
+	}
+	for i := range entries {
+		native := entryFromRow(records[i])
+		entries[i].SourceEntryRef = native.SourceEntryRef
+		entries[i].Provenance = native.Provenance
+	}
+	return entries, nil
+}
+
 // shimFirstUserPreview reads the first depth-zero user preview for one
 // session through the shim, bounded exactly as the mirror bounded it.
 func shimFirstUserPreview(conn *sqlite.Conn, sessionID string) (string, error) {
@@ -195,7 +216,7 @@ func shimFirstUserPreview(conn *sqlite.Conn, sessionID string) (string, error) {
 JOIN session_entry_bodies b
   ON b.session_id = m.session_id AND b.body_digest = m.body_digest
 JOIN sessions s ON s.session_id = m.session_id
-WHERE m.session_id = ? AND m.generation_id = s.active_generation_id AND m.partition_id = 0
+WHERE m.session_id = ? AND `+activeRowsOfM(conn)+` AND m.partition_id = 0
 AND b.role = 'user' AND b.depth = 0
 ORDER BY m.entry_index ASC LIMIT 1`, &sqlitex.ExecOptions{
 		Args: []any{sessionID},
@@ -242,7 +263,7 @@ func shimFirstUserPreviewBulk(conn *sqlite.Conn, sessionIDs []string) (map[strin
   JOIN sessions s ON s.session_id = m.session_id
   WHERE m.session_id IN (` + strings.Join(placeholders, ",") + `)
   AND m.partition_id = 0 AND b.role = 'user' AND b.depth = 0
-  AND m.generation_id = s.active_generation_id
+  AND ` + activeRowsOfM(conn) + `
 ) WHERE rn = 1`
 	if err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
 		Args: args,
@@ -335,7 +356,7 @@ func shimLeadingUserPreviewsBulk(conn *sqlite.Conn, sessionIDs []string, perSess
   JOIN sessions s ON s.session_id = m.session_id
   WHERE m.session_id IN (` + strings.Join(placeholders, ",") + `)
   AND m.partition_id = 0 AND b.role = 'user' AND b.depth = 0
-  AND m.generation_id = s.active_generation_id
+  AND ` + activeRowsOfM(conn) + `
 ) WHERE rn <= ? ORDER BY session_id, rn`
 	type rawPreview struct {
 		sessionID string
@@ -388,7 +409,7 @@ func shimMaxEntryIndex(conn *sqlite.Conn, sessionID string) (int, error) {
 	maxIdx := -1
 	err := sqlitex.Execute(conn, `SELECT COALESCE(MAX(m.entry_index), -1) FROM session_generation_entries m
 JOIN sessions s ON s.session_id = m.session_id
-WHERE m.session_id = ? AND m.generation_id = s.active_generation_id AND m.partition_id = 0`, &sqlitex.ExecOptions{
+WHERE m.session_id = ? AND `+activeRowsOfM(conn)+` AND m.partition_id = 0`, &sqlitex.ExecOptions{
 		Args: []any{sessionID},
 		ResultFunc: func(stmt *sqlite.Stmt) error {
 			maxIdx = stmt.ColumnInt(0)
@@ -409,7 +430,7 @@ func shimFirstEntry(conn *sqlite.Conn, sessionID string) (*EntryHead, error) {
 JOIN session_entry_bodies b
   ON b.session_id = m.session_id AND b.body_digest = m.body_digest
 JOIN sessions s ON s.session_id = m.session_id
-WHERE m.session_id = ? AND m.generation_id = s.active_generation_id AND m.partition_id = 0
+WHERE m.session_id = ? AND `+activeRowsOfM(conn)+` AND m.partition_id = 0
 ORDER BY m.entry_index ASC LIMIT 1`, &sqlitex.ExecOptions{
 		Args: []any{sessionID},
 		ResultFunc: func(stmt *sqlite.Stmt) error {

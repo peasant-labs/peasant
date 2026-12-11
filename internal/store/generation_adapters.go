@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -23,7 +24,55 @@ var (
 	_ ingest.GenerationPriorReader             = (*Store)(nil)
 	_ ingest.NativePriorCaptureAuthorityReader = (*Store)(nil)
 	_ ingest.ContentSweeper                    = (*Store)(nil)
+	_ ingest.ManagedGenerationUnchangedProver  = (*Store)(nil)
 )
+
+func (s *Store) capturedUnchangedRequest(ctx context.Context, request ingest.ManagedGenerationUnchangedProof) (ManagedGenerationUnchangedProof, bool, error) {
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return ManagedGenerationUnchangedProof{}, false, err
+	}
+	active, err := readActiveGenerationOnConn(conn, request.SessionID)
+	s.pool.Put(conn)
+	if err != nil {
+		return ManagedGenerationUnchangedProof{}, false, err
+	}
+	if active == nil || *active == "" {
+		return ManagedGenerationUnchangedProof{}, false, nil
+	}
+	return ManagedGenerationUnchangedProof{
+		SessionID: request.SessionID, GenerationID: *active, Metadata: request.Metadata,
+		InputDigest: request.InputDigest, IndexerTarget: request.IndexerTarget,
+		FormatTarget: request.FormatTarget, Expected: request.Expected, UpdatedAtMs: time.Now().UnixMilli(),
+		Validated: request.Validated,
+	}, true, nil
+}
+
+func (s *Store) ProveCapturedGenerationUnchanged(ctx context.Context, request ingest.ManagedGenerationUnchangedProof) (ingest.UnchangedProof, error) {
+	proof, found, err := s.capturedUnchangedRequest(ctx, request)
+	if err != nil {
+		return ingest.UnchangedProof{}, err
+	}
+	if !found {
+		return ingest.UnchangedProof{Mismatch: ingest.UnchangedNotProvenActive}, nil
+	}
+	return s.ProveManagedGenerationUnchanged(ctx, proof)
+}
+
+func (s *Store) SettleCapturedGenerationUnchanged(ctx context.Context, request ingest.ManagedGenerationUnchangedProof) (ingest.ManagedGenerationUnchangedSettleOutcome, error) {
+	proof, found, err := s.capturedUnchangedRequest(ctx, request)
+	if err != nil {
+		return ingest.ManagedGenerationUnchangedSettleOutcome{}, err
+	}
+	if !found {
+		return ingest.ManagedGenerationUnchangedSettleOutcome{}, &ingest.StaleIndexWorkError{SessionID: request.SessionID}
+	}
+	result, err := s.SettleManagedGenerationUnchanged(ctx, proof)
+	if err != nil {
+		return ingest.ManagedGenerationUnchangedSettleOutcome{}, err
+	}
+	return ingest.ManagedGenerationUnchangedSettleOutcome{GenerationID: result.GenerationID}, nil
+}
 
 func (s *Store) StageGenerationCandidates(ctx context.Context, candidates []ingest.GenerationActivation) ([]ingest.GenerationStaged, []error) {
 	activations := make([]GenerationActivation, len(candidates))
@@ -72,6 +121,7 @@ func storeGenerationActivation(activation ingest.GenerationActivation) Generatio
 		IndexedInputHash: activation.IndexedInputHash,
 		ArtifactIdentity: activation.ArtifactIdentity,
 		ExplicitRebuild:  activation.ExplicitRebuild,
+		IncompleteSettle: activation.IncompleteSettle,
 		Capture:          activation.Capture,
 	}
 }
@@ -132,16 +182,22 @@ func (s *Store) SweepSessionForHarvest(ctx context.Context, sessionID schema.Ses
 	return err
 }
 
-// SweepFlaggedSessionsForHarvest sweeps every flagged session through the
-// harvest-side entry point: the harvest-start recovery pass with
+// SweepFlaggedSessionsForHarvest sweeps every flagged session in scope through
+// the harvest-side entry point: the harvest-start recovery pass with
 // pipeline-neutral types (a swept count, per-session warnings, and a fatal
 // error). The pipeline calls it before discovery. Like the per-session
 // entry point, it skips silently without managed-generation support.
-func (s *Store) SweepFlaggedSessionsForHarvest(ctx context.Context) (int, []error, error) {
+func (s *Store) SweepFlaggedSessionsForHarvest(ctx context.Context, scope ingest.StoreScope) (int, []error, error) {
+	if err := scope.Validate("SweepFlaggedSessionsForHarvest"); err != nil {
+		return 0, nil, err
+	}
+	if narrowedSessionsEmpty(scope) {
+		return 0, nil, nil
+	}
 	if err := s.requireGenerationSupport(); err != nil {
 		return 0, nil, nil
 	}
-	report, err := s.SweepFlaggedSessions(ctx)
+	report, err := s.sweepFlaggedSessions(ctx, scope)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -233,12 +289,20 @@ func (s *Store) ReadGenerationPrior(ctx context.Context, sessionID schema.Sessio
 // provenance, which only the entries carry. A latest attempt is always written
 // as a harmonized generation, so the harmonized entry reader is the one that
 // applies.
+//
+// The aliases and the main entries are parsed rows, so they are read under
+// the id the resolver names: the owner's for a generation that references
+// another generation's parse.
 func readGenerationAliasStateOnConn(conn *sqlite.Conn, sessionID schema.SessionID, generationID string) (ingest.ProjectionPriorState, error) {
-	aliases, err := readGenerationAliasesOnConn(conn, sessionID, generationID)
+	rowsID, err := rowsGenerationIDOnConn(conn, sessionID, generationID)
 	if err != nil {
 		return ingest.NewProjectionPriorState(), err
 	}
-	entries, err := readHarmonizedMainEntriesOnConn(conn, sessionID, generationID)
+	aliases, err := readGenerationAliasesOnConn(conn, sessionID, rowsID)
+	if err != nil {
+		return ingest.NewProjectionPriorState(), err
+	}
+	entries, err := readHarmonizedMainEntriesOnConn(conn, sessionID, rowsID)
 	if err != nil {
 		return ingest.NewProjectionPriorState(), err
 	}

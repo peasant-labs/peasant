@@ -1,0 +1,10 @@
+# A not-proven proof parses whether or not the producer declared
+# output-preserving; the declaration only decides whether the failed proof is
+# reported.
+cases:
+  - name: declared-mismatch-reports-and-parses
+    declared: true
+    diagnostic: true
+  - name: undeclared-mismatch-parses-without-report
+    declared: false
+    diagnostic: false

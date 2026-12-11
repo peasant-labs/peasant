@@ -137,6 +137,9 @@ cases:
       requiredCapabilities: [session_graph_provenance_v1]
       mirrors: true
       detail:
+        # The stored generation mirror (four) disagrees with the one projected
+        # turn on purpose: the published detail serves the producer's stored
+        # conversation count and never re-derives it from the projected turns.
         turnCount: 4
         inputSubmissionCount: 0
         rootSessionId: target
@@ -199,8 +202,8 @@ cases:
     advertisement: graph
     redaction: none
     entries: provenance
-    # The durable turn mirror differs from len(Turns) so this case proves the
-    # published turnCount is the captured generation mirror, not a recount.
+    # The stored durable mirror (seven) is served unchanged even though the
+    # projection holds one turn; the producer does not recompute it at publish.
     generationTurnCount: 7
     expect:
       uploads: 1

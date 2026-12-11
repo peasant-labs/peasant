@@ -4,11 +4,13 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import YAML from 'yaml';
+import { ownedServerSandbox } from './lib/owned-server-sandbox.mjs';
+import { startOwnedServer } from './lib/owned-server-start.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const binary = join(repo, 'peasant');
@@ -42,7 +44,6 @@ const readTeammateLine = page => page.evaluate(() => {
     width: Math.round(box.width * 100) / 100,
     clientWidth: line.clientWidth,
     scrollWidth: line.scrollWidth,
-    insidePhone: line.closest('.home-session-phone') !== null,
   };
 });
 
@@ -60,24 +61,19 @@ assert.ok(chunk, 'Rebuild this branch: exported Home marker is absent');
 const bytes = readFileSync(binary);
 assert.ok(bytes.includes(Buffer.from('data-home-bounded')), 'Rebuild the CLI: embedded Home marker is absent');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const home = mkdtempSync('/tmp/opencode/home-browser-');
-const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data'), XDG_STATE_HOME: join(home, 'state'), XDG_CACHE_HOME: join(home, 'cache') };
-const server = spawn(binary, ['web', 'start', '--port', String(port), '--foreground', '--no-browser', '--mock-data-store=web'], { cwd: repo, env, stdio: ['ignore', 'ignore', 'pipe'] });
-let stderr = '';
-server.stderr.on('data', data => { stderr += data; });
-const stopped = new Promise(resolve => server.once('exit', resolve));
+// The server's configuration, data, state and cache directories and its HOME are a throwaway root of
+// this run, so it never opens the store of the person running the script. Its configuration directory
+// starts as an installed dashboard: Home is one of its pages, and an unconfigured computer is sent to setup.
+const sandbox = ownedServerSandbox('home-pages-visual');
+// It is started only when nothing answers on the port yet, and the wait ends when it answers or has
+// exited, so the pages are never driven against a server this run did not start.
+const server = await startOwnedServer({ port, portVariable: 'PEASANT_ROOT_PORT', start: () => spawn(binary, ['web', 'start', '--port', String(port), '--foreground', '--no-browser', ...sandbox.args, '--mock-data-store=web'], { cwd: repo, env: sandbox.env, stdio: ['ignore', 'ignore', 'pipe'] }) });
+const stopped = new Promise(resolve => (server.exitCode !== null || server.signalCode !== null ? resolve() : server.once('exit', resolve)));
 const timeout = AbortSignal.timeout(90_000);
 timeout.addEventListener('abort', () => server.kill('SIGKILL'), { once: true });
 let browser;
 const evidence = [];
 try {
-  let healthy = false;
-  for (let attempt = 0; attempt < 80; attempt++) {
-    if (server.exitCode !== null) throw new Error(`Sandbox server exited: ${stderr}`);
-    if ((await fetch(`${origin}/api/v1/health`).catch(() => null))?.ok) { healthy = true; break; }
-    await new Promise(done => setTimeout(done, 100));
-  }
-  assert.ok(healthy, `Sandbox server did not start: ${stderr}`);
   browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true });
   mkdirSync(out, { recursive: true });
   function row(id, childCount = 0, recorded = undefined) {
@@ -103,8 +99,17 @@ try {
         reads.push(url);
         if (fail) return route.fulfill({ status: 503, json: { error: 'temporary local read failure; retry the session list' } });
         const source = url.searchParams.has('parentSessionId') ? children : roots;
-        const start = url.searchParams.get('pageToken') === 'after-first' ? 25 : url.searchParams.get('pageToken') === 'after-second' ? 50 : 0;
-        return route.fulfill({ json: { items: source.slice(start, start + 25), next: start + 25 < source.length ? start === 0 ? 'after-first' : 'after-second' : '' } });
+        const page = Number(url.searchParams.get('page') ?? '1');
+        const perPage = Number(url.searchParams.get('maxItems') ?? '25');
+        const start = (page - 1) * perPage;
+        return route.fulfill({ json: {
+          items: source.slice(start, start + perPage),
+          nextItems: source.slice(start + perPage, start + 2 * perPage),
+          page,
+          perPage,
+          total: source.length,
+          revision: '0',
+        } });
       }
       if (url.pathname === '/api/v1/sync/auth') return route.fulfill({ json: { authenticated: false } });
       if (url.pathname === '/api/v1/publications') return route.fulfill({ json: { publications: [] } });
@@ -124,15 +129,34 @@ try {
     assert.ok(!subscriptions.some(frame => /"(?:sessions|quality|trends)"/.test(frame)), `Eager subscription: ${subscriptions}`);
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
     assert.equal(await page.locator('[data-root-session-list] [data-session-id]').count(), 25);
+    if (viewport.width < 768) {
+      // The shared table owns its own horizontal scroll; the page must not.
+      const scroll = await page.evaluate(() => {
+        const box = document.querySelector('[data-root-session-list] .tbl-scroll');
+        if (!box) return null;
+        const table = box.querySelector('table');
+        return {
+          overflowX: getComputedStyle(box).overflowX,
+          scrollWidth: box.scrollWidth,
+          clientWidth: box.clientWidth,
+          tableWidth: table ? table.getBoundingClientRect().width : 0,
+          documentWidth: document.documentElement.scrollWidth,
+          viewportWidth: document.documentElement.clientWidth,
+        };
+      });
+      assert.ok(scroll, 'The shared table scroll container must mount at phone width');
+      assert.equal(scroll.overflowX, 'auto', 'The shared table must own its horizontal scroll');
+      assert.ok(scroll.tableWidth > scroll.clientWidth, `The shared table must scroll horizontally at ${viewport.width}px: ${JSON.stringify(scroll)}`);
+      assert.ok(scroll.documentWidth <= scroll.viewportWidth, `The page must not overflow horizontally: ${JSON.stringify(scroll)}`);
+    }
     await page.locator('[data-session-group="root-0"] button').click();
     await page.getByRole('link', { name: 'session child-0', exact: true }).waitFor();
     // The recorded teammate identity rides under the child's title as one mono
-    // line: present in full, readable, and never folded into the phone block
+    // line: present in full and readable
     // that carries the other columns' facts.
     const teammateLine = await readTeammateLine(page);
     assert.ok(teammateLine.present, 'The expanded child row must render the recorded teammate identity line');
     assert.equal(teammateLine.text, `teammate ${teammate.name} · ${teammate.team}`);
-    assert.equal(teammateLine.insidePhone, false, 'The identity line is its own line in the session cell, never inside the phone block');
     assert.ok(
       /mono/i.test(teammateLine.fontFamily) || teammateLine.fontFamily === teammateLine.metaFontFamily,
       `The identity line must use the shared mono family; computed ${JSON.stringify({ line: teammateLine.fontFamily, meta: teammateLine.metaFontFamily })}`,
@@ -182,5 +206,4 @@ try {
   const kill = setTimeout(() => server.kill('SIGKILL'), 3000);
   await stopped;
   clearTimeout(kill);
-  rmSync(home, { recursive: true, force: true });
 }

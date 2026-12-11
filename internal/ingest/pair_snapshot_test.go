@@ -37,7 +37,7 @@ func TestFallbackRunIndexesValidatedGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	database, err := store.Open(storetest.CopyGoldenDB(t), store.WithSkipMigrations())
+	database, err := store.Open(storetest.CopyGoldenDB(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestFallbackRunIndexesValidatedGeneration(t *testing.T) {
 	// fallback capture and the index capture.
 	needing, err := database.ListSessionsNeedingRepair(ctx, map[ingest.Harness]ingest.HarvesterVersions{
 		ingest.HarnessClaudeCode: ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode],
-	})
+	}, ingest.AllStoredSessions())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestTornPairRefusesAndChangesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	database, err := store.Open(storetest.CopyGoldenDB(t), store.WithSkipMigrations())
+	database, err := store.Open(storetest.CopyGoldenDB(t))
 	if err != nil {
 		t.Fatal(err)
 	}

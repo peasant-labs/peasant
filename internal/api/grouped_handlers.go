@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,8 +13,9 @@ import (
 	"github.com/peasant-labs/schema"
 )
 
-// groupedViewValue is the only accepted value of the existing view parameter.
-// Omission keeps every legacy flat route exactly as it was.
+// groupedViewValue is the only accepted value of the existing view parameter
+// on the sessions and search routes. Omission keeps their flat responses
+// exactly as they were.
 const groupedViewValue = "grouped"
 
 // groupedMembersRoute is the registered local helper member operation. It is
@@ -64,7 +66,7 @@ func (s *Server) registerProviderGroupedVariants() {
 // serveGroupedSessions answers GET /api/v1/sessions?view=grouped.
 func (s *Server) serveGroupedSessions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
-	source, ok := s.groupedSource(GroupedRouteSessions)
+	_, ok := s.groupedSource(GroupedRouteSessions)
 	if !ok {
 		writeAPIError(w, http.StatusServiceUnavailable,
 			"Grouped sessions could not be listed because no grouped session source is registered in api.Server.serveGroupedSessions, which ran while the grouped view was requested. No rows were returned, because an unregistered route cannot be replayed for member expansion. Omit view=grouped to use the flat list, or restart Peasant with its store provider configured, then retry.",
@@ -86,12 +88,28 @@ func (s *Server) serveGroupedSessions(w http.ResponseWriter, r *http.Request) {
 		}
 		filters.ProjectHash = project
 	}
-	candidates, err := source.Gather(r.Context(), filters)
+	// The paging fields are checked before the gather, so a refused page or
+	// page size costs no candidate read.
+	page, pageOK := parseGroupedPageValue(r.URL.Query(), "page", 1)
+	if !pageOK {
+		writeAPIError(w, http.StatusBadRequest,
+			"Grouped sessions could not be listed because query field \"page\" is not a positive integer in internal/api.serveGroupedSessions. No provider call was made and no rows were returned. Provide one page number of at least 1, or remove the field, then retry.",
+			"grouped_page_invalid")
+		return
+	}
+	perPage, sizeOK := parseGroupedPageSize(r.URL.Query(), "perPage", groupedMembersDefaultPageSize)
+	if !sizeOK {
+		writeAPIError(w, http.StatusBadRequest,
+			"Grouped sessions could not be listed because query field \"perPage\" is outside the closed 25/50/100 page sizes in internal/api.serveGroupedSessions. No provider call was made and no rows were returned. Provide 25, 50, or 100, or remove the field for the default of 25, then retry.",
+			"grouped_per_page_invalid")
+		return
+	}
+	candidates, revision, err := s.groupedListCandidates(r.Context(), filters, page)
 	if err != nil {
 		writeDiscoveryError(w, "failed to fetch grouped sessions", err)
 		return
 	}
-	payload, err := buildGroupedListPayload(filters, candidates, 1, 0, s)
+	payload, err := buildGroupedListPayload(filters, candidates, page, perPage, revision, s)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError,
 			"Grouped sessions could not be assembled because the grouped projection failed in internal/api.serveGroupedSessions after the session rows were read. No grouped response was returned, because a partial list would misstate the counts. Retry the grouped list; if the failure repeats, inspect the Peasant server logs.",
@@ -104,7 +122,7 @@ func (s *Server) serveGroupedSessions(w http.ResponseWriter, r *http.Request) {
 // serveGroupedSearch answers GET /api/v1/search?q=...&view=grouped.
 func (s *Server) serveGroupedSearch(w http.ResponseWriter, r *http.Request, query string, limit int) {
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
-	source, ok := s.groupedSource(GroupedRouteSearch)
+	_, ok := s.groupedSource(GroupedRouteSearch)
 	if !ok {
 		writeAPIError(w, http.StatusServiceUnavailable,
 			"Grouped search could not run because no grouped search source is registered in api.Server.serveGroupedSearch, which ran while the grouped view was requested. No results were returned, because an unregistered route cannot be replayed for member expansion. Omit view=grouped to use the flat search, or restart Peasant with its store provider configured, then retry.",
@@ -112,12 +130,28 @@ func (s *Server) serveGroupedSearch(w http.ResponseWriter, r *http.Request, quer
 		return
 	}
 	filters := GroupedFilters{Variant: GroupedRouteSearch, SearchQuery: query, SearchLimit: limit}
-	candidates, err := source.Gather(r.Context(), filters)
+	// The paging fields are checked before the gather, so a refused page or
+	// page size costs no search read.
+	page, pageOK := parseGroupedPageValue(r.URL.Query(), "page", 1)
+	if !pageOK {
+		writeAPIError(w, http.StatusBadRequest,
+			"Grouped search results could not be listed because query field \"page\" is not a positive integer in internal/api.serveGroupedSearch. No provider call was made and no rows were returned. Provide one page number of at least 1, or remove the field, then retry.",
+			"grouped_page_invalid")
+		return
+	}
+	perPage, sizeOK := parseGroupedPageSize(r.URL.Query(), "perPage", groupedMembersDefaultPageSize)
+	if !sizeOK {
+		writeAPIError(w, http.StatusBadRequest,
+			"Grouped search results could not be listed because query field \"perPage\" is outside the closed 25/50/100 page sizes in internal/api.serveGroupedSearch. No provider call was made and no rows were returned. Provide 25, 50, or 100, or remove the field for the default of 25, then retry.",
+			"grouped_per_page_invalid")
+		return
+	}
+	candidates, revision, err := s.groupedListCandidates(r.Context(), filters, page)
 	if err != nil {
 		writeDiscoveryError(w, "failed to fetch grouped search results", err)
 		return
 	}
-	payload, err := buildGroupedListPayload(filters, candidates, 1, 0, s)
+	payload, err := buildGroupedListPayload(filters, candidates, page, perPage, revision, s)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError,
 			"Grouped search results could not be assembled because the grouped projection failed in internal/api.serveGroupedSearch after the matching sessions were read. No grouped response was returned, because a partial list would misstate the counts. Retry the search; if the failure repeats, inspect the Peasant server logs.",
@@ -136,7 +170,7 @@ func (s *Server) handleHelperGroupMembers(w http.ResponseWriter, r *http.Request
 	request, ok := s.exactRequestGuard(w, r, exactRequestSpec{
 		operation: "helper group member",
 		provider:  true,
-		query:     map[string]bool{"scope": true, "page": false, "limit": false},
+		query:     map[string]bool{"scope": true, "page": false, "perPage": false},
 	})
 	if !ok {
 		return
@@ -149,16 +183,16 @@ func (s *Server) handleHelperGroupMembers(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	entry, live := s.lookupMemberScope(request.query.Get("scope"))
+	record, live := s.lookupMemberScope(request.query.Get("scope"))
 	if !live {
 		s.writeGroupedScopeExpired(w, groupID)
 		return
 	}
-	if entry.GroupID != groupID {
+	if record.GroupID != groupID {
 		s.writeGroupedScopeExpired(w, groupID)
 		return
 	}
-	if entry.Revision != s.groupedRevision {
+	if record.BrowsingRevision != s.groupedRevision {
 		s.writeGroupedScopeExpired(w, groupID)
 		return
 	}
@@ -170,25 +204,34 @@ func (s *Server) handleHelperGroupMembers(w http.ResponseWriter, r *http.Request
 			"grouped_page_invalid")
 		return
 	}
-	limit, limitOK := parseGroupedPageValue(request.query, "limit", groupedMembersDefaultLimit)
-	if !limitOK {
+	perPage, perPageOK := parseGroupedPageSize(request.query, "perPage", groupedMembersDefaultPageSize)
+	if !perPageOK {
 		writeAPIError(w, http.StatusBadRequest,
-			"Helper group members could not be listed because query field \"limit\" is not a positive integer in internal/api.handleHelperGroupMembers. No provider call was made and no members were returned. Provide one page size of at least 1, or remove the field, then retry.",
-			"grouped_limit_invalid")
+			"Helper group members could not be listed because query field \"perPage\" is outside the closed 25/50/100 page sizes in internal/api.handleHelperGroupMembers. No provider call was made and no members were returned. Provide 25, 50, or 100, or remove the field for the default of 25, then retry.",
+			"grouped_per_page_invalid")
 		return
 	}
 
-	source, registered := s.groupedSource(entry.Variant)
+	source, registered := s.groupedSource(record.Filters.Variant)
 	if !registered {
 		s.writeGroupedScopeExpired(w, groupID)
 		return
 	}
-	candidates, err := source.Gather(r.Context(), entry.Filters)
+	// The revision is read before the replay, so a write that lands during the
+	// replay leaves this page under the older revision and the next read under
+	// a newer one. The replay always gathers afresh: it is where the current
+	// predicate is re-applied, so it never reads a cached candidate set.
+	revision, err := s.groupedPageRevision(r.Context())
+	if err != nil {
+		writeDiscoveryError(w, "failed to read the member page revision", err)
+		return
+	}
+	candidates, err := source.Gather(r.Context(), record.Filters)
 	if err != nil {
 		writeDiscoveryError(w, "failed to replay grouped member scope", err)
 		return
 	}
-	payload, err := buildGroupedMembersPayload(groupID, entry.Filters, candidates, page, limit, s)
+	payload, err := buildGroupedMembersPayload(groupID, record.Filters, candidates, page, perPage, revision, s)
 	switch {
 	case errors.Is(err, errGroupedGroupUnknown):
 		s.writeGroupedScopeExpired(w, groupID)
@@ -225,4 +268,32 @@ func parseGroupedPageValue(values url.Values, name string, defaultValue int) (in
 		return 0, false
 	}
 	return parsed, true
+}
+
+// parseGroupedPageSize reads one optional page size and validates it through the
+// schema-owned closed set. A missing value is the 25-row default; a malformed or
+// non-member value is refused rather than cast.
+func parseGroupedPageSize(values url.Values, name string, defaultValue schema.PageSize) (schema.PageSize, bool) {
+	raw, present := values[name]
+	if !present || raw[0] == "" {
+		return defaultValue, true
+	}
+	parsed, err := strconv.Atoi(raw[0])
+	if err != nil {
+		return 0, false
+	}
+	size, err := schema.NewPageSize(parsed)
+	if err != nil {
+		return 0, false
+	}
+	return size, true
+}
+
+// groupedPageRevision reads the one store revision a grouped payload carries.
+// A server without a store has no revision to compare, so it reports zero.
+func (s *Server) groupedPageRevision(ctx context.Context) (string, error) {
+	if s.cfg.Store == nil {
+		return "0", nil
+	}
+	return s.cfg.Store.Revision(ctx)
 }

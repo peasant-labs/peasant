@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
@@ -29,7 +30,7 @@ const (
 	expectedCurrentPageCases       = 1
 	expectedCurrentMalformedCases  = 8
 	expectedCurrentValidationCases = 4
-	expectedCurrentQueryPlanCases  = 2
+	expectedCurrentQueryPlanCases  = 3
 	expectedCurrentPagingHazards   = 1
 	expectedCurrentLoaderMutations = 4
 )
@@ -120,6 +121,7 @@ type currentQueryPlanCase struct {
 	Name              string   `yaml:"name"`
 	Fixture           string   `yaml:"fixture"`
 	SessionID         string   `yaml:"session_id"`
+	MessageID         string   `yaml:"message_id"`
 	AfterSeq          *int64   `yaml:"after_seq"`
 	PageSize          int      `yaml:"page_size"`
 	Statement         string   `yaml:"statement"`
@@ -287,9 +289,14 @@ func TestSupportedCurrentQueryUsesFixturePinnedOrderingPlan(t *testing.T) {
 				t.Fatalf("open synthetic source for query-plan proof: %v", err)
 			}
 			var details []string
-			args := []any{fixtureCase.SessionID, fixtureCase.PageSize + 1}
-			if fixtureCase.AfterSeq != nil {
+			var args []any
+			switch {
+			case fixtureCase.MessageID != "":
+				args = []any{fixtureCase.SessionID, fixtureCase.MessageID, fixtureCase.PageSize}
+			case fixtureCase.AfterSeq != nil:
 				args = []any{fixtureCase.SessionID, *fixtureCase.AfterSeq, fixtureCase.PageSize + 1}
+			default:
+				args = []any{fixtureCase.SessionID, fixtureCase.PageSize + 1}
 			}
 			planErr := sqlitex.ExecuteTransient(conn, fixtureCase.Statement, &sqlitex.ExecOptions{
 				Args: args,
@@ -1718,44 +1725,151 @@ func TestOpenCodeSQLiteSourceRepeatedWALCatalogDoesNotCheckpointOrTruncate(t *te
 	assertWALStateEqual(t, materialized.Path, walBefore)
 }
 
+func awaitWALWorkers(bound, grace time.Duration, writerDone, readerDone <-chan error) (finished bool, writerErr, readerErr error) {
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	timedOut := false
+	for writerDone != nil || readerDone != nil {
+		select {
+		case writerErr = <-writerDone:
+			writerDone = nil
+		case readerErr = <-readerDone:
+			readerDone = nil
+		case <-timer.C:
+			if timedOut {
+				return false, writerErr, readerErr
+			}
+			timedOut = true
+			timer.Reset(grace)
+		}
+	}
+	return true, writerErr, readerErr
+}
+
+// The caller retains the close decision: never close either connection while a worker may own it.
+func joinAndCloseWALWorkers(bound, grace time.Duration, writerDone, readerDone <-chan error, closeConnections func()) (bool, error, error) {
+	finished, writerErr, readerErr := awaitWALWorkers(bound, grace, writerDone, readerDone)
+	if finished {
+		closeConnections()
+	}
+	return finished, writerErr, readerErr
+}
+
+func TestAwaitWALWorkersStuckWorker(t *testing.T) {
+	t.Run("stuck worker leaves connections open", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			writerDone := make(chan error, 1)
+			writerDone <- nil
+			readerDone := make(chan error)
+			closed := false
+			finished, writerErr, readerErr := joinAndCloseWALWorkers(time.Millisecond, time.Millisecond, writerDone, readerDone, func() { closed = true })
+			if finished {
+				t.Error("stuck reader was reported finished")
+			}
+			if closed {
+				t.Error("connections closed while reader was stuck")
+			}
+			if writerErr != nil {
+				t.Errorf("writer error = %v, want nil", writerErr)
+			}
+			if readerErr != nil {
+				t.Errorf("reader error = %v, want nil", readerErr)
+			}
+		})
+	})
+}
+
+func TestAwaitWALWorkersFinishesDuringGrace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		writerDone := make(chan error, 1)
+		writerDone <- nil
+		readerDone := make(chan error, 1)
+		readerExited := make(chan struct{})
+		go func() {
+			defer close(readerExited)
+			time.Sleep(25 * time.Millisecond)
+			readerDone <- nil
+		}()
+		defer func() { <-readerExited }()
+		closed := 0
+		finished, writerErr, readerErr := joinAndCloseWALWorkers(10*time.Millisecond, time.Second, writerDone, readerDone, func() { closed++ })
+		if !finished {
+			t.Error("reader completed during grace but join reported unfinished")
+		}
+		if closed != 1 {
+			t.Errorf("close calls = %d, want 1 after both workers finish", closed)
+		}
+		if writerErr != nil {
+			t.Errorf("writer error = %v, want nil", writerErr)
+		}
+		if readerErr != nil {
+			t.Errorf("late reader error = %v, want nil", readerErr)
+		}
+	})
+}
+
+func TestAwaitWALWorkersReturnsErrors(t *testing.T) {
+	writerFailure := errors.New("writer failed")
+	readerFailure := errors.New("reader failed")
+	writerDone := make(chan error, 1)
+	readerDone := make(chan error, 1)
+	writerDone <- writerFailure
+	readerDone <- readerFailure
+	finished, writerErr, readerErr := awaitWALWorkers(time.Second, time.Second, writerDone, readerDone)
+	if !finished || writerErr != writerFailure || readerErr != readerFailure {
+		t.Fatalf("join: finished=%t writer=%v reader=%v", finished, writerErr, readerErr)
+	}
+}
+
 func TestOpenCodeSQLiteSourceConcurrentWALWriterRemainsHealthy(t *testing.T) {
 	materialized := testfixture.MaterializeByName(t, "wal-capable")
 	writer := openWALWriter(t, materialized.Path)
-	defer closeSQLiteConnection(t, writer, "synthetic WAL writer")
 	source := openSyntheticSource(t, materialized, ingest.DefaultOpenCodeSQLiteSourceOptions())
-	defer closeSyntheticSource(t, source)
-
+	const work = 10
+	// The gate uses -timeout=0, so real SQLite I/O needs a fixed 30s bound and 5s unwind grace.
+	const bound, grace = 30 * time.Second, 5 * time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), bound)
+	defer cancel()
+	oldInterrupt := writer.SetInterrupt(ctx.Done())
+	var written, read atomic.Int64
 	writerDone := make(chan error, 1)
 	readerDone := make(chan error, 1)
+	start := make(chan struct{})
 	go func() {
+		<-start
 		var err error
-		for sequence := int64(1); sequence <= 10 && err == nil; sequence++ {
+		for sequence := int64(1); sequence <= work && err == nil; sequence++ {
 			err = appendWALSessionResult(writer, fmtSyntheticID("ses_concurrent", sequence), fmtSyntheticID("msg_concurrent", sequence), sequence)
+			if err == nil {
+				written.Add(1)
+			}
 		}
 		writerDone <- err
 	}()
 	go func() {
+		<-start
 		var err error
-		for iteration := 0; iteration < 10 && err == nil; iteration++ {
-			_, err = source.Catalog(context.Background())
+		for iteration := 0; iteration < work && err == nil; iteration++ {
+			_, err = source.Catalog(ctx)
+			if err == nil {
+				read.Add(1)
+			}
 		}
 		readerDone <- err
 	}()
-	select {
-	case err := <-writerDone:
-		if err != nil {
-			t.Fatalf("concurrent synthetic WAL writer: %v", err)
+	close(start)
+	finished, writerErr, readerErr := joinAndCloseWALWorkers(bound, grace, writerDone, readerDone, func() {
+		writer.SetInterrupt(oldInterrupt)
+		if err := source.Close(context.Background()); err != nil {
+			t.Errorf("close synthetic source through production boundary: %v", err)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("concurrent synthetic WAL writer did not finish within the bound")
+		closeSQLiteConnection(t, writer, "synthetic WAL writer")
+	})
+	if !finished || ctx.Err() != nil {
+		t.Fatalf("concurrent WAL work exceeded %s (cancellation grace %s): writer %d/%d sequences, reader %d/%d iterations; both finished=%t", bound, grace, written.Load(), work, read.Load(), work, finished)
 	}
-	select {
-	case err := <-readerDone:
-		if err != nil {
-			t.Fatalf("concurrent bounded catalog reader: %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("concurrent bounded catalog reader did not finish within the bound")
+	if writerErr != nil || readerErr != nil {
+		t.Fatalf("concurrent WAL work failed: writer after %d/%d sequences: %v; reader after %d/%d iterations: %v", written.Load(), work, writerErr, read.Load(), work, readerErr)
 	}
 }
 

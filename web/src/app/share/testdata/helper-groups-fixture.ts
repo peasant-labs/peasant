@@ -54,6 +54,8 @@ export interface FixtureMember {
   id: string;
   preview: string;
   turnCount: number;
+  /** Measured conversation turns; absent on a row that states only one count. */
+  conversationTurnCount?: number;
   syncStatus: HelperGroupSyncStatus;
   helperGroups?: FixtureGroup[];
 }
@@ -153,6 +155,9 @@ function parseMember(value: unknown, where: string): FixtureMember {
     turnCount: requireCount(record.turnCount, `${where}.turnCount`),
     syncStatus: requireEnum(record.syncStatus, HELPER_GROUP_SYNC_STATUSES, `${where}.syncStatus`),
   };
+  if (record.conversationTurnCount !== undefined) {
+    member.conversationTurnCount = requireCount(record.conversationTurnCount, `${where}.conversationTurnCount`);
+  }
   const nested = parseNestedGroups(record, where);
   if (nested) member.helperGroups = nested;
   return member;
@@ -242,6 +247,30 @@ export const HELPER_GROUP_REQUIRED_ROLES: readonly string[] = [
   'ineligible-member',
   'other-member',
   'second-group-member',
+  'second-group-filler-01',
+  'second-group-filler-02',
+  'second-group-filler-03',
+  'second-group-filler-04',
+  'second-group-filler-05',
+  'second-group-filler-06',
+  'second-group-filler-07',
+  'second-group-filler-08',
+  'second-group-filler-09',
+  'second-group-filler-10',
+  'second-group-filler-11',
+  'second-group-filler-12',
+  'second-group-filler-13',
+  'second-group-filler-14',
+  'second-group-filler-15',
+  'second-group-filler-16',
+  'second-group-filler-17',
+  'second-group-filler-18',
+  'second-group-filler-19',
+  'second-group-filler-20',
+  'second-group-filler-21',
+  'second-group-filler-22',
+  'second-group-filler-23',
+  'second-group-filler-24',
   'page-two-member',
   'nested-owner-member',
   'nested-member',

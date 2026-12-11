@@ -6,6 +6,8 @@ import { PublishProvider } from '@/contexts/PublishContext';
 import { buildGroupedSyncResponse } from '@/app/share/testdata/grouped-sync';
 import * as useMockConfig from '@/hooks/useMockConfig';
 import * as mockData from '@/lib/share/mock-data';
+import { loadChooserRequests } from '@/app/share/testdata/chooser-requests';
+import { LocalRoute } from '@peasant-labs/schema/local-api';
 
 vi.mock('@/hooks/useMockConfig');
 vi.mock('@/lib/share/mock-data');
@@ -24,6 +26,11 @@ vi.mock('@/components/share/RedactionStep', () => ({
     </div>
   ),
 }));
+
+/** The URL of a request, resolved against a stand-in for the API origin. */
+function requestURL(input: RequestInfo | URL): URL {
+  return new URL(String(input), 'http://mounted.test');
+}
 
 // Mockable URLSearchParams returned by next/navigation's useSearchParams hook.
 // Tests can mutate this via setSearchParams() before rendering.
@@ -151,6 +158,64 @@ describe('ShareWizardClient', () => {
       );
     });
     expect(fetchMockSessionsSpy).not.toHaveBeenCalled();
+  });
+
+  it('drains every grouped sync page so later sessions are publishable', async () => {
+    mockConfigSpy.mockReturnValue({ config: { enabled: false, web: [], tui: [] }, loading: false, error: null, refetch: vi.fn() });
+    const pageOne = {
+      id: 'page-one', harness: 'claude-code', startTime: '2026-02-24T09:00:00Z', durationMins: 30,
+      totalTokens: 1000, turnCount: 2, toolCallCount: 0, project: 'alpha', projectHash: 'alpha', preview: 'first page',
+    };
+    const pageTwo = {
+      id: 'page-two', harness: 'claude-code', startTime: '2026-02-23T09:00:00Z', durationMins: 30,
+      totalTokens: 1000, turnCount: 2, toolCallCount: 0, project: 'beta', projectHash: 'beta', preview: 'second page',
+    };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/v1/sync/sessions')) {
+        const page = Number(new URL(url, 'http://mounted.test').searchParams.get('page') ?? '1');
+        return { ok: true, json: async () => page === 2
+          ? buildGroupedSyncResponse([pageTwo], [], { page: 2, total: 2 })
+          : buildGroupedSyncResponse([pageOne], [], { total: 2, nextSessions: [pageTwo] }) };
+      }
+      if (url.includes('/api/v1/web/discovery')) {
+        return { ok: true, json: async () => ({ items: [
+          { sessionId: 'page-one', locationLabel: 'workspace', repositoryLocationId: 'rl_one', branch: 'main', selectionStatus: 'selected' },
+          { sessionId: 'page-two', locationLabel: 'workspace', repositoryLocationId: 'rl_two', branch: 'main', selectionStatus: 'selected' },
+        ] }) };
+      }
+      throw new Error(`unexpected paged fetch: ${url}`);
+    });
+    fetchMockSessionsSpy.mockReturnValue({ sessions: [], counts: { new: 0, updated: 0, shared: 0, held: 0, error: 0, pushing: 0 } });
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
+    expect(await screen.findByRole('checkbox', { name: 'select session page-two' })).toBeInTheDocument();
+    const syncReads = fetchMock.mock.calls
+      .map((call) => requestURL(call[0] as RequestInfo | URL))
+      .filter((url) => url.pathname === LocalRoute.ListSyncSessionsGrouped.path())
+      .map((url) => `${url.pathname}${url.search}`);
+    expect(syncReads).toEqual(loadChooserRequests().listPaths);
+  });
+
+  it('aborts the chooser when the grouped pager repeats a page', async () => {
+    mockConfigSpy.mockReturnValue({ config: { enabled: false, web: [], tui: [] }, loading: false, error: null, refetch: vi.fn() });
+    const pageOne = {
+      id: 'page-one', harness: 'claude-code', startTime: '2026-02-24T09:00:00Z', durationMins: 30,
+      totalTokens: 1000, turnCount: 2, toolCallCount: 0, project: 'alpha', projectHash: 'alpha', preview: 'first page',
+    };
+    const pageTwo = {
+      id: 'page-two', harness: 'claude-code', startTime: '2026-02-23T09:00:00Z', durationMins: 30,
+      totalTokens: 1000, turnCount: 2, toolCallCount: 0, project: 'beta', projectHash: 'beta', preview: 'second page',
+    };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/v1/sync/sessions')) {
+        return { ok: true, json: async () => buildGroupedSyncResponse([pageOne], [], { total: 2, nextSessions: [pageTwo] }) };
+      }
+      throw new Error(`unexpected repeated-page fetch: ${url}`);
+    });
+    fetchMockSessionsSpy.mockReturnValue({ sessions: [], counts: { new: 0, updated: 0, shared: 0, held: 0, error: 0, pushing: 0 } });
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
+    expect(await screen.findByText(/repeated a page/i)).toBeInTheDocument();
   });
 
   it('shows error UI when real fetch fails (no mock fallback)', async () => {
