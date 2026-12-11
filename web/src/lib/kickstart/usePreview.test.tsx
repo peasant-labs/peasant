@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { useLayoutEffect } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { loadCases } from '@/test/fixtures/kickstart';
 import { fetchKickstartPreview, fetchKickstartStatus } from './client';
 import { useKickstartPreview } from './usePreview';
@@ -37,7 +37,7 @@ function deferred<T>(): Deferred<T> {
 
 /** A dependency that ignores cancellation, including while its response body is being read. */
 function heldFetch() {
-  const requests: { url: string; init: RequestInit; headers: Deferred<Response>; body: Deferred<string>; text: ReturnType<typeof vi.fn> }[] = [];
+  const requests: { url: string; init: RequestInit; headers: Deferred<Response>; body: Deferred<string>; text: Mock<() => Promise<string>> }[] = [];
   const fetcher = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const headers = deferred<Response>();
     const body = deferred<string>();

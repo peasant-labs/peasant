@@ -51,12 +51,33 @@ const (
 	StageRedactionScan          StageID = "redaction.scan"
 	StageRedactionRuleEvaluate  StageID = "redaction.rule.evaluate"
 	StageRedactionApply         StageID = "redaction.apply"
+
+	// Pull stages mirror the push stages for the `village pull` path. The
+	// per-transcript stages name the design stages of the pull pipeline
+	// (NEGOTIATE → LOCK → RECOVER → DIFF → DOWNLOAD → ANNOTATIONS → INSTALL →
+	// DB-TX → OBSERVE); LIST and SKIP-GATE are the bulk stages the collective
+	// driver runs once per command. pull.run is the whole-command root span and
+	// pull.transcript the per-transcript container span that groups a
+	// transcript's stage spans under one subject.
+	StagePullRun         StageID = "pull.run"
+	StagePullTranscript  StageID = "pull.transcript"
+	StagePullNegotiate   StageID = "pull.negotiate"
+	StagePullList        StageID = "pull.list"
+	StagePullSkipGate    StageID = "pull.skip-gate"
+	StagePullLock        StageID = "pull.lock"
+	StagePullRecover     StageID = "pull.recover"
+	StagePullDiff        StageID = "pull.diff"
+	StagePullDownload    StageID = "pull.download"
+	StagePullAnnotations StageID = "pull.annotations"
+	StagePullInstall     StageID = "pull.install"
+	StagePullDBTx        StageID = "pull.db-tx"
+	StagePullObserve     StageID = "pull.observe"
 )
 
 func (s StageID) String() string { return string(s) }
 
 func AllStageIDs() []StageID {
-	return []StageID{StagePushRun, StagePushDiscovery, StagePushSelection, StagePushSession, StagePushSessionLoad, StagePushSessionRedact, StagePushPayloadBuild, StagePushNegotiate, StagePushPublish, StagePushVisibilityUpdate, StagePushReceiptPersist, StagePushAnnotationsPublish, StagePushRetry, StageRedactionScan, StageRedactionRuleEvaluate, StageRedactionApply}
+	return []StageID{StagePushRun, StagePushDiscovery, StagePushSelection, StagePushSession, StagePushSessionLoad, StagePushSessionRedact, StagePushPayloadBuild, StagePushNegotiate, StagePushPublish, StagePushVisibilityUpdate, StagePushReceiptPersist, StagePushAnnotationsPublish, StagePushRetry, StageRedactionScan, StageRedactionRuleEvaluate, StageRedactionApply, StagePullRun, StagePullTranscript, StagePullNegotiate, StagePullList, StagePullSkipGate, StagePullLock, StagePullRecover, StagePullDiff, StagePullDownload, StagePullAnnotations, StagePullInstall, StagePullDBTx, StagePullObserve}
 }
 
 func (s StageID) Validate() error {
@@ -129,12 +150,30 @@ const (
 	CounterRedactionRulesMatched      CounterName = "redaction.rules.matched"
 	CounterRedactionReplacements      CounterName = "redaction.replacements"
 	CounterRedactionFailures          CounterName = "redaction.failures"
+
+	// Pull counters. The http/response pair mirrors the push transport counters
+	// and is recorded by the same per-request transport when a pull command's
+	// recorder is active. fsyncs counts durability barriers taken on the pull
+	// install path, counted-as-attempted on Windows where directory syncs are
+	// no-ops (no portable directory flush exists); blob.hashes counts complete
+	// blob read+hash passes over transcript content, and blob.hash.bytes the
+	// bytes those passes consumed.
+	CounterPullTranscriptsListed   CounterName = "pull.transcripts.listed"
+	CounterPullTranscriptsPulled   CounterName = "pull.transcripts.pulled"
+	CounterPullTranscriptsUpToDate CounterName = "pull.transcripts.up_to_date"
+	CounterPullTranscriptsFailed   CounterName = "pull.transcripts.failed"
+	CounterPullHTTPRequests        CounterName = "pull.http.requests"
+	CounterPullHTTPResponses       CounterName = "pull.http.responses"
+	CounterPullResponseBytes       CounterName = "pull.response.bytes"
+	CounterPullFsyncs              CounterName = "pull.fsyncs"
+	CounterPullBlobHashes          CounterName = "pull.blob.hashes"
+	CounterPullBlobHashBytes       CounterName = "pull.blob.hash.bytes"
 )
 
 func (n CounterName) String() string { return string(n) }
 
 func AllCounterNames() []CounterName {
-	return []CounterName{CounterPushSessionsSelected, CounterPushSessionsPublished, CounterPushSessionsFailed, CounterPushSessionsSkipped, CounterPushDBReads, CounterPushHTTPRequests, CounterPushHTTPResponses, CounterPushHTTPRetries, CounterPushPayloadBytes, CounterPushResponseBytes, CounterPushVisibilityPatchRequest, CounterPushAnnotationRequests, CounterPushConcurrencyHighWater, CounterRedactionEntriesScanned, CounterRedactionBytesScanned, CounterRedactionFindings, CounterRedactionRulesMatched, CounterRedactionReplacements, CounterRedactionFailures}
+	return []CounterName{CounterPushSessionsSelected, CounterPushSessionsPublished, CounterPushSessionsFailed, CounterPushSessionsSkipped, CounterPushDBReads, CounterPushHTTPRequests, CounterPushHTTPResponses, CounterPushHTTPRetries, CounterPushPayloadBytes, CounterPushResponseBytes, CounterPushVisibilityPatchRequest, CounterPushAnnotationRequests, CounterPushConcurrencyHighWater, CounterRedactionEntriesScanned, CounterRedactionBytesScanned, CounterRedactionFindings, CounterRedactionRulesMatched, CounterRedactionReplacements, CounterRedactionFailures, CounterPullTranscriptsListed, CounterPullTranscriptsPulled, CounterPullTranscriptsUpToDate, CounterPullTranscriptsFailed, CounterPullHTTPRequests, CounterPullHTTPResponses, CounterPullResponseBytes, CounterPullFsyncs, CounterPullBlobHashes, CounterPullBlobHashBytes}
 }
 
 func (n CounterName) Validate() error {
@@ -282,7 +321,14 @@ func (Sanitizer) SanitizeAttributes(attrs Attributes) Attributes {
 func sanitizeAttributeValue(key AttributeKey, value string) (string, bool) {
 	switch key {
 	case AttrSafeSubjectID:
-		if strings.HasPrefix(value, "session:") && safeTokenRE.MatchString(value) {
+		// A subject id is a locally typed identifier, never user text: push
+		// names sessions ("session:<sha256(session id)>"), pull names
+		// transcripts ("transcript:<sha256(transcript id)>"). Both surfaces
+		// hash their identifier, so a shared profile cannot leak which
+		// sessions or transcripts a run touched. Both prefixes are closed and
+		// the remainder must be a safe token, so anything else is redacted
+		// rather than echoed into a profile.
+		if (strings.HasPrefix(value, "session:") || strings.HasPrefix(value, "transcript:")) && safeTokenRE.MatchString(value) {
 			return value, true
 		}
 		return "redacted", true

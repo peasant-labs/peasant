@@ -9,9 +9,11 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/perf"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/village"
 	"github.com/peasant-labs/schema"
@@ -93,12 +95,28 @@ type Pipeline struct {
 	syncInstall         func(string) error
 	associationObserver AssociationObserver
 	servedBlobCap       int64
+	// installMu guards ancestorsSynced. The bulk driver reuses one pipeline for
+	// every transcript in the run; the ancestor durability chain is a run-wide
+	// point, so its state must be safe if transcripts ever pull in parallel.
+	//
+	// Precondition: one Pipeline serves ONE run against ONE village host. The
+	// ancestor flush is memoized once per Pipeline lifetime, so sharing a
+	// Pipeline across runs (or hosts pulling into per-host subtrees of the same
+	// root) could skip a flush a fresh run still owes. Callers construct a
+	// fresh Pipeline per run.
+	installMu       sync.Mutex
+	ancestorsSynced bool
 }
 
 // NewPipeline constructs a pull Pipeline from its dependencies. pullsRoot is the
 // resolved village-pulls/ root directory (callers pass
 // defaults.ResolveVillagePullsDirPath()/...With(override) so the path honors the
 // XDG/--data-dir resolution).
+//
+// One Pipeline is one pull run against one village host: the run-wide ancestor
+// durability flush is memoized for the Pipeline's lifetime (see
+// ancestorsSynced), so a Pipeline must not be reused across runs or across
+// hosts. Construct a fresh Pipeline per run.
 func NewPipeline(reader VillageReader, fs ingest.FileSystem, st PullStore, clock Clock, creds Credentials, pullsRoot string, options ...PipelineOption) *Pipeline {
 	p := &Pipeline{
 		reader:        reader,
@@ -202,6 +220,13 @@ func classifyStatus(err error) PullStatus {
 // reprojected under cross-process ownership on the next non-dry invocation.
 // A database failure reports retained files and repair, never false rollback.
 func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts PullOptions) (result *PullResult, pullErr error) {
+	// The per-transcript container span groups this transcript's stage spans
+	// under one safe subject (the transcript id). Registered FIRST so it ends
+	// LAST: the observe defer below must land inside the transcript's measured
+	// window, because the bulk driver reports OBSERVE as part of each
+	// transcript's cost.
+	transcriptSpan, ctx := TranscriptSpan(ctx, ref.ID)
+	defer func() { transcriptSpan.End(SpanOutcome(pullErr), nil) }()
 	// Register before filesystem ownership: its release runs first, so optional
 	// network metadata never holds the content publication lock.
 	defer func() {
@@ -243,17 +268,24 @@ func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts P
 
 	pullDir := p.pullDir(host, ref.ID)
 	if !opts.DryRun {
+		// LOCK covers creating the parent namespace, taking the cross-process
+		// content lock, and the ancestor creation barriers.
+		lockSpan, lockCtx := StageSpan(ctx, perf.StagePullLock)
 		if err := p.fs.MkdirAll(filepath.Dir(pullDir), defaults.PrivateDirPerm); err != nil {
+			lockSpan.End(perf.OutcomeFailed, nil)
 			return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host}, installError(err)
 		}
-		release, err := p.lockInstall(ctx, filepath.Dir(pullDir), ref.ID)
+		release, err := p.lockInstall(lockCtx, filepath.Dir(pullDir), ref.ID)
 		if err != nil {
+			lockSpan.End(perf.OutcomeFailed, nil)
 			return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host}, err
 		}
 		defer release()
-		if err := p.syncInstallAncestors(filepath.Dir(pullDir)); err != nil {
+		if err := p.syncInstallAncestors(lockCtx, filepath.Dir(pullDir)); err != nil {
+			lockSpan.End(perf.OutcomeFailed, nil)
 			return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host}, installError(err)
 		}
+		lockSpan.End(perf.OutcomeOK, nil)
 	}
 
 	// --- FETCH-META (skipped when the caller passed the listing's own row) ---
@@ -268,12 +300,13 @@ func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts P
 	meta = readerMeta(meta)
 
 	if !opts.DryRun {
-		if err := p.recoverInstall(ctx, host, ref.ID, opts.Force); err != nil {
+		if err := p.recoverInstall(ctx, host, ref.ID, opts.Force, ""); err != nil {
 			return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host, PullDir: pullDir}, err
 		}
 	}
 
 	// --- DIFF (manifest RAW hash vs server RAW hash) ---
+	diffSpan, diffCtx := StageSpan(ctx, perf.StagePullDiff)
 	// Load the existing local manifest (if any). The stored ServedBlobHash is the
 	// RAW (unquoted) content-identity hash; meta.ContentHash from the village is
 	// also RAW — so this fast-path compares RAW-vs-RAW. A non-empty match (and not
@@ -283,7 +316,7 @@ func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts P
 	// SEPARATE conditional-GET token echoed below.
 	storedManifest, hasStored := p.storedManifest(pullDir)
 	if hasStored {
-		_, err := p.contentDigest(pullDir, host, ref.ID)
+		_, err := p.contentDigest(diffCtx, pullDir, host, ref.ID)
 		hasStored = err == nil
 	}
 	storedHash := ""
@@ -309,8 +342,9 @@ func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts P
 	identityUnconfirmed := storedHasProfileAuthor(storedManifest) &&
 		!annotationIdentityRevisionCurrent(storedManifest.AnnotationIdentityRevision, meta.AnnotationIdentityRevision)
 	if !refresh && hasStored && identityUnconfirmed {
-		read, status, err := p.readAnnotations(ctx, ref.ID, meta.Owner)
+		read, status, err := p.readAnnotations(diffCtx, ref.ID, meta.Owner)
 		if err != nil {
+			diffSpan.End(perf.OutcomeFailed, nil)
 			return &PullResult{Ref: ref, Status: status, VillageHost: host}, err
 		}
 		annotations, annotationsRead = read, true
@@ -319,9 +353,11 @@ func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts P
 	if !refresh &&
 		storedHash != "" && meta.ContentHash != "" &&
 		storedHash == meta.ContentHash {
-		if err := p.updateMetadata(ctx, host, ref.ID, meta, opts.DryRun); err != nil {
+		if err := p.updateMetadata(diffCtx, host, ref.ID, meta, opts.DryRun); err != nil {
+			diffSpan.End(perf.OutcomeFailed, nil)
 			return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host, PullDir: pullDir}, err
 		}
+		diffSpan.End(perf.OutcomeOK, nil)
 		return &PullResult{
 			Ref:            ref,
 			Status:         PullStatusUpToDate,
@@ -340,6 +376,7 @@ func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts P
 	// WOULD download + write. Report PullStatusPulled (would-pull) without any
 	// network DOWNLOAD, file write, or DB-TX.
 	if opts.DryRun {
+		diffSpan.End(perf.OutcomeOK, nil)
 		return &PullResult{
 			Ref:            ref,
 			Status:         PullStatusPulled,
@@ -350,78 +387,96 @@ func (p *Pipeline) PullTranscript(ctx context.Context, ref TranscriptRef, opts P
 			License:        meta.License,
 		}, nil
 	}
+	// The DIFF stage ends here on the re-pull path; the download below is a
+	// separate stage.
+	diffSpan.End(perf.OutcomeOK, nil)
 
-	// --- DOWNLOAD (to a temp dir) ---
-	// Conditional GET: when not forcing and we hold a stored ETag, echo it VERBATIM
-	// as If-None-Match so the server can match byte-for-byte and answer 304 (the
-	// second DIFF path). The ETag is the transport token; the raw hash is for
-	// content identity only.
-	ifNoneMatch := ""
-	if !refresh {
-		ifNoneMatch = storedETag
-	}
-	body, etag, err := p.reader.GetPullTranscriptContent(ctx, ref.ID, ifNoneMatch)
-	if err != nil {
-		if errors.Is(err, village.ErrNotModified) {
-			if !hasStored {
-				return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host}, fmt.Errorf("peasant village pull: content endpoint returned 304 without a validated local file set; no content success can be reported; retry with --force")
+	// --- DOWNLOAD (to memory, staged to disk by INSTALL) ---
+	// The DOWNLOAD stage spans the conditional GET, the body read, and the
+	// served-hash derivation. A non-nil short-circuit result ends the pull
+	// here (304 up-to-date, cap refusal, transport failure); a nil result
+	// falls through to ANNOTATIONS.
+	var blob []byte
+	var servedETag, servedHash string
+	shortCircuit, downloadErr := runStageResult(ctx, perf.StagePullDownload, func(downloadCtx context.Context) (*PullResult, error) {
+		// Conditional GET: when not forcing and we hold a stored ETag, echo it VERBATIM
+		// as If-None-Match so the server can match byte-for-byte and answer 304 (the
+		// second DIFF path). The ETag is the transport token; the raw hash is for
+		// content identity only.
+		ifNoneMatch := ""
+		if !refresh {
+			ifNoneMatch = storedETag
+		}
+		body, etag, err := p.reader.GetPullTranscriptContent(downloadCtx, ref.ID, ifNoneMatch)
+		if err != nil {
+			if errors.Is(err, village.ErrNotModified) {
+				if !hasStored {
+					return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host}, fmt.Errorf("peasant village pull: content endpoint returned 304 without a validated local file set; no content success can be reported; retry with --force")
+				}
+				if err := p.updateMetadata(downloadCtx, host, ref.ID, meta, false); err != nil {
+					return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host, PullDir: pullDir}, err
+				}
+				// 304: retain blob/provenance; changed metadata was projected above.
+				return &PullResult{
+					Ref:            ref,
+					Status:         PullStatusUpToDate,
+					VillageHost:    host,
+					PullDir:        pullDir,
+					ServedBlobHash: storedHash,
+					License:        meta.License,
+				}, nil
 			}
-			if err := p.updateMetadata(ctx, host, ref.ID, meta, false); err != nil {
+			return &PullResult{Ref: ref, Status: classifyStatus(err), VillageHost: host}, err
+		}
+		// Assign (do not :=) so the closure writes through the outer blob
+		// variable the install stage consumes; readErr is the only new name.
+		var readErr error
+		blob, readErr = io.ReadAll(io.LimitReader(body, p.servedBlobCap+1))
+		closeErr := body.Close()
+		if readErr == nil && int64(len(blob)) > p.servedBlobCap {
+			return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host}, fmt.Errorf(
+				"peasant village pull: transcript %s @ %s: %w: peasant online served more than %s, the largest transcript Peasant publishes; nothing was written; check that the peasant online address is correct and report the transcript to its operator",
+				ref.ID, host, ErrServedBlobTooLarge, defaults.HumanByteSize(p.servedBlobCap))
+		}
+		if readErr != nil {
+			return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host}, fmt.Errorf(
+				"peasant village pull: read served blob for transcript %s @ %s: %w", ref.ID, host, readErr)
+		}
+		if closeErr != nil {
+			return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host}, fmt.Errorf(
+				"peasant village pull: close served-blob stream for transcript %s @ %s: %w", ref.ID, host, closeErr)
+		}
+
+		// Served-blob identity hash (RAW) vs ETag (verbatim transport token).
+		// The village quotes its ETag (fmt.Sprintf("%q", hash)); strip the surrounding
+		// quotes to derive the RAW content-identity hash so it compares cleanly against
+		// meta.ContentHash and is persisted consistently. When the village served no
+		// ETag, recompute the raw hash locally over the blob bytes. servedETag keeps
+		// the verbatim token for the re-pull If-None-Match echo (empty when none).
+		servedETag = etag
+		servedHash = servedBlobHash(downloadCtx, etag, blob)
+
+		// Post-download local-hash DIFF fallback: when the server advertised no hash
+		// (no ETag, no metadata ContentHash) but we already hold a byte-identical copy
+		// with the same recomputed hash, this is still up-to-date — avoid a needless
+		// rewrite. Only applies when not forcing.
+		if !refresh && storedHash != "" && servedHash == storedHash {
+			if err := p.updateMetadata(downloadCtx, host, ref.ID, meta, false); err != nil {
 				return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host, PullDir: pullDir}, err
 			}
-			// 304: retain blob/provenance; changed metadata was projected above.
 			return &PullResult{
 				Ref:            ref,
 				Status:         PullStatusUpToDate,
 				VillageHost:    host,
 				PullDir:        pullDir,
-				ServedBlobHash: storedHash,
+				ServedBlobHash: servedHash,
 				License:        meta.License,
 			}, nil
 		}
-		return &PullResult{Ref: ref, Status: classifyStatus(err), VillageHost: host}, err
-	}
-	blob, readErr := io.ReadAll(io.LimitReader(body, p.servedBlobCap+1))
-	closeErr := body.Close()
-	if readErr == nil && int64(len(blob)) > p.servedBlobCap {
-		return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host}, fmt.Errorf(
-			"peasant village pull: transcript %s @ %s: %w: peasant online served more than %s, the largest transcript Peasant publishes; nothing was written; check that the peasant online address is correct and report the transcript to its operator",
-			ref.ID, host, ErrServedBlobTooLarge, defaults.HumanByteSize(p.servedBlobCap))
-	}
-	if readErr != nil {
-		return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host}, fmt.Errorf(
-			"peasant village pull: read served blob for transcript %s @ %s: %w", ref.ID, host, readErr)
-	}
-	if closeErr != nil {
-		return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host}, fmt.Errorf(
-			"peasant village pull: close served-blob stream for transcript %s @ %s: %w", ref.ID, host, closeErr)
-	}
-
-	// Served-blob identity hash (RAW) vs ETag (verbatim transport token).
-	// The village quotes its ETag (fmt.Sprintf("%q", hash)); strip the surrounding
-	// quotes to derive the RAW content-identity hash so it compares cleanly against
-	// meta.ContentHash and is persisted consistently. When the village served no
-	// ETag, recompute the raw hash locally over the blob bytes. servedETag keeps
-	// the verbatim token for the re-pull If-None-Match echo (empty when none).
-	servedETag := etag
-	servedHash := servedBlobHash(etag, blob)
-
-	// Post-download local-hash DIFF fallback: when the server advertised no hash
-	// (no ETag, no metadata ContentHash) but we already hold a byte-identical copy
-	// with the same recomputed hash, this is still up-to-date — avoid a needless
-	// rewrite. Only applies when not forcing.
-	if !refresh && storedHash != "" && servedHash == storedHash {
-		if err := p.updateMetadata(ctx, host, ref.ID, meta, false); err != nil {
-			return &PullResult{Ref: ref, Status: PullStatusError, VillageHost: host, PullDir: pullDir}, err
-		}
-		return &PullResult{
-			Ref:            ref,
-			Status:         PullStatusUpToDate,
-			VillageHost:    host,
-			PullDir:        pullDir,
-			ServedBlobHash: servedHash,
-			License:        meta.License,
-		}, nil
+		return nil, nil
+	})
+	if downloadErr != nil || shortCircuit != nil {
+		return shortCircuit, downloadErr
 	}
 
 	// --- FETCH-ANNOTATIONS (to memory; reused when the DIFF already read them) ---
@@ -482,13 +537,23 @@ func (p *Pipeline) ObservePulledAssociations(ctx context.Context, result *PullRe
 	if result.Status != PullStatusPulled && result.Status != PullStatusUpToDate {
 		return
 	}
-	metadata, err := p.associationObserver.ObserveAssociations(ctx, result.Ref.ID)
+	// OBSERVE spans the optional association-metadata requests that complete a
+	// successful content pull, including an already-current transcript's.
+	observeSpan, observeCtx := StageSpan(ctx, perf.StagePullObserve)
+	metadata, err := p.associationObserver.ObserveAssociations(observeCtx, result.Ref.ID)
+	degraded := false
 	if invalid := metadata.Validate(); invalid != nil || (err != nil && metadata.Warning == nil) {
 		metadata = schema.PullAssociationMetadataResult{State: schema.PullAssociationMetadataUnknown, Warning: &schema.OperationIssue{
 			Code: schema.OperationIssueContract, Operation: schema.CollectiveOperationPull,
 			Message: "The optional association source returned an invalid result after the content pull succeeded; no fresh metadata can be reported.",
 			Retry:   "Run peasant village collectives fetch explicitly after checking the selected account and peasant online connection.",
 		}}
+		degraded = true
+	}
+	if degraded {
+		observeSpan.End(perf.OutcomeFailed, nil)
+	} else {
+		observeSpan.End(perf.OutcomeOK, nil)
 	}
 	result.AssociationMetadata = &metadata
 }
@@ -496,8 +561,18 @@ func (p *Pipeline) ObservePulledAssociations(ctx context.Context, result *PullRe
 // readAnnotations fetches a transcript's annotations, validates the batch at
 // the schema boundary, and returns them as this CLI may show them. On failure
 // it returns the status the caller reports.
-func (p *Pipeline) readAnnotations(ctx context.Context, id schema.TranscriptID, owner schema.VillagePublicOwner) ([]schema.PullAnnotation, PullStatus, error) {
-	annotations, err := p.reader.GetPullTranscriptAnnotations(ctx, id)
+func (p *Pipeline) readAnnotations(ctx context.Context, id schema.TranscriptID, owner schema.VillagePublicOwner) (annotations []schema.PullAnnotation, status PullStatus, err error) {
+	// ANNOTATIONS covers the annotations GET and the schema-boundary validation
+	// of the fetched batch.
+	span, spanCtx := StageSpan(ctx, perf.StagePullAnnotations)
+	defer func() {
+		if err != nil {
+			span.End(perf.OutcomeFailed, nil)
+			return
+		}
+		span.End(perf.OutcomeOK, nil)
+	}()
+	annotations, err = p.reader.GetPullTranscriptAnnotations(spanCtx, id)
 	if err != nil {
 		return nil, classifyStatus(err), err
 	}
@@ -654,12 +729,15 @@ func manifestAnnotations(annotations []schema.PullAnnotation) []ManifestAnnotati
 // that is not a content hash falls back to hashing the bytes, so the install
 // check always compares two real hashes. A hash-shaped ETag that does not
 // match the bytes still fails that check, as it should.
-func servedBlobHash(etag string, blob []byte) string {
+func servedBlobHash(ctx context.Context, etag string, blob []byte) string {
 	tag := strings.TrimPrefix(strings.TrimSpace(etag), "W/")
 	tag = strings.Trim(tag, `"`)
 	if isContentHash(tag) {
 		return tag
 	}
+	// The village served no usable ETag, so the identity hash is recomputed
+	// locally: one more full read+hash pass over the blob bytes.
+	countBlobHash(ctx, len(blob))
 	return schema.ComputeTranscriptHash(blob)
 }
 

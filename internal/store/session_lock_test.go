@@ -3,9 +3,13 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -94,6 +98,104 @@ func TestSessionLockAcrossProcesses(t *testing.T) {
 	}
 	if err := unlock(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestSessionLockConcurrentFirstUse proves many lockers of one session that
+// all open its lock file for the first time at the same moment each get the
+// lock. That is the moment two harvests of one session race in production: the
+// lock namespace and the lock file do not exist yet, so every opener can see
+// "no such file or directory", first for the namespace and then, on macOS, for
+// the file another opener is creating. Each round uses a fresh root so every
+// round races the first use again.
+func TestSessionLockConcurrentFirstUse(t *testing.T) {
+	const (
+		rounds  = 20
+		lockers = 16
+	)
+	id, err := schema.NewSessionID("55555555-5555-4555-8555-555555555555")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for round := range rounds {
+		locker, err := NewFileSessionLocker(filepath.Join(dir, fmt.Sprint(round), "artifacts"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		start := make(chan struct{})
+		errs := make(chan error, lockers)
+		var wg sync.WaitGroup
+		for n := range lockers {
+			wg.Go(func() {
+				<-start
+				lock := locker.LockShared
+				if n%2 == 1 {
+					lock = locker.LockExclusive
+				}
+				release, err := lock(ctx, id)
+				if err != nil {
+					errs <- err
+					return
+				}
+				errs <- release()
+			})
+		}
+		close(start)
+		wg.Wait()
+		cancel()
+		close(errs)
+		for err := range errs {
+			if err != nil {
+				t.Fatalf("round %d: a first-use locker was refused: %v", round, err)
+			}
+		}
+	}
+}
+
+// TestSessionLockRetriesLostCreationRace forces the not-exist failures a lost
+// creation race produces, so the retry is proven on every platform and not
+// only where the operating system reports the race. The worst case seen is one
+// failure for the missing namespace followed by one for the lost creation; the
+// lock must still be taken. An open that keeps reporting not-exist is refused
+// after the bounded attempts instead of looping.
+func TestSessionLockRetriesLostCreationRace(t *testing.T) {
+	t.Cleanup(func() { sessionLockOpenSeam = nil })
+	id, err := schema.NewSessionID("66666666-6666-4666-8666-666666666666")
+	if err != nil {
+		t.Fatal(err)
+	}
+	locker, err := NewFileSessionLocker(filepath.Join(t.TempDir(), "artifacts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost := &fs.PathError{Op: "openat", Path: "locks", Err: fs.ErrNotExist}
+
+	sessionLockOpenSeam = func(attempt int) error {
+		if attempt < 2 {
+			return lost
+		}
+		return nil
+	}
+	release, err := locker.LockExclusive(t.Context(), id)
+	if err != nil {
+		t.Fatalf("a lost creation race after the namespace was created refused the lock: %v", err)
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
+	}
+
+	attempts := 0
+	sessionLockOpenSeam = func(int) error {
+		attempts++
+		return lost
+	}
+	if _, err := locker.LockExclusive(t.Context(), id); err == nil || !strings.Contains(err.Error(), "open exclusive session lock") {
+		t.Fatalf("an open that keeps reporting not-exist was not refused as an open failure: %v", err)
+	}
+	if attempts != sessionLockOpenAttempts {
+		t.Fatalf("open attempts = %d, want the bound %d", attempts, sessionLockOpenAttempts)
 	}
 }
 
