@@ -2327,7 +2327,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ================================================================================
-Module: golang.org/x/crypto@v0.51.0
+Module: golang.org/x/crypto@v0.52.0
 File:   LICENSE
 ================================================================================
 
@@ -2393,7 +2393,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Module: golang.org/x/net@v0.53.0
+Module: golang.org/x/net@v0.55.0
 File:   LICENSE
 ================================================================================
 
@@ -4955,7 +4955,7 @@ is the identifier declared in its package.json.
 ================================================================================
 
 ================================================================================
-Package: @peasant-labs/fairtrade@0.7.6
+Package: @peasant-labs/fairtrade@0.7.8
 File:    LICENSE
 ================================================================================
 
@@ -5162,7 +5162,7 @@ File:    LICENSE
    limitations under the License.
 
 ================================================================================
-Package: @peasant-labs/fairtrade@0.7.6 — bundled THIRD_PARTY_NOTICES.md
+Package: @peasant-labs/fairtrade@0.7.8 — bundled THIRD_PARTY_NOTICES.md
 ================================================================================
 # Third-party notices
 
@@ -5266,7 +5266,7 @@ family ships beside the files, as `OFL-AtkinsonHyperlegible.txt` and
 `OFL-AtkinsonHyperlegibleMono.txt`, and at https://openfontlicense.org.
 
 ================================================================================
-Package: @peasant-labs/schema@0.68.0,0.70.0
+Package: @peasant-labs/schema@0.71.1
 File:    LICENSE
 ================================================================================
 Copyright 2026 Peasant Labs
