@@ -46,7 +46,10 @@ peasant village transcripts pull [<uuid|url>] [--collective <ref>]... [flags]
       --force                    Re-download and rewrite even when the local copy matches the served blob
   -h, --help                     help for pull
       --json                     Output as JSON instead of human-readable
+      --profile-output string    Write a local JSON v1 pull profile to this file (local diagnostic only, mode 0600). Parent directory must exist. Enables profiling; prints path and bottleneck hints to stderr unless --quiet. Works with --json and --timing.
+      --profile-trace string     Write an optional JSONL trace of profile events to this file (mode 0600). Requires --profile-output and a distinct regular-file destination with an existing parent. JSON records an opaque trace reference, not the path; the actual path is printed to stderr unless --quiet.
       --quiet                    Suppress the summary; print only errors and a final result line
+      --timing                   Measure and report per-stage pull timing (negotiation, listing, skip-gate, per-transcript stages) to stderr, plus a per-run JSONL log under the state dir. Off by default.
       --user string              Keep only the transcripts contributed by this peasant online account. Combine with --collective for one collective; alone, it spans every collective you can pull from
       --verbose                  Show extra pull detail (peasant online host, pull directory, served-blob hash)
 ```

@@ -16,7 +16,30 @@ const (
 	operationAnnotations        clientOperation = "annotations"
 	operationAnnotationManifest clientOperation = "annotation_manifest"
 	operationNegotiate          clientOperation = "negotiate"
+
+	// Pull surface operations. They share the transport with push but record
+	// into the pull stages and counters, so a pull profile names pull work and
+	// a push profile names push work even though the code paths overlap.
+	operationPullNegotiate   clientOperation = "pull_negotiate"
+	operationPullList        clientOperation = "pull_transcript_list"
+	operationPullSkipGate    clientOperation = "pull_skip_gate"
+	operationPullMeta        clientOperation = "pull_transcript_meta"
+	operationPullContent     clientOperation = "pull_transcript_content"
+	operationPullAnnotations clientOperation = "pull_transcript_annotations"
 )
+
+// pullOperation reports whether an operation belongs to the pull surface. The
+// transport picks its counter set and stage from this split, so a push request
+// can never land in a pull stage and a pull request can never land in a push
+// stage.
+func (o clientOperation) pullOperation() bool {
+	switch o {
+	case operationPullNegotiate, operationPullList, operationPullSkipGate, operationPullMeta, operationPullContent, operationPullAnnotations:
+		return true
+	default:
+		return false
+	}
+}
 
 func (o clientOperation) stage() perf.StageID {
 	switch o {
@@ -26,8 +49,43 @@ func (o clientOperation) stage() perf.StageID {
 		return perf.StagePushVisibilityUpdate
 	case operationNegotiate:
 		return perf.StagePushNegotiate
+	case operationPullNegotiate:
+		return perf.StagePullNegotiate
+	case operationPullList:
+		return perf.StagePullList
+	case operationPullSkipGate:
+		return perf.StagePullSkipGate
+	case operationPullMeta:
+		return perf.StagePullDownload
+	case operationPullContent:
+		return perf.StagePullDownload
+	case operationPullAnnotations:
+		return perf.StagePullAnnotations
 	default:
 		return perf.StagePushAnnotationsPublish
+	}
+}
+
+// transportCounters names the counter set one operation records into. Push and
+// pull name their own sets so each surface's profile stays self-describing.
+type transportCounters struct {
+	requests     perf.CounterName
+	responses    perf.CounterName
+	responseBody perf.CounterName
+}
+
+func countersForOperation(operation clientOperation) transportCounters {
+	if operation.pullOperation() {
+		return transportCounters{
+			requests:     perf.CounterPullHTTPRequests,
+			responses:    perf.CounterPullHTTPResponses,
+			responseBody: perf.CounterPullResponseBytes,
+		}
+	}
+	return transportCounters{
+		requests:     perf.CounterPushHTTPRequests,
+		responses:    perf.CounterPushHTTPResponses,
+		responseBody: perf.CounterPushResponseBytes,
 	}
 }
 
@@ -40,22 +98,25 @@ type profileTransport struct {
 var _ http.RoundTripper = (*profileTransport)(nil)
 
 func (t *profileTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	counters := countersForOperation(t.operation)
 	attrs := perf.Attributes{perf.AttrOperation: string(t.operation)}
-	t.rec.Count(perf.CounterPushHTTPRequests, 1, perf.UnitRequests, attrs)
-	t.rec.Count(perf.CounterPushHTTPResponses, 0, perf.UnitRequests, attrs)
+	t.rec.Count(counters.requests, 1, perf.UnitRequests, attrs)
 	// One RoundTrip is one attempt and never retries itself. Retry eligibility
 	// is not an attempt; keep zero explicit here. The publish retry loop counts
-	// each retry it actually sends.
-	t.rec.Count(perf.CounterPushHTTPRetries, 0, perf.UnitRequests, attrs)
-	t.rec.Count(perf.CounterPushPayloadBytes, 0, perf.UnitBytes, attrs)
-	t.rec.Count(perf.CounterPushResponseBytes, 0, perf.UnitBytes, attrs)
+	// each retry it actually sends; the pull surface has no retry loop.
+	t.rec.Count(counters.responses, 0, perf.UnitRequests, attrs)
+	if !t.operation.pullOperation() {
+		t.rec.Count(perf.CounterPushHTTPRetries, 0, perf.UnitRequests, attrs)
+		t.rec.Count(perf.CounterPushPayloadBytes, 0, perf.UnitBytes, attrs)
+	}
+	t.rec.Count(counters.responseBody, 0, perf.UnitBytes, attrs)
 	if t.operation == operationVisibility {
 		t.rec.Count(perf.CounterPushVisibilityPatchRequest, 1, perf.UnitRequests, attrs)
 	}
 	if t.operation == operationAnnotations || t.operation == operationAnnotationManifest {
 		t.rec.Count(perf.CounterPushAnnotationRequests, 1, perf.UnitRequests, attrs)
 	}
-	if req.Body != nil {
+	if req.Body != nil && !t.operation.pullOperation() {
 		req = req.Clone(req.Context())
 		req.Body = &profileBody{ReadCloser: req.Body, rec: t.rec, name: perf.CounterPushPayloadBytes, attrs: attrs}
 	}
@@ -64,9 +125,9 @@ func (t *profileTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	if resp != nil {
 		status = statusClass(resp.StatusCode)
 		responseAttrs := perf.Attributes{perf.AttrOperation: string(t.operation), perf.AttrHTTPStatusClass: status}
-		t.rec.Count(perf.CounterPushHTTPResponses, 1, perf.UnitRequests, responseAttrs)
+		t.rec.Count(counters.responses, 1, perf.UnitRequests, responseAttrs)
 		if resp.Body != nil {
-			resp.Body = &profileBody{ReadCloser: resp.Body, rec: t.rec, name: perf.CounterPushResponseBytes, attrs: responseAttrs}
+			resp.Body = &profileBody{ReadCloser: resp.Body, rec: t.rec, name: counters.responseBody, attrs: responseAttrs}
 		}
 	}
 	if err != nil || (resp != nil && resp.StatusCode >= http.StatusBadRequest) {
@@ -77,7 +138,11 @@ func (t *profileTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		}
 		t.rec.Error(t.operation.stage(), perf.SafeError{Code: code, Retryable: retryable, SafeMessage: "Village request failed; inspect command diagnostics and service availability before retrying"}, attrs)
 		// This is the attempt's own no-retry decision, not a fabricated timed attempt.
-		t.rec.StartChildSpan(perf.StagePushRetry, perf.ParentSpanFromContext(req.Context()), perf.Attributes{perf.AttrOperation: string(t.operation), perf.AttrHTTPStatusClass: status}).End(perf.OutcomeSkipped, nil)
+		// The pull surface has no retry loop, so only the push side records the
+		// skipped-retry span.
+		if !t.operation.pullOperation() {
+			t.rec.StartChildSpan(perf.StagePushRetry, perf.ParentSpanFromContext(req.Context()), perf.Attributes{perf.AttrOperation: string(t.operation), perf.AttrHTTPStatusClass: status}).End(perf.OutcomeSkipped, nil)
+		}
 	}
 	return resp, err
 }

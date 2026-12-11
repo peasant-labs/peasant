@@ -11,6 +11,7 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/auth"
 	"github.com/peasant-labs/peasant/internal/collectiveobservations"
+	"github.com/peasant-labs/peasant/internal/perf"
 	"github.com/peasant-labs/peasant/internal/pull"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/village"
@@ -84,8 +85,10 @@ func (o collectivePullOutcome) failed() bool {
 // stage). The run then reports how many of the listed transcripts completed
 // and exits non-zero; a re-run resumes because current transcripts are
 // skipped by the skip-gate and the pipeline diff.
-func runVillageTranscriptsPullCollectives(cmd *cobra.Command, db *store.Store, client *village.VillageClient, pipeline collectivePuller, values []string, flags collectivePullFlags) error {
-	signalCtx, stopSignals := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
+// ctx is the run context handed down from the command, carrying the shared
+// perf collector when --timing/--profile-output enabled profiling.
+func runVillageTranscriptsPullCollectives(ctx context.Context, cmd *cobra.Command, db *store.Store, client *village.VillageClient, pipeline collectivePuller, values []string, flags collectivePullFlags) error {
+	signalCtx, stopSignals := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stopSignals()
 	ctx, cancelOperation := context.WithCancel(signalCtx)
 	defer cancelOperation()
@@ -134,22 +137,31 @@ func runVillageTranscriptsPullCollectives(cmd *cobra.Command, db *store.Store, c
 	// whole run instead of failing transcript by transcript. A village that
 	// predates the collectives filter advertises an older window here, which is
 	// what stops this CLI from over-pulling.
-	envelope, err := client.NegotiatePull(ctx)
+	negotiateSpan, negotiateCtx := pull.StageSpan(ctx, perf.StagePullNegotiate)
+	envelope, err := client.NegotiatePull(negotiateCtx)
 	if err != nil {
+		negotiateSpan.End(pull.SpanOutcome(err), nil)
 		if ctx.Err() != nil {
 			cmd.SilenceUsage = true
 			return collectivePullCancellationError(0, 0, names, flags.User, ctx.Err())
 		}
 		return err
 	}
+	negotiateSpan.End(perf.OutcomeOK, nil)
 
-	listed, err := collectCollectiveTranscripts(ctx, client, collectives, flags.User)
+	listSpan, listCtx := pull.StageSpan(ctx, perf.StagePullList)
+	listed, err := collectCollectiveTranscripts(listCtx, client, collectives, flags.User)
 	if err != nil {
+		listSpan.End(pull.SpanOutcome(err), nil)
 		if ctx.Err() != nil {
 			cmd.SilenceUsage = true
 			return collectivePullCancellationError(0, 0, names, flags.User, ctx.Err())
 		}
 		return err
+	}
+	listSpan.End(perf.OutcomeOK, nil)
+	if rec := perf.RecorderFromContext(ctx); rec.Enabled() {
+		rec.Count(perf.CounterPullTranscriptsListed, int64(len(listed)), perf.UnitCount, nil)
 	}
 	// Resolve the entire explicit selection before writing any preference. Track
 	// even an empty eligible shelf, but never an unresolved reference or dry run.
@@ -181,8 +193,10 @@ func runVillageTranscriptsPullCollectives(cmd *cobra.Command, db *store.Store, c
 	// asked.
 	current := map[schema.TranscriptID]store.PulledTranscriptRow{}
 	if !flags.Force {
-		current, err = currentHeldTranscripts(ctx, db, client, listed)
+		gateSpan, gateCtx := pull.StageSpan(ctx, perf.StagePullSkipGate)
+		current, err = currentHeldTranscripts(gateCtx, db, client, listed)
 		if err != nil {
+			gateSpan.End(pull.SpanOutcome(err), nil)
 			if ctx.Err() != nil {
 				cmd.SilenceUsage = true
 				return collectivePullCancellationError(0, len(listed), names, flags.User, ctx.Err())
@@ -192,6 +206,8 @@ func runVillageTranscriptsPullCollectives(cmd *cobra.Command, db *store.Store, c
 			// transcript individually, which is what the pipeline does anyway.
 			fmt.Fprintf(cmd.ErrOrStderr(), "notice: the pull skip-gate did not answer, so every transcript is checked individually: %v\n", err)
 			current = map[schema.TranscriptID]store.PulledTranscriptRow{}
+		} else {
+			gateSpan.End(perf.OutcomeOK, nil)
 		}
 	}
 
@@ -228,6 +244,11 @@ func runVillageTranscriptsPullCollectives(cmd *cobra.Command, db *store.Store, c
 	outcomes := make([]collectivePullOutcome, 0, len(listed))
 	for _, row := range listed {
 		if err := ctx.Err(); err != nil {
+			// Cancellation is not a loss of evidence: the outcomes collected so
+			// far are completed work, so their counters fire before the
+			// cancellation error returns (peasant#625 owns the cancellation
+			// behavior itself; this only keeps the profile truthful).
+			recordCollectivePullOutcomeCounts(ctx, outcomes)
 			progress.Cancel()
 			cmd.SilenceUsage = true
 			return collectivePullCancellationError(len(outcomes), len(listed), names, flags.User, err)
@@ -236,6 +257,10 @@ func runVillageTranscriptsPullCollectives(cmd *cobra.Command, db *store.Store, c
 
 		// Already current per the gate: report it without touching the village.
 		if local, held := current[row.TranscriptID]; held {
+			// Already current: the only work is the optional observe, so a
+			// transcript container span groups it under this transcript the
+			// same way the pipeline's own container span does.
+			transcriptSpan, transcriptCtx := pull.TranscriptSpan(ctx, row.TranscriptID)
 			outcome := collectivePullOutcome{Ref: ref, Result: &pull.PullResult{
 				Ref:            ref,
 				Status:         pull.PullStatusUpToDate,
@@ -248,9 +273,10 @@ func runVillageTranscriptsPullCollectives(cmd *cobra.Command, db *store.Store, c
 			if observer, ok := pipeline.(interface {
 				ObservePulledAssociations(context.Context, *pull.PullResult)
 			}); ok {
-				observer.ObservePulledAssociations(ctx, outcome.Result)
+				observer.ObservePulledAssociations(transcriptCtx, outcome.Result)
 			}
 			printPullMetadataWarning(cmd, outcome.Result)
+			transcriptSpan.End(perf.OutcomeOK, nil)
 			outcomes = append(outcomes, outcome)
 			if !flags.JSON {
 				renderCollectivePullOutcome(cmd, outcome, flags.DryRun, flags.Level)
@@ -286,6 +312,11 @@ func runVillageTranscriptsPullCollectives(cmd *cobra.Command, db *store.Store, c
 				}
 				progress.Advance(len(outcomes))
 			}
+			// Same rule as the loop-top exit: everything appended to outcomes
+			// completed (a transcript cancelled while still in flight is absent
+			// — it left no partial copy, so it is not a completed outcome), so
+			// the counters record it before the cancellation error returns.
+			recordCollectivePullOutcomeCounts(ctx, outcomes)
 			progress.Cancel()
 			cmd.SilenceUsage = true
 			return collectivePullCancellationError(len(outcomes), len(listed), names, flags.User, err)
@@ -297,6 +328,8 @@ func runVillageTranscriptsPullCollectives(cmd *cobra.Command, db *store.Store, c
 		}
 		progress.Advance(len(outcomes))
 	}
+
+	recordCollectivePullOutcomeCounts(ctx, outcomes)
 
 	if flags.JSON {
 		if err := encodeCollectivePullJSON(cmd, collectives, names, outcomes); err != nil {
@@ -449,6 +482,34 @@ func collectCollectiveTranscripts(ctx context.Context, client *village.VillageCl
 // single-transcript rendering.
 func renderCollectivePullOutcome(cmd *cobra.Command, outcome collectivePullOutcome, dryRun bool, level outputLevel) {
 	printPullSummary(cmd, outcome.Ref, outcome.Result, dryRun, level)
+}
+
+// recordCollectivePullOutcomeCounts classifies the outcomes collected so far
+// and records the typed transcript counters through pull.CountTranscripts. It
+// runs on every exit of the bulk loop — both mid-loop cancellations and the
+// normal end — so completed outcomes are never silently dropped from the
+// profile: a run cancelled after nine of ten transcripts still counts the nine.
+// A transcript cancelled while still in flight is not a completed outcome and
+// counts nowhere: it left no partial copy (the pipeline removes its staging
+// directory on any failure before the write stage), so it is absent from
+// outcomes and from the counters alike.
+func recordCollectivePullOutcomeCounts(ctx context.Context, outcomes []collectivePullOutcome) {
+	rec := perf.RecorderFromContext(ctx)
+	if !rec.Enabled() {
+		return
+	}
+	var pulled, upToDate, failed int64
+	for _, outcome := range outcomes {
+		switch {
+		case outcome.failed():
+			failed++
+		case outcome.Result != nil && outcome.Result.Status == pull.PullStatusUpToDate:
+			upToDate++
+		default:
+			pulled++
+		}
+	}
+	pull.CountTranscripts(ctx, pulled, upToDate, failed)
 }
 
 // landedBeforeCancel reports whether a pipeline result counts as landed work

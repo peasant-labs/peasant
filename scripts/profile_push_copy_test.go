@@ -106,10 +106,15 @@ const profileChildStepFailed = 86
 func TestMain(m *testing.M) { os.Exit(gitconfig.RunWithIsolatedGitConfig(profileChildOr{m})) }
 
 // profileChildOr runs the profiled command when the test binary is started as
-// one, and the tests otherwise.
+// one, and the tests otherwise. Both the push and the pull harness scripts
+// re-execute this binary as their profiled command; each names its case with
+// its own environment variable, checked here before the tests run.
 type profileChildOr struct{ m *testing.M }
 
 func (r profileChildOr) Run() int {
+	if name, ok := os.LookupEnv(profilePullChildCaseEnv); ok {
+		return runProfilePullChild(name, os.Args[1:])
+	}
 	if name, ok := os.LookupEnv(profileChildCaseEnv); ok {
 		return runProfileChild(name, os.Args[1:])
 	}

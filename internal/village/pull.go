@@ -133,7 +133,9 @@ func pullContractError(cliMin, cliCurrent, min, current schema.PushContractVersi
 func (c *VillageClient) NegotiatePull(ctx context.Context) (schema.PushContractVersion, error) {
 	cliMin, cliCurrent := defaults.MinPullContractVersion, defaults.PullContractVersion
 
-	resp, _, err := c.GetSchemaVersion(ctx)
+	// The preflight records under the pull negotiate stage when a pull command's
+	// recorder is active; the shared GetSchemaVersion keeps its push stage.
+	resp, _, err := c.getSchemaVersion(ctx, operationPullNegotiate)
 	if err != nil {
 		return "", fmt.Errorf(
 			"peasant pull aborted: pull-contract preflight failed\n"+
@@ -218,7 +220,7 @@ func (c *VillageClient) PullSkipGate(ctx context.Context, request schema.PullSki
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.do(req, operationPullSkipGate)
 	if err != nil {
 		return nil, fmt.Errorf("execute pull skip-gate request: %w", err)
 	}
@@ -259,7 +261,7 @@ func (c *VillageClient) ListPullableTranscripts(ctx context.Context, opts PullLi
 		return nil, err
 	}
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.do(req, operationPullList)
 	if err != nil {
 		return nil, fmt.Errorf("execute pull-list request: %w", err)
 	}
@@ -297,7 +299,7 @@ func (c *VillageClient) GetPullTranscript(ctx context.Context, id schema.Transcr
 		return nil, err
 	}
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.do(req, operationPullMeta)
 	if err != nil {
 		return nil, fmt.Errorf("execute pull-metadata request: %w", err)
 	}
@@ -342,7 +344,7 @@ func (c *VillageClient) GetPullTranscriptContent(ctx context.Context, id schema.
 		req.Header.Set("If-None-Match", ifNoneMatch)
 	}
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.do(req, operationPullContent)
 	if err != nil {
 		return nil, "", fmt.Errorf("execute pull-content request: %w", err)
 	}
@@ -383,7 +385,7 @@ func (c *VillageClient) GetPullTranscriptAnnotations(ctx context.Context, id sch
 		return nil, err
 	}
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.do(req, operationPullAnnotations)
 	if err != nil {
 		return nil, fmt.Errorf("execute pull-annotations request: %w", err)
 	}
