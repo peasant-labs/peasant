@@ -39,7 +39,8 @@ requiredNames:
   - new-branch-in-a-branch-rule-checkout-needs-auto-ingest
   - new-branch-in-a-branch-rule-checkout-follows-auto-ingest-when-on
   - rerun-prefill-shows-exactly-the-chosen-branch
-expectedCaseCount: 29
+  - restore-antigravity-cli-selected-branch
+expectedCaseCount: 30
 cases:
   - name: restore-exact-clone-whole-project
     listings:
@@ -621,3 +622,28 @@ cases:
         claude-code:
           projects:
             - {gitRemote: "git@github.com:acme/tool.git", clonePaths: [/fixtures/team-a/tool], branches: [main]}
+
+  # Antigravity CLI sessions preserve selected-branch tracking and restore across reloads.
+  - name: restore-antigravity-cli-selected-branch
+    listings:
+      - {harness: antigravity-cli, projectName: cliapp, gitRemote: "git@github.com:acme/cliapp.git", workingDir: /fixtures/team-a/cliapp, branch: main, sessionId: agy-main}
+      - {harness: antigravity-cli, projectName: cliapp, gitRemote: "git@github.com:acme/cliapp.git", workingDir: /fixtures/team-a/cliapp, branch: feature, sessionId: agy-feature}
+    saved:
+      mode: selected
+      autoIngestNewBranches: false
+      harnesses:
+        antigravity-cli:
+          projects:
+            - {gitRemote: "git@github.com:acme/cliapp.git", clonePaths: [/fixtures/team-a/cliapp], branches: [main]}
+    expectInitiallyChecked: [agy-main]
+    laterListings:
+      - {harness: antigravity-cli, projectName: cliapp, gitRemote: "git@github.com:acme/cliapp.git", workingDir: /fixtures/team-a/cliapp, branch: main, sessionId: agy-main}
+      - {harness: antigravity-cli, projectName: cliapp, gitRemote: "git@github.com:acme/cliapp.git", workingDir: /fixtures/team-a/cliapp, branch: feature, sessionId: agy-feature}
+    expectLaterChecked: [agy-main]
+    expected:
+      mode: selected
+      autoIngestNewBranches: false
+      harnesses:
+        antigravity-cli:
+          projects:
+            - {gitRemote: "git@github.com:acme/cliapp.git", clonePaths: [/fixtures/team-a/cliapp], branches: [main]}

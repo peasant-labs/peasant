@@ -372,9 +372,17 @@ func TestMountedKickstartFlowUsesPhysicalSelectionEvidence(t *testing.T) {
 	}
 }
 
+// materializeMountedPaths creates the fixture's paths under a fresh root and
+// returns each one as its physical path. The root is resolved first: a temp
+// dir can sit under a symlink (macOS's /var is /private/var), and the scanner
+// names every clone by its physical path. Only the root is resolved, so a
+// fixture symlink inside it still needs the scanner's resolver to match.
 func materializeMountedPaths(t *testing.T, fixtures []mountedPathFixture) map[string]string {
 	t.Helper()
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("resolve the mounted-flow root to its physical path: %v", err)
+	}
 	paths := make(map[string]string, len(fixtures)*2)
 	for _, fixture := range fixtures {
 		paths[fixture.Key] = filepath.Join(root, fixture.Key)

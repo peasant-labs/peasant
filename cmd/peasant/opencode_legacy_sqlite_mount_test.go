@@ -462,7 +462,7 @@ func TestLegacyOpenCodeSQLiteMountedHarvestCreatesManagedIndexedAnalyticsState(t
 			// reindex path, which deliberately reacquires original source content.
 			mutateLegacySQLiteMessageVersion(t, materialized.Path, changedAt.UnixMilli())
 			reindexConfig := filepath.Join(commandRoot, "reindex-config.yaml")
-			reindexConfigData := []byte("version: 1\nsources:\n  claude-code: {enabled: false}\n  opencode: {enabled: false}\n  cursor: {enabled: false}\noutput:\n  basePath: " + outputRoot + "\n")
+			reindexConfigData := []byte("version: 1\nsources:\n  claude-code: {enabled: false}\n  opencode: {enabled: false}\n  cursor: {enabled: false}\n  antigravity-cli: {enabled: false}\noutput:\n  basePath: " + outputRoot + "\n")
 			if writeErr := os.WriteFile(reindexConfig, reindexConfigData, 0o600); writeErr != nil {
 				t.Fatalf("write mounted reindex config: %v", writeErr)
 			}

@@ -30,6 +30,8 @@ func SourcePathFor(harness Harness) (SourcePath, bool) {
 		return DefaultStrikePath, true
 	case HarnessPi:
 		return DefaultPiPath, true
+	case HarnessAntigravityCLI:
+		return DefaultAntigravityCLIPath, true
 	default:
 		return "", false
 	}
@@ -41,12 +43,13 @@ type SourcePath string
 func (p SourcePath) String() string { return string(p) }
 
 const (
-	DefaultClaudePath   SourcePath = "~/.claude/projects"
-	DefaultOpenCodePath SourcePath = "~/.local/share/opencode"
-	DefaultCodexPath    SourcePath = "~/.codex/sessions"
-	DefaultCursorPath   SourcePath = "~/.cursor/projects"
-	DefaultStrikePath   SourcePath = "~/.strike/sessions"
-	DefaultPiPath       SourcePath = "~/.pi/agent/sessions"
+	DefaultClaudePath         SourcePath = "~/.claude/projects"
+	DefaultOpenCodePath       SourcePath = "~/.local/share/opencode"
+	DefaultCodexPath          SourcePath = "~/.codex/sessions"
+	DefaultCursorPath         SourcePath = "~/.cursor/projects"
+	DefaultStrikePath         SourcePath = "~/.strike/sessions"
+	DefaultPiPath             SourcePath = "~/.pi/agent/sessions"
+	DefaultAntigravityCLIPath SourcePath = "~/.gemini/antigravity-cli"
 )
 
 // OutputPath is a typed default output base path.

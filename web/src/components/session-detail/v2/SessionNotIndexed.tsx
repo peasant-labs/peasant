@@ -5,7 +5,7 @@ import { FileClock } from 'lucide-react';
 import { EmptyState } from '@/lib/ft-ui';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { reindexSession, SessionReindexError } from '@/lib/api/ingest';
-import { reindexReason, reindexRetryable, type ReindexFailureCode } from '@/lib/share/scanFailure';
+import { ReindexFailureCode, reindexReason, reindexRetryable } from '@/lib/share/scanFailure';
 import type { CrumbItem } from './lib/scopeTurns';
 
 type Run =
@@ -56,7 +56,7 @@ export function SessionNotIndexed({
         if (current.signal.aborted) return;
         setRun({
           status: 'failed',
-          code: error instanceof SessionReindexError ? error.code : 'other',
+          code: error instanceof SessionReindexError ? error.code : ReindexFailureCode.Other,
           message: error instanceof Error ? error.message : String(error),
         });
       })

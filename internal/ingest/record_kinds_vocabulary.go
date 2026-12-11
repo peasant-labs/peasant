@@ -96,6 +96,7 @@ func allRecordKindVocabularies() []recordKindAdapterVocabulary {
 		piVocabulary,
 		codexVocabulary,
 		openCodeVocabulary,
+		antigravityCLIVocabulary,
 	}
 }
 

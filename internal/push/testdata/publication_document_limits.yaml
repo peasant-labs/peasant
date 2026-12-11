@@ -9,7 +9,7 @@ policy:
   aboveCapBytes: 134217729
   inputCapBytes: 67108864
   outputRefusal: 'raw JSON validation failed at schema.ScanRawJSONDocument: document exceeds 134217728 bytes; decoding would exceed the caller boundary; reduce the document'
-  inputRefusal: 'the transcript content document is too large to publish (64.0 MiB > 64.0 MiB cap): the document is 67108865 bytes and publication redaction materializes at most 67108864; nothing uploaded and nothing local changed; re-indexing cannot shrink it, so leave the session out of the push'
+  inputRefusal: 'the transcript content document is too large to publish (64.1 MiB > 64 MiB cap): the document is 67108865 bytes and publication redaction materializes at most 67108864; nothing uploaded and nothing local changed; re-indexing cannot shrink it, so leave the session out of the push'
   inputReason: too_large_to_publish
 
 # Small limits injected through the unexported transcript marshaler seam. The
@@ -48,7 +48,7 @@ cases:
     accepted: false
     redactorCalled: false
     reason: too_large_to_publish
-    error: "the transcript content document is too large to publish (0.0 MiB > 0.0 MiB cap): the document is 2049 bytes and publication redaction materializes at most 2048; nothing uploaded and nothing local changed; re-indexing cannot shrink it, so leave the session out of the push"
+    error: "the transcript content document is too large to publish (0.1 MiB > 0 MiB cap): the document is 2049 bytes and publication redaction materializes at most 2048; nothing uploaded and nothing local changed; re-indexing cannot shrink it, so leave the session out of the push"
 
 # The transcript entries seam, driven through the entries redaction with the same
 # injected input limit. inputBytes is the marshalled entry list.
@@ -69,7 +69,7 @@ entryCases:
     accepted: false
     redactorCalled: false
     reason: too_large_to_publish
-    error: "the transcript entries document is too large to publish (0.0 MiB > 0.0 MiB cap): the document is 2049 bytes and publication redaction materializes at most 2048; nothing uploaded and nothing local changed; re-indexing cannot shrink it, so leave the session out of the push"
+    error: "the transcript entries document is too large to publish (0.1 MiB > 0 MiB cap): the document is 2049 bytes and publication redaction materializes at most 2048; nothing uploaded and nothing local changed; re-indexing cannot shrink it, so leave the session out of the push"
 
 # Exactly one real-size case for this document family, run only by the non-race
 # materialization test. The literal cap+1 target and the exact refusal string

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -14,9 +15,8 @@ import (
 	"github.com/peasant-labs/schema"
 )
 
-// syncSessionEntry is one flat sync row together with the status the flat sync
-// route renders for it. The grouped sync view is opt-in over exactly this set,
-// so it can never list a session the flat route withholds.
+// syncSessionEntry is one pushable session row together with the sync status
+// the grouped sync read renders for it.
 type syncSessionEntry struct {
 	row      ingest.PushSessionRow
 	status   schema.SyncStatus
@@ -25,11 +25,11 @@ type syncSessionEntry struct {
 	hold schema.SyncHoldReason
 }
 
-// loadSyncEntries applies the EXISTING flat sync predicate and status policy:
-// every pushable session (one with metrics) is listed, and a session whose
-// publication metadata is not a verified capture is held. Both the flat route
-// and the grouped view read through this ONE function, so the two views of the
-// same route cannot disagree about which sessions are offered.
+// loadSyncEntries applies the sync predicate and status policy the grouped sync
+// read offers: every pushable session (one with metrics) is listed, and a
+// session whose publication metadata is not a verified capture is held. The
+// grouped read and its member replay both read through this ONE function, so a
+// member page cannot offer a session the list withholds.
 func loadSyncEntries(ctx context.Context, db syncSessionReader) ([]syncSessionEntry, error) {
 	sessions, err := db.AllPushableSessions(ctx)
 	if err != nil {
@@ -78,7 +78,7 @@ type syncGroupedReader interface {
 }
 
 // gatherGroupedSyncCandidates builds the registered GroupedRouteSync predicate.
-// The candidate set is the flat sync set, projected into the shared grouped row
+// The candidate set is the pushable set, projected into the shared grouped row
 // shape with its Sync mirror. Helper grouping then applies the SAME partition
 // the sessions route applies: helper_review candidates become members of their
 // owner group, every other session stays an ordinary transcript row. A helper
@@ -101,10 +101,10 @@ func (h *syncHandler) gatherGroupedSyncCandidates(ctx context.Context, filters G
 		return []GroupedCandidate{}, nil
 	}
 
-	// The chooser lists the same pushable set the flat sync route lists. The
-	// saved kickstart selection is not a browsing predicate: it decides what
-	// Peasant ingests next and what an installed hook may publish, not which
-	// ingested sessions the chooser may show. Origin scope is deliberately NOT
+	// The chooser lists every pushable session. The saved kickstart selection
+	// is not a browsing predicate: it decides what Peasant ingests next and
+	// what an installed hook may publish, not which ingested sessions the
+	// chooser may show. Origin scope is deliberately NOT
 	// applied here: the sync route's predicate is the pushable set, and helper
 	// sessions are agent-driven by definition.
 
@@ -225,53 +225,53 @@ func syncParentMarkers(identity store.ParentIdentityRow) (*string, *bool) {
 	return nil, nil
 }
 
-// pageRevision reads the one store revision a grouped sync payload carries.
-func (h *syncHandler) pageRevision(ctx context.Context) (string, error) {
-	if h.store == nil {
-		return "0", nil
-	}
-	return h.store.Revision(ctx)
+// groupedListReader is the server seam the grouped sync read uses. It returns a
+// page's candidate set together with the store revision the page carries,
+// which Server.groupedListCandidates decides, and mints the member scope of
+// each rendered helper group.
+type groupedListReader interface {
+	groupedScopeIssuer
+	groupedListCandidates(ctx context.Context, filters GroupedFilters, page int) ([]GroupedCandidate, string, error)
 }
 
 // serveGroupedSyncSessions answers GET /api/v1/sync/sessions?view=grouped. It
 // assembles the same opt-in grouped payload the sessions route serves, over the
 // exact sync predicate, and attaches each rendered group's opaque member scope
 // so the registered member operation can replay the sync route rather than the
-// sessions route.
-func (h *syncHandler) serveGroupedSyncSessions(w http.ResponseWriter, r *http.Request) {
+// sessions route. The page and its size come from query, which the route
+// already parsed and validated against the schema contract; this function
+// never reads the raw URL again, so the contract's paging rules are the only
+// ones applied.
+func (h *syncHandler) serveGroupedSyncSessions(w http.ResponseWriter, r *http.Request, query schema.LocalSyncSessionsQuery) {
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
-	if h.scopeIssuer == nil {
+	if h.groupedReads == nil {
 		writeAPIError(w, http.StatusServiceUnavailable,
-			"Grouped sync sessions could not be listed because no member scope issuer is wired in api.syncHandler.serveGroupedSyncSessions, which ran while view=grouped was requested. No rows were returned, because a group without a replayable scope cannot be expanded safely. Omit view=grouped for the flat sync list, or restart Peasant with its normal server wiring, then retry.",
+			"Grouped sync sessions could not be listed because no grouped list reader is wired in api.syncHandler.serveGroupedSyncSessions, which ran while view=grouped was requested. No rows were returned, because a group without a replayable scope cannot be expanded safely. Omit view=grouped for the Home read, or restart Peasant with its normal server wiring, then retry.",
 			"grouped_unavailable")
 		return
 	}
+	page := query.EffectivePage()
+	perPage, err := query.EffectivePageSize()
+	if err != nil {
+		// The route parsed and validated query against the contract, which
+		// refuses a page size outside the closed set, so this is a server
+		// defect, not a request the caller can correct.
+		writeDiscoveryError(w, "api.syncHandler.serveGroupedSyncSessions: the validated grouped sync query carried no usable page size", err)
+		return
+	}
 	filters := GroupedFilters{Variant: GroupedRouteSync}
-	candidates, err := h.gatherGroupedSyncCandidates(r.Context(), filters)
+	candidates, revision, err := h.groupedReads.groupedListCandidates(r.Context(), filters, page)
+	if errors.Is(err, errGroupedSourceUnregistered) {
+		writeAPIError(w, http.StatusServiceUnavailable,
+			"Grouped sync sessions could not be listed because no grouped sync source is registered in api.syncHandler.serveGroupedSyncSessions, which ran while view=grouped was requested. No rows were returned, because an unregistered route cannot be replayed for member expansion. Omit view=grouped for the Home read, or restart Peasant with its store configured, then retry.",
+			"grouped_unavailable")
+		return
+	}
 	if err != nil {
 		writeDiscoveryError(w, "failed to fetch grouped sync sessions", err)
 		return
 	}
-	page, pageOK := parseGroupedPageValue(r.URL.Query(), "page", 1)
-	if !pageOK {
-		writeAPIError(w, http.StatusBadRequest,
-			"Grouped sync sessions could not be listed because query field \"page\" is not a positive integer in internal/api.serveGroupedSyncSessions. No provider call was made and no rows were returned. Provide one page number of at least 1, or remove the field, then retry.",
-			"grouped_page_invalid")
-		return
-	}
-	perPage, sizeOK := parseGroupedPageSize(r.URL.Query(), "perPage", groupedMembersDefaultPageSize)
-	if !sizeOK {
-		writeAPIError(w, http.StatusBadRequest,
-			"Grouped sync sessions could not be listed because query field \"perPage\" is outside the closed 25/50/100 page sizes in internal/api.serveGroupedSyncSessions. No provider call was made and no rows were returned. Provide 25, 50, or 100, or remove the field for the default of 25, then retry.",
-			"grouped_per_page_invalid")
-		return
-	}
-	revision, err := h.pageRevision(r.Context())
-	if err != nil {
-		writeDiscoveryError(w, "failed to read the grouped sync page revision", err)
-		return
-	}
-	payload, err := buildGroupedListPayload(filters, candidates, page, perPage, revision, h.scopeIssuer)
+	payload, err := buildGroupedListPayload(filters, candidates, page, perPage, revision, h.groupedReads)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError,
 			"Grouped sync sessions could not be assembled because the grouped projection failed in internal/api.serveGroupedSyncSessions after the sync rows were read. No grouped response was returned, because a partial list would misstate the counts. Refresh the share chooser; if the failure repeats, inspect the Peasant server logs.",

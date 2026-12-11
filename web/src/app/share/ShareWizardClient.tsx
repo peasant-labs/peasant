@@ -37,6 +37,7 @@ import { getApiBaseUrl } from '@/lib/api/base';
 import { decodeGroupedSyncList, decodeHelperMembers } from '@/lib/api/grouped-sync';
 import { PageSize } from '@peasant-labs/schema';
 import { fetchDiscovery, requireDiscoveryItem } from '@/lib/api/discovery';
+import { INITIAL_LIST_GENERATION, nextListGeneration } from '@/lib/sessions/listGeneration';
 import type { ShareFooterActions } from '@/components/share/footer-actions';
 
 // Prior-version Contribute wizard: a deprecation candidate. A single transcript
@@ -151,10 +152,39 @@ async function fetchSessionSummaries(requestUrl: string, failure: string): Promi
   return payload.sessions ?? [];
 }
 
+/**
+ * How many times the chooser restarts its page loop when the library changes
+ * between two page reads. A change while ingest is writing is expected; one
+ * that outlasts this many restarts is reported instead of read forever.
+ */
+export const GROUPED_SYNC_RESTART_LIMIT = 3;
+
 async function fetchGroupedSyncSessions(): Promise<LocalSessionListPayload> {
-  // The grouped sync list is capped at one page. The chooser must offer every
-  // publishable session, so it follows the grouped pager to the last page and
-  // unions the pages rather than silently dropping units past 25.
+  // The grouped sync list answers one page at a time. The chooser must offer
+  // every publishable session, so it follows the grouped pager to the last
+  // page and unions the pages rather than silently dropping later units. It
+  // reads the largest page the contract offers, so a library takes the fewest
+  // round trips.
+  //
+  // Every page carries a store revision that bounds the state its rows show;
+  // the server decides it (internal/api groupedListCandidates). Two pages with
+  // one revision show the same library only when each page is asked for after
+  // the previous one answered, so the pages are read one after another. A page
+  // whose revision differs from page 1's was cut from a different library: its
+  // rows can have shifted, so the union could skip a session or offer one
+  // twice. The chooser then reads again from page 1, up to the restart limit.
+  for (let restarts = 0; restarts <= GROUPED_SYNC_RESTART_LIMIT; restarts++) {
+    const read = await readGroupedSyncPages();
+    if (read) return read;
+  }
+  throw new Error(`Session discovery stopped while loading the Share chooser because the session library changed while its pages were read, ${GROUPED_SYNC_RESTART_LIMIT + 1} times in a row. No chooser was rendered, because pages read across a change can skip or repeat a session. Wait for Peasant to finish ingesting, then retry.`);
+}
+
+/**
+ * Read every grouped sync page once. Returns the union, or null when a page
+ * was cut from a different store revision than page 1, so the caller restarts.
+ */
+async function readGroupedSyncPages(): Promise<LocalSessionListPayload | null> {
   const first = await fetchGroupedSyncPage(1);
   const items = [...first.items];
   const seenPages = new Set<number>([first.page]);
@@ -163,6 +193,7 @@ async function fetchGroupedSyncSessions(): Promise<LocalSessionListPayload> {
   while (next.length > 0) {
     const requested = page + 1;
     const following = await fetchGroupedSyncPage(requested);
+    if (following.revision !== first.revision) return null;
     if (following.items.length === 0) break;
     if (seenPages.has(following.page)) {
       throw new Error('Session discovery stopped while loading the Share chooser because the grouped sync pager repeated a page. No chooser was rendered, because a looping page cannot prove every publishable session was offered. Confirm the server pager and retry.');
@@ -179,7 +210,7 @@ async function fetchGroupedSyncSessions(): Promise<LocalSessionListPayload> {
 }
 
 async function fetchGroupedSyncPage(page: number): Promise<LocalSessionListPayload> {
-  const path = `/api/v1/sync/sessions?view=grouped&page=${page}&perPage=${PageSize.P25}`;
+  const path = `/api/v1/sync/sessions?view=grouped&page=${page}&perPage=${PageSize.P100}`;
   const response = await fetch(`${getApiBaseUrl()}${path}`);
   if (!response.ok) {
     let detail = `the server returned HTTP ${response.status} without an actionable response body`;
@@ -403,6 +434,9 @@ export function ShareWizardClient() {
 
   // Config-aware data fetching
   const [discovery, setDiscovery] = useState<ShareDiscoveryResult<ShareHierarchySession> | null>(null);
+  // Every committed list read advances the generation, so each helper group's
+  // loaded members belong to the read that rendered the group.
+  const [listGeneration, setListGeneration] = useState(INITIAL_LIST_GENERATION);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
 
@@ -428,11 +462,13 @@ export function ShareWizardClient() {
         setFetchError(null);
         const result = fetchMockSessions();
         setDiscovery({ ...result, sessions: result.sessions.map((session) => ({ ...session, locationLabel: 'mock repository', repositoryLocationId: `mock:${session.projectHash || session.projectName}`, branch: 'main' })) });
+        setListGeneration(nextListGeneration);
       } else {
         fetchRealSessions(linkedIds)
           .then((result) => {
             setFetchError(null);
             setDiscovery(result);
+            setListGeneration(nextListGeneration);
           })
           .catch((err) => {
             setDiscovery(null);
@@ -522,7 +558,9 @@ export function ShareWizardClient() {
 
   // A refused member scope refreshes the ORIGINATING grouped list. The refresh
   // re-runs the loader and deliberately invalidates every member page fetched
-  // for the old scopes; the reconciliation effect above then prunes the
+  // before it: the fresh list advances the list generation, so every helper
+  // group starts empty and fetches its members again even when the server
+  // hands back the same scope. The reconciliation effect above then prunes the
   // selection to ids the fresh list confirms, so a stale or ineligible id is
   // never pushed.
   const refreshSessions = useCallback(() => {
@@ -733,6 +771,7 @@ export function ShareWizardClient() {
               onMemberToggle={toggleMember}
               loadMembers={loadMembersForWizard}
               onScopeExpired={refreshSessions}
+              listGeneration={listGeneration}
             />
           )}
 

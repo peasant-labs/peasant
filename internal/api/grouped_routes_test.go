@@ -226,7 +226,7 @@ func TestRegisteredRouteVariantSeamServesMembers(t *testing.T) {
 		t.Fatal("seeded candidates rendered no group")
 	}
 	group := view.groups[0]
-	scope, err := server.memberScopes.issue(group.groupID, GroupedRouteSync, GroupedFilters{Variant: GroupedRouteSync}, server.groupedRevision)
+	scope, err := server.memberScopes.issue(memberScopeRecord{GroupID: group.groupID, Filters: GroupedFilters{Variant: GroupedRouteSync}, BrowsingRevision: server.groupedRevision})
 	if err != nil {
 		t.Fatal(err)
 	}

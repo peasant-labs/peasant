@@ -1,0 +1,5 @@
+requiredNames:
+  - scan-resolves-root-listing-source-and-subagent-relation
+  - scan-tolerates-absent-db-with-annotation-fallback-and-subagent
+  - scan-reports-unavailable-without-paths-and-ready-when-root-missing
+  - listing-source-maps-antigravity-cli-session

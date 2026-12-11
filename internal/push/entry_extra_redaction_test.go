@@ -25,12 +25,14 @@ var entryExtraRedactionYAML []byte
 var entryExtraRedactionManifestYAML []byte
 
 type entryExtraRedactionCase struct {
-	Name      string `yaml:"name"`
-	Extra     string `yaml:"extra"`
-	Want      string `yaml:"want"`
-	SameBytes bool   `yaml:"sameBytes"`
-	Absent    string `yaml:"absent"`
-	Refused   bool   `yaml:"refused"`
+	Name      string         `yaml:"name"`
+	Harness   schema.Harness `yaml:"harness"`
+	Extra     string         `yaml:"extra"`
+	Want      string         `yaml:"want"`
+	WantNil   bool           `yaml:"wantNil"`
+	SameBytes bool           `yaml:"sameBytes"`
+	Absent    string         `yaml:"absent"`
+	Refused   bool           `yaml:"refused"`
 }
 
 func loadEntryExtraRedactionCases(t *testing.T) []entryExtraRedactionCase {
@@ -69,15 +71,31 @@ func TestEntryExtraRedactedAsDocument(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			harness := tc.Harness
+			if harness == "" {
+				harness = schema.HarnessClaudeCode
+			}
 			extra, preview := tc.Extra, "x"
 			entry := schema.SessionEntry{
-				SessionID: "11111111-2222-3333-4444-555555555555", Harness: schema.HarnessClaudeCode,
+				SessionID: "11111111-2222-3333-4444-555555555555", Harness: harness,
 				EntryType: schema.EntryTypeText, Role: schema.RoleAssistant, ContentPreview: &preview, Extra: &extra,
 			}
+			meta := ingest.NewUnifiedMetadata()
+			meta.SessionID, meta.SchemaVersion = "11111111-2222-3333-4444-555555555555", 9
+			meta.ModelHarness, meta.Model = harness, "claude-opus-4-6"
+			meta.Timestamp.Start, meta.Timestamp.End = 1, 2
+			meta.Source.Format = schema.SourceFormatJSONL
+			meta.Project.Hash, meta.Project.Name = schema.ProjectHash(strings.Repeat("a", 64)), "widgets"
+
 			entries, err := push.RedactEntries(redactor, []schema.SessionEntry{entry})
 			if tc.Refused {
 				if err == nil {
-					t.Fatalf("RedactEntries published the entry, want it refused; Extra %s", *entries[0].Extra)
+					t.Fatalf("RedactEntries published the entry, want it refused; Extra %v", entries[0].Extra)
+				}
+				if _, mapErr := push.MapMetadata(push.MapOptions{
+					Meta: &meta, Entries: []schema.SessionEntry{entry}, Fields: config.PushFieldVisibility{}.Resolve(), Redactor: redactor,
+				}); mapErr == nil {
+					t.Fatalf("MapMetadata published unredacted refused entry, want fail-closed error")
 				}
 				return
 			}
@@ -86,34 +104,43 @@ func TestEntryExtraRedactedAsDocument(t *testing.T) {
 			}
 			assertExtra(t, "RedactEntries", entries[0].Extra, tc)
 
-			meta := ingest.NewUnifiedMetadata()
-			meta.SessionID, meta.SchemaVersion = "11111111-2222-3333-4444-555555555555", 9
-			meta.ModelHarness, meta.Model = schema.HarnessClaudeCode, "claude-opus-4-6"
-			meta.Timestamp.Start, meta.Timestamp.End = 1, 2
-			meta.Source.Format = schema.SourceFormatJSONL
-			meta.Project.Hash, meta.Project.Name = schema.ProjectHash(strings.Repeat("a", 64)), "widgets"
-			payload, err := push.MapMetadata(push.MapOptions{
-				Meta: &meta, Entries: entries, Fields: config.PushFieldVisibility{}.Resolve(), Redactor: redactor,
-			})
-			if err != nil {
-				t.Fatalf("MapMetadata: %v", err)
+			assertMapMetadataExtra := func(seam string, inputEntries []schema.SessionEntry) {
+				t.Helper()
+				payload, mapErr := push.MapMetadata(push.MapOptions{
+					Meta: &meta, Entries: inputEntries, Fields: config.PushFieldVisibility{}.Resolve(), Redactor: redactor,
+				})
+				if mapErr != nil {
+					t.Fatalf("%s: %v", seam, mapErr)
+				}
+				var request struct {
+					Entries []schema.SessionEntry `json:"entries"`
+				}
+				if uErr := json.Unmarshal(payload, &request); uErr != nil {
+					t.Fatal(uErr)
+				}
+				if len(request.Entries) != 1 {
+					t.Fatalf("%s carries %d entries, want 1", seam, len(request.Entries))
+				}
+				assertExtra(t, seam, request.Entries[0].Extra, tc)
 			}
-			var request struct {
-				Entries []schema.SessionEntry `json:"entries"`
+			assertMapMetadataExtra("MapMetadata(redacted)", entries)
+			if harness == schema.HarnessAntigravityCLI {
+				// Also bypass RedactEntries so MapMetadata's own defense-in-depth
+				// strip is exercised directly on un-stripped Antigravity CLI Extra.
+				assertMapMetadataExtra("MapMetadata(direct)", []schema.SessionEntry{entry})
 			}
-			if err := json.Unmarshal(payload, &request); err != nil {
-				t.Fatal(err)
-			}
-			if len(request.Entries) != 1 {
-				t.Fatalf("request carries %d entries, want 1", len(request.Entries))
-			}
-			assertExtra(t, "MapMetadata", request.Entries[0].Extra, tc)
 		})
 	}
 }
 
 func assertExtra(t *testing.T, seam string, got *string, tc entryExtraRedactionCase) {
 	t.Helper()
+	if tc.WantNil {
+		if got != nil {
+			t.Fatalf("%s Extra = %s, want nil", seam, *got)
+		}
+		return
+	}
 	if got == nil {
 		t.Fatalf("%s dropped Extra", seam)
 	}

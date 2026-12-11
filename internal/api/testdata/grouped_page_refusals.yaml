@@ -1,0 +1,55 @@
+# Grouped sessions and grouped search check page and perPage before they gather.
+#
+# Each case sends `path` to the mounted route over a seeded store whose grouped
+# sources count their gathers. A refused page or page size answers `status` with
+# `code` and must not have gathered: the refusal says no provider call was made,
+# and a refused request should cost no candidate read. The accepted cases gather
+# exactly once, so the count is known to observe the gather.
+requiredNames:
+  - sessions-page-zero
+  - sessions-page-malformed
+  - sessions-per-page-outside-set
+  - sessions-per-page-malformed
+  - search-page-zero
+  - search-per-page-outside-set
+  - sessions-accepted-page-gathers-once
+  - search-accepted-page-gathers-once
+cases:
+  - name: sessions-page-zero
+    path: /api/v1/sessions?view=grouped&page=0
+    status: 400
+    code: grouped_page_invalid
+    gathers: 0
+  - name: sessions-page-malformed
+    path: /api/v1/sessions?view=grouped&page=two
+    status: 400
+    code: grouped_page_invalid
+    gathers: 0
+  - name: sessions-per-page-outside-set
+    path: /api/v1/sessions?view=grouped&perPage=26
+    status: 400
+    code: grouped_per_page_invalid
+    gathers: 0
+  - name: sessions-per-page-malformed
+    path: /api/v1/sessions?view=grouped&perPage=many
+    status: 400
+    code: grouped_per_page_invalid
+    gathers: 0
+  - name: search-page-zero
+    path: /api/v1/search?q=needle&view=grouped&page=0
+    status: 400
+    code: grouped_page_invalid
+    gathers: 0
+  - name: search-per-page-outside-set
+    path: /api/v1/search?q=needle&view=grouped&perPage=26
+    status: 400
+    code: grouped_per_page_invalid
+    gathers: 0
+  - name: sessions-accepted-page-gathers-once
+    path: /api/v1/sessions?view=grouped&page=1&perPage=25
+    status: 200
+    gathers: 1
+  - name: search-accepted-page-gathers-once
+    path: /api/v1/search?q=needle&view=grouped&page=1&perPage=25
+    status: 200
+    gathers: 1

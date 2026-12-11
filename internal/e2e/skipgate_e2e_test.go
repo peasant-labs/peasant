@@ -1034,6 +1034,8 @@ sources:
     enabled: false
   pi:
     enabled: false
+  antigravity-cli:
+    enabled: false
   codex:
     enabled: true
     paths:

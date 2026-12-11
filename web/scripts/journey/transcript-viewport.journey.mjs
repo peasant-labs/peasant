@@ -5,7 +5,7 @@ import { assertServedBuild } from '../visual/served-build.mjs';
 const fixture = parse(readFileSync(new URL('./testdata/transcript-viewport.yaml', import.meta.url), 'utf8'));
 
 test('mounted long transcript stays bounded while its stream scrolls', async ({ page }, info) => {
-  await assertServedBuild({ origin: process.env.PEASANT_ORIGIN, markers: ['--app-notice-height', 'asb-layout-viewport'], bin: process.env.PEASANT_BIN });
+  await assertServedBuild({ origin: process.env.PEASANT_ORIGIN, markers: ['--app-notice-height', 'asb-layout-viewport'], bin: process.env.PEASANT_BIN, route: `/projects/${fixture.project}/${fixture.session}/`, page: 'projects/index.html' });
   await page.addInitScript(theme => localStorage.setItem('peasant-theme', theme), info.project.metadata.theme);
   let turnCount = 0;
   page.on('websocket', socket => socket.on('framereceived', event => {
@@ -82,7 +82,7 @@ test('recorded pull request opens its original command and result', async ({ pag
 });
 
 test('canonical compact tools preserve reading width and visible keyboard tabs', async ({ page }, info) => {
-  await assertServedBuild({ origin: process.env.PEASANT_ORIGIN, markers: ['txn-compact', '--app-notice-height'], bin: process.env.PEASANT_BIN });
+  await assertServedBuild({ origin: process.env.PEASANT_ORIGIN, markers: ['txn-compact', '--app-notice-height'], bin: process.env.PEASANT_BIN, route: `/projects/${fixture.project}/${fixture.session}/`, page: 'projects/index.html' });
   await page.addInitScript(theme => localStorage.setItem('peasant-theme', theme), info.project.metadata.theme);
   await page.goto(`/projects/${fixture.project}/${fixture.session}/`);
   const viewer = page.locator('.txn-app');

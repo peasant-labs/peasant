@@ -37,6 +37,43 @@ import {
   WebFault,
 } from '@/lib/faults';
 
+/**
+ * Validate a raw WebSocket server frame via @peasant-labs/schema and carry a
+ * session_detail frame's childSessionCount through.
+ *
+ * The schema parser validates the durable detail and keeps the local
+ * SessionDetailReadPayload additions (adapterVersion, medians, owner,
+ * relationshipNavigation, revision, teammate, title). childSessionCount is a
+ * local read field the contract does not declare yet, so the parser drops it;
+ * it is read from the raw frame and validated here until Peasant re-pins a
+ * schema release that declares it on SessionDetailReadPayload.
+ */
+export function parseServerMessagePreservingReadDetail(raw: string): ServerMessage {
+  const msg = parseServerMessageRaw(raw);
+  if (msg.type !== MessageType.SessionDetail || typeof msg.data !== 'object' || msg.data === null || Array.isArray(msg.data)) {
+    return msg as ServerMessage;
+  }
+
+  const parsedRaw = JSON.parse(raw) as unknown;
+  if (typeof parsedRaw !== 'object' || parsedRaw === null) {
+    return msg as ServerMessage;
+  }
+  const rawData = (parsedRaw as Record<string, unknown>).data;
+  if (typeof rawData !== 'object' || rawData === null || Array.isArray(rawData)) {
+    return msg as ServerMessage;
+  }
+
+  const recordData = rawData as Record<string, unknown>;
+  if (!Object.hasOwn(recordData, 'childSessionCount') || recordData.childSessionCount === undefined) {
+    return msg as ServerMessage;
+  }
+  const count = recordData.childSessionCount;
+  if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
+    throw new TypeError('invalid childSessionCount on session_detail frame');
+  }
+  return { ...(msg as ServerMessage), data: { ...(msg.data as Record<string, unknown>), childSessionCount: count } };
+}
+
 /** Derive WebSocket URL from the current page origin so any --port value works. */
 function defaultWsUrl(): string {
   if (typeof window === 'undefined') return 'ws://localhost:8690/api/v1/ws';
@@ -270,7 +307,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       try {
         // Schema scans the original text before decoding can collapse duplicate
         // keys, then validates detail data only for session_detail messages.
-        msg = parseServerMessageRaw(raw);
+        msg = parseServerMessagePreservingReadDetail(raw);
       } catch (error) {
         // Classify without echoing untrusted transcript bytes or exception
         // values: measure the frame, peek its operation, and carry a bounded

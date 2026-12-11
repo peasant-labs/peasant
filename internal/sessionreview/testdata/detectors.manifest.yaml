@@ -2,6 +2,7 @@
 requiredNames:
   - clean_session
   - known_key_is_redacted_not_reported
+  - key_name_secret_is_redacted_not_reported
   - unknown_format_assignment
   - low_entropy_value_ignored
   - code_expression_is_not_a_value

@@ -61,10 +61,12 @@ type ServerConfig struct {
 	// Nil disables annotation endpoints (returns 503).
 	Store *store.Store
 	// SegmentReader reads stored entries for the transcript segment producer.
-	// Nil falls back to the mock store when Provider mocks the sessions
-	// section, then to Store; when none is set the segment reads answer 503.
-	// It is an interface so a focused test can drive the cut, the short-page
-	// arm, and the single-flight guard without a real database.
+	// Nil falls back to Store; when neither is set the segment reads answer
+	// 503. A reader that is also a full store (the mock transcript store a
+	// mocked sessions section is served from) serves the v=2 positioned reads
+	// too, so every transcript read of a session comes from one store. It is
+	// an interface so a focused test can drive the cut, the short-page arm, and
+	// the single-flight guard without a real database.
 	SegmentReader SegmentReader
 	// Config is the loaded application config. Used by the sync handler for
 	// redaction settings and push configuration. Nil disables sync endpoints.
@@ -112,6 +114,9 @@ type Server struct {
 	groupedRevision string
 	// memberScopes is the bounded server-local TTL cache of opaque member scopes.
 	memberScopes *memberScopeCache
+	// groupedGathers holds the candidate sets of recent grouped list reads, so
+	// the later pages of one read at one store revision do not gather again.
+	groupedGathers *groupedGatherCache
 
 	// segments computes and caches transcript segment directories for the
 	// transcript read path. It is nil when the server has no stored-session
@@ -170,6 +175,7 @@ func NewServer(cfg ServerConfig) *Server {
 		hub:             cfg.Hub,
 		groupedVariants: make(map[GroupedRouteVariant]GroupedVariantSource),
 		memberScopes:    newMemberScopeCache(memberScopeTTL, memberScopeMaxEntries),
+		groupedGathers:  newGroupedGatherCache(groupedGatherTTL, groupedGatherMaxEntries),
 		live:            newLiveConfig(cfg.Config),
 		shutdownDone:    make(chan struct{}),
 	}
@@ -177,12 +183,6 @@ func NewServer(cfg ServerConfig) *Server {
 		s.groupedRevision = provider.GroupedScopeRevision()
 	}
 	segmentReader := cfg.SegmentReader
-	if source, ok := cfg.Provider.(mockSegmentSource); ok && segmentReader == nil {
-		// A mocked sessions section serves its sessions' transcripts too:
-		// the analytics store does not hold the mock sessions the detail
-		// read names, so reading it would answer an empty transcript.
-		segmentReader = source.MockSegmentReader()
-	}
 	if segmentReader == nil && cfg.Store != nil {
 		segmentReader = cfg.Store
 	}
@@ -274,13 +274,13 @@ func (s *Server) Listen(ctx context.Context) error {
 
 	// Sync/push routes
 	sh := &syncHandler{
-		store:       s.cfg.Store,
-		config:      s.live,
-		scopeIssuer: s,
-		configHome:  s.cfg.ConfigHome,
-		configPath:  s.cfg.ConfigPath,
-		dataHome:    s.cfg.DataHome,
-		stateHome:   s.cfg.StateHome,
+		store:        s.cfg.Store,
+		config:       s.live,
+		groupedReads: s,
+		configHome:   s.cfg.ConfigHome,
+		configPath:   s.cfg.ConfigPath,
+		dataHome:     s.cfg.DataHome,
+		stateHome:    s.cfg.StateHome,
 	}
 	// The import reports its state to every saved setup session that is kept.
 	kickstartFeed := newKickstartImportFeed()
@@ -1009,7 +1009,8 @@ func diagnosticPath(r *http.Request) string {
 }
 
 // requestLogger wraps an http.Handler with slog-based request logging.
-// Logs method, path, status, and duration for every request.
+// Logs method, path, status, and duration for every request, and the error
+// code of a refusal that names one.
 func requestLogger(next http.Handler, mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -1018,25 +1019,37 @@ func requestLogger(next http.Handler, mux *http.ServeMux) http.Handler {
 		}
 		rw := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rw, r)
-		slog.Info("http",
+		attrs := []any{
 			"method", r.Method,
 			"path", diagnosticPath(r),
 			"status", rw.status,
-			"dur", time.Since(start).Round(time.Millisecond),
-		)
+		}
+		if rw.code != "" {
+			attrs = append(attrs, "code", rw.code)
+		}
+		attrs = append(attrs, "dur", time.Since(start).Round(time.Millisecond))
+		slog.Info("http", attrs...)
 	})
 }
 
-// statusRecorder captures the HTTP status code written by the handler.
+// statusRecorder captures the HTTP status code written by the handler, and
+// the error code of a refusal written through writeAPIError.
 // It implements http.Hijacker so WebSocket upgrades work through the wrapper.
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
+	code   string
 }
+
+var _ errorCodeRecorder = (*statusRecorder)(nil)
 
 func (r *statusRecorder) WriteHeader(code int) {
 	r.status = code
 	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *statusRecorder) recordErrorCode(code string) {
+	r.code = code
 }
 
 func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {

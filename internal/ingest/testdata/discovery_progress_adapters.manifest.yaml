@@ -11,3 +11,6 @@ requiredNames:
   - cursor-counts-across-roots
   - strike-total-is-known-before-the-first-advance
   - strike-advances-once-per-source
+  - antigravity-cli-total-is-known-before-the-first-advance
+  - antigravity-cli-advances-once-per-source
+  - antigravity-cli-counts-across-roots

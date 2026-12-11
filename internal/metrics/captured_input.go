@@ -52,7 +52,11 @@ func (e *Engine) computeCapturedSession(ctx context.Context, backing ingest.Metr
 	if err != nil {
 		return false, err
 	}
-	inputHash, err := metricInputHash(input.DatabaseHash, models, git)
+	externalNames, err := captureExternalSessionNames(ctx, input)
+	if err != nil {
+		return false, err
+	}
+	inputHash, err := metricInputHash(input.DatabaseHash, models, git, externalNames)
 	if err != nil {
 		return false, err
 	}
@@ -85,7 +89,16 @@ func (e *Engine) computeCapturedSession(ctx context.Context, backing ingest.Metr
 			mergeSessionMetrics(merged, result)
 		}
 	}
-	if err := e.applyNativeSessionName(merged, input.Entries, func() (schema.Harness, string, error) {
+	var combinedNames ingest.SessionNameCandidates
+	if input.SessionNames != nil {
+		combinedNames = *input.SessionNames
+	}
+	combinedNames = combinedNames.Merge(externalNames)
+	var namesPtr *ingest.SessionNameCandidates
+	if !combinedNames.IsEmpty() {
+		namesPtr = &combinedNames
+	}
+	if err := e.applySessionNames(ctx, merged, input.Harness, input.Entries, namesPtr, func() (schema.Harness, string, error) {
 		return input.Harness, input.ProjectPath, nil
 	}); err != nil {
 		return false, err

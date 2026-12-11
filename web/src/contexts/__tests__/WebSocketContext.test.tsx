@@ -13,7 +13,7 @@ import { render, screen, act } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseStrictYAML, requireExactFields, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
-import { WebSocketProvider, useChannel, useConnectionState } from '@/contexts/WebSocketContext';
+import { parseServerMessagePreservingReadDetail, WebSocketProvider, useChannel, useConnectionState } from '@/contexts/WebSocketContext';
 import { ChannelTopic, AnnotationAxis, MessageType, subscribe as mkSub } from '@/types/messages';
 import type { ChannelName, SubscriptionMessage } from '@/types/messages';
 import { formatByteSize, frameByteLength, MAX_EVIDENCE_DETAIL, MAX_FRAME_BYTES } from '@/lib/faults';
@@ -829,5 +829,155 @@ describe('WebSocketContext store keying', () => {
 
     await act(async () => ws.simulateMessage({ type: MessageType.Connected, version: '0.15.0' }));
     expect(screen.getByRole('status', { name: labels.ServerVersion })).toHaveTextContent('0.15.0');
+  });
+
+  it('preserves SessionDetailReadPayload additions and childSessionCount on session_detail frames end-to-end', async () => {
+    const sid = '99d59925-36bc-424c-a789-8be54d9702ba';
+    const detailTestIds = {
+      data: 'session-detail-data',
+      connectionFault: 'session-detail-connection-fault',
+      channelFault: 'session-detail-channel-fault',
+    } as const;
+    function SessionDetailFullConsumer({ sessionId }: { sessionId: string }) {
+      const { data, connectionFault, channelFault } = useChannel(mkSub.sessionDetail(sessionId));
+      return (
+        <>
+          <div data-testid={detailTestIds.data}>{JSON.stringify(data ?? null)}</div>
+          <div data-testid={detailTestIds.connectionFault}>{connectionFault?.message ?? ''}</div>
+          <div data-testid={detailTestIds.channelFault}>{channelFault?.message ?? ''}</div>
+        </>
+      );
+    }
+
+    render(
+      <WebSocketProvider>
+        <SessionDetailFullConsumer sessionId={sid} />
+      </WebSocketProvider>,
+    );
+
+    const ws = MockWebSocket.latest();
+    await act(async () => {
+      ws.simulateOpen();
+    });
+
+    const populatedFrame = {
+      type: MessageType.SessionDetail,
+      data: {
+        id: sid,
+        harness: 'claude-code',
+        startTime: '2026-12-01T10:00:00Z',
+        endTime: '2026-12-01T10:05:00Z',
+        durationMins: 5,
+        totalTokens: 120,
+        tokensIn: 50,
+        tokensOut: 70,
+        turnCount: 1,
+        toolCallCount: 0,
+        turns: [],
+        title: 'Custom Renamed Auth Fix',
+        revision: 'rev-7',
+        adapterVersion: 31,
+        owner: { kind: 'local', username: 'alice' },
+        medians: { retryShare: 0.1, specQualityScore: 0.75, withinSessionReverts: 0 },
+        teammate: { team: 'review-crew', name: 'parser-reviewer', evidence: 'native_dynamic_workflow' },
+        relationshipNavigation: [{ kind: 'started_by', status: 'resolved', localId: 'ses_parent' }],
+        childSessionCount: 2,
+      },
+    };
+
+    await act(async () => {
+      ws.simulateRawMessage(JSON.stringify(populatedFrame));
+    });
+
+    expect(JSON.parse(screen.getByTestId(detailTestIds.data).textContent!)).toMatchObject({
+      title: 'Custom Renamed Auth Fix',
+      revision: 'rev-7',
+      adapterVersion: 31,
+      owner: { kind: 'local', username: 'alice' },
+      medians: { retryShare: 0.1, specQualityScore: 0.75, withinSessionReverts: 0 },
+      teammate: { team: 'review-crew', name: 'parser-reviewer', evidence: 'native_dynamic_workflow' },
+      relationshipNavigation: [{ kind: 'started_by', status: 'resolved', localId: 'ses_parent' }],
+      childSessionCount: 2,
+    });
+    expect(screen.getByTestId(detailTestIds.connectionFault)).toBeEmptyDOMElement();
+    expect(screen.getByTestId(detailTestIds.channelFault)).toBeEmptyDOMElement();
+
+    const nullableFrame = {
+      type: MessageType.SessionDetail,
+      data: {
+        id: sid,
+        harness: 'claude-code',
+        startTime: '2026-12-01T10:00:00Z',
+        endTime: '2026-12-01T10:05:00Z',
+        durationMins: 5,
+        totalTokens: 120,
+        tokensIn: 50,
+        tokensOut: 70,
+        turnCount: 1,
+        toolCallCount: 0,
+        turns: [],
+        medians: null,
+        teammate: null,
+      },
+    };
+    const nullableParsed = parseServerMessagePreservingReadDetail(JSON.stringify(nullableFrame));
+    const nullableData = nullableParsed.data as Record<string, unknown>;
+    expect(Object.hasOwn(nullableData, 'title')).toBe(false);
+    expect(Object.hasOwn(nullableData, 'childSessionCount')).toBe(false);
+    expect(Object.hasOwn(nullableData, 'medians')).toBe(true);
+    expect(nullableData.medians).toBeNull();
+    expect(Object.hasOwn(nullableData, 'teammate')).toBe(true);
+    expect(nullableData.teammate).toBeNull();
+
+    const omittedMediansParsed = parseServerMessagePreservingReadDetail(
+      JSON.stringify({
+        type: MessageType.SessionDetail,
+        data: {
+          id: sid,
+          harness: 'claude-code',
+          startTime: '2026-12-01T10:00:00Z',
+          endTime: '2026-12-01T10:05:00Z',
+          durationMins: 5,
+          totalTokens: 120,
+          tokensIn: 50,
+          tokensOut: 70,
+          turnCount: 1,
+          toolCallCount: 0,
+          turns: [],
+        },
+      }),
+    );
+    expect(Object.hasOwn(omittedMediansParsed.data as Record<string, unknown>, 'medians')).toBe(false);
+
+    for (const badPatch of [
+      { childSessionCount: -1 },
+      { childSessionCount: 1.5 },
+      { childSessionCount: '2' },
+      { childSessionCount: null },
+      { title: 123 },
+    ]) {
+      const invalidRaw = JSON.stringify({
+        type: MessageType.SessionDetail,
+        data: { ...populatedFrame.data, ...badPatch },
+      });
+      expect(() => parseServerMessagePreservingReadDetail(invalidRaw)).toThrow();
+      await act(async () => {
+        ws.simulateRawMessage(invalidRaw);
+      });
+      expect(screen.getByTestId(detailTestIds.connectionFault).textContent).not.toBe('');
+      expect(JSON.parse(screen.getByTestId(detailTestIds.data).textContent!)).toMatchObject({
+        title: 'Custom Renamed Auth Fix',
+        childSessionCount: 2,
+      });
+    }
+
+    await act(async () => {
+      ws.simulateRawMessage(JSON.stringify(nullableFrame));
+    });
+    const liveNullable = JSON.parse(screen.getByTestId(detailTestIds.data).textContent!);
+    expect(Object.hasOwn(liveNullable, 'title')).toBe(false);
+    expect(Object.hasOwn(liveNullable, 'childSessionCount')).toBe(false);
+    expect(liveNullable.medians).toBeNull();
+    expect(liveNullable.teammate).toBeNull();
   });
 });

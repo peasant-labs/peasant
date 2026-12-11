@@ -26,7 +26,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
-	"gopkg.in/yaml.v3"
 )
 
 // syncDoorSecret is planted in an indexed entry, the field the outward redaction
@@ -41,9 +40,11 @@ func TestHandleSyncRedactionsRefusesUnpublishableCapture(t *testing.T) {
 	var cases []struct {
 		Name          string `yaml:"name"`
 		Action        string `yaml:"action"`
+		Status        int    `yaml:"status"`
+		Code          string `yaml:"code"`
 		ExpectedError string `yaml:"expectedError"`
 	}
-	if err := yaml.Unmarshal(syncPublicationValidationYAML, &cases); err != nil {
+	if err := testutil.DecodeFixtureYAML(syncPublicationValidationYAML, &cases); err != nil {
 		t.Fatal(err)
 	}
 	seen := make(map[string]bool)
@@ -90,8 +91,10 @@ func TestHandleSyncRedactionsRefusesUnpublishableCapture(t *testing.T) {
 			if err := json.Unmarshal(response.Body.Bytes(), &failure); err != nil {
 				t.Fatalf("scan did not return an error response: %v; body=%s", err, response.Body)
 			}
-			if tc.ExpectedError == "" || response.Code != http.StatusNotFound || !strings.Contains(failure["error"], tc.ExpectedError) {
-				t.Fatalf("scan status=%d error=%q, want 404 containing %q", response.Code, failure["error"], tc.ExpectedError)
+			refusedAsExpected := response.Code == tc.Status && failure["code"] == tc.Code
+			namesTheCause := tc.ExpectedError != "" && strings.Contains(failure["error"], tc.ExpectedError)
+			if !refusedAsExpected || !namesTheCause {
+				t.Fatalf("scan status=%d code=%q error=%q, want %d %q containing %q", response.Code, failure["code"], failure["error"], tc.Status, tc.Code, tc.ExpectedError)
 			}
 			if strings.Contains(response.Body.String(), syncDoorSecret) {
 				t.Fatal("refused scan included transcript content")

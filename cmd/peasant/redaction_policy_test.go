@@ -262,6 +262,8 @@ sources:
     enabled: false
   cursor:
     enabled: false
+  antigravity-cli:
+    enabled: false
 output:
   basePath: %s
 redaction:

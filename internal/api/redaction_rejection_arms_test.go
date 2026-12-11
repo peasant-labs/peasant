@@ -165,12 +165,14 @@ func TestRedactionRejectionArmOf_ClassifiesEveryLevelTheEngineDefines(t *testing
 func TestSyncValidationLoaders_RejectAnUnknownField(t *testing.T) {
 	t.Parallel()
 	unknown := syncValidationRejectUnknownFieldData
-	if _, err := decodeSyncPushValidationFixtures(unknown); err == nil {
-		t.Error("the push corpus loader accepted an unknown field; a mistyped key leaves the field it was meant to set at " +
-			"its zero value, and a blank expectedError matches nothing")
+	// Each error must name the unknown key: the corpus is also empty, so a
+	// loader that is not strict still errors, for that reason instead.
+	if _, err := decodeSyncPushValidationFixtures(unknown); err == nil || !strings.Contains(err.Error(), "somethingElse") {
+		t.Errorf("push corpus loader error = %v, want a refusal naming somethingElse; a mistyped key leaves the field it was "+
+			"meant to set at its zero value, and a blank expectedError matches nothing", err)
 	}
-	if _, err := decodeSyncRedactionsValidationFixtures(unknown); err == nil {
-		t.Error("the preview corpus loader accepted an unknown field")
+	if _, err := decodeSyncRedactionsValidationFixtures(unknown); err == nil || !strings.Contains(err.Error(), "somethingElse") {
+		t.Errorf("preview corpus loader error = %v, want a refusal naming somethingElse", err)
 	}
 }
 

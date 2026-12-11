@@ -1,30 +1,25 @@
 /**
- * REST client for the two reads the root page's session list is built from:
- * the flat sync list (GET /api/v1/sync/sessions) and the publication state of
- * named sessions (GET /api/v1/publications).
+ * REST client for the publication state of named sessions
+ * (GET /api/v1/publications).
  *
- * Both answers are decoded against the generated `@peasant-labs/schema`
- * contract. A body the contract refuses stops the list with an actionable
- * error instead of being rendered as a guessed row or count.
+ * The answer is decoded against the generated `@peasant-labs/schema` contract.
+ * A body the contract refuses stops the caller with an actionable error instead
+ * of being rendered as a guessed row or count.
  *
- * The flat sync list is the stored library. The publications read states each
- * named session's publish state and may also report that the ingestion
- * selection leaves it out (`outsideSelection`); that is push metadata, never a
- * reason to hide a stored row.
+ * The publications read states each named session's publish state and may also
+ * report that the ingestion selection leaves it out (`outsideSelection`); that
+ * is push metadata, never a reason to hide a stored row.
  */
 
 import {
   zLocalPublicationsResponse,
-  zLocalSyncSessionsPayload,
   type LocalPublication,
-  type LocalSyncSummary,
 } from '@peasant-labs/schema';
 import { getApiBaseUrl } from './base';
 import { parseDiscoveryError } from './errors';
 
-export type { LocalPublication, LocalSyncSummary };
+export type { LocalPublication };
 
-export const SYNC_SESSIONS_PATH = '/api/v1/sync/sessions';
 export const PUBLICATIONS_PATH = '/api/v1/publications';
 
 /**
@@ -62,16 +57,6 @@ async function getBody(path: string, route = path): Promise<unknown> {
     throw parseDiscoveryError(route, response.status, body);
   }
   return response.json();
-}
-
-/** Every pushable session on this computer, newest first, with its sync status. */
-export async function fetchSyncSessions(): Promise<LocalSyncSummary[]> {
-  const body = await getBody(SYNC_SESSIONS_PATH);
-  const parsed = zLocalSyncSessionsPayload.safeParse(body);
-  if (!parsed.success) {
-    throw decodeError(SYNC_SESSIONS_PATH, 'fetchSyncSessions', describeIssues(parsed.error.issues));
-  }
-  return parsed.data.sessions;
 }
 
 function publicationsPath(ids: readonly string[], audience: boolean): string {

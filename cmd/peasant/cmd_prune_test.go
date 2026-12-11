@@ -833,6 +833,9 @@ sources:
   opencode:
     enabled: false
     paths: []
+  antigravity-cli:
+    enabled: false
+    paths: []
 output:
   basePath: "~/.local/share/peasant"
   stalenessThresholdSec: 60

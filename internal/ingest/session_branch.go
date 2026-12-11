@@ -51,12 +51,13 @@ func (s BranchSource) AsksCheckout() bool { return s != BranchSourceRecordingOnl
 // in a sidecar. Neither extractor ever asks the checkout, so a session of theirs
 // that recorded no branch has none, in the store and everywhere else.
 var harnessBranchSources = map[Harness]BranchSource{
-	HarnessClaudeCode: BranchSourceRecordingOrCheckout,
-	HarnessCursor:     BranchSourceRecordingOrCheckout,
-	HarnessOpenCode:   BranchSourceRecordingOrCheckout,
-	HarnessPi:         BranchSourceRecordingOrCheckout,
-	HarnessCodex:      BranchSourceRecordingOnly,
-	HarnessStrike:     BranchSourceRecordingOnly,
+	HarnessClaudeCode:     BranchSourceRecordingOrCheckout,
+	HarnessCursor:         BranchSourceRecordingOrCheckout,
+	HarnessOpenCode:       BranchSourceRecordingOrCheckout,
+	HarnessPi:             BranchSourceRecordingOrCheckout,
+	HarnessAntigravityCLI: BranchSourceRecordingOrCheckout,
+	HarnessCodex:          BranchSourceRecordingOnly,
+	HarnessStrike:         BranchSourceRecordingOnly,
 }
 
 // HarnessBranchSources returns a copy of the declarations, one per registered

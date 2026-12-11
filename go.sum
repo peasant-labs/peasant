@@ -122,10 +122,10 @@ github.com/muesli/cancelreader v0.2.2 h1:3I4Kt4BQjOR54NavqnDogx/MIoWBFa0StPA8ELU
 github.com/muesli/cancelreader v0.2.2/go.mod h1:3XuTXfFS2VjM+HTLZY9Ak0l6eUKfijIfMUZ4EgX0QYo=
 github.com/ncruces/go-strftime v0.1.9 h1:bY0MQC28UADQmHmaF5dgpLmImcShSi2kHU9XLdhx/f4=
 github.com/ncruces/go-strftime v0.1.9/go.mod h1:Fwc5htZGVVkseilnfgOVb9mKy6w1naJmn9CehxcKcls=
-github.com/peasant-labs/redact v0.1.6 h1:Kk03w/5aGmagtuKrV2NLeRVeclA90UBghSXKjTbU4ls=
-github.com/peasant-labs/redact v0.1.6/go.mod h1:X3C7ssZnus4U/t4+HnbbQ4IE9e7txyPIlZYSftvp3Cs=
-github.com/peasant-labs/schema v0.68.0 h1:kNeVWP5XWtNc9SU7wUba5U7iMm6Q3uv8xKbNuIuOTqs=
-github.com/peasant-labs/schema v0.68.0/go.mod h1:Y9aoLyYsAibp7KDbYdMX7eQRck9WzTRumhOQ5b28cPk=
+github.com/peasant-labs/redact v0.2.1 h1:yD2JzUPWYxX+HjTXrRXJ+JyIL0wze2YV4aXMTlPiO84=
+github.com/peasant-labs/redact v0.2.1/go.mod h1:IWeNwgzVVMD5ZjhMtqToC/qDICQYjEATzxcTop0hJWc=
+github.com/peasant-labs/schema v0.70.0 h1:HFW4EX0Tu3js9wzbkksC8YeXDgBcpsrlakOc5xuQenY=
+github.com/peasant-labs/schema v0.70.0/go.mod h1:Y9aoLyYsAibp7KDbYdMX7eQRck9WzTRumhOQ5b28cPk=
 github.com/philhofer/fwd v1.2.0 h1:e6DnBTl7vGY+Gz322/ASL4Gyp1FspeMvx1RNDoToZuM=
 github.com/philhofer/fwd v1.2.0/go.mod h1:RqIHx9QI14HlwKwm98g9Re5prTQ6LdeRQn+gXJFxsJM=
 github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=

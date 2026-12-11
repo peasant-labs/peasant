@@ -92,6 +92,8 @@ export const SETTING_GROUP_OF: Readonly<Record<string, SettingsGroupId>> = {
   'sources.strike.paths': 'sources',
   'sources.pi.enabled': 'sources',
   'sources.pi.paths': 'sources',
+  'sources.antigravity-cli.enabled': 'sources',
+  'sources.antigravity-cli.paths': 'sources',
 
   'push.fields.gitRemote': 'fields-sent',
   'push.fields.projectName': 'fields-sent',

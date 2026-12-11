@@ -98,6 +98,11 @@ func assertPublicationDocumentPolicy(t *testing.T, f publicationDocumentLimitsFi
 	if !strings.Contains(f.Policy.InputRefusal, "too large to publish") || !strings.Contains(f.Policy.InputRefusal, strconv.Itoa(f.Policy.InputCapBytes)) {
 		t.Fatalf("input refusal literal %q does not name the too-large refusal and cap %d", f.Policy.InputRefusal, f.Policy.InputCapBytes)
 	}
+	// One byte over the real cap: the refusal push raises there, without
+	// materializing the document.
+	if got := TooLargeToPublish("transcript content", f.Policy.InputCapBytes+1, f.Policy.InputCapBytes).Error(); got != f.Policy.InputRefusal {
+		t.Fatalf("one byte over the input cap is refused as %q, want the literal %q", got, f.Policy.InputRefusal)
+	}
 	if NotReadyReason(f.Policy.InputReason) != NotReadyTooLargeToPublish {
 		t.Fatalf("input refusal reason literal %q, want %q", f.Policy.InputReason, NotReadyTooLargeToPublish)
 	}
@@ -235,7 +240,7 @@ func TestPushContent_EntriesRedactionInputLimit(t *testing.T) {
 				t.Fatalf("entry list is %d bytes, want %d", len(raw), c.InputBytes)
 			}
 			redactor := &identityPublicationRedactor{}
-			redacted, err := redactEntriesWithInputCap(redactor, entries, fixture.Mechanics.InputLimitBytes)
+			redacted, err := RedactEntriesWithInputCap(redactor, entries, fixture.Mechanics.InputLimitBytes)
 			if redactor.called != c.RedactorCalled {
 				t.Fatalf("redactor called = %v, want %v", redactor.called, c.RedactorCalled)
 			}

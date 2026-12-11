@@ -108,6 +108,7 @@ cases:
       - codex
       - opencode
       - pi
+      - antigravity-cli
     files:
       - path: /src/cursor/ws/agent-transcripts/11111111-1111-4111-8111-111111111111/11111111-1111-4111-8111-111111111111.jsonl
       - path: /src/strike/11111111-1111-4111-8111-111111111111.jsonl
@@ -205,6 +206,7 @@ cases:
       - codex
       - cursor
       - pi
+      - antigravity-cli
     files:
       - path: /src/strike/11111111-1111-4111-8111-111111111111.jsonl
     lookup:
@@ -426,6 +428,7 @@ cases:
       - cursor
       - strike
       - pi
+      - antigravity-cli
     files:
       - path: /src/codex/2026/11/09/rollout-2026-11-09T10-00-00-11111111-1111-4111-8111-111111111111.jsonl
         modTime: "2026-11-09T10:00:00Z"
@@ -471,6 +474,7 @@ cases:
       - cursor
       - strike
       - pi
+      - antigravity-cli
     files:
       - path: /src/codex/2026/11/09/rollout-2026-11-09T10-00-00-11111111-1111-4111-8111-111111111111.jsonl
       - path: /src/codex/2026/11/08/rollout-2026-11-08T09-00-00-66666666-6666-4666-8666-666666666666.jsonl
@@ -520,6 +524,7 @@ cases:
       - cursor
       - strike
       - pi
+      - antigravity-cli
     files:
       - path: /src/codex/2026/11/09/rollout-2026-11-09T10-00-00-11111111-1111-4111-8111-111111111111.jsonl
       - path: /src/codex/2026/11/08/rollout-2026-11-08T09-00-00-66666666-6666-4666-8666-666666666666.jsonl
@@ -738,6 +743,7 @@ cases:
       - cursor
       - strike
       - pi
+      - antigravity-cli
     files:
       - path: /src/codex/2026/11/09/rollout-2026-11-09T11-00-00-11111111-1111-4111-8111-111111111111.jsonl
     stored:
@@ -778,6 +784,7 @@ cases:
       - cursor
       - strike
       - pi
+      - antigravity-cli
     files:
       - path: /src/codex/2026/11/09/rollout-2026-11-09T10-00-00-11111111-1111-4111-8111-111111111111.jsonl
     stored:
@@ -820,6 +827,7 @@ cases:
       - cursor
       - strike
       - pi
+      - antigravity-cli
     files:
       - path: /src/codex/2026/11/09/rollout-2026-11-09T10-00-00-11111111-1111-4111-8111-111111111111.jsonl
       - path: /src/codex/2026/11/09/rollout-2026-11-09T11-00-00-33333333-3333-4333-8333-333333333333.jsonl

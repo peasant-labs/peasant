@@ -1,4 +1,4 @@
-/* In-app feedback Attach & Compose dialogs — square, token-only, both themes. */
+/* In-app feedback Compose dialog — square, token-only, both themes. */
 
 .fbw-dlg-prose {
   font-family: var(--font-body);
@@ -6,22 +6,6 @@
   line-height: var(--lh-body);
   color: var(--ink-2);
   max-inline-size: var(--measure-prose);
-}
-
-.fbw-attach-options {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
-}
-
-.fbw-attach-options .check {
-  min-height: var(--control-h);
-}
-
-@media (pointer: coarse) {
-  .fbw-attach-options .check {
-    min-height: var(--target-comfortable);
-  }
 }
 
 .fbw-field-group {
@@ -205,40 +189,6 @@
   height: var(--ic-md);
   flex: none;
   margin-top: var(--sp-1);
-}
-
-.fbw-url-details {
-  font-family: var(--font-mono);
-  font-size: var(--fs-label);
-  color: var(--ink-3);
-}
-
-.fbw-url-details summary {
-  cursor: pointer;
-  text-transform: lowercase;
-  width: fit-content;
-}
-
-.fbw-url-details code {
-  display: block;
-  margin-top: var(--sp-2);
-  padding: var(--sp-2);
-  border: var(--bd);
-  border-radius: 0;
-  background: var(--canvas);
-  color: var(--ink-2);
-  font-size: var(--fs-body);
-  line-height: var(--lh-mono);
-  overflow-wrap: anywhere;
-}
-
-.fbw-footer-split {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  width: 100%;
 }
 
 .fbw-footer-actions {

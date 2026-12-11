@@ -96,35 +96,89 @@ export function isInsideMaskedElement(el: Element, mode: MaskMode = MaskMode.Mas
   return el.closest(selectors.join(', ')) !== null;
 }
 
+const BLURRED_TEXT_COLOR = 'var(--ink-3)';
+const MASK_BLOCK_BACKGROUND = 'var(--surface-2)';
+
+function buildCategoryMaskRules(category: MaskCategory): string {
+  const selectors = FEEDBACK_MASK_TARGETS[category.wire];
+  const wire = category.wire;
+  switch (wire) {
+    case MaskCategory.TranscriptContent.wire: {
+      // Mask only text and non-UI content media so card chrome, borders,
+      // layout, and UI icons (<svg>) remain legible when reporting UI bugs.
+      const textTargets = selectors
+        .flatMap((selector) => [selector, `${selector} *:not(svg):not(svg *)`])
+        .join(',\n');
+      const iconTargets = selectors.map((selector) => `${selector} svg`).join(',\n');
+      const svgTextTargets = selectors
+        .flatMap((selector) => [`${selector} svg text`, `${selector} svg tspan`])
+        .join(',\n');
+      const mediaTargets = selectors
+        .flatMap((selector) => [
+          `${selector}:is(img, canvas, video)`,
+          `${selector} img`,
+          `${selector} canvas`,
+          `${selector} video`,
+        ])
+        .join(',\n');
+      return [
+        `${textTargets} {`,
+        '  color: transparent !important;',
+        '  -webkit-text-fill-color: transparent !important;',
+        `  text-shadow: 0 0 7px ${BLURRED_TEXT_COLOR} !important;`,
+        '  caret-color: transparent !important;',
+        '}',
+        `${iconTargets} {`,
+        '  color: var(--ink-2) !important;',
+        '}',
+        `${svgTextTargets} {`,
+        '  fill: transparent !important;',
+        '}',
+        `${mediaTargets} {`,
+        '  visibility: hidden !important;',
+        '}',
+      ].join('\n');
+    }
+    case MaskCategory.SensitiveInputs.wire: {
+      const blockTargets = selectors.flatMap((selector) => [selector, `${selector} *`]).join(',\n');
+      const mediaTargets = selectors
+        .flatMap((selector) => [
+          `${selector}:is(img, svg, canvas, video)`,
+          `${selector} img`,
+          `${selector} svg`,
+          `${selector} canvas`,
+          `${selector} video`,
+        ])
+        .join(',\n');
+      return [
+        `${blockTargets} {`,
+        '  color: transparent !important;',
+        '  -webkit-text-fill-color: transparent !important;',
+        '  text-shadow: none !important;',
+        `  background: ${MASK_BLOCK_BACKGROUND} !important;`,
+        '}',
+        `${mediaTargets} {`,
+        '  visibility: hidden !important;',
+        '}',
+      ].join('\n');
+    }
+    default: {
+      const exhaustive: never = wire;
+      throw new TypeError(`Unknown mask category: ${String(exhaustive)}`);
+    }
+  }
+}
+
 /**
- * Generates temporary stylesheet rules that paint masked regions as flat neutral
- * blocks with transparent text (overriding inline syntax-highlighting colors) and
- * hide descendant media elements.
+ * Generates temporary stylesheet rules that obscure transcript prose in place
+ * (preserving layout chrome and SVG icons) while blocking sensitive inputs solidly
+ * and hiding content media.
  */
 export function buildMaskStyleCss(mode: MaskMode): string {
-  const selectors = selectorsForMaskMode(mode);
-  if (selectors.length === 0) return '';
-
-  const blockTargets = selectors.flatMap((selector) => [selector, `${selector} *`]).join(',\n');
-  const mediaTargets = selectors
-    .flatMap((selector) => [
-      `${selector}:is(img, svg, canvas, video)`,
-      `${selector} img`,
-      `${selector} svg`,
-      `${selector} canvas`,
-      `${selector} video`,
-    ])
-    .join(',\n');
-
-  return [
-    `${blockTargets} {`,
-    '  color: transparent !important;',
-    '  -webkit-text-fill-color: transparent !important;',
-    '  text-shadow: none !important;',
-    '  background: var(--surface-2) !important;',
-    '}',
-    `${mediaTargets} {`,
-    '  visibility: hidden !important;',
-    '}',
-  ].join('\n');
+  const activeCategories =
+    mode.wire === MaskMode.Masked.wire
+      ? ALL_MASK_CATEGORIES
+      : ALL_MASK_CATEGORIES.filter(staysMaskedWhenUnmasked);
+  if (activeCategories.length === 0) return '';
+  return activeCategories.map(buildCategoryMaskRules).join('\n');
 }

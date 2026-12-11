@@ -84,7 +84,7 @@ func TestGroupedRowsCarryStoredTitles(t *testing.T) {
 				})
 			}
 
-			issuer := groupedScopeIssuerFunc(func(string, GroupedRouteVariant, GroupedFilters) (string, error) {
+			issuer := groupedScopeIssuerFunc(func(string, GroupedFilters) (string, error) {
 				return "scope-stub", nil
 			})
 			payload, err := buildGroupedListPayload(filters, candidates, 1, schema.PageSize25, "7", issuer)

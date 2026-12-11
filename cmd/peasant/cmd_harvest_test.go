@@ -35,6 +35,8 @@ sources:
     enabled: false
   pi:
     enabled: false
+  antigravity-cli:
+    enabled: false
 output:
   basePath: ""
 `
@@ -1842,10 +1844,12 @@ func TestIsolateSourceHarness(t *testing.T) {
 		wantCC  bool
 		wantOC  bool
 		wantCdx bool
+		wantAG  bool
 	}{
-		{defaults.HarnessClaudeCode, true, false, false},
-		{defaults.HarnessOpenCode, false, true, false},
-		{defaults.HarnessCodex, false, false, true},
+		{defaults.HarnessClaudeCode, true, false, false, false},
+		{defaults.HarnessOpenCode, false, true, false, false},
+		{defaults.HarnessCodex, false, false, true, false},
+		{defaults.HarnessAntigravityCLI, false, false, false, true},
 	}
 	for _, tc := range cases {
 		// Start with ALL providers enabled (the leak scenario the fix prevents).
@@ -1853,17 +1857,35 @@ func TestIsolateSourceHarness(t *testing.T) {
 		cfg.Sources.ClaudeCode.Enabled = true
 		cfg.Sources.OpenCode.Enabled = true
 		cfg.Sources.Codex.Enabled = true
+		cfg.Sources.AntigravityCLI.Enabled = true
 
 		isolateSourceHarness(cfg, tc.named)
 
 		if cfg.Sources.ClaudeCode.Enabled != tc.wantCC ||
 			cfg.Sources.OpenCode.Enabled != tc.wantOC ||
-			cfg.Sources.Codex.Enabled != tc.wantCdx {
-			t.Errorf("isolateSourceHarness(%s): enabled = {cc:%v oc:%v codex:%v}, want {cc:%v oc:%v codex:%v} — only the named provider must stay active",
+			cfg.Sources.Codex.Enabled != tc.wantCdx ||
+			cfg.Sources.AntigravityCLI.Enabled != tc.wantAG {
+			t.Errorf("isolateSourceHarness(%s): enabled = {cc:%v oc:%v codex:%v ag:%v}, want {cc:%v oc:%v codex:%v ag:%v} — only the named provider must stay active",
 				tc.named,
-				cfg.Sources.ClaudeCode.Enabled, cfg.Sources.OpenCode.Enabled, cfg.Sources.Codex.Enabled,
-				tc.wantCC, tc.wantOC, tc.wantCdx)
+				cfg.Sources.ClaudeCode.Enabled, cfg.Sources.OpenCode.Enabled, cfg.Sources.Codex.Enabled, cfg.Sources.AntigravityCLI.Enabled,
+				tc.wantCC, tc.wantOC, tc.wantCdx, tc.wantAG)
 		}
+	}
+}
+
+func TestApplySourceOverride_AntigravityCLI(t *testing.T) {
+	t.Parallel()
+	cfg := config.BaseConfig()
+	cfg.Sources.AntigravityCLI.Enabled = false
+	override := ingest.ResolvedPath(filepath.Join(t.TempDir(), "antigravity-cli"))
+
+	applySourceOverride(cfg, defaults.HarnessAntigravityCLI, override)
+
+	if !cfg.Sources.AntigravityCLI.Enabled {
+		t.Error("Sources.AntigravityCLI.Enabled = false, want true")
+	}
+	if len(cfg.Sources.AntigravityCLI.Paths) != 1 || cfg.Sources.AntigravityCLI.Paths[0] != string(override) {
+		t.Errorf("Sources.AntigravityCLI.Paths = %v, want [%s]", cfg.Sources.AntigravityCLI.Paths, override)
 	}
 }
 

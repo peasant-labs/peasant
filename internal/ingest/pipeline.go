@@ -4063,6 +4063,17 @@ func (p *Pipeline) captureSession(ctx context.Context, session DiscoveredSession
 		data = data[:piConsumedBytes]
 	}
 	captured := newMaterializedTranscript(meta, data, session.EventSeq)
+	if appender, ok := adapter.(TranscriptSourceFingerprintAppender); ok {
+		fpSession := session
+		if fpSession.ParentUUID == nil && meta != nil {
+			fpSession.ParentUUID = meta.ParentUUID
+		}
+		fp, fpErr := appender.AppendSourceFingerprint(ctx, fpSession, captured.SourceFingerprint)
+		if fpErr != nil {
+			return nil, fpErr
+		}
+		captured.SourceFingerprint = fp
+	}
 	captured.capturedSource = capturedSource
 	return &captured, nil
 }
@@ -4508,6 +4519,13 @@ func (p *Pipeline) processNativeSessionWithMeta(ctx context.Context, entry DiffE
 	if err := p.fs.WriteFile(filepath.Join(tmpDir, metaFilename), metaJSON, defaults.PrivateFilePerm); err != nil {
 		return fail(errors.Join(fmt.Errorf("write metadata for %s: %w", session.SessionID, err), p.fs.RemoveAll(tmpDir)))
 	}
+	if installedHere {
+		debugChanged, debugErr := p.debugArtifactsChanged(sessionDir, tmpDir)
+		if debugErr != nil {
+			return fail(errors.Join(fmt.Errorf("compare debug artifacts for %s: %w", session.SessionID, debugErr), p.fs.RemoveAll(tmpDir)))
+		}
+		kept.debugChanged = debugChanged
+	}
 	if err := p.replaceSessionDir(ctx, tmpDir, sessionDir, string(session.SessionID), metaFilename, kept, writeLane); err != nil {
 		return fail(errors.Join(err, p.fs.RemoveAll(tmpDir)))
 	}
@@ -4551,9 +4569,10 @@ func (p *Pipeline) processNativeSessionWithMeta(ctx context.Context, entry DiffE
 	// next successful mirror may claim it instead of treating the saved pair as
 	// an old installation.
 	savedPairExisted := metadataPath != "" && !p.pendingClaimMarkerPresent(metadataPath)
+	proofKept := kept.transcript && !kept.debugChanged
 	return workerResult{
-		transcriptKept:           kept.transcript,
-		managedGenerationRefresh: kept.transcript && p.managedGenerationRefreshLane(session, result.Decision),
+		transcriptKept:           proofKept,
+		managedGenerationRefresh: proofKept && p.managedGenerationRefreshLane(session, result.Decision),
 		commitCaptureComplete:    commitCaptureComplete,
 		savedPairExisted:         savedPairExisted,
 		result:                   result,
@@ -6722,4 +6741,44 @@ func (p *Pipeline) stageAnnotateBuffered(ctx context.Context, sessionIDs []Sessi
 	close(results)
 	resultWG.Wait()
 	return nil
+}
+
+func (p *Pipeline) debugArtifactsChanged(sessionDir, tmpDir string) (bool, error) {
+	debugDir := defaults.DirDebug.String()
+	installedDir := filepath.Join(sessionDir, debugDir)
+	stagedDir := filepath.Join(tmpDir, debugDir)
+
+	installedEntries, err := p.fs.ReadDir(installedDir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	stagedEntries, err := p.fs.ReadDir(stagedDir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	installedFiles := make(map[string]struct{}, len(installedEntries))
+	for _, entry := range installedEntries {
+		if entry.IsDir() {
+			return true, nil
+		}
+		installedFiles[entry.Name()] = struct{}{}
+	}
+	stagedCount := 0
+	for _, entry := range stagedEntries {
+		if entry.IsDir() {
+			return true, nil
+		}
+		stagedCount++
+		if _, ok := installedFiles[entry.Name()]; !ok {
+			return true, nil
+		}
+		stagedBytes, err := p.fs.ReadFile(filepath.Join(stagedDir, entry.Name()))
+		if err != nil {
+			return false, err
+		}
+		if !p.installedFileEquals(filepath.Join(installedDir, entry.Name()), stagedBytes) {
+			return true, nil
+		}
+	}
+	return len(installedFiles) != stagedCount, nil
 }

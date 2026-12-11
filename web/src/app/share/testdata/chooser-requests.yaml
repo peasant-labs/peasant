@@ -1,0 +1,32 @@
+# The requests the share chooser sends while it drains a grouped sync list two
+# pages long and then expands one helper group, in the order it sends them.
+#
+# Two tests read this manifest, so the request the chooser sends is the request
+# the server is tested with:
+# - the mounted chooser tests assert the chooser sends exactly these paths:
+#   ShareWizardClient.test.tsx for the list reads, in this order, and
+#   ShareWizardClient.helper-groups.test.tsx for the member expansion;
+# - internal/api/share_chooser_requests_test.go sends exactly these paths to the
+#   real sync route and the real member route, which must answer each one with a
+#   valid page.
+#
+# A `list` case is a grouped sync read. A `members` case is the first member
+# page of one helper group; `{groupId}` and `{scope}` stand for the group id and
+# member scope the list handed back, path- and query-escaped.
+#
+# Changing the chooser's request changes this file on purpose, and the server
+# test then proves the server accepts the new request.
+requiredNames:
+  - first-page
+  - second-page
+  - member-expansion
+cases:
+  - name: first-page
+    kind: list
+    path: /api/v1/sync/sessions?view=grouped&page=1&perPage=100
+  - name: second-page
+    kind: list
+    path: /api/v1/sync/sessions?view=grouped&page=2&perPage=100
+  - name: member-expansion
+    kind: members
+    path: /api/v1/session-groups/{groupId}/members?scope={scope}&page=1&perPage=25
