@@ -9,11 +9,11 @@ importers:
   .:
     dependencies:
       '@peasant-labs/fairtrade':
-        specifier: 0.7.6
-        version: 0.7.6(@types/react@19.2.17)(@xyflow/react@12.11.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(immer@11.1.8)(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-is@18.3.1)(react@19.2.7)(redux@5.0.1)(supports-color@7.2.0)
+        specifier: 0.7.8
+        version: 0.7.8(@types/react@19.2.17)(@xyflow/react@12.11.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(immer@11.1.8)(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-is@18.3.1)(react@19.2.7)(redux@5.0.1)(supports-color@7.2.0)
       '@peasant-labs/schema':
-        specifier: 0.70.0
-        version: 0.70.0
+        specifier: 0.71.1
+        version: 0.71.1
       '@xyflow/react':
         specifier: ^12.10.1
         version: 12.11.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(immer@11.1.8)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
@@ -740,8 +740,8 @@ packages:
     resolution: {integrity: sha512-oGB+UxlgWcgQkgwo8GcEGwemoTFt3FIO9ababBmaGwXIoBKZ+GTy0pP185beGg7Llih/NSHSV2XAs1lnznocSg==}
     engines: {node: '>= 8'}
 
-  '@peasant-labs/fairtrade@0.7.6':
-    resolution: {integrity: sha512-HU+i3RkzpYftf92c7wWgxVPJpBrS+OhoYKv7ck70JUmr54rCJCt8KfZU5DLKkK01QJKJtfS25PPFPfo6YUbv4A==}
+  '@peasant-labs/fairtrade@0.7.8':
+    resolution: {integrity: sha512-u8JVl1bb/H0YyAzNPryt1JMHP9qUGGS5ro49aDZuSz+lRJ8EnQA9V6We1GSJtRjfyS2HsSnXWZPgnTnwEWGhjQ==}
     engines: {node: '>=26'}
     peerDependencies:
       '@xyflow/react': ^12.0.0
@@ -751,12 +751,8 @@ packages:
       '@xyflow/react':
         optional: true
 
-  '@peasant-labs/schema@0.68.0':
-    resolution: {integrity: sha512-ghR6zFiEJBChQNNfLiVSMHECwdGk2oCBvsmepttWCBPgYILc29hXPUq7jJmjdzZIEymCwi2IgrAr/T6TIUysww==}
-    engines: {node: '>=26'}
-
-  '@peasant-labs/schema@0.70.0':
-    resolution: {integrity: sha512-/bX1LWbmiSnMGzmoKEMbg72DCNQ3L45BaP5zlOuN4GoFcrqZ3cSaoUQAFrODpTU6wb75nkC6PZVLdI2lcdCPXg==}
+  '@peasant-labs/schema@0.71.1':
+    resolution: {integrity: sha512-UfuzmHr+UTLYaSWqVt3P5m/b/Y4DdGuAt3cC08TJUCXDTmoUhLGgLLJwy4uEFyMvLMN+qISS+gZvvxocQ3tvMA==}
     engines: {node: '>=26'}
 
   '@playwright/test@1.63.0':
@@ -3619,9 +3615,9 @@ snapshots:
       '@nodelib/fs.scandir': 2.1.5
       fastq: 1.20.3
 
-  '@peasant-labs/fairtrade@0.7.6(@types/react@19.2.17)(@xyflow/react@12.11.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(immer@11.1.8)(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-is@18.3.1)(react@19.2.7)(redux@5.0.1)(supports-color@7.2.0)':
+  '@peasant-labs/fairtrade@0.7.8(@types/react@19.2.17)(@xyflow/react@12.11.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(immer@11.1.8)(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-is@18.3.1)(react@19.2.7)(redux@5.0.1)(supports-color@7.2.0)':
     dependencies:
-      '@peasant-labs/schema': 0.68.0
+      '@peasant-labs/schema': 0.71.1
       '@shikijs/core': 4.6.0
       '@shikijs/engine-javascript': 4.6.0
       '@shikijs/langs': 4.6.0
@@ -3642,12 +3638,7 @@ snapshots:
       - redux
       - supports-color
 
-  '@peasant-labs/schema@0.68.0':
-    dependencies:
-      yaml: 2.9.0
-      zod: 4.4.3
-
-  '@peasant-labs/schema@0.70.0':
+  '@peasant-labs/schema@0.71.1':
     dependencies:
       yaml: 2.9.0
       zod: 4.4.3
