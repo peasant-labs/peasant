@@ -25,11 +25,12 @@ const offsetPageRefusalsFixture = "testdata/offset_page_refusals.yaml"
 var offsetPageRefusalsYAML []byte
 
 type offsetPageRefusalCase struct {
-	Name    string `yaml:"name"`
-	Path    string `yaml:"path"`
-	Status  int    `yaml:"status"`
-	Code    string `yaml:"code"`
-	Gathers int64  `yaml:"gathers"`
+	Name     string `yaml:"name"`
+	Path     string `yaml:"path"`
+	Status   int    `yaml:"status"`
+	Code     string `yaml:"code"`
+	Fragment string `yaml:"fragment"`
+	Gathers  int64  `yaml:"gathers"`
 }
 
 // TestOffsetPagingRefusedBeforeTheGather sends each fixture request to the
@@ -69,8 +70,8 @@ func TestOffsetPagingRefusedBeforeTheGather(t *testing.T) {
 
 	for _, tc := range fixture.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
-			if (tc.Status == http.StatusOK) != (tc.Code == "") {
-				t.Fatalf("case %s must name an error code exactly when it is refused", tc.Name)
+			if (tc.Status == http.StatusOK) != (tc.Code == "") || (tc.Code == "") != (tc.Fragment == "") {
+				t.Fatalf("case %s must name an error code and a message fragment exactly when it is refused", tc.Name)
 			}
 			gathers.Store(0)
 			body, status := helperGroupGET(t, base+members.Replace(tc.Path))
@@ -79,6 +80,9 @@ func TestOffsetPagingRefusedBeforeTheGather(t *testing.T) {
 			}
 			if code := helperGroupErrorCode(body); code != tc.Code {
 				t.Fatalf("GET %s code = %q, want %q (body %s)", tc.Path, code, tc.Code, body)
+			}
+			if !strings.Contains(string(body), tc.Fragment) {
+				t.Fatalf("GET %s message does not name the cause %q (body %s)", tc.Path, tc.Fragment, body)
 			}
 			if got := gathers.Load(); got != tc.Gathers {
 				t.Fatalf("GET %s gathered %d times, want %d", tc.Path, got, tc.Gathers)

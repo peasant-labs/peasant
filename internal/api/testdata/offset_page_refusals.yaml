@@ -5,13 +5,18 @@
 # refused with 400, never defaulted or clamped.
 #
 # Each case sends `path` to the mounted route over a seeded store whose grouped
-# sources count their gathers. In a members path, {groupId} and {scope} are the
-# first helper group of a fresh grouped sessions read. A refused page or page
+# sources count their gathers. In a members path, {groupId} and {scope} are
+# the first helper group of a fresh grouped sessions read. A refusal's message
+# must contain `fragment`, the cause the contract's reader (or the
+# exact-request guard) names, since the one code does not say which rule
+# refused the request. A refused page or page
 # size answers `status` with `code` and must not have gathered: the refusal
 # says no provider call was made, and a refused request should cost no
 # candidate read. The accepted grouped and members cases gather exactly once,
 # so the count is known to observe the gather. The child sessions read never
-# gathers, so its accepted case shows the route answers once the query is good.
+# gathers, so its refusals name a session the store does not hold: a read
+# before the page check would answer 404, not 400. Its accepted case reads a
+# seeded session.
 #
 # A repeated value on the search and members reads is refused one step earlier,
 # by the route's exact-request guard, with request_query_duplicate; it is still
@@ -31,12 +36,15 @@ requiredNames:
   - search-per-page-outside-set
   - search-per-page-empty
   - search-per-page-repeated
+  - search-page-malformed
+  - search-per-page-malformed
   - members-page-zero
   - members-page-empty
   - members-page-repeated
   - members-per-page-malformed
   - members-per-page-outside-set
   - members-per-page-empty
+  - members-per-page-repeated
   - children-page-zero
   - children-page-malformed
   - children-page-empty
@@ -44,6 +52,7 @@ requiredNames:
   - children-per-page-outside-set
   - children-per-page-empty
   - children-per-page-repeated
+  - children-per-page-malformed
   - sessions-accepted-page-gathers-once
   - search-accepted-page-gathers-once
   - members-accepted-page-gathers-once
@@ -53,136 +62,187 @@ cases:
     path: /api/v1/sessions?view=grouped&page=0
     status: 400
     code: page_query_invalid
+    fragment: page is below one
     gathers: 0
   - name: sessions-page-malformed
     path: /api/v1/sessions?view=grouped&page=two
     status: 400
     code: page_query_invalid
+    fragment: page is malformed
     gathers: 0
   - name: sessions-page-empty
     path: /api/v1/sessions?view=grouped&page=
     status: 400
     code: page_query_invalid
+    fragment: page is malformed
     gathers: 0
   - name: sessions-page-repeated
     path: /api/v1/sessions?view=grouped&page=1&page=2
     status: 400
     code: page_query_invalid
+    fragment: page is repeated
     gathers: 0
   - name: sessions-per-page-outside-set
     path: /api/v1/sessions?view=grouped&perPage=26
     status: 400
     code: page_query_invalid
+    fragment: perPage is outside the closed set
     gathers: 0
   - name: sessions-per-page-malformed
     path: /api/v1/sessions?view=grouped&perPage=many
     status: 400
     code: page_query_invalid
+    fragment: perPage is malformed
     gathers: 0
   - name: sessions-per-page-empty
     path: /api/v1/sessions?view=grouped&perPage=
     status: 400
     code: page_query_invalid
+    fragment: perPage is malformed
     gathers: 0
   - name: sessions-per-page-repeated
     path: /api/v1/sessions?view=grouped&perPage=25&perPage=50
     status: 400
     code: page_query_invalid
+    fragment: perPage is repeated
     gathers: 0
   - name: search-page-zero
     path: /api/v1/search?q=needle&view=grouped&page=0
     status: 400
     code: page_query_invalid
+    fragment: page is below one
     gathers: 0
   - name: search-page-empty
     path: /api/v1/search?q=needle&view=grouped&page=
     status: 400
     code: page_query_invalid
+    fragment: page is malformed
     gathers: 0
   - name: search-page-repeated
     path: /api/v1/search?q=needle&view=grouped&page=1&page=2
     status: 400
     code: request_query_duplicate
+    fragment: was provided more than once
     gathers: 0
   - name: search-per-page-outside-set
     path: /api/v1/search?q=needle&view=grouped&perPage=26
     status: 400
     code: page_query_invalid
+    fragment: perPage is outside the closed set
     gathers: 0
   - name: search-per-page-empty
     path: /api/v1/search?q=needle&view=grouped&perPage=
     status: 400
     code: page_query_invalid
+    fragment: perPage is malformed
     gathers: 0
   - name: search-per-page-repeated
     path: /api/v1/search?q=needle&view=grouped&perPage=25&perPage=50
     status: 400
     code: request_query_duplicate
+    fragment: was provided more than once
+    gathers: 0
+  - name: search-page-malformed
+    path: /api/v1/search?q=needle&view=grouped&page=two
+    status: 400
+    code: page_query_invalid
+    fragment: page is malformed
+    gathers: 0
+  - name: search-per-page-malformed
+    path: /api/v1/search?q=needle&view=grouped&perPage=many
+    status: 400
+    code: page_query_invalid
+    fragment: perPage is malformed
     gathers: 0
   - name: members-page-zero
     path: /api/v1/session-groups/{groupId}/members?scope={scope}&page=0
     status: 400
     code: page_query_invalid
+    fragment: page is below one
     gathers: 0
   - name: members-page-empty
     path: /api/v1/session-groups/{groupId}/members?scope={scope}&page=
     status: 400
     code: page_query_invalid
+    fragment: page is malformed
     gathers: 0
   - name: members-page-repeated
     path: /api/v1/session-groups/{groupId}/members?scope={scope}&page=1&page=2
     status: 400
     code: request_query_duplicate
+    fragment: was provided more than once
     gathers: 0
   - name: members-per-page-malformed
     path: /api/v1/session-groups/{groupId}/members?scope={scope}&perPage=zero
     status: 400
     code: page_query_invalid
+    fragment: perPage is malformed
     gathers: 0
   - name: members-per-page-outside-set
     path: /api/v1/session-groups/{groupId}/members?scope={scope}&perPage=26
     status: 400
     code: page_query_invalid
+    fragment: perPage is outside the closed set
     gathers: 0
   - name: members-per-page-empty
     path: /api/v1/session-groups/{groupId}/members?scope={scope}&perPage=
     status: 400
     code: page_query_invalid
+    fragment: perPage is malformed
+    gathers: 0
+  - name: members-per-page-repeated
+    path: /api/v1/session-groups/{groupId}/members?scope={scope}&perPage=25&perPage=50
+    status: 400
+    code: request_query_duplicate
+    fragment: was provided more than once
     gathers: 0
   - name: children-page-zero
-    path: /api/v1/sessions/agent-c1/children?page=0
+    path: /api/v1/sessions/agent-c9/children?page=0
     status: 400
     code: page_query_invalid
+    fragment: page is below one
     gathers: 0
   - name: children-page-malformed
-    path: /api/v1/sessions/agent-c1/children?page=two
+    path: /api/v1/sessions/agent-c9/children?page=two
     status: 400
     code: page_query_invalid
+    fragment: page is malformed
     gathers: 0
   - name: children-page-empty
-    path: /api/v1/sessions/agent-c1/children?page=
+    path: /api/v1/sessions/agent-c9/children?page=
     status: 400
     code: page_query_invalid
+    fragment: page is malformed
     gathers: 0
   - name: children-page-repeated
-    path: /api/v1/sessions/agent-c1/children?page=1&page=2
+    path: /api/v1/sessions/agent-c9/children?page=1&page=2
     status: 400
     code: page_query_invalid
+    fragment: page is repeated
     gathers: 0
   - name: children-per-page-outside-set
-    path: /api/v1/sessions/agent-c1/children?perPage=26
+    path: /api/v1/sessions/agent-c9/children?perPage=26
     status: 400
     code: page_query_invalid
+    fragment: perPage is outside the closed set
     gathers: 0
   - name: children-per-page-empty
-    path: /api/v1/sessions/agent-c1/children?perPage=
+    path: /api/v1/sessions/agent-c9/children?perPage=
     status: 400
     code: page_query_invalid
+    fragment: perPage is malformed
     gathers: 0
   - name: children-per-page-repeated
-    path: /api/v1/sessions/agent-c1/children?perPage=25&perPage=50
+    path: /api/v1/sessions/agent-c9/children?perPage=25&perPage=50
     status: 400
     code: page_query_invalid
+    fragment: perPage is repeated
+    gathers: 0
+  - name: children-per-page-malformed
+    path: /api/v1/sessions/agent-c9/children?perPage=many
+    status: 400
+    code: page_query_invalid
+    fragment: perPage is malformed
     gathers: 0
   - name: sessions-accepted-page-gathers-once
     path: /api/v1/sessions?view=grouped&page=1&perPage=25
