@@ -123,13 +123,13 @@ func TestAnnotatePrune_AssociationScopeDryRunAndDelete(t *testing.T) {
 	}
 	dataHome := t.TempDir()
 	seedTestSessionInto(t, dataHome, string(fixture.SelectedSessionID))
-	db, err := store.Open(defaults.ResolveDBFilePathWith(dataHome).String())
+	db, err := openPreparedStore(t, defaults.ResolveDBFilePathWith(dataHome).String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	now := time.Now().UnixMilli()
-	entry := ingest.StoreEntry{Metadata: &ingest.UnifiedMetadata{SchemaVersion: 1, SessionID: fixture.RetainedSessionID, ModelHarness: defaults.HarnessClaudeCode, Model: ingest.ModelID("claude-opus-4-6"), HostSlug: ingest.HostSlug("github.com--test--repo"), Timestamp: ingest.TimestampInfo{Start: now, End: now, Ingested: &now}, Project: ingest.ProjectInfo{Hash: testutil.TestProjectHash, Name: "test-project", FilePath: "/test/path"}, Source: ingest.SourceInfo{Format: ingest.SourceFormatJSONL}}}
+	entry := ingest.StoreEntry{Metadata: &ingest.UnifiedMetadata{SchemaVersion: 1, SessionID: fixture.RetainedSessionID, ModelHarness: defaults.HarnessClaudeCode, Model: ingest.ModelID("claude-opus-4-6"), HostSlug: ingest.HostSlug("github.com--test--repo"), Timestamp: ingest.TimestampInfo{Start: now, End: now, Ingested: &now}, Project: ingest.ProjectInfo{Hash: testutil.TestProjectHash, Name: "test-project", FilePath: testutil.PlatformAbsPath("/test/path")}, Source: ingest.SourceInfo{Format: ingest.SourceFormatJSONL}}}
 	if err := db.InsertSessions(t.Context(), []ingest.StoreEntry{entry}); err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestAnnotatePrune_AssociationScopeDryRunAndDelete(t *testing.T) {
 	if err != nil || !strings.Contains(output, "would delete 1 annotation(s)") {
 		t.Fatalf("dry run: output=%q err=%v", output, err)
 	}
-	db, err = store.Open(defaults.ResolveDBFilePathWith(dataHome).String())
+	db, err = openPreparedStore(t, defaults.ResolveDBFilePathWith(dataHome).String())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestAnnotatePrune_AssociationScopeDryRunAndDelete(t *testing.T) {
 	if err != nil || !strings.Contains(output, "deleted 1 annotation(s)") {
 		t.Fatalf("delete: output=%q err=%v", output, err)
 	}
-	db, err = store.Open(defaults.ResolveDBFilePathWith(dataHome).String())
+	db, err = openPreparedStore(t, defaults.ResolveDBFilePathWith(dataHome).String())
 	if err != nil {
 		t.Fatal(err)
 	}

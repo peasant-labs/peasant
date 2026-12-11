@@ -57,11 +57,14 @@ type ContentCaptureFailureCode string
 const (
 	// ContentCaptureNoFailure is the absent code: nothing refused this capture.
 	ContentCaptureNoFailure ContentCaptureFailureCode = ""
+	// ContentCaptureUnknownDataRetained marks uninterpreted evidence. A full
+	// certificate additionally requires validated payloads and source coordinates.
+	ContentCaptureUnknownDataRetained ContentCaptureFailureCode = "unknown_data_retained"
 	// ContentCaptureStrictRefused means the strict parser refused this exact
 	// input under the recorded producer, and the tolerant projection was stored
 	// instead. Previews show it; nothing certifies it.
 	ContentCaptureStrictRefused ContentCaptureFailureCode = "strict_capture_refused"
-	// ContentCaptureSourceRecordsOmitted means the retained transcript is KNOWN
+	// ContentCaptureSourceRecordsOmitted means the stored transcript is KNOWN
 	// to be missing source records: ingest wrote the artifact without them.
 	//
 	// It is named for what its predicate attests and no more. Three ingest
@@ -92,7 +95,7 @@ const (
 // put a session back into pending work on every harvest, forever.
 func NewContentCaptureFailureCode(s string) (ContentCaptureFailureCode, error) {
 	switch code := ContentCaptureFailureCode(s); code {
-	case ContentCaptureNoFailure, ContentCaptureStrictRefused, ContentCaptureSourceRecordsOmitted, ContentCaptureLegacyPreviewOnly:
+	case ContentCaptureNoFailure, ContentCaptureStrictRefused, ContentCaptureSourceRecordsOmitted, ContentCaptureLegacyPreviewOnly, ContentCaptureUnknownDataRetained:
 		return code, nil
 	}
 	return "", fmt.Errorf("content capture: unknown failure code %q; use strict_capture_refused or source_records_omitted for a refusal this build recorded, legacy_preview_only for a capture that predates content capture, or the empty code when no failure was recorded, before storing capture", s)
@@ -162,9 +165,16 @@ const (
 	SessionEntryWriteContentBackfill SessionEntryWriteMode = "content_backfill"
 	// SessionEntryWriteFormatConversion rewrites the stored representation of
 	// entries that a prior parser run already produced. It is not a parser run:
-	// it preserves the producing indexer, its timestamp and the retained input
+	// it preserves the producing indexer, its timestamp and the stored input
 	// proof.
 	SessionEntryWriteFormatConversion SessionEntryWriteMode = "format_conversion"
+	// SessionEntryWriteExplicitRebuild marks an operator-initiated rebuild
+	// (manual restamp, harvest index --force, Reindex) that deliberately
+	// replaces full read authority with a preview and carries honesty through
+	// readiness dropping to needs-ingest. It is exempt from the last-good
+	// preview-over-full refusal on the same principle as a format conversion:
+	// accidental/hostile downgrades stay refused, explicit rebuilds proceed.
+	SessionEntryWriteExplicitRebuild SessionEntryWriteMode = "explicit_rebuild"
 )
 
 func NewSessionEntryWriteMode(s string) (SessionEntryWriteMode, error) {
@@ -175,8 +185,10 @@ func NewSessionEntryWriteMode(s string) (SessionEntryWriteMode, error) {
 		return SessionEntryWriteContentBackfill, nil
 	case "format_conversion":
 		return SessionEntryWriteFormatConversion, nil
+	case "explicit_rebuild":
+		return SessionEntryWriteExplicitRebuild, nil
 	}
-	return "", fmt.Errorf("content write: unknown mode %q; use replace_all, content_backfill or format_conversion", s)
+	return "", fmt.Errorf("content write: unknown mode %q; use replace_all, content_backfill, format_conversion or explicit_rebuild", s)
 }
 
 type SessionContentCaptureWrite struct {
@@ -189,6 +201,17 @@ type SessionContentCaptureWrite struct {
 	FailureCode                ContentCaptureFailureCode
 	FailureMessage             string
 }
+
+// PublicationCaptureWrite is a caller-certified publication-capture agreement:
+// the captured metadata snapshot and the working-directory provenance kind the
+// caller proved by inspecting the source. It is supplied only by a caller that
+// can certify both. The store records exactly what it is given and never
+// derives a provenance kind of its own.
+type PublicationCaptureWrite struct {
+	Metadata      UnifiedMetadata
+	CWDProvenance CWDProvenanceKind
+}
+
 type SessionContentCapture struct {
 	PublicationCaptureRevision int64
 	SessionID                  SessionID
@@ -233,6 +256,14 @@ type SessionEntryReadOptions struct {
 	FromIndex    int
 	Limit        int
 	SoftMaxBytes int64
+	// GenerationRefs keeps each entry's source ref and provenance when the
+	// session reads from a managed generation. The turn fold keeps a turn with
+	// no text of its own, such as a tool call carrier, only when its entry has
+	// a source ref, and the stored turn counts are folded from entries that
+	// have them. A reader whose turns must be the turns those counts count sets
+	// this; other readers get the ref-less projection. It changes nothing for a
+	// session with no managed generation.
+	GenerationRefs bool
 }
 type SessionEntryReadPage struct {
 	Entries   []schema.SessionEntry
@@ -271,7 +302,7 @@ type ContentBackfillTargetStore interface {
 	// resume a walk, so that is the only listing offered: an identifier-only
 	// variant returned a second shape for the same question and told a caller
 	// less than it needs.
-	ListContentCaptureIncompleteSessionsAfter(context.Context, SessionID, int) ([]ContentCaptureIncompleteSession, error)
+	ListContentCaptureIncompleteSessionsAfter(context.Context, SessionID, int, StoreScope) ([]ContentCaptureIncompleteSession, error)
 	LookupSessionLocation(context.Context, SessionID) (string, string, error)
 	LookupSourceInfo(context.Context, SessionID) (string, SourceFormat, string, error)
 	IndexSessionEntryBatch(context.Context, []SessionEntryWrite) []SessionEntryWriteResult

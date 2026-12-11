@@ -3,11 +3,13 @@ package ftue
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/redact"
 	"gopkg.in/yaml.v3"
 )
@@ -23,7 +25,8 @@ func providerSources(providers ...defaults.Harness) []string {
 }
 
 func TestConfigSave_WritesYAML(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Parallel()
+	configHome := t.TempDir()
 
 	cfg := &Config{
 		VillageConnected: true,
@@ -33,12 +36,12 @@ func TestConfigSave_WritesYAML(t *testing.T) {
 		ImportSources:    providerSources(defaults.HarnessClaudeCode, defaults.HarnessOpenCode),
 	}
 
-	if err := cfg.SaveTo(defaults.ResolveConfigFilePath().String(), config.BaseConfig()); err != nil {
+	if err := cfg.SaveTo(defaults.ResolveConfigFilePathWith(configHome).String(), config.BaseConfig()); err != nil {
 		t.Fatalf("Save() error: %v", err)
 	}
 
 	// File must be config.yaml (not config.toml).
-	yamlPath := filepath.Join(defaults.ResolveConfigDirPath().String(), "config.yaml")
+	yamlPath := defaults.ResolveConfigFilePathWith(configHome).String()
 	data, err := os.ReadFile(yamlPath)
 	if err != nil {
 		t.Fatalf("read config.yaml: %v", err)
@@ -65,18 +68,19 @@ func TestConfigSave_WritesYAML(t *testing.T) {
 }
 
 func TestConfigSave_PersistsEnablementForEveryConfiguredHarness(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Parallel()
+	configHome := t.TempDir()
 	selected := providerSources(defaults.HarnessOpenCode, defaults.HarnessStrike)
 	cfg := &Config{
 		DaemonMode:    "opt-in",
 		ImportMethod:  string(config.PushMethodBySource),
 		ImportSources: selected,
 	}
-	if err := cfg.SaveTo(defaults.ResolveConfigFilePath().String(), config.BaseConfig()); err != nil {
+	if err := cfg.SaveTo(defaults.ResolveConfigFilePathWith(configHome).String(), config.BaseConfig()); err != nil {
 		t.Fatalf("Save() error: %v", err)
 	}
 
-	path := filepath.Join(defaults.ResolveConfigDirPath().String(), "config.yaml")
+	path := defaults.ResolveConfigFilePathWith(configHome).String()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read config file: %v", err)
@@ -90,9 +94,10 @@ func TestConfigSave_PersistsEnablementForEveryConfiguredHarness(t *testing.T) {
 	for _, harness := range selected {
 		selectedSet[harness] = true
 	}
-	for _, harness := range defaults.AllHarnesses {
+	for _, harness := range ingest.HarvestableHarnesses() {
 		source, ok := parsed.Sources.Provider(harness)
 		if !ok {
+			t.Errorf("harvestable harness %q has no source configuration, so the saved provider selection cannot enable or disable it", harness)
 			continue
 		}
 		wantEnabled := selectedSet[harness.String()]
@@ -103,7 +108,8 @@ func TestConfigSave_PersistsEnablementForEveryConfiguredHarness(t *testing.T) {
 }
 
 func TestConfigSave_AllFields(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Parallel()
+	configHome := t.TempDir()
 
 	cfg := &Config{
 		VillageConnected: true,
@@ -113,11 +119,11 @@ func TestConfigSave_AllFields(t *testing.T) {
 		ImportSources:    providerSources(defaults.HarnessClaudeCode, defaults.HarnessOpenCode),
 	}
 
-	if err := cfg.SaveTo(defaults.ResolveConfigFilePath().String(), config.BaseConfig()); err != nil {
+	if err := cfg.SaveTo(defaults.ResolveConfigFilePathWith(configHome).String(), config.BaseConfig()); err != nil {
 		t.Fatalf("Save() error: %v", err)
 	}
 
-	path := filepath.Join(defaults.ResolveConfigDirPath().String(), "config.yaml")
+	path := defaults.ResolveConfigFilePathWith(configHome).String()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read config file: %v", err)
@@ -160,7 +166,8 @@ func TestConfigSave_AllFields(t *testing.T) {
 }
 
 func TestConfigSave_ImportDisabled(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Parallel()
+	configHome := t.TempDir()
 
 	cfg := &Config{
 		VillageConnected: false,
@@ -170,11 +177,11 @@ func TestConfigSave_ImportDisabled(t *testing.T) {
 		ImportSources:    nil,
 	}
 
-	if err := cfg.SaveTo(defaults.ResolveConfigFilePath().String(), config.BaseConfig()); err != nil {
+	if err := cfg.SaveTo(defaults.ResolveConfigFilePathWith(configHome).String(), config.BaseConfig()); err != nil {
 		t.Fatalf("Save() error: %v", err)
 	}
 
-	path := filepath.Join(defaults.ResolveConfigDirPath().String(), "config.yaml")
+	path := defaults.ResolveConfigFilePathWith(configHome).String()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read config file: %v", err)
@@ -203,7 +210,8 @@ func TestConfigSave_ImportDisabled(t *testing.T) {
 }
 
 func TestConfigSave_MultipleSources(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Parallel()
+	configHome := t.TempDir()
 
 	cfg := &Config{
 		VillageConnected: true,
@@ -213,11 +221,11 @@ func TestConfigSave_MultipleSources(t *testing.T) {
 		ImportSources:    providerSources(defaults.HarnessClaudeCode, defaults.HarnessGeminiCLI, defaults.HarnessCodex, defaults.HarnessOpenCode),
 	}
 
-	if err := cfg.SaveTo(defaults.ResolveConfigFilePath().String(), config.BaseConfig()); err != nil {
+	if err := cfg.SaveTo(defaults.ResolveConfigFilePathWith(configHome).String(), config.BaseConfig()); err != nil {
 		t.Fatalf("Save() error: %v", err)
 	}
 
-	path := filepath.Join(defaults.ResolveConfigDirPath().String(), "config.yaml")
+	path := defaults.ResolveConfigFilePathWith(configHome).String()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read config file: %v", err)
@@ -234,8 +242,9 @@ func TestConfigSave_MultipleSources(t *testing.T) {
 }
 
 func TestConfigSave_CreatesDirectory(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	configHome := tmpDir
 
 	cfg := &Config{
 		VillageConnected: false,
@@ -244,7 +253,7 @@ func TestConfigSave_CreatesDirectory(t *testing.T) {
 		ImportMethod:     string(config.PushMethodAll),
 	}
 
-	if err := cfg.SaveTo(defaults.ResolveConfigFilePath().String(), config.BaseConfig()); err != nil {
+	if err := cfg.SaveTo(defaults.ResolveConfigFilePathWith(configHome).String(), config.BaseConfig()); err != nil {
 		t.Fatalf("Save() error: %v", err)
 	}
 
@@ -270,7 +279,8 @@ func TestConfigSave_CreatesDirectory(t *testing.T) {
 }
 
 func TestConfigSave_EmptySources(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Parallel()
+	configHome := t.TempDir()
 
 	cfg := &Config{
 		VillageConnected: true,
@@ -280,11 +290,11 @@ func TestConfigSave_EmptySources(t *testing.T) {
 		ImportSources:    []string{},
 	}
 
-	if err := cfg.SaveTo(defaults.ResolveConfigFilePath().String(), config.BaseConfig()); err != nil {
+	if err := cfg.SaveTo(defaults.ResolveConfigFilePathWith(configHome).String(), config.BaseConfig()); err != nil {
 		t.Fatalf("Save() error: %v", err)
 	}
 
-	path := filepath.Join(defaults.ResolveConfigDirPath().String(), "config.yaml")
+	path := defaults.ResolveConfigFilePathWith(configHome).String()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read config file: %v", err)
@@ -302,6 +312,7 @@ func TestConfigSave_EmptySources(t *testing.T) {
 }
 
 func TestConfigSave_RedactionLevel(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		level string
@@ -313,17 +324,17 @@ func TestConfigSave_RedactionLevel(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			configHome := t.TempDir()
 
 			cfg := &Config{
 				DaemonMode:     "opt-in",
 				RedactionLevel: tt.level,
 			}
-			if err := cfg.SaveTo(defaults.ResolveConfigFilePath().String(), config.BaseConfig()); err != nil {
+			if err := cfg.SaveTo(defaults.ResolveConfigFilePathWith(configHome).String(), config.BaseConfig()); err != nil {
 				t.Fatalf("Save() error: %v", err)
 			}
 
-			path := filepath.Join(defaults.ResolveConfigDirPath().String(), "config.yaml")
+			path := defaults.ResolveConfigFilePathWith(configHome).String()
 			data, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatalf("read config file: %v", err)
@@ -345,6 +356,7 @@ func TestConfigSave_RedactionLevel(t *testing.T) {
 // push.license and round-trips through the real config parser. The empty case
 // (no license chosen) must leave push.license unset, never imposing a default.
 func TestConfigSave_License(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		license config.License
@@ -357,14 +369,14 @@ func TestConfigSave_License(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			configHome := t.TempDir()
 
 			cfg := &Config{DaemonMode: "opt-in", License: tt.license}
-			if err := cfg.SaveTo(defaults.ResolveConfigFilePath().String(), config.BaseConfig()); err != nil {
+			if err := cfg.SaveTo(defaults.ResolveConfigFilePathWith(configHome).String(), config.BaseConfig()); err != nil {
 				t.Fatalf("Save() error: %v", err)
 			}
 
-			path := filepath.Join(defaults.ResolveConfigDirPath().String(), "config.yaml")
+			path := defaults.ResolveConfigFilePathWith(configHome).String()
 			data, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatalf("read config file: %v", err)
@@ -381,17 +393,18 @@ func TestConfigSave_License(t *testing.T) {
 }
 
 func TestConfigSave_EmptyRedactionLevel_DefaultsToStandard(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Parallel()
+	configHome := t.TempDir()
 
 	cfg := &Config{
 		DaemonMode:     "opt-in",
 		RedactionLevel: "", // empty — should fall back to BaseConfig default
 	}
-	if err := cfg.SaveTo(defaults.ResolveConfigFilePath().String(), config.BaseConfig()); err != nil {
+	if err := cfg.SaveTo(defaults.ResolveConfigFilePathWith(configHome).String(), config.BaseConfig()); err != nil {
 		t.Fatalf("Save() error: %v", err)
 	}
 
-	path := filepath.Join(defaults.ResolveConfigDirPath().String(), "config.yaml")
+	path := defaults.ResolveConfigFilePathWith(configHome).String()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read config file: %v", err)
@@ -404,5 +417,89 @@ func TestConfigSave_EmptyRedactionLevel_DefaultsToStandard(t *testing.T) {
 
 	if parsed.Redaction.Level != redact.Standard {
 		t.Errorf("Redaction.Level = %q, want %q (default)", parsed.Redaction.Level, redact.Standard)
+	}
+}
+
+// TestConfigHomeResolvesFromTheEnvironmentDefault proves the environment
+// default still configures the kickstart config location when no explicit path
+// is supplied. TestMain pins XDG_CONFIG_HOME once for the test binary; this
+// asserts the production resolver reads it, and that the explicit override used
+// by the tests above wins over it while an empty override falls back to it.
+// Without this, the tests could all pass while production silently ignored the
+// environment.
+func TestConfigHomeResolvesFromTheEnvironmentDefault(t *testing.T) {
+	// Not parallel: it reads the process-environment default that TestMain pins.
+	home := os.Getenv(defaults.EnvXDGConfigHome.String())
+	if home == "" {
+		t.Fatal("XDG_CONFIG_HOME is unset; TestMain must pin the config home for this package")
+	}
+	want := filepath.Join(home, defaults.AppName.String(), string(defaults.Config.FileName))
+	if got := defaults.ResolveConfigFilePath().String(); got != want {
+		t.Fatalf("ResolveConfigFilePath() = %q, want the environment default %q", got, want)
+	}
+	override := t.TempDir()
+	if got := defaults.ResolveConfigFilePathWith(override).String(); !strings.HasPrefix(got, override) {
+		t.Fatalf("ResolveConfigFilePathWith(%q) = %q, want it under the override", override, got)
+	}
+	if got := defaults.ResolveConfigFilePathWith("").String(); got != want {
+		t.Fatalf("ResolveConfigFilePathWith(\"\") = %q, want the environment default %q", got, want)
+	}
+}
+
+func TestConfigSave_AntigravityCLIEnablementAndHarvestableSet(t *testing.T) {
+	t.Parallel()
+
+	harvestable := ingest.HarvestableHarnesses()
+	if !slices.Contains(harvestable, defaults.HarnessAntigravityCLI) {
+		t.Fatalf("HarvestableHarnesses() = %v, want %s present", harvestable, defaults.HarnessAntigravityCLI)
+	}
+	if slices.Contains(harvestable, defaults.HarnessAntigravityIDE) {
+		t.Fatalf("HarvestableHarnesses() = %v, must exclude layout-only %s", harvestable, defaults.HarnessAntigravityIDE)
+	}
+
+	steps := []struct {
+		name        string
+		sources     []string
+		wantEnabled bool
+	}{
+		{
+			name:        "enabled",
+			sources:     providerSources(defaults.HarnessClaudeCode, defaults.HarnessAntigravityCLI),
+			wantEnabled: true,
+		},
+		{
+			name:        "disabled",
+			sources:     providerSources(defaults.HarnessClaudeCode),
+			wantEnabled: false,
+		},
+	}
+
+	cfgPath := defaults.ResolveConfigFilePathWith(t.TempDir()).String()
+	loaded := config.BaseConfig()
+	for _, step := range steps {
+		cfg := &Config{
+			DaemonMode:    "opt-in",
+			ImportMethod:  string(config.PushMethodBySource),
+			ImportSources: step.sources,
+		}
+		if err := cfg.SaveTo(cfgPath, loaded); err != nil {
+			t.Fatalf("%s SaveTo() error: %v", step.name, err)
+		}
+		data, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatalf("%s ReadFile() error: %v", step.name, err)
+		}
+		parsed, err := config.Parse(data)
+		if err != nil {
+			t.Fatalf("%s config.Parse() error: %v", step.name, err)
+		}
+		if parsed.Sources.AntigravityCLI.Enabled != step.wantEnabled {
+			t.Errorf("%s Sources.AntigravityCLI.Enabled = %v, want %v", step.name, parsed.Sources.AntigravityCLI.Enabled, step.wantEnabled)
+		}
+		wantPaths := []string{defaults.DefaultAntigravityCLIPath.String()}
+		if !slices.Equal(parsed.Sources.AntigravityCLI.Paths, wantPaths) {
+			t.Errorf("%s Sources.AntigravityCLI.Paths = %v, want %v", step.name, parsed.Sources.AntigravityCLI.Paths, wantPaths)
+		}
+		loaded = parsed
 	}
 }

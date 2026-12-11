@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
@@ -11,7 +12,6 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/codemap"
 	"github.com/peasant-labs/peasant/internal/defaults"
-	"github.com/peasant-labs/peasant/internal/sessionvisibility"
 	"github.com/peasant-labs/schema"
 )
 
@@ -41,8 +41,6 @@ func writeJSONError(w http.ResponseWriter, code int, msg string) {
 // HTTP status with an inline JSON body.
 func writeMapError(w http.ResponseWriter, err error) {
 	switch {
-	case sessionvisibility.IsError(err):
-		writeAPIError(w, http.StatusInternalServerError, "Map or changes data could not be loaded because the saved kickstart selection is invalid. No partial project data was returned. Run `peasant kickstart` to repair the selection, then retry the request.", "map_selection_visibility")
 	case errors.Is(err, codemap.ErrProjectNotFound):
 		writeAPIError(w, http.StatusNotFound, "The project could not be opened because its canonical hash is not in the local index. No project data was returned. Refresh project discovery and open a current link.", "map_project_not_found")
 	case errors.Is(err, codemap.ErrProjectAmbiguous):
@@ -273,7 +271,7 @@ func (s *Server) handleReviewDiff(w http.ResponseWriter, r *http.Request) {
 // integer. The provider applies the documented maximum clamp to valid oversized
 // values. There is no codemap sentinel for search, so any provider error → 500.
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
-	request, ok := s.exactRequestGuard(w, r, exactRequestSpec{operation: "search", provider: true, query: map[string]bool{"q": true, "limit": false}})
+	request, ok := s.exactRequestGuard(w, r, exactRequestSpec{operation: "search", provider: true, query: map[string]bool{"q": true, "limit": false, "view": false, "page": false, "perPage": false}})
 	if !ok {
 		return
 	}
@@ -297,14 +295,30 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
+	// The published contract documents this cap, so the route enforces exactly
+	// that number. The flat and grouped views share one route and one clamp; the
+	// clamp runs before the view branch so neither view can widen it.
+	if limit > codemap.SearchMaxLimit {
+		limit = codemap.SearchMaxLimit
+	}
+
+	// view is opt-in. Omission preserves the exact legacy search payload; only
+	// the published grouped value selects the grouped response.
+	view := request.query.Get("view")
+	if view != "" && view != groupedViewValue {
+		writeAPIError(w, http.StatusBadRequest,
+			fmt.Sprintf("Search could not run because query field \"view\" is %q in internal/api.handleSearch. No results were returned, because an unpublished view value cannot be served safely. Omit view for the flat search or use view=%s, then retry.", view, groupedViewValue),
+			"grouped_view_unknown")
+		return
+	}
+	if view == groupedViewValue {
+		s.serveGroupedSearch(w, r, query, limit)
+		return
+	}
 
 	payload, err := s.cfg.Provider.Search(r.Context(), query, limit)
 	if err != nil {
-		if sessionvisibility.IsError(err) {
-			writeAPIError(w, http.StatusInternalServerError, "Search results could not be loaded because the saved kickstart selection is invalid. No partial search results were returned. Run `peasant kickstart` to repair the selection, then retry the search.", "search_selection_visibility")
-		} else {
-			writeAPIError(w, http.StatusInternalServerError, "Search results could not be loaded because the local search provider failed while serving the request. No partial search results were returned. Retry; if the failure repeats, inspect the Peasant server logs.", "search_provider_failure")
-		}
+		writeAPIError(w, http.StatusInternalServerError, "Search results could not be loaded because the local search provider failed while serving the request. No partial search results were returned. Retry; if the failure repeats, inspect the Peasant server logs.", "search_provider_failure")
 		return
 	}
 	json.NewEncoder(w).Encode(payload)

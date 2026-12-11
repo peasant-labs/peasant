@@ -11,7 +11,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/api"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/sessionvisibility"
-	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/schema"
 )
 
@@ -49,13 +48,13 @@ func TestStrikeIngestCommandPersistsSessionDetail(t *testing.T) {
 		t.Fatalf("source-scoped Strike harvest did not report both fixture sessions: %s", result)
 	}
 
-	db, err := store.Open(defaults.ResolveDBFilePathWith(testRoot).String())
+	db, err := openPreparedStore(t, defaults.ResolveDBFilePathWith(testRoot).String())
 	if err != nil {
 		t.Fatalf("open ingested Strike store: %v", err)
 	}
 	defer db.Close()
 
-	provider := api.NewStoreDataProvider(db, sessionvisibility.All())
+	provider := api.NewStoreDataProvider(db, sessionvisibility.Browsing())
 	ctx := context.Background()
 	rootSession, err := provider.SessionByID(ctx, strikeFixtureRootID)
 	if err != nil {
@@ -171,12 +170,12 @@ func TestStrikeIngestCommandAddsChildAfterParentSourceDisappears(t *testing.T) {
 		t.Fatalf("second Strike harvest did not report child session: %s", second)
 	}
 
-	db, err := store.Open(defaults.ResolveDBFilePathWith(testRoot).String())
+	db, err := openPreparedStore(t, defaults.ResolveDBFilePathWith(testRoot).String())
 	if err != nil {
 		t.Fatalf("open two-run Strike store: %v", err)
 	}
 	defer db.Close()
-	provider := api.NewStoreDataProvider(db, sessionvisibility.All())
+	provider := api.NewStoreDataProvider(db, sessionvisibility.Browsing())
 	children, err := provider.ChildSessionsForParent(context.Background(), strikeFixtureRootID)
 	if err != nil {
 		t.Fatalf("load children after second Strike harvest: %v", err)
@@ -260,12 +259,12 @@ func TestStrikeIngestKeepsARecordOverTheRetiredPerLineLimit(t *testing.T) {
 		}
 	}
 
-	db, err := store.Open(defaults.ResolveDBFilePathWith(testRoot).String())
+	db, err := openPreparedStore(t, defaults.ResolveDBFilePathWith(testRoot).String())
 	if err != nil {
 		t.Fatalf("open large-record test store: %v", err)
 	}
 	defer db.Close()
-	provider := api.NewStoreDataProvider(db, sessionvisibility.All())
+	provider := api.NewStoreDataProvider(db, sessionvisibility.Browsing())
 	detail, err := provider.SessionByID(context.Background(), strikeFixtureRootID)
 	if err != nil {
 		t.Fatalf("the session detail read refused a session holding a large record: %v", err)

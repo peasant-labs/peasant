@@ -6,9 +6,9 @@ import (
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 const (
@@ -164,8 +164,11 @@ func (s *Store) SaveAnnotationRunState(ctx context.Context, state ingest.Annotat
 		return fmt.Errorf("store: take connection for annotation_run_state save: %w", err)
 	}
 	defer s.pool.Put(conn)
-	endSnapshot := sqlitex.Save(conn)
-	defer endSnapshot(&retErr)
+	endFn, err := beginWrite(conn, "save the annotation run state of session "+state.SessionID.String())
+	if err != nil {
+		return err
+	}
+	defer endFn(&retErr)
 	if err := s.ValidateIndexFormatsOnConn(conn, []schema.SessionID{state.SessionID}); err != nil {
 		return err
 	}

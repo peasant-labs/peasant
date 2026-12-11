@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"sort"
 	"strings"
 	"sync"
@@ -19,9 +20,10 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/peasant-labs/peasant/internal/auth"
+	"github.com/peasant-labs/peasant/internal/clicommand"
+	"github.com/peasant-labs/peasant/internal/clicontract"
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
-	"github.com/peasant-labs/peasant/internal/githooks"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/perf"
 	"github.com/peasant-labs/peasant/internal/store"
@@ -93,15 +95,16 @@ func outcomeForStatus(s PushStatus) perf.Outcome {
 // files via the injected FileSystem, and uploads via the injected Publisher.
 // Publication input comes from the store, never from source or sidecar files.
 type Pipeline struct {
-	store     PipelineStore
-	transport Transport
-	creds     *auth.Credentials
-	cfg       *config.Config
-	fs        ingest.FileSystem
-	runCfg    PipelineConfig
-	redactor  ingest.TextRedactor // safety-net redaction applied before upload
-	stderr    io.Writer           // destination for non-fatal warnings and notices
-	titles    title.Pipeline
+	store        PipelineStore
+	transport    Transport
+	creds        *auth.Credentials
+	cfg          *config.Config
+	fs           ingest.FileSystem
+	runCfg       PipelineConfig
+	redactor     ingest.TextRedactor // safety-net redaction applied before upload
+	stderr       io.Writer           // destination for non-fatal warnings and notices
+	titles       title.Pipeline
+	observations *actionObservations
 }
 
 // Publisher is the authoritative Village publication surface required by the
@@ -124,6 +127,8 @@ type PipelineStore interface {
 	Publication(context.Context, string, string, schema.ProjectHash, string) (*store.PublicationRecord, error)
 	SavePublication(context.Context, store.PublicationRecord) error
 	RecordPublicationAttempt(context.Context, store.PublicationAttemptDiagnostic) error
+	PublishedToVillage(context.Context, string, string, string) (bool, error)
+	LatestSessionPublicationAttempt(context.Context, string, string, string) (*store.PublicationAttemptDiagnostic, error)
 }
 
 // NewPipeline creates a push Pipeline with the given dependencies.
@@ -158,6 +163,7 @@ func NewPipeline(
 	runCfg PipelineConfig,
 	redactor ingest.TextRedactor,
 	stderr io.Writer,
+	options ...PipelineOption,
 ) (*Pipeline, error) {
 	if redactor == nil {
 		return nil, fmt.Errorf(
@@ -173,7 +179,7 @@ func NewPipeline(
 	if err != nil {
 		slog.Error("initialize canonical title pipeline for publication", "error", err)
 	}
-	return &Pipeline{
+	pipeline := &Pipeline{
 		store:     store,
 		transport: transport,
 		creds:     creds,
@@ -183,7 +189,11 @@ func NewPipeline(
 		redactor:  redactor,
 		stderr:    stderr,
 		titles:    titles,
-	}, nil
+	}
+	for _, option := range options {
+		option(pipeline)
+	}
+	return pipeline, nil
 }
 
 // Run executes the push pipeline and returns the aggregate result.
@@ -194,7 +204,8 @@ func NewPipeline(
 //   - With --dry-run: store queries run but no HTTP calls, publication receipts,
 //     push_log writes, or local publication-cursor updates occur.
 //   - With --force: AllPushableSessions is called (all sessions, regardless of pushed_at).
-//   - Uploads are concurrent (bounded by PipelineConfig.Concurrency or DefaultConcurrency).
+//   - Uploads, and dry-run scans, are concurrent (bounded by PipelineConfig.Concurrency
+//     or DefaultConcurrency); dry-run results keep the candidate order.
 //   - 3 consecutive connection errors abort the pipeline.
 //   - Receipt persistence failures become per-session errors; InsertPushLog
 //     failures are logged to stderr rather than returned.
@@ -221,9 +232,18 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 		rec.Count(perf.CounterPushConcurrencyHighWater, int64(tracker.HighWater()), perf.UnitCount, nil)
 	}()
 
-	// 1. Resolve effective visibility + content license (both uniform for the run).
+	// 1. Resolve effective visibility + content license (both uniform for the
+	// run). They are what a first publish opens at; an update keeps what the
+	// village holds unless the caller asked for a change (see pushSession).
 	visibility := p.resolveVisibility()
 	license := p.resolveLicense()
+	// An explicit change also moves published transcripts, so one this version
+	// would downgrade is refused before anything is read or sent.
+	if p.changesVisibility() {
+		if refusal := config.VisibilityChangeRefusal(p.runCfg.Visibility); refusal != nil {
+			return nil, fmt.Errorf("refuse the requested visibility change before any upload: %w", refusal)
+		}
+	}
 
 	// 2. Guard: individual mode is not yet implemented.
 	if p.cfg.Push.Method == config.PushMethodIndividual && p.runCfg.SourceProvider == "" {
@@ -251,19 +271,40 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 
 	// 5. Handle empty-result states.
 	if len(sessions) == 0 {
-		return &PushResult{BaseCandidateCount: baseCount, EmptyReason: p.emptyReason(ctx, baseCount)}, nil
+		code, reason := p.emptyReason(ctx, baseCount)
+		return &PushResult{BaseCandidateCount: baseCount, EmptyCode: code, EmptyReason: reason}, nil
 	}
 
 	result = &PushResult{BaseCandidateCount: baseCount}
 
-	// 6. Dry-run: sequential scan exercising the SAME pushSession pre-flight as the
+	concurrency := p.runCfg.Concurrency
+	if concurrency <= 0 {
+		concurrency = DefaultConcurrency
+	}
+
+	// 6. Dry-run: a scan exercising the SAME pushSession pre-flight as the
 	// real path (read → guards → map → client-side validate), diverging only at the
 	// side-effecting upload + persistence, which pushSession skips when DryRun is
 	// set. No village negotiation (no HTTP), so the forecast emits the CLI's own
-	// contract version; no audit log.
+	// contract version; no audit log. The scan runs through the same bounded
+	// worker pool as uploads, and each result lands in its input slot so the
+	// forecast keeps the candidate order whatever order the workers finish in.
+	// The upload high-water counter stays at zero: a scan uploads nothing.
 	if stopBeforeRemoteNegotiation(p.runCfg.DryRun) {
-		for _, sess := range sessions {
-			sr := p.pushSession(ctx, sess, visibility, license, defaults.PublishSchemaVersion, nil, perf.ParentSpanFromContext(ctx))
+		scanned := make([]SessionPushResult, len(sessions))
+		var g errgroup.Group
+		g.SetLimit(concurrency)
+		for i, sess := range sessions {
+			g.Go(func() error {
+				// The offline scan passes an explicitly UNKNOWN support value: it
+				// derives local requirements but performs no negotiation, so it can
+				// neither refuse for an unqueried receiver nor authorize an upload.
+				scanned[i] = p.pushSession(ctx, sess, visibility, license, defaults.PublishSchemaVersion, RemoteCapabilitySupport{}, perf.ParentSpanFromContext(ctx))
+				return nil // errors are collected in the session results
+			})
+		}
+		_ = g.Wait()
+		for _, sr := range scanned {
 			result.Sessions = append(result.Sessions, sr)
 			result.countStatus(sr.Status)
 		}
@@ -286,22 +327,32 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 		return result, nil
 	}
 	sessions = outcome.valid
+	if p.observations != nil {
+		var scopeErr error
+		if p.observations.ready {
+			scopeErr = p.observations.current(ctx, func() error { return nil })
+		} else {
+			scopeErr = p.observations.capture(ctx, p.creds)
+		}
+		if scopeErr != nil {
+			return result, scopeErr
+		}
+	}
 
 	// 6b. Version-negotiation preflight: query the village's accepted
-	// contract window and decide the emit version. Aborts the whole push on an
-	// upgrade-CLI or non-downgradable mismatch; downgrade-emits (with a one-line
-	// warning) when the CLI is ahead. Skipped above for dry-run (no HTTP).
-	emit, capabilities, err := p.negotiate(ctx)
+	// contract window and freshly fetch its capability advertisement, then
+	// decide the emit version. Aborts the whole push on an upgrade-CLI or
+	// non-downgradable mismatch; downgrade-emits (with a one-line warning) when
+	// the CLI is ahead. Skipped above for dry-run (no HTTP). The fresh
+	// advertisement is what every session in this run is checked against; a
+	// cached scan result is never consulted.
+	emit, support, err := p.negotiate(ctx)
 	if err != nil {
 		return result, err
 	}
 
 	// 7. Concurrent uploads via errgroup, smallest first when a budget applies.
 	sessions = orderForBudget(ctx, sessions)
-	concurrency := p.runCfg.Concurrency
-	if concurrency <= 0 {
-		concurrency = DefaultConcurrency
-	}
 
 	var (
 		mu         sync.Mutex
@@ -326,7 +377,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 			if rec.Enabled() {
 				tracker.Enter()
 			}
-			sr := p.pushSession(gctx, sess, visibility, license, emit, capabilities, perf.ParentSpanFromContext(gctx))
+			sr := p.pushSession(gctx, sess, visibility, license, emit, support, perf.ParentSpanFromContext(gctx))
 			if rec.Enabled() {
 				tracker.Exit()
 			}
@@ -340,7 +391,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 				connErrors++
 				if connErrors >= connectionAbortThreshold {
 					abortErr = fmt.Errorf(
-						"aborting: %d connection failures to %s — check your network or village URL",
+						"aborting: %d connection failures to %s — check your network or peasant online URL",
 						connErrors, p.creds.VillageURL)
 				}
 			} else if sr.Status != PushStatusError {
@@ -359,8 +410,9 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 	}
 	if result.Skipped > 0 && result.New == 0 && result.Updated == 0 && result.Errors == 0 && result.Held == 0 {
 		if p.runCfg.Repository != nil {
-			result.EmptyReason = p.emptyReason(ctx, baseCount)
+			result.EmptyCode, result.EmptyReason = p.emptyReason(ctx, baseCount)
 		} else {
+			result.EmptyCode = clicontract.EmptyNothingChanged
 			result.EmptyReason = "All selected sessions already pushed with unchanged content and publication settings."
 		}
 	}
@@ -411,13 +463,13 @@ func (p *Pipeline) countRunTotals(rec perf.Recorder, result *PushResult, selecte
 	rec.Count(perf.CounterPushSessionsSkipped, int64(skipped), perf.UnitCount, nil)
 }
 
-// resolveVisibility returns the visibility this run will actually publish at.
+// resolveVisibility returns the visibility this run publishes a first
+// publication at, and the one an explicit visibility change moves an update to.
 //
 // It defers to the shared resolver rather than repeating the precedence, so the
 // value the pipeline acts on can never differ from the value the command
-// disclosed to the user. That matters even while the publish contract carries no
-// visibility at all: the moment it does, this is the value that would go on the
-// wire, and it has to be the one that was announced.
+// disclosed to the user. An update the caller did not ask to change keeps the
+// audience the transcript has on the village instead.
 func (p *Pipeline) resolveVisibility() schema.Visibility {
 	return config.EffectiveVisibility(p.runCfg.Visibility, p.cfg).Effective
 }
@@ -426,12 +478,26 @@ func (p *Pipeline) resolveVisibility() schema.Visibility {
 // CLI flag (runCfg.License) takes precedence over the config default (chosen at
 // kickstart). Unlike visibility there is NO forced fallback: an unset license
 // returns "" so MapMetadata omits the field and the village stores NULL — peasant
-// never imposes a license the contributor did not choose.
+// never imposes a license the contributor did not choose. An update sends it only
+// when the caller asked for a license change.
 func (p *Pipeline) resolveLicense() schema.License {
 	if p.runCfg.License != "" {
 		return p.runCfg.License
 	}
 	return p.cfg.Push.License
+}
+
+// changesVisibility reports whether the caller asked for a visibility change,
+// which is what lets an update move a published transcript. The request names
+// its own value; a change flag without one would silently mean the configured
+// default, which is exactly what an update must not apply.
+func (p *Pipeline) changesVisibility() bool {
+	return p.runCfg.ChangeVisibility && p.runCfg.Visibility != ""
+}
+
+// changesLicense is changesVisibility for the content license.
+func (p *Pipeline) changesLicense() bool {
+	return p.runCfg.ChangeLicense && p.runCfg.License != ""
 }
 
 // getTargetSessions determines which sessions to push based on flags and config.
@@ -460,13 +526,9 @@ func (p *Pipeline) getTargetSessions(ctx context.Context, parentSpanID string) (
 	baseCount = len(base)
 
 	selectionSpan := rec.StartChildSpan(perf.StagePushSelection, parentSpanID, nil)
-	base = p.filterByWizardSelection(base)
-	kept, withheld := ApplySelection(base, p.runCfg.Selection)
-	kept = ApplyRepositoryScope(kept, p.runCfg.Repository)
-	// The withheld notice runs AFTER the repository narrowing, not before it: a
-	// hook firing in one repository must not report branch conflicts belonging
-	// to another one on every commit.
-	p.noticeWithheld(ApplyRepositoryScope(withheld, p.runCfg.Repository))
+	kept, withheld := NarrowCandidates(base, p.runCfg)
+	kept = p.dropInheritedWithUnreadyRoot(ctx, kept)
+	p.noticeWithheld(withheld)
 	selectionSpan.End(perf.OutcomeOK, nil)
 	return kept, baseCount, nil
 }
@@ -497,6 +559,95 @@ func orderForBudget(ctx context.Context, sessions []ingest.PushSessionRow) []ing
 		return ordered[i].SessionID < ordered[j].SessionID
 	})
 	return ordered
+}
+
+// NarrowCandidates narrows push candidates the way a run does, in the run's
+// order: to the wizard's choice, to the sessions the auto-publish rules
+// pinned, to the saved selection, then to the repository scope. Everything
+// that describes a run before it starts (the rules' plan and the redaction
+// record) narrows through it, so it describes what the run sends. withheld
+// are the sessions the selection kept out, within the repository scope: a
+// hook firing in one repository must not report branch conflicts belonging
+// to another one on every commit.
+func NarrowCandidates(sessions []ingest.PushSessionRow, runCfg PipelineConfig) (kept, withheld []ingest.PushSessionRow) {
+	if len(runCfg.FilterSessionIDs) > 0 {
+		chosen := make(map[string]bool, len(runCfg.FilterSessionIDs))
+		for _, id := range runCfg.FilterSessionIDs {
+			chosen[id] = true
+		}
+		sessions = keepSessions(sessions, chosen)
+	}
+	if runCfg.PinnedSessionIDs != nil {
+		sessions = keepSessions(sessions, runCfg.PinnedSessionIDs)
+	}
+	kept, withheld = ApplySelection(sessions, runCfg.inheritingSelection())
+	kept = ApplyRepositoryScope(kept, runCfg.Repository)
+	return dropInheritedWithoutRoot(kept, runCfg), ApplyRepositoryScope(withheld, runCfg.Repository)
+}
+
+// dropInheritedWithoutRoot removes each session admitted only by its root's
+// selection when the root itself is not among the sessions kept: a subagent
+// session inherits the selection of a parent the run sends, never of one it
+// leaves out.
+func dropInheritedWithoutRoot(kept []ingest.PushSessionRow, runCfg PipelineConfig) []ingest.PushSessionRow {
+	if len(runCfg.InheritSelection) == 0 {
+		return kept
+	}
+	present := make(map[string]bool, len(kept))
+	for _, session := range kept {
+		present[session.SessionID] = true
+	}
+	out := make([]ingest.PushSessionRow, 0, len(kept))
+	for _, session := range kept {
+		if root, inherited := runCfg.SelectionInheritedFrom(session.SessionID); inherited && !present[root] {
+			continue
+		}
+		out = append(out, session)
+	}
+	return out
+}
+
+// dropInheritedWithUnreadyRoot removes each session admitted only by its
+// root's selection when the root is not ready to publish. The root's readiness
+// is the same check its own upload makes; it is read once per root.
+func (p *Pipeline) dropInheritedWithUnreadyRoot(ctx context.Context, kept []ingest.PushSessionRow) []ingest.PushSessionRow {
+	if len(p.runCfg.InheritSelection) == 0 {
+		return kept
+	}
+	rows := make(map[string]ingest.PushSessionRow, len(kept))
+	for _, session := range kept {
+		rows[session.SessionID] = session
+	}
+	ready := map[string]bool{}
+	out := make([]ingest.PushSessionRow, 0, len(kept))
+	for _, session := range kept {
+		root, inherited := p.runCfg.SelectionInheritedFrom(session.SessionID)
+		if !inherited {
+			out = append(out, session)
+			continue
+		}
+		rootReady, known := ready[root]
+		if !known {
+			input, _, err := p.readPublicationInput(ctx, rows[root])
+			rootReady = err == nil && ValidatePublicationInput(input) == nil
+			ready[root] = rootReady
+		}
+		if rootReady {
+			out = append(out, session)
+		}
+	}
+	return out
+}
+
+// keepSessions returns the sessions keep names, in order, in a new slice.
+func keepSessions(sessions []ingest.PushSessionRow, keep map[string]bool) []ingest.PushSessionRow {
+	out := make([]ingest.PushSessionRow, 0, len(sessions))
+	for _, session := range sessions {
+		if keep[session.SessionID] {
+			out = append(out, session)
+		}
+	}
+	return out
 }
 
 // ApplyRepositoryScope narrows sessions to the canonical project identities one
@@ -550,7 +701,10 @@ func ApplySelection(sessions []ingest.PushSessionRow, sel *SessionSelection) (ke
 // make its sessions "recorded", and that it could push without --repository,
 // which is the containment the flag exists to provide. The three states a scope
 // can actually be in are read off the scope's own recorded sessions instead.
-func (p *Pipeline) emptyReason(ctx context.Context, baseCount int) string {
+//
+// The code beside the reason is the same answer in the closed set a --json
+// document carries, so a program can branch on it without reading the prose.
+func (p *Pipeline) emptyReason(ctx context.Context, baseCount int) (clicontract.EmptyCode, string) {
 	if p.runCfg.Repository != nil {
 		all, allErr := p.allPushable(ctx)
 		return p.scopedEmptyReason(all, allErr, baseCount)
@@ -559,15 +713,15 @@ func (p *Pipeline) emptyReason(ctx context.Context, baseCount int) string {
 	// "already pushed, use --force" there would be the opposite of the truth and
 	// would point at a flag that cannot widen a selection.
 	if p.runCfg.Selection != nil && baseCount > 0 {
-		return p.renderEmpty(
+		return clicontract.EmptyFiltersExcludedAll, p.renderEmpty(
 			"No sessions match the configured selection. Widen the selection in your config (or run 'peasant kickstart') to include the projects and branches you want pushed.",
 			fmt.Sprintf("%d candidate session(s) were eligible before it. --force re-pushes already-pushed sessions; it cannot widen a selection.", baseCount))
 	}
 	all, allErr := p.allPushable(ctx)
 	if allErr != nil || len(all) == 0 {
-		return "Nothing to push. Run 'peasant ingest' first to import your sessions."
+		return clicontract.EmptyStoreHasNoSessions, "Nothing to push. Run 'peasant ingest' first to import your sessions."
 	}
-	return "All sessions already pushed. Use --force to re-push."
+	return clicontract.EmptyNothingChanged, "All sessions already pushed. Use --force to re-push."
 }
 
 // allPushable reads every session that could ever be pushed, reporting a read
@@ -610,10 +764,13 @@ func (p *Pipeline) renderEmpty(summary string, detail ...string) string {
 // each: nothing recorded here (ingest), recorded but excluded by another
 // narrowing (widen that narrowing), and recorded and already published (--force,
 // or new work). None of them is ever answered by dropping the scope.
-func (p *Pipeline) scopedEmptyReason(all []ingest.PushSessionRow, allErr error, baseCount int) string {
+//
+// A read failure carries no code: none of the closed set is true of it, and
+// the reason says the cause could not be determined.
+func (p *Pipeline) scopedEmptyReason(all []ingest.PushSessionRow, allErr error, baseCount int) (clicontract.EmptyCode, string) {
 	scope := p.runCfg.Repository
 	if allErr != nil {
-		return p.renderEmpty(
+		return "", p.renderEmpty(
 			fmt.Sprintf(
 				"Nothing was pushed for scope %s: the recorded sessions could not be read to say why. Check the analytics store, then re-run '%s'.",
 				scope.Summary(), p.manualPushCommand("--dry-run")),
@@ -628,7 +785,14 @@ func (p *Pipeline) scopedEmptyReason(all []ingest.PushSessionRow, allErr error, 
 	stale := p.staleIdentityNote(all)
 	recorded := ApplyRepositoryScope(all, scope)
 	if len(recorded) == 0 {
-		return p.renderEmpty(
+		// The prose is the scope's, but the code names the cause: a store
+		// with no session at all has nothing for any filter to exclude, and
+		// the same store reports the same code without --repository.
+		code := clicontract.EmptyFiltersExcludedAll
+		if len(all) == 0 {
+			code = clicontract.EmptyStoreHasNoSessions
+		}
+		return code, p.renderEmpty(
 			joinSentences(
 				fmt.Sprintf("No sessions are recorded for scope %s.", scope.Summary()),
 				stale,
@@ -642,7 +806,7 @@ func (p *Pipeline) scopedEmptyReason(all []ingest.PushSessionRow, allErr error, 
 	// doing rather than as an empty repository.
 	selected, _ := ApplySelection(recorded, p.runCfg.Selection)
 	if len(selected) == 0 {
-		return p.renderEmpty(
+		return clicontract.EmptyFiltersExcludedAll, p.renderEmpty(
 			joinSentences(
 				fmt.Sprintf(
 					"No sessions match the configured selection inside scope %s: %d session(s) are recorded for this repository and the selection excluded every one of them. Widen the selection in your config (or run 'peasant kickstart').",
@@ -652,7 +816,7 @@ func (p *Pipeline) scopedEmptyReason(all []ingest.PushSessionRow, allErr error, 
 			"--force re-pushes already-pushed sessions; it cannot widen a selection, and it cannot widen a repository scope.",
 			priorCandidateNote(baseCount))
 	}
-	return p.renderEmpty(
+	return clicontract.EmptyNothingChanged, p.renderEmpty(
 		joinSentences(
 			fmt.Sprintf(
 				"No new sessions to push for scope %s: %d session(s) are recorded for it and none changed since they were published. Re-push them with '%s'.",
@@ -675,7 +839,7 @@ func (p *Pipeline) manualPushCommand(extraFlag string) string {
 	if p.runCfg.Repository != nil {
 		root = p.runCfg.Repository.Root
 	}
-	command := githooks.ManualCommand(root, p.runCfg.CommandBinding)
+	command := clicommand.ManualPush(root, p.runCfg.CommandBinding)
 	if extraFlag != "" {
 		command += " " + extraFlag
 	}
@@ -745,7 +909,7 @@ func (p *Pipeline) staleIdentityNote(all []ingest.PushSessionRow) string {
 
 // ingestCommand renders ingest in the same config/data/state context as push.
 func (p *Pipeline) ingestCommand(flags string) string {
-	prefix := githooks.CommandPrefix(p.runCfg.CommandBinding)
+	prefix := clicommand.Prefix(p.runCfg.CommandBinding)
 	command := prefix + " ingest"
 	if flags != "" {
 		command += " " + flags
@@ -826,25 +990,6 @@ func (p *Pipeline) noticeWithheld(withheld []ingest.PushSessionRow) {
 	}
 }
 
-// filterByWizardSelection applies the FilterSessionIDs whitelist if set.
-// When FilterSessionIDs is nil or empty, all sessions pass through.
-func (p *Pipeline) filterByWizardSelection(sessions []ingest.PushSessionRow) []ingest.PushSessionRow {
-	if len(p.runCfg.FilterSessionIDs) == 0 {
-		return sessions
-	}
-	allowed := make(map[string]struct{}, len(p.runCfg.FilterSessionIDs))
-	for _, id := range p.runCfg.FilterSessionIDs {
-		allowed[id] = struct{}{}
-	}
-	var out []ingest.PushSessionRow
-	for _, s := range sessions {
-		if _, ok := allowed[s.SessionID]; ok {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
 // pushSession publishes one coherent database capture without source file access.
 func (p *Pipeline) pushSession(
 	ctx context.Context,
@@ -852,7 +997,7 @@ func (p *Pipeline) pushSession(
 	visibility schema.Visibility,
 	license schema.License,
 	emit schema.PushContractVersion,
-	contentCapabilities []schema.ContentCapability,
+	support RemoteCapabilitySupport,
 	parentSpanID string,
 ) (sr SessionPushResult) {
 	// Profile spans for this session. The session span is the parent for every
@@ -877,13 +1022,19 @@ func (p *Pipeline) pushSession(
 
 	stage := startProfileStage(rec, sessionSpan.ID(), subjectAttrs, perf.StagePushSessionLoad)
 	defer func() { stage.finish(sr.Error) }()
-	input, err := p.readPublicationInput(ctx, sess)
+	input, detail, err := p.readPublicationInput(ctx, sess)
 	rec.Count(perf.CounterPushDBReads, 1, perf.UnitCount, nil)
 	if err == nil {
 		err = ValidatePublicationInput(input)
 	}
-	if err != nil {
+	if reason, _ := NotReadyReasonOf(err); reason == NotReadyNoModelReply {
+		// Re-indexing alone cannot clear it; a later model reply in the session
+		// can. So the refusal names no ingest to retry.
+		err = fmt.Errorf("%w; after run-level capability negotiation and before redaction, content construction, or upload; the ordinary local run audit still records this failed session", err)
+	} else if err != nil {
 		err = fmt.Errorf("%w; after run-level capability negotiation and before redaction, content construction, or upload; the ordinary local run audit still records this failed session; retry normal ingest in this command context: %s", err, p.ingestCommand("--session "+shellQuote(sess.SessionID)))
+	}
+	if err != nil {
 		return SessionPushResult{
 			SessionID: sess.SessionID,
 			HostSlug:  sess.HostSlug,
@@ -904,6 +1055,7 @@ func (p *Pipeline) pushSession(
 	redacted := p.redactor.RedactMetadata(&meta)
 	rec.RecordPhase(perf.PhaseRedact, time.Since(redactStart))
 	meta = *redacted
+
 	stage.next(perf.StagePushSessionLoad)
 
 	metrics := input.Quality
@@ -959,6 +1111,42 @@ func (p *Pipeline) pushSession(
 
 	stage.next(perf.StagePushPayloadBuild)
 
+	// The committed input already pairs current metadata with its hydrated
+	// detail. Apply publication consent without re-reading the active generation.
+	content, err := BuildPublishTranscriptContent(detail, &meta, entries, emit, p.cfg.Push.Fields, input.SessionOrigin)
+	if err != nil {
+		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("build structured content: %w: %w", ErrInvalidPublishBody, err)}
+	}
+
+	// 4c. An update sends no license unless the caller asked for one. Village
+	// then keeps the license the transcript has; a configured default is a
+	// choice for new publications, not an instruction to relicense published
+	// ones. Before the upload, a local receipt is the only evidence that the
+	// session was published. The exact receipt (this village account, the
+	// session's current project identity) is what the skip rule compares. The
+	// question "published before?" follows the village's own key instead, the
+	// account and the session under any project identity, because a harvest
+	// can re-attribute a session to a new project while the village keeps the
+	// same transcript. A receipt from another village or account does not
+	// count: there this upload is a first publication.
+	projectHash, hashErr := schema.NewProjectHash(string(input.ReceiptProjectHash))
+	if hashErr != nil {
+		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("publish authoritative session: local project identity is invalid: %w", hashErr)}
+	}
+	previous, err := p.store.Publication(ctx, p.creds.VillageURL, p.creds.UserID, projectHash, sess.SessionID)
+	if err != nil {
+		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("compare authoritative publication receipt before upload: %w", err)}
+	}
+	publishedBefore := previous != nil
+	if !publishedBefore {
+		if publishedBefore, err = p.store.PublishedToVillage(ctx, p.creds.VillageURL, p.creds.UserID, sess.SessionID); err != nil {
+			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("compare authoritative publication receipt before upload: %w", err)}
+		}
+	}
+	if publishedBefore && !p.changesLicense() {
+		license = ""
+	}
+
 	// 5. Map metadata to publishRequest JSON.
 	publishJSON, err := MapMetadata(MapOptions{
 		Meta:          &meta,
@@ -1001,12 +1189,14 @@ func (p *Pipeline) pushSession(
 		string(meta.ModelHarness),
 		time.UnixMilli(meta.Timestamp.Start).UTC().Format("2006-01-02"),
 	)
-	// Stored origin belongs to the same database snapshot as metadata and entries.
-	content, err := BuildTranscriptContentValidated(&meta, entries, emit, p.cfg.Push.Fields, input.SessionOrigin)
+	// Derive the receiver capabilities this durable payload requires BEFORE
+	// anything can be uploaded. The scan is local (no network) and validates the
+	// exact content that will be uploaded; it neither consults nor caches any
+	// receiver's support, so it can never refuse for a receiver it did not query.
+	scan, err := ScanPublication(content)
 	if err != nil {
-		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("build structured content: %w: %w", ErrInvalidPublishBody, err)}
+		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("session %s: %w: %w", sess.SessionID, ErrInvalidPublishBody, err)}
 	}
-	requiredCapabilities := schema.RequiredContentCapabilities(*content.SessionDetail)
 	transcriptBytes, err := marshalBuiltTranscriptContent(content, p.redactor)
 	if err != nil {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("build structured content: %w", err)}
@@ -1017,32 +1207,61 @@ func (p *Pipeline) pushSession(
 	}
 
 	// 5. DRY-RUN DIVERGENCE. Everything above — read metadata, the metadata/model
-	// guards, redaction, mapping, and the client-side schema validation — is the
-	// SAME code path the real push runs; --dry-run forecasts the outcome WITHOUT
-	// performing the side effects (no content upload, receipt persistence, or audit log).
+	// guards, redaction, mapping, the client-side schema validation, and the
+	// local capability scan — is the SAME code path the real push runs; --dry-run
+	// forecasts the outcome WITHOUT performing the side effects (no content
+	// upload, receipt persistence, or audit log) and WITHOUT negotiating with any
+	// receiver. It reports the derived requirements, not a receiver's answer.
 	// The forecast status mirrors the real classify: a previously-pushed session
 	// would be an update, otherwise a new upload.
+	//
+	// The comparison with the receipt is local, so the forecast makes it too: a
+	// session the village already holds unchanged is forecast as skipped, the
+	// status the real run gives it, rather than as an update it would not send.
+	//
+	// A session the real run would ask UpdateHold about is asked here too,
+	// through the same updateHeldReason, so the forecast holds what the real
+	// run holds. The question is a read; nothing is written.
 	if p.runCfg.DryRun {
 		status := PushStatusNew
 		if sess.PushedAt != nil {
 			status = PushStatusUpdated
 		}
+		held := false
+		if !p.runCfg.Force && sess.PushedAt != nil && previous != nil {
+			if operation, opErr := schema.CanonicalizePublishRequest(request); opErr == nil {
+				if fingerprint, fpErr := schema.FingerprintPublishOperation(operation); fpErr == nil {
+					held = alreadyHeld(previous.Receipt, operation, fingerprint)
+				}
+			}
+		}
+		if held && !p.changesVisibility() {
+			status = PushStatusSkipped
+		}
+		if reason := p.updateHeldReason(ctx, sess.SessionID, held, publishedBefore); reason != "" {
+			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusHeld, HeldReason: reason}
+		}
 		return SessionPushResult{
-			SessionID: sess.SessionID,
-			HostSlug:  sess.HostSlug,
-			Title:     title,
-			Status:    status,
+			SessionID:            sess.SessionID,
+			HostSlug:             sess.HostSlug,
+			Title:                title,
+			Status:               status,
+			RequiredCapabilities: scan.Required,
 		}
 	}
-	missingCapabilities := missingContentCapabilities(contentCapabilities, requiredCapabilities)
+	// The freshly fetched receiver must advertise every token this payload
+	// requires. There is no stripping fallback: a payload carrying graph
+	// evidence is either uploaded whole to a capable receiver or refused whole.
+	missingCapabilities := support.Shortfall(scan.Required)
 	if len(missingCapabilities) > 0 {
 		return SessionPushResult{
-			SessionID: sess.SessionID,
-			HostSlug:  sess.HostSlug,
-			Status:    PushStatusError,
+			SessionID:            sess.SessionID,
+			HostSlug:             sess.HostSlug,
+			Status:               PushStatusError,
+			RequiredCapabilities: scan.Required,
 			Error: fmt.Errorf(
-				"enriched transcript push refused\n  what: session %s carries capability-bearing source evidence\n  why: the target Village did not advertise the exact %q capability tokens\n  where: push.Pipeline.pushSession\n  when: after local canonical content construction and validation, and before serialization or upload\n  meaning: no transcript bytes or metadata were sent, because silently removing the evidence would lose recorded attribution\n  fix: use a Village target that advertises these capabilities after its preservation proof passes, then retry",
-				sess.SessionID, missingCapabilities,
+				"enriched transcript push refused\n  what: session %s carries capability-bearing source evidence that the receiver may discard\n  why: %s\n  where: push.Pipeline.pushSession\n  when: after local canonical content construction and validation, and before serialization or upload\n  meaning: no transcript bytes or metadata were sent, because silently removing the evidence would lose recorded attribution; missing tokens: %q\n  fix: %s",
+				sess.SessionID, support.UnsupportedReason(), missingCapabilities, capabilityRefusalRecovery(support),
 			),
 		}
 	}
@@ -1058,7 +1277,7 @@ func (p *Pipeline) pushSession(
 	// reaching this line are the ones step 3b already redacted.
 	//
 	// Content IS redacted on the way out now, at the effective level, through the
-	// shared fail-closed redactJSONDocument helper. It invokes the same RedactJSON
+	// shared fail-closed redactJSONDocumentWithInputCap helper. It invokes the same RedactJSON
 	// rules as `peasant redact` while preserving decode and encode errors instead
 	// of passing the original document through. Redacting the serialized document
 	// here a second time is a no-op on the entry text and covers the rest of the
@@ -1105,70 +1324,116 @@ func (p *Pipeline) pushSession(
 	if err != nil {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: fmt.Errorf("fingerprint authoritative publication operation: %w", err)}
 	}
-	projectHash, hashErr := schema.NewProjectHash(string(input.ReceiptProjectHash))
-	if hashErr != nil {
-		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: fmt.Errorf("publish authoritative session: local project identity is invalid: %w", hashErr)}
-	}
-	previous, err := ledger.Publication(ctx, p.creds.VillageURL, p.creds.UserID, projectHash, sess.SessionID)
-	if err != nil {
-		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: fmt.Errorf("compare authoritative publication receipt before upload: %w", err)}
-	}
-	if !p.runCfg.Force && sess.PushedAt != nil && previous != nil && previous.Receipt.Validate() == nil &&
-		previous.Receipt.ContentHash == request.ContentHash &&
-		previous.Receipt.RequestOperationFingerprint == expectedFingerprint &&
-		schema.Visibility(previous.Receipt.Visibility) == visibility {
+	// The village already holds this operation's result. An explicit
+	// visibility change then needs no upload: the owner update below applies
+	// it, and is sent whatever the local receipt says, because the owner may
+	// have changed the transcript on the village since. An explicit license is
+	// part of the operation, so a held operation already carries it.
+	held := !p.runCfg.Force && sess.PushedAt != nil && previous != nil && alreadyHeld(previous.Receipt, operation, expectedFingerprint)
+	if held && !p.changesVisibility() {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusSkipped}
 	}
-	stage.next(perf.StagePushPublish)
-	receipt, statusCode, err := client.PublishAuthoritative(uploadCtx, request, bytes.NewReader(transcriptBytes), transcriptFilename)
-	if trace != nil {
-		rec.RecordUpload(trace.Sample(sess.SessionID))
+	// An update is asked about here, where the run knows it is one and has
+	// sent nothing yet, so a run asks once per session it updates and never
+	// for a session it skips as unchanged.
+	if reason := p.updateHeldReason(ctx, sess.SessionID, held, publishedBefore); reason != "" {
+		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusHeld, HeldReason: reason}
 	}
-	if err != nil {
-		diagnosticCtx, cancelDiagnostic := persistenceContext(ctx)
-		defer cancelDiagnostic()
-		_ = ledger.RecordPublicationAttempt(diagnosticCtx, store.PublicationAttemptDiagnostic{VillageOrigin: p.creds.VillageURL, OwnerUserID: p.creds.UserID, SessionID: sess.SessionID, ProjectHash: projectHash, Stage: store.PublicationAttemptStagePublish, Message: err.Error()})
-		// Distinguish a transport failure (statusCode 0 / connection error) from
-		// a village rejection (non-2xx status) so the error-summary table groups
-		// them correctly. Both sentinels preserve the underlying message via %w,
-		// so the connection-abort heuristic (isConnectionError) still matches.
-		sentinel := ErrVillageRejected
-		if statusCode == 0 || isConnectionError(err) {
-			sentinel = ErrNetwork
-		}
-		return SessionPushResult{
-			SessionID: sess.SessionID,
-			HostSlug:  sess.HostSlug,
-			Title:     title,
-			Status:    PushStatusError,
-			Error:     fmt.Errorf("upload: %w: %w", sentinel, err),
-		}
-	}
-	stage.next(perf.StagePushReceiptPersist)
-	if receipt.ContentHash != request.ContentHash || receipt.RequestOperationFingerprint != expectedFingerprint {
-		err = fmt.Errorf("authoritative receipt mismatch: Village returned content hash %s and operation fingerprint %s, expected %s and %s from the exact request; local applied state was not changed", receipt.ContentHash, receipt.RequestOperationFingerprint, request.ContentHash, expectedFingerprint)
-		diagnosticCtx, cancelDiagnostic := persistenceContext(ctx)
-		defer cancelDiagnostic()
-		_ = ledger.RecordPublicationAttempt(diagnosticCtx, store.PublicationAttemptDiagnostic{VillageOrigin: p.creds.VillageURL, OwnerUserID: p.creds.UserID, SessionID: sess.SessionID, ProjectHash: projectHash, Stage: store.PublicationAttemptStageValidate, Message: err.Error()})
+	var (
+		receipt    schema.AuthoritativePublishResponse
+		statusCode int
+	)
+	operationID := actionOperationID()
+	if err := p.observations.current(ctx, func() error { return nil }); err != nil {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: err}
 	}
-	if visibility == schema.VisibilityPrivate || visibility == schema.VisibilityPublic {
+	if held {
+		receipt, statusCode = previous.Receipt, http.StatusOK
+		receipt.Created = false
+	} else {
+		stage.next(perf.StagePushPublish)
+		receipt, statusCode, err = client.PublishAuthoritative(uploadCtx, request, bytes.NewReader(transcriptBytes), transcriptFilename)
+		if trace != nil {
+			rec.RecordUpload(trace.Sample(sess.SessionID))
+		}
+		if err != nil {
+			diagnosticCtx, cancelDiagnostic := persistenceContext(ctx)
+			defer cancelDiagnostic()
+			_ = ledger.RecordPublicationAttempt(diagnosticCtx, store.PublicationAttemptDiagnostic{VillageOrigin: p.creds.VillageURL, OwnerUserID: p.creds.UserID, SessionID: sess.SessionID, ProjectHash: projectHash, Stage: store.PublicationAttemptStagePublish, Message: err.Error()})
+			err = p.observations.failed(diagnosticCtx, schema.CollectiveOperationPublish, nil, nil, operationID, err)
+			// Distinguish a transport failure (statusCode 0 / connection error) from
+			// a village rejection (non-2xx status) so the error-summary table groups
+			// them correctly. Both sentinels preserve the underlying message via %w,
+			// so the connection-abort heuristic (isConnectionError) still matches.
+			sentinel := ErrVillageRejected
+			if statusCode == 0 || isConnectionError(err) {
+				sentinel = ErrNetwork
+			}
+			return SessionPushResult{
+				SessionID: sess.SessionID,
+				HostSlug:  sess.HostSlug,
+				Title:     title,
+				Status:    PushStatusError,
+				Error:     fmt.Errorf("upload: %w: %w", sentinel, err),
+			}
+		}
+		stage.next(perf.StagePushReceiptPersist)
+		if receipt.ContentHash != request.ContentHash || receipt.RequestOperationFingerprint != expectedFingerprint {
+			err = fmt.Errorf("authoritative receipt mismatch: peasant online returned content hash %s and operation fingerprint %s, expected %s and %s from the exact request; local applied state was not changed", receipt.ContentHash, receipt.RequestOperationFingerprint, request.ContentHash, expectedFingerprint)
+			diagnosticCtx, cancelDiagnostic := persistenceContext(ctx)
+			defer cancelDiagnostic()
+			_ = ledger.RecordPublicationAttempt(diagnosticCtx, store.PublicationAttemptDiagnostic{VillageOrigin: p.creds.VillageURL, OwnerUserID: p.creds.UserID, SessionID: sess.SessionID, ProjectHash: projectHash, Stage: store.PublicationAttemptStageValidate, Message: err.Error()})
+			err = p.observations.failed(diagnosticCtx, schema.CollectiveOperationPublish, nil, nil, operationID, err)
+			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: err}
+		}
+		persistCtx, cancel := persistenceContext(ctx)
+		err = p.observations.published(persistCtx, receipt, operationID)
+		cancel()
+		if err != nil {
+			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: err}
+		}
+	}
+	// A first publish opens at the requested visibility. An update keeps the
+	// audience the transcript has on the village, which its owner may have
+	// shared with collectives there, unless the caller asked for a visibility
+	// change. The village's own answer says which of the two this upload was;
+	// an upload it answered as an update can still be finishing a first
+	// publish an earlier attempt started (unfinishedFirstPublish).
+	firstPublish := receipt.Created
+	if !firstPublish && !publishedBefore && !p.changesVisibility() && schema.Visibility(receipt.Visibility) == schema.VisibilityPrivate {
+		firstPublish, err = p.unfinishedFirstPublish(ctx, sess.SessionID)
+		if err != nil {
+			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: fmt.Errorf("publication content succeeded but its earlier attempts could not be read, so its visibility was not converged and no local terminal receipt was advanced; retry this session: %w", err)}
+		}
+	}
+	if (firstPublish || p.changesVisibility()) && (visibility == schema.VisibilityPrivate || visibility == schema.VisibilityPublic) {
 		desired := schema.TranscriptUpdateVisibility(visibility)
-		if schema.Visibility(receipt.Visibility) != visibility {
+		if held || schema.Visibility(receipt.Visibility) != visibility {
+			if err := p.observations.current(ctx, func() error { return nil }); err != nil {
+				return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: fmt.Errorf("content remains on peasant online but the selected account changed before visibility convergence; no further visibility change was sent; inspect peasant online and retry explicitly with the original account: %w", err)}
+			}
 			stage.next(perf.StagePushVisibilityUpdate)
 			updated, _, updateErr := client.UpdateOwner(uploadCtx, receipt.TranscriptID, schema.OwnerTranscriptUpdateRequest{Visibility: &desired})
 			if updateErr != nil {
-				primary := fmt.Errorf("publication content succeeded but visibility convergence failed; the remote resource remains at its authoritative access state and no local terminal receipt was advanced; retry this session to apply the current configuration: %w", updateErr)
+				primary := fmt.Errorf("publication content succeeded but visibility convergence failed; the remote resource remains at its authoritative access state and no local terminal receipt was advanced; retry this session to apply the requested visibility: %w", updateErr)
+				if held {
+					primary = fmt.Errorf("peasant online did not apply the requested visibility to a transcript this account already published; no content was sent and the local receipt is unchanged; if the transcript no longer exists on peasant online, rerun with --force choosing only this session, and with --license to license it again: %w", updateErr)
+				}
 				diagnosticCtx, cancelDiagnostic := persistenceContext(ctx)
 				defer cancelDiagnostic()
 				_ = ledger.RecordPublicationAttempt(diagnosticCtx, store.PublicationAttemptDiagnostic{VillageOrigin: p.creds.VillageURL, OwnerUserID: p.creds.UserID, SessionID: sess.SessionID, ProjectHash: projectHash, Stage: store.PublicationAttemptStageVisibility, Message: primary.Error()})
+				primary = p.observations.failed(diagnosticCtx, schema.CollectiveOperationPublish, &receipt.TranscriptID, nil, operationID, primary)
 				return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: primary}
 			}
 			if schema.Visibility(updated.Visibility) != visibility || updated.TranscriptID != receipt.TranscriptID || updated.TranscriptURL != receipt.TranscriptURL {
-				primary := fmt.Errorf("owner update returned inconsistent authoritative identity or access state; local applied state was not changed; retry this session after verifying Village health")
+				primary := fmt.Errorf("owner update returned inconsistent authoritative identity or access state; local applied state was not changed; retry this session after verifying peasant online health")
+				if held {
+					primary = fmt.Errorf("owner update returned inconsistent authoritative identity or access state for a transcript this account already published; no content was sent and the local receipt is unchanged; after verifying peasant online health, rerun with --force choosing only this session to publish it again")
+				}
 				diagnosticCtx, cancelDiagnostic := persistenceContext(ctx)
 				defer cancelDiagnostic()
 				_ = ledger.RecordPublicationAttempt(diagnosticCtx, store.PublicationAttemptDiagnostic{VillageOrigin: p.creds.VillageURL, OwnerUserID: p.creds.UserID, SessionID: sess.SessionID, ProjectHash: projectHash, Stage: store.PublicationAttemptStageVisibility, Message: primary.Error()})
+				primary = p.observations.failed(diagnosticCtx, schema.CollectiveOperationPublish, &receipt.TranscriptID, nil, operationID, primary)
 				return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: primary}
 			}
 			receipt.Visibility = visibility
@@ -1186,8 +1451,10 @@ func (p *Pipeline) pushSession(
 	// successfully-uploaded transcript re-upload on every commit.
 	persistCtx, cancelPersist := persistenceContext(ctx)
 	defer cancelPersist()
-	if err := ledger.SavePublication(persistCtx, store.PublicationRecord{VillageOrigin: p.creds.VillageURL, OwnerUserID: p.creds.UserID, SessionID: sess.SessionID, ProjectHash: projectHash, Receipt: receipt}); err != nil {
-		primary := fmt.Errorf("Village accepted the publication but the terminal receipt could not be persisted; local applied state remains non-current and this session's publication cursor was not advanced; retry this session to converge without replaying other successes: %w", err)
+	if err := p.observations.current(persistCtx, func() error {
+		return ledger.SavePublication(persistCtx, store.PublicationRecord{VillageOrigin: p.creds.VillageURL, OwnerUserID: p.creds.UserID, SessionID: sess.SessionID, ProjectHash: projectHash, Receipt: receipt})
+	}); err != nil {
+		primary := fmt.Errorf("Peasant online accepted the publication but the terminal receipt could not be persisted; local applied state remains non-current and this session's publication cursor was not advanced; retry this session to converge without replaying other successes: %w", err)
 		diagnosticCtx, cancelDiagnostic := persistenceContext(ctx)
 		defer cancelDiagnostic()
 		_ = ledger.RecordPublicationAttempt(diagnosticCtx, store.PublicationAttemptDiagnostic{VillageOrigin: p.creds.VillageURL, OwnerUserID: p.creds.UserID, SessionID: sess.SessionID, ProjectHash: projectHash, Stage: store.PublicationAttemptStagePersistence, Message: primary.Error()})
@@ -1200,11 +1467,79 @@ func (p *Pipeline) pushSession(
 	}
 
 	return SessionPushResult{
-		SessionID: sess.SessionID,
-		HostSlug:  sess.HostSlug,
-		Title:     title,
-		Status:    status,
+		SessionID:            sess.SessionID,
+		HostSlug:             sess.HostSlug,
+		Title:                title,
+		Status:               status,
+		RequiredCapabilities: scan.Required,
 	}
+}
+
+// updateHeldReason is the one place a run decides whether to hold an update:
+// a session it would send again (not already held unchanged) that was
+// published before is asked about through the run's UpdateHold. The real run
+// and the dry-run forecast both call it, so they hold the same sessions. It
+// returns "" when the update goes ahead.
+func (p *Pipeline) updateHeldReason(ctx context.Context, sessionID string, held, publishedBefore bool) string {
+	if held || !publishedBefore || p.runCfg.UpdateHold == nil {
+		return ""
+	}
+	return p.runCfg.UpdateHold(ctx, sessionID)
+}
+
+// alreadyHeld reports whether the village already holds what this operation
+// would leave it holding, so uploading it again would change nothing.
+// Visibility takes no part: an update leaves the audience alone, and a
+// receipt whose visibility differs from the configured default is no reason
+// to upload. An explicit visibility change on a held operation is sent as an
+// owner update alone.
+//
+// An operation that sends no license keeps the one the village holds. That
+// leaves the village exactly where the recorded operation left it when that
+// operation set the license the receipt reports, so the same operation with
+// that license counts as a match too. Without it every transcript first
+// published with a license would upload once more for nothing.
+func alreadyHeld(receipt schema.AuthoritativePublishResponse, operation schema.CanonicalPublishOperation, fingerprint schema.PublishRequestFingerprint) bool {
+	if receipt.Validate() != nil || receipt.ContentHash != operation.ContentHash {
+		return false
+	}
+	if receipt.RequestOperationFingerprint == fingerprint {
+		return true
+	}
+	if operation.License.Kind != schema.PublishOperationPreserve || receipt.Applied.License == nil {
+		return false
+	}
+	licensed := operation
+	licensed.License = schema.PublishLicenseOperation{Kind: schema.PublishOperationReplace, License: receipt.Applied.License}
+	recorded, err := schema.FingerprintPublishOperation(licensed)
+	return err == nil && recorded == receipt.RequestOperationFingerprint
+}
+
+// unfinishedFirstPublish reports whether an upload the village answered as an
+// update finishes a first publish an earlier attempt started. The village
+// created the transcript on that attempt, so it no longer says created. What
+// says so here is that this village account holds no receipt for the session,
+// while its latest attempt to publish it failed before the receipt: the upload
+// failed or its answer was lost, the answer did not match the request, or the
+// owner visibility update failed. A latest attempt that failed at the receipt
+// save does not count: by then the village had applied every change the
+// attempt owed, so the visibility it holds now is the owner's. The caller asks
+// only while the village still holds the transcript at the private visibility
+// new content lands at, so an owner who shared or widened it since keeps that
+// choice. Like the receipt read, the attempt is found by the village's key,
+// under any project identity.
+//
+// The read runs on a context of its own, like the receipt write: the upload
+// already happened, and losing this read to the upload budget would send the
+// same content again on the next run.
+func (p *Pipeline) unfinishedFirstPublish(ctx context.Context, sessionID string) (bool, error) {
+	readCtx, cancel := persistenceContext(ctx)
+	defer cancel()
+	attempt, err := p.store.LatestSessionPublicationAttempt(readCtx, p.creds.VillageURL, p.creds.UserID, sessionID)
+	if err != nil {
+		return false, err
+	}
+	return attempt != nil && attempt.Stage != store.PublicationAttemptStagePersistence, nil
 }
 
 // preflightOutcome separates the candidates a run may still publish from the
@@ -1236,7 +1571,7 @@ func (p *Pipeline) preflight(ctx context.Context, sessions []ingest.PushSessionR
 			attrs = perf.Attributes{perf.AttrSafeSubjectID: safeSubjectID(sess.SessionID)}
 		}
 		load := rec.StartChildSpan(perf.StagePushSessionLoad, perf.ParentSpanFromContext(ctx), attrs)
-		input, readErr := p.readPublicationInput(ctx, sess)
+		input, _, readErr := p.readPublicationInput(ctx, sess)
 		if readErr == nil {
 			readErr = ValidatePublicationInput(input)
 		}

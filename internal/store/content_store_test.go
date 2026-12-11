@@ -4,7 +4,6 @@ import (
 	"context"
 	_ "embed"
 	"errors"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,10 +12,11 @@ import (
 	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
 	"gopkg.in/yaml.v3"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 //go:embed testdata/full_content.yaml
@@ -164,7 +164,7 @@ func execContentSQL(t *testing.T, s *store.Store, query string) {
 func TestFullContentDurabilityAndPaging(t *testing.T) {
 	for _, f := range loadContentFixtures(t).Cases {
 		t.Run(f.Name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "content.db")
+			path := storetest.CopyGoldenDB(t)
 			s, err := store.Open(path)
 			if err != nil {
 				t.Fatal(err)
@@ -321,11 +321,11 @@ func TestFullContentLegacyBackfillAndKeyset(t *testing.T) {
 	if _, err := s.ReadSessionEntries(ctx, id, ingest.SessionEntryReadOptions{Mode: ingest.SessionEntryReadFullContent}); err == nil {
 		t.Fatal("legacy full read succeeded")
 	}
-	targets, err := s.ListContentCaptureIncompleteSessionsAfter(ctx, "", 1)
+	targets, err := s.ListContentCaptureIncompleteSessionsAfter(ctx, "", 1, ingest.AllStoredSessions())
 	if err != nil || len(targets) != 1 || targets[0].SessionID != id {
 		t.Fatalf("first targets: %v %v", targets, err)
 	}
-	later, err := s.ListContentCaptureIncompleteSessionsAfter(ctx, id, 1)
+	later, err := s.ListContentCaptureIncompleteSessionsAfter(ctx, id, 1, ingest.AllStoredSessions())
 	if err != nil || len(later) != 1 || later[0].SessionID != next {
 		t.Fatalf("later targets: %v %v", later, err)
 	}
@@ -363,7 +363,7 @@ PRAGMA ignore_check_constraints=OFF;`)
 
 	// One eligible row is behind two ineligible ones, so a page of one proves
 	// the LIMIT counted only eligible rows.
-	targets, err := s.ListContentCaptureIncompleteSessionsAfter(ctx, "", 1)
+	targets, err := s.ListContentCaptureIncompleteSessionsAfter(ctx, "", 1, ingest.AllStoredSessions())
 	if err != nil {
 		t.Fatalf("first page: %v", err)
 	}
@@ -373,14 +373,14 @@ PRAGMA ignore_check_constraints=OFF;`)
 	if targets[0].Harness != ingest.HarnessClaudeCode {
 		t.Fatalf("recoverable target lost its harness: %+v", targets[0])
 	}
-	page, err := s.ListContentCaptureIncompleteSessionsAfter(ctx, "", 3)
+	page, err := s.ListContentCaptureIncompleteSessionsAfter(ctx, "", 3, ingest.AllStoredSessions())
 	if err != nil {
 		t.Fatalf("full page: %v", err)
 	}
 	if len(page) != 1 || page[0].SessionID != recoverable {
 		t.Fatalf("unrecognised sessions were offered as recovery targets: %+v", page)
 	}
-	after, err := s.ListContentCaptureIncompleteSessionsAfter(ctx, recoverable, 1)
+	after, err := s.ListContentCaptureIncompleteSessionsAfter(ctx, recoverable, 1, ingest.AllStoredSessions())
 	if err != nil || len(after) != 0 {
 		t.Fatalf("the walk did not end after the last eligible session: %v %v", after, err)
 	}

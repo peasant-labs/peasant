@@ -1,4 +1,17 @@
 required_names:
+  - cursor-successful-turn-ended
+  - cursor-success-with-conversation
+  - cursor-success-with-nested-conversation
+  - cursor-success-with-shadowed-conversation
+  - cursor-success-with-error
+  - cursor-success-with-user-role
+  - cursor-aborted-without-error
+  - cursor-unknown-turn-status
+  - cursor-conversation-without-role
+  - cursor-truncated-final-control
+  - claude-corrupt-internal-line
+  - claude-truncated-final-line
+  - claude-corrupt-subagent
   - cursor-user-literal-query-whitespace
   - opencode-control-with-input
   - cursor-literal-query-prose
@@ -30,10 +43,118 @@ required_names:
   - strike-orphan-tool-output
   - claude-missing-text
   - claude-summary-full-text
+  - claude-control-attachment-lone-surrogate
+  - claude-control-attachment-duplicate-key
+  - claude-control-attachment-invalid-utf8
+  - claude-control-attachment-surrogate-pair
   - claude-result-full-text
   - claude-error-full-text
+  - claude-control-permission-mode
+  - claude-control-mode
+  - claude-control-agent-setting
+  - claude-control-agent-name
+  - claude-control-ai-title
+  - claude-control-ai-title-oversized
+  - claude-control-atis-latch
+  - claude-control-attachment
+  - claude-control-attachment-oversized
+  - claude-control-attachment-oversized-shape-preview
+  - claude-control-bridge-session
+  - claude-control-started
+  - claude-control-cost-state
+  - claude-control-custom-title
+  - claude-control-file-history-delta
+  - claude-control-frame-link
+  - claude-control-fork-context-ref
+  - claude-control-worktree-state
+  - claude-control-launched
+  - claude-control-pr-link
+  - claude-control-artifact
+  - claude-control-compact-boundary
+  - claude-control-last-prompt
+  - claude-control-tool-reference
+  - claude-unknown-record-kind
   - codex-reasoning-full-text
+  - codex-control-world-state
+  - codex-control-world-state-oversized
+  - codex-control-sub-agent-activity
+  - codex-control-patch-apply-end
+  - codex-control-thread-settings-applied
+  - codex-control-compacted
+  - codex-control-compacted-replacement-history
+  - codex-control-web-search-end
+  - codex-control-web-search-end-oversized-preview
+  - codex-control-world-state-malformed
+  - codex-control-compacted-malformed
+  - codex-control-event-type-malformed
+  - codex-mirror-control-preview-refused
+  - codex-mirror-control-preview-with-response
+  - codex-mirror-control-preview-different-response-refused
 cases:
+  - name: cursor-successful-turn-ended
+    harness: cursor
+    control: true
+    source: '{"type":"turn_ended","status":"success"}'
+    want_role: system
+    want_preview_absent: true
+  - name: cursor-success-with-conversation
+    harness: cursor
+    source: '{"type":"turn_ended","status":"success","content":TEXT}'
+    reject: true
+  - name: cursor-success-with-nested-conversation
+    harness: cursor
+    source: '{"type":"turn_ended","status":"success","message":{"content":TEXT}}'
+    reject: true
+  - name: cursor-success-with-shadowed-conversation
+    harness: cursor
+    source: '{"type":"turn_ended","status":"success","message":{"content":[]},"content":TEXT}'
+    reject: true
+  - name: cursor-success-with-error
+    harness: cursor
+    source: '{"type":"turn_ended","status":"success","error":TEXT}'
+    reject: true
+  - name: cursor-success-with-user-role
+    harness: cursor
+    source: '{"type":"turn_ended","status":"success","role":"user"}'
+    reject: true
+  - name: cursor-aborted-without-error
+    harness: cursor
+    source: '{"type":"turn_ended","status":"aborted"}'
+    reject: true
+  - name: cursor-unknown-turn-status
+    harness: cursor
+    source: '{"type":"turn_ended","status":"future"}'
+    reject: true
+  - name: cursor-conversation-without-role
+    harness: cursor
+    source: '{"content":TEXT}'
+    reject: true
+  - name: cursor-truncated-final-control
+    harness: cursor
+    source: |-
+      {"role":"assistant","content":"intact"}
+      {"type":"turn_ended","status":
+    reject: true
+  - name: claude-corrupt-internal-line
+    harness: claude-code
+    source: |
+      {"type":"assistant","message":{"role":"assistant","content":"intact"}}
+      {"type":broken}
+      {"type":"assistant","message":{"role":"assistant","content":"intact later"}}
+    reject: true
+  - name: claude-truncated-final-line
+    harness: claude-code
+    source: |-
+      {"type":"assistant","message":{"role":"assistant","content":"intact"}}
+      {"type":
+    reject: true
+  - name: claude-corrupt-subagent
+    harness: claude-code
+    child: true
+    source: |
+      {"type":"assistant","message":{"role":"assistant","content":"synthetic subagent content"}}
+      {"type":broken}
+    reject: true
   - name: cursor-user-literal-query-whitespace
     harness: cursor
     text: " \n before <user_query> example </user_query> SYNTHETIC-SAFE-TAIL \n "
@@ -110,11 +231,11 @@ cases:
     harness: opencode
     origin: legacy
     projection_part: '{"id":"part_bad","type":"future_tool","text":"unsupported trace"}'
-    reject: true
+    unknown: true
   - name: codex-unknown-event-message
     harness: codex
     source: '{"type":"event_msg","payload":{"type":"future_tool","message":"unrepresented trace"}}'
-    reject: true
+    unknown: true
   - name: strike-orphan-tool-output
     harness: strike
     source: '{"type":"tool.output","data":{"callId":"missing","output":"unrepresented trace"}}'
@@ -156,7 +277,7 @@ cases:
   - name: cursor-unknown-block
     harness: cursor
     source: '{"role":"assistant","content":[{"type":"future_tool","text":"not represented"}]}'
-    reject: true
+    unknown: true
   - name: codex-missing-tool-output
     harness: codex
     source: '{"type":"response_item","payload":{"type":"function_call_output","call_id":"call_a"}}'
@@ -164,4 +285,451 @@ cases:
   - name: strike-unknown-event
     harness: strike
     source: '{"type":"assistant.future","data":{"text":"not represented"}}'
+    unknown: true
+  # Control records: harness state rather than conversation content. Each must
+  # certify, keep its provider kind and payload, and surface a factual preview.
+  # The payload assertions decode Extra: an exact key set proves the transcript
+  # envelope was stripped, and absent keys prove a capped payload dropped its
+  # original data.
+  - name: codex-control-world-state
+    harness: codex
+    control: true
+    source: '{"type":"world_state","payload":{"state":{"mode":"synthetic"}}}'
+    want_part_type: world_state
+    want_role: system
+    want_preview_absent: true
+    want_extra_keys: [state]
+    want_extra_members:
+      state: '{"mode":"synthetic"}'
+  - name: codex-control-world-state-oversized
+    harness: codex
+    control: true
+    oversized: true
+    source: '{"type":"world_state","payload":{"state":TEXT}}'
+    want_part_type: world_state
+    want_role: system
+    want_preview_absent: true
+    want_extra_keys: [kind, rawBytes]
+    want_extra_members:
+      kind: world_state
+    want_raw_bytes_min: 9000
+  - name: codex-control-sub-agent-activity
+    harness: codex
+    control: true
+    source: '{"type":"event_msg","payload":{"type":"sub_agent_activity","kind":"started","agent_path":"/root/worker"}}'
+    want_part_type: sub_agent_activity
+    want_role: system
+    want_preview: "Sub-agent activity: started /root/worker"
+    want_extra_keys: [agent_path, kind]
+    want_extra_members:
+      agent_path: /root/worker
+      kind: started
+  - name: codex-control-patch-apply-end
+    harness: codex
+    control: true
+    source: '{"type":"event_msg","payload":{"type":"patch_apply_end","call_id":"call-1","status":"completed"}}'
+    want_part_type: patch_apply_end
+    want_role: system
+    want_preview: "Patch application completed"
+    want_extra_keys: [call_id, status]
+    want_extra_members:
+      call_id: call-1
+      status: completed
+  - name: codex-control-thread-settings-applied
+    harness: codex
+    control: true
+    source: '{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"model":"synthetic-model"}}}'
+    want_part_type: thread_settings_applied
+    want_role: system
+    want_preview_absent: true
+    want_extra_keys: [thread_settings]
+    want_extra_members:
+      thread_settings: '{"model":"synthetic-model"}'
+  - name: codex-control-compacted
+    harness: codex
+    control: true
+    source: '{"type":"compacted","payload":{"summary":"synthetic summary"}}'
+    want_part_type: compacted
+    want_role: system
+    want_preview: "Context compacted"
+    want_extra_keys: [summary]
+    want_extra_members:
+      summary: synthetic summary
+  - name: codex-control-compacted-replacement-history
+    harness: codex
+    control: true
+    source: '{"type":"compacted","payload":{"message":"","replacement_history":[{"type":"message","role":"user","content":[{"type":"input_text","text":"earlier"}]},{"type":"compaction","encrypted_content":"gAAAAABsecret"}],"replacement_history_metadata":[{"model":"gpt-5"},{"model":"gpt-5"}]}}'
+    want_part_type: compacted
+    want_role: system
+    want_preview: "Context compacted"
+    want_extra_keys: [kept_message_count, message]
+    want_extra_members:
+      kept_message_count: "2"
+    want_extra_absent: [replacement_history, replacement_history_metadata]
+  - name: codex-control-web-search-end
+    harness: codex
+    control: true
+    source: '{"type":"event_msg","payload":{"type":"web_search_end","call_id":"search-1","query":"synthetic query"}}'
+    want_part_type: web_search_end
+    want_role: system
+    want_preview: "Web search completed: synthetic query"
+    want_extra_keys: [call_id, query]
+    want_extra_members:
+      call_id: search-1
+      query: synthetic query
+  - name: codex-control-web-search-end-oversized-preview
+    harness: codex
+    control: true
+    oversized: true
+    tolerant: true
+    source: '{"type":"event_msg","payload":{"type":"web_search_end","query":TEXT}}'
+    want_part_type: web_search_end
+    want_role: system
+    want_preview_unbounded: true
+    want_extra_keys: [kind, rawBytes]
+    want_extra_members:
+      kind: web_search_end
+    want_extra_absent: [query]
+    want_raw_bytes_min: 9000
+  - name: codex-control-world-state-malformed
+    harness: codex
+    source: '{"type":"world_state","payload":[]}'
     reject: true
+  - name: codex-control-compacted-malformed
+    harness: codex
+    source: '{"type":"compacted","payload":null}'
+    reject: true
+  - name: codex-control-event-type-malformed
+    harness: codex
+    source: '{"type":"event_msg","payload":{"type":7}}'
+    reject: true
+  - name: codex-mirror-control-preview-refused
+    harness: codex
+    source: |
+      {"type":"event_msg","payload":{"type":"agent_message","message":"Context compacted"}}
+      {"type":"compacted","payload":{"summary":"synthetic summary"}}
+    reject: true
+  - name: codex-mirror-control-preview-with-response
+    harness: codex
+    text: Context compacted
+    source: |
+      {"type":"event_msg","payload":{"type":"agent_message","message":"Context compacted"}}
+      {"type":"compacted","payload":{"summary":"synthetic summary"}}
+      {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":TEXT}]}}
+  - name: codex-mirror-control-preview-different-response-refused
+    harness: codex
+    source: |
+      {"type":"event_msg","payload":{"type":"agent_message","message":"Context compacted"}}
+      {"type":"compacted","payload":{"summary":"synthetic summary"}}
+      {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"different response"}]}}
+    reject: true
+  - name: claude-control-permission-mode
+    harness: claude-code
+    control: true
+    source: '{"type":"permission-mode","permissionMode":"acceptEdits","uuid":"pm-1"}'
+    want_part_type: permission-mode
+    want_role: system
+    want_preview: "permission mode: acceptEdits"
+    want_extra_keys: [permissionMode]
+    want_extra_members:
+      permissionMode: acceptEdits
+  - name: claude-control-mode
+    harness: claude-code
+    control: true
+    source: '{"type":"mode","mode":"plan","uuid":"mode-1"}'
+    want_part_type: mode
+    want_role: system
+    want_preview: "mode: plan"
+    want_extra_keys: [mode]
+    want_extra_members:
+      mode: plan
+  - name: claude-control-agent-setting
+    harness: claude-code
+    control: true
+    source: '{"type":"agent-setting","agentSetting":"reviewer","agentId":"agent-7","uuid":"as-1"}'
+    want_part_type: agent-setting
+    want_role: system
+    want_preview: "agent: reviewer"
+    want_extra_keys: [agentId, agentSetting]
+    want_extra_members:
+      agentId: agent-7
+      agentSetting: reviewer
+  - name: claude-control-agent-name
+    harness: claude-code
+    control: true
+    source: '{"type":"agent-name","agentName":"scout","uuid":"an-1"}'
+    want_part_type: agent-name
+    want_role: system
+    want_preview: "agent name: scout"
+    want_extra_keys: [agentName]
+    want_extra_members:
+      agentName: scout
+  - name: claude-control-ai-title
+    harness: claude-code
+    control: true
+    source: '{"type":"ai-title","aiTitle":"Synthetic fixture session","uuid":"t-1"}'
+    want_part_type: ai-title
+    want_role: system
+    want_preview: "session title: Synthetic fixture session"
+    want_extra_keys: [aiTitle]
+    want_extra_members:
+      aiTitle: "Synthetic fixture session"
+  - name: claude-control-ai-title-oversized
+    harness: claude-code
+    control: true
+    oversized: true
+    tolerant: true
+    source: '{"type":"ai-title","aiTitle":TEXT,"uuid":"ait-big","sessionId":"session-1"}'
+    want_part_type: ai-title
+    want_role: system
+    want_preview_unbounded: true
+    want_extra_keys: [kind, rawBytes]
+    want_extra_members:
+      kind: ai-title
+    want_extra_absent: [aiTitle, uuid, sessionId]
+    want_raw_bytes_min: 262144
+  - name: claude-control-atis-latch
+    harness: claude-code
+    control: true
+    source: '{"type":"atis-latch","state":"armed","uuid":"al-1"}'
+    want_part_type: atis-latch
+    want_role: system
+    want_preview: "atis-latch: armed"
+    want_extra_keys: [state]
+    want_extra_members:
+      state: armed
+  - name: claude-control-attachment
+    harness: claude-code
+    control: true
+    source: '{"type":"attachment","attachment":{"type":"hook_success","hookName":"post-tool"},"agentId":"agent-7","agentName":"scout","isSidechain":true,"sessionId":"session-1","session_id":"session-2","uuid":"at-1","parentUuid":"parent-1","logicalParentUuid":"logical-1","timestamp":"2026-01-01T00:00:00Z","cwd":"/synthetic","gitBranch":"synthetic-branch","entrypoint":"cli","userType":"external","version":"1.0.0","slug":"synthetic"}'
+    want_part_type: attachment
+    want_role: system
+    want_preview: "post-tool"
+    want_extra_keys: [agentId, agentName, attachment, isSidechain]
+    want_extra_members:
+      agentId: agent-7
+      agentName: scout
+      attachment: '{"type":"hook_success","hookName":"post-tool"}'
+      isSidechain: "true"
+    want_extra_absent: [type, sessionId, session_id, uuid, parentUuid, logicalParentUuid, timestamp, cwd, gitBranch, entrypoint, userType, version, slug]
+  - name: claude-control-attachment-oversized
+    harness: claude-code
+    control: true
+    oversized: true
+    source: '{"type":"attachment","attachment":{"type":"hook_success","hookData":TEXT},"uuid":"at-big"}'
+    want_part_type: attachment
+    want_role: system
+    want_preview: "attachment"
+    want_extra_keys: [attachmentType, kind, rawBytes]
+    want_extra_members:
+      kind: attachment
+      attachmentType: hook_success
+    want_extra_absent: [attachment, hookData, uuid]
+    want_raw_bytes_min: 262144
+  - name: claude-control-attachment-oversized-shape-preview
+    # The preview is computed from the stripped payload before the cap, so an
+    # oversized record still renders its safe shape instead of only the kind.
+    harness: claude-code
+    control: true
+    oversized: true
+    source: '{"type":"attachment","attachment":{"type":"hook_success","hookName":"post-tool","hookData":TEXT},"uuid":"at-big-hook"}'
+    want_part_type: attachment
+    want_role: system
+    want_preview: "post-tool"
+    want_extra_keys: [attachmentType, kind, rawBytes]
+    want_extra_members:
+      kind: attachment
+      attachmentType: hook_success
+    want_extra_absent: [attachment, hookData, uuid]
+    want_raw_bytes_min: 262144
+  - name: claude-control-attachment-lone-surrogate
+    harness: claude-code
+    control: true
+    source: '{"type":"attachment","attachment":{"type":"hook_success","stdout":"build ok \ud83d"},"uuid":"at-surrogate"}'
+    want_part_type: attachment
+    want_role: system
+    want_preview: "attachment"
+    want_extra_keys: [attachmentType, kind, rawBytes]
+    want_extra_members:
+      kind: attachment
+      attachmentType: hook_success
+    want_extra_absent: [attachment, stdout, uuid]
+  - name: claude-control-attachment-duplicate-key
+    harness: claude-code
+    control: true
+    source: '{"type":"attachment","attachment":{"type":"hook_success","stdout":"first","stdout":"second"},"uuid":"at-duplicate"}'
+    want_part_type: attachment
+    want_role: system
+    want_preview: "attachment"
+    want_extra_keys: [attachmentType, kind, rawBytes]
+    want_extra_members:
+      kind: attachment
+      attachmentType: hook_success
+    want_extra_absent: [attachment, stdout, uuid]
+  - name: claude-control-attachment-invalid-utf8
+    harness: claude-code
+    control: true
+    invalid_utf8: true
+    source: '{"type":"attachment","attachment":{"type":"hook_success","stdout":"build ok INVALIDBYTE"},"uuid":"at-invalid"}'
+    want_part_type: attachment
+    want_role: system
+    want_preview: "attachment"
+    want_extra_keys: [attachmentType, kind, rawBytes]
+    want_extra_members:
+      kind: attachment
+      attachmentType: hook_success
+    want_extra_absent: [attachment, stdout, uuid]
+  # The clean twin of the three above: a complete surrogate pair is valid
+  # evidence, so the payload is retained whole.
+  - name: claude-control-attachment-surrogate-pair
+    harness: claude-code
+    control: true
+    source: '{"type":"attachment","attachment":{"type":"hook_success","stdout":"build ok \ud83d\ude00"},"uuid":"at-pair"}'
+    want_part_type: attachment
+    want_role: system
+    want_preview: "attachment"
+    want_extra_keys: [attachment]
+    want_extra_members:
+      attachment: '{"type":"hook_success","stdout":"build ok \ud83d\ude00"}'
+    want_extra_absent: [kind, rawBytes, uuid]
+  - name: claude-control-bridge-session
+    harness: claude-code
+    control: true
+    source: '{"type":"bridge-session","bridgeSessionId":"bridge-1","uuid":"bs-1"}'
+    want_part_type: bridge-session
+    want_role: system
+    want_preview: "bridge-session: bridge-1"
+    want_extra_keys: [bridgeSessionId]
+    want_extra_members:
+      bridgeSessionId: bridge-1
+  - name: claude-control-started
+    harness: claude-code
+    control: true
+    source: '{"type":"started","agentId":"agent-7","key":"v2:deadbeef","uuid":"st-1"}'
+    want_part_type: started
+    want_role: system
+    want_preview: "started: agent-7"
+    want_extra_keys: [agentId, key]
+    want_extra_members:
+      agentId: agent-7
+      key: "v2:deadbeef"
+  - name: claude-control-cost-state
+    harness: claude-code
+    control: true
+    source: '{"type":"cost-state","totalCostUSD":0.12,"totalDuration":1500,"totalLinesAdded":12,"totalLinesRemoved":3,"uuid":"cs-1"}'
+    want_part_type: cost-state
+    want_role: system
+    want_preview: "cost: $0.12, duration: 1.5s, lines: +12/-3"
+    want_extra_keys: [totalCostUSD, totalDuration, totalLinesAdded, totalLinesRemoved]
+    want_extra_members:
+      totalCostUSD: "0.12"
+      totalDuration: "1500"
+      totalLinesAdded: "12"
+      totalLinesRemoved: "3"
+  - name: claude-control-custom-title
+    harness: claude-code
+    control: true
+    source: '{"type":"custom-title","title":"Synthetic title","uuid":"ct-1"}'
+    want_part_type: custom-title
+    want_role: system
+    want_preview: "custom-title: Synthetic title"
+    want_extra_keys: [title]
+    want_extra_members:
+      title: "Synthetic title"
+  - name: claude-control-file-history-delta
+    harness: claude-code
+    control: true
+    source: '{"type":"file-history-delta","path":"/synthetic/file.go","uuid":"fh-1"}'
+    want_part_type: file-history-delta
+    want_role: system
+    want_preview: "file-history-delta: /synthetic/file.go"
+    want_extra_keys: [path]
+    want_extra_members:
+      path: /synthetic/file.go
+  - name: claude-control-frame-link
+    harness: claude-code
+    control: true
+    source: '{"type":"frame-link","frameId":"frame-1","uuid":"fl-1"}'
+    want_part_type: frame-link
+    want_role: system
+    want_preview: "frame-link: frame-1"
+    want_extra_keys: [frameId]
+    want_extra_members:
+      frameId: frame-1
+  - name: claude-control-fork-context-ref
+    harness: claude-code
+    control: true
+    source: '{"type":"fork-context-ref","forkId":"fork-1","uuid":"fc-1"}'
+    want_part_type: fork-context-ref
+    want_role: system
+    want_preview: "fork-context-ref: fork-1"
+    want_extra_keys: [forkId]
+    want_extra_members:
+      forkId: fork-1
+  - name: claude-control-worktree-state
+    harness: claude-code
+    control: true
+    source: '{"type":"worktree-state","branch":"synthetic-branch","uuid":"ws-1"}'
+    want_part_type: worktree-state
+    want_role: system
+    want_preview: "worktree-state: synthetic-branch"
+    want_extra_keys: [branch]
+    want_extra_members:
+      branch: synthetic-branch
+  - name: claude-control-launched
+    harness: claude-code
+    control: true
+    source: '{"type":"launched","launchId":"launch-1","uuid":"l-1"}'
+    want_part_type: launched
+    want_role: system
+    want_preview: "launched: launch-1"
+    want_extra_keys: [launchId]
+    want_extra_members:
+      launchId: launch-1
+  - name: claude-control-pr-link
+    harness: claude-code
+    control: true
+    source: '{"type":"pr-link","prNumber":42,"prRepository":"peasant-labs/peasant","prUrl":"https://github.com/peasant-labs/peasant/pull/42","uuid":"pr-1"}'
+    want_part_type: pr-link
+    want_role: system
+    want_preview: "PR #42 (peasant-labs/peasant)"
+    want_extra_keys: [prNumber, prRepository, prUrl]
+    want_extra_members:
+      prNumber: "42"
+      prRepository: peasant-labs/peasant
+      prUrl: https://github.com/peasant-labs/peasant/pull/42
+  - name: claude-control-artifact
+    harness: claude-code
+    control: true
+    source: '{"type":"artifact-autoreact-ledger","artifactId":"ledger-1","uuid":"ar-1"}'
+    want_part_type: artifact-autoreact-ledger
+    want_role: system
+    want_preview: "artifact-autoreact-ledger: ledger-1"
+    want_extra_keys: [artifactId]
+    want_extra_members:
+      artifactId: ledger-1
+  - name: claude-control-compact-boundary
+    harness: claude-code
+    control: true
+    source: '{"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"auto","preTokens":120000,"postTokens":40000},"uuid":"cb-1","sessionId":"session-1"}'
+    want_part_type: compact-boundary
+    want_role: system
+    want_preview: "Context compacted (auto): 120000 -> 40000 tokens"
+    want_extra_keys: [compactMetadata, subtype]
+    want_extra_members:
+      compactMetadata: '{"trigger":"auto","preTokens":120000,"postTokens":40000}'
+  - name: claude-control-last-prompt
+    harness: claude-code
+    control: true
+    source: '{"type":"last-prompt","prompt":"synthetic prompt","uuid":"lp-1"}'
+    want_preview_absent: true
+  - name: claude-control-tool-reference
+    harness: claude-code
+    control: true
+    source: '{"type":"user","message":{"role":"user","content":[{"type":"tool_reference","tool_name":"Bash"}]},"uuid":"tr-1"}'
+    want_part_type: tool_reference
+    want_role: user
+  - name: claude-unknown-record-kind
+    harness: claude-code
+    source: '{"type":"future-record","payload":"a record kind no shipped build represents"}'
+    unknown: true

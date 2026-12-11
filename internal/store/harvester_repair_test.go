@@ -24,6 +24,7 @@ type harvesterRepairSession struct {
 	IndexedInputHash                  string           `yaml:"indexed_input_hash"` // "set" | "clear" | ""
 	PublicationCaptureRevision        int              `yaml:"publication_capture_revision"`
 	IndexedPublicationCaptureRevision int              `yaml:"indexed_publication_capture_revision"`
+	CWDProvenance                     string           `yaml:"cwd_provenance_kind"`
 	MetadataRowAtRevision             *int             `yaml:"metadata_row_at_revision"`
 }
 
@@ -96,6 +97,9 @@ func seedRepairSession(t *testing.T, s *store.Store, session harvesterRepairSess
 			"UPDATE sessions SET publication_capture_revision = ?, indexed_publication_capture_revision = ? WHERE session_id = ?",
 			session.PublicationCaptureRevision, session.IndexedPublicationCaptureRevision)
 	}
+	if session.CWDProvenance != "" {
+		inputSQL(t, s, session.ID, "UPDATE sessions SET cwd_provenance_kind = ? WHERE session_id = ?", session.CWDProvenance)
+	}
 	if session.MetadataRowAtRevision != nil {
 		inputSQL(t, s, session.ID,
 			`INSERT INTO session_publication_metadata
@@ -138,7 +142,7 @@ func TestStore_HarvesterRepairInventories(t *testing.T) {
 
 			switch c.Selector {
 			case "stale_adapter":
-				ids, err := s.ListStaleAdapterSessions(ctx, adapterTargets(c, c.AdapterTarget), nil)
+				ids, err := s.ListStaleAdapterSessions(ctx, adapterTargets(c, c.AdapterTarget), nil, ingest.AllStoredSessions())
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -146,7 +150,7 @@ func TestStore_HarvesterRepairInventories(t *testing.T) {
 					t.Fatalf("adapter target %d selected %v, want %v", c.AdapterTarget, got, expected)
 				}
 				if c.BaselineTargetSelectsNone {
-					baseline, err := s.ListStaleAdapterSessions(ctx, adapterTargets(c, 1), nil)
+					baseline, err := s.ListStaleAdapterSessions(ctx, adapterTargets(c, 1), nil, ingest.AllStoredSessions())
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -155,7 +159,7 @@ func TestStore_HarvesterRepairInventories(t *testing.T) {
 					}
 				}
 			case "repair":
-				ids, err := s.ListSessionsNeedingRepair(ctx, repairTargets(c.HarnessTargets))
+				ids, err := s.ListSessionsNeedingRepair(ctx, repairTargets(c.HarnessTargets), ingest.AllStoredSessions())
 				if err != nil {
 					t.Fatal(err)
 				}

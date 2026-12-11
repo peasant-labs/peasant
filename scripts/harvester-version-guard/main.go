@@ -14,15 +14,44 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+
+	"github.com/peasant-labs/peasant/internal/ingest/testfixture"
 )
 
 //go:embed probe_test.go.txt
 var probe []byte
 
+// The probe's parserVersions, in the form for a revision with per-harness
+// registration (internal/ingest/harvester_versions.go) and in the form for an
+// older revision without it; versionProbe picks one per archived tree.
+var (
+	//go:embed versions_test.go.txt
+	versionsProbe []byte
+	//go:embed versions_legacy_test.go.txt
+	legacyVersionsProbe []byte
+)
+
+// versionProbe returns the parserVersions source for the revision archived at
+// tree. This is the sole historical bridge: before per-harness registration,
+// adapter baseline 1 and CurrentIndexVersion described these same parsers.
+func versionProbe(tree string) ([]byte, error) {
+	registry := filepath.Join(tree, "internal", "ingest", "harvester_versions.go")
+	_, err := os.Stat(registry)
+	switch {
+	case err == nil:
+		return versionsProbe, nil
+	case os.IsNotExist(err):
+		return legacyVersionsProbe, nil
+	default:
+		return nil, fmt.Errorf("cannot tell which version registry the archived revision at %s uses: stat %s: %w; the guard compares nothing until it can read the archive, so check the temporary directory's permissions and retry", tree, registry, err)
+	}
+}
+
 type versions struct{ AdapterVersion, IndexerVersion int }
 type snapshot struct {
-	Versions map[string]versions
-	Outputs  map[string]json.RawMessage
+	Versions       map[string]versions
+	Outputs        map[string]json.RawMessage
+	NativeObserved []string
 }
 
 func main() {
@@ -104,15 +133,64 @@ func run(base, candidate string) error {
 			return err
 		}
 	}
+	// Install the same fixture builder before resolving its dependencies in
+	// either tree. Each corpus is saved above before the overlay is applied.
+	for _, tree := range []string{baseTree, candidateTree} {
+		if err := installFixtureBuilder(tree, builder, nativeCorpora[tree]); err != nil {
+			return err
+		}
+		// The shared builder returns paths, never driver Conn/Stmt types. Older
+		// production keeps its driver and module graph; only otherwise-absent
+		// package support is supplied.
+		if err := supplyFixtureDriver(tree, candidateTree); err != nil {
+			return err
+		}
+	}
+	baseNames, err := testfixture.CaseNames(nativeCorpora[baseTree])
+	if err != nil {
+		return err
+	}
+	candidateNames, err := testfixture.CaseNames(nativeCorpora[candidateTree])
+	if err != nil {
+		return err
+	}
+	sort.Strings(baseNames)
+	sort.Strings(candidateNames)
+	// The candidate corpus is compared in full. The base pass replays only the
+	// cases whose bytes changed, so an edit that weakens a fixture is judged
+	// against the old body; an unchanged case would repeat the candidate pass,
+	// and a removed case is guarded by required_cases instead.
+	changedNames, err := testfixture.ChangedCaseNames(nativeCorpora[baseTree], nativeCorpora[candidateTree])
+	if err != nil {
+		return err
+	}
 	var failures []string
 	for _, corpus := range []string{baseTree, candidateTree} {
-		old, err := capture(baseTree, corpus, candidateTree, temp, builder, nativeCorpora[corpus])
+		names := changedNames
+		if corpus == candidateTree {
+			names = candidateNames
+		}
+		namesJSON, err := json.Marshal(names)
 		if err != nil {
 			return err
 		}
-		current, err := capture(candidateTree, corpus, candidateTree, temp, builder, nativeCorpora[corpus])
+		// One native root per corpus pass: the two parsers must see the same
+		// absolute locator, because unattributed sessions derive project
+		// identity from it.
+		nativeRoot, err := os.MkdirTemp(temp, "native-")
 		if err != nil {
 			return err
+		}
+		old, err := capture(baseTree, corpus, candidateTree, temp, builder, nativeCorpora[corpus], string(namesJSON), nativeRoot)
+		if err != nil {
+			return err
+		}
+		current, err := capture(candidateTree, corpus, candidateTree, temp, builder, nativeCorpora[corpus], string(namesJSON), nativeRoot)
+		if err != nil {
+			return err
+		}
+		if unobserved := unobservedNative(names, old.NativeObserved); len(unobserved) > 0 {
+			return fmt.Errorf("native fixtures were not observed by the base parser: %v", unobserved)
 		}
 		failures = append(failures, compare(old, current)...)
 	}
@@ -131,9 +209,151 @@ func run(base, candidate string) error {
 	return nil
 }
 
-func capture(tree, corpus, fallbackCorpus, temp, builder string, nativeCorpus []byte) (snapshot, error) {
-	var result snapshot
-	err := filepath.WalkDir(builder, func(path string, entry fs.DirEntry, walkErr error) error {
+const (
+	fixtureDriverPath       = "third_party/zombiezen-sqlite"
+	fixtureDriverImportPath = "github.com/peasant-labs/peasant/" + fixtureDriverPath
+	corpusEnv               = "PEASANT_GUARD_CORPUS"
+	fallbackCorpusEnv       = "PEASANT_GUARD_FALLBACK_CORPUS"
+	observedNativeEnv       = "PEASANT_GUARD_OBSERVED_NATIVE"
+	outputEnv               = "PEASANT_GUARD_OUTPUT"
+	nativeRootEnv           = "PEASANT_GUARD_NATIVE"
+)
+
+func fixtureDriverFiles(root string) (map[string][]byte, error) {
+	files := make(map[string][]byte)
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if relative != "LICENSE" && (!strings.HasSuffix(relative, ".go") || strings.HasSuffix(relative, "_test.go")) {
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("fixture driver support is not regular: %s", relative)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		files[relative] = data
+		return nil
+	})
+	return files, err
+}
+
+// fixtureDriverPackages asks Go for the fixture builder's transitive driver
+// dependencies in this tree. The comparison must fail closed if the graph
+// cannot be resolved, rather than assume that an unfamiliar package is unused.
+func fixtureDriverPackages(tree string) (map[string]bool, error) {
+	out, err := command(tree, "go", "list", "-mod=readonly", "-deps", "-f", "{{.ImportPath}}", "./internal/ingest/testfixture")
+	if err != nil {
+		return nil, fmt.Errorf("resolve shared fixture builder dependencies in %s: %w", filepath.Base(tree), err)
+	}
+	packages := make(map[string]bool)
+	for _, path := range strings.Fields(string(out)) {
+		if path == fixtureDriverImportPath {
+			packages["."] = true
+		} else if relative, ok := strings.CutPrefix(path, fixtureDriverImportPath+"/"); ok {
+			packages[relative] = true
+		}
+	}
+	return packages, nil
+}
+
+func fixtureDriverPackageFiles(files map[string][]byte, packages map[string]bool) map[string][]byte {
+	selected := make(map[string][]byte)
+	for name, data := range files {
+		if name == "LICENSE" || packages[filepath.ToSlash(filepath.Dir(name))] {
+			selected[name] = data
+		}
+	}
+	return selected
+}
+
+func supplyFixtureDriver(tree, candidateTree string) error {
+	source := filepath.Join(candidateTree, fixtureDriverPath)
+	if _, err := os.Stat(source); os.IsNotExist(err) {
+		return nil // Earlier candidate builders use their original module dependency.
+	} else if err != nil {
+		return err
+	}
+	files, err := fixtureDriverFiles(source)
+	if err != nil {
+		return err
+	}
+	if _, ok := files["sqlite.go"]; !ok {
+		return fmt.Errorf("shared fixture driver lacks sqlite.go")
+	}
+	if tree == candidateTree {
+		return nil
+	}
+	destination := filepath.Join(tree, fixtureDriverPath)
+	if _, err := os.Stat(destination); err == nil {
+		existing, err := fixtureDriverFiles(destination)
+		if err != nil {
+			return err
+		}
+		// The builder is compiled separately with each tree. Compare every
+		// source file of the union of their actual driver dependency packages,
+		// but leave unrelated packages (such as migrations) historical. Never
+		// overwrite any part of an existing production driver.
+		required, err := fixtureDriverPackages(tree)
+		if err != nil {
+			return err
+		}
+		candidateRequired, err := fixtureDriverPackages(candidateTree)
+		if err != nil {
+			return err
+		}
+		for name := range candidateRequired {
+			required[name] = true
+		}
+		if !reflect.DeepEqual(fixtureDriverPackageFiles(existing, required), fixtureDriverPackageFiles(files, required)) {
+			return fmt.Errorf("cannot replace historical production driver with shared fixture support in %s", filepath.Base(tree))
+		}
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	for relative, data := range files {
+		target := filepath.Join(destination, relative)
+		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(target, data, 0600); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("Supplied candidate SQLite support for shared fixture builder in %s; production imports and go.mod unchanged\n", filepath.Base(tree))
+	return nil
+}
+
+// unobservedNative lists the passed cases the probe did not process. A name is
+// observed because the probe recorded it, not because its output is non-empty:
+// an empty database is a legitimate observation.
+func unobservedNative(names, observed []string) []string {
+	seen := make(map[string]bool, len(observed))
+	for _, name := range observed {
+		seen[name] = true
+	}
+	var missing []string
+	for _, name := range names {
+		if !seen[name] {
+			missing = append(missing, name)
+		}
+	}
+	return missing
+}
+
+func installFixtureBuilder(tree, builder string, nativeCorpus []byte) error {
+	return filepath.WalkDir(builder, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -157,7 +377,11 @@ func capture(tree, corpus, fallbackCorpus, temp, builder string, nativeCorpus []
 		}
 		return os.WriteFile(target, data, 0600)
 	})
-	if err != nil {
+}
+
+func capture(tree, corpus, fallbackCorpus, temp, builder string, nativeCorpus []byte, observedNames string, nativeRoot string) (snapshot, error) {
+	var result snapshot
+	if err := installFixtureBuilder(tree, builder, nativeCorpus); err != nil {
 		return result, err
 	}
 	probeDir := filepath.Join(tree, "internal", "ingest")
@@ -167,29 +391,20 @@ func capture(tree, corpus, fallbackCorpus, temp, builder string, nativeCorpus []
 	if err := os.WriteFile(filepath.Join(probeDir, "harvester_guard_probe_test.go"), probe, 0600); err != nil {
 		return result, err
 	}
-	// This is the sole historical bridge: before per-harness registration,
-	// adapter baseline 1 and CurrentIndexVersion described these same parsers.
-	versionSource := `package ingest_test
-import "github.com/peasant-labs/peasant/internal/ingest"
-func parserVersions() map[string]versions {
- result := make(map[string]versions)
- for harness := range ingest.DefaultAdapterRegistry {
-  target := ingest.HarvesterVersionRegistry[harness]
-  result[string(harness)] = versions{target.AdapterVersion, target.IndexerVersion}
- }
- return result
-}`
-	if _, err := os.Stat(filepath.Join(tree, "internal/ingest/harvester_versions.go")); os.IsNotExist(err) {
-		versionSource = strings.Replace(versionSource, "target := ingest.HarvesterVersionRegistry[harness]", "", 1)
-		versionSource = strings.Replace(versionSource, "target.AdapterVersion, target.IndexerVersion", "1, ingest.CurrentIndexVersion", 1)
+	versionSource, err := versionProbe(tree)
+	if err != nil {
+		return result, err
 	}
-	if err := os.WriteFile(filepath.Join(probeDir, "harvester_guard_versions_test.go"), []byte(versionSource), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(probeDir, "harvester_guard_versions_test.go"), versionSource, 0600); err != nil {
 		return result, err
 	}
 	output := filepath.Join(temp, "snapshot.json")
-	cmd := exec.Command("go", "test", "-race", "-count=1", "-run", "^TestHarvesterGuardCapture$", "./internal/ingest")
+	// The native corpus runs in parallel, so keep the race detector on: the
+	// fan-out is the guard's own concurrent code, and the gate's race lane does
+	// not execute this injected probe.
+	cmd := exec.Command("go", "test", "-race", "-count=1", "-parallel=8", "-run", "^TestHarvesterGuardCapture$", "./internal/ingest")
 	cmd.Dir = tree
-	cmd.Env = append(os.Environ(), "PEASANT_GUARD_CORPUS="+corpus, "PEASANT_GUARD_FALLBACK_CORPUS="+fallbackCorpus, "PEASANT_GUARD_OUTPUT="+output, "PEASANT_GUARD_NATIVE="+filepath.Join(temp, "native"))
+	cmd.Env = append(os.Environ(), corpusEnv+"="+corpus, fallbackCorpusEnv+"="+fallbackCorpus, observedNativeEnv+"="+observedNames, outputEnv+"="+output, nativeRootEnv+"="+nativeRoot)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return result, fmt.Errorf("cannot compare %s against corpus %s; restore compatible probe APIs/fixtures before claiming a guard result: %w\n%s", filepath.Base(tree), filepath.Base(corpus), err, out)
 	}

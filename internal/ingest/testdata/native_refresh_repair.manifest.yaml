@@ -1,0 +1,14 @@
+# Required case names for the native repair maintenance oracle. The test
+# asserts this set equals the fixture's case names exactly, so a deleted or
+# renamed case fails instead of silently shrinking the oracle.
+requiredNames:
+  - codex_stale_v1_maintenance_repair
+  - codex_failed_capture_retains_last_good
+  - codex_future_state_refused
+  - codex_unrelated_harness_unchanged
+  - opencode_stale_v1_native_activation
+  - opencode_v1_full_authority_holds_unfinished_native
+  - claude_flag_without_stand_in_retains_latest_attempt
+  - claude_legacy_null_artifact_retains_with_provided_identity
+  - claude_certificate_authority_retains_latest_attempt
+  - claude_explicit_rebuild_over_latest_attempt_clears_pointer

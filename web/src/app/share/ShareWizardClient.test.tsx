@@ -2,13 +2,17 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ShareWizardClient } from '@/app/share/ShareWizardClient';
+import { PublishProvider } from '@/contexts/PublishContext';
+import { buildGroupedSyncResponse } from '@/app/share/testdata/grouped-sync';
 import * as useMockConfig from '@/hooks/useMockConfig';
 import * as mockData from '@/lib/share/mock-data';
+import { loadChooserRequests } from '@/app/share/testdata/chooser-requests';
+import { LocalRoute } from '@peasant-labs/schema/local-api';
 
 vi.mock('@/hooks/useMockConfig');
 vi.mock('@/lib/share/mock-data');
 
-// Four visible steps: Choose → Labels → Redact → Submit. RedactionStep is
+// Three visible steps: Choose → Redact → Submit. RedactionStep is
 // the heaviest leaf (simulated pipeline + diff views); stub it so the
 // deep-link test can assert the wizard reached the Redact step without
 // standing up that machinery.
@@ -22,6 +26,11 @@ vi.mock('@/components/share/RedactionStep', () => ({
     </div>
   ),
 }));
+
+/** The URL of a request, resolved against a stand-in for the API origin. */
+function requestURL(input: RequestInfo | URL): URL {
+  return new URL(String(input), 'http://mounted.test');
+}
 
 // Mockable URLSearchParams returned by next/navigation's useSearchParams hook.
 // Tests can mutate this via setSearchParams() before rendering.
@@ -65,9 +74,9 @@ describe('ShareWizardClient', () => {
       refetch: vi.fn(),
     });
 
-    render(<ShareWizardClient />);
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
 
-    expect(screen.getByText('Loading sessions...')).toBeInTheDocument();
+    expect(screen.getByText('loading sessions…')).toBeInTheDocument();
   });
 
   it('fetches mock sessions when mock is enabled for sessions', async () => {
@@ -97,7 +106,7 @@ describe('ShareWizardClient', () => {
       counts: { new: 1, updated: 0, shared: 0, held: 0, error: 0, pushing: 0 },
     });
 
-    render(<ShareWizardClient />);
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
 
     await waitFor(() => {
       expect(fetchMockSessionsSpy).toHaveBeenCalled();
@@ -111,6 +120,8 @@ describe('ShareWizardClient', () => {
       {
         id: 'backend-1',
         harness: 'claude-code',
+        project: 'alpha',
+        projectHash: 'hash-alpha-a',
         startTime: '2026-02-24T09:00:00Z',
         durationMins: 30,
         totalTokens: 10000,
@@ -124,23 +135,87 @@ describe('ShareWizardClient', () => {
       error: null,
       refetch: vi.fn(),
     });
-    fetchMock.mockResolvedValue({
-      ok: true,
-      json: async () => backendSessions,
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/v1/sync/sessions')) {
+        return { ok: true, json: async () => buildGroupedSyncResponse(backendSessions) };
+      }
+      if (url.includes('/api/v1/web/discovery')) {
+        return { ok: true, json: async () => ({ items: [{ sessionId: 'backend-1', locationLabel: 'workspace', repositoryLocationId: 'rl_workspace', branch: 'main', selectionStatus: 'selected' }] }) };
+      }
+      throw new Error(`unexpected real-mode fetch: ${url}`);
     });
     fetchMockSessionsSpy.mockReturnValue({
       sessions: [],
       counts: { new: 0, updated: 0, shared: 0, held: 0, error: 0, pushing: 0 },
     });
 
-    render(<ShareWizardClient />);
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
 
     await waitFor(() => {
       expect(fetch).toHaveBeenCalledWith(
-        expect.stringContaining('/api/v1/sessions'),
+        expect.stringContaining('/api/v1/sync/sessions?view=grouped'),
       );
     });
     expect(fetchMockSessionsSpy).not.toHaveBeenCalled();
+  });
+
+  it('drains every grouped sync page so later sessions are publishable', async () => {
+    mockConfigSpy.mockReturnValue({ config: { enabled: false, web: [], tui: [] }, loading: false, error: null, refetch: vi.fn() });
+    const pageOne = {
+      id: 'page-one', harness: 'claude-code', startTime: '2026-02-24T09:00:00Z', durationMins: 30,
+      totalTokens: 1000, turnCount: 2, toolCallCount: 0, project: 'alpha', projectHash: 'alpha', preview: 'first page',
+    };
+    const pageTwo = {
+      id: 'page-two', harness: 'claude-code', startTime: '2026-02-23T09:00:00Z', durationMins: 30,
+      totalTokens: 1000, turnCount: 2, toolCallCount: 0, project: 'beta', projectHash: 'beta', preview: 'second page',
+    };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/v1/sync/sessions')) {
+        const page = Number(new URL(url, 'http://mounted.test').searchParams.get('page') ?? '1');
+        return { ok: true, json: async () => page === 2
+          ? buildGroupedSyncResponse([pageTwo], [], { page: 2, total: 2 })
+          : buildGroupedSyncResponse([pageOne], [], { total: 2, nextSessions: [pageTwo] }) };
+      }
+      if (url.includes('/api/v1/web/discovery')) {
+        return { ok: true, json: async () => ({ items: [
+          { sessionId: 'page-one', locationLabel: 'workspace', repositoryLocationId: 'rl_one', branch: 'main', selectionStatus: 'selected' },
+          { sessionId: 'page-two', locationLabel: 'workspace', repositoryLocationId: 'rl_two', branch: 'main', selectionStatus: 'selected' },
+        ] }) };
+      }
+      throw new Error(`unexpected paged fetch: ${url}`);
+    });
+    fetchMockSessionsSpy.mockReturnValue({ sessions: [], counts: { new: 0, updated: 0, shared: 0, held: 0, error: 0, pushing: 0 } });
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
+    expect(await screen.findByRole('checkbox', { name: 'select session page-two' })).toBeInTheDocument();
+    const syncReads = fetchMock.mock.calls
+      .map((call) => requestURL(call[0] as RequestInfo | URL))
+      .filter((url) => url.pathname === LocalRoute.ListSyncSessionsGrouped.path())
+      .map((url) => `${url.pathname}${url.search}`);
+    expect(syncReads).toEqual(loadChooserRequests().listPaths);
+  });
+
+  it('aborts the chooser when the grouped pager repeats a page', async () => {
+    mockConfigSpy.mockReturnValue({ config: { enabled: false, web: [], tui: [] }, loading: false, error: null, refetch: vi.fn() });
+    const pageOne = {
+      id: 'page-one', harness: 'claude-code', startTime: '2026-02-24T09:00:00Z', durationMins: 30,
+      totalTokens: 1000, turnCount: 2, toolCallCount: 0, project: 'alpha', projectHash: 'alpha', preview: 'first page',
+    };
+    const pageTwo = {
+      id: 'page-two', harness: 'claude-code', startTime: '2026-02-23T09:00:00Z', durationMins: 30,
+      totalTokens: 1000, turnCount: 2, toolCallCount: 0, project: 'beta', projectHash: 'beta', preview: 'second page',
+    };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/v1/sync/sessions')) {
+        return { ok: true, json: async () => buildGroupedSyncResponse([pageOne], [], { total: 2, nextSessions: [pageTwo] }) };
+      }
+      throw new Error(`unexpected repeated-page fetch: ${url}`);
+    });
+    fetchMockSessionsSpy.mockReturnValue({ sessions: [], counts: { new: 0, updated: 0, shared: 0, held: 0, error: 0, pushing: 0 } });
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
+    expect(await screen.findByText(/repeated a page/i)).toBeInTheDocument();
   });
 
   it('shows error UI when real fetch fails (no mock fallback)', async () => {
@@ -153,12 +228,12 @@ describe('ShareWizardClient', () => {
     });
     fetchMock.mockRejectedValue(new Error('Network error'));
 
-    render(<ShareWizardClient />);
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
 
     await waitFor(() => {
       expect(screen.getByText('Network error')).toBeInTheDocument();
     });
-    expect(screen.getByText('Retry')).toBeInTheDocument();
+    expect(screen.getByText('retry')).toBeInTheDocument();
     expect(fetchMockSessionsSpy).not.toHaveBeenCalled();
   });
 
@@ -173,7 +248,7 @@ describe('ShareWizardClient', () => {
     // First fetch fails
     fetchMock.mockRejectedValueOnce(new Error('Network error'));
 
-    render(<ShareWizardClient />);
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
 
     await waitFor(() => {
       expect(screen.getByText('Network error')).toBeInTheDocument();
@@ -184,6 +259,8 @@ describe('ShareWizardClient', () => {
       {
         id: 'retry-1',
         harness: 'claude-code',
+        project: 'alpha',
+        projectHash: 'hash-alpha-a',
         startTime: '2026-02-24T09:00:00Z',
         durationMins: 30,
         totalTokens: 10000,
@@ -191,20 +268,22 @@ describe('ShareWizardClient', () => {
         toolCallCount: 5,
       },
     ];
-    fetchMock.mockResolvedValueOnce({
-      ok: true,
-      json: async () => backendSessions,
-    });
-    fetchMock.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ items: [{ sessionId: 'retry-1', locationLabel: 'workspace', repositoryLocationId: 'rl_workspace', branch: 'main', selectionStatus: 'selected' }] }),
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/v1/sync/sessions')) {
+        return { ok: true, json: async () => buildGroupedSyncResponse(backendSessions) };
+      }
+      if (url.includes('/api/v1/web/discovery')) {
+        return { ok: true, json: async () => ({ items: [{ sessionId: 'retry-1', locationLabel: 'workspace', repositoryLocationId: 'rl_workspace', branch: 'main', selectionStatus: 'selected' }] }) };
+      }
+      throw new Error(`unexpected retry fetch: ${url}`);
     });
 
     const user = userEvent.setup();
-    await user.click(screen.getByText('Retry'));
+    await user.click(screen.getByText('retry'));
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { level: 1, name: 'Contribute' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 1, name: 'publish' })).toBeInTheDocument();
     });
   });
 
@@ -255,7 +334,7 @@ describe('ShareWizardClient', () => {
       counts: { new: 2, updated: 0, shared: 0, held: 0, error: 0, pushing: 0 },
     });
 
-    render(<ShareWizardClient />);
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
 
     // Wizard jumps straight to the Redact step and the selection is *only*
     // the linked session — not its whole project.
@@ -308,10 +387,10 @@ describe('ShareWizardClient', () => {
       counts: { new: 2, updated: 0, shared: 0, held: 0, error: 0, pushing: 0 },
     });
 
-    render(<ShareWizardClient />);
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { level: 1, name: 'Contribute' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 1, name: 'publish' })).toBeInTheDocument();
     });
     // Selection is project-primary: the project name is shown directly in the
     // picker. The per-step "Projects" header was removed per UI feedback —
@@ -367,7 +446,7 @@ describe('ShareWizardClient', () => {
       counts: { new: 2, updated: 0, shared: 0, held: 0, error: 0, pushing: 0 },
     });
 
-    render(<ShareWizardClient />);
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
 
     const selectAll = await screen.findByRole('button', { name: 'select all' });
     // Starts empty.
@@ -444,7 +523,7 @@ describe('ShareWizardClient', () => {
       counts: { new: 3, updated: 0, shared: 0, held: 0, error: 0, pushing: 0 },
     });
 
-    render(<ShareWizardClient />);
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
 
     // The Choose list shows ONLY the evidence set's projects.
     expect(await screen.findByText('alpha-project')).toBeInTheDocument();
@@ -489,7 +568,7 @@ describe('ShareWizardClient', () => {
       counts: { new: 1, updated: 0, shared: 0, held: 0, error: 0, pushing: 0 },
     });
 
-    render(<ShareWizardClient />);
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
 
     expect(await screen.findByText('alpha-project')).toBeInTheDocument();
     expect(gmsTally()).toContain('0 selected');
@@ -498,7 +577,7 @@ describe('ShareWizardClient', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('shows all four visible steps in the indicator (choose / labels / redact / submit)', async () => {
+  it('shows the three visible steps in the indicator (choose / redact / publish), with no labels step', async () => {
     const mockConfig = { enabled: true, web: ['sessions'], tui: [] };
     mockConfigSpy.mockReturnValue({
       config: mockConfig,
@@ -525,14 +604,16 @@ describe('ShareWizardClient', () => {
       counts: { new: 1, updated: 0, shared: 0, held: 0, error: 0, pushing: 0 },
     });
 
-    render(<ShareWizardClient />);
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
 
     const nav = await screen.findByRole('navigation', {
-      name: 'Contribute progress',
+      name: 'publish progress',
     });
-    for (const label of ['choose', 'labels', 'redact', 'submit']) {
+    for (const label of ['choose', 'redact', 'publish']) {
       expect(within(nav).getByText(label)).toBeInTheDocument();
     }
+    // The labels step asked for labels the push never sent, so it is gone.
+    expect(within(nav).queryByText('labels')).not.toBeInTheDocument();
   });
 
   it('keeps the first-run tour anchor on the retained Contribute route', async () => {
@@ -563,7 +644,7 @@ describe('ShareWizardClient', () => {
       counts: { new: 1, updated: 0, shared: 0, held: 0, error: 0, pushing: 0 },
     });
 
-    render(<ShareWizardClient />);
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
 
     expect(await screen.findByText('alpha-project')).toBeInTheDocument();
     expect(document.querySelector('[data-tour="share-nav"]')).not.toBeNull();

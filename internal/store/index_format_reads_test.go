@@ -1,10 +1,8 @@
 package store_test
 
 import (
-	"bytes"
 	_ "embed"
 	"errors"
-	"io"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/api"
@@ -15,10 +13,9 @@ import (
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
-	"gopkg.in/yaml.v3"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 //go:embed testdata/index_format_reads.yaml
@@ -64,14 +61,8 @@ func loadIndexFormatReadFixtures(t *testing.T) []indexFormatReadCase {
 		RequiredOperations []string              `yaml:"requiredOperations"`
 		Cases              []indexFormatReadCase `yaml:"cases"`
 	}
-	decoder := yaml.NewDecoder(bytes.NewReader(indexFormatReadsYAML))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&document); err != nil {
+	if err := testutil.DecodeFixtureYAML(indexFormatReadsYAML, &document); err != nil {
 		t.Fatal(err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		t.Fatalf("index read fixtures require one document: %v", err)
 	}
 	names, operations := make(map[string]bool), make(map[string]bool)
 	for _, row := range document.Cases {
@@ -107,7 +98,7 @@ func TestIndexFormatReadsRefuseUnknownProjectionWithinScope(t *testing.T) {
 			var db *store.Store
 			if row.VariableLimit > 0 {
 				var err error
-				db, err = store.Open(storetest.CopyGoldenDB(t), store.WithSkipMigrations(), store.WithPoolSize(1))
+				db, err = store.Open(storetest.CopyGoldenDB(t), store.WithPoolSize(1))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -218,13 +209,13 @@ func runIndexReadOperation(t *testing.T, db *store.Store, sid schema.SessionID, 
 		_, _, err := db.GetCurrentSessionEntriesHash(ctx, sid)
 		return err
 	case indexReadAPIDetail:
-		_, err := api.NewStoreDataProviderWithFS(db, sessionvisibility.All(), filesystem, managedRoot).SessionByID(ctx, string(sid))
+		_, err := api.NewStoreDataProviderWithFS(db, sessionvisibility.Browsing(), filesystem, managedRoot).SessionByID(ctx, string(sid))
 		return err
 	case indexReadExport:
 		_, err := export.ExportSession(ctx, db, filesystem, string(sid), managedRoot)
 		return err
 	case indexReadSearch:
-		_, err := codemap.NewService(db, nil, nil, sessionvisibility.All()).Search(ctx, "searchable", 1)
+		_, err := codemap.NewService(db, nil, nil).Search(ctx, "searchable", 1)
 		return err
 	case indexReadMetadata:
 		_, err := db.SessionByID(ctx, string(sid))

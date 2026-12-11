@@ -1,10 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DiscoveryRequestError } from '@/lib/api/errors';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 import { ReviewRouter } from './ReviewRouter';
+
+const Resolution = Object.freeze({ Ready: 'ready', Missing: 'missing', Transient: 'transient' } as const);
+const Scenario = Object.freeze({ Canonical: 'canonical', Legacy: 'legacy', Malformed: 'malformed', Missing: 'missing', Retry: 'retry' } as const);
+const ReplacementKind = Object.freeze({ Project: 'project', Branch: 'branch' } as const);
 
 let pathname = '/review';
 let search = '';
@@ -14,6 +18,7 @@ const fetchProjectResolution = vi.fn();
 const fetchReviewChanges = vi.fn();
 const fetchChangeDetail = vi.fn();
 const fetchChangeDiff = vi.fn();
+const fetchProjectSummaries = vi.fn();
 
 vi.mock('next/navigation', () => ({ usePathname: () => pathname, useSearchParams: () => new URLSearchParams(search), useRouter: () => ({ replace, push }) }));
 vi.mock('@/lib/api/map', () => ({
@@ -21,6 +26,8 @@ vi.mock('@/lib/api/map', () => ({
   fetchReviewChanges: (...args: unknown[]) => fetchReviewChanges(...args),
   fetchChangeDetail: (...args: unknown[]) => fetchChangeDetail(...args),
   fetchChangeDiff: (...args: unknown[]) => fetchChangeDiff(...args),
+  cachedProjectSummaries: () => null,
+  fetchProjectSummaries: () => fetchProjectSummaries(),
 }));
 vi.mock('@peasant-labs/fairtrade/graph', () => ({
   Changes: ({ projectLabel, payload }: { projectLabel: string; payload: { sessions: Array<{ sessionId: string; title: string }> } }) => (
@@ -55,6 +62,7 @@ function loadFixture(value: string): FixtureCase[] {
 
 const cases = loadFixture(source);
 const hash = 'a'.repeat(64);
+const MISSING_PROJECT_REASON = 'The project could not be opened because its canonical hash is not in the local index.';
 const reviewPayload = {
   repoFound: true,
   defaultBranch: 'main',
@@ -65,7 +73,7 @@ const reviewPayload = {
 
 type ReplacementCase = {
   name: string;
-  kind: 'project' | 'branch';
+  kind: (typeof ReplacementKind)[keyof typeof ReplacementKind];
   fromPath: string;
   fromSearch: string;
   toPath: string;
@@ -91,7 +99,7 @@ function loadReplacementFixture(value: string): ReplacementCase[] {
   requireUniqueNames(cases, 'mounted review replacement cases');
   cases.forEach((row, index) => {
     requireExactRequiredFields(row, ['name', 'kind', 'fromPath', 'fromSearch', 'toPath', 'toSearch', 'oldLabel', 'oldAction', 'newLabel', 'newAction'], `mounted review replacement cases[${index}]`);
-    if (!requiredNames.includes(row.name) || !['project', 'branch'].includes(String(row.kind))) throw new Error(`mounted review replacement case ${index} is invalid`);
+    if (!requiredNames.includes(row.name) || ![ReplacementKind.Project, ReplacementKind.Branch].some((kind) => kind === row.kind)) throw new Error(`mounted review replacement case ${index} is invalid`);
   });
   if (cases.length !== requiredNames.length || requiredNames.some((name) => !cases.some((testCase) => testCase.name === name))) throw new Error('mounted review replacement cases must have exact set equality');
   return cases as ReplacementCase[];
@@ -121,7 +129,12 @@ describe('mounted ReviewRouter fixture', () => {
     fetchReviewChanges.mockReset();
     fetchChangeDetail.mockReset();
     fetchChangeDiff.mockReset();
+    fetchProjectSummaries.mockReset();
     fetchReviewChanges.mockResolvedValue(reviewPayload);
+    fetchProjectSummaries.mockResolvedValue({
+      projects: [{ project: 'team alpha', projectHash: hash, sessions: 2, recordedFiles: 3, totalFiles: 9, lastWorkMs: 0, openChanges: 1 }],
+      selection: { active: false, hiddenProjects: 0, hiddenSessions: 0 },
+    });
   });
   afterEach(() => cleanup());
 
@@ -139,36 +152,48 @@ describe('mounted ReviewRouter fixture', () => {
   for (const fixture of cases) it(fixture.name, async () => {
     pathname = fixture.pathname;
     search = fixture.search;
-    if (fixture.resolution === 'ready') fetchProjectResolution.mockResolvedValue({ project: fixture.scenario === 'canonical' ? fixture.expected : 'team alpha', projectHash: hash });
-    if (fixture.resolution === 'missing') fetchProjectResolution.mockRejectedValue(new DiscoveryRequestError('/api/v1/projects/resolve', 404, fixture.expected));
-    if (fixture.resolution === 'transient') fetchProjectResolution.mockRejectedValueOnce(new Error('temporary provider failure')).mockResolvedValueOnce({ project: 'team', projectHash: hash });
+    if (fixture.resolution === Resolution.Ready) fetchProjectResolution.mockResolvedValue({ project: fixture.scenario === Scenario.Canonical ? fixture.expected : 'team alpha', projectHash: hash });
+    if (fixture.resolution === Resolution.Missing) fetchProjectResolution.mockRejectedValue(new DiscoveryRequestError('/api/v1/projects/resolve', 404, MISSING_PROJECT_REASON));
+    if (fixture.resolution === Resolution.Transient) fetchProjectResolution.mockRejectedValueOnce(new Error('temporary provider failure')).mockResolvedValueOnce({ project: 'team', projectHash: hash });
     render(<ReviewRouter />);
 
     switch (fixture.scenario) {
-      case 'canonical':
+      case Scenario.Canonical:
         expect(await screen.findByTestId('changes')).toHaveTextContent(fixture.expected);
         expect(fetchReviewChanges).toHaveBeenCalledWith(hash);
         expect(screen.queryByText(hash)).not.toBeInTheDocument();
         break;
-      case 'legacy':
+      case Scenario.Legacy:
         await waitFor(() => expect(replace).toHaveBeenCalledWith(fixture.expected));
         break;
-      case 'malformed':
+      case Scenario.Malformed:
         expect(await screen.findByRole('alert')).toHaveTextContent(fixture.expected);
         expect(fetchProjectResolution).not.toHaveBeenCalled();
         expect(fetchReviewChanges).not.toHaveBeenCalled();
         expect(fetchChangeDetail).not.toHaveBeenCalled();
         expect(fetchChangeDiff).not.toHaveBeenCalled();
         break;
-      case 'route-missing':
-        expect(await screen.findByText(fixture.expected)).toBeInTheDocument();
+      case 'route-missing': {
+        // No project in the address: the page lists projects, each opening its changes.
+        expect(await screen.findByRole('heading', { level: 1, name: fixture.expected })).toBeInTheDocument();
+        const row = await screen.findByRole('link', { name: 'Open the changes of team alpha' });
+        expect(row).toHaveAttribute('href', `/review/${hash}`);
         expect(fetchReviewChanges).not.toHaveBeenCalled();
         break;
-      case 'missing':
-        expect(await screen.findByRole('button', { name: /retry project resolution/i })).toHaveTextContent(fixture.expected);
+      }
+      case Scenario.Missing: {
+        // One human line and a way forward; never the failed request or the
+        // server's internal reason.
+        const problem = await screen.findByTestId('project-identity-problem');
+        expect(within(problem).getByRole('heading', { level: 1 })).toHaveTextContent(fixture.expected);
+        expect(within(problem).getByRole('link', { name: 'go to home' })).toHaveAttribute('href', '/');
+        expect(within(problem).getByRole('button', { name: 'try again' })).toBeInTheDocument();
+        expect(problem).not.toHaveTextContent('/api/v1/');
+        expect(problem).not.toHaveTextContent(MISSING_PROJECT_REASON);
         break;
-      case 'retry':
-        fireEvent.click(await screen.findByRole('button', { name: /retry project resolution/i }));
+      }
+      case Scenario.Retry:
+        fireEvent.click(await screen.findByRole('button', { name: 'try again' }));
         await waitFor(() => expect(replace).toHaveBeenCalledWith(fixture.expected));
         expect(fetchProjectResolution).toHaveBeenCalledTimes(2);
         break;
@@ -199,11 +224,11 @@ describe('mounted ReviewRouter canonical replacements', () => {
     const nextReview = deferred<typeof reviewPayload>();
     const nextDetail = deferred<ReturnType<typeof detailPayload>>();
     fetchProjectResolution.mockImplementation(async (identity: string) => ({
-      project: identity.startsWith('b') ? fixture.newLabel : fixture.kind === 'project' ? fixture.oldLabel : 'project alpha',
+      project: identity.startsWith('b') ? fixture.newLabel : fixture.kind === ReplacementKind.Project ? fixture.oldLabel : 'project alpha',
       projectHash: identity,
     }));
 
-    if (fixture.kind === 'project') {
+    if (fixture.kind === ReplacementKind.Project) {
       fetchReviewChanges
         .mockResolvedValueOnce({ ...reviewPayload, sessions: [{ sessionId: 'old', title: fixture.oldAction, harness: 'claude-code', startMs: 1 }] })
         .mockReturnValueOnce(nextReview.promise);
@@ -224,7 +249,7 @@ describe('mounted ReviewRouter canonical replacements', () => {
     expect(screen.queryByText(fixture.oldLabel)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: fixture.oldAction })).not.toBeInTheDocument();
 
-    if (fixture.kind === 'project') {
+    if (fixture.kind === ReplacementKind.Project) {
       nextReview.resolve({ ...reviewPayload, sessions: [{ sessionId: 'new', title: fixture.newAction, harness: 'claude-code', startMs: 2 }] });
     } else {
       nextReview.resolve(reviewPayload);

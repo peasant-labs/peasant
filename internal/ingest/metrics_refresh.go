@@ -14,14 +14,15 @@ func (p *Pipeline) hasStoredMetricRefresh() bool {
 }
 
 // refreshStoredMetrics runs after the index writers have drained. Paging keeps
-// the cohort bounded; only explicit invocation filters scope stored maintenance.
+// the cohort bounded; the run's store scope bounds which sessions are read at
+// all, so a full run pages the whole store and a scoped run only its cohort's.
 func (p *Pipeline) refreshStoredMetrics(ctx context.Context) (computed, checked, annotated int, days map[string]bool) {
 	days = make(map[string]bool)
 	reader := p.metricsStore.(MetricSessionReader)
 	engine := p.analyzer.(SessionMetricsEnsurer)
 	var after SessionID
 	for ctx.Err() == nil {
-		page, err := reader.ListMetricSessions(ctx, after, 256)
+		page, err := reader.ListMetricSessions(ctx, after, 256, p.runStoreScope())
 		if err != nil {
 			p.reportMetricFailure("stored session page", err)
 			break
@@ -35,9 +36,7 @@ func (p *Pipeline) refreshStoredMetrics(ctx context.Context) (computed, checked,
 			if ctx.Err() != nil {
 				break
 			}
-			if p.config.Harness != nil && session.Harness != *p.config.Harness ||
-				p.config.AllowedSessionIDs != nil && !p.config.AllowedSessionIDs[session.SessionID] ||
-				p.config.Since != nil && time.UnixMilli(session.StartMS).Before(*p.config.Since) {
+			if !p.includesManagedSession(session.SessionID, session.Harness) || !p.withinRunAge(session.StartMS) {
 				continue
 			}
 			checked++
@@ -92,10 +91,14 @@ func (p *Pipeline) refreshStoredMetrics(ctx context.Context) (computed, checked,
 }
 
 func (p *Pipeline) reportMetricFailure(location string, err error) {
-	p.reportDiagnostic(DiagnosticEntry{
+	diagnostic := DiagnosticEntry{
 		ErrorType: "metrics_incomplete", Location: location, Message: err.Error(),
 		Remediation: "Resolve the reported cause, then run peasant harvest again to retry this session's metrics and annotations.",
-	})
+	}
+	p.reportDiagnostic(diagnostic)
+	if sid, err := NewSessionID(location); err == nil {
+		p.retainSessionDiagnostic(sid, diagnostic)
+	}
 	slog.Warn("harvest: stored metrics remain retryable", "location", location, "error", err)
 }
 

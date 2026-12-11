@@ -7,11 +7,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/peasant-labs/peasant/internal/testkit/executable"
 	"gopkg.in/yaml.v3"
 )
 
@@ -75,6 +77,13 @@ func TestResolveVersion(t *testing.T) {
 }
 
 func TestDevVersionScriptFixtures(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// writeFakeGit stubs git with a #! shell script, which Windows cannot
+		// execute: it honors no shebang and resolves commands through PATHEXT.
+		// The version resolution under test is platform-independent Go and stays
+		// covered on unix.
+		t.Skip("the fake git stub is a POSIX shell script")
+	}
 	fixture := loadAppVersionFixture(t)
 	requireCaseNames(t, fixture.DevBuildCases, map[string]struct{}{
 		"normal-git-metadata":                         {},
@@ -217,7 +226,7 @@ fi
 
 exit 89
 `
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+	if err := executable.Write(path, []byte(script), 0o755); err != nil {
 		t.Fatalf("write fake git: %v", err)
 	}
 	return path

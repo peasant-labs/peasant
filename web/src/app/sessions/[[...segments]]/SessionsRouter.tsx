@@ -1,14 +1,15 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useChannel } from '@/contexts/WebSocketContext';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { AllSessions } from '@/components/sessions/AllSessions';
-import { useSessionTitles } from '@/hooks/useSessionTitles';
+import { GroupedSessionsSection } from '@/components/sessions/GroupedSessionsSection';
 import { SkeletonList } from '@/lib/skeleton';
-import { TeachingEmptyState } from '@/lib/ft-ui';
+import { Button } from '@/lib/ft-ui';
+import { isRetryableConnectionFault } from '@/lib/faults';
+import { IngestTeach } from '@/components/IngestTeach';
 import { displayProject } from '@/lib/quality/utils';
 import { parseProjectHash } from '@/lib/navigation/projectRoutes';
 import type { SessionsPayload, SessionSummary } from '@/types/messages';
@@ -16,10 +17,13 @@ import type { SessionsPayload, SessionSummary } from '@/types/messages';
 /**
  * `/sessions/{projectHash}` — every ingested session for one project.
  *
- * This is where a project row on the Home picker leads. It restores the
- * pre-release archive's project-detail behaviour (its ProjectDetailClient
- * filtered the sessions channel by project and rendered the session table)
- * using the same table Home renders, scoped to one project.
+ * This is where a project row on the Home picker leads. It renders the SAME
+ * server-grouped list Home renders, scoped to this project: the project hash
+ * rides the grouped REST route so the server applies the project predicate to
+ * the ordinary rows, the counts and every issued helper-member scope. Sorting
+ * and grouping are therefore server-driven and cannot disagree with the counts,
+ * and a saved helper expands from an originating scope that already excludes
+ * other projects.
  *
  * Its own route rather than `/projects/{hash}`: that path deliberately redirects
  * to the code map, and the map is capability-gated, so on a default server it is
@@ -28,6 +32,11 @@ import type { SessionsPayload, SessionSummary } from '@/types/messages';
  * The project is read from the PATH, not a query string — `useSearchParams`
  * would force a Suspense boundary under `output: 'export'` (see the /review
  * page), and there is nothing to gain from a query here.
+ *
+ * The WebSocket sessions channel is NOT the list source: it supplies the
+ * project display name for the heading and an invalidation signal, so a live
+ * update refetches the grouped REST read instead of re-deriving the list on the
+ * client. The flat route stays untouched for its existing consumers.
  */
 
 const CHANNELS: ['sessions'] = ['sessions'];
@@ -50,8 +59,14 @@ export function SessionsRouter() {
   const pathname = usePathname();
   const router = useRouter();
   const [mounted, setMounted] = useState(false);
-  const { data, error } = useChannel<SessionsPayload>(CHANNELS);
-  const sessionTitles = useSessionTitles();
+  // A server that does not yet apply the grouped project filter refuses the
+  // scoped read (see assertGroupedProjectScope). Rather than show a broken
+  // route, fall back to the flat project list, which is exactly what this
+  // route served before the grouped mount. Once the scoped read succeeds, the
+  // grouped list is the only body.
+  const [groupedScopeUnavailable, setGroupedScopeUnavailable] = useState(false);
+  const handleScopeUnavailable = useCallback(() => setGroupedScopeUnavailable(true), []);
+  const { data, channelFault, connectionFault, refresh } = useChannel<SessionsPayload>(CHANNELS);
 
   useEffect(() => {
     setMounted(true);
@@ -83,7 +98,7 @@ export function SessionsRouter() {
 
   if (!mounted || (!projectHash && !raw)) {
     return (
-      <div className="max-w-[1600px] mx-auto px-6 pt-6 pb-12">
+      <div className="asb-page">
         <SkeletonList rows={5} label="Loading sessions" />
       </div>
     );
@@ -91,57 +106,72 @@ export function SessionsRouter() {
 
   if (!projectHash) {
     return (
-      <div className="max-w-[1600px] mx-auto px-6 pt-6 pb-12">
+      <div className="asb-page">
         <p role="alert" className="text-base leading-relaxed text-danger">
-          This project link has a malformed identity, so no sessions were requested.
-          Taking you Home…
+          this project link is broken, so nothing was opened. taking you home…
         </p>
       </div>
     );
   }
 
   return (
-    <div className="max-w-[1600px] mx-auto px-6 pt-6 pb-12 flex flex-col gap-6 animate-fade-up">
-      <Breadcrumbs items={[{ label: 'projects', href: '/' }, { label }]} />
+    <div className="asb-page animate-fade-up">
+      <Breadcrumbs items={[{ label: 'sessions', href: '/' }, { label }]} />
 
-      <div>
-        <h1 className="font-[family-name:var(--font-display)] text-2xl font-semibold tracking-tight text-ink">
-          {label}
-        </h1>
-        <p className="text-sm text-ink-3 mt-1">
-          every recorded session in this project.{' '}
-          <Link href="/" className="underline underline-offset-2 hover:text-ink focus-mono">
-            all projects
-          </Link>
-        </p>
-      </div>
+      <h1 className="iu-page-title iu-page-title-content page-title">
+        {label}
+      </h1>
 
-      {error && (
-        <p role="alert" className="text-base leading-relaxed text-danger">
-          Couldn&rsquo;t load sessions: {error}
-        </p>
+      {channelFault && (
+        <div className="flex flex-col items-start gap-3">
+          <p role="alert" className="text-base leading-relaxed text-danger">
+            Couldn&rsquo;t load sessions: {channelFault.message}
+          </p>
+          <Button variant="secondary" size="sm" onClick={refresh}>try again</Button>
+        </div>
       )}
 
       {/* No payload yet — skeleton regardless of socket state. Gating this on
           `!connected` too left a CONNECTED-but-still-loading gap where none of
-          the three branches rendered and the page went blank under the heading. */}
-      {!error && data === undefined && <SkeletonList rows={5} label="Loading sessions" />}
+          the three branches rendered and the page went blank under the heading.
+          A provider-wide connection fault does not render here: the app-level
+          banner carries it, and this page keeps its skeleton. */}
+      {!channelFault && data === undefined && <SkeletonList rows={5} label="Loading sessions" />}
+      {!channelFault && data === undefined && isRetryableConnectionFault(connectionFault) && (
+        <div className="mt-3">
+          <Button variant="secondary" size="sm" onClick={refresh}>try again</Button>
+        </div>
+      )}
 
-      {!error && data !== undefined && scoped.length === 0 && (
-        <TeachingEmptyState
-          title="no sessions recorded for this project yet"
-          body="run the command below in your terminal to scan this computer for ai coding conversations and index what it finds."
-          command="peasant ingest"
+      {/* The project-scoped grouped list. It renders exactly the server's items
+          and counts for THIS project; when the project has no sessions the
+          section shows the ingest teaching state it owns. A project scope the
+          server did not apply is refused (see assertGroupedProjectScope) rather
+          than showing another project's sessions, and this route then falls
+          back to the flat project list below. */}
+      {data !== undefined && !groupedScopeUnavailable && (
+        <GroupedSessionsSection
+          variant="sessions"
+          projectHash={projectHash}
+          invalidationKey={data}
+          heading="sessions"
+          onScopeUnavailable={handleScopeUnavailable}
+          emptyState={<IngestTeach headline="no sessions recorded for this project yet" />}
         />
       )}
 
-      {scoped.length > 0 && (
-        <AllSessions
-          sessions={scoped}
-          titles={sessionTitles}
-          title="sessions"
-          subtitle="ingested session transcripts for this project."
-        />
+      {/* Fallback body for a server that cannot scope the grouped read. This is
+          the project list this route served before the grouped mount: the same
+          table Home uses, filtered to the project from the sessions channel. */}
+      {data !== undefined && groupedScopeUnavailable && (
+        scoped.length > 0 ? (
+          <AllSessions
+            sessions={scoped}
+            title="sessions"
+          />
+        ) : (
+          <IngestTeach headline="no sessions recorded for this project yet" />
+        )
       )}
     </div>
   );

@@ -6,7 +6,6 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"testing"
 
@@ -16,13 +15,11 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/gitops"
 	"github.com/peasant-labs/peasant/internal/ingest"
-	"github.com/peasant-labs/peasant/internal/sessionvisibility"
 	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
 	"github.com/peasant-labs/schema/testcase"
 	testassert "github.com/peasant-labs/schema/testcase/assert"
-	"gopkg.in/yaml.v3"
 )
 
 //go:embed testdata/project_resolution.yaml
@@ -57,14 +54,8 @@ func decodeProjectResolutionCorpus(data []byte) (testcase.Corpus[projectResoluti
 		return testcase.Corpus[projectResolutionInput, projectResolutionExpected]{}, err
 	}
 	var corpus testcase.Corpus[projectResolutionInput, projectResolutionExpected]
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&corpus); err != nil {
+	if err := testutil.DecodeFixtureYAML(data, &corpus); err != nil {
 		return testcase.Corpus[projectResolutionInput, projectResolutionExpected]{}, fmt.Errorf("decode project resolution fixture: %w", err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return testcase.Corpus[projectResolutionInput, projectResolutionExpected]{}, fmt.Errorf("project resolution fixture must contain exactly one YAML document: %v", err)
 	}
 	names := make(map[string]struct{}, len(corpus.Cases))
 	actualNames := make([]string, 0, len(corpus.Cases))
@@ -103,6 +94,7 @@ func loadProjectResolutionCorpus(t *testing.T) testcase.Corpus[projectResolution
 }
 
 func TestProjectResolutionFixtureGuards(t *testing.T) {
+	t.Parallel()
 	corpus := loadProjectResolutionCorpus(t)
 	manifest, err := testutil.DecodeSemanticManifest(projectResolutionManifestYAML, "project resolution")
 	if err != nil {
@@ -145,6 +137,7 @@ func TestProjectResolutionFixtureGuards(t *testing.T) {
 }
 
 func TestResolveProject_CanonicalAndLegacyIdentity(t *testing.T) {
+	t.Parallel()
 	corpus := loadProjectResolutionCorpus(t)
 	for _, fixtureCase := range corpus.Cases {
 		fixtureCase := fixtureCase
@@ -179,11 +172,9 @@ func TestResolveProject_CanonicalAndLegacyIdentity(t *testing.T) {
 					t.Fatalf("seed project %s: %v", project.Hash, err)
 				}
 			}
-			visibility, err := sessionvisibility.New(fixtureCase.Input.Selection)
-			if err != nil {
-				t.Fatalf("selection policy: %v", err)
-			}
-			service := codemap.NewService(database, func(string) gitops.Repository { return noRepo() }, codegraph.NewGraphBuilder(), visibility)
+			// The fixture records a selection to prove resolution ignores it: an
+			// ingested project resolves whether or not the saved selector admits it.
+			service := codemap.NewService(database, func(string) gitops.Repository { return noRepo() }, codegraph.NewGraphBuilder())
 			payload, err := service.ResolveProject(context.Background(), fixtureCase.Input.Identity)
 			if fixtureCase.Classification == testcase.MustFail {
 				assertProjectResolutionError(t, err, fixtureCase.Expected)

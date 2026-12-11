@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -22,9 +21,10 @@ import (
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/ingest/testfixture"
+	"github.com/peasant-labs/peasant/internal/testkit/testwait"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"gopkg.in/yaml.v3"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 const (
@@ -195,11 +195,8 @@ func TestDeniedStatementFixtureIsNonVacuous(t *testing.T) {
 
 func TestSQLiteSourceFilesContainNoDirectMutationEscape(t *testing.T) {
 	fixture := loadSourceSafetyFixture(t)
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("resolve source guard location")
-	}
-	directory := filepath.Dir(currentFile)
+	// Go runs tests in the package directory, including with -trimpath.
+	directory := "."
 	sourceBoundary := []string{
 		filepath.Join(directory, "opencode_sqlite_source.go"),
 		filepath.Join(directory, "opencode_sqlite_source_zombiezen.go"),
@@ -548,11 +545,7 @@ func TestCurrentMessageCancellationAfterPendingRowReturnsNoPartialPageAndReusesS
 }
 
 func TestCurrentMessagePendingCheckpointFollowsPageAppend(t *testing.T) {
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("resolve current reader source position guard")
-	}
-	filename := filepath.Join(filepath.Dir(currentFile), "opencode_sqlite_source_zombiezen.go")
+	filename := "opencode_sqlite_source_zombiezen.go"
 	fileSet := token.NewFileSet()
 	parsed, err := parser.ParseFile(fileSet, filename, nil, parser.AllErrors)
 	if err != nil {
@@ -622,17 +615,13 @@ func TestCurrentMessageDecoderRejectsNonTextProjectedSession(t *testing.T) {
 
 func waitForActiveCatalog(t *testing.T, source *zombiezenOpenCodeSQLiteSource) {
 	t.Helper()
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
+	// The catalog becoming active has no push signal, so poll the same locked
+	// read the previous spin checked; testwait.Until paces the 1 ms tick.
+	testwait.Until(t, "the catalog operation became active", func() bool {
 		source.stateMu.Lock()
-		active := source.activeCancel != nil
-		source.stateMu.Unlock()
-		if active {
-			return
-		}
-		runtime.Gosched()
-	}
-	t.Fatal("catalog operation did not become active within the test bound")
+		defer source.stateMu.Unlock()
+		return source.activeCancel != nil
+	})
 }
 
 func openConcreteSyntheticSource(t *testing.T, materialized testfixture.MaterializedSource) *zombiezenOpenCodeSQLiteSource {

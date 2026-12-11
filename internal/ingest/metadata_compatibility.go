@@ -44,17 +44,68 @@ func (p *Pipeline) checkStoredRewriteVersion(ctx context.Context, sid SessionID,
 	return p.checkStoredMetadataCompatibility(ctx, sid, &target)
 }
 
-func (p *Pipeline) checkStoredMetadataCompatibility(ctx context.Context, sid SessionID, adapterTarget *int) error {
-	backing := p.store
-	if backing == nil {
-		backing, _ = p.metricsStore.(SessionStore)
+// locationSnapshot is the stored location of a batch of maintenance candidates,
+// read with one bulk query before the per-candidate work fans out. It is
+// read-only after construction, so parallel workers share it without locking.
+// A nil snapshot means no batch read happened, and every lookup falls back to
+// its own per-session query.
+type locationSnapshot map[SessionID]SessionLocation
+
+// compatibilityBacking is the store the stored-metadata compatibility check
+// reads; nil in file-only mode.
+func (p *Pipeline) compatibilityBacking() SessionStore {
+	if p.store != nil {
+		return p.store
 	}
-	if backing == nil {
-		return nil // File-only mode has no stored metadata version.
+	backing, _ := p.metricsStore.(SessionStore)
+	return backing
+}
+
+// snapshotLocations reads the stored locations of ids with one bulk query from
+// the same store the per-session compatibility check reads. A failed or
+// unavailable read returns nil, so each candidate repeats its own query and
+// reports its own failure exactly as before.
+func (p *Pipeline) snapshotLocations(ctx context.Context, ids []SessionID) locationSnapshot {
+	backing := p.compatibilityBacking()
+	if backing == nil || len(ids) == 0 {
+		return nil
 	}
-	locations, err := backing.BulkLookupSessionLocations(ctx, []SessionID{sid})
+	locations, err := backing.BulkLookupSessionLocations(ctx, ids)
 	if err != nil {
-		return fmt.Errorf("read stored metadata compatibility for session %s before refresh or indexing: %w; compatibility could not be verified, so this operation was refused without changing session artifacts or index; restore database access and retry", sid, err)
+		return nil
+	}
+	if locations == nil {
+		locations = map[SessionID]SessionLocation{}
+	}
+	return locationSnapshot(locations)
+}
+
+// storedLocation returns the host slug and parent the database records for
+// sid, answering from the snapshot when it holds the row and otherwise asking
+// the store for that one session.
+func (p *Pipeline) storedLocation(ctx context.Context, sid SessionID, snap locationSnapshot) (string, string, error) {
+	if location, ok := snap[sid]; ok && location.HostSlug != "" {
+		return location.HostSlug, location.ParentID, nil
+	}
+	return p.metricsStore.LookupSessionLocation(ctx, sid)
+}
+
+func (p *Pipeline) checkStoredMetadataCompatibility(ctx context.Context, sid SessionID, adapterTarget *int) error {
+	return p.checkStoredMetadataCompatibilityIn(ctx, sid, adapterTarget, nil)
+}
+
+func (p *Pipeline) checkStoredMetadataCompatibilityIn(ctx context.Context, sid SessionID, adapterTarget *int, snap locationSnapshot) error {
+	locations := map[SessionID]SessionLocation(snap)
+	if snap == nil {
+		backing := p.compatibilityBacking()
+		if backing == nil {
+			return nil // File-only mode has no stored metadata version.
+		}
+		var err error
+		locations, err = backing.BulkLookupSessionLocations(ctx, []SessionID{sid})
+		if err != nil {
+			return fmt.Errorf("read stored metadata compatibility for session %s before refresh or indexing: %w; compatibility could not be verified, so this operation was refused without changing session artifacts or index; restore database access and retry", sid, err)
+		}
 	}
 	if location, ok := locations[sid]; ok && location.SchemaVersion > CurrentSchemaVersion {
 		return &UnsupportedMetadataVersionError{Path: string(sid) + " (stored metadata)", Version: location.SchemaVersion}
@@ -132,7 +183,7 @@ func (e *UnsupportedMetadataVersionError) Error() string {
 
 // AdapterVersionError refuses invalid producer evidence or an adapter rewrite
 // that would erase a newer producer's work. A future positive adapter revision
-// does not by itself prevent reading supported metadata for retained indexing.
+// does not by itself prevent reading supported metadata for stored indexing.
 type AdapterVersionError struct {
 	Path    string
 	Version int
@@ -227,18 +278,20 @@ func (p *Pipeline) metadataForRewrite(ctx context.Context, session DiscoveredSes
 			return nil, &AdapterVersionError{Path: string(session.SessionID) + " (stored metadata)", Version: *loc.AdapterVersion, Target: target}
 		}
 	}
-	// Database-first: when the row already reports a supported schema, an
-	// adapter revision this build accepts, and the ingested clock the freshness
-	// decision needs, the metadata file would only re-derive what the row
-	// already carries. Skip reading it and let the caller's DB-first freshness
-	// branch classify from the row. A version skew between the file and its row
+	// Database-first: when the row already reports a supported schema, the
+	// current adapter revision, and the ingested clock the freshness decision
+	// needs, the metadata file would only re-derive what the row already
+	// carries. Skip reading it and let the caller's DB-first freshness branch
+	// classify from the row. A row behind the adapter target still reads the
+	// file: the adapter refresh decides from it, and nil would read as nothing
+	// to refresh, leaving the row stale on every harvest. A version skew between the file and its row
 	// is a torn or mixed pair, which is detected on an actual pair read
 	// (harvest index, the content stage, redact), not on this classify. The
 	// file read below stays as the fallback for a legacy row the database
 	// cannot answer for.
 	if loc, ok := p.locationCache[session.SessionID]; ok &&
 		loc.SchemaVersion >= 1 && loc.SchemaVersion <= CurrentSchemaVersion &&
-		loc.AdapterVersion != nil && *loc.AdapterVersion <= p.versionTargets()[session.Harness].AdapterVersion &&
+		loc.AdapterVersion != nil && *loc.AdapterVersion == p.versionTargets()[session.Harness].AdapterVersion &&
 		loc.IngestedMs != nil && *loc.IngestedMs > 0 {
 		return nil, nil
 	}

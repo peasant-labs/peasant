@@ -17,12 +17,62 @@ type HarvesterVersions struct {
 // Indexer revision 15 preserves the former global parser baseline. Index format
 // 1 is the relational representation, not that parser revision.
 var HarvesterVersionRegistry = map[Harness]HarvesterVersions{
-	HarnessPi:         {AdapterVersion: 1, IndexerVersion: 16, IndexVersion: 1},
-	HarnessClaudeCode: {AdapterVersion: 1, IndexerVersion: 16, IndexVersion: 1},
-	HarnessOpenCode:   {AdapterVersion: 1, IndexerVersion: 16, IndexVersion: 1},
-	HarnessCodex:      {AdapterVersion: 1, IndexerVersion: 16, IndexVersion: 1},
-	HarnessCursor:     {AdapterVersion: 1, IndexerVersion: 16, IndexVersion: 1},
-	HarnessStrike:     {AdapterVersion: 1, IndexerVersion: 16, IndexVersion: 1},
+	HarnessPi:             {AdapterVersion: 4, IndexerVersion: 18, IndexVersion: 1},
+	HarnessClaudeCode:     {AdapterVersion: 6, IndexerVersion: 31, IndexVersion: 1},
+	HarnessOpenCode:       {AdapterVersion: 6, IndexerVersion: 21, IndexVersion: 1},
+	HarnessCodex:          {AdapterVersion: 4, IndexerVersion: 23, IndexVersion: 1},
+	HarnessCursor:         {AdapterVersion: 2, IndexerVersion: 19, IndexVersion: 1},
+	HarnessStrike:         {AdapterVersion: 4, IndexerVersion: 18, IndexVersion: 1},
+	HarnessAntigravityCLI: {AdapterVersion: 1, IndexerVersion: 1, IndexVersion: 1},
+}
+
+// GenerationRepairTargets declares the adapter, indexer and format
+// targets that replace the stored baseline ONLY for a store that can persist
+// and read a managed generation: a registered format-2 writer, a configured
+// snapshot reader with its owned-artifact root and lock, a managed generation
+// activator and a prior reader. A store that cannot is served by the stored
+// baseline, so the managed-generation path is never advertised before its writer and reader
+// exist. When a harness is absent from the baseline it is also absent here.
+var GenerationRepairTargets = map[Harness]HarvesterVersions{
+	HarnessClaudeCode: {AdapterVersion: 6, IndexerVersion: 32, IndexVersion: 2},
+	HarnessCodex:      {AdapterVersion: 5, IndexerVersion: 24, IndexVersion: 2},
+	HarnessOpenCode:   {AdapterVersion: 7, IndexerVersion: 22, IndexVersion: 2},
+}
+
+// generationTargetApplicable reports whether this build can read one
+// stored session's native layout into a managed generation. The OpenCode
+// candidate snapshot reads the current session_message projection; a session
+// stored from the older message/part layout, or from a JSON tree, has no
+// snapshot this build can read, so the stored adapter refresh serves it
+// instead of failing the managed-generation lane. A harness without a declared native
+// target is always served by its stored path.
+func generationTargetApplicable(session DiscoveredSession) bool {
+	origin, limited := GenerationTargetOrigin(session.Harness)
+	return !limited || session.TranscriptOrigin == origin
+}
+
+// GenerationTargetOrigin reports the stored transcript origin that a harness's
+// managed-generation target is limited to. limited is false when the target
+// applies to every origin. A session of any other origin keeps the baseline
+// target. The store's stale-index selection reads the same rule.
+func GenerationTargetOrigin(harness Harness) (origin TranscriptOrigin, limited bool) {
+	if harness == HarnessOpenCode {
+		return TranscriptOriginOpenCodeCurrentSQLite, true
+	}
+	return TranscriptOriginFile, false
+}
+
+// GenerationTargets overlays the managed-generation targets on a baseline
+// registry for a store that supports them, leaving every other harness and any
+// harness without a declared managed-generation target exactly as the baseline states.
+func GenerationTargets(baseline map[Harness]HarvesterVersions) map[Harness]HarvesterVersions {
+	targets := maps.Clone(baseline)
+	for harness, target := range GenerationRepairTargets {
+		if _, ok := targets[harness]; ok {
+			targets[harness] = target
+		}
+	}
+	return targets
 }
 
 // WithHarvesterVersions injects targets for a pipeline without changing global
@@ -66,8 +116,8 @@ func (p *Pipeline) validateHarvesterVersions() error {
 	}
 	for harness, versions := range p.indexerTargets() {
 		indexer := p.indexers[harness]
-		if _, versioned := indexer.(VersionedTranscriptIndexer); versions.IndexVersion != 1 && !versioned {
-			return fmt.Errorf("pipeline version registry: harness %q has a slice-returning indexer, which only produces format 1, but declares format %d; use a concrete versioned result before indexing", harness, versions.IndexVersion)
+		if versions.IndexVersion != 1 && !indexerDeclaresManagedOutput(indexer) {
+			return fmt.Errorf("pipeline version registry: harness %q has a slice-returning indexer, which implements neither the versioned result exit nor the generation builder, but declares format %d; register an indexer that can produce the declared representation before indexing", harness, versions.IndexVersion)
 		}
 		support, ok := p.metricsStore.(IndexFormatSupport)
 		if !ok || !support.SupportsIndexFormat(versions.IndexVersion) {
@@ -75,6 +125,19 @@ func (p *Pipeline) validateHarvesterVersions() error {
 		}
 	}
 	return nil
+}
+
+// indexerDeclaresManagedOutput reports whether a registered indexer can produce
+// the representation its harness declares. Two contracts qualify: the versioned
+// result exit, and the generation builder the managed-generation dispatch
+// asserts at runtime. Both are per-harness optional capabilities, asserted at
+// construction and at dispatch, never members of the compatibility surface.
+func indexerDeclaresManagedOutput(indexer TranscriptIndexer) bool {
+	if _, ok := indexer.(VersionedTranscriptIndexer); ok {
+		return true
+	}
+	_, ok := indexer.(GenerationBuilder)
+	return ok
 }
 
 // indexerTargets scopes maintenance by the actual registered indexers and an
@@ -90,11 +153,93 @@ func (p *Pipeline) indexerTargets() map[Harness]HarvesterVersions {
 	return targets
 }
 
-func (p *Pipeline) versionTargets() map[Harness]HarvesterVersions {
+// resolveVersionTargets computes the effective harness targets once. An
+// explicit injection wins; otherwise a store that can persist and read a
+// managed generation activates the managed-generation repair targets, and every other store
+// keeps the stored baseline.
+func (p *Pipeline) resolveVersionTargets() map[Harness]HarvesterVersions {
 	if p.harvesterVersions != nil {
 		return p.harvesterVersions
 	}
+	if p.supportsManagedGenerations() {
+		return GenerationTargets(HarvesterVersionRegistry)
+	}
+	return HarvesterVersionRegistry
+}
+
+// storedAdapterRevision is the revision a stored artifact records, or baseline
+// 1 when the producer omitted it. The selector's COALESCE(adapter_version, 1)
+// is the SQL twin; provenance keeps an omitted stamp unknown until an actual
+// extraction succeeds.
+func storedAdapterRevision(version *int) int {
+	if version == nil {
+		return 1
+	}
+	return *version
+}
+
+// adapterRevisionBehind reports whether a stored artifact was produced by an
+// adapter revision older than target. An absent harness yields a zero target
+// and is not behind, the same answer the previous map miss gave; declared
+// targets are validated positive.
+func adapterRevisionBehind(version *int, target HarvesterVersions) bool {
+	if target.AdapterVersion < 1 {
+		return false
+	}
+	return storedAdapterRevision(version) < target.AdapterVersion
+}
+
+func (p *Pipeline) versionTargets() map[Harness]HarvesterVersions {
+	if p.resolvedVersions != nil {
+		return p.resolvedVersions
+	}
 	// Internal stage tests and callers can construct Pipeline directly. Reading
 	// the defaults here does not mutate the registry or initialize shared state.
-	return HarvesterVersionRegistry
+	return p.resolveVersionTargets()
+}
+
+// sessionVersionTarget returns the effective harvester target for one stored
+// session. When the resolved target is the managed-generation override but the
+// session's layout has no native snapshot this build can read, the session
+// keeps the stored baseline target so the ordinary adapter refresh serves it
+// instead of the managed-generation lane. An explicitly injected non-managed-generation target is
+// returned unchanged.
+func (p *Pipeline) sessionVersionTarget(session DiscoveredSession) HarvesterVersions {
+	target := p.versionTargets()[session.Harness]
+	if target.IndexVersion != strictIndexFormat && !generationTargetApplicable(session) {
+		if baseline, ok := HarvesterVersionRegistry[session.Harness]; ok {
+			return baseline
+		}
+	}
+	return target
+}
+
+// managedGenerationSupport is the store capability probe the managed-generation
+// gate needs: a registered format-2 writer and a configured snapshot reader.
+type managedGenerationSupport interface {
+	SupportsIndexFormat(int) bool
+	GenerationSnapshotsSupported() bool
+}
+
+// supportsManagedGenerations reports whether the configured store can stage,
+// activate and read a managed generation. All four capabilities are required:
+// without the activator the candidate cannot be persisted, without the prior
+// reader a refresh would rekey unchanged source, and without the writer and
+// snapshot reader the format target would advertise a representation no caller
+// can persist or read.
+func (p *Pipeline) supportsManagedGenerations() bool {
+	if p.metricsStore == nil {
+		return false
+	}
+	if _, ok := p.metricsStore.(GenerationActivator); !ok {
+		return false
+	}
+	if _, ok := p.metricsStore.(GenerationPriorReader); !ok {
+		return false
+	}
+	support, ok := p.metricsStore.(managedGenerationSupport)
+	if !ok {
+		return false
+	}
+	return support.SupportsIndexFormat(2) && support.GenerationSnapshotsSupported()
 }

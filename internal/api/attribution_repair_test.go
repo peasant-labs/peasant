@@ -17,6 +17,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
 	"gopkg.in/yaml.v3"
@@ -28,6 +29,7 @@ var attributionProviderYAML []byte
 // This is ordinary source discovery and real SQLite persistence, not a forced
 // reindex or a resolver-only assertion. The child is absent from discovery.
 func TestOrdinaryAttributionRepairPreservesStoredSession(t *testing.T) {
+	t.Parallel()
 	var fixture struct {
 		Name    string `yaml:"name"`
 		Initial string `yaml:"initial"`
@@ -38,10 +40,8 @@ func TestOrdinaryAttributionRepairPreservesStoredSession(t *testing.T) {
 	if fixture.Name != "active upstream snapshot explicit publication convergence" || fixture.Initial == "" {
 		t.Fatal("required source fixture missing")
 	}
+	hs := newTestXDGHomes(t)
 	home := t.TempDir()
-	t.Setenv(defaults.EnvXDGConfigHome.String(), filepath.Join(home, "config"))
-	t.Setenv(defaults.EnvXDGDataHome.String(), filepath.Join(home, "data"))
-	t.Setenv(defaults.EnvXDGStateHome.String(), filepath.Join(home, "state"))
 	repo := filepath.Join(home, "repo")
 	if err := os.MkdirAll(repo, 0o700); err != nil {
 		t.Fatal(err)
@@ -75,10 +75,17 @@ func TestOrdinaryAttributionRepairPreservesStoredSession(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(source, sid.String()+".jsonl"), []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Dir(string(defaults.ResolveDBFilePath())), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(hs.dbPath()), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(string(defaults.ResolveDBFilePath()))
+	storetest.CopyGoldenTo(t, hs.dbPath())
+	// Read as the web server reads: through the managed-generation store the
+	// web ingest writes.
+	storeOptions, err := store.ManagedGenerationOptions(filepath.Join(home, "output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(hs.dbPath(), storeOptions...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +95,7 @@ func TestOrdinaryAttributionRepairPreservesStoredSession(t *testing.T) {
 	cfg.Sources = config.SourcesConfig{}
 	cfg.Sources.ClaudeCode.Enabled = true
 	cfg.Sources.ClaudeCode.Paths = []string{filepath.Dir(source)}
-	handler := &syncHandler{store: db, config: cfg}
+	handler := hs.handler(db, cfg)
 	ingestNow := func() {
 		t.Helper()
 		handler.runIngestPipeline(ingest.NewProgressState())
@@ -186,9 +193,13 @@ func TestOrdinaryAttributionRepairPreservesStoredSession(t *testing.T) {
 	var calls atomic.Int32
 	captured := &syncCapturedPublish{parts: map[string]string{}}
 	village := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/auth/me" {
+			_ = json.NewEncoder(w).Encode(schema.VillageUser{ID: testutil.VillageFixtureAccountID})
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if !strings.Contains(r.URL.Path, "/transcripts/publish") {
-			_ = json.NewEncoder(w).Encode(schema.SchemaVersionResponse{ContentCapabilities: []schema.ContentCapability{schema.ContentCapabilityObservedModelV1}})
+			_ = json.NewEncoder(w).Encode(schema.SchemaVersionResponse{ContentCapabilities: []schema.ContentCapability{schema.ContentCapabilityObservedModelV1, schema.ContentCapabilitySessionGraphProvenanceV1}})
 			return
 		}
 		n := calls.Add(1)
@@ -205,14 +216,14 @@ func TestOrdinaryAttributionRepairPreservesStoredSession(t *testing.T) {
 		_, _ = w.Write(receipt)
 	}))
 	defer village.Close()
-	writeSyncDoorCredentials(t, village.URL)
-	publish := func() pushResponse {
+	writeSyncDoorCredentials(t, hs.Config, village.URL)
+	publish := func() schema.SyncPushResponse {
 		t.Helper()
 		restoreSource := prepareSourceFreePublication(t, db, cfg.Output.BasePath, filepath.Join(source, id+".jsonl"), id, repo)
 		defer restoreSource()
 		response := httptest.NewRecorder()
-		handler.handleSyncPush(response, httptest.NewRequest("POST", "/api/v1/sync/push", strings.NewReader(`{"sessionIds":["`+id+`"],"visibility":"private"}`)))
-		var result pushResponse
+		handler.handleSyncPush(response, httptest.NewRequest("POST", "/api/v1/sync/push", strings.NewReader(`{"sessionIds":["`+id+`"]}`)))
+		var result schema.SyncPushResponse
 		if response.Code != http.StatusOK {
 			t.Fatalf("publish: %d %s", response.Code, response.Body.String())
 		}
@@ -227,7 +238,7 @@ func TestOrdinaryAttributionRepairPreservesStoredSession(t *testing.T) {
 	if first := publish(); first.New != 1 || calls.Load() != 1 {
 		t.Fatalf("initial publication=%+v calls=%d", first, calls.Load())
 	}
-	receipt, err := db.Publication(t.Context(), village.URL, "user-1", meta.Project.Hash, id)
+	receipt, err := db.Publication(t.Context(), village.URL, testutil.VillageFixtureAccountID.String(), meta.Project.Hash, id)
 	if err != nil || receipt == nil {
 		t.Fatalf("receipt=%+v err=%v", receipt, err)
 	}
@@ -285,8 +296,11 @@ func TestOrdinaryAttributionRepairPreservesStoredSession(t *testing.T) {
 	if got, err := db.GetMetrics(t.Context(), sid); err != nil || got == nil {
 		t.Fatalf("metrics lost: %v", err)
 	} else {
-		// Recompute audit time is not a session statistic.
+		// Recompute audit time is not a session statistic. Nor is the input
+		// key: the repair activates a new managed generation, which is a new
+		// metric input. The statistics and their output hash must not move.
 		got.ComputedAt, metrics.ComputedAt = nil, nil
+		got.InputHash, metrics.InputHash = nil, nil
 		if !reflect.DeepEqual(got, metrics) {
 			t.Fatalf("metrics changed: got=%+v want=%+v", got, metrics)
 		}
@@ -296,7 +310,7 @@ func TestOrdinaryAttributionRepairPreservesStoredSession(t *testing.T) {
 	if got, err := db.GetAssociationAnnotationsForSession(t.Context(), id); err != nil || !reflect.DeepEqual(got, associationAnnotations) {
 		t.Fatalf("durable association changed: got=%+v want=%+v err=%v", got, associationAnnotations, err)
 	}
-	if got, err := db.Publication(t.Context(), village.URL, "user-1", meta.Project.Hash, id); err != nil || !reflect.DeepEqual(got, receipt) {
+	if got, err := db.Publication(t.Context(), village.URL, testutil.VillageFixtureAccountID.String(), meta.Project.Hash, id); err != nil || !reflect.DeepEqual(got, receipt) {
 		t.Fatalf("receipt changed: %v", err)
 	}
 	if calls.Load() != 1 {
@@ -309,11 +323,11 @@ func TestOrdinaryAttributionRepairPreservesStoredSession(t *testing.T) {
 	if update := publish(); update.Updated != 1 || calls.Load() != 2 {
 		t.Fatalf("repair publication=%+v calls=%d", update, calls.Load())
 	}
-	updatedReceipt, err := db.Publication(t.Context(), village.URL, "user-1", project, id)
+	updatedReceipt, err := db.Publication(t.Context(), village.URL, testutil.VillageFixtureAccountID.String(), project, id)
 	if err != nil || updatedReceipt == nil || updatedReceipt.Receipt.TranscriptID != receipt.Receipt.TranscriptID {
 		t.Fatalf("relocated receipt=%+v err=%v", updatedReceipt, err)
 	}
-	if oldReceipt, err := db.Publication(t.Context(), village.URL, "user-1", meta.Project.Hash, id); err != nil || oldReceipt != nil {
+	if oldReceipt, err := db.Publication(t.Context(), village.URL, testutil.VillageFixtureAccountID.String(), meta.Project.Hash, id); err != nil || oldReceipt != nil {
 		t.Fatalf("old project receipt remains=%+v err=%v", oldReceipt, err)
 	}
 	if !strings.Contains(captured.snapshot()["metadata"], project.String()) {
@@ -330,7 +344,7 @@ func TestOrdinaryAttributionRepairPreservesStoredSession(t *testing.T) {
 	if unchanged := publish(); unchanged.Skipped != 1 || calls.Load() != 2 {
 		t.Fatalf("unchanged publication=%+v calls=%d", unchanged, calls.Load())
 	}
-	if got, err := db.Publication(t.Context(), village.URL, "user-1", project, id); err != nil || !reflect.DeepEqual(got, updatedReceipt) {
+	if got, err := db.Publication(t.Context(), village.URL, testutil.VillageFixtureAccountID.String(), project, id); err != nil || !reflect.DeepEqual(got, updatedReceipt) {
 		t.Fatalf("unchanged publication mutated receipt: %v", err)
 	}
 	// Losing every usable remote must also converge to the adapter's path identity.

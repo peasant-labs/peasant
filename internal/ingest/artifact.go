@@ -25,7 +25,7 @@ const managedArtifactStateDir = ".peasant-state"
 // retained semantic input, not an indexer's input or proof of computation.
 //
 // The database is the source of truth for everything derived from the pair;
-// the pair itself is the retained input the parsers read. A pair read back
+// the pair itself is the stored input the parsers read. A pair read back
 // from disk is validated by NewManagedArtifact, which hashes it once. A pair
 // the worker just produced is built by newIngestArtifact from the bytes it is
 // about to write, without a second hash and without a copy.
@@ -49,7 +49,7 @@ func NewManagedArtifact(metadataJSON, transcript []byte) (*ManagedArtifact, erro
 	}
 	contentHash := schema.ComputeTranscriptHash(transcript)
 	if meta.ContentHash != "" && meta.ContentHash != contentHash {
-		return nil, fmt.Errorf("capture managed artifact for session %s: transcript checksum does not match committed metadata; the pair cannot be used safely; run harvest to recover or restore matching retained files", meta.SessionID)
+		return nil, fmt.Errorf("capture managed artifact for session %s: transcript checksum does not match committed metadata; the pair cannot be used safely; run harvest to recover or restore matching stored files", meta.SessionID)
 	}
 	if meta.MetadataHash != "" && meta.MetadataHash != schema.ComputeMetadataHash(meta) {
 		return nil, fmt.Errorf("capture managed artifact for session %s: metadata checksum is inconsistent; no producer evidence was changed; restore valid committed metadata before retrying", meta.SessionID)
@@ -100,7 +100,12 @@ func checkManagedIdentity(meta *UnifiedMetadata) error {
 			return err
 		}
 		if *meta.ParentUUID == meta.SessionID {
-			return fmt.Errorf("capture managed artifact for session %s: session cannot be its own parent; restore the recorded parent before retrying", meta.SessionID)
+			// A self-parent edge is a degenerate cycle. Independently admitted
+			// Codex and OpenCode sessions retain the logical evidence and store
+			// with a nil FK cache; every other harness keeps the refusal.
+			if !IndependentAdmissionHarness(meta.ModelHarness) {
+				return fmt.Errorf("capture managed artifact for session %s: session cannot be its own parent; restore the recorded parent before retrying", meta.SessionID)
+			}
 		}
 	}
 	if _, err := NewHostSlug(string(meta.HostSlug)); err != nil {
@@ -210,6 +215,27 @@ type ArtifactMirrorRequest struct {
 	Artifact              *ManagedArtifact
 	EventSeq              *int64
 	Origin                *sessionorigin.Origin
+	// SchedulingParentResolved marks that SchedulingParentID is the operational
+	// edge derived after child admission. A nil edge then means a dispatch root
+	// (missing, unselected, unavailable, cyclic or failed parent), not "not
+	// derived". Callers that never derive an edge leave it false and keep the
+	// legacy logical-parent resolution.
+	SchedulingParentResolved bool
+	// SchedulingParentID is the local operational parent edge. It is never
+	// serialized semantic provenance; the managed metadata keeps the logical
+	// ParentUUID.
+	SchedulingParentID *SessionID
+	// TranscriptKept reports that the install which produced this pair left the
+	// installed transcript file in place, because its bytes equal the
+	// candidate's. The pair identity still moves with the metadata, but the
+	// index input proof names the transcript bytes and is kept. False keeps
+	// the conservative rule: a changed pair identity clears the proof.
+	TranscriptKept bool
+	// SavedPairExisted reports that this run found, rather than created, the
+	// session's saved pair under the output directory. Together with the row
+	// check inside the mirror transaction it decides FirstStored: a rebuild
+	// from saved copies, a reindex, and a forced re-process all answer true.
+	SavedPairExisted bool
 }
 
 // ArtifactMirrorResult reports committed success for one session, including
@@ -218,12 +244,21 @@ type ArtifactMirrorResult struct {
 	SessionID SessionID
 	Mirrored  bool
 	Err       error
+	// FirstStored is true only when, before this run, the session had no
+	// sessions row and no saved pair; it is the one fact automatic claiming
+	// reads. The mirror decides it inside the row transaction from the prior
+	// row plus the request's SavedPairExisted flag.
+	FirstStored bool
 }
 
 // ArtifactMirrorStore records a written pair, its seeds, commit bindings and
 // acquired native evidence in one transaction per page. That transaction is
 // the durability point of the write path.
 type ArtifactMirrorStore interface {
+	// PrepareArtifactInstall commits repair eligibility before the installed
+	// transcript is replaced. An install that keeps the transcript does not
+	// call it.
+	PrepareArtifactInstall(context.Context, SessionID) error
 	MirrorArtifacts(context.Context, []ArtifactMirrorRequest) []ArtifactMirrorResult
 }
 
@@ -232,7 +267,7 @@ type ArtifactMirrorStore interface {
 // covers many sessions and no page grows past what the store accepts.
 const MirrorPageSize = 256
 
-// readArtifactPair reads and validates the retained pair whose metadata is at
+// readArtifactPair reads and validates the stored pair whose metadata is at
 // metadataPath under output. It is the only way a pair reaches a parser
 // after ingest: the reader hashes the pair once and refuses a torn, mixed or
 // stale one. Every path is absolute.
@@ -252,8 +287,15 @@ func readArtifactPair(filesystem FileSystem, output, metadataPath string, sid Se
 	if meta.ParentUUID != nil {
 		parent = string(*meta.ParentUUID)
 	}
-	if filepath.Clean(filepath.Dir(metadataPath)) != filepath.Clean(SessionDir(output, string(meta.HostSlug), string(sid), parent)) {
-		return nil, fmt.Errorf("capture session %s: metadata host/parent disagrees with its owned locator; no files were changed", sid)
+	actualDir := filepath.Clean(filepath.Dir(metadataPath))
+	if actualDir != filepath.Clean(SessionDir(output, string(meta.HostSlug), string(sid), parent)) {
+		// Independently admitted Codex and OpenCode orphans install at the
+		// stable root-owned location while their managed metadata keeps the
+		// logical parent evidence. Accept that root location as owned; every
+		// other harness keeps the exact locator check.
+		if !IndependentAdmissionHarness(meta.ModelHarness) || actualDir != filepath.Clean(SessionDir(output, string(meta.HostSlug), string(sid), "")) {
+			return nil, fmt.Errorf("capture session %s: metadata host/parent disagrees with its owned locator; no files were changed", sid)
+		}
 	}
 	if meta.Source.Format != SourceFormatJSON && meta.Source.Format != SourceFormatJSONL {
 		return nil, fmt.Errorf("capture session %s: unsupported transcript format %q; no transcript was read", sid, meta.Source.Format)
@@ -265,7 +307,7 @@ func readArtifactPair(filesystem FileSystem, output, metadataPath string, sid Se
 	return NewManagedArtifact(data, transcript)
 }
 
-// ReadManagedPair reads and validates the retained pair whose metadata is at
+// ReadManagedPair reads and validates the stored pair whose metadata is at
 // metadataPath under output. It is the exported reader tests and rebuild
 // callers use to open a saved session's pair, refusing a torn, mixed or stale
 // one by its hash.
@@ -278,10 +320,25 @@ func retainedTranscriptPath(metadataPath string, sid SessionID, format SourceFor
 	return filepath.Join(filepath.Dir(metadataPath), string(sid)+"--transcript."+string(format))
 }
 
-// damagedPairText is the one text every reader of a damaged pair prints. The
-// database still serves the session; the saved copy is what needs repair.
-func damagedPairText(sid SessionID) string {
-	return fmt.Sprintf("The saved copy of session %s is damaged. Its stored transcript is still served from the database. Run `peasant harvest --force --session %s` to save it again from the source.", sid, sid)
+// damagedPairText is the one text every reader of a damaged pair prints. It
+// names a stored copy only when one is actually serving: a completed index is
+// the only state that still has something to serve, so a row with nothing
+// indexed gets the neutral wording instead of a promise the database cannot
+// keep. The saved copy is what needs repair either way.
+func damagedPairText(sid SessionID, serving bool) string {
+	if serving {
+		return fmt.Sprintf("The saved copy of session %s is damaged. Its stored transcript is still served from the database. Run `peasant harvest --force --session %s` to save it again from the source.", sid, sid)
+	}
+	return fmt.Sprintf("The saved copy of session %s is damaged, and no stored transcript is being served from the database for it yet. Run `peasant harvest --force --session %s` to save it again from the source.", sid, sid)
+}
+
+// reportDamagedPair names a saved pair a reader refused, in the one text every
+// reader prints. The caller passes the row snapshot it already holds, and
+// SessionIndexState.Completed decides whether a stored copy is still serving, so
+// the message never promises one that does not exist and no second state read
+// can disagree with the one the caller acted on.
+func (p *Pipeline) reportDamagedPair(sid SessionID, state *SessionIndexState) {
+	p.reportMetadataRefusal(string(sid), fmt.Errorf("%s", damagedPairText(sid, state.Completed())))
 }
 
 // missingPairText names a session whose saved pair is missing or damaged and

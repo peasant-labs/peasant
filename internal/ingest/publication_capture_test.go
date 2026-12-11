@@ -20,42 +20,56 @@ import (
 	"github.com/peasant-labs/peasant/internal/salt"
 	"github.com/peasant-labs/peasant/internal/sessionorigin"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
-	"gopkg.in/yaml.v3"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 //go:embed testdata/publication_capture.yaml
 var publicationCaptureYAML []byte
 
 type publicationCaptureCase struct {
-	Name                     string            `yaml:"name"`
-	Harness                  string            `yaml:"harness"`
-	ID                       string            `yaml:"id"`
-	CWD                      string            `yaml:"cwd"`
-	Provenance               string            `yaml:"provenance"`
-	Files                    map[string]string `yaml:"files"`
-	DatabaseFixture          string            `yaml:"database_fixture"`
-	StripCWD                 bool              `yaml:"strip_cwd"`
-	StripModel               bool              `yaml:"strip_model"`
-	RemoveSource             bool              `yaml:"remove_source"`
-	MismatchIdentity         bool              `yaml:"mismatch_identity"`
-	DisappearDuringExtract   bool              `yaml:"disappear_during_extract"`
-	FailSidecar              bool              `yaml:"fail_sidecar"`
-	ChangeSource             bool              `yaml:"change_source"`
-	MutateIndexFile          string            `yaml:"mutate_index_file"`
-	ExpectedManualIndexed    *int              `yaml:"expected_manual_indexed"`
-	ExpectedManualReadiness  string            `yaml:"expected_manual_readiness"`
-	ReindexRemoveSource      bool              `yaml:"reindex_remove_source"`
-	ReindexChangeManaged     bool              `yaml:"reindex_change_managed"`
-	ReindexRemoveProof       bool              `yaml:"reindex_remove_proof"`
-	ReindexChangeSource      bool              `yaml:"reindex_change_source"`
-	ReindexChangeTree        string            `yaml:"reindex_change_tree"`
-	ReindexConcurrentCapture bool              `yaml:"reindex_concurrent_capture"`
-	ReindexMutateAfterRead   bool              `yaml:"reindex_mutate_after_read"`
-	ReindexUnreadableEntries bool              `yaml:"reindex_unreadable_entries"`
+	Name            string            `yaml:"name"`
+	Harness         string            `yaml:"harness"`
+	ID              string            `yaml:"id"`
+	CWD             string            `yaml:"cwd"`
+	Provenance      string            `yaml:"provenance"`
+	Files           map[string]string `yaml:"files"`
+	DatabaseFixture string            `yaml:"database_fixture"`
+	StripCWD        bool              `yaml:"strip_cwd"`
+	// NoGitRemote marks a session that has no project directory: it recorded no
+	// working directory and nothing else names one. Git is asked nothing about it
+	// (the harness's storage folder is never asked), so it has no remote and its
+	// project identity follows its path.
+	NoGitRemote              bool   `yaml:"no_git_remote"`
+	StripModel               bool   `yaml:"strip_model"`
+	RemoveSource             bool   `yaml:"remove_source"`
+	MismatchIdentity         bool   `yaml:"mismatch_identity"`
+	DisappearDuringExtract   bool   `yaml:"disappear_during_extract"`
+	FailSidecar              bool   `yaml:"fail_sidecar"`
+	ChangeSource             bool   `yaml:"change_source"`
+	MutateIndexFile          string `yaml:"mutate_index_file"`
+	ExpectedManualIndexed    *int   `yaml:"expected_manual_indexed"`
+	ExpectedManualReadiness  string `yaml:"expected_manual_readiness"`
+	ReindexRemoveSource      bool   `yaml:"reindex_remove_source"`
+	ReindexChangeManaged     bool   `yaml:"reindex_change_managed"`
+	ReindexRemoveProof       bool   `yaml:"reindex_remove_proof"`
+	ReindexChangeSource      bool   `yaml:"reindex_change_source"`
+	ReindexChangeTree        string `yaml:"reindex_change_tree"`
+	ReindexConcurrentCapture bool   `yaml:"reindex_concurrent_capture"`
+	ReindexMutateAfterRead   bool   `yaml:"reindex_mutate_after_read"`
+	ReindexUnreadableEntries bool   `yaml:"reindex_unreadable_entries"`
+	// ExpectedManualError is whether the manual reindex fails a session.
+	// ExpectedManualDiagnostic and ExpectedManualDiagnosticText name the
+	// diagnostic that manual run must carry for a refused managed pair: its
+	// error type and a fragment of the sentence. They are asserted, not derived
+	// from the case's other flags, so the run cannot change which reader speaks
+	// or what it says without failing here.
+	ExpectedManualError          bool   `yaml:"expected_manual_error"`
+	ExpectedManualDiagnostic     string `yaml:"expected_manual_diagnostic"`
+	ExpectedManualDiagnosticText string `yaml:"expected_manual_diagnostic_text"`
 }
 
 func loadPublicationCaptureCases(t *testing.T) []publicationCaptureCase {
@@ -63,15 +77,14 @@ func loadPublicationCaptureCases(t *testing.T) []publicationCaptureCase {
 	var doc struct {
 		Cases []publicationCaptureCase `yaml:"cases"`
 	}
-	decoder := yaml.NewDecoder(bytes.NewReader(publicationCaptureYAML))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&doc); err != nil {
+	if err := testutil.DecodeFixtureYAML(publicationCaptureYAML, &doc); err != nil {
 		t.Fatal(err)
 	}
 	required := map[string]bool{
 		"claude_literal_cwd_and_tracked_identity_repair": true, "claude_source_absent": true,
 		"codex_literal_cwd": true, "codex_directory_fallback_not_exact": true,
-		"cursor_workspace_not_exact": true, "strike_worktree_not_exact": true,
+		"cursor_workspace_not_exact": true, "antigravity_cli_workspace_not_exact": true,
+		"strike_worktree_not_exact": true,
 		"opencode_json_literal_cwd": true, "opencode_legacy_sqlite_capture": true,
 		"opencode_current_sqlite_capture": true, "missing_source_stays_unrecovered": true,
 		"mismatched_internal_identity_refuses": true, "codex_mismatched_internal_identity_refuses": true,
@@ -96,6 +109,20 @@ func loadPublicationCaptureCases(t *testing.T) []publicationCaptureCase {
 		if !unrecoverable && (c.ExpectedManualIndexed == nil || c.ExpectedManualReadiness == "") {
 			t.Fatalf("fixture %s has no expected manual indexing outcome", c.Name)
 		}
+		if c.ReindexChangeManaged {
+			switch c.ExpectedManualDiagnostic {
+			case "pair_repair_unavailable", "index_refused":
+			default:
+				t.Fatalf("fixture %s refuses a managed pair but names no expected diagnostic", c.Name)
+			}
+			if strings.TrimSpace(c.ExpectedManualDiagnosticText) == "" {
+				t.Fatalf("fixture %s names a diagnostic but no sentence fragment for it", c.Name)
+			}
+			continue
+		}
+		if c.ExpectedManualError || c.ExpectedManualDiagnostic != "" || c.ExpectedManualDiagnosticText != "" {
+			t.Fatalf("fixture %s expects a manual diagnostic without a refused managed pair", c.Name)
+		}
 	}
 	if len(required) != 0 {
 		t.Fatalf("missing required fixtures: %v", required)
@@ -106,6 +133,7 @@ func loadPublicationCaptureCases(t *testing.T) []publicationCaptureCase {
 // The same real adapters, SQLite store, index writers and metrics engine used
 // by normal ingest repair legacy rows with no generated metadata file.
 func TestPublicationCaptureNormalIngestRecovery(t *testing.T) {
+	t.Parallel()
 	for _, c := range loadPublicationCaptureCases(t) {
 		t.Run(c.Name, func(t *testing.T) {
 			ctx := t.Context()
@@ -140,6 +168,9 @@ func TestPublicationCaptureNormalIngestRecovery(t *testing.T) {
 				root = filepath.Dir(source.Path)
 				environment["OPENCODE_DB"] = source.Path
 			}
+			if c.Harness == ingest.HarnessAntigravityCLI.String() && c.Provenance == string(ingest.CWDSourceWorkspace) {
+				seedAntigravityCLISummaryDB(t, root, c.ID, `["file:///synthetic/workspace"]`)
+			}
 			harness := ingest.Harness(c.Harness)
 			id, err := ingest.NewSessionID(c.ID)
 			if err != nil {
@@ -148,7 +179,7 @@ func TestPublicationCaptureNormalIngestRecovery(t *testing.T) {
 			factory := publicationAdapterFactory(t, harness, environment)
 			indexer := publicationIndexer(t, harness, filesystem)
 			cfg := ingest.PipelineConfig{Sources: map[ingest.Harness]ingest.SourceConfig{harness: {Enabled: true, Paths: []ingest.ResolvedPath{ingest.ResolvedPath(root)}}}, OutputDir: ingest.ResolvedPath(t.TempDir()), Parallelism: 1}
-			dbPath := filepath.Join(t.TempDir(), "peasant.db")
+			dbPath := storetest.CopyGoldenDB(t)
 			database, err := store.Open(dbPath)
 			if err != nil {
 				t.Fatal(err)
@@ -213,7 +244,7 @@ func TestPublicationCaptureNormalIngestRecovery(t *testing.T) {
 			git.Remote = "https://example.com/changed/current.git"
 			run := func() *ingest.PipelineResult {
 				writer := &publicationReindexStore{Store: database, recapture: cfg.Reindex && c.ReindexConcurrentCapture, unreadableEntries: cfg.Reindex && c.ReindexUnreadableEntries}
-				pipeline, err := ingest.NewPipeline(filesystem, git, map[ingest.Harness]ingest.AdapterFactory{harness: factory}, cfg,
+				pipeline, err := newTestPipeline(filesystem, git, map[ingest.Harness]ingest.AdapterFactory{harness: factory}, cfg,
 					ingest.WithSalt(installationSalt), ingest.WithStore(writer), ingest.WithMetricsStore(writer),
 					ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{harness: indexer}), ingest.WithAnalyzer(metrics.NewEngine(database)))
 				if err != nil {
@@ -311,12 +342,19 @@ func TestPublicationCaptureNormalIngestRecovery(t *testing.T) {
 			if got := publicationStoredProvenance(t, dbPath, id); got != c.Provenance {
 				t.Fatalf("provenance = %q want %q", got, c.Provenance)
 			}
-			wantProject, wantHost, err := ingest.DeriveProjectIdentifiers(installationSalt, git.Remote, session.CWD)
+			wantRemote, wantPath := git.Remote, session.CWD
+			if c.NoGitRemote {
+				wantRemote, wantPath = "", bundle.Metadata.Project.FilePath
+			}
+			wantProject, wantHost, err := ingest.DeriveProjectIdentifiers(installationSalt, wantRemote, wantPath)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if bundle.Metadata.Project.Hash != wantProject || bundle.Metadata.HostSlug != wantHost || bundle.Metadata.Git.Remote == nil || *bundle.Metadata.Git.Remote != git.Remote || bundle.Metadata.SessionID != id {
+			if bundle.Metadata.Project.Hash != wantProject || bundle.Metadata.HostSlug != wantHost || bundle.Metadata.SessionID != id {
 				t.Fatalf("capture did not follow tracked project repair: %+v", bundle.Metadata)
+			}
+			if c.NoGitRemote != (bundle.Metadata.Git.Remote == nil) || (!c.NoGitRemote && *bundle.Metadata.Git.Remote != git.Remote) {
+				t.Fatalf("capture remote = %v, want %q (no git remote %t)", bundle.Metadata.Git.Remote, wantRemote, c.NoGitRemote)
 			}
 			meta = &bundle.Metadata
 			if len(bundle.Associations) != 1 {
@@ -413,6 +451,21 @@ func TestPublicationCaptureNormalIngestRecovery(t *testing.T) {
 				if err := os.WriteFile(path, data, 0600); err != nil {
 					t.Fatal(err)
 				}
+				if c.ReindexChangeSource {
+					// The case is an edit made after the harvest. A reindex
+					// sees a file source change by its mtime being after the
+					// stored ingest time, and Linux stamps mtimes from a
+					// coarse clock that can lag the ingest timestamp taken
+					// just before, so state the edit's time explicitly (#735).
+					stored, err := database.LoadPublicationInput(ctx, id)
+					if err != nil || stored.Metadata.Timestamp.Ingested == nil {
+						t.Fatalf("read the stored ingest time: %v", err)
+					}
+					edited := time.UnixMilli(*stored.Metadata.Timestamp.Ingested).Add(time.Second)
+					if err := os.Chtimes(path, edited, edited); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
 			if c.ReindexRemoveProof {
 				conn, err := sqlite.OpenConn(dbPath, sqlite.OpenReadWrite)
@@ -439,33 +492,41 @@ func TestPublicationCaptureNormalIngestRecovery(t *testing.T) {
 				filesystem.mutateAfterReadAt = 2
 			}
 			manualResult := run()
-			if manualResult.Summary.Errors != 0 || manualResult.Summary.StoreError != nil {
-				t.Fatalf("manual reindex failed: %+v", manualResult)
+			// A forced reindex whose saved pair no longer matches and whose
+			// source is gone cannot be routed. The run fails so the miss is
+			// visible, and it does not index the damaged pair. The fixture says
+			// which shape this is; the test asserts it rather than deriving it
+			// from the flag combination.
+			if manualResult.Summary.StoreError != nil || (manualResult.Summary.Errors != 0) != c.ExpectedManualError {
+				t.Fatalf("manual reindex errors = %d, want %v: %+v", manualResult.Summary.Errors, c.ExpectedManualError, manualResult)
 			}
 			if manualResult.Summary.Indexed != *c.ExpectedManualIndexed {
 				t.Fatalf("manual indexed = %d want %d: %+v", manualResult.Summary.Indexed, *c.ExpectedManualIndexed, manualResult)
 			}
 			if c.ReindexChangeManaged {
 				// A managed pair whose transcript no longer matches its committed
-				// metadata is refused, not re-indexed: the refusal is a warning
-				// naming the session AND the checksum that failed, the run has no
-				// error, the last-good index is untouched, and the verified
-				// capture is still served.
-				//
-				// Either strict reader of the committed pair may be the one that
-				// meets it: the reconciliation walk, which reads a pair only when
-				// the session's small evidence says it changed, or the index
-				// capture, which verifies the pair of every session it evaluates.
+				// metadata is refused, not re-indexed. The refusal names the
+				// session, and the fixture names the diagnostic and the sentence
+				// this run owes, so a run that changes which reader speaks, or
+				// what it says, fails here. A forced run whose source is also
+				// gone reports that the repair could not be routed; a reader
+				// that reaches the pair reports the checksum that failed. That
+				// checksum sentence is pinned where a damaged pair is read
+				// (deferred_pair_repair_test.go asserts it on the refusal), and no
+				// case here takes that arm: a forced reindex cannot select the
+				// damaged pair's source once it is gone. The last-good index is
+				// untouched, and the verified capture is still served.
 				warned := false
 				for _, diagnostic := range manualResult.Diagnostics {
-					reportedBy := diagnostic.ErrorType == "artifact_recovery_incomplete" || diagnostic.ErrorType == "index_refused"
-					if reportedBy && strings.Contains(diagnostic.Message, c.ID) && diagnostic.Remediation != "" &&
-						strings.Contains(diagnostic.Message, "transcript checksum does not match committed metadata") {
+					if diagnostic.ErrorType != c.ExpectedManualDiagnostic || !strings.Contains(diagnostic.Message, c.ID) || diagnostic.Remediation == "" {
+						continue
+					}
+					if strings.Contains(diagnostic.Message, c.ExpectedManualDiagnosticText) {
 						warned = true
 					}
 				}
 				if !warned {
-					t.Fatalf("inconsistent managed pair was not reported as a recovery warning: %+v", manualResult.Diagnostics)
+					t.Fatalf("inconsistent managed pair was not reported as %s naming %q: %+v", c.ExpectedManualDiagnostic, c.ExpectedManualDiagnosticText, manualResult.Diagnostics)
 				}
 				untouched, err := database.ListEntries(ctx, id)
 				if err != nil || !reflect.DeepEqual(untouched, lastGood) {
@@ -530,6 +591,17 @@ type publicationReindexStore struct {
 
 var _ ingest.SessionEntryBatchStore = (*publicationReindexStore)(nil)
 var _ ingest.PublicationInputReader = (*publicationReindexStore)(nil)
+
+func (s *publicationReindexStore) WithCommittedPublicationInput(ctx context.Context, id ingest.SessionID, fn func(ingest.PublicationInputBundle) error) error {
+	return s.WithCommittedPublicationInputSelected(ctx, id, ingest.SessionReadSelection{}, fn)
+}
+
+func (s *publicationReindexStore) WithCommittedPublicationInputSelected(ctx context.Context, id ingest.SessionID, selection ingest.SessionReadSelection, fn func(ingest.PublicationInputBundle) error) error {
+	if s.unreadableEntries {
+		return errors.New("old transcript entries are unavailable during rebuild; recover from the verified captured input")
+	}
+	return s.Store.WithCommittedPublicationInputSelected(ctx, id, selection, fn)
+}
 
 func (s *publicationReindexStore) LoadPublicationInput(ctx context.Context, id ingest.SessionID) (ingest.PublicationInputBundle, error) {
 	if s.unreadableEntries {
@@ -636,6 +708,8 @@ func publicationAdapterFactory(t *testing.T, harness ingest.Harness, environment
 			return ingest.NewCursorAdapter(fs, git, s)
 		case ingest.HarnessStrike:
 			return ingest.NewStrikeAdapter(fs, git, s)
+		case ingest.HarnessAntigravityCLI:
+			return ingest.NewAntigravityCLIAdapter(fs, git, s)
 		case ingest.HarnessOpenCode:
 			adapter, err := ingest.NewOpenCodeAdapterWithCandidateProbe(fs, git, s, "latest", environment, fs.(ingest.OpenCodeCandidateFileSystem), ingest.OpenOpenCodeSQLiteSource, ingest.DefaultOpenCodeSQLiteSourceOptions())
 			if err != nil {
@@ -660,10 +734,31 @@ func publicationIndexer(t *testing.T, harness ingest.Harness, fs ingest.FileSyst
 		return ingest.NewCursorIndexer(fs)
 	case ingest.HarnessStrike:
 		return ingest.NewStrikeIndexer(fs)
+	case ingest.HarnessAntigravityCLI:
+		return ingest.NewAntigravityCLIIndexer(fs)
 	case ingest.HarnessOpenCode:
 		return ingest.NewOpenCodeIndexer(fs)
 	default:
 		t.Fatalf("unsupported harness %s", harness)
 		return nil
+	}
+}
+
+func seedAntigravityCLISummaryDB(t *testing.T, root, sessionID, workspaceURIs string) {
+	t.Helper()
+	conn, err := sqlite.OpenConn(filepath.Join(root, "conversation_summaries.db"), sqlite.OpenReadWrite|sqlite.OpenCreate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	err = sqlitex.ExecuteTransient(conn, `CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, workspace_uris text NOT NULL, last_modified_time text NOT NULL DEFAULT '')`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = sqlitex.ExecuteTransient(conn, `INSERT INTO conversation_summaries (conversation_id, workspace_uris, last_modified_time) VALUES (?, ?, '2024-01-02 03:12:02.000000000+00:00')`, &sqlitex.ExecOptions{
+		Args: []any{sessionID, workspaceURIs},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

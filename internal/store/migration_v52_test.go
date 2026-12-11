@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitemigration"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"gopkg.in/yaml.v3"
-	"zombiezen.com/go/sqlite/sqlitemigration"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 //go:embed testdata/migrations/v52_legacy_capture.yaml
@@ -92,7 +92,7 @@ func TestMigrationV52LegacyCaptureIncomplete(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "legacy.db")
 			seedFrozenSchema(t, ctx, path, 51, append(append([]string(nil), document.Seed...), row.Seed...))
 
-			db, err := Open(path, WithPoolSize(1))
+			db, err := openUpgraded(path, WithPoolSize(1))
 			if err != nil {
 				t.Fatalf("upgrade a genuine V51 database: %v", err)
 			}

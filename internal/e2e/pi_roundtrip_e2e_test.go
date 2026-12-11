@@ -52,7 +52,7 @@ func TestPiRoundTripE2E(t *testing.T) {
 				source = strings.Replace(source, replacement.From, replacement.To, 1)
 			}
 			beforeTranscripts := villageTableCount(t, stack.db, "transcripts")
-			beforeBlobs := transcriptBucketObjectCount(t, stack.minioEndpoint, stack.bucket)
+			beforeBlobs := transcriptBucketObjectCount(t, stack.s3Endpoint, stack.bucket)
 			sourcePath := filepath.Join(sandbox.root, "native.jsonl")
 			piNoError(t, os.WriteFile(sourcePath, []byte(source), 0600))
 			writeDisposableSandboxConfig(t, sandbox, fmt.Sprintf(`version: 1
@@ -62,6 +62,7 @@ sources:
   codex: {enabled: false}
   cursor: {enabled: false}
   strike: {enabled: false}
+  antigravity-cli: {enabled: false}
   pi:
     enabled: true
     paths: [%q]
@@ -81,7 +82,7 @@ push:
 			piEqual(t, 1, forecast.New, "dry run must forecast the actual ingested Pi session")
 			piEqual(t, before, requests.snapshot(), "dry run must make zero requests, including capability negotiation and upload")
 			piEqual(t, beforeTranscripts, villageTableCount(t, stack.db, "transcripts"))
-			piEqual(t, beforeBlobs, transcriptBucketObjectCount(t, stack.minioEndpoint, stack.bucket))
+			piEqual(t, beforeBlobs, transcriptBucketObjectCount(t, stack.s3Endpoint, stack.bucket))
 
 			result := runPeasantInSandbox(t, binary, sandbox, "village", "push", "--json", "--non-interactive")
 			var pushed pushJSON
@@ -174,12 +175,12 @@ push:
 					piNoError(t, err)
 					beforeRow := readLegacyStorageSnapshot(t, stack, remote.ID)
 					beforeAudit := villageTableCount(t, stack.db, "transcript_governance_events_audit")
-					beforeObjects := transcriptBucketObjectCount(t, stack.minioEndpoint, stack.bucket)
+					beforeObjects := transcriptBucketObjectCount(t, stack.s3Endpoint, stack.bucket)
 					status, _ := directPublish(t, proxy.URL, apiKey, badMetadata, bad)
 					piEqual(t, invalid.Status, status)
 					piEqual(t, beforeRow, readLegacyStorageSnapshot(t, stack, remote.ID), "invalid content must not mutate the transcript or encryption descriptor")
 					piEqual(t, beforeAudit, villageTableCount(t, stack.db, "transcript_governance_events_audit"))
-					piEqual(t, beforeObjects, transcriptBucketObjectCount(t, stack.minioEndpoint, stack.bucket))
+					piEqual(t, beforeObjects, transcriptBucketObjectCount(t, stack.s3Endpoint, stack.bucket))
 				})
 			}
 			original, err := os.ReadFile(sourcePath)
@@ -194,7 +195,7 @@ func piLocalDetail(t *testing.T, sandbox disposableSandbox, sessionID string) *s
 	db, err := store.Open(filepath.Join(sandbox.dataHome, "peasant", "peasant.db"))
 	piNoError(t, err)
 	defer db.Close()
-	session, err := api.NewStoreDataProvider(db, sessionvisibility.All()).SessionByID(t.Context(), sessionID)
+	session, err := api.NewStoreDataProvider(db, sessionvisibility.Browsing()).SessionByID(t.Context(), sessionID)
 	piNoError(t, err)
 	detail, err := transcript.SessionToDetailValidated(session)
 	piNoError(t, err)
@@ -225,14 +226,14 @@ func assertPiRoundTripDetail(t *testing.T, fixture piRoundTripCase, detail *sche
 	for _, record := range detail.NativeMetadata {
 		nativeID, ok := fixture.MetadataSources[record.Kind]
 		piCheck(t, ok, "unexpected metadata kind")
-		piEqual(t, ingest.PiPublicRef(fixture.SessionID, "entry", nativeID), record.Source.EntryRef)
+		piEqual(t, ingest.PiPublicRef(fixture.SessionID, "entry", nativeID), string(record.Source.EntryRef))
 		piEqual(t, ingest.PiPublicRef(fixture.SessionID, "metadata", nativeID), record.ID)
 	}
 	owners := make(map[string]schema.UsageDetail)
 	toolCount := 0
 	for _, turn := range detail.Turns {
 		if turn.Usage != nil {
-			owners[turn.Usage.SourceEntryRef] = *turn.Usage
+			owners[string(turn.Usage.SourceEntryRef)] = *turn.Usage
 			if turn.Usage.Scope == schema.UsageScopeAssistant {
 				if fixture.AssistantCost == nil {
 					piCheck(t, turn.Usage.Cost == nil, "unrecorded cost must remain absent, not a fabricated zero estimate")
@@ -259,7 +260,7 @@ func assertPiRoundTripDetail(t *testing.T, fixture piRoundTripCase, detail *sche
 			piNoError(t, json.Unmarshal([]byte(fixture.Tool.Arguments), &wantArguments))
 			piEqual(t, wantArguments, gotArguments)
 			if tool.Usage != nil {
-				owners[tool.Usage.SourceEntryRef] = *tool.Usage
+				owners[string(tool.Usage.SourceEntryRef)] = *tool.Usage
 				piEqual(t, tool.ResultEntryRef, tool.Usage.SourceEntryRef)
 			}
 		}
@@ -280,16 +281,17 @@ func piReadVillageDetail(t *testing.T, base, key, id string) *schema.SessionDeta
 	t.Helper()
 	status, raw := villageAPIRequest(t, http.MethodGet, base, "/api/v1/transcripts/"+id+"/content", key, nil)
 	piEqual(t, http.StatusOK, status, "Village content read: "+string(raw))
-	detail, err := schema.DecodeSessionDetailPayloadRaw(raw)
+	envelope, err := schema.DecodeTranscriptContentRaw(raw)
 	piNoError(t, err)
-	return &detail
+	piCheck(t, envelope.SessionDetail != nil, "Village content read must serve the TranscriptContent envelope")
+	return envelope.SessionDetail
 }
 
 func assertPiCiphertext(t *testing.T, stack harnessStack, stored legacyStorageSnapshot, plaintext []byte) {
 	t.Helper()
 	piCheck(t, len(stored.wrappedDataKey) > 0 && stored.keyVersion > 0, "encryption descriptor required")
 	piEqual(t, "aes-256-gcm-random-nonce-v1", stored.encryptionAlgorithm)
-	client, err := newMinioClient(stack.minioEndpoint)
+	client, err := newS3Client(stack.s3Endpoint)
 	piNoError(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), s3OpTimeout)
 	defer cancel()

@@ -8,9 +8,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 // errAssociationAlias reports an attempt to assign a second durable ID to an
@@ -115,7 +115,10 @@ func (s *Store) lookupOrCreateSessionCommitAssociation(ctx context.Context, requ
 	}
 	defer s.pool.Put(conn)
 
-	endFn := sqlitex.Transaction(conn)
+	endFn, err := beginWrite(conn, "record the commit association of session "+request.SessionID.String())
+	if err != nil {
+		return sessionCommitAssociation{}, err
+	}
 	defer endFn(&err)
 	return lookupOrCreateSessionCommitAssociation(conn, request)
 }

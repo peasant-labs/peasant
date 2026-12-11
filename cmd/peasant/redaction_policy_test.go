@@ -15,7 +15,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
-	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/redact"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -263,6 +262,8 @@ sources:
     enabled: false
   cursor:
     enabled: false
+  antigravity-cli:
+    enabled: false
 output:
   basePath: %s
 redaction:
@@ -314,7 +315,10 @@ func readRecordedSlug(t *testing.T, world harvestWorld) recordedSlug {
 	}
 	var directories []string
 	for _, entry := range entries {
-		if entry.IsDir() && entry.Name() != ".peasant-state" {
+		// `.peasant-state` is the store's own state directory and `locks` is the
+		// managed-generation lock namespace; neither is a recorded session's slug
+		// directory.
+		if entry.IsDir() && entry.Name() != ".peasant-state" && entry.Name() != "locks" {
 			directories = append(directories, entry.Name())
 		}
 	}
@@ -322,7 +326,7 @@ func readRecordedSlug(t *testing.T, world harvestWorld) recordedSlug {
 		t.Fatalf("one recorded session must write exactly one slug directory, got %v", directories)
 	}
 
-	db, err := store.Open(string(defaults.ResolveDBFilePathWith(world.root)))
+	db, err := openPreparedStore(t, string(defaults.ResolveDBFilePathWith(world.root)))
 	if err != nil {
 		t.Fatalf("open the analytics store: %v", err)
 	}

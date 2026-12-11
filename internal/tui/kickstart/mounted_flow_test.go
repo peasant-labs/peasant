@@ -1,11 +1,8 @@
 package kickstart_test
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
-	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,7 +12,6 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"gopkg.in/yaml.v3"
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -127,17 +123,8 @@ type mountedRootExpectation struct {
 func loadMountedFlowDocument(t *testing.T) mountedFlowDocument {
 	t.Helper()
 	var document mountedFlowDocument
-	decoder := yaml.NewDecoder(bytes.NewReader(mountedFlowData))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&document); err != nil {
+	if err := testutil.DecodeFixtureYAML(mountedFlowData, &document); err != nil {
 		t.Fatalf("decode testdata/mounted_flow.yaml: %v", err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		if err == nil {
-			err = fmt.Errorf("found a second YAML document")
-		}
-		t.Fatalf("mounted_flow.yaml must hold exactly one document: %v", err)
 	}
 	if document.ExpectedCaseCount != len(document.Cases) || len(document.Cases) == 0 {
 		t.Fatalf("expectedCaseCount=%d but %d cases present", document.ExpectedCaseCount, len(document.Cases))
@@ -302,6 +289,7 @@ var _ kit.TreeSource = (*mountedRecordingTreeSource)(nil)
 // observes the forest returned by the production scanner, which receives the
 // production physical-path resolver and real temporary filesystem state.
 func TestMountedKickstartFlowUsesPhysicalSelectionEvidence(t *testing.T) {
+	t.Parallel()
 	document := loadMountedFlowDocument(t)
 	for _, testCase := range document.Cases {
 		t.Run(testCase.Name, func(t *testing.T) {
@@ -384,9 +372,17 @@ func TestMountedKickstartFlowUsesPhysicalSelectionEvidence(t *testing.T) {
 	}
 }
 
+// materializeMountedPaths creates the fixture's paths under a fresh root and
+// returns each one as its physical path. The root is resolved first: a temp
+// dir can sit under a symlink (macOS's /var is /private/var), and the scanner
+// names every clone by its physical path. Only the root is resolved, so a
+// fixture symlink inside it still needs the scanner's resolver to match.
 func materializeMountedPaths(t *testing.T, fixtures []mountedPathFixture) map[string]string {
 	t.Helper()
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("resolve the mounted-flow root to its physical path: %v", err)
+	}
 	paths := make(map[string]string, len(fixtures)*2)
 	for _, fixture := range fixtures {
 		paths[fixture.Key] = filepath.Join(root, fixture.Key)

@@ -15,7 +15,11 @@ import (
 // corrected ordering. Every stored row is then reclassified automatically, and
 // no separate migration and no separate command is needed. That is why the
 // backfill is a version watermark rather than a one-shot flag.
-const OriginRuleVersion = 1
+const OriginRuleVersion = 3
+
+// The audit baseline has a leading run of one record; eight leaves headroom
+// while bounding each session's stored evidence. Exhaustion refuses to guess.
+const storedOriginLeadingUserRecordCap = 8
 
 // StoredOriginRow is one already-persisted session the resolver has to judge,
 // carrying the facts a verdict can be built from without reading anything else.
@@ -26,9 +30,17 @@ const OriginRuleVersion = 1
 // write nothing at all.
 type StoredOriginRow struct {
 	SessionID SessionID
-	// ParentID is the session this row is a child of, or empty when it is a
-	// root. It is set at insert time and never updated afterwards, which is
-	// what lets the resolver treat it as settled evidence.
+	// ParentID is the session-level parent ANSWER for this row, or empty when
+	// the rule answers no parent. It is resolved through the same logical-parent
+	// rule every other parent answer uses — the durable relationship evidence
+	// first, the availability cache as the fallback — so a cache heal or a
+	// generation activation is visible here on the next pass. A stored NULL
+	// cache is therefore not proof of rootness: a row whose evidence names a
+	// parent is judged as a child even while its cache is empty. Every
+	// parent-link repair — an authoritative activation write, the reconcile
+	// heal, the bounded invalidation — resets origin_version to 0 in the same
+	// write, so a row whose parent changes after a verdict is listed again and
+	// re-judged.
 	ParentID string
 	// Harness names which producer recorded the transcript, and therefore which
 	// miner - if any - can read origin evidence back out of it.
@@ -47,36 +59,44 @@ type StoredOriginRow struct {
 
 // ResolveReport is what one resolve pass did.
 //
-// Degraded counts the rows that had to be resolved without their transcript.
-// Those rows keep their verdict but stay below the version line, so a later run
-// revisits them. The set does NOT necessarily shrink to zero: a transcript can
-// be permanently gone, and such a row is re-examined on every run forever, at a
-// cost of one bulk query and no file reads. That is deliberate, and it is the
-// price of never marking a store final on evidence that might still improve.
+// Degraded counts the rows that had to be resolved without their transcript
+// by a harness this build can re-mine: the harness has a miner, but the read
+// failed or the file is gone, so a later run may succeed. A harness with no
+// miner also resolves without a transcript, but the stored entries are already
+// its complete evidence from this build, so those rows finalise and are not
+// degraded.
+//
+// Degraded rows keep their verdict but stay below the version line, so a later
+// run revisits them. The set does NOT necessarily shrink to zero: a transcript
+// can be permanently gone, and such a row is re-examined on every run forever,
+// at a cost of one bulk query and no file reads. That is deliberate, and it is
+// the price of never marking a store final on evidence that might still
+// improve.
 type ResolveReport struct {
 	// Examined is how many stored rows the pass judged.
 	Examined int
 	// Written is how many of them it actually persisted a change for.
 	Written int
-	// Degraded is how many were resolved without their transcript and so were
-	// left retryable.
+	// Degraded is how many were resolved without their transcript by a harness
+	// that has a miner, so better evidence may arrive and the row was left
+	// retryable. Rows of a harness with no miner finalise and are not counted.
 	Degraded int
 }
 
 // OriginResolverStore is the persistence the resolve pass needs: the rows a
 // newer rule has not judged, the update that records a verdict, and the stored
-// first user message that is the last surviving content evidence when a
+// leading user messages that are the last surviving content evidence when a
 // transcript is gone.
 type OriginResolverStore interface {
 	// ListStaleOriginSessions returns every session whose origin_version is
 	// below currentVersion.
-	ListStaleOriginSessions(ctx context.Context, currentVersion int) ([]StoredOriginRow, error)
+	ListStaleOriginSessions(ctx context.Context, currentVersion int, scope StoreScope) ([]StoredOriginRow, error)
 	// UpdateOriginState records a verdict and the version it was decided at, in
 	// one statement, so the two can never disagree.
 	UpdateOriginState(ctx context.Context, sessionID SessionID, origin string, version int) error
-	// FirstUserMessageBulk returns the stored preview of each session's first
-	// user message. Sessions with no user entry are omitted.
-	FirstUserMessageBulk(ctx context.Context, sessionIDs []string) (map[string]string, error)
+	// LeadingUserMessagesBulk returns ordered stored user previews, capped per
+	// session. Sessions with no user entry are omitted; textless entries remain.
+	LeadingUserMessagesBulk(ctx context.Context, sessionIDs []string, perSession int) (map[string][]string, error)
 }
 
 // OriginEvidenceMiner re-reads one transcript that is still on disk and reports
@@ -124,6 +144,11 @@ func NewOriginResolver(store OriginResolverStore, cache ClaudeEvidenceCache, min
 // ResolveStoredOrigins writes a verdict into every session at or below the given
 // rule version and returns what it did.
 //
+// The scope bounds which stored rows the pass lists. A full run lists the whole
+// store; a scoped run lists only its cohort's rows, and the evidence cache is
+// asked only for those rows' source paths, so neither the SQL nor the cache read
+// touches a session outside the cohort.
+//
 // It is idempotent and crash-safe: a row is advanced past the version line only
 // after its verdict is committed, in the same statement, so an interrupted pass
 // resumes rather than restarting on half-written state. Running it again over a
@@ -137,22 +162,27 @@ func NewOriginResolver(store OriginResolverStore, cache ClaudeEvidenceCache, min
 //     discovery this pass rides on has just refreshed it. FULL.
 //  3. The transcript is still on disk and its harness has a miner that reads it.
 //     The structured markers are all present. FULL.
-//  4. The transcript is gone. The verdict is built from the stored first user
-//     message and the row's parent, so a person's slash-command session is still
-//     recognisable, but the agent markers are unrecoverable. DEGRADED: the
+//  4. The transcript is gone. The verdict is built from the leading stored user
+//     records, reading past Claude's injected-only scaffolding. A person's slash
+//     command remains recognisable, but structured markers are unrecoverable. DEGRADED: the
 //     verdict is written, the version line is NOT advanced, and a later run
 //     retries the row the moment its transcript is readable again.
 //
-// Source four can therefore only ever reach a person's session or unknown, never
-// agent on marker evidence. That is the fail-safe direction: a row wrongly left
-// visible is a nuisance, a row wrongly hidden is a person's own work disappearing.
+// Source four can reach agent only through agent-authored bootstrap text that
+// survives in the stored records, never reconstructed structured identity. The
+// rule's fail-safe ordering is unchanged: commands outrank bootstrap text, plain
+// prose stays unknown, and only a leading scaffolding run is skipped.
 //
 // Ordering matters and is the caller's to keep. The pass must run BEFORE this
 // run writes its own sessions, so that it sees only rows an EARLIER run
-// persisted. That is what makes it safe against re-parenting: a parent
-// identifier is written at insert time and never updated afterwards, so a row
-// this pass finalises cannot acquire a parent later.
-func (r *OriginResolver) ResolveStoredOrigins(ctx context.Context, ruleVersion int) (ResolveReport, error) {
+// persisted. That is what keeps the pass from judging a row mid-write: the
+// parent answer is resolved through the session-level rule at read time, so a
+// row this pass finalises is judged on the answer as of this pass. A parent
+// link repaired after insert — an authoritative activation write, the
+// reconcile heal, the bounded invalidation — resets origin_version to 0 in the
+// same write, so a later repair re-queues the row and the next pass re-judges
+// it.
+func (r *OriginResolver) ResolveStoredOrigins(ctx context.Context, ruleVersion int, scope StoreScope) (ResolveReport, error) {
 	var report ResolveReport
 	if ruleVersion < 1 {
 		return report, fmt.Errorf(
@@ -164,7 +194,7 @@ func (r *OriginResolver) ResolveStoredOrigins(ctx context.Context, ruleVersion i
 		)
 	}
 
-	rows, err := r.store.ListStaleOriginSessions(ctx, ruleVersion)
+	rows, err := r.store.ListStaleOriginSessions(ctx, ruleVersion, scope)
 	if err != nil {
 		return report, fmt.Errorf("ingest: list sessions below origin rule version %d: %w", ruleVersion, err)
 	}
@@ -172,7 +202,7 @@ func (r *OriginResolver) ResolveStoredOrigins(ctx context.Context, ruleVersion i
 		return report, nil
 	}
 
-	cached := r.loadCache(ctx)
+	cached := r.loadCacheFor(ctx, staleOriginSourcePaths(rows))
 
 	// Decide everything that needs no content first, so the stored-message
 	// query only covers the rows that actually need it.
@@ -197,11 +227,11 @@ func (r *OriginResolver) ResolveStoredOrigins(ctx context.Context, ruleVersion i
 		}
 	}
 
-	firstUserText := map[string]string{}
+	leadingUserText := map[string][]string{}
 	if len(needContent) > 0 {
-		firstUserText, err = r.store.FirstUserMessageBulk(ctx, needContent)
+		leadingUserText, err = r.store.LeadingUserMessagesBulk(ctx, needContent, storedOriginLeadingUserRecordCap)
 		if err != nil {
-			return report, fmt.Errorf("ingest: load stored first user messages for %d unresolved sessions: %w", len(needContent), err)
+			return report, fmt.Errorf("ingest: load stored leading user messages for %d unresolved sessions: %w", len(needContent), err)
 		}
 	}
 
@@ -217,10 +247,12 @@ func (r *OriginResolver) ResolveStoredOrigins(ctx context.Context, ruleVersion i
 			}
 		}
 		// Either the transcript is unreachable, or this build reads no origin
-		// evidence from that harness at all. Both fall back to the stored first
-		// user message; only the first is retryable, because only the first can
+		// evidence from that harness at all. Both fall back to stored user
+		// records; only the first is retryable, because only the first can
 		// ever answer differently later.
-		origin, _ := sessionorigin.Classify(sessionorigin.Evidence{FirstUserText: firstUserText[string(row.SessionID)]})
+		origin, _ := sessionorigin.Classify(sessionorigin.Evidence{
+			FirstUserText: storedOriginFirstUserText(row.Harness, leadingUserText[string(row.SessionID)]),
+		})
 		verdicts[i] = verdict{origin: origin, degraded: mineable, decided: true}
 	}
 
@@ -253,14 +285,50 @@ func (r *OriginResolver) ResolveStoredOrigins(ctx context.Context, ruleVersion i
 	return report, nil
 }
 
-// loadCache returns the evidence records discovery has just refreshed. A missing
-// or failing cache is not an error: the pass simply falls through to the miner,
-// which is always correct and only slower.
-func (r *OriginResolver) loadCache(ctx context.Context) map[ResolvedPath]ClaudeTranscriptEvidence {
-	if r.cache == nil {
+// storedOriginFirstUserText applies Claude's shared skip test only to a leading
+// run. A textless record stops the walk too. Other harnesses keep their first
+// record. All-scaffolding or cap-exhausted runs yield no content evidence.
+// Stored rows are a reclassified projection, not the raw transcript record stream.
+func storedOriginFirstUserText(harness Harness, records []string) string {
+	for _, text := range records {
+		if harness == HarnessClaudeCode && skipClaudeInjectedOnlyUserRecord(text) {
+			continue
+		}
+		return text
+	}
+	return ""
+}
+
+// staleOriginSourcePaths is the path set the origin pass may consult the
+// evidence cache for: the source path of every row it has to judge. The pass
+// answers a row only through its own source path, so asking the cache for any
+// other path could not change a verdict — and asking it for the whole table
+// would read rows this run never judges.
+func staleOriginSourcePaths(rows []StoredOriginRow) []ResolvedPath {
+	paths := make([]ResolvedPath, 0, len(rows))
+	seen := make(map[ResolvedPath]struct{}, len(rows))
+	for _, row := range rows {
+		if row.SourcePath == "" {
+			continue
+		}
+		if _, duplicate := seen[row.SourcePath]; duplicate {
+			continue
+		}
+		seen[row.SourcePath] = struct{}{}
+		paths = append(paths, row.SourcePath)
+	}
+	return paths
+}
+
+// loadCacheFor returns the evidence records discovery has just refreshed for
+// the rows this pass judges, keyed by source path. A missing or failing cache
+// is not an error: the pass simply falls through to the miner, which is always
+// correct and only slower.
+func (r *OriginResolver) loadCacheFor(ctx context.Context, paths []ResolvedPath) map[ResolvedPath]ClaudeTranscriptEvidence {
+	if r.cache == nil || len(paths) == 0 {
 		return nil
 	}
-	records, err := r.cache.LoadClaudeEvidence(ctx)
+	records, err := r.cache.LoadClaudeEvidenceFor(ctx, paths)
 	if err != nil {
 		return nil
 	}

@@ -1,11 +1,9 @@
 package ingest_test
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +14,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/salt"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
-	"gopkg.in/yaml.v3"
 )
 
 //go:embed testdata/strike_graph.yaml
@@ -89,6 +86,9 @@ func TestStrikeCanonicalProtocolWire(t *testing.T) {
 	if metadata.Model.String() != "gpt-5.6-sol" {
 		t.Errorf("metadata model = %q, want model.selected value", metadata.Model)
 	}
+	if metadata.ThinkingLevel != "" || metadata.ThinkingLevelRaw != "" {
+		t.Fatalf("Strike has no recorded thinking-level source, got (%q,%q)", metadata.ThinkingLevel, metadata.ThinkingLevelRaw)
+	}
 	if metadata.Stats.TokensIn != 0 || metadata.Stats.TokensOut != 3 {
 		t.Errorf("metadata tokens = (%d, %d), want known counts (0, 3)", metadata.Stats.TokensIn, metadata.Stats.TokensOut)
 	}
@@ -100,6 +100,7 @@ func TestStrikeCanonicalProtocolWire(t *testing.T) {
 	if len(entries) != 4 {
 		t.Fatalf("indexed entries = %d, want user, assistant, tool use, and tool result", len(entries))
 	}
+	assertNoThinkingLevelEntries(t, entries)
 	parent := entries[1]
 	if parent.ContentPreview == nil || *parent.ContentPreview != "internal thought\nanswer" || !parent.HasThinking {
 		t.Errorf("assistant parent = %+v, want source-ordered reasoning and text", parent)
@@ -219,14 +220,8 @@ func TestStrikeDiscoveryNormalizesGraphAndEffectiveModTime(t *testing.T) {
 	t.Parallel()
 
 	var fixtures strikeGraphFixtures
-	decoder := yaml.NewDecoder(bytes.NewReader(strikeGraphFixtureData))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&fixtures); err != nil {
+	if err := testutil.DecodeFixtureYAML(strikeGraphFixtureData, &fixtures); err != nil {
 		t.Fatalf("decode committed fixture %s: %v", strikeGraphFixturePath, err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		t.Fatalf("committed fixture %s must contain exactly one YAML document, trailing decode: %v", strikeGraphFixturePath, err)
 	}
 	if len(fixtures.Sessions) != 6 {
 		t.Fatalf("committed fixture %s must define six graph sessions, got %d", strikeGraphFixturePath, len(fixtures.Sessions))

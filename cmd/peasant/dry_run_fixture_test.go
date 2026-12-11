@@ -13,6 +13,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/schema"
 )
 
@@ -28,25 +29,25 @@ import (
 // It asserts the sidecars are gone after Close, because a dry run that found one
 // would refuse, and the refusal would then look like a product defect rather than
 // a fixture that never checkpointed.
-func seedClosedStore(t testing.TB, dir string) string {
+func seedClosedStore(t *testing.T, dir string) string {
 	t.Helper()
 	return seedClosedStoreAt(t, string(defaults.ResolveDBFilePathWith(dir)))
 }
 
 // seedClosedStoreAt is seedClosedStore for a test that lets the environment
 // resolve the data directory instead of passing --data-dir.
-func seedClosedStoreAt(t testing.TB, path string) string {
+func seedClosedStoreAt(t *testing.T, path string) string {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatalf("prepare the data directory for a dry-run fixture: %v", err)
 	}
-	db, err := store.Open(path)
-	if err != nil {
-		t.Fatalf("open the database a dry run will inspect: %v", err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatalf("close the database a dry run will inspect: %v", err)
-	}
+	// The fixture is a copy of the pre-migrated golden database, so the store
+	// upgrade check the command runs finds it at head and plans no step. The
+	// saving here is zero pending migrations on a prepared path, not a
+	// skipped step on the production path. The golden is
+	// checkpointed by construction, so the sidecar assertion below keeps
+	// holding exactly as it did for a freshly migrated database.
+	storetest.CopyGoldenTo(t, path)
 	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
 		if _, err := os.Lstat(path + suffix); err == nil {
 			t.Fatalf("the dry-run fixture left %s behind; a dry run refuses a database that is not checkpointed, so this fixture would measure the refusal instead of the forecast", filepath.Base(path+suffix))
@@ -57,35 +58,25 @@ func seedClosedStoreAt(t testing.TB, path string) string {
 	return path
 }
 
-// databaseDigest fingerprints the database file and its sidecars, so a test can
-// prove a dry run changed nothing rather than only that it created nothing.
-//
-// The sidecars are part of the fingerprint because a write-ahead log that appears
-// during an inspection is a mutation even when the main file is byte-identical.
+// databaseDigest fingerprints the stored database file. A read-only inspection
+// may create or update SQLite's transient -wal/-shm/-journal coordination files,
+// so those are excluded; the database itself must be byte-identical.
 func databaseDigest(t testing.TB, path string) string {
 	t.Helper()
-	digest := sha256.New()
-	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
-		data, err := os.ReadFile(path + suffix)
-		switch {
-		case err == nil:
-			digest.Write([]byte(filepath.Base(path + suffix)))
-			digest.Write(data)
-		case os.IsNotExist(err):
-			// An absent sidecar is part of the state being fingerprinted.
-		default:
-			t.Fatalf("fingerprint %s: %v", path+suffix, err)
-		}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("fingerprint %s: %v", path, err)
 	}
-	return hex.EncodeToString(digest.Sum(nil))
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
-// assertDatabaseUnchanged reports a dry run that wrote to the database it was
-// asked only to read, including one that merely opened a journal.
+// assertDatabaseUnchanged reports a dry run that rewrote the database it was
+// asked only to read. Transient journal coordination is not a write.
 func assertDatabaseUnchanged(t testing.TB, path, before string) {
 	t.Helper()
 	if after := databaseDigest(t, path); after != before {
-		t.Fatalf("the forecast changed the database it was asked to inspect: %s is no longer byte-identical, or a journal appeared beside it", filepath.Base(path))
+		t.Fatalf("the forecast rewrote the database it was asked to inspect: %s is no longer byte-identical", filepath.Base(path))
 	}
 }
 
@@ -99,7 +90,7 @@ func assertDatabaseUnchanged(t testing.TB, path, before string) {
 // proven where they belong: the missing-database refusal in
 // TestHarvestCmd_DryRun_DoesNotCreateDB and TestPushCmd_DryRunRefusesAMissingDatabase,
 // and the live-write-ahead-log refusal in TestDryRunCommandsPreserveExistingFiles.
-func seedClosedStoreForForecast(t testing.TB, dir string, args []string) {
+func seedClosedStoreForForecast(t *testing.T, dir string, args []string) {
 	t.Helper()
 	if !slices.Contains(args, "--dry-run") {
 		return

@@ -1,0 +1,383 @@
+# Host transcript-segment cases. The mounted session-detail test loads this
+# file; expectations are recorded here, not in an inline case table.
+#
+# servePreBoundInline is false on the committed fixture. The mutation runner
+# flips that one field to true. A true value serves the pre-bound body inside
+# the segment, which the per-field bound case must reject.
+servePreBoundInline: false
+requiredNames:
+  - system-only
+  - mount-segment-zero
+  - jump-window
+  - load-more-appends
+  - load-more-prepends
+  - repeat-jump
+  - revision-refetch
+  - empty-directory
+  - indexed-empty-frame
+  - per-field-bound
+  - revision-refetch-segment-zero
+  - revision-directory-fails
+  - positions-mounted
+  - legacy-duplicate-full-load
+  - served-display-numbers-mounted
+  - served-display-numbers-mid-session-anchor-mounted
+cases:
+  - name: system-only
+    revision: "7"
+    nextRevision: null
+    turn: null
+    totalSegments: 1
+    segments:
+      - { index: 0, turns: [0] }
+    window: null
+    actions: []
+    reads: [directory, segment:0]
+    absent: [window, turns]
+    boundaries: "0"
+    mountedTurns: [0]
+    notIndexed: false
+    segmentMode: true
+
+  - name: mount-segment-zero
+    revision: "7"
+    nextRevision: null
+    turn: null
+    totalSegments: 3
+    segments:
+      - { index: 0, turns: [0, 1] }
+      - { index: 1, turns: [4, 5] }
+      - { index: 2, turns: [8] }
+    window: null
+    actions: []
+    reads: [directory, segment:0]
+    absent: [window, segment:1, segment:2, turns]
+    boundaries: "1"
+    mountedTurns: [0, 1]
+    notIndexed: false
+    segmentMode: true
+
+  - name: jump-window
+    revision: "7"
+    nextRevision: null
+    turn: 20
+    totalSegments: 8
+    segments:
+      - { index: 0, turns: [0, 1] }
+      - { index: 1, turns: [4, 5] }
+      - { index: 2, turns: [8, 9] }
+      - { index: 3, turns: [12, 13] }
+      - { index: 4, turns: [18, 20, 22] }
+      - { index: 5, turns: [26, 27] }
+      - { index: 6, turns: [30, 31] }
+      - { index: 7, turns: [34, 35] }
+    window:
+      requestedAnchor: 20
+      anchorTurn: 20
+      segments: [4]
+    actions: []
+    reads: [directory, window, segment:4]
+    absent: [segment:0, segment:1, segment:2, segment:3, segment:5, segment:6, segment:7, turns]
+    boundaries: "2"
+    mountedTurns: [18, 20, 22]
+    notIndexed: false
+    segmentMode: true
+
+  - name: load-more-appends
+    revision: "7"
+    nextRevision: null
+    turn: null
+    totalSegments: 3
+    segments:
+      - { index: 0, turns: [0, 1] }
+      - { index: 1, turns: [4, 5] }
+      - { index: 2, turns: [8] }
+    window: null
+    actions: [click-newer]
+    reads: [directory, segment:0, segment:1]
+    absent: [window, segment:2, turns]
+    boundaries: "1"
+    mountedTurns: [0, 1, 4, 5]
+    notIndexed: false
+    segmentMode: true
+
+  - name: load-more-prepends
+    revision: "7"
+    nextRevision: null
+    turn: 4
+    totalSegments: 3
+    segments:
+      - { index: 0, turns: [0, 1] }
+      - { index: 1, turns: [4, 5] }
+      - { index: 2, turns: [8] }
+    window:
+      requestedAnchor: 4
+      anchorTurn: 4
+      segments: [1]
+    actions: [click-older]
+    reads: [directory, window, segment:1, segment:0]
+    absent: [segment:2, turns]
+    boundaries: "1"
+    mountedTurns: [0, 1, 4, 5]
+    heldTurn: 4
+    notIndexed: false
+    segmentMode: true
+
+  - name: repeat-jump
+    revision: "7"
+    nextRevision: null
+    turn: 20
+    totalSegments: 8
+    segments:
+      - { index: 0, turns: [0, 1] }
+      - { index: 1, turns: [4, 5] }
+      - { index: 2, turns: [8, 9] }
+      - { index: 3, turns: [12, 13] }
+      - { index: 4, turns: [18, 20, 22] }
+      - { index: 5, turns: [26, 27] }
+      - { index: 6, turns: [30, 31] }
+      - { index: 7, turns: [34, 35] }
+    window:
+      requestedAnchor: 20
+      anchorTurn: 20
+      segments: [4]
+    actions: [repeat-jump]
+    reads: [directory, window, segment:4, window]
+    absent: [segment:0, segment:1, segment:2, segment:3, segment:5, segment:6, segment:7, turns]
+    boundaries: "2"
+    mountedTurns: [18, 20, 22]
+    notIndexed: false
+    segmentMode: true
+
+  - name: revision-refetch
+    revision: "7"
+    nextRevision: "8"
+    turn: 20
+    totalSegments: 8
+    segments:
+      - { index: 0, turns: [0, 1] }
+      - { index: 1, turns: [4, 5] }
+      - { index: 2, turns: [8, 9] }
+      - { index: 3, turns: [12, 13] }
+      - { index: 4, turns: [18, 20, 22] }
+      - { index: 5, turns: [26, 27] }
+      - { index: 6, turns: [30, 31] }
+      - { index: 7, turns: [34, 35] }
+    window:
+      requestedAnchor: 20
+      anchorTurn: 20
+      segments: [4]
+    actions: [advance-revision]
+    reads: [directory, window, segment:4, directory, window, segment:4]
+    absent: [segment:0, segment:1, segment:2, segment:3, segment:5, segment:6, segment:7, turns]
+    boundaries: "2"
+    mountedTurns: [18, 20, 22]
+    notIndexed: false
+    segmentMode: true
+
+  - name: empty-directory
+    revision: "7"
+    nextRevision: null
+    turn: null
+    totalSegments: 0
+    segments: []
+    window: null
+    actions: []
+    reads: [directory]
+    absent: [window, segment:0, turns]
+    boundaries: null
+    mountedTurns: []
+    notIndexed: true
+    segmentMode: false
+
+  - name: indexed-empty-frame
+    revision: "7"
+    nextRevision: null
+    turn: null
+    totalSegments: 2
+    window: null
+    segments:
+      - { index: 0, turns: [0, 2] }
+      - { index: 1, turns: [6] }
+    actions: []
+    reads: [directory, segment:0]
+    absent: [window, segment:1, turns]
+    boundaries: "1"
+    mountedTurns: [0, 2]
+    notIndexed: false
+    segmentMode: true
+
+  - name: per-field-bound
+    revision: "7"
+    nextRevision: null
+    turn: null
+    totalSegments: 1
+    segments:
+      - { index: 0, turns: [0] }
+    window: null
+    actions: []
+    reads: [directory, segment:0]
+    absent: [window, turns]
+    boundaries: "0"
+    mountedTurns: [0]
+    notIndexed: false
+    segmentMode: true
+    clippedContent: "kept turn text"
+    preBoundContent: "kept turn text and the rest that must not ride this segment"
+
+  - name: revision-refetch-segment-zero
+    revision: "7"
+    nextRevision: "8"
+    turn: null
+    totalSegments: 3
+    segments:
+      - { index: 0, turns: [0, 1] }
+      - { index: 1, turns: [4, 5] }
+      - { index: 2, turns: [8] }
+    window: null
+    actions: [advance-revision]
+    reads: [directory, segment:0, directory, segment:0]
+    absent: [window, segment:1, segment:2, turns]
+    boundaries: "1"
+    mountedTurns: [0, 1]
+    notIndexed: false
+    segmentMode: true
+
+  - name: revision-directory-fails
+    revision: "7"
+    nextRevision: "8"
+    turn: null
+    totalSegments: 3
+    segments:
+      - { index: 0, turns: [0, 1] }
+      - { index: 1, turns: [4, 5] }
+      - { index: 2, turns: [8] }
+    window: null
+    actions: [fail-revision]
+    reads: [directory, segment:0, directory]
+    absent: [window, segment:1, segment:2, turns]
+    boundaries: null
+    mountedTurns: []
+    clearedTurns: [0, 1]
+    expectError: true
+    notIndexed: false
+    segmentMode: false
+
+  # Conversation turn positions. The directory states a span per segment and a
+  # session total; system and tool rows are in the turns but not in the counts,
+  # so a position never equals a row index. Opening turn 9 holds segment 2 only:
+  # the gap above it is segments 0 and 1, the gap below it is segment 3.
+  # `captions` are the boundary captions in document order and `header` is the
+  # trace header's count. Every range must end at or below the header's total.
+  - name: positions-mounted
+    revision: "7"
+    nextRevision: null
+    turn: 9
+    totalSegments: 4
+    totalConversationTurns: 12
+    systemTurns: [2, 14]
+    toolTurns: [6, 11]
+    repeatedTurns: []
+    segments:
+      - { index: 0, turns: [0, 1, 2, 3], conversationTurns: { before: 0, count: 3 } }
+      - { index: 1, turns: [4, 5, 6, 7, 8], conversationTurns: { before: 3, count: 4 } }
+      - { index: 2, turns: [9, 10, 11, 12], conversationTurns: { before: 7, count: 3 } }
+      - { index: 3, turns: [13, 14, 15], conversationTurns: { before: 10, count: 2 } }
+    window:
+      requestedAnchor: 9
+      anchorTurn: 9
+      segments: [2]
+    actions: []
+    reads: [directory, window, segment:2]
+    absent: [segment:0, segment:1, segment:3, turns]
+    boundaries: "2"
+    mountedTurns: [9, 10, 11, 12]
+    captions: ["turns 1–7 of 12", "turns 11–12 of 12"]
+    header: "3 of 12 turns"
+    notIndexed: false
+    segmentMode: true
+
+  # A session recorded before entries carried provenance repeats one reply:
+  # turn 3 has the role and text of turn 2, and the viewer's adapter shows the
+  # pair once. The server counted both, so the directory total is 4 while three
+  # conversation turns are held. With every segment loaded the header prints
+  # the directory total alone, not "3 of 4 turns".
+  - name: legacy-duplicate-full-load
+    revision: "7"
+    nextRevision: null
+    turn: null
+    totalSegments: 1
+    totalConversationTurns: 4
+    systemTurns: []
+    toolTurns: []
+    repeatedTurns: [3]
+    segments:
+      - { index: 0, turns: [0, 1, 2, 3], conversationTurns: { before: 0, count: 4 } }
+    window: null
+    actions: []
+    reads: [directory, segment:0]
+    absent: [window, turns]
+    boundaries: "0"
+    mountedTurns: [0, 1, 2]
+    captions: []
+    header: "4 turns"
+    notIndexed: false
+    segmentMode: true
+
+  - name: served-display-numbers-mounted
+    revision: "7"
+    nextRevision: null
+    turn: null
+    totalSegments: 2
+    segments:
+      - { index: 0, turns: [0, 1, 2] }
+      - { index: 1, turns: [3, 4] }
+    displayNumbers: {"0": "9", "1": "9a", "2": "9b", "3": "10", "4": "10a"}
+    expectedTurnLabels: {"0": "#9", "1": "#9a", "2": "#9b", "3": "#10", "4": "#10a"}
+    window: null
+    actions: [click-newer]
+    reads: [directory, segment:0, segment:1]
+    absent: [window, turns]
+    boundaries: "0"
+    mountedTurns: [0, 1, 2, 3, 4]
+    notIndexed: false
+    segmentMode: true
+
+  - name: served-display-numbers-mid-session-anchor-mounted
+    revision: "7"
+    nextRevision: null
+    turn: 10
+    totalSegments: 4
+    segments:
+      - { index: 0, turns: [0, 1, 2, 3] }
+      - { index: 1, turns: [4, 5, 6, 7] }
+      - { index: 2, turns: [8, 9, 10, 11] }
+      - { index: 3, turns: [12, 13] }
+    displayNumbers:
+      "0": "1"
+      "1": "1a"
+      "2": "2"
+      "3": "2a"
+      "4": "3"
+      "5": "3a"
+      "6": "4"
+      "7": "4a"
+      "8": "5"
+      "9": "5a"
+      "10": "6"
+      "11": "6a"
+      "12": "7"
+      "13": "7a"
+    expectedTurnLabels: {"8": "#5", "9": "#5a", "10": "#6", "11": "#6a"}
+    expectedUserTurnsRail: ["#5", "#6"]
+    window:
+      requestedAnchor: 10
+      anchorTurn: 10
+      segments: [2]
+    actions: []
+    reads: [directory, window, segment:2]
+    absent: [segment:0, segment:1, segment:3, turns]
+    boundaries: "2"
+    mountedTurns: [8, 9, 10, 11]
+    notIndexed: false
+    segmentMode: true

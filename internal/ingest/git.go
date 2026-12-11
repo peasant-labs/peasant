@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/peasant-labs/peasant/internal/proc"
 )
 
 // GitResolver resolves git metadata from a directory.
@@ -371,7 +373,7 @@ func (g *ExecGitResolver) ResolveRepositoryRoot(ctx context.Context, dir string)
 
 func (g *ExecGitResolver) RemoteURL(ctx context.Context, dir string) (string, error) {
 	branch, branchErr := g.Branch(ctx, dir)
-	if branchErr == nil && branch != "" && branch != "HEAD" {
+	if branchErr == nil && NamedBranch(branch) != "" {
 		if remote, _, err := g.RemoteURLForBranch(ctx, dir, branch); err == nil && remote != "" {
 			return remote, nil
 		}
@@ -415,19 +417,36 @@ func isUsableRemoteURL(remote string) bool {
 	return err == nil
 }
 
-// ResolveGitRemote applies the attribution policy shared by adapters and
-// repository-scoped operations. Explicit provider evidence wins; otherwise a
-// recorded branch uses its current upstream configuration, followed by the
-// origin only. Checkout upstream is used only without a recorded branch. Callers retain path identity when
+// ResolveGitRemote is the one rule for which git remote a session belongs to,
+// for the extractors that store it and for the tree and the import filter that
+// show and judge it before it is stored (SessionRemoteFor). Explicit provider
+// evidence wins (a Codex session_meta repository_url, a Strike sidecar remote);
+// otherwise a recorded branch uses its current upstream configuration, followed
+// by the origin only; a session with no recorded branch (or only a detached
+// HEAD) uses the checkout's upstream. A parent directory's repository is never
+// adopted: dir answers for itself, and a directory git cannot place has no
+// remote. An empty dir asks git nothing, so a caller with no project directory
+// never reaches the process's own repository. Callers retain path identity when
 // this returns an empty remote.
 func ResolveGitRemote(ctx context.Context, git GitResolver, dir, recordedBranch, explicitRemote string) (remoteURL, trackingBranch string) {
+	return resolveGitRemote(ctx, git, dir, recordedBranch, explicitRemote, true)
+}
+
+// ResolveGitRemoteURL is ResolveGitRemote for a caller that needs the remote
+// alone, so it does not ask git for the checkout's tracking branch.
+func ResolveGitRemoteURL(ctx context.Context, git GitResolver, dir, recordedBranch, explicitRemote string) string {
+	remoteURL, _ := resolveGitRemote(ctx, git, dir, recordedBranch, explicitRemote, false)
+	return remoteURL
+}
+
+func resolveGitRemote(ctx context.Context, git GitResolver, dir, recordedBranch, explicitRemote string, wantTracking bool) (remoteURL, trackingBranch string) {
 	if explicitRemote != "" {
 		return explicitRemote, ""
 	}
-	if git == nil {
+	if git == nil || dir == "" {
 		return "", ""
 	}
-	if recordedBranch != "" {
+	if recordedBranch = NamedBranch(recordedBranch); recordedBranch != "" {
 		if resolver, ok := git.(RecordedBranchRemoteResolver); ok {
 			if remote, tracking, err := resolver.RemoteURLForBranch(ctx, dir, recordedBranch); err == nil && remote != "" {
 				return remote, tracking
@@ -440,8 +459,52 @@ func ResolveGitRemote(ctx context.Context, git GitResolver, dir, recordedBranch,
 		return remote, ""
 	}
 	remote, _ := git.RemoteURL(ctx, dir)
+	if !wantTracking {
+		return remote, ""
+	}
 	tracking, _ := git.TrackingBranch(ctx, dir)
 	return remote, tracking
+}
+
+// detachedHeadToken is what git reports as the checked-out branch when no branch
+// is checked out: `git rev-parse --abbrev-ref HEAD` prints HEAD, and a harness
+// that records the branch it saw records the same word.
+const detachedHeadToken = "HEAD"
+
+// NamedBranch returns branch, or "" when branch is not the name of a branch. A
+// detached checkout is on no branch, so git's word for it is not a name a
+// selection can save or a rule can match. Every place that takes a branch from
+// git, from a recording or from the store reads it through this function.
+func NamedBranch(branch string) string {
+	if branch == detachedHeadToken {
+		return ""
+	}
+	return branch
+}
+
+// ResolveGitBranch is the branch an extractor stores for one session. The
+// branch the session recorded wins: it names where the work happened and it does
+// not change when the checkout later moves. Only a session that recorded no
+// branch is attributed to the branch checked out in dir now, and an empty result
+// means neither source knew, or the checkout is detached. Git is not asked when
+// a branch was recorded (even a detached HEAD, which says the session ran on no
+// branch), when git is nil, or when dir is empty.
+//
+// SessionBranchFor decides the same question for the tree and the import filter
+// and ends here for a session with nothing recorded and nothing stored, so the
+// extractors and the tree place one session on one branch.
+func ResolveGitBranch(ctx context.Context, git GitResolver, dir, recordedBranch string) string {
+	if recordedBranch != "" {
+		return NamedBranch(recordedBranch)
+	}
+	if git == nil || dir == "" {
+		return ""
+	}
+	checkedOut, err := git.Branch(ctx, dir)
+	if err != nil {
+		return ""
+	}
+	return NamedBranch(checkedOut)
 }
 
 func (g *ExecGitResolver) Branch(ctx context.Context, dir string) (string, error) {
@@ -459,7 +522,9 @@ func (g *ExecGitResolver) Worktree(ctx context.Context, dir string) (string, err
 	var worktrees []string
 	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, "worktree ") {
-			worktrees = append(worktrees, strings.TrimPrefix(line, "worktree "))
+			// Trim only the line terminator: a path may legitimately contain
+			// leading or trailing spaces, which TrimSpace would corrupt.
+			worktrees = append(worktrees, strings.TrimRight(strings.TrimPrefix(line, "worktree "), "\r\n"))
 		}
 	}
 
@@ -474,16 +539,56 @@ func (g *ExecGitResolver) Worktree(ctx context.Context, dir string) (string, err
 		return "", nil
 	}
 
-	// Check if dir is within a non-main worktree.
+	// Compare the cleaned forms directly. filepath.Rel compares path elements
+	// case-insensitively on Windows and normalizes separators on every platform,
+	// so the native form of git's path is enough for the common case.
 	for _, wt := range worktrees[1:] { // skip main worktree (index 0)
 		cleanWt := filepath.Clean(wt)
-		if strings.HasPrefix(absDir, cleanWt+"/") || absDir == cleanWt {
+		if isWithinWorktree(absDir, cleanWt) {
+			return cleanWt, nil
+		}
+	}
+
+	// git reports a worktree's top level in its own resolved form, which need
+	// not be the string the caller walked down from. On Windows that realpath
+	// can differ from filepath.Abs across a junction, in case, or in the short
+	// (8.3) name form; on macOS /var is a symlink to /private/var. Resolve both
+	// sides before comparing so a subdirectory still binds to its worktree.
+	canonicalDir := canonicalWorktreePath(absDir)
+	for _, wt := range worktrees[1:] {
+		cleanWt := filepath.Clean(wt)
+		if isWithinWorktree(canonicalDir, canonicalWorktreePath(cleanWt)) {
 			return cleanWt, nil
 		}
 	}
 
 	// dir is in the main worktree or not in any — return empty.
 	return "", nil
+}
+
+// isWithinWorktree reports whether child is parent or a descendant of it. It
+// compares with filepath.Rel, which normalizes separators and, on Windows,
+// compares path elements case-insensitively.
+func isWithinWorktree(child, parent string) bool {
+	rel, err := filepath.Rel(parent, child)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+// canonicalWorktreePath returns the form of p used to compare a directory with a
+// worktree top level. It resolves symlinks and junctions when p exists, because
+// git reports a worktree's top level in its realpath form; otherwise it falls
+// back to the cleaned absolute path.
+func canonicalWorktreePath(p string) string {
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		return filepath.Clean(resolved)
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		return filepath.Clean(abs)
+	}
+	return filepath.Clean(p)
 }
 
 func (g *ExecGitResolver) TrackingBranch(ctx context.Context, dir string) (string, error) {
@@ -555,6 +660,7 @@ func sameDirectory(a, b string) bool {
 // non-zero exit.
 func runGit(ctx context.Context, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
+	proc.HideConsoleWindow(cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

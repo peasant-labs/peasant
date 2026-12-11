@@ -5,9 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -23,7 +21,6 @@ import (
 	"github.com/peasant-labs/schema"
 	"github.com/peasant-labs/schema/testcase"
 	testassert "github.com/peasant-labs/schema/testcase/assert"
-	"gopkg.in/yaml.v3"
 )
 
 //go:embed testdata/familiarity_visibility.yaml
@@ -73,14 +70,8 @@ func decodeFamiliarityVisibilityCorpus(data []byte) (testcase.Corpus[familiarity
 		return testcase.Corpus[familiarityVisibilityInput, familiarityVisibilityExpected]{}, err
 	}
 	var corpus testcase.Corpus[familiarityVisibilityInput, familiarityVisibilityExpected]
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&corpus); err != nil {
+	if err := testutil.DecodeFixtureYAML(data, &corpus); err != nil {
 		return testcase.Corpus[familiarityVisibilityInput, familiarityVisibilityExpected]{}, fmt.Errorf("decode familiarity visibility fixture: %w", err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return testcase.Corpus[familiarityVisibilityInput, familiarityVisibilityExpected]{}, fmt.Errorf("familiarity visibility fixture must contain exactly one YAML document: %v", err)
 	}
 	names := make(map[string]struct{}, len(corpus.Cases))
 	actualNames := make([]string, 0, len(corpus.Cases))
@@ -160,7 +151,7 @@ func TestFamiliarityVisibilityFixtureGuards(t *testing.T) {
 	}
 }
 
-func TestProjectFamiliarity_FiltersBeforeAggregationAndCaps(t *testing.T) {
+func TestProjectFamiliarity_AggregatesEveryStoredSessionAndCaps(t *testing.T) {
 	corpus := loadFamiliarityVisibilityCorpus(t)
 	for _, tc := range corpus.Cases {
 		tc := tc
@@ -191,25 +182,14 @@ func TestProjectFamiliarity_FiltersBeforeAggregationAndCaps(t *testing.T) {
 					t.Fatalf("UpsertSessionFiles(%s): %v", session.ID, err)
 				}
 			}
-			policy, err := sessionvisibility.New(tc.Input.Selection)
-			if err != nil {
-				t.Fatalf("selection policy: %v", err)
-			}
-			provider := api.NewStoreDataProvider(s, policy)
+			// The fixture keeps its saved-selection input to prove familiarity
+			// aggregates every stored session, selection or not.
+			provider := api.NewStoreDataProvider(s, sessionvisibility.New(tc.Input.Selection))
 			projectHash, hashErr := schema.NewProjectHash(tc.Input.ProjectHash)
 			if hashErr != nil {
 				t.Fatalf("fixture project hash: %v", hashErr)
 			}
 			payload, err := provider.ProjectFamiliarity(context.Background(), projectHash)
-			if tc.Classification == testcase.MustFail {
-				if err == nil || !sessionvisibility.IsError(err) || !strings.Contains(err.Error(), tc.Expected.ErrorContains) {
-					t.Fatalf("ProjectFamiliarity error = %v, want visibility error containing %q", err, tc.Expected.ErrorContains)
-				}
-				if payload != nil {
-					t.Fatalf("ProjectFamiliarity returned partial payload on policy error: %+v", payload)
-				}
-				return
-			}
 			if err != nil {
 				t.Fatalf("ProjectFamiliarity: %v", err)
 			}

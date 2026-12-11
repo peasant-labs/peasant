@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -15,8 +14,9 @@ import (
 
 // StrikeIndexer parses Strike's event JSONL into the existing SessionEntry tree.
 type StrikeIndexer struct {
-	fs          FileSystem
-	fullContent bool
+	retainUnknown bool
+	fs            FileSystem
+	fullContent   bool
 	// maxRecordBytes is the per-record read limit. Zero means the
 	// production limit; a test injects a small one so it can prove the
 	// over-limit path without building a record of production size.
@@ -65,15 +65,15 @@ func (i *StrikeIndexer) IndexTranscriptBytes(_ context.Context, session Discover
 }
 
 var _ VersionedTranscriptIndexer = (*StrikeIndexer)(nil)
-var _ RetainedContentCapturer = (*StrikeIndexer)(nil)
+var _ StoredContentCapturer = (*StrikeIndexer)(nil)
 
-// CaptureRetainedContent reports the retained Strike transcript's own
+// CaptureStoredContent reports the retained Strike transcript's own
 // completeness. Ingest removes oversized records before the artifact is
 // written (filterStrikeOversizedRecords) and records that in the metadata
-// diagnostics, so a retained artifact carrying that mark is known to omit
+// diagnostics, so a stored artifact carrying that mark is known to omit
 // rows: it is captured as incomplete, never certified. A missing metadata
 // sidecar does not omit conversation rows and does not affect completeness.
-func (i *StrikeIndexer) CaptureRetainedContent(ctx context.Context, session DiscoveredSession) (ContentCaptureResult, error) {
+func (i *StrikeIndexer) CaptureStoredContent(ctx context.Context, session DiscoveredSession) (ContentCaptureResult, error) {
 	if err := ctx.Err(); err != nil {
 		return ContentCaptureResult{}, err
 	}
@@ -82,28 +82,16 @@ func (i *StrikeIndexer) CaptureRetainedContent(ctx context.Context, session Disc
 		return ContentCaptureResult{}, captureFailure(session, 0, err)
 	}
 	inputHash := indexInputDigest(session, data, nil)
-	if !session.ContentOmitted {
-		capture, err := i.IndexTranscriptBytesForCapture(ctx, session, data)
-		if err == nil {
-			return ContentCaptureResult{Entries: capture.Entries, Complete: true, InputHash: inputHash, InputBytes: int64(len(data))}, nil
-		}
-		var unrepresented *UnrepresentedRecordError
-		if ctx.Err() != nil || !errors.As(err, &unrepresented) {
-			return ContentCaptureResult{}, err
-		}
-	}
-	// Filtered or unrepresented records: report the represented entries from
-	// the tolerant projection as an incomplete capture, never an empty one and
-	// never a certified one. A malformed transcript is refused above.
-	result, err := i.IndexTranscriptBytesResult(ctx, session, data)
+	// Validate all surviving records even when an earlier filter omitted some.
+	// Unknown evidence remains retained; neither condition certifies backfill.
+	validationSession := session
+	validationSession.ContentOmitted = false
+	capture, err := i.IndexTranscriptBytesForCapture(ctx, validationSession, data)
 	if err != nil {
 		return ContentCaptureResult{}, err
 	}
-	var entries []schema.SessionEntry
-	if v1, ok := result.(indexformat.V1); ok {
-		entries = v1.Entries
-	}
-	return ContentCaptureResult{Entries: entries, Complete: false, InputHash: inputHash, InputBytes: int64(len(data))}, nil
+	complete := !session.ContentOmitted && len(capture.RetainedUnknown) == 0
+	return ContentCaptureResult{Entries: capture.Entries, Complete: complete, InputHash: inputHash, InputBytes: int64(len(data))}, nil
 }
 
 // IndexTranscriptResult verifies completion before authorizing persistent replacement.
@@ -119,7 +107,7 @@ func (i *StrikeIndexer) IndexTranscriptResult(ctx context.Context, session Disco
 	return i.IndexTranscriptBytesResult(ctx, session, data)
 }
 
-// IndexTranscriptBytesResult verifies retained bytes, not native retention completeness.
+// IndexTranscriptBytesResult verifies stored bytes, not native retention completeness.
 func (i *StrikeIndexer) IndexTranscriptBytesResult(ctx context.Context, session DiscoveredSession, data []byte) (indexformat.Result, error) {
 	completion := &indexCompletion{ctx: ctx, session: session}
 	entries, err := i.parseWithCompletion(session.SessionID, data, completion)
@@ -169,6 +157,7 @@ func (i *StrikeIndexer) parse(sessionID SessionID, data []byte) []schema.Session
 }
 
 func (i *StrikeIndexer) parseWithCompletion(sessionID SessionID, data []byte, completion *indexCompletion) ([]schema.SessionEntry, error) {
+	var traversal unknownJSONLTraversal
 	a := &strikeAssembly{
 		sessionID:      sessionID,
 		fullContent:    i.fullContent,
@@ -213,6 +202,28 @@ func (i *StrikeIndexer) parseWithCompletion(sessionID SessionID, data []byte, co
 		if len(trimmed) == 0 {
 			return
 		}
+		if i.retainUnknown {
+			filtered, records, whole, err := prepareUnknownJSONL(HarnessStrike, raw, line, &traversal)
+			if err != nil {
+				parseErr = err
+				return
+			}
+			// Strike coalesces deltas into existing parents. Keep unknowns as
+			// independent evidence entries with their physical coordinates.
+			for _, record := range records {
+				carrier, err := RetainedUnknownEntry(sessionID, a.nextIndex, record)
+				if err != nil {
+					parseErr = err
+					return
+				}
+				a.entries = append(a.entries, carrier)
+				a.nextIndex++
+			}
+			if whole {
+				return
+			}
+			trimmed = filtered
+		}
 		var envelope strikeEnvelope
 		if completion != nil {
 			if err := completion.record(trimmed); err != nil {
@@ -233,13 +244,19 @@ func (i *StrikeIndexer) parseWithCompletion(sessionID SessionID, data []byte, co
 		if !isKnownStrikeEvent(envelope.Type) {
 			return
 		}
+		if envelope.Type == strikeEventSessionHeader {
+			if completion != nil {
+				completion.recognized++
+			}
+			return
+		}
 		if completion != nil {
 			if err := requireJSONObject(envelope.Data); err != nil {
 				parseErr = fmt.Errorf("event data: %w", err)
 				return
 			}
 		}
-		event, err := decodeStrikeEventData(envelope.Data)
+		event, err := decodeStrikeEvent(envelope.Type, envelope.Data)
 		if err != nil {
 			if completion != nil {
 				parseErr = err
@@ -249,86 +266,97 @@ func (i *StrikeIndexer) parseWithCompletion(sessionID SessionID, data []byte, co
 		if completion != nil {
 			completion.recognized++
 		}
-		timestamp := parseIndexTimestamp(envelope.Time)
-
-		switch envelope.Type {
-		case strikeEventUserMessage:
-			a.beginTurn(event.TurnID)
-			content := strikeEventText(event)
-			if content != "" {
-				a.appendUser(content, timestamp, len(trimmed))
-			}
-
-		case strikeEventTurnStarted:
-			a.beginTurn(event.TurnID)
-
-		case strikeEventAssistantText, strikeEventAssistantTextDelta, strikeEventMessageDelta, strikeEventTextDelta:
-			content := strikeEventText(event)
-			if content == "" {
-				return
-			}
-			key := a.eventKey(event)
-			parent := a.ensureParent(key, event, timestamp, len(trimmed), EntryTypeText)
-			a.appendParentContent(parent, strikeContentText, content)
-
-		case strikeEventReasoning, strikeEventReasoningDelta, strikeEventReasoningDeltaWire, strikeEventThinkingDelta:
-			content := strikeReasoningText(event)
-			if content == "" {
-				return
-			}
-			key := a.eventKey(event)
-			parent := a.ensureParent(key, event, timestamp, len(trimmed), EntryTypeThinking)
-			a.appendParentContent(parent, strikeContentReasoning, content)
-
-		case strikeEventToolBegin:
-			a.beginTool(event, timestamp, len(trimmed))
-
-		case strikeEventToolOutput:
-			a.appendCallOutput(event.CallID, a.outputText(event))
-
-		case strikeEventProcessStarted:
-			if event.ProcessID != "" && event.CallID != "" {
-				a.processCalls[event.ProcessID] = event.CallID
-			}
-
-		case strikeEventProcessOutput:
-			callID := event.CallID
-			if callID == "" {
-				callID = a.processCalls[event.ProcessID]
-			}
-			a.appendCallOutput(callID, a.outputText(event))
-
-		case strikeEventProcessExited:
-			callID := event.CallID
-			if callID == "" {
-				callID = a.processCalls[event.ProcessID]
-			}
-			a.finishProcess(callID, event)
-
-		case strikeEventToolEnd:
-			a.endTool(event, timestamp, len(trimmed))
-
-		case strikeEventUsageReported:
-			if parent := a.lookupParent(event); parent != nil {
-				in, inKnown, out, outKnown := strikeUsageCounts(event)
-				if inKnown {
-					a.entries[parent.position].TokensIn = &in
-				}
-				if outKnown {
-					a.entries[parent.position].TokensOut = &out
-				}
-			}
-
-		case strikeEventTurnCompleted:
-			if parent := a.lookupParent(event); parent != nil {
-				if reason, ok := strikeStopReason(event.StopReason); ok {
-					a.entries[parent.position].StopReason = &reason
-				}
-			}
-		}
+		a.applyDecodedEvent(envelope, event, len(trimmed))
 	})
 
 	return a.entries, parseErr
+}
+
+func (a *strikeAssembly) applyDecodedEvent(envelope strikeEnvelope, event strikeEventData, rawLength int) {
+	timestamp := parseIndexTimestamp(envelope.Time)
+
+	switch envelope.Type {
+	case strikeEventUserMessage:
+		a.beginTurn(event.TurnID)
+		content := strikeEventText(event)
+		if content != "" {
+			a.appendUser(content, timestamp, rawLength)
+		}
+
+	case strikeEventTurnStarted:
+		a.beginTurn(event.TurnID)
+
+	case strikeEventAgentMessage, strikeEventTurnSteered:
+		// A teammate message or a steer is injected into this agent's
+		// context as input; keep it as a user turn rather than dropping it.
+		if event.Text != "" {
+			a.appendUser(event.Text, timestamp, rawLength)
+		}
+
+	case strikeEventAssistantText, strikeEventAssistantTextDelta, strikeEventMessageDelta, strikeEventTextDelta:
+		content := strikeEventText(event)
+		if content == "" {
+			return
+		}
+		key := a.eventKey(event)
+		parent := a.ensureParent(key, event, timestamp, rawLength, EntryTypeText)
+		a.appendParentContent(parent, strikeContentText, content)
+
+	case strikeEventReasoning, strikeEventReasoningDelta, strikeEventReasoningDeltaWire, strikeEventThinkingDelta:
+		content := strikeReasoningText(event)
+		if content == "" {
+			return
+		}
+		key := a.eventKey(event)
+		parent := a.ensureParent(key, event, timestamp, rawLength, EntryTypeThinking)
+		a.appendParentContent(parent, strikeContentReasoning, content)
+
+	case strikeEventToolBegin:
+		a.beginTool(event, timestamp, rawLength)
+
+	case strikeEventToolOutput:
+		a.appendCallOutput(event.CallID, a.outputText(event))
+
+	case strikeEventProcessStarted:
+		if event.ProcessID != "" && event.CallID != "" {
+			a.processCalls[event.ProcessID] = event.CallID
+		}
+
+	case strikeEventProcessOutput:
+		callID := event.CallID
+		if callID == "" {
+			callID = a.processCalls[event.ProcessID]
+		}
+		a.appendCallOutput(callID, a.outputText(event))
+
+	case strikeEventProcessExited:
+		callID := event.CallID
+		if callID == "" {
+			callID = a.processCalls[event.ProcessID]
+		}
+		a.finishProcess(callID, event)
+
+	case strikeEventToolEnd:
+		a.endTool(event, timestamp, rawLength)
+
+	case strikeEventUsageReported:
+		if parent := a.lookupParent(event); parent != nil {
+			in, inKnown, out, outKnown := strikeUsageCounts(event)
+			if inKnown {
+				a.entries[parent.position].TokensIn = &in
+			}
+			if outKnown {
+				a.entries[parent.position].TokensOut = &out
+			}
+		}
+
+	case strikeEventTurnCompleted:
+		if parent := a.lookupParent(event); parent != nil {
+			if reason, ok := strikeStopReason(event.StopReason); ok {
+				a.entries[parent.position].StopReason = &reason
+			}
+		}
+	}
 }
 
 func (a *strikeAssembly) beginTurn(turnID string) {
@@ -659,6 +687,9 @@ func strikeRawValue(raw json.RawMessage) *string {
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil
 	}
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("[]")) {
+		return nil
+	}
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
 		return &text
@@ -738,3 +769,11 @@ func strikeStopReason(raw string) (schema.StopReason, bool) {
 }
 
 func intPointer(value int) *int { return &value }
+
+var _ IndexerSessionNamer = (*StrikeIndexer)(nil)
+
+// ExtractIndexedSessionNames extracts any recorded session_name extension on
+// indexed Strike entries.
+func (idx *StrikeIndexer) ExtractIndexedSessionNames(entries []schema.SessionEntry) (SessionNameCandidates, error) {
+	return ExtractHarnessSessionNameExtra(entries), nil
+}

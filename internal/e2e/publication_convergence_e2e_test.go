@@ -15,9 +15,9 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 type convergenceRemoteState struct {
@@ -37,7 +37,7 @@ func TestPublicationConvergenceE2E(t *testing.T) {
 	peasantBin := buildPeasant(t)
 	stack := provisionHarnessStack(t, bins)
 	if stack.external {
-		t.Skip("publication convergence evidence requires harness-owned Village, Postgres, and MinIO")
+		t.Skip("publication convergence evidence requires harness-owned Village, Postgres, and RustFS")
 	}
 	sandbox := newDisposableSandbox(t, peasantBin)
 	controlRepo := sandbox.initRepository(t, "publication-control")
@@ -157,7 +157,7 @@ func runConvergencePush(t *testing.T, binary string, sandbox disposableSandbox, 
 }
 
 func writeConvergenceConfig(t *testing.T, sandbox disposableSandbox, controlSource, targetSource string, license schema.License, visibility schema.Visibility) {
-	writeDisposableSandboxConfig(t, sandbox, fmt.Sprintf("version: 1\nredaction:\n  level: standard\nsources:\n  claude-code:\n    enabled: true\n    paths: [%q, %q]\n  opencode: {enabled: false}\n  codex: {enabled: false}\n  cursor: {enabled: false}\n  strike: {enabled: false}\noutput:\n  basePath: %q\npush:\n  visibility: %s\n  license: %s\n", controlSource, targetSource, sandbox.transcriptOutputPath(), visibility, license))
+	writeDisposableSandboxConfig(t, sandbox, fmt.Sprintf("version: 1\nredaction:\n  level: standard\nsources:\n  claude-code:\n    enabled: true\n    paths: [%q, %q]\n  opencode: {enabled: false}\n  codex: {enabled: false}\n  cursor: {enabled: false}\n  strike: {enabled: false}\n  antigravity-cli: {enabled: false}\noutput:\n  basePath: %q\npush:\n  visibility: %s\n  license: %s\n", controlSource, targetSource, sandbox.transcriptOutputPath(), visibility, license))
 }
 
 func mutateConvergenceSource(t *testing.T, root string, want publicationConvergenceCase) {

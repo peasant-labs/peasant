@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 )
 
 // This file is the origin half of the row-version watermark idiom this store
@@ -20,8 +20,19 @@ import (
 // skipped pass at the pipeline's type assertion.
 var _ ingest.OriginResolverStore = (*Store)(nil)
 
-const sqlListStaleOriginSessions = `SELECT session_id, COALESCE(parent_id, ''), model_harness, source_path, session_origin, origin_version
-FROM sessions WHERE origin_version < ?`
+// listStaleOriginSessionsSQL is the resolve pass's work list, with the
+// arguments it binds. Its parent column is the session-level logical-parent
+// answer, not the raw availability cache: a child whose generation carries
+// started_by evidence must be judged parent-linked even while its cache is
+// NULL, or the pass would persist a root verdict that every migrated reader
+// contradicts. A narrowed scope appends its id predicate over the same
+// statement production runs.
+func listStaleOriginSessionsSQL(currentVersion int, scope ingest.StoreScope) (string, []any) {
+	predicate, narrowedArgs := narrowedSessionPredicate("s", scope)
+	args := append([]any{currentVersion}, narrowedArgs...)
+	return `SELECT s.session_id, COALESCE(` + LogicalParentSQL("s") + `, ''), s.model_harness, s.source_path, s.session_origin, s.origin_version
+FROM sessions s WHERE s.origin_version < ?` + predicate, args
+}
 
 // ListStaleOriginSessions returns every session whose origin_version is below
 // currentVersion, together with the facts the resolver judges it on. It is the
@@ -33,16 +44,23 @@ FROM sessions WHERE origin_version < ?`
 // exactly where it found it. A row is
 // skipped only when its session_id is unreadable as an identifier, which no
 // row this store wrote can be.
-func (s *Store) ListStaleOriginSessions(ctx context.Context, currentVersion int) ([]ingest.StoredOriginRow, error) {
+func (s *Store) ListStaleOriginSessions(ctx context.Context, currentVersion int, scope ingest.StoreScope) ([]ingest.StoredOriginRow, error) {
+	if err := scope.Validate("ListStaleOriginSessions"); err != nil {
+		return nil, err
+	}
+	if narrowedSessionsEmpty(scope) {
+		return nil, nil
+	}
 	conn, err := s.pool.Take(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("store: take connection: %w", err)
 	}
 	defer s.pool.Put(conn)
 
+	query, args := listStaleOriginSessionsSQL(currentVersion, scope)
 	var rows []ingest.StoredOriginRow
-	if err := sqlitex.ExecuteTransient(conn, sqlListStaleOriginSessions, &sqlitex.ExecOptions{
-		Args: []any{currentVersion},
+	if err := sqlitex.Execute(conn, query, &sqlitex.ExecOptions{
+		Args: args,
 		ResultFunc: func(stmt *sqlite.Stmt) error {
 			sid, err := ingest.NewSessionID(stmt.ColumnText(0))
 			if err != nil {
@@ -86,7 +104,10 @@ func (s *Store) UpdateOriginState(ctx context.Context, sessionID ingest.SessionI
 		return fmt.Errorf("store: take connection: %w", err)
 	}
 	defer s.pool.Put(conn)
-	end := sqlitex.Transaction(conn)
+	end, err := beginWrite(conn, "record the origin of session "+sessionID.String())
+	if err != nil {
+		return err
+	}
 	defer end(&err)
 	// Origin is a separately derived fact, not extraction metadata or indexed
 	// transcript input. Preserve the existing proof (including an unready one)
@@ -104,7 +125,7 @@ func (s *Store) UpdateOriginState(ctx context.Context, sessionID ingest.SessionI
 		return fmt.Errorf("store: read publication proof before origin update for %s: %w; no origin verdict was written; repair database access and retry ingest", sessionID, err)
 	}
 
-	if err := sqlitex.ExecuteTransient(conn, sqlUpdateOriginState, &sqlitex.ExecOptions{
+	if err := sqlitex.Execute(conn, sqlUpdateOriginState, &sqlitex.ExecOptions{
 		Args: []any{origin, version, string(sessionID)},
 	}); err != nil {
 		return fmt.Errorf("store: update origin state for %s to %q at version %d: %w", sessionID, origin, version, err)

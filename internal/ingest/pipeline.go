@@ -39,10 +39,13 @@ const (
 )
 
 const (
-	indexWriteBatchLimit        = 64
+	// downstreamIndexBatchLimit bounds the compute/annotate grouping in the
+	// streamed downstream loop. It is not a write budget: the design's knob
+	// table governs the staging and activation batches through WriteConfig,
+	// and this grouping keeps its long-standing value unchanged.
+	downstreamIndexBatchLimit   = 64
 	annotationFlushSessionLimit = 256
 	annotationFlushWriteLimit   = 4096
-	annotationFlushInterval     = 500 * time.Millisecond
 )
 
 // String returns a human-readable name for the DiffStatus.
@@ -70,10 +73,11 @@ type DiffResult struct {
 type DiffEntry struct {
 	Session      DiscoveredSession
 	Status       DiffStatus
+	Decision     RefreshDecision
 	retainedOnly bool // No current native discovery context accompanies this stored session.
 	// pairRepair marks a session whose saved pair is missing or damaged. It is
 	// re-ingested from its native source regardless of the database-first
-	// freshness verdict: there is no usable retained input to prefer.
+	// freshness verdict: there is no usable stored input to prefer.
 	pairRepair bool
 	// repairMetadataPath is the owned metadata locator the repair already
 	// resolved. The native write path stops there instead of falling back to a
@@ -93,10 +97,29 @@ type PipelineResult struct {
 	// membership chunk failed. Computed at finalize from FailedIndexSessions
 	// plus the entries-membership capability.
 	IndexCoverage *IndexCoverage `json:"indexCoverage,omitempty"`
+	// Census counts the sessions this run refreshed, by reason. It is built
+	// from the same refresh rows the audit stores. On a dry run it forecasts
+	// FILTER decisions; indexed bytes are unknown until indexing takes place.
+	Census *RefreshCensus `json:"census,omitempty"`
+	// CensusStored is true only when this invocation wrote both the outcome
+	// rows and every index-log entry used to calculate the census. A failed
+	// audit can leave a partial set of rows, so a terminal must not present the
+	// in-memory census as the stored one in that case.
+	CensusStored bool `json:"-"`
+	// CensusForecastNeedsReindexRouting means a reindex dry run stopped
+	// before the routing and index decisions that assign refresh reasons.
+	CensusForecastNeedsReindexRouting bool `json:"-"`
+	// WriteLane is the store-write lane's wait and busy totals for the run.
+	// Nil when the run had no profiler.
+	WriteLane *WriteLaneStats `json:"write_lane,omitempty"`
 	// DiscoveryDiagnostics names source locations an adapter could not fully
 	// enumerate. Discovery stayed non-fatal per location, so the run continued;
 	// these records make each skipped location visible to the caller.
 	DiscoveryDiagnostics []DiscoveryDiagnostic
+	// ScopeReport records what a session-scoped run located. It is nil for a
+	// full run, and tagged out of the command JSON so `harvest --format json`
+	// keeps exactly today's fields.
+	ScopeReport *ScopeReport `json:"-"`
 	// Diagnostics carries local nonfatal maintenance warnings to post-render
 	// reporting. It is not a new HTTP/WS or command JSON contract field.
 	Diagnostics []DiagnosticEntry `json:"-"`
@@ -104,16 +127,20 @@ type PipelineResult struct {
 
 // PipelineSummary holds aggregate counts for a pipeline run.
 type PipelineSummary struct {
-	New               int
-	Updated           int
-	Unchanged         int
-	Active            int
-	Errors            int
-	Indexed           int                           // sessions successfully indexed into session_entries
-	Computed          int                           // sessions whose metrics were (re)computed
-	StoreError        error                         // non-nil if DB insert failed; pipeline continued normally
-	HarvesterVersions map[Harness]HarvesterVersions // current targets, not successful per-session producer stamps
-	MetadataVersion   int                           // CurrentSchemaVersion used this run
+	RetainedUnknownKinds []RetainedUnknownKindCount `json:"retained_unknown_kinds,omitempty"`
+	New                  int
+	Updated              int
+	Unchanged            int
+	// ExcludedBySelection counts sessions the saved selection left out. They
+	// are not "unchanged": nothing has stored them.
+	ExcludedBySelection int
+	Active              int
+	Errors              int
+	Indexed             int                           // sessions successfully indexed into session_entries
+	Computed            int                           // sessions whose metrics were (re)computed
+	StoreError          error                         // non-nil if DB insert failed; pipeline continued normally
+	HarvesterVersions   map[Harness]HarvesterVersions // current targets, not successful per-session producer stamps
+	MetadataVersion     int                           // CurrentSchemaVersion used this run
 	// ReminedEvidenceRecords is how many cached discovery evidence records this
 	// run had to mine again. It is greater than zero on the first run after an
 	// upgrade that added a field the cached records do not carry, and zero on
@@ -137,6 +164,10 @@ type PipelineSummary struct {
 	// and was skipped by the rebuild: a torn pair, or a valid pair whose bytes
 	// no longer match the recorded row. Their database rows are left untouched.
 	RebuildSkipped []SessionID `json:"rebuild_skipped,omitempty"`
+	// RefusedRecordKinds aggregates this run's strict-parser refusals by
+	// harness and kind: one row per refused kind with the sessions it
+	// refused. Empty when every session certified.
+	RefusedRecordKinds []RecordKindRefusalCount `json:"refused_record_kinds,omitempty"`
 }
 
 // SessionResult records the outcome of processing a single session.
@@ -145,8 +176,19 @@ type SessionResult struct {
 	Harness    Harness
 	ParentUUID *SessionID // non-nil for subagent sessions
 	Status     DiffStatus // Classified status from diff phase; does NOT change on processing error.
-	OutputPath string     // Final output directory (empty for dry-run, skipped, or error).
-	Error      error      // non-nil if processing failed; check Error before trusting Status.
+	// Decision names why this session was refreshed and which lane carried it.
+	// None and source_compare write no refresh outcome row.
+	Decision   RefreshDecision
+	OutputPath string // Final output directory (empty for dry-run, skipped, or error).
+	Error      error  // non-nil if processing failed; check Error before trusting Status.
+	// ExcludedBySelection marks a session the saved selection left out. Its
+	// Status stays DiffUnchanged for callers that only skip it.
+	ExcludedBySelection bool
+	// FirstStored is true only when the session had no sessions row and no
+	// saved pair under peasant-sync/ before this run. Automatic claiming reads
+	// this flag, never the diff status: a session first seen while active is
+	// claimed, and a forced or rebuilt re-process is not.
+	FirstStored bool
 	// Prevent the same invocation's stale-index sweep from bypassing a failed
 	// reconciliation. This is execution state, not a serialized success marker.
 	mirrorPending bool
@@ -174,17 +216,48 @@ type PipelineConfig struct {
 	// Parallelism controls the number of concurrent session workers.
 	// 0 means "use runtime.NumCPU()". Set to 1 for sequential (legacy) behavior.
 	Parallelism int
-	// IndexProfiler receives opt-in INDEX timing observations.
-	// Nil means no INDEX profiling.
+	// Write carries the write.* budgets the pipeline enforces: batch bounds,
+	// per-worker buffers, staged-memory caps, and the flush interval. The zero
+	// value means every shipped default; the harvest command fills it from
+	// the user configuration. Resolved through writeConfig at the use sites.
+	Write WriteConfig
+	// IndexProfiler receives the run's timing observations. Every import
+	// entry point passes one; the pipeline stores its stage totals with the
+	// audit row. Nil records nothing and stores no stage row.
 	IndexProfiler *IndexProfiler
+	// DisableRefreshSkips runs an adapter refresh of a managed generation
+	// without its skips: no unchanged proof and no unchanged settle. The
+	// refresh still takes the stored-metadata lane its decision names, and the
+	// index stage parses the stored transcript as it did before those skips
+	// existed. Every store capability stays wired; only the pipeline declines
+	// to use the skips.
+	//
+	// Baseline only: it lets a measurement time the skips against the work
+	// they avoid on the same prepared base, and no command sets it. It is read
+	// at one decision point, managedGenerationRefreshLane, which gates both
+	// skips.
+	DisableRefreshSkips bool
+	// Validator overrides the store's optional managed-generation validator.
+	Validator ManagedGenerationValidator
 	// Progress receives ProgressEvents from each pipeline stage.
 	// Nil means no progress reporting.
 	Progress *ProgressState
-	// AllowedSessionIDs restricts which sessions are processed.
+	// AllowedSessionIDs restricts which sessions the run may touch.
 	// nil means all sessions pass the filter (backward compatible).
-	// Non-nil means only sessions in the map are processed.
-	// An empty non-nil map means NO sessions pass.
+	// Non-nil means every discovery-driven session must be in the map.
+	// A session-scoped run sets it to the report's upkeep set: the processed
+	// members plus every recorded member whose source could not be read again,
+	// so store-side upkeep for an unreadable session still runs. An empty
+	// non-nil map means NO session passes.
+	// The session list handed to DIFF holds only the processed members, so this
+	// gate never widens what is processed; it only keeps store passes narrowed
+	// to the set they may touch.
 	AllowedSessionIDs map[SessionID]bool
+	// AllowedSessionIDsIsSelection reports the sessions AllowedSessionIDs
+	// leaves out as excluded by selection rather than unchanged. Kickstart
+	// sets it, because its allowlist is the user's selection; a --session or
+	// single-session reindex scope is not, and keeps reporting unchanged.
+	AllowedSessionIDsIsSelection bool
 	// Since filters sessions by age: only sessions with ModTime (or CreatedAt)
 	// at or after this time are processed.
 	// nil means no time-based filter (backward compatible).
@@ -204,6 +277,26 @@ type PipelineConfig struct {
 	// selected parent cannot re-admit an exactly denied child. nil means no exact
 	// exclusion filter.
 	SessionExclusionFilter func(DiscoveredSession) bool
+	// Scope narrows the run to named sessions and their related members. nil
+	// means the full run. Build it with NewSessionScope; a scope with no ids or
+	// an unset policy is refused at the start of Run.
+	Scope *SessionScope
+	// RefreshCommits asks a scoped run to detect commits for an unchanged
+	// named session and write only those rows. It does not re-extract or
+	// re-index. Off by default, so a plain scoped harvest leaves an unchanged
+	// session untouched, including emitting no detector warning.
+	RefreshCommits bool
+	// Command is the words the user typed that entered this run: "harvest",
+	// "harvest index", or "harvest logs". `open` sets "harvest", because it
+	// re-enters harvest. It exists only to render a scope miss in the words the
+	// user typed.
+	Command string
+	// CommandPrefix is the shell-quoted command that reaches this store, for
+	// example "peasant --data-dir '/srv/peasant'". It is used only inside the
+	// commands a scope message suggests, never in the message label. Empty is
+	// the zero value and renders a bare "peasant"; every command caller sets
+	// it, and the dashboard always sets --data-dir.
+	CommandPrefix string
 }
 
 // Discoverer discovers sessions from configured sources.
@@ -247,11 +340,12 @@ type OrphanCleaner interface {
 // replaces asserted the reverse as settled fact, and that assertion - repeated
 // one layer downstream - is what got the outward safety-net re-redaction deleted.
 type indexedMeta struct {
+	retainedUnknown []RetainedUnknownKindCount
 	captureRevision int64
 	capturedSource  *captureFileSystem
 	// published reports that this run committed the artifact being indexed,
 	// so its full-content capture is attributed to the new ingest rather than
-	// to the retained snapshot it would otherwise be read from.
+	// to the stored snapshot it would otherwise be read from.
 	published            bool
 	session              DiscoveredSession
 	startMs              int64
@@ -259,21 +353,60 @@ type indexedMeta struct {
 	transcriptData       []byte // nil = read from outputTranscriptPath; non-nil = use directly
 	metadataData         []byte // nil = read from disk; non-nil = the worker's committed metadata bytes, used directly
 	indexed              bool   // true if already indexed in the drain loop (skip INDEX, include in COMPUTE)
+	// managedGenerationRefresh marks a pair this run refreshed on the
+	// adapter-behind / adapter-stamp-absent stored-metadata lane for a managed
+	// generation. The index stage may settle it through the unchanged proof
+	// instead of parsing the transcript.
+	managedGenerationRefresh bool
 }
 
 // Pipeline composes all ingest stages with dependency injection.
 // It is the concrete implementation of Discoverer, DiffResolver, and OrphanCleaner.
 type Pipeline struct {
-	fs       FileSystem
-	git      GitResolver
-	adapters map[Harness]AdapterFactory
-	config   PipelineConfig
-	store    SessionStore // nil = skip DB insert (backward compatible)
-	salt     salt.Salt    // per-installation HMAC salt for project hash derivation
+	// runLockPath is the WithRunLock lock file; empty takes no lock.
+	// runLockNoWait fails a held lock after one runLockPoll attempt (WithRunLockNoWait).
+	runLockPath   string
+	runLockNoWait bool
 
-	// contentRecoveries holds this run's completed retained-content repairs,
+	fs             FileSystem
+	git            GitResolver
+	adapters       map[Harness]AdapterFactory
+	config         PipelineConfig
+	progressLogger *slog.Logger
+	slogLogger     *slog.Logger
+	store          SessionStore // nil = skip DB insert (backward compatible)
+	salt           salt.Salt    // per-installation HMAC salt for project hash derivation
+
+	// adapterCapabilities caches what each registered adapter declares, read
+	// once per harness by adapterCapabilityFor. The factory's inputs are
+	// pipeline fields that do not change after construction, so the answer
+	// cannot change either.
+	adapterCapabilitiesMu sync.Mutex
+	adapterCapabilities   map[Harness]adapterCapability
+
+	// generationIDs optionally assigns the installed identity of each
+	// managed generation candidate. Production leaves it nil and mints a fresh
+	// opaque identity per attempt; a deterministic caller injects its own.
+	generationIDs func(DiscoveredSession) string
+	// parseInputContextFieldsOverride replaces the per-harness list of
+	// captured metadata fields the parsed rows depend on. Only a test sets it.
+	parseInputContextFieldsOverride func(Harness) []string
+
+	// resolvedVersions caches the effective harness targets once, after the
+	// store capability gate has decided whether managed generations are enabled.
+	// versionTargets is read in hot per-session loops, so the overlay is
+	// resolved once rather than on every lookup.
+	resolvedVersions map[Harness]HarvesterVersions
+
+	// contentRecoveries holds this run's completed stored-content repairs,
 	// keyed by session, so the index log and summary can report them.
 	contentRecoveries map[SessionID]contentRecovery
+	// pairRepairOwned names the candidates whose saved pair the pair-repair
+	// pass found missing or damaged. The ordinary index inventory skips them:
+	// their pair is not a readable index input, and the pair-repair pass owns
+	// the outcome, so re-attempting the index read only repeats an acquisition
+	// failure. Populated by appendPairRepairWork before the index inventory runs.
+	pairRepairOwned map[SessionID]bool
 	// contentCaptureStoppedOnBudget reports that the one-time full-content pass
 	// stopped this run on its byte budget, with sessions still to capture.
 	contentCaptureStoppedOnBudget bool
@@ -285,6 +418,9 @@ type Pipeline struct {
 	// or stale. Both are reported once at the end of the rebuild.
 	rebuiltFromFiles int
 	rebuildStale     []SessionID
+	// claimer assigns local ownership of this run's new sessions. Nil keeps
+	// automatic claiming off (signed out, dry run, or a file-only run).
+	claimer SessionClaimer
 
 	// locationCache is pre-populated before the DIFF stage via BulkLookupSessionLocations.
 	// It maps SessionID → SessionLocation (host_slug + parent_id) for sessions already
@@ -310,6 +446,14 @@ type Pipeline struct {
 	// size and without mutating anything global.
 	maxJSONLRecordBytes int
 
+	// arenaSizeBytes is the staging-arena capacity (in bytes) for this
+	// pipeline's runs. Zero, the production value, keeps the environment
+	// default: the EnvArenaSizeBytes override when it parses as a positive
+	// integer, else DefaultArenaSizeBytes. A caller that must bound memory or
+	// exercise the arena-full path injects a size here instead of mutating the
+	// process environment for every test in the binary.
+	arenaSizeBytes int64
+
 	// originResolve and originResolveErr hold what the stored-origin pass did
 	// this run. They live on the pipeline rather than in Run because the report
 	// is assembled by a helper the reindex path shares, where the pass does not
@@ -328,9 +472,32 @@ type Pipeline struct {
 	// by adapters during discover(), copied into every PipelineResult so a
 	// skipped database is visible even though discovery stayed non-fatal.
 	discoveryDiagnostics []DiscoveryDiagnostic
-	diagnosticsMu        sync.Mutex
-	diagnostics          []DiagnosticEntry
-	diagnosticSet        map[DiagnosticEntry]struct{}
+	// scopeReport is what a session-scoped run's LOCATE built. It is nil for a
+	// full run and copied onto PipelineResult at REPORT.
+	scopeReport        *ScopeReport
+	diagnosticsMu      sync.Mutex
+	diagnostics        []DiagnosticEntry
+	diagnosticSessions map[sessionDiagnostic]struct{}
+	// refreshReasons names why a maintenance pass queued a session. Guarded by
+	// diagnosticsMu and reset with the diagnostics at the start of each run.
+	refreshReasons map[SessionID]OutcomeReason
+	// writeLaneStats records the store-write lane's wait and busy time for the
+	// run. Nil when the run has no profiler.
+	writeLaneStats *writeLaneRecorder
+	// auditWritten reports that this run's ingest_log row was attempted, so the
+	// early-exit audit does not write a second one.
+	auditWritten  bool
+	diagnosticSet map[DiagnosticEntry]struct{}
+	// A report claim is scoped to a session, diagnostic lane, and cause.
+	// Different lanes each owe their own report, even in the same harvest.
+	sourceRunStateMu         sync.Mutex
+	laneCauseReportedThisRun map[laneCauseReport]struct{}
+	// unroutedRepairs are forced repairs whose source could not be routed to
+	// native re-ingestion. They are counted once as failed sessions. A session
+	// the process path already failed is not counted again.
+	unroutedRepairMu   sync.Mutex
+	unroutedRepairs    []SessionResult
+	unroutedRepairSeen map[SessionID]struct{}
 
 	// v2 analytics stages (all optional; nil = skip stage).
 	redactor               TextRedactor                  // REDACT stage: applied before writing metadata to disk
@@ -390,14 +557,18 @@ func (lane *storeWriteLane) close() {
 	lane.wg.Wait()
 }
 
-func (p *Pipeline) runStoreWrite(lane *storeWriteLane, run func()) {
-	if lane != nil {
-		lane.do(run)
-		return
-	}
-	p.storeWriteMu.Lock()
-	defer p.storeWriteMu.Unlock()
-	run()
+// runStoreWrite serializes one store write. stage names the caller's stage,
+// so the time the job waited for the lane is attributed to it.
+func (p *Pipeline) runStoreWrite(lane *storeWriteLane, stage Stage, run func()) {
+	p.writeLaneStats.run(stage, time.Now, func(job func()) {
+		if lane != nil {
+			lane.do(job)
+			return
+		}
+		p.storeWriteMu.Lock()
+		defer p.storeWriteMu.Unlock()
+		job()
+	}, run)
 }
 
 // PipelineOption configures optional pipeline behavior.
@@ -408,6 +579,14 @@ type PipelineOption func(*Pipeline)
 // after all disk writes complete. Insert failures are non-fatal.
 func WithStore(s SessionStore) PipelineOption {
 	return func(p *Pipeline) { p.store = s }
+}
+
+// WithGenerationID overrides the installed identity assigned to
+// managed-generation candidates. Production leaves it unset so every attempt
+// mints a fresh opaque identity; a deterministic caller injects a stable
+// source. The identity must be a single confined path component.
+func WithGenerationID(assign func(DiscoveredSession) string) PipelineOption {
+	return func(p *Pipeline) { p.generationIDs = assign }
 }
 
 // WithSalt injects a per-installation HMAC salt for project hash derivation.
@@ -431,11 +610,34 @@ func WithRedactor(r TextRedactor) PipelineOption {
 	return func(p *Pipeline) { p.redactor = r }
 }
 
-// WithIndexers injects per-provider TranscriptIndexers.
+// WithIndexers injects per-provider indexers for one pipeline.
+//
+// T is the caller's map element type, so the composed registry output
+// (map[Harness]Indexer) and a deliberately compatibility-typed map
+// (map[Harness]TranscriptIndexer) both compile unchanged. The pipeline's seam
+// stays compatibility-typed on purpose: every non-nil value is copied into the
+// pipeline's own map, so the pipeline never aliases the caller's map and a later
+// mutation of that map cannot change what a running pipeline dispatches to. A
+// nil map leaves the seam unset.
+//
 // When set (along with MetricsStore), transcripts are parsed into session_entries
 // after disk writes. Indexing errors are non-fatal.
-func WithIndexers(idx map[Harness]TranscriptIndexer) PipelineOption {
-	return func(p *Pipeline) { p.indexers = idx }
+func WithIndexers[T TranscriptIndexer](idx map[Harness]T) PipelineOption {
+	return func(p *Pipeline) {
+		if idx == nil {
+			p.indexers = nil
+			return
+		}
+		copied := make(map[Harness]TranscriptIndexer, len(idx))
+		for harness, indexer := range idx {
+			var seam TranscriptIndexer = indexer
+			if seam == nil {
+				continue
+			}
+			copied[harness] = seam
+		}
+		p.indexers = copied
+	}
 }
 
 // WithMaxJSONLRecordBytes sets the per-record read limit the pre-redaction
@@ -448,6 +650,16 @@ func WithIndexers(idx map[Harness]TranscriptIndexer) PipelineOption {
 // and the indexers decide what they will certify.
 func WithMaxJSONLRecordBytes(limit int) PipelineOption {
 	return func(p *Pipeline) { p.maxJSONLRecordBytes = limit }
+}
+
+// WithArenaSizeBytes sets the staging-arena capacity (in bytes) for this
+// pipeline's runs. Zero, the production value, keeps the environment default:
+// the EnvArenaSizeBytes override when it parses as a positive integer, else
+// DefaultArenaSizeBytes. A test injects a small arena here instead of setting
+// the process environment, which would serialize every other test in the
+// binary that must also observe the same value.
+func WithArenaSizeBytes(size int64) PipelineOption {
+	return func(p *Pipeline) { p.arenaSizeBytes = size }
 }
 
 // WithMetricsStore injects a MetricsStore for session_entries persistence.
@@ -477,10 +689,25 @@ func WithIndexLogger(l IndexLogger) PipelineOption {
 	return func(p *Pipeline) { p.indexLogger = l }
 }
 
+// WithSlogLogger injects the structured logger used by stored-content
+// recovery and the harvest-start content sweep. Every other pipeline log line
+// still goes to slog.Default(). When unset, these use slog.Default() as well.
+func WithSlogLogger(l *slog.Logger) PipelineOption {
+	return func(p *Pipeline) { p.slogLogger = l }
+}
+
+func (p *Pipeline) log() *slog.Logger {
+	if p != nil && p.slogLogger != nil {
+		return p.slogLogger
+	}
+	return slog.Default()
+}
+
 // WithGitDiffAnalyzer injects a GitDiffAnalyzer for commit detection.
-// When set, each processed session runs timestamp-based commit detection
-// to populate GitContext.Commits in metadata and the session_commits table.
-// Detection errors are non-fatal: warnings are appended to metadata.Diagnostics.Warnings.
+// When set, extraction runs timestamp-based commit detection. A scoped run
+// refreshes detection for an unchanged session only when RefreshCommits is
+// set, and then without extracting or indexing it. Detection errors are
+// non-fatal: warnings are recorded and the run continues.
 func WithGitDiffAnalyzer(a GitDiffAnalyzer) PipelineOption {
 	return func(p *Pipeline) { p.gitAnalyzer = a }
 }
@@ -504,6 +731,17 @@ func NewPipeline(fs FileSystem, git GitResolver, adapters map[Harness]AdapterFac
 	if len(adapters) == 0 {
 		return nil, fmt.Errorf("NewPipeline: adapters map must not be empty")
 	}
+	// Fail closed on unusable write budgets before the first session is read.
+	// A zero Write resolves to the shipped defaults here; an explicit but
+	// invalid one refuses with the knob, the bound, and the fix. The capacity
+	// check runs at the effective worker count, which config load cannot know.
+	resolvedWrite, err := cfg.Write.validatedWithDefaults(parallelWorkers(cfg))
+	if err != nil {
+		return nil, fmt.Errorf("NewPipeline: %w", err)
+	}
+	if err := resolvedWrite.checkCapacities(parallelWorkers(cfg)); err != nil {
+		return nil, fmt.Errorf("NewPipeline: %w", err)
+	}
 	p := &Pipeline{
 		fs:       fs,
 		git:      git,
@@ -513,10 +751,71 @@ func NewPipeline(fs FileSystem, git GitResolver, adapters map[Harness]AdapterFac
 	for _, opt := range opts {
 		opt(p)
 	}
+	p.resolvedVersions = p.resolveVersionTargets()
 	if err := p.validateHarvesterVersions(); err != nil {
 		return nil, err
 	}
 	return p, nil
+}
+
+// storedParentSet reports which out-of-cohort logical parents already exist in
+// the committed store. An independently admitted child whose parent is already
+// stored keeps its available operational edge, stable nested location and FK
+// cache instead of being treated as an orphan. The pre-DIFF location cache
+// already covers discovered parents; sessions not discovered this run are
+// resolved by one bulk lookup. On a lookup failure the pending targets keep
+// their legacy available edge rather than being re-homed as orphans.
+func (p *Pipeline) storedParentSet(ctx context.Context, entries []DiffEntry) map[SessionID]bool {
+	cohort := make(map[SessionID]bool, len(entries))
+	for i := range entries {
+		cohort[entries[i].Session.SessionID] = true
+	}
+	needed := make(map[SessionID]bool)
+	stored := make(map[SessionID]bool)
+	for i := range entries {
+		parent := entries[i].Session.ParentUUID
+		if parent == nil || cohort[*parent] {
+			continue
+		}
+		if _, ok := p.locationCache[*parent]; ok {
+			stored[*parent] = true
+			continue
+		}
+		needed[*parent] = true
+	}
+	if len(needed) == 0 || p.store == nil {
+		return stored
+	}
+	ids := make([]SessionID, 0, len(needed))
+	for id := range needed {
+		ids = append(ids, id)
+	}
+	locations, err := p.store.BulkLookupSessionLocations(ctx, ids)
+	if err != nil {
+		// A transient store failure must not re-home an admitted child under a
+		// root it does not own. Keep the legacy available-parent edge for the
+		// unresolved targets; the next successful harvest resolves them.
+		// The cause is classified into a bounded reason code before logging:
+		// the raw dependency error can carry a private path or stored value,
+		// and this warning must never reproduce it.
+		slog.Warn("pipeline: resolve stored scheduling parents",
+			"reason", storeLookupReasonCode(err),
+			"pending_parents", len(ids),
+			"what", "could not confirm stored logical parents for independent child scheduling",
+			"why", "the session-location lookup failed",
+			"user_impact", "an independently admitted child keeps its previous nested location and FK cache until the next harvest",
+			"how_to_fix", "restore database access and rerun harvest")
+		for id := range needed {
+			stored[id] = true
+		}
+		return stored
+	}
+	for id := range locations {
+		if needed[id] {
+			stored[id] = true
+		}
+	}
+	return stored
 }
 
 // Run executes the full ingest pipeline and returns a summary result.
@@ -532,7 +831,15 @@ func NewPipeline(fs FileSystem, git GitResolver, adapters map[Harness]AdapterFac
 //  8. REPORT: Return PipelineResult
 //  9. AUDIT: Write ingest_log entry (best-effort)
 func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) {
+	// A scope that cannot narrow a run, or that narrows it twice, is refused
+	// before the run lock and before any stage: a refused run reads no source
+	// and touches no store row.
+	if err := p.config.validateScope(); err != nil {
+		return nil, err
+	}
 	p.resetDiagnostics()
+	p.resetUnavailableReportsThisRun()
+	p.resetUnroutedRepairs()
 	p.locationCache = nil
 	p.seqCursorCache = nil
 	defer func() {
@@ -547,6 +854,26 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("pipeline start: %w", err)
 	}
+	unlock, err := p.lockRun(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	p.auditWritten = false
+	p.writeLaneStats = nil
+	if p.config.IndexProfiler != nil {
+		p.writeLaneStats = &writeLaneRecorder{startedAt: start}
+	}
+	if p.config.Progress != nil {
+		p.config.Progress.setWriteLane(p.writeLaneStats)
+	}
+	// A run that ends early still stores the profile it measured. It runs
+	// before the lock is released.
+	defer func() {
+		if err != nil {
+			p.auditInterruptedRun(ctx, start, err)
+		}
+	}()
 
 	// REINDEX mode: alternative code path that scans peasant-sync output
 	// instead of discovering from source providers.
@@ -554,34 +881,78 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 		return p.runReindex(ctx, start)
 	}
 
+	// A session-scoped run locates its cohort first. LOCATE only reads, and it
+	// must finish before the harvest-start sweep, before any deferred write, and
+	// before the audit row: an unusable selection is refused with nothing
+	// recorded. A full run has no located value and keeps DISCOVER below.
+	located, err := p.locateScopedRun(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if located != nil {
+		// A dry run reads the evidence cache so its links are decided exactly,
+		// but it writes nothing: the deferred evidence upserts are what a real
+		// run applies and a forecast must not.
+		if !p.config.DryRun {
+			if err := p.applyDeferredWrites(ctx, located); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	// Harvest-start recovery precedes discovery: every session the crash
+	// marker flags is swept before this harvest selects or commits
+	// anything, so crash leftovers recover even when the input is
+	// unchanged and nothing re-selects the session.
+	if err := p.sweepFlaggedSessionsAtStart(ctx); err != nil {
+		return nil, err
+	}
+
 	prog := p.config.Progress
 
-	// Stage 1: DISCOVER
+	// Stage 1: DISCOVER. A session-scoped run already located its cohort, so it
+	// has nothing to discover.
 	discoverProfileStart := time.Now()
 	emitProgress(prog, ProgressEvent{Kind: KindStart, Stage: StageDiscover})
-	allSessions, err := p.discover(ctx)
-	if ctx.Err() != nil {
-		err = ctx.Err()
+	discoveryProgress := &pipelineDiscoveryProgress{state: prog}
+	var discoveryReporter DiscoveryProgress
+	if prog != nil {
+		discoveryReporter = discoveryProgress
 	}
-	if err != nil {
-		emitProgress(prog, ProgressEvent{Kind: KindEnd, Stage: StageDiscover, Err: err})
-		p.recordIndexProfileStage(StageDiscover, discoverProfileStart, 0, 0)
-		if ctx.Err() != nil || !p.hasUsableRetainedSession(ctx) {
-			if ctx.Err() == nil && p.hasStoredMetricRefresh() {
-				// Native discovery can fail even though stored entries remain
-				// sufficient for downstream retry. Preserve the discovery error.
-				_, _, _, days := p.refreshStoredMetrics(ctx)
-				if len(days) > 0 {
-					if insightErr := p.analyzer.ComputeInsights(ctx, slices.Collect(maps.Keys(days))); insightErr != nil {
-						slog.Warn("harvest: refresh stored-session daily summaries", "error", insightErr)
+	var allSessions []DiscoveredSession
+	var duplicateResults []SessionResult
+	if located != nil {
+		allSessions = located.sessions
+		duplicateResults = located.refusals
+	} else {
+		allSessions, err = p.discover(ctx, discoveryReporter)
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			emitProgress(prog, ProgressEvent{Kind: KindEnd, Stage: StageDiscover, Done: discoveryProgress.done, Total: discoveryProgress.total, Err: err})
+			p.recordIndexProfileStage(StageDiscover, discoverProfileStart, 0, 0)
+			if ctx.Err() != nil || !p.hasUsableRetainedSession(ctx) {
+				if ctx.Err() == nil && p.hasStoredMetricRefresh() {
+					// Native discovery can fail even though stored entries remain
+					// sufficient for downstream retry. Preserve the discovery error.
+					_, _, _, days := p.refreshStoredMetrics(ctx)
+					if len(days) > 0 {
+						if insightErr := p.analyzer.ComputeInsights(ctx, slices.Collect(maps.Keys(days))); insightErr != nil {
+							slog.Warn("harvest: refresh stored-session daily summaries", "error", insightErr)
+						}
 					}
 				}
+				return nil, fmt.Errorf("pipeline discover: %w", err)
 			}
-			return nil, fmt.Errorf("pipeline discover: %w", err)
+			p.reportDiagnostic(DiagnosticEntry{ErrorType: "native_discovery_unavailable", Location: "native discovery", Message: err.Error() + "; continuing maintenance of usable stored sessions", Remediation: "Restore access to the configured harness sources and retry harvest to acquire unseen native changes."})
 		}
-		p.reportDiagnostic(DiagnosticEntry{ErrorType: "native_discovery_unavailable", Location: "native discovery", Message: err.Error() + "; continuing maintenance of usable retained sessions", Remediation: "Restore access to the configured harness sources and retry harvest to acquire unseen native changes."})
 	}
-	emitProgress(prog, ProgressEvent{Kind: KindEnd, Stage: StageDiscover, Done: len(allSessions), Total: len(allSessions)})
+	discoveryDone, discoveryTotal := len(allSessions), len(allSessions)
+	if discoveryProgress.reported {
+		discoveryDone, discoveryTotal = discoveryProgress.done, discoveryProgress.total
+	}
+	emitProgress(prog, ProgressEvent{Kind: KindEnd, Stage: StageDiscover, Done: discoveryDone, Total: discoveryTotal})
 	p.recordIndexProfileStage(StageDiscover, discoverProfileStart, len(allSessions), len(allSessions))
 	prepareProfileStart := time.Now()
 	if p.config.PrepareSessionFilter != nil {
@@ -593,14 +964,25 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 			return nil, fmt.Errorf("pipeline prepare session filter after discovery: %w", err)
 		}
 	}
+	if located == nil {
+		// After the selection is prepared, so a duplicate this run does not cover
+		// is skipped by the FILTER stage like any other session instead of failing
+		// a run that was scoped to something else.
+		allSessions, duplicateResults = refuseDuplicateSessionIDs(p.fs, allSessions, p.inRunScope)
+	}
+	for _, refused := range duplicateResults {
+		p.reportSessionDiagnostic(refused.SessionID, DiagnosticEntry{ErrorType: "duplicate_session_id", Location: string(refused.Harness) + " " + string(refused.SessionID), Message: refused.Error.Error(), Remediation: "Move one of the files out of the harness directory (keep a copy; it may be the only one) and retry harvest."})
+	}
 
 	// Fill in the verdict on every session an EARLIER run stored, before this
 	// run writes any session of its own.
 	//
 	// The order is the safety property, not a convenience: the pass sees only
-	// rows a previous run persisted, and a parent identifier is written at
-	// insert time and never updated afterwards, so a row this pass finalises
-	// cannot acquire a parent later. It rides the discovery that has just run,
+	// rows a previous run persisted. A parent link may be repaired after
+	// insert (an authoritative activation write, the reconcile heal, the
+	// bounded invalidation), and every repair resets origin_version to 0, so a
+	// row this pass finalises that a later write re-parents is re-queued and
+	// the next pass re-judges it. It rides the discovery that has just run,
 	// so the evidence cache it reads is already warm and no transcript is opened
 	// twice.
 	if err := ctx.Err(); err != nil {
@@ -674,9 +1056,17 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 	//   skipped — unselected or unchanged captured sources: no processing.
 	//   toProcess — new or changed sources, including active sessions.
 	var sessionResults []SessionResult
+	sessionResults = append(sessionResults, duplicateResults...)
 	var indexSessions []indexedMeta // sessions to index after write
 	var toProcessEntries []DiffEntry
+	var dryRunIndexRefreshes []SessionResult
 	dryRunSessions := make([]SessionResult, 0, len(diffResult.Sessions))
+	// A duplicate-id refusal never reaches DIFF, so the dry-run forecast has
+	// to carry the same failed result the real run counts. Otherwise the
+	// summary reports 0 errors and the command exits 0.
+	if p.config.DryRun {
+		dryRunSessions = append(dryRunSessions, duplicateResults...)
+	}
 	recordDryRun := func(entry DiffEntry, status DiffStatus) {
 		if !p.config.DryRun {
 			return
@@ -686,25 +1076,49 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 			Harness:    entry.Session.Harness,
 			ParentUUID: entry.Session.ParentUUID,
 			Status:     status,
+			Decision:   entry.Decision,
 		})
+	}
+	excludeBySelection := func(entry DiffEntry) {
+		excluded := SessionResult{
+			SessionID:           entry.Session.SessionID,
+			Harness:             entry.Session.Harness,
+			ParentUUID:          entry.Session.ParentUUID,
+			Status:              DiffUnchanged,
+			ExcludedBySelection: true,
+		}
+		if p.config.DryRun {
+			dryRunSessions = append(dryRunSessions, excluded)
+		}
+		sessionResults = append(sessionResults, excluded)
+		emitAdvance(prog, StageFilter, 1, len(diffResult.Sessions))
 	}
 
 	// Track which root sessions passed the selection filter so subagents
 	// can inherit their parent's fate (rejected parent → rejected children).
 	filterPassedParents := make(map[SessionID]bool)
+	// Unchanged sessions a scoped run may refresh commits for. Collected here
+	// and applied after repair selection, so a session that will be extracted
+	// is not detected twice.
+	var unchangedCommitRefresh []DiffEntry
 
 	for _, entry := range diffResult.Sessions {
 		advanceFilter := func() {
 			emitAdvance(prog, StageFilter, 1, len(diffResult.Sessions))
 		}
 		// AllowedSessionIDs filter: skip sessions not in the allowed set.
-		if p.config.AllowedSessionIDs != nil && !p.config.AllowedSessionIDs[entry.Session.SessionID] {
+		if !p.includesSession(entry.Session.SessionID) {
+			if p.config.AllowedSessionIDsIsSelection {
+				excludeBySelection(entry)
+				continue
+			}
 			recordDryRun(entry, DiffUnchanged)
 			sessionResults = append(sessionResults, SessionResult{
 				SessionID:  entry.Session.SessionID,
 				Harness:    entry.Session.Harness,
 				ParentUUID: entry.Session.ParentUUID,
 				Status:     DiffUnchanged,
+				Decision:   entry.Decision,
 			})
 			advanceFilter()
 			continue
@@ -713,64 +1127,50 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 		// Exact child denials take precedence over inherited parent admission.
 		// The callback is lookup-only over the cohort prepared after discovery.
 		if p.config.SessionExclusionFilter != nil && p.config.SessionExclusionFilter(entry.Session) {
+			excludeBySelection(entry)
+			continue
+		}
+
+		// SessionFilter: skip sessions rejected by the selection index filter.
+		// Codex and OpenCode children receive their own selection decision: the
+		// filter runs against the child itself, and no parent is rescued or
+		// widened because a child exists. A positively selected child is not
+		// rescued from its own explicit exclusion or denied SessionFilter, and
+		// a selected child never admits its parent or siblings. Every other
+		// harness keeps its existing inheritance: root sessions are checked
+		// against the filter and subagents inherit their parent's result.
+		if p.config.SessionFilter != nil {
+			if IndependentAdmissionHarness(entry.Session.Harness) {
+				if !p.config.SessionFilter(entry.Session) {
+					excludeBySelection(entry)
+					continue
+				}
+			} else if entry.Session.ParentUUID == nil {
+				if !p.config.SessionFilter(entry.Session) {
+					excludeBySelection(entry)
+					continue
+				}
+				filterPassedParents[entry.Session.SessionID] = true
+			} else if !filterPassedParents[*entry.Session.ParentUUID] {
+				excludeBySelection(entry)
+				continue
+			}
+		}
+
+		// Since filter: skip sessions older than the cutoff. A discovered
+		// session's own start is the created time the harness recorded, or the
+		// file time when it recorded none.
+		if !p.withinRunAge(discoveredSessionStart(entry.Session)) {
 			recordDryRun(entry, DiffUnchanged)
 			sessionResults = append(sessionResults, SessionResult{
 				SessionID:  entry.Session.SessionID,
 				Harness:    entry.Session.Harness,
 				ParentUUID: entry.Session.ParentUUID,
 				Status:     DiffUnchanged,
+				Decision:   entry.Decision,
 			})
 			advanceFilter()
 			continue
-		}
-
-		// SessionFilter: skip sessions rejected by the selection index filter.
-		// Root sessions are checked against the filter; subagents inherit their
-		// parent's result — if the parent was rejected, the subagent is too.
-		if p.config.SessionFilter != nil {
-			if entry.Session.ParentUUID == nil {
-				if !p.config.SessionFilter(entry.Session) {
-					recordDryRun(entry, DiffUnchanged)
-					sessionResults = append(sessionResults, SessionResult{
-						SessionID:  entry.Session.SessionID,
-						Harness:    entry.Session.Harness,
-						ParentUUID: entry.Session.ParentUUID,
-						Status:     DiffUnchanged,
-					})
-					advanceFilter()
-					continue
-				}
-				filterPassedParents[entry.Session.SessionID] = true
-			} else if !filterPassedParents[*entry.Session.ParentUUID] {
-				recordDryRun(entry, DiffUnchanged)
-				sessionResults = append(sessionResults, SessionResult{
-					SessionID:  entry.Session.SessionID,
-					Harness:    entry.Session.Harness,
-					ParentUUID: entry.Session.ParentUUID,
-					Status:     DiffUnchanged,
-				})
-				advanceFilter()
-				continue
-			}
-		}
-
-		// Since filter: skip sessions older than the cutoff.
-		if p.config.Since != nil {
-			sessionTime := entry.Session.ModTime
-			if !entry.Session.CreatedAt.IsZero() {
-				sessionTime = entry.Session.CreatedAt
-			}
-			if sessionTime.Before(*p.config.Since) {
-				recordDryRun(entry, DiffUnchanged)
-				sessionResults = append(sessionResults, SessionResult{
-					SessionID:  entry.Session.SessionID,
-					Harness:    entry.Session.Harness,
-					ParentUUID: entry.Session.ParentUUID,
-					Status:     DiffUnchanged,
-				})
-				advanceFilter()
-				continue
-			}
 		}
 
 		// A supported source the discovery hint could not prove unchanged is
@@ -803,12 +1203,21 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 		switch entry.Status {
 		case DiffUnchanged:
 			recordDryRun(entry, DiffUnchanged)
+			if p.config.DryRun && entry.Decision.IsRefresh() && entry.Decision.Lane == RefreshLaneStoredIndex {
+				dryRunIndexRefreshes = append(dryRunIndexRefreshes, SessionResult{
+					SessionID: entry.Session.SessionID, Status: DiffUpdated, Decision: entry.Decision,
+				})
+			}
 			sessionResults = append(sessionResults, SessionResult{
 				SessionID:  entry.Session.SessionID,
 				Harness:    entry.Session.Harness,
 				ParentUUID: entry.Session.ParentUUID,
 				Status:     DiffUnchanged,
+				Decision:   entry.Decision,
 			})
+			if p.refreshesUnchangedCommits() {
+				unchangedCommitRefresh = append(unchangedCommitRefresh, entry)
+			}
 		case DiffActive:
 			recordDryRun(entry, DiffActive)
 			// Activity is diagnostic only; capture a finite source view by default.
@@ -823,13 +1232,18 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 	toProcessEntries = p.appendStoredAdapterWork(ctx, toProcessEntries, allSessions)
 	// A stored session whose saved pair is missing or damaged is re-ingested
 	// from its native source here. The repair no longer waits for an explicit
-	// --force --session: a session with no usable retained input has nothing to
+	// --force --session: a session with no usable stored input has nothing to
 	// protect. The inventory is database-driven and reads only the selected
 	// sessions' own locators.
 	toProcessEntries = p.appendPairRepairWork(ctx, toProcessEntries, allSessions)
 	maintenanceQueued := make(map[SessionID]bool, len(toProcessEntries)-priorEntries)
 	for _, entry := range toProcessEntries[priorEntries:] {
 		maintenanceQueued[entry.Session.SessionID] = true
+		// The maintenance passes carry the decision that queued each session;
+		// the session's final status alone does not name it.
+		if entry.Decision.IsRefresh() {
+			p.markRefreshReason(entry.Session.SessionID, entry.Decision.OutcomeReason())
+		}
 	}
 	keptResults := sessionResults[:0]
 	for _, result := range sessionResults {
@@ -838,6 +1252,11 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 		}
 	}
 	sessionResults = keptResults
+	// A scoped run asked to refresh commits does so for sessions that stay
+	// unchanged. A plain scoped harvest, a full harvest, and a dry run do
+	// not. The refresh writes commit rows only: no extraction, no index
+	// rewrite, no transcript write.
+	p.refreshUnchangedCommits(ctx, unchangedCommitRefresh, maintenanceQueued)
 	keptDryRun := dryRunSessions[:0]
 	for _, result := range dryRunSessions {
 		if !maintenanceQueued[result.SessionID] {
@@ -852,14 +1271,32 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 	p.recordIndexProfileStage(StageFilter, filterProfileStart, len(toProcessEntries), len(diffResult.Sessions))
 	toProcess := len(toProcessEntries)
 
+	// Derive the local operational scheduling edge after the admission
+	// decision. Missing, unselected, and cyclic parents yield no edge; each
+	// admitted child without an edge is an independent dispatch root. An
+	// already-stored parent stays available so a normal child keeps its stable
+	// location. The logical ParentUUID is retained untouched on every entry.
+	toProcessEntries = ApplySchedulingParents(toProcessEntries, p.storedParentSet(ctx, toProcessEntries))
+
 	// Dry-run uses the same allowed-session, time, positive-selection, exact-
-	// denial, and parent-inheritance decisions as a real run. It stops only after
-	// that shared FILTER pass and performs no extraction, write, or store action.
+	// denial, parent-inheritance, and duplicate-id decisions as a real run.
+	// It stops only after that shared FILTER pass and performs no extraction,
+	// write, or store action. A refusal counts as one error, matching REPORT.
 	if p.config.DryRun {
+		forecast := make([]SessionResult, 0, len(toProcessEntries)+len(dryRunIndexRefreshes))
+		forecast = append(forecast, dryRunIndexRefreshes...)
+		for _, entry := range toProcessEntries {
+			forecast = append(forecast, SessionResult{
+				SessionID: entry.Session.SessionID, Status: entry.Status, Decision: entry.Decision,
+			})
+		}
+		census := refreshCensus(p.refreshOutcomes(forecast, nil, 0), nil)
 		result := &PipelineResult{
 			Duration:             time.Since(start),
 			Sessions:             dryRunSessions,
+			Census:               &census,
 			DiscoveryDiagnostics: p.discoveryDiagnostics,
+			ScopeReport:          p.scopeReport,
 		}
 		result.Summary.ReminedEvidenceRecords = p.reminedEvidence
 		result.Summary.HarvesterVersions = maps.Clone(p.versionTargets())
@@ -867,6 +1304,14 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 		result.Summary.OriginResolve = p.originResolve
 		result.Summary.OriginResolveError = p.originResolveErr
 		for _, session := range dryRunSessions {
+			if session.Error != nil {
+				result.Summary.Errors++
+				continue
+			}
+			if session.ExcludedBySelection {
+				result.Summary.ExcludedBySelection++
+				continue
+			}
 			switch session.Status {
 			case DiffNew:
 				result.Summary.New++
@@ -880,20 +1325,23 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 		}
 		return result, nil
 	}
+	emitProgress(prog, ProgressEvent{Kind: KindCandidates, Stage: StageExtract, Total: toProcess})
 
 	// Stage 4a: EXTRACT + WRITE — parallel pool, one goroutine per root session.
 	//
-	// Each root session owns its full subagent subtree. Within one goroutine,
+	// Each root session owns its full operational subtree. Within one goroutine,
 	// the root is processed first, then each child is processed in series.
 	// This eliminates the directory race where a parent's RemoveAll races with
 	// a child's MkdirAll on the same {hostSlug}/{parentID}/ path.
 	//
-	// Parent→children index: built in O(n). Only root entries (no in-batch
-	// parent) are dispatched to runParallel; children and all descendants are
-	// processed inline by the root's goroutine via BFS.
+	// Roots and children are derived from the operational scheduling edge, not
+	// the logical ParentUUID: an admitted child with no edge is a dispatch root
+	// even when its logical parent names another session. Cycles were already
+	// removed from the operational graph, so every admitted entry is reachable
+	// from exactly one root and no admitted child waits forever.
 	//
 	// The StagingBuffer still enforces parent-before-child ordering at DB
-	// INSERT time (FK constraint), just as before.
+	// INSERT time for available parents, just as before.
 	entryByID := make(map[SessionID]DiffEntry, len(toProcessEntries))
 	childrenOf := make(map[SessionID][]SessionID, len(toProcessEntries))
 	inBatch := make(map[SessionID]bool, len(toProcessEntries))
@@ -904,25 +1352,43 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 	}
 	var rootEntries []DiffEntry
 	for _, e := range toProcessEntries {
-		if e.Session.ParentUUID != nil {
-			pid := *e.Session.ParentUUID
-			if inBatch[pid] {
-				childrenOf[pid] = append(childrenOf[pid], e.Session.SessionID)
+		if parent := OperationalParentID(e.Session); parent != nil {
+			if inBatch[*parent] {
+				childrenOf[*parent] = append(childrenOf[*parent], e.Session.SessionID)
 				continue // child: will be processed by its root's goroutine
 			}
-			externalParents[pid] = struct{}{}
+		}
+		if e.Session.ParentUUID != nil {
+			if _, ok := inBatch[*e.Session.ParentUUID]; !ok {
+				externalParents[*e.Session.ParentUUID] = struct{}{}
+			}
 		}
 		rootEntries = append(rootEntries, e)
 	}
 
-	emitProgress(prog, ProgressEvent{Kind: KindStart, Stage: StageExtract, Total: toProcess})
+	// A denominator is usable only if every queued item has a measured input.
+	byteSizes := make(map[SessionID]int64, len(toProcessEntries))
+	var extractBytes int64
+	for _, entry := range toProcessEntries {
+		if prog == nil {
+			break
+		}
+		size := p.extractInputBytes(ctx, entry)
+		if size <= 0 || size > int64(^uint64(0)>>1)-extractBytes {
+			extractBytes = 0
+			break
+		}
+		byteSizes[entry.Session.SessionID] = size
+		extractBytes += size
+	}
+	emitProgress(prog, ProgressEvent{Kind: KindStart, Stage: StageExtract, Total: toProcess, BytesTotal: extractBytes})
 	var extractDoneAtomic atomic.Int64
 	workers := parallelWorkers(p.config)
 
 	// StagingBuffer holds completed workerResults until their parent is DB-committed.
-	// Capacity = number of sessions to process; arena defaults to 2 GiB, overridable
-	// via EnvArenaSizeBytes (tests set a few MiB — see resolveArenaSizeBytes).
-	staging := NewStagingBuffer(len(toProcessEntries)+1, resolveArenaSizeBytes(DefaultArenaSizeBytes))
+	// Capacity = number of sessions to process; the arena is the EnvArenaSizeBytes
+	// override when set, else 2 GiB (WithArenaSizeBytes injects a size directly).
+	staging := NewStagingBuffer(len(toProcessEntries)+1, p.stagingArenaSize())
 	for parentID := range externalParents {
 		// The parent is outside this batch, so DB insertion is the authority on
 		// whether it already exists. Mark it committed only for staging order.
@@ -939,9 +1405,12 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 	// concurrently. StagingBuffer is MPMC: Add (workers) and Drain/Commit (main
 	// goroutine) must overlap so the ring buffer can recycle arena space.
 	// Running runParallel synchronously and draining after it returns would
-	// deadlock once the 2 GiB arena fills — workers spin in copyToArena waiting
-	// for arenaTail to advance, but drain only starts after runParallel returns.
-	var workersDone atomic.Bool
+	// deadlock once the 2 GiB arena fills — producers wait in copyToArena for
+	// arenaTail to advance, but drain only starts after runParallel returns.
+	//
+	// workersDone is closed once runParallel returns, so the drain loop wakes
+	// on the producers finishing instead of polling for them.
+	workersDone := make(chan struct{})
 	// Every session can independently fail reconciliation. The controller reads
 	// errors after workers finish, so reserve the complete bounded run's capacity
 	// rather than assuming full drain batches while producers run concurrently.
@@ -963,6 +1432,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 	var drainResults []SessionResult
 	var drainIndexed []indexedMeta
 	var drainIndexLogEntries []IndexLogEntry
+	var drainRefusedKinds []RecordKindRefusal
 	var drainDownstream streamedDownstreamResult
 
 	// Stage 4a: EXTRACT+WRITE workers goroutine.
@@ -973,10 +1443,12 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 		extractProfileStart := time.Now()
 		runParallel(ctx.Err, rootEntries, workers, func(entry DiffEntry) workerResult {
 			// Process root.
-			wr := p.processSession(ctx, entry)
+			wr := p.processSession(ctx, entry, writeLane)
+			wr.schedulingParentID = OperationalParentID(entry.Session)
+			wr.schedulingResolved = true
 			extractDoneAtomic.Add(1)
-			emitAdvance(prog, StageExtract, 1, toProcess)
-			staging.Add(wr)
+			emitProgress(prog, ProgressEvent{Kind: KindAdvance, Stage: StageExtract, Delta: 1, Total: toProcess, BytesDelta: byteSizes[entry.Session.SessionID]})
+			staging.Add(ctx, wr)
 			// The root's heap payload must not outlive transfer to the arena,
 			// including while this worker walks a large descendant subtree.
 			wr.transcriptData = nil
@@ -987,10 +1459,12 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 				childID := queue[0]
 				queue = queue[1:]
 				childEntry := entryByID[childID]
-				cwr := p.processSession(ctx, childEntry)
+				cwr := p.processSession(ctx, childEntry, writeLane)
+				cwr.schedulingParentID = OperationalParentID(childEntry.Session)
+				cwr.schedulingResolved = true
 				extractDoneAtomic.Add(1)
-				emitAdvance(prog, StageExtract, 1, toProcess)
-				staging.Add(cwr)
+				emitProgress(prog, ProgressEvent{Kind: KindAdvance, Stage: StageExtract, Delta: 1, Total: toProcess, BytesDelta: byteSizes[childEntry.Session.SessionID]})
+				staging.Add(ctx, cwr)
 				// Enqueue grandchildren (if any).
 				queue = append(queue, childrenOf[childID]...)
 			}
@@ -1004,7 +1478,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 		extractDone := int(extractDoneAtomic.Load())
 		emitProgress(prog, ProgressEvent{Kind: KindEnd, Stage: StageExtract, Done: extractDone, Total: toProcess})
 		p.recordIndexProfileStage(StageExtract, extractProfileStart, extractDone, toProcess)
-		workersDone.Store(true)
+		close(workersDone)
 	}()
 
 	// Stage 4b: Consumer goroutine — DB INSERT + INDEX coordination.
@@ -1015,7 +1489,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 		dbInsertProfileStart := time.Now()
 		defer close(indexCh) // signal INDEX goroutine to stop when consumer exits
 		emitProgress(prog, ProgressEvent{Kind: KindStart, Stage: StageDBInsert, Total: len(toProcessEntries)})
-		drainResults = p.drainLoop(ctx, staging, &workersDone, indexCh, indexDoneCh, errCh, prog, len(toProcessEntries), writeLane)
+		drainResults = p.drainLoop(ctx, staging, workersDone, indexCh, indexDoneCh, errCh, prog, len(toProcessEntries), writeLane)
 		emitProgress(prog, ProgressEvent{Kind: KindEnd, Stage: StageDBInsert, Done: len(drainResults), Total: len(toProcessEntries)})
 		p.recordIndexProfileStage(StageDBInsert, dbInsertProfileStart, len(drainResults), len(toProcessEntries))
 	}()
@@ -1028,7 +1502,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 		defer wg.Done()
 		defer close(downstreamCh)
 		indexProfileStart := time.Now()
-		drainIndexed, drainIndexLogEntries = p.indexLoop(ctx, indexCh, indexDoneCh, prog, IndexOutcomeIndexed, "pipeline", downstreamCh, writeLane)
+		drainIndexed, drainIndexLogEntries, drainRefusedKinds = p.indexLoop(ctx, indexCh, indexDoneCh, prog, IndexOutcomeIndexed, "pipeline", downstreamCh, writeLane)
 		p.recordIndexProfileStage(StageIndex, indexProfileStart, len(drainIndexed), len(toProcessEntries))
 	}()
 
@@ -1071,7 +1545,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 		// have captured.
 		emitProgress(prog, ProgressEvent{Kind: KindEnd, Stage: StageContent, Done: len(backfilled), Total: len(backfilled) + remaining})
 		p.recordIndexProfileStage(StageContent, contentProfileStart, len(backfilled), len(backfilled)+remaining)
-		staleIDs, staleErr := p.metricsStore.ListStaleIndexSessions(ctx, p.indexerTargets())
+		staleIDs, staleErr := p.metricsStore.ListStaleIndexSessions(ctx, p.indexerTargets(), p.runStoreScope())
 		if staleErr != nil {
 			slog.Warn("pipeline: list stale index sessions",
 				"error", staleErr,
@@ -1096,9 +1570,27 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 		// The ordinary index inventory is database-driven only: stale producer
 		// revisions, plus the sessions a crash between the two write commits can
 		// leave (the repair predicate). Neither reads the tree; each hit reads
-		// only its own pair when it is indexed.
-		candidates := append([]SessionID(nil), staleIDs...)
-		candidates = append(candidates, p.repairSessions(ctx)...)
+		// only its own pair when it is indexed. The two inventories select from
+		// the same table and are not disjoint, so the candidates are
+		// deduplicated before anything is counted or processed.
+		repairIDs := p.repairSessions(ctx)
+		candidates := make([]SessionID, 0, len(staleIDs)+len(repairIDs))
+		seenCandidates := make(map[SessionID]bool, len(staleIDs)+len(repairIDs))
+		for _, inventory := range [][]SessionID{staleIDs, repairIDs} {
+			for _, sid := range inventory {
+				if seenCandidates[sid] {
+					continue
+				}
+				seenCandidates[sid] = true
+				candidates = append(candidates, sid)
+			}
+		}
+		// Every candidate this pass does not index is counted so a stored
+		// session can never disappear into the run's unchanged total without a
+		// signal. The selection skip is the one the user can act on; the
+		// missing-input count names the sessions whose pair and recorded source
+		// are both unavailable.
+		var selectionSkipped, missingInput int
 		// A recovered session is content-repaired, not complete: it still gets
 		// the same adapter/indexer evaluation as every other eligible target. An
 		// already-current session sees an equal input hash and writes nothing.
@@ -1106,40 +1598,113 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 			if queued[sid] {
 				continue
 			}
+			// The session allowlist is the run's ingest scope, and it also gates
+			// stored-session maintenance here. Skip an out-of-scope session
+			// before reading its pair: the run must not reconstruct or report
+			// refusals for a session it was never going to upgrade, and the
+			// report names the count instead.
+			if !p.includesSession(sid) {
+				selectionSkipped++
+				continue
+			}
 
 			// Reconstruct DiscoveredSession from peasant-sync metadata.
 			reconstructed, startMs, transcriptPath, metadataErr := p.reconstructFromMetadata(ctx, sid)
 			if metadataErr != nil {
 				p.reportMetadataRefusal(string(sid), metadataErr)
-				slog.Warn("pipeline: retained metadata refused", "session_id", sid, "error", metadataErr)
+				slog.Warn("pipeline: stored metadata refused", "session_id", sid, "error", metadataErr)
 				continue // Unsupported is not missing: never bypass through DB source info.
 			}
 			if reconstructed == nil {
 				// Fallback: reconstruct from DB source_path/source_format.
 				// This handles sessions (e.g. subagents) that were indexed from
 				// the original source but don't have peasant-sync metadata.
-				reconstructed, startMs, transcriptPath = p.reconstructFromSourceInfo(ctx, sid)
-				if reconstructed == nil {
+				reconstructed, startMs, transcriptPath, metadataErr = p.reconstructFromSourceInfo(ctx, sid)
+				if metadataErr != nil {
+					p.reportMetadataRefusal(string(sid), metadataErr)
 					continue
 				}
+				if reconstructed == nil {
+					missingInput++
+					continue
+				}
+			}
+			// An age filter leaves a session out exactly as a session filter does,
+			// so it is counted the same way: `harvest --since` must not skip stored
+			// maintenance without saying so.
+			if !p.withinRunAge(startMs) {
+				selectionSkipped++
+				continue
+			}
+			// The pair-repair pass owns a session whose saved pair is missing
+			// or damaged: its pair is not a readable index input, and that pass
+			// already re-ingested it from native input or reported the
+			// unavailable source once. Queueing it here would only read the same
+			// unreadable pair and repeat the acquisition failure.
+			if p.pairRepairOwned[sid] {
+				continue
 			}
 			queued[sid] = true
 			if p.indexTargetNeedsWork(ctx, reindexTarget{session: *reconstructed, startMs: startMs, transcriptPath: transcriptPath}) {
 				indexSessions = append(indexSessions, indexedMeta{session: *reconstructed, startMs: startMs, outputTranscriptPath: transcriptPath})
 			}
 		}
+		// A scoped run's inventory is the cohort itself, so "outside this run's
+		// selection" describes nothing it could act on; the diagnostic is a
+		// full-run report and is not computed for a scoped run. The missing-input
+		// count below still names a cohort member whose own upkeep could not run.
+		p.reportStaleIndexOutsideSelection(selectionSkipped)
+		if missingInput > 0 {
+			p.reportDiagnostic(DiagnosticEntry{
+				ErrorType:   "stale_index_missing_input",
+				Location:    "stored index maintenance",
+				Message:     fmt.Sprintf("%d stored session(s) with pending index maintenance have neither a readable managed pair nor a recorded source and were not processed by this run", missingInput),
+				Remediation: "Restore each session's managed pair or its recorded native source, then run peasant harvest index to process them.",
+			})
+		}
 	}
 
+	// Heal the FK availability cache of stored independently admitted children
+	// whose logical parent this harvest made available. The discovered
+	// independent sessions are the reconciliation targets, so an already-stored
+	// parent whose earlier reconciliation failed is retried on this harvest
+	// without waiting for a new session. A child rewritten this harvest already
+	// had its cache decided by the write path and is left alone. Only the cache
+	// moves; the children were never re-extracted, relocated or re-selected.
+	p.reconcileOrphanParentCaches(ctx, diffResult.Sessions, installedEntries(sessionResults))
+
+	// Roll the commit bindings of subagent sessions up to their parents and
+	// back down, so a parent is publishable with a commit its child made. The
+	// association ledger carries the binding; stored metadata is not rewritten.
+	p.rollUpChildSessionCommits(ctx, sessionResults)
+
 	// Stages 5-9: INDEX, COMPUTE, CLEANUP, REPORT, AUDIT (shared with runReindex).
-	return p.indexComputeAndFinalize(ctx, indexSessions, drainIndexed, sessionResults, storeErr, start, append(drainIndexLogEntries, p.contentRecoveryLogEntries()...), IndexOutcomeIndexed, "pipeline", &drainDownstream)
+	return p.indexComputeAndFinalize(ctx, indexSessions, drainIndexed, sessionResults, storeErr, start, append(drainIndexLogEntries, p.contentRecoveryLogEntries()...), IndexOutcomeIndexed, "pipeline", &drainDownstream, drainRefusedKinds)
 }
 
-// contentRecoveryReason labels a retained-content repair in the index log.
+// installedEntries names the sessions whose write path actually installed a
+// pair this run. The reverse parent-cache heal must skip those only; a session
+// that was queued and settled without a write still needs the heal.
+func installedEntries(results []SessionResult) []DiffEntry {
+	written := make([]DiffEntry, 0, len(results))
+	for i := range results {
+		if results[i].Error != nil || results[i].OutputPath == "" {
+			continue
+		}
+		written = append(written, DiffEntry{Session: DiscoveredSession{
+			SessionID: results[i].SessionID,
+			Harness:   results[i].Harness,
+		}})
+	}
+	return written
+}
+
+// contentRecoveryReason labels a stored-content repair in the index log.
 // Recovery reuses the reindexed outcome with this reason: no new outcome
 // value and no new JSON shape, but the repair is visible and counted.
 const contentRecoveryReason = "content recovered from retained input"
 
-// contentRecoveryLogEntries reports this run's completed retained-content
+// contentRecoveryLogEntries reports this run's completed stored-content
 // repairs as index log entries, so a repair a preliminary sweep performed
 // does not disappear from the run's reported outcomes.
 func (p *Pipeline) contentRecoveryLogEntries() []IndexLogEntry {
@@ -1172,11 +1737,17 @@ func (p *Pipeline) contentRecoveryLogEntries() []IndexLogEntry {
 //     every streamed session that belongs to the batch.
 //
 // Store errors are sent to errCh (buffered); the controller collects them after wg.Wait.
-// Bounded backoff (1ms sleep) is used when the buffer is empty but workers are still running.
+//
+// The loop blocks on events instead of polling: the ready signal wakes it when
+// a slot is published, workersDone when the producers finish, indexDoneCh when
+// the INDEX stage releases a drain batch, and ctx on cancellation. Option B:
+// on ctx.Done only the ctx arm is disabled; the loop keeps draining published
+// results and returns once the producers return, so a cancelled run keeps the
+// same per-session results and Summary.Errors it has today.
 func (p *Pipeline) drainLoop(
 	ctx context.Context,
 	staging *StagingBuffer,
-	workersDone *atomic.Bool,
+	workersDone <-chan struct{},
 	indexCh chan<- streamedIndexWork,
 	indexDoneCh <-chan DrainBatch,
 	errCh chan<- error,
@@ -1218,35 +1789,56 @@ func (p *Pipeline) drainLoop(
 		}
 	}
 
+	// ctxArm is set to nil once ctx ends, so the loop stops selecting on it
+	// without busy-looping on an already-closed channel (Option B).
+	ctxArm := ctx.Done()
+
 	for {
 		drainReadyAcks()
-		done := workersDone.Load()
+		done := isClosed(workersDone) // observed before Drain, as today
 		batch := staging.Drain()
 
 		if len(batch.Results) > 0 {
 			var batchMetas []indexedMeta
 			var committedIDs []SessionID
+			var failedIDs []SessionID
 			mirrorFailed := p.mirrorDrainedBatch(ctx, batch.Results, writeLane, errCh)
 			for index := range batch.Results {
 				wr := &batch.Results[index]
 				indexReady := wr.result.Error == nil && !mirrorFailed[wr.result.SessionID]
 				if indexReady && wr.result.OutputPath != "" && wr.meta != nil {
 					batchMetas = append(batchMetas, indexedMeta{
-						session:              sessionFromWorkerResult(*wr),
-						startMs:              wr.startMs,
-						outputTranscriptPath: wr.outputTranscriptPath,
-						transcriptData:       wr.transcriptData,
-						metadataData:         workerMetadataJSON(wr),
-						capturedSource:       wr.capturedSource,
-						published:            wr.artifact != nil,
+						session:                  sessionFromWorkerResult(*wr),
+						startMs:                  wr.startMs,
+						outputTranscriptPath:     wr.outputTranscriptPath,
+						transcriptData:           wr.transcriptData,
+						metadataData:             workerMetadataJSON(wr),
+						capturedSource:           wr.capturedSource,
+						published:                wr.artifact != nil,
+						managedGenerationRefresh: wr.managedGenerationRefresh,
 					})
 				}
 				sessionResults = append(sessionResults, wr.result)
-				committedIDs = append(committedIDs, wr.result.SessionID)
+				if wr.meta != nil {
+					for _, diagnostic := range wr.meta.Diagnostics.Warnings {
+						p.retainSessionDiagnostic(wr.result.SessionID, diagnostic)
+					}
+				}
+				// A failed parent is never marked committed: admitted children
+				// of a failed parent drain independently with a nil parent
+				// cache instead of waiting on a commit that never lands.
+				if wr.result.Error != nil || mirrorFailed[wr.result.SessionID] {
+					failedIDs = append(failedIDs, wr.result.SessionID)
+				} else {
+					committedIDs = append(committedIDs, wr.result.SessionID)
+				}
 			}
 
 			// Commit BEFORE Ack — unlocks children for next Drain sooner.
+			// Failed parents are recorded separately so their admitted
+			// children release without falsely claiming a DB commit.
 			staging.Commit(committedIDs...)
+			staging.MarkFailed(failedIDs...)
 
 			if len(batchMetas) == 0 {
 				staging.AckBatch(batch)
@@ -1267,10 +1859,36 @@ func (p *Pipeline) drainLoop(
 			waitForPendingAcks()
 			break
 		}
-		// Bounded backoff: avoid spinning when buffer is empty but workers still running.
-		time.Sleep(1 * time.Millisecond)
+		select {
+		case <-staging.ready:
+			// A slot was published; re-drain.
+		case <-workersDone:
+			// Producers finished; re-drain, then exit.
+		case batch := <-indexDoneCh:
+			// INDEX finished a batch. Blocked producers wait on this ack to
+			// free arena space, so the drainer must keep receiving it here.
+			ackBatch(batch)
+		case <-ctxArm:
+			// Cancelled. Keep today's accounting: stop selecting on ctx only
+			// (a closed ctx.Done would busy-loop), keep draining published
+			// results, and return once the producers return.
+			ctxArm = nil
+			continue
+		}
 	}
 	return sessionResults
+}
+
+// isClosed reports whether ch has been closed without consuming a value from a
+// still-open channel. It is the non-blocking observation the drain loop uses
+// for the producers-done broadcast.
+func isClosed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
 }
 
 type streamedIndexWork struct {
@@ -1332,11 +1950,12 @@ func (p *Pipeline) indexLoop(
 	logPrefix string,
 	downstreamCh chan<- indexedMeta,
 	writeLane *storeWriteLane,
-) (indexed []indexedMeta, logEntries []IndexLogEntry) {
+) (indexed []indexedMeta, logEntries []IndexLogEntry, refused []RecordKindRefusal) {
 	workers := parallelWorkers(p.config)
 	if workers < 1 {
 		workers = 1
 	}
+	gate := newStagedBytesGate(p.writeConfig().StagedMemoryBytes)
 	parsedCh := make(chan indexParseResult, workers)
 	var activeParses atomic.Int64
 	var maxActiveParses atomic.Int64
@@ -1346,7 +1965,8 @@ func (p *Pipeline) indexLoop(
 		go func() {
 			defer parserWG.Done()
 			for work := range indexCh {
-				result := p.parseIndexMeta(ctx, work.meta, &activeParses, &maxActiveParses, logPrefix)
+				result := p.parseIndexMeta(ctx, work.meta, &activeParses, &maxActiveParses, logPrefix, writeLane)
+				result = p.admitNativeResult(ctx, result, gate)
 				if batch, complete := work.batch.completeWorkItem(); complete {
 					indexDoneCh <- batch
 				}
@@ -1362,15 +1982,24 @@ func (p *Pipeline) indexLoop(
 	profileEnabled := p.config.IndexProfiler != nil && p.indexers != nil && p.metricsStore != nil
 	profileSessions := []IndexProfileSession(nil)
 	profileBatch := IndexProfileBatch{Source: logPrefix, QueueCapacity: cap(indexCh)}
-	pending := make([]indexParseResult, 0, indexWriteBatchLimit)
+	// The reusable batch buffer is pre-sized to the configured session cap:
+	// the drain never holds more than one bounded batch.
+	writeCfg := p.writeConfig()
+	pending := make([]indexParseResult, 0, writeCfg.BatchSessions)
 	flushPending := func(results []indexParseResult) {
-		flush := p.flushIndexParseResults(ctx, results, outcome, logPrefix, writeLane)
+		for _, result := range results {
+			if result.refusedKind != nil {
+				refused = append(refused, *result.refusedKind)
+			}
+		}
+		flush := p.flushIndexParseResultsWithProgress(ctx, results, outcome, logPrefix, writeLane, func() {
+			emitAdvance(prog, StageIndex, 1, 0)
+		})
 		for i, indexedResult := range flush.indexed {
 			indexed = append(indexed, indexedResult)
 			if flush.logEntries[i].SessionID != "" {
 				logEntries = append(logEntries, flush.logEntries[i])
 			}
-			emitAdvance(prog, StageIndex, 1, 0)
 			if indexedResult.indexed && downstreamCh != nil {
 				select {
 				case downstreamCh <- indexedResult:
@@ -1394,16 +2023,19 @@ func (p *Pipeline) indexLoop(
 			profileBatch.WriteStats.Add(flush.writeStats)
 		}
 	}
-	drainIndexParseResults(parsedCh, pending, flushPending)
+	drainIndexParseResultsWithGate(parsedCh, pending, writeCfg, flushPending, gate.blocked, p.config.IndexProfiler)
+	p.config.IndexProfiler.RecordStagedPeak(gate.Peak())
 	if profileEnabled && profileBatch.WorkItems > 0 {
 		profileBatch.MaxParseWorkers = int(maxActiveParses.Load())
 		p.config.IndexProfiler.Record(profileBatch, profileSessions)
 	}
-	return indexed, logEntries
+	return indexed, logEntries, refused
 }
 
 type indexParseResult struct {
-	fullContent bool
+	releaseStaged   func()
+	retainedUnknown []RetainedUnknownKindCount
+	fullContent     bool
 	// partial reports that the strict parser refused the transcript and the
 	// tolerant projection was stored instead, as an incomplete capture whose
 	// recorded reason is strictRefusal. Previews show it; nothing certifies it.
@@ -1412,6 +2044,10 @@ type indexParseResult struct {
 	// refusalCode is why the strict parser refused, as the value the selector
 	// reads back to decide that re-trying cannot help.
 	refusalCode ContentCaptureFailureCode
+	// refusedKind names the harness record kind the strict parser refused, so
+	// the run report can aggregate refusals by kind. Nil unless the refusal is
+	// an unrepresented kind; omissions and corruption leave it unset.
+	refusedKind *RecordKindRefusal
 	// omissionsRecorded reports that the stored entries account for every
 	// record ingest left out, because a placeholder entry stands in each
 	// omitted record's position. Such a capture is incomplete but holds the
@@ -1419,24 +2055,56 @@ type indexParseResult struct {
 	// readable, exportable and publishable; a partial capture without that
 	// proof is written as the bounded preview it is.
 	omissionsRecorded bool
-	im                indexedMeta
-	input             *CapturedIndexInput
-	output            indexformat.Result
-	entryCount        int
-	startedAt         int64
-	logEntry          IndexLogEntry
-	parseDuration     time.Duration
-	bytes             int64
+	unknownRecorded   bool
+	// assessment is the one final write-selection authority for V1 captures.
+	// The flags above remain as parser inputs and diagnostics, but the flush
+	// paths derive the store write from this assessment, never from the flags
+	// alone. It is valid only when assessmentReady is true.
+	assessment      CaptureAssessment
+	assessmentReady bool
+	im              indexedMeta
+	input           *CapturedIndexInput
+	output          indexformat.Result
+	// bindPublication marks a result that parsed nothing because the stored
+	// index already matches the captured input: the flush binds that index to
+	// the refreshed metadata capture and writes no entry.
+	bindPublication bool
+	// generationCandidate carries a validated managed-generation candidate with its
+	// captured content when the harness's declared output format is a managed
+	// generation. The write path stages and activates it instead of committing
+	// a bare entry replacement.
+	generationCandidate *GenerationCandidate
+	// images is the parse-time image batch. It is installed only after the
+	// generation is accepted, or after a format-1 entry write commits. A held,
+	// skipped, or rejected attempt drops it.
+	images     *imageBatch
+	entryCount int
+	startedAt  int64
+	logEntry   IndexLogEntry
+	// managedUnchangedSettleDuration is the time the unchanged settlement of a managed
+	// generation spent on the serialized write lane. It is the write half of a
+	// result that settled a generation and parsed nothing.
+	managedUnchangedSettleDuration time.Duration
+	// managedReferenceDuration is the time the install of a context change
+	// as a reference spent on the serialized write lane. It is the write
+	// half of a result that installed a reference and parsed nothing.
+	managedReferenceDuration time.Duration
+	parseDuration            time.Duration
+	bytes                    int64
 }
 
 // permanentRefusalCode names the refusal when this build can never clear it,
 // and ContentCaptureNoFailure when it might.
 //
-// A session whose retained transcript is marked as missing records is refused
+// A session whose stored transcript is marked as missing records is refused
 // for that reason whatever else the parser would have said, so it is checked
 // first: the strict parser stops at the omission before it can reach a record
 // it does not represent.
 func permanentRefusalCode(session DiscoveredSession, err error) ContentCaptureFailureCode {
+	var corruption *captureCorruptionError
+	if errors.As(err, &corruption) {
+		return ContentCaptureNoFailure
+	}
 	if session.ContentOmitted {
 		return ContentCaptureSourceRecordsOmitted
 	}
@@ -1487,24 +2155,33 @@ func permanentRefusalDiagnostic(sid SessionID, code ContentCaptureFailureCode, o
 	return entry
 }
 
-// exceedsIndexWriteBudget reports whether the pending write batch must be
-// flushed BEFORE the next parsed result joins it.
+// ExceedsWriteBudget reports whether the pending write batch must be flushed
+// BEFORE the next parsed result joins it. It is the one splitter: the single
+// home of the count and byte terms, exported so every grouping site can ask
+// it — including the store-side staging and activation lanes and the
+// migration's body sub-transactions (design section 0.5), which must not
+// re-implement these terms.
 //
-// Two sites group parsed results into SQLite writes: the streaming drain that
-// every session takes on an ordinary harvest and on a reindex, and indexBatch,
-// which groups the stale-session waves. Both bound the same thing for the same
-// reason, so they ask the same question here rather than each spelling it out:
-// a batch stops at indexWriteBatchLimit sessions, and a non-empty batch stops
-// before its full strings would exceed defaults.FullContentWriteBatchBytes.
+// Two sites in this package group parsed results into SQLite writes: the
+// streaming drain that every session takes on an ordinary harvest and on a
+// reindex, and indexBatch, which groups the stale-session waves. Both bound
+// the same thing for the same reason, so they ask the same question here
+// rather than each spelling it out: a batch stops at the configured session
+// cap, and a non-empty batch stops before its full strings would exceed the
+// configured byte cap.
 //
 // A single result larger than the whole budget is still written, alone: the
 // batch it would join is flushed first, and the empty-batch term then admits
 // it. Refusing it instead would lose the session.
-func exceedsIndexWriteBudget(pendingCount int, pendingBytes, nextBytes int64) bool {
-	if pendingCount >= indexWriteBatchLimit {
+func ExceedsWriteBudget(cfg WriteConfig, pendingCount int, pendingBytes, nextBytes int64, sessionCaps ...int) bool {
+	cap := cfg.BatchSessions
+	if len(sessionCaps) > 0 {
+		cap = sessionCaps[0]
+	}
+	if pendingCount >= cap {
 		return true
 	}
-	return pendingCount > 0 && pendingBytes+nextBytes > defaults.FullContentWriteBatchBytes
+	return pendingCount > 0 && pendingBytes+nextBytes > cfg.BatchBytes
 }
 
 // drainIndexParseResults groups everything the parsers produce into write
@@ -1512,90 +2189,60 @@ func exceedsIndexWriteBudget(pendingCount int, pendingBytes, nextBytes int64) bo
 //
 // It takes results one at a time and then absorbs whatever else has already
 // arrived, so a burst of small sessions becomes one write rather than many.
-// The batch it accumulates is bounded by exceedsIndexWriteBudget, which is the
+// The batch it accumulates is bounded by ExceedsWriteBudget, which is the
 // memory bound on the primary harvest path: without it a long run of large
 // transcripts is held in full, in memory, until the parsers stop.
 //
 // pending is the caller's reusable buffer; it is cleared before return.
-func drainIndexParseResults(parsedCh <-chan indexParseResult, pending []indexParseResult, flush func([]indexParseResult)) {
-	for {
-		result, ok := <-parsedCh
-		if !ok {
-			break
-		}
-		pending = append(pending, result)
-		pendingBytes := indexResultWriteBytes(result.output)
-		parsedClosed := false
-		// No bound is restated here: exceedsIndexWriteBudget owns the split and
-		// applies it below, before each result joins the batch, so the batch
-		// never grows past the limit or the budget however long this absorbs.
-		// A second copy of those terms would be one more place to miss.
-	drainParsed:
-		for {
-			select {
-			case next, ok := <-parsedCh:
-				if !ok {
-					parsedClosed = true
-					break drainParsed
-				}
-				nextBytes := indexResultWriteBytes(next.output)
-				if exceedsIndexWriteBudget(len(pending), pendingBytes, nextBytes) {
-					flush(pending)
-					clear(pending)
-					pending = pending[:0]
-					pendingBytes = 0
-				}
-				pending = append(pending, next)
-				pendingBytes += nextBytes
-			default:
-				break drainParsed
-			}
-		}
-		flush(pending)
-		clear(pending)
-		pending = pending[:0]
-		if parsedClosed {
-			break
-		}
-	}
+func drainIndexParseResults(parsedCh <-chan indexParseResult, pending []indexParseResult, cfg WriteConfig, flush func([]indexParseResult)) {
+	drainIndexParseResultsWithGate(parsedCh, pending, cfg, flush, nil)
 }
 
 func indexResultWriteBytes(result indexformat.Result) int64 {
 	if v1, ok := result.(indexformat.V1); ok {
 		return fullEntryWriteBytes(v1.Entries)
 	}
+	if v2, ok := result.(indexformat.V2); ok {
+		return generationCandidateWriteBytes(&GenerationCandidate{Result: v2})
+	}
 	return 0
 }
 
+func indexParseWriteBytes(result indexParseResult) int64 {
+	if result.generationCandidate != nil {
+		return generationCandidateWriteBytes(result.generationCandidate)
+	}
+	return indexResultWriteBytes(result.output)
+}
+
 // indexBatch parses a batch, then serializes SQLite writes through one goroutine.
-func (p *Pipeline) indexBatch(ctx context.Context, metas []indexedMeta, outcome IndexOutcome, logPrefix string) ([]indexedMeta, []IndexLogEntry) {
+func (p *Pipeline) indexBatch(ctx context.Context, metas []indexedMeta, outcome IndexOutcome, logPrefix string, progress ...func(indexedMeta)) ([]indexedMeta, []IndexLogEntry, []RecordKindRefusal) {
 	indexed := make([]indexedMeta, 0, len(metas))
 	logs := make([]IndexLogEntry, 0, len(metas))
+	var refused []RecordKindRefusal
 	if len(metas) == 0 {
-		return indexed, logs
+		return indexed, logs, refused
 	}
 	if p.indexers == nil || p.metricsStore == nil {
 		for _, im := range metas {
 			indexed = append(indexed, indexedMeta{session: im.session, startMs: im.startMs})
 			logs = append(logs, IndexLogEntry{})
 		}
-		return indexed, logs
+		return indexed, logs, refused
 	}
 
 	var activeParses atomic.Int64
 	var maxActiveParses atomic.Int64
-	parseOne := func(im indexedMeta) indexParseResult {
-		return p.parseIndexMeta(ctx, im, &activeParses, &maxActiveParses, logPrefix)
-	}
 
 	workers := max(1, parallelWorkers(p.config))
 	// Retain at most one bounded parser wave, not every full session in a
-	// reindex invocation. The writer further splits each wave by full bytes.
-	waveSize := min(workers, indexWriteBatchLimit)
+	// reindex invocation. The wave is capped by the configured session cap,
+	// and the writer further splits each wave by full bytes.
+	writeCfg := p.writeConfig()
+	gate := newStagedBytesGate(writeCfg.StagedMemoryBytes)
 	profileSessions := make([]IndexProfileSession, 0, len(metas))
 	profileBatch := IndexProfileBatch{Source: logPrefix, Sessions: len(metas), WorkItems: len(metas)}
-	pending := make([]indexParseResult, 0, indexWriteBatchLimit)
-	var pendingBytes int64
+	pending := make([]indexParseResult, 0, writeCfg.BatchSessions)
 	flushPending := func() {
 		if len(pending) == 0 {
 			return
@@ -1603,6 +2250,14 @@ func (p *Pipeline) indexBatch(ctx context.Context, metas []indexedMeta, outcome 
 		flush := p.flushIndexParseResults(ctx, pending, outcome, logPrefix, nil)
 		indexed = append(indexed, flush.indexed...)
 		logs = append(logs, flush.logEntries...)
+		for _, result := range pending {
+			if result.refusedKind != nil {
+				refused = append(refused, *result.refusedKind)
+			}
+			if len(progress) > 0 && progress[0] != nil {
+				progress[0](result.im)
+			}
+		}
 		for _, profileSession := range flush.profileSessions {
 			profileBatch.Entries += profileSession.Entries
 			profileBatch.Bytes += profileSession.Bytes
@@ -1616,32 +2271,39 @@ func (p *Pipeline) indexBatch(ctx context.Context, metas []indexedMeta, outcome 
 		profileBatch.WriteStats.Add(flush.writeStats)
 		clear(pending)
 		pending = pending[:0]
-		pendingBytes = 0
 	}
-	for start := 0; start < len(metas); start += waveSize {
-		end := min(start+waveSize, len(metas))
-		var parsed []indexParseResult
-		if workers > 1 && end-start > 1 {
-			parsed = runParallel(func() error { return nil }, metas[start:end], workers, parseOne)
-		} else {
-			parsed = []indexParseResult{parseOne(metas[start])}
-		}
-		for _, result := range parsed {
-			size := indexResultWriteBytes(result.output)
-			if exceedsIndexWriteBudget(len(pending), pendingBytes, size) {
-				flushPending()
+	parsed := make(chan indexParseResult, workers)
+	work := make(chan indexedMeta)
+	var parsers sync.WaitGroup
+	for range workers {
+		parsers.Add(1)
+		go func() {
+			defer parsers.Done()
+			for im := range work {
+				result := p.parseIndexMeta(ctx, im, &activeParses, &maxActiveParses, logPrefix, nil)
+				parsed <- p.admitNativeResult(ctx, result, gate)
 			}
-			pending = append(pending, result)
-			pendingBytes += size
-		}
+		}()
 	}
-	flushPending()
+	go func() {
+		for _, im := range metas {
+			work <- im
+		}
+		close(work)
+		parsers.Wait()
+		close(parsed)
+	}()
+	drainIndexParseResultsWithGate(parsed, pending, writeCfg, func(batch []indexParseResult) {
+		pending = batch
+		flushPending()
+	}, gate.blocked, p.config.IndexProfiler)
+	p.config.IndexProfiler.RecordStagedPeak(gate.Peak())
 	profileBatch.MaxParseWorkers = int(maxActiveParses.Load())
 	p.config.IndexProfiler.Record(profileBatch, profileSessions)
-	return indexed, logs
+	return indexed, logs, refused
 }
 
-func (p *Pipeline) parseIndexMeta(ctx context.Context, im indexedMeta, activeParses *atomic.Int64, maxActiveParses *atomic.Int64, logPrefix string) (result indexParseResult) {
+func (p *Pipeline) parseIndexMeta(ctx context.Context, im indexedMeta, activeParses *atomic.Int64, maxActiveParses *atomic.Int64, logPrefix string, writeLane *storeWriteLane) (result indexParseResult) {
 	result = indexParseResult{im: im, startedAt: time.Now().UnixMilli(), bytes: p.indexProfileBytes(im)}
 	defer func() {
 		result.im.transcriptData = nil
@@ -1678,21 +2340,165 @@ func (p *Pipeline) parseIndexMeta(ctx context.Context, im indexedMeta, activePar
 	recordIndexProfileMax(maxActiveParses, active)
 	parseStart := time.Now()
 	input, err := p.captureIndexInput(ctx, im, indexer)
+	defer func() {
+		if input != nil {
+			input.openCodeSnapshot = nil
+		}
+	}()
 	var output indexformat.Result
 	parsed := false
-	declared := p.versionTargets()[im.session.Harness].IndexVersion
+	// The effective declared format follows the session's own captured layout:
+	// a session whose native snapshot this build cannot read keeps the stored
+	// baseline format and is served by the ordinary adapter refresh, even when
+	// the harness target is the managed-generation override.
+	declaredSession := im.session
+	if input != nil {
+		declaredSession = input.session
+	}
+	declared := p.sessionVersionTarget(declaredSession).IndexVersion
 	if err == nil {
 		result.input = input
 		// The write binds the index to the current metadata capture when the
 		// input is one the capture vouches for; otherwise the caller's
-		// revision stands, and a retained fallback's is unbound, so a tree
+		// revision stands, and a stored fallback's is unbound, so a tree
 		// re-read without byte proof holds publication instead of certifying it.
 		if input.bindsPublication() {
 			result.im.captureRevision = input.expected.PublicationCaptureRevision
 		}
-		if p.capturedInputNeedsWork(input) {
+		// A managed generation on the adapter-behind / adapter-stamp-absent
+		// lane settles without a transcript parse when the store proves the
+		// captured input reproduces the active generation. The proof runs after
+		// the pair install and the managed mirror (the index input's expected
+		// state was captured after both); the settle runs on the same
+		// serialized write lane as every other store write. A failed proof, a
+		// proof error, or a refused settle parses; the store keeps the old
+		// generation active until that parse commits.
+		forceParse := false
+		_, canProve := p.metricsStore.(ManagedGenerationUnchangedProver)
+		if input.managedGenerationRefresh && canProve && input.metadata != nil && input.expected != nil && p.supportsManagedGenerationRefresh(input.session.Harness) {
+			// Once the proof is attempted the session parses, unless the
+			// proof holds or a context mismatch is validated and settled.
+			forceParse = true
+		}
+		// Settlement cannot accept a different indexer revision. Keep the
+		// parse mandatory, but do not ask the store to prove a snapshot it
+		// cannot settle. Adapter-only refreshes still take the proof path.
+		if forceParse && input.expected.IndexerVersion == p.sessionVersionTarget(input.session).IndexerVersion {
+			requiresValidation := !p.adapterSupportsStoredExtraction(input.session.Harness)
+			proofStart := time.Now()
+			proof, proofErr := p.proveManagedGenerationUnchanged(ctx, input)
+			originallyProven := proofErr == nil && proof.Proven
+			if requiresValidation && originallyProven {
+				// Cheap stored-digest proof never settles a native-only source
+				// whose projection is lossy; downgrade before telemetry/logging so
+				// StageRefreshProof records Done=0 and output_preserving_proof_failed
+				// always carries a non-empty mismatch if validation later falls through.
+				proof.Proven = false
+				if proof.Mismatch == UnchangedMismatchNone {
+					proof.Mismatch = UnchangedNotProvenMetadata
+				}
+			}
+			proven := 0
+			if proofErr == nil && proof.Proven {
+				proven = 1
+			}
+			p.config.IndexProfiler.RecordStage(StageRefreshProof, time.Since(proofStart), proven, 1)
+			slog.Info(logPrefix+": refresh proof", "session_id", im.session.SessionID, "proven", proof.Proven, "mismatch", proof.Mismatch, "error", proofErr)
+			var validated *ValidatedContext
+			needsValidation := proofErr == nil && ((!proof.Proven && proof.Mismatch.IsContext()) || (requiresValidation && originallyProven))
+			if needsValidation {
+				var validation ManagedGenerationValidationResult
+				var compared *GenerationMetadataCandidate
+				validation, validated, compared = p.validateRefresh(ctx, input, indexer)
+				switch validation.Outcome {
+				case ValidationProven:
+					proof.Proven = true
+					proof.Mismatch = UnchangedMismatchNone
+				case ValidationNotProven:
+					proof.Mismatch = validation.Mismatch
+				}
+				// Every term but the context held and the context differs:
+				// install the new context as a generation that references the
+				// stored parse. Any refusal or error parses below.
+				if validation.Outcome == ValidationNotProven && validation.Mismatch.IsContext() {
+					if installed, duration := p.referenceManagedGeneration(ctx, input, writeLane, compared); installed {
+						reason := indexManagedReferenceReason
+						result.managedReferenceDuration = duration
+						result.logEntry = p.makeIndexLogEntry(im, IndexOutcomeSkipped, 0, result.startedAt, &reason, nil)
+						result.bytes = 0
+						input.transcript, input.tree = nil, nil
+						activeParses.Add(-1)
+						return result
+					}
+				}
+			}
+			if proofErr == nil && !proof.Proven && p.adapterDeclaresOutputPreserving(input.session.Harness) {
+				p.reportDiagnostic(DiagnosticEntry{
+					ErrorType:   "output_preserving_proof_failed",
+					Location:    string(input.session.SessionID),
+					Message:     fmt.Sprintf("the %s producer declared output-preserving but its unchanged proof was not proven (%s); the transcript will be parsed", input.session.Harness, proof.Mismatch),
+					Remediation: "Review the producer declaration and proof mismatch before relying on an unchanged-output optimization.",
+				})
+			}
+			if proofErr == nil && proof.Proven {
+				_, duration, settleErr := p.settleManagedGenerationUnchanged(ctx, input, writeLane, validated)
+				if settleErr == nil {
+					// Preserve the historical index-log reason for report continuity.
+					reason := indexManagedRefreshReason + " (unchanged)"
+					result.managedUnchangedSettleDuration = duration
+					result.logEntry = p.makeIndexLogEntry(im, IndexOutcomeSkipped, 0, result.startedAt, &reason, nil)
+					result.bytes = 0
+					input.transcript, input.tree = nil, nil
+					activeParses.Add(-1)
+					return result
+				}
+				slog.Warn(logPrefix+": unchanged generation settlement refused", "session_id", im.session.SessionID, "error", settleErr)
+			}
+		}
+		if !forceParse && p.capturedInputBindsWithoutReparse(input) {
+			// The rule "bind without a re-parse" holds: the flush binds the
+			// stored index to the refreshed metadata capture in one
+			// constant-size write.
+			result.bindPublication = true
+			reason := indexBindWithoutReparseReason
+			result.logEntry = p.makeIndexLogEntry(im, IndexOutcomeSkipped, 0, result.startedAt, &reason, nil)
+		} else if forceParse || p.capturedInputNeedsWork(input) {
 			parsed = true
-			output, err = parseCapturedIndexInput(ctx, indexer, input, declared)
+			// A harness whose declared output format is a managed generation is
+			// produced through its GenerationBuilder, which carries the captured
+			// bytes and prior evidence the activation stages. Only the strict
+			// format-1 path keeps the stored parser dispatch.
+			//
+			// An indexer that declares a managed format without implementing the
+			// builder keeps the versioned exit below: that combination is a REAL
+			// driver, not a refusal. A registered harness that declares format 2
+			// without a builder adopts the format through its own versioned result
+			// exit; the format-mismatch guard further down remains the backstop.
+			// Wrappers that embed a builder-bearing indexer promote the builder
+			// surface silently and change this dispatch, so a wrapper owns its
+			// optional surfaces explicitly.
+			usedGenerationCandidate := false
+			// Images are staged on the parse, not written. Activation installs
+			// the batch only when the generation is accepted.
+			stagedImages := &imageBatch{}
+			result.images = stagedImages
+			ctx = withImageStaging(ctx, stagedImages)
+			if declared != strictIndexFormat {
+				candidate, builder, candidateErr := p.buildGenerationCandidate(ctx, input, indexer)
+				if builder {
+					usedGenerationCandidate = true
+					if candidateErr != nil {
+						err = candidateErr
+					} else {
+						candidateCopy := candidate
+						result.generationCandidate = &candidateCopy
+						output = candidate.Result
+					}
+				}
+			}
+			if !usedGenerationCandidate {
+				output, err = parseCapturedIndexInput(ctx, indexer, input, declared)
+			}
 			// A refusal NOTHING ABOUT THIS BUILD CAN LIFT is not an empty store:
 			// the represented entries are stored as an incomplete capture, the
 			// refusal is recorded with the capture and reported once, and
@@ -1700,7 +2506,7 @@ func (p *Pipeline) parseIndexMeta(ctx context.Context, im indexedMeta, activePar
 			// visible error.
 			//
 			// Two causes qualify. The strict parser met a well-formed record this
-			// build does not represent; or the retained transcript is KNOWN to be
+			// build does not represent; or the stored transcript is KNOWN to be
 			// missing records, because ingest removed a source record over the
 			// per-record limit before writing the artifact. Re-reading either one
 			// gives the same answer, and re-harvesting the same source omits the
@@ -1713,10 +2519,18 @@ func (p *Pipeline) parseIndexMeta(ctx context.Context, im indexedMeta, activePar
 			// publication carry it with its partial flag. Every other refusal
 			// stores a bounded preview, and export and publication stay refused
 			// until a complete capture exists.
-			if _, strict := indexer.(AuthoritativeTranscriptIndexer); err != nil && strict && declared == strictIndexFormat && ctx.Err() == nil {
+			_, strict := indexer.(AuthoritativeTranscriptIndexer)
+			canRetryTolerantly := err != nil && strict && declared == strictIndexFormat
+			if canRetryTolerantly && ctx.Err() == nil {
 				if code := permanentRefusalCode(im.session, err); code != ContentCaptureNoFailure {
 					if tolerant, tolerantErr := input.ParseTolerant(ctx, indexer); tolerantErr == nil {
 						result.partial, result.strictRefusal, result.refusalCode = true, err.Error(), code
+						if code == ContentCaptureStrictRefused {
+							var unrepresented *UnrepresentedRecordError
+							if errors.As(err, &unrepresented) {
+								result.refusedKind = &RecordKindRefusal{Harness: unrepresented.Harness, Kind: unrepresented.Kind}
+							}
+						}
 						// A session whose only gap is an omitted source record
 						// carries a placeholder entry in that record's place,
 						// so the tolerant projection still describes the whole
@@ -1725,7 +2539,7 @@ func (p *Pipeline) parseIndexMeta(ctx context.Context, im indexedMeta, activePar
 						// build cannot render, an orphan graph part) leaves
 						// content simply missing and stays a preview.
 						result.omissionsRecorded = code == ContentCaptureSourceRecordsOmitted && outputRecordsItsOmissions(tolerant)
-						p.reportDiagnostic(permanentRefusalDiagnostic(im.session.SessionID, code, result.omissionsRecorded, err))
+						p.reportSessionDiagnostic(im.session.SessionID, permanentRefusalDiagnostic(im.session.SessionID, code, result.omissionsRecorded, err))
 						output, err = tolerant, nil
 					}
 				}
@@ -1736,29 +2550,104 @@ func (p *Pipeline) parseIndexMeta(ctx context.Context, im indexedMeta, activePar
 		}
 		input.transcript, input.tree = nil, nil
 	}
+	// Full local evidence needs valid payloads and capture-assigned coordinates.
+	// Public byte/depth budgets are checked later, at export/publication only.
+	if err == nil && parsed {
+		if v1, ok := output.(indexformat.V1); ok {
+			if outputRecordsItsOmissions(output) {
+				result.partial, result.omissionsRecorded = true, true
+				result.refusalCode = ContentCaptureSourceRecordsOmitted
+				result.strictRefusal = "oversized source records were omitted with positional placeholders"
+			}
+			var unknown []RetainedUnknown
+			unknown, err = retainedUnknownEntries(v1.Entries)
+			if err == nil && len(unknown) > 0 {
+				result.retainedUnknown = retainedUnknownCounts(unknown)
+				result.partial = true
+				if result.refusalCode == ContentCaptureSourceRecordsOmitted && result.omissionsRecorded {
+					// Mixed accounted case: the omission placeholders and the
+					// retained unknown evidence are both present. Preserve
+					// both facts internally with all counts; the stored code
+					// stays the existing omission code. Never overwrite one
+					// reason to erase the other.
+					if projected, projectErr := CollectRetainedUnknown(v1.Entries, im.session.Harness); projectErr == nil && len(projected) == len(unknown) {
+						result.unknownRecorded = true
+						result.strictRefusal = "oversized source records were omitted with positional placeholders; uninterpreted source data was retained with complete payload and source coordinates; interpretation is partial and outbound transfer limits apply"
+					} else {
+						result.strictRefusal += "; surviving unknown source data was retained privately, but its coordinates do not validate"
+					}
+				} else if result.refusalCode == ContentCaptureSourceRecordsOmitted && !result.omissionsRecorded {
+					result.strictRefusal += "; surviving unknown source data was retained privately, but the earlier source omission remains unaccounted"
+				} else {
+					result.refusalCode = ContentCaptureUnknownDataRetained
+					result.strictRefusal = "uninterpreted source data was retained locally; export and publication require an outbound evidence projection"
+					if projected, projectErr := CollectRetainedUnknown(v1.Entries, im.session.Harness); projectErr == nil && len(projected) == len(unknown) {
+						result.unknownRecorded = true
+						result.strictRefusal = "uninterpreted source data was retained with complete payload and source coordinates; interpretation is partial and outbound transfer limits apply"
+					}
+				}
+			}
+		}
+	}
 	// Only the strict format-1 capture path certifies complete content. A
 	// declared non-strict format is stored as declared, never as a full capture.
 	_, authoritative := indexer.(AuthoritativeTranscriptIndexer)
-	result.fullContent = authoritative && err == nil && parsed && declared == strictIndexFormat && !result.partial
+	strictCompleteParse := err == nil && parsed && declared == strictIndexFormat
+	result.fullContent = authoritative && strictCompleteParse && !result.partial
+	// One final write decision owns V1 admission. The flags above remain as
+	// parser inputs and diagnostics, but the flush paths derive the store
+	// write from this assessment. An assessment error refuses the candidate
+	// before any counting or persistence: no parse failure becomes successful
+	// retained accounting.
+	if err == nil && parsed {
+		// The assessment certifies only parses by a certifying parser. A
+		// successful parse by a non-authoritative indexer is stored through
+		// the flag-derived capture below (uncertified preview, no refusal
+		// code): assessing it would stamp a strict refusal no strict parser
+		// ever raised, and the settled-refusal selector would then treat the
+		// session as permanently resolved and skip the worker re-read that
+		// heals parent-cache moves and changed-pair mirrors on later
+		// harvests. Genuine refusals still flow through the assessment via
+		// their Unaccounted flag and validated evidence.
+		if _, isV1 := output.(indexformat.V1); isV1 && result.generationCandidate == nil && authoritative {
+			strictAuthoritative := authoritative && declared == strictIndexFormat
+			if assessment, assessErr := AssessCapture(V1CaptureFacts(
+				im.session.Harness, output, strictAuthoritative, im.session.ContentOmitted,
+			)); assessErr != nil {
+				err = assessErr
+			} else {
+				result.assessment = assessment
+				result.assessmentReady = true
+				// Candidate counts come only from validated selected evidence.
+				// They stay candidates until the store outcome confirms commit.
+				result.retainedUnknown = assessment.CandidateCounts()
+			}
+		}
+	}
 	result.parseDuration = time.Since(parseStart)
 	activeParses.Add(-1)
 	if err == nil && parsed {
 		var version int
 		version, err = indexformat.VersionOf(output)
-		if err == nil && version != p.versionTargets()[im.session.Harness].IndexVersion {
-			err = fmt.Errorf("indexer result format %d does not match declared format %d for harness %s; no entries were replaced; correct the indexer declaration or concrete output", version, p.versionTargets()[im.session.Harness].IndexVersion, im.session.Harness)
+		if err == nil && version != declared {
+			err = fmt.Errorf("indexer result format %d does not match declared format %d for harness %s; no entries were replaced; correct the indexer declaration or concrete output", version, declared, im.session.Harness)
 		}
 	}
 	if err != nil {
 		var empty *unverifiedEmptyIndexError
 		if errors.As(err, &empty) {
-			p.reportDiagnostic(DiagnosticEntry{ErrorType: "index_empty_unverified", Location: string(im.session.SessionID), Message: empty.Error(), Remediation: "Restore readable source records, or use an indexer that verifies completed-empty input, and retry harvest."})
+			p.reportSessionDiagnostic(im.session.SessionID, DiagnosticEntry{ErrorType: "index_empty_unverified", Location: string(im.session.SessionID), Message: empty.Error(), Remediation: "Restore readable source records, or use an indexer that verifies completed-empty input, and retry harvest."})
 			reason := empty.Error()
 			result.logEntry = p.makeIndexLogEntry(im, IndexOutcomeSkipped, 0, result.startedAt, &reason, nil)
 			return result
 		}
 		slog.Warn(logPrefix+": index transcript", "session_id", im.session.SessionID, "error", err)
-		p.reportIndexRefusal(im.session.SessionID, err)
+		// A refusal about the source bytes is reported once. The audit row still
+		// records every attempt, and the parse still runs every harvest, so a
+		// repaired source is seen; only the user-facing repeat settles.
+		if cause, ok := sourceUnavailableCause(err); !ok || p.settleUnavailableSource(ctx, im.session.SessionID, SourceLaneIndex, cause, writeLane, StageIndex) {
+			p.reportIndexRefusal(im.session.SessionID, err)
+		}
 		errMsg := err.Error()
 		result.logEntry = p.makeIndexLogEntry(im, IndexOutcomeError, 0, result.startedAt, nil, &errMsg)
 		return result
@@ -1768,6 +2657,59 @@ func (p *Pipeline) parseIndexMeta(ctx context.Context, im indexedMeta, activePar
 		result.entryCount = len(v1.Entries)
 	}
 	return result
+}
+
+// indexBindWithoutReparseReason is the index-log reason of a session settled
+// by the rule "bind without a re-parse" (capturedInputBindsWithoutReparse).
+const indexBindWithoutReparseReason = "stored index already matches captured input and current producer; bound to the refreshed metadata capture"
+
+// indexManagedRefreshReason is the index-log reason of a managed generation
+// settled by the unchanged proof. The disposition the store reported is
+// appended. Its wording is kept deliberately, from when a metadata copy could
+// also settle a session, so run reports stay comparable across builds.
+const indexManagedRefreshReason = "stored index already matches captured input; refreshed the managed generation metadata without a parse"
+
+// bindPublicationIndex performs the bind-only index write the rule "bind
+// without a re-parse" (capturedInputBindsWithoutReparse) selected. It
+// re-checks that the saved pair is still the one the input was captured from,
+// then binds through the writer lane. A refused bind is reported as an index
+// error and changes nothing: the session stays unbound and the next harvest
+// selects it again.
+func (p *Pipeline) bindPublicationIndex(ctx context.Context, result indexParseResult, logPrefix string, writeLane *storeWriteLane) (IndexLogEntry, time.Duration) {
+	start := time.Now()
+	sid := result.im.session.SessionID
+	err := ctx.Err()
+	binder, ok := p.metricsStore.(PublicationIndexBinder)
+	if err == nil && (!ok || result.input == nil) {
+		err = fmt.Errorf("%s: bind the index of session %s to its refreshed metadata capture: the store cannot bind without a parse or the captured input is gone; where: ingest.Pipeline.bindPublicationIndex, at the index write; impact: no row changed and the session stays unbound; fix: rerun harvest so the ordinary index path settles it", logPrefix, sid)
+	}
+	if err == nil {
+		// Only an input the capture vouches for is bound to it; any other is
+		// settled without a binding, as the ordinary write would leave it.
+		revision := int64(0)
+		if result.input.bindsPublication() {
+			revision = result.input.expected.PublicationCaptureRevision
+		}
+		err = p.withCurrentIndexInput(ctx, result.input, func() error {
+			var bindErr error
+			p.runStoreWrite(writeLane, StageIndex, func() {
+				bindErr = binder.BindPublicationIndex(ctx, PublicationIndexBind{
+					SessionID:        sid,
+					ExpectedState:    result.input.expected,
+					IndexedInputHash: result.input.inputHash,
+					CaptureRevision:  revision,
+					IndexedAtMs:      time.Now().UnixMilli(),
+				})
+			})
+			return bindErr
+		})
+	}
+	if err == nil {
+		return result.logEntry, time.Since(start)
+	}
+	slog.Warn(logPrefix+": bind index to metadata capture", "session_id", sid, "error", err)
+	errMsg := err.Error()
+	return p.makeIndexLogEntry(result.im, IndexOutcomeError, 0, result.startedAt, nil, &errMsg), time.Since(start)
 }
 
 type indexWriteFlush struct {
@@ -1782,43 +2724,109 @@ type indexWriteFlush struct {
 }
 
 func (p *Pipeline) flushIndexParseResults(ctx context.Context, results []indexParseResult, outcome IndexOutcome, logPrefix string, writeLane *storeWriteLane) indexWriteFlush {
-	batchStore, ok := p.metricsStore.(SessionEntryBatchStore)
-	if !ok || len(results) == 0 {
-		return p.flushIndexParseResultsOneByOne(ctx, results, outcome, logPrefix, writeLane)
-	}
-	return p.flushIndexParseResultsBatch(ctx, results, batchStore, outcome, logPrefix, writeLane)
+	return p.flushIndexParseResultsWithProgress(ctx, results, outcome, logPrefix, writeLane, nil)
 }
 
-func (p *Pipeline) flushIndexParseResultsOneByOne(ctx context.Context, results []indexParseResult, outcome IndexOutcome, logPrefix string, writeLane *storeWriteLane) indexWriteFlush {
+// flushIndexParseResultsWithProgress is flushIndexParseResults with an
+// optional per-result callback. emit runs exactly once for every result
+// position. Generation candidates emit as soon as their own commit completes, not
+// when the whole batch does, so progress keeps moving while a slow candidate
+// is still preparing. Other result kinds carry no such promise: they may emit
+// only after the managed-generation candidates in the same batch drain.
+func (p *Pipeline) flushIndexParseResultsWithProgress(ctx context.Context, results []indexParseResult, outcome IndexOutcome, logPrefix string, writeLane *storeWriteLane, emit func()) indexWriteFlush {
+	batchStore, ok := p.metricsStore.(SessionEntryBatchStore)
+	var flush indexWriteFlush
+	if !ok || len(results) == 0 {
+		flush = p.flushIndexParseResultsOneByOne(ctx, results, outcome, logPrefix, writeLane, emit)
+	} else {
+		flush = p.flushIndexParseResultsBatch(ctx, results, batchStore, outcome, logPrefix, writeLane, emit)
+	}
+	flush.attachTimings()
+	return flush
+}
+
+// attachTimings copies each attempt's measured parse time, write time and
+// parsed bytes onto its index_log entry. An attempt that neither parsed nor
+// wrote keeps nil: not measured.
+func (flush *indexWriteFlush) attachTimings() {
+	for i := range flush.logEntries {
+		if i >= len(flush.profileSessions) || flush.logEntries[i].SessionID == "" {
+			continue
+		}
+		profile := flush.profileSessions[i]
+		if profile.ParseDuration <= 0 && profile.WriteDuration <= 0 {
+			continue
+		}
+		flush.logEntries[i].ParseDuration = &profile.ParseDuration
+		flush.logEntries[i].WriteDuration = &profile.WriteDuration
+		flush.logEntries[i].Bytes = &profile.Bytes
+	}
+}
+
+func (p *Pipeline) flushIndexParseResultsOneByOne(ctx context.Context, results []indexParseResult, outcome IndexOutcome, logPrefix string, writeLane *storeWriteLane, emit func()) indexWriteFlush {
 	flush := indexWriteFlush{
 		indexed:         make([]indexedMeta, 0, len(results)),
 		logEntries:      make([]IndexLogEntry, 0, len(results)),
 		profileSessions: make([]IndexProfileSession, 0, len(results)),
 	}
 	for _, result := range results {
+		if result.bindPublication {
+			result.logEntry, _ = p.bindPublicationIndex(ctx, result, logPrefix, writeLane)
+		}
 		indexedMeta, logEntry, profileSession := p.writeIndexParseResult(ctx, result, outcome, logPrefix, writeLane)
+		if result.releaseStaged != nil {
+			result.releaseStaged()
+		}
 		flush.indexed = append(flush.indexed, indexedMeta)
 		flush.logEntries = append(flush.logEntries, logEntry)
 		flush.profileSessions = append(flush.profileSessions, profileSession)
 		flush.writeDuration += profileSession.WriteDuration
+		if emit != nil {
+			emit()
+		}
 	}
 	return flush
 }
 
-func (p *Pipeline) flushIndexParseResultsBatch(ctx context.Context, results []indexParseResult, batchStore SessionEntryBatchStore, outcome IndexOutcome, logPrefix string, writeLane *storeWriteLane) indexWriteFlush {
+func (p *Pipeline) flushIndexParseResultsBatch(ctx context.Context, results []indexParseResult, batchStore SessionEntryBatchStore, outcome IndexOutcome, logPrefix string, writeLane *storeWriteLane, emit func()) indexWriteFlush {
 	flush := indexWriteFlush{
 		indexed:         make([]indexedMeta, len(results)),
 		logEntries:      make([]IndexLogEntry, len(results)),
 		profileSessions: make([]IndexProfileSession, len(results)),
 	}
+	// record is the single place a result's final outcome is stored, and it
+	// emits the result's one progress advance, so no branch can store an
+	// outcome without reporting it.
+	record := func(position int, indexed indexedMeta, logEntry IndexLogEntry, profileSession IndexProfileSession) {
+		if results[position].releaseStaged != nil {
+			results[position].releaseStaged()
+		}
+		flush.indexed[position] = indexed
+		flush.logEntries[position] = logEntry
+		flush.profileSessions[position] = profileSession
+		if emit != nil {
+			emit()
+		}
+	}
 	writes := make([]SessionEntryWrite, 0, len(results))
 	writePositions := make([]int, 0, len(results))
+	nativePositions := make([]int, 0)
 	nowMs := time.Now().UnixMilli()
 	for i, result := range results {
+		if result.bindPublication {
+			logEntry, bindDuration := p.bindPublicationIndex(ctx, result, logPrefix, writeLane)
+			flush.writeDuration += bindDuration
+			record(i, indexedMeta{session: result.im.session, startMs: result.im.startMs}, logEntry, p.makeIndexProfileSession(result, logEntry, bindDuration))
+			continue
+		}
 		if result.output == nil || p.metricsStore == nil {
-			flush.indexed[i] = indexedMeta{session: result.im.session, startMs: result.im.startMs}
-			flush.logEntries[i] = result.logEntry
-			flush.profileSessions[i] = p.makeIndexProfileSession(result, result.logEntry, 0)
+			record(i, indexedMeta{session: result.im.session, startMs: result.im.startMs}, result.logEntry, p.makeIndexProfileSession(result, result.logEntry, result.managedUnchangedSettleDuration+result.managedReferenceDuration))
+			continue
+		}
+		if result.generationCandidate != nil {
+			// Managed generations stage and activate their own files and rows;
+			// they never travel through the entry-replacement batch.
+			nativePositions = append(nativePositions, i)
 			continue
 		}
 		if result.input == nil {
@@ -1829,9 +2837,7 @@ func (p *Pipeline) flushIndexParseResultsBatch(ctx context.Context, results []in
 			p.reportIndexRefusal(result.im.session.SessionID, err)
 			errMsg := err.Error()
 			logEntry := p.makeIndexLogEntry(result.im, IndexOutcomeError, 0, result.startedAt, nil, &errMsg)
-			flush.indexed[i] = indexedMeta{session: result.im.session, startMs: result.im.startMs}
-			flush.logEntries[i] = logEntry
-			flush.profileSessions[i] = p.makeIndexProfileSession(result, logEntry, 0)
+			record(i, indexedMeta{session: result.im.session, startMs: result.im.startMs}, logEntry, p.makeIndexProfileSession(result, logEntry, 0))
 			continue
 		}
 		capture := SessionContentCaptureWrite{}
@@ -1839,12 +2845,26 @@ func (p *Pipeline) flushIndexParseResultsBatch(ctx context.Context, results []in
 		// certified-complete case AND the one incompleteness that still holds
 		// every entry, because a bounded preview may never be read whole,
 		// exported or published, and an omitted-records session must be.
+		// The assessment is the one final write decision for V1 captures;
+		// the flags above remain as parser inputs and diagnostics.
 		requireFullContent := result.fullContent
-		if result.fullContent {
+		if result.assessmentReady {
+			assessed, assessErr := result.assessment.ContentCapture(contentAuthorityFor(result), result.im.session.TranscriptOrigin, nowMs)
+			if assessErr != nil {
+				err := fmt.Errorf("%s: session %s assessment refused the store write; the stored index was preserved: %w", logPrefix, result.im.session.SessionID, assessErr)
+				p.reportIndexRefusal(result.im.session.SessionID, err)
+				errMsg := err.Error()
+				logEntry := p.makeIndexLogEntry(result.im, IndexOutcomeError, 0, result.startedAt, nil, &errMsg)
+				record(i, indexedMeta{session: result.im.session, startMs: result.im.startMs}, logEntry, p.makeIndexProfileSession(result, logEntry, 0))
+				continue
+			}
+			capture = assessed
+			requireFullContent = assessed.CaptureFormat == ContentCaptureFormatFull
+		} else if result.fullContent {
 			capture = SessionContentCaptureWrite{Status: ContentCaptureComplete, SourceAuthority: contentAuthorityFor(result), TranscriptOrigin: result.im.session.TranscriptOrigin, CaptureFormat: ContentCaptureFormatFull, CapturedAtMs: nowMs}
 		} else if result.partial {
 			format := ContentCaptureFormatPreviewOnly
-			if result.omissionsRecorded {
+			if result.omissionsRecorded || result.unknownRecorded {
 				format = ContentCaptureFormatFull
 				requireFullContent = true
 			}
@@ -1861,14 +2881,24 @@ func (p *Pipeline) flushIndexParseResultsBatch(ctx context.Context, results []in
 			identity := result.input.artifactHash
 			artifactIdentity = &identity
 		}
+		target := p.sessionVersionTarget(result.input.session)
+		// Operator-initiated rebuilds (harvest index --force, Reindex) carry
+		// explicit intent through the last-good guard on the same principle as
+		// a format conversion: accidental preview-over-full stays refused
+		// while deliberate downgrade-then-restore proceeds.
+		writeMode := SessionEntryWriteReplaceAll
+		if p.config.Force || p.config.Reindex || outcome == IndexOutcomeReindexed {
+			writeMode = SessionEntryWriteExplicitRebuild
+		}
 		writes = append(writes, SessionEntryWrite{
 			CaptureRevision:    result.im.captureRevision,
+			Mode:               writeMode,
 			RequireFullContent: requireFullContent,
 			ContentCapture:     capture,
 			SessionID:          result.im.session.SessionID,
 			Result:             result.output,
-			IndexVersion:       p.versionTargets()[result.im.session.Harness].IndexVersion,
-			IndexerVersion:     p.versionTargets()[result.im.session.Harness].IndexerVersion,
+			IndexVersion:       target.IndexVersion,
+			IndexerVersion:     target.IndexerVersion,
 			IndexedAtMs:        nowMs,
 			ExpectedState:      result.input.expected,
 			IndexedInputHash:   &result.input.inputHash,
@@ -1903,7 +2933,7 @@ func (p *Pipeline) flushIndexParseResultsBatch(ctx context.Context, results []in
 			// Hold one session's file ownership before entering the writer lane.
 			// Parent/child ownership is never nested; each item commits atomically.
 			err := p.withCurrentIndexInput(ctx, results[writePositions[i]].input, func() error {
-				p.runStoreWrite(writeLane, func() {
+				p.runStoreWrite(writeLane, StageIndex, func() {
 					flush.writeTxs++
 					flush.writeSavepoints++
 					written := batchStore.IndexSessionEntryBatch(ctx, []SessionEntryWrite{writes[i]})
@@ -1924,6 +2954,14 @@ func (p *Pipeline) flushIndexParseResultsBatch(ctx context.Context, results []in
 		}
 		flush.writeDuration = writeDuration
 	}
+	// Generation candidates stage their content files before the serialized write
+	// lane, and each candidate commits through the lane as soon as its own
+	// staging completes: a slow candidate no longer delays the commits of the
+	// others, and every commit reports its own progress immediately.
+	p.stageAndCommitGenerations(ctx, results, nativePositions, outcome, logPrefix, writeLane, func(position int, indexed indexedMeta, logEntry IndexLogEntry, profileSession IndexProfileSession) {
+		flush.writeDuration += profileSession.WriteDuration
+		record(position, indexed, logEntry, profileSession)
+	})
 	for i, writeResult := range writeResults {
 		perSessionWriteDuration := writeDurations[i]
 		flush.writeStats.Add(writeResult.Stats)
@@ -1941,23 +2979,37 @@ func (p *Pipeline) flushIndexParseResultsBatch(ctx context.Context, results []in
 			slog.Warn(logPrefix+": store session entries", "session_id", result.im.session.SessionID, "error", writeErr)
 			errMsg := writeErr.Error()
 			logEntry := p.makeIndexLogEntry(result.im, IndexOutcomeError, result.entryCount, result.startedAt, nil, &errMsg)
-			flush.indexed[position] = indexedMeta{session: result.im.session, startMs: result.im.startMs}
-			flush.logEntries[position] = logEntry
-			flush.profileSessions[position] = p.makeIndexProfileSession(result, logEntry, perSessionWriteDuration)
+			record(position, indexedMeta{session: result.im.session, startMs: result.im.startMs}, logEntry, p.makeIndexProfileSession(result, logEntry, perSessionWriteDuration))
 			continue
 		}
 		result.entryCount = writeResult.EntriesCount
+		if err := p.commitStagedImages(ctx, result); err != nil {
+			p.reportIndexRefusal(result.im.session.SessionID, err)
+			slog.Warn(logPrefix+": store session images", "session_id", result.im.session.SessionID, "error", err)
+			errMsg := err.Error()
+			logEntry := p.makeIndexLogEntry(result.im, IndexOutcomeError, result.entryCount, result.startedAt, nil, &errMsg)
+			record(position, indexedMeta{session: result.im.session, startMs: result.im.startMs}, logEntry, p.makeIndexProfileSession(result, logEntry, perSessionWriteDuration))
+			continue
+		}
 		logEntry := p.makeIndexLogEntry(result.im, outcome, result.entryCount, result.startedAt, nil, nil)
-		flush.indexed[position] = indexedMeta{session: result.im.session, startMs: result.im.startMs, indexed: true}
-		flush.logEntries[position] = logEntry
-		flush.profileSessions[position] = p.makeIndexProfileSession(result, logEntry, perSessionWriteDuration)
+		indexed := indexedMeta{session: result.im.session, startMs: result.im.startMs, indexed: true, retainedUnknown: result.retainedUnknown}
+		if len(result.retainedUnknown) > 0 {
+			remediation := "Keep the source capture; re-index with a position-aware adapter before exporting or publishing this session."
+			if result.unknownRecorded {
+				remediation = "Export within the public transfer limits, or publish to a receiver supporting retained_unknown_v1 within those limits; complete evidence remains stored locally and interpretation remains partial."
+			}
+			p.reportSessionDiagnostic(result.im.session.SessionID, DiagnosticEntry{ErrorType: "unknown_data_retained", Location: string(result.im.session.SessionID), Message: result.strictRefusal, Remediation: remediation})
+		} else if result.omissionsRecorded {
+			p.reportSessionDiagnostic(result.im.session.SessionID, permanentRefusalDiagnostic(result.im.session.SessionID, result.refusalCode, true, errors.New(result.strictRefusal)))
+		}
+		record(position, indexed, logEntry, p.makeIndexProfileSession(result, logEntry, perSessionWriteDuration))
 	}
 	return flush
 }
 
 // contentAuthorityFor names where a certified full capture's bytes came from:
 // an artifact this run committed is new ingest, a native OpenCode directory
-// tree is the provider source, and anything else was parsed from the retained
+// tree is the provider source, and anything else was parsed from the stored
 // managed snapshot. The label never claims a native read that did not happen.
 func contentAuthorityFor(result indexParseResult) ContentSourceAuthority {
 	switch {
@@ -1986,7 +3038,7 @@ func (p *Pipeline) writeIndexParseResult(ctx context.Context, result indexParseR
 	im := result.im
 	ok := false
 	logEntry := result.logEntry
-	writeDuration := time.Duration(0)
+	writeDuration := result.managedUnchangedSettleDuration + result.managedReferenceDuration
 	entriesCount := result.entryCount
 	if result.output != nil && p.metricsStore != nil {
 		// A split entries/stamp fallback could overwrite last-good output and
@@ -2009,6 +3061,50 @@ func (p *Pipeline) writeIndexParseResult(ctx context.Context, result indexParseR
 		WriteDuration: writeDuration,
 	}
 	return indexedResult, logEntry, profileSession
+}
+
+// profileStages returns the run's stage totals with the lane wait each stage's
+// store writes accumulated. Nil when the run has no profiler.
+func (p *Pipeline) profileStages() []IndexProfileStage {
+	stages := p.config.IndexProfiler.StageTotals()
+	for i := range stages {
+		stages[i].LaneWait += p.writeLaneStats.stageWait(stages[i].Stage)
+	}
+	return stages
+}
+
+// auditInterruptedRun stores the profile of a run that was cancelled or timed
+// out before its AUDIT stage. It writes the audit row and
+// the stage rows measured so far. The stored message names the class of the
+// ending only: an error's text can carry source paths. The write is best
+// effort and ignores the run's cancellation, since the run is already over.
+func (p *Pipeline) auditInterruptedRun(ctx context.Context, start time.Time, runErr error) {
+	if p.logger == nil || p.auditWritten || p.config.DryRun {
+		return
+	}
+	// Only a cancelled or timed-out run is recorded. A refused run, such as an
+	// unusable session scope, keeps its promise that nothing was recorded.
+	var message string
+	switch {
+	case errors.Is(runErr, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
+		message = "run timed out before its audit stage"
+	case errors.Is(runErr, context.Canceled) || ctx.Err() != nil:
+		message = "run cancelled before its audit stage"
+	default:
+		return
+	}
+	p.auditWritten = true
+	finishedAt := time.Now().UnixMilli()
+	entry := IngestLogEntry{
+		StartedAt:    start.UnixMilli(),
+		FinishedAt:   &finishedAt,
+		ErrorMessage: &message,
+		SourcePath:   collectSourcePaths(p.config.Sources),
+		Stages:       p.profileStages(),
+	}
+	if err := p.logger.LogIngestRun(context.WithoutCancel(ctx), entry); err != nil {
+		slog.Warn("pipeline: log interrupted ingest run", "error", err)
+	}
 }
 
 func recordIndexProfileMax(maxValue *atomic.Int64, value int64) {
@@ -2071,7 +3167,7 @@ func collectSourcePaths(sources map[Harness]SourceConfig) *string {
 // discover runs all enabled provider adapters and collects discovered sessions.
 // If some providers succeed and others fail, partial results are returned.
 // Only returns an error if ALL providers fail.
-func (p *Pipeline) discover(ctx context.Context) ([]DiscoveredSession, error) {
+func (p *Pipeline) discover(ctx context.Context, progress DiscoveryProgress) ([]DiscoveredSession, error) {
 	var all []DiscoveredSession
 	var providerErrors []error
 	enabledCount := 0
@@ -2082,16 +3178,42 @@ func (p *Pipeline) discover(ctx context.Context) ([]DiscoveredSession, error) {
 		}
 		enabledCount++
 		adapter := factory(p.fs, p.git, p.salt)
+		if progress != nil {
+			AttachDiscoveryProgress(adapter, progress)
+		}
 		// The local store doubles as the discovery evidence cache, so an
 		// unchanged transcript is never read and parsed again.
 		if cache, ok := p.store.(ClaudeEvidenceCache); ok && !p.config.DryRun {
 			AttachClaudeEvidenceCache(adapter, cache)
+		}
+		// The full walk decides teammate links from the store's two indexed
+		// identity counts instead of an in-memory pass over the whole evidence
+		// table. It attaches only beside the evidence cache: a run that reads no
+		// cache (a dry run) mines its own view and links from that.
+		if _, caching := p.store.(ClaudeEvidenceCache); caching && !p.config.DryRun {
+			if derived, ok := p.store.(DerivedLookupReader); ok {
+				AttachClaudeDerivedLookup(adapter, derived)
+			}
+		}
+		// The full Codex walk keeps the derived rollout catalog current, so a
+		// later scoped run can answer the duplicate and parent questions
+		// without walking the sessions tree. A dry run writes nothing, and an
+		// adapter that keeps no catalog ignores the store.
+		if catalog, ok := p.store.(CodexRolloutCatalogStore); ok && !p.config.DryRun {
+			AttachCodexRolloutCatalog(adapter, catalog)
 		}
 		// The local store also answers where a session id already lives, so
 		// cross-run linking can confirm a candidate spawner is really
 		// persisted before trusting it.
 		if p.store != nil {
 			AttachSessionLocationLookup(adapter, p.store)
+			// The ancestor-cycle walk asks who the parent is, not which
+			// cached row exists, so it takes the evidence-first accessor when
+			// the store carries one; a store that does not leaves the walk
+			// reading only this run's own candidate edges.
+			if parentReader, ok := p.store.(LogicalParentReader); ok {
+				AttachLogicalParentLookup(adapter, parentReader)
+			}
 		}
 		sessions, err := adapter.Discover(ctx, cfg)
 		// Per-location discovery failures are collected whether or not the whole
@@ -2102,6 +3224,11 @@ func (p *Pipeline) discover(ctx context.Context) ([]DiscoveredSession, error) {
 		}
 		if err != nil {
 			providerErrors = append(providerErrors, fmt.Errorf("discover %s: %w", provider, err))
+			// A partial run must say which harness it could not read. The
+			// all-failed case returns the joined error below; a run with at least
+			// one healthy provider otherwise loses every session of this harness
+			// silently and exits 0.
+			p.discoveryDiagnostics = append(p.discoveryDiagnostics, failedProviderDiagnostic(provider, err))
 			continue
 		}
 		// Read the re-mine count immediately after the Discover it describes:
@@ -2138,7 +3265,7 @@ func (p *Pipeline) resolveStoredOrigins(ctx context.Context) (ResolveReport, err
 	if err != nil {
 		return ResolveReport{}, err
 	}
-	report, err := resolver.ResolveStoredOrigins(ctx, OriginRuleVersion)
+	report, err := resolver.ResolveStoredOrigins(ctx, OriginRuleVersion, p.runStoreScope())
 	if err != nil {
 		slog.Warn("ingest: resolve stored session origins",
 			"error", err,
@@ -2194,9 +3321,10 @@ func (p *Pipeline) diff(ctx context.Context, sessions []DiscoveredSession, prog 
 	// no-change verdict, which lets the reassembly below stop at the exact
 	// point a cancelled pool stopped.
 	type classified struct {
-		status DiffStatus
-		err    error
-		done   bool
+		status   DiffStatus
+		decision RefreshDecision
+		err      error
+		done     bool
 	}
 
 	// One advance per finished session; the store adds each delta, so the
@@ -2206,9 +3334,9 @@ func (p *Pipeline) diff(ctx context.Context, sessions []DiscoveredSession, prog 
 		sessions,
 		parallelWorkers(p.config),
 		func(session DiscoveredSession) classified {
-			status, err := p.classifySession(ctx, session)
+			status, decision, err := p.classifySessionWithDecision(ctx, session)
 			emitAdvance(prog, StageDiff, 1, len(sessions))
-			return classified{status: status, err: err, done: true}
+			return classified{status: status, decision: decision, err: err, done: true}
 		},
 	)
 
@@ -2223,8 +3351,9 @@ func (p *Pipeline) diff(ctx context.Context, sessions []DiscoveredSession, prog 
 			return result, outcome.err
 		}
 		result.Sessions = append(result.Sessions, DiffEntry{
-			Session: sessions[index],
-			Status:  outcome.status,
+			Session:  sessions[index],
+			Status:   outcome.status,
+			Decision: outcome.decision,
 		})
 	}
 
@@ -2246,7 +3375,10 @@ func pipelineCancellation(ctx context.Context, err error) error {
 // identityMatchesLocation compares the complete adapter-derived project
 // identity. An empty remote still carries a meaningful path-derived identity.
 func identityMatchesLocation(meta *UnifiedMetadata, loc SessionLocation) bool {
-	if meta == nil || string(meta.HostSlug) != loc.HostSlug || (loc.ProjectHash != "" && meta.Project.Hash != loc.ProjectHash) {
+	if meta == nil || string(meta.HostSlug) != loc.HostSlug {
+		return false
+	}
+	if loc.ProjectHash != "" && meta.Project.Hash != loc.ProjectHash {
 		return false
 	}
 	remote := ""
@@ -2269,30 +3401,90 @@ func identityMatchesLocation(meta *UnifiedMetadata, loc SessionLocation) bool {
 // The caller supplies a location whose IngestedMs is set; a session with no
 // store record is DiffNew by definition and never reaches here.
 func ClassifyAgainstStore(session DiscoveredSession, loc SessionLocation, _ time.Duration) DiffStatus {
-	if loc.SchemaVersion > CurrentSchemaVersion {
-		return DiffUnchanged
+	return freshnessStatus(session, loc)
+}
+
+func freshnessStatus(session DiscoveredSession, loc SessionLocation) DiffStatus {
+	evidence := refreshEvidence{
+		FreshnessFutureSchema:      loc.SchemaVersion > CurrentSchemaVersion,
+		FreshnessClockMoved:        loc.IngestedMs != nil && *loc.IngestedMs > 0 && session.ModTime.After(time.UnixMilli(*loc.IngestedMs)),
+		FreshnessSchemaOld:         metadataNeedsNativeRefresh(loc.SchemaVersion),
+		FreshnessPublicationNeeded: loc.PublicationReadiness == PublicationNeedsIngest,
 	}
-	if loc.IngestedMs != nil && *loc.IngestedMs > 0 {
-		// Source modified more recently than DB ingested_ms: re-ingest.
-		if session.ModTime.After(time.UnixMilli(*loc.IngestedMs)) {
-			return DiffUpdated
-		}
-	}
-	// Schema version behind current (DB value): re-ingest.
-	if metadataNeedsNativeRefresh(loc.SchemaVersion) {
+	return evidence.freshnessStatus()
+}
+
+func (in refreshEvidence) freshnessStatus() DiffStatus {
+	if !in.FreshnessFutureSchema && (in.FreshnessClockMoved || in.FreshnessSchemaOld || in.FreshnessPublicationNeeded) {
 		return DiffUpdated
 	}
-	if loc.PublicationReadiness == PublicationNeedsIngest {
-		return DiffUpdated
-	}
-	// Activity does not make an otherwise unchanged captured source fresh.
 	return DiffUnchanged
 }
 
 // classifySession provides the discovery-time hint. Selected supported sources
 // are classified again with captured bytes before the authoritative no-op.
 func (p *Pipeline) classifySession(ctx context.Context, session DiscoveredSession) (DiffStatus, error) {
-	return p.classifyCapturedSession(ctx, session, nil)
+	status, _, err := p.classifySessionWithDecision(ctx, session)
+	return status, err
+}
+
+// classifySessionWithDecision is the diff-phase entry point. It returns the
+// decision that names the work the status summarizes, including a pair the row
+// locates but no longer has.
+func (p *Pipeline) classifySessionWithDecision(ctx context.Context, session DiscoveredSession) (DiffStatus, RefreshDecision, error) {
+	status, err := p.classifyCapturedSession(ctx, session, nil)
+	if err != nil {
+		return status, RefreshDecision{}, err
+	}
+	evidence, hasEvidence := p.refreshEvidenceForClassification(session, nil)
+	var decision RefreshDecision
+	if hasEvidence {
+		decision = decideRefresh(evidence)
+	}
+	if _, ok := p.locationCache[session.SessionID]; !ok {
+		// Store-free and legacy file fallbacks carry their evidence in the
+		// saved metadata and the owned capture marker, not a row.
+		if metadata, metaErr := p.metadataForRewrite(ctx, session); metaErr == nil {
+			sourceCompare := metadata != nil && metadata.SchemaVersion >= CurrentSchemaVersion
+			if !sourceCompare && metadata != nil {
+				if metaPath, pathErr := p.findMetadataPath(ctx, session); pathErr == nil && metaPath != "" {
+					if _, markerErr := p.fs.Stat(fileCaptureEvidencePath(metaPath)); markerErr == nil {
+						sourceCompare = true
+					}
+				}
+			}
+			evidence = p.refreshEvidenceForFile(session, metadata, sourceCompare)
+			decision = decideRefresh(evidence)
+		}
+	}
+	if decision.Reason == RefreshReasonPublicationUnbound && !p.publicationBindable(ctx, session.SessionID) {
+		evidence.PublicationCannotBind = true
+		decision = decideRefresh(evidence)
+	}
+	if session.Harness == HarnessOpenCode && (decision.Lane == RefreshLaneStoredIndex || decision.Reason == RefreshReasonNone) {
+		// OpenCode's changed clock is the session row's updated time, not the
+		// file mtime. It can sit older than the ingest audit clock and still be
+		// newer than the stored capture; that is source change evidence the
+		// stored-index lane must not skip.
+		if p.openCodeSessionClockMoved(ctx, session) {
+			evidence.OpenCodeClockMoved = true
+			decision = decideRefresh(evidence)
+		}
+	}
+	if status != DiffActive {
+		if decision.IsRefresh() {
+			// The public summary is derived from the decision. A stored-index
+			// decision still reports unchanged (the index lane rewrote no native
+			// image); a native or stored-metadata decision reports updated.
+			status = decision.Status()
+		} else if decision.Reason == RefreshReasonSourceCompare {
+			// The compare has not run yet. Queue the worker; its captured
+			// comparison settles the public status and writes nothing on a
+			// match. Activity keeps its own status.
+			status = DiffUpdated
+		}
+	}
+	return status, decision, nil
 }
 
 func supportsSessionCapture(session DiscoveredSession) bool {
@@ -2317,10 +3509,46 @@ func (p *Pipeline) classifyCapturedSession(ctx context.Context, session Discover
 		}
 		return DiffNew, nil
 	}
-	// Extraction from retained input preserves an unknown acquisition clock.
+	evidence, hasEvidence := p.refreshEvidenceForClassification(session, captured)
+	var decision RefreshDecision
+	if hasEvidence {
+		decision = decideRefresh(evidence)
+	}
+	if captured == nil && decision.Lane == RefreshLaneStoredIndex {
+		if isActive {
+			return DiffActive, nil
+		}
+		if decision.Reason == RefreshReasonPublicationUnbound && !p.publicationBindable(ctx, session.SessionID) {
+			// A bind needs the stored pair and a current captured snapshot. A
+			// missing pair or a capture row the index cannot reach is a native
+			// repair, not a publication bind.
+			evidence.PublicationCannotBind = true
+			decision = decideRefresh(evidence)
+		} else {
+			p.markRefreshReason(session.SessionID, decision.OutcomeReason())
+			return DiffUnchanged, nil
+		}
+	}
+	if captured == nil && decision.Lane == RefreshLaneStoredMetadata {
+		if isActive {
+			return DiffActive, nil
+		}
+		p.markRefreshReason(session.SessionID, decision.OutcomeReason())
+		return DiffUpdated, nil
+	}
+	if captured == nil && (decision.Reason == RefreshReasonAdapterBehindNativeOnly || decision.Reason == RefreshReasonSourceChanged) {
+		if isActive {
+			return DiffActive, nil
+		}
+		p.markRefreshReason(session.SessionID, decision.OutcomeReason())
+		return DiffUpdated, nil
+	}
+	// Extraction from stored input preserves an unknown acquisition clock.
 	// Once its adapter revision is current, a discovered native file still needs acquisition: no
 	// previous ingest time proves that its content was already consumed.
-	if existingMeta != nil && !session.ModTime.IsZero() && (existingMeta.Timestamp.Ingested == nil || *existingMeta.Timestamp.Ingested <= 0) {
+	unknownAcquisition := existingMeta != nil &&
+		(existingMeta.Timestamp.Ingested == nil || *existingMeta.Timestamp.Ingested <= 0)
+	if unknownAcquisition && !session.ModTime.IsZero() {
 		if isActive {
 			return DiffActive, nil
 		}
@@ -2344,29 +3572,87 @@ func (p *Pipeline) classifyCapturedSession(ctx context.Context, session Discover
 		if refusalSettled {
 			freshness.PublicationReadiness = PublicationReady
 		}
-		status := ClassifyAgainstStore(session, freshness, p.config.StalenessThreshold)
-		if captured == nil && status == DiffUpdated && loc.PublicationReadiness == PublicationNeedsIngest {
+		status := freshnessStatus(session, freshness)
+		needsPublicationRepair := loc.PublicationReadiness == PublicationNeedsIngest && loc.CaptureRevision > 0
+		if captured == nil && status == DiffUpdated && needsPublicationRepair {
 			// Publication readiness is a repair hint, not change evidence.
 			// Before any capture it re-reads native input only for a session
-			// that has no retained artifact to hold its input: a legacy row
+			// that has no stored artifact to hold its input: a legacy row
 			// with nothing under the managed tree can be repaired from the
-			// native source alone. A session whose retained pair exists keeps
-			// its retained-first path: its clock, schema, cursor and captured
+			// native source alone. A session whose stored pair exists keeps
+			// its stored-first path: its clock, schema, cursor and captured
 			// evidence decide whether native input is read, and the ordinary
 			// index write binds publication once a capture exists.
+			// Fingerprint-bearing rows with no capture are selected separately
+			// by the native publication-capture decision.
 			settled := loc
 			settled.PublicationReadiness = PublicationReady
-			if ClassifyAgainstStore(session, settled, p.config.StalenessThreshold) == DiffUnchanged {
+			if freshnessStatus(session, settled) == DiffUnchanged {
 				if metaPath, err := p.findMetadataPath(ctx, session); err == nil && metaPath != "" {
 					status = DiffUnchanged
 				}
 			}
 		}
-		if captured != nil && loc.SourceEvidenceSupported {
+		// The stored lanes never read the native source. The stored-index lane
+		// is settled by the index inventory from the stored pair, so the
+		// session stays out of the native worker. The stored-metadata lane is
+		// queued so processSession can re-derive the metadata from the stored
+		// transcript.
+		if captured != nil && decision.Lane == RefreshLaneStoredIndex && identityMatchesLocation(captured.Metadata, loc) {
+			// A native capture already acquired the bytes for a compare, but
+			// the stored pair is the input the indexer reads and the identity
+			// matches. The pair must also still describe the same structural
+			// source context: a reparented child or a moved source locator is a
+			// native rewrite even when the bytes are identical.
+			stored := p.storedMetadataForDecision(ctx, session)
+			parentMatches := !IndependentAdmissionHarness(session.Harness) ||
+				(stored != nil && sameParentSession(stored.ParentUUID, captured.Metadata.ParentUUID))
+			structureMatches := stored == nil || (parentMatches &&
+				stored.Source == captured.Metadata.Source &&
+				stored.HostSlug == captured.Metadata.HostSlug &&
+				stored.Project.Hash == captured.Metadata.Project.Hash)
+			if structureMatches {
+				p.markRefreshReason(session.SessionID, decision.OutcomeReason())
+				return DiffUnchanged, nil
+			}
+			evidence.StructuralMismatch = true
+			decision = decideRefresh(evidence)
+		}
+		nativeRefresh := captured != nil && loc.SourceEvidenceSupported && decision.IsRefresh()
+		if nativeRefresh && decision.Lane != RefreshLaneStoredIndex {
+			status = decision.Status()
+			p.markRefreshReason(session.SessionID, decision.OutcomeReason())
+		} else if captured != nil && decision.Reason == RefreshReasonSourceCompare {
 			status = DiffUnchanged
-			if !bytes.Equal(loc.SourceFingerprint, captured.SourceFingerprint) || metadataNeedsNativeRefresh(loc.SchemaVersion) ||
-				(loc.PublicationReadiness == PublicationNeedsIngest && !refusalSettled) {
+		}
+		if captured != nil && status == DiffUnchanged {
+			// Bytes that compare equal still do not prove the stored pair
+			// carries the discovered structural context. A reparented child, a
+			// moved source locator or a re-attributed project is a native
+			// rewrite even when the transcript is byte-identical. The stored FK
+			// cache must also match the location the write path would install
+			// at, so a newly available parent can relocate a root-owned child.
+			stored := p.storedMetadataForDecision(ctx, session)
+			parentMatches := true
+			cacheMatches := true
+			if IndependentAdmissionHarness(session.Harness) {
+				parentMatches = stored != nil && sameParentSession(stored.ParentUUID, captured.Metadata.ParentUUID)
+				expectedParent := ""
+				if session.SchedulingParentID != nil {
+					expectedParent = string(*session.SchedulingParentID)
+				}
+				cacheMatches = loc.ParentID == expectedParent
+			}
+			structureMatches := stored == nil || (parentMatches &&
+				stored.Source == captured.Metadata.Source &&
+				stored.HostSlug == captured.Metadata.HostSlug &&
+				stored.Project.Hash == captured.Metadata.Project.Hash &&
+				cacheMatches)
+			if !structureMatches {
+				evidence.StructuralMismatch = true
+				decision = decideRefresh(evidence)
 				status = DiffUpdated
+				p.markRefreshReason(session.SessionID, decision.OutcomeReason())
 			}
 		}
 		// Captured-source evidence decides a supported source, and only a
@@ -2384,9 +3670,11 @@ func (p *Pipeline) classifyCapturedSession(ctx context.Context, session Discover
 		// session is left alone: no native read, no stat. The first capture any
 		// clock, schema or force reason triggers acquires the evidence. After a
 		// capture, a row that still holds no fingerprint records what it read.
-		if status == DiffUnchanged && supportsSessionCapture(session) &&
-			(captured == nil && !refusalSettled && (!loc.SourceEvidenceSupported || len(loc.SourceFingerprint) > 0) ||
-				captured != nil && loc.SourceEvidenceSupported && len(loc.SourceFingerprint) == 0) {
+		needsCapture := captured == nil && !refusalSettled &&
+			(!loc.SourceEvidenceSupported || len(loc.SourceFingerprint) > 0)
+		needsFingerprint := captured != nil && loc.SourceEvidenceSupported && len(loc.SourceFingerprint) == 0
+		needsEvidence := needsCapture || needsFingerprint
+		if status == DiffUnchanged && supportsSessionCapture(session) && needsEvidence {
 			if isActive {
 				return DiffActive, nil
 			}
@@ -2489,7 +3777,16 @@ func (p *Pipeline) classifyCapturedSession(ctx context.Context, session Discover
 		want := append(fileCaptureEvidence(captured), digest[:]...)
 		transcriptPath := filepath.Join(filepath.Dir(metaPath), fmt.Sprintf("%s--transcript.%s", session.SessionID, session.SourceFormat))
 		transcript, transcriptErr := p.fs.ReadFile(transcriptPath)
-		if readErr == nil && transcriptErr == nil && bytes.Equal(evidence, want) && existing.SchemaVersion >= CurrentSchemaVersion && existing.ContentHash == schema.ComputeTranscriptHash(transcript) {
+		matchingEvidence := readErr == nil && transcriptErr == nil && bytes.Equal(evidence, want)
+		// The stored producer revision is part of the evidence: an artifact
+		// written by an older parser keeps its old projection and failure text
+		// even when the source bytes and marker still match. A file-only
+		// harvest has no store row to carry that rule, so it is applied here.
+		matchingCapture := matchingEvidence &&
+			!adapterRevisionBehind(existing.AdapterVersion, p.versionTargets()[session.Harness]) &&
+			existing.SchemaVersion >= CurrentSchemaVersion &&
+			existing.ContentHash == schema.ComputeTranscriptHash(transcript)
+		if matchingCapture {
 			return DiffUnchanged, nil
 		}
 		return DiffUpdated, nil
@@ -2693,10 +3990,25 @@ func (p *Pipeline) captureSession(ctx context.Context, session DiscoveredSession
 				doc, err = parsePiDocument(ctx, data)
 				piConsumedBytes = doc.consumedBytes
 			} else {
-				data, err = completeJSONLPrefix(data)
+				// A leading byte order mark is not part of the first record.
+				// Dropping it here, before redaction and parsing, keeps the
+				// first record redacted and indexed like every other one.
+				data, err = completeJSONLPrefix(trimLeadingUTF8BOM(data))
+				if err != nil {
+					// A record that is not complete JSON is a present source
+					// whose bytes cannot be used, distinct from a missing file.
+					err = malformedSourceRecord{cause: err}
+				}
 			}
 		}
 		if err != nil {
+			// A malformed record already names its one remedy: repair the
+			// record. Readability advice would contradict it, because the
+			// source was read; only the other capture failures get it.
+			var malformed malformedSourceRecord
+			if errors.As(err, &malformed) {
+				return nil, fmt.Errorf("capture transcript source for %s: %w", session.SessionID, err)
+			}
 			return nil, fmt.Errorf("capture transcript source for %s: %w; prior stored state remains unchanged; restore source readability and retry", session.SessionID, err)
 		}
 		if session.Harness != HarnessOpenCode {
@@ -2725,7 +4037,7 @@ func (p *Pipeline) captureSession(ctx context.Context, session DiscoveredSession
 				return nil, err
 			}
 			for _, diagnostic := range acquired.Diagnostics {
-				p.reportDiagnostic(diagnostic)
+				p.reportSessionDiagnostic(session.SessionID, diagnostic)
 			}
 			captured := MaterializedTranscript{Metadata: acquired.Metadata, Data: acquired.Transcript, SourceFingerprint: acquired.SourceFingerprint, Session: acquired.Session}
 			if acquired.EventSeq != nil {
@@ -2751,19 +4063,40 @@ func (p *Pipeline) captureSession(ctx context.Context, session DiscoveredSession
 		data = data[:piConsumedBytes]
 	}
 	captured := newMaterializedTranscript(meta, data, session.EventSeq)
+	if appender, ok := adapter.(TranscriptSourceFingerprintAppender); ok {
+		fpSession := session
+		if fpSession.ParentUUID == nil && meta != nil {
+			fpSession.ParentUUID = meta.ParentUUID
+		}
+		fp, fpErr := appender.AppendSourceFingerprint(ctx, fpSession, captured.SourceFingerprint)
+		if fpErr != nil {
+			return nil, fpErr
+		}
+		captured.SourceFingerprint = fp
+	}
 	captured.capturedSource = capturedSource
 	return &captured, nil
 }
 
 // processSession atomically writes the accepted capture and carries its bytes
 // and evidence into the existing store and streamed indexing path.
-func (p *Pipeline) processNativeSession(ctx context.Context, entry DiffEntry) workerResult {
+func (p *Pipeline) processNativeSession(ctx context.Context, entry DiffEntry, writeLane *storeWriteLane) workerResult {
+	var existingMeta *UnifiedMetadata
+	var existingMetaErr error
+	if !entry.pairRepair {
+		existingMeta, existingMetaErr = p.metadataForRewrite(ctx, entry.Session)
+	}
+	return p.processNativeSessionWithMeta(ctx, entry, existingMeta, existingMetaErr, writeLane)
+}
+
+func (p *Pipeline) processNativeSessionWithMeta(ctx context.Context, entry DiffEntry, existingMeta *UnifiedMetadata, existingMetaErr error, writeLane *storeWriteLane) workerResult {
 	session := entry.Session
 	result := SessionResult{
 		SessionID:  session.SessionID,
 		Harness:    session.Harness,
 		ParentUUID: session.ParentUUID,
 		Status:     entry.Status,
+		Decision:   entry.Decision,
 	}
 	fail := func(err error) workerResult {
 		result.Error = err
@@ -2776,12 +4109,10 @@ func (p *Pipeline) processNativeSession(ctx context.Context, entry DiffEntry) wo
 		result.Status = DiffUnchanged
 		return workerResult{result: result}
 	}
-	if !entry.pairRepair {
-		if _, err := p.metadataForRewrite(ctx, session); err != nil {
-			p.reportMetadataRefusal(string(session.SessionID), err)
-			result.Status = DiffUnchanged
-			return workerResult{result: result}
-		}
+	if !entry.pairRepair && existingMetaErr != nil {
+		p.reportMetadataRefusal(string(session.SessionID), existingMetaErr)
+		result.Status = DiffUnchanged
+		return workerResult{result: result}
 	}
 	// Refuse to overwrite a pair a newer adapter than this build produced,
 	// before the capture spends any work: the check reads the header of the
@@ -2826,7 +4157,11 @@ func (p *Pipeline) processNativeSession(ctx context.Context, entry DiffEntry) wo
 		return fail(&adapterAcquisitionError{cause: err})
 	}
 	if captured.Session != nil {
+		// Preserve the operational edge across the capture update: the capture
+		// refreshes logical discovery facts, never the scheduling decision.
+		schedulingEdge := session.SchedulingParentID
 		session = *captured.Session
+		session.SchedulingParentID = schedulingEdge
 		result.ParentUUID = session.ParentUUID
 	}
 	if supportsSessionCapture(session) && !p.config.Reindex && !entry.pairRepair {
@@ -2834,13 +4169,45 @@ func (p *Pipeline) processNativeSession(ctx context.Context, entry DiffEntry) wo
 		if err != nil {
 			return fail(err)
 		}
+		if !result.Decision.IsRefresh() || result.Decision.Reason == RefreshReasonPublicationCaptureMissing {
+			// The pre-capture decision named why the worker was queued (a
+			// forced run, a missing pair, an old schema or an adapter bump).
+			// Only a source compare has no refresh reason yet; the captured
+			// bytes now decide that one. A missing publication capture also
+			// yields to newly proven source changes.
+			if decision := p.classificationDecision(session, captured); decision.Lane != "" {
+				result.Decision = decision
+			}
+		}
+		if result.Decision.IsRefresh() && result.Status != DiffActive {
+			// A refresh reason the worker was queued for still requires the
+			// write even when the captured bytes compare equal: the pair or its
+			// metadata is what the reason invalidated. source_compare and none
+			// keep the classifier's verdict; activity keeps its own status.
+			result.Status = result.Decision.Status()
+		}
 		if result.Status == DiffUnchanged {
 			// Drain commits the parent and acknowledges the empty arena slot,
 			// without inserting, rewriting metadata, or scheduling indexing.
+			// A scoped run still refreshes commit detection from the capture
+			// already in hand. The write is serialized with the other store
+			// writes; the capture itself is not written out.
+			if p.refreshesUnchangedCommits() {
+				// Detect outside the write lane. Only the projection write,
+				// if the commits changed, needs the lane.
+				p.refreshCapturedUnchangedCommit(ctx, session, captured.Data, writeLane)
+			}
 			return workerResult{result: result}
 		}
 	}
 	rawData, meta := captured.Data, captured.Metadata
+	// Capture metadata warnings even if a later write fails. They are already
+	// source-owned diagnostics; the audit stores only their reason codes.
+	defer func() {
+		for _, diagnostic := range meta.Diagnostics.Warnings {
+			p.retainSessionDiagnostic(session.SessionID, diagnostic)
+		}
+	}()
 	capturedSource := captured.capturedSource
 	if meta.SessionID != session.SessionID {
 		return fail(fmt.Errorf("capture session %s: source metadata identifies a different session; nothing was captured; restore the matching source and run peasant ingest", session.SessionID))
@@ -2878,10 +4245,19 @@ func (p *Pipeline) processNativeSession(ctx context.Context, entry DiffEntry) wo
 	}
 	hostSlug := meta.HostSlug
 
-	// Compute output paths.
+	// Compute output paths. The stable owned location follows the operational
+	// scheduling edge for Codex and OpenCode sessions: an admitted child with
+	// no operational parent installs as a root instead of nesting blindly
+	// under an absent logical parent. Every other harness keeps its existing
+	// parent-nested location. A later move is handled by the relocation path
+	// below, which never deletes the child-owned subtree.
 	outputDir := string(p.config.OutputDir)
 	parentID := ""
-	if session.ParentUUID != nil {
+	if IndependentAdmissionHarness(session.Harness) {
+		if session.SchedulingParentID != nil {
+			parentID = string(*session.SchedulingParentID)
+		}
+	} else if session.ParentUUID != nil {
 		parentID = string(*session.ParentUUID)
 	}
 	sessionDir := SessionDir(outputDir, string(hostSlug), string(session.SessionID), parentID)
@@ -2961,7 +4337,21 @@ func (p *Pipeline) processNativeSession(ctx context.Context, entry DiffEntry) wo
 		transcriptData = writeData
 	}
 
-	if err := p.fs.WriteFile(tmpTranscriptPath, writeData, defaults.PrivateFilePerm); err != nil {
+	// A transcript whose installed bytes already equal the captured ones is
+	// kept in place: it is not written again, not renamed over, and its index
+	// input proof stays. The comparison reads the installed file and trusts no
+	// recorded hash, so a torn pair compares unequal and is replaced in full.
+	// Only a session whose saved pair already lives in this directory has an
+	// installed transcript to compare: a new or relocated session pays no
+	// probe.
+	var kept keptFiles
+	stagedTranscriptPath := tmpTranscriptPath
+	installedHere := metadataPath != "" && filepath.Clean(filepath.Dir(metadataPath)) == filepath.Clean(sessionDir)
+	if installedTranscript := filepath.Join(sessionDir, transcriptFilename); installedHere && p.installedFileEquals(installedTranscript, writeData) {
+		kept.transcript = true
+		kept.keep(transcriptFilename)
+		stagedTranscriptPath = installedTranscript
+	} else if err := p.fs.WriteFile(tmpTranscriptPath, writeData, defaults.PrivateFilePerm); err != nil {
 		result.Error = errors.Join(
 			fmt.Errorf("write transcript for %s: %w", session.SessionID, err),
 			p.fs.RemoveAll(tmpDir),
@@ -3010,32 +4400,24 @@ func (p *Pipeline) processNativeSession(ctx context.Context, entry DiffEntry) wo
 		}
 
 		if repoPath != "" && meta.Timestamp.End != 0 {
-			// When no user email is configured, the detector returns the window
-			// unfiltered by author and records a missing_user_email diagnostic.
-			// Git failures become diagnostics inside CommitDetector.LayeredDetection.
-			// UserEmail with a short timeout: git config reads ~/.gitconfig and
-			// should complete in milliseconds. A 2-second cap guards against
-			// hangs caused by locked config files or slow/network filesystems.
-			emailCtx, emailCancel := context.WithTimeout(ctx, 2*time.Second)
-			userEmail, _ := p.git.UserEmail(emailCtx)
-			emailCancel()
-			detector := newCommitDetectorWithReader(p.gitAnalyzer, userEmail, p.commitTranscriptReader)
-			sessionStart := time.UnixMilli(meta.Timestamp.Start)
-			sessionEnd := time.UnixMilli(meta.Timestamp.End)
-			// File origins use the provider transcript. Current SQLite uses only
-			// the deterministic managed projection already written in the private
+			reader := p.commitTranscriptReader
+			// File origins use the provider transcript. The capture already
+			// holds its bytes, so command validation parses those instead of
+			// reading the source again. Current SQLite uses only the
+			// deterministic managed projection already written in the private
 			// temporary directory. The shipped legacy SQLite path remains
 			// timestamp-only. DB/WAL/SHM paths never reach parsing.
 			transcriptPath := ""
 			if session.TranscriptOrigin == TranscriptOriginFile {
 				transcriptPath = session.SourcePath.String()
+				if captured.Data != nil {
+					reader = capturedTranscriptReader{data: captured.Data}
+				}
 			} else if session.TranscriptOrigin == TranscriptOriginOpenCodeCurrentSQLite {
-				transcriptPath = tmpTranscriptPath
+				transcriptPath = stagedTranscriptPath
 			}
-			commits, diags := detector.LayeredDetection(ctx, repoPath, sessionStart, sessionEnd, transcriptPath)
+			_, diags := p.detectSessionCommitsAcrossLanes(ctx, meta, repoPath, transcriptPath, reader, true)
 			commitCaptureComplete = len(diags) == 0
-			meta.Git.Commits = commits
-			meta.Diagnostics.Warnings = append(meta.Diagnostics.Warnings, diags...)
 		}
 		// Sessions with End == 0 are active (still running). Commit detection is
 		// skipped silently — this is expected, not an error condition.
@@ -3081,8 +4463,28 @@ func (p *Pipeline) processNativeSession(ctx context.Context, entry DiffEntry) wo
 		meta.Redaction = RedactionInfo{Applied: false}
 	}
 
+	// Preserve Timestamp.Ingested and matching Redaction.RedactedAtMs by value
+	// across unchanged-transcript managed-generation adapter refreshes so
+	// validated settle matches the active generation regardless of
+	// DisableRefreshSkips.
+	if kept.transcript && existingMeta != nil && p.isManagedGenerationAdapterRefresh(session, result.Decision) {
+		if existingMeta.Timestamp.Ingested != nil {
+			v := *existingMeta.Timestamp.Ingested
+			meta.Timestamp.Ingested = &v
+		}
+		if p.redactor != nil &&
+			existingMeta.Redaction.Applied &&
+			existingMeta.Redaction.Level == p.redactor.Level() &&
+			existingMeta.Redaction.RuleSetVersion == p.redactor.RuleSetVersion() &&
+			existingMeta.Redaction.ContentHashAtRedact == meta.ContentHash &&
+			existingMeta.Redaction.RedactedAtMs != nil {
+			v := *existingMeta.Redaction.RedactedAtMs
+			meta.Redaction.RedactedAtMs = &v
+		}
+	}
+
 	// DerivedAt is absent on the saved pair: the database is the source of
-	// truth for it, and the file is retained input the parsers read. Compute
+	// truth for it, and the file is stored input the parsers read. Compute
 	// MetadataHash after every content-bearing field is set.
 	meta.DerivedAt = nil
 	meta.MetadataHash = schema.ComputeMetadataHash(meta)
@@ -3117,11 +4519,18 @@ func (p *Pipeline) processNativeSession(ctx context.Context, entry DiffEntry) wo
 	if err := p.fs.WriteFile(filepath.Join(tmpDir, metaFilename), metaJSON, defaults.PrivateFilePerm); err != nil {
 		return fail(errors.Join(fmt.Errorf("write metadata for %s: %w", session.SessionID, err), p.fs.RemoveAll(tmpDir)))
 	}
-	if err := p.replaceSessionDir(tmpDir, sessionDir, string(session.SessionID), metaFilename); err != nil {
+	if installedHere {
+		debugChanged, debugErr := p.debugArtifactsChanged(sessionDir, tmpDir)
+		if debugErr != nil {
+			return fail(errors.Join(fmt.Errorf("compare debug artifacts for %s: %w", session.SessionID, debugErr), p.fs.RemoveAll(tmpDir)))
+		}
+		kept.debugChanged = debugChanged
+	}
+	if err := p.replaceSessionDir(ctx, tmpDir, sessionDir, string(session.SessionID), metaFilename, kept, writeLane); err != nil {
 		return fail(errors.Join(err, p.fs.RemoveAll(tmpDir)))
 	}
 	if cleanupErr := p.fs.RemoveAll(tmpDir); cleanupErr != nil {
-		p.reportDiagnostic(DiagnosticEntry{ErrorType: "artifact_cleanup", Location: tmpDir, Message: cleanupErr.Error(), Remediation: "Inspect the retained temporary extraction directory; the saved session was installed."})
+		p.reportSessionDiagnostic(session.SessionID, DiagnosticEntry{ErrorType: "artifact_cleanup", Location: tmpDir, Message: cleanupErr.Error(), Remediation: "Inspect the retained temporary extraction directory; the saved session was installed."})
 	}
 	// The session's project identity may have changed since it was last saved,
 	// which moves its pair to a new directory. Clear the previous location so a
@@ -3130,7 +4539,7 @@ func (p *Pipeline) processNativeSession(ctx context.Context, entry DiffEntry) wo
 		oldDir := filepath.Dir(metadataPath)
 		if filepath.Clean(oldDir) != filepath.Clean(sessionDir) {
 			if relocateErr := p.removeRelocatedSession(oldDir, string(session.SessionID)); relocateErr != nil {
-				p.reportDiagnostic(DiagnosticEntry{ErrorType: "artifact_relocation", Location: oldDir, Message: relocateErr.Error(), Remediation: "Remove the session's previous project directory by hand; its current pair is saved under its new project."})
+				p.reportSessionDiagnostic(session.SessionID, DiagnosticEntry{ErrorType: "artifact_relocation", Location: oldDir, Message: relocateErr.Error(), Remediation: "Remove the session's previous project directory by hand; its current pair is saved under its new project."})
 			}
 		}
 	}
@@ -3155,20 +4564,29 @@ func (p *Pipeline) processNativeSession(ctx context.Context, entry DiffEntry) wo
 		origin = &value
 	}
 
+	// A pair left by a failed first mirror is still first-stored evidence. The
+	// marker beside it says this session has never had a database row, so the
+	// next successful mirror may claim it instead of treating the saved pair as
+	// an old installation.
+	savedPairExisted := metadataPath != "" && !p.pendingClaimMarkerPresent(metadataPath)
+	proofKept := kept.transcript && !kept.debugChanged
 	return workerResult{
-		commitCaptureComplete: commitCaptureComplete,
-		result:                result,
-		capturedSource:        capturedSource,
-		cwdProvenance:         publicationCWDProvenance(meta, session),
-		eventSeq:              session.EventSeq,
-		acquiredEventSeq:      acquiredEventSeq,
-		origin:                origin,
-		meta:                  meta,
-		sourceFingerprint:     sourceFingerprint,
-		fileCaptureEvidence:   captureEvidence,
-		transcriptData:        transcriptData,
-		outputTranscriptPath:  outputTranscriptPath,
-		artifact:              artifact,
+		transcriptKept:           proofKept,
+		managedGenerationRefresh: proofKept && p.managedGenerationRefreshLane(session, result.Decision),
+		commitCaptureComplete:    commitCaptureComplete,
+		savedPairExisted:         savedPairExisted,
+		result:                   result,
+		capturedSource:           capturedSource,
+		cwdProvenance:            publicationCWDProvenance(meta, session),
+		eventSeq:                 session.EventSeq,
+		acquiredEventSeq:         acquiredEventSeq,
+		origin:                   origin,
+		meta:                     meta,
+		sourceFingerprint:        sourceFingerprint,
+		fileCaptureEvidence:      captureEvidence,
+		transcriptData:           transcriptData,
+		outputTranscriptPath:     outputTranscriptPath,
+		artifact:                 artifact,
 		// Carried from the DISCOVERED session, which is the only place it exists.
 		// The index step's session is rebuilt from this result and its source path
 		// is replaced with the written copy's, so a directory-based harness has no
@@ -3305,7 +4723,7 @@ func indexWithSourceKind(
 // SourcePath) are preserved on result and meta; we recover them here.
 // workerMetadataJSON returns the metadata bytes the index path uses directly
 // instead of reading the metadata file back: the bytes the worker committed
-// when it published a pair this run, or the exact bytes a retained fallback
+// when it published a pair this run, or the exact bytes a stored fallback
 // already validated when it committed nothing.
 func workerMetadataJSON(wr *workerResult) []byte {
 	if len(wr.retainedMetadataJSON) != 0 {
@@ -3337,8 +4755,11 @@ func sessionFromWorkerResult(wr workerResult) DiscoveredSession {
 		SessionID:      wr.result.SessionID,
 		Harness:        wr.result.Harness,
 		ParentUUID:     parentUUID,
-		SourceFormat:   sourceFormat,
-		SourcePath:     sourcePath,
+		// The operational edge travels with the result so downstream stages
+		// never re-derive scheduling from the logical evidence.
+		SchedulingParentID: wr.schedulingParentID,
+		SourceFormat:       sourceFormat,
+		SourcePath:         sourcePath,
 		// Without this a directory-based harness indexes nothing on the drain-loop
 		// pass: the caller replaces SourcePath with the written copy's path, and a
 		// root derived from that points into the output tree. The stale-index sweep
@@ -3366,13 +4787,21 @@ func (p *Pipeline) moveSessionFiles(src, dst, sessionID string) error {
 		if err != nil {
 			return err
 		}
+		// filepath.Rel yields native separators from the real filesystem
+		// (backslash on Windows) but forward slashes from the MemFS test
+		// double used throughout this package's tests. Normalize once for the
+		// "under debug/" prefix comparisons so both inputs match a hardcoded
+		// forward-slash literal; the un-normalized rel is still what gets
+		// appended to paths and joined below, since filepath.Join/Clean accept
+		// either separator and rewrite to native on every platform.
+		relSlash := filepath.ToSlash(rel)
 		if d.IsDir() {
-			if rel != defaults.DirDebug.String() && !strings.HasPrefix(rel, defaults.DirDebug.String()+"/") {
+			if rel != defaults.DirDebug.String() && !strings.HasPrefix(relSlash, defaults.DirDebug.String()+"/") {
 				return fs.SkipDir
 			}
 			return nil
 		}
-		if strings.HasPrefix(rel, sessionID+"--") || strings.HasPrefix(rel, defaults.DirDebug.String()+"/") {
+		if strings.HasPrefix(rel, sessionID+"--") || strings.HasPrefix(relSlash, defaults.DirDebug.String()+"/") {
 			paths = append(paths, rel)
 		}
 		return nil
@@ -3452,6 +4881,12 @@ func (p *Pipeline) runStreamedDownstream(ctx context.Context, indexedCh <-chan i
 	buffered, useBuffered := p.classifier.(BufferedSessionClassifier)
 	var bufferedPending []SessionAnnotationBatch
 	bufferedPendingWrites := 0
+	// The lane's idle-wait fallback: a batch flushes when it is full, or
+	// when the configured interval passes on the lane's idle wait. The timer
+	// is armed on admission and observed only in the receive wait below, so
+	// a filling batch never flushes early and a slow input cannot leave the
+	// writer waiting on a batch that never fills.
+	flushInterval := p.writeConfig().FlushInterval()
 	var flushTimer *time.Timer
 	var flushTimerC <-chan time.Time
 	stopFlushTimer := func() {
@@ -3471,10 +4906,11 @@ func (p *Pipeline) runStreamedDownstream(ctx context.Context, indexedCh <-chan i
 		if !useBuffered || len(bufferedPending) == 0 || flushTimer != nil {
 			return
 		}
-		flushTimer = time.NewTimer(annotationFlushInterval)
+		flushTimer = time.NewTimer(flushInterval)
 		flushTimerC = flushTimer.C
 	}
-	recordAnnotationResult := func(batchResult SessionAnnotationBatchResult) {
+	recordAnnotationResult := func(batchResult SessionAnnotationBatchResult, outcome AnnotationSessionOutcome) {
+		p.recordAnnotationOutcome(ctx, outcome)
 		if batchResult.Err != nil {
 			slog.Warn(logPrefix+": annotate indexed session",
 				"session_id", batchResult.SessionID,
@@ -3494,22 +4930,23 @@ func (p *Pipeline) runStreamedDownstream(ctx context.Context, indexedCh <-chan i
 		stopFlushTimer()
 		annotateStarted := time.Now()
 		var flushed []SessionAnnotationBatchResult
-		p.runStoreWrite(writeLane, func() {
+		p.runStoreWrite(writeLane, StageAnnotate, func() {
 			flushed = buffered.FlushAnnotationBatches(ctx, bufferedPending, p.config.IndexProfiler)
 		})
 		annotateDuration += time.Since(annotateStarted)
 		if len(flushed) > len(bufferedPending) {
 			flushed = flushed[:len(bufferedPending)]
 		}
-		for _, batchResult := range flushed {
-			recordAnnotationResult(batchResult)
+		for i, batchResult := range flushed {
+			recordAnnotationResult(batchResult, flushedAnnotationOutcome(bufferedPending[i], batchResult))
 		}
 		if len(flushed) < len(bufferedPending) {
 			for _, batch := range bufferedPending[len(flushed):] {
-				recordAnnotationResult(SessionAnnotationBatchResult{
+				missing := SessionAnnotationBatchResult{
 					SessionID: batch.SessionID,
 					Err:       fmt.Errorf("%s: annotation batch flush returned %d result(s) for %d session batch(es)", logPrefix, len(flushed), len(bufferedPending)),
-				})
+				}
+				recordAnnotationResult(missing, flushedAnnotationOutcome(batch, missing))
 			}
 		}
 		bufferedPending = bufferedPending[:0]
@@ -3532,7 +4969,7 @@ func (p *Pipeline) runStreamedDownstream(ctx context.Context, indexedCh <-chan i
 			computeStarted := time.Now()
 			var n int
 			var err error
-			p.runStoreWrite(writeLane, func() {
+			p.runStoreWrite(writeLane, StageCompute, func() {
 				n, ids, err = p.computeReadyMetrics(ctx, ids)
 			})
 			computeDuration += time.Since(computeStarted)
@@ -3551,6 +4988,7 @@ func (p *Pipeline) runStreamedDownstream(ctx context.Context, indexedCh <-chan i
 		emitAdvance(prog, StageCompute, len(batch), total)
 
 		if p.classifier != nil {
+			p.config.IndexProfiler.RecordAnnotationCandidates(len(ids))
 			if ctx.Err() != nil {
 				return false
 			}
@@ -3564,14 +5002,14 @@ func (p *Pipeline) runStreamedDownstream(ctx context.Context, indexedCh <-chan i
 					batch, err := buffered.PrepareAnnotations(ctx, sid, profiler)
 					annotateDuration += time.Since(annotateStarted)
 					if err != nil {
-						recordAnnotationResult(SessionAnnotationBatchResult{SessionID: sid, Err: err})
+						recordAnnotationResult(SessionAnnotationBatchResult{SessionID: sid, Err: err}, AnnotationSessionPreparationFailed)
 						continue
 					}
 					if batch.SessionID == "" {
 						batch.SessionID = sid
 					}
-					if batch.Skipped || (len(batch.Writes) == 0 && batch.RunState == nil) {
-						recordAnnotationResult(SessionAnnotationBatchResult{SessionID: batch.SessionID})
+					if outcome, done := preparedAnnotationOutcome(batch); done {
+						recordAnnotationResult(SessionAnnotationBatchResult{SessionID: batch.SessionID}, outcome)
 						continue
 					}
 					bufferedPending = append(bufferedPending, batch)
@@ -3590,7 +5028,7 @@ func (p *Pipeline) runStreamedDownstream(ctx context.Context, indexedCh <-chan i
 				}
 				annotateStarted := time.Now()
 				var err error
-				p.runStoreWrite(writeLane, func() {
+				p.runStoreWrite(writeLane, StageAnnotate, func() {
 					if useProfile && p.config.IndexProfiler != nil {
 						err = profiled.AnnotateWithProfile(ctx, sid, p.config.IndexProfiler)
 					} else {
@@ -3598,6 +5036,7 @@ func (p *Pipeline) runStreamedDownstream(ctx context.Context, indexedCh <-chan i
 					}
 				})
 				annotateDuration += time.Since(annotateStarted)
+				p.recordAnnotationOutcome(ctx, unbufferedAnnotationOutcome(err))
 				if err != nil {
 					slog.Warn(logPrefix+": annotate indexed session",
 						"session_id", sid,
@@ -3614,7 +5053,9 @@ func (p *Pipeline) runStreamedDownstream(ctx context.Context, indexedCh <-chan i
 		return true
 	}
 
-	pending := make([]indexedMeta, 0, indexWriteBatchLimit)
+	// The compute/annotate grouping below is not a write budget (see the const
+	// declaration), so it keeps its own bound rather than the write caps.
+	pending := make([]indexedMeta, 0, downstreamIndexBatchLimit)
 
 receiveLoop:
 	for {
@@ -3633,7 +5074,7 @@ receiveLoop:
 		}
 		pending = append(pending, im)
 	drainReady:
-		for len(pending) < indexWriteBatchLimit {
+		for len(pending) < downstreamIndexBatchLimit {
 			select {
 			case next, ok := <-indexedCh:
 				if !ok {
@@ -3675,8 +5116,10 @@ func (p *Pipeline) indexComputeAndFinalize(
 	outcome IndexOutcome,
 	logPrefix string,
 	priorDownstream *streamedDownstreamResult,
+	refusedKinds []RecordKindRefusal,
 ) (*PipelineResult, error) {
 	prog := p.config.Progress
+	sessionResults = p.appendUnroutedRepairFailures(sessionResults)
 
 	// INDEX session_entries (best-effort, non-fatal).
 	// successfullyIndexed tracks successfully stored index results. Persistent
@@ -3684,8 +5127,10 @@ func (p *Pipeline) indexComputeAndFinalize(
 	indexed := 0
 	successfullyIndexed := make([]SessionID, 0, len(priorIndexed)+len(indexSessions))
 	remainingSuccessfullyIndexed := make([]SessionID, 0, len(indexSessions))
+	var retainedUnknown []RetainedUnknownKindCount
 	for _, im := range priorIndexed {
 		if im.indexed {
+			retainedUnknown = append(retainedUnknown, im.retainedUnknown...)
 			indexed++
 			successfullyIndexed = append(successfullyIndexed, im.session.SessionID)
 		}
@@ -3701,9 +5146,48 @@ func (p *Pipeline) indexComputeAndFinalize(
 	}
 	if p.indexers != nil && p.metricsStore != nil {
 		indexProfileStart := time.Now()
-		batchIndexed, batchLogs := p.indexBatch(ctx, indexSessions, outcome, logPrefix)
+		// Streamed work has already completed; its index log carries the
+		// bytes actually parsed. Unknown prior sizes make the total unknown.
+		sizes := make(map[SessionID]int64, len(indexSessions))
+		var totalBytes, priorBytes int64
+		logger := p.progressLogger
+		if logger == nil {
+			logger = slog.Default()
+		}
+		known := prog != nil && indexProgressLogsPaired(logger, len(priorIndexLogEntries), priorDone)
+		if known {
+			for _, log := range priorIndexLogEntries {
+				if log.Bytes == nil || *log.Bytes <= 0 || *log.Bytes > int64(^uint64(0)>>1)-priorBytes {
+					known = false
+					break
+				}
+				priorBytes += *log.Bytes
+			}
+		}
+		if known {
+			totalBytes = priorBytes
+			for _, im := range indexSessions {
+				if im.session.Harness == HarnessOpenCode && im.session.TranscriptOrigin == TranscriptOriginFile && im.session.OriginalRoot != "" {
+					totalBytes = 0
+					break
+				}
+				size := p.indexProfileBytes(im)
+				if size <= 0 || size > int64(^uint64(0)>>1)-totalBytes {
+					totalBytes = 0
+					break
+				}
+				sizes[im.session.SessionID] = size
+				totalBytes += size
+			}
+		}
+		emitProgress(prog, ProgressEvent{Kind: KindAdvance, Stage: StageIndex, BytesTotal: totalBytes, BytesDelta: priorBytes})
+		batchIndexed, batchLogs, batchRefused := p.indexBatch(ctx, indexSessions, outcome, logPrefix, func(im indexedMeta) {
+			emitProgress(prog, ProgressEvent{Kind: KindAdvance, Stage: StageIndex, Delta: 1, Total: priorDone + len(indexSessions), BytesDelta: sizes[im.session.SessionID]})
+		})
+		refusedKinds = append(refusedKinds, batchRefused...)
 		for i, result := range batchIndexed {
 			if result.indexed {
+				retainedUnknown = append(retainedUnknown, result.retainedUnknown...)
 				indexed++
 				successfullyIndexed = append(successfullyIndexed, result.session.SessionID)
 				remainingSuccessfullyIndexed = append(remainingSuccessfullyIndexed, result.session.SessionID)
@@ -3711,11 +5195,10 @@ func (p *Pipeline) indexComputeAndFinalize(
 			if batchLogs[i].SessionID != "" {
 				indexLogEntries = append(indexLogEntries, batchLogs[i])
 			}
-			emitAdvance(prog, StageIndex, 1, priorDone+len(indexSessions))
 		}
 		p.recordIndexProfileStage(StageIndex, indexProfileStart, len(batchIndexed), len(indexSessions))
 	}
-	// A retained-content repair counts as indexed work once per session; a
+	// A stored-content repair counts as indexed work once per session; a
 	// session that was also indexed by the ordinary path is not counted twice.
 	if len(p.contentRecoveries) > 0 {
 		counted := make(map[SessionID]bool, len(successfullyIndexed))
@@ -3732,9 +5215,11 @@ func (p *Pipeline) indexComputeAndFinalize(
 
 	// Persist index_log entries (best-effort).
 	indexLogProfileStart := time.Now()
+	indexLogStored := len(indexLogEntries) == 0 || p.indexLogger != nil
 	if p.indexLogger != nil {
 		for _, entry := range indexLogEntries {
 			if err := p.indexLogger.LogIndexEntry(ctx, entry); err != nil {
+				indexLogStored = false
 				slog.Warn(logPrefix+": log index entry", "session_id", entry.SessionID, "error", err)
 			}
 		}
@@ -3774,7 +5259,8 @@ func (p *Pipeline) indexComputeAndFinalize(
 		n, storedChecked, storedAnnotated, refreshedDays = p.refreshStoredMetrics(ctx)
 		computed += n
 	}
-	if p.analyzer != nil && (len(indexSessions) > 0 || len(priorIndexed) > 0 || len(refreshedDays) > 0) {
+	hasComputeWork := len(indexSessions) > 0 || len(priorIndexed) > 0 || len(refreshedDays) > 0
+	if p.analyzer != nil && hasComputeWork {
 		computeTargets := successfullyIndexed
 		if priorDownstream != nil {
 			computeTargets = remainingSuccessfullyIndexed
@@ -3887,16 +5373,10 @@ func (p *Pipeline) indexComputeAndFinalize(
 	// Clean up orphan project rows (projects with no remaining sessions).
 	// Best-effort: non-fatal; projects from deleted/pruned sessions are removed
 	// so that daily_summary_by_project and the session viewer remain consistent.
-	if p.store != nil {
-		if err := p.store.CleanupOrphanProjects(ctx); err != nil {
-			slog.Warn(logPrefix+": cleanup orphan projects",
-				"error", err,
-				"what", "failed to remove project rows with zero sessions",
-				"why", "DB error during DELETE from projects or daily_summary_by_project",
-				"user_impact", "stale project names may appear in the session viewer filter list",
-				"how_to_fix", "re-run peasant ingest; if persistent, delete the DB at ~/.local/share/peasant/peasant.db and re-ingest")
-		}
-	}
+	p.cleanupOrphanProjects(ctx, logPrefix)
+	// Collect unreferenced image files once, after the last activation of the
+	// run. A run that never reaches this stage leaves them for the next one.
+	p.collectUnreferencedImages(ctx, logPrefix)
 	emitProgress(prog, ProgressEvent{Kind: KindEnd, Stage: StageCleanup})
 	p.recordIndexProfileStage(StageCleanup, cleanupProfileStart, 1, 1)
 
@@ -3908,6 +5388,7 @@ func (p *Pipeline) indexComputeAndFinalize(
 		Duration:             time.Since(start),
 		IndexLog:             indexLogEntries,
 		DiscoveryDiagnostics: p.discoveryDiagnostics,
+		ScopeReport:          p.scopeReport,
 	}
 	pipelineResult.Summary.StoreError = storeErr
 	pipelineResult.Summary.Indexed = indexed
@@ -3922,10 +5403,16 @@ func (p *Pipeline) indexComputeAndFinalize(
 	}
 	pipelineResult.Summary.RebuiltFromFiles = p.rebuiltFromFiles
 	pipelineResult.Summary.RebuildSkipped = p.rebuildStale
+	pipelineResult.Summary.RefusedRecordKinds = AggregateRecordKindRefusals(refusedKinds)
+	pipelineResult.Summary.RetainedUnknownKinds = aggregateRetainedUnknownCounts(retainedUnknown)
 	pipelineResult.IndexCoverage = p.resolveIndexCoverage(ctx, indexLogEntries, logPrefix)
 	for _, sr := range sessionResults {
 		if sr.Error != nil {
 			pipelineResult.Summary.Errors++
+			continue
+		}
+		if sr.ExcludedBySelection {
+			pipelineResult.Summary.ExcludedBySelection++
 			continue
 		}
 		switch sr.Status {
@@ -3943,16 +5430,31 @@ func (p *Pipeline) indexComputeAndFinalize(
 	emitProgress(prog, ProgressEvent{Kind: KindEnd, Stage: StageReport, Done: len(pipelineResult.Sessions), Total: len(pipelineResult.Sessions)})
 	p.recordIndexProfileStage(StageReport, reportProfileStart, len(pipelineResult.Sessions), len(pipelineResult.Sessions))
 
-	// AUDIT — write ingest_log entry (best-effort, non-fatal).
+	// AUDIT — write ingest_log entry (best-effort, non-fatal). The run row,
+	// its stage rows and the stage retention commit in one transaction; the
+	// outcome rows follow in bounded batches.
 	auditProfileStart := time.Now()
+	auditAt := auditProfileStart.UnixMilli()
+	outcomes := p.runOutcomes(sessionResults, indexLogEntries, auditAt)
+	census := refreshCensus(outcomes, indexLogEntries)
+	pipelineResult.Census = &census
+	if p.writeLaneStats != nil {
+		lane := p.writeLaneStats.Snapshot()
+		pipelineResult.WriteLane = &lane
+	}
+	p.auditWritten = true
 	if p.logger != nil {
 		finishedAt := time.Now().UnixMilli()
 		logEntry := IngestLogEntry{
-			StartedAt:         start.UnixMilli(),
-			FinishedAt:        &finishedAt,
-			SessionsNew:       pipelineResult.Summary.New,
-			SessionsUpdated:   pipelineResult.Summary.Updated,
-			SessionsUnchanged: pipelineResult.Summary.Unchanged,
+			Outcomes:        outcomes,
+			Stages:          p.profileStages(),
+			StartedAt:       start.UnixMilli(),
+			FinishedAt:      &finishedAt,
+			SessionsNew:     pipelineResult.Summary.New,
+			SessionsUpdated: pipelineResult.Summary.Updated,
+			// The stored log keeps its meaning: excluded sessions stay in
+			// unchanged so a run's stored counts add up to its session total.
+			SessionsUnchanged: pipelineResult.Summary.Unchanged + pipelineResult.Summary.ExcludedBySelection,
 			SessionsError:     pipelineResult.Summary.Errors,
 			IndexedCount:      pipelineResult.Summary.Indexed,
 			ComputedCount:     pipelineResult.Summary.Computed,
@@ -3960,9 +5462,16 @@ func (p *Pipeline) indexComputeAndFinalize(
 		}
 		if err := p.logger.LogIngestRun(ctx, logEntry); err != nil {
 			slog.Warn(logPrefix+": log ingest run", "error", err)
+		} else {
+			pipelineResult.CensusStored = indexLogStored
 		}
 	}
 	p.recordIndexProfileStage(StageAudit, auditProfileStart, 1, 1)
+
+	// CLAIM — assign local ownership of the sessions this run wrote. Local,
+	// best-effort, and never fatal: the artifacts are already stored and a
+	// later claim can retry.
+	p.claimRunSessions(ctx, logPrefix, sessionResults)
 
 	return pipelineResult, nil
 }
@@ -3978,15 +5487,16 @@ func (p *Pipeline) makeIndexLogEntry(im indexedMeta, outcome IndexOutcome, entri
 	if or := string(im.session.OriginalRoot); or != "" {
 		originalRoot = &or
 	}
+	target := p.sessionVersionTarget(im.session)
 	var indexVersion *int
-	if declared := p.versionTargets()[im.session.Harness].IndexVersion; declared > 0 {
+	if declared := target.IndexVersion; declared > 0 {
 		indexVersion = &declared
 	}
 	return IndexLogEntry{
 		SessionID:      im.session.SessionID,
 		Harness:        im.session.Harness,
 		Outcome:        outcome,
-		IndexerVersion: p.versionTargets()[im.session.Harness].IndexerVersion,
+		IndexerVersion: target.IndexerVersion,
 		IndexVersion:   indexVersion,
 		EntriesCount:   entriesCount,
 		SourcePath:     sourcePath,
@@ -4010,7 +5520,7 @@ type sessionMetadataResult struct {
 // readSessionMetadata reads and parses a metadata JSON file for a session in
 // the given host directory, reconstructing a DiscoveredSession. Missing metadata
 // or transcript returns nil. Incompatible versions and non-missing I/O failures
-// return errors; corrupt historic content can use validated retained recovery.
+// return errors; corrupt historic content can use validated stored recovery.
 //
 // The logPrefix parameter is used for structured log messages on parse errors.
 func (p *Pipeline) readSessionMetadata(hostDir string, sid SessionID, logPrefix string) (*sessionMetadataResult, error) {
@@ -4040,7 +5550,7 @@ func (p *Pipeline) readSessionMetadata(hostDir string, sid SessionID, logPrefix 
 		}
 		// Historic corrupt content can recover through the validated managed
 		// envelope and compatible DB state. It is not a compatibility refusal.
-		slog.Warn(logPrefix+": corrupt metadata; attempting retained recovery", "session_id", sid, "error", err)
+		slog.Warn(logPrefix+": corrupt metadata; attempting stored recovery", "session_id", sid, "error", err)
 		return nil, nil
 	}
 
@@ -4065,10 +5575,18 @@ func (p *Pipeline) readSessionMetadata(hostDir string, sid SessionID, logPrefix 
 		return nil, readErr
 	}
 
-	// Look up OriginalRoot from config source paths for this provider.
+	// Look up OriginalRoot from config source paths for this provider,
+	// matching the recorded source path when multiple roots are configured.
 	var originalRoot ResolvedPath
 	if cfg, ok := p.config.Sources[Harness(meta.ModelHarness)]; ok && len(cfg.Paths) > 0 {
-		originalRoot = cfg.Paths[0]
+		if meta.Source.FilePath != "" {
+			if matched, found := enumeratedSourceRoot(cfg, ResolvedPath(meta.Source.FilePath)); found {
+				originalRoot = matched
+			}
+		}
+		if originalRoot == "" {
+			originalRoot = cfg.Paths[0]
+		}
 	}
 
 	ds := DiscoveredSession{
@@ -4090,13 +5608,14 @@ func (p *Pipeline) readSessionMetadata(hostDir string, sid SessionID, logPrefix 
 			slog.Warn(logPrefix+": managed transcript unreadable", "session_id", sid, "error", readErr)
 			return nil, readErr
 		}
-		origin, recognitionErr := recognizeManagedOpenCodeProjection(transcriptData, sid)
+		recognition, recognitionErr := captureOpenCodeProjectionRecognition(transcriptData, sid)
 		if recognitionErr != nil {
 			p.reportMetadataRefusal(string(sid), recognitionErr)
 			slog.Warn(logPrefix+": managed OpenCode projection is corrupt", "session_id", sid, "transcript_path", transcriptPath, "error", recognitionErr, "impact", "recovery stopped before legacy fallback so existing index state is not replaced with an empty corpus", "fix", "re-run harvest to regenerate the managed transcript")
 			return nil, recognitionErr
 		}
-		ds.TranscriptOrigin = origin
+		ds.TranscriptOrigin = recognition.origin
+		ds.openCodeRecognition = recognition
 	}
 	if meta.ParentUUID != nil {
 		ds.ParentUUID = meta.ParentUUID
@@ -4129,19 +5648,27 @@ func (p *Pipeline) readSessionMetadata(hostDir string, sid SessionID, logPrefix 
 // Missing input returns (nil, 0, "", nil). Unreadable metadata returns an error
 // that prohibits fallback reconstruction from native source information.
 //
-// Optimization: queries the DB for host_slug and parent_id before scanning the
-// filesystem. If the DB has a location record, jumps directly to the session
-// directory. Falls back to full directory scan only when the session is not in
-// the DB (e.g. pre-DB ingestion data).
+// The database location is authoritative: when it records the session, only
+// that directory is read, and a missing metadata file there is missing input,
+// not a reason to search the tree. The full directory scan runs only when the
+// database has no location for the session (e.g. pre-DB ingestion data) or the
+// lookup itself failed.
 func (p *Pipeline) reconstructFromMetadata(ctx context.Context, sid SessionID) (*DiscoveredSession, int64, string, error) {
-	if err := p.checkStoredMetadataVersion(ctx, sid); err != nil {
+	return p.reconstructFromMetadataIn(ctx, sid, nil)
+}
+
+// reconstructFromMetadataIn is reconstructFromMetadata answering stored
+// location reads from snap when it holds the session. It writes no shared
+// pipeline state, so maintenance passes call it from parallel workers.
+func (p *Pipeline) reconstructFromMetadataIn(ctx context.Context, sid SessionID, snap locationSnapshot) (*DiscoveredSession, int64, string, error) {
+	if err := p.checkStoredMetadataCompatibilityIn(ctx, sid, nil, snap); err != nil {
 		return nil, 0, "", err
 	}
 	outputDir := string(p.config.OutputDir)
 
 	// Fast path: query DB for the session's host_slug and parent_id.
 	if p.metricsStore != nil {
-		hostSlug, parentID, lookupErr := p.metricsStore.LookupSessionLocation(ctx, sid)
+		hostSlug, parentID, lookupErr := p.storedLocation(ctx, sid, snap)
 		if lookupErr != nil {
 			slog.Warn("pipeline: lookup session location", "session_id", sid, "error", lookupErr)
 			// Fall through to full scan below.
@@ -4167,7 +5694,9 @@ func (p *Pipeline) reconstructFromMetadata(ctx context.Context, sid SessionID) (
 					return &result.session, result.startMs, result.transcriptPath, nil
 				}
 			}
-			// DB had a record but the file was missing — fall through to full scan.
+			// The recorded location is authoritative: its metadata file is
+			// missing, so there is nothing to reconstruct from.
+			return nil, 0, "", nil
 		}
 	}
 
@@ -4227,38 +5756,41 @@ func (p *Pipeline) reconstructFromMetadata(ctx context.Context, sid SessionID) (
 //
 // The third return value is the peasant-sync output transcript path (not the raw
 // source_path). It requires knowing the host_slug, which is looked up from the DB
-// via LookupSessionLocation. Returns (nil, 0, "") if any required field is missing.
-func (p *Pipeline) reconstructFromSourceInfo(ctx context.Context, sid SessionID) (*DiscoveredSession, int64, string) {
+// via LookupSessionLocation. A nil session with no error means no source locator
+// was stored. Lookup and validation failures return an error: they do not prove
+// that the native source is unavailable.
+func (p *Pipeline) reconstructFromSourceInfo(ctx context.Context, sid SessionID) (*DiscoveredSession, int64, string, error) {
 	if p.metricsStore == nil {
-		return nil, 0, ""
+		return nil, 0, "", nil
 	}
 	if err := p.checkStoredMetadataVersion(ctx, sid); err != nil {
-		slog.Warn("reconstructFromSourceInfo: stored metadata refused", "session_id", sid, "error", err)
-		p.reportMetadataRefusal(string(sid), err)
-		return nil, 0, ""
+		return nil, 0, "", err
 	}
 	sourcePath, sourceFormat, providerStr, err := p.metricsStore.LookupSourceInfo(ctx, sid)
-	if err != nil || sourcePath == "" {
-		return nil, 0, ""
+	if err != nil {
+		return nil, 0, "", fmt.Errorf("reconstruct stored source locator for session %s: source-info lookup failed: %w; native availability was not tested; restore database access and retry harvest", sid, err)
+	}
+	if sourcePath == "" {
+		return nil, 0, "", nil
 	}
 
 	provider := Harness(providerStr)
 	if !provider.IsKnown() {
-		slog.Warn("reconstructFromSourceInfo: invalid provider", "session_id", sid, "provider", providerStr)
-		return nil, 0, ""
+		return nil, 0, "", fmt.Errorf("reconstruct stored source locator for session %s: unknown provider %q; native availability was not tested; repair the stored provider and retry harvest", sid, providerStr)
 	}
 
 	resolvedSrc, err := NewResolvedPath(sourcePath)
 	if err != nil {
-		slog.Warn("reconstructFromSourceInfo: invalid source path", "session_id", sid, "error", err)
-		return nil, 0, ""
+		return nil, 0, "", fmt.Errorf("reconstruct stored source locator for session %s: source path refused: %w; native availability was not tested; repair the stored locator and retry harvest", sid, err)
 	}
 
 	// Look up host_slug and parent_id to construct the peasant-sync output transcript path.
 	hostSlug, parentID, lookupErr := p.metricsStore.LookupSessionLocation(ctx, sid)
-	if lookupErr != nil || hostSlug == "" {
-		slog.Warn("reconstructFromSourceInfo: cannot determine host_slug", "session_id", sid, "error", lookupErr)
-		return nil, 0, ""
+	if lookupErr != nil {
+		return nil, 0, "", fmt.Errorf("reconstruct stored source locator for session %s: location lookup failed: %w; native availability was not tested; restore database access and retry harvest", sid, lookupErr)
+	}
+	if hostSlug == "" {
+		return nil, 0, "", fmt.Errorf("reconstruct stored source locator for session %s: stored host location is missing; native availability was not tested; repair the stored location and retry harvest", sid)
 	}
 
 	outputDir := string(p.config.OutputDir)
@@ -4278,15 +5810,13 @@ func (p *Pipeline) reconstructFromSourceInfo(ctx context.Context, sid SessionID)
 			origin, recognitionErr := recognizeManagedOpenCodeProjection(transcriptData, sid)
 			if recognitionErr != nil {
 				slog.Warn("reconstructFromSourceInfo: managed OpenCode projection is corrupt", "session_id", sid, "transcript_path", outputTranscriptPath, "error", recognitionErr, "impact", "recovery stopped before legacy fallback so existing index state is not replaced with an empty corpus", "fix", "re-run harvest to regenerate the managed transcript")
-				p.reportMetadataRefusal(string(sid), recognitionErr)
-				return nil, 0, ""
+				return nil, 0, "", recognitionErr
 			}
 			transcriptOrigin = origin
 		} else if !errors.Is(readErr, fs.ErrNotExist) {
 			slog.Warn("reconstructFromSourceInfo: managed transcript unreadable", "session_id", sid,
 				"error", managedInputIOError(outputTranscriptPath, readErr))
-			p.reportMetadataRefusal(string(sid), managedInputIOError(outputTranscriptPath, readErr))
-			return nil, 0, ""
+			return nil, 0, "", managedInputIOError(outputTranscriptPath, readErr)
 		}
 	}
 
@@ -4309,7 +5839,7 @@ func (p *Pipeline) reconstructFromSourceInfo(ctx context.Context, sid SessionID)
 	// metadata file. The database-to-file metadata rebuild is dropped: a lost
 	// metadata beside an intact transcript is reported by `harvest index`, not
 	// silently rebuilt here, so the pair is left for that command to name.
-	return session, 0, outputTranscriptPath
+	return session, 0, outputTranscriptPath, nil
 }
 
 // runReindex implements the --reindex pipeline mode.
@@ -4323,13 +5853,40 @@ func (p *Pipeline) reconstructFromSourceInfo(ctx context.Context, sid SessionID)
 //     - Default: stale producer or missing/changed captured input
 //     - With --force: all sessions matching the explicit harness/session/since filters
 //  3. For each targeted session:
-//     a. Index readable v9/v10 metadata from retained input without adapter refresh
+//     a. Index readable v9/v10 metadata from stored input without adapter refresh
 //     b. For older metadata, try EXTRACT+WRITE from the original source; if missing,
 //     warn and fall back to INDEX+COMPUTE from the existing transcript
 //     c. Run INDEX+COMPUTE
 //  4. Write index_log entries, populate PipelineResult.IndexLog
 func (p *Pipeline) runReindex(ctx context.Context, start time.Time) (*PipelineResult, error) {
 	prog := p.config.Progress
+
+	// `--all` clears the session filters: it rebuilds every saved pair and is
+	// the rebuild entry point, so it is never scoped. A scope that reaches this
+	// path is refused rather than silently dropped, so a run that named
+	// sessions is never answered with a full rebuild.
+	if p.config.RebuildAll {
+		if p.config.Scope != nil {
+			return nil, fmt.Errorf("ingest: `harvest index --all` rebuilds every saved pair and cannot be combined with a session scope; where: ingest.Pipeline.runReindex in internal/ingest/pipeline.go; when: starting a rebuild that also named sessions; impact: no saved pair was read and no store row was written; fix: drop --all to process the named sessions, or drop --session to rebuild every saved pair")
+		}
+		p.config.AllowedSessionIDs = nil
+		p.config.Since = nil
+	}
+
+	// A session-scoped index run resolves its cohort before any stage, so the
+	// content pass and every store-wide pass below see the same upkeep set and a
+	// selection no saved pair can serve is refused with nothing recorded.
+	var scoped *scopedIndexScan
+	if p.config.Scope != nil {
+		found, err := p.scanScopedManagedSessions(ctx)
+		if err != nil {
+			return nil, err
+		}
+		scoped = found
+		p.scopeReport = &found.report
+		p.applyScopeReport(found.report)
+	}
+
 	// harvest index runs the content pass to the end with no budget.
 	contentProfileStart := time.Now()
 	emitProgress(prog, ProgressEvent{Kind: KindStart, Stage: StageContent})
@@ -4347,7 +5904,14 @@ func (p *Pipeline) runReindex(ctx context.Context, start time.Time) (*PipelineRe
 	emitProgress(prog, ProgressEvent{Kind: KindStart, Stage: StageDiscover})
 	// Content recovery repairs the stored capture only. Every scanned target,
 	// recovered or not, still receives the adapter/indexer evaluation below.
-	scanned := p.scanPeasantSyncSessions(ctx)
+	// A session-scoped run already resolved its pairs from the recorded
+	// locations; the whole-tree reader never runs for it.
+	var scanned []reindexTarget
+	if scoped != nil {
+		scanned = scoped.targets
+	} else {
+		scanned = p.scanPeasantSyncSessions(ctx)
+	}
 	if err := ctx.Err(); err != nil {
 		emitProgress(prog, ProgressEvent{Kind: KindEnd, Stage: StageDiscover, Err: err})
 		return nil, fmt.Errorf("pipeline reindex discovery: %w", err)
@@ -4373,8 +5937,24 @@ func (p *Pipeline) runReindex(ctx context.Context, start time.Time) (*PipelineRe
 	// Stored sessions whose saved pair is missing or damaged cannot be found by
 	// the tree scan: the metadata locator is what is gone. They are enumerated
 	// from the database and appended as native re-ingest targets, so
-	// `harvest index` repairs them instead of reporting a command to run.
-	scanned = append(scanned, p.pairRepairTargets(ctx, scanned)...)
+	// `harvest index` repairs them instead of reporting a command to run. The
+	// enumeration reads the stale-index and repair predicates, which the scoped
+	// run has already narrowed to its upkeep set.
+	repairs := p.pairRepairTargets(ctx, scanned)
+	if scoped != nil {
+		// A stored session whose saved pair is gone is unreadable for this run:
+		// its transcript is kept and its store-side upkeep runs, but the pair is
+		// not rebuilt from native input.
+		kept := repairs[:0]
+		for _, target := range repairs {
+			if scoped.unreadable[target.session.SessionID] {
+				continue
+			}
+			kept = append(kept, target)
+		}
+		repairs = kept
+	}
+	scanned = append(scanned, repairs...)
 	prepareProfileStart := time.Now()
 	p.recordIndexProfileStage(StagePrepare, prepareProfileStart, len(scanned), len(scanned))
 
@@ -4400,7 +5980,7 @@ func (p *Pipeline) runReindex(ctx context.Context, start time.Time) (*PipelineRe
 			// Plan from recorded SQL evidence without reading full transcripts.
 			needsWork = target.pairRepair || p.dryRunIndexNeedsWork(ctx, target) || p.adapterTargetNeedsWork(ctx, target)
 		} else {
-			// A pair-repair target has no usable pair, so the retained-index
+			// A pair-repair target has no usable pair, so the stored-index
 			// selection cannot apply: its repair is the work.
 			needsWork = target.pairRepair || p.adapterTargetNeedsWork(ctx, target) || p.indexTargetNeedsWork(ctx, target)
 		}
@@ -4423,17 +6003,21 @@ func (p *Pipeline) runReindex(ctx context.Context, start time.Time) (*PipelineRe
 
 	// Stage 3: FILTER — explicit session and age constraints apply to both stale
 	// and forced work. Saved discovery selection is not an access boundary over
-	// already-stored sessions and is deliberately not applied here.
+	// already-stored sessions and is deliberately not applied here. Only the
+	// session half is tested here: the harness half was already decided upstream,
+	// by pairRepairTargets in Stage 1 for a repair and by the Stage 2 inventory
+	// for the rest, and a repair target may legitimately carry no named harness,
+	// so testing it strictly again would drop repairs this run selected.
 	filterProfileStart := time.Now()
 	filterTotal := len(targeted)
 	emitProgress(prog, ProgressEvent{Kind: KindStart, Stage: StageFilter, Total: filterTotal})
 	filtered := targeted[:0]
 	for _, target := range targeted {
-		allowed := p.config.AllowedSessionIDs == nil || p.config.AllowedSessionIDs[target.session.SessionID]
-		// Retained metadata records the native session start. The managed file's
+		allowed := p.includesSession(target.session.SessionID)
+		// Stored metadata records the native session start. The managed file's
 		// mtime is publication time, so it cannot establish a session's age.
-		if allowed && p.config.Since != nil {
-			allowed = !time.UnixMilli(target.startMs).Before(*p.config.Since)
+		if allowed {
+			allowed = p.withinRunAge(target.startMs)
 		}
 		if allowed {
 			if err := p.checkStoredMetadataVersion(ctx, target.session.SessionID); err != nil {
@@ -4454,8 +6038,10 @@ func (p *Pipeline) runReindex(ctx context.Context, start time.Time) (*PipelineRe
 
 	if p.config.DryRun {
 		result := &PipelineResult{
-			Duration: time.Since(start),
-			Summary:  PipelineSummary{HarvesterVersions: maps.Clone(p.versionTargets()), MetadataVersion: int(CurrentSchemaVersion)},
+			Duration:                          time.Since(start),
+			Summary:                           PipelineSummary{HarvesterVersions: maps.Clone(p.versionTargets()), MetadataVersion: int(CurrentSchemaVersion)},
+			ScopeReport:                       p.scopeReport,
+			CensusForecastNeedsReindexRouting: true,
 		}
 		for _, t := range targeted {
 			result.Sessions = append(result.Sessions, SessionResult{
@@ -4489,18 +6075,54 @@ func (p *Pipeline) runReindex(ctx context.Context, start time.Time) (*PipelineRe
 	// Reuse canonical discovery facts (notably Cursor workspace and SQLite
 	// source kind) instead of reconstructing them from a managed sidecar.
 	sourceSessions := make(map[SessionID]DiscoveredSession)
+	// The rebuild reconciles the rollout catalog from discovery while retaining
+	// rows that no complete root walk can establish as absent.
+	rolloutEnumeration := RolloutEnumeration{Status: RolloutEnumerationNotWalked}
 	for harness, config := range p.config.Sources {
-		factory, ok := p.adapters[harness]
-		if !ok || !config.Enabled {
+		if !config.Enabled {
+			// A source this run leaves out is not part of the walk: nothing was
+			// enumerated and nothing may be replaced. That is not a refusal, even
+			// when an adapter for it is registered.
 			continue
 		}
-		sessions, err := factory(p.fs, p.git, p.salt).Discover(ctx, config)
+		factory, ok := p.adapters[harness]
+		if !ok {
+			if harness == HarnessCodex && p.config.RebuildAll {
+				// An enabled Codex source the run has no adapter for cannot be
+				// enumerated at all, so the catalog cannot be rebuilt from it.
+				rolloutEnumeration = RolloutEnumeration{Status: RolloutEnumerationPartial}
+			}
+			continue
+		}
+		adapter := factory(p.fs, p.git, p.salt)
+		// The full walk keeps the Codex rollout catalog current for every
+		// discovery it runs. A reindex scans the same sources for canonical
+		// facts, so it must attach the same writer: otherwise a database that
+		// is only ever maintained through `harvest index` never gains the
+		// catalog, and the stored-id duplicate lookup that reads it stays
+		// blind. The rebuild reconciles the catalog itself, so it does not
+		// attach the maintenance writer.
+		if catalog, ok := p.store.(CodexRolloutCatalogStore); ok && !p.config.DryRun && !p.config.RebuildAll {
+			AttachCodexRolloutCatalog(adapter, catalog)
+		}
+		sessions, err := adapter.Discover(ctx, config)
 		if err != nil {
 			slog.Warn("reindex: source discovery unavailable", "harness", harness, "error", err)
+			if harness == HarnessCodex && p.config.RebuildAll {
+				rolloutEnumeration = RolloutEnumeration{Status: RolloutEnumerationPartial}
+			}
 			continue
 		}
 		for _, session := range sessions {
 			sourceSessions[session.SessionID] = session
+		}
+		if harness == HarnessCodex && p.config.RebuildAll {
+			rolloutEnumeration = rolloutEnumerationOf(adapter)
+		}
+	}
+	if p.config.RebuildAll {
+		if err := p.rebuildIndexDerivedLookups(ctx, rolloutEnumeration); err != nil {
+			return nil, err
 		}
 	}
 
@@ -4509,19 +6131,20 @@ func (p *Pipeline) runReindex(ctx context.Context, start time.Time) (*PipelineRe
 			// Native re-ingestion is the repair: prefer the session as
 			// discovery saw it, and fall back to the stored source locator
 			// when discovery did not offer it. A source that is gone is
-			// reported, not silently dropped.
-			if !p.routePairRepair(t, sourceSessions, entryByID, inBatch) {
+			// reported, not silently dropped. A forced run counts that as a
+			// failed session instead of indexing the damaged pair.
+			if !p.routePairRepair(ctx, t, sourceSessions, entryByID, inBatch, p.pairRepairInScope(t.session, t.startMs)) && !p.config.Force {
 				fallbackTargets = append(fallbackTargets, t)
 			}
 			continue
 		}
 		// A targeted session whose scanned pair is damaged cannot be indexed
-		// from retained input, whatever maintenance path would otherwise run:
-		// the repair is checked before the retained/adapter split. Only
+		// from stored input, whatever maintenance path would otherwise run:
+		// the repair is checked before the stored/adapter split. Only
 		// selected sessions are checked, so no tree is walked and no pair is
 		// read for work this run does not owe.
 		if p.pairNeedsRepair(ctx, t.session.SessionID) {
-			if !p.routePairRepair(t, sourceSessions, entryByID, inBatch) {
+			if !p.routePairRepair(ctx, t, sourceSessions, entryByID, inBatch, p.pairRepairInScope(t.session, t.startMs)) && !p.config.Force {
 				fallbackTargets = append(fallbackTargets, t)
 			}
 			continue
@@ -4529,11 +6152,11 @@ func (p *Pipeline) runReindex(ctx context.Context, start time.Time) (*PipelineRe
 		if !t.refreshMetadata && !p.adapterTargetNeedsWork(ctx, t) {
 			// harvest index --force is an explicit manual refresh: use a usable
 			// native capture when the recorded source is still there, and
-			// otherwise warn once and index from the retained input, keeping the
+			// otherwise warn once and index from the stored input, keeping the
 			// old artifact and adapter stamp. Routine version-driven indexing
-			// stays retained-first and never reacquires native input here.
+			// stays stored-first and never reacquires native input here.
 			// A native refresh needs the session as discovery saw it (workspace,
-			// worktree, commit context); a locator rebuilt from the retained
+			// worktree, commit context); a locator rebuilt from the stored
 			// sidecar alone would degrade attribution. Only a session this run
 			// discovered is refreshed natively.
 			if p.config.Force {
@@ -4544,9 +6167,9 @@ func (p *Pipeline) runReindex(ctx context.Context, start time.Time) (*PipelineRe
 					continue
 				}
 				if !found {
-					p.reportDiagnostic(DiagnosticEntry{
+					p.reportSessionDiagnostic(t.session.SessionID, DiagnosticEntry{
 						ErrorType: "native_refresh_unavailable", Location: fmt.Sprintf("%s session %s forced refresh", t.session.Harness, t.session.SessionID),
-						Message:     fmt.Sprintf("forced refresh of session %s: native discovery did not offer the session (recorded source %q), so the retained input was indexed instead; the previous artifact and adapter stamp were preserved", t.session.SessionID, t.originalSourcePath),
+						Message:     fmt.Sprintf("forced refresh of session %s: native discovery did not offer the session (recorded source %q), so the stored input was indexed instead; the previous artifact and adapter stamp were preserved", t.session.SessionID, t.originalSourcePath),
 						Remediation: "Enable the harness source in the configuration and restore the original source, then rerun harvest index --force to refresh from native input.",
 					})
 				}
@@ -4572,20 +6195,38 @@ func (p *Pipeline) runReindex(ctx context.Context, start time.Time) (*PipelineRe
 		inBatch[sourceSession.SessionID] = true
 	}
 
-	// Identify root vs child entries for the extract batch. A parent outside
-	// the batch is committed for staging order before the workers start, so a
-	// child whose parent is already stored can be drained; without it the
-	// child's committed pair waits forever on a parent that never drains.
+	// Derive the operational scheduling edge for the maintenance batch. The
+	// logical ParentUUID is retained; missing, unselected, and cyclic parents
+	// yield no edge so every admitted entry stays drainable.
+	{
+		batch := make([]DiffEntry, 0, len(entryByID))
+		for _, e := range entryByID {
+			batch = append(batch, e)
+		}
+		batch = ApplySchedulingParents(batch, p.storedParentSet(ctx, batch))
+		for _, e := range batch {
+			entryByID[e.Session.SessionID] = e
+		}
+	}
+
+	// Identify root vs child entries for the extract batch using only the
+	// operational edge. A parent outside the batch is committed for staging
+	// order before the workers start, so a child whose parent is already
+	// stored can be drained; without it the child's committed pair waits
+	// forever on a parent that never drains.
 	var rootEntries []DiffEntry
 	externalParents := make(map[SessionID]struct{})
 	for _, e := range entryByID {
-		if e.Session.ParentUUID != nil {
-			pid := *e.Session.ParentUUID
-			if inBatch[pid] {
-				childrenOf[pid] = append(childrenOf[pid], e.Session.SessionID)
+		if parent := OperationalParentID(e.Session); parent != nil {
+			if inBatch[*parent] {
+				childrenOf[*parent] = append(childrenOf[*parent], e.Session.SessionID)
 				continue // child: will be processed by its root's goroutine
 			}
-			externalParents[pid] = struct{}{}
+		}
+		if e.Session.ParentUUID != nil {
+			if _, ok := inBatch[*e.Session.ParentUUID]; !ok {
+				externalParents[*e.Session.ParentUUID] = struct{}{}
+			}
 		}
 		rootEntries = append(rootEntries, e)
 	}
@@ -4596,21 +6237,25 @@ func (p *Pipeline) runReindex(ctx context.Context, start time.Time) (*PipelineRe
 	var indexLogEntries []IndexLogEntry
 	var drainIndexed []indexedMeta
 	var drainIndexLogEntries []IndexLogEntry
+	var drainRefusedKinds []RecordKindRefusal
 	extractTotal := len(entryByID) // all extractable sessions (roots + children)
 
+	emitProgress(prog, ProgressEvent{Kind: KindCandidates, Stage: StageExtract, Total: extractTotal + len(fallbackTargets)})
 	emitProgress(prog, ProgressEvent{Kind: KindStart, Stage: StageExtract, Total: extractTotal + len(fallbackTargets)})
 	var extractDoneAtomic atomic.Int64
 	workers := parallelWorkers(p.config)
 
 	if len(rootEntries) > 0 {
-		staging := NewStagingBuffer(extractTotal+1, resolveArenaSizeBytes(DefaultArenaSizeBytes))
+		staging := NewStagingBuffer(extractTotal+1, p.stagingArenaSize())
 		for parentID := range externalParents {
 			// The parent is outside this batch; DB insertion already stored it,
 			// so staging commits it for ordering only.
 			staging.Commit(parentID)
 		}
 
-		var reindexWorkersDone atomic.Bool
+		// workersDone is closed once runParallel returns, so the drain loop
+		// wakes on the producers finishing instead of polling for them.
+		reindexWorkersDone := make(chan struct{})
 		// Reserve every possible per-session reconciliation failure, as in Run.
 		reindexErrChSize := extractTotal + 1
 		if reindexErrChSize < 16 {
@@ -4635,27 +6280,31 @@ func (p *Pipeline) runReindex(ctx context.Context, start time.Time) (*PipelineRe
 			defer reindexWg.Done()
 			extractProfileStart := time.Now()
 			runParallel(ctx.Err, rootEntries, workers, func(entry DiffEntry) workerResult {
-				wr := p.processSession(ctx, entry)
+				wr := p.processSession(ctx, entry, reindexWriteLane)
+				wr.schedulingParentID = OperationalParentID(entry.Session)
+				wr.schedulingResolved = true
 				extractDoneAtomic.Add(1)
 				emitAdvance(prog, StageExtract, 1, extractTotal+len(fallbackTargets))
-				staging.Add(wr)
+				staging.Add(ctx, wr)
 				// BFS over subtree: process children inline (same goroutine → no directory races).
 				queue := childrenOf[entry.Session.SessionID]
 				for len(queue) > 0 {
 					childID := queue[0]
 					queue = queue[1:]
 					childEntry := entryByID[childID]
-					cwr := p.processSession(ctx, childEntry)
+					cwr := p.processSession(ctx, childEntry, reindexWriteLane)
+					cwr.schedulingParentID = OperationalParentID(childEntry.Session)
+					cwr.schedulingResolved = true
 					extractDoneAtomic.Add(1)
 					emitAdvance(prog, StageExtract, 1, extractTotal+len(fallbackTargets))
-					staging.Add(cwr)
+					staging.Add(ctx, cwr)
 					queue = append(queue, childrenOf[childID]...)
 				}
 				// Release heap transcript bytes — arena already has the copy.
 				wr.transcriptData = nil
 				return wr
 			})
-			reindexWorkersDone.Store(true)
+			close(reindexWorkersDone)
 			p.recordIndexProfileStage(StageExtract, extractProfileStart, int(extractDoneAtomic.Load()), extractTotal+len(fallbackTargets))
 		}()
 
@@ -4668,7 +6317,7 @@ func (p *Pipeline) runReindex(ctx context.Context, start time.Time) (*PipelineRe
 			defer reindexWg.Done()
 			dbInsertProfileStart := time.Now()
 			defer close(reindexIndexCh)
-			reindexDrainResults := p.drainLoop(ctx, staging, &reindexWorkersDone, reindexIndexCh, reindexIndexDoneCh, reindexErrCh, prog, extractTotal, reindexWriteLane)
+			reindexDrainResults := p.drainLoop(ctx, staging, reindexWorkersDone, reindexIndexCh, reindexIndexDoneCh, reindexErrCh, prog, extractTotal, reindexWriteLane)
 			sessionResults = append(sessionResults, reindexDrainResults...)
 			emitProgress(prog, ProgressEvent{Kind: KindEnd, Stage: StageDBInsert, Done: len(reindexDrainResults), Total: extractTotal})
 			p.recordIndexProfileStage(StageDBInsert, dbInsertProfileStart, len(reindexDrainResults), extractTotal)
@@ -4681,7 +6330,7 @@ func (p *Pipeline) runReindex(ctx context.Context, start time.Time) (*PipelineRe
 			defer reindexWg.Done()
 			defer close(reindexDownstreamCh)
 			indexProfileStart := time.Now()
-			drainIndexed, drainIndexLogEntries = p.indexLoop(ctx, reindexIndexCh, reindexIndexDoneCh, prog, IndexOutcomeReindexed, "reindex", reindexDownstreamCh, reindexWriteLane)
+			drainIndexed, drainIndexLogEntries, drainRefusedKinds = p.indexLoop(ctx, reindexIndexCh, reindexIndexDoneCh, prog, IndexOutcomeReindexed, "reindex", reindexDownstreamCh, reindexWriteLane)
 			p.recordIndexProfileStage(StageIndex, indexProfileStart, len(drainIndexed), extractTotal)
 		}()
 
@@ -4704,7 +6353,7 @@ func (p *Pipeline) runReindex(ctx context.Context, start time.Time) (*PipelineRe
 			}
 		}
 
-		// Retained sessions need no EXTRACT+WRITE. Warn only when required native
+		// Stored sessions need no EXTRACT+WRITE. Warn only when required native
 		// refresh was unavailable, not for ordinary compatible metadata reuse.
 		fallbackExtractProfileStart := time.Now()
 		for _, t := range fallbackTargets {
@@ -4726,7 +6375,7 @@ func (p *Pipeline) runReindex(ctx context.Context, start time.Time) (*PipelineRe
 		p.recordIndexProfileStage(StageExtract, fallbackExtractProfileStart, len(fallbackTargets), len(fallbackTargets))
 
 		// Stages 5-9: INDEX, COMPUTE, CLEANUP, REPORT, AUDIT (shared with Run).
-		return p.indexComputeAndFinalize(ctx, indexSessions, drainIndexed, sessionResults, storeErr, start, append(append(indexLogEntries, drainIndexLogEntries...), p.contentRecoveryLogEntries()...), IndexOutcomeReindexed, "reindex", &reindexDownstream)
+		return p.indexComputeAndFinalize(ctx, indexSessions, drainIndexed, sessionResults, storeErr, start, append(append(indexLogEntries, drainIndexLogEntries...), p.contentRecoveryLogEntries()...), IndexOutcomeReindexed, "reindex", &reindexDownstream, drainRefusedKinds)
 	}
 
 	// No extractable sessions — all are fallback. Process fallback sessions directly.
@@ -4757,22 +6406,22 @@ func (p *Pipeline) runReindex(ctx context.Context, start time.Time) (*PipelineRe
 	var storeErr error
 
 	// Steps 3e-end: INDEX, COMPUTE, CLEANUP, REPORT, AUDIT (shared with Run).
-	return p.indexComputeAndFinalize(ctx, indexSessions, drainIndexed, sessionResults, storeErr, start, append(append(indexLogEntries, drainIndexLogEntries...), p.contentRecoveryLogEntries()...), IndexOutcomeReindexed, "reindex", nil)
+	return p.indexComputeAndFinalize(ctx, indexSessions, drainIndexed, sessionResults, storeErr, start, append(append(indexLogEntries, drainIndexLogEntries...), p.contentRecoveryLogEntries()...), IndexOutcomeReindexed, "reindex", nil, nil)
 }
 
 // forcedNativeRefreshUsable decides whether harvest index --force re-reads a
-// discovered native source or indexes the retained input. Force is an
-// explicit manual refresh, so the native source is captured when the retained
+// discovered native source or indexes the stored input. Force is an
+// explicit manual refresh, so the native source is captured when the stored
 // input cannot settle the session: the source shows change evidence against
-// the retained capture (a newer clock, a moved locator, a changed parent, an
-// advanced cursor), or the retained input is a directory tree, which has no
+// the stored capture (a newer clock, a moved locator, a changed parent, an
+// advanced cursor), or the stored input is a directory tree, which has no
 // byte proof against the publication capture and so cannot bind publication
 // when indexed on its own. A file source that shows no change is what the
-// retained artifact already consumed; re-reading it is the original-source
-// I/O the retained-first rule exists to avoid, so the retained input is
-// indexed with no native read. A retained artifact produced by a newer adapter
+// stored artifact already consumed; re-reading it is the original-source
+// I/O the stored-first rule exists to avoid, so the stored input is
+// indexed with no native read. A stored artifact produced by a newer adapter
 // than this build is never replaced from native input: the newer producer's
-// evidence is kept and its retained input is indexed as it is.
+// evidence is kept and its stored input is indexed as it is.
 func (p *Pipeline) forcedNativeRefreshUsable(ctx context.Context, target reindexTarget, discovered DiscoveredSession) bool {
 	metadata := p.adapterTargetMetadata(ctx, target)
 	if metadata == nil {
@@ -4785,7 +6434,7 @@ func (p *Pipeline) forcedNativeRefreshUsable(ctx context.Context, target reindex
 }
 
 // retainedInputKind reports the source kind the target's indexer reads for
-// its retained input, or the zero kind when no indexer is registered.
+// its stored input, or the zero kind when no indexer is registered.
 func (p *Pipeline) retainedInputKind(target reindexTarget) TranscriptSourceKind {
 	indexer, ok := p.indexers[target.session.Harness]
 	if !ok {
@@ -4826,7 +6475,12 @@ func (t reindexTarget) repairMetadataPath() string {
 // re-ingestion. The session as discovery saw it is preferred (workspace,
 // worktree, commit context); the stored source locator is the fallback. It
 // reports and returns false when no source is reachable.
-func (p *Pipeline) routePairRepair(target reindexTarget, sourceSessions map[SessionID]DiscoveredSession, entryByID map[SessionID]DiffEntry, inBatch map[SessionID]bool) bool {
+//
+// inScope is the run's explicit-filter verdict for this target, computed by each
+// caller from pairRepairInScope: the tolerant harness test, the session filter,
+// and the --since window. It is a parameter rather than an assumption because
+// the filters are applied by the caller's stage, not here.
+func (p *Pipeline) routePairRepair(ctx context.Context, target reindexTarget, sourceSessions map[SessionID]DiscoveredSession, entryByID map[SessionID]DiffEntry, inBatch map[SessionID]bool, inScope bool) bool {
 	sid := target.session.SessionID
 	if discovered, found := sourceSessions[sid]; found {
 		entryByID[sid] = DiffEntry{Session: discovered, Status: DiffUpdated, pairRepair: true, repairMetadataPath: target.repairMetadataPath()}
@@ -4841,7 +6495,12 @@ func (p *Pipeline) routePairRepair(target reindexTarget, sourceSessions map[Sess
 			return true
 		}
 	}
-	p.reportPairRepairUnavailable(sid, target.originalSourcePath)
+	p.reportPairRepairUnavailable(ctx, sid, target.originalSourcePath, nil, nil)
+	// Returning false leaves the session out of the extract batch. A forced
+	// run still has to count that unrouted repair; the caller must not also
+	// index the stored pair, which is missing or damaged by definition. The
+	// repair is this run's failure only when the run's own filters cover it.
+	p.noteUnroutedForcedRepair(sid, target.session.Harness, target.originalSourcePath, inScope)
 	return false
 }
 
@@ -4919,6 +6578,7 @@ func (p *Pipeline) stageAnnotate(ctx context.Context, sessionIDs []SessionID, pr
 	}
 	workers := parallelWorkers(p.config)
 	total := len(sessionIDs)
+	p.config.IndexProfiler.RecordAnnotationCandidates(total)
 	profiled, useProfile := p.classifier.(ProfiledSessionClassifier)
 	profiler := p.config.IndexProfiler
 
@@ -4937,6 +6597,7 @@ func (p *Pipeline) stageAnnotate(ctx context.Context, sessionIDs []SessionID, pr
 				} else {
 					err = p.classifier.Annotate(ctx, sid)
 				}
+				p.recordAnnotationOutcome(ctx, unbufferedAnnotationOutcome(err))
 				if err != nil {
 					slog.Warn("pipeline: annotate session",
 						"session_id", sid,
@@ -4967,6 +6628,7 @@ func (p *Pipeline) stageAnnotateBuffered(ctx context.Context, sessionIDs []Sessi
 		return nil
 	}
 	profiler := p.config.IndexProfiler
+	profiler.RecordAnnotationCandidates(total)
 
 	sessions := make(chan SessionID, workers)
 	batches := make(chan SessionAnnotationBatch, workers)
@@ -4998,13 +6660,15 @@ func (p *Pipeline) stageAnnotateBuffered(ctx context.Context, sessionIDs []Sessi
 			for sid := range sessions {
 				batch, err := classifier.PrepareAnnotations(ctx, sid, profiler)
 				if err != nil {
+					p.recordAnnotationOutcome(ctx, AnnotationSessionPreparationFailed)
 					results <- SessionAnnotationBatchResult{SessionID: sid, Err: err}
 					continue
 				}
 				if batch.SessionID == "" {
 					batch.SessionID = sid
 				}
-				if batch.Skipped || (len(batch.Writes) == 0 && batch.RunState == nil) {
+				if outcome, done := preparedAnnotationOutcome(batch); done {
+					p.recordAnnotationOutcome(ctx, outcome)
 					results <- SessionAnnotationBatchResult{SessionID: batch.SessionID}
 					continue
 				}
@@ -5017,7 +6681,10 @@ func (p *Pipeline) stageAnnotateBuffered(ctx context.Context, sessionIDs []Sessi
 	writerWG.Add(1)
 	go func() {
 		defer writerWG.Done()
-		ticker := time.NewTicker(annotationFlushInterval)
+		// The periodic flush at the configured interval: progress stays
+		// visible on small or slow batches, bounded by batch size and by
+		// this interval. Same knob as the lane's idle-wait fallback above.
+		ticker := time.NewTicker(p.writeConfig().FlushInterval())
 		defer ticker.Stop()
 		var pending []SessionAnnotationBatch
 		pendingWrites := 0
@@ -5029,15 +6696,18 @@ func (p *Pipeline) stageAnnotateBuffered(ctx context.Context, sessionIDs []Sessi
 			if len(flushed) > len(pending) {
 				flushed = flushed[:len(pending)]
 			}
-			for _, result := range flushed {
+			for i, result := range flushed {
+				p.recordAnnotationOutcome(ctx, flushedAnnotationOutcome(pending[i], result))
 				results <- result
 			}
 			if len(flushed) < len(pending) {
 				for _, batch := range pending[len(flushed):] {
-					results <- SessionAnnotationBatchResult{
+					missing := SessionAnnotationBatchResult{
 						SessionID: batch.SessionID,
 						Err:       fmt.Errorf("pipeline: annotation batch flush returned %d result(s) for %d session batch(es)", len(flushed), len(pending)),
 					}
+					p.recordAnnotationOutcome(ctx, flushedAnnotationOutcome(batch, missing))
+					results <- missing
 				}
 			}
 			pending = pending[:0]
@@ -5071,4 +6741,44 @@ func (p *Pipeline) stageAnnotateBuffered(ctx context.Context, sessionIDs []Sessi
 	close(results)
 	resultWG.Wait()
 	return nil
+}
+
+func (p *Pipeline) debugArtifactsChanged(sessionDir, tmpDir string) (bool, error) {
+	debugDir := defaults.DirDebug.String()
+	installedDir := filepath.Join(sessionDir, debugDir)
+	stagedDir := filepath.Join(tmpDir, debugDir)
+
+	installedEntries, err := p.fs.ReadDir(installedDir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	stagedEntries, err := p.fs.ReadDir(stagedDir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	installedFiles := make(map[string]struct{}, len(installedEntries))
+	for _, entry := range installedEntries {
+		if entry.IsDir() {
+			return true, nil
+		}
+		installedFiles[entry.Name()] = struct{}{}
+	}
+	stagedCount := 0
+	for _, entry := range stagedEntries {
+		if entry.IsDir() {
+			return true, nil
+		}
+		stagedCount++
+		if _, ok := installedFiles[entry.Name()]; !ok {
+			return true, nil
+		}
+		stagedBytes, err := p.fs.ReadFile(filepath.Join(stagedDir, entry.Name()))
+		if err != nil {
+			return false, err
+		}
+		if !p.installedFileEquals(filepath.Join(installedDir, entry.Name()), stagedBytes) {
+			return true, nil
+		}
+	}
+	return len(installedFiles) != stagedCount, nil
 }

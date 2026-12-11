@@ -1,0 +1,138 @@
+# Mounted helper-group chooser segment for the /share production path.
+#
+# Deletion protection is a required-NAME manifest, never a bare count: `role`
+# names every row, `requiredNames` must equal the set of declared roles exactly,
+# and the typed loader rejects a missing, renamed or duplicated role. Roles:
+#
+#   owner-with-helpers        an ordinary owner row that anchors saved helpers.
+#   second-owner-with-helpers another owner, so a second independent group/paging
+#                             state can be exercised without touching the first.
+#   nested-helper-owner       an owner whose member itself anchors a nested group.
+#   eligible-member           a contributable helper member.
+#   ineligible-member         a held helper member (rendered, not contributable).
+#   other-member              a sibling of the eligible member.
+#   second-group-member       page one of the second owner's paged group.
+#   page-two-member           page two of the second owner's paged group.
+#   nested-owner-member       the member that anchors the nested group.
+#   nested-member             the helper inside the nested group.
+#   helper-only-context       a helper-only result with no visible owner row.
+#   context-member            the helper member behind the helper-only context.
+requiredNames:
+  - owner-with-helpers
+  - second-owner-with-helpers
+  - nested-helper-owner
+  - eligible-member
+  - ineligible-member
+  - other-member
+  - second-group-member
+  - second-group-filler-01
+  - second-group-filler-02
+  - second-group-filler-03
+  - second-group-filler-04
+  - second-group-filler-05
+  - second-group-filler-06
+  - second-group-filler-07
+  - second-group-filler-08
+  - second-group-filler-09
+  - second-group-filler-10
+  - second-group-filler-11
+  - second-group-filler-12
+  - second-group-filler-13
+  - second-group-filler-14
+  - second-group-filler-15
+  - second-group-filler-16
+  - second-group-filler-17
+  - second-group-filler-18
+  - second-group-filler-19
+  - second-group-filler-20
+  - second-group-filler-21
+  - second-group-filler-22
+  - second-group-filler-23
+  - second-group-filler-24
+  - page-two-member
+  - nested-owner-member
+  - nested-member
+  - helper-only-context
+  - context-member
+paging:
+  hg_owner2: 25
+owners:
+  - role: owner-with-helpers
+    id: owner-1
+    project: alpha
+    projectHash: hash-alpha
+    startTime: '2026-08-12T09:00:00Z'
+    preview: owner one
+    syncStatus: new
+    groups:
+      - { groupId: hg_owner1, helperThreadCount: 3, memberScope: scope-owner1 }
+  - role: second-owner-with-helpers
+    id: owner-2
+    project: alpha
+    projectHash: hash-alpha
+    startTime: '2026-08-12T08:00:00Z'
+    preview: owner two
+    syncStatus: new
+    groups:
+      - { groupId: hg_owner2, helperThreadCount: 26, memberScope: scope-owner2 }
+  - role: nested-helper-owner
+    id: owner-nested
+    project: beta
+    projectHash: hash-beta
+    startTime: '2026-08-12T07:00:00Z'
+    preview: owner nested
+    syncStatus: new
+    groups:
+      - { groupId: hg_nested_owner, helperThreadCount: 1, memberScope: scope-nested-owner }
+members:
+  - { role: eligible-member, groupId: hg_owner1, id: eligible-member, preview: eligible helper, turnCount: 1, syncStatus: new }
+  # The two counts differ on this row: the chooser prints the conversation
+  # count, never the folded turn count.
+  - { role: other-member, groupId: hg_owner1, id: other-member, preview: other helper, turnCount: 9, conversationTurnCount: 4, syncStatus: new }
+  - { role: ineligible-member, groupId: hg_owner1, id: ineligible-member, preview: held helper, turnCount: 1, syncStatus: held }
+  - { role: second-group-filler-01, groupId: hg_owner2, id: second-group-filler-01, preview: filler helper 1, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-02, groupId: hg_owner2, id: second-group-filler-02, preview: filler helper 2, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-03, groupId: hg_owner2, id: second-group-filler-03, preview: filler helper 3, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-04, groupId: hg_owner2, id: second-group-filler-04, preview: filler helper 4, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-05, groupId: hg_owner2, id: second-group-filler-05, preview: filler helper 5, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-06, groupId: hg_owner2, id: second-group-filler-06, preview: filler helper 6, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-07, groupId: hg_owner2, id: second-group-filler-07, preview: filler helper 7, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-08, groupId: hg_owner2, id: second-group-filler-08, preview: filler helper 8, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-09, groupId: hg_owner2, id: second-group-filler-09, preview: filler helper 9, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-10, groupId: hg_owner2, id: second-group-filler-10, preview: filler helper 10, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-11, groupId: hg_owner2, id: second-group-filler-11, preview: filler helper 11, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-12, groupId: hg_owner2, id: second-group-filler-12, preview: filler helper 12, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-13, groupId: hg_owner2, id: second-group-filler-13, preview: filler helper 13, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-14, groupId: hg_owner2, id: second-group-filler-14, preview: filler helper 14, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-15, groupId: hg_owner2, id: second-group-filler-15, preview: filler helper 15, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-16, groupId: hg_owner2, id: second-group-filler-16, preview: filler helper 16, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-17, groupId: hg_owner2, id: second-group-filler-17, preview: filler helper 17, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-18, groupId: hg_owner2, id: second-group-filler-18, preview: filler helper 18, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-19, groupId: hg_owner2, id: second-group-filler-19, preview: filler helper 19, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-20, groupId: hg_owner2, id: second-group-filler-20, preview: filler helper 20, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-21, groupId: hg_owner2, id: second-group-filler-21, preview: filler helper 21, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-22, groupId: hg_owner2, id: second-group-filler-22, preview: filler helper 22, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-23, groupId: hg_owner2, id: second-group-filler-23, preview: filler helper 23, turnCount: 1, syncStatus: new }
+  - { role: second-group-filler-24, groupId: hg_owner2, id: second-group-filler-24, preview: filler helper 24, turnCount: 1, syncStatus: new }
+  - { role: second-group-member, groupId: hg_owner2, id: second-group-member, preview: second helper, turnCount: 1, syncStatus: new }
+  - { role: page-two-member, groupId: hg_owner2, id: page-two-member, preview: page two helper, turnCount: 1, syncStatus: new }
+  - role: nested-owner-member
+    groupId: hg_nested_owner
+    id: nested-owner-member
+    preview: nested owner helper
+    turnCount: 1
+    syncStatus: new
+    helperGroups:
+      - { groupId: hg_nested_child, helperThreadCount: 1, memberScope: scope-nested-child }
+  - { role: nested-member, groupId: hg_nested_child, id: nested-member, preview: nested helper, turnCount: 1, syncStatus: new }
+contexts:
+  - role: helper-only-context
+    groupId: hg_context1
+    ownerStatus: known_unavailable
+    helperGroups:
+      - { groupId: hg_context1, helperThreadCount: 1, memberScope: scope-context1 }
+#
+# A helper-only grouped result names no ordinary owner row: the chooser must
+# render it honestly without inventing an owner title or an owner selection.
+contextMembers:
+  - { role: context-member, groupId: hg_context1, id: context-member, preview: context helper, turnCount: 1, syncStatus: new }

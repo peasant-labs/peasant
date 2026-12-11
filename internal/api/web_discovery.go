@@ -15,7 +15,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/selectionprojection"
-	"github.com/peasant-labs/peasant/internal/sessionvisibility"
 	"github.com/peasant-labs/peasant/internal/store"
 )
 
@@ -63,19 +62,26 @@ func (s *Server) handleWebDiscovery(w http.ResponseWriter, r *http.Request) {
 }
 
 func buildWebDiscovery(ctx context.Context, db *store.Store, cfg *config.Config, resolver ingest.RepositoryIdentityResolver) ([]WebDiscoveryItem, error) {
-	policy, err := sessionvisibility.New(cfg.Selection)
-	if err != nil {
-		return nil, fmt.Errorf("Web discovery could not build selection status because the saved kickstart selection is invalid in internal/api.buildWebDiscovery. No partial metadata was returned. Run `peasant kickstart` to repair the selection, then retry: %w", err)
-	}
 	rows, err := db.AllSessions(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("Web discovery could not read stored sessions in internal/api.buildWebDiscovery. No partial metadata was returned. Retry; if the failure repeats, inspect the Peasant server logs: %w", err)
 	}
-	mode, matcher, err := policy.ProjectionInputs()
-	if err != nil {
-		return nil, fmt.Errorf("Web discovery could not prepare the canonical selection matcher in internal/api.buildWebDiscovery. No partial metadata was returned. Run `peasant kickstart` to repair the selection, then retry: %w", err)
+	// This endpoint reports the saved INGEST selection, not browsing eligibility.
+	// An unusable selector is a real metadata failure, so it is refused with its
+	// actionable cause rather than masked as an empty selected-mode answer.
+	selection := cfg.Selection
+	if !selection.Mode.IsValid() {
+		return nil, fmt.Errorf("Web discovery could not compute ingest selection status because the saved kickstart selection has no valid mode %q in internal/api.buildWebDiscovery. No partial metadata was returned. Run `peasant kickstart` to repair selection.mode (valid: all, selected), then retry", selection.Mode)
 	}
-	prepared, remoteMultiplicity, nameMultiplicity, err := prepareWebDiscoveryIdentities(ctx, rows, cfg.Selection, resolver)
+	if err := config.ValidateSelection(selection); err != nil {
+		return nil, fmt.Errorf("Web discovery could not compute ingest selection status in internal/api.buildWebDiscovery: %w; no partial metadata was returned; run `peasant kickstart` to repair the saved selection, then retry", err)
+	}
+	var matcher *ingest.SelectionMatcher
+	if selection.Mode == config.SelectionModeSelected {
+		compiled := config.CompileSelectionMatcher(selection)
+		matcher = &compiled
+	}
+	prepared, remoteMultiplicity, nameMultiplicity, err := prepareWebDiscoveryIdentities(ctx, rows, selection, resolver)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +103,7 @@ func buildWebDiscovery(ctx context.Context, db *store.Store, cfg *config.Config,
 		if row.CanonicalRemote != nil {
 			remote = *row.CanonicalRemote
 		}
-		selected := mode == config.SelectionModeAll
+		selected := matcher == nil
 		if matcher != nil {
 			match := matcher.MatchBranchCandidate(ingest.DiscoveryCandidate{SessionID: ingest.SessionID(row.SessionID), Harness: defaults.Harness(row.ModelHarness), GitRemote: remote, ProjectName: row.ProjectName, ClonePath: prepared[i].clonePath, Branch: branch, RemoteMultiplicity: remoteMultiplicity[i], NameMultiplicity: nameMultiplicity[i]})
 			switch match {
@@ -129,6 +135,14 @@ type preparedWebDiscoveryIdentity struct {
 	clonePath         ingest.ClonePath
 	locationID, label string
 	unavailable       bool
+}
+
+// resolvedWebDiscoveryPath caches one physical directory's repository identity
+// across every stored row recorded there. An empty cohort key means the
+// directory is an unavailable location, never a resolved repository.
+type resolvedWebDiscoveryPath struct {
+	identity  preparedWebDiscoveryIdentity
+	cohortKey ingest.RepositoryCohortKey
 }
 
 func unavailableWebDiscoveryIdentity(row store.SessionRow) preparedWebDiscoveryIdentity {
@@ -177,42 +191,34 @@ func prepareWebDiscoveryIdentities(ctx context.Context, rows []store.SessionRow,
 			}
 		}
 	}
-	byPath := map[string]preparedWebDiscoveryIdentity{}
+	byPath := map[string]resolvedWebDiscoveryPath{}
 	for i := range rows {
 		raw := rows[i].GitWorktree
+		if err := ctx.Err(); err != nil {
+			return nil, nil, nil, err
+		}
 		if raw == "" {
 			prepared[i] = unavailableWebDiscoveryIdentity(rows[i])
 			continue
 		}
-		p, ok := byPath[raw]
+		resolved, ok := byPath[raw]
 		if !ok {
-			clone, err := pathResolver.Resolve(raw)
+			var err error
+			resolved, err = resolveWebDiscoveryPath(ctx, pathResolver, resolver, rows[i])
 			if err != nil {
-				if errors.Is(err, fs.ErrNotExist) {
-					prepared[i] = unavailableWebDiscoveryIdentity(rows[i])
-					continue
-				}
-				return nil, nil, nil, fmt.Errorf("Web discovery could not resolve repository identity for session %q because its stored worktree is unavailable in internal/api.prepareWebDiscoveryIdentities. No partial metadata was returned. Restore the repository or re-ingest the session, then retry: %w", rows[i].SessionID, err)
+				return nil, nil, nil, err
 			}
-			identity, err := resolver.ResolveRepositoryIdentity(ctx, clone)
-			if err != nil || identity.CohortKey == "" {
-				return nil, nil, nil, fmt.Errorf("Web discovery could not resolve repository topology for session %q in internal/api.prepareWebDiscoveryIdentities. No partial metadata was returned because repository identity would be ambiguous. Restore a valid Git repository and retry: %w", rows[i].SessionID, err)
-			}
-			digest := sha256.Sum256([]byte(identity.CohortKey.String()))
-			id := fmt.Sprintf("rl_%x", digest[:16])
-			matchPath := clone
-			if saved := selected[ingest.Harness(rows[i].ModelHarness)][identity.CohortKey]; saved != "" {
-				matchPath = saved
-			}
-			p = preparedWebDiscoveryIdentity{clonePath: matchPath, locationID: id}
-			byPath[raw] = p
-			cohortKeys[i] = identity.CohortKey
+			byPath[raw] = resolved
 		}
-		prepared[i] = p
-		if cohortKeys[i] == "" {
-			clone, _ := pathResolver.Resolve(raw)
-			identity, _ := resolver.ResolveRepositoryIdentity(ctx, clone)
-			cohortKeys[i] = identity.CohortKey
+		prepared[i] = resolved.identity
+		if resolved.cohortKey == "" {
+			// An unavailable location carries no cohort evidence, so it takes no
+			// part in ambiguity or label grouping.
+			continue
+		}
+		cohortKeys[i] = resolved.cohortKey
+		if saved := selected[ingest.Harness(rows[i].ModelHarness)][resolved.cohortKey]; saved != "" {
+			prepared[i].clonePath = saved
 		}
 		harness := ingest.Harness(rows[i].ModelHarness)
 		remoteEvidence[i] = selectionprojection.CohortEvidence{Harness: harness, Text: ingest.NormalizeRemoteForMatch(value(rows[i].CanonicalRemote)), CohortKey: cohortKeys[i]}
@@ -230,6 +236,48 @@ func prepareWebDiscoveryIdentities(ctx context.Context, rows []store.SessionRow,
 		}
 	}
 	return prepared, selectionprojection.CohortMultiplicities(remoteEvidence), selectionprojection.CohortMultiplicities(nameEvidence), nil
+}
+
+// resolveWebDiscoveryPath resolves one recorded directory to its repository
+// location.
+//
+// A session with a captured Git worktree must resolve to repository topology:
+// a failure there stays fail-closed, because a non-empty worktree that no
+// longer describes a repository is ambiguous evidence. A session without a
+// captured worktree only has a recorded directory — the canonical project
+// directory, which may be outside Git entirely — so a failed topology there
+// yields the unavailable location instead of failing the whole discovery
+// projection. Historical sessions whose project was never a Git checkout are
+// ordinary stored data; one of them must not take down every list that joins it.
+func resolveWebDiscoveryPath(ctx context.Context, pathResolver ingest.PathIdentityResolver, resolver ingest.RepositoryIdentityResolver, row store.SessionRow) (resolvedWebDiscoveryPath, error) {
+	raw := row.GitWorktree
+	clone, err := pathResolver.Resolve(raw)
+	if err != nil {
+		if row.RecordedWorktree == "" || errors.Is(err, fs.ErrNotExist) {
+			return resolvedWebDiscoveryPath{identity: unavailableWebDiscoveryIdentity(row)}, nil
+		}
+		return resolvedWebDiscoveryPath{}, fmt.Errorf("Web discovery could not resolve repository identity for session %q because its stored worktree is unavailable in internal/api.prepareWebDiscoveryIdentities. No partial metadata was returned. Restore the repository or re-ingest the session, then retry: %w", row.SessionID, err)
+	}
+	identity, identityErr := resolver.ResolveRepositoryIdentity(ctx, clone)
+	if identityErr == nil && identity.CohortKey != "" {
+		digest := sha256.Sum256([]byte(identity.CohortKey.String()))
+		return resolvedWebDiscoveryPath{
+			identity:  preparedWebDiscoveryIdentity{clonePath: clone, locationID: fmt.Sprintf("rl_%x", digest[:16])},
+			cohortKey: identity.CohortKey,
+		}, nil
+	}
+	if row.RecordedWorktree != "" {
+		if identityErr == nil {
+			identityErr = fmt.Errorf("the repository identity resolver returned no cohort key for %q", clone)
+		}
+		return resolvedWebDiscoveryPath{}, fmt.Errorf("Web discovery could not resolve repository topology for session %q in internal/api.prepareWebDiscoveryIdentities. No partial metadata was returned because repository identity would be ambiguous. Restore a valid Git repository and retry: %w", row.SessionID, identityErr)
+	}
+	unavailable := unavailableWebDiscoveryIdentity(row)
+	// The directory is still exact-path selection evidence even though it is not
+	// a repository location, so a configured project that records this directory
+	// keeps selecting its sessions.
+	unavailable.clonePath = clone
+	return resolvedWebDiscoveryPath{identity: unavailable}, nil
 }
 
 func value(v *string) string {

@@ -28,22 +28,32 @@ Discovery runs before the interactive screen. The guided flow then presents:
    sessions are branchless shows them directly under the project row.
 3. **New branches:** for a narrowed selection, choose whether future branches in fully selected
    projects should be imported automatically. This section is hidden when all sessions are selected.
-4. **Privacy:** review synthetic examples processed by the real Standard redactor used before a later
+4. **Publication:** keep transcripts local, or plan to publish later. Either answer only records a
+   preference.
+5. **Auto-publish:** "publish automatically?" with the answers `yes` and `not now`, which is the
+   default. The line under the question says that you choose which folders go to which collectives
+   in settings later. `yes` saves `push.autoPublishIntent: true` and also sets
+   `push.sharePreference` to `share-later`, because the intent never holds beside keep local:
+   choosing keep local afterwards withdraws it. `not now` changes nothing else. Neither answer saves
+   an auto-publish rule, installs a Git hook, or contacts a Village. The intent is a saved answer
+   that the local settings read reports; the auto-publish rules in `hooks.yaml` decide what a push
+   publishes.
+6. **Privacy:** review synthetic examples processed by the real Standard redactor used before a later
    explicit publication. Each canonical category leads a tokenized diff: `- before:` marks removed
    input and `+ after:` marks replacement output, so color is never the only distinction. Local
    imports remain original unless you explicitly run `peasant redact`. If kickstart cannot validate
    an example, it withholds that unverified output and displays an actionable error; the settings flow
    remains available.
-5. **Content license:** choose the default license for a later explicit share. No license is the
+7. **Content license:** choose the default license for a later explicit share. No license is the
    default, and saving any default does not publish anything.
-6. **Sharing visibility:** when connected to a Village, choose the default visibility for later
+8. **Sharing visibility:** when connected to a Village, choose the default visibility for later
    explicit pushes. A disconnected flow offers an optional login at this boundary before continuing
    locally without the visibility section. Login keeps the buffered selection, filters, tree position,
    and preview focus in place, and publishes nothing.
-7. **Claude retention:** when Claude Code sessions were discovered, choose how long Claude Code keeps
+9. **Claude retention:** when Claude Code sessions were discovered, choose how long Claude Code keeps
    its local transcript files.
-8. **Review and save:** review every visible buffered value and the promised local effects, then
-   confirm one config commit. The consent summary states that kickstart publishes nothing.
+10. **Review and save:** review every visible buffered value and the promised local effects, then
+    confirm one config commit. The consent summary states that kickstart publishes nothing.
 
 Where a section includes narrative guidance, it shows its setting heading first, then its short guide
 band and field description, then the control. Background-bearing guide and diff rows fill the complete
@@ -58,8 +68,8 @@ no transcript, and it writes nothing to disk or to the local store to show the p
 keeps the turns of the last few previewed sessions in memory only, and it drops them when it exits.
 A session that discovery found no transcript for is identified as not imported yet.
 
-Changing selection controls future discovery and import lists. It does not delete sessions already in
-the local store and does not remove copies shared previously.
+Changing selection controls future discovery and import. It does not hide sessions already in the
+local store, delete them, or remove copies shared previously.
 
 ## Save, retention, and local import
 
@@ -100,6 +110,47 @@ Village login and push remain separate, explicit actions.
 Pressing `esc` or `q` opens a leave-without-saving confirmation. Confirming that exit leaves the config
 and Claude settings bytes unchanged and does not run local ingest.
 
+## Setup in the browser
+
+The local web app runs the same setup at `/kickstart`. It reads the same steps, in the same order
+and with the same words as the terminal flow, from one definition on the server, and it saves the
+same `config.yaml` for the same answers. The page decides none of that: what a step offers, when it
+shows, and whether an answer is valid are the server's.
+
+- **First run.** Until setup has been saved, every top-level page of the app sends you to
+  `/kickstart`, and so does `/selection`, which changes the file that setup creates. Once setup is
+  saved the app never redirects again. A link to a recorded session or the publish wizard is never
+  redirected. `/selection` waits for the answer before it starts anything, so it opens no session on
+  the way to setup. If the app cannot tell whether setup was saved, it redirects nothing.
+- **Run it again.** Settings has a "run setup again" link at the top. It opens `/kickstart` with your
+  saved choices filled in, the way `peasant kickstart` restores them.
+- **Only the selection.** `/selection` is the same page with three steps: choose sessions, review,
+  and import. Settings links to it from the projects section. It saves only the `selection` keys and
+  leaves every other setting as it was. It edits a configuration that setup wrote: before setup has
+  been saved it refuses to save, writes nothing, and says to run setup first at `/kickstart`. It has
+  its own session, so opening it never disturbs a setup that is already open.
+- **Many tabs.** Every tab of a page shares one live session. An answer in one tab appears in the
+  others without a reload. If you change a field that another tab changed after you last looked, your
+  answer is applied and the page says which field it replaced.
+- **Scan and import.** The scan of your recorded sessions starts when the page opens and its progress
+  is shown as it runs. The import runs once, after you save, and keeps running if you close the page.
+- **Saving.** Nothing is written until the review step. The review lists any answered field whose
+  saved value changed while you were setting up, with a choice of keeping yours or taking the saved
+  value for each. A field you did not answer is never overwritten, with one exception: an answer can
+  set another field as a side effect (choosing to publish automatically sets the share preference),
+  and if that field's saved value changed while you were setting up, the review lists it too. The
+  summary describes what the save will write, starting from the file as it is now, so taking the
+  saved value shows the saved value. When the retention step showed a Claude Code period, the save
+  applies that period after the configuration is saved, whether you changed it or not, as the terminal
+  does. Under the summary, a collapsed view shows the exact lines that change in `config.yaml`.
+- **After saving.** The page shows the import's progress, the notes from reading your sessions, and
+  links to what you may want next, including the automatic publishing section of settings. Setup
+  never publishes a transcript and never installs a Git hook. Both stay explicit actions that you
+  start yourself.
+
+The page is a client of the same local API as the rest of the app, and it accepts changes only from
+the app's own origin. `--reset` exists only on the command line.
+
 ## Dense config editor
 
 Use `peasant config` when setup guidance is not needed. `peasant settings` is an alias for the same
@@ -132,7 +183,18 @@ describes what the branchless rows save.
 ## Reset and standalone boundaries
 
 `--reset` removes Peasant configuration, credentials, database, ingested data, and state before
-starting again. Without `--reset`, kickstart loads the resolved `--config` or `--config-dir` file and
+starting again. It lists those paths and asks for confirmation first. Without a terminal it refuses
+and removes nothing; pass `--confirm` to reset from a script. `--confirm` without `--reset` is
+rejected. After a confirmed reset kickstart starts the setup wizard, which needs a terminal, so
+`--reset --confirm` from a script removes the data and then exits 1 with the no-terminal error.
+At the prompt only `y` or `yes` (any case, surrounding blanks ignored) resets; anything else,
+including `y` followed by more words, keeps everything. `peasant prune` reads its prompt the same way.
+Known limits: `--reset` removes each target in turn and stops at the first one it cannot remove, so
+on a partly read-only data directory it can leave a partial reset. The error names the target that failed, and the ones before it are already gone.
+It also takes no harvest run lock, so do not run it while a harvest or `peasant web` is writing the
+same data directory.
+
+Without `--reset`, kickstart loads the resolved `--config` or `--config-dir` file and
 changes that configuration. It preserves unrelated settings, custom source paths, and other loaded
 values. Kickstart does not rebuild the file from defaults or silently write a different path.
 
@@ -151,6 +213,17 @@ A new branch in a selected project follows the saved `autoIngestNewBranches` val
 - `true` lets discovery include a branch that is not in the saved branch list.
 - `false` keeps discovery on the saved branch list. A project choice with no branch list still means
   all branches in that selected project.
+
+Kickstart saves the branches you chose. Choosing a branch saves that branch, even when it is the
+only branch in its clone, and ticking a project saves every branch it shows. A session recorded
+later on another branch of that clone is imported only when `autoIngestNewBranches` is `true`. The
+terminal and the web setup page save the same selection for the same chosen sessions, whichever row
+you ticked. Only a clone with no named branch is saved without a branch list, because it has no
+branch to name. A selection saved by an earlier version can still hold a project with no branch
+list. It keeps meaning all branches until you change the selection and save it again, when the list of
+the branches you chose replaces it. The review step shows that change. A rule with a branch list never
+imports a session that has no branch, such as one recorded in a detached checkout, even when
+`autoIngestNewBranches` is `true`; kickstart saves those sessions by session id.
 
 An exact branch exclusion still wins when `autoIngestNewBranches` is `true`. Clearing one available
 branch records a denial for that physical clone and branch. It does not disable automatic discovery
@@ -289,20 +362,20 @@ does not delete existing data.
 
 ## Viewer lists and stored data
 
-Home, Map, and the command palette show the same project list. If one available child session is
-selected, its stored parent project appears in that list. Showing the parent does not select its
-sibling sessions. The normal push chooser still offers only sessions that the saved selection admits.
+Home and Map show every stored project. If one available child session is selected, its stored
+parent project appears in that list. Showing the parent does not select its sibling sessions.
 
-When the saved selection hides every stored project, Home and Map show one recovery panel. The panel
-shows aggregate hidden project and session counts. It does not show project names, session IDs, or
-paths. It states that the data stays ingested and indexed, is absent from the web viewer, and is not
-available for a future push. It also states that Peasant did not delete data. The panel provides a
-copyable `peasant kickstart` command. A store with no recorded projects keeps the first-use ingest
-message instead.
+Selection controls future ingestion and the hook/CLI push and prune choices. It is not a browsing
+filter and not an access-control rule for stored history: Home, Map/Review, the session and
+project lists, search, the command palette, counts, and the share chooser show every ingested row
+they are allowed to show for its origin, index readiness, and the explicit query or account bounds.
+The share chooser still lists every ingested pushable session; a row the saved selector leaves out
+of future automatic or CLI publication is marked outside the selection, and an explicit publish
+from the chooser remains a separate user action. A restrictive, empty, stale, or invalid saved
+selection cannot hide the library or produce an all-hidden state.
 
-Selection scopes discovery, viewer lists, and future push choices. It is not an access-control rule
-for stored history. A direct link to a stored session or canonical project still resolves. Saving a
-narrow selection does not delete files or database rows, and it does not unpublish Village copies.
+A direct link to a stored session or canonical project still resolves. Saving a narrow selection
+does not delete files or database rows, and it does not unpublish Village copies.
 
 `peasant prune --unselected` is a separate destructive command. It requires
 `selection.mode: selected`. It checks harness, project, clone, branch, explicit session, and exact

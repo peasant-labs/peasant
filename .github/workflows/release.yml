@@ -1,22 +1,12 @@
 name: Release
 
-# Tag-triggered binary release pipeline. The tag is pushed by release-pr.yml's
+# Tag-triggered binary release pipeline. The tag is pushed by release-batch.yml's
 # App token (the default GITHUB_TOKEN cannot push a tag that re-triggers a
 # workflow), so this runs automatically when a release PR merges.
 #
 # The `v*` filter matches Peasant release tags (v0.1.0, v0.1.0-rc1).
 # release-guard parse-tag is the defense-in-depth re-check inside the guard job.
 on:
-  # Instantiate the complete caller/reusable-workflow graph on relevant PRs so
-  # GitHub validates permission propagation before an immutable tag exists. The
-  # guard job is push-only, so every production job skips after static validation.
-  pull_request:
-    branches: [develop]
-    paths:
-      - ".github/workflows/release.yml"
-      - ".github/workflows/e2e.yml"
-      - ".github/workflows/release-e2e.yml"
-      - ".github/workflows/release-validate.yml"
   push:
     tags:
       - "v*"
@@ -28,6 +18,22 @@ concurrency:
 permissions: {}
 
 jobs:
+  # Route the x86_64 release and smoke jobs to the self-hosted MicroVM pool,
+  # with a Blacksmith amd64 fallback when the pool is unavailable. Routing comes from
+  # the shared runner-router reusable workflow. `guard`, `nix-vendor-hash`, the
+  # arm64 `smoke` entry, and `macos-cask-smoke` keep their current runners.
+  determine-runner:
+    # The caller must grant at least what the called router workflow declares
+    # (contents: read); this workflow's top-level permissions are empty, so the
+    # grant is explicit here.
+    permissions:
+      contents: read
+    uses: peasant-labs/infra/.github/workflows/runner-router.yml@71e687cef7eede9a63659be98ce9adac3c563398
+    with:
+      fallback: '["blacksmith-4vcpu-ubuntu-2404"]'
+    secrets:
+      RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+
   # Gate the build: reject tags not created by the release App and tags outside
   # the Peasant release grammar. Final releases no longer require a prior rc.
   guard:
@@ -39,6 +45,9 @@ jobs:
       contents: read
     env:
       TAG: ${{ github.ref_name }}
+    outputs:
+      prerelease: ${{ steps.parse.outputs.kind == 'rc' }}
+      latest: ${{ steps.parse.outputs.kind == 'final' }}
     steps:
       - name: Verify release tag actor
         env:
@@ -48,7 +57,7 @@ jobs:
           EXPECTED_RELEASE_ACTOR_ID: "291504229"
         run: |
           if [ "$RELEASE_ACTOR" != "$EXPECTED_RELEASE_ACTOR" ] || [ "$RELEASE_ACTOR_ID" != "$EXPECTED_RELEASE_ACTOR_ID" ]; then
-            echo "::error::release tag ${TAG} was pushed by ${RELEASE_ACTOR} (${RELEASE_ACTOR_ID}), not the peasant-labs-releaser App. Create releases only by merging a protected release PR."
+            echo "::error::release tag ${TAG} was pushed by ${RELEASE_ACTOR} (${RELEASE_ACTOR_ID}), not the peasant-labs-releaser App. Use the release batch to tag a fresh queued release."
             exit 1
           fi
 
@@ -57,6 +66,7 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -67,6 +77,41 @@ jobs:
       - name: Parse + classify the tag
         id: parse
         run: go run github.com/peasant-labs/schema/cmd/release-guard parse-tag "$TAG"
+
+  verify-tag:
+    name: verify the tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Check out release-intent
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: peasant-labs/infra
+          ref: db8f1938e9a67a40914c2ab0a232ebc2243adaac
+          path: infra-tool
+          sparse-checkout: tools/release
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: infra-tool/tools/release/go.mod
+          cache: false
+      - name: Build release-intent
+        env:
+          GOWORK: "off"
+        run: go build -C infra-tool/tools/release -o "${RUNNER_TEMP}/release-intent" ./cmd/release-intent
+      - name: Verify the tag is on the default branch
+        run: '"${RUNNER_TEMP}/release-intent" verify-tag --tag "${GITHUB_REF_NAME}" --branch "origin/${DEFAULT_BRANCH}"'
 
   nix-vendor-hash:
     name: assert nix vendorHash current
@@ -80,6 +125,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 1
+          persist-credentials: false
 
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@33c9ab3ef95cd57c164d9d6eb1f9a46338538d41 # main
@@ -99,6 +145,7 @@ jobs:
     needs: [guard, nix-vendor-hash]
     permissions:
       contents: read
+      pull-requests: read
     uses: ./.github/workflows/e2e.yml
 
   release-e2e:
@@ -106,30 +153,40 @@ jobs:
     needs: [guard, nix-vendor-hash]
     permissions:
       contents: read
+    # The called workflow's determine-runner job reads secrets.RUNNER_STATUS_TOKEN;
+    # secrets do not cross a reusable-workflow call unless passed explicitly.
+    secrets:
+      RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
     uses: ./.github/workflows/release-e2e.yml
 
-  # Build + publish: one Linux runner cross-compiles all four targets (pure-Go,
-  # CGO_ENABLED=0), then goreleaser produces archives + checksums + deb/rpm and
-  # creates the GitHub (pre)release. The Homebrew cask push is skip_upload:"auto"
-  # (final tags only, never rc); the AUR push stays skip_upload:"true" (no-op).
-  release:
-    name: release (goreleaser)
-    needs: [guard, nix-vendor-hash, e2e, release-e2e]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+  # Build without a write token. The publish job receives only the built files.
+  build:
+    name: build release artifacts
+    needs: [determine-runner, guard, verify-tag, nix-vendor-hash, e2e, release-e2e]
+    runs-on: ${{ fromJson(needs.determine-runner.outputs.runner) }}
     timeout-minutes: 30
     permissions:
-      contents: write # create the GitHub Release and upload assets
+      contents: read
+    env:
+      # The release body. The staging steps keep it beside dist/assets, never
+      # inside it, and the publisher reads it as dist/release-notes.md.
+      RELEASE_NOTES: release-notes.md
     steps:
       - name: Checkout repository (full history for changelog)
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+          # Our pool keeps GOCACHE/GOMODCACHE on the host, so the GitHub cache
+          # there only re-downloads that host's own snapshot, and a key miss tars
+          # the whole shared cache for an upload over the 10 GB limit.
+          cache: ${{ needs.determine-runner.outputs.pool != 'true' }}
 
       - name: Set up pnpm
         uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -154,36 +211,141 @@ jobs:
             exit 1
           fi
 
-      - name: Mint App token for Homebrew tap
-        id: tap_tok
-        uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1
-        with:
-          app-id: ${{ secrets.PEASANT_RELEASER_APP_ID }}
-          private-key: ${{ secrets.PEASANT_RELEASER_APP_PRIVATE_KEY }}
-          owner: peasant-labs
-          repositories: homebrew-tap
-
       - name: Install patched GoReleaser v2.17.1
         run: |
           scripts/install-goreleaser "$RUNNER_TEMP/goreleaser-bin"
           echo "$RUNNER_TEMP/goreleaser-bin" >> "$GITHUB_PATH"
       - name: Run goreleaser
-        run: |
-          "$RUNNER_TEMP/goreleaser-bin/goreleaser" release --clean
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-          # AUR_KEY is a placeholder: the AUR push stays skip_upload:"true", so it
-          # is never used until AUR publishing is separately approved. The tap
-          # token IS used — the Homebrew cask push is skip_upload:"auto" and writes
-          # to the tap on final tags — and is minted from the GitHub App above.
-          AUR_KEY: ${{ secrets.AUR_KEY || 'unset-publisher-disabled' }}
-          TAP_GITHUB_TOKEN: ${{ steps.tap_tok.outputs.token }}
+          TAG: ${{ github.ref_name }}
+          AUR_KEY: "publisher-disabled"
+        run: |
+          set -euo pipefail
+          PEASANT_RELEASE_HEADER="$(go run ./scripts/release-header -tag "$TAG")"
+          export PEASANT_RELEASE_HEADER
+          "$RUNNER_TEMP/goreleaser-bin/goreleaser" release --clean --skip=publish
+          printf '%s\n' "$PEASANT_RELEASE_HEADER" > "dist/${RELEASE_NOTES}"
+
+      - name: Check release binary sizes
+        run: ./scripts/check-release-binary-size dist
+
+      - name: Stage the bare Windows binary at its checksum name
+        run: |
+          set -euo pipefail
+          # `goreleaser release --skip=publish` leaves the bare Windows binary
+          # in its build subdirectory, but the checksums and release assets name
+          # it `peasant_<version>_windows_amd64.exe` at the dist root. The
+          # publisher would normally copy it there; stage it so the checksum
+          # verification and the release-dist artifact both see it.
+          exe_name="$(awk '$2 ~ /_windows_amd64\.exe$/ {print $2; exit}' dist/checksums.txt)"
+          test -n "${exe_name}"
+          exe_src="$(find dist -type f -name '*.exe' ! -path "dist/${exe_name}" -print -quit)"
+          test -n "${exe_src}"
+          cp "${exe_src}" "dist/${exe_name}"
+          ls -l "dist/${exe_name}"
+
+      - name: Verify release checksums
+        run: |
+          set -euo pipefail
+          test -s dist/checksums.txt
+          (cd dist && sha256sum --check checksums.txt)
+
+      # publish-release takes one flat directory of regular files (--assets) and
+      # the release notes file beside it (--notes). GoReleaser's dist holds
+      # per-target build directories, so its top-level files are copied into
+      # dist/assets and the rest is moved out of the artifact. The notes sit
+      # beside the assets, not inside them, so they are the release body and not
+      # an asset.
+      - name: Stage the release assets in one flat directory
+        run: |
+          set -euo pipefail
+          goreleaser_out="$(mktemp -d "$RUNNER_TEMP/goreleaser-dist.XXXXXX")"
+          mv dist "${goreleaser_out}/dist"
+          mkdir -p dist/assets
+          mv "${goreleaser_out}/dist/${RELEASE_NOTES}" "dist/${RELEASE_NOTES}"
+          find "${goreleaser_out}/dist" -mindepth 1 -maxdepth 1 -type f -exec cp -- {} dist/assets/ \;
+
+      # The published asset set is exact: every file checksums.txt names,
+      # checksums.txt itself, and GoReleaser's four metadata files, and
+      # nothing else. A new or missing file fails here, before any release
+      # exists, instead of publishing a release the install docs do not
+      # describe.
+      - name: Verify the staged release assets
+        run: |
+          set -euo pipefail
+          test -s "dist/${RELEASE_NOTES}" || { echo "::error::dist/${RELEASE_NOTES} is missing or empty"; exit 1; }
+          stray="$(find dist/assets -mindepth 1 ! -type f -print -quit)"
+          if [ -n "${stray}" ]; then
+            echo "::error::dist/assets must hold only regular files; found ${stray}"
+            exit 1
+          fi
+          test -s dist/assets/checksums.txt || { echo "::error::dist/assets/checksums.txt is missing or empty"; exit 1; }
+          expected="$( { awk '{print $2}' dist/assets/checksums.txt; echo checksums.txt; printf '%s\n' CHANGELOG.md artifacts.json config.yaml metadata.json; } | LC_ALL=C sort)"
+          staged="$(find dist/assets -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)"
+          if [ "${staged}" != "${expected}" ]; then
+            echo "::error::dist/assets does not hold exactly the checksummed files, checksums.txt and the GoReleaser metadata. If GoReleaser's output changed on purpose, update the expected metadata list in BOTH this step of .github/workflows/release.yml and internal/e2e/testdata/workflows/release_publish_contract.yaml."
+            diff <(printf '%s\n' "${expected}") <(printf '%s\n' "${staged}") || true
+            exit 1
+          fi
+          (cd dist/assets && sha256sum --check checksums.txt)
+          ls -l dist dist/assets
+
+      - name: Hand release artifacts to the publisher
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: publish GitHub Release
+    needs: [guard, verify-tag, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Check out release-intent
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: peasant-labs/infra
+          ref: db8f1938e9a67a40914c2ab0a232ebc2243adaac
+          path: infra-tool
+          sparse-checkout: tools/release
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: infra-tool/tools/release/go.mod
+          cache: false
+
+      - name: Build release-intent
+        env:
+          GOWORK: "off"
+        run: go build -C infra-tool/tools/release -o "${RUNNER_TEMP}/release-intent" ./cmd/release-intent
+
+      - name: Download the release artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: release-dist
+          path: dist
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.guard.outputs.prerelease }}
+          LATEST: ${{ needs.guard.outputs.latest }}
+        run: '"${RUNNER_TEMP}/release-intent" publish-release --tag "$TAG" --repo "$GITHUB_REPOSITORY" --assets dist/assets --notes dist/release-notes.md --prerelease "$PRERELEASE" --latest "$LATEST"'
 
   # Post-publish smoke: download the released linux archives on NATIVE runners
   # (no QEMU) and assert the binary is static and reports the tag version.
   smoke:
     name: smoke (${{ matrix.arch }})
-    needs: release
+    needs: [determine-runner, publish]
     strategy:
       fail-fast: false
       matrix:
@@ -192,7 +354,9 @@ jobs:
             arch: amd64
           - runs-on: blacksmith-2vcpu-ubuntu-2404-arm
             arch: arm64
-    runs-on: ${{ matrix.runs-on }}
+    # Only the amd64 entry routes to the pool; the arm64 entry keeps its arm64
+    # runner so the native arm64 archive still installs on arm64.
+    runs-on: ${{ matrix.arch == 'amd64' && fromJson(needs.determine-runner.outputs.runner) || matrix.runs-on }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -201,7 +365,18 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       ARCH: ${{ matrix.arch }}
     steps:
+      # The pool's runners keep their workspace between jobs, so this job never
+      # downloads into the (reused) repository workspace: a fresh directory per
+      # run keeps a same-version rerun and an older-version archive from making
+      # `gh release download` or the archive glob ambiguous.
+      - name: Stage a clean download directory
+        run: |
+          set -euo pipefail
+          staging="$(mktemp -d "$RUNNER_TEMP/release-smoke.XXXXXX")"
+          echo "SMOKE_DIR=$staging" >> "$GITHUB_ENV"
+
       - name: Download the released archive
+        working-directory: ${{ env.SMOKE_DIR }}
         run: |
           set -euxo pipefail
           gh release download "$TAG" \
@@ -211,20 +386,33 @@ jobs:
           tar xzf peasant_*_linux_"${ARCH}".tar.gz
 
       - name: Assert the binary is statically linked
+        working-directory: ${{ env.SMOKE_DIR }}
         run: |
           set -uo pipefail
-          if ldd ./peasant 2>&1 | grep -q "not a dynamic executable"; then
-            echo "static OK (ldd: not a dynamic executable)"
-          elif file ./peasant | grep -q "statically linked"; then
-            echo "static OK (file: statically linked)"
-          else
-            echo "::error::peasant is not statically linked (CGO_ENABLED=0 expected)"
-            ldd ./peasant || true
-            file ./peasant
-            exit 1
-          fi
+          # Capture both probes before judging: `ldd` exits non-zero for a
+          # static binary (which `pipefail` would turn into a false failure),
+          # and some pool runners have no `file` (which must not fail the
+          # assertion while `ldd` already proved the binary static).
+          ldd_output="$(ldd ./peasant 2>&1 || true)"
+          file_output="$(file ./peasant 2>/dev/null || true)"
+          case "$ldd_output" in
+            *"not a dynamic executable"*)
+              echo "static OK (ldd: not a dynamic executable)"
+              exit 0
+              ;;
+          esac
+          case "$file_output" in
+            *"statically linked"*)
+              echo "static OK (file: statically linked)"
+              exit 0
+              ;;
+          esac
+          echo "::error::peasant is not statically linked (CGO_ENABLED=0 expected)"
+          printf 'ldd: %s\nfile: %s\n' "${ldd_output:-<no output>}" "${file_output:-<no output>}"
+          exit 1
 
       - name: Assert version matches the tag
+        working-directory: ${{ env.SMOKE_DIR }}
         run: |
           set -euo pipefail
           expected="${TAG#v}"
@@ -235,30 +423,202 @@ jobs:
             exit 1
           fi
 
-  # Post-publish macOS smoke: on FINAL tags only, install the just-published cask
-  # from the live tap and assert it runs + reports the tag version. This exercises
-  # the real tap push end-to-end — homebrew_casks skip_upload:"auto" writes the
-  # cask to peasant-labs/homebrew-tap on finals (and never on rc), so this job is
-  # gated to non-rc pushes. goreleaser commits the cask inside the `release` job
-  # before it exits, so a fresh `brew tap` clone (needs: release) observes it.
+  # Post-publish Windows smoke. The native Windows build publishes TWO assets
+  # from one archive template: the zip (the documented install path) and the bare
+  # .exe (the direct download, and what `peasant upgrade` replaces in place).
+  # Both are exercised, because a release that publishes one but not the other
+  # silently breaks a documented install route.
+  #
+  # There is no `ldd` here to repeat the Linux job's static-linking assertion.
+  # What stands in for it is the runner: windows-latest carries no Go toolchain
+  # and no MinGW runtime, so a CGO_ENABLED=0 binary that starts and serves has no
+  # non-system DLL dependency. That is weaker than `ldd`, which is part of why
+  # this job also starts the dashboard rather than only reading `version`.
+  #
+  # Windows arm64 is deliberately unpublished (.goreleaser.yml ignores it), so
+  # there is no arch matrix.
+  windows-smoke:
+    name: windows smoke (amd64)
+    needs: publish
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # A fresh directory per run keeps a same-version rerun and an older
+      # version's assets from making the download or the globs ambiguous.
+      - name: Stage a clean download directory
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $staging = Join-Path $env:RUNNER_TEMP ('release-smoke-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+          New-Item -ItemType Directory -Force -Path $staging | Out-Null
+          "SMOKE_DIR=$staging" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "PEASANT_VERSION=$($env:TAG -replace '^v', '')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Download the published Windows assets
+        working-directory: ${{ env.SMOKE_DIR }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:PEASANT_VERSION
+          gh release download $env:TAG --repo $env:GITHUB_REPOSITORY `
+            --pattern "peasant_${version}_windows_amd64.zip" `
+            --pattern "peasant_${version}_windows_amd64.exe" `
+            --pattern "checksums.txt" `
+            --dir .
+          if ($LASTEXITCODE -ne 0) { throw "gh release download exited $LASTEXITCODE" }
+          Get-ChildItem | Select-Object Name, Length | Format-Table | Out-String | Write-Host
+
+      # The install docs tell Windows users to verify against checksums.txt, so a
+      # published asset the file does not name is a broken documented install.
+      - name: Verify both assets against checksums.txt
+        working-directory: ${{ env.SMOKE_DIR }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $published = @{}
+          foreach ($line in Get-Content checksums.txt) {
+            $fields = ($line -split '\s+') | Where-Object { $_ -ne '' }
+            if ($fields.Count -ge 2) { $published[$fields[-1]] = $fields[0].ToLower() }
+          }
+          $assets = @(
+            "peasant_$($env:PEASANT_VERSION)_windows_amd64.zip",
+            "peasant_$($env:PEASANT_VERSION)_windows_amd64.exe"
+          )
+          foreach ($asset in $assets) {
+            if (-not $published.ContainsKey($asset)) {
+              throw "checksums.txt does not name $asset; the release published no checksum for a documented install asset"
+            }
+            $got = (Get-FileHash -Algorithm SHA256 $asset).Hash.ToLower()
+            if ($got -ne $published[$asset]) {
+              throw "$asset sha256 $got does not match the published $($published[$asset])"
+            }
+            Write-Host "checksum OK: $asset"
+          }
+
+      # LICENSE and THIRD_PARTY_NOTICES are required for binary redistribution,
+      # so a zip missing them is a licensing failure rather than a cosmetic one.
+      - name: Assert the zip carries the documented payload
+        working-directory: ${{ env.SMOKE_DIR }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive -Path "peasant_$($env:PEASANT_VERSION)_windows_amd64.zip" -DestinationPath zip -Force
+          $names = @(Get-ChildItem zip -Recurse -File | ForEach-Object { $_.Name })
+          foreach ($required in @('peasant.exe', 'LICENSE', 'README.md', 'THIRD_PARTY_NOTICES')) {
+            if ($names -notcontains $required) {
+              throw "the zip is missing $required; it contains: $($names -join ', ')"
+            }
+          }
+          Write-Host "zip payload OK: $($names -join ', ')"
+
+      - name: Assert both binaries report the tag version
+        working-directory: ${{ env.SMOKE_DIR }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Copy-Item "peasant_$($env:PEASANT_VERSION)_windows_amd64.exe" bare-peasant.exe
+          foreach ($exe in @('.\zip\peasant.exe', '.\bare-peasant.exe')) {
+            $got = (& $exe version | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0) { throw "$exe version exited $LASTEXITCODE" }
+            if ($got -notlike "*$($env:PEASANT_VERSION)*") {
+              throw "$exe version '$got' does not contain '$($env:PEASANT_VERSION)'"
+            }
+            Write-Host "version OK: $exe -> $got"
+          }
+
+      # `peasant version` writes nothing and starts no process, so it passes
+      # while Windows-specific code is broken: every config write was once
+      # defeated by a POSIX directory fsync, and the detached `web start` spawn
+      # and its PID file are Windows-only code paths. Starting the dashboard
+      # exercises those and proves the published binary embeds the real web app
+      # rather than the not-bundled notice a stub build serves.
+      - name: Start the dashboard, probe it, and stop it
+        working-directory: ${{ env.SMOKE_DIR }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $port = 8791
+          & .\zip\peasant.exe web start --no-browser --port $port
+          if ($LASTEXITCODE -ne 0) { throw "web start exited $LASTEXITCODE" }
+          try {
+            $deadline = (Get-Date).AddSeconds(90)
+            $body = $null
+            while ((Get-Date) -lt $deadline) {
+              try {
+                $body = (Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -UseBasicParsing -TimeoutSec 5).Content
+                break
+              } catch {
+                Start-Sleep -Seconds 3
+              }
+            }
+            if (-not $body) { throw "the dashboard never answered on http://127.0.0.1:$port/" }
+            if ($body -match 'is not bundled in this build') {
+              throw "the published binary serves the stub dashboard instead of the built web app"
+            }
+            Write-Host "dashboard OK ($($body.Length) bytes served)"
+          } finally {
+            & .\zip\peasant.exe web stop --port $port
+            if ($LASTEXITCODE -ne 0) { Write-Host "::warning::web stop exited $LASTEXITCODE" }
+          }
+
+  # Post-publish macOS smoke: on final tags, install the cask users get, rendered
+  # here from the tap's own template and this release's checksums. The tap's
+  # scheduled publisher is best-effort and peasant holds no tap credential, so
+  # this job never waits on it. The tap's publisher renders and audits the cask
+  # before it pushes; this smoke does not check that the tap has published, so a
+  # stale tap shows only as a failed or missing publish-cask run in the tap. The
+  # checkout tracks the tap's main unpinned on purpose, so the smoke renders with
+  # the template the tap publishes from.
   macos-cask-smoke:
     name: macos cask smoke (final only)
-    needs: release
+    needs: publish
     if: github.event_name == 'push' && !contains(github.ref_name, '-rc')
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 15
     permissions:
       contents: read
     env:
       TAG: ${{ github.ref_name }}
     steps:
-      - name: Tap + install the published cask
+      - name: Check out the tap (read-only)
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: peasant-labs/homebrew-tap
+          path: homebrew-tap
+          persist-credentials: false
+
+      - name: Render the cask from the tap template and this release's checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/release"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern checksums.txt --dir "${RUNNER_TEMP}/release" --clobber
+          # render-cask.sh runs on macOS's bash 3.2. The script is fail-closed:
+          # a missing archive digest or a surviving placeholder exits non-zero
+          # before anything is installed.
+          bash homebrew-tap/scripts/render-cask.sh \
+            "${TAG#v}" \
+            "${RUNNER_TEMP}/release/checksums.txt" \
+            homebrew-tap/templates/peasant.rb.tmpl \
+            "${RUNNER_TEMP}/peasant.rb"
+          grep -F "version \"${TAG#v}\"" "${RUNNER_TEMP}/peasant.rb"
+
+      - name: Install the rendered cask from a throwaway tap
         run: |
           set -euxo pipefail
-          brew tap peasant-labs/tap
+          tap="peasant-labs/cask-smoke"
+          brew tap-new "$tap"
+          tap_dir="$(brew --repository "$tap")"
+          mkdir -p "$tap_dir/Casks"
+          cp "${RUNNER_TEMP}/peasant.rb" "$tap_dir/Casks/peasant.rb"
+          brew trust --cask "$tap/peasant"
           # Fully-qualified token so this never resolves a same-named cask from
           # another tap.
-          brew install --cask peasant-labs/tap/peasant
+          brew install --cask "$tap/peasant"
 
       - name: Assert version matches the tag
         run: |
@@ -281,4 +641,9 @@ jobs:
     if: contains(github.ref_name, '-rc')
     permissions:
       contents: read
+      pull-requests: read
+    # The called workflow's determine-runner job reads secrets.RUNNER_STATUS_TOKEN;
+    # secrets do not cross a reusable-workflow call unless passed explicitly.
+    secrets:
+      RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
     uses: ./.github/workflows/release-validate.yml

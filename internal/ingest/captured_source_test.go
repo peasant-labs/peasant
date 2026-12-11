@@ -14,6 +14,7 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"gopkg.in/yaml.v3"
 )
@@ -37,6 +38,7 @@ type capturedSourceCase struct {
 }
 
 func TestCapturedFileOrdinaryLifecycle(t *testing.T) {
+	t.Parallel()
 	fixtures := loadCapturedSourceFixtures(t)
 	for _, fixture := range fixtures {
 		t.Run(fixture.Name, func(t *testing.T) {
@@ -80,7 +82,7 @@ func testCapturedFileOrdinaryLifecycle(t *testing.T, fixture capturedSourceCase)
 			t.Fatal(err)
 		}
 	}
-	db, err := store.Open(filepath.Join(root, "peasant.db"))
+	db, err := store.Open(storetest.CopyGoldenDB(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +95,7 @@ func testCapturedFileOrdinaryLifecycle(t *testing.T, fixture capturedSourceCase)
 	cfg := ingest.PipelineConfig{Sources: map[ingest.Harness]ingest.SourceConfig{ingest.HarnessClaudeCode: {Enabled: true, Paths: []ingest.ResolvedPath{ingest.ResolvedPath(filepath.Join(root, "source"))}}}, OutputDir: ingest.ResolvedPath(filepath.Join(root, "output")), Parallelism: 1}
 	run := func() *ingest.PipelineResult {
 		t.Helper()
-		pipeline, err := ingest.NewPipeline(fs, testutil.NoGitResolver(), ingest.DefaultAdapterRegistry, cfg, ingest.WithStore(db), ingest.WithMetricsStore(db), ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{ingest.HarnessClaudeCode: ingest.NewClaudeIndexer(fs)}))
+		pipeline, err := newTestPipeline(fs, testutil.NoGitResolver(), ingest.DefaultAdapterRegistry, cfg, ingest.WithStore(db), ingest.WithMetricsStore(db), ingest.WithIndexers(map[ingest.Harness]ingest.TranscriptIndexer{ingest.HarnessClaudeCode: ingest.NewClaudeIndexer(fs)}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -166,7 +168,7 @@ func testCapturedFileOrdinaryLifecycle(t *testing.T, fixture capturedSourceCase)
 	}
 	refused := false
 	for _, diagnostic := range failed.Diagnostics {
-		if diagnostic.ErrorType == "adapter_refresh_unavailable" && strings.Contains(diagnostic.Message, fixture.SessionID) && strings.Contains(diagnostic.Message, "malformed") && diagnostic.Location != "" && diagnostic.Remediation != "" {
+		if diagnostic.ErrorType == ingest.OutcomeReasonAdapterRefreshUnavailable.Code() && strings.Contains(diagnostic.Message, fixture.SessionID) && strings.Contains(diagnostic.Message, "malformed") && diagnostic.Location != "" && diagnostic.Remediation != "" {
 			refused = true
 		}
 	}
@@ -188,6 +190,7 @@ func testCapturedFileOrdinaryLifecycle(t *testing.T, fixture capturedSourceCase)
 }
 
 func TestStoreFreeCapturedFileLifecycle(t *testing.T) {
+	t.Parallel()
 	for _, fixture := range loadCapturedSourceFixtures(t) {
 		t.Run(fixture.Name, func(t *testing.T) {
 			root := t.TempDir()
@@ -210,7 +213,7 @@ func TestStoreFreeCapturedFileLifecycle(t *testing.T) {
 			cfg := ingest.PipelineConfig{Sources: map[ingest.Harness]ingest.SourceConfig{ingest.HarnessClaudeCode: {Enabled: true, Paths: []ingest.ResolvedPath{ingest.ResolvedPath(sourceRoot)}}}, OutputDir: ingest.ResolvedPath(filepath.Join(root, "output")), Parallelism: 1, StalenessThreshold: 100 * 365 * 24 * time.Hour}
 			run := func() *ingest.PipelineResult {
 				t.Helper()
-				pipeline, err := ingest.NewPipeline(&ingest.OSFileSystem{}, git, ingest.DefaultAdapterRegistry, cfg)
+				pipeline, err := newTestPipeline(&ingest.OSFileSystem{}, git, ingest.DefaultAdapterRegistry, cfg)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -235,7 +238,8 @@ func TestStoreFreeCapturedFileLifecycle(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(child), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(child, []byte("retained"), 0o600); err != nil {
+			retainedContent := []byte("retained")
+			if err := os.WriteFile(child, retainedContent, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if repeat := run(); repeat.Summary.Unchanged != 1 {
@@ -270,7 +274,7 @@ func TestStoreFreeCapturedFileLifecycle(t *testing.T) {
 			if err != nil || !bytes.Equal(before, after) {
 				t.Fatalf("no-op rewrote metadata: %v", err)
 			}
-			if data, err := os.ReadFile(child); err != nil || string(data) != "retained" {
+			if data, err := os.ReadFile(child); err != nil || !bytes.Equal(data, retainedContent) {
 				t.Fatalf("child lost: %v", err)
 			}
 			if _, err := os.Stat(filepath.Join(oldDir, fixture.SessionID+"--metadata.json")); !os.IsNotExist(err) {
@@ -307,6 +311,7 @@ func (f *boundedCaptureFS) WriteFile(path string, data []byte, mode fs.FileMode)
 }
 
 func TestSourceAcquisitionUsesBoundedWorkers(t *testing.T) {
+	t.Parallel()
 	for _, fixture := range loadCapturedSourceFixtures(t) {
 		t.Run(fixture.Name, func(t *testing.T) {
 			root := t.TempDir()
@@ -322,7 +327,7 @@ func TestSourceAcquisitionUsesBoundedWorkers(t *testing.T) {
 			}
 			filesystem := &boundedCaptureFS{}
 			cfg := ingest.PipelineConfig{Sources: map[ingest.Harness]ingest.SourceConfig{ingest.HarnessClaudeCode: {Enabled: true, Paths: []ingest.ResolvedPath{ingest.ResolvedPath(sourceRoot)}}}, OutputDir: ingest.ResolvedPath(filepath.Join(root, "output")), Parallelism: 1}
-			pipeline, err := ingest.NewPipeline(filesystem, testutil.NoGitResolver(), ingest.DefaultAdapterRegistry, cfg)
+			pipeline, err := newTestPipeline(filesystem, testutil.NoGitResolver(), ingest.DefaultAdapterRegistry, cfg)
 			if err != nil {
 				t.Fatal(err)
 			}

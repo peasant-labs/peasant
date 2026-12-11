@@ -92,40 +92,43 @@ func TestReleasePerDistro(t *testing.T) {
 	}
 }
 
+// The images come from the project's Quay mirrors or from the distribution's
+// own registry. None are pulled from Docker Hub, whose anonymous pull limits
+// the shared pool address would otherwise consume.
 func releaseE2EDistros() []releaseDistro {
 	return []releaseDistro{
 		{
 			name:            "ubuntu-22.04",
 			mode:            releaseE2EFullStack,
-			image:           "docker.io/library/ubuntu:22.04",
+			image:           "quay.io/peasant-labs/ubuntu:22.04",
 			artifactPattern: "peasant_*_linux_amd64.deb",
 			install:         installDeb,
 		},
 		{
 			name:            "ubuntu-24.04",
 			mode:            releaseE2EFullStack,
-			image:           "docker.io/library/ubuntu:24.04",
+			image:           "quay.io/peasant-labs/ubuntu:24.04",
 			artifactPattern: "peasant_*_linux_amd64.deb",
 			install:         installDeb,
 		},
 		{
 			name:            "fedora-latest",
 			mode:            releaseE2EFullStack,
-			image:           "docker.io/library/fedora:latest",
+			image:           "quay.io/fedora/fedora:latest",
 			artifactPattern: "peasant_*_linux_amd64.rpm",
 			install:         installFedoraRPM,
 		},
 		{
 			name:            "opensuse-leap",
 			mode:            releaseE2EFullStack,
-			image:           "docker.io/opensuse/leap:latest",
+			image:           "registry.opensuse.org/opensuse/leap:latest",
 			artifactPattern: "peasant_*_linux_amd64.rpm",
 			install:         installOpenSUSERPM,
 		},
 		{
 			name:            "archlinux-base-devel",
 			mode:            releaseE2EFullStack,
-			image:           "docker.io/library/archlinux:base-devel",
+			image:           "quay.io/archlinux/archlinux:base-devel",
 			artifactPattern: "peasant_*_linux_amd64.tar.gz",
 			install:         installTarBinary,
 		},
@@ -217,9 +220,12 @@ func installOpenSUSERPM(t *testing.T, container, artifact string) {
 
 func installTarBinary(t *testing.T, container, artifact string) {
 	t.Helper()
-	runPodman(t, "exec", "-i", container, "sh", "-c",
-		`tmp=$(mktemp -d) && tar -xzf "$1" -C "$tmp" && install -Dm755 "$tmp/peasant" /usr/bin/peasant`,
-		"sh", artifact)
+	tmp := strings.TrimSpace(runPodman(t, "exec", "-i", container, "mktemp", "-d"))
+	if tmp == "" {
+		t.Fatalf("release-e2e: mktemp -d in container %s printed no directory\nwhat: no extraction directory for the tarball\nwhere: internal/e2e/release_perdistro_test.go installTarBinary\nmeans: the tarball cannot be installed or tested on this distro\nfix: check that the distro image provides mktemp", container)
+	}
+	runPodman(t, "exec", "-i", container, "tar", "-xzf", artifact, "-C", tmp)
+	runPodman(t, "exec", "-i", container, "install", "-Dm755", tmp+"/peasant", "/usr/bin/peasant")
 }
 
 func runPodman(t *testing.T, args ...string) string {
@@ -236,7 +242,7 @@ func runPodman(t *testing.T, args ...string) string {
 func setExternalStackEnv(t *testing.T, stack harnessStack) {
 	t.Helper()
 	setenv(t, envDatabaseURL, stack.dsn)
-	setenv(t, envS3Endpoint, stack.minioEndpoint)
+	setenv(t, envS3Endpoint, stack.s3Endpoint)
 	setenv(t, envS3Bucket, stack.bucket)
 	setenv(t, envVillageURL, stack.villageURL)
 }
@@ -244,10 +250,10 @@ func setExternalStackEnv(t *testing.T, stack harnessStack) {
 func assertExternalStackEngaged(t *testing.T, stack harnessStack) {
 	t.Helper()
 	cfg, err := validateExternalStackConfig(externalStackConfig{
-		dsn:           stack.dsn,
-		minioEndpoint: stack.minioEndpoint,
-		bucket:        stack.bucket,
-		villageURL:    stack.villageURL,
+		dsn:        stack.dsn,
+		s3Endpoint: stack.s3Endpoint,
+		bucket:     stack.bucket,
+		villageURL: stack.villageURL,
 	})
 	if err != nil {
 		t.Fatalf("release-e2e: external-stack config rejected before distro run: %v", err)
@@ -263,7 +269,7 @@ func assertPushReachedWarmStack(t *testing.T, stack harnessStack, distro string)
 	if transcripts < ExpectedPushTranscriptCount {
 		t.Fatalf("release-e2e: %s push#1 did not reach the warm village stack: village transcripts = %d, want at least %d", distro, transcripts, ExpectedPushTranscriptCount)
 	}
-	objects := transcriptBucketObjectCount(t, stack.minioEndpoint, stack.bucket)
+	objects := transcriptBucketObjectCount(t, stack.s3Endpoint, stack.bucket)
 	if objects < ExpectedPushTranscriptCount {
 		t.Fatalf("release-e2e: %s push#1 did not write transcripts to the warm S3 bucket: objects = %d, want at least %d", distro, objects, ExpectedPushTranscriptCount)
 	}

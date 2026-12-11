@@ -1,0 +1,15 @@
+requiredNames:
+  - empty-session
+  - single-segment-session
+  - twelve-small-rows
+  - one-oversized-turn
+  - oversized-tool-result-turn
+  - oversized-multi-entry-turn
+  - partial-turn-fold
+  - short-store-page
+  - positions-eighty-rows-three-system
+  - positions-paged-second-page
+  - positions-withheld-on-failed-self-check
+  - positions-withheld-on-negative-count
+  - display-numbers-across-segments
+  - display-numbers-missing-harness-omits-labels

@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { SessionDetailV2 } from './SessionDetailV2';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
+import { PublishProvider } from '@/contexts/PublishContext';
 
 const PROJECT_HASH = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' as ProjectHash;
 
@@ -14,6 +15,13 @@ const PROJECT_HASH = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 const routerReplace = vi.hoisted(() => vi.fn());
 let currentSearchParams = new URLSearchParams();
 const PATHNAME = '/projects/alpha-project/sess-12345678';
+
+// The publish flow is not this suite's subject; its Local API calls stay
+// pending so no real server is reached.
+vi.mock('@/lib/share/publishing', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/share/publishing')>()),
+  ...(await import('@/test/fixtures/publishingIdle')).PUBLISHING_IDLE,
+}));
 
 vi.mock('next/navigation', () => ({
   useSearchParams: () => currentSearchParams,
@@ -47,9 +55,7 @@ vi.mock('@peasant-labs/fairtrade/graph', () => ({
 // The viewer now mounts fairtrade's composite; the adapter must return a
 // turns-bearing VM because the host derives toolVMsByTurn from it. Partial
 // mock: other components in the tree import real primitives (Button etc.).
-// The mock renders both host extension slots used by this integration:
-// `streamPrelude` (in the transcript stream) and `headerActions` (in the
-// hero action row) — the restored "copy as markdown" home.
+// The mock exposes the host's stream, primary-action and utility slots.
 vi.mock(import('@peasant-labs/fairtrade/ui'), async (importOriginal) => {
   const actual = await importOriginal();
   const ReactModule = await import('react');
@@ -64,17 +70,21 @@ vi.mock(import('@peasant-labs/fairtrade/ui'), async (importOriginal) => {
         data-initial-kind={props.initialPosition?.kind ?? 'none'}
         data-initial-turn={props.initialPosition?.kind === 'turn' ? props.initialPosition.turnIndex : -1}
         data-initial-request-key={props.initialPosition?.requestKey ?? 'none'}
+        data-right-rail-open={String(props.rightRailOpen)}
       >
         {/* The trail is host-owned policy (root → project → session), so expose
             it for assertion; the package would render it in its hero. */}
         <div
           data-testid="package-breadcrumb"
           data-crumbs={JSON.stringify(
-            (props.breadcrumb ?? []).map((c) => [c.label, c.href ?? null]),
+            (props.breadcrumbContext ?? []).map((c) => [c.label, c.href ?? null]),
           )}
         />
         <div data-testid="package-header-actions">
           {props.headerActions as React.ReactNode}
+        </div>
+        <div data-testid="package-utility-actions">
+          {props.utilityActions as React.ReactNode}
         </div>
         <div data-testid="package-transcript-stream">
           {props.streamPrelude as React.ReactNode}
@@ -231,7 +241,11 @@ function renderChangeScope() {
 function TestSessionDetail({ sessionId }: { sessionId: string }) {
   const routeQuery = parseTranscriptRouteQuery(currentSearchParams);
   if (!routeQuery) throw new Error('test transcript query must be valid');
-  return <SessionDetailV2 sessionId={sessionId} projectHash={PROJECT_HASH} projectName="alpha-project" routeQuery={routeQuery} />;
+  return (
+    <PublishProvider>
+      <SessionDetailV2 sessionId={sessionId} projectHash={PROJECT_HASH} projectName="alpha-project" routeQuery={routeQuery} />
+    </PublishProvider>
+  );
 }
 
 function assertDataAttribute(element: HTMLElement, attribute: string, expected: string, invariant: string): void {
@@ -252,23 +266,20 @@ function crumbs(): [string, string | null][] {
 }
 
 describe('SessionDetailV2 — breadcrumb trail', () => {
-  it('walks projects → this project\'s sessions → this session', () => {
+  it('passes navigable ancestors for the viewer to append its title', () => {
     currentSearchParams = new URLSearchParams();
     renderChangeScope();
 
     const trail = crumbs();
     expect(trail.map(([label]) => label)).toEqual([
-      'projects',
+      'sessions',
       'alpha-project',
-      'sess-123',
     ]);
-    // The root returns to the project list; the project crumb returns to THAT
+    // The root returns to Home's sessions; the project crumb returns to THAT
     // project's session list — never to the capability-gated map.
     expect(trail[0][1]).toBe('/');
     expect(trail[1][1]).toBe(`/sessions/${PROJECT_HASH}`);
     expect(trail.some(([, href]) => href?.startsWith('/map'))).toBe(false);
-    // The session you are on is the end of the trail, so it is not a link.
-    expect(trail[2][1]).toBeNull();
   });
 });
 
@@ -366,18 +377,43 @@ describe('SessionDetailV2 — the "showing every step" prelude is gone', () => {
     channelData = DETAIL;
   });
 
-  it('copies the conversation as Markdown from its new home (headerActions, not the removed prelude)', async () => {
+  it('copies the conversation from the utility slot, not the primary header', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });
     render(<TestSessionDetail sessionId="sess-12345678" />);
 
     const headerActions = screen.getByTestId('package-header-actions');
-    fireEvent.click(within(headerActions).getByRole('button', { name: 'copy as markdown' }));
+    const utilities = screen.getByTestId('package-utility-actions');
+    expect(within(headerActions).queryByRole('button', { name: 'copy transcript' })).not.toBeInTheDocument();
+    expect(within(headerActions).queryByRole('button', { name: 'more' })).not.toBeInTheDocument();
+    fireEvent.click(within(utilities).getByRole('button', { name: 'copy transcript' }));
 
     expect(writeText).toHaveBeenCalledTimes(1);
     const md = writeText.mock.calls[0][0] as string;
     expect(md).toContain('## You');
     expect(md).toContain('q0'); // the DETAIL fixture's first user turn
+    expect(await screen.findByText('copied as markdown')).toBeInTheDocument();
+    expect(within(headerActions).queryByText('copied as markdown')).not.toBeInTheDocument();
+  });
+
+  it('keeps the copy link action in the more menu and always shows the session figures', () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    const { container } = render(<TestSessionDetail sessionId="sess-12345678" />);
+    const utilities = screen.getByTestId('package-utility-actions');
+    const host = container.querySelector('[data-tour="transcript-view"]');
+    // No class hides the figures under the title, and no menu item toggles them.
+    expect(host?.className).not.toMatch(/metrics/);
+
+    fireEvent.click(within(utilities).getByRole('button', { name: 'more' }));
+    expect(within(utilities).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['copy link', 'download json']);
+    fireEvent.click(within(utilities).getByRole('menuitem', { name: 'copy link' }));
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/projects/${PROJECT_HASH}/sess-12345678`);
+  });
+
+  it('opens with the filters rail folded', () => {
+    render(<TestSessionDetail sessionId="sess-12345678" />);
+    expect(screen.getByTestId('package-session-detail')).toHaveAttribute('data-right-rail-open', 'false');
   });
 
   it('does not render the "prompts & replies only" toggle, the "showing every step" sentence, or the steps waterfall anywhere', () => {
@@ -399,7 +435,7 @@ describe('SessionDetailV2 — the "showing every step" prelude is gone', () => {
   it('keeps the bounded transcript-view shell height class intact after the prelude removal', () => {
     const { container } = render(<TestSessionDetail sessionId="sess-12345678" />);
     expect(container.querySelector('[data-tour="transcript-view"]')).toHaveClass(
-      'h-[calc(100dvh-var(--app-header-height))]',
+      'h-full',
     );
   });
 

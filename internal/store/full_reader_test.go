@@ -4,7 +4,6 @@ import (
 	"context"
 	_ "embed"
 	"errors"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -12,10 +11,11 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
 	"gopkg.in/yaml.v3"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 //go:embed testdata/full_read_budget_policy.yaml
@@ -24,10 +24,21 @@ var fullReadBudgetYAML []byte
 //go:embed testdata/full_read_consistency.yaml
 var fullReadConsistencyYAML []byte
 
+type fullReadAction string
+
+const (
+	fullReadSnapshot         fullReadAction = "snapshot"
+	fullReadCorruptChunk     fullReadAction = "corrupt_chunk"
+	fullReadCancelChunk      fullReadAction = "cancel_chunk"
+	fullReadCancelProjection fullReadAction = "cancel_projection"
+	fullReadNegative         fullReadAction = "negative"
+)
+
 type fullReadFixture struct {
 	RequiredNames []string `yaml:"requiredNames"`
 	Cases         []struct {
-		Name, Action   string
+		Name           string
+		Action         fullReadAction
 		Entries, Bytes int
 		Budget         int64
 		Pages          []int
@@ -57,12 +68,14 @@ func loadFullReadFixtures(t *testing.T, data []byte) fullReadFixture {
 
 func seedFullRead(t *testing.T, n, bytes int) (*store.Store, ingest.SessionID, []schema.SessionEntry, string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "snapshot.db")
+	path := storetest.CopyGoldenDB(t)
 	s, err := store.Open(path, store.WithPoolSize(1))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
+	t.Cleanup(func() {
+		_ = s.Close()
+	})
 	id := ingest.SessionID("aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa")
 	seedSession(t, s, string(id))
 	text := strings.Repeat("x", bytes)
@@ -76,8 +89,8 @@ func seedFullRead(t *testing.T, n, bytes int) (*store.Store, ingest.SessionID, [
 
 // The SQLite authorizer observes actual production SELECT compilation, without
 // replacing the reader. entry_type identifies projection/page preparations
-// (including SQLite range-query reauthorization); chunk data identifies each
-// hydrated entry query.
+// (including SQLite range-query reauthorization). It cannot count executions
+// of cached chunk statements; observeFullReadChunks observes those rows instead.
 func observeFullReads(t *testing.T, s *store.Store, observe func(sqlite.Action)) {
 	t.Helper()
 	conn := takeConn(t, s.PoolForTest())
@@ -95,18 +108,65 @@ func observeFullReads(t *testing.T, s *store.Store, observe func(sqlite.Action))
 	})
 }
 
+// observeFullReadChunks adds a transparent view over the fixture's real chunk
+// table. Its scalar callback runs when SQLite reads each chunk's bytes, not
+// when it prepares a statement. The reader, predicates, bytes and digests are
+// unchanged, so caching cannot hide repeated hydration or later cancellation.
+func observeFullReadChunks(t *testing.T, s *store.Store, observe func(int), observeManifest func()) {
+	t.Helper()
+	conn := takeConn(t, s.PoolForTest())
+	defer s.PoolForTest().Put(conn)
+	if err := conn.CreateFunction("observe_full_read_chunk", &sqlite.FunctionImpl{
+		NArgs: 2, AllowIndirect: true,
+		Scalar: func(_ sqlite.Context, args []sqlite.Value) (sqlite.Value, error) {
+			observe(int(args[1].Int64()))
+			return args[0], nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlitex.ExecuteTransient(conn, `ALTER TABLE session_entry_full_content_chunks RENAME TO full_read_observed_chunks`, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlitex.ExecuteTransient(conn, `CREATE VIEW session_entry_full_content_chunks AS
+SELECT session_id, entry_index, chunk_index, byte_offset, byte_length, chunk_sha256,
+observe_full_read_chunk(data, chunk_index) AS data FROM full_read_observed_chunks`, nil); err != nil {
+		t.Fatal(err)
+	}
+	if observeManifest == nil {
+		return
+	}
+	if err := conn.CreateFunction("observe_full_read_manifest", &sqlite.FunctionImpl{
+		NArgs: 1, AllowIndirect: true,
+		Scalar: func(_ sqlite.Context, args []sqlite.Value) (sqlite.Value, error) {
+			observeManifest()
+			return args[0], nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlitex.ExecuteTransient(conn, `ALTER TABLE session_entry_full_content RENAME TO full_read_observed_manifests`, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlitex.ExecuteTransient(conn, `CREATE VIEW session_entry_full_content AS
+SELECT session_id, entry_index, full_byte_length, full_sha256, preview_byte_length, preview_sha256,
+observe_full_read_manifest(preview_is_full) AS preview_is_full, chunk_count FROM full_read_observed_manifests`, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestFullReaderBudgetAndLinearVerification(t *testing.T) {
+	t.Parallel()
 	for _, f := range loadFullReadFixtures(t, fullReadBudgetYAML).Cases {
 		t.Run(f.Name, func(t *testing.T) {
 			s, id, want, _ := seedFullRead(t, f.Entries, f.Bytes)
-			projections, chunks := 0, 0
-			observeFullReads(t, s, func(a sqlite.Action) {
-				if a.Type() == sqlite.OpRead && a.Table() == "session_entries" && a.Column() == "entry_type" {
-					projections++
-				}
-				if a.Type() == sqlite.OpRead && a.Table() == "session_entry_full_content_chunks" && a.Column() == "data" {
+			manifests, chunks := 0, 0
+			observeFullReadChunks(t, s, func(index int) {
+				if index == 0 {
 					chunks++
 				}
+			}, func() {
+				manifests++
 			})
 			got, capture, err := s.LoadFullSessionEntries(t.Context(), id, f.Budget)
 			if err != nil {
@@ -115,15 +175,24 @@ func TestFullReaderBudgetAndLinearVerification(t *testing.T) {
 			if !reflect.DeepEqual(got, want) || capture.EntryCount != len(want) {
 				t.Fatal("full entries changed")
 			}
-			// SQLite reauthorizes parameterized range queries when stepping after
-			// binding (STAT4 planning). The unbounded verification compiles once.
-			if projections != 2*len(f.Pages)+1 {
-				t.Fatalf("projection/page authorizations = %d, want %d (one verification plus range preparations)", projections, 2*len(f.Pages)+1)
+			// Each entry is verified, measured for paging, then hydrated.
+			// A byte-limited page inspects the next manifest too; an entry-cap
+			// boundary stops before that lookup. These are executed row reads,
+			// so repeated verification cannot hide behind a cached statement.
+			lookaheads := 0
+			for _, size := range f.Pages[:len(f.Pages)-1] {
+				if size < 100 {
+					lookaheads++
+				}
+			}
+			wantManifests := 3*len(want) + lookaheads
+			if manifests != wantManifests {
+				t.Fatalf("manifest inspections = %d, want %d (verification, page sizing, hydration and boundary lookahead)", manifests, wantManifests)
 			}
 			if chunks != len(want) {
 				t.Fatalf("chunk hydrations = %d, want %d", chunks, len(want))
 			}
-			projections, chunks = 0, 0
+			manifests, chunks = 0, 0
 			from := 0
 			var sizes []int
 			for {
@@ -143,8 +212,12 @@ func TestFullReaderBudgetAndLinearVerification(t *testing.T) {
 			if !reflect.DeepEqual(sizes, f.Pages) {
 				t.Fatalf("page sizes %v, want %v", sizes, f.Pages)
 			}
-			if projections != 3*len(f.Pages) {
-				t.Fatalf("standalone pages must each independently verify: SELECTs %d", projections)
+			wantManifests = len(want)*(len(f.Pages)+2) + lookaheads
+			if manifests != wantManifests {
+				t.Fatalf("standalone pages must each verify the session once, size their page, and hydrate their own entries: manifest inspections %d, want %d", manifests, wantManifests)
+			}
+			if chunks != len(want) {
+				t.Fatalf("standalone pages repeated or omitted chunk hydration: %d, want %d", chunks, len(want))
 			}
 		})
 	}
@@ -157,7 +230,7 @@ func TestFullReaderSnapshotCancellationAndRelease(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var writer *sqlite.Conn
-			if f.Action == "snapshot" {
+			if f.Action == fullReadSnapshot {
 				var err error
 				writer, err = sqlite.OpenConn(path, sqlite.OpenReadWrite)
 				if err != nil {
@@ -165,18 +238,27 @@ func TestFullReaderSnapshotCancellationAndRelease(t *testing.T) {
 				}
 				defer writer.Close()
 			}
-			if f.Action == "corrupt_chunk" {
+			if f.Action == fullReadCorruptChunk {
 				execContentSQL(t, s, `UPDATE session_entry_full_content_chunks SET chunk_sha256='0000000000000000000000000000000000000000000000000000000000000000' WHERE entry_index=2 AND chunk_index=1`)
 			}
 			triggered := false
 			chunkQueries := 0
+			observeFullReadChunks(t, s, func(index int) {
+				if index == 0 {
+					chunkQueries++
+					if f.Action == fullReadCancelChunk && chunkQueries == 2 {
+						triggered = true
+						cancel()
+					}
+				}
+			}, nil)
 			observeFullReads(t, s, func(a sqlite.Action) {
 				if a.Type() != sqlite.OpRead {
 					return
 				}
 				if a.Table() == "session_entries" && a.Column() == "entry_type" && !triggered {
 					// Capture SELECT has already executed, establishing the snapshot.
-					if f.Action == "snapshot" {
+					if f.Action == fullReadSnapshot {
 						triggered = true
 						if err := sqlitex.ExecuteTransient(writer, `UPDATE session_entries SET tool_output='changed' WHERE session_id=?`, &sqlitex.ExecOptions{Args: []any{string(id)}}); err != nil {
 							t.Error(err)
@@ -185,24 +267,17 @@ func TestFullReaderSnapshotCancellationAndRelease(t *testing.T) {
 				}
 				// Manifest preparation occurs inside the projection row callback,
 				// after the semantic SELECT has begun stepping.
-				if a.Table() == "session_entry_full_content" && f.Action == "cancel_projection" && !triggered {
+				if a.Table() == "session_entry_full_content" && f.Action == fullReadCancelProjection && !triggered {
 					triggered = true
 					cancel()
 				}
-				if a.Table() == "session_entry_full_content_chunks" && a.Column() == "data" {
-					chunkQueries++
-					if f.Action == "cancel_chunk" && chunkQueries == 2 {
-						triggered = true
-						cancel()
-					}
-				}
 			})
 			budget := int64(1)
-			if f.Action == "negative" {
+			if f.Action == fullReadNegative {
 				budget = -1
 			}
 			got, _, err := s.LoadFullSessionEntries(ctx, id, budget)
-			if f.Action == "snapshot" {
+			if f.Action == fullReadSnapshot {
 				if !triggered || err != nil || !reflect.DeepEqual(got, want) {
 					t.Fatalf("snapshot mixed concurrent state: triggered=%v err=%v", triggered, err)
 				}
@@ -213,7 +288,7 @@ func TestFullReaderSnapshotCancellationAndRelease(t *testing.T) {
 				if err == nil || got != nil {
 					t.Fatal("failure returned usable partial entries")
 				}
-				if strings.HasPrefix(f.Action, "cancel_") && (!triggered || !errors.Is(err, context.Canceled)) {
+				if strings.HasPrefix(string(f.Action), "cancel_") && (!triggered || !errors.Is(err, context.Canceled)) {
 					t.Fatalf("expected cancellation: %v", err)
 				}
 			}

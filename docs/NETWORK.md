@@ -4,7 +4,7 @@ This document describes **every piece of data** that Peasant sends over the netw
 
 Peasant is a local-first tool. All ingestion, indexing, and analysis happens on your machine. Data leaves your device only through the actions described below, and by default every one of them is something you run yourself.
 
-**There is one exception, and you have to turn it on.** If you install a Git upload hook for a repository (`peasant village hooks install`), Peasant uploads that repository's sessions automatically from then on — on every commit, or every push, depending on the event you chose. Nothing installs a hook for you, installation is per repository, and `peasant village hooks status` reports what is installed and `peasant village hooks uninstall` removes it. Until you install one, nothing on this page happens without you typing a command.
+**There is one exception, and you have to turn it on.** If you install a Git upload hook for a repository (`peasant village hooks install`, `peasant village auto`, or the local API's settings install route), Peasant uploads that repository's sessions automatically from then on — on every commit, or every push, depending on the event you chose. Nothing installs a hook for you, installation is per repository, and `peasant village hooks status` reports what is installed and `peasant village hooks uninstall` removes it. Until you install one, nothing on this page happens without you typing a command.
 
 ## Summary
 
@@ -12,9 +12,11 @@ Peasant is a local-first tool. All ingestion, indexing, and analysis happens on 
 |--------|---------|-------------|-----------|------------|
 | [Push transcripts](#1-push-transcripts) | `peasant push` | Village API | Session metadata + transcript | No — wizard confirmation |
 | [Push annotations](#2-push-annotations) | `peasant push` | Village API | Annotation labels + scores | No — wizard confirmation |
-| [Hook-triggered push](#6-hook-triggered-push) | `git commit` or `git push` | Village API | Same as the two rows above | **Yes — after an explicit per-repository install** |
-| [Login](#3-login) | `peasant login` | Village API | OAuth code exchange | No — explicit command |
-| [Logout](#4-logout) | `peasant logout` | Village API | API key revocation | No — explicit command |
+| [Hook-triggered push](#6-hook-triggered-push) | `git commit` or `git push` | Village API | Same as the two rows above; under an auto-publish rule, also a share of each sent transcript with the rule's collectives | **Yes — after an explicit per-repository install** |
+| [`peasant village auto`](#6-hook-triggered-push) | `peasant village auto` | Village API | Nothing (GET only): the shares of the transcript you published last, and your collectives' names | No — explicit command |
+| [Waiting prompt request lookup](#7-waiting-prompt-request-lookup) | `peasant village push` (by hand or from a hook) | Village API | Nothing (GET only) | Yes — whenever a logged-in push runs |
+| [Login](#3-login) | `peasant village login` | Village API | OAuth code exchange | No — explicit command |
+| [Logout](#4-logout) | `peasant village logout` | Village API | API key revocation | No — explicit command |
 | [Model registry fetch](#5-model-registry-fetch) | `peasant ingest` | models.dev | Nothing (GET only) | Yes — during ingest |
 
 **No telemetry. No analytics. No crash reporting. No update checker. No phone-home.**
@@ -27,15 +29,18 @@ Peasant is a local-first tool. All ingestion, indexing, and analysis happens on 
 
 **Endpoint:** `POST {village}/api/v1/transcripts/publish`
 
-**Authentication:** Bearer token (obtained via `peasant login`)
+**Authentication:** Bearer token (obtained via `peasant village login`)
 
 **Consent mechanism:**
-- User must first run `peasant login` (one-time OAuth flow)
+- User must first run `peasant village login` (one-time OAuth flow)
 - A push you run yourself shows an interactive wizard listing sessions to upload
 - User selects/deselects individual sessions before confirming
 - `--force` flag skips the wizard (for scripting)
 - Non-TTY environments skip the wizard automatically
 - `--non-interactive` (or `--yes`) skips the wizard deliberately. **This is what an installed Git hook runs**, so a hook-triggered push shows no wizard and asks nothing — see [Hook-triggered push](#6-hook-triggered-push), where installing the hook is the consent step instead.
+- A public push needs explicit consent: answering `y` at the prompt, or `--yes`/`--non-interactive`. `--json` is an output format, never consent: a public push under `--json` without `--yes` is refused before any request to peasant online, exits 3, and carries the refusal in the JSON document's `refusal` field.
+- `--session <id>` (repeatable) and `--sessions-from <file|->` name the sessions to push and skip the wizard. Naming a session is an AND with every other narrowing and readiness: it never makes a session publishable that the push would otherwise leave out. The subagent sessions of a named main session go with it, nested ones included, unless `--without-subagents` is given. They follow the named session's saved-selection decision instead of their own branch (a subagent session often runs on an auto-named worktree branch), but only while the named session itself passes the selection and is ready; each subagent session's own readiness and every other filter still apply.
+- `--collective <name|uuid|url>` (repeatable, needs named sessions) publishes those sessions private and unlicensed and shares each sent transcript with the named collectives. It does not consult the auto-publish rules for those sessions, so the push asks once before it runs (`--yes`, `-y` or `--non-interactive` skips the question; without a terminal it is refused and exits 3). To resolve the names, `village push --dry-run --collective` reads `GET {village}/api/v1/collectives`, the list of collectives you belong to. For a session it would update, a dry run that shares with collectives (through `--collective` or an auto-publish rule) also reads who can read the published transcript, `GET {village}/api/v1/transcripts/<id>`, the same question the real push asks, so its plan holds a public transcript the push would hold. A dry run makes no other request and writes nothing.
 
 **What is sent:**
 
@@ -192,7 +197,7 @@ rather than accepting a dangling target.
 
 ## 3. Login
 
-**Trigger:** `peasant login` command
+**Trigger:** `peasant village login` command ([reference](cli/peasant_village_login.md))
 
 **Endpoint:** `{village}/api/v1/auth/cli/login` (browser redirect) + `{village}/api/v1/auth/cli/exchange` (code exchange)
 
@@ -205,13 +210,13 @@ rather than accepting a dangling target.
 
 **What is sent:** OAuth authorization code + state token
 **What is received:** API key, key ID, user ID, username
-**What is stored locally:** API key + key ID in `~/.config/peasant/auth.json`
+**What is stored locally:** API key + key ID in `credentials.json` in the config directory (`$XDG_CONFIG_HOME/peasant/credentials.json`, by default `~/.config/peasant/credentials.json`), mode `0600`; see [the auth model](auth.md#1-identity--credentials)
 
 ---
 
 ## 4. Logout
 
-**Trigger:** `peasant logout` command
+**Trigger:** `peasant village logout` command ([reference](cli/peasant_village_logout.md))
 
 **Endpoint:** `DELETE {village}/api/v1/auth/api-keys/{keyId}`
 
@@ -239,11 +244,11 @@ This is the only path on this page that sends data without you running a command
 
 **Trigger:** `git commit` (a `post-commit` hook) or `git push` (a `pre-push` hook), in a repository where you installed one.
 
-**Endpoint:** the same publish endpoints as [Push transcripts](#1-push-transcripts) and [Push annotations](#2-push-annotations). The data sent is identical — this is not a different upload, it is the same one on a different trigger.
+**Endpoint:** the same publish endpoints as [Push transcripts](#1-push-transcripts) and [Push annotations](#2-push-annotations). Under an auto-publish rule, the push also shares each transcript it sent with its rule's collectives (`POST {village}/api/v1/transcripts/{id}/share`, one collective per request). Before sending a bound update, it reads the owned transcript (`GET {village}/api/v1/transcripts/{id}`) to refuse a public audience; unchanged sessions need no such read. Each collective's latest decision is read from `GET {village}/api/v1/users/me/collectives/{groupId}/transcripts/{id}/events`, before offering an update and after sharing to report the outcome.
 
-**Consent mechanism:** installation is the consent step, and it is the whole of it.
+**Consent mechanism:** installing a plain terminal hook consents to its configured publication. Saving a rule consents to that binding and changes what an existing hook publishes. Installing a rule hook adds its trigger; that hook requires an active binding before it sends anything.
 
-- Nothing installs a hook for you. You run `peasant village hooks install --event post-commit` (or `--event pre-push`) yourself, **per repository**, naming the event explicitly — there is no default and no all-repositories option.
+- Nothing installs a hook for you. You run `peasant village hooks install --event post-commit` (or `--event pre-push`) yourself, **per repository**, naming the event explicitly — there is no default and no all-repositories option. `peasant village auto` and the local API's settings install route install the hooks of an auto-publish rule, also one repository per act, and only in a repository Peasant has recorded sessions in.
 - Install writes only into an empty hook slot, or over a hook Peasant itself wrote. Anything else already in that slot — including a file from another tool — is left exactly as it is and reported, never edited, wrapped, or renamed. `peasant village hooks status` is the read-only preview: it reports what Git would run for each event without changing anything.
 - From then on, **every matching Git operation uploads without asking.** The hook runs `peasant village push --non-interactive --quiet`, which deliberately skips the wizard described in section 1. There is no per-commit prompt, and by design there cannot be one: Git is waiting.
 - `peasant village hooks status` reports exactly what is installed and what it will publish at, including a warning if your configuration would make the upload fail.
@@ -251,11 +256,54 @@ This is the only path on this page that sends data without you running a command
 
 **Scope:** the upload is confined to the repository Git is acting on, and it honours the same selection settings as a manual push. It does not publish other projects.
 
+**Auto-publish rules:** `hooks.yaml`, in the config directory (where `credentials.json` is), holds the auto-publish rules. A rule maps one folder glob or one git remote pattern to Village collectives and names the hook events it installs; saving one installs nothing. `peasant village push`, which a hook runs, matches the rules per session, against the repository each session was recorded in; a linked worktree counts as its main repository. When a push sends a session a rule binds, the whole push is collectives-only: every session it sends is published redacted and private, no license is sent whatever `push.license` and `push.visibility` say, and each bound transcript it sent is shared with its rule's collectives (a curated collective holds the share for its owner's approval). A session no rule binds, in such a push, is published private and shared with no one, and an update later keeps that audience; push such a repository apart with `--repository` to publish it as configured. Nothing is held back for review; setting up the rule was the consent. A rule never makes a transcript public: before a bound update, the push asks Village who can read the transcript, and one that is public there is not updated (make it private on Village and the next push updates and shares it). A rule with no event (`events: []`) is paused: the sessions it covers are not published. An update does not ask again a collective that holds the transcript, rejected it, or lost it. A share that fails, including one the `--timeout` budget cuts off, is reported and recorded as the session's latest failed attempt; `peasant village push --repository <repo> --force` publishes and shares it again. `peasant village auto` sets up a rule for one repository with the collectives you published to last, read from the village. Any managed hook applies the rules, including one installed with `peasant village hooks install`, so saving a rule changes what an installed hook publishes. Kickstart's publication and the local web's publish do not read the rules. Removing a rule leaves its hook file, but a rule-installed hook requires an active matching binding before publishing. Deleting or pausing the last binding stops it; overlapping active bindings continue. Separately installed plain terminal hooks keep their independent consent. Existing Village publications and granted access remain.
+
 **Failure behaviour:** a failed upload prints a warning and lets your commit or push proceed. Peasant never blocks or undoes Git work because the village was unreachable, rejected the payload, or your login expired. The hook always exits successfully.
 
 **Latency:** the upload is synchronous and runs inside your Git command, so it adds its own network time to every commit or push. `--timeout` bounds it.
 
 **What redaction covers:** exactly as in section 1 — see [Transcript content is redacted, by pattern](#transcript-content-is-redacted-by-pattern). A hook does not add protection and does not remove any; it changes when the upload happens, not what it contains.
+
+
+Folder globs match repository roots with case-sensitive spelling: `*` stays
+within a path segment, `**` spans depth, and `~` means home. A symlink in the
+literal prefix is resolved. Existing nested repositories match only their own
+roots. If a recorded directory is gone, its former repository root cannot be
+known, so folder rules also match its ancestors; a deleted nested repository can
+therefore inherit a containing folder's rule. Remote patterns ignore case and
+`*` stays within one segment; write `host/group/*/*` to reach subgroups, because
+`**` is refused in remote patterns.
+
+
+---
+
+## 7. Waiting prompt request lookup
+
+A reviewer can ask the author to attach the prompts behind a pull request. When that happens, the author is the only person who can act on it, and the only place Peasant can reach them is a push. So a logged-in `peasant village push` asks the village once whether anything is waiting for the repository it is pushing, and prints one line for each match.
+
+**Trigger:** `peasant village push`, by hand or from an [installed hook](#6-hook-triggered-push), when login is already confirmed.
+
+**Endpoint:** `GET {village}/api/v1/users/me/prompt-requests`
+
+**Authentication:** Bearer token (obtained via `peasant village login`)
+
+**Data sent:** nothing. It is a GET with no body: the request carries your credentials and the identity they already imply, exactly as the other Village reads do. The response names the pull requests waiting on you, so Peasant can print the repository, the pull request number, and the command to run.
+
+**Failure behaviour:** a lookup that fails — no network, a non-2xx status, or a response this version cannot read — prints nothing and changes nothing about the push. It cannot publish, and it cannot spend the upload's time: the read happens before the `--timeout` clock for the upload starts, and is bounded to one second of its own. A village that accepts the connection and never answers costs that second and no more; the upload still gets its whole budget.
+
+**What attaching does, and does not do:** attaching a pull request's prompts **never uploads anything.** It does not publish a transcript into the commons, and it does not share one with GitHub. It only widens who may read transcripts that are **already published**, by granting a pull request's readers access to the transcripts attached to it. If you have nothing published, attaching publishes nothing.
+
+**What it matches:** the request names two repositories: the one the pull request is opened against, and the one its head came from, which is a fork's repository or the base itself for a pull request from the same repository. A push from a clone of either prints the hint, so an author working from their fork sees it.
+
+**One limit on a renamed fork:** a fork renamed away from the base's repository name prints the hint, but the by-hand `peasant village push` cannot complete it. That path finds an attachment by the repository name the fork shares with the base, which a renamed fork no longer shares. The pull request's own attach flow still works.
+
+**What it prints:** one line per waiting request for the repository being pushed, for example:
+
+```
+waiting: example-org/sample-app#216 — run 'peasant village push' to attach the prompts behind it
+```
+
+A request for any other repository prints nothing. This is the one line a `--quiet` push still prints besides errors and its final result line: a hook run is the surface where the author is reachable, so a hint held back for a quieter run would never be read.
 
 ---
 
@@ -274,5 +322,5 @@ This is the only path on this page that sends data without you running a command
 - **No telemetry or analytics** — no usage data, feature flags, or behavioral tracking
 - **No crash reporting** — errors are logged locally only
 - **No update checker** — no version polling or auto-update
-- **No background network calls** — nothing runs on a timer, in a daemon, or between commands. The only automatic fetch is `models.dev` during an explicit `peasant ingest`. A [Git upload hook](#6-hook-triggered-push), if you installed one, uploads inside your own `git commit` or `git push` — it is automatic in the sense that it needs no separate command, and it still runs only when you run Git in that repository
+- **No background network calls** — nothing runs on a timer, in a daemon, or between commands. The only automatic fetch is `models.dev` during an explicit `peasant ingest`. A [Git upload hook](#6-hook-triggered-push), if you installed one, uploads inside your own `git commit` or `git push` — it is automatic in the sense that it needs no separate command, and it still runs only when you run Git in that repository. A logged-in push also makes one read, the [waiting prompt request lookup](#7-waiting-prompt-request-lookup), which sends nothing and publishes nothing; it runs inside the push you already started, never on its own
 - **No data sharing without an explicit user action that enables it** — publishing requires a login, and either a wizard confirmation (`peasant push`) or a per-repository hook you installed yourself. Peasant never publishes a repository you did not either push by hand or install a hook for

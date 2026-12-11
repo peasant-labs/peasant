@@ -9,14 +9,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/peasant-labs/peasant/internal/testkit/executable"
 )
 
 func TestPeasantBinSeamUsesInjectedCommand(t *testing.T) {
-	fake := filepath.Join(t.TempDir(), "fake-peasant")
-	script := "#!/bin/sh\necho fake-peasant \"$@\"\n"
-	if err := os.WriteFile(fake, []byte(script), 0o700); err != nil {
-		t.Fatalf("write fake peasant: %v", err)
-	}
+	fake := installFakePeasant(t, "injected", filepath.Join(t.TempDir(), "fake-peasant"))
 
 	setenv(t, envPeasantBin, fake)
 	bin := buildPeasant(t)
@@ -27,15 +25,31 @@ func TestPeasantBinSeamUsesInjectedCommand(t *testing.T) {
 	if got, want := strings.TrimSpace(string(out)), "fake-peasant sentinel"; got != want {
 		t.Fatalf("wrapper output = %q, want %q", got, want)
 	}
+
+	// Real installed hooks invoke `peasant` through PATH, not the returned
+	// wrapper filename. Keep a controlled older executable behind that directory
+	// so this proves the hook cannot silently run a different installed build.
+	fallback := t.TempDir()
+	installFakePeasant(t, "installed", filepath.Join(fallback, "peasant"))
+	// Resolve `peasant` through the hook's PATH the way the hook's shell does:
+	// the first directory on PATH that holds it wins.
+	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+fallback)
+	hook := exec.Command("peasant", "sentinel")
+	out, err = hook.CombinedOutput()
+	if err != nil {
+		t.Fatalf("resolve injected command through the installed-hook PATH: %v\n%s", err, out)
+	}
+	if got, want := strings.TrimSpace(string(out)), "fake-peasant sentinel"; got != want {
+		t.Fatalf("installed hook ran another executable: got %q, want %q", got, want)
+	}
 }
 
 func TestPeasantBinWrapperQuotesInjectedCommand(t *testing.T) {
-	dir := t.TempDir()
-	fake := filepath.Join(dir, "fake peasant")
-	script := "#!/bin/sh\necho quoted-peasant \"$@\"\n"
-	if err := os.WriteFile(fake, []byte(script), 0o700); err != nil {
-		t.Fatalf("write fake peasant: %v", err)
-	}
+	// Other parallel tests fork helpers. A child can inherit the wrapper's
+	// close-on-exec write descriptor before WriteFile closes it and retain it
+	// until its own exec, making the script temporarily busy. Keep this test
+	// sequential with those subprocess tests.
+	fake := installFakePeasant(t, "quoted", filepath.Join(t.TempDir(), "fake peasant"))
 
 	wrapper, err := writePeasantBinWrapper(t.TempDir(), shellQuote(fake)+" --fixed")
 	if err != nil {
@@ -93,11 +107,12 @@ func TestPeasantBinSeamInvalidCommandFatalIsActionable(t *testing.T) {
 }
 
 func TestExternalStackConfigValidation(t *testing.T) {
+	t.Parallel()
 	valid := externalStackConfig{
-		dsn:           "postgres://peasant:peasant@127.0.0.1:5432/peasant?sslmode=disable",
-		minioEndpoint: "http://127.0.0.1:9000",
-		bucket:        "peasant-e2e-transcripts-123",
-		villageURL:    "http://127.0.0.1:8080",
+		dsn:        "postgres://peasant:peasant@127.0.0.1:5432/peasant?sslmode=disable",
+		s3Endpoint: "http://127.0.0.1:9000",
+		bucket:     "peasant-e2e-transcripts-123",
+		villageURL: "http://127.0.0.1:8080",
 	}
 
 	cfg, err := validateExternalStackConfig(externalStackConfig{})
@@ -121,14 +136,14 @@ func TestExternalStackConfigValidation(t *testing.T) {
 
 	spaced := valid
 	spaced.dsn = " " + valid.dsn + " "
-	spaced.minioEndpoint = " " + valid.minioEndpoint + "/ "
+	spaced.s3Endpoint = " " + valid.s3Endpoint + "/ "
 	spaced.bucket = " " + valid.bucket + " "
 	spaced.villageURL = " " + valid.villageURL + "/ "
 	cfg, err = validateExternalStackConfig(spaced)
 	if err != nil {
 		t.Fatalf("spaced external stack returned error: %v", err)
 	}
-	if cfg.dsn != valid.dsn || cfg.minioEndpoint != valid.minioEndpoint || cfg.bucket != valid.bucket || cfg.villageURL != valid.villageURL {
+	if cfg.dsn != valid.dsn || cfg.s3Endpoint != valid.s3Endpoint || cfg.bucket != valid.bucket || cfg.villageURL != valid.villageURL {
 		t.Fatalf("normalized external stack = %#v, want %#v", cfg, valid)
 	}
 
@@ -185,7 +200,7 @@ func TestExternalStackFromEnv(t *testing.T) {
 }
 
 // fakeBucketChecker injects a BucketExists result so the preflight keeps DI unit
-// coverage without a live MinIO (the seam migrated from a fake mc text-exec to a
+// coverage without a live object store (the seam migrated from a fake mc text-exec to a
 // typed S3 client interface; *minio.Client satisfies bucketChecker in production).
 type fakeBucketChecker struct {
 	gotBucket string
@@ -199,6 +214,7 @@ func (f *fakeBucketChecker) BucketExists(_ context.Context, bucket string) (bool
 }
 
 func TestExternalStackBucketPreflightListsConfiguredBucket(t *testing.T) {
+	t.Parallel()
 	checker := &fakeBucketChecker{exists: true}
 	failure := externalStackBucketPreflight(context.Background(), checker, "peasant-e2e-transcripts-123")
 	if failure != nil {
@@ -210,6 +226,7 @@ func TestExternalStackBucketPreflightListsConfiguredBucket(t *testing.T) {
 }
 
 func TestExternalStackBucketPreflightFailureIsActionable(t *testing.T) {
+	t.Parallel()
 	failure := externalStackBucketPreflight(context.Background(),
 		&fakeBucketChecker{err: fmt.Errorf("bucket missing")}, "wrong-bucket")
 	if failure == nil {
@@ -231,6 +248,7 @@ func TestExternalStackBucketPreflightFailureIsActionable(t *testing.T) {
 }
 
 func TestExternalStackBucketPreflightMissingBucketIsActionable(t *testing.T) {
+	t.Parallel()
 	failure := externalStackBucketPreflight(context.Background(),
 		&fakeBucketChecker{exists: false}, "absent-bucket")
 	if failure == nil {
@@ -245,6 +263,7 @@ func TestExternalStackBucketPreflightMissingBucketIsActionable(t *testing.T) {
 }
 
 func TestTranscriptBucketSeams(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(123, 456)
 	first := uniqueNameAt("transcripts", 42, now)
 	second := uniqueNameAt("transcripts", 42, now.Add(time.Nanosecond))
@@ -267,12 +286,14 @@ func TestTranscriptBucketSeams(t *testing.T) {
 }
 
 func TestProcessAliveRecognizesCurrentProcess(t *testing.T) {
+	t.Parallel()
 	if !processAlive(os.Getpid()) {
 		t.Fatalf("current process PID %d reported dead", os.Getpid())
 	}
 }
 
 func TestSeededBaselineCounts(t *testing.T) {
+	t.Parallel()
 	assertSeededBaselineCounts(t, harnessOptions{assert: true}, seededZeroContentBaselineBeforePush, seededZeroContentBaselineBeforePush)
 	assertSeededBaselineCounts(t, harnessOptions{assert: false},
 		seededBaselineCounts{transcripts: 1, annotations: 2, s3Objects: 3},
@@ -280,6 +301,7 @@ func TestSeededBaselineCounts(t *testing.T) {
 }
 
 func TestSeededBaselineMismatchFatalIsActionable(t *testing.T) {
+	t.Parallel()
 	if getenv(envBaselineFatalHelper) == "1" {
 		assertSeededBaselineCounts(t, harnessOptions{assert: true},
 			seededBaselineCounts{transcripts: 1},
@@ -299,6 +321,7 @@ func TestSeededBaselineMismatchFatalIsActionable(t *testing.T) {
 }
 
 func TestRefreshRejectsExternalStack(t *testing.T) {
+	t.Parallel()
 	if getenv(envRefreshExternalFatalHelper) == "1" {
 		stack := harnessStack{external: true}
 		stack.requireRefreshable(t)
@@ -320,11 +343,12 @@ func TestRefreshRejectsExternalStack(t *testing.T) {
 }
 
 func TestRefreshRejectsMissingDatabaseHandle(t *testing.T) {
+	t.Parallel()
 	if getenv(envRefreshMissingDBFatalHelper) == "1" {
 		stack := harnessStack{
-			minioEndpoint: "http://127.0.0.1:9000",
-			bucket:        "test-bucket",
-			village:       &villageProcess{},
+			s3Endpoint: "http://127.0.0.1:9000",
+			bucket:     "test-bucket",
+			village:    &villageProcess{},
 		}
 		stack.requireRefreshable(t)
 		return
@@ -342,4 +366,28 @@ func TestRefreshRejectsMissingDatabaseHandle(t *testing.T) {
 		!strings.Contains(output, "fix:") {
 		t.Fatalf("missing-database refresh fatal was not actionable\n%s", output)
 	}
+}
+
+func shellQuote(s string) string {
+	if s == "" {
+		return "''"
+	}
+	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+}
+
+// installFakePeasant copies the stand-in program testdata/fake_peasant/<name>.sh
+// to path as an executable and returns path.
+const fakePeasantFixtureDir = "testdata/fake_peasant"
+
+func installFakePeasant(t *testing.T, name, path string) string {
+	t.Helper()
+	scriptPath := filepath.Join(fakePeasantFixtureDir, name+".sh")
+	script, err := os.ReadFile(scriptPath)
+	if err != nil {
+		t.Fatalf("read the %s stand-in for peasant from %s: %v", name, scriptPath, err)
+	}
+	if err := executable.Write(path, script, 0o700); err != nil {
+		t.Fatalf("install the %s stand-in for peasant at %s: %v", name, path, err)
+	}
+	return path
 }

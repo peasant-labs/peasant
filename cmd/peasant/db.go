@@ -22,9 +22,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// defaultDBPath returns the default SQLite database path.
+// defaultDBPath returns the default SQLite database path. The state directory
+// is resolved at call time, so a test that redirects XDG_STATE_HOME gets a
+// hermetic path, matching pidFilePath.
 func defaultDBPath() string {
-	return filepath.Join(defaults.State.DirPath.String(), store.DefaultDBFileName)
+	return filepath.Join(defaults.ResolveStateDirPath().String(), store.DefaultDBFileName)
 }
 
 // buildDBCmd constructs the `peasant db` command tree.
@@ -151,7 +153,7 @@ func buildDBCmd() *cobra.Command {
 			return enc.Encode(sessions)
 		},
 	}
-	queryListCmd.Flags().StringVar(&queryHarness, "harness", "", "Filter by harness (claude-code, gemini-cli, codex, opencode)")
+	queryListCmd.Flags().StringVar(&queryHarness, "harness", "", "Filter by harness ("+harvestableHarnessList()+")")
 	queryListCmd.Flags().StringVar(&queryProject, "project", "", "Filter by project name")
 	queryListCmd.Flags().StringVar(&querySince, "since", "", "Filter sessions starting after date (YYYY-MM-DD)")
 	queryListCmd.Flags().StringVar(&queryUntil, "until", "", "Filter sessions starting before date (YYYY-MM-DD)")
@@ -208,7 +210,7 @@ func buildDBCmd() *cobra.Command {
 			return enc.Encode(stats)
 		},
 	}
-	queryStatsCmd.Flags().StringVar(&statsHarness, "harness", "", "Filter by harness (claude-code, gemini-cli, codex, opencode)")
+	queryStatsCmd.Flags().StringVar(&statsHarness, "harness", "", "Filter by harness ("+harvestableHarnessList()+")")
 	queryStatsCmd.Flags().StringVar(&statsProject, "project", "", "Filter by project name")
 
 	// --- peasant db query quality ---

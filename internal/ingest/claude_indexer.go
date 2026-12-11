@@ -3,6 +3,7 @@ package ingest
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -59,9 +60,10 @@ const (
 
 // ClaudeIndexer parses Claude Code JSONL transcripts into SessionEntry slices.
 type ClaudeIndexer struct {
-	fs          FileSystem
-	fullDepth   bool
-	fullContent bool
+	retainUnknown bool
+	fs            FileSystem
+	fullDepth     bool
+	fullContent   bool
 	// maxRecordBytes is the per-record read limit. Zero means the
 	// production limit; a test injects a small one so it can prove the
 	// over-limit path without building a record of production size.
@@ -112,7 +114,7 @@ func (idx *ClaudeIndexer) IndexTranscriptResult(ctx context.Context, session Dis
 // IndexTranscriptBytesResult consumes precisely the supplied transcript snapshot.
 func (idx *ClaudeIndexer) IndexTranscriptBytesResult(ctx context.Context, session DiscoveredSession, data []byte) (indexformat.Result, error) {
 	completion := &indexCompletion{ctx: ctx, session: session}
-	entries, err := idx.parseJSONLWithCompletion(session.SessionID, data, completion)
+	entries, err := idx.parseJSONLWithCompletion(ctx, session.SessionID, data, completion)
 	return completion.result(entries, err)
 }
 
@@ -135,7 +137,7 @@ func (idx *ClaudeIndexer) IndexTranscript(_ context.Context, session DiscoveredS
 	if err != nil {
 		return nil, fmt.Errorf("claude indexer: read %s: %w", session.SourcePath, err)
 	}
-	return idx.parseJSONL(session.SessionID, data)
+	return idx.parseJSONL(context.Background(), session.SessionID, data)
 }
 
 // IndexTranscriptBytes parses a Claude JSONL transcript from the provided bytes.
@@ -145,16 +147,58 @@ func (idx *ClaudeIndexer) IndexTranscript(_ context.Context, session DiscoveredS
 // transcript as recorded: nothing on the ingest path redacts transcript content
 // at any level a user can choose.
 func (idx *ClaudeIndexer) IndexTranscriptBytes(_ context.Context, session DiscoveredSession, data []byte) ([]schema.SessionEntry, error) {
-	return idx.parseJSONL(session.SessionID, data)
+	return idx.parseJSONL(context.Background(), session.SessionID, data)
 }
 
 // parseJSONL is the shared JSONL parsing kernel used by both IndexTranscript and
 // IndexTranscriptBytes. Malformed lines are skipped (not fatal).
-func (idx *ClaudeIndexer) parseJSONL(sessionID SessionID, data []byte) ([]schema.SessionEntry, error) {
-	return idx.parseJSONLWithCompletion(sessionID, data, nil)
+func (idx *ClaudeIndexer) parseJSONL(ctx context.Context, sessionID SessionID, data []byte) ([]schema.SessionEntry, error) {
+	return idx.parseJSONLWithCompletion(ctx, sessionID, data, nil)
 }
 
-func (idx *ClaudeIndexer) parseJSONLWithCompletion(sessionID SessionID, data []byte, completion *indexCompletion) ([]schema.SessionEntry, error) {
+func (idx *ClaudeIndexer) parseJSONLWithCompletion(ctx context.Context, sessionID SessionID, data []byte, completion *indexCompletion) ([]schema.SessionEntry, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return idx.parseClaudeRecords(ctx, sessionID, data, completion, false)
+}
+
+// parseClaudeRecords returns the stored entries: the source records with the
+// records of one API message grouped into one reply (groupClaudeReplies).
+func (idx *ClaudeIndexer) parseClaudeRecords(ctx context.Context, sessionID SessionID, data []byte, completion *indexCompletion, strict bool) ([]schema.SessionEntry, error) {
+	parsed, err := idx.parseClaudeSourceRecords(ctx, sessionID, data, completion, strict)
+	entries, _, groupErr := groupClaudeReplies(parsed.entries, parsed.messageIDs, idx.fullContent)
+	if groupErr != nil {
+		return nil, groupErr
+	}
+	return entries, err
+}
+
+// claudeSourceRecords is the ungrouped parse: one depth-0 entry per source
+// record with its decomposed blocks, and the API message id of every reply
+// record, keyed by its entry index.
+type claudeSourceRecords struct {
+	entries    []schema.SessionEntry
+	messageIDs map[int]string
+}
+
+// parseClaudeSourceRecords keeps the decoded envelope local to one record.
+// Managed candidates validate that same envelope before projecting it and
+// decomposing its content; the tolerant stored index path retains its existing
+// behavior.
+func (idx *ClaudeIndexer) parseClaudeSourceRecords(ctx context.Context, sessionID SessionID, data []byte, completion *indexCompletion, strict bool) (claudeSourceRecords, error) {
+	messageIDs := make(map[int]string)
+	entries, err := idx.parseClaudeSourceEntries(ctx, sessionID, data, completion, strict, messageIDs)
+	return claudeSourceRecords{entries: entries, messageIDs: messageIDs}, err
+}
+
+func (idx *ClaudeIndexer) parseClaudeSourceEntries(ctx context.Context, sessionID SessionID, data []byte, completion *indexCompletion, strict bool, messageIDs map[int]string) ([]schema.SessionEntry, error) {
+	if strict {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	var traversal unknownJSONLTraversal
 	scanner := newJSONLRecordScanner(data, productionJSONLRecordLimit(idx.maxRecordBytes))
 
 	var entries []schema.SessionEntry
@@ -163,8 +207,21 @@ func (idx *ClaudeIndexer) parseJSONLWithCompletion(sessionID SessionID, data []b
 	// in the transcript. tool_result blocks referencing these IDs keep role=user
 	// (genuine user answers) instead of being reclassified to role=tool.
 	askUserCallIDs := make(map[string]bool)
+	// levelState tracks the ultracode session mode in source order so each
+	// assistant entry carries the level that governed it.
+	var levelState claudeThinkingLevelState
 
+	type replyRecordIdentity struct {
+		uuid   string
+		digest [sha256.Size]byte
+	}
+	seenReplyRecords := make(map[replyRecordIdentity]struct{})
 	for scanner.Scan() {
+		if strict {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		var placeholderErr error
 		entries, placeholderErr = appendOmissionPlaceholders(entries, scanner, sessionID, HarnessClaudeCode, &entryIndex)
 		if placeholderErr != nil {
@@ -178,9 +235,40 @@ func (idx *ClaudeIndexer) parseJSONLWithCompletion(sessionID SessionID, data []b
 		if len(trimmed) == 0 {
 			continue
 		}
+		// Unknown-kind retention can replace trimmed with a re-encoded copy, so the
+		// source size is taken first.
+		sourceBytes := len(trimmed)
+		var unknown []RetainedUnknown
+		if idx.retainUnknown {
+			filtered, records, whole, err := prepareUnknownJSONL(HarnessClaudeCode, raw, scanner.Line(), &traversal)
+			if err != nil {
+				return nil, err
+			}
+			if whole {
+				carrier, err := RetainedUnknownEntry(sessionID, entryIndex, records[0])
+				if err != nil {
+					return nil, err
+				}
+				carrier.RawByteLength = &sourceBytes
+				entries = append(entries, carrier)
+				entryIndex++
+				continue
+			}
+			trimmed, unknown = filtered, records
+		}
 
 		var line claudeIndexLine
 		decodeErr := json.Unmarshal(trimmed, &line)
+		if strict {
+			if decodeErr != nil {
+				return nil, decodeErr
+			}
+			if _, omitted := parseOmittedRecordSentinel(trimmed); !omitted {
+				if _, err := validateClaudeDecodedRecord(line); err != nil {
+					return nil, err
+				}
+			}
+		}
 		if completion != nil {
 			if err := completion.record(trimmed); err != nil {
 				return nil, err
@@ -200,26 +288,56 @@ func (idx *ClaudeIndexer) parseJSONLWithCompletion(sessionID SessionID, data []b
 			}
 			completion.recognized++
 		}
+		if decodeErr == nil {
+			levelState.observe(line.Type, line.Attachment)
+		}
 		entry, ok := claudeLineEntry(sessionID, entryIndex, trimmed, idx.fullContent, line, decodeErr)
+		if ok && entry.Role == RoleAssistant {
+			// The legacy thinkingMetadata.level is seed-only evidence and is
+			// never stamped per turn.
+			mapping, _ := levelState.governing(claudeEffortValue(line.Effort))
+			entry.Extra = addThinkingLevelObservation(entry.Extra, mapping)
+		}
 		if !ok {
 			// Malformed line — skip silently.
 			entryIndex++
 			continue
+		}
+		entry.RawByteLength = &sourceBytes
+		if err := AttachRetainedUnknown(&entry, unknown); err != nil {
+			return nil, err
+		}
+		if id, reply := claudeReplyMessageID(entry, line); reply {
+			if id != "" && line.UUID != "" {
+				key := replyRecordIdentity{uuid: line.UUID, digest: sha256.Sum256(raw)}
+				if _, seen := seenReplyRecords[key]; seen {
+					continue
+				}
+				seenReplyRecords[key] = struct{}{}
+			}
+			messageIDs[entry.EntryIndex] = id
 		}
 		entries = append(entries, entry)
 		parentIndex := entryIndex
 		entryIndex++
 
 		// Full-depth decomposition: emit depth=1 entries for each content block.
-		if idx.fullDepth {
-			childEntries := decomposeClaudeContentBlocks(sessionID, &entryIndex, parentIndex, trimmed, idx.fullContent, askUserCallIDs)
+		// An image-bearing message decomposes even when full depth is off, so
+		// its text and image blocks stay in source order instead of being skipped.
+		if idx.fullDepth || claudeLineHasImage(line) {
+			childEntries, err := decomposeClaudeContentBlocks(ctx, idx, sessionID, &entryIndex, parentIndex, line, idx.fullContent, askUserCallIDs)
+			if err != nil {
+				return nil, err
+			}
 			// Propagate reclassified role to depth=1 children — if the parent
 			// was reclassified (e.g. system-injected skill body), children must
 			// inherit the reclassified role, not the original JSONL role.
 			if entry.Role == RoleSystem {
 				for i := range childEntries {
 					childEntries[i].Role = RoleSystem
-					childEntries[i].EntryType = EntryTypeSystem
+					if childEntries[i].EntryType != schema.EntryTypeImage {
+						childEntries[i].EntryType = EntryTypeSystem
+					}
 				}
 			}
 
@@ -274,8 +392,23 @@ func (idx *ClaudeIndexer) parseJSONLWithCompletion(sessionID SessionID, data []b
 		}
 	}
 
+	// An omission-only scan can consume physical records without yielding an
+	// iteration above. Still honor cancellation before emitting its placeholders.
+	if strict {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if err := scanner.Err(); err != nil {
 		return entries, fmt.Errorf("claude indexer: scanner error for %s: %w", sessionID, err)
+	}
+	if strict && scanner.SawOversized() {
+		// The classifier skips oversized physical records, while the strict
+		// capture validator checks even those bytes. Preserve that distinction
+		// on this exceptional path rather than silently relaxing validation.
+		if _, err := validateClaudeProducerRecords(ctx, DiscoveredSession{SessionID: sessionID, Harness: HarnessClaudeCode}, data); err != nil {
+			return nil, err
+		}
 	}
 
 	if completion != nil && scanner.SawOversized() {
@@ -306,11 +439,20 @@ type claudeIndexLine struct {
 	// agent rendered, usage-limit notices, local-command caveats. It is the
 	// authoritative signal — content sniffing can only ever chase the subset of
 	// shapes someone has already seen.
-	IsMeta     bool            `json:"isMeta"`
-	Timestamp  json.RawMessage `json:"timestamp"`
-	StopReason string          `json:"stop_reason"`
-	Content    json.RawMessage `json:"content"` // Top-level content (system entries use this, not message.content)
+	IsMeta           bool            `json:"isMeta"`
+	IsCompactSummary bool            `json:"isCompactSummary"`
+	Timestamp        json.RawMessage `json:"timestamp"`
+	StopReason       string          `json:"stop_reason"`
+	Content          json.RawMessage `json:"content"` // Top-level content (system entries use this, not message.content)
+	// Effort is the assistant line's resolved effort; Attachment carries the
+	// nested attachment of an attachment record (ultracode mode evidence).
+	// Both are decoded tolerantly by their helpers.
+	Effort     json.RawMessage `json:"effort"`
+	Attachment json.RawMessage `json:"attachment"`
 	Message    struct {
+		// ID is the API message id. Claude Code writes one message as
+		// several records that share it.
+		ID      string          `json:"id"`
 		Role    string          `json:"role"`
 		Model   string          `json:"model"`
 		Content json.RawMessage `json:"content"`
@@ -383,16 +525,25 @@ func claudeLineEntry(sessionID SessionID, index int, raw []byte, fullContent boo
 	if len(content) == 0 {
 		content = line.Content
 	}
-	if fullContent && len(content) == 0 {
+	if len(content) == 0 {
 		switch line.Type {
 		case "summary":
 			if line.Summary != nil {
-				plainText = *line.Summary
+				if summaryText := strings.TrimSpace(*line.Summary); summaryText != "" {
+					if merged, mergeErr := mergeExtraStringField(entry.Extra, ClaudeSummaryExtraKey, summaryText); mergeErr == nil {
+						entry.Extra = merged
+					}
+				}
+				if fullContent {
+					plainText = *line.Summary
+				}
 			}
 		case "result":
-			plainText = rawMessagePreview(line.Result)
+			if fullContent {
+				plainText = rawMessagePreview(line.Result)
+			}
 		case "system":
-			if line.Subtype == "api_error" {
+			if fullContent && line.Subtype == "api_error" {
 				plainText = rawMessagePreview(line.Error)
 			}
 		}
@@ -403,6 +554,20 @@ func claudeLineEntry(sessionID SessionID, index int, raw []byte, fullContent boo
 		if json.Unmarshal(content, &contentBlocks) != nil {
 			// Try plain string (user/system messages).
 			json.Unmarshal(content, &plainText)
+		}
+	}
+
+	// A user prompt carried as a content-block array is one prompt, not a
+	// carrier plus one subagent turn per block. Its text blocks supply the
+	// carrier's complete text; a tool result makes the record a mixed wrapper
+	// instead, and that path keeps its existing per-block decomposition.
+	plainUserPrompt := entry.Role == RoleUser
+	if plainUserPrompt {
+		for _, block := range contentBlocks {
+			if block.Type == "tool_result" {
+				plainUserPrompt = false
+				break
+			}
 		}
 	}
 
@@ -427,7 +592,17 @@ func claudeLineEntry(sessionID SessionID, index int, raw []byte, fullContent boo
 				thinkingFallback = block.Thinking
 			}
 		case "text":
-			if preview.Len() == 0 && block.Text != "" {
+			if block.Text == "" {
+				continue
+			}
+			if preview.Len() == 0 {
+				preview.WriteString(block.Text)
+				continue
+			}
+			if plainUserPrompt {
+				// The carrier is the whole prompt: the extension writes injected
+				// editor context and the typed prompt as separate text blocks.
+				preview.WriteString("\n")
 				preview.WriteString(block.Text)
 			}
 		case "tool_result":
@@ -479,10 +654,14 @@ func claudeLineEntry(sessionID SessionID, index int, raw []byte, fullContent boo
 			}
 		}
 		if canCheck {
-			for _, block := range contentBlocks {
-				if block.Type == "text" && block.Text != "" {
-					textToCheck = block.Text
-					break
+			if plainUserPrompt && preview.Len() > 0 {
+				textToCheck = preview.String()
+			} else {
+				for _, block := range contentBlocks {
+					if block.Type == "text" && block.Text != "" {
+						textToCheck = block.Text
+						break
+					}
 				}
 			}
 		}
@@ -495,6 +674,11 @@ func claudeLineEntry(sessionID SessionID, index int, raw []byte, fullContent boo
 	if entry.Role == RoleUser && line.IsMeta {
 		entry.Role = RoleSystem
 		entry.EntryType = EntryTypeSystem
+	}
+	if line.IsCompactSummary {
+		entry.Role = RoleSystem
+		entry.EntryType = EntryTypeSystem
+		entry.Provenance = compactionLifecycleProvenance(schema.ContentOwnershipLocal, true)
 	}
 
 	if entry.Role == RoleUser && textToCheck != "" {
@@ -515,12 +699,24 @@ func claudeLineEntry(sessionID SessionID, index int, raw []byte, fullContent boo
 		}
 	}
 
-	// Refine entry type based on parsed content.
-	if entry.HasToolUse && entry.Role == RoleAssistant {
-		entry.EntryType = EntryTypeToolUse
+	// hasProse is the record's own words: a non-blank text block or plain
+	// text. A preview filled from a tool result or from thinking is not
+	// prose, so those records stay typed by what they hold.
+	hasProse := strings.TrimSpace(plainText) != ""
+	if !hasProse {
+		for _, block := range contentBlocks {
+			if block.Type == "text" && strings.TrimSpace(block.Text) != "" {
+				hasProse = true
+				break
+			}
+		}
 	}
-	if entry.HasThinking && entry.EntryType == EntryTypeText && entry.Role == RoleAssistant {
-		entry.EntryType = EntryTypeThinking
+
+	// Refine entry type based on parsed content.
+	if entry.Role == RoleAssistant {
+		hasToolUse := entry.HasToolUse
+		hasThinking := entry.HasThinking
+		entry.EntryType = assistantEntryType(hasProse, hasToolUse, hasThinking)
 	}
 	if entry.IsError && entry.Role == RoleTool {
 		entry.EntryType = EntryTypeToolResult
@@ -535,9 +731,40 @@ func claudeLineEntry(sessionID SessionID, index int, raw []byte, fullContent boo
 		if fullContent {
 			p = preview.String()
 		} else {
-			p = truncateString(preview.String(), defaults.ContentPreviewLimit)
+			rawPreview := preview.String()
+			if entry.Role == RoleUser && plainUserPrompt && len(rawPreview) > defaults.ContentPreviewLimit {
+				if stripped := StripLeadingSystemReminders(rawPreview); stripped != "" {
+					rawPreview = stripped
+				}
+			}
+			p = truncateString(rawPreview, defaults.ContentPreviewLimit)
 		}
 		entry.ContentPreview = &p
+	}
+
+	// Control records carry harness state rather than conversation content.
+	// Retain their provider kind and payload, and surface a short preview so the
+	// record stays visible in the transcript. Keeping an existing preview
+	// preserves any represented content, except a compaction boundary whose
+	// summary is the record's whole point.
+	if partType, extra, controlPreview := claudeControlRecordFields(raw, line); partType != nil {
+		entry.PartType = partType
+		if extra != nil {
+			entry.Extra = extra
+		}
+		if *partType == ClaudeCompactBoundaryLabel {
+			entry.Provenance = compactionLifecycleProvenance(schema.ContentOwnershipLocal, false)
+		}
+		if controlPreview != nil && (entry.ContentPreview == nil || *partType == ClaudeCompactBoundaryLabel) {
+			// A generated control preview obeys the same bound as every other
+			// preview. The full-content path keeps it whole for export and
+			// publication, exactly as it does for conversation content.
+			p := *controlPreview
+			if !fullContent {
+				p = truncateString(p, defaults.ContentPreviewLimit)
+			}
+			entry.ContentPreview = &p
+		}
 	}
 
 	// Tokens from usage.
@@ -567,6 +794,23 @@ func claudeLineEntry(sessionID SessionID, index int, raw []byte, fullContent boo
 	return entry, true
 }
 
+func compactionLifecycleProvenance(ownership schema.ContentOwnership, hasSummary bool) *schema.ContentProvenance {
+	origin := schema.ContentOriginSystemControl
+	modality := schema.InputModalityNone
+	if hasSummary {
+		origin = schema.ContentOriginGeneratedSummary
+		modality = schema.InputModalityText
+	}
+	return &schema.ContentProvenance{
+		Origin:        origin,
+		Actor:         schema.ActorOriginHarness,
+		Delivery:      schema.DeliveryOriginSystemLifecycle,
+		Ownership:     ownership,
+		Evidence:      schema.EvidenceNativeTyped,
+		InputModality: modality,
+	}
+}
+
 // claudeFullBlock is a content block with full JSON for depth=1 decomposition.
 type claudeFullBlock struct {
 	Type      string          `json:"type"`
@@ -577,6 +821,7 @@ type claudeFullBlock struct {
 	Thinking  string          `json:"thinking"` // Claude puts the thinking trace text here, not in `text`.
 	Content   json.RawMessage `json:"content"`
 	Input     json.RawMessage `json:"input"`
+	Source    json.RawMessage `json:"source"`
 	IsError   bool            `json:"is_error"`
 }
 
@@ -586,42 +831,48 @@ type claudeFullBlock struct {
 // askUserCallIDs is the set of tool_call_ids that correspond to AskUserQuestion tool_use blocks
 // seen earlier in the transcript; tool_result blocks that reference these IDs keep role=user
 // (genuine user responses), while all other tool_result blocks are reclassified to role=tool.
-func decomposeClaudeContentBlocks(sessionID SessionID, entryIndex *int, parentIndex int, raw []byte, fullContent bool, askUserCallIDs map[string]bool) []schema.SessionEntry {
-	var line struct {
-		Type    string          `json:"type"`
-		Content json.RawMessage `json:"content"`
-		Message struct {
-			Role    string          `json:"role"`
-			Content json.RawMessage `json:"content"`
-		} `json:"message"`
-	}
-	if err := json.Unmarshal(raw, &line); err != nil {
-		return nil
-	}
+func decomposeClaudeContentBlocks(ctx context.Context, idx *ClaudeIndexer, sessionID SessionID, entryIndex *int, parentIndex int, line claudeIndexLine, fullContent bool, askUserCallIDs map[string]bool) ([]schema.SessionEntry, error) {
 	if fullContent && len(line.Message.Content) == 0 && line.Type == "system" {
 		line.Message.Content = line.Content
 		line.Message.Role = RoleSystem.String()
 	}
 
-	if len(line.Message.Content) == 0 {
-		return nil
+	contentImages, attachedImages := claudeLineImages(line)
+	if len(line.Message.Content) == 0 && len(attachedImages) == 0 {
+		return nil, nil
 	}
 
 	var blocks []claudeFullBlock
-	if json.Unmarshal(line.Message.Content, &blocks) != nil {
-		return nil // plain string content or unparseable — no depth=1 entries
+	if len(line.Message.Content) > 0 && json.Unmarshal(line.Message.Content, &blocks) != nil {
+		blocks = nil
 	}
-	if len(blocks) == 0 {
-		return nil
+	if len(blocks) == 0 && len(attachedImages) == 0 {
+		return nil, nil
 	}
 
 	role := Role(line.Message.Role)
 	if !role.IsValid() {
 		role = RoleAssistant
 	}
+	// The carrier already holds a plain user prompt's whole text. A mixed
+	// tool-result wrapper keeps its per-block decomposition so its children can
+	// be folded as tool calls. An image-bearing message does not skip text:
+	// every block is emitted in source order.
+	plainUserPrompt := role == RoleUser && len(contentImages) == 0 && len(attachedImages) == 0
+	if plainUserPrompt {
+		for _, block := range blocks {
+			if block.Type == "tool_result" {
+				plainUserPrompt = false
+				break
+			}
+		}
+	}
 
 	var entries []schema.SessionEntry
 	for _, block := range blocks {
+		if plainUserPrompt && block.Type == "text" {
+			continue
+		}
 		entry := schema.SessionEntry{
 			SessionID:   sessionID,
 			EntryIndex:  *entryIndex,
@@ -695,11 +946,24 @@ func decomposeClaudeContentBlocks(sessionID SessionID, entryIndex *int, parentIn
 					entry.ToolOutput = &s
 				}
 			}
+		case "image":
+			source := imageSourceFromRaw(block.Source)
+			child, err := idx.imageChildEntry(ctx, sessionID, *entryIndex, parentIndex, role, claudeLinePartition(line), source)
+			if err != nil {
+				return nil, err
+			}
+			entries = append(entries, child)
+			*entryIndex++
+			continue
 		case "thinking":
 			pt := block.Type
 			entry.PartType = &pt
 			entry.EntryType = EntryTypeThinking
 			entry.HasThinking = true
+			// A thinking block is served as a turn of its own under its reply,
+			// so it carries the time of the record that wrote it: a reader
+			// times the thinking from it.
+			entry.TimestampMs = parseIndexTimestamp(line.Timestamp)
 			// Claude transcripts store thinking trace text in `thinking`, not `text`.
 			// Fall back to `text` for older fixtures that used the legacy shape.
 			text := block.Thinking
@@ -727,8 +991,27 @@ func decomposeClaudeContentBlocks(sessionID SessionID, entryIndex *int, parentIn
 		entries = append(entries, entry)
 		*entryIndex++
 	}
+	// Attachment images are a second source, not a fallback. Dropping them when
+	// the content array also has an image loses that attachment. An attachment
+	// whose bytes were already emitted as a content block is the same image and
+	// is not emitted twice.
+	emitted := map[string]struct{}{}
+	for _, source := range contentImages {
+		emitted[source.MediaType+"\n"+source.Data] = struct{}{}
+	}
+	for _, source := range attachedImages {
+		if _, already := emitted[source.MediaType+"\n"+source.Data]; already {
+			continue
+		}
+		child, err := idx.imageChildEntry(ctx, sessionID, *entryIndex, parentIndex, role, claudeLinePartition(line), source)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, child)
+		*entryIndex++
+	}
 
-	return entries
+	return entries, nil
 }
 
 // classifyClaudeEntry determines EntryType and Role from a Claude JSONL line.
@@ -812,4 +1095,55 @@ func classifyToolKind(toolName string) schema.ToolCallKind {
 	default:
 		return schema.ToolCallKindOther
 	}
+}
+
+var _ IndexerSessionNamer = (*ClaudeIndexer)(nil)
+
+// ExtractIndexedSessionNames extracts Claude custom-title (CustomName, preserving
+// explicit "" clears) and ai-title / session_name / claude_summary (HarnessName)
+// from indexed Claude transcript entries.
+func (idx *ClaudeIndexer) ExtractIndexedSessionNames(entries []schema.SessionEntry) (SessionNameCandidates, error) {
+	var candidates SessionNameCandidates
+	var aiTitle *string
+	var extraSessionName *string
+	var summary *string
+
+	for _, entry := range entries {
+		if entry.Extra == nil || strings.TrimSpace(*entry.Extra) == "" {
+			continue
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal([]byte(*entry.Extra), &fields) != nil || fields == nil {
+			continue
+		}
+		if entry.PartType != nil {
+			switch *entry.PartType {
+			case "custom-title":
+				if value, ok := extractExtraStringField(fields, "customTitle", "title", "value"); ok {
+					v := value
+					candidates.CustomName = &v
+				}
+			case "ai-title":
+				if value, ok := extractExtraStringField(fields, "aiTitle", "title", "value"); ok && value != "" {
+					v := value
+					aiTitle = &v
+				}
+			}
+		}
+		if value, ok := extractExtraStringField(fields, ClaudeSummaryExtraKey); ok && value != "" {
+			v := value
+			summary = &v
+		}
+		if value, ok := extractExtraStringField(fields, SessionNameExtraKey); ok {
+			v := value
+			if v == "" {
+				candidates.CustomName = &v
+			} else {
+				extraSessionName = &v
+			}
+		}
+	}
+
+	candidates.HarnessName = coalesceSessionNamePtr(aiTitle, coalesceSessionNamePtr(extraSessionName, summary))
+	return candidates, nil
 }

@@ -4,22 +4,23 @@ import (
 	"bytes"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/redact"
-	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -102,14 +103,8 @@ func loadBoundaryFixture(t *testing.T) boundaryFixture {
 
 func decodeBoundaryFixture(data []byte) (boundaryFixture, error) {
 	var fixture boundaryFixture
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&fixture); err != nil {
+	if err := testutil.DecodeFixtureYAML(data, &fixture); err != nil {
 		return boundaryFixture{}, err
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		return boundaryFixture{}, fmt.Errorf("redaction boundary fixture must contain exactly one YAML document")
 	}
 	return fixture, nil
 }
@@ -219,16 +214,38 @@ func assertForbiddenTreesAbsent(t *testing.T, root string, trees []string) {
 
 func assertForbiddenImportsAbsent(t *testing.T, root string, forbidden []string) {
 	t.Helper()
+	if err := walkForbiddenImports(root, forbidden); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// walkForbiddenImports returns the first walk error or the first source file that
+// imports a retired package. It is separate from the assertion so the fail-closed
+// behaviour can be tested directly.
+func walkForbiddenImports(root string, forbidden []string) error {
 	forbiddenSet := make(map[string]struct{}, len(forbidden))
 	for _, importPath := range forbidden {
 		forbiddenSet[importPath] = struct{}{}
 	}
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			// WalkDir reports a directory it could not read, and an entry it
+			// could not classify when the filesystem reports no type. The test
+			// gate writes a CPU profile in the repository root and moves it when
+			// the run ends, so an entry can vanish mid-walk. Such an entry
+			// cannot be inspected and is not a boundary violation. A missing
+			// root, an unreadable entry and every other class stay fatal: the
+			// scan must never pass by reading nothing.
+			if entry != nil && errors.Is(walkErr, fs.ErrNotExist) {
+				return nil
+			}
 			return walkErr
 		}
 		if entry.IsDir() {
-			if entry.Name() == ".git" || entry.Name() == "vendor" || entry.Name() == "testdata" {
+			if entry.Name() == "vendor" || entry.Name() == "testdata" {
+				return filepath.SkipDir
+			}
+			if path != root && testutil.GoToolIgnoresDir(entry.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -251,8 +268,43 @@ func assertForbiddenImportsAbsent(t *testing.T, root string, forbidden []string)
 		}
 		return nil
 	})
-	if err != nil {
+}
+
+// TestForbiddenImportWalkFailsOnAnUnreadableEntry keeps the other half of the
+// fail-closed rule: an entry that is present but cannot be read is an error, not
+// a vanished entry. Without it, widening the tolerance to every error on a
+// present entry would leave the suite green and the scan would skip a subtree.
+func TestForbiddenImportWalkFailsOnAnUnreadableEntry(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mode bits do not deny reads on Windows, so the fixture cannot express an unreadable entry")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores mode bits, so no entry is unreadable for this process")
+	}
+	root := t.TempDir()
+	locked := filepath.Join(root, "locked")
+	if err := os.MkdirAll(locked, 0o755); err != nil {
 		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "source.go"), []byte("package locked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	if err := walkForbiddenImports(root, nil); err == nil {
+		t.Fatal("the forbidden-import walk passed over an unreadable directory; an unreadable entry must fail the scan")
+	}
+}
+
+// TestForbiddenImportWalkFailsOnAMissingRoot keeps the tolerance for a vanished
+// entry from becoming a scan that reads nothing: when the tree itself is absent,
+// the walk must still fail closed.
+func TestForbiddenImportWalkFailsOnAMissingRoot(t *testing.T) {
+	absent := filepath.Join(t.TempDir(), "absent")
+	if err := walkForbiddenImports(absent, []string{"github.com/peasant-labs/peasant/internal/redact"}); err == nil {
+		t.Fatal("the forbidden-import walk passed on a missing root; a scan that reads no file must not pass")
 	}
 }
 
@@ -410,9 +462,12 @@ func TestRedactionScannerHoldsALineAtTheRecordLimit(t *testing.T) {
 // ingested at all and its secrets never reached the redactor.
 //
 // Cost: the record has to be over the retired 10 MiB limit for the case to
-// mean anything, and redacting that much takes about half a second normally
-// and about six minutes under the race detector. The size is not negotiable,
-// so this is the price of proving the outcome on the real engine.
+// mean anything, and redacting that much takes about 24 seconds normally
+// (23.80 s as the minimum of five runs; 23.80-25.71 s spread). The race
+// detector adds roughly an order of magnitude: 346.7 s in an isolated run and
+// 438.6 s in an earlier, busier one, i.e. about 15-18x depending on machine
+// load. The size is not negotiable, so this is the price of proving the
+// outcome on the real engine.
 func TestRedactionEngineHandlesRecordOverTheOldLimit(t *testing.T) {
 	const oldScannerLimit = 10 << 20
 	const secret = "sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"

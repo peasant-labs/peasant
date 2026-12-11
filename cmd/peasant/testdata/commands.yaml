@@ -16,6 +16,7 @@ commands:
     aliases: [ingest]
     flags:
       - { name: source-harness, type: string, default: "" }
+      - { name: harness, type: string, default: "" }
       - { name: source-path, type: string, default: "" }
       - { name: output, type: string, default: "" }
       - { name: dry-run, type: bool, default: "false" }
@@ -25,9 +26,11 @@ commands:
       - { name: verbose, type: bool, default: "false" }
       - { name: debug, type: bool, default: "false", hidden: true }
       - { name: json, type: bool, default: "false" }
-      - { name: detect-commits, type: bool, default: "false" }
+      - { name: detect-commits, type: bool, default: "true" }
       - { name: profile-index, type: bool, default: "false" }
+      - { name: refresh-commits, type: bool, default: "false" }
       - { name: session, type: stringSlice, default: "[]" }
+      - { name: no-related, type: bool, default: "false" }
       - { name: since, type: string, default: "" }
     subcommands:
       - use: logs
@@ -39,8 +42,10 @@ commands:
           - { name: debug, type: bool, default: "false", hidden: true }
           - { name: json, type: bool, default: "false" }
           - { name: session, type: stringSlice, default: "[]" }
+          - { name: no-related, type: bool, default: "false" }
           - { name: since, type: string, default: "" }
           - { name: source-harness, type: string, default: "" }
+          - { name: harness, type: string, default: "" }
           - { name: source-path, type: string, default: "" }
           - { name: output, type: string, default: "" }
           - { name: include-active, type: bool, default: "true" }
@@ -53,21 +58,25 @@ commands:
           - { name: debug, type: bool, default: "false", hidden: true }
           - { name: json, type: bool, default: "false" }
           - { name: session, type: stringSlice, default: "[]" }
+          - { name: no-related, type: bool, default: "false" }
           - { name: since, type: string, default: "" }
           - { name: output, type: string, default: "" }
-          - { name: detect-commits, type: bool, default: "false" }
+          - { name: detect-commits, type: bool, default: "true" }
           - { name: profile-index, type: bool, default: "false" }
           - { name: source-harness, type: string, default: "" }
+          - { name: harness, type: string, default: "" }
       - use: verify
         flags:
           - { name: verbose, type: bool, default: "false" }
+          - { name: content, type: bool, default: "false" }
+          - { name: repair, type: bool, default: "false" }
     exit_cases:
       - args: ["--help"]
         expect_error: false
         output_contains: ["harvest"]
       - args: ["--source-harness=nosuchprovider"]
         expect_error: true
-        error_contains: ["--source-harness requires --source-path"]
+        error_contains: ["unknown harness"]
 
   - name: Web
     use: web
@@ -84,6 +93,28 @@ commands:
       - use: stop
         flags:
           - { name: port, type: int, default: "8690" }
+
+  - name: Open
+    use: open
+    flags:
+      - { name: session, type: string, default: "" }
+      - { name: port, type: int, default: "8690" }
+      - { name: hook, type: bool, default: "false" }
+      - { name: no-related, type: bool, default: "false" }
+    exit_cases:
+      - args: ["--help"]
+        expect_error: false
+        output_contains: ["open", "--session", "--hook", "--port"]
+
+  - name: VillageShare
+    use: share
+    flags:
+      - { name: collective, type: stringArray, default: "[]" }
+      - { name: session, type: stringArray, default: "[]" }
+      - { name: sessions-from, type: string, default: "" }
+      - { name: dry-run, type: bool, default: "false" }
+      - { name: json, type: bool, default: "false" }
+      - { name: yes, type: bool, default: "false" }
 
   - name: Push
     use: push
@@ -106,6 +137,13 @@ commands:
       - { name: concurrency, type: int, default: "0" }
       - { name: repository, type: string, default: "" }
       - { name: timeout, type: duration, default: "0s" }
+      - { name: require-auto-publish-rule, type: bool, default: "false" }
+      - { name: auto-publish-event, type: string, default: "" }
+      - { name: last-good, type: bool, default: "false" }
+      - { name: session, type: stringArray, default: "[]" }
+      - { name: sessions-from, type: string, default: "" }
+      - { name: collective, type: stringArray, default: "[]" }
+      - { name: without-subagents, type: bool, default: "false" }
     exit_cases:
       - args: ["--help"]
         expect_error: false
@@ -128,6 +166,7 @@ commands:
         flags:
           - { name: provider, type: string, default: "" }
           - { name: dry-run, type: bool, default: "false" }
+          - { name: yes, type: bool, default: "false" }
 
   - name: Sessions
     use: sessions
@@ -138,6 +177,26 @@ commands:
           - use: remove
           - use: list
           - use: set
+      - use: review
+        flags:
+          - { name: session, type: stringArray, default: "[]" }
+          - { name: sessions-from, type: string, default: "" }
+          - { name: level, type: string, default: "" }
+          - { name: owner-email, type: stringArray, default: "[]" }
+          - { name: json, type: bool, default: "false" }
+
+  - name: User
+    use: user
+    subcommands:
+      - use: show
+        flags:
+          - { name: before, type: string, default: "" }
+          - { name: json, type: bool, default: "false" }
+      - use: claim
+        flags:
+          - { name: all, type: bool, default: "false" }
+          - { name: yes, type: bool, default: "false" }
+          - { name: json, type: bool, default: "false" }
 
   - name: TUI
     use: tui
@@ -166,6 +225,9 @@ commands:
     aliases: ["ftue"]
     flags:
       - name: reset
+        type: bool
+        default: "false"
+      - name: confirm
         type: bool
         default: "false"
 
@@ -224,8 +286,11 @@ commands:
       - use: sessions
         flags:
           - { name: session, type: string, default: "" }
-          - { name: session-from-file, type: string, default: "" }
+          - { name: sessions-from, type: string, default: "" }
           - { name: output-dir, type: string, default: "." }
+          - { name: last-good, type: bool, default: "false" }
+          - { name: json, type: bool, default: "false" }
+          - { name: stdout, type: bool, default: "false" }
       - use: annotations
         flags:
           - { name: session, type: string, default: "" }
@@ -244,3 +309,51 @@ commands:
           - { name: session, type: string, default: "" }
           - { name: paired, type: bool, default: "false" }
           - { name: summary, type: bool, default: "false" }
+
+  - name: Migrate
+    use: migrate
+    flags:
+      - { name: dry-run, type: bool, default: "false" }
+      - { name: schema-only, type: bool, default: "false" }
+      - { name: limit, type: int, default: "0" }
+      - { name: confirm, type: bool, default: "false" }
+      - { name: json, type: bool, default: "false" }
+    exit_cases:
+      - args: ["--help"]
+        expect_error: false
+        output_contains: ["migrate"]
+
+  - name: Service
+    use: service
+    subcommands:
+      - use: install
+        flags:
+          - { name: interval, type: duration, default: "1h0m0s" }
+          - { name: on-calendar, type: string, default: "" }
+          - { name: randomized-delay, type: duration, default: "5m0s" }
+          - { name: source-harness, type: string, default: "" }
+          - { name: source-path, type: string, default: "" }
+          - { name: no-redact, type: bool, default: "false" }
+          - { name: dry-run, type: bool, default: "false" }
+      - use: status
+      - use: uninstall
+        flags:
+          - { name: dry-run, type: bool, default: "false" }
+    exit_cases:
+      - args: ["--help"]
+        expect_error: false
+        output_contains: ["service", "install", "status", "uninstall"]
+
+  - name: Layout
+    use: layout
+    subcommands:
+      - use: list
+      - use: capture
+        flags:
+          - { name: path, type: stringSlice, default: "[]" }
+          - { name: limit, type: int, default: "5" }
+          - { name: include-metadata, type: bool, default: "false" }
+    exit_cases:
+      - args: ["capture", "no-such-tool"]
+        expect_error: true
+        error_contains: ["unknown layout tool"]

@@ -7,9 +7,9 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 // IndexFormat persists a concrete representation using the caller's connection
@@ -81,6 +81,17 @@ func (s *Store) SupportsIndexFormat(version int) bool {
 	return supported
 }
 
+// targetVersionRegistry returns the harness targets this store's capability
+// supports. A store that can persist and read a managed generation reports the
+// managed-generation repair targets; every other store reports the stored baseline, so an
+// entry-only caller's safety ceiling never exceeds what this build can store.
+func (s *Store) targetVersionRegistry() map[ingest.Harness]ingest.HarvesterVersions {
+	if s.SupportsIndexFormat(2) && s.GenerationSnapshotsSupported() {
+		return ingest.GenerationTargets(ingest.HarvesterVersionRegistry)
+	}
+	return ingest.HarvesterVersionRegistry
+}
+
 func nilIndexValue(value any) bool {
 	if value == nil {
 		return true
@@ -134,11 +145,25 @@ func readIndexStateOnConn(conn *sqlite.Conn, sessionID schema.SessionID) (*inges
 	var state *ingest.SessionIndexState
 	// One snapshot, one statement: the publication binding and the content
 	// capture status describe the same instant as the index columns.
-	err := sqlitex.ExecuteTransient(conn, `SELECT s.index_version, s.index_format_version, s.indexed_at, s.model_harness,
+	// The latest-attempt fields are read in the same snapshot as the rest of
+	// the index state: the settle comparison must not mix facts from two
+	// states. The adapter revision comes from the latest-attempt generation
+	// row through one correlated subquery keyed by the recorded generation id,
+	// so no Go mirror of that id is needed.
+	err := sqlitex.Execute(conn, `SELECT s.index_version, s.index_format_version, s.indexed_at, s.model_harness,
 s.artifact_hash, s.indexed_input_hash, s.session_entries_hash,
 `+publicationCaptureRevisionSQL+`,
 CASE WHEN `+publicationBindingSQL+` THEN 1 ELSE 0 END,
-c.status,c.failure_code
+c.status,c.failure_code,
+s.latest_attempt_artifact_hash,s.latest_attempt_indexer_version,
+(SELECT g.adapter_version FROM session_generations g
+  WHERE g.session_id = s.session_id AND g.generation_id = s.latest_attempt_generation_id),
+COALESCE(s.active_generation_id,''),
+s.incomplete_artifact_hash,s.incomplete_indexer_version,
+(SELECT g.completeness FROM session_generations g
+  WHERE g.session_id = s.session_id AND g.generation_id = s.active_generation_id AND s.incomplete_artifact_hash IS NOT NULL),
+(SELECT g.adapter_version FROM session_generations g
+  WHERE g.session_id = s.session_id AND g.generation_id = s.active_generation_id AND s.incomplete_artifact_hash IS NOT NULL)
 FROM sessions s
 LEFT JOIN session_publication_metadata p ON p.session_id = s.session_id
 LEFT JOIN session_content_captures c ON c.session_id = s.session_id
@@ -167,6 +192,7 @@ WHERE s.session_id = ?`, &sqlitex.ExecOptions{
 				return fmt.Errorf("stored content capture failure code for session %s is not recognized: %w; indexing was refused before replacement; restore valid capture state", sessionID, codeErr)
 			}
 			state = &ingest.SessionIndexState{SessionID: sessionID, IndexerVersion: stmt.ColumnInt(0), Harness: harness}
+			state.ActiveGenerationID = stmt.ColumnText(14)
 			state.ContentFailureCode = failureCode
 			state.PublicationCaptureRevision = stmt.ColumnInt64(7)
 			state.PublicationBound = stmt.ColumnInt(8) == 1
@@ -191,6 +217,37 @@ WHERE s.session_id = ?`, &sqlitex.ExecOptions{
 				hash := stmt.ColumnText(6)
 				state.SessionEntriesHash = &hash
 			}
+			if stmt.ColumnType(11) != sqlite.TypeNull {
+				hash := stmt.ColumnText(11)
+				state.LatestAttemptArtifactHash = &hash
+			}
+			if stmt.ColumnType(12) != sqlite.TypeNull {
+				version := stmt.ColumnInt(12)
+				state.LatestAttemptIndexerVersion = &version
+			}
+			if stmt.ColumnType(13) != sqlite.TypeNull {
+				version := stmt.ColumnInt(13)
+				state.LatestAttemptAdapterVersion = &version
+			}
+			if stmt.ColumnType(15) != sqlite.TypeNull {
+				hash := stmt.ColumnText(15)
+				state.IncompleteArtifactHash = &hash
+			}
+			if stmt.ColumnType(16) != sqlite.TypeNull {
+				version := stmt.ColumnInt(16)
+				state.IncompleteIndexerVersion = &version
+			}
+			if stmt.ColumnType(17) != sqlite.TypeNull {
+				completeness, compErr := indexformat.NewGenerationCompleteness(stmt.ColumnText(17))
+				if compErr != nil {
+					return fmt.Errorf("stored active generation completeness for session %s is not recognized: %w; indexing was refused before replacement; restore valid generation state", sessionID, compErr)
+				}
+				state.ActiveGenerationCompleteness = completeness
+			}
+			if stmt.ColumnType(18) != sqlite.TypeNull {
+				version := stmt.ColumnInt(18)
+				state.ActiveGenerationAdapterVersion = &version
+			}
 			return nil
 		},
 	})
@@ -213,6 +270,16 @@ func (s *Store) validateIndexWriteOnConn(conn *sqlite.Conn, write ingest.Session
 	}
 	if err := format.Validate(write.Result); err != nil {
 		return nil, nil, fmt.Errorf("store: validate index result for %s before replacement: %w", write.SessionID, err)
+	}
+	// An incomplete managed generation never carries a successful producer
+	// stamp: positive caller-supplied indexer revisions remain available only
+	// to complete candidates. Incomplete writes leave success and indexed-at
+	// unset so maintenance stays required. Both V2 spellings are guarded; a
+	// nil *V2 carries no generation and is not a managed write.
+	if v2, ok := asV2Value(write.Result); ok && v2.Generation.Completeness == indexformat.GenerationCompletenessIncompleteNew {
+		if write.IndexerVersion > 0 || write.IndexedAtMs != 0 || write.IndexedInputHash != nil {
+			return nil, nil, fmt.Errorf("store: incomplete generation for session %s claims producer revision %d; replacement was refused and the prior generation is preserved; incomplete_new leaves success and indexed-at unset", write.SessionID, write.IndexerVersion)
+		}
 	}
 	state, err := readIndexStateOnConn(conn, write.SessionID)
 	if err != nil {
@@ -256,7 +323,7 @@ func (s *Store) validateIndexWriteOnConn(conn *sqlite.Conn, write ingest.Session
 	if producer == 0 {
 		// Legacy entry-only callers do not claim a parser run. The current
 		// harness target is only a safety ceiling, never a provenance stamp.
-		target, registered := ingest.HarvesterVersionRegistry[state.Harness]
+		target, registered := s.targetVersionRegistry()[state.Harness]
 		if !registered {
 			return nil, nil, fmt.Errorf("store: session %s harness %q has no current indexer; entry-only replacement was refused; register a compatible indexer before retrying", write.SessionID, state.Harness)
 		}

@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	_ "embed"
+	"encoding/json"
+	"errors"
 	"fmt"
+	regexp "github.com/wasilibs/go-re2"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,7 +18,6 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
-	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
@@ -615,10 +616,19 @@ func runPushForDisclosures(t *testing.T, testCase pushDisclosureCase) string {
 	var refusedUploads atomic.Int64
 	village := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/auth/me":
+			_ = json.NewEncoder(w).Encode(schema.VillageUser{ID: testutil.VillageFixtureAccountID})
+			return
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/schema/version":
 			preflightReached.Store(true)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/annotations/manifest":
 			// The annotation stage can check its empty manifest after preflight.
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/users/me/prompt-requests":
+			// A logged-in push asks once whether a reviewer is waiting on the
+			// prompts behind a pull request. It is a read that publishes nothing,
+			// which is the property this corpus is about, so it stays alongside
+			// the other reads rather than among the requests that would be
+			// unexpected here.
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/transcripts/publish":
 			// The seeded session is publishable, which is what carries the run past
 			// the preflight this test needs reached. The village REFUSES the upload,
@@ -658,7 +668,10 @@ func runPushForDisclosures(t *testing.T, testCase pushDisclosureCase) string {
 		args = append(args, "--quiet")
 	}
 	stdout, stderr, err := executePushCmdSeparate(t, dir, args)
-	if err != nil {
+	// The village refuses the upload, so the run reports that session failed
+	// and exits 1; any other error stopped the scenario early.
+	var sessionsFailed *pushSessionsFailedError
+	if err != nil && !errors.As(err, &sessionsFailed) {
 		t.Fatalf("disclosure command failed before completing its preflight scenario: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
 	}
 	if !preflightReached.Load() {
@@ -681,7 +694,7 @@ func runPushForDisclosures(t *testing.T, testCase pushDisclosureCase) string {
 // that Peasant wrote no receipt and advanced no publication cursor for it.
 func assertNothingPublishedLocally(t *testing.T, dir, villageURL string) {
 	t.Helper()
-	db, err := store.Open(string(defaults.ResolveDBFilePathWith(dir)))
+	db, err := openPreparedStore(t, string(defaults.ResolveDBFilePathWith(dir)))
 	if err != nil {
 		t.Fatalf("reopen the database the command used: %v", err)
 	}

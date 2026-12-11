@@ -1,0 +1,43 @@
+# Two list reads share a member scope only when everything the member route
+# would replay is equal.
+#
+# Each case issues a scope for the `first` record and then for the `second`,
+# and expects the same scope exactly when the two records are equal. A record
+# names its group, its originating route, the search query and limit, the
+# project hash and the browsing revision; an omitted value is empty.
+#
+# The test reads the record's fields by reflection and requires every field
+# to differ between first and second in at least one case, so a field added
+# to the record later needs a case here before the test passes. Keying the
+# cache on fewer fields than the record holds hands two of these cases the
+# same scope, and they fail by name.
+requiredNames:
+  - the-same-record-reuses-its-scope
+  - two-groups
+  - sessions-and-sync-routes
+  - unfiltered-and-project-filtered
+  - two-search-queries
+  - two-search-limits
+  - two-browsing-revisions
+cases:
+  - name: the-same-record-reuses-its-scope
+    first: {groupId: hg_a, route: sessions, revision: r1}
+    second: {groupId: hg_a, route: sessions, revision: r1}
+  - name: two-groups
+    first: {groupId: hg_a, route: sessions, revision: r1}
+    second: {groupId: hg_b, route: sessions, revision: r1}
+  - name: sessions-and-sync-routes
+    first: {groupId: hg_a, route: sessions, revision: r1}
+    second: {groupId: hg_a, route: sync, revision: r1}
+  - name: unfiltered-and-project-filtered
+    first: {groupId: hg_a, route: sessions, revision: r1}
+    second: {groupId: hg_a, route: sessions, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, revision: r1}
+  - name: two-search-queries
+    first: {groupId: hg_a, route: search, searchQuery: alpha, searchLimit: 50, revision: r1}
+    second: {groupId: hg_a, route: search, searchQuery: beta, searchLimit: 50, revision: r1}
+  - name: two-search-limits
+    first: {groupId: hg_a, route: search, searchQuery: alpha, searchLimit: 50, revision: r1}
+    second: {groupId: hg_a, route: search, searchQuery: alpha, searchLimit: 20, revision: r1}
+  - name: two-browsing-revisions
+    first: {groupId: hg_a, route: sessions, revision: r1}
+    second: {groupId: hg_a, route: sessions, revision: r2}

@@ -1,11 +1,8 @@
 package kickstart_test
 
 import (
-	"bytes"
 	_ "embed"
-	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"testing"
 
@@ -14,9 +11,8 @@ import (
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/peasant/internal/tui/ftue"
 	"github.com/peasant-labs/peasant/internal/tui/kickstart"
-	"gopkg.in/yaml.v3"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 )
 
 //go:embed testdata/source_preview_budgets.yaml
@@ -44,22 +40,16 @@ type sourcePreviewBudgetDocument struct {
 
 func loadSourcePreviewBudgetDocument(t *testing.T) sourcePreviewBudgetDocument {
 	t.Helper()
-	decoder := yaml.NewDecoder(bytes.NewReader(sourcePreviewBudgetData))
-	decoder.KnownFields(true)
 	var document sourcePreviewBudgetDocument
-	if err := decoder.Decode(&document); err != nil {
+	if err := testutil.DecodeFixtureYAML(sourcePreviewBudgetData, &document); err != nil {
 		t.Fatalf("decode source preview budget fixture: %v", err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		t.Fatal("source preview budget fixture must contain exactly one document")
 	}
 	if len(document.RequiredCases) == 0 {
 		t.Fatal("source preview budget fixture declares no required cases")
 	}
 	seen := make(map[string]bool, len(document.Cases))
 	for _, c := range document.Cases {
-		if c.Name == "" || c.InitialBytes <= 0 || c.BodyBytes <= 0 || c.ContinuationBytes <= 0 || c.RecordBytes <= 0 || c.RecordCount <= c.ContinuedTurns || c.FirstTurns <= 0 || c.BodyTurns <= c.FirstTurns || c.ContinuedTurns <= c.BodyTurns || !strings.Contains(c.RecordTemplate, "PAYLOAD") {
+		if c.Name == "" || c.InitialBytes <= 0 || c.BodyBytes <= 0 || c.ContinuationBytes <= 0 || c.RecordBytes <= 0 || c.RecordCount < c.ContinuedTurns || c.FirstTurns <= 0 || c.BodyTurns <= c.FirstTurns || c.ContinuedTurns <= c.BodyTurns || !strings.Contains(c.RecordTemplate, "PAYLOAD") {
 			t.Fatalf("source preview budget fixture has an incomplete case: %+v", c)
 		}
 		if err := c.Origin.Validate(); err != nil {
@@ -84,6 +74,7 @@ func loadSourcePreviewBudgetDocument(t *testing.T) sourcePreviewBudgetDocument {
 // inspecting SourceTurns fields or overriding any budget. Run cases serially
 // because each deliberately exceeds two continuation budgets.
 func TestSourceTurns_DefaultBudgetsAreSharedAcrossOrigins(t *testing.T) {
+	t.Parallel()
 	for _, c := range loadSourcePreviewBudgetDocument(t).Cases {
 		t.Run(c.Name, func(t *testing.T) {
 			if c.InitialBytes != defaults.TranscriptInitialReadBytes || c.BodyBytes != defaults.TranscriptContinuationReadBytes || c.ContinuationBytes != defaults.TranscriptContinuationReadBytes {
@@ -100,21 +91,25 @@ func TestSourceTurns_DefaultBudgetsAreSharedAcrossOrigins(t *testing.T) {
 				t.Fatalf("first preview: more=%v err=%v", more, err)
 			}
 			assertSourceBudgetPrefix(t, first, payloads[:c.FirstTurns])
-			if reader.Notice(listing.SessionID) != "" {
-				t.Fatal("uncached first prefix must not carry the body notice")
+			if reader.Notice(listing.SessionID) == "" {
+				t.Fatal("an open capture must offer continuation")
 			}
 			body, err := reader.Turns(listing.SessionID)
-			if err != nil || !reader.HasMore(listing.SessionID) {
+			if err != nil || reader.HasMore(listing.SessionID) != (c.BodyTurns < c.RecordCount) {
 				t.Fatalf("automatic body: more=%v err=%v", reader.HasMore(listing.SessionID), err)
 			}
 			assertSourceBudgetPrefix(t, body, payloads[:c.BodyTurns])
-			assertSourceBudgetNotice(t, reader.Notice(listing.SessionID), c.BodyTurns*c.RecordBytes)
+			if reader.HasMore(listing.SessionID) {
+				assertSourceBudgetNotice(t, reader.Notice(listing.SessionID))
+			}
 			continued, more, err := reader.MoreTurns(listing.SessionID)
-			if err != nil || !more {
+			if err != nil || more != (c.ContinuedTurns < c.RecordCount) {
 				t.Fatalf("continuation: more=%v err=%v", more, err)
 			}
 			assertSourceBudgetPrefix(t, continued, payloads[:c.ContinuedTurns])
-			assertSourceBudgetNotice(t, reader.Notice(listing.SessionID), c.ContinuedTurns*c.RecordBytes)
+			if more {
+				assertSourceBudgetNotice(t, reader.Notice(listing.SessionID))
+			}
 			final, more, err := reader.MoreTurns(listing.SessionID)
 			if err != nil || more || reader.HasMore(listing.SessionID) {
 				t.Fatalf("final continuation: more=%v err=%v", more, err)
@@ -139,9 +134,9 @@ func assertSourceBudgetPrefix(t *testing.T, turns []ingest.Turn, payloads []stri
 	}
 }
 
-func assertSourceBudgetNotice(t *testing.T, notice string, loadedBytes int) {
+func assertSourceBudgetNotice(t *testing.T, notice string) {
 	t.Helper()
-	want := fmt.Sprintf("showing the first %d MiB", loadedBytes/(1<<20))
+	want := "showing the first"
 	if !strings.Contains(notice, want) || !strings.Contains(notice, "scroll to the bottom to load more") {
 		t.Fatalf("notice %q does not describe loaded prefix %q and continuation", notice, want)
 	}

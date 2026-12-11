@@ -5,12 +5,40 @@ import (
 	"fmt"
 
 	"github.com/peasant-labs/peasant/internal/config"
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/projectlabel"
 	"github.com/peasant-labs/peasant/internal/title"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
 )
+
+// publishMirrorIdentity is the metadata part's identity object with the
+// session-graph mirror members the receiver validates whenever the transcript
+// envelope carries graph evidence. The legacy schema.SessionIdentity cannot
+// carry rootSessionId, purpose or relationships, so the document is assembled
+// and read back through this shape: a re-marshal through the legacy identity
+// would silently drop the mirrors between redaction and upload.
+//
+// parentUuid keeps its legacy wire name until promoteAuthoritativePublishFields
+// renames it on the authoritative request, exactly as it does today.
+type publishMirrorIdentity struct {
+	SessionID       schema.SessionID             `json:"sessionId"`
+	ParentSessionID *schema.SessionID            `json:"parentUuid,omitempty"`
+	RootSessionID   *schema.SessionID            `json:"rootSessionId,omitempty"`
+	Purpose         schema.SessionPurpose        `json:"purpose,omitempty"`
+	Relationships   []schema.SessionRelationship `json:"relationships,omitempty"`
+	SchemaVersion   int                          `json:"schemaVersion"`
+}
+
+// publishMirrorDocument is the assembled metadata part: every PublishRequest
+// field plus the mirror-carrying identity above. It is used both to marshal the
+// document and to read it back after whole-document redaction, so the mirrors
+// pass through the same redaction boundary as every other assembled field.
+type publishMirrorDocument struct {
+	schema.PublishRequest
+	Identity publishMirrorIdentity `json:"identity"`
+}
 
 // MapOptions bundles all parameters for MapMetadata.
 // Replaces positional parameters for clarity and extensibility.
@@ -73,7 +101,16 @@ type MapOptions struct {
 // own output - receives redacted entries. This runs where one particular document
 // is assembled. The two cover different populations: remove either and a real
 // path goes unredacted.
-func MapMetadata(opts MapOptions) (_ []byte, err error) {
+func MapMetadata(opts MapOptions) ([]byte, error) {
+	return mapMetadataWithPolicy(opts, defaults.PushMetadataDocumentCapBytes)
+}
+
+// mapMetadataWithPolicy is MapMetadata with its caller-owned raw-document limit
+// injected at all three metadata scans: the assembled input, the redaction
+// input materialization, and the restored output. The production wrapper passes
+// defaults.PushMetadataDocumentCapBytes, and depth stays 64, so this seam
+// changes no production boundary.
+func mapMetadataWithPolicy(opts MapOptions, limitBytes int) (_ []byte, err error) {
 	meta := opts.Meta
 	req := schema.PublishRequest{
 		Identity: schema.SessionIdentity{
@@ -104,12 +141,21 @@ func MapMetadata(opts MapOptions) (_ []byte, err error) {
 		},
 		Project: projectContextWire(meta, opts.Fields),
 		Stats: schema.SessionStats{
-			TurnCount:     meta.Stats.TurnCount,
-			ToolCallCount: meta.Stats.ToolCallCount,
-			SubagentCount: meta.Stats.SubagentCount,
-			DurationMs:    meta.Stats.DurationMs,
-			TokensIn:      meta.Stats.TokensIn,
-			TokensOut:     meta.Stats.TokensOut,
+			TurnCount: meta.Stats.TurnCount,
+			// Presence is preserved exactly: the stored row stamps the count on
+			// every local session, and an absent count stays absent.
+			ConversationTurnCount: meta.Stats.ConversationTurnCount,
+			ToolCallCount:         meta.Stats.ToolCallCount,
+			SubagentCount:         meta.Stats.SubagentCount,
+			DurationMs:            meta.Stats.DurationMs,
+			TokensIn:              meta.Stats.TokensIn,
+			TokensOut:             meta.Stats.TokensOut,
+			// Presence is preserved exactly: an absent capture stays absent
+			// (nil) and a measured zero stays a present zero. The receiver
+			// compares this mirror against the durable detail's value, so
+			// backfilling either direction would turn a valid publish into a
+			// mirror refusal.
+			InputSubmissionCount: meta.Stats.InputSubmissionCount,
 		},
 		Diagnostics: schema.DiagnosticsInfo{
 			Warnings: make([]schema.DiagnosticEntry, len(meta.Diagnostics.Warnings)),
@@ -174,6 +220,7 @@ func MapMetadata(opts MapOptions) (_ []byte, err error) {
 	}
 
 	// Content-layer entries: include when the caller provides mapped entries.
+	opts.Entries = publishImages(nil, opts.Entries)
 	if len(opts.Entries) > 0 {
 		for _, entry := range opts.Entries {
 			if ingest.IsPiCarrier(entry) {
@@ -186,6 +233,13 @@ func MapMetadata(opts MapOptions) (_ []byte, err error) {
 				entry.EntryID = nil
 				entry.ParentEntryID = nil
 			}
+			if entry.Harness == schema.HarnessAntigravityCLI {
+				cleaned, err := ingest.StripAntigravityCLIPrivateExtra(entry)
+				if err != nil {
+					return nil, err
+				}
+				entry.Extra = cleaned
+			}
 			req.Entries = append(req.Entries, entry)
 		}
 	}
@@ -195,46 +249,72 @@ func MapMetadata(opts MapOptions) (_ []byte, err error) {
 	// declaration, not an identity leak). Empty ⇒ omitempty drops it ⇒ village stores NULL.
 	req.License = opts.License
 
-	result, err := json.Marshal(req)
+	// The identity object carries the session-graph mirrors the receiver
+	// validates against the durable detail. They are assembled from the same
+	// capture metadata the rest of the document is built from and travel through
+	// the whole-document redaction below like every other assembled field.
+	document := publishMirrorDocument{
+		PublishRequest: req,
+		Identity: publishMirrorIdentity{
+			SessionID:       req.Identity.SessionID,
+			ParentSessionID: req.Identity.ParentSessionID,
+			RootSessionID:   meta.RootSessionID,
+			Purpose:         meta.Purpose,
+			Relationships:   append([]schema.SessionRelationship(nil), meta.Relationships...),
+			SchemaVersion:   req.Identity.SchemaVersion,
+		},
+	}
+	result, err := json.Marshal(document)
 	if err != nil {
 		return nil, fmt.Errorf("marshal publish request: %w", err)
 	}
-	if err := schema.ScanRawJSONDocument(result, schema.RawJSONPathPolicy{MaxDocumentBytes: 4 << 20, MaxDocumentDepth: 64}); err != nil {
+	if err := schema.ScanRawJSONDocument(result, schema.RawJSONPathPolicy{MaxDocumentBytes: limitBytes, MaxDocumentDepth: 64}); err != nil {
 		return nil, err
 	}
 	if opts.Redactor == nil {
 		return result, nil
 	}
 	defer observeRedactionDocument(opts.Redactor, &err, redactionMetadataValidation)
-	redacted, err := redactJSONDocument(opts.Redactor, result, "publish request")
+	// Each entry's Extra is redacted as the JSON document it is; the text
+	// pass below would read its escapes as text. Its text-pass result is
+	// replaced by the document redaction before the request is read back.
+	documents, err := redactEntryExtras(opts.Redactor, document.Entries, nil)
 	if err != nil {
 		return nil, err
 	}
-	var redactedRequest schema.PublishRequest
-	if err := json.Unmarshal(redacted, &redactedRequest); err != nil {
+	redacted, err := redactJSONDocumentWithInputCap(opts.Redactor, result, "publish request", limitBytes)
+	if err != nil {
+		return nil, err
+	}
+	var redactedDocument publishMirrorDocument
+	if err := json.Unmarshal(redacted, &redactedDocument); err != nil {
 		return nil, fmt.Errorf("restore schema-owned evidence after publish-request redaction: decode failed: %w; no request was created; fix the redaction rule and retry", err)
 	}
-	if len(redactedRequest.Entries) != len(req.Entries) {
-		return nil, fmt.Errorf("restore schema-owned evidence after publish-request redaction: entry count changed from %d to %d; no request was created because model evidence cannot be matched safely; fix the redaction rule and retry", len(req.Entries), len(redactedRequest.Entries))
+	if len(redactedDocument.Entries) != len(document.Entries) {
+		return nil, fmt.Errorf("restore schema-owned evidence after publish-request redaction: entry count changed from %d to %d; no request was created because model evidence cannot be matched safely; fix the redaction rule and retry", len(document.Entries), len(redactedDocument.Entries))
 	}
-	for index := range req.Entries {
-		modelID, present, evidenceErr := observedModelFromExtra(req.Entries[index].Extra)
+	for index := range document.Entries {
+		if extra, ok := documents[index]; ok {
+			redactedDocument.Entries[index].Extra = extra
+			continue
+		}
+		modelID, present, evidenceErr := observedModelFromExtra(document.Entries[index].Extra)
 		if evidenceErr != nil {
 			return nil, evidenceErr
 		}
 		if present {
-			restored, restoreErr := restoreObservedModelExtra(redactedRequest.Entries[index].Extra, modelID)
+			restored, restoreErr := restoreObservedModelExtra(redactedDocument.Entries[index].Extra, modelID)
 			if restoreErr != nil {
 				return nil, restoreErr
 			}
-			redactedRequest.Entries[index].Extra = restored
+			redactedDocument.Entries[index].Extra = restored
 		}
 	}
-	final, err := json.Marshal(redactedRequest)
+	final, err := json.Marshal(redactedDocument)
 	if err != nil {
 		return nil, err
 	}
-	if err := schema.ScanRawJSONDocument(final, schema.RawJSONPathPolicy{MaxDocumentBytes: 4 << 20, MaxDocumentDepth: 64}); err != nil {
+	if err := schema.ScanRawJSONDocument(final, schema.RawJSONPathPolicy{MaxDocumentBytes: limitBytes, MaxDocumentDepth: 64}); err != nil {
 		return nil, err
 	}
 	return final, nil

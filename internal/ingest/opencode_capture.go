@@ -14,16 +14,16 @@ import (
 )
 
 var _ AuthoritativeTranscriptIndexer = (*OpenCodeIndexer)(nil)
-var _ RetainedContentCapturer = (*OpenCodeIndexer)(nil)
+var _ StoredContentCapturer = (*OpenCodeIndexer)(nil)
 
-// CaptureRetainedContent reports the retained OpenCode input's own
+// CaptureStoredContent reports the stored OpenCode input's own
 // completeness. A legacy directory-origin session is parsed from the exact
 // native message/part tree captured for it, the same tree an ordinary index
 // run hashes; a message whose part directory is absent means rows the adapter
 // could not read, so that capture is incomplete, never certified. A managed
 // projection is captured through the strict parser, which refuses anything
 // it cannot certify.
-func (idx *OpenCodeIndexer) CaptureRetainedContent(ctx context.Context, s DiscoveredSession) (ContentCaptureResult, error) {
+func (idx *OpenCodeIndexer) CaptureStoredContent(ctx context.Context, s DiscoveredSession) (ContentCaptureResult, error) {
 	if err := ctx.Err(); err != nil {
 		return ContentCaptureResult{}, err
 	}
@@ -136,35 +136,27 @@ func (idx *OpenCodeIndexer) IndexTranscriptBytesForCapture(ctx context.Context, 
 	if err != nil {
 		return TranscriptCaptureResult{}, err
 	}
-	projection, err := decodeManagedOpenCodeProjection(data, format, version, s.SessionID)
+	projection, messages, unknown, err := decodeManagedOpenCodeSemanticProjection(data, format, version, s.SessionID)
 	if err != nil {
 		return TranscriptCaptureResult{}, captureFailure(s, 0, err)
 	}
 	if projection.ContentOmitted {
 		return TranscriptCaptureResult{}, captureFailure(s, 0, fmt.Errorf("managed projection omitted unsupported native records; upgrade Peasant and regenerate harvest before retrying full capture"))
 	}
-	for _, message := range projection.Messages {
+	for _, message := range messages {
 		if err := ctx.Err(); err != nil {
 			return TranscriptCaptureResult{}, err
 		}
-		for _, row := range message.Parts {
-			part, err := parseOpenCodeSemanticPart(row.ID, row.TimeCreated, row.Data)
-			if err != nil {
-				return TranscriptCaptureResult{}, captureFailure(s, 0, err)
-			}
+		for _, part := range message.Parts {
 			if isOpenCodeCaptureControl(part.Data.Type) && (part.Data.Text != "" || len(part.Data.Input) > 0 || len(part.Data.Content) > 0 || len(part.Data.Output) > 0 || part.Data.State != nil) {
 				return TranscriptCaptureResult{}, captureFailure(s, 0, fmt.Errorf("control part unexpectedly carries conversation/tool content"))
 			}
 		}
 	}
-	messages, unknown, err := parseManagedOpenCodeSemanticMessages(projection, managedOpenCodeProjectionKind(s.TranscriptOrigin))
-	if err != nil {
-		return TranscriptCaptureResult{}, captureFailure(s, 0, err)
-	}
 	var ignored []IgnoredSourceRecord
 	for kind, count := range unknown {
 		if !isOpenCodeCaptureControl(kind) {
-			return TranscriptCaptureResult{}, captureFailure(s, 0, &UnrepresentedRecordError{Harness: HarnessOpenCode, Kind: kind})
+			continue
 		}
 		for range count {
 			ignored = append(ignored, IgnoredSourceRecord{Kind: kind, Reason: IgnoredRecordControl})
@@ -179,14 +171,33 @@ func (idx *OpenCodeIndexer) IndexTranscriptBytesForCapture(ctx context.Context, 
 }
 
 func isOpenCodeCaptureControl(kind string) bool {
-	switch kind {
-	case "step-start", "step-finish", "snapshot", "patch":
-		return true
+	for _, control := range openCodeCaptureControlKinds() {
+		if kind == control {
+			return true
+		}
 	}
 	return false
 }
 
+// openCodeCaptureControlKinds is the closed set of OpenCode part types the
+// strict capture path ignores as control. It is the single source of truth
+// for isOpenCodeCaptureControl, and the vocabulary completeness check compares
+// it with the declaration.
+func openCodeCaptureControlKinds() []string {
+	return []string{
+		"step-start",
+		"step-finish",
+		"snapshot",
+		"patch",
+	}
+}
+
 func (idx *OpenCodeIndexer) captureSemanticMessages(ctx context.Context, s DiscoveredSession, messages []openCodeSemanticMessage) (TranscriptCaptureResult, error) {
+	var err error
+	messages, err = retainOpenCodeSemantic(s.SessionID, messages)
+	if err != nil {
+		return TranscriptCaptureResult{}, captureFailure(s, 0, err)
+	}
 	var ignored []IgnoredSourceRecord
 	for m, message := range messages {
 		if err := ctx.Err(); err != nil {
@@ -248,7 +259,10 @@ func (idx *OpenCodeIndexer) captureSemanticMessages(ctx context.Context, s Disco
 	copy := *idx
 	copy.fullContent = true
 	copy.fullDepth = true
-	entries := copy.indexSemanticMessages(s.SessionID, messages)
+	entries, err := copy.indexRetainedSemanticMessages(s.SessionID, messages)
+	if err != nil {
+		return TranscriptCaptureResult{}, captureFailure(s, 0, err)
+	}
 	// Expand inline arrays only after the historical shape/dedup decision. A
 	// longer parent must not remove or renumber an existing child anchor.
 	inline := make(map[string]string)
@@ -271,7 +285,8 @@ func (idx *OpenCodeIndexer) captureSemanticMessages(ctx context.Context, s Disco
 			}
 		}
 	}
-	return TranscriptCaptureResult{Entries: entries, IgnoredRecords: ignored}, nil
+	unknown, err := retainedUnknownEntries(entries)
+	return TranscriptCaptureResult{Entries: entries, IgnoredRecords: ignored, RetainedUnknown: unknown}, err
 }
 
 // refuseOpenCodeProviderDatabase keeps the managed-projection reader off the

@@ -8,8 +8,9 @@ them through a web API.
 ## Installation
 
 Peasant ships a single statically linked binary (no runtime dependencies) for
-**linux** and **macOS** on **amd64** and **arm64**. Every release attaches
-`.tar.gz` archives, `.deb`/`.rpm` packages, and a `checksums.txt` to its
+**linux** and **macOS** on **amd64** and **arm64**, and for **Windows** on
+**amd64**. Every release attaches `.tar.gz` archives, a Windows `.zip` and a bare
+Windows `.exe`, `.deb`/`.rpm` packages, and a `checksums.txt` to its
 [GitHub Release](https://github.com/peasant-labs/peasant/releases).
 
 | Platform | Quickest path | Guide |
@@ -20,6 +21,7 @@ Peasant ships a single statically linked binary (no runtime dependencies) for
 | Arch Linux | GitHub release tarball (`linux`) | [docs/install/arch.md](docs/install/arch.md) |
 | macOS | GitHub release tarball (`darwin`) | [docs/install/macos.md](docs/install/macos.md) |
 | Nix | `nix profile install github:peasant-labs/peasant#peasant` | [docs/install/nix.md](docs/install/nix.md) |
+| Windows | `Expand-Archive peasant_<ver>_windows_amd64.zip` (or the bare `.exe`) | [docs/install/windows.md](docs/install/windows.md) |
 | WSL | install as the underlying distro, then read the caveats | [docs/install/wsl.md](docs/install/wsl.md) |
 
 Or download a `peasant_<version>_<os>_<arch>.tar.gz` archive, verify it against
@@ -36,14 +38,16 @@ Or download a `peasant_<version>_<os>_<arch>.tar.gz` archive, verify it against
 # Enter the dev shell (provides Go toolchain, gopls, staticcheck, delve)
 nix develop
 
-# Build the binary
-make build          # outputs bin/peasant
+# Build the binary and embedded web dashboard. This needs the pnpm version
+# declared by web/package.json (packageManager) and runs a Next.js build.
+# go build ./cmd/peasant builds the CLI without rebuilding the dashboard.
+make build          # outputs peasant
 
 # Run the first-time setup wizard
 peasant kickstart
 
-# Ingest sessions from all configured providers
-peasant ingest
+# Harvest sessions from all configured harnesses
+peasant harvest
 
 # Start the web dashboard (background, auto-opens browser)
 peasant web start
@@ -73,10 +77,12 @@ privacy boundaries, and recovery behavior.
 
 | Command | Description |
 |---------|-------------|
-| `peasant ingest` | Run the data ingestion pipeline |
-| `peasant ingest verify` | Verify database schema integrity |
+| `peasant harvest` | Run the data ingestion pipeline |
+| `peasant harvest verify` | Verify database schema integrity |
+| `peasant service install` / `status` / `uninstall` | Run `peasant harvest` on a schedule with a systemd user timer (Linux; see [scheduled harvest](#scheduled-harvest-peasant-service)) |
 | `peasant village push` | Push ingested transcripts + annotations to the Peasant village (incremental — server-manifest skip-gate + retraction; see [flags](#peasant-village-push-flags)) |
-| `peasant login` / `peasant logout` | Authenticate with / disconnect from the village |
+| `peasant village auto` | Publish this repository's sessions on every `git push`, redacted and private, to the collectives you published to last: saves an auto-publish rule in `hooks.yaml` (see [the network reference](docs/NETWORK.md#6-hook-triggered-push)) and installs the pre-push hook here |
+| `peasant village login` / `peasant village logout` | Authenticate with / disconnect from the village (reference: [login](docs/cli/peasant_village_login.md), [logout](docs/cli/peasant_village_logout.md), [auth model](docs/auth.md)) |
 | `peasant models sync` | Fetch and sync model reference data from models.dev |
 | `peasant sessions context` | Print grep-C-style turns around a session turn (terminal-rendered) |
 | `peasant sessions list` | List ingested sessions |
@@ -84,6 +90,7 @@ privacy boundaries, and recovery behavior.
 | `peasant metrics compute` | Compute session metrics from stored transcripts |
 | `peasant web start` | Start the web dashboard server (default port 8690) |
 | `peasant web stop` | Stop the web dashboard server |
+| `peasant open --session <id>` | Record one session with its commits and open its transcript in the web dashboard (see [output](#peasant-open-output)) |
 | `peasant tui` | Launch the terminal UI (deprecated; use `peasant web` and `peasant annotate`) |
 | `peasant kickstart` | Run the first-time setup wizard |
 | `peasant export sessions` | Export session transcripts as JSON |
@@ -105,7 +112,7 @@ For Village authentication (`peasant village login`, push, and pull), see
 | Flag | Description |
 |------|-------------|
 | `--dry-run` | Show what would be pushed (mirrors the real run exactly) without pushing |
-| `--visibility <v>` | Set visibility (`private` or `public`) |
+| `--visibility <v>` | Set visibility (`private` or `public`). Also changes every already-published session the run selects, including ones shared with collectives; without it an update keeps the visibility a transcript has on the Village |
 | `--timing` | Report per-phase timing (handshake/server split, redaction, annotation batches) to stderr + a per-upload JSONL under the state dir. Off by default. |
 | `--concurrency <n>` | Parallel uploads + HTTP connection-pool size (default `max(1, NumCPU/2)`; raise toward `~2×NumCPU` for a large cold push). |
 | `--annotation-id <ids>` / `--annotation-hash <hashes>` | Restrict the annotation push to specific annotations |
@@ -140,6 +147,8 @@ are replayed once through the ordinary push candidate path.
 | Flag | Description |
 |------|-------------|
 | `--provider <p>` | Filter models by provider (`anthropic`, `google`, `openai`) |
+| `--dry-run` | Show the count without writing; no confirmation prompt |
+| `--yes`, `-y` | Sync without the confirmation prompt (for scripts) |
 
 ### `peasant sessions tag` subcommands
 
@@ -149,42 +158,164 @@ are replayed once through the ordinary push candidate path.
 | `peasant sessions tag remove <session> <tag>` | Remove a tag from a session |
 | `peasant sessions tag list <session>` | List all tags for a session |
 
-### `peasant ingest verify` flags
+### `peasant harvest verify` flags
+
+(`peasant ingest verify` is a hidden alias.)
 
 | Flag | Description |
 |------|-------------|
 | `--verbose` | Show sample data from each table |
+| `--content` | Verify session content objects and the search index |
+| `--repair` | Mark content corruptions found by `--content` for the repair activation (requires `--content`) |
 
-### `peasant ingest` flags
+### `peasant harvest` flags
+
+(`peasant ingest` is a hidden alias and takes the same flags.)
 
 | Flag | Description |
 |------|-------------|
-| `--dry-run` | Show what would be ingested without writing |
-| `--force` | Re-ingest all sessions (respects staleness) |
-| `--include-active` | Also ingest sessions still being written |
+| `--dry-run` | Show what would be processed without writing |
+| `--force` | Force re-process sessions that match current filters |
+| `--all` | Process ALL sessions (clears filters, implies `--force`) |
 | `--session <ids>` | Filter to specific session IDs (repeatable, comma-separated). Overrides the selection index. |
-| `--since <duration>` | Filter to sessions from the last N period (e.g. `2w`, `3m`, `7d`) |
-| `--source-harness <h>` | Override source harness (`claude-code`, `opencode`, `codex`, `cursor`, `strike`) |
-| `--source-path <path>` | Override source path for the provider (replaces config, not additive) |
+| `--no-related` | Process only the named sessions. By default a session-scoped run also processes each named session's child sessions and its ancestors that are not recorded yet. |
+| `--since <time>` | Only sessions newer than this: positive Go durations such as `30m`, `1h30m`, or integer calendar units `7d`, `2w`, `3mo` (months), `1y`, or `YYYY-MM-DD`/RFC3339. `sessions list --since/--until` and `prune --before/--after` accept the same values. Relative spans must be positive and unsigned. Harvest formerly treated `m` as months; use `mo` for months now. |
+| `--source-harness <h>` | Discover only this harness using its configured or default path (`peasant harvest --help` lists the values) |
+| `--harness <h>` | Alias for `--source-harness`; both names set the same filter |
+| `--source-path <path>` | Override the named harness's source paths (requires `--source-harness`; replaces config, not additive) |
 | `--output <path>` | Override output base path |
 | `--json` | Output as JSON instead of human-readable |
-| `--verbose` | Show file-level detail with subagent expansion |
-| `--reindex` | Re-process sessions with stale or missing index data |
-| `--detect-commits` | Detect and store git commits linked to each session |
-| `--config <path>` | Path to config file |
+| `--verbose` | Show file-level detail |
+| `--profile-index` | Print INDEX parse/write timing diagnostics |
+| `--detect-commits` | Detect and store git commits linked to each session (default on; pass `--detect-commits=false` to skip) |
+| `--refresh-commits` | For a named unchanged session, refresh its commit rows without re-extracting or re-indexing (default off) |
+| `--include-active` | Deprecated and has no effect: active sessions are processed by default |
+| `--config <path>` | Path to config file (global flag) |
+| `--data-dir`, `--config-dir`, `--state-dir` | Override the data, config and state directories (global flags; see [`peasant`](docs/cli/peasant.md)) |
 
-When a selection index is configured (via `peasant kickstart`), ingest automatically filters to only
+For `sessions list --until`, a date includes the whole UTC day; an RFC3339 timestamp is the exact exclusive cutoff. Previously, timestamp cutoffs incorrectly included another 24 hours.
+
+When a selection index is configured (via `peasant kickstart`), harvest automatically filters to only
 the selected projects, branches, and sessions. The `--session` flag overrides this filter.
+
+### Scheduled harvest (`peasant service`)
+
+On Linux with systemd, `peasant service install` writes a user timer. Each run is
+`peasant harvest` followed by `peasant redact --all`, the same commands you would run by hand.
+
+- Harvest imports new and changed sessions with your kickstart selection.
+- Redact then redacts the transcript copies at your configured redaction level. These are in
+  `peasant-sync`, or in `output.basePath` when your config sets one. Redact skips sessions
+  that are already current. It runs even when harvest fails, for example because one session
+  could not be read.
+- The run is reported as failed when harvest fails, when redact fails, or both. When both
+  fail, `systemctl --user status` shows only harvest's failure (systemd keeps the first one);
+  redact's error and exit status are only in `journalctl --user -u peasant-harvest`.
+- The unit sets `TimeoutStopSec=30min`, which caps the redact step only (harvest has no time
+  limit). A redact stopped at the limit leaves whole files, the run is reported as failed
+  (`Result=timeout`, unless harvest already failed), and the next run continues where it
+  stopped.
+- As after a manual harvest, the local database index keeps transcript content as recorded.
+- `--no-redact` runs harvest only.
+- The timer never publishes to the Village.
+
+```bash
+peasant service install --dry-run           # print both unit files; change nothing
+peasant service install                     # every 1h (+ up to 5min random delay)
+peasant service install --interval 15m      # or: --on-calendar '*-*-* 09:00'
+peasant service status
+journalctl --user -u peasant-harvest        # each run's harvest summary
+peasant service uninstall
+```
+
+- The units are `peasant-harvest.service` (`Type=oneshot`) and `peasant-harvest.timer`. They
+  are written to `$XDG_CONFIG_HOME/systemd/user` (default `~/.config/systemd/user`).
+- `install` resolves the data, config, and state directories and writes them into both
+  commands. It also writes `--config` when you pass it, and sets the same directories as
+  `XDG_*` in the unit's environment. The timer then uses the database and config that the
+  `install` command resolved, whatever environment the user manager has. The copies go to
+  `output.basePath` if your config sets it, and otherwise to `peasant-sync` under that data
+  directory.
+- `install` refuses a directory or binary path that contains a control character, such as a
+  newline. It also refuses a binary path that contains `"`, `\`, `'`, or `$`, because systemd
+  cannot run such a path.
+- When `peasant` on your `PATH` is a link to the running binary, the unit names that `PATH`
+  entry. A Nix profile or Homebrew `bin` link is an example. A package-manager upgrade then
+  keeps the timer working. Otherwise the unit names the binary file itself, and you re-run
+  `install` after you move or upgrade it.
+- Re-running `install` replaces the units. `install` and `uninstall` touch only files that
+  start with peasant's marker comment. A unit you wrote by hand under the same name is never
+  overwritten or removed.
+- systemd starts at most one run of the service at a time. A manual `peasant harvest` or
+  `peasant redact` can still run at the same time as the timer. Redact writes each file by
+  rename, so no file is left half-written. However, a copy that a concurrent harvest writes
+  after redact has passed it stays unredacted until the next run.
+- Interval timers (`--interval`) count from the last run and do not catch up on runs missed
+  while the machine was off or asleep. `--on-calendar` timers do.
+- The timer runs only while your user manager runs. For it to run while you are logged out,
+  run `loginctl enable-linger`.
 
 ### `peasant web start` flags
 
 | Flag | Description |
 |------|-------------|
-| `--port <n>` | Port to listen on (default 8690) |
+| `--port <n>` | Port to listen on, 1-65535 (default 8690) |
 | `--foreground` | Run in foreground instead of forking to background |
 | `--no-browser` | Do not auto-open browser |
 | `--dev` | Proxy to Next.js dev server on localhost:3000 (implies --foreground) |
 | `--mock-data-store <sections>` | Use mock data for specific sections (replaces config, not additive) |
+
+The server listens on the loopback interface only: `127.0.0.1`, and `::1` when the host has an
+IPv6 loopback. Other machines cannot reach it. `peasant web start` exits with an error while
+another process already accepts connections on the port, including a dashboard that is already
+running, whether from this version or an earlier one. Open the running dashboard, or run
+`peasant web stop` and start it again, or choose another port with `--port`.
+
+Every request must name the server by a loopback `Host` (`localhost`, `127.0.0.1`, or `[::1]`),
+so a proxy or port forward that passes its own hostname as `Host` gets `403`.
+A state-changing request (any method other than `GET`, `HEAD`, or `OPTIONS`) and a WebSocket
+connection that carry an `Origin` header must come from the dashboard's own origin. Other
+requests get `403`. Local clients that send no `Origin` header are accepted, such as `curl`,
+`peasant web stop`, and the TUI. A browser request without an `Origin` whose `Sec-Fetch-Site`
+header says it came from another origin is still refused.
+
+### `peasant open` output
+
+`peasant open --session <id>` harvests that one session with commit detection, starts the web
+dashboard when it is not running, checks that the dashboard serves the session, opens the
+transcript in the browser, and prints two lines on stdout:
+
+```
+peasant: opened "<title>" · not published
+http://localhost:8690/projects/<project-hash>/<session-id>
+```
+
+The state reads `published` when the local store holds a Village publication receipt for the
+session. A session with no generated title prints `peasant: opened an untitled session`. The
+command opens the browser itself, so a caller must not open the address again.
+
+When a step fails, the command prints one line on stderr and exits 1:
+
+```
+peasant: <step> failed: <reason>; fix: <action>
+```
+
+The step is one of `session check`, `harvest`, `session lookup`, `dashboard start`, or
+`dashboard check`. A command in the fix carries whichever of `--config`, `--config-dir`,
+`--data-dir`, and `--state-dir` the run was given. The command never opens the dashboard root in place of the
+session.
+
+Ctrl-C (SIGINT) or SIGTERM cancels the command: the step it interrupts, including the wait for a
+dashboard the command started, fails with a reason that says it was canceled, not timed out. A
+dashboard the command started keeps running in the background with its PID file, because it may
+still be coming up; stop it with `peasant web stop`.
+
+| Flag | Description |
+|------|-------------|
+| `--session <id>` | The session to record and open (required) |
+| `--port <n>` | Port of the web dashboard, 1-65535 (default 8690, as for `peasant web start`) |
+| `--hook` | Print the Claude Code hook response `{"continue":false,"stopReason":"..."}` as one line on stdout instead, with the same lines in `stopReason`. Nothing goes to stderr, and the exit status is 0 on every outcome of the run. A flag or argument error, such as an extra argument, stops the command before it runs: it exits 1 with the usage on stderr, as for every command |
+| `--no-related` | Process only the named sessions. By default a session-scoped run also processes each named session's child sessions and its ancestors that are not recorded yet. |
 
 ### `peasant tui` flags (deprecated)
 
@@ -196,22 +327,18 @@ the selected projects, branches, and sessions. The `--session` flag overrides th
 
 ## Supported providers
 
-| Harness | Wire value | Session format |
-|---------|------------|----------------|
-| Claude Code | `claude-code` | JSONL |
-| OpenCode | `opencode` | JSON |
-| Codex | `codex` | JSONL (`rollout-*.jsonl`) |
-| Pi Coding Agent | `pi` | [JSONL v3; delivery status and limits](docs/pi.md) |
-
-Harness identity comes from [`peasant-labs/bestiary`](https://github.com/peasant-labs/bestiary)
-(`Harness` is a type alias re-exported via `internal/defaults`). Further harnesses
-(`gemini-cli`, `antigravity`) are known to the schema for forthcoming support.
+Peasant harvests the harnesses its adapter registry contains; `peasant harvest --help` prints
+that set. Harness identity comes from the `github.com/dayvidpham/bestiary` module
+(https://github.com/dayvidpham/bestiary), re-exported through `internal/defaults`. Session
+formats are documented per harness (for example [`docs/pi.md`](docs/pi.md)). Membership, counts,
+and deferrals are in
+[`docs/bestiary.md`](docs/bestiary.md#known-harnesses-declared-support-and-this-build).
 (The legacy bare wire values `claude`/`gemini` were renamed to `claude-code`/`gemini-cli`
 in the bestiary migration; temporary `LegacyHarness*` deprecation shims remain until launch.)
 
 ## Ingest pipeline
 
-`peasant ingest` runs a 9-stage pipeline (`internal/ingest/pipeline.go`):
+`peasant harvest` runs a 9-stage pipeline (`internal/ingest/pipeline.go`):
 
 ```
 DISCOVER -> DIFF -> FILTER -> EXTRACT+WRITE -> DB INSERT -> INDEX -> COMPUTE -> CLEANUP -> REPORT
@@ -329,7 +456,9 @@ next harvest reads it from its source.
 
 See [docs/pipeline.md](docs/pipeline.md) for the ingest write flow, staging
 directory behavior, and the distinction between on-disk transcripts and the
-canonical `SessionDetailPayload` representation.
+canonical `SessionDetailPayload` representation. See
+[docs/architecture.md](docs/architecture.md) for C4 diagrams and call sequences of the
+whole system.
 
 ## Analytics schema
 
@@ -473,6 +602,13 @@ $XDG_CONFIG_HOME/peasant/config.yaml   # if XDG_CONFIG_HOME is set
 If no config file exists, Peasant uses built-in defaults and prints a notice directing you to
 `peasant kickstart`. CLI flags (`--source-harness`, `--source-path`, `--output`) override the
 config file for a single run.
+
+The web dashboard's settings page (`http://localhost:8690/settings`) shows every key. A change
+saves to `config.yaml` at once, one key per change. Keys that the dashboard reads only at startup,
+the saved selection (`peasant kickstart` edits it), and the Village sign-in are shown read-only.
+The page also lists the auto-publish rules in `hooks.yaml`. It installs their hooks in the
+repositories Peasant has recorded, only when you choose to. `peasant config` edits a subset of
+the keys. On the page, a key that `peasant config` cannot change is tagged "not in peasant config".
 
 ### Selection index
 
@@ -653,7 +789,7 @@ Start the server in one process and probe it from another:
 
 ```bash
 # Terminal 1: start server in foreground on a test port
-./bin/peasant web start --port 9999 --foreground --no-browser
+./peasant web start --port 9999 --foreground --no-browser
 
 # Terminal 2: verify endpoints
 # Health check
@@ -675,18 +811,18 @@ Compare mock vs real data by running two servers:
 
 ```bash
 # Server A: real data
-./bin/peasant web start --port 9990 --foreground --no-browser &
+./peasant web start --port 9990 --foreground --no-browser &
 
 # Server B: mock data for quality
-./bin/peasant web start --port 9991 --foreground --no-browser --mock-data-store=web,qualitySessions &
+./peasant web start --port 9991 --foreground --no-browser --mock-data-store=web,qualitySessions &
 
 # Compare session counts
 REAL=$(curl -s http://localhost:9990/api/v1/sessions | jq '.sessions | length')
 MOCK=$(curl -s http://localhost:9991/api/v1/sessions | jq '.sessions | length')
 echo "Real: $REAL, Mock: $MOCK"
 
-./bin/peasant web stop --port 9990
-./bin/peasant web stop --port 9991
+./peasant web stop --port 9990
+./peasant web stop --port 9991
 ```
 
 #### Pattern 2: Playwright/Puppeteer browser automation
@@ -716,11 +852,17 @@ backed by an in-memory SQLite store. The WebSocket E2E pattern in `AGENTS.md` ex
 
 ## Experimental features
 
+File familiarity / understanding coverage is an **incomplete experiment**, not a
+shipped app feature. See the [experimental feature register](docs/EXPERIMENTAL_FEATURES.md)
+for its current surfaces and remaining work. Feature completion and its opt-in
+flag are deferred; no familiarity flag is implemented today.
+
 Some features are shelved in the default build and gated behind a flag: the
 `peasant memory` command group (Go build tag `-tags=experimental`), the
 `/review` page's real-data mode (env `NEXT_PUBLIC_EXPERIMENTAL_REVIEW=1`), and the
-code map's web navigation entry points (`peasant web start --experimental`, a
-discoverability gate that never removes the underlying `/map` routes). See
+code-map navigation capability (`peasant web start --experimental`, a
+discoverability gate that never removes the underlying `/map` routes; the local
+app's section registry currently keeps the code map route-only in every mode). See
 [EXPERIMENTAL.md](EXPERIMENTAL.md) for how to enable them, and
 [docs/memory.md](docs/memory.md) for the agent-memory reference.
 
@@ -756,7 +898,7 @@ go test -race ./internal/ingest/ -run TestPipeline_DryRun -v
 # Static analysis (ast-grep rules)
 ast-grep scan --config sgconfig.yml .
 
-# Full-stack end-to-end harness — podman: Postgres + MinIO + real village + real peasant CLI.
+# Full-stack end-to-end harness — podman: Postgres + RustFS + real village + real peasant CLI.
 # Build-tagged `e2e` (OUT of `make check`); needs podman + a village checkout.
 make e2e            # asserted: ingest fixture → push (skip-gate + retraction) → village secret-scan
 make demo           # same harness, verbose + unasserted ("watch it happen")
@@ -767,6 +909,17 @@ See [docs/e2e.md](docs/e2e.md) for the harness walkthrough,
 [`TESTING.md`](TESTING.md) for the full E2E testing map (WebSocket E2E, fixture
 meta-tests in `make check`, and this podman harness). The always-on fixture
 meta-tests DO run inside `make check`.
+
+### Cross-platform builds
+
+Peasant builds one module for Linux, macOS, and Windows. The build-tag split, the path rules,
+and the Windows-specific behavior are in [`docs/cross-platform.md`](docs/cross-platform.md).
+Check a Windows build from a Linux workstation before you push:
+
+```bash
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./...
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 ./scripts/vet-go.sh
+```
 
 ### Web build & lockfiles
 
@@ -864,7 +1017,7 @@ var migrations = []Migration{
 Run verification after migrations:
 
 ```bash
-./bin/peasant ingest verify
+./peasant harvest verify
 ```
 
 ### Database verification

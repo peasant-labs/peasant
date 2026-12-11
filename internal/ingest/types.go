@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/peasant-labs/schema"
 )
@@ -19,6 +20,16 @@ type SessionID = schema.SessionID
 func NewSessionID(raw string) (SessionID, error) {
 	return schema.NewSessionID(raw)
 }
+
+// --- ThinkingLevel ---
+
+// ThinkingLevel is the canonical thinking/reasoning effort level; empty means
+// unknown (absent), which is distinct from off.
+type ThinkingLevel = schema.ThinkingLevel
+
+// ThinkingLevelRaw is the exact native thinking-level spelling kept as source
+// evidence when it differs from the canonical level.
+type ThinkingLevelRaw = schema.ThinkingLevelRaw
 
 // --- ModelID ---
 
@@ -144,14 +155,16 @@ var AllEntryTypes = schema.AllEntryTypes
 type Harness = schema.Harness
 
 const (
-	HarnessClaudeCode  = schema.HarnessClaudeCode
-	HarnessGeminiCLI   = schema.HarnessGeminiCLI
-	HarnessCodex       = schema.HarnessCodex
-	HarnessOpenCode    = schema.HarnessOpenCode
-	HarnessCursor      = schema.HarnessCursor
-	HarnessAntigravity = schema.HarnessAntigravity
-	HarnessStrike      = schema.HarnessStrike
-	HarnessPi          = schema.HarnessPi
+	HarnessClaudeCode     = schema.HarnessClaudeCode
+	HarnessGeminiCLI      = schema.HarnessGeminiCLI
+	HarnessCodex          = schema.HarnessCodex
+	HarnessOpenCode       = schema.HarnessOpenCode
+	HarnessCursor         = schema.HarnessCursor
+	HarnessAntigravity    = schema.HarnessAntigravity
+	HarnessAntigravityCLI = schema.HarnessAntigravityCLI
+	HarnessAntigravityIDE = schema.HarnessAntigravityIDE
+	HarnessStrike         = schema.HarnessStrike
+	HarnessPi             = schema.HarnessPi
 )
 
 // AllHarnesses is the canonical list of harnesses peasant supports for ingestion.
@@ -223,18 +236,24 @@ type IndexLogEntry struct {
 	StartedAt      int64  // Unix millis
 	FinishedAt     *int64 // Unix millis — nil if indexing did not complete
 	ErrorMessage   *string
+	// ParseDuration, WriteDuration and Bytes are the attempt's measured parse
+	// time, write time and parsed bytes. Nil means not measured: the attempt
+	// did not parse. They are stored in index_log only.
+	ParseDuration *time.Duration `json:"-"`
+	WriteDuration *time.Duration `json:"-"`
+	Bytes         *int64         `json:"-"`
 }
 
 // --- PruneFilter ---
 
 // PruneFilter constrains which sessions are eligible for pruning.
 type PruneFilter struct {
-	SessionIDs  []SessionID // specific session IDs (empty = not filtered by ID)
-	ProjectHash *string     // filter by project hash
-	Harness     *Harness    // filter by provider
-	Before      *int64      // unix ms — sessions started before this time
-	After       *int64      // unix ms — sessions started after this time
-	All         bool        // prune all sessions (ignores other filters)
+	SessionIDs []SessionID // specific session IDs (empty = not filtered by ID)
+	Project    *string     // filter by project: hash, path, directory name or git remote (see store.QueryPrunableSessions)
+	Harness    *Harness    // filter by provider
+	Before     *int64      // unix ms — sessions started before this time
+	After      *int64      // unix ms — sessions started after this time
+	All        bool        // prune all sessions (ignores other filters)
 }
 
 // PruneSessionRow is a session eligible for pruning.
@@ -992,6 +1011,7 @@ type PruneStore interface {
 // the pipeline panicked before reaching the REPORT stage.
 // It maps 1:1 to a row in the ingest_log table.
 type IngestLogEntry struct {
+	Outcomes          []RunOutcome // payload-free per-session audit, written after the parent row
 	ID                int64
 	StartedAt         int64  // Unix millis — captured at top of Run()
 	FinishedAt        *int64 // Unix millis — nil if pipeline did not complete
@@ -1003,4 +1023,7 @@ type IngestLogEntry struct {
 	ComputedCount     int
 	ErrorMessage      *string // non-nil if Run() returned an error
 	SourcePath        *string // PipelineConfig.SourcePath
+	// Stages is the run's stored profile: one row per stage, written with the
+	// run row in one transaction. Empty when the run had no profiler.
+	Stages []IndexProfileStage
 }

@@ -1,0 +1,10 @@
+requiredNames:
+  - derivation-incomplete
+  - cross-file-derivation
+  - segment-read-failure
+  - proof-failure
+  - misaligned-compaction-state
+  - unknown-history-mode
+  - copied-prefix-not-yet-written
+  - own-and-cross-file-derivation
+  - malformed-history-envelope

@@ -1,4 +1,5 @@
 'use client';
+import { ChangeBinding as SchemaChangeBinding } from '@peasant-labs/schema';
 
 /* DEPRECATED — prior-version review surface (the richer change detail (treemap + WorkSection + structure-impact + signals + diffs)).
    SUPERSEDED by the lifted <Changes>/<ChangeDetail> from @peasant-labs/fairtrade/graph,
@@ -29,13 +30,14 @@ import { displayProject } from '@/lib/quality/utils';
 import { formatTokens } from '@/lib/sessions/columns';
 import { Term } from '@/components/Term';
 import { Tooltip, Skeleton } from '@/lib/ft-ui';
-import { Explainer, type ExplainerState } from '@/components/Explainer';
 import { buildCaption, topModules, type CaptionAnchor } from './caption';
 import { MINUS, plural, shortHash, shortSessionId } from './format';
 import { groupChangedFiles, summarizeChange, type FileWithConversations } from './signals';
 import { ChangeTreemap, fileRowAnchor } from './ChangeTreemap';
 import { buildChangeRecap } from './changeRecap';
 import { mapViolationToDatum, mapWireToDatum } from '@/app/map/lib/mapData';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 
 type ChangeSession = DecodedChangeDetailPayload['work'][number];
 type TaskSummary = ChangeSession['tasks'][number];
@@ -125,7 +127,6 @@ export function ChangeDetail({
   branch,
   payload,
   navBranches = [],
-  explainer,
 }: {
   projectName: string;
   /** Opaque project hash for the lazy per-file diff fetch. */
@@ -134,8 +135,6 @@ export function ChangeDetail({
   payload: DecodedChangeDetailPayload;
   /** Open-branch order for the branch switcher. */
   navBranches?: string[];
-  /** Shared explainer state — the "?" toggle lives in the page title. */
-  explainer: ExplainerState;
 }) {
   const [structureOpen, setStructureOpen] = useState(false);
   // Work ↔ slice linkage: the files a hovered/focused session (or task row)
@@ -212,24 +211,11 @@ export function ChangeDetail({
         />
       )}
 
-      {/* Header cluster (one tight group): the numbers caption, the on-demand
-          explainer box (its "?" toggle lives in the page title), then any
-          friction signals. The Explainer renders full-width so the open box
-          spans the column. */}
+      {/* Header cluster (one tight group): the numbers caption, then any
+          friction signals. How to read this view lives in the docs, linked
+          from the page title. */}
       <div className="flex flex-col gap-3">
         <Caption payload={payload} onDrill={scrollToAnchor} />
-        <Explainer explainer={explainer} title="What am I looking at?">
-          <p>
-            One <Term k="change">line of work</Term>. The picture below is the
-            part of the codebase it rewired; the list under it is the recorded{' '}
-            <Term k="session">AI conversations</Term> that did the work.
-          </p>
-          <p>
-            Hover a conversation to light up the files it changed in the list
-            above (and on the structure picture, when you open it); click a
-            request to read that part of the transcript.
-          </p>
-        </Explainer>
         <SignalBand payload={payload} />
       </div>
 
@@ -283,7 +269,7 @@ export function ChangeDetail({
               <span className="text-ink-2">removed (dashed)</span> ·{' '}
               <span className="text-ink-2">highlighted = touched by the hovered conversation</span>
             </div>
-            <div className="h-[440px] border-t border-rule">
+            <div className="h-[440px] border-t border-rule" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
               <MapCanvas
                 nodes={payload.slice.nodes.map(mapWireToDatum)}
                 structureEdges={structureEdges}
@@ -660,7 +646,7 @@ function ConversationPeek({
   return (
     // No tint: the top border alone sets the peek apart, so the
     // conversation block reads cleanly on the row's own surface.
-    <div className="border-t border-rule bg-surface px-5 py-2.5">
+    <div className="border-t border-rule bg-surface px-5 py-2.5" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
       <ul className="flex flex-col gap-2.5">
         {sessions.map((s) => {
           // The requests in this conversation that edited THIS file (the rest of
@@ -675,7 +661,7 @@ function ConversationPeek({
                   {title}
                 </span>
                 <span className="shrink-0 font-mono text-[11px] text-ink-3">{s.harness}</span>
-                <BindingTag candidate={s.binding === 'candidate'} />
+                <BindingTag candidate={s.binding === SchemaChangeBinding.Candidate} />
               </div>
               {touchingTasks.length > 0 && (
                 <ul className="flex flex-col gap-0.5 pl-2 border-l border-rule">
@@ -765,7 +751,7 @@ function WorkSection({
               Saved updates with no AI conversation captured — likely written by
               hand, or recorded outside this tool.
             </p>
-            <ul className="flex flex-col gap-1.5">
+            <ul className="flex flex-col gap-1.5" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
               {payload.unrecordedCommits.map((c) => (
                 <li key={c.hash} className="flex items-center gap-2">
                   <span className="font-mono text-xs text-ink-3 shrink-0">{shortHash(c.hash)}</span>
@@ -840,7 +826,7 @@ function WorkSession({
   session: ChangeSession;
   onHighlight: HighlightHandler;
 }) {
-  const candidate = session.binding === 'candidate';
+  const candidate = session.binding === SchemaChangeBinding.Candidate;
   const [tasksExpanded, setTasksExpanded] = useState(false);
 
   // The distinct files this session edited across all its tasks — the hover
@@ -869,6 +855,7 @@ function WorkSession({
   return (
     <div
       data-testid={`work-session-${session.sessionId}`}
+      {...feedbackMaskProps(MaskCategory.TranscriptContent)}
       onMouseEnter={() => onHighlight(editedFiles)}
       onMouseLeave={() => onHighlight(null)}
       // React's onFocus/onBlur propagate from the focusable children (task

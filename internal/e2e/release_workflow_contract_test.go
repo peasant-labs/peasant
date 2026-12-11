@@ -4,15 +4,16 @@ import (
 	"bytes"
 	_ "embed"
 	"fmt"
+	regexp "github.com/wasilibs/go-re2"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/testkit/executable"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"gopkg.in/yaml.v3"
 	"mvdan.cc/sh/v3/syntax"
@@ -24,8 +25,24 @@ var e2eWorkflowContractFixtureBytes []byte
 //go:embed testdata/workflows/e2e_asserted_tests.manifest.yaml
 var e2eAssertedTestsManifest []byte
 
+//go:embed testdata/workflows/queue_required_jobs.manifest.yaml
+var queueRequiredJobsManifest []byte
+
 //go:embed testdata/workflows/release_validate_rpm.yaml
 var releaseValidateRPMFixtureBytes []byte
+
+const (
+	// routedRunnerExpression is the runs-on a routed reusable workflow uses to
+	// place an x86_64 job on the runner that its determine-runner job selects.
+	routedRunnerExpression = "${{ fromJson(needs.determine-runner.outputs.runner) }}"
+	// runnerRoutingSecret is read by the shared runner-router reusable workflow
+	// that every routed workflow calls from its determine-runner job. Secrets do
+	// not cross a reusable-workflow call unless the caller passes them
+	// explicitly, so each call maps this secret to the router's input.
+	runnerRoutingSecret = "${{ secrets.RUNNER_STATUS_TOKEN }}"
+	// localWorkflowPrefix marks a call to a reusable workflow in this repository.
+	localWorkflowPrefix = "./.github/workflows/"
+)
 
 type releaseValidateRPMFixture struct {
 	PrepareExit   int                              `yaml:"prepare_exit"`
@@ -40,7 +57,14 @@ type releaseValidateRPMMutationCase struct {
 
 type e2eWorkflowContractFixture struct {
 	ExpectedVillageRef string `yaml:"expected_village_ref"`
-	E2E                struct {
+	QueueAdoption      struct {
+		RequiredGateJobs nonEmptyStrings `yaml:"required_gate_jobs"`
+		EntryScript      string          `yaml:"entry_script"`
+		PinFixture       string          `yaml:"pin_fixture"`
+		E2EResolver      string          `yaml:"e2e_resolver_workflow"`
+		ValidateResolver string          `yaml:"validate_resolver_workflow"`
+	} `yaml:"queue_adoption"`
+	E2E struct {
 		RequiredTriggers         nonEmptyStrings          `yaml:"required_triggers"`
 		RequiredPaths            nonEmptyStrings          `yaml:"required_paths"`
 		ParityStep               string                   `yaml:"parity_step"`
@@ -52,6 +76,9 @@ type e2eWorkflowContractFixture struct {
 		AssertedTests            nonEmptyStrings          `yaml:"asserted_tests"`
 		CleanupRequiredStatuses  nonEmptyStrings          `yaml:"cleanup_required_statuses"`
 		CleanupForbiddenStatuses []workflowForbiddenValue `yaml:"cleanup_forbidden_statuses"`
+		DriverRunner             string                   `yaml:"driver_runner"`
+		DriverForbiddenRunner    string                   `yaml:"driver_forbidden_runner_substring"`
+		DriverForbiddenRouter    string                   `yaml:"driver_forbidden_router"`
 	} `yaml:"e2e"`
 	Release struct {
 		ParityStep        string                 `yaml:"parity_step"`
@@ -79,14 +106,33 @@ type e2eWorkflowContractFixture struct {
 		CheckoutFetchTags      string                   `yaml:"checkout_fetch_tags"`
 	} `yaml:"release_guard"`
 	ReusableCallers []reusableWorkflowCallerExpectation `yaml:"reusable_callers"`
+	Router          struct {
+		Workflow        string          `yaml:"workflow"`
+		Ref             string          `yaml:"ref"`
+		SecretKey       string          `yaml:"secret_key"`
+		RoutedWorkflows nonEmptyStrings `yaml:"routed_workflows"`
+	} `yaml:"router"`
 	ReleaseValidate struct {
-		Workflow          string          `yaml:"workflow"`
-		RequiredTriggers  nonEmptyStrings `yaml:"required_triggers"`
-		ForbiddenTriggers nonEmptyStrings `yaml:"forbidden_triggers"`
+		Workflow                string          `yaml:"workflow"`
+		RequiredTriggers        nonEmptyStrings `yaml:"required_triggers"`
+		ForbiddenTriggers       nonEmptyStrings `yaml:"forbidden_triggers"`
+		SnapshotJob             string          `yaml:"snapshot_job"`
+		SnapshotRunner          string          `yaml:"snapshot_runner"`
+		SnapshotForbiddenRouter string          `yaml:"snapshot_forbidden_router"`
 	} `yaml:"release_validate"`
 	TestsWorkflow struct {
-		Triggers      nonEmptyStrings `yaml:"triggers"`
-		RequiredPaths nonEmptyStrings `yaml:"required_paths"`
+		Triggers          nonEmptyStrings `yaml:"triggers"`
+		RequiredPaths     nonEmptyStrings `yaml:"required_paths"`
+		PostMergeEvidence struct {
+			Job                 string                   `yaml:"job"`
+			JobIfCondition      string                   `yaml:"job_if_condition"`
+			RequiredPermissions []workflowEnvExpectation `yaml:"required_permissions"`
+			Output              string                   `yaml:"output"`
+			Step                string                   `yaml:"step"`
+			StepID              string                   `yaml:"step_id"`
+			Command             string                   `yaml:"command"`
+			CheckNeeds          string                   `yaml:"check_needs"`
+		} `yaml:"post_merge_evidence"`
 	} `yaml:"tests_workflow"`
 }
 
@@ -111,10 +157,75 @@ type workflowEnvExpectation struct {
 	Value string `yaml:"value"`
 }
 
+// workflowNeeds accepts either a scalar or a sequence; the caller compares the
+// values as an exact set.
+type workflowNeeds []string
+
+func (needs *workflowNeeds) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		var single string
+		if err := node.Decode(&single); err != nil {
+			return err
+		}
+		if strings.TrimSpace(single) == "" {
+			return fmt.Errorf("needs must be non-empty")
+		}
+		*needs = []string{single}
+		return nil
+	}
+	var decoded []string
+	if err := node.Decode(&decoded); err != nil {
+		return err
+	}
+	for i, value := range decoded {
+		if strings.TrimSpace(value) == "" {
+			return fmt.Errorf("needs item %d must be non-empty", i)
+		}
+	}
+	*needs = decoded
+	return nil
+}
+
+func workflowNeedsValues(node *yaml.Node) []string {
+	if node == nil {
+		return nil
+	}
+	if node.Kind == yaml.ScalarNode {
+		return []string{node.Value}
+	}
+	values := make([]string, 0, len(node.Content))
+	for _, item := range node.Content {
+		values = append(values, item.Value)
+	}
+	return values
+}
+
+func sameStringSet(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	counts := make(map[string]int, len(got))
+	for _, value := range got {
+		counts[value]++
+	}
+	for _, value := range want {
+		counts[value]--
+		if counts[value] < 0 {
+			return false
+		}
+	}
+	for _, count := range counts {
+		if count != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 type workflowJobPermissionsExpectation struct {
 	Job         string                   `yaml:"job"`
 	Uses        string                   `yaml:"uses"`
-	Needs       string                   `yaml:"needs"`
+	Needs       workflowNeeds            `yaml:"needs"`
 	IfContains  nonEmptyStrings          `yaml:"if_contains"`
 	Permissions []workflowEnvExpectation `yaml:"permissions"`
 }
@@ -168,21 +279,36 @@ func loadE2EWorkflowContractFixture(t *testing.T) e2eWorkflowContractFixture {
 		t.Fatalf("e2e: workflow contract fixture must have exact EOF: %v", err)
 	}
 	if !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(fixture.ExpectedVillageRef) || len(fixture.E2E.RequiredTriggers) != 3 || len(fixture.E2E.RequiredPaths) != 9 ||
+		len(fixture.QueueAdoption.RequiredGateJobs) == 0 || fixture.QueueAdoption.EntryScript == "" || fixture.QueueAdoption.PinFixture == "" ||
+		fixture.QueueAdoption.E2EResolver == "" || fixture.QueueAdoption.ValidateResolver == "" ||
 		fixture.E2E.ParityStep == "" || fixture.E2E.ParityRunContains == "" ||
 		fixture.E2E.ParityEnv.Key == "" || fixture.E2E.ParityEnv.Value == "" ||
 		fixture.E2E.DriverStep == "" || fixture.E2E.DriverEnv.Key == "" || fixture.E2E.DriverEnv.Value == "" ||
 		len(fixture.E2E.DriverContains) != 3 ||
 		len(fixture.E2E.CleanupRequiredStatuses) != 2 || len(fixture.E2E.CleanupForbiddenStatuses) != 3 ||
+		fixture.E2E.DriverRunner == "" || fixture.E2E.DriverForbiddenRunner == "" ||
+		fixture.E2E.DriverForbiddenRouter == "" ||
 		fixture.Release.ParityStep == "" || fixture.Release.ParityRunContains == "" ||
 		fixture.Release.ParityEnv.Key == "" || fixture.Release.ParityEnv.Value == "" ||
 		fixture.Release.DriverStep == "" || fixture.Release.DriverEnv.Key == "" || fixture.Release.DriverEnv.Value == "" ||
 		len(fixture.Release.DriverContains) != 4 || len(fixture.Release.OutputGuards) != 3 ||
-		fixture.ReleaseGuard.Workflow == "" || fixture.ReleaseGuard.Job == "" || fixture.ReleaseGuard.JobIfCondition == "" || len(fixture.ReleaseGuard.RequiredPRBranches) != 1 || len(fixture.ReleaseGuard.RequiredPRPaths) != 4 ||
+		fixture.ReleaseGuard.Workflow == "" || fixture.ReleaseGuard.Job == "" || fixture.ReleaseGuard.JobIfCondition == "" ||
 		len(fixture.ReleaseGuard.RequiredJobPermissions) != 1 || len(fixture.ReleaseGuard.RequiredJobEnv) != 1 ||
 		fixture.ReleaseGuard.ActorStep == "" || len(fixture.ReleaseGuard.ActorEnv) != 4 || strings.TrimSpace(fixture.ReleaseGuard.ActorRun) == "" ||
 		fixture.ReleaseGuard.CheckoutStep == "" || fixture.ReleaseGuard.ParseStep == "" || fixture.ReleaseGuard.CheckoutFetchDepth == "" || fixture.ReleaseGuard.CheckoutFetchTags == "" ||
-		len(fixture.ReusableCallers) != 2 || fixture.ReleaseValidate.Workflow == "" || len(fixture.ReleaseValidate.RequiredTriggers) == 0 || len(fixture.ReleaseValidate.ForbiddenTriggers) == 0 ||
-		len(fixture.TestsWorkflow.Triggers) != 2 || len(fixture.TestsWorkflow.RequiredPaths) != 2 {
+		len(fixture.ReusableCallers) != 2 ||
+		fixture.Router.Workflow == "" || fixture.Router.Ref == "" || fixture.Router.SecretKey == "" || len(fixture.Router.RoutedWorkflows) == 0 ||
+		fixture.ReleaseValidate.Workflow == "" || len(fixture.ReleaseValidate.RequiredTriggers) == 0 || len(fixture.ReleaseValidate.ForbiddenTriggers) == 0 ||
+		fixture.ReleaseValidate.SnapshotJob == "" || fixture.ReleaseValidate.SnapshotRunner == "" || fixture.ReleaseValidate.SnapshotForbiddenRouter == "" ||
+		len(fixture.TestsWorkflow.Triggers) == 0 || len(fixture.TestsWorkflow.RequiredPaths) == 0 ||
+		fixture.TestsWorkflow.PostMergeEvidence.Job == "" ||
+		fixture.TestsWorkflow.PostMergeEvidence.JobIfCondition == "" ||
+		len(fixture.TestsWorkflow.PostMergeEvidence.RequiredPermissions) != 2 ||
+		fixture.TestsWorkflow.PostMergeEvidence.Output == "" ||
+		fixture.TestsWorkflow.PostMergeEvidence.Step == "" ||
+		fixture.TestsWorkflow.PostMergeEvidence.StepID == "" ||
+		fixture.TestsWorkflow.PostMergeEvidence.Command == "" ||
+		fixture.TestsWorkflow.PostMergeEvidence.CheckNeeds == "" {
 		t.Fatalf("e2e: workflow contract fixture is incomplete: %+v", fixture)
 	}
 	manifest, err := testutil.DecodeRequiredNamesManifest(e2eAssertedTestsManifest, "asserted E2E tests")
@@ -192,9 +318,16 @@ func loadE2EWorkflowContractFixture(t *testing.T) e2eWorkflowContractFixture {
 	if err := testutil.ValidateRequiredNames(manifest, fixture.E2E.AssertedTests, "asserted E2E tests"); err != nil {
 		t.Fatal(err)
 	}
+	queueManifest, err := testutil.DecodeRequiredNamesManifest(queueRequiredJobsManifest, "queue gate jobs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testutil.ValidateRequiredNames(queueManifest, fixture.QueueAdoption.RequiredGateJobs, "queue gate jobs"); err != nil {
+		t.Fatal(err)
+	}
 	seenCallers := make(map[string]struct{}, len(fixture.ReusableCallers))
 	for callerIndex, caller := range fixture.ReusableCallers {
-		if strings.TrimSpace(caller.Workflow) == "" || len(caller.Jobs) != 3 {
+		if strings.TrimSpace(caller.Workflow) == "" || len(caller.Jobs) == 0 {
 			t.Fatalf("e2e: reusable caller fixture %d is incomplete: %+v", callerIndex, caller)
 		}
 		if _, exists := seenCallers[caller.Workflow]; exists {
@@ -203,7 +336,7 @@ func loadE2EWorkflowContractFixture(t *testing.T) e2eWorkflowContractFixture {
 		seenCallers[caller.Workflow] = struct{}{}
 		seenJobs := make(map[string]struct{}, len(caller.Jobs))
 		for jobIndex, job := range caller.Jobs {
-			if strings.TrimSpace(job.Job) == "" || strings.TrimSpace(job.Uses) == "" || len(job.Permissions) != 1 {
+			if strings.TrimSpace(job.Job) == "" || strings.TrimSpace(job.Uses) == "" || len(job.Permissions) == 0 {
 				t.Fatalf("e2e: reusable caller fixture %d job %d is incomplete: %+v", callerIndex, jobIndex, job)
 			}
 			if _, exists := seenJobs[job.Job]; exists {
@@ -216,17 +349,74 @@ func loadE2EWorkflowContractFixture(t *testing.T) e2eWorkflowContractFixture {
 }
 
 func TestReleaseE2EWorkflowContract(t *testing.T) {
+	t.Parallel()
 	assertReleaseE2EWorkflowContract(t)
-	assertProductionWorkflowReusableJobsHaveNoSecrets(t)
+	assertReusableWorkflowCallerSecrets(t)
+}
+
+// TestReleaseQueueWorkflowContract protects the mounted queue caller and the
+// reusable workflows. The Village ref comes only from the existing fixture.
+func TestReleaseQueueWorkflowContract(t *testing.T) {
+	t.Parallel()
+	fixture := loadE2EWorkflowContractFixture(t)
+	root := releaseWorkflowRepoRoot(t)
+	tests := readWorkflowDoc(t, filepath.Join(root, ".github/workflows/tests.yml"))
+	jobs := yamlMappingValue(tests, "jobs")
+	gate := yamlMappingValue(jobs, "merge-gate")
+	if gate == nil || yamlMappingValue(gate, "if") == nil || yamlMappingValue(gate, "if").Value != "always()" {
+		t.Fatal("merge-gate must always report")
+	}
+	needs := workflowNeedsValues(yamlMappingValue(gate, "needs"))
+	for _, required := range fixture.QueueAdoption.RequiredGateJobs {
+		found := false
+		for _, need := range needs {
+			found = found || need == required
+		}
+		if !found {
+			t.Fatalf("merge-gate must need %q", required)
+		}
+	}
+	parity := yamlMappingValue(jobs, "schema-parity")
+	paritySteps := yamlMappingValue(parity, "steps")
+	if paritySteps == nil || !strings.Contains(workflowStepRun(t, paritySteps.Content, "Read the existing Village fixture pin"), fixture.QueueAdoption.PinFixture) {
+		t.Fatal("schema parity must read the Village pin from the existing fixture")
+	}
+	checkResolver := func(path, jobName string) {
+		t.Helper()
+		doc := readWorkflowDoc(t, filepath.Join(root, path))
+		job := yamlMappingValue(yamlMappingValue(doc, "jobs"), jobName)
+		steps := yamlMappingValue(job, "steps")
+		if steps == nil || !strings.Contains(workflowStepRun(t, steps.Content, "Resolve and classify the entry"), fixture.QueueAdoption.EntryScript) {
+			t.Fatalf("%s must resolve and classify its merge-group entry", path)
+		}
+		data, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "parse-title") || strings.Contains(string(data), "github.event.pull_request.title") {
+			t.Fatalf("%s must not infer release identity or candidate status from a PR title", path)
+		}
+	}
+	checkResolver(fixture.QueueAdoption.E2EResolver, "entry")
+	checkResolver(fixture.QueueAdoption.ValidateResolver, "classify")
+	e2e := readWorkflowDoc(t, filepath.Join(root, ".github/workflows/e2e.yml"))
+	job := yamlMappingValue(yamlMappingValue(e2e, "jobs"), "e2e")
+	condition := yamlMappingValue(job, "if")
+	if condition == nil || !strings.Contains(condition.Value, "github.event_name == 'merge_group'") ||
+		!strings.Contains(condition.Value, "needs.entry.outputs.kind == 'release'") {
+		t.Fatal("e2e must admit the classified release group and not an ordinary PR")
+	}
 }
 
 func TestReleaseArtifactWorkflowsRequireRealDashboard(t *testing.T) {
-	assertReleaseWorkflowBuildsRealDashboard(t, ".github/workflows/release.yml", "release", "Run goreleaser")
+	t.Parallel()
+	assertReleaseWorkflowBuildsRealDashboard(t, ".github/workflows/release.yml", "build", "Run goreleaser")
 	assertReleaseWorkflowBuildsRealDashboard(t, ".github/workflows/release-e2e.yml", "release-e2e", "Build release snapshot artifacts")
 	assertReleaseWorkflowBuildsRealDashboard(t, ".github/workflows/release-validate.yml", "snapshot", "goreleaser release --snapshot")
 }
 
 func TestReleaseWorkflowGuardDoesNotRequirePriorRC(t *testing.T) {
+	t.Parallel()
 	fixture := loadE2EWorkflowContractFixture(t)
 	path := filepath.Join(releaseWorkflowRepoRoot(t), fixture.ReleaseGuard.Workflow)
 	doc := readWorkflowDoc(t, path)
@@ -239,9 +429,9 @@ func TestReleaseWorkflowGuardDoesNotRequirePriorRC(t *testing.T) {
 		t.Fatalf("release: jobs.%s if = %v, want %q", fixture.ReleaseGuard.Job, jobCondition, fixture.ReleaseGuard.JobIfCondition)
 	}
 	on := yamlMappingValue(doc, "on")
-	pullRequest := yamlMappingValue(on, "pull_request")
-	assertYAMLSequenceExact(t, yamlMappingValue(pullRequest, "branches"), fixture.ReleaseGuard.RequiredPRBranches, "release startup PR branches")
-	assertYAMLSequenceExact(t, yamlMappingValue(pullRequest, "paths"), fixture.ReleaseGuard.RequiredPRPaths, "release startup PR paths")
+	if yamlMappingValue(on, "pull_request") != nil || yamlMappingValue(on, "push") == nil {
+		t.Fatal("release: publisher must run only on a pushed tag")
+	}
 
 	permissions := yamlMappingValue(job, "permissions")
 	assertYAMLMappingExact(t, permissions, fixture.ReleaseGuard.RequiredJobPermissions, "release guard permissions")
@@ -279,6 +469,7 @@ func TestReleaseWorkflowGuardDoesNotRequirePriorRC(t *testing.T) {
 }
 
 func TestReusableWorkflowCallerPermissions(t *testing.T) {
+	t.Parallel()
 	fixture := loadE2EWorkflowContractFixture(t)
 	for _, caller := range fixture.ReusableCallers {
 		path := filepath.Join(releaseWorkflowRepoRoot(t), caller.Workflow)
@@ -289,7 +480,8 @@ func TestReusableWorkflowCallerPermissions(t *testing.T) {
 		}
 		actualReusableJobs := 0
 		for i := 0; i+1 < len(jobs.Content); i += 2 {
-			if yamlMappingValue(jobs.Content[i+1], "uses") != nil {
+			uses := yamlMappingValue(jobs.Content[i+1], "uses")
+			if uses != nil && strings.HasPrefix(uses.Value, localWorkflowPrefix) {
 				actualReusableJobs++
 			}
 		}
@@ -305,14 +497,10 @@ func TestReusableWorkflowCallerPermissions(t *testing.T) {
 			if uses.Value != expectation.Uses {
 				t.Fatalf("%s: reusable job %q uses %q, want %q", caller.Workflow, expectation.Job, uses.Value, expectation.Uses)
 			}
-			if expectation.Needs != "" {
-				needs := yamlMappingValue(job, "needs")
-				gotNeeds := "<nil>"
-				if needs != nil {
-					gotNeeds = needs.Value
-				}
-				if needs == nil || needs.Value != expectation.Needs {
-					t.Fatalf("%s: reusable job %q needs %q, want %q", caller.Workflow, expectation.Job, gotNeeds, expectation.Needs)
+			if len(expectation.Needs) > 0 {
+				got := workflowNeedsValues(yamlMappingValue(job, "needs"))
+				if !sameStringSet(got, expectation.Needs) {
+					t.Fatalf("%s: reusable job %q needs %v, want exactly %v", caller.Workflow, expectation.Job, got, expectation.Needs)
 				}
 			}
 			if len(expectation.IfContains) > 0 {
@@ -331,7 +519,69 @@ func TestReusableWorkflowCallerPermissions(t *testing.T) {
 	}
 }
 
+// TestRoutedWorkflowsCallTheSharedRouter pins every routed workflow to the
+// published reusable router: the inline gh-api router must be deleted, the call
+// must pin the tag, the routing secret must be mapped explicitly, and the job
+// must grant the permissions the router workflow declares. A reusable-workflow
+// call can only maintain or reduce the caller's permissions, so a workflow with
+// empty top-level permissions must grant `contents: read` on the calling job or
+// GitHub rejects the whole workflow graph at startup (release.yml did exactly
+// that before this assertion existed).
+func TestRoutedWorkflowsCallTheSharedRouter(t *testing.T) {
+	t.Parallel()
+	fixture := loadE2EWorkflowContractFixture(t)
+	wantUses := fixture.Router.Workflow + "@" + fixture.Router.Ref
+	for _, relativePath := range fixture.Router.RoutedWorkflows {
+		doc := readWorkflowDoc(t, filepath.Join(releaseWorkflowRepoRoot(t), relativePath))
+		job := yamlMappingValue(yamlMappingValue(doc, "jobs"), "determine-runner")
+		if job == nil {
+			t.Fatalf("%s: must define jobs.determine-runner", relativePath)
+		}
+		uses := yamlMappingValue(job, "uses")
+		if uses == nil || uses.Value != wantUses {
+			t.Fatalf("%s: jobs.determine-runner.uses = %v, want %q", relativePath, uses, wantUses)
+		}
+		token := yamlMappingValue(yamlMappingValue(job, "secrets"), fixture.Router.SecretKey)
+		if token == nil || token.Value != runnerRoutingSecret {
+			t.Fatalf("%s: jobs.determine-runner must map %s: %s", relativePath, fixture.Router.SecretKey, runnerRoutingSecret)
+		}
+		for _, forbidden := range []string{"steps", "outputs", "runs-on"} {
+			if yamlMappingValue(job, forbidden) != nil {
+				t.Fatalf("%s: jobs.determine-runner must not define %s; the inline router must be deleted", relativePath, forbidden)
+			}
+		}
+		assertJobCanCallTheRouter(t, relativePath, doc, job)
+	}
+}
+
+// assertJobCanCallTheRouter checks the permission grant a reusable-workflow call
+// needs. The router declares `contents: read`; a call may not elevate, so when
+// the workflow's top-level permissions do not already include it, the calling
+// job must grant it explicitly. `permissions: {}` means the workflow grants
+// nothing by default and every job opts in on its own.
+func assertJobCanCallTheRouter(t *testing.T, relativePath string, doc *yaml.Node, job *yaml.Node) {
+	t.Helper()
+	if mappingGrantsContentsRead(yamlMappingValue(job, "permissions")) {
+		return
+	}
+	if mappingGrantsContentsRead(yamlMappingValue(doc, "permissions")) {
+		return
+	}
+	t.Fatalf("%s: jobs.determine-runner must grant `contents: read`; the called router workflow declares it and a call may not elevate permissions (the workflow's top-level permissions do not grant it)", relativePath)
+}
+
+// mappingGrantsContentsRead reports whether a permissions mapping grants the
+// read scope on contents.
+func mappingGrantsContentsRead(permissions *yaml.Node) bool {
+	if permissions == nil || permissions.Kind != yaml.MappingNode {
+		return false
+	}
+	value := yamlMappingValue(permissions, "contents")
+	return value != nil && value.Value == "read"
+}
+
 func TestReleaseValidateRunsOnlyFromReleaseFlows(t *testing.T) {
+	t.Parallel()
 	fixture := loadE2EWorkflowContractFixture(t)
 	path := filepath.Join(releaseWorkflowRepoRoot(t), fixture.ReleaseValidate.Workflow)
 	doc := readWorkflowDoc(t, path)
@@ -351,7 +601,42 @@ func TestReleaseValidateRunsOnlyFromReleaseFlows(t *testing.T) {
 	}
 }
 
+// TestReleaseValidateSnapshotPinsTheAmd64Runner pins the snapshot producer's
+// runner. The self-hosted container pool keeps a runner's workspace between
+// jobs, and an earlier container run leaves root-owned dist/ that goreleaser's
+// --clean cannot unlink (release PR run 35268401677), so the producer is pinned
+// directly to the amd64 Blacksmith runner and must not route through
+// determine-runner. The install jobs keep the router; that job must stay
+// defined. Expectations live in testdata/workflows/e2e_contract.yaml.
+func TestReleaseValidateSnapshotPinsTheAmd64Runner(t *testing.T) {
+	t.Parallel()
+	fixture := loadE2EWorkflowContractFixture(t)
+	doc := readWorkflowDoc(t, filepath.Join(releaseWorkflowRepoRoot(t), fixture.ReleaseValidate.Workflow))
+	jobs := yamlMappingValue(doc, "jobs")
+	job := yamlMappingValue(jobs, fixture.ReleaseValidate.SnapshotJob)
+	if job == nil {
+		t.Fatalf("release-validate: workflow must define the %q job", fixture.ReleaseValidate.SnapshotJob)
+	}
+	runsOn := yamlMappingValue(job, "runs-on")
+	if runsOn == nil || runsOn.Value != fixture.ReleaseValidate.SnapshotRunner {
+		got := "<missing>"
+		if runsOn != nil {
+			got = runsOn.Value
+		}
+		t.Fatalf("release-validate: jobs.%s runs-on = %s, want the pinned amd64 runner %q", fixture.ReleaseValidate.SnapshotJob, got, fixture.ReleaseValidate.SnapshotRunner)
+	}
+	for _, need := range workflowNeedsValues(yamlMappingValue(job, "needs")) {
+		if need == fixture.ReleaseValidate.SnapshotForbiddenRouter {
+			t.Fatalf("release-validate: jobs.%s must not depend on %q; the pool workspace holds root-owned dist/", fixture.ReleaseValidate.SnapshotJob, need)
+		}
+	}
+	if yamlMappingValue(jobs, fixture.ReleaseValidate.SnapshotForbiddenRouter) == nil {
+		t.Fatalf("release-validate: the %q router must stay defined for the install jobs that run on the pool", fixture.ReleaseValidate.SnapshotForbiddenRouter)
+	}
+}
+
 func TestReleaseValidateRPMPreparationFailsClosed(t *testing.T) {
+	t.Parallel()
 	fixture := loadReleaseValidateRPMFixture(t)
 	doc := readWorkflowDoc(t, filepath.Join(releaseWorkflowRepoRoot(t), fixtureWorkflowReleaseValidate))
 	job := yamlMappingValue(yamlMappingValue(doc, "jobs"), "rpm")
@@ -369,9 +654,9 @@ func TestReleaseValidateRPMPreparationFailsClosed(t *testing.T) {
 	for _, entry := range matrix.Content {
 		image := yamlMappingValue(entry, "image")
 		switch {
-		case image != nil && strings.HasPrefix(image.Value, "fedora@"):
+		case image != nil && strings.HasPrefix(image.Value, "quay.io/fedora/fedora@"):
 			fedora = entry
-		case image != nil && strings.HasPrefix(image.Value, "opensuse/leap@"):
+		case image != nil && strings.HasPrefix(image.Value, "registry.opensuse.org/opensuse/leap@"):
 			openSUSE = entry
 		}
 	}
@@ -583,7 +868,7 @@ touch "$INSTALL_MARKER"
 
 func writeExecutable(t *testing.T, path, contents string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(contents), 0o700); err != nil {
+	if err := executable.Write(path, []byte(contents), 0o700); err != nil {
 		t.Fatalf("release: write command stub %s: %v", path, err)
 	}
 }
@@ -614,6 +899,7 @@ func assertReleaseWorkflowBuildsRealDashboard(t *testing.T, relativePath, jobNam
 }
 
 func TestE2EWorkflowContract(t *testing.T) {
+	t.Parallel()
 	fixture := loadE2EWorkflowContractFixture(t)
 	workflowPath := filepath.Join(releaseWorkflowRepoRoot(t), ".github", "workflows", "e2e.yml")
 	data, err := os.ReadFile(workflowPath)
@@ -653,8 +939,8 @@ func TestE2EWorkflowContract(t *testing.T) {
 	}
 	concurrency := yamlMappingValue(doc, "concurrency")
 	cancel := yamlMappingValue(concurrency, "cancel-in-progress")
-	if cancel == nil || cancel.Value != "true" {
-		t.Fatal("e2e: concurrency.cancel-in-progress must stay true")
+	if cancel == nil || !strings.Contains(cancel.Value, "github.event_name == 'pull_request'") {
+		t.Fatal("e2e: only PR runs may cancel an earlier run")
 	}
 	steps := e2eWorkflowSteps(t, doc)
 	cleanup := workflowStepRun(t, steps, "Clean up stale e2e podman containers")
@@ -691,7 +977,10 @@ func TestE2EWorkflowContract(t *testing.T) {
 	}
 	assertStepBefore(t, steps, fixture.E2E.ParityStep, fixture.E2E.DriverStep)
 	assertStepBefore(t, steps, "Clean up stale e2e podman containers", fixture.E2E.DriverStep)
-	asserted := workflowStepRun(t, steps, "Assert asserted e2e tests ran and passed")
+	// The coverage assertions run in the SAME step as the driver: the runner
+	// does not share files written by one step with a later step, so a separate
+	// assert step could not read the captured log.
+	asserted := driver
 	for _, testName := range fixture.E2E.AssertedTests {
 		if !strings.Contains(asserted, "--- SKIP: "+testName) {
 			t.Fatalf("e2e: assertion step must fail when %s skips", testName)
@@ -703,8 +992,45 @@ func TestE2EWorkflowContract(t *testing.T) {
 	if !strings.Contains(asserted, "no tests to run") {
 		t.Fatal("e2e: assertion step must fail on no-tests output")
 	}
+	assertE2EWorkflowPinsThePodmanDriverRunner(t, doc, fixture)
 	assertWorkflowVillageRefsMatch(t, doc, fixture.ExpectedVillageRef)
 	assertTestsWorkflowTracksE2EChanges(t, fixture)
+	assertTestsWorkflowPostMergeEvidence(t, fixture)
+}
+
+// assertE2EWorkflowPinsThePodmanDriverRunner pins the warm-stack driver's runner.
+// The harness provisions an amd64-only Village stack and needs rootless podman,
+// which the self-hosted container pool cannot provide: a pool landing leaves the
+// harness t.Skip()ing and the fail-closed assertion failing with no coverage
+// (release PR run 35268401677). The driver therefore runs directly on the amd64
+// Blacksmith runner, has no route through determine-runner, and is never pinned
+// to an arm64 label. Expectations live in testdata/workflows/e2e_contract.yaml.
+func assertE2EWorkflowPinsThePodmanDriverRunner(t *testing.T, doc *yaml.Node, fixture e2eWorkflowContractFixture) {
+	t.Helper()
+	jobs := yamlMappingValue(doc, "jobs")
+	job := yamlMappingValue(jobs, "e2e")
+	if job == nil {
+		t.Fatal("e2e: workflow must define jobs.e2e")
+	}
+	runsOn := yamlMappingValue(job, "runs-on")
+	if runsOn == nil || runsOn.Value != fixture.E2E.DriverRunner {
+		got := "<missing>"
+		if runsOn != nil {
+			got = runsOn.Value
+		}
+		t.Fatalf("e2e: jobs.e2e runs-on = %s, want the pinned amd64 runner %q", got, fixture.E2E.DriverRunner)
+	}
+	if strings.Contains(runsOn.Value, fixture.E2E.DriverForbiddenRunner) {
+		t.Fatalf("e2e: jobs.e2e runs-on = %q must not match %q; the warm-stack harness skips on an arm64 runner", runsOn.Value, fixture.E2E.DriverForbiddenRunner)
+	}
+	for _, need := range workflowNeedsValues(yamlMappingValue(job, "needs")) {
+		if need == fixture.E2E.DriverForbiddenRouter {
+			t.Fatalf("e2e: jobs.e2e must not depend on %q; the podman driver cannot run on the self-hosted container pool", need)
+		}
+	}
+	if yamlMappingValue(jobs, fixture.E2E.DriverForbiddenRouter) != nil {
+		t.Fatalf("e2e: workflow must not define a %q router; the podman driver runs directly on %q", fixture.E2E.DriverForbiddenRouter, fixture.E2E.DriverRunner)
+	}
 }
 
 func assertReleaseE2EWorkflowContract(t *testing.T) {
@@ -739,12 +1065,12 @@ func assertReleaseE2EWorkflowContract(t *testing.T) {
 		t.Fatalf("release-e2e: jobs.%s must not have an if condition; it must run whenever release.yml calls it", defaults.ReleaseE2EWorkflowJob)
 	}
 	runsOn := yamlMappingValue(job, "runs-on")
-	if runsOn == nil || runsOn.Value != "blacksmith-4vcpu-ubuntu-2404" {
+	if runsOn == nil || runsOn.Value != routedRunnerExpression {
 		got := "<missing>"
 		if runsOn != nil {
 			got = runsOn.Value
 		}
-		t.Fatalf("release-e2e: jobs.%s runs-on = %s, want blacksmith-4vcpu-ubuntu-2404 for Arch amd64 coverage", defaults.ReleaseE2EWorkflowJob, got)
+		t.Fatalf("release-e2e: jobs.%s runs-on = %s, want %s so the amd64-only warm-stack driver runs on the routed runner", defaults.ReleaseE2EWorkflowJob, got, routedRunnerExpression)
 	}
 	steps := yamlMappingValue(job, "steps")
 	if steps == nil || steps.Kind != yaml.SequenceNode {
@@ -790,6 +1116,55 @@ func assertWorkflowVillageRefsMatch(t *testing.T, e2eDoc *yaml.Node, expected st
 	if e2eRef == "" || releaseRef == "" || e2eRef != releaseRef || e2eRef != expected || releaseRef != expected {
 		t.Fatalf("e2e: VILLAGE_REF pins must equal exact accepted fixture SHA %q; e2e=%q release-e2e=%q", expected, e2eRef, releaseRef)
 	}
+	// The pin only matters if the checkout reads it: a step that hard-codes its
+	// own ref would check out another Village while VILLAGE_REF still agrees.
+	assertVillageCheckoutReadsPin(t, "e2e.yml", e2eDoc)
+	assertVillageCheckoutReadsPin(t, "release-e2e.yml", releaseDoc)
+}
+
+const (
+	// villageCheckoutRepository is the repository the E2E workflows check out
+	// as the companion Village backend.
+	villageCheckoutRepository = "peasant-labs/village"
+	// villageCheckoutRef is the one ref expression the Village checkout may
+	// carry: the workflow's VILLAGE_REF pin.
+	villageCheckoutRef = "${{ env.VILLAGE_REF }}"
+)
+
+// assertVillageCheckoutReadsPin requires the workflow to check out Village in
+// exactly one step, and that step to take its ref from env.VILLAGE_REF.
+func assertVillageCheckoutReadsPin(t *testing.T, workflow string, doc *yaml.Node) {
+	t.Helper()
+	jobs := yamlMappingValue(doc, "jobs")
+	if jobs == nil || jobs.Kind != yaml.MappingNode {
+		t.Fatalf("e2e: %s must define jobs", workflow)
+	}
+	var refs []string
+	for i := 1; i < len(jobs.Content); i += 2 {
+		steps := yamlMappingValue(jobs.Content[i], "steps")
+		if steps == nil || steps.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, step := range steps.Content {
+			with := yamlMappingValue(step, "with")
+			repository := yamlMappingValue(with, "repository")
+			if repository == nil || repository.Value != villageCheckoutRepository {
+				continue
+			}
+			ref := yamlMappingValue(with, "ref")
+			if ref == nil {
+				refs = append(refs, "<missing>")
+				continue
+			}
+			refs = append(refs, ref.Value)
+		}
+	}
+	if len(refs) != 1 {
+		t.Fatalf("e2e: %s checks out %s in %d steps, want exactly one", workflow, villageCheckoutRepository, len(refs))
+	}
+	if refs[0] != villageCheckoutRef {
+		t.Fatalf("e2e: %s checks out %s at ref %q, want %q so the checkout follows the VILLAGE_REF pin", workflow, villageCheckoutRepository, refs[0], villageCheckoutRef)
+	}
 }
 
 func assertTestsWorkflowTracksE2EChanges(t *testing.T, fixture e2eWorkflowContractFixture) {
@@ -798,12 +1173,71 @@ func assertTestsWorkflowTracksE2EChanges(t *testing.T, fixture e2eWorkflowContra
 	doc := readWorkflowDoc(t, path)
 	on := yamlMappingValue(doc, "on")
 	for _, trigger := range fixture.TestsWorkflow.Triggers {
-		paths := yamlMappingValue(yamlMappingValue(on, trigger), "paths")
-		for _, want := range fixture.TestsWorkflow.RequiredPaths {
-			if !yamlSequenceContains(paths, want) {
-				t.Fatalf("e2e: tests workflow on.%s.paths missing %q", trigger, want)
-			}
+		if yamlMappingValue(on, trigger) == nil {
+			t.Fatalf("e2e: tests workflow missing trigger %s", trigger)
 		}
+	}
+	changes := yamlMappingValue(yamlMappingValue(doc, "jobs"), "changes")
+	steps := yamlMappingValue(changes, "steps")
+	if steps == nil || steps.Kind != yaml.SequenceNode {
+		t.Fatal("e2e: tests workflow changes job must define steps")
+	}
+	diff := workflowStepRun(t, steps.Content, "Classify changed paths")
+	for _, want := range fixture.TestsWorkflow.RequiredPaths {
+		if !strings.Contains(diff, want) {
+			t.Fatalf("e2e: tests workflow changes job missing %q", want)
+		}
+	}
+}
+
+// assertTestsWorkflowPostMergeEvidence pins the post-merge probe: the job runs
+// only on pushes, reads the checks and pull request APIs, publishes the `skip`
+// output from the tool step, and the `check` job gates on that output while
+// still depending on the probe job.
+func assertTestsWorkflowPostMergeEvidence(t *testing.T, fixture e2eWorkflowContractFixture) {
+	t.Helper()
+	expect := fixture.TestsWorkflow.PostMergeEvidence
+	path := filepath.Join(releaseWorkflowRepoRoot(t), ".github", "workflows", "tests.yml")
+	doc := readWorkflowDoc(t, path)
+	jobs := yamlMappingValue(doc, "jobs")
+	probe := yamlMappingValue(jobs, expect.Job)
+	if probe == nil {
+		t.Fatalf("e2e: tests workflow has no %q job", expect.Job)
+	}
+	if got := yamlMappingValue(probe, "if"); got == nil || !strings.Contains(got.Value, expect.JobIfCondition) {
+		t.Fatalf("e2e: tests workflow job %s if = %v, want it to contain %q", expect.Job, got, expect.JobIfCondition)
+	}
+	permissions := yamlMappingValue(probe, "permissions")
+	for _, want := range expect.RequiredPermissions {
+		if got := yamlMappingValue(permissions, want.Key); got == nil || got.Value != want.Value {
+			t.Fatalf("e2e: tests workflow job %s permissions.%s = %v, want %q", expect.Job, want.Key, got, want.Value)
+		}
+	}
+	if got := yamlMappingValue(yamlMappingValue(probe, "outputs"), expect.Output); got == nil || !strings.Contains(got.Value, "steps."+expect.StepID+".outputs") {
+		t.Fatalf("e2e: tests workflow job %s outputs.%s = %v, want it to reference steps.%s.outputs", expect.Job, expect.Output, got, expect.StepID)
+	}
+	steps := yamlMappingValue(probe, "steps")
+	if steps == nil || steps.Kind != yaml.SequenceNode {
+		t.Fatalf("e2e: tests workflow job %s must define a steps sequence", expect.Job)
+	}
+	if run := workflowStepRun(t, steps.Content, expect.Step); !strings.Contains(run, expect.Command) {
+		t.Fatalf("e2e: tests workflow step %q run does not invoke %q", expect.Step, expect.Command)
+	}
+	check := yamlMappingValue(jobs, "check")
+	if check == nil {
+		t.Fatal("e2e: tests workflow has no check job")
+	}
+	needFound := false
+	for _, need := range workflowNeedsValues(yamlMappingValue(check, "needs")) {
+		if need == expect.CheckNeeds {
+			needFound = true
+		}
+	}
+	if !needFound {
+		t.Fatalf("e2e: tests workflow check job must need %q", expect.CheckNeeds)
+	}
+	if got := yamlMappingValue(check, "if"); got == nil || !strings.Contains(got.Value, "needs."+expect.Job+".outputs."+expect.Output) {
+		t.Fatalf("e2e: tests workflow check job if = %v, want it to gate on needs.%s.outputs.%s", got, expect.Job, expect.Output)
 	}
 }
 
@@ -893,19 +1327,52 @@ func yamlSequenceContains(node *yaml.Node, want string) bool {
 	return false
 }
 
-func assertProductionWorkflowReusableJobsHaveNoSecrets(t *testing.T) {
+func assertReusableWorkflowCallerSecrets(t *testing.T) {
 	t.Helper()
-	path := filepath.Join(releaseWorkflowRepoRoot(t), ".github", "workflows", "release.yml")
-	doc := readWorkflowDoc(t, path)
-	jobs := yamlMappingValue(doc, "jobs")
-	e2eJob := yamlMappingValue(jobs, "e2e")
-	releaseE2EJob := yamlMappingValue(jobs, defaults.ReleaseE2EWorkflowJob)
-	if e2eJob == nil || releaseE2EJob == nil {
-		t.Fatal("release: workflow must define reusable jobs e2e and release-e2e")
+	fixture := loadE2EWorkflowContractFixture(t)
+	for _, caller := range fixture.ReusableCallers {
+		jobs := yamlMappingValue(readWorkflowDoc(t, filepath.Join(releaseWorkflowRepoRoot(t), caller.Workflow)), "jobs")
+		for _, expectation := range caller.Jobs {
+			job := yamlMappingValue(jobs, expectation.Job)
+			if job == nil {
+				t.Fatalf("%s: workflow must define reusable job %q", caller.Workflow, expectation.Job)
+			}
+			secrets := yamlMappingValue(job, "secrets")
+			if calledWorkflowRoutesRunners(t, fixture, expectation) {
+				token := yamlMappingValue(secrets, fixture.Router.SecretKey)
+				if secrets == nil || secrets.Kind != yaml.MappingNode || len(secrets.Content) != 2 || token == nil || token.Value != runnerRoutingSecret {
+					t.Fatalf("%s: reusable job %q must pass only the runner routing secret", caller.Workflow, expectation.Job)
+				}
+				continue
+			}
+			if secrets != nil {
+				t.Fatalf("%s: reusable job %q must not declare a secrets mapping or scalar; %s does not route runners through the shared router", caller.Workflow, expectation.Job, expectation.Uses)
+			}
+		}
 	}
-	if yamlMappingValue(e2eJob, "secrets") != nil || yamlMappingValue(releaseE2EJob, "secrets") != nil {
-		t.Fatal("release: reusable jobs e2e and release-e2e must not declare a secrets mapping or scalar; they run without inherited credentials")
+}
+
+// calledWorkflowRoutesRunners reports whether the reusable workflow that a
+// caller job invokes defines a determine-runner job that calls the shared
+// runner-router reusable workflow and maps the routing secret explicitly. Only
+// those callers may pass the named runner routing secret.
+func calledWorkflowRoutesRunners(t *testing.T, fixture e2eWorkflowContractFixture, expectation workflowJobPermissionsExpectation) bool {
+	t.Helper()
+	if !strings.HasPrefix(expectation.Uses, localWorkflowPrefix) {
+		t.Fatalf("reusable job %q uses %q, which is not a local reusable workflow", expectation.Job, expectation.Uses)
 	}
+	path := filepath.Join(releaseWorkflowRepoRoot(t), ".github", "workflows", strings.TrimPrefix(expectation.Uses, localWorkflowPrefix))
+	determineRunner := yamlMappingValue(yamlMappingValue(readWorkflowDoc(t, path), "jobs"), "determine-runner")
+	if determineRunner == nil {
+		return false
+	}
+	wantUses := fixture.Router.Workflow + "@" + fixture.Router.Ref
+	uses := yamlMappingValue(determineRunner, "uses")
+	if uses == nil || uses.Value != wantUses {
+		t.Fatalf("%s: jobs.determine-runner.uses = %v, want the shared router %q; the inline router must be deleted", path, uses, wantUses)
+	}
+	token := yamlMappingValue(yamlMappingValue(determineRunner, "secrets"), fixture.Router.SecretKey)
+	return token != nil && token.Value == runnerRoutingSecret
 }
 
 func e2eWorkflowSteps(t *testing.T, doc *yaml.Node) []*yaml.Node {
@@ -1010,6 +1477,72 @@ func releaseWorkflowRepoRoot(t *testing.T) string {
 		}
 		if parent := filepath.Dir(dir); parent == dir {
 			t.Fatalf("release-e2e: cannot locate peasant repository root from %s", wd)
+		}
+	}
+}
+
+//go:embed testdata/workflows/private-install.yaml
+var privateInstallFixture []byte
+
+type privateWorkflow struct {
+	Jobs map[string]struct {
+		Steps []struct {
+			Name string `yaml:"name"`
+			Run  string `yaml:"run"`
+		} `yaml:"steps"`
+	} `yaml:"jobs"`
+}
+type privateInstallConfig struct {
+	Prefix   string `yaml:"prefix_pattern"`
+	Install  string `yaml:"install_pattern"`
+	Path     string `yaml:"path_pattern"`
+	Workflow string `yaml:"workflow"`
+	Job      string `yaml:"job"`
+	Step     string `yaml:"step"`
+}
+
+// TestWorkflowPrivateNpmInstall verifies the pinned private-prefix npm install
+// and GITHUB_PATH wiring on tests.yml; the repo-wide global-npm scan is owned
+// by release-intent check-workflows.
+func TestWorkflowPrivateNpmInstall(t *testing.T) {
+	t.Parallel()
+	var f privateInstallConfig
+	decoder := yaml.NewDecoder(bytes.NewReader(privateInstallFixture))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&f); err != nil {
+		t.Fatal(err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		t.Fatalf("private-install fixture must have exact EOF: %v", err)
+	}
+	if f.Prefix == "" || f.Install == "" || f.Path == "" || f.Workflow == "" || f.Job == "" || f.Step == "" {
+		t.Fatalf("private-install fixture is incomplete: %+v", f)
+	}
+	continuation := regexp.MustCompile(`\\\n\s*`)
+	normalize := func(s string) string { return continuation.ReplaceAllString(s, " ") }
+	data, err := os.ReadFile(filepath.Join(releaseWorkflowRepoRoot(t), ".github", "workflows", f.Workflow))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc privateWorkflow
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var target []string
+	if job, ok := doc.Jobs[f.Job]; ok {
+		for _, step := range job.Steps {
+			if step.Name == f.Step {
+				target = append(target, normalize(step.Run))
+			}
+		}
+	}
+	if len(target) != 1 {
+		t.Fatalf("%s job %s: found %d install steps, want 1", f.Workflow, f.Job, len(target))
+	}
+	for _, pattern := range []string{f.Prefix, f.Install, f.Path} {
+		if !regexp.MustCompile(pattern).MatchString(target[0]) {
+			t.Errorf("%s job %s step %s lacks private install invariant %q", f.Workflow, f.Job, f.Step, pattern)
 		}
 	}
 }

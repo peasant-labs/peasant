@@ -14,7 +14,7 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/salt"
-	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"gopkg.in/yaml.v3"
 )
@@ -38,6 +38,11 @@ type adapterMaintenanceFixtures struct {
 		Warning            bool   `yaml:"warning"`
 		Fatal              bool   `yaml:"fatal"`
 		UnknownClock       bool   `yaml:"unknownClock"`
+		// StoredAdapter seeds a row already stamped with this adapter revision.
+		StoredAdapter int `yaml:"storedAdapter"`
+		// DiscoveredUnchanged keeps the native source present and discovered,
+		// with nothing newer than the stored capture.
+		DiscoveredUnchanged bool `yaml:"discoveredUnchanged"`
 	} `yaml:"pipelineCases"`
 }
 
@@ -106,26 +111,27 @@ var _ ingest.SourceAdapter = (*adapterMaintenanceAdapter)(nil)
 var _ ingest.TranscriptMetadataExtractor = (*adapterMaintenanceAdapter)(nil)
 
 func TestPipelineRetainedAdapterMaintenance(t *testing.T) {
+	t.Parallel()
 	fixture := LoadAdapterMaintenanceFixtures(t)
 	for _, row := range fixture.Cases {
 		t.Run(row.Name, func(t *testing.T) {
 			root := t.TempDir()
 			output := filepath.Join(root, "managed")
-			native := filepath.Join(root, "native.jsonl")
-			filesystem := &adapterMaintenanceFS{OSFileSystem: &ingest.OSFileSystem{}, nativePath: native}
-			database, err := store.Open(filepath.Join(root, "peasant.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			database := storetest.OpenWith(t)
 			t.Cleanup(func() { _ = database.Close() })
 			var metadata ingest.UnifiedMetadata
 			if err := json.Unmarshal([]byte(fixture.Metadata), &metadata); err != nil {
 				t.Fatal(err)
 			}
+			native := filepath.Join(root, metadata.SessionID.String()+".jsonl")
+			filesystem := &adapterMaintenanceFS{OSFileSystem: &ingest.OSFileSystem{}, nativePath: native}
 			metadata.Source.FilePath = native
 			if row.UnknownClock {
 				unknown := int64(0)
 				metadata.Timestamp.Ingested = &unknown
+			}
+			if row.StoredAdapter != 0 {
+				metadata.AdapterVersion = &row.StoredAdapter
 			}
 			encoded, err := json.Marshal(&metadata)
 			if err != nil {
@@ -156,7 +162,13 @@ func TestPipelineRetainedAdapterMaintenance(t *testing.T) {
 				baselineConfig := makePipelineConfig(output)
 				baselineConfig.Reindex = true
 				baselineConfig.Sources = nil
-				baseline, err := ingest.NewPipeline(filesystem, testutil.DefaultGitResolver(), ingest.DefaultAdapterRegistry, baselineConfig, ingest.WithStore(database), ingest.WithMetricsStore(database), ingest.WithIndexers(ingest.NewIndexerRegistry(filesystem, ingest.IndexerRegistryOptions{})))
+				// Bootstrap only the index: omitted adapter provenance is the
+				// historical baseline 1 that this corpus subsequently refreshes.
+				baselineVersions := maps.Clone(ingest.HarvesterVersionRegistry)
+				baselineTarget := baselineVersions[metadata.ModelHarness]
+				baselineTarget.AdapterVersion = max(1, row.StoredAdapter)
+				baselineVersions[metadata.ModelHarness] = baselineTarget
+				baseline, err := newTestPipeline(filesystem, testutil.DefaultGitResolver(), ingest.DefaultAdapterRegistry, baselineConfig, ingest.WithHarvesterVersions(baselineVersions), ingest.WithStore(database), ingest.WithMetricsStore(database), ingest.WithIndexers(ingest.NewIndexerRegistry(filesystem, ingest.IndexerRegistryOptions{})))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -196,6 +208,17 @@ func TestPipelineRetainedAdapterMaintenance(t *testing.T) {
 				session.ModTime = changed
 				adapter.sessions = []ingest.DiscoveredSession{session}
 			}
+			if row.DiscoveredUnchanged {
+				if err := os.WriteFile(native, []byte(fixture.Transcript+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				settled := time.UnixMilli(*metadata.Timestamp.Ingested - 1000)
+				if err := os.Chtimes(native, settled, settled); err != nil {
+					t.Fatal(err)
+				}
+				session.ModTime = settled
+				adapter.sessions = []ingest.DiscoveredSession{session}
+			}
 			filesystem.failRead = row.FailRead
 			versions := maps.Clone(ingest.HarvesterVersionRegistry)
 			target := versions[ingest.HarnessClaudeCode]
@@ -210,7 +233,7 @@ func TestPipelineRetainedAdapterMaintenance(t *testing.T) {
 			adapters := map[ingest.Harness]ingest.AdapterFactory{ingest.HarnessClaudeCode: func(ingest.FileSystem, ingest.GitResolver, salt.Salt) ingest.SourceAdapter { return adapter }}
 			config := makePipelineConfig(output)
 			config.Reindex = row.Reindex
-			pipeline, err := ingest.NewPipeline(filesystem, testutil.DefaultGitResolver(), adapters, config, ingest.WithHarvesterVersions(versions), ingest.WithStore(database), ingest.WithMetricsStore(database), ingest.WithIndexers(ingest.NewIndexerRegistry(filesystem, ingest.IndexerRegistryOptions{})))
+			pipeline, err := newTestPipeline(filesystem, testutil.DefaultGitResolver(), adapters, config, ingest.WithHarvesterVersions(versions), ingest.WithStore(database), ingest.WithMetricsStore(database), ingest.WithIndexers(ingest.NewIndexerRegistry(filesystem, ingest.IndexerRegistryOptions{})))
 			if err != nil {
 				t.Fatal(err)
 			}

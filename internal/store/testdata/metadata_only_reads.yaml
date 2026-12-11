@@ -1,0 +1,174 @@
+required_names:
+  - header_outline_and_directory_open_zero_content_blobs
+  - codex_resumed_session_merges_migrated_prefix_with_resume_boundary
+  - opencode_fork_keeps_unresolved_prefix_in_history_partition
+  - paged_child_sessions_order_and_validation
+  - v1_legacy_session_zero_blob_cut_and_representation
+  - claude_folded_tool_wrappers_and_represented_text_match_fold_entries
+  - heavy_folding_outline_keyset_pagination_fills_limit
+  - harmonized_partition_entry_hydration_verifies_body_integrity
+  - header_relationship_navigation_fails_closed_on_unknown_target_state
+  - unknown_session_returns_err_session_not_found
+  - child_sessions_page_overflow_rejected
+  - display_numbers_match_shared_cook_rule_on_empty_and_duplicate_turns
+  - header_fails_closed_on_invalid_earlier_state
+  - child_sessions_equal_start_time_tie_break_by_id
+
+cases:
+  - name: header_outline_and_directory_open_zero_content_blobs
+    harness: claude-code
+    mode: v2
+    turn_count: 500
+    child_count: 50
+    diagnostics_partial: true
+    compaction_at: 3
+    subagent_at: 1
+    outline_limit: 20
+    want_blob_reads: 0
+    want_main_rows: 500
+    want_history_sections: 0
+
+  - name: codex_resumed_session_merges_migrated_prefix_with_resume_boundary
+    harness: codex
+    mode: v2
+    earlier_state: uncertain_migrated
+    earlier_turns: 4
+    turn_count: 6
+    outline_limit: 20
+    want_blob_reads: 0
+    want_main_rows: 10
+    want_history_sections: 0
+    want_resume_boundary_pos: 4
+
+  - name: opencode_fork_keeps_unresolved_prefix_in_history_partition
+    harness: opencode
+    mode: v2
+    earlier_state: uncertain_unresolved
+    earlier_turns: 5
+    turn_count: 7
+    outline_limit: 20
+    want_blob_reads: 0
+    want_main_rows: 7
+    want_history_sections: 1
+    want_history_rows: 5
+
+  - name: paged_child_sessions_order_and_validation
+    harness: claude-code
+    mode: v2
+    turn_count: 4
+    child_count: 60
+    outline_limit: 10
+    want_blob_reads: 0
+    want_main_rows: 4
+    want_history_sections: 0
+
+  - name: v1_legacy_session_zero_blob_cut_and_representation
+    harness: claude-code
+    mode: v1
+    turn_count: 12
+    outline_limit: 10
+    want_blob_reads: 0
+    want_main_rows: 12
+    want_history_sections: 0
+
+  - name: claude_folded_tool_wrappers_and_represented_text_match_fold_entries
+    harness: claude-code
+    mode: v2
+    turn_count: 3
+    outline_limit: 10
+    folded_tool_pattern: true
+    want_blob_reads: 0
+    want_main_rows: 3
+    want_history_sections: 0
+
+  - name: heavy_folding_outline_keyset_pagination_fills_limit
+    harness: claude-code
+    mode: v2
+    turn_count: 12
+    outline_limit: 8
+    heavy_folding_tools_per_reply: 8
+    want_blob_reads: 0
+    want_main_rows: 12
+    want_history_sections: 0
+
+  - name: harmonized_partition_entry_hydration_verifies_body_integrity
+    harness: claude-code
+    mode: v2
+    turn_count: 4
+    outline_limit: 10
+    verify_body_integrity: true
+    want_blob_reads: 0
+    want_main_rows: 4
+    want_history_sections: 0
+
+  - name: header_relationship_navigation_fails_closed_on_unknown_target_state
+    harness: claude-code
+    mode: v2
+    turn_count: 2
+    outline_limit: 10
+    verify_relationship_nav: true
+    want_blob_reads: 0
+    want_main_rows: 2
+    want_history_sections: 0
+
+  - name: unknown_session_returns_err_session_not_found
+    harness: claude-code
+    mode: v2
+    check_unknown_session: true
+
+  - name: child_sessions_page_overflow_rejected
+    harness: claude-code
+    mode: v2
+    turn_count: 2
+    child_count: 4
+    outline_limit: 10
+    check_page_overflow: true
+    want_blob_reads: 0
+    want_main_rows: 2
+    want_history_sections: 0
+
+  - name: display_numbers_match_shared_cook_rule_on_empty_and_duplicate_turns
+    harness: claude-code
+    mode: v2
+    turn_count: 8
+    outline_limit: 10
+    empty_and_duplicate_turns: true
+    want_blob_reads: 0
+    want_main_rows: 8
+    want_history_sections: 0
+
+  - name: header_fails_closed_on_invalid_earlier_state
+    harness: claude-code
+    mode: v2
+    earlier_state: corrupt_unknown_state
+    earlier_turns: 2
+    turn_count: 2
+    expect_header_error: true
+    want_header_error_contains: "corrupt_unknown_state"
+    want_blob_reads: 0
+
+  - name: child_sessions_equal_start_time_tie_break_by_id
+    harness: claude-code
+    mode: v2
+    turn_count: 2
+    outline_limit: 10
+    children:
+      - id: agent-c00003
+        start_ms: 1764000002000
+      - id: agent-a00001
+        start_ms: 1764000002000
+      - id: agent-000005
+        start_ms: 1764000003000
+      - id: agent-b00002
+        start_ms: 1764000002000
+      - id: agent-z00000
+        start_ms: 1764000001000
+    want_child_order:
+      - agent-z00000
+      - agent-a00001
+      - agent-b00002
+      - agent-c00003
+      - agent-000005
+    want_blob_reads: 0
+    want_main_rows: 2
+    want_history_sections: 0

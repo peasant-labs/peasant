@@ -1,23 +1,31 @@
 package main
 
 import (
+	"bytes"
+	"cmp"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/peasant-labs/peasant/internal/clicontract"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/export"
+	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
 	"github.com/spf13/cobra"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 // BuildExportCommand constructs the export command tree.
@@ -473,14 +481,44 @@ func exportSessionSummary(cmd *cobra.Command, rows []frictionExportRow, asJSON b
 			return fmt.Errorf("export friction summary: read metadata for %s: %w", sid, err)
 		}
 
-		// Get turn counts.
-		if err := sqlitex.ExecuteTransient(conn, `
+		// Get turn counts from the session's current representation: mapped
+		// body rows for harmonized sessions, the mirror otherwise (file-backed
+		// sessions still own their mirror).
+		countQuery := `
 			SELECT
 				COUNT(*) FILTER (WHERE role = 'user' AND depth = 0),
 				COUNT(*)
 			FROM session_entries WHERE session_id = ?
-		`, &sqlitex.ExecOptions{
+		`
+		countArgs := []any{sid}
+		var generationID any
+		if err := sqlitex.ExecuteTransient(conn, `SELECT s.active_generation_id FROM sessions s
+WHERE s.session_id = ?
+AND EXISTS (SELECT 1 FROM session_generations g WHERE g.session_id = s.session_id AND g.generation_id = s.active_generation_id)`, &sqlitex.ExecOptions{
 			Args: []any{sid},
+			ResultFunc: func(stmt *sqlite.Stmt) error {
+				if stmt.ColumnType(0) != sqlite.TypeNull {
+					generationID = stmt.ColumnText(0)
+				}
+				return nil
+			},
+		}); err != nil {
+			return fmt.Errorf("export friction summary: resolve representation for %s: %w", sid, err)
+		}
+		if generationID, ok := generationID.(string); ok {
+			countQuery = `
+				SELECT
+					COUNT(*) FILTER (WHERE b.role = 'user' AND b.depth = 0),
+					COUNT(*)
+				FROM session_generation_entries m
+				JOIN session_entry_bodies b
+				  ON b.session_id = m.session_id AND b.body_digest = m.body_digest
+				WHERE m.session_id = ? AND m.generation_id = ? AND m.partition_id = 0
+			`
+			countArgs = []any{sid, generationID}
+		}
+		if err := sqlitex.ExecuteTransient(conn, countQuery, &sqlitex.ExecOptions{
+			Args: countArgs,
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				s.UserMessages = stmt.ColumnInt(0)
 				s.TotalTurns = stmt.ColumnInt(1)
@@ -588,30 +626,69 @@ func printExportSummary(w io.Writer, result *export.ExportResult[export.EEEMetri
 // Exports session transcripts as JSON files with full turn content (not truncated).
 // Each session is written to <output-dir>/<session-id>.json.
 func buildExportSessionsCommand() *cobra.Command {
-	var outputDir string
+	var (
+		outputDir  string
+		lastGood   bool
+		jsonOutput bool
+		toStdout   bool
+	)
 
 	cmd := &cobra.Command{
 		Use:   "sessions",
 		Short: "Export session transcripts as JSON",
 		Long: `Export session transcripts as JSON files with full turn content.
 
-Each session uses a coherent snapshot of retained input and indexed coordinates,
+Each session uses a coherent snapshot of stored input and indexed coordinates,
 producing a JSON envelope with full content. Stale or unproven inputs are refused.
 
-Requires either --session for a single session or --session-from-file for a batch.`,
+A session that keeps a newer incomplete attempt beside its last-good generation
+is refused by default: the newer attempt is never exported as the session, and
+the last-good content is not leaked past the refusal. Pass --last-good to export
+the last-good full authority explicitly.
+
+Requires either --session for a single session or --sessions-from for a batch.
+--sessions-from reads a file, or standard input when the value is -, holding one
+id per line or the JSON array that 'peasant sessions list --json' prints.
+
+With --json, stdout holds one JSON document: the sessions exported, the refusal
+count by reason, and a warnings array naming every session that was refused. A
+refused session is also reported on stderr with the reason stored for it and the
+command that repairs it, and a run over more than one session ends with a
+one-line summary on stderr: exported, refused, and why.
+
+The command exits 1 when it refuses any session. The sessions it did export
+stay written.
+
+With --stdout and --session, the one session's transcript is written to stdout
+instead of a file: the same JSON document the file would hold, followed by a
+newline, and nothing else. No file or directory is created. The document is
+built and checked in full before the first byte is written, so a refused,
+stale, incomplete, or missing session writes nothing to stdout; its reason and
+repair go to stderr and the command exits 1. Only a failure to write stdout
+itself, such as a closed pipe, can leave a partial document, and it also exits
+1, so treat stdout as a transcript only when the command exits 0. --stdout
+cannot be combined with --sessions-from, --output-dir, or --json.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			sessionIDs, err := resolveSessionIDs(cmd)
+			if toStdout {
+				if err := validateExportStdout(cmd); err != nil {
+					return err
+				}
+			}
+			sessionList, err := resolveExportSessionIDs(cmd)
 			if err != nil {
 				return err
 			}
+			sessionIDs := sessionList.IDs
 
-			if err := ensureOutputDir(outputDir); err != nil {
-				return fmt.Errorf(
-					"export sessions: create output directory %q: %w\n"+
-						"What went wrong: could not create the output directory.\n"+
-						"Fix: check that the parent directory exists and is writable.",
-					outputDir, err,
-				)
+			if !toStdout {
+				if err := ensureOutputDir(outputDir); err != nil {
+					return fmt.Errorf(
+						"export sessions: create output directory %q: %w\n"+
+							"What went wrong: could not create the output directory.\n"+
+							"Fix: check that the parent directory exists and is writable.",
+						outputDir, err,
+					)
+				}
 			}
 
 			db, cleanup, err := openDB(cmd)
@@ -620,40 +697,119 @@ Requires either --session for a single session or --session-from-file for a batc
 			}
 			defer cleanup()
 
-			cfg, err := loadConfig(resolveConfigPath(cmd))
+			cfg, err := loadCommandConfig(cmd, resolveConfigPath(cmd))
 			if err != nil {
 				return err
 			}
 			ctx := cmd.Context()
 			fs := &ingest.OSFileSystem{}
 
-			var succeeded, failed int
+			warnings := clicontract.NewCollector(cmd.ErrOrStderr(), jsonOutput)
+			refusals := map[string]int{}
+			refuse := func(sid string, reason string, message string) {
+				refusals[reason]++
+				warnings.Warn(clicontract.Warning{Code: clicontract.WarningSessionRefused, SessionID: sid, Message: message})
+			}
+			for _, warning := range sessionList.Warnings() {
+				warnings.Warn(warning)
+			}
+			exportedSessions := []exportedSession{}
+			var succeeded, failed, repairable int
 			for _, sid := range sessionIDs {
-				exported, exportErr := export.ExportSession(ctx, db, fs, sid, cfg.Output.BasePath)
+				// The default seam stays on the authority read; only the explicit
+				// flag routes through the selected one. The last-good selection is
+				// resolved server-side: the selector carries only the intent, and
+				// the store picks the last-good authority itself. No session or
+				// generation identifier is accepted from the caller.
+				var exported *schema.SessionDetailPayload
+				var exportErr error
+				if lastGood {
+					exported, exportErr = exportSessionTranscriptSelected(ctx, db, fs, sid, ingest.SessionReadSelection{LastGood: true}, cfg.Output.BasePath)
+				} else {
+					exported, exportErr = exportSessionTranscript(ctx, db, fs, sid, cfg.Output.BasePath)
+				}
 				if exportErr != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: session %s: %v\n", sid, exportErr)
+					refuse(sid, exportRefusalReason(exportErr), exportErr.Error())
 					failed++
+					var refusal *store.ContentCaptureRefusal
+					if errors.As(exportErr, &refusal) && refusal.Repairable {
+						repairable++
+					}
+					continue
+				}
+
+				data, marshalErr := json.MarshalIndent(exported, "", "  ")
+				if marshalErr != nil {
+					refuse(sid, exportRefusalWrite, fmt.Sprintf("marshal JSON: %v", marshalErr))
+					failed++
+					continue
+				}
+
+				if toStdout {
+					if writeErr := writeExportStdout(cmd.OutOrStdout(), data); writeErr != nil {
+						refuse(sid, exportRefusalWrite, fmt.Sprintf("write stdout: %v", writeErr))
+						failed++
+						continue
+					}
+					succeeded++
 					continue
 				}
 
 				outPath := filepath.Join(outputDir, sid+".json")
-				data, marshalErr := json.MarshalIndent(exported, "", "  ")
-				if marshalErr != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: session %s: marshal JSON: %v\n", sid, marshalErr)
+
+				// Atomic-write boundary: a failed export leaves an existing
+				// target untouched. Marshal and redaction already validated
+				// before this point, so stdout stays silent until the rename
+				// commits the new bytes.
+				if writeErr := writeFileAtomic(outPath, data, 0644); writeErr != nil {
+					refuse(sid, exportRefusalWrite, fmt.Sprintf("write %s: %v", outPath, writeErr))
 					failed++
 					continue
 				}
 
-				if writeErr := os.WriteFile(outPath, data, 0644); writeErr != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: session %s: write %s: %v\n", sid, outPath, writeErr)
-					failed++
-					continue
+				// The count a reader is shown is the conversation turn count;
+				// a payload from a producer older than it reports its turnCount.
+				shownTurns := exported.TurnCount
+				if exported.ConversationTurnCount != nil {
+					shownTurns = int(*exported.ConversationTurnCount)
 				}
-
-				fmt.Fprintf(cmd.OutOrStdout(), "exported %s -> %s (%d turns)\n", sid, outPath, exported.TurnCount)
+				if !jsonOutput {
+					fmt.Fprintf(cmd.OutOrStdout(), "exported %s -> %s (%d turns)\n", sid, outPath, shownTurns)
+				}
+				exportedSessions = append(exportedSessions, exportedSession{SessionID: sid, Path: outPath, Turns: shownTurns})
 				succeeded++
 			}
 
+			// A bulk run ends with one summary line on stderr, so the refusals
+			// and their reasons are visible without reading every warning.
+			if len(sessionIDs) > 1 {
+				fmt.Fprintln(cmd.ErrOrStderr(), exportSummaryLine(succeeded, len(sessionIDs), failed, repairable, refusals))
+			}
+			if jsonOutput {
+				doc := exportSessionsDocument{
+					Exported:       succeeded,
+					Refused:        failed,
+					RefusalReasons: refusals,
+					Sessions:       exportedSessions,
+					Meta:           warnings.Meta("", ""),
+				}
+				if err := clicontract.WriteJSON(cmd.OutOrStdout(), doc); err != nil {
+					return err
+				}
+			}
+
+			if failed > 0 {
+				// The report above is complete, so the flag usage would only bury it.
+				cmd.SilenceUsage = true
+			}
+			if succeeded > 0 && failed > 0 {
+				return fmt.Errorf(
+					"export sessions: %d of %d session(s) refused\n"+
+						"What went wrong: the other sessions were exported, but these were not.\n"+
+						"Fix: check the warnings above for why each was refused and what repairs it.",
+					failed, len(sessionIDs),
+				)
+			}
 			if succeeded == 0 && failed > 0 {
 				return fmt.Errorf(
 					"export sessions: all %d session(s) failed to export\n"+
@@ -668,10 +824,130 @@ Requires either --session for a single session or --session-from-file for a batc
 	}
 
 	cmd.Flags().String("session", "", "Single session ID to export")
-	cmd.Flags().String("session-from-file", "", "Path to a newline-delimited file of session IDs to export")
+	clicontract.RegisterSessionsFrom(cmd)
+	// The earlier spelling keeps working, hidden, so existing scripts run.
+	clicontract.AliasSessionsFrom(cmd, "session-from-file")
 	cmd.Flags().StringVar(&outputDir, "output-dir", ".", "Directory to write exported session JSON files")
+	cmd.Flags().BoolVar(&jsonOutput, defaults.JSONFlagName, false, "Print one JSON document of the exported sessions and warnings on stdout")
+	cmd.Flags().BoolVar(&toStdout, "stdout", false, "Write the one --session transcript JSON document to stdout instead of a file; nothing else is written to stdout")
+	cmd.Flags().BoolVar(&lastGood, "last-good", false, "Export the last-good full transcript when a newer incomplete attempt is kept beside it. Without it such a session is refused rather than exporting the incomplete attempt; the store resolves the last-good authority server-side, so no session or generation identifier is accepted")
 
 	return cmd
+}
+
+// validateExportStdout refuses --stdout unless it names exactly one session
+// through --session and asks for no file or summary document.
+func validateExportStdout(cmd *cobra.Command) error {
+	for _, conflict := range []string{clicontract.SessionsFromFlag, "output-dir", defaults.JSONFlagName} {
+		if cmd.Flags().Changed(conflict) {
+			return clicontract.NewUsageError(fmt.Sprintf(
+				"%s: conflicting flags --stdout and --%s\n"+
+					"What went wrong: both --stdout and --%s were provided.\n"+
+					"Why: --stdout writes one transcript document as the whole of stdout, so it takes no file, no list, and no summary document.\n"+
+					"Fix: drop --%s, or drop --stdout to export files.",
+				cmd.CommandPath(), conflict, conflict, conflict))
+		}
+	}
+	if !cmd.Flags().Changed("session") {
+		return clicontract.NewUsageError(fmt.Sprintf(
+			"%s: --stdout needs --session\n"+
+				"What went wrong: --stdout was provided without --session.\n"+
+				"Why: stdout holds exactly one transcript document, so it exports exactly one session.\n"+
+				"Fix: provide --session <session-id>.",
+			cmd.CommandPath()))
+	}
+	return nil
+}
+
+// writeExportStdout writes one marshaled transcript and its newline in a
+// single write, so stdout is never begun before the document is complete.
+func writeExportStdout(w io.Writer, data []byte) error {
+	_, err := w.Write(append(data, '\n'))
+	return err
+}
+
+// exportedSession is one session in the export sessions --json document.
+type exportedSession struct {
+	SessionID string `json:"session_id"`
+	Path      string `json:"path"`
+	Turns     int    `json:"turns"`
+}
+
+// exportSessionsDocument is the export sessions --json document.
+type exportSessionsDocument struct {
+	Exported int `json:"exported"`
+	Refused  int `json:"refused"`
+	// RefusalReasons counts the refused sessions by reason; it is {} when none was.
+	RefusalReasons map[string]int    `json:"refusal_reasons"`
+	Sessions       []exportedSession `json:"sessions"`
+	clicontract.Meta
+}
+
+// Refusal reasons a store capture refusal does not supply itself.
+const (
+	exportRefusalInconsistent  = "capture_inconsistent"
+	exportRefusalLatestAttempt = "latest_attempt_incomplete"
+	exportRefusalNotFound      = "session_not_found"
+	exportRefusalWrite         = "write_failed"
+	exportRefusalOther         = "export_failed"
+)
+
+// exportRefusalReason names why one session was refused, for the run's counts.
+func exportRefusalReason(err error) string {
+	var refusal *store.ContentCaptureRefusal
+	switch {
+	case errors.As(err, &refusal):
+		return refusal.Reason
+	case errors.Is(err, store.ErrContentIntegrity):
+		return exportRefusalInconsistent
+	case errors.Is(err, indexformat.ErrLatestAttemptIncomplete):
+		return exportRefusalLatestAttempt
+	case errors.Is(err, export.ErrSessionNotFound):
+		return exportRefusalNotFound
+	}
+	return exportRefusalOther
+}
+
+// exportSummaryLine is the one line that ends a bulk export. Reasons print
+// largest first, then by name, so the same run prints the same line.
+func exportSummaryLine(exported, total, refused, repairable int, reasons map[string]int) string {
+	line := fmt.Sprintf("%d of %d sessions exported, %d refused", exported, total, refused)
+	if refused == 0 {
+		return line
+	}
+	names := slices.Sorted(maps.Keys(reasons))
+	slices.SortStableFunc(names, func(a, b string) int { return cmp.Compare(reasons[b], reasons[a]) })
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		parts = append(parts, fmt.Sprintf("%d %s", reasons[name], name))
+	}
+	line += ": " + strings.Join(parts, ", ")
+	if repairable > 0 {
+		line += fmt.Sprintf("; peasant harvest index re-indexes %d of them", repairable)
+	}
+	return line
+}
+
+// resolveExportSessionIDs reads the session ids export sessions acts on:
+// --session for one, or --sessions-from for a list. Exactly one is required.
+func resolveExportSessionIDs(cmd *cobra.Command) (clicontract.SessionList, error) {
+	list, set, err := clicontract.ResolveSessionsFrom(cmd)
+	if err != nil || set {
+		return list, err
+	}
+	if !cmd.Flags().Changed("session") {
+		return clicontract.SessionList{}, clicontract.NewUsageError(fmt.Sprintf(
+			"%s: missing required flag\n"+
+				"What went wrong: neither --session nor --%s was provided.\n"+
+				"Why: a session id source is required to identify what to export.\n"+
+				"Fix: provide --session <session-id> for a single session, or --%s <file|-> for a list of session ids.",
+			cmd.CommandPath(), clicontract.SessionsFromFlag, clicontract.SessionsFromFlag))
+	}
+	session, err := cmd.Flags().GetString("session")
+	if err != nil {
+		return clicontract.SessionList{}, err
+	}
+	return clicontract.SessionList{IDs: []string{session}}, nil
 }
 
 // buildExportAnnotationsCommand constructs the `peasant export annotations` subcommand.
@@ -739,25 +1015,51 @@ func buildExportAnnotationsCommand() *cobra.Command {
 	return cmd
 }
 
-// writeJSONL writes a slice of values as newline-delimited JSON to the given path.
-// Each value is marshalled as a single JSON line. An empty slice produces an empty file.
-func writeJSONL[T any](path string, records []T) (err error) {
-	f, err := os.Create(path)
+// writeFileAtomic writes data to path atomically: bytes go to a temp file in
+// the same directory, fsynced, then renamed over the target. A failed export
+// leaves an existing target untouched; stdout stays silent until the rename.
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".export-*.tmp")
 	if err != nil {
 		return err
 	}
+	tmpName := tmp.Name()
 	defer func() {
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
+		_ = os.Remove(tmpName)
 	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpName, perm); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
+}
 
-	enc := json.NewEncoder(f)
+// writeJSONL writes a slice of values as newline-delimited JSON to the given path.
+// Each value is marshalled as a single JSON line. An empty slice produces an empty file.
+//
+// The write goes through the same atomic boundary as session exports: lines
+// are encoded to a buffer first and committed with writeFileAtomic, so a
+// failed annotations export leaves an existing target untouched instead of a
+// truncated prefix.
+func writeJSONL[T any](path string, records []T) (err error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	for _, rec := range records {
 		if err := enc.Encode(rec); err != nil {
 			return err
 		}
 	}
-	return nil
+	return writeFileAtomic(path, buf.Bytes(), 0644)
 }

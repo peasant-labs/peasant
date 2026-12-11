@@ -306,3 +306,38 @@ func TestServer_MockConfig_NotConfigured(t *testing.T) {
 		t.Errorf("shutdown: %v", err)
 	}
 }
+
+func TestServer_ShutdownRoute_CompletesResponseBeforeServeReturns(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	srv := api.NewServer(api.ServerConfig{Port: 0})
+	if err := srv.Listen(ctx); err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+
+	baseURL := "http://" + srv.Addr().String()
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.Serve(ctx) }()
+
+	resp, err := http.Post(baseURL+defaults.RouteShutdown.String(), defaults.ContentJSON.String(), nil)
+	if err != nil {
+		t.Fatalf("POST %s: %v", defaults.RouteShutdown.String(), err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("status = %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read shutdown body: %v", err)
+	}
+	if !strings.Contains(string(body), "shutting_down") {
+		t.Errorf("body = %q, want shutting_down", string(body))
+	}
+
+	if err := <-errCh; err != nil {
+		t.Errorf("Serve returned error: %v", err)
+	}
+}

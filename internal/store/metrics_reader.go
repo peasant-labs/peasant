@@ -6,12 +6,13 @@ import (
 	"fmt"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 // SQL constants for the metrics read path.
+// Duration divisions below mirror ingest.DurationMsToMinutes.
 const (
 	// V23+: host_slug is no longer a column on sessions; must JOIN host_slugs.
 	sqlLookupSessionLocation = `SELECT h.host_slug, s.parent_id
@@ -20,11 +21,15 @@ JOIN host_slugs h ON s.opaque_host_id = h.opaque_id
 WHERE s.session_id = ? LIMIT 1`
 
 	sqlGetMetrics = `SELECT
-    session_id, turn_count, subagent_count,
+    m.session_id,
+    ` + sqlSessionTurnCount + `,
+    CASE WHEN s.active_generation_id IS NOT NULL THEN c.subagent_count ELSE m.subagent_count END,
     title, outcome,
-    total_tokens, input_tokens, output_tokens,
-    tool_calls, files_touched, lines_changed,
-    duration_minutes,
+    total_tokens, input_tokens,
+    CASE WHEN s.active_generation_id IS NOT NULL THEN c.tokens_out ELSE m.output_tokens END,
+    CASE WHEN s.active_generation_id IS NOT NULL THEN c.tool_call_count ELSE m.tool_calls END,
+    files_touched, lines_changed,
+    CASE WHEN s.active_generation_id IS NOT NULL THEN CAST(c.duration_ms AS REAL) / 60000.0 ELSE m.duration_minutes END,
     retry_loops, retry_tokens_wasted, within_session_reverts,
     signal_density, spec_quality_score, exploration_ratio,
     scope_breadth, discovery_turns,
@@ -38,7 +43,10 @@ WHERE s.session_id = ? LIMIT 1`
     cost_input_usd, cost_output_usd, cost_reasoning_usd,
     cost_cache_read_usd, cost_cache_write_usd, cost_total_usd, cost_model_id,
     scope, input_hash, output_hash
-FROM session_metrics WHERE session_id = ?`
+FROM session_metrics m
+JOIN sessions s ON s.session_id = m.session_id
+LEFT JOIN session_captured_stats c ON c.session_id = m.session_id
+WHERE m.session_id = ?`
 
 	sqlMetricsExist = `SELECT compute_version FROM session_metrics WHERE session_id = ?`
 
@@ -75,11 +83,20 @@ WHERE session_id = ? AND entry_index BETWEEN ? AND ?
 ORDER BY entry_index, key`
 
 	sqlMaxEntryIndex = `SELECT COALESCE(MAX(entry_index), -1) FROM session_entries WHERE session_id = ?`
+
+	// sqlFirstEntry reads only the opening turn of a session's entry stream:
+	// the lowest entry_index with its role, in one row.
+	sqlFirstEntry = `SELECT entry_index, role FROM session_entries WHERE session_id = ? ORDER BY entry_index LIMIT 1`
 )
 
 // LookupSessionLocation returns the host_slug and parent_id for a session.
 // Returns ("", "", nil) if the session is not found in the DB.
 // Used by reconstructFromMetadata to avoid scanning all host directories.
+//
+// The parent_id here is the availability cache, not the parent answer: it says
+// which stored row exists so the caller can locate an on-disk directory. A
+// consumer that answers a parent question must read the parent rule instead
+// (the store's logical-parent reader), never this value.
 func (s *Store) LookupSessionLocation(ctx context.Context, sessionID ingest.SessionID) (hostSlug string, parentID string, err error) {
 	conn, connErr := s.pool.Take(ctx)
 	if connErr != nil {
@@ -188,8 +205,27 @@ func (s *Store) listEntriesOnConn(conn *sqlite.Conn, sessionID ingest.SessionID)
 }
 
 func listEntriesOnConn(conn *sqlite.Conn, sessionID ingest.SessionID) ([]schema.SessionEntry, error) {
+	shimmed, err := shimmedOnConn(conn, string(sessionID))
+	if err != nil {
+		return nil, err
+	}
+	if shimmed {
+		records, err := shimBodyRecordsOnConn(conn, string(sessionID), nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		bounded, err := shimBoundedOnConn(conn, string(sessionID))
+		if err != nil {
+			return nil, err
+		}
+		entries, err := shimListEntries(records, bounded)
+		if err != nil {
+			return nil, fmt.Errorf("store: list shim entries for %s: %w", sessionID, err)
+		}
+		return entries, nil
+	}
 	var entries []schema.SessionEntry
-	err := sqlitex.ExecuteTransient(conn, sqlListEntries, &sqlitex.ExecOptions{
+	err = sqlitex.ExecuteTransient(conn, sqlListEntries, &sqlitex.ExecOptions{
 		Args: []any{string(sessionID)},
 		ResultFunc: func(stmt *sqlite.Stmt) error {
 			entry := scanSessionEntry(stmt)
@@ -259,6 +295,26 @@ func (s *Store) ListEntriesRange(ctx context.Context, sessionID schema.SessionID
 		return nil, err
 	}
 
+	shimmed, err := shimmedOnConn(conn, string(sessionID))
+	if err != nil {
+		return nil, err
+	}
+	if shimmed {
+		records, err := shimBodyRecordsOnConn(conn, string(sessionID), &fromIndex, &toIndex)
+		if err != nil {
+			return nil, err
+		}
+		bounded, err := shimBoundedOnConn(conn, string(sessionID))
+		if err != nil {
+			return nil, err
+		}
+		entries, err := shimListEntries(records, bounded)
+		if err != nil {
+			return nil, fmt.Errorf("store: list shim entries range [%d,%d] for %s: %w", fromIndex, toIndex, sessionID, err)
+		}
+		return entries, nil
+	}
+
 	var entries []schema.SessionEntry
 	err = sqlitex.ExecuteTransient(conn, sqlListEntriesRange, &sqlitex.ExecOptions{
 		Args: []any{string(sessionID), fromIndex, toIndex},
@@ -326,6 +382,14 @@ func (s *Store) MaxEntryIndex(ctx context.Context, sessionID schema.SessionID) (
 		return -1, err
 	}
 
+	shimmed, err := shimmedOnConn(conn, string(sessionID))
+	if err != nil {
+		return -1, err
+	}
+	if shimmed {
+		return shimMaxEntryIndex(conn, string(sessionID))
+	}
+
 	maxIdx := -1
 	err = sqlitex.ExecuteTransient(conn, sqlMaxEntryIndex, &sqlitex.ExecOptions{
 		Args: []any{string(sessionID)},
@@ -338,6 +402,56 @@ func (s *Store) MaxEntryIndex(ctx context.Context, sessionID schema.SessionID) (
 		return -1, fmt.Errorf("store: max entry index for %s: %w", sessionID, err)
 	}
 	return maxIdx, nil
+}
+
+// EntryHead is the minimal metadata of a session's first indexed entry: the
+// deep-link coordinate and display facet a single-result read needs, without
+// the rest of the transcript.
+type EntryHead struct {
+	EntryIndex int
+	Role       schema.Role
+}
+
+// FirstEntry returns the session's first indexed entry (lowest entry_index),
+// read with a bounded one-row query; nil when the session has no indexed
+// entries (empty session or session not found in DB). Single-result readers
+// that only need the opening turn's coordinates use this instead of
+// ListEntries to avoid materializing the whole transcript.
+func (s *Store) FirstEntry(ctx context.Context, sessionID schema.SessionID) (_ *EntryHead, retErr error) {
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store: take connection: %w", err)
+	}
+	defer s.pool.Put(conn)
+	endSnapshot := sqlitex.Save(conn)
+	defer endSnapshot(&retErr)
+	if err := s.ValidateIndexFormatsOnConn(conn, []schema.SessionID{sessionID}); err != nil {
+		return nil, err
+	}
+
+	shimmed, err := shimmedOnConn(conn, string(sessionID))
+	if err != nil {
+		return nil, err
+	}
+	if shimmed {
+		return shimFirstEntry(conn, string(sessionID))
+	}
+
+	var head *EntryHead
+	err = sqlitex.ExecuteTransient(conn, sqlFirstEntry, &sqlitex.ExecOptions{
+		Args: []any{string(sessionID)},
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			head = &EntryHead{
+				EntryIndex: stmt.ColumnInt(0),
+				Role:       schema.Role(stmt.ColumnText(1)),
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store: first entry for %s: %w", sessionID, err)
+	}
+	return head, nil
 }
 
 // mergeExtIntoExtra merges ext key-value pairs into the entry's Extra JSON string.
@@ -354,15 +468,24 @@ func mergeExtIntoExtra(e *schema.SessionEntry, extKVs map[string]any) error {
 		}
 		return nil
 	}
-	var existing map[string]any
+	// Keep untouched fields as raw JSON. Decoding through interface{} would
+	// round large native integers and normalize number spellings in retained
+	// evidence when an unrelated extension (such as model_id) is restored.
+	var existing map[string]json.RawMessage
 	if e.Extra != nil {
-		_ = json.Unmarshal([]byte(*e.Extra), &existing)
+		if err := json.Unmarshal([]byte(*e.Extra), &existing); err != nil {
+			return fmt.Errorf("store: cannot merge entry extensions into invalid extra JSON; no entry was emitted; re-index the source to restore its evidence")
+		}
 	}
 	if existing == nil {
-		existing = make(map[string]any)
+		existing = make(map[string]json.RawMessage)
 	}
 	for k, v := range extKVs {
-		existing[k] = v
+		encoded, err := json.Marshal(v)
+		if err != nil {
+			return fmt.Errorf("store: cannot encode an entry extension; no entry was emitted; repair the extension producer")
+		}
+		existing[k] = encoded
 	}
 	b, err := json.Marshal(existing)
 	if err != nil {

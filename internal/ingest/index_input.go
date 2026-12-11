@@ -19,6 +19,12 @@ func indexInputDigest(session DiscoveredSession, transcript []byte, tree *openCo
 	if session.Harness == HarnessOpenCode {
 		writeIndexInputField(digest, []byte(strconv.Itoa(int(session.TranscriptOrigin))))
 	}
+	if session.Harness == HarnessAntigravityCLI && session.antigravitySubagentRole != nil {
+		if *session.antigravitySubagentRole != "" {
+			writeIndexInputField(digest, []byte("antigravity-cli-subagent-role"))
+			writeIndexInputField(digest, []byte(*session.antigravitySubagentRole))
+		}
+	}
 	if tree == nil {
 		writeIndexInputField(digest, []byte("file"))
 		writeIndexInputField(digest, transcript)

@@ -27,7 +27,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/peasant/internal/village"
 	"github.com/peasant-labs/schema"
-	"gopkg.in/yaml.v3"
 )
 
 //go:embed testdata/profile_push/cases.yaml
@@ -65,6 +64,7 @@ type pushProfileCase struct {
 	ExpectedHighWater          int64             `yaml:"expectedHighWater"`
 	ExpectedPatches            int64             `yaml:"expectedPatches"`
 	ExpectedAnnotationRequests int64             `yaml:"expectedAnnotationRequests"`
+	ExpectedRetries            int64             `yaml:"expectedRetries"`
 	Retryable                  bool              `yaml:"retryable"`
 	FailedStage                perf.StageID      `yaml:"failedStage"`
 	SkippedStage               perf.StageID      `yaml:"skippedStage"`
@@ -84,14 +84,8 @@ func loadPushProfileFixtures(t *testing.T) []pushProfileCase {
 	var doc struct {
 		Cases []pushProfileCase `yaml:"cases"`
 	}
-	decoder := yaml.NewDecoder(bytes.NewReader(pushProfileCases))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&doc); err != nil {
+	if err := testutil.DecodeFixtureYAML(pushProfileCases, &doc); err != nil {
 		t.Fatal(err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		t.Fatalf("fixture must contain exactly one document: %v", err)
 	}
 	manifest, err := testutil.DecodeRequiredNamesManifest(pushProfileManifest, "push profiles")
 	if err != nil {
@@ -121,6 +115,7 @@ func loadPushProfileFixtures(t *testing.T) []pushProfileCase {
 }
 
 func TestPipelineProfileFixtures(t *testing.T) {
+	t.Parallel()
 	for _, tc := range loadPushProfileFixtures(t) {
 		t.Run(tc.Name, func(t *testing.T) {
 			first := runPushProfileFixture(t, tc)
@@ -314,6 +309,9 @@ func runPushProfileFixture(t *testing.T, tc pushProfileCase) pushProfileEvidence
 	creds := baseCreds()
 	creds.VillageURL = server.URL
 	client := village.NewVillageClient(server.URL, testAPIKey, server.Client())
+	retryPolicy := village.DefaultRetryPolicy()
+	retryPolicy.Sleep = func(context.Context, time.Duration) error { return nil }
+	client.SetRetryPolicy(retryPolicy)
 	var output, trace bytes.Buffer
 	collector := perf.NewCollectorWithOptions(profileClock{}, perf.NewJSONLTraceSink(&trace), perf.Options{Enabled: true})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -385,7 +383,7 @@ func runPushProfileFixture(t *testing.T, tc pushProfileCase) pushProfileEvidence
 	assertCount(perf.CounterPushSessionsPublished, int64(tc.ExpectedPublished))
 	assertCount(perf.CounterPushSessionsFailed, int64(tc.ExpectedFailed))
 	assertCount(perf.CounterPushSessionsSkipped, int64(tc.ExpectedSkipped))
-	assertCount(perf.CounterPushHTTPRetries, 0)
+	assertCount(perf.CounterPushHTTPRetries, tc.ExpectedRetries)
 	assertCount(perf.CounterPushPayloadBytes, requestBytes.Load())
 	assertCount(perf.CounterPushResponseBytes, responseBytes.Load())
 	assertCount(perf.CounterPushConcurrencyHighWater, tc.ExpectedHighWater)
@@ -411,7 +409,7 @@ func runPushProfileFixture(t *testing.T, tc pushProfileCase) pushProfileEvidence
 			evidence.subjects = append(evidence.subjects, span.SafeSubjectID)
 		}
 		if span.Stage == perf.StagePushRetry && span.Outcome != perf.OutcomeSkipped {
-			t.Error("no retry loop exists: retry must be skipped")
+			t.Error("a failed attempt records its own no-retry decision as skipped")
 		}
 	}
 	if stages[perf.StagePushRun] {
@@ -564,8 +562,8 @@ func assertPushProfileRelationships(t *testing.T, tc pushProfileCase, doc perf.P
 	if tc.DryRun {
 		wantUploads = 0
 	}
-	if publishes != wantUploads {
-		t.Errorf("uploads = %d for %d valid sessions", publishes, wantUploads)
+	if publishes != wantUploads+tc.ExpectedRetries {
+		t.Errorf("uploads = %d for %d valid sessions and %d retries", publishes, wantUploads, tc.ExpectedRetries)
 	}
 	if valid > candidates {
 		t.Errorf("%d sessions were prepared for upload from %d candidates", valid, candidates)

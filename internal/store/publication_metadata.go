@@ -4,22 +4,47 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/sessionorigin"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 var _ ingest.PublicationInputReader = (*Store)(nil)
 var _ ingest.PublicationCaptureStore = (*Store)(nil)
 
-func publicationRepairError(reason string) error {
-	return fmt.Errorf("store: %s during publication metadata capture/read; publication is held to avoid mixing source evidence; run peasant ingest with retained sources and retry", reason)
+// stampMetadataConversationTurnCount replaces the served metadata's turn
+// counts with the store's two stored counts and re-signs the document, so an
+// envelope that carries the repaired counts still validates against its own
+// integrity digest. Both are stamped unconditionally from the stored row. The
+// stored capture document keeps the adapter's raw count.
+func stampMetadataConversationTurnCount(metadata *schema.UnifiedMetadata, stats CapturedStats) {
+	wire := capturedStatsToWire(stats)
+	metadata.Stats.TurnCount = wire.TurnCount
+	metadata.Stats.ConversationTurnCount = wire.ConversationTurnCount
+	metadata.MetadataHash = schema.ComputeMetadataHash(metadata)
 }
+
+func publicationRepairError(reason string) error {
+	return fmt.Errorf("store: %s during publication metadata capture/read; publication is held to avoid mixing source evidence; run peasant ingest with stored sources and retry", reason)
+}
+
+// publicationSessionMissingError is the publication read's refusal of a
+// session the store does not hold. It keeps the repair message, and it is
+// ErrSessionNotFound, so a caller tells a missing session from a damaged
+// capture without reading the message.
+type publicationSessionMissingError struct{}
+
+func (publicationSessionMissingError) Error() string {
+	return publicationRepairError("session is missing from database").Error()
+}
+
+func (publicationSessionMissingError) Is(target error) bool { return target == ErrSessionNotFound }
 
 // Bulk discovery uses the same integrity rules without acquiring a connection
 // per session. A damaged capture is selected for normal-ingest repair.
@@ -43,26 +68,12 @@ func validateCaptureMetadata(m *schema.UnifiedMetadata, kind ingest.CWDProvenanc
 	if _, err := ingest.NewCWDProvenanceKind(string(kind)); err != nil {
 		return err
 	}
-	if kind == ingest.CWDNotRecovered {
-		return publicationRepairError("source has not been inspected")
-	}
-	if (kind == ingest.CWDSourceExact) != (m.CWD != "") {
-		return publicationRepairError("CWD and its source provenance disagree")
-	}
-	if m.SchemaVersion != ingest.CurrentSchemaVersion {
-		return publicationRepairError("unsupported metadata schema")
-	}
-	if _, err := schema.NewSessionID(string(m.SessionID)); err != nil {
-		return publicationRepairError("invalid metadata session identity")
-	}
-	if _, err := schema.NewProjectHash(string(m.Project.Hash)); err != nil {
-		return publicationRepairError("invalid metadata project identity")
-	}
-	if _, err := schema.NewTranscriptContentHash(m.ContentHash); err != nil {
-		return publicationRepairError("invalid captured content digest")
-	}
-	if m.MetadataHash != schema.ComputeMetadataHash(m) {
-		return publicationRepairError("metadata integrity digest does not match snapshot")
+	// The capture rule is defined once, in the ingest pipeline, and enforced on
+	// this side by the same function: the pipeline only ever offers a snapshot
+	// the rule accepts, so a refusal here is a genuine disagreement rather than
+	// a snapshot the caller could not certify.
+	if err := ingest.ValidatePublicationCaptureSnapshot(m, kind); err != nil {
+		return publicationRepairError(err.Error())
 	}
 	return nil
 }
@@ -84,24 +95,48 @@ func validatePublicationCapture(entry ingest.StoreEntry) error {
 // before publishing its capture revision. Receipts are not changed by ingest.
 // The shared host dimension retains its first remote spelling; compare remote
 // identity like ingest does, without discarding the capture's source spelling.
+//
+// Independently admitted Codex/OpenCode orphans store a nil FK cache while
+// their managed metadata keeps the logical ParentUUID. A stored empty parent
+// with a logical parent that names no stored session is the valid orphan
+// state, not a mismatch; the old read origin and relationships remain
+// canonical and are never inferred from the nil.
 func validateStoredPublicationCapture(conn *sqlite.Conn, entry ingest.StoreEntry) error {
 	m := entry.Metadata
-	return sqlitex.ExecuteTransient(conn, `SELECT s.project_hash, COALESCE(s.parent_id,''), h.host_slug, COALESCE(h.git_remote,'')
+	var storedParent, storedProject, storedSlug, storedRemote string
+	if err := sqlitex.ExecuteTransient(conn, `SELECT s.project_hash, COALESCE(s.parent_id,''), h.host_slug, COALESCE(h.git_remote,'')
 FROM sessions s JOIN host_slugs h ON h.opaque_id=s.opaque_host_id WHERE s.session_id=?`, &sqlitex.ExecOptions{
 		Args: []any{string(m.SessionID)}, ResultFunc: func(stmt *sqlite.Stmt) error {
-			parent, remote := "", ""
-			if m.ParentUUID != nil {
-				parent = string(*m.ParentUUID)
-			}
-			if m.Git.Remote != nil {
-				remote = *m.Git.Remote
-			}
-			if stmt.ColumnText(0) != string(m.Project.Hash) || stmt.ColumnText(1) != parent || stmt.ColumnText(2) != string(m.HostSlug) || ingest.NormalizeRemoteForMatch(stmt.ColumnText(3)) != ingest.NormalizeRemoteForMatch(remote) {
-				return publicationRepairError("captured metadata disagrees with stored attribution")
-			}
+			storedProject, storedParent, storedSlug, storedRemote = stmt.ColumnText(0), stmt.ColumnText(1), stmt.ColumnText(2), stmt.ColumnText(3)
 			return nil
 		},
-	})
+	}); err != nil {
+		return err
+	}
+	parent, remote := "", ""
+	if m.ParentUUID != nil {
+		parent = string(*m.ParentUUID)
+	}
+	if m.Git.Remote != nil {
+		remote = *m.Git.Remote
+	}
+	if storedProject == string(m.Project.Hash) && storedSlug == string(m.HostSlug) && ingest.NormalizeRemoteForMatch(storedRemote) == ingest.NormalizeRemoteForMatch(remote) {
+		if storedParent == parent {
+			return nil
+		}
+		// For an independently admitted child the FK cache is nullable
+		// availability, not the durable relation. Missing, unselected,
+		// unavailable, self-parent, cyclic and failed targets all resolve to a
+		// nil cache while the managed metadata keeps the logical ParentUUID, so
+		// an empty stored cache with a named logical parent is the valid
+		// orphan state. A populated cache that disagrees is still a mismatch
+		// that holds publication, and the old read origin and relationships
+		// remain canonical rather than being inferred from the nil.
+		if storedParent == "" && parent != "" && ingest.IndependentAdmissionHarness(m.ModelHarness) {
+			return nil
+		}
+	}
+	return publicationRepairError("captured metadata disagrees with stored attribution")
 }
 
 // publicationCaptureSnapshot is the capture state as it stood BEFORE a session
@@ -163,6 +198,39 @@ func (snapshot publicationCaptureSnapshot) unchangedCapture(entry ingest.StoreEn
 		snapshot.MetadataHash == m.MetadataHash && snapshot.ContentHash == m.ContentHash &&
 		snapshot.SchemaVersion == m.SchemaVersion && snapshot.CWD == m.CWD &&
 		snapshot.CWDProvenance == string(entry.CWDProvenance)
+}
+
+// persistActivationPublicationCapture records the certified publication-capture
+// agreement for one index write in the caller's transaction and reports whether
+// a capture was recorded. A kind the caller could not certify is not a capture:
+// it records nothing, so the ingest proceeds and the stored provenance is left
+// exactly as it was. Any other disagreement refuses the whole write, so a
+// half-bound state is never committed.
+func persistActivationPublicationCapture(conn *sqlite.Conn, sessionID ingest.SessionID, capture *ingest.PublicationCaptureWrite) (int64, bool, error) {
+	kind := capture.CWDProvenance
+	if kind == "" || kind == ingest.CWDNotRecovered {
+		return 0, false, nil
+	}
+	entry := ingest.StoreEntry{
+		Metadata:      &capture.Metadata,
+		CWDProvenance: kind,
+		Session:       ingest.DiscoveredSession{SessionID: sessionID},
+	}
+	if err := validatePublicationCapture(entry); err != nil {
+		return 0, false, err
+	}
+	if err := validateStoredPublicationCapture(conn, entry); err != nil {
+		return 0, false, err
+	}
+	prior, err := readPublicationCaptureSnapshot(conn, sessionID)
+	if err != nil {
+		return 0, false, err
+	}
+	revision, err := persistPublicationCapture(conn, entry, prior)
+	if err != nil {
+		return 0, false, err
+	}
+	return revision, true, nil
 }
 
 func persistPublicationCapture(conn *sqlite.Conn, entry ingest.StoreEntry, prior publicationCaptureSnapshot) (int64, error) {
@@ -251,7 +319,10 @@ func stampPublicationIndex(conn *sqlite.Conn, id ingest.SessionID, revision int6
 	return sqlitex.ExecuteTransient(conn, `UPDATE sessions SET indexed_publication_capture_revision=? WHERE session_id=?`, &sqlitex.ExecOptions{Args: []any{revision, string(id)}})
 }
 
-// LoadPublicationInput takes one deferred read transaction. Every constituent
+// LoadPublicationInput reads recorded capture evidence for ingest/repair and
+// diagnostics. Publication consumers use WithCommittedPublicationInput instead,
+// which includes the current generation's derived facts. This capture-only read
+// takes one deferred read transaction. Every constituent
 // reader uses this same connection, including extension rows and current metrics.
 // Missing/unsupported captures return needs_ingest. Corrupt or conflicting
 // evidence returns an error, never an approximation or a filesystem fallback.
@@ -262,20 +333,27 @@ func (s *Store) LoadPublicationInput(ctx context.Context, id ingest.SessionID) (
 		return bundle, err
 	}
 	defer s.pool.Put(conn)
+	end := sqlitex.Transaction(conn)
+	defer end(&err)
+	return s.loadPublicationInputOnConn(ctx, conn, id, ingest.SessionReadSelection{})
+}
+
+// loadPublicationInputOnConn reads capture evidence and content on the caller's
+// transaction, so the committed-generation reader can include them in its read.
+func (s *Store) loadPublicationInputOnConn(ctx context.Context, conn *sqlite.Conn, id ingest.SessionID, selection ingest.SessionReadSelection) (bundle ingest.PublicationInputBundle, err error) {
+	bundle.Readiness = ingest.PublicationNeedsIngest
 	defer func() {
 		if err != nil {
 			bundle.Readiness = ingest.PublicationNeedsIngest
 			bundle.Entries = nil
 		}
 	}()
-	end := sqlitex.Transaction(conn)
-	defer end(&err)
 	found := false
 	err = sqlitex.ExecuteTransient(conn, publicationMetadataSelect+` WHERE s.session_id=?`, &sqlitex.ExecOptions{
 		Args: []any{string(id)}, ResultFunc: func(stmt *sqlite.Stmt) error {
 			found = true
 			var scanErr error
-			bundle, scanErr = scanPublicationMetadata(stmt, id)
+			bundle, scanErr = scanPublicationMetadata(stmt, id, selection.LastGood)
 			return scanErr
 		},
 	})
@@ -283,7 +361,7 @@ func (s *Store) LoadPublicationInput(ctx context.Context, id ingest.SessionID) (
 		return bundle, err
 	}
 	if !found {
-		return bundle, publicationRepairError("session is missing from database")
+		return bundle, publicationSessionMissingError{}
 	}
 	if bundle.Readiness != ingest.PublicationReady {
 		return bundle, nil
@@ -291,7 +369,7 @@ func (s *Store) LoadPublicationInput(ctx context.Context, id ingest.SessionID) (
 	if err = s.ValidateIndexFormatsOnConn(conn, []schema.SessionID{id}); err != nil {
 		return bundle, err
 	}
-	if err = sqlitex.ExecuteTransient(conn, `SELECT COALESCE(NULLIF(s.git_worktree,''),p.canonical_cwd,'') FROM sessions s JOIN projects p ON p.project_hash=s.project_hash WHERE s.session_id=?`, &sqlitex.ExecOptions{Args: []any{string(id)}, ResultFunc: func(stmt *sqlite.Stmt) error { bundle.ProjectPath = stmt.ColumnText(0); return nil }}); err != nil {
+	if err = sqlitex.ExecuteTransient(conn, `SELECT `+sqlRecordedDirectory+` FROM sessions s JOIN projects p ON p.project_hash=s.project_hash WHERE s.session_id=?`, &sqlitex.ExecOptions{Args: []any{string(id)}, ResultFunc: func(stmt *sqlite.Stmt) error { bundle.ProjectPath = stmt.ColumnText(0); return nil }}); err != nil {
 		return bundle, err
 	}
 	bundle.Entries, bundle.ContentCapture, err = loadFullSessionEntriesOnConn(ctx, conn, id, 0)
@@ -300,6 +378,13 @@ func (s *Store) LoadPublicationInput(ctx context.Context, id ingest.SessionID) (
 	}
 	if bundle.ContentCapture.SessionID != id || bundle.ContentCapture.PublicationCaptureRevision != bundle.CaptureRevision {
 		return bundle, publicationRepairError("full content identity or publication revision disagrees with eligible metadata")
+	}
+	// The published metadata part must agree with the served detail: both read
+	// the one stored conversation count, never the raw capture document.
+	if stats, statsErr := readCapturedStatsOnConn(conn, id); statsErr == nil {
+		stampMetadataConversationTurnCount(&bundle.Metadata, stats)
+	} else if !errors.Is(statsErr, ErrNoCapturedStats) {
+		return bundle, statsErr
 	}
 	metrics, err := getMetricsOnConn(conn, id)
 	if err != nil {
@@ -327,17 +412,30 @@ const publicationMetadataSelect = `SELECT s.project_hash,s.session_origin,s.publ
  s.indexed_publication_capture_revision,COALESCE(s.session_cwd,''),s.cwd_provenance_kind,
  COALESCE(s.parent_id,''),h.host_slug,COALESCE(h.git_remote,''),
  p.capture_revision,p.schema_version,p.metadata_json,p.metadata_hash,p.content_hash,s.session_id,
- c.status,c.full_capture_sha256,c.publication_capture_revision,COALESCE(c.failure_code,''),COALESCE(c.capture_format,'')
+ c.status,c.full_capture_sha256,c.publication_capture_revision,COALESCE(c.failure_code,''),COALESCE(c.capture_format,''),
+ s.latest_attempt_generation_id
  FROM sessions s JOIN host_slugs h ON h.opaque_id=s.opaque_host_id
  LEFT JOIN session_publication_metadata p ON p.session_id=s.session_id
  LEFT JOIN session_content_captures c ON c.session_id=s.session_id`
 
 // Both the full bundle and list projection validate exactly the same evidence.
-func scanPublicationMetadata(stmt *sqlite.Stmt, id ingest.SessionID) (bundle ingest.PublicationInputBundle, err error) {
+//
+// A session with a latest attempt is refused while the attempt is
+// pending: publishing would certify the newer incomplete preview as the
+// session. allowLatestAttempt is set only by an explicit last-good read, which
+// answers for the last-good authority instead and therefore clears the flag.
+func scanPublicationMetadata(stmt *sqlite.Stmt, id ingest.SessionID, allowLatestAttempt bool) (bundle ingest.PublicationInputBundle, err error) {
 	bundle, err = scanPublicationMetadataProof(stmt, id)
 	eligible, captureErr := publicationContentEligible(stmt, 15, bundle.CaptureRevision)
 	if err != nil || captureErr != nil || !eligible {
 		bundle.Readiness = ingest.PublicationNeedsIngest
+	}
+	if bundle.LatestAttemptPending {
+		if allowLatestAttempt {
+			bundle.LatestAttemptPending = false
+		} else {
+			bundle.Readiness = ingest.PublicationNeedsIngest
+		}
 	}
 	if err == nil {
 		err = captureErr
@@ -345,55 +443,85 @@ func scanPublicationMetadata(stmt *sqlite.Stmt, id ingest.SessionID) (bundle ing
 	return bundle, err
 }
 
-// Capture-state columns only: eligibility deliberately does not verify payload.
-//
-// The columns are read back into the typed capture value and judged by the ONE
-// publication rule (PublishableWithOmissions), so readiness cannot drift from
-// what the complete-content readers will actually serve. Both readiness queries
-// select the same five capture columns in the same order from this offset:
+// readableMetadataSchemaVersions is the set form of the versions this build
+// reads as current. Publication readiness compares a stored capture's version
+// against this set, not against the current version exactly, so a declared
+// refresh-free schema bump does not make every stored capture read as needing a
+// re-ingest.
+var readableMetadataSchemaVersions = func() map[int]bool {
+	versions := ingest.ReadableMetadataSchemaVersions()
+	set := make(map[int]bool, len(versions))
+	for _, version := range versions {
+		set[version] = true
+	}
+	return set
+}()
+
+// publicationContentCertificate reads the full-content certificate the writer
+// derived from the stored entries. It does not verify the payload: complete
+// readers still validate the stored content against its proof before serving it.
+// Both readiness queries select the same five capture columns in this order:
 // status, full-capture proof, publication revision, failure code, capture format.
-func publicationContentEligible(stmt *sqlite.Stmt, offset int, revision int64) (bool, error) {
+// Judging that certificate through PublishableWithOmissions keeps the decision
+// identical to the content reader and writer, including accounted omissions.
+func publicationContentCertificate(stmt *sqlite.Stmt, offset int) (bool, int64, error) {
 	if stmt.ColumnType(offset) == sqlite.TypeNull {
-		return false, nil
+		return false, 0, nil
 	}
 	status, err := ingest.NewContentCaptureStatus(stmt.ColumnText(offset))
 	if err != nil {
-		return false, publicationRepairError("invalid full content capture status")
+		return false, 0, publicationRepairError("invalid full content capture status")
 	}
 	hash := stmt.ColumnText(offset + 1)
 	if hash != "" || status == ingest.ContentCaptureComplete {
 		decoded, decodeErr := hex.DecodeString(hash)
 		if decodeErr != nil || len(decoded) != 32 {
-			return false, publicationRepairError("malformed full content SHA-256 proof")
+			return false, 0, publicationRepairError("malformed full content SHA-256 proof")
 		}
 	}
 	contentRevision := stmt.ColumnInt64(offset + 2)
 	if contentRevision < 0 {
-		return false, publicationRepairError("negative full content publication revision")
+		return false, 0, publicationRepairError("negative full content publication revision")
 	}
 	// An unrecognized code or format fails CLOSED: readiness acts on these
 	// values, so a state this build cannot name must never read as publishable.
 	code, err := ingest.NewContentCaptureFailureCode(stmt.ColumnText(offset + 3))
 	if err != nil {
-		return false, publicationRepairError("invalid full content capture failure code")
+		return false, 0, publicationRepairError("invalid full content capture failure code")
 	}
 	format, err := ingest.NewContentCaptureFormat(stmt.ColumnText(offset + 4))
 	if err != nil {
-		return false, publicationRepairError("invalid full content capture format")
+		return false, 0, publicationRepairError("invalid full content capture format")
 	}
 	capture := ingest.SessionContentCapture{Status: status, FailureCode: code, CaptureFormat: format}
 	// A publishable capture that is not complete still needs its full-capture
 	// proof: its entries are read and hashed like any other full capture.
 	if status != ingest.ContentCaptureComplete && hash == "" {
-		return false, nil
+		return false, contentRevision, nil
 	}
-	return PublishableWithOmissions(capture) && revision > 0 && contentRevision == revision, nil
+	return PublishableWithOmissions(capture), contentRevision, nil
+}
+
+// publicationContentEligible adds the publication-revision binding to the
+// independently certified stored content.
+func publicationContentEligible(stmt *sqlite.Stmt, offset int, revision int64) (bool, error) {
+	eligible, contentRevision, err := publicationContentCertificate(stmt, offset)
+	return publicationContentBound(eligible, contentRevision, revision), err
+}
+
+func publicationContentBound(eligible bool, contentRevision, revision int64) bool {
+	return eligible && revision > 0 && contentRevision == revision
 }
 
 // Metadata/index proof is also used to bind content-only retained backfills.
 // It does not require a previous full capture: that is the state being repaired.
 func scanPublicationMetadataProof(stmt *sqlite.Stmt, id ingest.SessionID) (bundle ingest.PublicationInputBundle, err error) {
 	bundle.Readiness = ingest.PublicationNeedsIngest
+	// A non-null latest-attempt pointer means a newer incomplete preview stands beside
+	// the last-good full generation: publication must refuse while it is
+	// pending. The flag is read in the same snapshot as every other evidence
+	// column, so readiness cannot observe a half-changed state.
+	bundle.LatestAttemptPending = stmt.ColumnType(20) != sqlite.TypeNull
 	err = func() error {
 		var parseErr error
 		bundle.ReceiptProjectHash, parseErr = schema.NewProjectHash(stmt.ColumnText(0))
@@ -405,7 +533,7 @@ func scanPublicationMetadataProof(stmt *sqlite.Stmt, id ingest.SessionID) (bundl
 			return publicationRepairError("invalid stored session origin")
 		}
 		bundle.CaptureRevision = stmt.ColumnInt64(2)
-		if stmt.ColumnType(9) == sqlite.TypeNull || stmt.ColumnInt(10) != ingest.CurrentSchemaVersion {
+		if stmt.ColumnType(9) == sqlite.TypeNull || !readableMetadataSchemaVersions[stmt.ColumnInt(10)] {
 			return nil
 		}
 		kind, parseErr := ingest.NewCWDProvenanceKind(stmt.ColumnText(5))
@@ -449,7 +577,7 @@ func (s *Store) LoadPublicationMetadata(ctx context.Context, ids []ingest.Sessio
 	if len(ids) == 0 {
 		return result, nil
 	}
-	missing := publicationRepairError("session is missing from database")
+	var missing error = publicationSessionMissingError{}
 	for _, id := range ids {
 		result[id] = ingest.PublicationMetadata{Readiness: ingest.PublicationNeedsIngest, Error: missing}
 	}
@@ -475,7 +603,14 @@ func (s *Store) LoadPublicationMetadata(ctx context.Context, ids []ingest.Sessio
 			if parseErr != nil {
 				return parseErr
 			}
-			bundle, scanErr := scanPublicationMetadata(stmt, id)
+			bundle, scanErr := scanPublicationMetadata(stmt, id, false)
+			if scanErr == nil && bundle.Readiness == ingest.PublicationReady {
+				if stats, statsErr := readCapturedStatsOnConn(conn, id); statsErr == nil {
+					stampMetadataConversationTurnCount(&bundle.Metadata, stats)
+				} else if !errors.Is(statsErr, ErrNoCapturedStats) {
+					return statsErr
+				}
+			}
 			result[id] = ingest.PublicationMetadata{Metadata: bundle.Metadata, Readiness: bundle.Readiness, CaptureRevision: bundle.CaptureRevision, Error: scanErr}
 			return nil
 		},

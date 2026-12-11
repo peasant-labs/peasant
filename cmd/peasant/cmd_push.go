@@ -9,10 +9,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -21,6 +24,9 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/animation"
 	"github.com/peasant-labs/peasant/internal/auth"
+	"github.com/peasant-labs/peasant/internal/clicommand"
+	"github.com/peasant-labs/peasant/internal/clicontract"
+	"github.com/peasant-labs/peasant/internal/collectiveobservations"
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/githooks"
@@ -38,51 +44,107 @@ import (
 
 // BuildPushCommand constructs the fully wired push cobra command.
 func BuildPushCommand() *cobra.Command {
+	return buildPushCommand(pushCommandDependencies{})
+}
+
+// These dependencies keep transport construction and the upload clock boundary
+// explicit. Defaults are the normal Village client and context deadline.
+type pushCommandDependencies struct {
+	newVillageClient func(string, string, *http.Client) *village.VillageClient
+	uploadTimeout    func(context.Context, time.Duration) (context.Context, context.CancelFunc)
+	// isTTY reports whether standard input is a terminal a prompt can be
+	// answered on. Defaults to the process's own stdin.
+	isTTY func() bool
+}
+
+func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
+	if deps.newVillageClient == nil {
+		deps.newVillageClient = village.NewVillageClient
+	}
+	if deps.uploadTimeout == nil {
+		deps.uploadTimeout = context.WithTimeout
+	}
+	if deps.isTTY == nil {
+		deps.isTTY = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+	}
 	var (
-		dryRun             bool
-		force              bool
-		sourceHarness      string
-		visibility         string
-		license            string
-		jsonOutput         bool
-		verbose            bool
-		quiet              bool
-		nonInteractiveFlag bool
-		yesFlag            bool
-		annotationIDs      []string
-		annotationHash     []string
-		timing             bool
-		profileOutput      string
-		profileTrace       string
-		concurrency        int
-		repository         string
-		timeout            time.Duration
+		dryRun                 bool
+		force                  bool
+		sourceHarness          string
+		visibility             string
+		license                string
+		jsonOutput             bool
+		verbose                bool
+		quiet                  bool
+		nonInteractiveFlag     bool
+		requireAutoPublishRule bool
+		autoPublishEvent       string
+		lastGood               bool
+		yesFlag                bool
+		annotationIDs          []string
+		annotationHash         []string
+		timing                 bool
+		profileOutput          string
+		profileTrace           string
+		concurrency            int
+		repository             string
+		timeout                time.Duration
+		sessionIDs             []string
+		collectiveRefs         []string
+		withoutSubagents       bool
 	)
 
 	cmd := &cobra.Command{
 		Use:   "push",
-		Short: "Push ingested transcripts to the Peasant village",
-		Long: "Upload locally ingested session transcripts to the Peasant village for sharing and analytics.\n\n" +
+		Short: "Push ingested transcripts to peasant online",
+		Long: "Upload locally ingested session transcripts to peasant online for sharing and analytics.\n\n" +
 			"Performance — the --concurrency default is max(1, NumCPU/2), tuned for the common case: a\n" +
 			"steady-state / no-change re-push, where the server manifest skips already-pushed annotations\n" +
 			"and unchanged transcripts so very little goes over the wire. A one-time LARGE COLD push (e.g.\n" +
 			"hundreds of new transcripts + tens of thousands of new annotations) benefits from a higher\n" +
-			"--concurrency. Throughput is bounded by the per-transcript S3 round-trip and the village's\n" +
+			"--concurrency. Throughput is bounded by the per-transcript S3 round-trip and peasant online's\n" +
 			"CPU — NOT by the DB connection pool: a pooled connection is held only for the brief row\n" +
-			"insert (the S3 upload itself holds none), so the village pool (default ~2x its vCPUs) has\n" +
+			"insert (the S3 upload itself holds none), so the peasant online pool (default ~2x its vCPUs) has\n" +
 			"headroom. A genuinely cold run of N new transcripts costs roughly\n" +
 			"ceil(N / effective-concurrency) x the per-upload round-trip. For such a push set\n" +
-			"--concurrency to about 2x NumCPU to scale throughput up to the village's capacity; confirm\n" +
+			"--concurrency to about 2x NumCPU to scale throughput up to peasant online's capacity; confirm\n" +
 			"with --timing. The default stays at max(1, NumCPU/2) — sufficient for the common\n" +
 			"steady-state re-push, where the manifest skip means little goes over the wire.)\n\n" +
+			"Auto-publish rules — when a rule in hooks.yaml in the config directory binds a session\n" +
+			"this push sends (matched against the repository the session was recorded in), the push\n" +
+			"publishes collectives-only: private, with no license, and each bound transcript it sent\n" +
+			"is shared with its rule's collectives. --visibility and --license are then refused. A\n" +
+			"session a paused rule covers, or whose transcript is already public, is not published.\n\n" +
+			"Last-good — a session may keep a newer incomplete attempt beside its last-good full\n" +
+			"generation. Such a session is refused by default: the incomplete attempt is never\n" +
+			"published as the session, and readiness stays not-ready so stale content is never sent\n" +
+			"automatically. --last-good publishes the last-good full transcript instead, as an\n" +
+			"explicit hand-run choice; it is refused together with --auto-publish-event and\n" +
+			"--require-auto-publish-rule, and no generated hook file carries it.\n\n" +
+			"Named sessions — --session and --sessions-from push only the sessions they name, with the\n" +
+			"subagent sessions of each named main session, nested ones included (--without-subagents\n" +
+			"leaves the whole tree out). Every\n" +
+			"other narrowing and readiness still applies, with one exception: a subagent session pulled in\n" +
+			"with a named session follows that session's saved-selection decision instead of its own branch,\n" +
+			"as long as the named session is sent by the same run (subagent sessions often run on worktree\n" +
+			"branches you never chose to exclude). A subagent session named on its own keeps its own\n" +
+			"check. --dry-run --json prints a plan with one entry\n" +
+			"per named session saying what the run would do and why. --collective shares each sent\n" +
+			"transcript with the collectives it names, publishing private and unlicensed without\n" +
+			"consulting the auto-publish rules for those sessions, so the push asks once before it runs.\n\n" +
 			"Exit status — a caller that branches on it, including a generated Git hook, needs the\n" +
 			"one distinction it cannot read out of prose: whether anything was published at all.\n\n" +
 			"  0  the run succeeded.\n" +
-			"  1  the run failed after it had started talking to the village, so part of the work\n" +
-			"     may be published and recorded as published.\n" +
-			"  3  the run failed BEFORE a single village request was made — a missing or expired\n" +
+			"  1  the run failed after it had started talking to peasant online, so part of the work\n" +
+			"     may be published and recorded as published. That includes a run that sent some\n" +
+			"     sessions and could not send one: an upload error, an upload peasant online refused,\n" +
+			"     or a failed share. A session that is not ready, left out or unchanged is not a\n" +
+			"     failure.\n" +
+			"  3  the run failed BEFORE it sent peasant online anything to write — a missing or expired\n" +
 			"     login, an unreadable config, a store that would not open, a repository scope that\n" +
-			"     would not resolve. Nothing was published and nothing was recorded as published.",
+			"     would not resolve, a named session the store does not hold, an unknown collective\n" +
+			"     (found by the one read that resolves --collective names), or a confirmation that\n" +
+			"     could not be asked. Nothing was published and nothing was recorded as published.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Past argument validation, every failure here is a RUNTIME error
 			// (auth gate, unreachable village, pipeline) — not a usage error. Cobra
@@ -92,6 +154,18 @@ func BuildPushCommand() *cobra.Command {
 			// every commit. Cobra still prints usage for genuine arg/flag misuse,
 			// which it handles before RunE.
 			cmd.SilenceUsage = true
+
+			// --last-good is a deliberate, hand-run publication of the last-good
+			// full transcript. It is REFUSED together with the hook flags: those
+			// exist so a managed hook publishes automatically, and an automatic
+			// publication must never send stale last-good content. The flag is
+			// never written into a generated hook file, so the refusal is the
+			// second half of the same guarantee. Checked before any local work,
+			// so a bad combination is reported at once rather than after a run
+			// that can exhaust the command's --timeout budget.
+			if lastGood && (autoPublishEvent != "" || requireAutoPublishRule) {
+				return fmt.Errorf("village push: --last-good cannot be combined with --auto-publish-event or --require-auto-publish-rule; the hook flags exist so a managed hook publishes automatically, and an automatic publication must never send the last-good transcript in place of a newer incomplete attempt; nothing was uploaded; drop --last-good, or publish the last-good by hand without the hook flags")
+			}
 
 			ctx := cmd.Context()
 			// Honours --config-dir when --config was not given explicitly, so a
@@ -121,6 +195,42 @@ func BuildPushCommand() *cobra.Command {
 				defer traceFile.discard()
 			}
 			nonInteractive := nonInteractiveFlag || yesFlag
+			isTTY := deps.isTTY()
+
+			// An explicit selection and --collective are checked before any
+			// request, the waiting-request lookup included. Every refusal
+			// here exits as nothing attempted, matching the exit statuses
+			// above, usage refusals included.
+			selection, explicit, selectionErr := resolveExplicitSelection(cmd)
+			if selectionErr != nil {
+				return &pushNothingAttemptedError{cause: selectionErr}
+			}
+			// A session a review document left out is reported at once, so a
+			// run that stops later has still said so.
+			inputWarnings := clicontract.NewCollector(cmd.ErrOrStderr(), false)
+			for _, warning := range selection.Warnings {
+				inputWarnings.Warn(warning)
+			}
+			explicitCollective := len(collectiveRefs) > 0
+			collectiveDecision := clicontract.ConfirmSkippedDryRun
+			if explicitCollective {
+				if err := refuseExplicitCollectiveFlags(cmd, explicit, visibility); err != nil {
+					return &pushNothingAttemptedError{cause: err}
+				}
+				// Publishing past the auto-publish rules needs one
+				// confirmation. A run that cannot show the prompt is refused
+				// here, before the collectives are even looked up.
+				collectiveDecision = clicontract.PromptPolicy{DryRun: dryRun, JSON: jsonOutput, AssumeYes: nonInteractive, IsTTY: isTTY}.Decide()
+				if collectiveDecision == clicontract.ConfirmRefusedNoTTY {
+					refusal := collectiveConfirmationRefusal(cmd)
+					if jsonOutput {
+						if err := printPushRefusalJSON(cmd.OutOrStdout(), refusal.Error(), selection.Warnings); err != nil {
+							return err
+						}
+					}
+					return &pushNothingAttemptedError{cause: refusal}
+				}
+			}
 
 			// An overall time budget for the whole command. The village client's
 			// own timeout is PER REQUEST and one push issues several in sequence,
@@ -132,9 +242,56 @@ func BuildPushCommand() *cobra.Command {
 					"village push: --timeout must not be negative (got %s); it is the overall budget for the whole upload, and a negative budget has no meaning; nothing was uploaded; pass a positive duration such as --timeout 5s, or omit the flag to run without a budget",
 					timeout)
 			}
+			// The waiting-request lookup runs HERE, before the upload's clock
+			// starts, and that placement is the whole reason it can be trusted in
+			// front of a hook.
+			//
+			// A reviewer asking for the prompts behind a pull request can only
+			// reach the author at a push, and a hook run is the only surface that
+			// gets there. But the readiness of a commit must not depend on a
+			// convenience: inside the budget below, a village that accepted the
+			// connection and stalled would spend the author's commit time on the
+			// lookup and could leave a push that used to fit to fail with a
+			// deadline the lookup caused. Ahead of the clock, the lookup can
+			// spend only its own bound, and it can consume none of the upload's.
+			//
+			// Credentials are read for it, and read again inside the run exactly
+			// as before: the run owns its own login diagnosis, and a login that
+			// fails here is reported there with the same message as always.
+			var run pushRun
+
+			// The repository being pushed is resolved ONCE, here, ahead of the
+			// clock: the lookup below needs its remote, and the upload's scope
+			// resolution needs its root, so resolving them separately ran git
+			// twice on every hook-triggered push. A resolution that fails leaves
+			// both empty, and the scope resolves them itself exactly as it always
+			// did.
+			run.pushedRoot, run.pushedRemote, _ = pushedRepositoryGit(ctx, repository, cmd.Flags().Changed("repository"))
+
+			if creds, credsErr := auth.LoadCredentialsFrom(configDirOverride(cmd)); credsErr == nil &&
+				creds != nil && creds.IsValid() && creds.VillageURL != "" && !jsonOutput {
+				// One pooled client, built here and reused by the upload below, so
+				// a hook-triggered push opens one set of connections instead of
+				// two. It is built only when credentials are already in hand; a run
+				// that has to load them itself builds its own client as before. The
+				// pool is sized to what a push resolves to when nothing overrides
+				// the concurrency, because the upload's own resolution happens
+				// inside the budget, after this point — so the upload reuses this
+				// client whenever its concurrency fits that pool and builds a wider
+				// one when it does not.
+				run.sharedClientPoolSize = push.DefaultConcurrencyForCPU(runtime.NumCPU())
+				run.sharedClient = deps.newVillageClient(creds.VillageURL, creds.APIKey,
+					village.NewPooledHTTPClient(creds.VillageURL, run.sharedClientPoolSize))
+				run.sharedClientBaseURL = creds.VillageURL
+				run.sharedClientAPIKey = creds.APIKey
+				if run.pushedRemote != "" {
+					reportWaitingPromptRequests(ctx, cmd, run.sharedClient, run.pushedRemote)
+				}
+			}
+
 			if timeout > 0 {
 				var cancelBudget context.CancelFunc
-				ctx, cancelBudget = context.WithTimeout(ctx, timeout)
+				ctx, cancelBudget = deps.uploadTimeout(ctx, timeout)
 				defer cancelBudget()
 			}
 
@@ -145,7 +302,6 @@ func BuildPushCommand() *cobra.Command {
 			// query came back "sqlite: prepare: interrupted", and repository
 			// resolution reported that a perfectly valid repository was not one —
 			// which, inside a hook, is the entire diagnosis the user gets.
-			var run pushRun
 			run.villageRequested = &atomic.Bool{}
 			run.binding = hookBinding(cmd)
 			// Preserve the requested containment before any budgeted local work.
@@ -160,7 +316,8 @@ func BuildPushCommand() *cobra.Command {
 			}
 			runErr := func(ctx context.Context) error {
 
-				// --quiet promises errors and one final result line. Structured
+				// --quiet promises errors, a waiting prompt request, and one final
+				// result line. Structured
 				// diagnostics below error level are fail-safe notes about degraded
 				// service - a manifest that could not be fetched, quality metrics that
 				// could not be read - not failures, and a hook fires on every commit.
@@ -179,10 +336,10 @@ func BuildPushCommand() *cobra.Command {
 					return fmt.Errorf("not logged in — run 'peasant village login' first")
 				}
 				if creds.VillageURL == "" {
-					return fmt.Errorf("village URL is not set — run 'peasant village login' to re-link your account")
+					return fmt.Errorf("peasant online URL is not set — run 'peasant village login' to re-link your account")
 				}
 
-				cfg, err := loadRunConfig(cfgPath, dryRun)
+				cfg, err := loadRunConfig(cmd, cfgPath, dryRun)
 				if err != nil {
 					return fmt.Errorf("load config: %w", err)
 				}
@@ -236,22 +393,28 @@ func BuildPushCommand() *cobra.Command {
 					fmt.Fprintf(cmd.ErrOrStderr(),
 						"note: 'push.fields.projectHash' in %s is deprecated and ignored. "+
 							"project.hash is a per-install SALTED digest (not the raw remote URL), so sending it leaks nothing, "+
-							"and the village requires it to group your sessions by project — it is now always sent. "+
+							"and peasant online requires it to group your sessions by project — it is now always sent. "+
 							"To silence this note, remove the 'push.fields.projectHash' line from %s.\n",
 						noteCfgPath, noteCfgPath)
 				}
-
-				db, err := openRunStore(cmd, dryRun)
-				if err != nil {
-					return fmt.Errorf("open analytics store: %w", err)
-				}
-				defer db.Close()
 
 				resolvedOutput, resolveErr := ingest.NewResolvedPath(cfg.Output.BasePath)
 				if resolveErr != nil {
 					return fmt.Errorf("resolve output path: %w", resolveErr)
 				}
 				cfg.Output.BasePath = string(resolvedOutput)
+
+				db, err := openRunStore(cmd, dryRun, string(resolvedOutput), cfg.Write, storeUpgradeProgressAuto)
+				if err != nil {
+					// A store whose open would run the one-time search index
+					// repair is refused here, before any village request, so the
+					// run-level nothing-attempted wrap below marks it for every
+					// caller: a generated hook with or without a rule reports
+					// that nothing reached peasant online, and a script gets
+					// the nothing-attempted status.
+					return fmt.Errorf("open analytics store: %w", err)
+				}
+				defer db.Close()
 
 				// Fail fast on a bad --license flag: an invalid value would otherwise be
 				// rejected per-session at the client-side schema pre-flight, failing every
@@ -264,8 +427,19 @@ func BuildPushCommand() *cobra.Command {
 				// contract set. It used to accept any string, so a typo was taken as
 				// a visibility, silently resolved to the default, and reported as
 				// applied: a consent boundary answering a question nobody asked.
-				if visibility != "" && !schema.Visibility(visibility).IsValid() {
-					return fmt.Errorf("invalid --visibility %q (valid: %s)", visibility, config.VisibilityMenu())
+				// The flag also changes transcripts that are already published, so
+				// a value this version would downgrade is refused rather than
+				// applied as private: on a transcript shared with collectives that
+				// would take their access away, the opposite of what was asked.
+				// The pipeline refuses it too; this answers before any work.
+				if visibility != "" {
+					requested := schema.Visibility(visibility)
+					if !requested.IsValid() {
+						return fmt.Errorf("invalid --visibility %q (valid: %s)", visibility, config.ImplementedVisibilityMenu())
+					}
+					if refusal := config.VisibilityChangeRefusal(requested); refusal != nil {
+						return fmt.Errorf("invalid --visibility %q: %w", visibility, refusal)
+					}
 				}
 
 				runCfg := push.PipelineConfig{
@@ -274,11 +448,19 @@ func BuildPushCommand() *cobra.Command {
 					SourceProvider: sourceHarness,
 					Visibility:     schema.Visibility(visibility),
 					License:        schema.License(license),
-					JSONOutput:     jsonOutput,
-					Verbose:        verbose,
-					Quiet:          level == outputQuiet,
-					Concurrency:    resolvedConcurrency,
-					CommandBinding: run.binding,
+					// A flag is an explicit request, so it also changes a
+					// transcript the village already holds. Without one an update
+					// keeps the visibility and license the transcript has there;
+					// the configured defaults apply to a first publish only. A
+					// hook passes neither flag.
+					ChangeVisibility: visibility != "",
+					ChangeLicense:    license != "",
+					JSONOutput:       jsonOutput,
+					Verbose:          verbose,
+					Quiet:            level == outputQuiet,
+					Concurrency:      resolvedConcurrency,
+					CommandBinding:   run.binding.Command(),
+					LastGood:         lastGood,
 				}
 				if cmd.Flags().Changed("repository") {
 					// An empty --repository is rejected rather than ignored. The
@@ -316,6 +498,38 @@ func BuildPushCommand() *cobra.Command {
 					runCfg.Selection = selection
 				}
 
+				// --session and --sessions-from pin the run to the sessions they
+				// name, with the subagent sessions of each. The selection is an
+				// AND: every other narrowing still applies, and the plan reports
+				// what each one decided. A subagent session pulled in with a
+				// named session follows that session's saved-selection decision
+				// rather than its own (see push.PipelineConfig.InheritSelection).
+				var expanded expandedSelection
+				var knownSessions map[string]bool
+				if explicit {
+					var expandErr error
+					expanded, expandErr = expandSubagents(ctx, db, selection.IDs, withoutSubagents)
+					if expandErr != nil {
+						return expandErr
+					}
+					var unknown []string
+					unknown, knownSessions, expandErr = unknownSessions(ctx, db, selection.IDs)
+					if expandErr != nil {
+						return expandErr
+					}
+					if len(unknown) > 0 && !dryRun {
+						refusal := unknownSessionRefusal(unknown)
+						if jsonOutput {
+							if err := printPushRefusalJSON(cmd.OutOrStdout(), refusal.Error(), selection.Warnings); err != nil {
+								return err
+							}
+						}
+						return refusal
+					}
+					runCfg.FilterSessionIDs = expanded.ids()
+					runCfg.InheritSelection = expanded.inheritance()
+				}
+
 				// Home paths and PII are stripped from metadata on the way out even
 				// for a session imported before redaction existed, or under a level
 				// this version no longer offers. The resolution and its wording are
@@ -341,9 +555,14 @@ func BuildPushCommand() *cobra.Command {
 				}
 
 				// Run the push wizard for interactive confirmation.
-				// Skipped for --dry-run, --json, non-TTY, or --non-interactive/--yes.
-				isTTY := term.IsTerminal(int(os.Stdin.Fd()))
-				if !dryRun && !jsonOutput && isTTY && !nonInteractive {
+				// Skipped for --dry-run, --json, non-TTY, --non-interactive/--yes,
+				// or --last-good. The last-good flag skips it because the wizard
+				// previews the newer attempt while the push sends the last-good
+				// authority, and a session with a latest attempt is not even
+				// selectable in the wizard; the flag does NOT imply
+				// --non-interactive, so the public-consent prompt below still
+				// applies.
+				if pushWizardEnabled(dryRun, jsonOutput, isTTY, nonInteractive, lastGood, explicit) {
 					wizQuery := push.PushCandidateQuery{
 						Force:          force,
 						SourceProvider: sourceHarness,
@@ -365,23 +584,111 @@ func BuildPushCommand() *cobra.Command {
 					runCfg.FilterSessionIDs = wizardIDs
 				}
 
+				// The auto-publish rules the developer set up decide the audience
+				// of the sessions they bind: such a push publishes private, sends
+				// no license, and shares each transcript it sends with its rule's
+				// collectives. The sessions this push would send are matched
+				// here, after every narrowing, so the rules see what is sent.
+				event := schema.AutoPublishEvent(autoPublishEvent)
+				if event != "" && (!requireAutoPublishRule || !event.IsValid()) {
+					return fmt.Errorf("village push: --auto-publish-event requires --require-auto-publish-rule and a supported hook event; nothing was uploaded")
+				}
+				var autoPublish autoPublishPlan
+				var collectiveIDs []schema.VillageUUID
+				var collectiveNames []string
+				if explicitCollective {
+					// --collective is the developer's own publish action, so
+					// the rules are not consulted and a paused rule does not
+					// hold a session it names. Resolving the names is a read a
+					// dry run makes too: an unknown name fails here, in the
+					// plan, rather than at upload. The lookup client has no
+					// request observer yet, so a refusal below still exits as
+					// nothing attempted.
+					lookup := run.sharedClient
+					if lookup == nil {
+						lookup = deps.newVillageClient(creds.VillageURL, creds.APIKey, village.NewPooledHTTPClient(creds.VillageURL, 1))
+					}
+					var refErr error
+					collectiveIDs, collectiveNames, refErr = resolveCollectiveRefs(ctx, lookup, collectiveRefs)
+					if refErr != nil {
+						refusal := fmt.Errorf("village push: %w", refErr)
+						if jsonOutput {
+							if err := printPushRefusalJSON(cmd.OutOrStdout(), refusal.Error(), selection.Warnings); err != nil {
+								return err
+							}
+						}
+						return refusal
+					}
+					autoPublish = explicitSharePlan(expanded.ids(), collectiveIDs)
+					runCfg.PinnedSessionIDs = autoPublish.pinned
+					cfg, runCfg = push.CollectiveAudience(cfg, runCfg)
+					if collectiveDecision == clicontract.ConfirmAsk {
+						candidates, queryErr := push.QueryPushCandidates(ctx, db, push.PushCandidateQuery{
+							Force: runCfg.Force, SourceProvider: runCfg.SourceProvider, Method: cfg.Push.Method, Sources: cfg.Push.Sources,
+						})
+						if queryErr != nil {
+							return fmt.Errorf("village push: read the sessions to confirm: %w; nothing was uploaded", queryErr)
+						}
+						kept, _ := push.NarrowCandidates(candidates, runCfg)
+						confirmed, promptErr := promptCollectiveConfirmation(cmd.InOrStdin(), cmd.ErrOrStderr(), len(kept), collectiveNames)
+						if promptErr != nil {
+							return promptErr
+						}
+						if !confirmed {
+							fmt.Fprintln(cmd.ErrOrStderr(), "village push: not confirmed; nothing was published")
+							return nil
+						}
+					}
+				} else {
+					var planErr error
+					autoPublish, planErr = planAutoPublish(ctx, cmd, db, cfg, runCfg, requireAutoPublishRule, event)
+					if planErr != nil {
+						return planErr
+					}
+					runCfg.PinnedSessionIDs = autoPublish.pinned
+				}
+				if autoPublish.publicHeld == nil {
+					autoPublish.publicHeld = &sync.Map{}
+				}
+				if !explicitCollective && autoPublish.bound() {
+					if len(autoPublish.collectives) > 0 {
+						if flagErr := refuseAudienceFlagsUnderRules(cmd); flagErr != nil {
+							return flagErr
+						}
+					}
+					cfg, runCfg = push.CollectiveAudience(cfg, runCfg)
+					reportAutoPublishPlan(cmd.ErrOrStderr(), level == outputQuiet, autoPublish)
+				}
+
 				if redactionPolicy.Raised() {
 					fmt.Fprintln(cmd.ErrOrStderr(),
 						quietAware(level, redactionPolicy.Disclosure(), redactionPolicy.BriefDisclosure()))
 				}
 
-				visibilityPolicy := config.EffectiveVisibility(schema.Visibility(visibility), cfg)
+				visibilityPolicy := config.EffectiveVisibility(runCfg.Visibility, cfg)
 				effectiveVisibility := visibilityPolicy.Effective
 				if visibilityPolicy.Downgraded() {
 					fmt.Fprintln(cmd.ErrOrStderr(),
 						quietAware(level, visibilityPolicy.Disclosure(), visibilityPolicy.BriefDisclosure()))
 				}
 
+				// The last-good publication is an explicit consent statement: the
+				// user asked to send the last-good full transcript in place of a
+				// newer incomplete attempt, and that choice must be on the record
+				// before anything leaves the machine. --quiet still prints it in
+				// brief, exactly like the other disclosures above.
+				if lastGood {
+					fmt.Fprintln(cmd.ErrOrStderr(), quietAware(level,
+						"warning: --last-good publishes the last-good full transcript instead of the newer incomplete attempt. The newer attempt is never sent. This is an explicit, hand-run choice: it cannot be combined with the auto-publish hook flags, and no hook file ever carries it.",
+						"warning: --last-good publishes the last-good full transcript instead of the newer incomplete attempt."))
+				}
+
 				// The redaction report is the published-content record CI logs
 				// retain, so it is printed for the pushes that actually happen. It
 				// used to sit inside the public-visibility branch below, which no
 				// input reaches any more, so no push printed it at all. --quiet
-				// suppresses it (errors + final result line only), and a dry run
+				// suppresses it (errors, a waiting prompt request, and the final
+				// result line), and a dry run
 				// publishes nothing to keep a record of.
 				if !dryRun && !jsonOutput && level != outputQuiet {
 					reportSessions, queryErr := pushCandidates(ctx, db, force, sourceHarness)
@@ -395,9 +702,7 @@ func BuildPushCommand() *cobra.Command {
 						// Narrowed exactly the way the pipeline narrows, through the
 						// same shared helpers, so the record describes what will be
 						// published rather than everything that might have been.
-						reportSessions = filterToSelectedSessions(reportSessions, runCfg.FilterSessionIDs)
-						reportSessions, _ = push.ApplySelection(reportSessions, runCfg.Selection)
-						reportSessions = push.ApplyRepositoryScope(reportSessions, runCfg.Repository)
+						reportSessions, _ = push.NarrowCandidates(reportSessions, runCfg)
 						// Nothing to publish is not a publication to keep a record
 						// of, and the empty-state line below already says what
 						// happened. A hook reaches that state on most commits.
@@ -416,6 +721,20 @@ func BuildPushCommand() *cobra.Command {
 				// private, then the authoritative owner update converges it to the
 				// requested public state. Do NOT move the redaction record inside this
 				// condition: the record belongs to every push.
+				//
+				// --json is an output format, never consent. A prompt would
+				// corrupt the one JSON document on stdout, so under --json the
+				// prompt is never shown: an explicit --yes/--non-interactive
+				// publishes, and anything else is refused here, before the
+				// client that makes the first peasant online request exists, so
+				// the refusal exits as "nothing attempted".
+				publicPush := !dryRun && effectiveVisibility == config.VisibilityPublic
+				if publicPush && jsonOutput && !nonInteractive {
+					if err := printPushRefusalJSON(cmd.OutOrStdout(), publicConsentJSONRefusal, selection.Warnings); err != nil {
+						return err
+					}
+					return errors.New("village push: " + publicConsentJSONRefusal)
+				}
 				if !dryRun && !jsonOutput && effectiveVisibility == config.VisibilityPublic {
 					consented, promptErr := promptPublicConsent(cmd.InOrStdin(), cmd.ErrOrStderr(), nonInteractive, isTTY)
 					if promptErr != nil {
@@ -427,15 +746,26 @@ func BuildPushCommand() *cobra.Command {
 					}
 				}
 
-				client := village.NewVillageClientWithConcurrency(creds.VillageURL, creds.APIKey, resolvedConcurrency)
+				client := run.sharedClient
+				if client == nil || run.sharedClientBaseURL != creds.VillageURL || run.sharedClientAPIKey != creds.APIKey || resolvedConcurrency > run.sharedClientPoolSize {
+					// No client was built ahead of the clock, or the credentials or
+					// the requested parallelism differ from what it was built for:
+					// build one sized to the concurrency, exactly as before.
+					client = deps.newVillageClient(creds.VillageURL, creds.APIKey,
+						village.NewPooledHTTPClient(creds.VillageURL, resolvedConcurrency))
+				}
 				client.SetRequestObserver(run.markVillageRequest)
-				pipeline, err := push.NewPipeline(db, client, creds, cfg, fs, runCfg, pushRedactor, cmd.ErrOrStderr())
+				runCfg.UpdateHold = autoPublish.updateHold(db, creds, client)
+				observations := collectiveobservations.New(collectiveobservations.Dependencies{Store: db, ConfigHome: configDirOverride(cmd), NewIdentityReader: func(auth.Credentials) collectiveobservations.IdentityReader { return client }})
+				pipeline, err := push.NewPipeline(db, client, creds, cfg, fs, runCfg, pushRedactor, cmd.ErrOrStderr(), push.WithObservations(observations, time.Now))
 				if err != nil {
 					return fmt.Errorf("create push pipeline: %w", err)
 				}
 
 				if dryRun {
-					if level != outputQuiet {
+					// Under --json stdout carries the one document and nothing
+					// else; the document's own counts say it was a forecast.
+					if level != outputQuiet && !jsonOutput {
 						fmt.Fprintf(cmd.OutOrStdout(), "Dry run — no uploads will be made\n\n")
 					}
 				} else if !jsonOutput && level != outputQuiet {
@@ -469,7 +799,7 @@ func BuildPushCommand() *cobra.Command {
 				// to all push-eligible sessions). Annotations not tied to a session
 				// are unaffected. mode != selected => runCfg.Selection is nil => no
 				// session gate, so annotation behavior is unchanged.
-				if runCfg.Selection != nil || runCfg.Repository != nil {
+				if runCfg.Selection != nil || runCfg.Repository != nil || runCfg.PinnedSessionIDs != nil {
 					// AllPushableSessions (NOT the narrower unpushed session-push set):
 					// annotations push on their own cadence, so the gate must admit
 					// annotations for ALL selected sessions, including already-pushed
@@ -482,8 +812,7 @@ func BuildPushCommand() *cobra.Command {
 					if selErr != nil {
 						return fmt.Errorf("query sessions for annotation selection: %w", selErr)
 					}
-					keptForAnn, _ := push.ApplySelection(allRows, runCfg.Selection)
-					keptForAnn = push.ApplyRepositoryScope(keptForAnn, runCfg.Repository)
+					keptForAnn, _ := push.NarrowCandidates(allRows, runCfg)
 					sessIDs := make(map[string]bool, len(keptForAnn))
 					for _, s := range keptForAnn {
 						sessIDs[s.SessionID] = true
@@ -546,12 +875,13 @@ func BuildPushCommand() *cobra.Command {
 					func(ctx context.Context) (*push.PushResult, error) {
 						return pipeline.Run(ctx)
 					},
-					func(ctx context.Context) (*push.AnnotationPushSummary, error) {
-						return push.PushAnnotationsSelected(ctx, client, db, annSelection, dryRun, resolvedConcurrency)
+					func(ctx context.Context, published *push.PushResult) (*push.AnnotationPushSummary, error) {
+						selection := annotationSelectionForRun(annSelection, runCfg.FilterSessionIDs != nil || runCfg.PinnedSessionIDs != nil, published)
+						return push.PushAnnotationsSelected(ctx, client, db, selection, dryRun, resolvedConcurrency)
 					},
 				)
 				if annSummary != nil {
-					prefix := githooks.CommandPrefix(run.binding)
+					prefix := clicommand.Prefix(run.binding.Command())
 					for index := range annSummary.Unpublishable {
 						annSummary.Unpublishable[index] = annSummary.Unpublishable[index].WithCommandPrefix(prefix)
 					}
@@ -560,7 +890,47 @@ func BuildPushCommand() *cobra.Command {
 				// Recorded before any early return below, so a budget error can say
 				// what did and did not reach the village.
 				run.result = result
+				if result != nil {
+					for _, session := range result.Sessions {
+						if session.HeldReason != "" {
+							fmt.Fprintf(cmd.ErrOrStderr(), "auto-publish: session %s was not published: %s\n", session.SessionID, session.HeldReason)
+						}
+					}
+				}
 				run.annotationSummary = annSummary
+
+				// Under an auto-publish rule, each transcript the run sent is
+				// shared with its rule's collectives. Nothing is shared on a dry
+				// run, and a run that sent nothing shares nothing.
+				var shared []schema.SyncPushSessionResult
+				var shareErr error
+				if len(autoPublish.collectives) > 0 && !dryRun {
+					shared, shareErr = push.RuleShare{Store: db, Village: pipeline.CollectiveSharer(client), Creds: creds, Retry: run.repositoryCommand() + " --force"}.Run(runCtx, result, autoPublish.collectives)
+				}
+
+				// The per-session plan of an explicit selection: one entry per
+				// requested session, each restating what the run decided.
+				var plan *jsonPushPlan
+				if explicit && result != nil {
+					entries, explainErr := explainRequested(ctx, db, planInputs{
+						selection: expanded, known: knownSessions, result: result, runCfg: runCfg, cfg: cfg,
+						autoPublish: autoPublish, collectives: collectiveIDs, refs: collectiveRefs, shared: shared, dryRun: dryRun,
+					})
+					if explainErr != nil {
+						return explainErr
+					}
+					plan = &jsonPushPlan{
+						DryRun:            dryRun,
+						Collectives:       []planCollective{},
+						Visibility:        string(config.EffectiveVisibility(runCfg.Visibility, cfg).Effective),
+						NeedsConfirmation: explicitCollective && !nonInteractive,
+						Plan:              entries,
+						inputWarnings:     selection.Warnings,
+					}
+					for i, id := range collectiveIDs {
+						plan.Collectives = append(plan.Collectives, planCollective{ID: id, Name: collectiveNames[i]})
+					}
+				}
 
 				// Close the profile run span over the measured stages. A failed
 				// stage marks the run failed; an empty run that reached no error
@@ -569,7 +939,10 @@ func BuildPushCommand() *cobra.Command {
 				if profileRunSpan != nil {
 					outcome := perf.OutcomeOK
 					annotationFailed := annSummary != nil && (annSummary.Errors > 0 || len(annSummary.Unpublishable) > 0)
-					if transcErr != nil || annErr != nil || result == nil || result.Errors > 0 || annotationFailed {
+					// The same counts the summary prints: with a plan, a session
+					// that is not ready was not sent, which is not a failure.
+					transcriptFailed := result == nil || runCounts(result, plan).Errors > 0
+					if transcErr != nil || annErr != nil || transcriptFailed || annotationFailed {
 						outcome = perf.OutcomeFailed
 						// Command errors can carry paths or remote response bodies.
 						// Record a fixed diagnostic, never their raw text.
@@ -642,10 +1015,19 @@ func BuildPushCommand() *cobra.Command {
 				// same fact a third time.
 				if result.EmptyReason != "" {
 					if jsonOutput {
-						return printPushJSON(cmd.OutOrStdout(), result, annSummary, annErr)
+						return printPushJSONWithPlan(cmd.OutOrStdout(), result, annSummary, annErr, plan)
+					}
+					if plan != nil && level != outputQuiet {
+						printPushPlan(cmd.OutOrStdout(), plan)
 					}
 					// EmptyReason is the final result line — kept even under --quiet.
-					fmt.Fprintln(cmd.OutOrStdout(), result.EmptyReason)
+					// When the rules held every session, the reasons were printed
+					// and --force would not change them, so the line says so.
+					if len(autoPublish.held) > 0 && len(autoPublish.pinned) == 0 {
+						fmt.Fprintf(cmd.OutOrStdout(), "auto-publish: nothing was published; the auto-publish rules held %d session(s) for the reasons printed above\n", len(autoPublish.held))
+					} else {
+						fmt.Fprintln(cmd.OutOrStdout(), result.EmptyReason)
+					}
 					if level != outputQuiet && (annSummary != nil || annErr != nil) {
 						printAnnotationSummary(cmd.OutOrStdout(), annSummary, annErr, dryRun)
 					} else if level == outputQuiet {
@@ -656,11 +1038,11 @@ func BuildPushCommand() *cobra.Command {
 
 				// Print results, routed by the resolved verbosity (--json unaffected).
 				if jsonOutput {
-					if err := printPushJSON(cmd.OutOrStdout(), result, annSummary, annErr); err != nil {
+					if err := printPushJSONWithPlan(cmd.OutOrStdout(), result, annSummary, annErr, plan); err != nil {
 						return err
 					}
 				} else if level == outputQuiet {
-					printPushResultLine(cmd.OutOrStdout(), result, dryRun)
+					printPushResultLine(cmd.OutOrStdout(), runCounts(result, plan), dryRun)
 					// --quiet suppresses the annotation summary, but content
 					// that will NEVER be published is not a summary detail: a
 					// hook would otherwise report a clean push on every commit
@@ -669,7 +1051,10 @@ func BuildPushCommand() *cobra.Command {
 					// command that shows which and how to clear them.
 					printQuietUnpublishableNotice(cmd.ErrOrStderr(), annSummary, run.repositoryCommand())
 				} else {
-					printPushSummary(cmd.OutOrStdout(), result, dryRun, level == outputVerbose)
+					printPushSummary(cmd.OutOrStdout(), result, runCounts(result, plan), dryRun, level == outputVerbose)
+					if plan != nil {
+						printPushPlan(cmd.OutOrStdout(), plan)
+					}
 					// Errors-by-type table: typed-category breakdown that complements
 					// the per-session writePushErrorLog. Default + verbose only;
 					// suppressed under --quiet (handled by the branch above). --json
@@ -687,18 +1072,29 @@ func BuildPushCommand() *cobra.Command {
 				// On any upload failure, dump per-session error detail to a log file
 				// (the summary only shows a count) and point the user at it. The path
 				// is announced on STDERR so it never pollutes --json/stdout.
-				if !dryRun && (result.Errors > 0 || annErr != nil) {
-					if logPath, logErr := writePushErrorLog(result, annSummary, annErr, creds.VillageURL, stateDirOverride(cmd)); logErr != nil {
+				if !dryRun && (runCounts(result, plan).Errors > 0 || annErr != nil) {
+					if logPath, logErr := writePushErrorLog(result, runCounts(result, plan), annSummary, annErr, creds.VillageURL, stateDirOverride(cmd)); logErr != nil {
 						fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not write push error log: %v\n", logErr)
 					} else {
 						fmt.Fprintf(cmd.ErrOrStderr(), "error details written to %s\n", logPath)
 					}
 				}
 
-				// Return the first fatal error (transcript before annotation). The
-				// budget check below turns it into the budget's own explanation when
-				// the cap is what ended the run.
-				return firstPushStageError(transcErr, annErr)
+				// Share failures are printed here, so the budget explanation below
+				// cannot hide them.
+				shareFailure := reportAutoPublishShares(cmd.ErrOrStderr(), level == outputQuiet || jsonOutput, shared, shareErr)
+
+				// Return the fatal errors (transcript before annotation, then
+				// sharing). The budget check below turns them into the budget's own
+				// explanation when the cap is what ended the run.
+				// A real run that reached peasant online and could not send a
+				// session failed, even though the others went out: exit 1 says
+				// part of the work may be published.
+				var sessionsFailed error
+				if !dryRun && run.reachedVillage() {
+					sessionsFailed = failedSessionsError(result, plan)
+				}
+				return errors.Join(firstPushStageError(transcErr, annErr), shareFailure, sessionsFailed)
 			}(ctx)
 
 			// A budget that ran out is reported as itself: the raw "context
@@ -719,21 +1115,31 @@ func BuildPushCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what would be pushed without uploading")
 	cmd.Flags().BoolVar(&force, "force", false, "Re-push all sessions (including already-pushed ones)")
 	cmd.Flags().StringVar(&sourceHarness, "source-harness", "", sourceHarnessHelp())
-	cmd.Flags().StringVar(&visibility, "visibility", "", "Override visibility for this run (public, private, group)")
-	cmd.Flags().StringVar(&license, "license", "", fmt.Sprintf("Override the content license for this run (%s)", schema.LicenseMenu()))
+	cmd.Flags().StringVar(&visibility, "visibility", "", fmt.Sprintf("Override visibility for this run (%s). Also changes every already-published session the run selects, including ones shared with collectives on peasant online, which otherwise keep the visibility they have there", config.ImplementedVisibilityMenu()))
+	cmd.Flags().StringVar(&license, "license", "", fmt.Sprintf("Override the content license for this run (%s). Also relicenses every already-published session the run selects; a Creative Commons grant cannot be withdrawn. Without it an update keeps the license a transcript has on peasant online, except that a session with no publication receipt for this peasant online account on this machine is sent the configured license", schema.LicenseMenu()))
 	cmd.Flags().BoolVar(&jsonOutput, defaults.JSONFlagName, false, "Output as JSON instead of human-readable")
 	cmd.Flags().BoolVar(&verbose, "verbose", false, "Show per-session detail")
-	cmd.Flags().BoolVar(&quiet, "quiet", false, "Suppress the summary and redaction report; print only errors and a final result line")
+	cmd.Flags().BoolVar(&quiet, "quiet", false, "Suppress the summary and redaction report; print only errors, a waiting prompt request, and a final result line")
+	cmd.Flags().StringVar(&autoPublishEvent, "auto-publish-event", "", "Require consent for this hook event (post-commit or pre-push)")
+	cmd.Flags().BoolVar(&requireAutoPublishRule, "require-auto-publish-rule", false, "Publish only sessions currently bound by an active auto-publish rule (used by rule-installed hooks)")
+	cmd.Flags().BoolVar(&lastGood, "last-good", false, "Publish the last-good full transcript when a newer incomplete attempt is kept beside it. A hand-run choice: it skips the push wizard (the wizard previews the newer attempt, while this flag publishes the last-good authority) and does not imply --non-interactive, so the public-consent prompt still applies. It is refused together with --auto-publish-event/--require-auto-publish-rule and is never written into a hook file, so an automatic publication never sends stale last-good content. The store resolves the last-good authority server-side, so no session or generation identifier is accepted")
 	cmd.Flags().BoolVar(&nonInteractiveFlag, "non-interactive", false, "Run without the interactive wizard or public-consent prompt (for CI/scripts)")
-	cmd.Flags().BoolVar(&yesFlag, "yes", false, "(alias for --non-interactive)")
+	// Generated git hooks run this command with --non-interactive; the
+	// store upgrade check treats that run as a hook.
+	declareStoreEntryHookFlag(cmd, "non-interactive")
+	clicontract.AddYesFlag(cmd, &yesFlag, "(alias for --non-interactive)")
 	cmd.Flags().StringArrayVar(&annotationIDs, "annotation-id", nil, "Only push these annotation IDs (repeatable; default: all). Counterpart to the share wizard's label selection.")
 	cmd.Flags().StringArrayVar(&annotationHash, "annotation-hash", nil, "Only push annotations with these content hashes (repeatable; default: all).")
 	cmd.Flags().BoolVar(&timing, "timing", false, "Measure and report per-phase push timing (connection setup/server split, redaction, annotation batches) to stderr, plus a per-upload JSONL log under the state dir. Off by default.")
 	cmd.Flags().StringVar(&profileOutput, "profile-output", "", "Write a local JSON v1 push profile to this file (local diagnostic only, mode 0600). Parent directory must exist. Enables profiling; prints path and bottleneck hints to stderr unless --quiet. Works with --json and --timing.")
 	cmd.Flags().StringVar(&profileTrace, "profile-trace", "", "Write an optional JSONL trace of profile events to this file (mode 0600). Requires --profile-output and a distinct regular-file destination with an existing parent. JSON records an opaque trace reference, not the path; the actual path is printed to stderr unless --quiet.")
-	cmd.Flags().IntVar(&concurrency, "concurrency", 0, "Number of parallel uploads and HTTP connection-pool size. Must be >= 1. Overrides push.concurrency in config. Default: max(1, NumCPU/2) (tuned for steady-state re-push). For a one-time large COLD push, use ~22 to saturate the village pool toward the <5s target.")
+	cmd.Flags().IntVar(&concurrency, "concurrency", 0, "Number of parallel uploads and HTTP connection-pool size. Must be >= 1. Overrides push.concurrency in config. Default: max(1, NumCPU/2) (tuned for steady-state re-push). For a one-time large COLD push, raise it to about 2x NumCPU and confirm throughput with --timing.")
 	cmd.Flags().StringVar(&repository, "repository", "", "Only push sessions carrying this Git repository's canonical project identity (a path). Peasant first uses the normalized checkout upstream remote when there is one it can normalize, then the normalized origin remote, so separate clones using the same remote share an identity. If neither is usable — including when there is no origin remote or a remote is a local path or file:// URL — identity instead comes from the worktree paths the sessions were recorded in, which belong to that directory alone. A repository nested inside another keeps its own identity and never inherits the outer one's. Which identity was used is printed when the push runs. Default: every configured session")
-	cmd.Flags().DurationVar(&timeout, "timeout", 0, "Overall time budget for the whole upload (e.g. 5s). The per-request client timeout does not bound a push, which issues several requests in sequence, so a village that accepts a connection and never answers can stall for minutes. On expiry the push gives up and reports what did and did not reach the village. Default: no budget. Git hooks always pass one.")
+	cmd.Flags().StringArrayVar(&sessionIDs, pushSessionFlag, nil, "Push only this session (repeatable; combines with --sessions-from). The selection is an AND with --repository, --source-harness, the saved selection and readiness; a session that fails one is reported, never sent. The subagent sessions of each named main session travel with it, nested ones included, and follow its saved-selection decision. Skips the push wizard. A real run refuses an id the local store does not hold")
+	clicontract.RegisterSessionsFrom(cmd)
+	cmd.Flags().StringArrayVar(&collectiveRefs, pushCollectiveFlag, nil, "Share each sent transcript with this collective: a name, UUID or page URL, as in village pull (repeatable; needs --session or --sessions-from). Publishes private and unlicensed and skips your auto-publish rules for the named sessions, so it asks for confirmation once unless --yes is given. A --dry-run reads the collective list to resolve the names, and the visibility of any transcript it would update, and writes nothing")
+	cmd.Flags().BoolVar(&withoutSubagents, pushWithoutSubagentsFlag, false, "Leave out the subagent sessions of the named main sessions, the whole tree; the plan counts them under subagentsOmitted")
+	cmd.Flags().DurationVar(&timeout, "timeout", 0, "Overall time budget for the whole upload (e.g. 5s). The per-request client timeout does not bound a push, which issues several requests in sequence, so a peasant online server that accepts a connection and never answers can stall for minutes. On expiry the push gives up and reports what did and did not reach peasant online. Default: no budget. Git hooks always pass one.")
 
 	return cmd
 }
@@ -752,26 +1158,37 @@ func applyUploadBudgetError(timeout time.Duration, contextErr, runErr error, run
 // stores on sessions, and the identities of any directories inside the same
 // worktree that carry their own. The resulting scope is applied as an additional
 // AND filter and therefore cannot widen configured selection.
-func resolveRepositoryScope(ctx context.Context, db *store.Store, root string) (*push.RepositoryScope, error) {
-	abs, err := filepath.Abs(root)
-	if err != nil {
-		return nil, fmt.Errorf(
-			"scope village push to repository: path %q could not be resolved during --repository processing: %w; nothing was uploaded; pass the path to an existing Git repository",
-			root, err)
-	}
+func resolveRepositoryScope(ctx context.Context, db *store.Store, root, preResolvedRoot, preResolvedRemote string) (*push.RepositoryScope, error) {
+	// The caller resolves the repository ahead of the budget clock, for the
+	// waiting-request lookup, and hands the answer here so this does not run git
+	// for it again. When it has none — that resolution failed, or the push never
+	// ran it — this resolves it exactly as it always did.
+	canonicalRoot, remote := preResolvedRoot, preResolvedRemote
 	resolver := &ingest.ExecGitResolver{}
-	canonicalRoot, err := resolver.ResolveRepositoryRoot(ctx, abs)
-	if err != nil {
-		return nil, fmt.Errorf(
-			"scope village push to repository: Git could not resolve a repository root from %q during --repository processing: %w; nothing was uploaded; pass a path inside an existing Git repository",
-			abs, err)
+	// The path the messages below name: the caller's resolved root when it gave
+	// one, and otherwise the absolute path this resolves the root from.
+	abs := canonicalRoot
+	if canonicalRoot == "" || remote == "" {
+		resolvedAbs, err := filepath.Abs(root)
+		if err != nil {
+			return nil, fmt.Errorf(
+				"scope village push to repository: path %q could not be resolved during --repository processing: %w; nothing was uploaded; pass the path to an existing Git repository",
+				root, err)
+		}
+		abs = resolvedAbs
+		canonicalRoot, err = resolver.ResolveRepositoryRoot(ctx, abs)
+		if err != nil {
+			return nil, fmt.Errorf(
+				"scope village push to repository: Git could not resolve a repository root from %q during --repository processing: %w; nothing was uploaded; pass a path inside an existing Git repository",
+				abs, err)
+		}
+		// Ask for the remote the same way ingestion does, so the identity below is
+		// byte-identical to the one stamped on sessions. The walk stops at this
+		// repository's own boundary, so a repository nested inside another one is
+		// never given its parent's remote — and therefore never its parent's
+		// sessions.
+		remote, _, _ = resolver.WalkUpRemoteURL(ctx, canonicalRoot)
 	}
-	// Ask for the remote the same way ingestion does, so the identity below is
-	// byte-identical to the one stamped on sessions. The walk stops at this
-	// repository's own boundary, so a repository nested inside another one is
-	// never given its parent's remote — and therefore never its parent's
-	// sessions.
-	remote, _, _ := resolver.WalkUpRemoteURL(ctx, canonicalRoot)
 	installationSalt := db.InstallationSalt()
 	identity, _, err := ingest.DeriveProjectIdentifiers(installationSalt, remote, canonicalRoot)
 	if err != nil {
@@ -1025,9 +1442,25 @@ type pushRun struct {
 	// user to push EVERY project on the machine. The flag value is known the
 	// moment the flag is read, so it is kept from then on.
 	requestedRepository string
-	scope               *push.RepositoryScope
-	result              *push.PushResult
-	annotationSummary   *push.AnnotationPushSummary
+	// pushedRoot and pushedRemote are the repository being pushed, resolved once
+	// ahead of the budget clock for the waiting-request lookup and reused by the
+	// scope resolution below instead of running git for the same answer again.
+	// Empty when that resolution failed, in which case the scope resolves them.
+	pushedRoot   string
+	pushedRemote string
+	// sharedClient is the pooled client the lookup used, when credentials were
+	// already in hand ahead of the clock: the upload reuses it so one push opens
+	// one set of connections. The three fields beside it record what it was built
+	// for and how wide its pool is, so a run whose credentials or concurrency
+	// differ from those builds its own: a client built for one village, one key
+	// or one parallelism must not serve another.
+	sharedClient         *village.VillageClient
+	sharedClientBaseURL  string
+	sharedClientAPIKey   string
+	sharedClientPoolSize int
+	scope                *push.RepositoryScope
+	result               *push.PushResult
+	annotationSummary    *push.AnnotationPushSummary
 	// binding is the explicitly-overridden config/data/state context this push
 	// runs under. Every recovery command must retain it or it diagnoses a
 	// different store from the one that failed.
@@ -1066,7 +1499,7 @@ func (r *pushRun) resolveScope(ctx context.Context, db *store.Store, repository 
 		r.requestedRepository = repository
 	}
 	r.phase = pushPhaseScope
-	scope, err := resolveRepositoryScope(ctx, db, repository)
+	scope, err := resolveRepositoryScope(ctx, db, repository, r.pushedRoot, r.pushedRemote)
 	if err != nil {
 		return nil, err
 	}
@@ -1090,7 +1523,7 @@ func (r pushRun) repository() string {
 // repositoryCommand renders the by-hand push for whatever this run was confined
 // to, quoted so it survives a path with a space.
 func (r pushRun) repositoryCommand() string {
-	return githooks.ManualCommand(r.repository(), r.binding)
+	return clicommand.ManualPush(r.repository(), r.binding.Command())
 }
 
 // scopeSuffix names the repository a scoped push was confined to, so a message
@@ -1101,7 +1534,7 @@ func (r pushRun) scopeSuffix() string {
 	if repository == "" {
 		return ""
 	}
-	return " --repository " + githooks.ShellQuote(repository)
+	return " --repository " + clicommand.ShellQuote(repository)
 }
 
 // pushNothingAttemptedError marks a push failure that happened before a single
@@ -1157,22 +1590,28 @@ func uploadBudgetExceededError(budget time.Duration, run pushRun) error {
 //
 // The message asserted "the village did not answer in time" in every case. With
 // the village not running and a short budget, the whole budget was spent on
-// LOCAL work — resolving the repository scope — and zero HTTP requests were
-// made, so the sentence named the wrong culprit and sent the user to check a
-// network that was never used.
+// LOCAL work — resolving the repository scope — and no upload request was made,
+// so the sentence named the wrong culprit and sent the user to check a network
+// the upload never used.
+//
+// "The village was never contacted" is a separate falsehood: the
+// waiting-request lookup IS a village request, and it may well have been
+// answered. It runs ahead of this budget and cannot draw on it, which is the
+// causal claim worth making — so the sentence says what the budget went on and
+// leaves the village out of it.
 func budgetPhaseNarrative(run pushRun, uploaded, failed, annotationChanges, annotationErrors int) (why, when, impact string) {
 	if run.reachedVillage() {
-		return "the village did not answer in time. A village that accepts a connection and then stalls is the usual cause; a refused connection fails immediately instead",
+		return "peasant online did not answer in time. A server that accepts a connection and then stalls is the usual cause; a refused connection fails immediately instead",
 			fmt.Sprintf("after %d transcript(s) had been uploaded and %d annotation change(s) completed, with %d transcript and %d annotation error(s) recorded", uploaded, annotationChanges, failed, annotationErrors),
-			"whatever was uploaded before the cap is on the village and is recorded locally, so it is skipped next time; the rest was not sent, and nothing local was changed or lost."
+			"whatever was uploaded before the cap is on peasant online and is recorded locally, so it is skipped next time; the rest was not sent, and nothing local was changed or lost."
 	}
 	switch run.phase {
 	case pushPhaseScope:
-		return "the budget expired during local work, before any village request was made: resolving which recorded sessions belong to this repository. The village was never contacted, so it is not the cause",
+		return "the budget expired during local work, before the upload sent anything: resolving which recorded sessions belong to this repository. The waiting-request lookup runs ahead of this budget and cannot draw on it, so peasant online is not where this budget went",
 			"while resolving the repository scope",
 			"nothing was sent and nothing was published; nothing local was changed or lost."
 	default:
-		return "the budget expired during local work, before any village request was made: loading credentials and config, opening the analytics store, and preparing the run. The village was never contacted, so it is not the cause",
+		return "the budget expired during local work, before the upload sent anything: loading credentials and config, opening the analytics store, and preparing the run. The waiting-request lookup runs ahead of this budget and cannot draw on it, so peasant online is not where this budget went",
 			"before the upload started",
 			"nothing was sent and nothing was published; nothing local was changed or lost."
 	}
@@ -1209,7 +1648,7 @@ func budgetRecovery(budget time.Duration, run pushRun, uploaded, annotationChang
 	}
 	return fmt.Sprintf(
 		"this run recorded no upload progress inside the cap, so retrying alone may never finish it. "+
-			"If the village is simply unreachable the next attempt can succeed; if it is reachable, the remaining transcript or annotation work does not fit in %s and every commit will spend the whole budget and stop in the same place. "+
+			"If peasant online is simply unreachable the next attempt can succeed; if it is reachable, the remaining transcript or annotation work does not fit in %s and every commit will spend the whole budget and stop in the same place. "+
 			"Run '%s' by hand once to settle which it is — run by hand it has no budget.%s",
 		budget, manual, hookReinstallAdvice(budget, run))
 }
@@ -1254,11 +1693,66 @@ func raisedBudget(budget time.Duration) time.Duration {
 func runPushStages(
 	ctx context.Context,
 	transcriptStage func(context.Context) (*push.PushResult, error),
-	annotationStage func(context.Context) (*push.AnnotationPushSummary, error),
+	annotationStage func(context.Context, *push.PushResult) (*push.AnnotationPushSummary, error),
 ) (result *push.PushResult, transcriptErr error, annotationSummary *push.AnnotationPushSummary, annotationErr error) {
 	result, transcriptErr = transcriptStage(ctx)
-	annotationSummary, annotationErr = annotationStage(ctx)
+	annotationSummary, annotationErr = annotationStage(ctx, result)
 	return
+}
+
+// annotationSelectionForRun decides which annotations a CLI push publishes.
+// When the chooser narrowed the run to sessions picked one by one, annotations
+// go only with the ones the village now holds, exactly as they do from the
+// Share wizard. Otherwise the selection built from the configuration and flags
+// stands.
+func annotationSelectionForRun(selection push.AnnotationSelection, chooserNarrowed bool, published *push.PushResult) push.AnnotationSelection {
+	if chooserNarrowed {
+		return selection.WithinPublishedSessions(published)
+	}
+	return selection
+}
+
+// failedSessions counts the sessions a run tried to send and could not: an
+// upload error, an upload peasant online refused, or a local check that
+// failed. A push that names its sessions reads its plan's errors count, the
+// one its summary prints. Any other push reads its sessions, leaving out the
+// ones that were not ready: a session that is not ready was never sent, and
+// neither it nor an excluded, held or unchanged session is a failure.
+func failedSessions(result *push.PushResult, plan *jsonPushPlan) int {
+	if result == nil {
+		return 0
+	}
+	if plan != nil {
+		return countsOfPlan(plan.Plan).Errors
+	}
+	failed := 0
+	for _, session := range result.Sessions {
+		if session.Status != push.PushStatusError {
+			continue
+		}
+		if _, notReady := push.NotReadyReasonOf(session.Error); !notReady {
+			failed++
+		}
+	}
+	return failed
+}
+
+// pushSessionsFailedError is the error of a run that reached peasant online
+// and could not send some of its sessions. It exits 1.
+type pushSessionsFailedError struct{ failed int }
+
+func (e *pushSessionsFailedError) Error() string {
+	return fmt.Sprintf("village push: %d session(s) could not be published; the others in this run were sent, so part of the work may be published; the per-session errors are in the command's output and the push error log; fix them and re-run the push", e.failed)
+}
+
+// failedSessionsError is the error of a run with failed sessions, nil when
+// none failed.
+func failedSessionsError(result *push.PushResult, plan *jsonPushPlan) error {
+	failed := failedSessions(result, plan)
+	if failed == 0 {
+		return nil
+	}
+	return &pushSessionsFailedError{failed: failed}
 }
 
 // firstPushStageError retains the existing transcript-before-annotation error
@@ -1270,17 +1764,25 @@ func firstPushStageError(transcriptErr, annotationErr error) error {
 	return annotationErr
 }
 
-// sourceHarnessHelp builds the --source-harness flag help text by deriving
-// the provider list from schema.AllHarnesses (the canonical ingestion-supported
-// harness set). Deriving — rather than hardcoding — means adding a new harness
-// to AllHarnesses updates this help string automatically, so it can never drift
-// out of sync with the providers peasant actually supports.
+// sourceHarnessHelp builds the --source-harness flag help text from
+// ingest.HarvestableHarnesses(), the harnesses this build has an adapter for.
+// Deriving it from the adapter registry, rather than hardcoding it or reading
+// the wider declared set, means the help lists exactly the harnesses whose
+// sessions this build can have stored, and changes when an adapter is added or
+// removed.
 func sourceHarnessHelp() string {
-	names := make([]string, len(schema.AllHarnesses))
-	for i, h := range schema.AllHarnesses {
+	return fmt.Sprintf("Filter to a specific harness (%s)", harvestableHarnessList())
+}
+
+// harvestableHarnessList renders ingest.HarvestableHarnesses() as the
+// comma-separated list that harness-filter help text embeds.
+func harvestableHarnessList() string {
+	harvestable := ingest.HarvestableHarnesses()
+	names := make([]string, len(harvestable))
+	for i, h := range harvestable {
 		names[i] = h.String()
 	}
-	return fmt.Sprintf("Filter to a specific harness (%s)", strings.Join(names, ", "))
+	return strings.Join(names, ", ")
 }
 
 // buildAnnotationSelection assembles a push.AnnotationSelection from the
@@ -1309,14 +1811,37 @@ func buildAnnotationSelection(ids, hashes []string) push.AnnotationSelection {
 
 // jsonPushResult is the JSON-safe output for peasant push --json.
 type jsonPushResult struct {
-	New         int               `json:"new"`
-	Updated     int               `json:"updated"`
-	Skipped     int               `json:"skipped"`
-	Errors      int               `json:"errors"`
-	Held        int               `json:"held"`
-	EmptyReason string            `json:"empty_reason,omitempty"`
-	Sessions    []jsonPushSession `json:"sessions"`
-	Annotations *jsonAnnotResult  `json:"annotations,omitempty"`
+	// jsonPushPlan is set only when the run names its sessions. Its keys are
+	// additive: a document without it is unchanged.
+	*jsonPushPlan
+	New      int               `json:"new"`
+	Updated  int               `json:"updated"`
+	Skipped  int               `json:"skipped"`
+	Errors   int               `json:"errors"`
+	Held     int               `json:"held"`
+	Sessions []jsonPushSession `json:"sessions"`
+	// Meta carries warnings (always an array), and empty_code beside
+	// empty_reason when nothing was pushed, flat in the document.
+	clicontract.Meta
+	Annotations *jsonAnnotResult `json:"annotations,omitempty"`
+	// Refusal names why the push stopped before any peasant online request
+	// and how to proceed. Set only on a refused run, which exits 3.
+	Refusal string `json:"refusal,omitempty"`
+}
+
+// publicConsentJSONRefusal is the refusal a public push gets under --json
+// without --yes. It is printed inside the JSON document and returned as the
+// command's error, so a caller reading either one learns the fix.
+const publicConsentJSONRefusal = "a public push needs explicit consent, and --json is an output format, not consent; nothing was uploaded; re-run with --yes to publish publicly, or push privately"
+
+// printPushRefusalJSON writes the one JSON document of a push refused before
+// any peasant online request: zero counts, no sessions, and the refusal.
+func printPushRefusalJSON(w io.Writer, refusal string, warnings []clicontract.Warning) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	meta := clicontract.NewMeta()
+	meta.Warnings = append(meta.Warnings, warnings...)
+	return enc.Encode(jsonPushResult{Sessions: []jsonPushSession{}, Meta: meta, Refusal: refusal})
 }
 
 // jsonAnnotResult is the JSON-safe annotation push summary.
@@ -1352,17 +1877,86 @@ type jsonPushSession struct {
 	Title     string `json:"title,omitempty"`
 	Status    string `json:"status"`
 	Error     string `json:"error,omitempty"`
+	// RequiredCapabilities lists the exact receiver capability tokens this
+	// session's durable payload requires, derived locally without any network
+	// call. It is populated on a dry-run scan and on a real push; it describes
+	// the payload, never a receiver.
+	RequiredCapabilities []string `json:"required_capabilities,omitempty"`
+}
+
+// jsonPushPlan is the plan of a push that names its sessions: one entry per
+// requested session, with the collectives it shares with.
+type jsonPushPlan struct {
+	DryRun            bool             `json:"dry_run"`
+	Collectives       []planCollective `json:"collectives"`
+	Visibility        string           `json:"visibility"`
+	NeedsConfirmation bool             `json:"needsConfirmation"`
+	Plan              []planEntry      `json:"plan"`
+	// The plan's verdicts that the counts every push prints have no key
+	// for. With new, updated, skipped, errors and held they count every
+	// plan entry, subagent sessions included, exactly once.
+	NotReady       int `json:"not_ready"`
+	Excluded       int `json:"excluded"`
+	UnknownSession int `json:"unknown_session"`
+	// inputWarnings goes into the document's warnings, beside the plan.
+	inputWarnings []clicontract.Warning
 }
 
 // printPushJSON outputs the push result as JSON including annotation summary.
 func printPushJSON(w io.Writer, result *push.PushResult, annSummary *push.AnnotationPushSummary, annErr error) error {
+	return printPushJSONWithPlan(w, result, annSummary, annErr, nil)
+}
+
+// printPushPlan prints the plan of a push that names its sessions, one line
+// per session and one per subagent session under it.
+func printPushPlan(w io.Writer, plan *jsonPushPlan) {
+	fmt.Fprintln(w, "\nPlan:")
+	var line func(entry planEntry, indent string)
+	line = func(entry planEntry, indent string) {
+		text := indent + entry.SessionID + "  " + string(entry.Verdict)
+		if entry.Reason != "" {
+			text += " (" + string(entry.Reason) + ")"
+		}
+		if entry.SubagentsOmitted > 0 {
+			text += fmt.Sprintf(", %d subagent session(s) left out", entry.SubagentsOmitted)
+		}
+		fmt.Fprintln(w, text)
+		if entry.Next != "" {
+			fmt.Fprintln(w, indent+"  next: "+entry.Next)
+		}
+		for _, sub := range entry.Subagents {
+			line(sub, indent+"  ")
+		}
+	}
+	for _, entry := range plan.Plan {
+		line(entry, "  ")
+	}
+}
+
+// printPushJSONWithPlan is printPushJSON with the plan of a push that names
+// its sessions. A nil plan prints the document printPushJSON always printed.
+func printPushJSONWithPlan(w io.Writer, result *push.PushResult, annSummary *push.AnnotationPushSummary, annErr error, plan *jsonPushPlan) error {
+	meta := clicontract.NewMeta()
+	if result.EmptyReason != "" {
+		meta.EmptyCode = result.EmptyCode
+		meta.EmptyReason = result.EmptyReason
+	}
+	counts := runCounts(result, plan)
+	if plan != nil {
+		meta.Warnings = append(meta.Warnings, plan.inputWarnings...)
+		counted := *plan
+		counted.NotReady, counted.Excluded, counted.UnknownSession = counts.NotReady, counts.Excluded, counts.UnknownSession
+		plan = &counted
+	}
 	out := jsonPushResult{
-		New:         result.New,
-		Updated:     result.Updated,
-		Skipped:     result.Skipped,
-		Errors:      result.Errors,
-		Held:        result.Held,
-		EmptyReason: result.EmptyReason,
+		jsonPushPlan: plan,
+		New:          counts.New,
+		Updated:      counts.Updated,
+		Skipped:      counts.Skipped,
+		Errors:       counts.Errors,
+		Held:         counts.Held,
+		Sessions:     []jsonPushSession{},
+		Meta:         meta,
 	}
 	for _, sr := range result.Sessions {
 		js := jsonPushSession{
@@ -1370,6 +1964,9 @@ func printPushJSON(w io.Writer, result *push.PushResult, annSummary *push.Annota
 			HostSlug:  sr.HostSlug,
 			Title:     sr.Title,
 			Status:    sr.Status.String(),
+		}
+		for _, capability := range sr.RequiredCapabilities {
+			js.RequiredCapabilities = append(js.RequiredCapabilities, string(capability))
 		}
 		if sr.Error != nil {
 			js.Error = sr.Error.Error()
@@ -1422,7 +2019,7 @@ func printAnnotationSummary(w io.Writer, summary *push.AnnotationPushSummary, er
 	if summary.SkipReason != "" {
 		fmt.Fprintf(w, "\nAnnotations: skipped (%d annotations not uploaded)\n", summary.Total)
 		fmt.Fprintf(w, "  Reason: %s\n", summary.SkipReason)
-		fmt.Fprintf(w, "  Your transcript push was not affected. Upgrade the village to enable annotation syncing.\n")
+		fmt.Fprintf(w, "  Your transcript push was not affected. Upgrade peasant online to enable annotation syncing.\n")
 		printUnpublishableAnnotations(w, summary)
 		return
 	}
@@ -1479,7 +2076,10 @@ type outputLevel int
 
 const (
 	// outputQuiet suppresses the summary and redaction report, leaving only
-	// errors (stderr) and a single final result line (stdout).
+	// errors (stderr), a waiting prompt request, and a single final result line
+	// (stdout). The waiting request is why it is not simply "errors and a
+	// result": a hook runs with --quiet, and a hook run is the one surface that
+	// reaches an author whose prompts a reviewer asked for.
 	outputQuiet outputLevel = iota
 	// outputNormal prints a concise summary (the default).
 	outputNormal
@@ -1505,7 +2105,11 @@ func (l outputLevel) String() string {
 // bodies) and any annotation error to a timestamped log under the XDG state
 // directory, returning the file path. The default summary only shows an error
 // count, so this gives the user the full detail without re-running with --verbose.
-func writePushErrorLog(result *push.PushResult, annSummary *push.AnnotationPushSummary, annErr error, villageURL string, stateDirOv string) (string, error) {
+//
+// counts are the run's runCounts, the ones its summary printed. With a plan a
+// session that is not ready was not sent: the log counts it apart from the
+// errors and labels its line, so the log and the summary agree.
+func writePushErrorLog(result *push.PushResult, counts pushCounts, annSummary *push.AnnotationPushSummary, annErr error, villageURL string, stateDirOv string) (string, error) {
 	logDir := filepath.Join(defaults.ResolveStateDirPathWith(stateDirOv).String(), "logs")
 	if err := os.MkdirAll(logDir, defaults.PrivateDirPerm); err != nil {
 		return "", fmt.Errorf("create log directory %s: %w", logDir, err)
@@ -1517,8 +2121,12 @@ func writePushErrorLog(result *push.PushResult, annSummary *push.AnnotationPushS
 	fmt.Fprintf(&b, "peasant push error log — %s\n", now.Format(time.RFC3339))
 	fmt.Fprintf(&b, "village: %s\n", villageURL)
 	if result != nil {
-		fmt.Fprintf(&b, "transcripts: %d new, %d updated, %d error(s), %d skipped, %d held\n",
-			result.New, result.Updated, result.Errors, result.Skipped, result.Held)
+		fmt.Fprintf(&b, "transcripts: %d new, %d updated, %d error(s), %d skipped, %d held",
+			counts.New, counts.Updated, counts.Errors, counts.Skipped, counts.Held)
+		if counts.fromPlan {
+			fmt.Fprintf(&b, ", %d not sent because not ready (not errors)", counts.NotReady)
+		}
+		b.WriteString("\n")
 	}
 	if annSummary != nil {
 		fmt.Fprintf(&b, "annotations: %d created, %d updated, %d skipped, %d error(s)\n",
@@ -1529,7 +2137,11 @@ func writePushErrorLog(result *push.PushResult, annSummary *push.AnnotationPushS
 	if result != nil {
 		for _, sr := range result.Sessions {
 			if sr.Status == push.PushStatusError && sr.Error != nil {
-				fmt.Fprintf(&b, "%s/%s\t%s\n", sr.HostSlug, sr.SessionID, sr.Error.Error())
+				label := ""
+				if _, notReady := push.NotReadyReasonOf(sr.Error); notReady && counts.fromPlan {
+					label = "not sent (not ready): "
+				}
+				fmt.Fprintf(&b, "%s/%s\t%s%s\n", sr.HostSlug, sr.SessionID, label, sr.Error.Error())
 			}
 		}
 	}
@@ -1852,17 +2464,18 @@ func resolveOutputLevel(quiet, verbose bool) (outputLevel, error) {
 // printPushResultLine prints the single terse result line used in --quiet mode.
 // It omits the multi-line "Summary:" block and per-session detail, keeping only
 // the final tally so scripts get a confirmation without noise.
-func printPushResultLine(w io.Writer, result *push.PushResult, dryRun bool) {
+func printPushResultLine(w io.Writer, counts pushCounts, dryRun bool) {
 	if dryRun {
-		fmt.Fprintf(w, "pushed 0 (dry run): %d would push\n", result.New+result.Updated)
+		fmt.Fprintf(w, "pushed 0 (dry run): %d would push\n", counts.New+counts.Updated)
 	} else {
-		fmt.Fprintf(w, "pushed %d session(s), %d error(s)\n", result.New+result.Updated, result.Errors)
+		fmt.Fprintf(w, "pushed %d session(s), %d error(s)\n", counts.New+counts.Updated, counts.Errors)
 	}
 }
 
 // printPushSummary outputs the human-readable push summary.
-// Per-session detail rows are only printed when verbose=true.
-func printPushSummary(w io.Writer, result *push.PushResult, dryRun bool, verbose bool) {
+// Per-session detail rows are only printed when verbose=true. The counts are
+// runCounts: a plan's tally when the push names its sessions.
+func printPushSummary(w io.Writer, result *push.PushResult, counts pushCounts, dryRun bool, verbose bool) {
 	if verbose {
 		for _, sr := range result.Sessions {
 			var statusLabel string
@@ -1893,13 +2506,49 @@ func printPushSummary(w io.Writer, result *push.PushResult, dryRun bool, verbose
 	}
 
 	if dryRun {
-		wouldPush := result.New + result.Updated
-		fmt.Fprintf(w, "Dry run summary: %d would push, %d unchanged (0 errors — no HTTP calls made)\n",
-			wouldPush, result.Skipped)
+		wouldPush := counts.New + counts.Updated
+		if counts.fromPlan {
+			fmt.Fprintf(w, "Dry run summary: %d would push (%d new, %d updated), %d unchanged, %d held, %d failed, %d not ready, %d excluded, %d unknown (nothing uploaded)\n",
+				wouldPush, counts.New, counts.Updated, counts.Skipped, counts.Held, counts.Errors, counts.NotReady, counts.Excluded, counts.UnknownSession)
+		} else {
+			fmt.Fprintf(w, "Dry run summary: %d would push, %d unchanged, %d held, %d error(s) (nothing uploaded)\n",
+				wouldPush, counts.Skipped, counts.Held, counts.Errors)
+		}
+		if required := requiredCapabilitiesAcross(result); len(required) > 0 {
+			fmt.Fprintf(w, "Dry run: receiver support was not checked; this selection requires: %s\n", strings.Join(required, ", "))
+		}
+	} else if counts.fromPlan {
+		fmt.Fprintf(w, "Summary: %d new, %d updated, %d error(s), %d skipped, %d held, %d not ready, %d excluded, %d unknown\n",
+			counts.New, counts.Updated, counts.Errors, counts.Skipped, counts.Held, counts.NotReady, counts.Excluded, counts.UnknownSession)
 	} else {
 		fmt.Fprintf(w, "Summary: %d new, %d updated, %d error(s), %d skipped, %d held\n",
-			result.New, result.Updated, result.Errors, result.Skipped, result.Held)
+			counts.New, counts.Updated, counts.Errors, counts.Skipped, counts.Held)
 	}
+}
+
+// requiredCapabilitiesAcross returns the sorted, deduplicated union of the
+// receiver capability tokens the run's durable payloads require. It is derived
+// from the offline scan, so it reflects the payloads alone and never a
+// receiver's support.
+func requiredCapabilitiesAcross(result *push.PushResult) []string {
+	if result == nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	for _, session := range result.Sessions {
+		for _, capability := range session.RequiredCapabilities {
+			seen[string(capability)] = struct{}{}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	required := make([]string, 0, len(seen))
+	for token := range seen {
+		required = append(required, token)
+	}
+	sort.Strings(required)
+	return required
 }
 
 // printErrorSummaryTable prints an "Errors by type:" breakdown grouping the
@@ -1965,6 +2614,21 @@ func buildPushWizardSessions(
 	return wizSessions, nil
 }
 
+// pushWizardEnabled reports whether this run opens the interactive push wizard.
+// --last-good skips it: the wizard's preview reads the session's available
+// (latest attempt) content while the flag publishes the last-good authority,
+// and a session with a latest attempt is not even selectable in the wizard
+// (it reads as NeedsIngest). The flag does not imply --non-interactive: the
+// public-consent prompt still applies.
+//
+// A run that names its sessions (--session, --sessions-from) skips it too: the
+// selection is already made.
+func pushWizardEnabled(dryRun, jsonOutput, isTTY, nonInteractive, lastGood, explicitSessions bool) bool {
+	interactive := isTTY && !jsonOutput && !nonInteractive
+	selectionPending := !dryRun && !lastGood && !explicitSessions
+	return interactive && selectionPending
+}
+
 // runPushWizard is a thin TTY wrapper over buildPushWizardSessions: it builds the
 // selection-aware session list, runs the interactive BubbleTea program, and
 // returns the session IDs the user confirmed for push (nil if cancelled, empty
@@ -2027,7 +2691,7 @@ func storedSessionEntries(ctx context.Context, reader availableContentReader) pu
 		if err != nil {
 			return push.StoredContent{}, fmt.Errorf("preview session %q: %w", sessionID, err)
 		}
-		snapshot, err := reader.ReadSessionAvailable(ctx, id)
+		snapshot, err := readPublicationSnapshot(ctx, reader, id)
 		if err != nil {
 			return push.StoredContent{}, err
 		}
@@ -2098,25 +2762,6 @@ func pushCandidates(
 	default:
 		return db.UnpushedSessions(ctx)
 	}
-}
-
-// filterToSelectedSessions narrows rows to an explicit session selection, which
-// is what the interactive wizard produces. An empty selection narrows nothing.
-func filterToSelectedSessions(sessions []ingest.PushSessionRow, selected []string) []ingest.PushSessionRow {
-	if len(selected) == 0 {
-		return sessions
-	}
-	keep := make(map[string]bool, len(selected))
-	for _, id := range selected {
-		keep[id] = true
-	}
-	kept := make([]ingest.PushSessionRow, 0, len(sessions))
-	for _, session := range sessions {
-		if keep[session.SessionID] {
-			kept = append(kept, session)
-		}
-	}
-	return kept
 }
 
 // configSourceDescription names where a configured value came from, so a refusal
@@ -2243,7 +2888,7 @@ func printRedactionReport(w io.Writer, record redactionRecord) {
 	}
 	if record.MissingMetadataCount > 0 {
 		entries = append(entries, redactionRecordEntry("note:",
-			fmt.Sprintf("%d session(s) need database metadata and matching entries - run 'peasant ingest' with the retained source available before upload",
+			fmt.Sprintf("%d session(s) need database metadata and matching entries - run 'peasant ingest' with the stored source available before upload",
 				record.MissingMetadataCount)))
 	}
 	fmt.Fprintln(w, strings.Join(entries, redactionRecordEntrySeparator))

@@ -1,15 +1,10 @@
 package kickstart_test
 
 import (
-	"bytes"
 	_ "embed"
-	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/salt"
@@ -48,15 +43,9 @@ type fileSlicePreviewDoc struct {
 
 func loadFileSlicePreviewDoc(t *testing.T) fileSlicePreviewDoc {
 	t.Helper()
-	dec := yaml.NewDecoder(bytes.NewReader(fileSlicePreviewData))
-	dec.KnownFields(true)
 	var doc fileSlicePreviewDoc
-	if err := dec.Decode(&doc); err != nil {
+	if err := testutil.DecodeFixtureYAML(fileSlicePreviewData, &doc); err != nil {
 		t.Fatalf("decode testdata/file_slice_preview.yaml: %v", err)
-	}
-	var trailing any
-	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
-		t.Fatal("file_slice_preview.yaml must hold exactly one document")
 	}
 	if len(doc.RequiredCases) == 0 {
 		t.Fatal("the file-slice fixture declares no required cases")
@@ -115,12 +104,16 @@ func TestSourceTurns_ASlicedFileReadEqualsTheWholeFileRead(t *testing.T) {
 				Source:    ftue.SessionSource{Path: path, Root: dir, Origin: ftue.SessionSourceOriginFile},
 			}
 			reader := func(slice int64) *kickstart.SourceTurns {
+				opts := kickstart.TerminalCaptureOptions()
+				if slice > 0 {
+					opts.FirstReadBytes, opts.SliceReadBytes = slice, slice
+				} else {
+					opts.FirstReadBytes, opts.SliceReadBytes = 1<<20, 1<<20
+				}
 				return kickstart.NewSourceTurns(&ingest.OSFileSystem{}, []ftue.SessionListing{listing},
 					kickstart.WithSourceTurnsGitResolver(testutil.NoGitResolver()),
 					kickstart.WithSourceTurnsSalt(salt.Salt{}),
-					kickstart.WithSourceTurnsSliceBudget(slice),
-					kickstart.WithSourceTurnsFirstPageBudget(slice),
-					kickstart.WithSourceTurnsPreviewBudget(slice))
+					kickstart.WithSourceTurnsCaptureOptions(opts))
 			}
 
 			// The reference: the whole-file read the preview used before paging.
@@ -134,7 +127,7 @@ func TestSourceTurns_ASlicedFileReadEqualsTheWholeFileRead(t *testing.T) {
 
 			// The sliced read, driven to exhaustion the way a reader scrolling does.
 			sliced := reader(c.SliceBytes)
-			turns, err := sliced.Turns(sessionID)
+			turns, _, err := sliced.FirstTurns(sessionID)
 			if err != nil {
 				t.Fatalf("read the first slice: %v", err)
 			}

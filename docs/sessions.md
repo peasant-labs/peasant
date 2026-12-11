@@ -2,9 +2,9 @@
 
 `peasant sessions` inspects the sessions peasant has ingested into the local
 analytics database. It is the terminal-first counterpart to the web dashboard:
-`list` answers *"what sessions do I have?"* and `context` answers *"what
-happened around this point in one session?"* — both rendered for humans in the
-terminal.
+`list` answers *"what sessions do I have?"*, `context` answers *"what happened
+around this point in one session?"*, and `prompts` answers *"what did the person
+ask for?"*.
 
 > **`sessions context` vs `export sessions`:** `sessions context` produces
 > **human-readable terminal rendering** of a window of a transcript. `peasant
@@ -27,6 +27,8 @@ peasant sessions list
 peasant sessions list --limit 50
 peasant sessions list --harness claude-code --since 7d
 peasant sessions list --project peasant --sort tokens
+peasant sessions list --include-subagents
+peasant sessions list --has subagent,mcp --min-turns 5 --max-turns 200
 peasant sessions list --json | jq '.[].id'
 ```
 
@@ -35,17 +37,50 @@ Flags:
 | Flag | Default | Meaning |
 |------|---------|---------|
 | `--limit <n>` | `20` | Maximum sessions to show (`0` = no limit) |
-| `--harness <h>` | — | Filter by harness: `claude-code`, `gemini-cli`, `codex`, `opencode` |
+| `--harness <h>` | — | Filter by harness wire value (any known harness; see [`bestiary.md`](bestiary.md#known-harnesses-declared-support-and-this-build)) |
 | `--project <name>` | — | Filter by project name (matches git remote URL or directory basename) |
 | `--tag <tag>` | — | Filter by session tag (see [Tags](#peasant-sessions-tag)) |
 | `--since <when>` | — | Sessions starting after a date (`7d`, `24h`, `2026-01-01`) |
-| `--until <when>` | — | Sessions starting before a date |
+| `--until <when>` | — | Sessions starting before a cutoff; a date includes its entire UTC day, while an RFC3339 timestamp is the exact exclusive cutoff |
+| `--has <facet>[,<facet>...]` | — | Only sessions where every named facet holds; repeat it or use commas |
+| `--min-turns <n>` | — | Only sessions with at least `n` turns, using the `turns` column |
+| `--max-turns <n>` | — | Only sessions with at most `n` turns, using the `turns` column |
 | `--sort <field>` | `date` | Sort by `date`, `turns`, `tokens`, or `project` |
 | `--reverse` | — | Ascending instead of descending |
 | `--json` | — | Emit a JSON array instead of a table |
 
 Use `--harness` with the canonical harness values; see
 [`docs/bestiary.md`](bestiary.md) for the full harness set and display names.
+
+An RFC3339 `--until` timestamp no longer has 24 hours added to it. Use a date
+alone when you want to include the whole UTC day.
+
+### Workflow facets
+
+A facet says what happened inside a session. Peasant reads it from the stored
+entries when the command runs, so nothing needs a re-index. An unknown facet, a
+negative turn bound, or `--min-turns` above `--max-turns` exits with status 2
+before the store opens. `--limit` applies after the facets.
+
+| facet | holds when |
+|---|---|
+| `subagent` | The session has a child session, or it called the `Task` or `Agent` tool. |
+| `skill` | The session ran a custom slash command, or it called the `Skill` or `skill` tool. |
+| `mcp` | It called a tool whose name starts with `mcp__`. |
+| `compact` | Its context was compacted: a compact boundary, or a compaction summary from Codex or OpenCode. Typing `/compact` alone does not count. |
+| `clear` | A `/clear` command is recorded in the session. |
+| `model-switch` | Its assistant turns observed more than one model. Claude Code's `<synthetic>` marker does not count as a model. |
+| `background` | A tool call's input sets `run_in_background` to true. |
+| `partial` | The session's active generation is marked partial. An older generation does not count. |
+
+A facet can only report what the harness recorded. `mcp` sees only tool names
+that start with `mcp__`, so a harness that names its MCP tools another way is not
+matched. OpenCode's current format stores no model on its assistant turns and no
+marker on a model switch, so `model-switch` does not hold for those sessions.
+
+With `--json`, each row carries `facets`: every facet that holds, not only the
+ones requested, in the order of the table above. It is `[]` when none holds. The
+table output does not read facets unless `--has` asks for them.
 
 ## `peasant sessions context`
 
@@ -90,6 +125,149 @@ depth-0 turn. For a depth-0 entry it is empty. A harness message graph, when one
 exists, is carried on the entry `parent_entry_id` link instead: OpenCode records
 a depth-0 message's parent message there. Renderers decide nesting by `depth`.
 
+## `peasant sessions prompts`
+
+Print only what the person typed in one session, in entry order. Use it to read
+a session's requests before you publish it, without the harness text that
+`context` and `export` include.
+
+```bash
+peasant sessions prompts <session-id>
+peasant sessions prompts <session-id> --max-chars 200
+peasant sessions prompts <session-id> --include-commands
+peasant sessions prompts <session-id> --json | jq -r '.prompts[].text'
+```
+
+Flags:
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--max-chars <n>` | `0` | Cut each prompt to `n` characters, on a character boundary (`0` = no cut). A cut prompt has `truncated: true` |
+| `--include-commands` | — | In the text view, print a command entry's stored text instead of `/name args`. The JSON `command` field is always present |
+| `--json` | — | Emit one JSON document instead of text |
+
+The selection is the stored fields: `role = user`, `depth = 0` and
+`entry_type = text`. The command adds no classification of its own. An entry
+that a harness injected is left out only when ingest stored it as system
+content. If a wrapper still reaches `role = user`, such as an IDE note from
+Claude Code, the command lists it; the fix belongs in the indexer.
+
+A slash-command or skill invocation stays in the list with `command` set, and
+its `text` is `/name args`.
+
+```json
+{
+  "warnings": [],
+  "sessionId": "11111111-2222-4333-8444-555555555555",
+  "parentSessionId": null,
+  "promptCount": 2,
+  "prompts": [
+    { "entryIndex": 0, "timestamp": "2026-10-29T10:00:00Z", "text": "fix the widget", "truncated": false, "command": null },
+    { "entryIndex": 9, "timestamp": "2026-10-29T10:12:00Z", "text": "/review 12", "truncated": false,
+      "command": { "name": "review", "args": "12" } }
+  ],
+  "note": ""
+}
+```
+
+- A subagent session has no human prompts. Its first user entry is the parent
+  agent's instruction. The command lists the entries it finds, sets
+  `parentSessionId`, and says so in `note`.
+- A session with no prompts exits 0 with `prompts: []`, the empty code
+  `no_matching_entries`, and a `note` that says why.
+- A session whose capture is a bounded preview gets the warning
+  `capture_bounded`: a long prompt may be cut. Text is otherwise whole, not the
+  2,000-byte preview that `context` shows.
+- A session that is not indexed is an error, exit 1, with the same text as
+  `sessions context`.
+
+The output is local and is not redacted.
+## `peasant sessions review`
+
+Redaction removes what its rules know. `sessions review` looks for what is left
+in sessions you name, before you publish them. It reads each session, runs your
+configured redactor on it in memory, and scans the result. It writes nothing,
+and it does not stop a publish on its own.
+
+```bash
+peasant sessions review --session <id>
+peasant sessions review --session <id> --owner-email you@example.org
+peasant sessions list --json --limit 20 | peasant sessions review --sessions-from - --json
+```
+
+| kind | what it found |
+|---|---|
+| `credential_assignment` | A secret-named `name: value` whose value is long, high in entropy, and known to no rule; a password-named value with symbols in it or no digit; or a password written on a `mysql -p<password>` command line. |
+| `credential_file_output` | A tool result from reading a credential-shaped file, a tool call that writes content to one, or a tool result listing two or more secret-named `NAME=value` lines. |
+| `foreign_email` | An address that survived redaction and is not yours, in a prompt, an assistant reply, a tool call's input or a tool result. Your addresses are your git identity and each `--owner-email`. |
+| `shareable_document_link` | A link on a closed list of document hosts that anyone holding it can open. |
+| `redaction_residue` | A hit from the redaction module's residue rules. Some are advisory: see below. |
+
+The rules are closed lists, kept in `internal/sessionreview`:
+
+- A credential-shaped file is one named `.env`, `.netrc`, `.npmrc`, `.pgpass`,
+  `.pypirc`, `credentials`, `credentials.json`, `.credentials.json`,
+  `application_default_credentials.json`, `auth.json`, `id_rsa`, `id_ed25519`,
+  `secrets.json`, `secrets.yaml`, `secrets.yml`, `service-account.json`,
+  `service_account.json` or `token.json`; any `.env.<name>`, such as
+  `.env.local` or `.env.production`, except a template ending in `.example`,
+  `.sample`, `.template` or `.dist`; and a path ending in `.kube/config`. A
+  Write or Edit call that writes content to one is a finding on the call, as
+  reading one is a finding on its result.
+- A password-named value belongs to a name ending in `password`, `passwd`,
+  `passphrase`, `secret` or `token`, such as `DB_PASSWORD` or `client_secret`.
+  Its value may hold symbols and no digit, but it must be at least 8
+  characters, not low in entropy, and not a placeholder, a `$` reference, a
+  path, a URL, an identifier such as `hashedPassword`, or a code expression.
+  A name that only contains the word, such as `PASSWORD_MIN_LENGTH` or
+  `TOKEN_TTL`, does not count.
+- An inline password is the value of `-p` written against the flag on a
+  `mysql`, `mysqldump`, `mysqladmin`, `mariadb` or `mariadb-dump` command line.
+  A `-p` followed by a space asks for the password and is not a finding.
+
+Before the patterns run, a JSON tool result or input is decoded to its
+strings, so an escaped newline is a line again, and the line numbers a Read
+tool prints ahead of each line (`     1<TAB>` or `1→`) are removed.
+
+Some `redaction_residue` findings are advisory. A closed allowlist of the
+redaction module's residue rules hits ordinary git, go and build output
+(commit ids, `sha256:` digests, `go: downloading` and test lines, and the git
+branch and remote listings that standard redaction keeps on purpose):
+`residue_base64_long`, `residue_hex_long`, `residue_go_import_path`,
+`residue_git_branch_output`, `residue_git_remote_ssh` and
+`residue_git_remote_https`. A finding from one of them is listed with
+`"advisory": true`, and it never changes a session's status from `clean` or
+makes the review exit 4. Every other finding blocks and carries
+`"advisory": false`, including every other residue rule, such as
+`residue_bearer_token`, and any residue rule the module adds later until it is
+allowlisted. The summary's `findings` counts every
+finding and its `advisory` counts the advisory ones.
+
+A finding shows a masked preview, such as `secret_key=**** (len 32-63)`, and
+never the matched text. An address keeps only its top-level domain
+(`***@***.de`), and a link on a tenant host only the host's fixed suffix
+(`****.sharepoint.com/:w:/****`). Text output is one line per finding,
+`<session> entry <n> <role> <kind> <preview>`, with ` (advisory)` after an
+advisory one, then a total.
+
+Each session gets a status. `clean` means it was read in full and nothing
+blocking was found; it can still list advisory findings. `findings` means it
+has at least one blocking finding. `error` means it could not
+be reviewed, and `reason` says why: a session stored only as a bounded preview
+is an error, never clean. A session's subagent sessions are reviewed with it, as
+`village push` sends them with it, so its status covers them. A finding's
+`sessionId` names the session it is in, and `subagents` counts the subagent
+sessions reviewed.
+
+The exit status is 0 when every session is clean, advisory findings or not, 4
+when at least one has blocking findings and none failed, and 1 when at least one could not be reviewed. With
+no session named it exits 2 and reads nothing.
+
+The `--json` document can be piped into a command that takes `--sessions-from`,
+which then takes only the clean sessions.
+[The CLI contract](cli-contract.md#piping-a-review-into-a-publish) explains why
+that holds even when the shell ignores the exit status.
+
 ## `peasant sessions tag`
 
 Session tags are free-form labels you can attach to sessions and then filter on
@@ -105,7 +283,9 @@ peasant sessions tag list <session-id>           # show a session's tags
 ## See also
 
 - [`docs/cli/peasant_sessions_list.md`](cli/peasant_sessions_list.md),
-  [`docs/cli/peasant_sessions_context.md`](cli/peasant_sessions_context.md) —
+  [`docs/cli/peasant_sessions_context.md`](cli/peasant_sessions_context.md),
+  [`docs/cli/peasant_sessions_prompts.md`](cli/peasant_sessions_prompts.md),
+  [`docs/cli/peasant_sessions_review.md`](cli/peasant_sessions_review.md) —
   auto-generated flag references
 - [Annotation CLI reference](cli/peasant_annotate.md) — commands for creating and importing
   annotations

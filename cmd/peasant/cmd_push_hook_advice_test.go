@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/peasant-labs/peasant/internal/clicommand"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/githooks"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
-	"github.com/peasant-labs/peasant/internal/store"
 )
 
 // countingRootResolver answers exactly like the production resolver and records
@@ -131,13 +131,13 @@ func TestPushCmd_ABudgetSpentLocallyDoesNotBlameTheVillage(t *testing.T) {
 	if err == nil {
 		t.Fatal("a push whose budget expired must fail")
 	}
-	if strings.Contains(err.Error(), "the village did not answer in time") {
+	if strings.Contains(err.Error(), "peasant online did not answer in time") {
 		t.Errorf("no village request was made; the budget went on local work: %v", err)
 	}
 	for _, want := range []string{
 		"ran out of its 1ms budget",
-		"before any village request was made",
-		"The village was never contacted",
+		"before the upload sent anything",
+		"peasant online is not where this budget went",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the error must state %q; got: %v", want, err)
@@ -164,7 +164,7 @@ func TestPushCmd_ABudgetSpentLocallyDoesNotBlameTheVillage(t *testing.T) {
 func assertBudgetRecoveryKeepsContainment(t *testing.T, err error, repo, boundDir string) {
 	t.Helper()
 	message := err.Error()
-	quoted := githooks.ShellQuote(repo)
+	quoted := clicommand.ShellQuote(repo)
 
 	if !strings.Contains(message, "--repository "+quoted) {
 		t.Errorf("the budget failure does not confine its commands to %s; got: %v", repo, err)
@@ -186,7 +186,7 @@ func assertBudgetRecoveryKeepsContainment(t *testing.T, err error, repo, boundDi
 		t.Errorf("the reinstall command does not name %s, the repository whose cap expired; got: %v", repo, err)
 	}
 	for _, flag := range []string{"--config-dir", "--data-dir"} {
-		if !strings.Contains(message, flag+" "+githooks.ShellQuote(boundDir)) {
+		if !strings.Contains(message, flag+" "+clicommand.ShellQuote(boundDir)) {
 			t.Errorf("the recovery dropped %s, so it would inspect or reinstall against a different Peasant state directory; got: %v", flag, err)
 		}
 	}
@@ -205,7 +205,7 @@ func TestPushRun_AScopeTimeoutStaysInTheScopePhase(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	seedPushableSession(t, dir)
-	db, err := store.Open(string(defaults.ResolveDBFilePathWith(dir)))
+	db, err := openPreparedStore(t, string(defaults.ResolveDBFilePathWith(dir)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestPushRun_AScopeTimeoutStaysInTheScopePhase(t *testing.T) {
 	if !strings.Contains(budgetErr.Error(), "resolving which recorded sessions belong to this repository") {
 		t.Errorf("the budget error does not use the scope-phase narrative; got: %v", budgetErr)
 	}
-	if !strings.Contains(budgetErr.Error(), "--repository "+githooks.ShellQuote(repo)) {
+	if !strings.Contains(budgetErr.Error(), "--repository "+clicommand.ShellQuote(repo)) {
 		t.Errorf("the budget error drops the repository it was confined to; got: %v", budgetErr)
 	}
 }

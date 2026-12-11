@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitemigration"
-	"zombiezen.com/go/sqlite/sqlitex"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitemigration"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 )
 
 // TestMigrationV46UpgradesAStoreFrozenAtV45 covers the upgrade direction, which
@@ -75,7 +75,7 @@ func TestMigrationV46UpgradesAStoreFrozenAtV45(t *testing.T) {
 	pool.Close()
 
 	// Open the same file with this build, which is the real upgrade path.
-	upgraded, err := Open(dbPath)
+	upgraded, err := openUpgraded(dbPath)
 	if err != nil {
 		t.Fatalf("open the frozen store with this build: %v", err)
 	}

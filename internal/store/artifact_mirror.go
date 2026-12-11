@@ -8,11 +8,33 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/sessionorigin"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 )
 
 var _ ingest.ArtifactMirrorStore = (*Store)(nil)
+
+// PrepareArtifactInstall clears only a settled row's input proof. The write
+// path calls it only when the installed transcript is about to be replaced:
+// the proof names the transcript bytes, so an install that keeps them keeps
+// the proof. The autocommit must finish before the caller replaces any file,
+// so process interruption leaves the existing repair selector evidence even
+// when the native source is unchanged.
+func (s *Store) PrepareArtifactInstall(ctx context.Context, sid ingest.SessionID) error {
+	if _, err := ingest.NewSessionID(string(sid)); err != nil {
+		return fmt.Errorf("prepare artifact install for %q: %w; no files were replaced; supply a valid session ID and retry harvest", sid, err)
+	}
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return fmt.Errorf("prepare artifact install for %s: take database connection: %w; no files were replaced; restore database access and retry harvest", sid, err)
+	}
+	defer s.pool.Put(conn)
+	if err := sqlitex.Execute(conn, `UPDATE sessions SET indexed_input_hash = NULL
+		WHERE session_id = ? AND artifact_hash IS NOT NULL AND indexed_input_hash IS NOT NULL`, &sqlitex.ExecOptions{Args: []any{string(sid)}}); err != nil {
+		return fmt.Errorf("prepare artifact install for %s: clear indexed input proof: %w; no files were replaced; restore database access and retry harvest", sid, err)
+	}
+	return nil
+}
 
 // MirrorArtifacts reconciles bounded committed snapshots. Parent rows are
 // committed before dependent children, but the returned results retain request
@@ -43,7 +65,13 @@ func (s *Store) MirrorArtifacts(ctx context.Context, requests []ingest.ArtifactM
 		return results
 	}
 	defer s.pool.Put(conn)
-	if err = sqlitex.ExecuteTransient(conn, "BEGIN DEFERRED", nil); err != nil {
+	// Acquire the writer before reading prior state. A deferred transaction
+	// takes a read snapshot first and its project insert then needs a lock
+	// upgrade, which can return BUSY immediately despite busy_timeout. The
+	// ingest lane serializes this process's writes; IMMEDIATE also lets SQLite
+	// apply its bounded busy backoff to writers on other connections before
+	// any snapshot or per-session savepoint is created.
+	if err = sqlitex.ExecuteTransient(conn, "BEGIN IMMEDIATE", nil); err != nil {
 		failAll(fmt.Errorf("begin managed artifact mirror transaction: %w; no session was reconciled; restore database access and retry harvest", err))
 		return results
 	}
@@ -94,10 +122,31 @@ func (s *Store) MirrorArtifacts(ctx context.Context, requests []ingest.ArtifactM
 			if next, waiting := pending[sid]; !waiting || next != index {
 				continue
 			}
-			if parent := request.Artifact.Metadata.ParentUUID; parent != nil {
+			// Parent-first ordering follows the operational scheduling edge when
+			// the write derived one after child admission, and the logical
+			// evidence otherwise. A nil operational edge (missing, unselected,
+			// unavailable, cyclic or failed parent, or a self-parent) never
+			// waits on a row that will not commit, so every admitted child is
+			// reconciled in this page.
+			parent := request.Artifact.Metadata.ParentUUID
+			if request.SchedulingParentResolved && ingest.IndependentAdmissionHarness(request.Artifact.Metadata.ModelHarness) {
+				parent = request.SchedulingParentID
+			}
+			if parent != nil {
 				if _, waiting := pending[*parent]; waiting {
 					continue
 				}
+			}
+			var rowExisted bool
+			if existsErr := sqlitex.ExecuteTransient(conn, `SELECT EXISTS(SELECT 1 FROM sessions WHERE session_id = ?)`, &sqlitex.ExecOptions{
+				Args: []any{string(sid)},
+				ResultFunc: func(stmt *sqlite.Stmt) error {
+					rowExisted = stmt.ColumnInt(0) != 0
+					return nil
+				},
+			}); existsErr != nil {
+				err = fmt.Errorf("mirror session %s: read the prior row: %w; no session in this batch was reconciled", sid, existsErr)
+				return results
 			}
 			var fatal bool
 			results[index].Err, fatal = s.mirrorArtifactSavepoint(conn, request)
@@ -106,6 +155,7 @@ func (s *Store) MirrorArtifacts(ctx context.Context, requests []ingest.ArtifactM
 				return results
 			}
 			results[index].Mirrored = results[index].Err == nil
+			results[index].FirstStored = results[index].Mirrored && !rowExisted && !request.SavedPairExisted
 			delete(pending, sid)
 			advanced = true
 		}
@@ -195,24 +245,33 @@ func (s *Store) mirrorArtifactOnConn(conn *sqlite.Conn, request ingest.ArtifactM
 	if request.EventSeq != nil && (*request.EventSeq < 0 || meta.ModelHarness != ingest.HarnessOpenCode) {
 		return fmt.Errorf("mirror session %s: acquired event sequence is invalid for harness %s; all session changes were refused; supply a nonnegative cursor only when acquired from OpenCode", meta.SessionID, meta.ModelHarness)
 	}
-	if meta.ParentUUID != nil {
+	if meta.ParentUUID != nil && *meta.ParentUUID != meta.SessionID {
 		parentExists := false
 		if err := sqlitex.ExecuteTransient(conn, sqlSessionExists, &sqlitex.ExecOptions{
 			Args: []any{string(*meta.ParentUUID)}, ResultFunc: func(*sqlite.Stmt) error { parentExists = true; return nil },
 		}); err != nil {
 			return err
 		}
-		if !parentExists {
+		if !parentExists && !ingest.IndependentAdmissionHarness(meta.ModelHarness) {
 			return fmt.Errorf("mirror managed session %s after file commit: parent %s is not stored; this child was not reconciled; retain its committed files and reconcile the parent before retrying harvest", meta.SessionID, *meta.ParentUUID)
 		}
+		// Independently admitted Codex/OpenCode orphans proceed to the writer,
+		// which stores a nil FK cache while the managed metadata keeps the
+		// logical ParentUUID. Self-parent and cyclic edges are resolved to a
+		// nil cache at write time for the same reason.
 	}
-	entry := ingest.StoreEntry{Metadata: &meta, Session: ingest.DiscoveredSession{SessionID: meta.SessionID, Harness: meta.ModelHarness, Origin: origin}}
+	entry := ingest.StoreEntry{
+		Metadata:                 &meta,
+		Session:                  ingest.DiscoveredSession{SessionID: meta.SessionID, Harness: meta.ModelHarness, Origin: origin},
+		SchedulingParentResolved: request.SchedulingParentResolved,
+		SchedulingParentID:       request.SchedulingParentID,
+	}
 	entry.ArtifactHash = &request.Artifact.ArtifactHash
 	entry.CWDProvenance = request.CWDProvenance
 	entry.SourceFingerprint = request.SourceFingerprint
 	entry.CommitCaptureComplete = request.CommitCaptureComplete
 	if entry.CWDProvenance == "" {
-		// Retained extraction can preserve source facts already proven by a
+		// Stored extraction can preserve source facts already proven by a
 		// database capture. A historical file alone does not establish them.
 		err := sqlitex.ExecuteTransient(conn, `SELECT p.metadata_json,s.cwd_provenance_kind FROM session_publication_metadata p JOIN sessions s USING(session_id) WHERE s.session_id=? AND p.capture_revision=s.publication_capture_revision`, &sqlitex.ExecOptions{
 			Args: []any{string(meta.SessionID)}, ResultFunc: func(stmt *sqlite.Stmt) error {
@@ -285,12 +344,17 @@ func (s *Store) mirrorArtifactOnConn(conn *sqlite.Conn, request ingest.ArtifactM
 	}
 	// Record the saved pair's hash, and clear the index input proof when the
 	// pair changed: the prior proof described the previous bytes. One statement,
-	// bound as (new hash, prior hash or NULL, new hash), so a first mirror (no
-	// prior hash) and an unchanged pair both keep the proof, and only a changed
-	// pair clears it.
+	// bound as (transcript kept, new hash, prior hash or NULL, new hash), so a
+	// first mirror (no prior hash) and an unchanged pair both keep the proof.
+	// A pair whose identity moved with its metadata alone also keeps it: the
+	// install left the transcript file in place, and the proof names those
+	// bytes. Every other changed pair clears it.
 	var prior any
 	if priorArtifactHash != nil {
 		prior = *priorArtifactHash
 	}
-	return sqlitex.ExecuteTransient(conn, "UPDATE sessions SET artifact_hash = ?, indexed_input_hash = CASE WHEN ? IS ? THEN indexed_input_hash ELSE NULL END WHERE session_id = ?", &sqlitex.ExecOptions{Args: []any{request.Artifact.ArtifactHash, prior, request.Artifact.ArtifactHash, string(meta.SessionID)}})
+	if err := sqlitex.ExecuteTransient(conn, "DELETE FROM session_source_unavailability WHERE session_id = ?", &sqlitex.ExecOptions{Args: []any{string(meta.SessionID)}}); err != nil {
+		return fmt.Errorf("clear unavailable source after session %s artifact refresh: %w; refresh was rolled back; restore database access and retry harvest", meta.SessionID, err)
+	}
+	return sqlitex.ExecuteTransient(conn, "UPDATE sessions SET artifact_hash = ?, indexed_input_hash = CASE WHEN ? OR ? IS ? THEN indexed_input_hash ELSE NULL END WHERE session_id = ?", &sqlitex.ExecOptions{Args: []any{request.Artifact.ArtifactHash, request.TranscriptKept, prior, request.Artifact.ArtifactHash, string(meta.SessionID)}})
 }

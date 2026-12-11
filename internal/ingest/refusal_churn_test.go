@@ -1,10 +1,8 @@
 package ingest_test
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
-	"io"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -12,21 +10,49 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"gopkg.in/yaml.v3"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 //go:embed testdata/refusal_churn.yaml
 var refusalChurnYAML []byte
 
+type refusalChurnStored string
+
+const (
+	refusalStored              refusalChurnStored = "refusal"
+	refusalStoredNoPublication refusalChurnStored = "refusal_without_publication"
+	refusalStoredLegacyPreview refusalChurnStored = "legacy_preview"
+)
+
+func (v refusalChurnStored) Validate() error {
+	return validateFixtureChoice("stored", v, refusalStored, refusalStoredNoPublication, refusalStoredLegacyPreview)
+}
+
+type refusalChurnMutation string
+
+const (
+	refusalMutationNone       refusalChurnMutation = "none"
+	refusalMutationAppend     refusalChurnMutation = "append_record"
+	refusalMutationIndexer    refusalChurnMutation = "bump_indexer"
+	refusalMutationClearProof refusalChurnMutation = "clear_input_proof"
+)
+
+func (v refusalChurnMutation) Validate() error {
+	return validateFixtureChoice("mutate", v, refusalMutationNone, refusalMutationAppend, refusalMutationIndexer, refusalMutationClearProof)
+}
+
 type refusalChurnCase struct {
-	Name              string `yaml:"name"`
-	Stored            string `yaml:"stored"`
-	Mutate            string `yaml:"mutate"`
-	SecondSourceReads int    `yaml:"second_source_reads"`
-	SecondUpdated     int    `yaml:"second_updated"`
-	SecondUnchanged   int    `yaml:"second_unchanged"`
+	Name              string               `yaml:"name"`
+	Stored            refusalChurnStored   `yaml:"stored"`
+	Mutate            refusalChurnMutation `yaml:"mutate"`
+	SecondSourceReads int                  `yaml:"second_source_reads"`
+	SecondUpdated     int                  `yaml:"second_updated"`
+	SecondUnchanged   int                  `yaml:"second_unchanged"`
+	SecondIndexed     int                  `yaml:"second_indexed"`
 }
 
 // refusalChurnFixture is the whole-harvest view of the shared fixture document.
@@ -47,14 +73,8 @@ type refusalChurnFixture struct {
 func loadRefusalChurnFixture(t *testing.T) refusalChurnFixture {
 	t.Helper()
 	var fixture refusalChurnFixture
-	decoder := yaml.NewDecoder(bytes.NewReader(refusalChurnYAML))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&fixture); err != nil {
+	if err := testutil.DecodeFixtureYAML(refusalChurnYAML, &fixture); err != nil {
 		t.Fatalf("decode the refusal churn fixture: %v", err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		t.Fatalf("the refusal churn fixture must hold exactly one YAML document: %v", err)
 	}
 	if len(fixture.Required) == 0 {
 		t.Fatal("refusal churn fixture declares no required cases")
@@ -65,6 +85,12 @@ func loadRefusalChurnFixture(t *testing.T) refusalChurnFixture {
 			t.Fatalf("the refusal churn fixture has an empty or repeated case name %q", testCase.Name)
 		}
 		names[testCase.Name] = true
+		if err := testCase.Stored.Validate(); err != nil {
+			t.Fatalf("refusal churn fixture case %s: %v", testCase.Name, err)
+		}
+		if err := testCase.Mutate.Validate(); err != nil {
+			t.Fatalf("refusal churn fixture case %s: %v", testCase.Name, err)
+		}
 	}
 	for _, name := range fixture.Required {
 		if !names[name] {
@@ -86,16 +112,16 @@ func TestSettledRefusalDoesNotChurn(t *testing.T) {
 	for _, testCase := range fixture.Cases {
 		testCase := testCase
 		t.Run(testCase.Name, func(t *testing.T) {
-			runSettledRefusalChurnCase(t, fixture, testCase.Name, testCase.Stored, testCase.Mutate, testCase.SecondSourceReads, testCase.SecondUpdated, testCase.SecondUnchanged)
+			runSettledRefusalChurnCase(t, fixture, testCase.Name, testCase.Stored, testCase.Mutate, testCase.SecondSourceReads, testCase.SecondUpdated, testCase.SecondUnchanged, testCase.SecondIndexed)
 		})
 	}
 }
 
-func runSettledRefusalChurnCase(t *testing.T, fixture refusalChurnFixture, name, stored, mutate string, wantReads, wantUpdated, wantUnchanged int) {
+func runSettledRefusalChurnCase(t *testing.T, fixture refusalChurnFixture, name string, stored refusalChurnStored, mutate refusalChurnMutation, wantReads, wantUpdated, wantUnchanged, wantIndexed int) {
 	t.Helper()
 	ctx := context.Background()
 	fs := testutil.NewCountingFS(testutil.NewMemFS())
-	database, err := store.Open(filepath.Join(t.TempDir(), "churn.db"))
+	database, err := store.Open(storetest.CopyGoldenDB(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +134,7 @@ func runSettledRefusalChurnCase(t *testing.T, fixture refusalChurnFixture, name,
 	}
 	sourcePath := filepath.Join(testSourceDir, fixture.SessionID+".jsonl")
 	source := fixture.Transcript
-	if stored == "refusal" {
+	if stored == refusalStored || stored == refusalStoredNoPublication {
 		source += fixture.UnrepresentedRecord + "\n"
 	}
 	if err := fs.WriteFile(sourcePath, []byte(source), 0600); err != nil {
@@ -126,7 +152,7 @@ func runSettledRefusalChurnCase(t *testing.T, fixture refusalChurnFixture, name,
 		t.Helper()
 		cfg := makePipelineConfig(testOutputDir)
 		adapters := map[ingest.Harness]ingest.AdapterFactory{ingest.HarnessClaudeCode: makeStubAdapter(sessions, metaMap)}
-		pipeline, err := ingest.NewPipeline(fs, testutil.DefaultGitResolver(), adapters, cfg,
+		pipeline, err := newTestPipeline(fs, testutil.DefaultGitResolver(), adapters, cfg,
 			ingest.WithStore(indexStore), ingest.WithMetricsStore(indexStore), ingest.WithIndexLogger(database),
 			ingest.WithIndexers(ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{})),
 			ingest.WithHarvesterVersions(versions))
@@ -150,11 +176,30 @@ func runSettledRefusalChurnCase(t *testing.T, fixture refusalChurnFixture, name,
 		t.Fatalf("first harvest stored no capture: found=%t err=%v", found, err)
 	}
 	switch stored {
-	case "refusal":
-		if capture.FailureCode != ingest.ContentCaptureStrictRefused {
-			t.Fatalf("first harvest did not record the strict refusal: %+v; diagnostics=%+v", capture, first.Diagnostics)
+	case refusalStored, refusalStoredNoPublication:
+		if capture.FailureCode != ingest.ContentCaptureUnknownDataRetained {
+			t.Fatalf("first harvest did not retain the unknown data: %+v; diagnostics=%+v", capture, first.Diagnostics)
 		}
-	case "legacy_preview":
+		if stored == refusalStoredNoPublication {
+			execSessionSQL(t, database, `DELETE FROM session_publication_metadata WHERE session_id=?`, sid.String())
+			execSessionSQL(t, database, `UPDATE sessions SET publication_capture_revision=0, indexed_publication_capture_revision=0 WHERE session_id=?`, sid.String())
+			execSessionSQL(t, database, `UPDATE session_content_captures SET publication_capture_revision=0 WHERE session_id=?`, sid.String())
+			state, err := database.ReadIndexState(ctx, sid)
+			if err != nil || state == nil {
+				t.Fatalf("read refusal without publication capture: state=%+v err=%v", state, err)
+			}
+			if state.PublicationCaptureRevision != 0 || state.IndexedInputHash == nil {
+				t.Fatalf("seed refusal without publication capture: state=%+v err=%v", state, err)
+			}
+			locations, err := database.BulkLookupSessionLocations(ctx, []ingest.SessionID{sid})
+			if err != nil || !locations[sid].SourceEvidenceSupported || len(locations[sid].SourceFingerprint) == 0 {
+				t.Fatalf("seed refusal without source fingerprint: location=%+v err=%v", locations[sid], err)
+			}
+			if !store.PublishableWithOmissions(capture) {
+				t.Fatalf("retained unknown evidence is not a full publishable capture: %+v", capture)
+			}
+		}
+	case refusalStoredLegacyPreview:
 		// The migrated shape: a complete capture rewritten to the preview-only
 		// state the content-capture migration wrote for sessions that predate
 		// it. Nothing refused it, so it is pending work, not a steady state.
@@ -165,18 +210,18 @@ func runSettledRefusalChurnCase(t *testing.T, fixture refusalChurnFixture, name,
 	}
 
 	switch mutate {
-	case "none":
-	case "append_record":
+	case refusalMutationNone:
+	case refusalMutationAppend:
 		changed := source + fixture.UnrepresentedRecord + "\n"
 		if err := fs.WriteFile(sourcePath, []byte(changed), 0600); err != nil {
 			t.Fatal(err)
 		}
 		sessions[0].ModTime = time.Now().Add(time.Hour)
-	case "bump_indexer":
+	case refusalMutationIndexer:
 		bumped := versions[ingest.HarnessClaudeCode]
 		bumped.IndexerVersion++
 		versions[ingest.HarnessClaudeCode] = bumped
-	case "clear_input_proof":
+	case refusalMutationClearProof:
 		execSessionSQL(t, database, `UPDATE sessions SET indexed_input_hash=NULL WHERE session_id=?`, sid.String())
 	default:
 		t.Fatalf("unknown mutation %q", mutate)
@@ -193,8 +238,24 @@ func runSettledRefusalChurnCase(t *testing.T, fixture refusalChurnFixture, name,
 		t.Fatalf("%s: the second harvest reported updated=%d unchanged=%d, want updated=%d unchanged=%d; summary=%+v", name, second.Summary.Updated, second.Summary.Unchanged, wantUpdated, wantUnchanged, second.Summary)
 	}
 	indexed := indexStore.indexedSessions.Load()
-	if (indexed > 0) != (wantUpdated > 0) {
-		t.Fatalf("%s: the second harvest indexed %d session(s), want %s; a settled state must write no index and every other state must re-index", name, indexed, map[bool]string{true: "at least one", false: "none"}[wantUpdated > 0])
+	if indexed != int64(wantIndexed) || second.Summary.Indexed != wantIndexed {
+		t.Fatalf("%s: the second harvest indexed %d session(s), summary %d, want %d; index maintenance is independent of native metadata updates", name, indexed, second.Summary.Indexed, wantIndexed)
+	}
+	if stored == refusalStoredNoPublication {
+		state, err := database.ReadIndexState(ctx, sid)
+		if err != nil || state == nil {
+			t.Fatalf("read refusal state after the measured harvest: state=%+v err=%v", state, err)
+		}
+		if state.PublicationCaptureRevision <= 0 || !state.PublicationBound {
+			t.Fatalf("measured harvest did not bind the publishable partial capture: %+v", state)
+		}
+		if revision := rawSessionPublicationRevision(t, database, sid); revision <= 0 {
+			t.Fatalf("measured harvest did not create a publication revision for partial content: %d", revision)
+		}
+		input, err := database.LoadPublicationInput(ctx, sid)
+		if err != nil || input.Readiness != ingest.PublicationReady || !store.PublishableWithOmissions(input.ContentCapture) {
+			t.Fatalf("measured harvest did not make partial content publication-ready: input=%+v err=%v", input, err)
+		}
 	}
 }
 
@@ -229,4 +290,31 @@ func execSessionSQL(t *testing.T, database *store.Store, statement string, args 
 	if err := sqlitex.ExecuteTransient(conn, statement, &sqlitex.ExecOptions{Args: args}); err != nil {
 		t.Fatalf("exec %q: %v", statement, err)
 	}
+}
+
+// rawSessionPublicationRevision reads the session counter itself, rather than
+// the public capture projection that masks an absent metadata row.
+func rawSessionPublicationRevision(t *testing.T, database *store.Store, sid ingest.SessionID) int64 {
+	t.Helper()
+	conn, err := database.Pool().Take(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Pool().Put(conn)
+	var revision int64
+	found := false
+	if err := sqlitex.ExecuteTransient(conn, `SELECT publication_capture_revision FROM sessions WHERE session_id=?`, &sqlitex.ExecOptions{
+		Args: []any{sid.String()},
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			found = true
+			revision = stmt.ColumnInt64(0)
+			return nil
+		},
+	}); err != nil {
+		t.Fatalf("read session publication revision: %v", err)
+	}
+	if !found {
+		t.Fatalf("session %s was missing while reading its publication revision", sid)
+	}
+	return revision
 }

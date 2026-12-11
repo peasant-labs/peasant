@@ -22,18 +22,22 @@ import (
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/annotations"
+	"github.com/peasant-labs/peasant/internal/collectiveobservations"
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/githooks"
+	"github.com/peasant-labs/peasant/internal/htmlpage"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/observationinventory"
 	"github.com/peasant-labs/peasant/internal/store"
 	schema "github.com/peasant-labs/schema"
+	schemaroute "github.com/peasant-labs/schema/route"
 )
 
-// Package-local response bodies and fallback HTML.
+// Package-local response bodies.
 const (
 	responseHealthOK     = `{"status":"ok"}`
 	responseShuttingDown = `{"status":"shutting_down"}`
-	fallbackHTML         = `<html><body><h1>Peasant Web Dashboard</h1><p>Frontend not built yet. Run <code>make web</code> first.</p></body></html>`
 )
 
 // MockConfigResponse is the JSON response for GET /api/v1/config/mock.
@@ -56,9 +60,21 @@ type ServerConfig struct {
 	// Store is the SQLite analytics store, used to wire the annotation REST handlers.
 	// Nil disables annotation endpoints (returns 503).
 	Store *store.Store
+	// SegmentReader reads stored entries for the transcript segment producer.
+	// Nil falls back to Store; when neither is set the segment reads answer
+	// 503. A reader that is also a full store (the mock transcript store a
+	// mocked sessions section is served from) serves the v=2 positioned reads
+	// too, so every transcript read of a session comes from one store. It is
+	// an interface so a focused test can drive the cut, the short-page arm, and
+	// the single-flight guard without a real database.
+	SegmentReader SegmentReader
 	// Config is the loaded application config. Used by the sync handler for
 	// redaction settings and push configuration. Nil disables sync endpoints.
 	Config *config.Config
+	// ConfigPath is the configuration file Config was loaded from. The settings
+	// routes read and write it, and a setting saved through them applies to
+	// the sync handler at once. Empty disables the settings routes.
+	ConfigPath string
 	// RepositoryIdentityResolver resolves private discovery rows into logical
 	// repository cohorts. Nil uses the production Git topology resolver.
 	RepositoryIdentityResolver ingest.RepositoryIdentityResolver
@@ -67,6 +83,16 @@ type ServerConfig struct {
 	// The server serves a transcript download from here, so a server started
 	// with --data-dir resolves the same tree the harvest wrote.
 	OutputDir string
+	// ConfigHome, DataHome, and StateHome override the XDG roots the handlers
+	// resolve their config, data, and state paths under: the overrides the
+	// --config-dir/--data-dir/--state-dir flags carry. Empty falls back to the
+	// process environment.
+	ConfigHome string
+	DataHome   string
+	StateHome  string
+	// HookBinding is bound into every git hook the server installs, so the
+	// hook runs with the configuration, rules, and store the server runs with.
+	HookBinding githooks.Binding
 }
 
 // Server is the HTTP server for the web dashboard.
@@ -74,12 +100,52 @@ type Server struct {
 	cfg    ServerConfig
 	server *http.Server
 	hub    *Hub
-	ln     net.Listener
+	// lns are the loopback listeners Listen bound: IPv4 first, then IPv6
+	// when the host has an IPv6 loopback.
+	lns []net.Listener
+
+	// groupedMu guards groupedVariants. Registration happens during Listen and,
+	// for a route owner that registers later, before Serve; handlers read it.
+	groupedMu       sync.RWMutex
+	groupedVariants map[GroupedRouteVariant]GroupedVariantSource
+	// groupedRevision is the browsing revision captured at startup. A member
+	// scope issued under a different revision is refused rather than replayed.
+	// It never changes with the saved kickstart selection.
+	groupedRevision string
+	// memberScopes is the bounded server-local TTL cache of opaque member scopes.
+	memberScopes *memberScopeCache
+	// groupedGathers holds the candidate sets of recent grouped list reads, so
+	// the later pages of one read at one store revision do not gather again.
+	groupedGathers *groupedGatherCache
+
+	// segments computes and caches transcript segment directories for the
+	// transcript read path. It is nil when the server has no stored-session
+	// reader, and the three segment reads then answer 503.
+	segments *segmentProducer
+
+	// live is the configuration the handlers apply: Config plus every setting
+	// saved through the settings routes since the server started.
+	live *liveConfig
+
+	// kickstart holds the live setup sessions, one per scope. Listen creates it.
+	kickstart *kickstartSessions
+	// kickstartTune lets a test replace members of the session environment
+	// before the sessions are created. Production leaves it nil.
+	kickstartTune func(*kickstartEnv)
+	// syncTune lets a test replace members of the sync handler before its routes
+	// are mounted. Production leaves it nil.
+	syncTune func(*syncHandler)
 
 	// bg tracks background tasks spawned by request handlers (WebSocket
 	// broadcasts after a mutation). Shutdown drains it so no task can touch
 	// the store after the owner closes it.
 	bg sync.WaitGroup
+
+	// shutdownOnce/shutdownDone coordinate Serve returning after an
+	// asynchronous Shutdown (such as handleShutdown) finishes draining active
+	// HTTP responses and background tasks.
+	shutdownOnce sync.Once
+	shutdownDone chan struct{}
 }
 
 // spawnBackground runs fn on its own goroutine, tracked in s.bg so Shutdown
@@ -93,39 +159,82 @@ func (s *Server) spawnBackground(ctx context.Context, fn func(context.Context)) 
 	}()
 }
 
-// Addr returns the listener's address after ListenAndServe has bound.
+// Addr returns the IPv4 loopback address after Listen has bound.
 // Returns nil if the server has not started listening.
 func (s *Server) Addr() net.Addr {
-	if s.ln != nil {
-		return s.ln.Addr()
+	if len(s.lns) > 0 {
+		return s.lns[0].Addr()
 	}
 	return nil
 }
 
 // NewServer creates a Server with the given configuration.
 func NewServer(cfg ServerConfig) *Server {
-	return &Server{
-		cfg: cfg,
-		hub: cfg.Hub,
+	s := &Server{
+		cfg:             cfg,
+		hub:             cfg.Hub,
+		groupedVariants: make(map[GroupedRouteVariant]GroupedVariantSource),
+		memberScopes:    newMemberScopeCache(memberScopeTTL, memberScopeMaxEntries),
+		groupedGathers:  newGroupedGatherCache(groupedGatherTTL, groupedGatherMaxEntries),
+		live:            newLiveConfig(cfg.Config),
+		shutdownDone:    make(chan struct{}),
 	}
+	if provider, ok := cfg.Provider.(groupedCandidateProvider); ok {
+		s.groupedRevision = provider.GroupedScopeRevision()
+	}
+	segmentReader := cfg.SegmentReader
+	if segmentReader == nil && cfg.Store != nil {
+		segmentReader = cfg.Store
+	}
+	if segmentReader != nil {
+		s.segments = newSegmentProducer(segmentReader)
+	}
+	return s
 }
 
-// Listen binds the server to the configured port and sets up routes.
-// After Listen returns, Addr() returns the bound address.
+// Listen binds the server to the configured port on the loopback interface
+// and sets up routes. After Listen returns, Addr() returns the bound address.
 // Call Serve to start accepting connections.
 func (s *Server) Listen(ctx context.Context) error {
+	fetchTimeout, err := collectiveobservations.RuntimeFetchTimeout()
+	if err != nil {
+		return err
+	}
+	// The settings catalog derives from the Config type and the `peasant
+	// config` registry. A defect there is a build defect: fail the start
+	// rather than the first settings request.
+	catalog, err := buildSettingCatalog()
+	if err != nil {
+		return fmt.Errorf("settings catalog: %w", err)
+	}
 	mux := http.NewServeMux()
+
+	// Grouped list views are opt-in over the existing flat list and search
+	// routes. The provider's predicates are registered once here so the member
+	// operation can replay whichever route produced a rendered group.
+	s.registerProviderGroupedVariants()
 
 	// API routes
 	mux.HandleFunc("GET "+defaults.RouteHealth.String(), s.handleHealth)
+	if s.cfg.Store != nil {
+		mux.Handle("GET "+defaults.RouteAttachment.String(), s.handleAttachment())
+	}
 	mux.HandleFunc("POST "+defaults.RouteShutdown.String(), s.handleShutdown(ctx))
 	mux.HandleFunc(defaults.RouteWS.String(), s.handleWebSocket)
 	mux.HandleFunc("GET "+defaults.RouteConfigMock.String(), s.handleMockConfig)
 	mux.HandleFunc("GET "+defaults.RouteConfigCapabilities.String(), s.handleUICapabilities)
 	mux.HandleFunc("GET "+defaults.RouteSessions.String(), s.handleSessions)
+	mux.HandleFunc("GET "+defaults.RouteSessionDetail.String(), s.handleSessionDetail)
+	mux.HandleFunc("GET "+defaults.RouteSessionCommits.String(), s.handleSessionCommits)
+	mux.HandleFunc("GET "+defaults.RouteSessionPullRequests.String(), s.handleSessionPullRequests)
 	mux.HandleFunc("GET "+defaults.RouteSessionSummaries.String(), s.handleSessionSummariesByID)
 	mux.HandleFunc("GET /api/v1/web/discovery", s.handleWebDiscovery)
 	mux.HandleFunc("GET "+defaults.RouteSessionTranscript.String(), s.handleSessionTranscript)
+	mux.HandleFunc("GET "+defaults.RouteSessionTranscriptSegments.String(), s.handleTranscriptSegments)
+	mux.HandleFunc("GET "+defaults.RouteSessionTranscriptSegment.String(), s.handleTranscriptSegment)
+	mux.HandleFunc("GET "+defaults.RouteSessionTranscriptWindow.String(), s.handleTranscriptWindow)
+	mux.HandleFunc(schemaroute.LocalGetSessionTranscriptOutline.MuxPattern(), s.handleTranscriptOutline)
+	mux.HandleFunc(schemaroute.LocalListSessionChildren.MuxPattern(), s.handleSessionChildren)
 	mux.HandleFunc("GET /api/v1/annotations/review-sessions", s.handleReviewSessions)
 	mux.HandleFunc("POST "+defaults.RouteLocalFeedback.String(), s.handleLocalFeedback)
 
@@ -139,12 +248,15 @@ func (s *Server) Listen(ctx context.Context) error {
 	mux.HandleFunc("GET "+defaults.RouteReviewChange.String(), s.handleReviewChange)
 	mux.HandleFunc("GET "+defaults.RouteReviewDiff.String(), s.handleReviewDiff)
 	mux.HandleFunc("GET "+defaults.RouteSearch.String(), s.handleSearch)
+	mux.HandleFunc("GET "+defaults.RouteQuality.String(), s.handleQualityPage)
+	mux.HandleFunc("GET "+groupedMembersRoute, s.handleHelperGroupMembers)
 
 	// Annotation REST routes
 	ah := &annotationHandler{
 		annotationStore: s.cfg.Store,
 		hub:             s.hub,
 		spawn:           func(fn func(context.Context)) { s.spawnBackground(ctx, fn) },
+		configHome:      s.cfg.ConfigHome,
 	}
 	if s.cfg.Store != nil {
 		ah.typeReader = annotations.NewTypeReader(s.cfg.Store)
@@ -156,16 +268,90 @@ func (s *Server) Listen(ctx context.Context) error {
 
 	// Sync/push routes
 	sh := &syncHandler{
-		store:  s.cfg.Store,
-		config: s.cfg.Config,
+		store:        s.cfg.Store,
+		config:       s.live,
+		groupedReads: s,
+		configHome:   s.cfg.ConfigHome,
+		configPath:   s.cfg.ConfigPath,
+		dataHome:     s.cfg.DataHome,
+		stateHome:    s.cfg.StateHome,
+	}
+	// The import reports its state to every saved setup session that is kept.
+	kickstartFeed := newKickstartImportFeed()
+	sh.kickstartFeed = kickstartFeed
+	if s.syncTune != nil {
+		s.syncTune(sh)
+	}
+	// The grouped sync chooser view registers the exact sync predicate on the
+	// same member seam the sessions and search routes use, so expanding a sync
+	// helper group replays the sync route rather than another route's set.
+	if s.cfg.Store != nil {
+		if err := s.RegisterGroupedRouteVariant(GroupedVariantSource{
+			Variant: GroupedRouteSync,
+			Gather:  sh.gatherGroupedSyncCandidates,
+		}); err != nil {
+			return fmt.Errorf("register grouped sync route variant: %w", err)
+		}
 	}
 	mux.HandleFunc("GET "+defaults.RouteSyncSessions.String(), sh.handleSyncSessions)
 	mux.HandleFunc("GET "+defaults.RouteSyncAuth.String(), sh.handleSyncAuth)
 	mux.HandleFunc("GET "+defaults.RouteSyncRedactions.String(), sh.handleSyncRedactions)
 	mux.HandleFunc("POST "+defaults.RouteSyncPush.String(), sh.handleSyncPush)
 	mux.HandleFunc("POST "+defaults.RouteSyncLogin.String(), sh.handleSyncLogin)
+	mux.HandleFunc("POST "+defaults.RouteSyncLogout.String(), sh.handleSyncLogout)
 	mux.HandleFunc("POST "+defaults.RouteSyncIngest.String(), sh.handleSyncIngest)
 	mux.HandleFunc("GET "+defaults.RouteSyncIngestStatus.String(), sh.handleSyncIngestStatus)
+	mux.HandleFunc("POST "+defaults.RouteSyncIngestSession.String(), sh.handleSyncIngestSession)
+
+	// Publishing reads: the publication state of sessions and the Village
+	// collectives the user can publish to.
+	ph := &publishingHandler{store: s.cfg.Store, configHome: s.cfg.ConfigHome}
+	if selection, ok := s.cfg.Provider.(selectionScopeReader); ok {
+		ph.selection = selection
+	}
+	mux.HandleFunc("GET "+defaults.RoutePublications.String(), ph.handlePublications)
+	var homeStore homeReader
+	if s.cfg.Store != nil {
+		homeStore = s.cfg.Store
+	}
+	identityResolver := s.cfg.RepositoryIdentityResolver
+	if identityResolver == nil {
+		identityResolver = ingest.NewGitRepositoryIdentityResolver()
+	}
+	ph.resolver = identityResolver
+	sh.home = &homeHandler{reader: homeStore, sync: sh, publishing: ph, resolver: identityResolver}
+	mux.HandleFunc("GET "+defaults.RouteVillageCollectives.String(), ph.handleVillageCollectives)
+	observations := &collectiveObservationHandler{service: collectiveobservations.New(collectiveobservations.Dependencies{Store: s.cfg.Store, ConfigHome: s.cfg.ConfigHome, LocallyHeldTranscriptIDs: observationinventory.Held(s.cfg.Store), FetchTimeout: fetchTimeout})}
+	observations.register(mux)
+
+	// Auto-publish rules: save or remove a rule, and install its hooks in one
+	// recorded repository.
+	aph := &autoPublishHandler{store: s.cfg.Store, config: s.live, configHome: s.cfg.ConfigHome, binding: s.cfg.HookBinding}
+	mux.HandleFunc("PUT "+defaults.RouteAutoPublishRule.String(), aph.handleSaveRule)
+	mux.HandleFunc("DELETE "+defaults.RouteAutoPublishRule.String(), aph.handleDeleteRule)
+	mux.HandleFunc("POST "+defaults.RouteAutoPublishInstall.String(), aph.handleInstall)
+
+	// Settings routes: every configuration key and auto-publish rule, and one
+	// key changed at a time.
+	settingsRoutes := &settingsHandler{catalog: catalog, path: s.cfg.ConfigPath, live: s.live, git: &ingest.ExecGitResolver{}, rules: aph}
+	mux.HandleFunc("GET "+defaults.RouteSettings.String(), settingsRoutes.handleGetSettings)
+	mux.HandleFunc("PATCH "+defaults.RouteSettings.String(), settingsRoutes.handleUpdateSetting)
+
+	// Kickstart routes: the local setup sessions and their live topic.
+	sessionEnv := s.kickstartEnv(ctx)
+	if s.kickstartTune != nil {
+		s.kickstartTune(&sessionEnv)
+	}
+	s.kickstart = newKickstartSessions(sessionEnv)
+	kickstartFeed.attach(s.kickstart)
+	if s.hub != nil {
+		s.hub.attachKickstart(s.kickstart)
+	}
+	registerKickstartRoutes(mux, &kickstartHandler{
+		sessions:   s.kickstart,
+		configPath: s.cfg.ConfigPath,
+		commit:     &kickstartCommitter{sessions: s.kickstart, ingest: sh, live: s.live, catalog: catalog, feed: kickstartFeed},
+	})
 
 	// Static assets or dev proxy
 	if s.cfg.DevMode && s.cfg.DevProxyAddr != "" {
@@ -180,21 +366,19 @@ func (s *Server) Listen(ctx context.Context) error {
 	} else {
 		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set(defaults.HeaderContentType, defaults.ContentHTML.String())
-			fmt.Fprint(w, fallbackHTML)
+			w.Write(webDashboardNotBundledHTML)
 		})
 	}
 
-	addr := fmt.Sprintf(":%d", s.cfg.Port)
 	s.server = &http.Server{
-		Addr:    addr,
-		Handler: requestLogger(mux),
+		Handler: requestLogger(localRequestGuard(mux), mux),
 	}
 
-	ln, err := net.Listen("tcp", addr)
+	lns, err := listenLoopback(s.cfg.Port)
 	if err != nil {
-		return fmt.Errorf("listen %s: %w", addr, err)
+		return err
 	}
-	s.ln = ln
+	s.lns = lns
 
 	return nil
 }
@@ -202,7 +386,7 @@ func (s *Server) Listen(ctx context.Context) error {
 // Serve starts accepting connections and blocks until shutdown.
 // Listen must be called first.
 func (s *Server) Serve(ctx context.Context) error {
-	if s.ln == nil {
+	if len(s.lns) == 0 {
 		return fmt.Errorf("server not listening; call Listen first")
 	}
 
@@ -211,13 +395,15 @@ func (s *Server) Serve(ctx context.Context) error {
 		go s.hub.Run(ctx)
 	}
 
-	port := s.ln.Addr().(*net.TCPAddr).Port
+	port := s.lns[0].Addr().(*net.TCPAddr).Port
 	log.Printf("Peasant web dashboard listening on http://localhost:%d", port)
 
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- s.server.Serve(s.ln)
-	}()
+	errCh := make(chan error, len(s.lns))
+	for _, ln := range s.lns {
+		go func() {
+			errCh <- s.server.Serve(ln)
+		}()
+	}
 
 	select {
 	case <-ctx.Done():
@@ -226,8 +412,13 @@ func (s *Server) Serve(ctx context.Context) error {
 		return s.Shutdown(shutdownCtx)
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {
+			<-s.shutdownDone
 			return nil
 		}
+		// One listener failed; stop the others so none keeps serving alone.
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), defaults.ServerShutdownGrace)
+		defer cancel()
+		_ = s.Shutdown(shutdownCtx)
 		return err
 	}
 }
@@ -243,9 +434,13 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 // Shutdown gracefully stops the server, then waits for every tracked
 // background task so the caller can safely close the store afterwards.
 func (s *Server) Shutdown(ctx context.Context) error {
+	defer s.shutdownOnce.Do(func() { close(s.shutdownDone) })
 	var err error
 	if s.server != nil {
 		err = s.server.Shutdown(ctx)
+	}
+	if s.kickstart != nil {
+		s.kickstart.shutdown()
 	}
 	s.bg.Wait()
 	return err
@@ -260,18 +455,18 @@ func (s *Server) handleMockConfig(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
 
 	if r.Method != http.MethodGet {
-		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 
 	if s.cfg.MockConfig == nil {
-		http.Error(w, `{"error":"mock config not available"}`, http.StatusServiceUnavailable)
+		writeJSONError(w, http.StatusServiceUnavailable, "mock config not available")
 		return
 	}
 
 	data, err := json.Marshal(s.cfg.MockConfig)
 	if err != nil {
-		http.Error(w, `{"error":"failed to marshal config"}`, http.StatusInternalServerError)
+		writeJSONError(w, http.StatusInternalServerError, "failed to marshal config")
 		return
 	}
 	w.Write(data)
@@ -291,20 +486,13 @@ func (s *Server) handleMockConfig(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUICapabilities(w http.ResponseWriter, _ *http.Request) {
 	resp, err := newUICapabilitiesResponse(uiCapabilitiesForConfig(s.cfg))
 	if err != nil {
-		http.Error(
-			w,
-			fmt.Sprintf(
-				`{"error":"failed to build UI capabilities advertisement: %s"}`,
-				err.Error(),
-			),
-			http.StatusInternalServerError,
-		)
+		writeJSONError(w, http.StatusInternalServerError, "failed to build UI capabilities advertisement: "+err.Error())
 		return
 	}
 
 	data, err := json.Marshal(resp)
 	if err != nil {
-		http.Error(w, `{"error":"failed to marshal UI capabilities response"}`, http.StatusInternalServerError)
+		writeJSONError(w, http.StatusInternalServerError, "failed to marshal UI capabilities response")
 		return
 	}
 
@@ -313,16 +501,73 @@ func (s *Server) handleUICapabilities(w http.ResponseWriter, _ *http.Request) {
 	w.Write(data)
 }
 
+// handleSessionDetail serves the flat local single-session read: the validated
+// durable detail fields at the JSON root plus authorized
+// relationshipNavigation. It applies no discovery or selection scope, because
+// a caller holding an identifier is not browsing and a stored session stays
+// reachable through a direct deep link. A malformed identifier is the caller's
+// mistake; a valid identifier that names no stored session is an honest 404.
+func (s *Server) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
+
+	if s.cfg.Provider == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "data provider not available")
+		return
+	}
+
+	sessionID := r.PathValue("id")
+	if sessionID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing session ID")
+		return
+	}
+	if _, err := ingest.NewSessionID(sessionID); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid session ID")
+		return
+	}
+
+	detail, err := SessionDetailReadForProvider(r.Context(), s.cfg.Provider, sessionID)
+	if err != nil {
+		if errors.Is(err, ErrSessionNotFound) {
+			writeJSONError(w, http.StatusNotFound, "session not found")
+			return
+		}
+		writeDiscoveryError(w, "failed to load session detail", err)
+		return
+	}
+
+	data, err := json.Marshal(detail)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "failed to marshal session detail")
+		return
+	}
+	w.Write(data)
+}
+
 func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
 
 	if r.Method != http.MethodGet {
-		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 
 	if s.cfg.Provider == nil {
-		http.Error(w, `{"error":"data provider not available"}`, http.StatusServiceUnavailable)
+		writeJSONError(w, http.StatusServiceUnavailable, "data provider not available")
+		return
+	}
+
+	// view is opt-in. Omission preserves the exact legacy flat envelope; only
+	// the published grouped value selects the grouped payload, and any other
+	// value is refused rather than silently served as flat.
+	view := r.URL.Query().Get("view")
+	if view != "" && view != groupedViewValue {
+		writeAPIError(w, http.StatusBadRequest,
+			fmt.Sprintf("Sessions could not be listed because query field \"view\" is %q in internal/api.handleSessions. No sessions were returned, because an unpublished view value cannot be served safely. Omit view for the flat list or use view=%s, then retry.", view, groupedViewValue),
+			"grouped_view_unknown")
+		return
+	}
+	if view == groupedViewValue {
+		s.serveGroupedSessions(w, r)
 		return
 	}
 
@@ -339,7 +584,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	data, err := json.Marshal(sessionsEnvelope{Sessions: summaries})
 	if err != nil {
-		http.Error(w, `{"error":"failed to marshal sessions"}`, http.StatusInternalServerError)
+		writeJSONError(w, http.StatusInternalServerError, "failed to marshal sessions")
 		return
 	}
 	w.Write(data)
@@ -356,7 +601,7 @@ func (s *Server) handleSessionSummariesByID(w http.ResponseWriter, r *http.Reque
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
 
 	if s.cfg.Provider == nil {
-		http.Error(w, `{"error":"data provider not available"}`, http.StatusServiceUnavailable)
+		writeJSONError(w, http.StatusServiceUnavailable, "data provider not available")
 		return
 	}
 
@@ -387,7 +632,7 @@ func (s *Server) handleSessionSummariesByID(w http.ResponseWriter, r *http.Reque
 	}
 	data, err := json.Marshal(sessionsEnvelope{Sessions: summaries})
 	if err != nil {
-		http.Error(w, `{"error":"failed to marshal sessions"}`, http.StatusInternalServerError)
+		writeJSONError(w, http.StatusInternalServerError, "failed to marshal sessions")
 		return
 	}
 	w.Write(data)
@@ -396,24 +641,24 @@ func (s *Server) handleSessionSummariesByID(w http.ResponseWriter, r *http.Reque
 func (s *Server) handleSessionTranscript(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("id")
 	if sessionID == "" {
-		http.Error(w, `{"error":"missing session ID"}`, http.StatusBadRequest)
+		writeJSONError(w, http.StatusBadRequest, "missing session ID")
 		return
 	}
 
 	if s.cfg.Store == nil {
-		http.Error(w, `{"error":"store not available"}`, http.StatusServiceUnavailable)
+		writeJSONError(w, http.StatusServiceUnavailable, "store not available")
 		return
 	}
 
 	sid, sidErr := ingest.NewSessionID(sessionID)
 	if sidErr != nil {
-		http.Error(w, `{"error":"invalid session ID"}`, http.StatusBadRequest)
+		writeJSONError(w, http.StatusBadRequest, "invalid session ID")
 		return
 	}
 
 	hostSlug, parentID, err := s.cfg.Store.LookupSessionLocation(r.Context(), sid)
 	if err != nil || hostSlug == "" {
-		http.Error(w, `{"error":"session not found"}`, http.StatusNotFound)
+		writeJSONError(w, http.StatusNotFound, "session not found")
 		return
 	}
 
@@ -424,7 +669,7 @@ func (s *Server) handleSessionTranscript(w http.ResponseWriter, r *http.Request)
 	// elsewhere is the download data-dir defect this handler fixes.
 	output := s.cfg.OutputDir
 	if output == "" {
-		output = filepath.Join(string(defaults.Data.DataDirPath), "peasant-sync")
+		output = filepath.Join(string(defaults.ResolveDataDirPathWith(s.cfg.DataHome)), "peasant-sync")
 	}
 	var sessionDir string
 	if parentID != "" {
@@ -446,8 +691,7 @@ func (s *Server) handleSessionTranscript(w http.ResponseWriter, r *http.Request)
 	if transcriptPath == "" {
 		// The database still holds the session; only the saved file is gone.
 		// Name where it was looked for and the command that saves it again.
-		body := fmt.Sprintf(`{"error":"the saved transcript file for session %s is missing from %s; the session is still stored in the database; run peasant harvest --force --session %s to save it again"}`, sessionID, sessionDir, sessionID)
-		http.Error(w, body, http.StatusNotFound)
+		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("the saved transcript file for session %s is missing from %s; the session is still stored in the database; run peasant harvest --force --session %s to save it again", sessionID, sessionDir, sessionID))
 		return
 	}
 
@@ -461,22 +705,17 @@ func (s *Server) handleReviewSessions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
 
 	if s.cfg.Store == nil {
-		http.Error(w, `{"error":"store not available"}`, http.StatusServiceUnavailable)
+		writeJSONError(w, http.StatusServiceUnavailable, "store not available")
 		return
 	}
-
-	pool := s.cfg.Store.Pool()
-	conn, err := pool.Take(r.Context())
-	if err != nil {
-		http.Error(w, `{"error":"db connection failed"}`, http.StatusInternalServerError)
-		return
-	}
-	defer pool.Put(conn)
 
 	// Query sessions that have agent (llm-judge) friction annotations,
-	// with counts of agent and human episodes.
+	// with counts of agent and human episodes. The store owns the read so the
+	// queue shares the session turn count definition instead of re-deriving it.
 	type reviewRow struct {
-		ID            string `json:"id"`
+		ID string `json:"id"`
+		// TurnCount is the count the queue row shows: the conversation
+		// turn count.
 		TurnCount     int    `json:"turnCount"`
 		Project       string `json:"project"`
 		AgentEpisodes int    `json:"agentEpisodes"`
@@ -484,57 +723,27 @@ func (s *Server) handleReviewSessions(w http.ResponseWriter, r *http.Request) {
 		Status        string `json:"status"`
 	}
 
-	query := `SELECT
-		COALESCE(ats.session_id, ate.session_id) as sid,
-		COALESCE(m.turn_count, 0),
-		COALESCE(p.canonical_cwd, p.project_hash, ''),
-		SUM(CASE WHEN ak.name = 'agent' THEN 1 ELSE 0 END) as agent_count,
-		SUM(CASE WHEN ak.name = 'human' THEN 1 ELSE 0 END) as human_count
-	FROM annotations a
-	JOIN annotation_types t ON t.id = a.annotation_type_id
-	JOIN annotators ann ON ann.id = a.annotator_id
-	JOIN annotator_kinds ak ON ak.id = ann.kind_id
-	LEFT JOIN annotation_target_sessions ats ON ats.annotation_id = a.id
-	LEFT JOIN annotation_target_entries ate ON ate.annotation_id = a.id
-	LEFT JOIN sessions s ON s.session_id = COALESCE(ats.session_id, ate.session_id)
-	LEFT JOIN session_metrics m ON m.session_id = s.session_id
-	LEFT JOIN projects p ON s.project_hash = p.project_hash
-	WHERE t.type_id = 'research.friction_episode'
-	AND a.superseded_by IS NULL
-	GROUP BY sid
-	HAVING agent_count > 0
-	ORDER BY sid`
-
-	var rows []reviewRow
-	stmt, _, stmtErr := conn.PrepareTransient(query)
-	if stmtErr != nil {
-		http.Error(w, fmt.Sprintf(`{"error":"query failed: %s"}`, stmtErr), http.StatusInternalServerError)
+	stored, err := s.cfg.Store.ListFrictionReviewSessions(r.Context())
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("query failed: %s", err))
 		return
 	}
-	defer stmt.Finalize()
-
-	for {
-		hasRow, stepErr := stmt.Step()
-		if stepErr != nil {
-			break
-		}
-		if !hasRow {
-			break
-		}
-		project := stmt.ColumnText(2)
+	rows := make([]reviewRow, 0, len(stored))
+	for _, row := range stored {
+		project := row.Project
 		if idx := strings.LastIndex(project, "/"); idx >= 0 {
 			project = project[idx+1:]
 		}
 		status := "pending"
-		if stmt.ColumnInt(4) > 0 {
+		if row.HumanEpisodes > 0 {
 			status = "done"
 		}
 		rows = append(rows, reviewRow{
-			ID:            stmt.ColumnText(0),
-			TurnCount:     stmt.ColumnInt(1),
+			ID:            row.SessionID,
+			TurnCount:     row.TurnCount,
 			Project:       project,
-			AgentEpisodes: stmt.ColumnInt(3),
-			HumanEpisodes: stmt.ColumnInt(4),
+			AgentEpisodes: row.AgentEpisodes,
+			HumanEpisodes: row.HumanEpisodes,
 			Status:        status,
 		})
 	}
@@ -545,7 +754,9 @@ func (s *Server) handleReviewSessions(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleShutdown(_ context.Context) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		// Only allow shutdown from localhost
+		// Only allow shutdown from localhost. This reads the peer address the
+		// kernel reports, not a header the client sets, so it stays a backstop
+		// even though the loopback bind already keeps other hosts out.
 		host, _, _ := net.SplitHostPort(r.RemoteAddr)
 		isLocal := false
 		for _, addr := range defaults.LocalhostAddrs {
@@ -587,10 +798,10 @@ type spaHandler struct {
 	fs http.FileSystem
 }
 
-type spaRoutePrefix string
+type spaRoutePrefix = defaults.SPARoutePrefix
 
 const (
-	spaProjectsRoute spaRoutePrefix = "/projects/"
+	spaProjectsRoute                = defaults.SPARouteProjects
 	spaMapRoute      spaRoutePrefix = "/map/"
 	spaReviewRoute   spaRoutePrefix = "/review/"
 )
@@ -682,17 +893,13 @@ func isSPADynamicRoute(path string) bool {
 	return false
 }
 
-// webDashboardNotBundledHTML is served by the SPA fallback when the embedded
-// web/out contains no index.html — i.e. a build that embedded only the tracked
+// webDashboardNotBundledHTML is served in place of the local app when the
+// embedded web/out holds no index.html, i.e. only the tracked
 // `web/out/.gitkeep` placeholder (`go install …@tag`, `nix build`, or a bare
-// `go build` that never ran `make web`/`make web-stub`). The release binaries
-// embed the real dashboard and never reach this branch.
-//
-// Keep this text in sync with the Makefile `web-stub` target's placeholder —
-// the two live at a Go↔shell boundary and cannot share a single literal.
-const webDashboardNotBundledHTML = "<!doctype html><meta charset=\"utf-8\"><title>peasant</title>" +
-	"<p>The peasant web dashboard is not bundled in this build. " +
-	"Run a full `make build` (or use the release binaries) for the dashboard.</p>\n"
+// `go build` after `make web-stub`), and when no assets are configured at all.
+// The release binaries embed the real app and never reach it. It carries
+// htmlpage.NotBundledPhrase, which the release workflows search for.
+var webDashboardNotBundledHTML = htmlpage.MustRender(htmlpage.NotBundled)
 
 // serveFile opens the given path from the embedded FS and writes it as HTML.
 // Unlike http.FileServer, it does not issue a 301 redirect for /index.html.
@@ -706,7 +913,7 @@ func (h *spaHandler) serveFile(w http.ResponseWriter, _ *http.Request, filePath 
 		// paths here (other extensions 404 before serveFile).
 		w.Header().Set(defaults.HeaderContentType, defaults.ContentHTML.String())
 		w.WriteHeader(http.StatusOK)
-		io.WriteString(w, webDashboardNotBundledHTML)
+		w.Write(webDashboardNotBundledHTML)
 		return
 	}
 	defer f.Close()
@@ -763,32 +970,80 @@ func pathExt(p string) string {
 	return path.Ext(p)
 }
 
+// diagnosticPathKey lets the pre-mux local guard use the same private route
+// description as the request logger. It is set only for sensitive paths.
+type diagnosticPathKey struct{}
+
+// requestDiagnosticPath uses the actual mux to identify preview requests even
+// before the guard runs. Unknown or unclean paths under the setup-session route
+// are conservatively masked: a malformed preview may not match any mux route.
+// Other registered, canonical routes retain their existing path diagnostics.
+func requestDiagnosticPath(mux *http.ServeMux, r *http.Request) string {
+	prefix := defaults.RouteKickstartSessions.String() + "/"
+	if !strings.HasPrefix(r.URL.Path, prefix) && !strings.HasPrefix(path.Clean(r.URL.Path), prefix) {
+		return r.URL.Path
+	}
+	_, pattern := mux.Handler(r)
+	if pattern == "GET "+defaults.RouteKickstartPreview.String() {
+		return defaults.RouteKickstartPreview.String()
+	}
+	if pattern != "" && pattern != "/" && path.Clean(r.URL.EscapedPath()) == r.URL.EscapedPath() {
+		return r.URL.Path
+	}
+	return defaults.RouteKickstartSessions.String() + "/{path omitted}"
+}
+
+// diagnosticPath returns the safe route description supplied before the guard,
+// or the ordinary path for unrelated requests such as WebSocket handshakes.
+func diagnosticPath(r *http.Request) string {
+	if description, ok := r.Context().Value(diagnosticPathKey{}).(string); ok {
+		return description
+	}
+	return r.URL.Path
+}
+
 // requestLogger wraps an http.Handler with slog-based request logging.
-// Logs method, path, status, and duration for every request.
-func requestLogger(next http.Handler) http.Handler {
+// Logs method, path, status, and duration for every request, and the error
+// code of a refusal that names one.
+func requestLogger(next http.Handler, mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		if description := requestDiagnosticPath(mux, r); description != r.URL.Path {
+			r = r.WithContext(context.WithValue(r.Context(), diagnosticPathKey{}, description))
+		}
 		rw := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rw, r)
-		slog.Info("http",
+		attrs := []any{
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", diagnosticPath(r),
 			"status", rw.status,
-			"dur", time.Since(start).Round(time.Millisecond),
-		)
+		}
+		if rw.code != "" {
+			attrs = append(attrs, "code", rw.code)
+		}
+		attrs = append(attrs, "dur", time.Since(start).Round(time.Millisecond))
+		slog.Info("http", attrs...)
 	})
 }
 
-// statusRecorder captures the HTTP status code written by the handler.
+// statusRecorder captures the HTTP status code written by the handler, and
+// the error code of a refusal written through writeAPIError.
 // It implements http.Hijacker so WebSocket upgrades work through the wrapper.
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
+	code   string
 }
+
+var _ errorCodeRecorder = (*statusRecorder)(nil)
 
 func (r *statusRecorder) WriteHeader(code int) {
 	r.status = code
 	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *statusRecorder) recordErrorCode(code string) {
+	r.code = code
 }
 
 func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {

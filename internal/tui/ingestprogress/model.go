@@ -3,16 +3,16 @@
 package ingestprogress
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/tui/kit"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
 )
-
-const estimateWindow = 5 * time.Second
 
 type FinalOutcome uint8
 
@@ -32,6 +32,28 @@ type ObserveMsg struct {
 	At              time.Time
 	Snapshot        map[ingest.Stage]ingest.StageProgress
 	CancelRequested bool
+	// Waiting is why the run has not started, such as another harvest
+	// holding the data dir's lock (ingest.ProgressState.Waiting); empty when
+	// it is not waiting.
+	Waiting string
+	// Lane is nil when the pipeline has not exposed an instrumented writer.
+	Lane *ingest.WriteLaneProgress
+}
+
+// LaneSnapshot reads the existing pipeline recorder without requiring every
+// progress source to implement writer-lane reporting.
+func LaneSnapshot(source any) *ingest.WriteLaneProgress {
+	reader, ok := source.(interface {
+		WriteLaneSnapshot() (ingest.WriteLaneProgress, bool)
+	})
+	if !ok {
+		return nil
+	}
+	lane, available := reader.WriteLaneSnapshot()
+	if !available {
+		return nil
+	}
+	return &lane
 }
 
 type CancelRequestedMsg struct{ At time.Time }
@@ -50,6 +72,7 @@ type estimate struct {
 type observation struct {
 	startedAt, lastAt   time.Time
 	lastDone, lastTotal int
+	byteEstimate        bool
 	progress            ingest.StageProgress
 	estimateEligible    bool
 	estimate            estimate
@@ -64,6 +87,11 @@ type Model struct {
 	observations             map[ingest.Stage]observation
 	retainedEstimate         estimate
 	retaining                bool
+	// waiting is the latest observed reason the run has not started.
+	waiting         string
+	lane            *ingest.WriteLaneProgress
+	candidateCount  int
+	candidatesKnown bool
 }
 
 func New(options Options) Model {
@@ -85,10 +113,18 @@ func (m Model) Update(message tea.Msg) (Model, tea.Cmd) {
 		if msg.CancelRequested {
 			m.retainEstimate()
 		}
+		m.waiting = msg.Waiting
+		m.lane = msg.Lane
+		candidate := msg.Snapshot[ingest.StageExtract]
+		m.candidateCount, m.candidatesKnown = candidate.CandidateCount, candidate.CandidatesKnown
 		m.observe(msg.At, msg.Snapshot)
 	case CancelRequestedMsg:
 		m.retainEstimate()
 	case FinalMsg:
+		m.lane = nil
+		m.waiting = ""
+		candidate := msg.Snapshot[ingest.StageExtract]
+		m.candidateCount, m.candidatesKnown = candidate.CandidateCount, candidate.CandidatesKnown
 		if msg.Outcome == FinalCanceled {
 			m.retainEstimate()
 		} else {
@@ -123,7 +159,7 @@ func (m *Model) applyFinal(at time.Time, snapshot map[ingest.Stage]ingest.StageP
 			}
 		}
 		m.observations[stage] = observation{startedAt: startedAt, lastAt: lastAt, lastDone: sp.Done,
-			lastTotal: sp.Total, progress: sp, estimator: kit.NewEstimator(estimateWindow)}
+			lastTotal: sp.Total, progress: sp, estimator: kit.NewEstimator(kit.EstimateWindow)}
 	}
 }
 
@@ -143,11 +179,12 @@ func (m *Model) observe(at time.Time, snapshot map[ingest.Stage]ingest.StageProg
 		if !sp.Started {
 			continue
 		}
+		done, total, bytes := estimateProgress(sp)
 		o, seen := m.observations[stage]
 		if !seen {
-			o = observation{startedAt: at, lastAt: at, lastDone: sp.Done, lastTotal: sp.Total, progress: sp,
-				estimateEligible: sp.Total > 0 && !sp.HasErr && !m.retry, estimator: kit.NewEstimator(estimateWindow)}
-			o.estimator.Estimate(at, sp.Done, sp.Total)
+			o = observation{startedAt: at, lastAt: at, lastDone: done, lastTotal: total, byteEstimate: bytes, progress: sp,
+				estimateEligible: total > 0 && !sp.HasErr && !m.retry, estimator: kit.NewEstimator(kit.EstimateWindow)}
+			o.estimator.Estimate(at, done, total)
 			m.observations[stage] = o
 			continue
 		}
@@ -155,23 +192,39 @@ func (m *Model) observe(at time.Time, snapshot map[ingest.Stage]ingest.StageProg
 			continue
 		}
 		o.estimate.ok = false
-		if sp.Total != o.lastTotal {
-			o.lastAt, o.lastDone, o.lastTotal, o.progress = at, sp.Done, sp.Total, sp
-			o.estimateEligible = sp.Total > 0 && !sp.HasErr && !m.retry
-			o.estimator.Estimate(at, sp.Done, sp.Total)
+		if total != o.lastTotal || bytes != o.byteEstimate {
+			if bytes != o.byteEstimate {
+				o.estimator = kit.NewEstimator(kit.EstimateWindow)
+			}
+			o.lastAt, o.lastDone, o.lastTotal, o.byteEstimate, o.progress = at, done, total, bytes, sp
+			o.estimateEligible = total > 0 && !sp.HasErr && !m.retry
+			o.estimator.Estimate(at, done, total)
 			m.observations[stage] = o
 			continue
 		}
-		if sp.Total <= 0 || sp.HasErr || m.retry || sp.Done < o.lastDone {
+		if total <= 0 || sp.HasErr || m.retry || done < o.lastDone {
 			o.estimateEligible = false
 		}
-		eta, ok := o.estimator.Estimate(at, sp.Done, sp.Total)
-		if o.estimateEligible && hasFocus && stage == focus && !sp.Ended && sp.Done < sp.Total && ok {
+		eta, ok := o.estimator.Estimate(at, done, total)
+		if o.estimateEligible && hasFocus && stage == focus && !sp.Ended && done < total && ok {
 			o.estimate = estimate{value: eta, ok: true}
 		}
-		o.lastAt, o.lastDone, o.lastTotal, o.progress = at, sp.Done, sp.Total, sp
+		o.lastAt, o.lastDone, o.lastTotal, o.progress = at, done, total, sp
 		m.observations[stage] = o
 	}
+}
+
+func estimateProgress(sp ingest.StageProgress) (int, int, bool) {
+	if sp.BytesTotal > 0 {
+		// Scale only when necessary to avoid overflowing int on 32-bit platforms.
+		maxInt := int64(^uint(0) >> 1)
+		scale := int64(1)
+		if sp.BytesTotal > maxInt {
+			scale = sp.BytesTotal/maxInt + 1
+		}
+		return int(sp.BytesDone / scale), int(sp.BytesTotal / scale), true
+	}
+	return sp.Done, sp.Total, false
 }
 
 func (m Model) FocusedStage() (ingest.Stage, bool) {
@@ -233,8 +286,12 @@ func (m Model) View() string {
 		rows = append(rows, row)
 	}
 	lines := make([]string, 0, len(rows)+2)
-	for _, line := range kit.ProgressMatrix(rows) {
+	for i, line := range kit.ProgressMatrix(rows) {
 		rendered := styles.Base.Render(line.Bar)
+		sp := m.observations[ingest.StageOrder[i]].progress
+		if sp.BytesTotal > 0 {
+			rendered += styles.Muted.Render("  " + defaults.HumanByteSize(sp.BytesDone) + "/" + defaults.HumanByteSize(sp.BytesTotal))
+		}
 		if line.Elapsed != "" {
 			rendered += styles.Muted.Render("  " + line.Elapsed)
 		}
@@ -248,7 +305,22 @@ func (m Model) View() string {
 	if estimate.ok {
 		estimateText = "  estimate: " + displayDuration(estimate.value)
 	}
-	detail := []string{styles.Muted.Render("  total elapsed: " + displayDuration(now.Sub(m.startedAt))), styles.Muted.Render(estimateText)}
+	detail := []string{}
+	if m.candidatesKnown {
+		detail = append(detail, styles.Muted.Render(fmt.Sprintf("%sextract candidates: %d %s (not confirmed refreshes)", kit.Indent(2), m.candidateCount, defaults.SessionWord(m.candidateCount))))
+	}
+	if m.lane != nil {
+		busy := "busy unknown"
+		if m.lane.Elapsed > 0 {
+			fraction := float64(m.lane.Busy) / float64(m.lane.Elapsed)
+			busy = fmt.Sprintf("%.0f%% busy since run start", min(max(fraction, 0), 1)*100)
+		}
+		detail = append(detail, styles.Muted.Render(fmt.Sprintf("%swriter lane: %d waiting · %s", kit.Indent(2), m.lane.Queued, busy)))
+	}
+	detail = append(detail, styles.Muted.Render("  total elapsed: "+displayDuration(now.Sub(m.startedAt))), styles.Muted.Render(estimateText))
+	if m.waiting != "" {
+		detail = append([]string{styles.Base.Render("  " + m.waiting)}, detail...)
+	}
 	lines = append(lines, detail...)
 	if m.height < 0 || len(lines) <= m.height {
 		return strings.Join(lines, "\n")

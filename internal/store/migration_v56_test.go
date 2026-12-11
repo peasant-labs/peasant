@@ -8,10 +8,10 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitemigration"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"gopkg.in/yaml.v3"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitemigration"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 //go:embed testdata/migrations/v52_index_inputs.yaml
@@ -22,15 +22,8 @@ func TestMigrationV56PreservesHistoryWithoutInputProof(t *testing.T) {
 	// Reuse the populated, empty and absent legacy-index histories. Their
 	// independently nullable producer/format/time values must remain unchanged.
 	histories := loadIndexFormatMigrationFixtures(t)
-	conn, err := sqlite.OpenConn(filepath.Join(t.TempDir(), "index-input.db"), sqlite.OpenReadWrite, sqlite.OpenCreate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := openCachedSchemaConn(t, filepath.Join(t.TempDir(), "index-input.db"), 55, false, true)
 	defer conn.Close()
-	frozen := sqlitemigration.Schema{Migrations: dbSchema.Migrations[:55], MigrationOptions: dbSchema.MigrationOptions[:55]}
-	if err := sqlitemigration.Migrate(t.Context(), conn, frozen); err != nil {
-		t.Fatal(err)
-	}
 	if err := sqlitex.ExecuteScript(conn, "INSERT INTO projects (project_hash) VALUES ('input-project'); INSERT INTO host_slugs (opaque_id, host_slug) VALUES ('input-host', 'fixture-host');", nil); err != nil {
 		t.Fatal(err)
 	}

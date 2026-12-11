@@ -4,10 +4,10 @@ import (
 	"bytes"
 	_ "embed"
 	"fmt"
+	regexp "github.com/wasilibs/go-re2"
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -107,6 +107,7 @@ func loadPublicationConvergenceFixtures() (publicationConvergenceDocument, error
 }
 
 func TestPublicationConvergenceCorpus(t *testing.T) {
+	t.Parallel()
 	document, err := loadPublicationConvergenceFixtures()
 	if err != nil {
 		t.Fatal(err)
@@ -117,6 +118,7 @@ func TestPublicationConvergenceCorpus(t *testing.T) {
 }
 
 func TestPublicationConvergenceMarkersMatchClaudeFixture(t *testing.T) {
+	t.Parallel()
 	document, err := loadPublicationConvergenceFixtures()
 	if err != nil {
 		t.Fatal(err)

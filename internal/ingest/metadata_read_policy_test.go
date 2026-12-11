@@ -19,11 +19,11 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/salt"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
-	"gopkg.in/yaml.v3"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 //go:embed testdata/metadata_read_policy.yaml
@@ -67,9 +67,7 @@ type metadataReadPolicyFixtures struct {
 func loadMetadataReadPolicyFixtures(t *testing.T) metadataReadPolicyFixtures {
 	t.Helper()
 	var fixtures metadataReadPolicyFixtures
-	decoder := yaml.NewDecoder(bytes.NewReader(metadataReadPolicyYAML))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&fixtures); err != nil {
+	if err := testutil.DecodeFixtureYAML(metadataReadPolicyYAML, &fixtures); err != nil {
 		t.Fatal(err)
 	}
 	names := make(map[string]bool)
@@ -244,6 +242,8 @@ func TestPipelineMetadataReadPolicy(t *testing.T) {
 				t.Fatal(err)
 			}
 			meta := makeReindexMeta(t, string(sid), nativePath)
+			// This corpus also injects invalid producer claims into raw JSON.
+			meta.AdapterVersion = nil
 			meta.SchemaVersion = fixture.SchemaVersion
 			// The transcript the pair carries is the fixture transcript, so
 			// the metadata records its checksum exactly as every production
@@ -321,7 +321,7 @@ func TestPipelineMetadataReadPolicy(t *testing.T) {
 			var beforeMetrics *ingest.SessionMetrics
 			var beforeArtifactState *ingest.SessionIndexState
 			if fixture.Database {
-				database, err = store.Open(filepath.Join(t.TempDir(), "peasant.db"))
+				database, err = store.Open(storetest.CopyGoldenDB(t))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -360,7 +360,7 @@ func TestPipelineMetadataReadPolicy(t *testing.T) {
 						baselineConfig := makePipelineConfig(testOutputDir)
 						baselineConfig.Reindex = true
 						baselineConfig.Sources = nil
-						baseline, err := ingest.NewPipeline(filesystem, testutil.DefaultGitResolver(), adapters, baselineConfig,
+						baseline, err := newTestPipeline(filesystem, testutil.DefaultGitResolver(), adapters, baselineConfig,
 							ingest.WithStore(database), ingest.WithMetricsStore(database),
 							ingest.WithIndexers(ingest.NewIndexerRegistry(filesystem, ingest.IndexerRegistryOptions{})))
 						if err != nil {
@@ -405,7 +405,7 @@ func TestPipelineMetadataReadPolicy(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			pipeline, err := ingest.NewPipeline(filesystem, testutil.DefaultGitResolver(), adapters, cfg, options...)
+			pipeline, err := newTestPipeline(filesystem, testutil.DefaultGitResolver(), adapters, cfg, options...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -417,9 +417,21 @@ func TestPipelineMetadataReadPolicy(t *testing.T) {
 				if _, err := pipeline.Run(ctx); err != nil {
 					t.Fatal(err)
 				}
-				if adapter.extracts.Load() != 0 {
-					t.Fatal("cache warmup unexpectedly extracted native data")
+				// A compatible warm-up is the first ordinary harvest of a row
+				// that has never held a publication capture, so it reads native
+				// input exactly once to capture the row; a future stored schema
+				// is refused without a read. Either way the run under test
+				// starts from zero native activity.
+				wantWarmExtracts := int64(0)
+				if *fixture.WarmStoredSchema <= ingest.CurrentSchemaVersion {
+					wantWarmExtracts = 1
 				}
+				if got := adapter.extracts.Load(); got != wantWarmExtracts {
+					t.Fatalf("cache warmup extracted native data %d times, want %d", got, wantWarmExtracts)
+				}
+				adapter.extracts.Store(0)
+				filesystem.nativeRead.Store(0)
+				filesystem.nativeStat.Store(0)
 				// Startup reconciliation may have refreshed DerivedAt during
 				// warmup. Compare both files and SQL against that same baseline.
 				beforeMetadata, err = filesystem.MemFS.ReadFile(metaPath)

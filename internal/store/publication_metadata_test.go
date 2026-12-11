@@ -16,9 +16,10 @@ import (
 	"github.com/peasant-labs/peasant/internal/sessionorigin"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/store/storetest"
+	"github.com/peasant-labs/peasant/internal/testkit/testwait"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
 	"gopkg.in/yaml.v3"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 //go:embed testdata/publication-metadata.yaml
@@ -236,7 +237,10 @@ func TestPublicationMetadataFixtures(t *testing.T) {
 				if getErr != nil {
 					t.Fatal(getErr)
 				}
-				turns := 777
+				turns, conversationTurns := 780, 777
+				if _, statsErr := s.UpsertCapturedStats(ctx, store.CapturedStats{SessionID: id, TurnCount: &turns, ConversationTurnCount: &conversationTurns, Source: store.StatsSourceHarness, UpdatedAtMs: 1}); statsErr != nil {
+					t.Fatal(statsErr)
+				}
 				m.TurnCount = &turns
 				err = s.SaveMetrics(ctx, m)
 			case "unsupported":
@@ -334,8 +338,28 @@ func TestPublicationMetadataFixtures(t *testing.T) {
 				if bundle.Readiness != tc.Readiness {
 					t.Fatalf("readiness %s, want %s", bundle.Readiness, tc.Readiness)
 				}
-				if bundle.Metadata.SessionID != "" && !reflect.DeepEqual(bundle.Metadata, *e.Metadata) {
+				// Every other field round trips; the two turn counts do not,
+				// because the published envelope carries the store's folded
+				// turn count and conversation turn count while the extracted
+				// document keeps the adapter's raw record count.
+				roundTrip := bundle.Metadata
+				roundTrip.Stats.TurnCount = e.Metadata.Stats.TurnCount
+				roundTrip.Stats.ConversationTurnCount = e.Metadata.Stats.ConversationTurnCount
+				roundTrip.MetadataHash = e.Metadata.MetadataHash
+				if bundle.Metadata.SessionID != "" && !reflect.DeepEqual(roundTrip, *e.Metadata) {
 					t.Fatalf("metadata did not round trip losslessly")
+				}
+				if bundle.Metadata.SessionID != "" && bundle.Metadata.MetadataHash != schema.ComputeMetadataHash(&bundle.Metadata) {
+					t.Fatal("served metadata digest does not sign the served document")
+				}
+				if bundle.Readiness == ingest.PublicationReady {
+					if stats, statsErr := s.ReadCapturedStats(readCtx, id); statsErr != nil || stats.ConversationTurnCount == nil {
+						t.Fatal("a ready publication has no stored conversation count")
+					} else if bundle.Metadata.Stats.ConversationTurnCount == nil || *bundle.Metadata.Stats.ConversationTurnCount != int64(*stats.ConversationTurnCount) {
+						t.Fatalf("published metadata conversationTurnCount = %v, want the stored conversation count %d", bundle.Metadata.Stats.ConversationTurnCount, *stats.ConversationTurnCount)
+					} else if stats.TurnCount != nil && bundle.Metadata.Stats.TurnCount != *stats.TurnCount {
+						t.Fatalf("published metadata turnCount = %d, want the stored folded turn count %d", bundle.Metadata.Stats.TurnCount, *stats.TurnCount)
+					}
 				}
 				if bundle.SessionOrigin != sessionorigin.User || bundle.ReceiptProjectHash != e.Metadata.Project.Hash {
 					t.Fatal("stored attribution lost")
@@ -352,8 +376,19 @@ func TestPublicationMetadataFixtures(t *testing.T) {
 						t.Fatal("unready state changed indexed entries or extension fields")
 					}
 				}
-				if tc.Action == "metrics" && (bundle.Quality == nil || bundle.Quality.TurnCount == nil || *bundle.Quality.TurnCount != 777 || bundle.Metadata.Stats.TurnCount == 777) {
-					t.Fatal("current metrics conflated with extracted stats")
+				if tc.Action == "metrics" {
+					if bundle.Quality == nil || bundle.Quality.TurnCount == nil || *bundle.Quality.TurnCount != 780 {
+						t.Fatal("current metrics did not report the stored folded turn count")
+					}
+					if bundle.Metadata.Stats.TurnCount != 780 {
+						t.Fatal("the published metadata turnCount must be the stored folded turn count")
+					}
+					if bundle.Metadata.Stats.ConversationTurnCount == nil || *bundle.Metadata.Stats.ConversationTurnCount != 777 {
+						t.Fatal("the published metadata conversationTurnCount must be the stored conversation count")
+					}
+					if e.Metadata.Stats.TurnCount == 780 {
+						t.Fatal("the extracted seed must not be rewritten by current metrics")
+					}
 				}
 			}
 			locations, lookupErr := s.BulkLookupSessionLocations(readCtx, []ingest.SessionID{id})
@@ -454,27 +489,6 @@ func TestPublicationBundleRetainsCurrentDurableAssociations(t *testing.T) {
 // test observes, not how long it may take.
 const publicationRaceRounds = 30
 
-// publicationRaceBudget bounds the interleaving loop so a genuine hang fails
-// this test instead of the whole binary. It is taken from the test's OWN
-// deadline rather than fixed: a fixed budget expires under ordinary
-// whole-package contention and interrupts a read that is still making
-// progress, which reads as a failure of the code under test and never
-// reproduces when the test runs alone. A margin is kept so this test reports
-// the hang itself rather than being killed with the binary.
-func publicationRaceBudget(t *testing.T) time.Duration {
-	t.Helper()
-	deadline, ok := t.Deadline()
-	if !ok {
-		// `go test -timeout 0` sets no deadline. Guard against a hang anyway.
-		return 10 * time.Minute
-	}
-	budget := time.Until(deadline) - 30*time.Second
-	if budget < time.Second {
-		budget = time.Second
-	}
-	return budget
-}
-
 func TestPublicationBundleNeverReportsMixedRevisionsReady(t *testing.T) {
 	t.Parallel()
 	s := openTestStore(t)
@@ -487,8 +501,7 @@ func TestPublicationBundleNeverReportsMixedRevisionsReady(t *testing.T) {
 	if result := indexPublication(t, s, e, revision, entries); result.Err != nil {
 		t.Fatal(result.Err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), publicationRaceBudget(t))
-	defer cancel()
+	ctx := testwait.Context(t)
 	done := make(chan error, 1)
 	go func() {
 		for i := 1; i <= publicationRaceRounds; i++ {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/githooks"
+	"github.com/peasant-labs/peasant/internal/testkit/executable"
 )
 
 //go:embed testdata/linked_slot.yaml
@@ -400,7 +401,8 @@ func seedLinkedSlot(t *testing.T, repo, slot string, testCase linkedSlotCase) st
 	return target
 }
 
-// linkedSlotTargetContent renders the bytes of each modelled target. The
+// linkedSlotTargetContent renders the bytes of each modelled target. They are
+// data the lifecycle reads to classify the link, never a program a test runs. The
 // generated hook and the hand-added section come from the production builders,
 // so a change to either marker is caught here rather than by a stale copy.
 func linkedSlotTargetContent(t *testing.T, shape linkTargetShape, repo, slot string) string {
@@ -432,7 +434,7 @@ func linkedSlotTargetContent(t *testing.T, shape linkTargetShape, repo, slot str
 // writeExecutable writes content at path with the mode git needs to run a hook.
 func writeExecutable(t *testing.T, path, content string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+	if err := executable.Write(path, []byte(content), 0o755); err != nil {
 		t.Fatalf("write %s: %v", path, err)
 	}
 }

@@ -1,0 +1,178 @@
+requiredNames:
+  - numbered-pages-from-the-url
+  - loaded-refresh-keeps-content-on-failure
+  - stale-filter-response
+  - lazy-children-and-child-more
+  - account-change-clears-old-rows
+  - collapsed-late-child-is-ignored
+  - selection-error-keeps-loaded-content
+  - overlapping-refresh-does-not-race
+  - collapse-cancels-expanded-refresh
+  - collapsed-ancestor-skips-descendant-refresh
+  - successful-refresh-invalidates-collapsed-family
+  - successful-refresh-invalidates-collapsed-descendant
+  - canonical-missing-parent-commits-refreshed-roots
+  - generic-child404-retains-visible-content
+  - publish-settlement-refreshes-loaded-window
+  - publish-during-refresh-queues-one-loaded-window
+  - selection-error-retry-failure-keeps-loaded-content
+  - selection-error-account-change-refreshes-loaded-content
+  - claude-teammate-line
+  - no-claude-teammate-line
+  - refresh-restores-view-and-page
+  - interleaved-project-grouping
+  - stored-columns-keep-the-identity-column
+  - collapsed-group-does-not-hide-page-two
+publish:
+  request: { sessionIds: [root-0], redactionLevel: standard }
+  response: { errors: 0, new: 1, updated: 0, skipped: 0, sessions: [{ sessionId: root-0, status: new }] }
+  loadedPages:
+    - { parent: null, page: 2 }
+    - { parent: root-0, page: 1 }
+    - { parent: null, page: 1 }
+  failedRefreshPages:
+    - { parent: null, page: 2 }
+    - { parent: root-0, page: 1 }
+visual:
+  themes: [dark, light]
+  viewports:
+    - { name: desktop, width: 1440, height: 1100 }
+    - { name: phone, width: 390, height: 844 }
+  projectHash: a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90
+  # The recorded teammate identity the mounted child row carries, so the Home
+  # capture proves the served row's identity line instead of a harness-only
+  # string.
+  teammate: { team: migration, name: tests, evidence: native_dynamic_workflow }
+  projects:
+    - { projectHash: a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90, projectName: fixture-project }
+    - { projectHash: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, projectName: unseen-project }
+cases:
+  - name: numbered-pages-from-the-url
+    roots: 60
+    children: 0
+  - name: loaded-refresh-keeps-content-on-failure
+    roots: 80
+    children: 30
+  - name: stale-filter-response
+    roots: 30
+    children: 0
+  - name: lazy-children-and-child-more
+    roots: 30
+    children: 30
+  - name: account-change-clears-old-rows
+    roots: 30
+    children: 0
+  - name: collapsed-late-child-is-ignored
+    roots: 30
+    children: 30
+  - name: selection-error-keeps-loaded-content
+    roots: 30
+    children: 0
+  - name: overlapping-refresh-does-not-race
+    roots: 30
+    children: 0
+  - name: collapse-cancels-expanded-refresh
+    roots: 30
+    children: 30
+  - name: collapsed-ancestor-skips-descendant-refresh
+    roots: 30
+    children: 30
+  - name: successful-refresh-invalidates-collapsed-family
+    roots: 30
+    children: 30
+  - name: successful-refresh-invalidates-collapsed-descendant
+    roots: 30
+    children: 30
+  - name: canonical-missing-parent-commits-refreshed-roots
+    roots: 30
+    children: 30
+    parentErrorCode: home_parent_not_found
+  - name: generic-child404-retains-visible-content
+    roots: 30
+    children: 30
+    parentErrorCode: route_not_found
+  - name: publish-settlement-refreshes-loaded-window
+    roots: 80
+    children: 30
+  - name: publish-during-refresh-queues-one-loaded-window
+    roots: 80
+    children: 30
+  - name: selection-error-retry-failure-keeps-loaded-content
+    roots: 30
+    children: 0
+  - name: selection-error-account-change-refreshes-loaded-content
+    roots: 30
+    children: 0
+    accountAfterFailure: second-account
+  - name: claude-teammate-line
+    roots: 1
+    children: 1
+    teammate: { team: migration, name: tests }
+    assertTeammateLine: true
+  - name: no-claude-teammate-line
+    roots: 1
+    children: 1
+    assertTeammateLine: true
+  - name: refresh-restores-view-and-page
+    # A cold reload: the URL carries the view, the page, the size, and the
+    # grouping. Columns and open groups are device state and never travel here.
+    search: 'browse=sessions&publication=all&project=a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90&perPage=50&page=2&groupBy=none'
+    expectView:
+      browse: sessions
+      publication: all
+      project: a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90
+      perPage: 50
+      page: 2
+      groupBy: none
+    roots: 60
+    children: 0
+  - name: interleaved-project-grouping
+    # The page order is A1, B1, A2. Stable partitioning must render header A,
+    # A1, A2, header B, B1 so A2 never reads under B.
+    search: 'groupBy=project'
+    rows:
+      - {id: a1, project: alpha}
+      - {id: b1, project: beta}
+      - {id: a2, project: alpha}
+  - name: stored-columns-keep-the-identity-column
+    # The URL carries the grouping and the device carries the columns. The
+    # shared table always shows its first declared column (the row identity),
+    # so a stored set that omits the session column still renders it and the
+    # project header still renders above its rows.
+    search: 'groupBy=project'
+    visibleColumns: [project, state]
+    rows:
+      - {id: a1, project: alpha}
+      - {id: b1, project: beta}
+  - name: collapsed-group-does-not-hide-page-two
+    # A collapsed project is a global device set, not a page-local allow-list:
+    # page 2's gamma/delta projects were never collapsed and render open.
+    search: 'groupBy=project'
+    rows:
+      - {id: a01, project: alpha}
+      - {id: a02, project: alpha}
+      - {id: a03, project: alpha}
+      - {id: a04, project: alpha}
+      - {id: a05, project: alpha}
+      - {id: a06, project: alpha}
+      - {id: a07, project: alpha}
+      - {id: a08, project: alpha}
+      - {id: a09, project: alpha}
+      - {id: a10, project: alpha}
+      - {id: a11, project: alpha}
+      - {id: a12, project: alpha}
+      - {id: a13, project: alpha}
+      - {id: b01, project: beta}
+      - {id: b02, project: beta}
+      - {id: b03, project: beta}
+      - {id: b04, project: beta}
+      - {id: b05, project: beta}
+      - {id: b06, project: beta}
+      - {id: b07, project: beta}
+      - {id: b08, project: beta}
+      - {id: b09, project: beta}
+      - {id: b10, project: beta}
+      - {id: b11, project: beta}
+      - {id: b12, project: beta}
+      - {id: c01, project: gamma}
+      - {id: d01, project: delta}

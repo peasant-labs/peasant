@@ -28,39 +28,42 @@ const (
 	piSessionInfo    piEntryType = "session_info"
 )
 
+func piEntryTypeKinds() []piEntryType {
+	return []piEntryType{
+		piSession,
+		piMessage,
+		piThinkingChange,
+		piModelChange,
+		piCompaction,
+		piBranchSummary,
+		piCustom,
+		piCustomMessage,
+		piLabel,
+		piSessionInfo,
+	}
+}
+
 func (t *piEntryType) UnmarshalJSON(raw []byte) error {
 	var value string
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return err
 	}
-	switch value {
-	case string(piSession):
-		*t = piSession
-	case string(piMessage):
-		*t = piMessage
-	case string(piThinkingChange):
-		*t = piThinkingChange
-	case string(piModelChange):
-		*t = piModelChange
-	case string(piCompaction):
-		*t = piCompaction
-	case string(piBranchSummary):
-		*t = piBranchSummary
-	case string(piCustom):
-		*t = piCustom
-	case string(piCustomMessage):
-		*t = piCustomMessage
-	case string(piLabel):
-		*t = piLabel
-	case string(piSessionInfo):
-		*t = piSessionInfo
-	default:
-		return fmt.Errorf("unknown Pi entry type")
+	for _, kind := range piEntryTypeKinds() {
+		if value == string(kind) {
+			*t = kind
+			return nil
+		}
 	}
-	return nil
+	return fmt.Errorf("unknown Pi entry type")
 }
 
 type piEntry struct {
+	// Native coordinates and bytes survive active-path selection unchanged.
+	raw           json.RawMessage
+	line          int
+	sequence      int
+	positions     map[string]int64
+	unknownKind   string
 	Type          piEntryType     `json:"type"`
 	ID            string          `json:"id"`
 	ParentID      *string         `json:"parentId"`
@@ -76,6 +79,8 @@ type piEntry struct {
 	Data          json.RawMessage `json:"data"`
 	Details       json.RawMessage `json:"details"`
 	Usage         json.RawMessage `json:"usage"`
+	// ThinkingLevel is the new level carried by a thinking_level_change entry.
+	ThinkingLevel string `json:"thinkingLevel"`
 }
 
 type piDocument struct {
@@ -106,6 +111,24 @@ type piOmission struct {
 
 func piSourceError(step string, line int, cause error) error {
 	return fmt.Errorf("Pi %s failed in ingest at physical line %d: %w; this session was not accepted and other sessions may continue; restore a valid Pi v3 recording and retry harvest", step, line, cause)
+}
+
+// piRecordRefusal is a refusal that blames the bytes of a Pi recording: the
+// record did not parse, a field failed validation, or a typed decode failed.
+// The sentence stays the one piSourceError already prints. The mark is what
+// tells a later harvest that those bytes were already reported.
+//
+// A cancelled read is not a property of the bytes, so it is returned unmarked.
+// A settle must not treat a cancelled run as a source the user has to repair.
+func piRecordRefusal(step string, line int, cause error) error {
+	if errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
+		return cause
+	}
+	var already malformedSourceRecord
+	if errors.As(cause, &already) {
+		return piSourceError(step, line, cause)
+	}
+	return piSourceError(step, line, malformedSourceRecord{cause: cause})
 }
 
 func readPiSource(ctx context.Context, fs FileSystem, path string) ([]byte, error) {
@@ -163,6 +186,8 @@ func parsePiDocumentWithLimit(ctx context.Context, data []byte, maxRecordBytes i
 	}
 	entries := make(map[string]piEntry)
 	var order []string
+	sequence := 0
+	position := int64(0)
 
 	// takeOmissions records the records this read left out, at the position
 	// they held, before the next accepted record is processed. It keeps no byte
@@ -171,6 +196,8 @@ func parsePiDocumentWithLimit(ctx context.Context, data []byte, maxRecordBytes i
 	// on a filtered artifact is a one-line stand-in.
 	takeOmissions := func() error {
 		for _, at := range scanner.TakeOmissions() {
+			sequence++
+			position++ // an omitted record still occupies its source-record position
 			doc.omissions = append(doc.omissions, piOmission{At: at, AfterEntries: len(order)})
 			doc.warnings = append(doc.warnings, OversizedRecordDiagnostic("Pi recording", at.Record))
 		}
@@ -202,41 +229,51 @@ func parsePiDocumentWithLimit(ctx context.Context, data []byte, maxRecordBytes i
 				doc.warnings = append(doc.warnings, piWarning("incomplete_tail", line+1, "Incomplete final JSONL line was ignored; the complete prefix was imported."))
 				break
 			}
-			return doc, piSourceError("raw validation", line+1, err)
+			return doc, piRecordRefusal("raw validation", line+1, err)
 		}
-		var entry piEntry
-		if err := json.Unmarshal(raw, &entry); err != nil {
-			return doc, piSourceError("decode", line+1, err)
+		// Interpret/validate the trimmed view, but retain the scanner's original
+		// record text (excluding its newline delimiter) for unknown evidence.
+		entry, err := decodePiEntry(physical, line+1)
+		if err != nil {
+			return doc, piRecordRefusal("decode", line+1, err)
 		}
-		if entry.Type == "" || strings.TrimSpace(entry.ID) == "" {
-			return doc, piSourceError("decode", line+1, fmt.Errorf("entry type and id are required"))
+		sequence++
+		entry.sequence = sequence
+		entry.assignPiPositions(&position)
+		if (entry.Type == "" && entry.unknownKind == "") || strings.TrimSpace(entry.ID) == "" {
+			return doc, piRecordRefusal("decode", line+1, fmt.Errorf("entry type and id are required"))
 		}
 		if doc.header.ID == "" {
-			if entry.Type != piSession || entry.Version != 3 || !strings.HasPrefix(entry.CWD, "/") {
-				return doc, piSourceError("header", line+1, fmt.Errorf("first nonempty record must be a v3 session header with absolute cwd"))
+			if entry.Type != piSession || entry.Version != 3 || !hasAbsolutePathForm(entry.CWD) {
+				return doc, piRecordRefusal("header", line+1, fmt.Errorf("first nonempty record must be a v3 session header with absolute cwd"))
 			}
 			if _, err := NewSessionID(entry.ID); err != nil {
-				return doc, piSourceError("header", line+1, err)
+				return doc, piRecordRefusal("header", line+1, err)
 			}
 			doc.header = entry
 			continue
 		}
 		if entry.Type == piSession || entry.ID == doc.header.ID {
-			return doc, piSourceError("tree", line+1, fmt.Errorf("duplicate header or id"))
+			return doc, piRecordRefusal("tree", line+1, fmt.Errorf("duplicate header or id"))
 		}
 		if _, exists := entries[entry.ID]; exists {
-			return doc, piSourceError("tree", line+1, fmt.Errorf("duplicate entry id"))
+			return doc, piRecordRefusal("tree", line+1, fmt.Errorf("duplicate entry id"))
 		}
 		var fields map[string]json.RawMessage
 		_ = json.Unmarshal(raw, &fields)
 		if _, exists := fields["parentId"]; !exists {
-			return doc, piSourceError("tree", line+1, fmt.Errorf("nonheader entry requires parentId (null for root)"))
+			return doc, piRecordRefusal("tree", line+1, fmt.Errorf("nonheader entry requires parentId (null for root)"))
 		}
 		entries[entry.ID] = entry
 		order = append(order, entry.ID)
 		if entry.Type == piSessionInfo {
-			doc.title = strings.TrimSpace(entry.Name)
-			doc.hasTitle = true
+			if rawName, present := fields["name"]; present {
+				var name *string
+				if json.Unmarshal(rawName, &name) == nil && name != nil {
+					doc.title = strings.TrimSpace(*name)
+					doc.hasTitle = true
+				}
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -246,7 +283,7 @@ func parsePiDocumentWithLimit(ctx context.Context, data []byte, maxRecordBytes i
 		return doc, err
 	}
 	if doc.header.ID == "" {
-		return doc, piSourceError("header", 0, fmt.Errorf("session header is missing"))
+		return doc, piRecordRefusal("header", 0, fmt.Errorf("session header is missing"))
 	}
 	if len(order) == 0 {
 		return doc, nil
@@ -266,7 +303,7 @@ func parsePiDocumentWithLimit(ctx context.Context, data []byte, maxRecordBytes i
 	seen := make(map[string]bool)
 	for id := order[len(order)-1]; id != ""; {
 		if seen[id] {
-			return doc, piSourceError("active tree", 0, fmt.Errorf("cycle in active path"))
+			return doc, piRecordRefusal("active tree", 0, fmt.Errorf("cycle in active path"))
 		}
 		seen[id] = true
 		entry, ok := entries[id]
@@ -289,14 +326,14 @@ func parsePiDocumentWithLimit(ctx context.Context, data []byte, maxRecordBytes i
 				// still better than failing it.
 				break
 			}
-			return doc, piSourceError("active tree", 0, fmt.Errorf("dangling active parent"))
+			return doc, piRecordRefusal("active tree", 0, fmt.Errorf("dangling active parent"))
 		}
 		doc.active = append(doc.active, entry)
 		id = ""
 		if entry.ParentID != nil {
 			id = *entry.ParentID
 			if id == "" {
-				return doc, piSourceError("active tree", 0, fmt.Errorf("empty parent is not a root; use null"))
+				return doc, piRecordRefusal("active tree", 0, fmt.Errorf("empty parent is not a root; use null"))
 			}
 		}
 	}
@@ -309,7 +346,7 @@ func parsePiDocumentWithLimit(ctx context.Context, data []byte, maxRecordBytes i
 		path := make(map[string]bool)
 		for id := start; id != "" && !done[id]; {
 			if path[id] {
-				return doc, piSourceError("tree", 0, fmt.Errorf("cycle in inactive path"))
+				return doc, piRecordRefusal("tree", 0, fmt.Errorf("cycle in inactive path"))
 			}
 			entry, ok := entries[id]
 			if !ok {

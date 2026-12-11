@@ -1,9 +1,23 @@
+required_names:
+  - canonical_registry
+  - injected_subset_without_indexers
+  - missing_adapter_target
+  - nonpositive_adapter
+  - nonpositive_indexer
+  - nonpositive_index
+  - unused_output_format_without_indexers
+  - unimplemented_harness
 cases:
   - name: canonical_registry
-    harnesses: [claude-code, opencode, codex, cursor, strike, pi]
+    harnesses: [claude-code, opencode, codex, cursor, strike, pi, antigravity-cli]
     adapter: 1
+    adapterOverrides: {claude-code: 6, codex: 4, cursor: 2, pi: 4, opencode: 6, strike: 4, antigravity-cli: 1}
     indexer: 15
-    indexerOverrides: {claude-code: 16, codex: 16, cursor: 16, strike: 16, opencode: 16, pi: 16}
+    indexerOverrides: {claude-code: 31, codex: 23, cursor: 19, strike: 18, opencode: 21, pi: 18, antigravity-cli: 1}
+    nativeTargets:
+      claude-code: {adapter_version: 6, indexer_version: 32, index_version: 2}
+      codex: {adapter_version: 5, indexer_version: 24, index_version: 2}
+      opencode: {adapter_version: 7, indexer_version: 22, index_version: 2}
     index: 1
   - name: injected_subset_without_indexers
     harnesses: [claude-code]

@@ -1,13 +1,10 @@
 package ingest_test
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"errors"
 	"fmt"
-	"io"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,6 +12,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/salt"
 	"github.com/peasant-labs/peasant/internal/sessionorigin"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
 	"gopkg.in/yaml.v3"
@@ -66,9 +64,21 @@ type storedBackfillRow struct {
 	// AtCurrentRuleVersion puts the row above the version line before the pass
 	// runs, so the pass must not list it at all.
 	AtCurrentRuleVersion bool `yaml:"at_current_rule_version"`
+	// AtPriorRuleVersion puts the row one version below the current rule so the
+	// pass must list it and reclassify it under the new rule.
+	AtPriorRuleVersion bool `yaml:"at_prior_rule_version"`
+	// StoredVersion seeds the row at this EXACT rule version, independent of
+	// the build's current constant. It pins the literal released version a real
+	// store would carry, so an arm can fail when the rule-version move is
+	// absent; a version derived from the constant would move with the bump and
+	// could never catch that.
+	StoredVersion *int `yaml:"stored_version"`
 	// FirstUserMessage is the indexed first user entry, which is the last
 	// surviving content evidence once the transcript is gone.
-	FirstUserMessage string `yaml:"first_user_message"`
+	FirstUserMessage *string `yaml:"first_user_message"`
+	// UserMessages preserves the order of a stored leading run. Use either
+	// this field or FirstUserMessage, never both.
+	UserMessages []string `yaml:"user_messages,omitempty"`
 }
 
 type storedBackfillExpectation struct {
@@ -106,14 +116,8 @@ const storedBackfillRuleVersion = ingest.OriginRuleVersion
 // outside the production menu, or expects a session it never stored.
 func LoadStoredBackfillFixtures(data []byte) (storedBackfillFixture, error) {
 	var fixture storedBackfillFixture
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&fixture); err != nil {
+	if err := testutil.DecodeFixtureYAML(data, &fixture); err != nil {
 		return storedBackfillFixture{}, fmt.Errorf("decode stored-origin backfill fixture first document: %w", err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return storedBackfillFixture{}, fmt.Errorf("stored-origin backfill fixture must contain exactly one YAML document: %v", err)
 	}
 
 	present := make(map[string]bool, len(fixture.Cases))
@@ -136,6 +140,18 @@ func LoadStoredBackfillFixtures(data []byte) (storedBackfillFixture, error) {
 		}
 		stored := make(map[string]bool, len(tc.Rows))
 		for _, row := range tc.Rows {
+			if row.AtCurrentRuleVersion && row.AtPriorRuleVersion {
+				return storedBackfillFixture{}, fmt.Errorf("stored-origin backfill case %q session %q cannot be both at the current and prior rule version", tc.Name, row.SessionID)
+			}
+			if row.StoredVersion != nil && (row.AtCurrentRuleVersion || row.AtPriorRuleVersion) {
+				return storedBackfillFixture{}, fmt.Errorf("stored-origin backfill case %q session %q sets stored_version together with a relative rule-version flag; the seed is ambiguous", tc.Name, row.SessionID)
+			}
+			if row.StoredVersion != nil && *row.StoredVersion < 1 {
+				return storedBackfillFixture{}, fmt.Errorf("stored-origin backfill case %q session %q declares stored_version %d, below the supported watermark 1", tc.Name, row.SessionID, *row.StoredVersion)
+			}
+			if row.FirstUserMessage != nil && row.UserMessages != nil {
+				return storedBackfillFixture{}, fmt.Errorf("stored-origin backfill case %q session %q sets both first_user_message and user_messages during fixture loading; the stored record sequence is ambiguous, so no world can be seeded; use only one of these fields", tc.Name, row.SessionID)
+			}
 			if row.SessionID == "" || row.SourcePath == "" {
 				return storedBackfillFixture{}, fmt.Errorf("stored-origin backfill case %q holds a row with no session id or no source path", tc.Name)
 			}
@@ -158,6 +174,59 @@ func LoadStoredBackfillFixtures(data []byte) (storedBackfillFixture, error) {
 		return storedBackfillFixture{}, err
 	}
 	return fixture, nil
+}
+
+func TestLoadStoredBackfillFixturesRejectsAmbiguousMessages(t *testing.T) {
+	t.Parallel()
+	fixture, err := LoadStoredBackfillFixtures(storedBackfillFixtureBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Even an explicitly empty first message conflicts with the ordered run.
+	empty := ""
+	fixture.Cases[0].Rows[0].FirstUserMessage = &empty
+	data, err := yaml.Marshal(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = LoadStoredBackfillFixtures(data)
+	if err == nil || !strings.Contains(err.Error(), fixture.Cases[0].Name) ||
+		!strings.Contains(err.Error(), "sets both first_user_message and user_messages") {
+		t.Fatalf("ambiguous message fields must name the case and both fields: %v", err)
+	}
+
+	// The two stored_version refusals must each fail the decode on their own.
+	// The first case's first row is the vehicle; its ordered message run is
+	// cleared so each refusal is observed in isolation.
+	row := &fixture.Cases[0].Rows[0]
+	row.FirstUserMessage = nil
+	row.UserMessages = nil
+
+	version := 2
+	row.StoredVersion = &version
+	row.AtPriorRuleVersion = true
+	data, err = yaml.Marshal(fixture)
+	if err != nil {
+		t.Fatalf("marshal the fixture seeding an exact version and a relative version flag: %v", err)
+	}
+	_, err = LoadStoredBackfillFixtures(data)
+	if err == nil || !strings.Contains(err.Error(), fixture.Cases[0].Name) ||
+		!strings.Contains(err.Error(), "stored_version together with a relative rule-version flag") {
+		t.Fatalf("a row seeding an exact version and a relative version flag must name the case and the ambiguous seed: %v", err)
+	}
+	row.AtPriorRuleVersion = false
+
+	zero := 0
+	row.StoredVersion = &zero
+	data, err = yaml.Marshal(fixture)
+	if err != nil {
+		t.Fatalf("marshal the fixture seeding a sub-watermark version: %v", err)
+	}
+	_, err = LoadStoredBackfillFixtures(data)
+	if err == nil || !strings.Contains(err.Error(), fixture.Cases[0].Name) ||
+		!strings.Contains(err.Error(), "below the supported watermark 1") {
+		t.Fatalf("a row seeding a sub-watermark rule version must name the case and the watermark: %v", err)
+	}
 }
 
 // storedBackfillWorld is one fixture case realised: a real local store holding
@@ -187,10 +256,7 @@ func newStoredBackfillWorld(t *testing.T, tc storedBackfillCase) storedBackfillW
 	t.Helper()
 	ctx := context.Background()
 
-	database, err := store.Open(filepath.Join(t.TempDir(), "peasant.db"))
-	if err != nil {
-		t.Fatalf("open the local store: %v", err)
-	}
+	database := storetest.OpenWith(t)
 	t.Cleanup(func() {
 		if err := database.Close(); err != nil {
 			t.Errorf("close the local store: %v", err)
@@ -224,24 +290,27 @@ func newStoredBackfillWorld(t *testing.T, tc storedBackfillCase) storedBackfillW
 	}
 
 	for _, row := range tc.Rows {
-		if row.FirstUserMessage == "" {
+		messages := row.UserMessages
+		if row.FirstUserMessage != nil {
+			messages = []string{*row.FirstUserMessage}
+		}
+		if len(messages) == 0 {
 			continue
 		}
 		sid, err := ingest.NewSessionID(row.SessionID)
 		if err != nil {
 			t.Fatalf("NewSessionID(%q): %v", row.SessionID, err)
 		}
-		preview := row.FirstUserMessage
-		if err := database.IndexSessionEntries(ctx, sid, []schema.SessionEntry{{
-			SessionID:      sid,
-			EntryIndex:     0,
-			Harness:        storedBackfillHarness(row),
-			EntryType:      schema.EntryTypeText,
-			Role:           schema.RoleUser,
-			ContentPreview: &preview,
-			Depth:          0,
-		}}); err != nil {
-			t.Fatalf("index the stored first user message for %q: %v", row.SessionID, err)
+		entries := make([]schema.SessionEntry, 0, len(messages))
+		for i, preview := range messages {
+			entries = append(entries, schema.SessionEntry{
+				SessionID: sid, EntryIndex: i,
+				Harness: storedBackfillHarness(row), EntryType: schema.EntryTypeText,
+				Role: schema.RoleUser, ContentPreview: &preview, Depth: 0,
+			})
+		}
+		if err := database.IndexSessionEntries(ctx, sid, entries); err != nil {
+			t.Fatalf("index the stored user messages for %q: %v", row.SessionID, err)
 		}
 	}
 
@@ -264,18 +333,30 @@ func newStoredBackfillWorld(t *testing.T, tc storedBackfillCase) storedBackfillW
 		}
 	}
 
-	// Put the already-judged rows above the version line, through the same
-	// production update the pass itself uses.
+	// Put the already-judged rows at, above, or one version below the current
+	// line, through the same production update the pass itself uses. A row may
+	// name an exact version instead, which pins the literal released version a
+	// real store carries.
 	for _, row := range tc.Rows {
-		if !row.AtCurrentRuleVersion {
+		if !row.AtCurrentRuleVersion && !row.AtPriorRuleVersion && row.StoredVersion == nil {
 			continue
 		}
 		sid, err := ingest.NewSessionID(row.SessionID)
 		if err != nil {
 			t.Fatalf("NewSessionID(%q): %v", row.SessionID, err)
 		}
-		if err := database.UpdateOriginState(ctx, sid, storedBackfillStoredOrigin(row), storedBackfillRuleVersion); err != nil {
-			t.Fatalf("put %q above the version line: %v", row.SessionID, err)
+		version := storedBackfillRuleVersion
+		switch {
+		case row.AtPriorRuleVersion:
+			version--
+		case row.StoredVersion != nil:
+			version = *row.StoredVersion
+		}
+		if version < 1 {
+			t.Fatalf("row %q requests an origin rule version below the supported watermark", row.SessionID)
+		}
+		if err := database.UpdateOriginState(ctx, sid, storedBackfillStoredOrigin(row), version); err != nil {
+			t.Fatalf("put %q at origin version %d: %v", row.SessionID, version, err)
 		}
 	}
 
@@ -305,7 +386,7 @@ func (w storedBackfillWorld) resolver(t *testing.T, backing ingest.OriginResolve
 // rows are included too.
 func (w storedBackfillWorld) storedOrigins(t *testing.T) map[string]ingest.StoredOriginRow {
 	t.Helper()
-	rows, err := w.database.ListStaleOriginSessions(context.Background(), storedBackfillRuleVersion+1)
+	rows, err := w.database.ListStaleOriginSessions(context.Background(), storedBackfillRuleVersion+1, ingest.AllStoredSessions())
 	if err != nil {
 		t.Fatalf("read back the stored origins: %v", err)
 	}
@@ -445,6 +526,7 @@ func assertStoredBackfillRows(t *testing.T, label string, tc storedBackfillCase,
 // command, no re-import and no second run, and only full-evidence rows are
 // finalised.
 func TestResolveStoredOriginsWritesAVerdictIntoEveryRow(t *testing.T) {
+	t.Parallel()
 	fixture, err := LoadStoredBackfillFixtures(storedBackfillFixtureBytes)
 	if err != nil {
 		t.Fatalf("load stored-origin backfill fixture: %v", err)
@@ -454,7 +536,7 @@ func TestResolveStoredOriginsWritesAVerdictIntoEveryRow(t *testing.T) {
 			ctx := context.Background()
 			world := newStoredBackfillWorld(t, tc)
 
-			report, err := world.resolver(t, nil).ResolveStoredOrigins(ctx, storedBackfillRuleVersion)
+			report, err := world.resolver(t, nil).ResolveStoredOrigins(ctx, storedBackfillRuleVersion, ingest.AllStoredSessions())
 			if err != nil {
 				t.Fatalf("first pass: %v", err)
 			}
@@ -466,7 +548,7 @@ func TestResolveStoredOriginsWritesAVerdictIntoEveryRow(t *testing.T) {
 			// Every arm is also an idempotence arm: a further pass over a store
 			// whose verdicts are already right must persist nothing, including
 			// for the rows it has to keep re-examining forever.
-			second, err := world.resolver(t, nil).ResolveStoredOrigins(ctx, storedBackfillRuleVersion)
+			second, err := world.resolver(t, nil).ResolveStoredOrigins(ctx, storedBackfillRuleVersion, ingest.AllStoredSessions())
 			if err != nil {
 				t.Fatalf("second pass: %v", err)
 			}
@@ -494,6 +576,7 @@ func TestResolveStoredOriginsWritesAVerdictIntoEveryRow(t *testing.T) {
 // must still have judged every one of them. An implementation that finalised
 // what it resolved from a stored message fails here on every row.
 func TestResolveStoredOriginsLeavesEveryRowRetryableWhenNoTranscriptSurvives(t *testing.T) {
+	t.Parallel()
 	fixture, err := LoadStoredBackfillFixtures(storedBackfillFixtureBytes)
 	if err != nil {
 		t.Fatalf("load stored-origin backfill fixture: %v", err)
@@ -512,7 +595,7 @@ func TestResolveStoredOriginsLeavesEveryRowRetryableWhenNoTranscriptSurvives(t *
 			ctx := context.Background()
 			world := newStoredBackfillWorld(t, tc)
 
-			report, err := world.resolver(t, nil).ResolveStoredOrigins(ctx, storedBackfillRuleVersion)
+			report, err := world.resolver(t, nil).ResolveStoredOrigins(ctx, storedBackfillRuleVersion, ingest.AllStoredSessions())
 			if err != nil {
 				t.Fatalf("resolve with no readable transcript: %v", err)
 			}
@@ -531,8 +614,8 @@ func TestResolveStoredOriginsLeavesEveryRowRetryableWhenNoTranscriptSurvives(t *
 						id, row.StoredOrigin)
 				}
 				if row.StoredOrigin == sessionorigin.Agent.String() {
-					t.Errorf("session %q resolved agent without its transcript; the structured markers are unrecoverable, "+
-						"so a degraded row may only ever reach a person's session or unknown", id)
+					t.Errorf("session %q resolved agent without agent-authored markup in its stored records; "+
+						"the missing transcript's structured markers cannot be reconstructed", id)
 				}
 			}
 		})
@@ -566,6 +649,7 @@ func (s *interruptibleOriginStore) UpdateOriginState(ctx context.Context, sessio
 // down with it, and a row the pass never reached is untouched rather than
 // half-marked. Running the pass again finishes the job.
 func TestResolveStoredOriginsResumesAfterAnInterruptedPass(t *testing.T) {
+	t.Parallel()
 	fixture, err := LoadStoredBackfillFixtures(storedBackfillFixtureBytes)
 	if err != nil {
 		t.Fatalf("load stored-origin backfill fixture: %v", err)
@@ -581,7 +665,7 @@ func TestResolveStoredOriginsResumesAfterAnInterruptedPass(t *testing.T) {
 			world := newStoredBackfillWorld(t, tc)
 
 			interrupted := &interruptibleOriginStore{Store: world.database, failAfter: 1}
-			partial, err := world.resolver(t, interrupted).ResolveStoredOrigins(ctx, storedBackfillRuleVersion)
+			partial, err := world.resolver(t, interrupted).ResolveStoredOrigins(ctx, storedBackfillRuleVersion, ingest.AllStoredSessions())
 			if !errors.Is(err, errOriginWriteInterrupted) {
 				t.Fatalf("the interrupted pass returned %v, want the write failure", err)
 			}
@@ -610,7 +694,7 @@ func TestResolveStoredOriginsResumesAfterAnInterruptedPass(t *testing.T) {
 			}
 
 			// Resuming reaches exactly the state an uninterrupted pass reaches.
-			resumed, err := world.resolver(t, nil).ResolveStoredOrigins(ctx, storedBackfillRuleVersion)
+			resumed, err := world.resolver(t, nil).ResolveStoredOrigins(ctx, storedBackfillRuleVersion, ingest.AllStoredSessions())
 			if err != nil {
 				t.Fatalf("resumed pass: %v", err)
 			}
@@ -631,12 +715,13 @@ func TestResolveStoredOriginsResumesAfterAnInterruptedPass(t *testing.T) {
 // finalise nothing, and report success over a store where every row is still
 // unjudged.
 func TestResolveStoredOriginsRefusesAnUnusableRuleVersion(t *testing.T) {
+	t.Parallel()
 	fixture, err := LoadStoredBackfillFixtures(storedBackfillFixtureBytes)
 	if err != nil {
 		t.Fatalf("load stored-origin backfill fixture: %v", err)
 	}
 	world := newStoredBackfillWorld(t, fixture.Cases[0])
-	if _, err := world.resolver(t, nil).ResolveStoredOrigins(context.Background(), 0); err == nil {
+	if _, err := world.resolver(t, nil).ResolveStoredOrigins(context.Background(), 0, ingest.AllStoredSessions()); err == nil {
 		t.Fatal("a pass at rule version zero was accepted; it can only ever report success over an unjudged store")
 	}
 }
@@ -645,6 +730,7 @@ func TestResolveStoredOriginsRefusesAnUnusableRuleVersion(t *testing.T) {
 // boundary: a resolver with nothing to read from would report a clean pass over
 // a store it never opened.
 func TestNewOriginResolverRefusesToRunWithoutAStore(t *testing.T) {
+	t.Parallel()
 	if _, err := ingest.NewOriginResolver(nil, nil, nil); err == nil {
 		t.Fatal("a resolver with no store was accepted; it would report a clean pass over rows it never read")
 	}
@@ -654,6 +740,7 @@ func TestNewOriginResolverRefusesToRunWithoutAStore(t *testing.T) {
 // proven rather than declared: drop any one case and the loader refuses the
 // corpus by NAME, so an arm cannot be quietly removed to make a change pass.
 func TestLoadStoredBackfillFixturesRejectsADeletedCase(t *testing.T) {
+	t.Parallel()
 	fixture, err := LoadStoredBackfillFixtures(storedBackfillFixtureBytes)
 	if err != nil {
 		t.Fatalf("load stored-origin backfill fixture: %v", err)

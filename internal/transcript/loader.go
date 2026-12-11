@@ -15,12 +15,12 @@ type DetailLoadOptions struct {
 }
 
 // LoadEntriesForDetail materializes full entries without consulting provider or
-// retained files. The mandatory reader owns snapshot consistency and integrity.
+// stored files. The mandatory reader owns snapshot consistency and integrity.
 func LoadEntriesForDetail(ctx context.Context, r ingest.FullSessionEntryReader, id ingest.SessionID, opts DetailLoadOptions) ([]schema.SessionEntry, ingest.SessionContentCapture, error) {
 	var entries []schema.SessionEntry
 	var capture ingest.SessionContentCapture
 	fail := func(err error) ([]schema.SessionEntry, ingest.SessionContentCapture, error) {
-		return nil, capture, fmt.Errorf("transcript full-content load for session %q failed before detail/export/publication: %w; no complete transcript is available; run 'peasant harvest index --force' with retained artifacts to rebuild the capture, then retry", id, err)
+		return nil, capture, fmt.Errorf("transcript full-content load for session %q failed before detail/export/publication: %w; no complete transcript is available; run 'peasant harvest index --force' with stored artifacts to rebuild the capture, then retry", id, err)
 	}
 	if opts.SoftMaxBytes < 0 {
 		return fail(fmt.Errorf("negative page budget; use zero defaults or a positive override"))
@@ -54,7 +54,15 @@ func LoadSessionDetail(ctx context.Context, r ingest.FullSessionEntryReader, ses
 		return nil, err
 	}
 	copy := *session
-	projection, err := EntriesToProjectionValidated(entries, ProjectionOptions{Harness: session.Harness})
+	projectionOpts := ProjectionOptions{Harness: session.Harness}
+	if facts, ok := r.(ingest.ImageFactReader); ok {
+		loaded, factErr := facts.ImageFacts(ctx, session.ID)
+		if factErr != nil {
+			return nil, fmt.Errorf("transcript full-content load for session %q failed while joining image rows: %w; the detail was not emitted; retry the read", session.ID, factErr)
+		}
+		projectionOpts.ImageFacts = loaded
+	}
+	projection, err := EntriesToProjectionValidated(entries, projectionOpts)
 	if err != nil {
 		return nil, err
 	}

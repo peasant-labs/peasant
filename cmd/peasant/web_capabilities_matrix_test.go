@@ -10,11 +10,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -37,8 +40,11 @@ var webCapabilitiesMatrixYAML []byte
 
 // webCapabilityMatrixFixtures is the real-binary matrix corpus.
 type webCapabilityMatrixFixtures struct {
-	DeclaredRows int                       `yaml:"declared_rows"`
-	Cases        []webCapabilityMatrixCase `yaml:"cases"`
+	StartupCases   []browsingStartupCase     `yaml:"startup_cases"`
+	StrictCommands [][]string                `yaml:"strict_commands"`
+	DeclaredRows   int                       `yaml:"declared_rows"`
+	RequiredCases  []string                  `yaml:"required_cases"`
+	Cases          []webCapabilityMatrixCase `yaml:"cases"`
 }
 
 // webCapabilityMatrixCase is one invocation of the built binary and its expected
@@ -82,6 +88,9 @@ func loadWebCapabilityMatrixFixtures(t *testing.T) webCapabilityMatrixFixtures {
 			fixtures.DeclaredRows, len(fixtures.Cases), expectedWebCapabilityMatrixRows,
 		)
 	}
+	if len(fixtures.RequiredCases) == 0 {
+		t.Fatal("validate web-capabilities matrix fixtures: required_cases is empty, so no case is protected from deletion")
+	}
 	names := make(map[string]struct{}, len(fixtures.Cases))
 	for _, c := range fixtures.Cases {
 		if strings.TrimSpace(c.Name) == "" {
@@ -91,6 +100,13 @@ func loadWebCapabilityMatrixFixtures(t *testing.T) webCapabilityMatrixFixtures {
 			t.Fatalf("validate web-capabilities matrix fixtures: duplicate case %q", c.Name)
 		}
 		names[c.Name] = struct{}{}
+	}
+	// Named deletion protection: a count guard cannot say WHICH case vanished, and
+	// the case this file calls the forwarding proof is the one worth naming.
+	for _, required := range fixtures.RequiredCases {
+		if _, ok := names[required]; !ok {
+			t.Fatalf("validate web-capabilities matrix fixtures: required case %q is missing", required)
+		}
 	}
 	return fixtures
 }
@@ -116,9 +132,6 @@ func TestWebCapabilitiesMatrix_StrictDecoder(t *testing.T) {
 // forwarded to the forked foreground child.
 func TestWebCapabilitiesMatrix(t *testing.T) {
 	t.Parallel()
-	if testing.Short() {
-		t.Skip("skipping real-binary web capabilities matrix in -short mode")
-	}
 	fixtures := loadWebCapabilityMatrixFixtures(t)
 	bin := buildPeasantMatrixBinary(t)
 
@@ -142,29 +155,117 @@ func TestWebCapabilitiesMatrix(t *testing.T) {
 			assertSPARouteMounted(t, baseURL+"/projects/abc123/11111111-1111-4111-8111-111111111111")
 		})
 	}
+
+	// The same real binary proves that background `web start` refuses a port
+	// another server already answers, before it forks. Without that check the
+	// readiness probe would take the other server's answer as its own.
+	t.Run("background start refuses a port another server answers", func(t *testing.T) {
+		holder := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer holder.Close()
+		port := holder.Listener.Addr().(*net.TCPAddr).Port
+		env := isolatedXDGEnv(t)
+		stateHome := ""
+		for _, kv := range env {
+			if value, ok := strings.CutPrefix(kv, defaults.EnvXDGStateHome.String()+"="); ok {
+				stateHome = value
+			}
+		}
+		t.Cleanup(func() {
+			stop := exec.Command(bin, "web", "stop", "--port", strconv.Itoa(port))
+			stop.Env = env
+			_ = stop.Run()
+		})
+
+		cmd := exec.Command(bin, "web", "start", "--no-browser", "--port", strconv.Itoa(port))
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("background `peasant web start` succeeded on port %d that another server answers; output: %s", port, out)
+		}
+		if !strings.Contains(string(out), "peasant web stop") || strings.Contains(string(out), "Usage:") {
+			t.Fatalf("background `peasant web start` output = %q, want the actionable refusal without usage text", out)
+		}
+		// Track pidFilePath's base name so a future rename cannot leave this
+		// assertion checking a path nothing writes. Join the child's stateHome
+		// with that base name rather than calling pidFilePath, which reads this
+		// test process's state dir.
+		pidFile := filepath.Join(stateHome, "peasant", filepath.Base(pidFilePath(port)))
+		if _, statErr := os.Stat(pidFile); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("background `peasant web start` wrote %s for a server it did not start (stat error: %v)", pidFile, statErr)
+		}
+	})
 }
 
-// buildPeasantMatrixBinary compiles the peasant CLI into the test's temp dir so
-// the matrix drives the real production entry point rather than an in-process
-// server.
+// peasantCLIOnce guards the single per-test-binary CLI build. Both the web
+// capabilities matrix and any future in-process test that needs the real
+// production entry point share this one artifact, so the test binary runs
+// exactly one `go build` no matter how many tests ask for it.
+var (
+	peasantCLIOnce sync.Once
+	peasantCLIPath string
+	peasantCLIDir  string
+	peasantCLIErr  error
+)
+
+// buildPeasantMatrixBinary returns the peasant CLI for the matrix. The binary is
+// built once per test binary (through the shared peasantCLIOnce) so the matrix
+// drives the real production entry point rather than an in-process server.
+//
+// The existing PEASANT_BIN seam is honored first: when a caller has already
+// produced a CLI, that path is used instead of building, so a suite that
+// pre-builds once pays for the build once, not once per test binary.
 func buildPeasantMatrixBinary(t *testing.T) string {
 	t.Helper()
-	out := filepath.Join(t.TempDir(), "peasant")
-	cmd := exec.Command("go", "build", "-o", out, "github.com/peasant-labs/peasant/cmd/peasant")
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf(
-			"build peasant binary for the web capabilities matrix failed.\n"+
-				"  what: `go build -o %s github.com/peasant-labs/peasant/cmd/peasant` returned an error\n"+
-				"  why:  %v\n"+
-				"  where: cmd/peasant/web_capabilities_matrix_test.go buildPeasantMatrixBinary\n"+
-				"  when: before booting any matrix case\n"+
-				"  means: the matrix cannot exercise the real binary\n"+
-				"  fix:  run the build manually to see the compiler error; ensure the module builds\n"+
-				"  output:\n%s",
-			out, err, output,
-		)
+	if injected := strings.TrimSpace(os.Getenv(defaults.EnvPeasantBin.String())); injected != "" {
+		return injected
 	}
-	return out
+	peasantCLIOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "peasant-matrix-bin-*")
+		if err != nil {
+			peasantCLIErr = fmt.Errorf("create temp dir for the peasant CLI build: %w", err)
+			return
+		}
+		out := filepath.Join(dir, "peasant")
+		// -race=false is explicit: the matrix asserts the advertised
+		// capabilities of the production binary, not race coverage of it. The
+		// build flag is resolved by the no-race partition registry against this
+		// exec site. -buildvcs=false keeps the build from stamping VCS, which
+		// mis-resolves in a linked worktree whose .git is a file; the matrix
+		// asserts advertised capabilities, not build provenance.
+		cmd := exec.Command("go", "build", "-race=false", "-buildvcs=false", "-o", out, "github.com/peasant-labs/peasant/cmd/peasant")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			peasantCLIErr = fmt.Errorf(
+				"build peasant binary for the web capabilities matrix failed.\n"+
+					"  what: `go build -race=false -o %s github.com/peasant-labs/peasant/cmd/peasant` returned an error\n"+
+					"  why:  %v\n"+
+					"  where: cmd/peasant/web_capabilities_matrix_test.go buildPeasantMatrixBinary\n"+
+					"  when: before booting any matrix case\n"+
+					"  means: the matrix cannot exercise the real binary\n"+
+					"  fix:  run the build manually to see the compiler error; ensure the module builds\n"+
+					"  output:\n%s",
+				out, err, output,
+			)
+			return
+		}
+		peasantCLIPath = out
+		peasantCLIDir = dir
+	})
+	if peasantCLIErr != nil {
+		t.Fatalf("%v", peasantCLIErr)
+	}
+	return peasantCLIPath
+}
+
+// removePeasantMatrixBuildDir deletes the memoized CLI build dir the Once
+// created, if any. TestMain calls it after the run: without this the
+// peasant-matrix-bin-* directory leaks into /tmp on every matrix run.
+func removePeasantMatrixBuildDir() {
+	if peasantCLIDir != "" {
+		_ = os.RemoveAll(peasantCLIDir)
+		peasantCLIDir = ""
+	}
 }
 
 // isolatedXDGEnv returns the parent process environment with HOME and the XDG
@@ -246,8 +347,51 @@ func runBackgroundCase(t *testing.T, bin string, env []string, port int, experim
 	t.Cleanup(func() {
 		stop := exec.Command(bin, "web", "stop", "--port", strconv.Itoa(port))
 		stop.Env = env
-		_ = stop.Run()
+		out, err := stop.CombinedOutput()
+		if err != nil {
+			t.Errorf("`web stop --port %d` failed: %v (output: %s)", port, err, out)
+			return
+		}
+		stateHome := envValue(env, defaults.EnvXDGStateHome.String())
+		if stateHome == "" {
+			t.Errorf("the isolated env has no %s; the PID-file check cannot run", defaults.EnvXDGStateHome.String())
+		} else {
+			pidFile := filepath.Join(stateHome, "peasant", filepath.Base(pidFilePath(port)))
+			if _, statErr := os.Stat(pidFile); !errors.Is(statErr, os.ErrNotExist) {
+				t.Errorf("`web stop --port %d` left the PID file at %s (stat error: %v)", port, pidFile, statErr)
+			}
+		}
+		if !waitPortClosed(port) {
+			t.Errorf("`web stop --port %d` left the server answering on 127.0.0.1:%d", port, port)
+		}
 	})
+}
+
+// envValue returns the value of key in a KEY=VALUE environment slice.
+func envValue(env []string, key string) string {
+	prefix := key + "="
+	for _, kv := range env {
+		if value, ok := strings.CutPrefix(kv, prefix); ok {
+			return value
+		}
+	}
+	return ""
+}
+
+// waitPortClosed reports whether nothing answers on the loopback port within a
+// bounded retry.
+func waitPortClosed(port int) bool {
+	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		conn, err := net.DialTimeout("tcp", address, 500*time.Millisecond)
+		if err != nil {
+			return true
+		}
+		_ = conn.Close()
+		time.Sleep(200 * time.Millisecond)
+	}
+	return false
 }
 
 // capabilitiesResponse captures the observable result of one capabilities fetch.
@@ -358,18 +502,32 @@ func assertSPARouteMounted(t *testing.T, url string) {
 	}
 }
 
-// freeTCPPort reserves an ephemeral port and returns it. There is a small window
-// between closing the listener and the server binding; it is acceptable for a
-// local test and mirrors the existing free-port discovery idiom.
+// freeTCPPort reserves an ephemeral port that is free on both loopback
+// addresses, because the server binds both, and returns it. There is a small
+// window between closing the listeners and the server binding; it is
+// acceptable for a local test and mirrors the existing free-port discovery
+// idiom.
 func freeTCPPort(t *testing.T) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("reserve free TCP port: %v", err)
+	for attempt := 1; attempt <= 8; attempt++ {
+		ln, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("reserve free TCP port: %v", err)
+		}
+		port := ln.Addr().(*net.TCPAddr).Port
+		v6, v6Err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(port)))
+		if v6Err == nil {
+			_ = v6.Close()
+		}
+		if err := ln.Close(); err != nil {
+			t.Fatalf("release reserved TCP port %d: %v", port, err)
+		}
+		// Any IPv6 failure other than a busy port means the host has no IPv6
+		// loopback, and the server then binds IPv4 only.
+		if v6Err == nil || !errors.Is(v6Err, syscall.EADDRINUSE) {
+			return port
+		}
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	if err := ln.Close(); err != nil {
-		t.Fatalf("release reserved TCP port %d: %v", port, err)
-	}
-	return port
+	t.Fatal("every reserved TCP port was already taken on the IPv6 loopback")
+	return 0
 }

@@ -10,7 +10,6 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
-	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
@@ -52,7 +51,7 @@ func seedRedactTestSession(t *testing.T, dir string) {
 		t.Fatalf("seed: create data directory: %v", err)
 	}
 	storetest.CopyGoldenTo(t, dbPath)
-	db, err := store.Open(dbPath)
+	db, err := openPreparedStore(t, dbPath)
 	if err != nil {
 		t.Fatalf("seed: open store: %v", err)
 	}
@@ -123,7 +122,7 @@ func seedRedactTestSession(t *testing.T, dir string) {
 func seedDBOnlySession(t *testing.T, dir, sessionID string) {
 	t.Helper()
 	dbPath := string(defaults.ResolveDBFilePathWith(dir))
-	db, err := store.Open(dbPath)
+	db, err := openPreparedStore(t, dbPath)
 	if err != nil {
 		t.Fatalf("seedDBOnlySession: open store: %v", err)
 	}
@@ -480,7 +479,7 @@ func seedIndexedRetainedSession(t *testing.T, dir, sessionID, hostSlug string) [
 		Source:    schema.SourceInfo{FilePath: "/test/indexed.jsonl", Format: schema.SourceFormatJSONL},
 	}
 
-	db, err := store.Open(dbPath)
+	db, err := openPreparedStore(t, dbPath)
 	if err != nil {
 		t.Fatalf("seed indexed: open store: %v", err)
 	}
@@ -551,7 +550,7 @@ func TestRedactCommand_Redact_UpdatesRowAndNextHarvestReindexes(t *testing.T) {
 	// cleared so the next harvest re-indexes it.
 	dataDir := string(defaults.ResolveDataDirPathWith(dataHome))
 	dbPath := string(defaults.ResolveDBFilePathWith(dataHome))
-	db, err := store.Open(dbPath)
+	db, err := openPreparedStore(t, dbPath)
 	if err != nil {
 		t.Fatalf("reopen store: %v", err)
 	}
@@ -618,7 +617,7 @@ func TestRedactCommand_MirrorFails_NamesCommand(t *testing.T) {
 	start := int64(1700003000000)
 	ingested := start + 120000
 	func() {
-		db, err := store.Open(dbPath)
+		db, err := openPreparedStore(t, dbPath)
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -763,5 +762,75 @@ func TestRedactCommand_JSON_StatusValues(t *testing.T) {
 	}
 	if got := round2.Sessions[0].Status; got != RedactStatus.Skipped {
 		t.Errorf("round 2: session A: expected status=%q, got %q", RedactStatus.Skipped, got)
+	}
+}
+
+// TestRedactCommand_ReplacesFilesByRename: redact writes a new file and
+// renames it over the copy, so a reader (or a crash) sees the old file whole
+// or the new one, never a truncated one. A second link to the old copy
+// keeps the old bytes; an in-place truncate+write would change both.
+func TestRedactCommand_ReplacesFilesByRename(t *testing.T) {
+	t.Parallel()
+	dataHome := t.TempDir()
+	seedRedactTestSession(t, dataHome)
+	sessionDir := filepath.Join(dataHome, "peasant", "peasant-sync", redactTestHostSlug, redactTestSessionA)
+	transcriptPath := filepath.Join(sessionDir, fmt.Sprintf("%s%s%s", redactTestSessionA, defaults.TranscriptPrefix, schema.SourceFormatJSONL))
+	held := filepath.Join(dataHome, "held-old-transcript")
+	if err := os.Link(transcriptPath, held); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := executeRedactCmd(t, dataHome, []string{"--all"}); err != nil || !strings.Contains(out, "redacted 1 session(s)") {
+		t.Fatalf("redact: %v\n%s", err, out)
+	}
+	old, err := os.ReadFile(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(old) != redactTestTranscript {
+		t.Errorf("the old copy was rewritten in place:\n%s", old)
+	}
+	entries, err := os.ReadDir(sessionDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".tmp") {
+			t.Errorf("temp file left behind: %s", e.Name())
+		}
+	}
+}
+
+// TestRedactCommand_HonorsConfiguredBasePath: harvest writes the copies to
+// output.basePath, so redact must read them there instead of reporting the
+// session "not ingested" and leaving the copy as recorded.
+func TestRedactCommand_HonorsConfiguredBasePath(t *testing.T) {
+	t.Parallel()
+	dataHome := t.TempDir()
+	seedRedactTestSession(t, dataHome)
+	custom := filepath.Join(dataHome, "custom out", "sync")
+	if err := os.MkdirAll(filepath.Dir(custom), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dataHome, "peasant", "peasant-sync"), custom); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(dataHome, "peasant", "config.yaml")
+	if err := os.WriteFile(configPath, []byte("output:\n  basePath: "+custom+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := executeRedactCmd(t, dataHome, []string{"--all"})
+	if err != nil || !strings.Contains(out, "redacted 1 session(s)") {
+		t.Fatalf("redact with output.basePath: %v\n%s", err, out)
+	}
+	metaBytes, err := os.ReadFile(filepath.Join(custom, redactTestHostSlug, redactTestSessionA, redactTestSessionA+defaults.MetadataSuffix))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta schema.UnifiedMetadata
+	if err := json.Unmarshal(metaBytes, &meta); err != nil {
+		t.Fatal(err)
+	}
+	if !meta.Redaction.Applied {
+		t.Error("the copy under output.basePath was not marked redacted")
 	}
 }

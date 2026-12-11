@@ -2,38 +2,193 @@ package push
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math"
+	"strconv"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/transcript"
+	"github.com/peasant-labs/schema"
 )
 
-// LoadPublicationInput reads a coherent database capture. Callers must explicitly
-// validate its publication eligibility with ValidatePublicationInput before use.
-// Recovery belongs to normal ingest, never to a publication-time file fallback.
-func LoadPublicationInput(ctx context.Context, reader ingest.PublicationInputReader, rawID string) (ingest.PublicationInputBundle, error) {
+// LoadPublicationInput is the default input for review and upload.
+// The store composes capture evidence with current-generation facts in one
+// snapshot; this layer hydrates that same generation before releasing its lock.
+// A legacy input returns a nil detail. A managed error never falls back to a
+// different source. No blob reads are needed after this function returns.
+func LoadPublicationInput(ctx context.Context, reader ingest.PublicationInputReader, rawID string) (input ingest.PublicationInputBundle, detail *schema.SessionDetailPayload, err error) {
+	return LoadPublicationInputSelected(ctx, reader, rawID, ingest.SessionReadSelection{})
+}
+
+// LoadPublicationInputSelected is the explicit-selection form of
+// LoadPublicationInput. A LastGood selection bypasses only the latest-attempt
+// refusal and reads the last-good authority through the unchanged active read,
+// so an explicit publication can still send the last-good full transcript while
+// a newer incomplete attempt is kept beside it. The selector carries only the
+// last-good intent: the store resolves the generation internally, so no
+// caller-supplied identifier can select a full read, and every other
+// publication check still applies.
+func LoadPublicationInputSelected(ctx context.Context, reader ingest.PublicationInputReader, rawID string, selection ingest.SessionReadSelection) (input ingest.PublicationInputBundle, detail *schema.SessionDetailPayload, err error) {
 	id, err := ingest.NewSessionID(rawID)
 	if err != nil {
-		return ingest.PublicationInputBundle{}, fmt.Errorf("load publication input: %w", err)
+		return input, nil, fmt.Errorf("load committed publication input: %w", err)
 	}
-	input, err := reader.LoadPublicationInput(ctx, id)
+	err = reader.WithCommittedPublicationInputSelected(ctx, id, selection, func(captured ingest.PublicationInputBundle) error {
+		input = captured
+		if captured.Readiness != ingest.PublicationReady || captured.Generation == nil {
+			return nil
+		}
+		var hydrateErr error
+		detail, hydrateErr = transcript.SnapshotToDetailValidated(ctx, *captured.Generation, reader)
+		return hydrateErr
+	})
 	if err != nil {
-		return ingest.PublicationInputBundle{}, fmt.Errorf("load publication input from peasant.db before publication: %w; nothing uploaded; run peasant ingest and retry", err)
+		return ingest.PublicationInputBundle{}, nil, fmt.Errorf("load publication input from peasant.db before publication: %w; nothing uploaded; run peasant ingest and retry", err)
 	}
-	return input, nil
+	// The fully hydrated detail is the owned result. Do not expose a snapshot
+	// whose protected blob lifetime ended when the callback returned.
+	input.Generation = nil
+	return input, detail, nil
+}
+
+// NotReadyReason names why a session's stored capture cannot be published yet.
+type NotReadyReason string
+
+const (
+	// NotReadyNeedsIngest is a capture that is not a verified full capture, or
+	// that lacks the model evidence a publication requires: ingest it again.
+	NotReadyNeedsIngest NotReadyReason = "needs_ingest"
+	// NotReadyLatestAttemptKept is a session that keeps a newer incomplete
+	// attempt beside its last-good generation. It is published only with an
+	// explicit --last-good.
+	NotReadyLatestAttemptKept NotReadyReason = "latest_attempt_kept"
+	// NotReadyNoModelReply is a session that has not reached a model: it
+	// holds no assistant reply yet, only setup or local commands, so its
+	// source names no model. A publication requires one, so the session stays
+	// unpublishable until a model reply exists: a later turn in a live session
+	// can add one, but re-indexing alone cannot.
+	NotReadyNoModelReply NotReadyReason = "no_model_reply"
+	// NotReadyTooLargeToPublish is a session whose entries or transcript
+	// content document is larger than the publication redaction input cap. It
+	// is committed locally but cannot be redacted for publication, and no
+	// re-index makes it smaller, so the session stays unpublishable.
+	NotReadyTooLargeToPublish NotReadyReason = "too_large_to_publish"
+)
+
+// TooLargeToPublish is the refusal of a publication document over its
+// redaction input cap, raised before the document is decoded: a not-ready
+// refusal whose cause is a TooLargeToPublishError.
+func TooLargeToPublish(what string, documentBytes, capBytes int) error {
+	return &NotReadyError{Reason: NotReadyTooLargeToPublish, err: &TooLargeToPublishError{What: what, DocumentBytes: documentBytes, CapBytes: capBytes}}
+}
+
+// TooLargeToPublishError is the cause inside a NotReadyTooLargeToPublish
+// refusal: the document that was refused, its size, and the cap it is over. A
+// caller that words the refusal for a reader takes the sizes from here instead
+// of parsing the message.
+type TooLargeToPublishError struct {
+	// What names the refused document, such as "transcript entries".
+	What string
+	// DocumentBytes is the size of the refused document.
+	DocumentBytes int
+	// CapBytes is the publication redaction input cap it is over.
+	CapBytes int
+}
+
+func (e *TooLargeToPublishError) Error() string {
+	size, limit := e.Sizes()
+	return fmt.Sprintf(
+		"the %s document is too large to publish (%s > %s cap): the document is %d bytes and publication redaction materializes at most %d; "+
+			"nothing uploaded and nothing local changed; re-indexing cannot shrink it, so leave the session out of the push",
+		e.What, size, limit, e.DocumentBytes, e.CapBytes)
+}
+
+// Sizes renders the document's size and the cap in MiB. It is the one
+// rendering of this refusal's sizes: the push plan prints them through Error,
+// and the publish popup's line (internal/api) names them too. Each is rounded
+// to one decimal, without a trailing ".0": 64 MiB, 80.1 MiB. A size over the
+// cap that would then read as no more than the cap reads one tenth above it
+// instead, so an over-cap document never reads as equal to its limit, even
+// for a cap that is not a whole tenth of a MiB.
+//
+// The unit is fixed at MiB, unlike defaults.HumanByteSize, which picks one:
+// the round-up compares the two sizes as printed, so both must be in the same
+// unit, and the cap is MiB-sized wherever push enforces it.
+func (e *TooLargeToPublishError) Sizes() (size, limit string) {
+	limitTenths := tenthsOfMiB(e.CapBytes)
+	sizeTenths := tenthsOfMiB(e.DocumentBytes)
+	if e.DocumentBytes > e.CapBytes && sizeTenths <= limitTenths {
+		sizeTenths = limitTenths + 1
+	}
+	return mebibytes(sizeTenths), mebibytes(limitTenths)
+}
+
+// tenthsOfMiB is a byte count in tenths of a MiB, rounded to the nearest.
+func tenthsOfMiB(n int) float64 {
+	return math.Round(float64(n) * 10 / (1 << 20))
+}
+
+// mebibytes renders a count of tenths of a MiB with at most one decimal.
+func mebibytes(tenths float64) string {
+	return strconv.FormatFloat(tenths/10, 'f', -1, 64) + " MiB"
+}
+
+// NotReadyError is the refusal ValidatePublicationInput returns. It carries
+// the reason as a value, so a caller that reports a refusal per session reads
+// the decision instead of matching the message. The message and the wrapped
+// category are unchanged.
+type NotReadyError struct {
+	Reason NotReadyReason
+	err    error
+}
+
+func (e *NotReadyError) Error() string { return e.err.Error() }
+
+func (e *NotReadyError) Unwrap() error { return e.err }
+
+// NotReadyReasonOf returns the reason of a NotReadyError anywhere in err's
+// chain, and false when err is not one.
+func NotReadyReasonOf(err error) (NotReadyReason, bool) {
+	var notReady *NotReadyError
+	if errors.As(err, &notReady) {
+		return notReady.Reason, true
+	}
+	return "", false
 }
 
 // ValidatePublicationInput checks the publication policy shared by upload,
 // wizard preview and Share scan. The store checks database capture integrity.
 func ValidatePublicationInput(input ingest.PublicationInputBundle) error {
+	// The latest-attempt refusal is reported with its own actionable reason
+	// before the generic not-ready text: the caller must know that the session
+	// is readable and publishable as last-good, and exactly how to proceed.
+	if input.LatestAttemptPending {
+		return &NotReadyError{Reason: NotReadyLatestAttemptKept, err: fmt.Errorf("load publication input from peasant.db: %w; latest capture is an incomplete preview; re-index the complete source, or publish the last-good explicitly with --last-good; nothing uploaded", ErrMetadataMissing)}
+	}
 	if input.Readiness != ingest.PublicationReady {
-		return fmt.Errorf("load publication input from peasant.db: %w; metadata and indexed entries are not a verified capture; nothing uploaded; "+
-			"the one incompleteness that may still be published is a capture whose only gap is oversized source records that ingest omitted, which travels with its placeholders and its partial diagnostics; "+
-			"run peasant ingest with the retained source available and retry", ErrMetadataMissing)
+		return &NotReadyError{Reason: NotReadyNeedsIngest, err: fmt.Errorf("load publication input from peasant.db: %w; metadata and indexed entries are not a verified capture; nothing uploaded; "+
+			"incomplete captures require positional omission placeholders or validated retained unknown payloads with complete source coordinates, and carry partial diagnostics; "+
+			"run peasant ingest with the stored source available and retry", ErrMetadataMissing)}
+	}
+	if input.Metadata.Model == "" && !hasModelReply(input.Entries) {
+		return &NotReadyError{Reason: NotReadyNoModelReply, err: fmt.Errorf("load publication input from peasant.db: %w; the session holds no assistant reply, only setup or local commands, so its source names no model; a later reply in the session can add one, but re-indexing alone cannot; nothing uploaded; leave the session out of the push until it has one", ErrNoModel)}
 	}
 	if input.Metadata.Model == "" {
-		return fmt.Errorf("load publication input from peasant.db: %w; nothing uploaded; run peasant ingest with source model evidence and retry", ErrNoModel)
+		return &NotReadyError{Reason: NotReadyNeedsIngest, err: fmt.Errorf("load publication input from peasant.db: %w; nothing uploaded; run peasant ingest with source model evidence and retry", ErrNoModel)}
 	}
 	return nil
+}
+
+// hasModelReply reports whether any entry is an assistant reply, the only
+// entry a model writes.
+func hasModelReply(entries []schema.SessionEntry) bool {
+	for _, entry := range entries {
+		if entry.Role == schema.RoleAssistant {
+			return true
+		}
+	}
+	return false
 }
 
 // LoadPublicationMetadata prepares list candidates for one lightweight store

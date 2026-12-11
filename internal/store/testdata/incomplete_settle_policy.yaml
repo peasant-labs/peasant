@@ -1,0 +1,31 @@
+cases:
+  - name: single-unset
+    path: single
+    policy: unset
+    seedSettled: true
+    expectSettled: false
+  - name: single-allowed
+    path: single
+    policy: allowed
+    seedSettled: false
+    expectSettled: true
+  - name: single-retry-required
+    path: single
+    policy: retry_required
+    seedSettled: true
+    expectSettled: false
+  - name: batch-unset
+    path: batch
+    policy: unset
+    seedSettled: true
+    expectSettled: false
+  - name: batch-allowed
+    path: batch
+    policy: allowed
+    seedSettled: false
+    expectSettled: true
+  - name: batch-retry-required
+    path: batch
+    policy: retry_required
+    seedSettled: true
+    expectSettled: false

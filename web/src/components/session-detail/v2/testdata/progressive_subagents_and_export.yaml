@@ -1,0 +1,65 @@
+cases:
+  - name: retained_unknown_27_7_mib_stress_session_opens_without_8mib_refusal
+    sessionId: "a1111111-1111-4111-8111-111111111101"
+    harness: "claude-code"
+    revision: "101"
+    diagnosticsPartial: true
+    childSessionCount: 0
+    totalTurns: 4
+    expectedFirstTurnText: "pre-compaction first turn"
+
+  - name: many_subagents_session_hydrates_fairtrade_subagent_cards_after_first_paint
+    sessionId: "a1111111-1111-4111-8111-111111111102"
+    harness: "claude-code"
+    revision: "102"
+    diagnosticsPartial: false
+    childSessionCount: 50
+    totalTurns: 4
+    page1ChildCount: 25
+    page2ChildCount: 25
+    spawningChildIds:
+      - "b2222222-2222-4222-8222-000000000001"
+      - "b2222222-2222-4222-8222-000000000002"
+
+  - name: dashboard_download_json_delivers_lossless_session_with_no_drawer
+    sessionId: "a1111111-1111-4111-8111-111111111103"
+    harness: "claude-code"
+    revision: "103"
+    diagnosticsPartial: true
+    childSessionCount: 2
+    totalTurns: 2
+    retainedUnknownCount: 5
+    earlierHistoryCount: 1
+
+  - name: download_json_revision_mismatch_and_network_error_show_clear_toast
+    sessionId: "a1111111-1111-4111-8111-111111111104"
+    harness: "claude-code"
+    revision: "104"
+    serverRevision: "105"
+    diagnosticsPartial: true
+    childSessionCount: 0
+    totalTurns: 2
+
+  - name: subagent_card_link_navigates_and_back_restores_parent_reading_state
+    sessionId: "a1111111-1111-4111-8111-111111111105"
+    harness: "claude-code"
+    revision: "105"
+    diagnosticsPartial: false
+    childSessionCount: 2
+    totalTurns: 4
+    page1ChildCount: 2
+    spawningChildIds:
+      - "b2222222-2222-4222-8222-000000000011"
+    savedActiveTurn: 2
+
+  - name: later_segment_row_subagent_stubs_hydrate_without_outline_or_regex
+    sessionId: "a1111111-1111-4111-8111-111111111106"
+    harness: "claude-code"
+    revision: "106"
+    diagnosticsPartial: false
+    childSessionCount: 2
+    totalTurns: 8
+    page1ChildCount: 2
+    spawningChildIds:
+      - "agent-0000000000000001"
+      - "agent-0000000000000002"

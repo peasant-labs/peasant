@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -6,12 +6,13 @@ import type { ReactNode } from 'react';
 import { Harness, StopReason, ToolCallKind, type SessionDetailPayload } from '@peasant-labs/schema';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
+import { PublishProvider } from '@/contexts/PublishContext';
 import { SessionDetailV2 } from './SessionDetailV2';
 
 const PROJECT_HASH = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' as ProjectHash;
 const casesSource = readFileSync(resolve(process.cwd(), 'src/components/session-detail/v2/testdata/schema_contract.yaml'), 'utf8');
 const manifestSource = readFileSync(resolve(process.cwd(), 'src/components/session-detail/v2/testdata/schema_contract.manifest.yaml'), 'utf8');
-const caseFields = ['name', 'family', 'harness', 'turnsMode', 'depth', 'stopReason', 'toolOptionalNumbersMode', 'durationMs', 'exitCode', 'scorecardMode', 'workingDirectoryMode', 'workingDirectory', 'legacyWorkingDirectory', 'filePath', 'expectedTurnCount', 'expectedFileNode', 'expectedScorecardState'] as const;
+const caseFields = ['name', 'family', 'harness', 'turnsMode', 'depth', 'stopReason', 'toolOptionalNumbersMode', 'durationMs', 'exitCode', 'scorecardMode', 'workingDirectoryMode', 'workingDirectory', 'legacyWorkingDirectory', 'filePath', 'expectedTurnCount', 'expectedWorkingDirectory', 'expectedToolFilePath', 'expectedScorecardState'] as const;
 const mutationFields = ['name', 'find', 'replace', 'expectedTestFile', 'expectedFailedTestNames', 'expectedFailurePattern'] as const;
 const loaderMutationFields = ['name', 'target', 'find', 'replace', 'expectedError'] as const;
 
@@ -31,7 +32,8 @@ type ContractCase = {
   legacyWorkingDirectory: string;
   filePath: string;
   expectedTurnCount: number;
-  expectedFileNode: string;
+  expectedWorkingDirectory: string;
+  expectedToolFilePath: string;
   expectedScorecardState: 'absent' | 'nullable-member';
 };
 
@@ -47,8 +49,8 @@ const captures = vi.hoisted(() => ({
   adapted: [] as Array<Record<string, unknown>>,
   analytics: [] as Array<{ turns: unknown[]; options: Record<string, unknown> | undefined }>,
   annotated: [] as unknown[][],
-  medians: [] as unknown[][],
   graphs: [] as Array<Record<string, unknown>>,
+  viewerProps: [] as Array<Record<string, unknown>>,
 }));
 
 let channelData: unknown;
@@ -75,7 +77,14 @@ vi.mock('@/hooks/useTheme', () => ({
   useTheme: () => ({ theme: 'dark', setTheme: vi.fn(), toggle: vi.fn() }),
 }));
 
-vi.mock('@/lib/ft-ui', () => ({
+// The publish bar and popup are not this suite's subject, and the fairtrade
+// barrel below is a minimal stand-in without their parts.
+vi.mock('./publish/useTranscriptPublish', () => ({
+  useTranscriptPublish: () => ({ bar: null, dialog: null }),
+}));
+
+vi.mock('@/lib/ft-ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/ft-ui')>()),
   Skeleton: ({ label }: { label?: string }) => <div aria-label={label} />,
   FeedbackPanel: ({ title, children }: { title?: ReactNode; children?: ReactNode }) => <div><p>{title}</p>{children}</div>,
 }));
@@ -87,7 +96,8 @@ vi.mock('@peasant-labs/fairtrade/graph', () => ({
   },
 }));
 
-vi.mock('@peasant-labs/fairtrade/ui', () => ({
+vi.mock('@peasant-labs/fairtrade/ui', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@peasant-labs/fairtrade/ui')>()),
     computeAnalytics: (turns: unknown[], options?: Record<string, unknown>) => {
       captures.analytics.push({ turns, options });
       return { scorecard: options?.scorecard };
@@ -103,31 +113,26 @@ vi.mock('@peasant-labs/fairtrade/ui', () => ({
       captures.annotated.push(turns);
       return [];
     },
-    computePersonalMedians: (sessions: unknown[]) => {
-      captures.medians.push(sessions);
-      return undefined;
-    },
     prefilterTurns: (turns: unknown[]) => turns,
     computeTasks: () => [],
     buildTaskWaterfall: () => [],
-    TranscriptViewer: (props: {
+    TranscriptViewer: (props: Record<string, unknown> & {
       viewModel: { turns: Array<Record<string, unknown>>; meta: { provider: string } };
       graphSlot?: () => ReactNode;
-      renderTurnPanel?: (turn: Record<string, unknown>) => ReactNode;
       streamPrelude?: ReactNode;
-    }) => (
-      <div
-        data-testid="contract-viewer"
-        data-provider={props.viewModel.meta.provider}
-        data-turn-count={props.viewModel.turns.length}
-      >
-        {props.streamPrelude}
-        {props.graphSlot?.()}
-        {props.viewModel.turns.map((turn) => (
-          <div key={String(turn.index)}>{props.renderTurnPanel?.(turn)}</div>
-        ))}
-      </div>
-    ),
+    }) => {
+      captures.viewerProps.push(props);
+      return (
+        <div
+          data-testid="contract-viewer"
+          data-provider={props.viewModel.meta.provider}
+          data-turn-count={props.viewModel.turns.length}
+        >
+          {props.streamPrelude}
+          {props.graphSlot?.()}
+        </div>
+      );
+    },
 }));
 
 function replaceExactlyOnce(source: string, find: string, replacement: string, label: string): string {
@@ -173,13 +178,14 @@ function loadFixtures(manifestText = manifestSource, contractText = casesSource)
   requireUniqueNames(rows, 'schema contract cases');
   rows.forEach((row, index) => {
     requireExactRequiredFields(row, caseFields, `schema contract cases[${index}]`);
-    for (const field of ['name', 'family', 'harness', 'turnsMode', 'stopReason', 'toolOptionalNumbersMode', 'scorecardMode', 'workingDirectoryMode', 'workingDirectory', 'legacyWorkingDirectory', 'filePath', 'expectedFileNode', 'expectedScorecardState']) {
+    for (const field of ['name', 'family', 'harness', 'turnsMode', 'stopReason', 'toolOptionalNumbersMode', 'scorecardMode', 'workingDirectoryMode', 'workingDirectory', 'legacyWorkingDirectory', 'filePath', 'expectedWorkingDirectory', 'expectedToolFilePath', 'expectedScorecardState']) {
       if (typeof row[field] !== 'string') throw new Error(`schema contract cases[${index}].${field} must be a string`);
     }
     if (!Object.values(Harness).includes(row.harness as ContractCase['harness']) || !Object.values(StopReason).includes(row.stopReason as ContractCase['stopReason'])) throw new Error(`schema contract cases[${index}] uses a noncanonical harness or stop reason`);
     if (!['null', 'populated'].includes(row.turnsMode as string) || !['absent', 'populated'].includes(row.toolOptionalNumbersMode as string) || !['absent', 'null', 'nullable-member'].includes(row.scorecardMode as string) || !['absent', 'populated'].includes(row.workingDirectoryMode as string) || !['absent', 'nullable-member'].includes(row.expectedScorecardState as string)) throw new Error(`schema contract cases[${index}] uses an invalid collection mode`);
     if (!Number.isSafeInteger(row.depth) || (row.depth as number) < 0 || !Number.isSafeInteger(row.durationMs) || !Number.isSafeInteger(row.exitCode) || !Number.isSafeInteger(row.expectedTurnCount) || (row.expectedTurnCount as number) < 0) throw new Error(`schema contract cases[${index}] requires safe integer numeric fields`);
     if ((row.turnsMode === 'null') !== (row.expectedTurnCount === 0) || (row.scorecardMode === 'nullable-member') !== (row.expectedScorecardState === 'nullable-member')) throw new Error(`schema contract cases[${index}] has inconsistent expectations`);
+    if ((row.workingDirectoryMode === 'populated' ? row.expectedWorkingDirectory !== row.workingDirectory : row.expectedWorkingDirectory !== '') || row.expectedToolFilePath !== row.filePath) throw new Error(`schema contract cases[${index}] has inconsistent adapter expectations`);
   });
   const names = rows.map((row) => row.name);
   const families = rows.map((row) => row.family);
@@ -236,7 +242,11 @@ function buildPayload(fixture: ContractCase): SessionDetailPayload & { gitContex
 function TestDetail() {
   const routeQuery = parseTranscriptRouteQuery(new URLSearchParams());
   if (!routeQuery) throw new Error('schema contract route query must be valid');
-  return <SessionDetailV2 sessionId="sess-contract" projectHash={PROJECT_HASH} projectName="alpha-project" routeQuery={routeQuery} />;
+  return (
+    <PublishProvider>
+      <SessionDetailV2 sessionId="sess-contract" projectHash={PROJECT_HASH} projectName="alpha-project" routeQuery={routeQuery} />
+    </PublishProvider>
+  );
 }
 
 const fixtureSet = loadFixtures();
@@ -245,8 +255,8 @@ beforeEach(() => {
   captures.adapted.length = 0;
   captures.analytics.length = 0;
   captures.annotated.length = 0;
-  captures.medians.length = 0;
   captures.graphs.length = 0;
+  captures.viewerProps.length = 0;
   window.localStorage.clear();
 });
 
@@ -265,16 +275,21 @@ describe('mounted canonical schema contract', () => {
   });
 
   for (const fixture of fixtureSet.cases) {
-    it(fixture.name, () => {
+    it(fixture.name, async () => {
       channelData = buildPayload(fixture);
       render(<TestDetail />);
 
       const viewer = screen.getByTestId('contract-viewer');
       expect(viewer).toHaveAttribute('data-provider', fixture.harness);
       expect(viewer).toHaveAttribute('data-turn-count', String(fixture.expectedTurnCount));
-      expect(captures.medians.at(-1)).toEqual([]);
+      expect(captures.analytics.at(-1)?.options?.medians).toBeUndefined();
       expect(captures.annotated.at(-1)).toHaveLength(fixture.expectedTurnCount);
-      expect(captures.graphs.at(-1)?.provider).toBe(fixture.harness);
+      await waitFor(() => {
+        expect(captures.graphs.at(-1)?.provider).toBe(fixture.harness);
+      });
+      // No per-turn files-read panel: the adapter passes no turn panel slot, so
+      // the tool rows and the viewer's Files tab are the only file surfaces.
+      expect(captures.viewerProps.at(-1)).not.toHaveProperty('renderTurnPanel');
 
       const adaptedPayload = captures.adapted.at(-1)?.payload as SessionDetailPayload;
       expect(adaptedPayload.turns).toHaveLength(fixture.expectedTurnCount);
@@ -295,13 +310,20 @@ describe('mounted canonical schema contract', () => {
       if (fixture.expectedScorecardState === 'nullable-member') expect(analyticsScorecard?.m2TokenOutcomeRatio).toBeNull();
       else expect(analyticsScorecard).toBeUndefined();
 
-      if (fixture.expectedFileNode) {
-        const link = screen.getByRole('link', { name: `Open ${fixture.expectedFileNode} on the Map` });
-        expect(link).toHaveAttribute('href', `/map/${PROJECT_HASH}?node=${encodeURIComponent(fixture.expectedFileNode)}`);
-        expect(screen.queryByText(fixture.legacyWorkingDirectory)).not.toBeInTheDocument();
+      // The flat working directory is the one the adapter receives; the legacy
+      // nested git context never stands in for it. Tool-call paths pass through
+      // untouched so the viewer's tool row and Files tab keep the real path.
+      if (fixture.expectedWorkingDirectory) {
+        expect(adaptedPayload.workingDirectory).toBe(fixture.expectedWorkingDirectory);
       } else {
-        expect(screen.queryByRole('link', { name: / on the Map$/ })).not.toBeInTheDocument();
+        expect(adaptedPayload).not.toHaveProperty('workingDirectory');
       }
+      if (fixture.expectedToolFilePath) {
+        expect(adaptedPayload.turns?.[0]?.toolCalls?.[0]?.filePath).toBe(fixture.expectedToolFilePath);
+      } else {
+        expect(adaptedPayload.turns?.[0]?.toolCalls ?? []).toHaveLength(0);
+      }
+      expect(document.querySelector('a[href^="/map"]')).toBeNull();
     });
   }
 });

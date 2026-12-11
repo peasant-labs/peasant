@@ -1,0 +1,5 @@
+requiredNames:
+  - at-limit
+  - over-limit
+  - windows-exe-over-limit
+  - missing-binary

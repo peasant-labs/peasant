@@ -12,7 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/peasant-labs/peasant/internal/clicommand"
 	"github.com/peasant-labs/peasant/internal/githooks"
+	"github.com/peasant-labs/peasant/internal/testkit/executable"
+	"github.com/peasant-labs/peasant/internal/testkit/testwait"
 )
 
 // uploadArgv is the argv every generated hook passes to the peasant binary,
@@ -146,7 +149,7 @@ func TestScript_ByHandLineCarriesTheBoundPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manual := githooks.ManualCommand(root, binding)
+	manual := clicommand.ManualPush(root, binding.Command())
 	if want := "cd " + shellSingleQuote(root) + " && " + manual; !strings.Contains(script, want) {
 		t.Fatalf("the hook's run-it-by-hand line must be %q; got:\n%s", want, script)
 	}
@@ -199,6 +202,7 @@ func TestIsManaged_OnlyClaimsPeasantGeneratedFiles(t *testing.T) {
 	if !githooks.IsManaged([]byte(script + "\n\n")) {
 		t.Error("trailing blank lines must not break ownership recognition")
 	}
+	// The hook bodies below are data the ownership readers inspect; none is run.
 	if githooks.IsManaged([]byte("#!/bin/sh\nmake lint\n")) {
 		t.Error("an unrelated hook must never be claimed")
 	}
@@ -253,7 +257,7 @@ func TestScript_RunsUploadAndNeverBlocksGit(t *testing.T) {
 		t.Fatalf("hook must exit successfully when the upload fails, got: %v", err)
 	}
 	for _, want := range []string{
-		"village upload did not complete",
+		"peasant online upload did not complete",
 		"exited 9",
 		repo,
 		hook,
@@ -268,7 +272,7 @@ func TestScript_RunsUploadAndNeverBlocksGit(t *testing.T) {
 	// A non-zero exit does NOT mean nothing was published: an upload can succeed
 	// and the run still fail afterwards, and the budget message peasant prints
 	// says exactly that. Claiming otherwise contradicts peasant's own output.
-	if strings.Contains(stderr, "nothing reached the village") {
+	if strings.Contains(stderr, "nothing reached peasant online") {
 		t.Errorf("a failed upload must not assert that nothing was published; got:\n%s", stderr)
 	}
 }
@@ -506,64 +510,37 @@ func TestScript_EmbeddedFactsRoundTrip(t *testing.T) {
 
 // --- helpers ----------------------------------------------------------------
 
-// stubPeasant writes an executable `peasant` that records the arguments it was
-// given and exits with exitCode. It stands in for the real binary so the hook
-// itself, not the upload, is what the test exercises.
-//
-// The stub is then exercised ONCE from the parent, retrying the busy-file
-// condition, before the log is created. That is where the race actually lands:
-// a sibling test forking between this package's write and close of the stub
-// leaves the child holding a write descriptor to it, and the kernel then
-// refuses to exec it. The hook cannot ride that out - it always exits 0 by
-// design, so a stub that would not start is reported as an ordinary failed
-// upload and surfaces only as an empty invocation log. The parent can, so it
-// does it here. The warm-up runs before the log file is created, so its own
-// arguments are never recorded.
+// stubPeasant links an executable `peasant` to testdata/recording-peasant.sh,
+// which records the arguments it was given and exits with exitCode. It stands
+// in for the real binary so the hook itself, not the upload, is what the test
+// exercises. The stub is a committed file reached through a link, so nothing
+// writes it while a sibling test forks and the kernel never reports it busy.
+const recordingPeasantStubPath = "testdata/recording-peasant.sh"
+
 func stubPeasant(t *testing.T, exitCode int) (binDir, logPath string) {
 	t.Helper()
 	binDir = t.TempDir()
 	logPath = filepath.Join(binDir, "invocations.log")
-	stubPath := filepath.Join(binDir, "peasant")
-	stub := "#!/bin/sh\nprintf '%s\\n' \"$@\" >> " + shellSingleQuote(logPath) + "\nexit " +
-		strconv.Itoa(exitCode) + "\n"
-	if err := os.WriteFile(stubPath, []byte(stub), 0o755); err != nil {
-		t.Fatalf("write peasant stub: %v", err)
+	stub, err := filepath.Abs(filepath.FromSlash(recordingPeasantStubPath))
+	if err != nil {
+		t.Fatalf("resolve peasant stub: %v", err)
 	}
-	awaitExecutable(t, stubPath)
+	if err := os.Symlink(stub, filepath.Join(binDir, "peasant")); err != nil {
+		t.Fatalf("link peasant stub: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "exit-code"), []byte(strconv.Itoa(exitCode)+"\n"), 0o644); err != nil {
+		t.Fatalf("write stub exit code: %v", err)
+	}
 	if err := os.WriteFile(logPath, nil, 0o644); err != nil {
 		t.Fatalf("create stub log: %v", err)
 	}
 	return binDir, logPath
 }
 
-// awaitExecutable runs path until the kernel stops reporting it as busy, so the
-// caller hands the hook a binary that is known to start.
-func awaitExecutable(t *testing.T, path string) {
-	t.Helper()
-	for attempt := 1; ; attempt++ {
-		err := exec.Command(path).Run()
-		var exitErr *exec.ExitError
-		if err == nil || errors.As(err, &exitErr) {
-			// It started. A non-zero status is the stub doing its job.
-			return
-		}
-		if !errors.Is(err, syscall.ETXTBSY) || attempt >= hookExecAttempts {
-			t.Fatalf("the peasant stub at %s could not be started after %d attempt(s): %v", path, attempt, err)
-		}
-		time.Sleep(time.Duration(attempt) * 5 * time.Millisecond)
-	}
-}
-
 func recordedArgs(t *testing.T, path string) []string {
 	t.Helper()
 	return strings.Split(strings.TrimSuffix(readFile(t, path), "\n"), "\n")
 }
-
-// hookExecAttempts bounds the ETXTBSY retry in runHook. Eight attempts with the
-// backoff below span roughly 180ms, which is far longer than the window a
-// concurrently-forking test can hold a just-written file open, while still
-// failing fast if something is genuinely wrong.
-const hookExecAttempts = 8
 
 // runHook executes the hook file exactly as git would: the executable itself,
 // with the repository as the working directory. PATH is supplied per invocation
@@ -577,8 +554,16 @@ const hookExecAttempts = 8
 // as an intermittent failure in `make check` on many-core machines and reads
 // exactly like a real regression. Stdin is taken by value so each attempt gets a
 // fresh reader.
+//
+// The retry pace is kept, but the wait is bounded by the test deadline instead
+// of a fixed attempt count. Without the cap the pause grows linearly, so the
+// final pause can pass the bound: after elapsed time E it is about
+// sqrt(10 ms * E), under 1 s at the one-minute fallback and about 2.4 s at a
+// ten-minute deadline. That is always less than the bound's grace of
+// min(5 s, remaining/2), so the overshoot still ends before the binary deadline.
 func runHook(t *testing.T, repo, hook, binDir, stdin string) (string, string, error) {
 	t.Helper()
+	ctx := testwait.Context(t)
 	for attempt := 1; ; attempt++ {
 		cmd := exec.Command(hook)
 		cmd.Dir = repo
@@ -591,7 +576,7 @@ func runHook(t *testing.T, repo, hook, binDir, stdin string) (string, string, er
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
 		err := cmd.Run()
-		if errors.Is(err, syscall.ETXTBSY) && attempt < hookExecAttempts {
+		if errors.Is(err, syscall.ETXTBSY) && ctx.Err() == nil {
 			time.Sleep(time.Duration(attempt) * 5 * time.Millisecond)
 			continue
 		}
@@ -639,7 +624,7 @@ func hookPATH(t *testing.T, binDir string) string {
 func assertShellParses(t *testing.T, name, text string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+	if err := executable.Write(path, []byte(text), 0o755); err != nil {
 		t.Fatalf("write %s: %v", name, err)
 	}
 	out, err := exec.Command("sh", "-n", path).CombinedOutput()

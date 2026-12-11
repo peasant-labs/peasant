@@ -12,6 +12,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
+	"github.com/peasant-labs/peasant/internal/selectionfilter"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"gopkg.in/yaml.v3"
 )
@@ -170,6 +171,7 @@ func candidateMultiplicity(t *testing.T, caseName string, value candidateMultipl
 }
 
 func TestSelectionCandidateCohortsDriveCommandBoundaries(t *testing.T) {
+	t.Parallel()
 	for _, fixture := range loadSelectionCandidateFixtures(t).Cases {
 		fixture := fixture
 		t.Run(fixture.Name, func(t *testing.T) {
@@ -284,6 +286,7 @@ func TestSelectionCandidateCohortsDriveCommandBoundaries(t *testing.T) {
 }
 
 func TestHarvestSelectionPreparesClonePathsBeforeLookup(t *testing.T) {
+	t.Parallel()
 	fixtures := loadSelectionCandidateFixtures(t)
 	var fixture selectionCandidateFixtureCase
 	for _, candidate := range fixtures.Cases {
@@ -319,7 +322,7 @@ func TestHarvestSelectionPreparesClonePathsBeforeLookup(t *testing.T) {
 		},
 	}
 	git := &stubBranchGitResolver{remote: fixture.Rows[0].GitRemote, branch: fixture.Rows[0].Branch}
-	filter, _ := buildSelectionFilterWithResolver(cfg, git, resolver)
+	filter, _ := selectionfilter.New(cfg, git, resolver)
 	if filter.Match(sessions[0]) {
 		t.Fatal("harvest selection matched before the complete cohort was prepared")
 	}
@@ -379,6 +382,7 @@ func assertPreparedPushPartition(
 }
 
 func TestSessionSelectionMissingRowFailsClosed(t *testing.T) {
+	t.Parallel()
 	selection := push.NewSessionSelection(map[ingest.SessionID]ingest.BranchMatch{
 		"11111111-1111-4111-8111-111111111111": ingest.BranchMatchYes,
 	})

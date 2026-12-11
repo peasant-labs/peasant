@@ -165,12 +165,14 @@ func TestRedactionRejectionArmOf_ClassifiesEveryLevelTheEngineDefines(t *testing
 func TestSyncValidationLoaders_RejectAnUnknownField(t *testing.T) {
 	t.Parallel()
 	unknown := syncValidationRejectUnknownFieldData
-	if _, err := decodeSyncPushValidationFixtures(unknown); err == nil {
-		t.Error("the push corpus loader accepted an unknown field; a mistyped key leaves the field it was meant to set at " +
-			"its zero value, and a blank expectedError matches nothing")
+	// Each error must name the unknown key: the corpus is also empty, so a
+	// loader that is not strict still errors, for that reason instead.
+	if _, err := decodeSyncPushValidationFixtures(unknown); err == nil || !strings.Contains(err.Error(), "somethingElse") {
+		t.Errorf("push corpus loader error = %v, want a refusal naming somethingElse; a mistyped key leaves the field it was "+
+			"meant to set at its zero value, and a blank expectedError matches nothing", err)
 	}
-	if _, err := decodeSyncRedactionsValidationFixtures(unknown); err == nil {
-		t.Error("the preview corpus loader accepted an unknown field")
+	if _, err := decodeSyncRedactionsValidationFixtures(unknown); err == nil || !strings.Contains(err.Error(), "somethingElse") {
+		t.Errorf("preview corpus loader error = %v, want a refusal naming somethingElse", err)
 	}
 }
 
@@ -229,10 +231,10 @@ func TestSyncEndpoints_OmittedLevelResolvesToAnOfferedLevel(t *testing.T) {
 
 	// The push endpoint's fill-in, same reasoning. It is checked before credential
 	// access, so an unauthenticated request still reaches the level validation.
-	body := `{"sessionIds":["` + syncValidationSessionID + `"],"visibility":"private"}`
+	body := `{"sessionIds":["` + syncValidationSessionID + `"]}`
 	pushRequest := httptest.NewRequest("POST", "/api/v1/sync/push", strings.NewReader(body))
 	pushResponse := httptest.NewRecorder()
-	handler := &syncHandler{store: new(store.Store), config: new(config.Config)}
+	handler := &syncHandler{store: new(store.Store), config: newLiveConfig(new(config.Config))}
 	handler.handleSyncPush(pushResponse, pushRequest)
 	if strings.Contains(pushResponse.Body.String(), "is not a level this version offers") {
 		t.Fatalf("an omitted redactionLevel was rejected as unofferable, so the push endpoint's default is a level this "+

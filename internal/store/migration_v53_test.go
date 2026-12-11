@@ -14,11 +14,11 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/sessionorigin"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitemigration"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
 	"gopkg.in/yaml.v3"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitemigration"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 //go:embed testdata/migrations/v50_pi_harness.yaml
@@ -28,6 +28,7 @@ var migrationPiYAML []byte
 var migrationPiManifest []byte
 
 func TestMigrationV53PiPreservesCurrentStore(t *testing.T) {
+	t.Parallel()
 	var f struct {
 		Cases []struct {
 			Name                string   `yaml:"name"`
@@ -157,7 +158,7 @@ func TestMigrationV53PiPreservesCurrentStore(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer pool.Put(conn)
-			newDB, err := Open(dbPath, WithPoolSize(1))
+			newDB, err := openUpgraded(dbPath, WithPoolSize(1))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -183,8 +184,15 @@ func TestMigrationV53PiPreservesCurrentStore(t *testing.T) {
 				t.Fatalf("capture after the upgrade=%+v, want %+v", afterCapture, wantCapture)
 			}
 			bundle, err := newDB.LoadPublicationInput(ctx, sid)
-			if err != nil || bundle.Readiness != ingest.PublicationReady || bundle.CaptureRevision != c.PublicationRevision || !reflect.DeepEqual(bundle.Metadata, *publication.Metadata) || bundle.ContentCapture.PublicationCaptureRevision != c.PublicationRevision {
-				t.Fatalf("publication proof changed across migration/reopen: readiness=%s revision=%d metadataMatch=%t contentRevision=%d err=%v", bundle.Readiness, bundle.CaptureRevision, reflect.DeepEqual(bundle.Metadata, *publication.Metadata), bundle.ContentCapture.PublicationCaptureRevision, err)
+			// The upgrade recount folds the one stored entry, and the served
+			// metadata is stamped with both stored counts and re-signed.
+			wantMetadata := *publication.Metadata
+			wantConversationTurns := int64(1)
+			wantMetadata.Stats.TurnCount = 1
+			wantMetadata.Stats.ConversationTurnCount = &wantConversationTurns
+			wantMetadata.MetadataHash = schema.ComputeMetadataHash(&wantMetadata)
+			if err != nil || bundle.Readiness != ingest.PublicationReady || bundle.CaptureRevision != c.PublicationRevision || !reflect.DeepEqual(bundle.Metadata, wantMetadata) || bundle.ContentCapture.PublicationCaptureRevision != c.PublicationRevision {
+				t.Fatalf("publication proof changed across migration/reopen: readiness=%s revision=%d metadataMatch=%t contentRevision=%d err=%v", bundle.Readiness, bundle.CaptureRevision, reflect.DeepEqual(bundle.Metadata, wantMetadata), bundle.ContentCapture.PublicationCaptureRevision, err)
 			}
 			for _, a := range c.Assertions {
 				if got := scalarText(t, conn, a.Query); got != a.Want {

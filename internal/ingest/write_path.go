@@ -1,15 +1,23 @@
 package ingest
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 )
+
+// pendingClaimMarkerName marks a saved pair whose first database mirror write
+// failed. The pair is on disk with no row, so the next harvest would otherwise
+// see a saved pair and treat the session as old. The marker carries the "first
+// stored" evidence across that failure, and a successful mirror removes it.
+const pendingClaimMarkerName = ".pending-claim"
 
 // installedPair is the file names a session install writes, all as bytes the
 // worker holds in memory. The transcript, its debug outputs and any private
@@ -24,75 +32,183 @@ type installedPair struct {
 	sourceCapture  []byte
 	metadataName   string
 	metadata       []byte
+	// transcriptReadFromInstalled reports that transcript IS the installed
+	// file's content: readArtifactPair read it from the session directory in
+	// this run and verified it against the checksum its metadata records,
+	// refusing a torn or mixed pair. The install then keeps the file without
+	// reading it a second time. Only the stored-copy lane sets it; bytes that
+	// come from anywhere else must be compared with the installed file.
+	transcriptReadFromInstalled bool
 }
 
-// installManagedPair writes the session's files into a temporary directory on
-// the same filesystem and installs them into sessionDir by rename, metadata
-// last. It replaces only files this session's naming owns, prunes owned files
+// pairInstallResult reports which halves of a pair an install replaced. A half
+// that was not replaced is the installed file itself: same inode, same mtime.
+type pairInstallResult struct {
+	TranscriptReplaced bool
+	MetadataReplaced   bool
+}
+
+// keptFiles names the files an install owns but did not stage, because the
+// installed bytes already equal the candidate's. The keys are paths relative
+// to the session directory, in the form the prune walk produces, and include
+// the debug directory when a file below it is kept. transcript reports that
+// the transcript is among them: the index input proof names the transcript
+// bytes, so it is cleared when the transcript is replaced or when debugChanged
+// reports modified/added/pruned debug sidecars read by the indexer.
+type keptFiles struct {
+	names        map[string]bool
+	transcript   bool
+	debugChanged bool
+}
+
+func (k *keptFiles) keep(rel string) {
+	if k.names == nil {
+		k.names = make(map[string]bool)
+	}
+	k.names[rel] = true
+}
+
+// installedFileEquals reports whether the installed file at path holds exactly
+// data. It reads the installed bytes and never trusts a recorded hash, so a
+// torn pair compares unequal and is replaced. A file that is absent or cannot
+// be read is reported unequal: the install then stages and renames it, and a
+// real filesystem fault surfaces there.
+func (p *Pipeline) installedFileEquals(path string, data []byte) bool {
+	if info, err := p.fs.Stat(path); err != nil || info.IsDir() || info.Size() != int64(len(data)) {
+		return false
+	}
+	installed, err := p.fs.ReadFile(path)
+	return err == nil && bytes.Equal(installed, data)
+}
+
+// installManagedPair installs the session's files into sessionDir, metadata
+// last. A file whose installed bytes already equal the candidate's is kept in
+// place and never renamed over; the remaining files are written into a
+// temporary directory on the same filesystem and installed by rename. When the
+// transcript is replaced the metadata is always replaced with it, so the
+// metadata rename stays the commit point of the pair. An install that changes
+// no file creates no temporary directory and sends nothing to the writer
+// lane. It replaces only files this session's naming owns, prunes owned files
 // this install no longer writes, and never touches the child subagents
 // subtree. There is no sync and no lock: the database transaction is the
 // durability point, and a torn install is detected on the next pair read by
 // its hash. It refuses to replace a pair a newer adapter than this build
 // produced.
-func (p *Pipeline) installManagedPair(ctx context.Context, sessionDir, sessionID string, pair installedPair, session DiscoveredSession) error {
+func (p *Pipeline) installManagedPair(ctx context.Context, sessionDir, sessionID string, pair installedPair, session DiscoveredSession, writeLane *storeWriteLane) (pairInstallResult, error) {
+	var result pairInstallResult
 	if err := ctx.Err(); err != nil {
-		return err
+		return result, err
 	}
-	if existing, err := p.fs.ReadFile(filepath.Join(sessionDir, pair.metadataName)); err == nil {
+	existing, err := p.fs.ReadFile(filepath.Join(sessionDir, pair.metadataName))
+	if err == nil {
 		if headerErr := checkReplacementHeader(existing, session, p.versionTargets()); headerErr != nil {
-			return headerErr
+			return result, headerErr
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return managedInputIOError(filepath.Join(sessionDir, pair.metadataName), err)
+		return result, managedInputIOError(filepath.Join(sessionDir, pair.metadataName), err)
+	}
+	type stagedFile struct {
+		rel  string
+		data []byte
+		what string
+	}
+	var staged []stagedFile
+	var kept keptFiles
+	// Bytes a verified pair read just took from the installed file are that
+	// file: a second read could learn nothing the first did not, and a torn
+	// pair never reaches here because that read refuses one by its checksum.
+	// Every other candidate is compared with the installed bytes.
+	kept.transcript = pair.transcriptReadFromInstalled ||
+		p.installedFileEquals(filepath.Join(sessionDir, pair.transcriptName), pair.transcript)
+	if kept.transcript {
+		kept.keep(pair.transcriptName)
+	} else {
+		staged = append(staged, stagedFile{pair.transcriptName, pair.transcript, "transcript"})
+	}
+	debugDir := defaults.DirDebug.String()
+	debugNames := make([]string, 0, len(pair.debug))
+	for name := range pair.debug {
+		debugNames = append(debugNames, name)
+	}
+	sort.Strings(debugNames)
+	for _, name := range debugNames {
+		rel := filepath.Join(debugDir, name)
+		if p.installedFileEquals(filepath.Join(sessionDir, rel), pair.debug[name]) {
+			kept.keep(debugDir)
+			kept.keep(rel)
+			continue
+		}
+		staged = append(staged, stagedFile{rel, pair.debug[name], "debug output " + name})
+	}
+	if len(pair.sourceCapture) > 0 {
+		rel := fileCaptureEvidenceName(session.SessionID)
+		if p.installedFileEquals(filepath.Join(sessionDir, rel), pair.sourceCapture) {
+			kept.keep(rel)
+		} else {
+			staged = append(staged, stagedFile{rel, pair.sourceCapture, "source-capture marker"})
+		}
+	}
+	// The metadata is kept only beside a kept transcript. Beside a replaced
+	// transcript it is always renamed last, even when its bytes are equal, so
+	// a reader never needs more than the metadata rename to see a whole pair.
+	if kept.transcript && err == nil && bytes.Equal(existing, pair.metadata) {
+		kept.keep(pair.metadataName)
+	} else {
+		staged = append(staged, stagedFile{pair.metadataName, pair.metadata, "metadata"})
+		result.MetadataReplaced = true
+	}
+	result.TranscriptReplaced = !kept.transcript
+	if len(staged) == 0 {
+		// Nothing differs: no temporary directory and no writer-lane job. An
+		// owned file this install no longer writes is still pruned.
+		return result, p.pruneObsoleteOwned(sessionDir, sessionID, kept.names)
 	}
 	tmpSuffix, err := randomHex(defaults.TempSuffixLen)
 	if err != nil {
-		return fmt.Errorf("generate temp suffix for %s: %w", sessionID, err)
+		return result, fmt.Errorf("generate temp suffix for %s: %w", sessionID, err)
 	}
 	// NOTE (M14): the temporary directory is {outputDir}/.tmp-{sessionId}-{random};
 	// cleanOrphans() scans {outputDir} for .tmp-* prefixes, so both must agree.
 	tmpDir := fmt.Sprintf("%s/%s%s-%s", string(p.config.OutputDir), defaults.TempDirPrefix, sessionID, tmpSuffix)
 	if err := p.fs.MkdirAll(tmpDir, defaults.PrivateDirPerm); err != nil {
-		return fmt.Errorf("create temp dir for %s: %w", sessionID, err)
+		return result, fmt.Errorf("create temp dir for %s: %w", sessionID, err)
 	}
-	fail := func(err error) error { return errors.Join(err, p.fs.RemoveAll(tmpDir)) }
-	if err := p.fs.WriteFile(filepath.Join(tmpDir, pair.transcriptName), pair.transcript, defaults.PrivateFilePerm); err != nil {
-		return fail(fmt.Errorf("write transcript for %s: %w", sessionID, err))
+	fail := func(err error) (pairInstallResult, error) {
+		return pairInstallResult{}, errors.Join(err, p.fs.RemoveAll(tmpDir))
 	}
-	if len(pair.debug) > 0 {
-		debugDir := filepath.Join(tmpDir, defaults.DirDebug.String())
-		if err := p.fs.MkdirAll(debugDir, defaults.PrivateDirPerm); err != nil {
-			return fail(fmt.Errorf("create debug dir for %s: %w", sessionID, err))
-		}
-		for name, data := range pair.debug {
-			if err := p.fs.WriteFile(filepath.Join(debugDir, name), data, defaults.PrivateFilePerm); err != nil {
-				return fail(fmt.Errorf("write debug output %s for %s: %w", name, sessionID, err))
+	madeDebugDir := false
+	for _, file := range staged {
+		if filepath.Dir(file.rel) == debugDir && !madeDebugDir {
+			if err := p.fs.MkdirAll(filepath.Join(tmpDir, debugDir), defaults.PrivateDirPerm); err != nil {
+				return fail(fmt.Errorf("create debug dir for %s: %w", sessionID, err))
 			}
+			madeDebugDir = true
+		}
+		if err := p.fs.WriteFile(filepath.Join(tmpDir, file.rel), file.data, defaults.PrivateFilePerm); err != nil {
+			return fail(fmt.Errorf("write %s for %s: %w", file.what, sessionID, err))
 		}
 	}
-	if len(pair.sourceCapture) > 0 {
-		if err := p.fs.WriteFile(filepath.Join(tmpDir, fileCaptureEvidenceName(session.SessionID)), pair.sourceCapture, defaults.PrivateFilePerm); err != nil {
-			return fail(fmt.Errorf("write source-capture marker for %s: %w", sessionID, err))
-		}
-	}
-	if err := p.fs.WriteFile(filepath.Join(tmpDir, pair.metadataName), pair.metadata, defaults.PrivateFilePerm); err != nil {
-		return fail(fmt.Errorf("write metadata for %s: %w", sessionID, err))
-	}
-	if err := p.replaceSessionDir(tmpDir, sessionDir, sessionID, pair.metadataName); err != nil {
+	if err := p.replaceSessionDir(ctx, tmpDir, sessionDir, sessionID, pair.metadataName, kept, writeLane); err != nil {
 		return fail(err)
 	}
-	return p.fs.RemoveAll(tmpDir)
+	return result, p.fs.RemoveAll(tmpDir)
 }
 
 // replaceSessionDir installs every file staged under src into dst by rename,
-// installing metadataName LAST so the metadata is the commit point. It then
-// prunes obsolete parent-owned files, preserving the child-owned subagents
-// subtree. Rename is atomic on the same filesystem; there is no sync, no lock
-// and no rollback, because the database transaction is the durability point
-// and a mixed pair is refused on the next read by its hash.
-func (p *Pipeline) replaceSessionDir(src, dst, sessionID, metadataName string) error {
+// installing metadataName LAST so the metadata is the commit point. Files in
+// kept were not staged because the installed bytes already equal the
+// candidate's; they stay in place and are not pruned. The index input proof is
+// cleared before any rename unless the transcript is among the kept files. It
+// then prunes obsolete parent-owned files, preserving the child-owned
+// subagents subtree. Rename is atomic on the same filesystem; there is no
+// sync, no lock and no rollback, because the database transaction is the
+// durability point and a mixed pair is refused on the next read by its hash.
+func (p *Pipeline) replaceSessionDir(ctx context.Context, src, dst, sessionID, metadataName string, kept keptFiles, writeLane *storeWriteLane) error {
 	var ordered, metadata []string
-	wanted := make(map[string]bool)
+	wanted := make(map[string]bool, len(kept.names))
+	for rel := range kept.names {
+		wanted[rel] = true
+	}
 	err := p.fs.WalkDir(src, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -118,16 +234,38 @@ func (p *Pipeline) replaceSessionDir(src, dst, sessionID, metadataName string) e
 	if err != nil {
 		return fmt.Errorf("install parent files at %s: %w; existing child output remains in place; fix filesystem access or free disk space and rerun ingest", dst, err)
 	}
+	// The proof names the transcript bytes (and any native debug sidecars read
+	// during indexing). An install that keeps both leaves them untouched so
+	// no writer-lane job is sent; replacing or pruning either clears the proof
+	// before any file is replaced.
+	if !kept.transcript || kept.debugChanged {
+		mirror, err := p.mirrorArtifactStore()
+		if err == nil && mirror != nil {
+			var sid SessionID
+			sid, err = NewSessionID(sessionID)
+			if err == nil {
+				p.runStoreWrite(writeLane, StageExtract, func() { err = mirror.PrepareArtifactInstall(ctx, sid) })
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("prepare artifact install for session %s at %s before replacing files: %w; existing installed pair and database entries were preserved; restore database access and retry harvest", sessionID, dst, err)
+		}
+	}
 	for _, rel := range append(ordered, metadata...) {
 		if err := p.fs.Rename(filepath.Join(src, rel), filepath.Join(dst, rel)); err != nil {
 			return fmt.Errorf("install parent files at %s: %w; existing child output remains in place; fix filesystem access or free disk space and rerun ingest", dst, err)
 		}
 	}
+	return p.pruneObsoleteOwned(dst, sessionID, wanted)
+}
 
+// pruneObsoleteOwned removes the parent-owned files under dst that the current
+// install neither staged nor kept. It skips the entire child-owned tree,
+// including children excluded by FILTER.
+func (p *Pipeline) pruneObsoleteOwned(dst, sessionID string, wanted map[string]bool) error {
 	// Prune obsolete parent-owned files only after every new file is installed.
-	// Skip the entire child-owned tree, including children excluded by FILTER.
 	var stale []string
-	err = p.fs.WalkDir(dst, func(path string, entry fs.DirEntry, err error) error {
+	err := p.fs.WalkDir(dst, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -135,16 +273,26 @@ func (p *Pipeline) replaceSessionDir(src, dst, sessionID, metadataName string) e
 		if err != nil {
 			return err
 		}
+		// filepath.Rel yields native separators from the real filesystem
+		// (backslash on Windows) but forward slashes from the MemFS test double
+		// this package's tests use, so the "under debug/" containment test is
+		// made on a normalized copy. rel itself stays native, because `wanted`
+		// is keyed by the native rel produced by the staging walk above and
+		// `stale` carries real filesystem paths for RemoveAll. Without this, a
+		// real Windows walk yields "debug\<name>", the prefix never matches,
+		// every file below debug/ takes the not-parent-owned branch, and
+		// obsolete debug artifacts are never pruned.
+		relSlash := filepath.ToSlash(rel)
 		if rel == defaults.DirSubagents.String() {
 			return fs.SkipDir
 		}
-		if rel != "." && !strings.HasPrefix(rel, sessionID+"--") && rel != defaults.DirDebug.String() && !strings.HasPrefix(rel, defaults.DirDebug.String()+"/") {
+		if rel != "." && !strings.HasPrefix(rel, sessionID+"--") && rel != defaults.DirDebug.String() && !strings.HasPrefix(relSlash, defaults.DirDebug.String()+"/") {
 			if entry.IsDir() {
 				return fs.SkipDir
 			}
 			return nil
 		}
-		if !wanted[rel] {
+		if rel != "." && !wanted[rel] {
 			stale = append(stale, path)
 			if entry.IsDir() {
 				return fs.SkipDir
@@ -197,6 +345,9 @@ func (p *Pipeline) mirrorDrainedBatch(ctx context.Context, results []workerResul
 			if wr.result.Error == nil && wr.artifact != nil {
 				wr.result.Error = err
 				failed[wr.result.SessionID] = true
+				if !wr.savedPairExisted {
+					p.writePendingClaimMarker(wr.result.OutputPath)
+				}
 			}
 		}
 		return failed
@@ -214,7 +365,7 @@ func (p *Pipeline) mirrorDrainedBatch(ctx context.Context, results []workerResul
 			requests[i] = mirrorRequestFor(wr)
 		}
 		var outcomes []ArtifactMirrorResult
-		p.runStoreWrite(writeLane, func() { outcomes = mirror.MirrorArtifacts(ctx, requests) })
+		p.runStoreWrite(writeLane, StageExtract, func() { outcomes = mirror.MirrorArtifacts(ctx, requests) })
 		byID := make(map[SessionID]ArtifactMirrorResult, len(outcomes))
 		for _, outcome := range outcomes {
 			byID[outcome.SessionID] = outcome
@@ -222,6 +373,8 @@ func (p *Pipeline) mirrorDrainedBatch(ctx context.Context, results []workerResul
 		for _, wr := range page {
 			outcome, ok := byID[wr.result.SessionID]
 			if ok && outcome.Err == nil && outcome.Mirrored {
+				wr.result.FirstStored = outcome.FirstStored
+				p.removePendingClaimMarker(wr.result.OutputPath)
 				continue
 			}
 			cause := error(errArtifactNotMirrored)
@@ -231,7 +384,15 @@ func (p *Pipeline) mirrorDrainedBatch(ctx context.Context, results []workerResul
 			failure := fmt.Errorf("record saved session %s: %w; the saved files were kept and the next harvest reads the session again", wr.result.SessionID, cause)
 			failed[wr.result.SessionID] = true
 			wr.result.mirrorPending = true
-			p.reportDiagnostic(DiagnosticEntry{ErrorType: "artifact_mirror_pending", Location: string(wr.result.SessionID), Message: failure.Error(), Remediation: "Restore database access and rerun harvest to record the saved session."})
+			// Only a pair that did not exist before this run is still
+			// first-stored evidence. A pair already on disk may belong to a
+			// session stored before the run (a rebuild, a reindex or a
+			// re-process), and a marker beside it would make the next harvest
+			// claim it.
+			if !wr.savedPairExisted {
+				p.writePendingClaimMarker(wr.result.OutputPath)
+			}
+			p.reportSessionDiagnostic(wr.result.SessionID, DiagnosticEntry{ErrorType: "artifact_mirror_pending", Location: string(wr.result.SessionID), Message: failure.Error(), Remediation: "Restore database access and rerun harvest to record the saved session."})
 			// The pair is on disk; only the row is missing. Preserve the run's
 			// file counts, but push the failure so the run reports it and does
 			// not authorize indexing on a session with no row.
@@ -251,6 +412,61 @@ func (p *Pipeline) mirrorDrainedBatch(ctx context.Context, results []workerResul
 	}
 	flush()
 	return failed
+}
+
+// pendingClaimMarkerPath returns the marker path beside a session directory, or
+// "" for a worker that never resolved one.
+func pendingClaimMarkerPath(sessionDir string) string {
+	if sessionDir == "" {
+		return ""
+	}
+	return filepath.Join(sessionDir, pendingClaimMarkerName)
+}
+
+// writePendingClaimMarker records that a saved pair still needs its first
+// database mirror. It is best-effort: a missing marker only loses the automatic
+// claim, never the pair or the row, so a failed write is reported rather than
+// returned.
+func (p *Pipeline) writePendingClaimMarker(sessionDir string) {
+	path := pendingClaimMarkerPath(sessionDir)
+	if path == "" {
+		return
+	}
+	if err := p.fs.WriteFile(path, []byte("first-stored\n"), defaults.PrivateFilePerm); err != nil {
+		p.reportSessionDiagnostic(SessionID(filepath.Base(sessionDir)), DiagnosticEntry{
+			ErrorType:   "artifact_pending_claim_marker",
+			Location:    path,
+			Message:     err.Error(),
+			Remediation: "Restore write access to the saved session directory so the next harvest can recognize the session as first stored.",
+		})
+	}
+}
+
+// removePendingClaimMarker clears the first-stored evidence after a successful
+// mirror. A marker already pruned by a pair install is not an error.
+func (p *Pipeline) removePendingClaimMarker(sessionDir string) {
+	path := pendingClaimMarkerPath(sessionDir)
+	if path == "" {
+		return
+	}
+	if err := p.fs.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		p.reportSessionDiagnostic(SessionID(filepath.Base(sessionDir)), DiagnosticEntry{
+			ErrorType:   "artifact_pending_claim_cleanup",
+			Location:    path,
+			Message:     err.Error(),
+			Remediation: "Remove the stale pending-claim marker beside the saved session.",
+		})
+	}
+}
+
+// pendingClaimMarkerPresent reports whether a saved pair carries the
+// first-stored evidence from a failed mirror.
+func (p *Pipeline) pendingClaimMarkerPresent(metadataPath string) bool {
+	if metadataPath == "" {
+		return false
+	}
+	_, err := p.fs.Stat(filepath.Join(filepath.Dir(metadataPath), pendingClaimMarkerName))
+	return err == nil
 }
 
 // removeRelocatedSession clears a session's previous location after its pair
@@ -274,7 +490,7 @@ func (p *Pipeline) removeRelocatedSession(oldDir, sessionID string) error {
 		if name == defaults.DirSubagents.String() {
 			continue
 		}
-		if !strings.HasPrefix(name, sessionID+"--") && name != defaults.DirDebug.String() {
+		if name != pendingClaimMarkerName && !strings.HasPrefix(name, sessionID+"--") && name != defaults.DirDebug.String() {
 			continue
 		}
 		if err := p.fs.RemoveAll(filepath.Join(oldDir, name)); err != nil {
@@ -339,35 +555,38 @@ func (p *Pipeline) reconcileScannedPairs(ctx context.Context, scanned []reindexT
 			// reads it again; only the full rebuild pass does, and only to
 			// report a saved copy whose bytes no longer match the row. Such a
 			// pair is NEVER mirrored: overwriting the database with the file's
-			// backup after a power loss would fire the identity trigger. The
-			// database still serves the session; the file is what needs repair.
+			// backup after a power loss would fire the identity trigger. Only a
+			// completed index still serves the session; the file is what needs
+			// repair either way.
 			if !p.config.RebuildAll {
 				continue
 			}
 			artifact, err := readArtifactPair(p.fs, output, metadataPath, target.session.SessionID)
 			if err != nil {
-				p.reportMetadataRefusal(string(target.session.SessionID), fmt.Errorf("%s", damagedPairText(target.session.SessionID)))
+				p.reportDamagedPair(target.session.SessionID, state)
 				p.rebuildStale = append(p.rebuildStale, target.session.SessionID)
 				continue
 			}
 			if artifact.ArtifactHash != *state.ArtifactHash {
-				p.reportMetadataRefusal(string(target.session.SessionID), fmt.Errorf("%s", damagedPairText(target.session.SessionID)))
+				p.reportDamagedPair(target.session.SessionID, state)
 				p.rebuildStale = append(p.rebuildStale, target.session.SessionID)
 			}
 			continue
 		}
 		artifact, err := readArtifactPair(p.fs, output, metadataPath, target.session.SessionID)
 		if err != nil {
-			// A torn or unreadable pair with no row cannot be recorded. The
-			// rebuild names it as a skipped saved copy; a plain index leaves it
-			// to the ordinary readers.
+			// A torn or unreadable pair with no recorded pair identity cannot be
+			// mirrored: there is nothing to mirror it against. A row may exist
+			// here without that identity, so this says nothing about whether an
+			// index has completed. The rebuild names the pair as a skipped saved
+			// copy; a plain index leaves it to the ordinary readers.
 			if p.config.RebuildAll {
-				p.reportMetadataRefusal(string(target.session.SessionID), fmt.Errorf("%s", damagedPairText(target.session.SessionID)))
+				p.reportDamagedPair(target.session.SessionID, state)
 				p.rebuildStale = append(p.rebuildStale, target.session.SessionID)
 			}
 			continue
 		}
-		page = append(page, ArtifactMirrorRequest{Artifact: artifact})
+		page = append(page, ArtifactMirrorRequest{Artifact: artifact, SavedPairExisted: true})
 		if len(page) == MirrorPageSize {
 			flush()
 		}
@@ -378,11 +597,15 @@ func (p *Pipeline) reconcileScannedPairs(ctx context.Context, scanned []reindexT
 // mirrorRequestFor builds the database mirror request for one installed pair.
 func mirrorRequestFor(wr *workerResult) ArtifactMirrorRequest {
 	return ArtifactMirrorRequest{
-		Artifact:              wr.artifact,
-		EventSeq:              wr.acquiredEventSeq,
-		Origin:                wr.origin,
-		CWDProvenance:         wr.cwdProvenance,
-		SourceFingerprint:     wr.sourceFingerprint,
-		CommitCaptureComplete: wr.commitCaptureComplete,
+		Artifact:                 wr.artifact,
+		EventSeq:                 wr.acquiredEventSeq,
+		Origin:                   wr.origin,
+		CWDProvenance:            wr.cwdProvenance,
+		SourceFingerprint:        wr.sourceFingerprint,
+		CommitCaptureComplete:    wr.commitCaptureComplete,
+		SchedulingParentResolved: wr.schedulingResolved,
+		SchedulingParentID:       wr.schedulingParentID,
+		TranscriptKept:           wr.transcriptKept,
+		SavedPairExisted:         wr.savedPairExisted,
 	}
 }
