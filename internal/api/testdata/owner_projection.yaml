@@ -1,0 +1,67 @@
+# Owner and producer projections on the local session reads.
+#
+# Each case seeds one stored session (with its existing adapter stamp), then
+# reads it the ways the local surfaces do: the session summary, the grouped
+# sync row pair, and (where named) the annotation rows and detail read. The
+# owner comes from the stored claim pointer alone; an account switch after
+# the claim changes nothing. The sync pair must mirror owner and adapter
+# version exactly, or the contract validation refuses the row.
+requiredNames:
+  - owner-local-session-shows-local-owner
+  - owner-claimed-session-shows-village-account
+  - owner-producer-from-existing-stamp
+  - owner-three-roles-distinct
+  - owner-survives-account-switch
+cases:
+  - name: owner-local-session-shows-local-owner
+    ensureOwner: true
+    session: {id: "11111111-1111-4111-8111-111111111111", adapterVersion: 3}
+    expect:
+      kind: local
+      localOwnerIdPresent: true
+      adapterVersion: 3
+
+  - name: owner-claimed-session-shows-village-account
+    ensureOwner: true
+    session: {id: "11111111-1111-4111-8111-111111111111", adapterVersion: 2}
+    claim: {user: one, username: alice}
+    expect:
+      kind: village
+      villageUrl: "https://village.example/team"
+      userId: "11111111-1111-4111-8111-111111111111"
+      username: alice
+      claimIdPresent: true
+      adapterVersion: 2
+
+  - name: owner-producer-from-existing-stamp
+    session: {id: "11111111-1111-4111-8111-111111111111", adapterVersion: 7}
+    expect:
+      adapterVersion: 7
+
+  - name: owner-three-roles-distinct
+    ensureOwner: true
+    session: {id: "11111111-1111-4111-8111-111111111111", adapterVersion: 5}
+    claim: {user: one, username: alice}
+    annotate: true
+    expect:
+      kind: village
+      villageUrl: "https://village.example/team"
+      userId: "11111111-1111-4111-8111-111111111111"
+      username: alice
+      claimIdPresent: true
+      adapterVersion: 5
+      annotationOwnerKind: village
+      annotationAuthorKind: local
+
+  - name: owner-survives-account-switch
+    ensureOwner: true
+    session: {id: "11111111-1111-4111-8111-111111111111", adapterVersion: 2}
+    claim: {user: one, username: alice}
+    switchTo: {user: two, username: bob}
+    expect:
+      kind: village
+      villageUrl: "https://village.example/team"
+      userId: "11111111-1111-4111-8111-111111111111"
+      username: alice
+      claimIdPresent: true
+      adapterVersion: 2

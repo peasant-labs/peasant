@@ -84,6 +84,15 @@ func (p *StoreDataProvider) DetailReadPayload(ctx context.Context, id string) (*
 		return nil, fmt.Errorf("store adapter: detail read teammate evidence for session %s: %w", id, err)
 	}
 	read.Teammate = teammateFor(teammates, id)
+	if row != nil {
+		owners, ownerErr := p.store.ArtifactOwners(ctx, map[string]*string{id: row.OwnerClaimID})
+		if ownerErr != nil {
+			return nil, fmt.Errorf("store adapter: detail read owner evidence for session %s: %w", id, ownerErr)
+		}
+		read.Owner = ownerFor(owners, id)
+		read.AdapterVersion = adapterVersionFor(row.AdapterVersion)
+		read.SessionOrigin = schema.SessionOrigin(row.SessionOrigin)
+	}
 	// Attach every stored child (subagent) session reference on the lossless
 	// local read so GET /api/v1/sessions/{id} and Download JSON carry them even
 	// though the opening session_detail WebSocket frame omits childSessions.
@@ -100,6 +109,9 @@ func (p *StoreDataProvider) DetailReadPayload(ctx context.Context, id string) (*
 	// would pay for a check the durable detail already passed.
 	if err := read.Teammate.Validate(); err != nil {
 		return nil, fmt.Errorf("store adapter: local detail read for session %s carries an invalid teammate identity: %w; the read was withheld rather than served with evidence the contract refuses", id, err)
+	}
+	if err := read.Owner.Validate(); err != nil {
+		return nil, fmt.Errorf("store adapter: local detail read for session %s carries an invalid owner identity: %w; the read was withheld rather than served with evidence the contract refuses", id, err)
 	}
 	return read, nil
 }
