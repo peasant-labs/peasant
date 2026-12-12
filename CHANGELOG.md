@@ -6,6 +6,10 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.31.6] - 2026-12-12
+
+- re-pin schema 0.71.2 and fairtrade 0.8.1 for zod 4.6.7 (#1388)
+
 ## [0.31.5] - 2026-12-12
 
 - lift the web's vulnerable transitive packages to their patched releases (#1384)
