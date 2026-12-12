@@ -28,7 +28,7 @@ import { stepWithReason, unreadableNote } from '@/lib/share/publishFailure';
 import { reindexSession, SessionReindexError, unreadableAfterReindex, type UnreadableLine } from '@/lib/api/ingest';
 import { fetchSettings } from '@/lib/api/settings';
 import { AutomaticPublishingError, enableAutomaticPublishing } from './automaticPublishing';
-import { onlineCollectivesHref } from '@/lib/village/links';
+import { onlineCollectivesHref, privacyNoticeHref } from '@/lib/village/links';
 import {
   accessItems,
   accessSummary,
@@ -708,6 +708,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       onPublish={() => { void runPublish(); }}
       onConnect={connect}
       joinHref={onlineCollectivesHref()}
+      noticeHref={privacyNoticeHref()}
       stoppedAt={stopped?.stoppedAt}
       stoppedDetail={stopped?.detail}
       accessFailure={accessFailure}
