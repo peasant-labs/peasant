@@ -81,10 +81,10 @@
     "eslint": "9.39.1",
     "eslint-plugin-unstring": "0.4.0",
     "jsdom": "^26.0.0",
-    "puppeteer-core": "^25.2.1",
+    "puppeteer-core": "^25.19.0",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.7.0",
-    "typescript-eslint": "8.46.4",
+    "typescript-eslint": "8.75.0",
     "vitest": "^4.1.12",
     "yaml": "2.9.0"
   }
