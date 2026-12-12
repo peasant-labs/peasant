@@ -1036,13 +1036,11 @@ textarea::placeholder {
 .local-claim-actions + .local-claim-error { margin-top: var(--sp-2); }
 .local-claim-error { color: var(--danger); }
 /* The decision buttons, and a refused decision's alert line, keep the margin
-   the page under them keeps. Fairtrade's app page pads its content by
-   --asb-page-pad: --sp-6, and --sp-4 below its 768px breakpoint. The notice
-   slot sits beside .asb-page, not inside it, so it cannot read that variable,
-   and the card names the same two tokens at the same breakpoint. */
-.local-claim-actions, .local-claim-error { padding-inline: var(--sp-6); }
+   the page under them keeps: fairtrade's --asb-page-pad, which the layout
+   declares on its main column so the notice slot reads the page's own value
+   at every width. */
+.local-claim-actions, .local-claim-error { padding-inline: var(--asb-page-pad); }
 @media (width < 768px) {
-  .local-claim-actions, .local-claim-error { padding-inline: var(--sp-4); }
   /* The settings local ownership row has three actions. On a phone they take
      a line of their own under the description, as fairtrade's action rows do
      below 768px, instead of squeezing the description into a narrow column
