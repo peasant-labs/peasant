@@ -3,7 +3,8 @@ import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { parse } from 'yaml';
-import { SessionDetailV2 } from './SessionDetailV2';
+import { SessionDetailV2, SessionDetailTestId } from './SessionDetailV2';
+import { formatArtifactIdentity, ArtifactIdentityRole } from '@/lib/identity/artifactIdentity';
 import { parseTranscriptRouteQuery, transcriptHref, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { PublishProvider } from '@/contexts/PublishContext';
 import { artifactIdentityCases } from '@/test/fixtures/localOwner';
@@ -165,14 +166,14 @@ describe('transcript prelude projected identity', () => {
       channelData = detailFor(noLineage, { owner: testCase.identity, adapterVersion: 3 });
       render(<TestDetail />);
 
-      const owner = screen.getByTestId('session-owner');
+      const owner = screen.getByTestId(SessionDetailTestId.Owner.wire);
       expect(owner).toHaveTextContent(testCase.ownerText);
       expect(owner).toHaveAttribute('data-owner', testCase.ownerText);
-      const adapter = screen.getByTestId('session-adapter-version');
+      const adapter = screen.getByTestId(SessionDetailTestId.AdapterVersion.wire);
       expect(adapter).toHaveTextContent('producer adapter v3');
       expect(adapter).toHaveClass('tabular-nums');
       // The read carries no session author, so no author line is invented.
-      expect(screen.queryByText(/^author /)).not.toBeInTheDocument();
+      expect(screen.queryByText(formatArtifactIdentity(ArtifactIdentityRole.Author, testCase.identity)!)).not.toBeInTheDocument();
 
       expect(payloads.length).toBeGreaterThan(0);
       for (const payload of payloads) {
@@ -185,7 +186,7 @@ describe('transcript prelude projected identity', () => {
   it('renders neither line when the read projected neither', () => {
     channelData = detailFor(noLineage);
     render(<TestDetail />);
-    expect(screen.queryByTestId('session-owner')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('session-adapter-version')).not.toBeInTheDocument();
+    expect(screen.queryByTestId(SessionDetailTestId.Owner.wire)).not.toBeInTheDocument();
+    expect(screen.queryByTestId(SessionDetailTestId.AdapterVersion.wire)).not.toBeInTheDocument();
   });
 });

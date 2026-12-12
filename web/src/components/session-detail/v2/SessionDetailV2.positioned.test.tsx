@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { parse } from 'yaml';
 import {
   ActorOrigin,
@@ -29,7 +29,7 @@ import {
 } from '@peasant-labs/fairtrade/ui';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { PublishProvider } from '@/contexts/PublishContext';
-import { SessionDetailV2 } from './SessionDetailV2';
+import { SessionDetailV2, SessionDetailTestId } from './SessionDetailV2';
 import { artifactIdentityCases } from '@/test/fixtures/localOwner';
 
 const PROJECT_HASH = 'c'.repeat(64) as ProjectHash;
@@ -505,10 +505,10 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
 
     const view = mountSession(tc);
     await waitFor(() => {
-      expect(view.container.querySelector('[data-testid="session-owner"]')?.textContent).toBe(village.ownerText);
+      expect(within(view.container).getByTestId(SessionDetailTestId.Owner.wire)).toHaveTextContent(village.ownerText);
     });
-    expect(view.container.querySelector('[data-testid="session-owner"]')).toHaveAttribute('data-owner', village.ownerText);
-    expect(view.container.querySelector('[data-testid="session-adapter-version"]')?.textContent).toBe('producer adapter v3');
+    expect(within(view.container).getByTestId(SessionDetailTestId.Owner.wire)).toHaveAttribute('data-owner', village.ownerText);
+    expect(within(view.container).getByTestId(SessionDetailTestId.AdapterVersion.wire)).toHaveTextContent('producer adapter v3');
   });
 
   it('fast_2b_segment_0_renders_directly_without_skeleton_flash', async () => {

@@ -138,7 +138,7 @@ function decodeSessionAnnotationRow(row: unknown): SessionAnnotationRow {
   const parsed = zLocalAnnotationRow.safeParse(row);
   if (parsed.success) return parsed.data;
   if (!isRecord(row)) {
-    throw new Error('GET /api/v1/annotations returned a row that is not an annotation object; the session labels cannot be read from it. Confirm the Peasant server and @peasant-labs/schema contract versions match, then reload the transcript.');
+    throw new Error('The annotations read returned a row that is not an annotation object; the session labels cannot be read from it. Confirm the Peasant server and @peasant-labs/schema contract versions match, then reload the transcript.');
   }
   const owner = zLocalArtifactIdentity.safeParse(row.owner);
   const author = zLocalArtifactIdentity.safeParse(row.author);
@@ -163,7 +163,7 @@ export async function fetchSessionAnnotations(
   const body: unknown = await resp.json();
   if (body == null) return [];
   if (!Array.isArray(body)) {
-    throw new Error('GET /api/v1/annotations returned a payload that is not a list of annotation rows; the session labels cannot be read from it. Confirm the Peasant server and @peasant-labs/schema contract versions match, then reload the transcript.');
+    throw new Error('The annotations read returned a payload that is not a list of annotation rows; the session labels cannot be read from it. Confirm the Peasant server and @peasant-labs/schema contract versions match, then reload the transcript.');
   }
   return body.map(decodeSessionAnnotationRow);
 }

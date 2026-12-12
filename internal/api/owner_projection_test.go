@@ -42,9 +42,9 @@ type ownerProjectionFixture struct {
 			User     string `yaml:"user"`
 			Username string `yaml:"username"`
 		} `yaml:"switchTo"`
-		Annotate      bool   `yaml:"annotate"`
-		AnnotatorKind string `yaml:"annotatorKind"`
-		DanglingClaim bool   `yaml:"danglingClaim"`
+		Annotate      bool                 `yaml:"annotate"`
+		AnnotatorKind schema.AnnotatorKind `yaml:"annotatorKind"`
+		DanglingClaim bool                 `yaml:"danglingClaim"`
 		Expect        struct {
 			Kind                 string `yaml:"kind"`
 			VillageURL           string `yaml:"villageUrl"`
@@ -160,9 +160,9 @@ func TestOwnerProjectionOnLocalReads(t *testing.T) {
 				}
 				var annotatorID string
 				switch tc.AnnotatorKind {
-				case "human":
+				case schema.AnnotatorHuman:
 					annotatorID, err = db.GetAnnotatorIDByName(ctx, "human-web")
-				case "agent":
+				case schema.AnnotatorAgent:
 					modelID := "fixture-model"
 					providerKey := "fixture-provider"
 					homeExec(t, db, `INSERT OR IGNORE INTO models(model_id, provider_key, display_name, last_synced) VALUES(?, ?, 'Fixture Model', '2026-01-01')`, modelID, providerKey)
@@ -170,7 +170,7 @@ func TestOwnerProjectionOnLocalReads(t *testing.T) {
 						Kind: schema.AnnotatorAgent, Name: "fixture-agent", DisplayName: "Fixture Agent",
 						ModelID: &modelID, ProviderKey: &providerKey,
 					})
-				case "rule":
+				case schema.AnnotatorRule:
 					annotatorID, err = db.GetAnnotatorIDByName(ctx, "outcome-classifier")
 				default:
 					annotatorID, err = db.GetAnnotatorIDByName(ctx, "outcome-classifier")

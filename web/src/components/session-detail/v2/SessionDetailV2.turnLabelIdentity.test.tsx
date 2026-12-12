@@ -13,6 +13,9 @@ import type { SavedTurnLabel } from './canvas/TurnLabelPopover';
 
 const PROJECT_HASH = 'a'.repeat(64) as ProjectHash;
 
+const PACKAGE_SESSION_DETAIL_TESTID = 'package-session-detail';
+const TURN_LABEL_VALUE = 'detected';
+
 const labels = vi.hoisted(() => ({ current: [] as SavedTurnLabel[] }));
 
 vi.mock('@/lib/share/publishing', async (importOriginal) => ({
@@ -50,7 +53,7 @@ vi.mock(import('@peasant-labs/fairtrade/ui'), async (importOriginal) => {
   return {
     ...actual,
     TranscriptViewer: ((props: { renderTurnActions?: (turn: { index: number }) => React.ReactNode }) => (
-      <div data-testid="package-session-detail">
+      <div data-testid={PACKAGE_SESSION_DETAIL_TESTID}>
         {props.renderTurnActions?.({ index: 2 })}
       </div>
     )) as unknown as typeof actual.TranscriptViewer,
@@ -88,7 +91,7 @@ describe('saved turn label chip identity', () => {
       entryIndex: 2,
       typeId: 'quality.frustration_signal',
       typeName: 'Frustration Signal',
-      value: 'detected',
+      value: TURN_LABEL_VALUE,
       id: 'a1',
       owner: village.identity,
       author: unknown.identity,
@@ -109,7 +112,7 @@ describe('saved turn label chip identity', () => {
     };
     render(<TestDetail />);
 
-    const chip = screen.getByText('detected');
+    const chip = screen.getByText(TURN_LABEL_VALUE);
     expect(chip).toHaveClass('chip');
     expect(chip).toHaveAttribute('title', 'Frustration Signal · author withheld · owner @AliceExample');
     expect(chip).toHaveAttribute('data-author', 'author withheld');
@@ -121,7 +124,7 @@ describe('saved turn label chip identity', () => {
       entryIndex: 2,
       typeId: 'quality.frustration_signal',
       typeName: 'Frustration Signal',
-      value: 'detected',
+      value: TURN_LABEL_VALUE,
       id: 'a2',
     }];
     channelData = {
@@ -140,7 +143,7 @@ describe('saved turn label chip identity', () => {
     };
     render(<TestDetail />);
 
-    const chip = screen.getByText('detected');
+    const chip = screen.getByText(TURN_LABEL_VALUE);
     expect(chip).toHaveAttribute('title', 'Frustration Signal');
     expect(chip).not.toHaveAttribute('data-author');
     expect(chip).not.toHaveAttribute('data-owner');

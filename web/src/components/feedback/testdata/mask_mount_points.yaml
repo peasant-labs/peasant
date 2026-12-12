@@ -31,9 +31,11 @@ requiredNames:
   - grouped-sessions-group-header
   - all-sessions-row-title
   - all-sessions-row-project
+  - all-sessions-row-owner
   - home-root-session-title-link
   - home-root-session-title-static
   - home-root-session-teammate
+  - home-root-session-owner
   - home-root-session-project
   - home-root-session-group-header
   - home-search-snippet
@@ -210,6 +212,11 @@ cases:
     file: src/components/sessions/AllSessions.tsx
     category: transcript-content
     expectedText: secret-all-sessions-project
+  - name: all-sessions-row-owner
+    component: AllSessions (owner line)
+    file: src/components/sessions/AllSessions.tsx
+    category: transcript-content
+    expectedText: owner @AliceExample
   - name: home-root-session-title-link
     component: RootSessionList (link title)
     file: src/components/home/RootSessionList.tsx
@@ -225,6 +232,11 @@ cases:
     file: src/components/home/RootSessionList.tsx
     category: transcript-content
     expectedText: teammate alice · core-infra
+  - name: home-root-session-owner
+    component: RootSessionList (owner line)
+    file: src/components/home/RootSessionList.tsx
+    category: transcript-content
+    expectedText: owner @AliceExample
   - name: home-root-session-project
     component: RootSessionList (project cell)
     file: src/components/home/RootSessionList.tsx

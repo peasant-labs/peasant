@@ -41,6 +41,7 @@ import { formatRelative } from '@/app/review/[[...segments]]/format';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { ArtifactIdentityLine } from '@/lib/identity/ArtifactIdentityLine';
+import { ArtifactIdentityRole } from '@/lib/identity/artifactIdentity';
 
 const tokenFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 
@@ -293,7 +294,7 @@ export function RootSessionList({
         // renders nothing: the server did not project one for this row.
         const owner = (
           <ArtifactIdentityLine
-            role="owner"
+            role={ArtifactIdentityRole.Owner}
             identity={row.sync.owner}
             className="home-session-owner"
             maskProps={feedbackMaskProps(MaskCategory.TranscriptContent)}

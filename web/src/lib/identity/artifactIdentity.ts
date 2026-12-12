@@ -1,10 +1,15 @@
+import { closed } from '@peasant-labs/fairtrade/closed-value';
 import {
   LocalArtifactIdentityKind,
   type LocalArtifactIdentity,
 } from '@peasant-labs/schema';
 
 /** The role an artifact identity is named for. */
-export type ArtifactIdentityRole = 'owner' | 'author';
+export const ArtifactIdentityRole = Object.freeze({
+  Owner: closed('owner', 'owner'),
+  Author: closed('author', 'author'),
+} as const);
+export type ArtifactIdentityRole = (typeof ArtifactIdentityRole)[keyof typeof ArtifactIdentityRole];
 
 /** The bare host of a village url, or null when the value names no host. */
 function villageHost(villageUrl: string | undefined): string | null {
@@ -35,15 +40,15 @@ export function formatArtifactIdentity(
   if (identity == null) return null;
   switch (identity.kind) {
     case LocalArtifactIdentityKind.Unknown:
-      return `${role} withheld`;
+      return `${role.wire} withheld`;
     case LocalArtifactIdentityKind.Local:
-      return `${role} this computer`;
+      return `${role.wire} this computer`;
     case LocalArtifactIdentityKind.Village:
     case LocalArtifactIdentityKind.Foreign: {
-      if (identity.username) return `${role} @${identity.username}`;
+      if (identity.username) return `${role.wire} @${identity.username}`;
       const host = villageHost(identity.villageUrl);
-      if (host) return `${role} ${host}`;
-      return `${role} withheld`;
+      if (host) return `${role.wire} ${host}`;
+      return `${role.wire} withheld`;
     }
     default:
       return null;

@@ -18,7 +18,7 @@ import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { ArtifactIdentityLine } from '@/lib/identity/ArtifactIdentityLine';
-import { formatArtifactIdentity } from '@/lib/identity/artifactIdentity';
+import { ArtifactIdentityRole, formatArtifactIdentity } from '@/lib/identity/artifactIdentity';
 import type { SessionSummary } from '@/types/messages';
 
 /**
@@ -92,7 +92,7 @@ function SessionCell({ session }: { session: SessionSummary }) {
   const projectHash = parseProjectHash(session.projectHash);
   const project = session.project ? displayProject(session.project) : '—';
   const primary = rowTitle(session);
-  const ownerText = formatArtifactIdentity('owner', session.owner);
+  const ownerText = formatArtifactIdentity(ArtifactIdentityRole.Owner, session.owner);
   const label = `${primary}, ${session.harness}, ${displayedTurnCount(session)} turns, ${session.totalTokens.toLocaleString()} tokens${session.project ? `, ${project}` : ''}${ownerText ? `, ${ownerText}` : ''}`;
 
   const body = (
@@ -107,7 +107,7 @@ function SessionCell({ session }: { session: SessionSummary }) {
         </span>
         <span className="block text-[11px] text-ink-4 truncate">{sessionDate(session.startTime)}</span>
         <ArtifactIdentityLine
-          role="owner"
+          role={ArtifactIdentityRole.Owner}
           identity={session.owner}
           className="block text-[11px] text-ink-4 truncate"
           maskProps={feedbackMaskProps(MaskCategory.TranscriptContent)}

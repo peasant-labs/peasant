@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalSessionListPayload } from '@/lib/api/grouped';
 import { GroupedSessionsSection } from './GroupedSessionsSection';
+import { ArtifactIdentityTestId } from '@/lib/identity/ArtifactIdentityLine';
+import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { artifactIdentityCases } from '@/test/fixtures/localOwner';
 
 const PROJECT_HASH = 'a'.repeat(64);
@@ -131,15 +133,15 @@ describe('grouped rows through the shared table', () => {
     } as unknown as LocalSessionListPayload;
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input));
-      if (url.pathname === '/api/v1/sessions') return okResponse(payload);
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(payload);
       return okResponse(membersResponse([], 1, 0));
     });
     render(<GroupedSessionsSection variant="sessions" />);
-    expect(await screen.findByText('owner @AliceExample')).toBeInTheDocument();
-    expect(screen.getByText('owner this computer')).toBeInTheDocument();
-    expect(screen.getByText('owner withheld')).toBeInTheDocument();
-    expect(screen.getAllByTestId('session-owner')).toHaveLength(3);
-    expect(screen.getAllByTestId('session-owner')[0]).toHaveAttribute('data-owner', 'owner @AliceExample');
+    expect(await screen.findByText(byName.get('village-with-username')!.ownerText)).toBeInTheDocument();
+    expect(screen.getByText(byName.get('local-without-username')!.ownerText)).toBeInTheDocument();
+    expect(screen.getByText(byName.get('unknown-withheld')!.ownerText)).toBeInTheDocument();
+    expect(screen.getAllByTestId(ArtifactIdentityTestId.Owner.wire)).toHaveLength(3);
+    expect(screen.getAllByTestId(ArtifactIdentityTestId.Owner.wire)[0]).toHaveAttribute('data-owner', byName.get('village-with-username')!.ownerText);
   });
 
   it('renders an owner context container without a fake ordinary title', async () => {

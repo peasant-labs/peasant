@@ -13,6 +13,8 @@ import { formatMinutes } from '@/lib/home/rootStats';
 import { formatRelative } from '@/app/review/[[...segments]]/format';
 import { choiceRows } from '@/test/homeMenus';
 import { artifactIdentityCases } from '@/test/fixtures/localOwner';
+import { ArtifactIdentityTestId } from '@/lib/identity/ArtifactIdentityLine';
+import { BrowseView } from '@/lib/home/viewState';
 import type { LocalArtifactIdentity } from '@peasant-labs/schema';
 import {
   parseStrictYAML,
@@ -601,8 +603,8 @@ describe('root page list reads', () => {
     it(`renders the projected owner: ${testCase.name}`, async () => {
       serve([{ id: 's-owned', project: 'alpha', syncStatus: 'new', state: 'unpublished', owner: testCase.identity }]);
       render(<HomePage />);
-      const list = await screen.findByRole('region', { name: 'sessions' });
-      const line = await within(list).findByTestId('session-owner');
+      const list = await screen.findByRole('region', { name: BrowseView.Sessions.label });
+      const line = await within(list).findByTestId(ArtifactIdentityTestId.Owner.wire);
       expect(line).toHaveTextContent(testCase.ownerText);
       expect(line).toHaveAttribute('data-owner', testCase.ownerText);
     });
@@ -611,9 +613,9 @@ describe('root page list reads', () => {
   it('renders no owner line when the server projected none', async () => {
     serve(SPECS);
     render(<HomePage />);
-    const list = await screen.findByRole('region', { name: 'sessions' });
-    await screen.findByRole('link', { name: 's-new' });
-    expect(list.querySelector('[data-testid="session-owner"]')).toBeNull();
+    const list = await screen.findByRole('region', { name: BrowseView.Sessions.label });
+    await screen.findByRole('link', { name: SPECS[0].id });
+    expect(within(list).queryByTestId(ArtifactIdentityTestId.Owner.wire)).toBeNull();
   });
 
   it('renders the stored sync row title instead of the session id', async () => {

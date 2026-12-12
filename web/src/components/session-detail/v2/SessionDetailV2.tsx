@@ -71,7 +71,8 @@ import { useTranscriptPublish } from './publish/useTranscriptPublish';
 import { SessionNotIndexed } from './SessionNotIndexed';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
-import { formatAdapterVersion, formatArtifactIdentity } from '@/lib/identity/artifactIdentity';
+import { closed } from '@peasant-labs/fairtrade/closed-value';
+import { ArtifactIdentityRole, formatAdapterVersion, formatArtifactIdentity } from '@/lib/identity/artifactIdentity';
 
 /**
  * The heading shown for a session that has no generated title yet. The hero
@@ -79,6 +80,12 @@ import { formatAdapterVersion, formatArtifactIdentity } from '@/lib/identity/art
  * one from the first prompt — puts recorded harness markup in the heading.
  */
 export const UNTITLED_SESSION_TITLE = 'Untitled session';
+
+/** The test ids the transcript prelude identity lines render. */
+export const SessionDetailTestId = Object.freeze({
+  Owner: closed('session-owner', 'session-owner'),
+  AdapterVersion: closed('session-adapter-version', 'session-adapter-version'),
+} as const);
 
 /** Shared button/menu labels for progressive subagent paging and JSON download. */
 export const SESSION_DETAIL_ACTIONS = Object.freeze({
@@ -410,18 +417,18 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery,
  * the harness nor the session origin names one.
  */
 function SessionIdentityLines({ detail }: { detail: SessionDetailWire | null | undefined }) {
-  const ownerText = formatArtifactIdentity('owner', detail?.owner);
+  const ownerText = formatArtifactIdentity(ArtifactIdentityRole.Owner, detail?.owner);
   const adapterText = formatAdapterVersion(detail?.adapterVersion);
   if (ownerText === null && adapterText === null) return null;
   return (
     <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[14px] text-ink-2">
       {ownerText && (
-        <span data-testid="session-owner" data-owner={ownerText}>
+        <span data-testid={SessionDetailTestId.Owner.wire} data-owner={ownerText}>
           {ownerText}
         </span>
       )}
       {adapterText && (
-        <span data-testid="session-adapter-version" className="tabular-nums">
+        <span data-testid={SessionDetailTestId.AdapterVersion.wire} className="tabular-nums">
           {adapterText}
         </span>
       )}
@@ -1292,8 +1299,8 @@ function SessionDetailViewerBody({
             renderTurnActions={(turn) => (
               <span className="inline-flex items-center gap-1.5">
                 {(labelsByEntry.get(turn.index) ?? []).map((label) => {
-                  const authorText = formatArtifactIdentity('author', label.author);
-                  const ownerText = formatArtifactIdentity('owner', label.owner);
+                  const authorText = formatArtifactIdentity(ArtifactIdentityRole.Author, label.author);
+                  const ownerText = formatArtifactIdentity(ArtifactIdentityRole.Owner, label.owner);
                   return (
                     <span
                       key={label.id || `${label.typeId}:${label.value}`}

@@ -1,13 +1,13 @@
 import { LocalArtifactIdentityKind } from '@peasant-labs/schema';
 import { describe, expect, it } from 'vitest';
 import { artifactIdentityCases } from '@/test/fixtures/localOwner';
-import { formatAdapterVersion, formatArtifactIdentity } from './artifactIdentity';
+import { ArtifactIdentityRole, formatAdapterVersion, formatArtifactIdentity } from './artifactIdentity';
 
 describe('formatArtifactIdentity', () => {
   for (const testCase of artifactIdentityCases) {
     it(testCase.name, () => {
-      expect(formatArtifactIdentity('owner', testCase.identity)).toBe(testCase.ownerText);
-      expect(formatArtifactIdentity('author', testCase.identity)).toBe(
+      expect(formatArtifactIdentity(ArtifactIdentityRole.Owner, testCase.identity)).toBe(testCase.ownerText);
+      expect(formatArtifactIdentity(ArtifactIdentityRole.Author, testCase.identity)).toBe(
         testCase.ownerText.replace(/^owner/, 'author'),
       );
     });
@@ -19,9 +19,9 @@ describe('formatArtifactIdentity', () => {
   });
 
   it('renders nothing when the server did not project an identity', () => {
-    expect(formatArtifactIdentity('owner', undefined)).toBeNull();
-    expect(formatArtifactIdentity('owner', null)).toBeNull();
-    expect(formatArtifactIdentity('author', undefined)).toBeNull();
+    expect(formatArtifactIdentity(ArtifactIdentityRole.Owner, undefined)).toBeNull();
+    expect(formatArtifactIdentity(ArtifactIdentityRole.Owner, null)).toBeNull();
+    expect(formatArtifactIdentity(ArtifactIdentityRole.Author, undefined)).toBeNull();
   });
 });
 

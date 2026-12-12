@@ -26,6 +26,7 @@ import {
 } from '@/lib/sessions/helperGroups';
 import { helperGroupStateKey, type ListGeneration } from '@/lib/sessions/listGeneration';
 import { ArtifactIdentityLine } from '@/lib/identity/ArtifactIdentityLine';
+import { ArtifactIdentityRole } from '@/lib/identity/artifactIdentity';
 
 /**
  * Explicit, host-owned per-member selection.
@@ -123,7 +124,7 @@ function SessionRow({
         onSelect={selection ? (id, next) => selection.onSelect(id, next) : undefined}
       >
         <ArtifactIdentityLine
-          role="owner"
+          role={ArtifactIdentityRole.Owner}
           identity={row.session.owner}
           className="block font-mono text-xs text-ink-3"
         />
