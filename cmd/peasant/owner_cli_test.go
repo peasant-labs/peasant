@@ -231,8 +231,12 @@ func runCollectiveViewWhom(t *testing.T, tc ownerCLICase) {
 	if found == nil || found.Owner == nil {
 		t.Fatalf("sessions list carries no owner for %q: %+v", sessionID, entries)
 	}
-	if string(found.Owner.Kind) != tc.Expect.Kind || found.Owner.UserID == nil || found.Owner.UserID.String() != tc.Expect.UserID || found.Owner.Username == nil || *found.Owner.Username != tc.Expect.Username {
-		t.Fatalf("sessions list owner = %+v, want kind %q userId %q username %q", found.Owner, tc.Expect.Kind, tc.Expect.UserID, tc.Expect.Username)
+	owner := found.Owner
+	kindMatches := string(owner.Kind) == tc.Expect.Kind
+	userMatches := owner.UserID != nil && owner.UserID.String() == tc.Expect.UserID
+	nameMatches := owner.Username != nil && *owner.Username == tc.Expect.Username
+	if !kindMatches || !userMatches || !nameMatches {
+		t.Fatalf("sessions list owner = %+v, want kind %q userId %q username %q", owner, tc.Expect.Kind, tc.Expect.UserID, tc.Expect.Username)
 	}
 
 	localOut, err := runVillage(t, dir, "transcripts", "list", "--local", "--json")
