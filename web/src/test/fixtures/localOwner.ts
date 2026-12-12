@@ -1,6 +1,8 @@
 import {
+  LocalArtifactIdentityKind,
   LocalClaimSource,
   LocalOwnerPromptState,
+  type LocalArtifactIdentity,
   type LocalOwnerClaimResult,
   type LocalOwnerStatus,
 } from '@peasant-labs/schema';
@@ -83,6 +85,82 @@ export function settledLocalOwnerStatus(
     },
   };
 }
+
+/** One projected artifact identity case: the wire value and the owner line it renders. */
+export interface ArtifactIdentityCase {
+  name: string;
+  identity: LocalArtifactIdentity;
+  ownerText: string;
+}
+
+/**
+ * Every artifact identity kind, with and without a username to name: the
+ * local holder, a village account, a foreign account, and a projected but
+ * withheld identity. Usernames keep their case.
+ */
+export const artifactIdentityCases: readonly ArtifactIdentityCase[] = [
+  {
+    name: 'local-without-username',
+    identity: { kind: LocalArtifactIdentityKind.Local, localOwnerId: 'lo_fixture' },
+    ownerText: 'owner this computer',
+  },
+  {
+    name: 'local-with-username',
+    identity: { kind: LocalArtifactIdentityKind.Local, localOwnerId: 'lo_fixture', username: 'AliceExample' },
+    ownerText: 'owner this computer',
+  },
+  {
+    name: 'village-with-username',
+    identity: {
+      kind: LocalArtifactIdentityKind.Village,
+      villageUrl: localOwnerFixtureAccount.villageUrl,
+      userId: localOwnerFixtureAccount.userId,
+      username: 'AliceExample',
+    },
+    ownerText: 'owner @AliceExample',
+  },
+  {
+    name: 'village-without-username',
+    identity: {
+      kind: LocalArtifactIdentityKind.Village,
+      villageUrl: localOwnerFixtureAccount.villageUrl,
+      userId: localOwnerFixtureAccount.userId,
+    },
+    ownerText: 'owner village.example',
+  },
+  {
+    name: 'village-without-username-or-host',
+    identity: {
+      kind: LocalArtifactIdentityKind.Village,
+      userId: localOwnerFixtureAccount.userId,
+    },
+    ownerText: 'owner 11111111',
+  },
+  {
+    name: 'foreign-with-username',
+    identity: {
+      kind: LocalArtifactIdentityKind.Foreign,
+      villageUrl: 'https://foreign.example/team',
+      userId: '22222222-2222-4222-8222-222222222222',
+      username: 'BobExample',
+    },
+    ownerText: 'owner @BobExample',
+  },
+  {
+    name: 'foreign-without-username',
+    identity: {
+      kind: LocalArtifactIdentityKind.Foreign,
+      villageUrl: 'https://foreign.example/team',
+      userId: '22222222-2222-4222-8222-222222222222',
+    },
+    ownerText: 'owner foreign.example',
+  },
+  {
+    name: 'unknown-withheld',
+    identity: { kind: LocalArtifactIdentityKind.Unknown },
+    ownerText: 'owner withheld',
+  },
+];
 
 /** The claim answer an explicit claim returns over the settled status. */
 export function claimResultFor(status: LocalOwnerStatus, claimed = 3): LocalOwnerClaimResult {
