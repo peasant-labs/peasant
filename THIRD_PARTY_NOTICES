@@ -7348,7 +7348,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Package: baseline-browser-mapping@2.10.37
+Package: baseline-browser-mapping@2.11.43
 File:    LICENSE.txt
 ================================================================================
                                  Apache License
@@ -7554,7 +7554,7 @@ File:    LICENSE.txt
    limitations under the License.
 
 ================================================================================
-Package: browserslist@4.28.2
+Package: browserslist@4.29.6
 File:    LICENSE
 ================================================================================
 The MIT License (MIT)
@@ -7579,7 +7579,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Package: caniuse-lite@1.0.30001799
+Package: caniuse-lite@1.0.30001799,1.0.30001832
 File:    LICENSE
 ================================================================================
 Attribution 4.0 International
@@ -10328,7 +10328,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 
 ================================================================================
-Package: electron-to-chromium@1.5.372
+Package: electron-to-chromium@1.5.503
 File:    LICENSE
 ================================================================================
 Copyright 2018 Kilian Valkhof
@@ -12927,7 +12927,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-Package: node-releases@2.0.47
+Package: node-releases@2.0.67
 File:    LICENSE
 ================================================================================
 The MIT License
@@ -13590,12 +13590,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-Package: postcss@8.4.31
+Package: postcss@8.5.34
 File:    LICENSE
 ================================================================================
 The MIT License (MIT)
 
-Copyright 2013 Andrey Sitnik <andrey@sitnik.ru>
+Copyright 2013 Andrey Sitnik <andrey@sitnik.es>
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
 this software and associated documentation files (the "Software"), to deal in
@@ -14840,12 +14840,12 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Package: update-browserslist-db@1.2.3
+Package: update-browserslist-db@1.4.0
 File:    LICENSE
 ================================================================================
 The MIT License (MIT)
 
-Copyright 2022 Andrey Sitnik <andrey@sitnik.ru> and other contributors
+Copyright 2022 Andrey Sitnik <andrey@sitnik.es> and other contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
 this software and associated documentation files (the "Software"), to deal in
@@ -15156,7 +15156,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
 ================================================================================
-Package: zod@4.4.3
+Package: zod@4.6.7
 File:    LICENSE
 ================================================================================
 MIT License
