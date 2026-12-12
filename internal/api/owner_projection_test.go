@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -169,6 +170,8 @@ func TestOwnerProjectionOnLocalReads(t *testing.T) {
 						Kind: schema.AnnotatorAgent, Name: "fixture-agent", DisplayName: "Fixture Agent",
 						ModelID: &modelID, ProviderKey: &providerKey,
 					})
+				case "rule":
+					annotatorID, err = db.GetAnnotatorIDByName(ctx, "outcome-classifier")
 				default:
 					annotatorID, err = db.GetAnnotatorIDByName(ctx, "outcome-classifier")
 				}
@@ -445,4 +448,58 @@ func TestOwnerGroupedSyncProductionPath(t *testing.T) {
 	if err := (schema.LocalSessionRow{Session: found.Summary, Sync: found.Sync}).Validate(); err != nil {
 		t.Fatalf("grouped sync mirror does not validate: %v", err)
 	}
+}
+
+// TestOwnerHomeHydrateProjection drives a claimed session through the actual
+// Home sync-page production path (the mounted sync-sessions route into the
+// home reader's hydrate step), asserting the claim-resolved owner and the
+// stored producer stamp on the sync rows it returns.
+func TestOwnerHomeHydrateProjection(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := storetest.Open(t)
+	home := t.TempDir()
+	sessionID := "33333333-3333-4333-8333-333333333333"
+	adapterVersion := 5
+	if _, err := db.EnsureLocalOwner(ctx, 1000); err != nil {
+		t.Fatalf("ensure local owner: %v", err)
+	}
+	ingested := int64(3)
+	entry := ingest.StoreEntry{Metadata: &schema.UnifiedMetadata{
+		SchemaVersion:  schema.MetadataSchemaVersion,
+		SessionID:      schema.SessionID(sessionID),
+		ModelHarness:   schema.HarnessClaudeCode,
+		Model:          "claude-opus-4-6",
+		AdapterVersion: &adapterVersion,
+		HostSlug:       "testslug",
+		Project: schema.ProjectContext{
+			Hash:     schema.ProjectHash(strings.Repeat("a", 64)),
+			Name:     "testproj",
+			FilePath: "/testproj",
+		},
+		Timestamp: schema.TimestampInfo{Start: 1, End: 2, Ingested: &ingested},
+		Source:    schema.SourceInfo{FilePath: "/f", Format: schema.SourceFormatJSONL},
+		Stats:     schema.SessionStats{TurnCount: 1},
+	}}
+	if err := db.InsertSessions(ctx, []ingest.StoreEntry{entry}); err != nil {
+		t.Fatalf("insert session: %v", err)
+	}
+	snapshot := ownerProjectionSnapshot(t, home, ownerProjectionUserOne, "alice")
+	if _, err := db.ClaimSessionIDs(ctx, snapshot, []string{sessionID}, store.ClaimSourceAutomatic, 2000); err != nil {
+		t.Fatalf("claim session: %v", err)
+	}
+
+	handler := homeTestHandler(t, db, db, config.BaseConfig())
+	page := syncPageRequest(t, handler, "view=home", http.StatusOK)
+	var found *schema.LocalSyncSessionRow
+	for i := range page.Items {
+		if page.Items[i].Sync.ID == sessionID {
+			found = &page.Items[i]
+		}
+	}
+	if found == nil {
+		t.Fatalf("home page omitted the claimed session %q: %+v", sessionID, page.Items)
+	}
+	assertOwnerIdentity(t, "home-hydrate", found.Sync.Owner, "village", ownerProjectionURL, ownerProjectionUserOne, "alice", true, false)
+	assertAdapterVersion(t, found.Sync.AdapterVersion, &adapterVersion)
 }
