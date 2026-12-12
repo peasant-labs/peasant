@@ -47,6 +47,8 @@ import (
 //	22: project_path   (session worktree, falling back to project canonical cwd)
 //	23: session_origin (NOT NULL over the three-value menu; V46)
 //	24: conversation_turn_count
+//	25: owner_claim_id  (nullable claim pointer)
+//	26: adapter_version (nullable producer stamp)
 //
 // Uses JOIN session_metrics (not LEFT JOIN) — sessions without metrics are
 // excluded. This is intentional: sessions held back from push until
@@ -68,7 +70,8 @@ const sqlPushSessionsBase = `SELECT
     COALESCE(s.parent_id, ''),
     ` + sqlRecordedDirectory + `,
     s.session_origin,
-    ` + sqlSessionConversationTurnCount + `
+    ` + sqlSessionConversationTurnCount + `,
+    s.owner_claim_id, s.adapter_version
 FROM sessions s
 JOIN session_metrics m ON s.session_id = m.session_id
 LEFT JOIN session_captured_stats c ON c.session_id = s.session_id
@@ -322,6 +325,17 @@ func scanPushSessionRow(stmt *sqlite.Stmt) ingest.PushSessionRow {
 		// col 23: session_origin — NOT NULL with a CHECK over the menu tokens
 		SessionOrigin:         stmt.ColumnText(23),
 		ConversationTurnCount: stmt.ColumnInt(24),
+	}
+	// Nullable: owner_claim_id (col 25), adapter_version (col 26). Guarded by
+	// column count so a caller that appended its own trailing column (the
+	// home page title) still scans the push columns at their positions.
+	if stmt.ColumnCount() > 25 && stmt.ColumnType(25) != sqlite.TypeNull {
+		v := stmt.ColumnText(25)
+		row.OwnerClaimID = &v
+	}
+	if stmt.ColumnCount() > 26 && stmt.ColumnType(26) != sqlite.TypeNull {
+		v := stmt.ColumnInt(26)
+		row.AdapterVersion = &v
 	}
 
 	// Nullable: pushed_at (col 9)

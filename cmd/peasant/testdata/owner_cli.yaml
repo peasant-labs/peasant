@@ -1,0 +1,65 @@
+# Owner objects on the CLI list surfaces.
+#
+# The sessions list carries the projected identity object on every JSON row
+# and a short owner label in its text table. The pulled-transcripts local
+# listing carries a structured manifest-owner object: foreign only when the
+# stored identity is complete (user id and username), unknown otherwise, and
+# never the local holder's identity. The village host stays a per-row field
+# outside the owner object.
+requiredNames:
+  - owner-local-session-shows-local-owner
+  - owner-claimed-session-shows-village-account
+  - owner-pulled-shows-manifest-owner
+  - owner-pulled-never-shows-local-holder
+  - owner-pulled-anonymous-unknown
+cases:
+  - name: owner-local-session-shows-local-owner
+    surface: sessions-label
+    owner: {kind: local, localOwnerId: "lo_fixture-owner"}
+    expect:
+      label: local
+      kind: local
+
+  - name: owner-claimed-session-shows-village-account
+    surface: sessions-label
+    owner:
+      kind: village
+      villageUrl: "https://village.example/team"
+      userId: "11111111-1111-4111-8111-111111111111"
+      username: alice
+      claimId: "oc_fixture-claim"
+    expect:
+      label: "@alice"
+      kind: village
+
+  - name: owner-pulled-shows-manifest-owner
+    surface: village-local-json
+    pulled:
+      villageHost: "village.example/team"
+      transcriptId: "aaaaaaaa-bbbb-cccc-dddd-000000000001"
+      ownerUserId: "0a000000-0000-4000-8000-000000000001"
+      ownerUsername: alice
+    expect:
+      kind: foreign
+      villageUserId: "0a000000-0000-4000-8000-000000000001"
+      username: alice
+
+  - name: owner-pulled-never-shows-local-holder
+    surface: village-local-json
+    pulled:
+      villageHost: "village.example/team"
+      transcriptId: "aaaaaaaa-bbbb-cccc-dddd-000000000002"
+      ownerUserId: ""
+      ownerUsername: ""
+    expect:
+      kind: unknown
+
+  - name: owner-pulled-anonymous-unknown
+    surface: village-local-json
+    pulled:
+      villageHost: "village.example/team"
+      transcriptId: "aaaaaaaa-bbbb-cccc-dddd-000000000003"
+      ownerUserId: "0a000000-0000-4000-8000-000000000001"
+      ownerUsername: ""
+    expect:
+      kind: unknown

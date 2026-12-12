@@ -1301,6 +1301,13 @@ type PushSessionRow struct {
 	// document, so a Village consumer reads the producer's decision instead of
 	// re-deriving one from turn shapes.
 	SessionOrigin string
+	// OwnerClaimID is the sessions.owner_claim_id claim pointer, or nil when
+	// unclaimed. Together with the local owner and the named claim entry it
+	// decides the projected artifact identity on local read surfaces.
+	OwnerClaimID *string
+	// AdapterVersion is the sessions.adapter_version producer stamp, or nil
+	// when unknown.
+	AdapterVersion *int
 }
 
 // IsSelectedByBranch reports the branch-aware selection result for this row

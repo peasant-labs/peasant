@@ -28,6 +28,7 @@ type homeReader interface {
 	FirstUserMessageBulk(context.Context, []string) (map[string]string, error)
 	GroupingEvidenceForSessions(context.Context, []string) (map[string]store.GroupingEvidenceRow, error)
 	ClaudeTeammates(context.Context, []string) (map[string]schema.SessionTeammate, error)
+	ArtifactOwners(context.Context, map[string]*string) (map[string]*schema.LocalArtifactIdentity, error)
 	RootPageWindow(context.Context, int, int, store.SyncWindowFilter) (store.OffsetPageRead, error)
 	ChildPageWindow(context.Context, string, int, int) (store.OffsetPageRead, error)
 	RootSessionIDs(context.Context, store.SyncWindowFilter) ([]string, error)
@@ -386,6 +387,14 @@ func (r *syncHomePageReader) hydrate(ctx context.Context, ids []string) ([]schem
 	if err != nil {
 		return nil, err
 	}
+	claimBySession := make(map[string]*string, len(hydrated))
+	for _, row := range hydrated {
+		claimBySession[row.SessionID] = row.OwnerClaimID
+	}
+	owners, err := r.db.ArtifactOwners(ctx, claimBySession)
+	if err != nil {
+		return nil, err
+	}
 	scope := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		inSelection, known := membership[id]
@@ -411,7 +420,7 @@ func (r *syncHomePageReader) hydrate(ctx context.Context, ids []string) ([]schem
 			return nil, fmt.Errorf("api.syncHomePageReader: session %q changed during hydration; no page returned; restart traversal", id)
 		}
 		status, hold := computeSyncStatus(row.Sync, false, push.PublicationMetadataReady(metadata[id]))
-		_, summary, err := buildSyncGroupedRow(syncSessionEntry{row: row.Sync, status: status, hold: hold, identity: parentByID[id]}, evidence[id], previews[id], teammateFor(teammates, id))
+		_, summary, err := buildSyncGroupedRow(syncSessionEntry{row: row.Sync, status: status, hold: hold, identity: parentByID[id]}, evidence[id], previews[id], teammateFor(teammates, id), ownerFor(owners, id))
 		if err != nil {
 			return nil, err
 		}
