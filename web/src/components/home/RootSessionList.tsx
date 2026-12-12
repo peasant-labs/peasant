@@ -40,7 +40,7 @@ import { groupLabelOf, isGroupIn, qualifiedGroupId } from '@/lib/table/groupIds'
 import { formatRelative } from '@/app/review/[[...segments]]/format';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
-import { formatArtifactIdentity } from '@/lib/identity/artifactIdentity';
+import { ArtifactIdentityLine } from '@/lib/identity/ArtifactIdentityLine';
 
 const tokenFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 
@@ -291,12 +291,14 @@ export function RootSessionList({
         ) : null;
         // The projected owner rides beside the teammate line. Absent owner
         // renders nothing: the server did not project one for this row.
-        const ownerText = formatArtifactIdentity('owner', row.sync.owner);
-        const owner = ownerText ? (
-          <span className="home-session-owner" data-testid="session-owner" data-owner={ownerText} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
-            {ownerText}
-          </span>
-        ) : null;
+        const owner = (
+          <ArtifactIdentityLine
+            role="owner"
+            identity={row.sync.owner}
+            className="home-session-owner"
+            maskProps={feedbackMaskProps(MaskCategory.TranscriptContent)}
+          />
+        );
         if (row.kind === 'child') {
           return (
             <div className="home-session-cell" style={{ paddingLeft: `calc(${row.depth} * (var(--sp-5) + var(--sp-4)))` }}>

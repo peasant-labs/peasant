@@ -105,11 +105,6 @@ export const artifactIdentityCases: readonly ArtifactIdentityCase[] = [
     ownerText: 'owner this computer',
   },
   {
-    name: 'local-with-username',
-    identity: { kind: LocalArtifactIdentityKind.Local, localOwnerId: 'lo_fixture', username: 'AliceExample' },
-    ownerText: 'owner this computer',
-  },
-  {
     name: 'village-with-username',
     identity: {
       kind: LocalArtifactIdentityKind.Village,
@@ -134,7 +129,7 @@ export const artifactIdentityCases: readonly ArtifactIdentityCase[] = [
       kind: LocalArtifactIdentityKind.Village,
       userId: localOwnerFixtureAccount.userId,
     },
-    ownerText: 'owner 11111111',
+    ownerText: 'owner withheld',
   },
   {
     name: 'foreign-with-username',

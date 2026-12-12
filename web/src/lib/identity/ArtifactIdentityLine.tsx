@@ -1,6 +1,7 @@
 'use client';
 
 import type { LocalArtifactIdentity } from '@peasant-labs/schema';
+import type { FeedbackMaskProps } from '@/lib/feedback/masking';
 import {
   formatArtifactIdentity,
   type ArtifactIdentityRole,
@@ -14,10 +15,12 @@ export function ArtifactIdentityLine({
   role,
   identity,
   className,
+  maskProps,
 }: {
   role: ArtifactIdentityRole;
   identity: LocalArtifactIdentity | undefined | null;
   className?: string;
+  maskProps?: FeedbackMaskProps;
 }) {
   const text = formatArtifactIdentity(role, identity);
   if (text === null) return null;
@@ -27,6 +30,7 @@ export function ArtifactIdentityLine({
       data-owner={role === 'owner' ? text : undefined}
       data-author={role === 'author' ? text : undefined}
       className={className}
+      {...maskProps}
     >
       {text}
     </span>

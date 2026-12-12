@@ -17,6 +17,7 @@ import { displayProject } from '@/lib/quality/utils';
 import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
+import { ArtifactIdentityLine } from '@/lib/identity/ArtifactIdentityLine';
 import { formatArtifactIdentity } from '@/lib/identity/artifactIdentity';
 import type { SessionSummary } from '@/types/messages';
 
@@ -105,16 +106,12 @@ function SessionCell({ session }: { session: SessionSummary }) {
           {primary}
         </span>
         <span className="block text-[11px] text-ink-4 truncate">{sessionDate(session.startTime)}</span>
-        {ownerText && (
-          <span
-            className="block text-[11px] text-ink-4 truncate"
-            data-testid="session-owner"
-            data-owner={ownerText}
-            {...feedbackMaskProps(MaskCategory.TranscriptContent)}
-          >
-            {ownerText}
-          </span>
-        )}
+        <ArtifactIdentityLine
+          role="owner"
+          identity={session.owner}
+          className="block text-[11px] text-ink-4 truncate"
+          maskProps={feedbackMaskProps(MaskCategory.TranscriptContent)}
+        />
       </span>
     </>
   );

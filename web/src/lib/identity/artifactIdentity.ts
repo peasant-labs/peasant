@@ -25,7 +25,8 @@ function villageHost(villageUrl: string | undefined): string | null {
  * holder. A projected-but-withheld identity says so plainly. A local
  * identity names this computer and never exposes its raw local id. Village
  * and foreign identities name their username when projected (user content,
- * so its case is kept), else the village host, else a short user id.
+ * so its case is kept), else the village host, else withheld: a truncated
+ * user id is never presented as a person label.
  */
 export function formatArtifactIdentity(
   role: ArtifactIdentityRole,
@@ -42,7 +43,6 @@ export function formatArtifactIdentity(
       if (identity.username) return `${role} @${identity.username}`;
       const host = villageHost(identity.villageUrl);
       if (host) return `${role} ${host}`;
-      if (identity.userId) return `${role} ${identity.userId.slice(0, 8)}`;
       return `${role} withheld`;
     }
     default:

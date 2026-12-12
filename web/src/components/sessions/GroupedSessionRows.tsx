@@ -115,7 +115,7 @@ function SessionRow({
 }) {
   const presentation = rowPresentation(row);
   const selected = selection?.selectedIds.has(row.session.id) ?? false;
-  const ownerRow = (
+  const rowElement = (
     <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
       <HelperThreadRow
         {...presentation}
@@ -131,9 +131,9 @@ function SessionRow({
       </HelperThreadRow>
     </div>
   );
-  if (groups.length === 0) return ownerRow;
+  if (groups.length === 0) return rowElement;
   return (
-    <HelperGroupListItem owner={ownerRow}>
+    <HelperGroupListItem owner={rowElement}>
       {groups.map((group) => (
         <MountedHelperGroup
           key={helperGroupStateKey(listGeneration, group.groupId)}
