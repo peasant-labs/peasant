@@ -233,13 +233,32 @@ func listPullableTranscripts(ctx context.Context, client *village.VillageClient,
 	return merged, nil
 }
 
+// jsonLocalOwner is the structured owner object on the local inventory JSON
+// rows. It is a CLI-local shape: a pulled row's owner is foreign, named only
+// when the stored manifest identity is complete (both user id and username).
+type jsonLocalOwner struct {
+	Kind          string `json:"kind"`
+	VillageUserID string `json:"villageUserId,omitempty"`
+	Username      string `json:"username,omitempty"`
+}
+
+// localListOwner builds the owner object from the stored pulled row alone.
+// It never consults the local owner, claim entries, or credentials, and it
+// never fabricates a Village URL: villageHost stays its own per-row field.
+func localListOwner(r *store.PulledTranscriptRow) jsonLocalOwner {
+	if r.OwnerUserID != "" && r.OwnerUsername != "" {
+		return jsonLocalOwner{Kind: "foreign", VillageUserID: r.OwnerUserID, Username: r.OwnerUsername}
+	}
+	return jsonLocalOwner{Kind: "unknown"}
+}
+
 // jsonLocalListRow is the JSON-safe local inventory row.
 type jsonLocalListRow struct {
 	TranscriptID string `json:"transcriptId"`
 	VillageHost  string `json:"villageHost"`
-	// Owner is the stored owner username, or null when the owner was
-	// anonymous to this viewer.
-	Owner                 *string                         `json:"owner"`
+	// Owner is the structured manifest-owner object: kind foreign with the
+	// stored user id and username, or kind unknown on a partial identity.
+	Owner                 jsonLocalOwner                  `json:"owner"`
 	Title                 string                          `json:"title,omitempty"`
 	Harness               string                          `json:"harness,omitempty"`
 	LocalSessionID        string                          `json:"localSessionId,omitempty"`
@@ -265,7 +284,7 @@ func printLocalListJSON(cmd *cobra.Command, rows []store.PulledTranscriptRow, ob
 		out = append(out, jsonLocalListRow{
 			TranscriptID:          r.TranscriptID.String(),
 			VillageHost:           r.VillageHost,
-			Owner:                 storedOwnerJSON(r.OwnerUsername),
+			Owner:                 localListOwner(r),
 			Title:                 r.Title,
 			Harness:               r.Harness.String(),
 			LocalSessionID:        r.LocalSessionID,

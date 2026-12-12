@@ -165,17 +165,18 @@ func TestVillageUserFilterFixtures(t *testing.T) {
 						t.Fatal(err)
 					}
 					got = append(got, id)
-					// The JSON owner is the username, or null for an anonymous
-					// owner, never an empty string.
+					// The JSON owner is the structured manifest identity: kind
+					// foreign with the username for a profile owner, or kind
+					// unknown for an anonymous owner.
 					for _, world := range fixture.World.Transcripts {
 						if world.ID != id {
 							continue
 						}
-						if world.Anonymous && row.Owner != nil {
-							t.Errorf("offline JSON owner of anonymous %s = %q, want null", id, *row.Owner)
+						if world.Anonymous && (row.Owner.Kind != "unknown" || row.Owner.VillageUserID != "" || row.Owner.Username != "") {
+							t.Errorf("offline JSON owner of anonymous %s = %+v, want kind unknown with no identity", id, row.Owner)
 						}
-						if !world.Anonymous && (row.Owner == nil || *row.Owner != world.Owner) {
-							t.Errorf("offline JSON owner of %s = %v, want %q", id, row.Owner, world.Owner)
+						if !world.Anonymous && (row.Owner.Kind != "foreign" || row.Owner.Username != world.Owner || row.Owner.VillageUserID == "") {
+							t.Errorf("offline JSON owner of %s = %+v, want kind foreign for %q", id, row.Owner, world.Owner)
 						}
 					}
 				}
@@ -220,7 +221,7 @@ func TestVillageUserFilterFixtures(t *testing.T) {
 }
 
 // assertTableOwnerLabel checks the OWNER cell of a transcript's table line:
-// "@name" for a profile, "anon" for an anonymous owner, and never "@" with an
+// "@name" for a profile, "unknown" for an anonymous owner, and never "@" with an
 // empty name.
 func assertTableOwnerLabel(t *testing.T, out string, id schema.TranscriptID, owner string, anonymous bool) {
 	t.Helper()
@@ -234,7 +235,7 @@ func assertTableOwnerLabel(t *testing.T, out string, id schema.TranscriptID, own
 		}
 		want := "@" + owner
 		if anonymous {
-			want = "anon"
+			want = "unknown"
 		}
 		if fields[1] != want {
 			t.Errorf("owner cell for %s = %q, want %q (line %q)", id, fields[1], want, line)
