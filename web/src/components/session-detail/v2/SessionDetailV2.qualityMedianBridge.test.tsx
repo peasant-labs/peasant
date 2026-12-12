@@ -252,7 +252,7 @@ describe('SessionDetailV2 — read payload metadata', () => {
       expect(captures.viewModels.at(-1)?.session?.title).toBe(STORED_TITLE);
       const durable = captures.payloads.at(-1);
       expect(durable).toBeDefined();
-      for (const field of ['title', 'medians', 'revision', 'relationshipNavigation', 'teammate']) {
+      for (const field of ['title', 'medians', 'revision', 'relationshipNavigation', 'teammate', 'owner', 'adapterVersion']) {
         expect(durable, `the durable payload must not carry ${field}`).not.toHaveProperty(field);
       }
 

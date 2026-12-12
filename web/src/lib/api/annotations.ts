@@ -17,11 +17,14 @@ import {
   AnnotationStatus,
   TargetKind,
   ValueDomainKind,
+  zLocalAnnotationRow,
+  zLocalArtifactIdentity,
   type AnnotationStatus as AnnotationStatusValue,
   type AnnotationSummary,
   type AnnotationTypeSummary,
   type BatchCreateAnnotationsResponse,
   type CreateAnnotationRequest,
+  type LocalAnnotationRow,
   type ValueDomain,
 } from '@peasant-labs/schema';
 
@@ -29,9 +32,16 @@ export type {
   AnnotationSummary,
   BatchCreateAnnotationsResponse,
   CreateAnnotationRequest,
+  LocalAnnotationRow,
   ValueDomain,
   ValueDomainKind,
 } from '@peasant-labs/schema';
+
+/**
+ * One annotation row as the session annotations read serves it: the summary
+ * fields plus the projected owner and author identities when present.
+ */
+export type SessionAnnotationRow = LocalAnnotationRow;
 
 // ---------------------------------------------------------------------------
 // Generated wire types (AnnotationTypeSummary / CreateAnnotationRequest)
@@ -113,10 +123,36 @@ export async function fetchAnnotationTypes(
   return (await resp.json()) as AnnotationType[];
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Decode one served annotation row against the contract. A row the contract
+ * accepts keeps its projected owner/author identities; a legacy row that
+ * predates them (or the strict row shape) keeps its summary fields and
+ * gains only identities that themselves decode, so older servers keep
+ * labeling turns exactly as before.
+ */
+function decodeSessionAnnotationRow(row: unknown): SessionAnnotationRow {
+  const parsed = zLocalAnnotationRow.safeParse(row);
+  if (parsed.success) return parsed.data;
+  if (!isRecord(row)) {
+    throw new Error('GET /api/v1/annotations returned a row that is not an annotation object; the session labels cannot be read from it. Confirm the Peasant server and @peasant-labs/schema contract versions match, then reload the transcript.');
+  }
+  const owner = zLocalArtifactIdentity.safeParse(row.owner);
+  const author = zLocalArtifactIdentity.safeParse(row.author);
+  return {
+    ...row,
+    ...(owner.success ? { owner: owner.data } : {}),
+    ...(author.success ? { author: author.data } : {}),
+  } as SessionAnnotationRow;
+}
+
 /** GET /api/v1/annotations?session_id=X — all non-superseded annotations. */
 export async function fetchSessionAnnotations(
   sessionId: string,
-): Promise<AnnotationSummary[]> {
+): Promise<SessionAnnotationRow[]> {
   const url = `${getApiBaseUrl()}/api/v1/annotations?session_id=${encodeURIComponent(sessionId)}`;
   const resp = await fetch(url);
   if (!resp.ok) {
@@ -124,7 +160,12 @@ export async function fetchSessionAnnotations(
     throw new Error(`GET /api/v1/annotations failed (${resp.status}): ${body}`);
   }
   // Handler encodes nil as `null` rather than `[]`; normalize.
-  return ((await resp.json()) as AnnotationSummary[] | null) ?? [];
+  const body: unknown = await resp.json();
+  if (body == null) return [];
+  if (!Array.isArray(body)) {
+    throw new Error('GET /api/v1/annotations returned a payload that is not a list of annotation rows; the session labels cannot be read from it. Confirm the Peasant server and @peasant-labs/schema contract versions match, then reload the transcript.');
+  }
+  return body.map(decodeSessionAnnotationRow);
 }
 
 /**

@@ -12,6 +12,8 @@ import { ALPHA_HASH, BETA_HASH, makeSession } from '@/app/review/[[...segments]]
 import { formatMinutes } from '@/lib/home/rootStats';
 import { formatRelative } from '@/app/review/[[...segments]]/format';
 import { choiceRows } from '@/test/homeMenus';
+import { artifactIdentityCases } from '@/test/fixtures/localOwner';
+import type { LocalArtifactIdentity } from '@peasant-labs/schema';
 import {
   parseStrictYAML,
   requireExactFields,
@@ -81,6 +83,7 @@ interface SessionSpec {
   turnCount?: number;
   durationMs?: number;
   startTime?: string;
+  owner?: LocalArtifactIdentity;
 }
 
 interface FilterCase {
@@ -201,6 +204,7 @@ function syncRow(spec: SessionSpec, index: number) {
     previouslyPushed: spec.state === 'published',
     parentSessionId: spec.parentSessionId,
     parentUnresolved: spec.parentUnresolved,
+    ...(spec.owner ? { owner: spec.owner } : {}),
   };
 }
 
@@ -589,6 +593,27 @@ describe('root page list reads', () => {
     expect(link).toHaveAttribute('href', SHARE_CHOOSE_ROUTE);
     // It sits in the page header beside the page title, not in the sidebar.
     expect(link.closest('header')?.querySelector('h1')).not.toBeNull();
+  });
+
+  for (const testCase of artifactIdentityCases.filter((entry) =>
+    ['local-without-username', 'village-with-username', 'foreign-with-username', 'unknown-withheld'].includes(entry.name),
+  )) {
+    it(`renders the projected owner: ${testCase.name}`, async () => {
+      serve([{ id: 's-owned', project: 'alpha', syncStatus: 'new', state: 'unpublished', owner: testCase.identity }]);
+      render(<HomePage />);
+      const list = await screen.findByRole('region', { name: 'sessions' });
+      const line = await within(list).findByTestId('session-owner');
+      expect(line).toHaveTextContent(testCase.ownerText);
+      expect(line).toHaveAttribute('data-owner', testCase.ownerText);
+    });
+  }
+
+  it('renders no owner line when the server projected none', async () => {
+    serve(SPECS);
+    render(<HomePage />);
+    const list = await screen.findByRole('region', { name: 'sessions' });
+    await screen.findByRole('link', { name: 's-new' });
+    expect(list.querySelector('[data-testid="session-owner"]')).toBeNull();
   });
 
   it('renders the stored sync row title instead of the session id', async () => {

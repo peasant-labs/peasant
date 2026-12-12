@@ -25,6 +25,7 @@ import {
   type HelperMemberPaging,
 } from '@/lib/sessions/helperGroups';
 import { helperGroupStateKey, type ListGeneration } from '@/lib/sessions/listGeneration';
+import { ArtifactIdentityLine } from '@/lib/identity/ArtifactIdentityLine';
 
 /**
  * Explicit, host-owned per-member selection.
@@ -121,6 +122,11 @@ function SessionRow({
         selected={selection ? selected : undefined}
         onSelect={selection ? (id, next) => selection.onSelect(id, next) : undefined}
       >
+        <ArtifactIdentityLine
+          role="owner"
+          identity={row.session.owner}
+          className="block font-mono text-xs text-ink-3"
+        />
         {rowDetail?.(row)}
       </HelperThreadRow>
     </div>
