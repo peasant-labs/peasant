@@ -1,0 +1,110 @@
+# Owner and producer projections on the local session reads.
+#
+# Each case seeds one stored session (with its existing adapter stamp), then
+# reads it through the session summary and (where named) the annotation rows.
+# The owner comes from the stored claim pointer alone; an account switch after
+# the claim changes nothing. A human annotator names the local author; an
+# agent or rule annotator names no local author.
+requiredNames:
+  - owner-local-session-shows-local-owner
+  - owner-claimed-session-shows-village-account
+  - owner-producer-from-existing-stamp
+  - owner-three-roles-distinct
+  - owner-agent-annotator-author-unknown
+  - owner-rule-annotator-author-unknown
+  - owner-dangling-claim-unknown
+  - owner-survives-account-switch
+cases:
+  - name: owner-local-session-shows-local-owner
+    ensureOwner: true
+    session: {id: "33333333-3333-4333-8333-333333333333", adapterVersion: 3}
+    expect:
+      kind: local
+      localOwnerIdPresent: true
+      adapterVersion: 3
+
+  - name: owner-claimed-session-shows-village-account
+    ensureOwner: true
+    session: {id: "33333333-3333-4333-8333-333333333333", adapterVersion: 2}
+    claim: {user: one, username: alice}
+    expect:
+      kind: village
+      villageUrl: "https://village.example/team"
+      userId: "11111111-1111-4111-8111-111111111111"
+      username: alice
+      claimIdPresent: true
+      adapterVersion: 2
+
+  - name: owner-producer-from-existing-stamp
+    session: {id: "33333333-3333-4333-8333-333333333333", adapterVersion: 7}
+    expect:
+      adapterVersion: 7
+
+  - name: owner-three-roles-distinct
+    ensureOwner: true
+    session: {id: "33333333-3333-4333-8333-333333333333", adapterVersion: 5}
+    claim: {user: one, username: alice}
+    annotate: true
+    annotatorKind: human
+    expect:
+      kind: village
+      villageUrl: "https://village.example/team"
+      userId: "11111111-1111-4111-8111-111111111111"
+      username: alice
+      claimIdPresent: true
+      adapterVersion: 5
+      annotationOwnerKind: village
+      annotationAuthorKind: local
+
+  - name: owner-agent-annotator-author-unknown
+    ensureOwner: true
+    session: {id: "33333333-3333-4333-8333-333333333333", adapterVersion: 5}
+    claim: {user: one, username: alice}
+    annotate: true
+    annotatorKind: agent
+    expect:
+      kind: village
+      villageUrl: "https://village.example/team"
+      userId: "11111111-1111-4111-8111-111111111111"
+      username: alice
+      claimIdPresent: true
+      adapterVersion: 5
+      annotationOwnerKind: village
+      annotationAuthorKind: unknown
+
+  - name: owner-rule-annotator-author-unknown
+    ensureOwner: true
+    session: {id: "33333333-3333-4333-8333-333333333333", adapterVersion: 5}
+    claim: {user: one, username: alice}
+    annotate: true
+    annotatorKind: rule
+    expect:
+      kind: village
+      villageUrl: "https://village.example/team"
+      userId: "11111111-1111-4111-8111-111111111111"
+      username: alice
+      claimIdPresent: true
+      adapterVersion: 5
+      annotationOwnerKind: village
+      annotationAuthorKind: unknown
+
+  - name: owner-dangling-claim-unknown
+    ensureOwner: true
+    session: {id: "33333333-3333-4333-8333-333333333333", adapterVersion: 2}
+    danglingClaim: true
+    expect:
+      kind: unknown
+      adapterVersion: 2
+
+  - name: owner-survives-account-switch
+    ensureOwner: true
+    session: {id: "33333333-3333-4333-8333-333333333333", adapterVersion: 2}
+    claim: {user: one, username: alice}
+    switchTo: {user: two, username: bob}
+    expect:
+      kind: village
+      villageUrl: "https://village.example/team"
+      userId: "11111111-1111-4111-8111-111111111111"
+      username: alice
+      claimIdPresent: true
+      adapterVersion: 2

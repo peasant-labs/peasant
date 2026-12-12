@@ -24,7 +24,7 @@ cases:
   - name: public owner village shows an owner anonymously
     anonymous: true
     wantEnvelope: "0.3.0"
-    wantContextOwner: "owner:   anon"
+    wantContextOwner: "owner:   unknown"
   # Pulled while alice was shown, re-pulled after she became anonymous to this
   # viewer: the bulk pull's skip-gate compares hashes only, so the stored copy
   # must still go through the pipeline and lose her identity.
@@ -32,4 +32,4 @@ cases:
     owner: alice
     thenAnonymous: true
     wantEnvelope: "0.3.0"
-    wantContextOwner: "owner:   anon"
+    wantContextOwner: "owner:   unknown"

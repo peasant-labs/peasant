@@ -7,7 +7,7 @@ import {
   fetchSessionAnnotations,
   entryApplicableTypes,
   type AnnotationType,
-  type AnnotationSummary,
+  type SessionAnnotationRow,
 } from '@/lib/api/annotations';
 import type { SavedTurnLabel } from '../canvas/TurnLabelPopover';
 
@@ -21,10 +21,11 @@ export interface UseEntryLabelsResult {
 }
 
 /**
- * Map a backend AnnotationSummary to a SavedTurnLabel. Returns null for
- * annotations that do not target a single entry (no targetEntryIndex).
+ * Map a backend annotation row to a SavedTurnLabel, carrying the projected
+ * owner and author identities through when the row projected them. Returns
+ * null for annotations that do not target a single entry (no targetEntryIndex).
  */
-export function summaryToTurnLabel(a: AnnotationSummary): SavedTurnLabel | null {
+export function summaryToTurnLabel(a: SessionAnnotationRow): SavedTurnLabel | null {
   if (a.targetKind !== SchemaTargetKind.Entry || a.targetEntryIndex == null) return null;
   return {
     entryIndex: a.targetEntryIndex,
@@ -32,6 +33,8 @@ export function summaryToTurnLabel(a: AnnotationSummary): SavedTurnLabel | null 
     typeName: a.typeName,
     value: a.value,
     id: a.id,
+    ...(a.owner ? { owner: a.owner } : {}),
+    ...(a.author ? { author: a.author } : {}),
   };
 }
 
@@ -40,7 +43,7 @@ export function summaryToTurnLabel(a: AnnotationSummary): SavedTurnLabel | null 
  * Non-entry annotations (session/project/meta) are dropped.
  */
 export function groupEntryAnnotations(
-  annotations: AnnotationSummary[],
+  annotations: SessionAnnotationRow[],
 ): Map<number, SavedTurnLabel[]> {
   const map = new Map<number, SavedTurnLabel[]>();
   for (const a of annotations) {
@@ -61,7 +64,7 @@ export function groupEntryAnnotations(
  */
 export function useEntryLabels(sessionId: string): UseEntryLabelsResult {
   const [allTypes, setAllTypes] = useState<AnnotationType[]>([]);
-  const [serverAnnotations, setServerAnnotations] = useState<AnnotationSummary[]>([]);
+  const [serverAnnotations, setServerAnnotations] = useState<SessionAnnotationRow[]>([]);
   // Optimistic labels created this session, not yet (or in addition to) reloaded.
   const [optimistic, setOptimistic] = useState<SavedTurnLabel[]>([]);
 

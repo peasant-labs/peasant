@@ -233,13 +233,39 @@ func listPullableTranscripts(ctx context.Context, client *village.VillageClient,
 	return merged, nil
 }
 
+// jsonLocalOwner is the structured owner object on the local inventory JSON
+// rows. It is intentionally a CLI-local shape, not schema.LocalArtifactIdentity:
+// a pulled row carries no village URL (only the per-row villageHost field), and
+// a URL must never be fabricated from that host. The kind vocabulary is the
+// schema's closed set; completeness matches the store mapping: foreign iff a
+// stored owner user id is present, with the username set only when non-empty.
+type jsonLocalOwner struct {
+	Kind     schema.LocalArtifactIdentityKind `json:"kind"`
+	UserID   string                           `json:"userId,omitempty"`
+	Username string                           `json:"username,omitempty"`
+}
+
+// localListOwner builds the owner object from the stored pulled row alone.
+// It never consults the local owner, claim entries, or credentials, and it
+// never fabricates a Village URL: villageHost stays its own per-row field.
+func localListOwner(r *store.PulledTranscriptRow) jsonLocalOwner {
+	if r.OwnerUserID != "" {
+		owner := jsonLocalOwner{Kind: schema.LocalArtifactIdentityKindForeign, UserID: r.OwnerUserID}
+		if r.OwnerUsername != "" {
+			owner.Username = r.OwnerUsername
+		}
+		return owner
+	}
+	return jsonLocalOwner{Kind: schema.LocalArtifactIdentityKindUnknown}
+}
+
 // jsonLocalListRow is the JSON-safe local inventory row.
 type jsonLocalListRow struct {
 	TranscriptID string `json:"transcriptId"`
 	VillageHost  string `json:"villageHost"`
-	// Owner is the stored owner username, or null when the owner was
-	// anonymous to this viewer.
-	Owner                 *string                         `json:"owner"`
+	// Owner is the structured manifest-owner object: kind foreign when a
+	// stored user id is present (username omitted when withheld), else unknown.
+	Owner                 jsonLocalOwner                  `json:"owner"`
 	Title                 string                          `json:"title,omitempty"`
 	Harness               string                          `json:"harness,omitempty"`
 	LocalSessionID        string                          `json:"localSessionId,omitempty"`
@@ -265,7 +291,7 @@ func printLocalListJSON(cmd *cobra.Command, rows []store.PulledTranscriptRow, ob
 		out = append(out, jsonLocalListRow{
 			TranscriptID:          r.TranscriptID.String(),
 			VillageHost:           r.VillageHost,
-			Owner:                 storedOwnerJSON(r.OwnerUsername),
+			Owner:                 localListOwner(r),
 			Title:                 r.Title,
 			Harness:               r.Harness.String(),
 			LocalSessionID:        r.LocalSessionID,

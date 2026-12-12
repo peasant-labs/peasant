@@ -62,8 +62,10 @@ type batchCreateAnnotationsErrorResponse = schema.BatchCreateAnnotationsErrorRes
 
 // handleGetAnnotations handles GET /api/v1/annotations?session_id=X.
 // Returns all non-superseded annotations for the given session as
-// []schema.AnnotationSummary, or 400 if session_id is missing, 503 if the
-// store is unavailable, and 500 on other errors.
+// []schema.LocalAnnotationRow (the shared summary plus owner and author
+// projections, always emitted here), or 400 if session_id is missing, 503 if
+// the store is unavailable, and 500 on other errors. The WebSocket
+// annotations channel keeps the schema summary shape unchanged.
 func (h *annotationHandler) handleGetAnnotations(w http.ResponseWriter, r *http.Request) {
 	if h.annotationStore == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "annotation store not available")
@@ -97,7 +99,11 @@ func (h *annotationHandler) handleGetAnnotations(w http.ResponseWriter, r *http.
 	}
 	rows = append(rows, associationRows...)
 
-	summaries := annotationRowsToSummaries(rows)
+	summaries, err := annotationLocalRows(r.Context(), h.annotationStore, rows)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "failed to fetch annotations")
+		return
+	}
 
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
 	if err := json.NewEncoder(w).Encode(summaries); err != nil {

@@ -4,6 +4,8 @@ import { Harness } from '@peasant-labs/schema';
 import type { SessionSummary } from '@/types/messages';
 import type { ProjectHash } from '@/lib/navigation/projectRoutes';
 import { AllSessions } from './AllSessions';
+import { ArtifactIdentityTestId } from '@/lib/identity/ArtifactIdentityLine';
+import { artifactIdentityCases } from '@/test/fixtures/localOwner';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse } from 'yaml';
@@ -138,6 +140,20 @@ describe('AllSessions', () => {
 
     fireEvent.change(screen.getByLabelText('search sessions'), { target: { value: 'village' } });
     expect(screen.getByText(/1 session of 2/)).toBeInTheDocument();
+  });
+
+  for (const testCase of artifactIdentityCases) {
+    it(`renders the projected owner: ${testCase.name}`, () => {
+      render(<AllSessions sessions={[session({ owner: testCase.identity })]} />);
+      const line = screen.getByTestId(ArtifactIdentityTestId.Owner.wire);
+      expect(line).toHaveTextContent(testCase.ownerText);
+      expect(line).toHaveAttribute('data-owner', testCase.ownerText);
+    });
+  }
+
+  it('renders no owner line when the server projected none', () => {
+    render(<AllSessions sessions={[session()]} />);
+    expect(screen.queryByTestId(ArtifactIdentityTestId.Owner.wire)).not.toBeInTheDocument();
   });
 
   it('renders nothing at all when there are no sessions', () => {

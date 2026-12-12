@@ -12,6 +12,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/projectlabel"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/schema"
 	"github.com/spf13/cobra"
 )
 
@@ -33,6 +34,9 @@ type sessionListEntry struct {
 	// Facets lists every workflow facet that holds for the session, in
 	// defaults.AllSessionWorkflowFacets order. It is [] when none holds.
 	Facets []defaults.SessionWorkflowFacet `json:"facets"`
+	// Owner is the projected artifact identity, always present on this
+	// command's JSON rows (kind local, village, or unknown for local rows).
+	Owner *schema.LocalArtifactIdentity `json:"owner"`
 }
 
 // buildSessionsListCommand constructs the `peasant sessions list` subcommand.
@@ -170,6 +174,15 @@ func listSessionsShared(cmd *cobra.Command, db *store.Store, f store.SessionList
 		return fmt.Errorf("list sessions: %w", err)
 	}
 
+	claimBySession := make(map[string]*string, len(rows))
+	for _, row := range rows {
+		claimBySession[row.SessionID] = row.OwnerClaimID
+	}
+	owners, err := db.ArtifactOwners(ctx, claimBySession)
+	if err != nil {
+		return fmt.Errorf("list sessions: %w", err)
+	}
+
 	// Facets are read for the JSON row only: the table has no column for them,
 	// and --has is already applied by the query.
 	var facets map[string][]defaults.SessionWorkflowFacet
@@ -198,6 +211,7 @@ func listSessionsShared(cmd *cobra.Command, db *store.Store, f store.SessionList
 			RootSessionID:    lineage.RootSessionID,
 
 			Facets: facetsOrEmpty(facets[row.SessionID]),
+			Owner:  sessionOwnerIdentity(owners, row.SessionID),
 		})
 	}
 
@@ -225,6 +239,36 @@ func listSessionsShared(cmd *cobra.Command, db *store.Store, f store.SessionList
 	}
 
 	return nil
+}
+
+// sessionOwnerIdentity returns the projected identity for one listed
+// session, or the unknown identity when the bulk read named none for it.
+func sessionOwnerIdentity(owners map[string]*schema.LocalArtifactIdentity, sessionID string) *schema.LocalArtifactIdentity {
+	if owner, ok := owners[sessionID]; ok && owner != nil {
+		return owner
+	}
+	return store.UnknownArtifactIdentity()
+}
+
+// sessionOwnerLabel renders one projected identity for the text table: the
+// local owner reads as "local", a claimed Village account as "@username"
+// (or "village" when the snapshot withheld a name), and anything withheld
+// as "unknown".
+func sessionOwnerLabel(owner *schema.LocalArtifactIdentity) string {
+	if owner == nil {
+		return "unknown"
+	}
+	switch owner.Kind {
+	case schema.LocalArtifactIdentityKindLocal:
+		return "local"
+	case schema.LocalArtifactIdentityKindVillage, schema.LocalArtifactIdentityKindForeign:
+		if owner.Username != nil && *owner.Username != "" {
+			return "@" + *owner.Username
+		}
+		return "village"
+	default:
+		return "unknown"
+	}
 }
 
 // facetsOrEmpty keeps the JSON field an array when no facet holds.
@@ -307,13 +351,15 @@ func parseDateOrDuration(s string, fromSide bool) (int64, error) {
 }
 
 // printSessionTable writes an aligned tabular output of sessions.
-// Columns: ID (full), date (10 chars), project (up to 20 chars), turns, tokens, preview.
+// Columns: ID (full), date (10 chars), project (up to 20 chars), owner,
+// turns, tokens, preview.
 func printSessionTable(cmd *cobra.Command, entries []sessionListEntry) {
 	out := cmd.OutOrStdout()
 
 	// Compute max column widths for aligned output.
 	idWidth := 2   // minimum "ID" header width
 	projWidth := 7 // minimum "Project" header width
+	ownerWidth := 5
 	for _, e := range entries {
 		if len(e.ID) > idWidth {
 			idWidth = len(e.ID)
@@ -321,18 +367,22 @@ func printSessionTable(cmd *cobra.Command, entries []sessionListEntry) {
 		if n := utf8.RuneCountInString(e.Project); n > projWidth {
 			projWidth = n
 		}
+		if n := utf8.RuneCountInString(sessionOwnerLabel(e.Owner)); n > ownerWidth {
+			ownerWidth = n
+		}
 	}
 
 	// Header.
-	fmtStr := fmt.Sprintf("%%-%ds  %%-10s  %%-%ds  %%5s  %%7s  %%s\n", idWidth, projWidth)
-	fmt.Fprintf(out, fmtStr, "ID", "Date", "Project", "Turns", "Tokens", "Preview")
-	fmt.Fprintln(out, strings.Repeat("-", idWidth+2+10+2+projWidth+2+5+2+7+2+10))
-	rowFmt := fmt.Sprintf("%%-%ds  %%-10s  %%-%ds  %%5d  %%7s  %%s\n", idWidth, projWidth)
+	fmtStr := fmt.Sprintf("%%-%ds  %%-10s  %%-%ds  %%-%ds  %%5s  %%7s  %%s\n", idWidth, projWidth, ownerWidth)
+	fmt.Fprintf(out, fmtStr, "ID", "Date", "Project", "Owner", "Turns", "Tokens", "Preview")
+	fmt.Fprintln(out, strings.Repeat("-", idWidth+2+10+2+projWidth+2+ownerWidth+2+5+2+7+2+10))
+	rowFmt := fmt.Sprintf("%%-%ds  %%-10s  %%-%ds  %%-%ds  %%5d  %%7s  %%s\n", idWidth, projWidth, ownerWidth)
 	for _, e := range entries {
 		fmt.Fprintf(out, rowFmt,
 			e.ID,
 			e.Date,
 			e.Project,
+			sessionOwnerLabel(e.Owner),
 			e.Turns,
 			formatTokens(e.Tokens),
 			e.Preview,

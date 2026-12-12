@@ -3,6 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalSessionListPayload } from '@/lib/api/grouped';
 import { GroupedSessionsSection } from './GroupedSessionsSection';
+import { ArtifactIdentityTestId } from '@/lib/identity/ArtifactIdentityLine';
+import { LocalRoute } from '@peasant-labs/schema/local-api';
+import { artifactIdentityCases } from '@/test/fixtures/localOwner';
 
 const PROJECT_HASH = 'a'.repeat(64);
 
@@ -109,6 +112,36 @@ describe('grouped rows through the shared table', () => {
     expect(screen.getByText('2 helper threads')).toBeInTheDocument();
     expect(screen.getByText('1 helper thread')).toBeInTheDocument();
     expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes('view=grouped'))).toHaveLength(1);
+  });
+
+  it('renders each row projected owner and no line for a row without one', async () => {
+    const byName = new Map(artifactIdentityCases.map((entry) => [entry.name, entry]));
+    const payload = {
+      page: 1,
+      perPage: 25,
+      total: 4,
+      nextItems: [],
+      revision: '0',
+      ordinarySessionTotal: 4,
+      helperThreadTotal: 0,
+      items: [
+        { kind: 'transcript', transcript: { session: session('agent-a1', { owner: byName.get('village-with-username')!.identity }) }, helperGroups: [] },
+        { kind: 'transcript', transcript: { session: session('agent-a2', { owner: byName.get('local-without-username')!.identity }) }, helperGroups: [] },
+        { kind: 'transcript', transcript: { session: session('agent-a3', { owner: byName.get('unknown-withheld')!.identity }) }, helperGroups: [] },
+        { kind: 'transcript', transcript: { session: session('agent-a4') }, helperGroups: [] },
+      ],
+    } as unknown as LocalSessionListPayload;
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(payload);
+      return okResponse(membersResponse([], 1, 0));
+    });
+    render(<GroupedSessionsSection variant="sessions" />);
+    expect(await screen.findByText(byName.get('village-with-username')!.ownerText)).toBeInTheDocument();
+    expect(screen.getByText(byName.get('local-without-username')!.ownerText)).toBeInTheDocument();
+    expect(screen.getByText(byName.get('unknown-withheld')!.ownerText)).toBeInTheDocument();
+    expect(screen.getAllByTestId(ArtifactIdentityTestId.Owner.wire)).toHaveLength(3);
+    expect(screen.getAllByTestId(ArtifactIdentityTestId.Owner.wire)[0]).toHaveAttribute('data-owner', byName.get('village-with-username')!.ownerText);
   });
 
   it('renders an owner context container without a fake ordinary title', async () => {

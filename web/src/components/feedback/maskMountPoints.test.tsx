@@ -13,6 +13,7 @@ import {
   DiffLineKind,
   Harness,
   LocalKickstartPreviewContinuation,
+  LocalArtifactIdentityKind,
   LocalPublicationState,
   LocalSettingKind,
   LocalSyncPublicationFilter,
@@ -943,6 +944,34 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.getByText(c.expectedText);
   },
 
+  'all-sessions-row-owner': async (c) => {
+    render(
+      <AllSessions
+        sessions={[
+          {
+            id: 'all-sess-owner-1',
+            harness: Harness.ClaudeCode,
+            startTime: '2026-08-12T14:20:00.000Z',
+            durationMins: 4,
+            toolCallCount: 0,
+            totalTokens: 1000,
+            turnCount: 2,
+            project: 'alpha',
+            projectHash: ALPHA_HASH,
+            preview: 'Owned session preview',
+            owner: {
+              kind: LocalArtifactIdentityKind.Village,
+              villageUrl: 'https://village.example',
+              userId: '11111111-1111-4111-8111-111111111111',
+              username: 'AliceExample',
+            },
+          },
+        ]}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
   'home-root-session-title-link': async (c) => {
     function RowHost() {
       return (
@@ -1098,6 +1127,76 @@ const RENDERERS: Record<string, MountRenderer> = {
         ]}
         titles={new Map([['root-team-1', 'Parent session']])}
         previews={new Map([['root-team-1', 'Parent session']])}
+        home={{
+          rootPage: null,
+          previousPage: null,
+          children: new Map(),
+          expanded: new Set(),
+          projects: [],
+          projectsLoading: false,
+          projectError: null,
+          projectFault: null,
+          loading: false,
+          refreshing: false,
+          error: null,
+          fault: null,
+          total: 1,
+          revision: '0',
+          loadProjects: vi.fn(async () => {}),
+          refresh: vi.fn(async () => {}),
+          retry: vi.fn(),
+          toggle: vi.fn(),
+          more: vi.fn(),
+          retryChild: vi.fn(),
+        }}
+        filter={LocalSyncPublicationFilter.All}
+        page={1}
+        pageSize={PageSize.P25}
+        viewState={{
+          groupBy: HomeGroupBy.None,
+          visibleColumns: [HomeColumn.Session],
+          collapsed: [],
+        }}
+        total={1}
+        onViewStateChange={() => {}}
+        onPageChange={() => {}}
+        onPageSizeChange={() => {}}
+      />,
+    );
+    expect(screen.queryByRole('link', { name: c.expectedText })).toBeNull();
+    return screen.getByText(c.expectedText);
+  },
+
+  'home-root-session-owner': async (c) => {
+    render(
+      <RootSessionList
+        rows={[
+          {
+            sync: {
+              id: 'root-owner-1',
+              harness: Harness.ClaudeCode,
+              hostSlug: '',
+              model: '',
+              previouslyPushed: false,
+              projectName: 'alpha-project',
+              projectHash: '' as ProjectHash,
+              startTime: '2026-08-12T14:20:00.000Z',
+              durationMs: BigInt(60_000),
+              totalTokens: 1000,
+              turnCount: 2,
+              syncStatus: SyncStatus.New,
+              owner: {
+                kind: LocalArtifactIdentityKind.Village,
+                villageUrl: 'https://village.example',
+                userId: '11111111-1111-4111-8111-111111111111',
+                username: 'AliceExample',
+              },
+            },
+            publication: { state: LocalPublicationState.Unpublished, autoPublish: false, outsideSelection: false, sessionId: 'root-owner-1' },
+          },
+        ]}
+        titles={new Map([['root-owner-1', 'Owned session']])}
+        previews={new Map([['root-owner-1', 'Owned session']])}
         home={{
           rootPage: null,
           previousPage: null,

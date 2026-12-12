@@ -59,8 +59,8 @@ requiredNames:
   - local user filter never matches an anonymous owner
   - user filter of only spaces never matches an anonymous owner
   - local user filter of only spaces never matches an anonymous owner
-  - remote table prints anon for an anonymous owner
-  - local table prints anon for an anonymous owner
+  - remote table prints unknown for an anonymous owner
+  - local table prints unknown for an anonymous owner
 
 cases:
   # A username is case-insensitive at the village, so the flag folds case the
@@ -233,8 +233,8 @@ cases:
     user: "  "
     expect: []
 
-  # Tables print "anon" for an anonymous owner, never "@" with an empty name.
-  - name: remote table prints anon for an anonymous owner
+  # Tables print "unknown" for an anonymous owner, never "@" with an empty name.
+  - name: remote table prints unknown for an anonymous owner
     command: list-table
     expect:
       - aaaaaaaa-bbbb-cccc-dddd-000000000001
@@ -244,7 +244,7 @@ cases:
       - aaaaaaaa-bbbb-cccc-dddd-000000000005
       - aaaaaaaa-bbbb-cccc-dddd-000000000006
 
-  - name: local table prints anon for an anonymous owner
+  - name: local table prints unknown for an anonymous owner
     command: list-local-table
     expect:
       - aaaaaaaa-bbbb-cccc-dddd-000000000001
