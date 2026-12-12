@@ -6,6 +6,11 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.31.4] - 2026-12-12
+
+- run the web unit suite in a required job, and answer an out-of-range children page with the contract's code (#1381)
+- bump fairtrade to 0.8.0 and read its --asb-page-pad in the claim card (#1383)
+
 ## [0.31.3] - 2026-12-11
 
 - adopt fairtrade 0.7.9 so disabled buttons read as unavailable (#1378)
