@@ -71,6 +71,7 @@ import { useTranscriptPublish } from './publish/useTranscriptPublish';
 import { SessionNotIndexed } from './SessionNotIndexed';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
+import { formatAdapterVersion, formatArtifactIdentity } from '@/lib/identity/artifactIdentity';
 
 /**
  * The heading shown for a session that has no generated title yet. The hero
@@ -101,7 +102,10 @@ interface SessionDetailV2Props {
  * relationship navigation, and the recorded teammate identity.
  */
 type SessionDetailWire = SessionDetailPayload &
-  Pick<SessionDetailReadPayload, 'title' | 'medians' | 'revision' | 'relationshipNavigation' | 'teammate'> & {
+  Pick<
+    SessionDetailReadPayload,
+    'title' | 'medians' | 'revision' | 'relationshipNavigation' | 'teammate' | 'owner' | 'adapterVersion'
+  > & {
     childSessionCount?: number;
   };
 
@@ -397,6 +401,32 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery,
     return <SessionDetailV2Inline {...shared} detail={detail} />;
   }
   return <SessionDetailV2Positioned {...shared} />;
+}
+
+/**
+ * The transcript prelude's projected identity lines: the session owner and
+ * the producer adapter version, each only when the read projected it. There
+ * is no session author line: the read carries no author field, and neither
+ * the harness nor the session origin names one.
+ */
+function SessionIdentityLines({ detail }: { detail: SessionDetailWire | null | undefined }) {
+  const ownerText = formatArtifactIdentity('owner', detail?.owner);
+  const adapterText = formatAdapterVersion(detail?.adapterVersion);
+  if (ownerText === null && adapterText === null) return null;
+  return (
+    <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[14px] text-ink-2">
+      {ownerText && (
+        <span data-testid="session-owner" data-owner={ownerText}>
+          {ownerText}
+        </span>
+      )}
+      {adapterText && (
+        <span data-testid="session-adapter-version" className="tabular-nums">
+          {adapterText}
+        </span>
+      )}
+    </p>
+  );
 }
 
 /**
@@ -777,6 +807,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
   const parentSessionId = detail?.parentSessionId;
   const streamPrelude = (
     <div className="flex flex-col gap-3">
+      <SessionIdentityLines detail={detail} />
       {teammate && (
         <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[14px] text-ink-2">
           <span data-transcript-teammate="true">
@@ -987,6 +1018,8 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
     const {
       relationshipNavigation,
       teammate: _teammate,
+      owner: _owner,
+      adapterVersion: _adapterVersion,
       title: _title,
       medians: _medians,
       revision: _revision,
@@ -1014,6 +1047,7 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
   const parentSessionId = detail.parentSessionId;
   const streamPrelude = (
     <div className="flex flex-col gap-3">
+      <SessionIdentityLines detail={detail} />
       {teammate && (
         <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[14px] text-ink-2">
           <span data-transcript-teammate="true">
