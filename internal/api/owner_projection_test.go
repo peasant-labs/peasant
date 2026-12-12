@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,8 +41,10 @@ type ownerProjectionFixture struct {
 			User     string `yaml:"user"`
 			Username string `yaml:"username"`
 		} `yaml:"switchTo"`
-		Annotate bool `yaml:"annotate"`
-		Expect   struct {
+		Annotate      bool   `yaml:"annotate"`
+		AnnotatorKind string `yaml:"annotatorKind"`
+		DanglingClaim bool   `yaml:"danglingClaim"`
+		Expect        struct {
 			Kind                 string `yaml:"kind"`
 			VillageURL           string `yaml:"villageUrl"`
 			UserID               string `yaml:"userId"`
@@ -103,7 +106,8 @@ func loadOwnerProjectionFixture(t *testing.T) ownerProjectionFixture {
 }
 
 // TestOwnerProjectionOnLocalReads drives the fixture cases against a real
-// store through the summary, grouped-sync, and annotation projections.
+// store through the summary and annotation projections. Grouped-sync wiring
+// is covered separately through the production gather path.
 func TestOwnerProjectionOnLocalReads(t *testing.T) {
 	for _, tc := range loadOwnerProjectionFixture(t).Cases {
 		t.Run(tc.Name, func(t *testing.T) {
@@ -143,8 +147,9 @@ func TestOwnerProjectionOnLocalReads(t *testing.T) {
 					t.Fatalf("claim session: %v", err)
 				}
 			}
-			if tc.SwitchTo != nil {
-				_ = ownerProjectionSnapshot(t, home, ownerProjectionUserID(tc.SwitchTo.User), tc.SwitchTo.Username)
+			if tc.DanglingClaim {
+				claim := "oc_missing-fixture-claim"
+				homeExec(t, db, `UPDATE sessions SET owner_claim_id = ? WHERE session_id = ?`, claim, sessionID)
 			}
 			var annotationID string
 			if tc.Annotate {
@@ -152,7 +157,21 @@ func TestOwnerProjectionOnLocalReads(t *testing.T) {
 				if err != nil {
 					t.Fatalf("annotation type: %v", err)
 				}
-				annotatorID, err := db.GetAnnotatorIDByName(ctx, "outcome-classifier")
+				var annotatorID string
+				switch tc.AnnotatorKind {
+				case "human":
+					annotatorID, err = db.GetAnnotatorIDByName(ctx, "human-web")
+				case "agent":
+					modelID := "fixture-model"
+					providerKey := "fixture-provider"
+					homeExec(t, db, `INSERT OR IGNORE INTO models(model_id, provider_key, display_name, last_synced) VALUES(?, ?, 'Fixture Model', '2026-01-01')`, modelID, providerKey)
+					annotatorID, err = db.CreateAnnotator(ctx, store.CreateAnnotatorParams{
+						Kind: schema.AnnotatorAgent, Name: "fixture-agent", DisplayName: "Fixture Agent",
+						ModelID: &modelID, ProviderKey: &providerKey,
+					})
+				default:
+					annotatorID, err = db.GetAnnotatorIDByName(ctx, "outcome-classifier")
+				}
 				if err != nil {
 					t.Fatalf("annotator: %v", err)
 				}
@@ -183,35 +202,26 @@ func TestOwnerProjectionOnLocalReads(t *testing.T) {
 			assertOwnerIdentity(t, tc.Name, summary.Owner, tc.Expect.Kind, tc.Expect.VillageURL, tc.Expect.UserID, tc.Expect.Username, tc.Expect.ClaimIDPresent, tc.Expect.LocalOwnerIDPresent)
 			assertAdapterVersion(t, summary.AdapterVersion, tc.Expect.AdapterVersion)
 
-			// Grouped sync mirror: both halves from one projection, and the
-			// contract's mirror validation must hold.
-			pushRows, err := db.AllPushableSessions(ctx)
-			if err != nil {
-				t.Fatalf("AllPushableSessions: %v", err)
-			}
-			var pushRow *ingest.PushSessionRow
-			for i := range pushRows {
-				if pushRows[i].SessionID == sessionID {
-					pushRow = &pushRows[i]
+			if tc.SwitchTo != nil {
+				before, err := json.Marshal(summary.Owner)
+				if err != nil {
+					t.Fatalf("marshal owner before account switch: %v", err)
 				}
-			}
-			if pushRow == nil {
-				t.Fatalf("seeded session is not in the pushable set")
-			}
-			owners, err := db.ArtifactOwners(ctx, map[string]*string{sessionID: pushRow.OwnerClaimID})
-			if err != nil {
-				t.Fatalf("ArtifactOwners: %v", err)
-			}
-			groupedSummary, syncSummary, err := buildSyncGroupedRow(
-				syncSessionEntry{row: *pushRow, status: schema.SyncStatusNew},
-				store.GroupingEvidenceRow{}, "", nil, ownerFor(owners, sessionID))
-			if err != nil {
-				t.Fatalf("buildSyncGroupedRow: %v", err)
-			}
-			assertOwnerIdentity(t, tc.Name, groupedSummary.Owner, tc.Expect.Kind, tc.Expect.VillageURL, tc.Expect.UserID, tc.Expect.Username, tc.Expect.ClaimIDPresent, tc.Expect.LocalOwnerIDPresent)
-			assertAdapterVersion(t, groupedSummary.AdapterVersion, tc.Expect.AdapterVersion)
-			if err := (schema.LocalSessionRow{Session: groupedSummary, Sync: &syncSummary}).Validate(); err != nil {
-				t.Fatalf("grouped sync mirror does not validate: %v", err)
+				_ = ownerProjectionSnapshot(t, home, ownerProjectionUserID(tc.SwitchTo.User), tc.SwitchTo.Username)
+				afterSummaries, err := provider.SessionSummariesByID(ctx, []string{sessionID})
+				if err != nil {
+					t.Fatalf("SessionSummariesByID after account switch: %v", err)
+				}
+				if len(afterSummaries) != 1 {
+					t.Fatalf("summaries after account switch = %d, want 1", len(afterSummaries))
+				}
+				after, err := json.Marshal(afterSummaries[0].Owner)
+				if err != nil {
+					t.Fatalf("marshal owner after account switch: %v", err)
+				}
+				if string(before) != string(after) {
+					t.Fatalf("owner changed across account switch: before %s, after %s", before, after)
+				}
 			}
 
 			if tc.Annotate {
@@ -233,9 +243,13 @@ func TestOwnerProjectionOnLocalReads(t *testing.T) {
 				if row.Author == nil || string(row.Author.Kind) != tc.Expect.AnnotationAuthorKind {
 					t.Fatalf("annotation author = %+v, want kind %q", row.Author, tc.Expect.AnnotationAuthorKind)
 				}
-				// Three roles distinct: village owner, local author, producer stamp.
-				if row.Owner.UserID == nil || row.Author.LocalOwnerID == nil || *row.Author.LocalOwnerID == row.Owner.UserID.String() {
-					t.Fatalf("owner and author roles are not distinct: owner=%+v author=%+v", row.Owner, row.Author)
+				if tc.Expect.AnnotationAuthorKind == string(schema.LocalArtifactIdentityKindLocal) {
+					// Three roles distinct: village owner, local author, producer stamp.
+					if row.Owner.UserID == nil || row.Author.LocalOwnerID == nil || *row.Author.LocalOwnerID == row.Owner.UserID.String() {
+						t.Fatalf("owner and author roles are not distinct: owner=%+v author=%+v", row.Owner, row.Author)
+					}
+				} else if row.Author.LocalOwnerID != nil {
+					t.Fatalf("non-human annotator author carries a local owner id: %+v", row.Author)
 				}
 				if summary.AdapterVersion == nil {
 					t.Fatalf("producer stamp missing beside the distinct owner/author roles")
@@ -346,15 +360,89 @@ func TestOwnerDetailReadPayloadProjectedOwner(t *testing.T) {
 	if read.Owner.UserID == nil || read.Owner.UserID.String() != ownerProjectionUserOne {
 		t.Fatalf("detail owner userId = %v, want %q", read.Owner.UserID, ownerProjectionUserOne)
 	}
-	if stored.AdapterVersion != nil {
-		if read.AdapterVersion == nil || *read.AdapterVersion != *stored.AdapterVersion {
-			t.Fatalf("detail adapterVersion = %v, want stored stamp %d", read.AdapterVersion, *stored.AdapterVersion)
-		}
+	if stored.AdapterVersion == nil {
+		t.Fatalf("stored session carries no adapter stamp to compare the detail read against")
+	}
+	if read.AdapterVersion == nil || *read.AdapterVersion != *stored.AdapterVersion {
+		t.Fatalf("detail adapterVersion = %v, want stored stamp %d", read.AdapterVersion, *stored.AdapterVersion)
 	}
 	if string(read.SessionOrigin) != stored.SessionOrigin {
 		t.Fatalf("detail sessionOrigin = %q, want stored %q", read.SessionOrigin, stored.SessionOrigin)
 	}
 	if read.Owner.ClaimID == nil {
 		t.Fatalf("detail owner carries no claim id: %+v", read.Owner)
+	}
+}
+
+// TestOwnerGroupedSyncProductionPath drives a claimed session through the
+// production grouped-sync gather, asserting the owner and adapter stamp on
+// both the Session and Sync halves of the pair.
+func TestOwnerGroupedSyncProductionPath(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := storetest.Open(t)
+	home := t.TempDir()
+	sessionID := "33333333-3333-4333-8333-333333333333"
+	adapterVersion := 5
+	if _, err := db.EnsureLocalOwner(ctx, 1000); err != nil {
+		t.Fatalf("ensure local owner: %v", err)
+	}
+	ingested := int64(3)
+	entry := ingest.StoreEntry{Metadata: &schema.UnifiedMetadata{
+		SchemaVersion:  schema.MetadataSchemaVersion,
+		SessionID:      schema.SessionID(sessionID),
+		ModelHarness:   schema.HarnessClaudeCode,
+		Model:          "claude-opus-4-6",
+		AdapterVersion: &adapterVersion,
+		HostSlug:       "testslug",
+		Project: schema.ProjectContext{
+			Hash:     schema.ProjectHash(strings.Repeat("a", 64)),
+			Name:     "testproj",
+			FilePath: "/testproj",
+		},
+		Timestamp: schema.TimestampInfo{Start: 1, End: 2, Ingested: &ingested},
+		Source:    schema.SourceInfo{FilePath: "/f", Format: schema.SourceFormatJSONL},
+		Stats:     schema.SessionStats{TurnCount: 1},
+	}}
+	if err := db.InsertSessions(ctx, []ingest.StoreEntry{entry}); err != nil {
+		t.Fatalf("insert session: %v", err)
+	}
+	snapshot := ownerProjectionSnapshot(t, home, ownerProjectionUserOne, "alice")
+	if _, err := db.ClaimSessionIDs(ctx, snapshot, []string{sessionID}, store.ClaimSourceAutomatic, 2000); err != nil {
+		t.Fatalf("claim session: %v", err)
+	}
+
+	homes := newTestXDGHomes(t)
+	syncHandler := homes.handler(db, config.BaseConfig())
+	candidates, err := syncHandler.gatherGroupedSyncCandidates(ctx, GroupedFilters{Variant: GroupedRouteSync})
+	if err != nil {
+		t.Fatalf("gatherGroupedSyncCandidates: %v", err)
+	}
+	var found *GroupedCandidate
+	for i := range candidates {
+		if candidates[i].StableID == sessionID {
+			found = &candidates[i]
+		}
+	}
+	if found == nil || found.Sync == nil {
+		t.Fatalf("grouped sync omitted the claimed session %q: %+v", sessionID, candidates)
+	}
+	assertOwnerIdentity(t, "grouped-sync", found.Summary.Owner, "village", ownerProjectionURL, ownerProjectionUserOne, "alice", true, false)
+	assertAdapterVersion(t, found.Summary.AdapterVersion, &adapterVersion)
+	assertOwnerIdentity(t, "grouped-sync", found.Sync.Owner, "village", ownerProjectionURL, ownerProjectionUserOne, "alice", true, false)
+	assertAdapterVersion(t, found.Sync.AdapterVersion, &adapterVersion)
+	sessionJSON, err := json.Marshal(found.Summary.Owner)
+	if err != nil {
+		t.Fatalf("marshal session owner: %v", err)
+	}
+	syncJSON, err := json.Marshal(found.Sync.Owner)
+	if err != nil {
+		t.Fatalf("marshal sync owner: %v", err)
+	}
+	if string(sessionJSON) != string(syncJSON) {
+		t.Fatalf("grouped owner halves disagree: session %s sync %s", sessionJSON, syncJSON)
+	}
+	if err := (schema.LocalSessionRow{Session: found.Summary, Sync: found.Sync}).Validate(); err != nil {
+		t.Fatalf("grouped sync mirror does not validate: %v", err)
 	}
 }
