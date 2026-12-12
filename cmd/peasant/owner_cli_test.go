@@ -2,9 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	_ "embed"
 	"encoding/json"
 	"testing"
+	"time"
+
+	"github.com/peasant-labs/peasant/internal/auth"
 
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
@@ -34,10 +38,10 @@ type ownerCLICase struct {
 		OwnerUsername string `yaml:"ownerUsername"`
 	} `yaml:"pulled"`
 	Expect struct {
-		Kind          string `yaml:"kind"`
-		VillageUserID string `yaml:"villageUserId"`
-		Username      string `yaml:"username"`
-		Label         string `yaml:"label"`
+		Kind     string `yaml:"kind"`
+		UserID   string `yaml:"userId"`
+		Username string `yaml:"username"`
+		Label    string `yaml:"label"`
 	} `yaml:"expect"`
 }
 
@@ -113,11 +117,11 @@ func TestOwnerCLIProjections(t *testing.T) {
 				if got.VillageHost != tc.Pulled.VillageHost {
 					t.Fatalf("villageHost = %q, want the per-row field %q", got.VillageHost, tc.Pulled.VillageHost)
 				}
-				if got.Owner.Kind != tc.Expect.Kind {
+				if string(got.Owner.Kind) != tc.Expect.Kind {
 					t.Fatalf("owner kind = %q, want %q (%+v)", got.Owner.Kind, tc.Expect.Kind, got.Owner)
 				}
-				if got.Owner.VillageUserID != tc.Expect.VillageUserID || got.Owner.Username != tc.Expect.Username {
-					t.Fatalf("owner = %+v, want villageUserId %q username %q", got.Owner, tc.Expect.VillageUserID, tc.Expect.Username)
+				if got.Owner.UserID != tc.Expect.UserID || got.Owner.Username != tc.Expect.Username {
+					t.Fatalf("owner = %+v, want userId %q username %q", got.Owner, tc.Expect.UserID, tc.Expect.Username)
 				}
 				// The owner object never duplicates the village URL: the host
 				// stays the row's own field (no derivable-fields duplication).
@@ -135,6 +139,8 @@ func TestOwnerCLIProjections(t *testing.T) {
 				if _, present := ownerObj["villageHost"]; present {
 					t.Fatalf("owner object duplicates villageHost: %s", rawRows[0]["owner"])
 				}
+			case "collective-view-whom":
+				runCollectiveViewWhom(t, tc)
 			default:
 				t.Fatalf("case %q names unknown surface %q", tc.Name, tc.Surface)
 			}
@@ -169,4 +175,84 @@ func cliFixtureIdentity(t *testing.T, tc ownerCLICase) *schema.LocalArtifactIden
 		t.Fatalf("fixture identity does not validate: %v", err)
 	}
 	return identity
+}
+
+// runCollectiveViewWhom seeds a real store with a claimed local session and a
+// pulled transcript owned by someone else, then reads both through the
+// production command runners: sessions list must name the village claim and
+// the pulled listing must name the foreign pulled owner.
+func runCollectiveViewWhom(t *testing.T, tc ownerCLICase) {
+	t.Helper()
+	ctx := context.Background()
+	dir := t.TempDir()
+	const sessionID = "33333333-3333-4333-8333-333333333333"
+	if sessionID == tc.Expect.UserID || sessionID == tc.Pulled.OwnerUserID {
+		t.Fatalf("fixture session id %q collides with a user id", sessionID)
+	}
+	db := openSeedStore(t, dir, tc.Name)
+	seedOne(t, ctx, db, tc.Name, seedOpts{SessionID: sessionID, StartMs: time.Now().UnixMilli(), FirstUserMsg: "hello"})
+	if _, err := db.EnsureLocalOwner(ctx, 1000); err != nil {
+		t.Fatalf("ensure local owner: %v", err)
+	}
+	saveUserCommandCredentials(t, dir)
+	snapshot, err := auth.CaptureCredentials(ctx, dir)
+	if err != nil {
+		t.Fatalf("capture credentials: %v", err)
+	}
+	if _, err := db.ClaimSessionIDs(ctx, snapshot, []string{sessionID}, store.ClaimSourceAutomatic, 2000); err != nil {
+		t.Fatalf("claim session: %v", err)
+	}
+	if err := db.CommitPull(ctx, store.PullCommit{Transcript: store.PulledTranscriptRow{
+		VillageHost: tc.Pulled.VillageHost, TranscriptID: schema.TranscriptID(tc.Pulled.TranscriptID),
+		OwnerUserID: tc.Pulled.OwnerUserID, OwnerUsername: tc.Pulled.OwnerUsername,
+		ContentHash: "2222222222222222222222222222222222222222222222222222222222222222",
+		Visibility:  schema.VisibilityPublic, PullDir: "/pulls/fixture", FirstPulledAt: 1000, LastPulledAt: 1000,
+	}}); err != nil {
+		t.Fatalf("commit pulled transcript: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close seed store: %v", err)
+	}
+
+	out, err := executeSessionsCmd(t, dir, []string{"list", "--json"})
+	if err != nil {
+		t.Fatalf("sessions list --json: %v\nout=%q", err, out)
+	}
+	var entries []sessionListEntry
+	if err := json.Unmarshal([]byte(out), &entries); err != nil {
+		t.Fatalf("decode sessions list: %v\nout=%q", err, out)
+	}
+	var found *sessionListEntry
+	for i := range entries {
+		if entries[i].ID == sessionID {
+			found = &entries[i]
+		}
+	}
+	if found == nil || found.Owner == nil {
+		t.Fatalf("sessions list carries no owner for %q: %+v", sessionID, entries)
+	}
+	if string(found.Owner.Kind) != tc.Expect.Kind || found.Owner.UserID == nil || found.Owner.UserID.String() != tc.Expect.UserID || found.Owner.Username == nil || *found.Owner.Username != tc.Expect.Username {
+		t.Fatalf("sessions list owner = %+v, want kind %q userId %q username %q", found.Owner, tc.Expect.Kind, tc.Expect.UserID, tc.Expect.Username)
+	}
+
+	localOut, err := runVillage(t, dir, "transcripts", "list", "--local", "--json")
+	if err != nil {
+		t.Fatalf("village transcripts list --local --json: %v\nout=%q", err, localOut)
+	}
+	var rows []jsonLocalListRow
+	if err := json.Unmarshal([]byte(localOut), &rows); err != nil {
+		t.Fatalf("decode local list: %v\nout=%q", err, localOut)
+	}
+	var pulled *jsonLocalListRow
+	for i := range rows {
+		if rows[i].TranscriptID == tc.Pulled.TranscriptID {
+			pulled = &rows[i]
+		}
+	}
+	if pulled == nil {
+		t.Fatalf("local list omitted pulled transcript %q: %+v", tc.Pulled.TranscriptID, rows)
+	}
+	if pulled.Owner.Kind != schema.LocalArtifactIdentityKindForeign || pulled.Owner.UserID != tc.Pulled.OwnerUserID || pulled.Owner.Username != tc.Pulled.OwnerUsername {
+		t.Fatalf("local list owner = %+v, want foreign userId %q username %q", pulled.Owner, tc.Pulled.OwnerUserID, tc.Pulled.OwnerUsername)
+	}
 }

@@ -2,16 +2,17 @@
 #
 # The sessions list carries the projected identity object on every JSON row
 # and a short owner label in its text table. The pulled-transcripts local
-# listing carries a structured manifest-owner object: foreign only when the
-# stored identity is complete (user id and username), unknown otherwise, and
-# never the local holder's identity. The village host stays a per-row field
+# listing carries a structured manifest-owner object: foreign iff a stored
+# user id is present (username omitted when withheld), unknown when both are
+# empty, and never the local holder's identity. The village host stays a per-row field
 # outside the owner object.
 requiredNames:
   - owner-local-session-shows-local-owner
   - owner-claimed-session-shows-village-account
   - owner-pulled-shows-manifest-owner
   - owner-pulled-never-shows-local-holder
-  - owner-pulled-anonymous-unknown
+  - owner-pulled-username-withheld-foreign
+  - owner-collective-view-whom
 cases:
   - name: owner-local-session-shows-local-owner
     surface: sessions-label
@@ -41,7 +42,7 @@ cases:
       ownerUsername: alice
     expect:
       kind: foreign
-      villageUserId: "0a000000-0000-4000-8000-000000000001"
+      userId: "0a000000-0000-4000-8000-000000000001"
       username: alice
 
   - name: owner-pulled-never-shows-local-holder
@@ -54,7 +55,7 @@ cases:
     expect:
       kind: unknown
 
-  - name: owner-pulled-anonymous-unknown
+  - name: owner-pulled-username-withheld-foreign
     surface: village-local-json
     pulled:
       villageHost: "village.example/team"
@@ -62,4 +63,17 @@ cases:
       ownerUserId: "0a000000-0000-4000-8000-000000000001"
       ownerUsername: ""
     expect:
-      kind: unknown
+      kind: foreign
+      userId: "0a000000-0000-4000-8000-000000000001"
+
+  - name: owner-collective-view-whom
+    surface: collective-view-whom
+    pulled:
+      villageHost: "village.example/team"
+      transcriptId: "aaaaaaaa-bbbb-cccc-dddd-000000000009"
+      ownerUserId: "0a000000-0000-4000-8000-000000000009"
+      ownerUsername: carol
+    expect:
+      kind: village
+      userId: "11111111-1111-4111-8111-111111111111"
+      username: alice

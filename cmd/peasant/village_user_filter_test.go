@@ -172,11 +172,14 @@ func TestVillageUserFilterFixtures(t *testing.T) {
 						if world.ID != id {
 							continue
 						}
-						if world.Anonymous && (row.Owner.Kind != "unknown" || row.Owner.VillageUserID != "" || row.Owner.Username != "") {
+						if world.Anonymous && (row.Owner.Kind != "unknown" || row.Owner.UserID != "" || row.Owner.Username != "") {
 							t.Errorf("offline JSON owner of anonymous %s = %+v, want kind unknown with no identity", id, row.Owner)
 						}
-						if !world.Anonymous && (row.Owner.Kind != "foreign" || row.Owner.Username != world.Owner || row.Owner.VillageUserID == "") {
-							t.Errorf("offline JSON owner of %s = %+v, want kind foreign for %q", id, row.Owner, world.Owner)
+						if !world.Anonymous {
+							wantUserID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(world.Owner)).String()
+							if row.Owner.Kind != "foreign" || row.Owner.Username != world.Owner || row.Owner.UserID != wantUserID {
+								t.Errorf("offline JSON owner of %s = %+v, want kind foreign userId %q username %q", id, row.Owner, wantUserID, world.Owner)
+							}
 						}
 					}
 				}
