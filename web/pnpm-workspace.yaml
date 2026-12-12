@@ -36,11 +36,9 @@ minimumReleaseAgeExclude:
 # the range keeps later patches. Remove an entry once every parent's own range
 # already resolves past the fix.
 #   - postcss: next 15 pins 8.4.31 exactly; the patched line is 8.5.23+.
-#   - zod: @peasant-labs/schema pins 4.4.3 exactly; the patched line is 4.6.6+.
 #   - browserslist and baseline-browser-mapping: caret ranges whose locked
 #     versions predate the fixes (4.28.7+ and 2.11.0+).
 overrides:
   postcss: ^8.5.23
-  zod: ^4.6.6
   browserslist: ^4.28.7
   baseline-browser-mapping: ^2.11.0
