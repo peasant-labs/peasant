@@ -4955,7 +4955,7 @@ is the identifier declared in its package.json.
 ================================================================================
 
 ================================================================================
-Package: @peasant-labs/fairtrade@0.8.0
+Package: @peasant-labs/fairtrade@0.8.1
 File:    LICENSE
 ================================================================================
 
@@ -5162,7 +5162,7 @@ File:    LICENSE
    limitations under the License.
 
 ================================================================================
-Package: @peasant-labs/fairtrade@0.8.0 — bundled THIRD_PARTY_NOTICES.md
+Package: @peasant-labs/fairtrade@0.8.1 — bundled THIRD_PARTY_NOTICES.md
 ================================================================================
 # Third-party notices
 
@@ -5266,7 +5266,7 @@ family ships beside the files, as `OFL-AtkinsonHyperlegible.txt` and
 `OFL-AtkinsonHyperlegibleMono.txt`, and at https://openfontlicense.org.
 
 ================================================================================
-Package: @peasant-labs/schema@0.71.1
+Package: @peasant-labs/schema@0.71.2
 File:    LICENSE
 ================================================================================
 Copyright 2026 Peasant Labs
