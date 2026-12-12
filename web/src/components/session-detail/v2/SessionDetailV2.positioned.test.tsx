@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { parse } from 'yaml';
 import {
   ActorOrigin,
@@ -29,7 +29,8 @@ import {
 } from '@peasant-labs/fairtrade/ui';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { PublishProvider } from '@/contexts/PublishContext';
-import { SessionDetailV2 } from './SessionDetailV2';
+import { SessionDetailV2, SessionDetailTestId } from './SessionDetailV2';
+import { artifactIdentityCases } from '@/test/fixtures/localOwner';
 
 const PROJECT_HASH = 'c'.repeat(64) as ProjectHash;
 const FIXTURE_PATH = 'src/components/session-detail/v2/testdata/positioned_reader.yaml';
@@ -79,6 +80,7 @@ function loadFixture(): PositionedReaderFixture {
 }
 
 let channelData: unknown;
+let metadataIdentity: Record<string, unknown> = {};
 let currentSearch = '';
 
 vi.mock('@/lib/share/publishing', async (importOriginal) => ({
@@ -339,6 +341,7 @@ function metadataFrame(tc: PositionedReaderCase) {
     revision: REVISION,
     turns: [],
     title: `session ${tc.name}`,
+    ...metadataIdentity,
   };
 }
 
@@ -388,6 +391,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   channelData = undefined;
+  metadataIdentity = {};
   currentSearch = '';
 });
 
@@ -465,6 +469,46 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
     expect(view.container.querySelector(`article[data-turn="${tc.compactionAt}"] [data-compaction]`)).not.toBeNull();
     expect(view.container.querySelector(`article[data-turn="${tc.subagentAt}"]`)?.textContent).toContain('Task');
     assertNeverFetchedWholeSession(recordedUrls, tc.sessionId);
+  });
+
+  it('positioned_prelude_renders_projected_owner_and_producer_adapter', async () => {
+    const tc = byName.get('first_paint_2a_outline_then_2b_segment_0_preserves_order_and_styling')!;
+    const village = artifactIdentityCases.find((entry) => entry.name === 'village-with-username')!;
+    metadataIdentity = { owner: village.identity, adapterVersion: 3 };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const parsed = new URL(String(input), 'http://localhost');
+      if (parsed.pathname === LocalRoute.GetSessionTranscriptOutline.path({ id: tc.sessionId })) {
+        return Response.json(makeOutline(tc));
+      }
+      if (parsed.pathname === LocalRoute.GetSessionTranscriptWindow.path({ id: tc.sessionId })) {
+        const kind = parsed.searchParams.get('partition') === TranscriptSegmentPartitionKind.History
+          ? TranscriptSegmentPartitionKind.History
+          : TranscriptSegmentPartitionKind.Main;
+        return Response.json(makeWindow(tc, parsed.searchParams.get('anchor'), kind));
+      }
+      if (parsed.pathname === LocalRoute.GetSessionTranscriptSegments.path({ id: tc.sessionId })) {
+        return Response.json(makeDirectory(tc, TranscriptSegmentPartitionKind.Main));
+      }
+      if (parsed.pathname === LocalRoute.GetSessionTranscriptSegment.path({ id: tc.sessionId, index: 0 })) {
+        return Response.json({
+          context: makeContext(tc, tc.totalSegments * tc.turnsPerSegment, tc.totalSegments),
+          partition: { kind: TranscriptSegmentPartitionKind.Main },
+          index: 0,
+          rows: makeSegmentRows(tc, 0),
+          byteLength: tc.turnsPerSegment * 64,
+          hasOlder: false,
+          hasNewer: true,
+        });
+      }
+      return Response.json({ error: 'unexpected' }, { status: 404 });
+    }));
+
+    const view = mountSession(tc);
+    await waitFor(() => {
+      expect(within(view.container).getByTestId(SessionDetailTestId.Owner.wire)).toHaveTextContent(village.ownerText);
+    });
+    expect(within(view.container).getByTestId(SessionDetailTestId.Owner.wire)).toHaveAttribute('data-owner', village.ownerText);
+    expect(within(view.container).getByTestId(SessionDetailTestId.AdapterVersion.wire)).toHaveTextContent('producer adapter v3');
   });
 
   it('fast_2b_segment_0_renders_directly_without_skeleton_flash', async () => {

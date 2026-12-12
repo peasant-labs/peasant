@@ -9,6 +9,7 @@ import {
   saveTurnLabels,
   type AnnotationType,
 } from './annotations';
+import { artifactIdentityCases } from '@/test/fixtures/localOwner';
 
 function makeType(over: Partial<AnnotationType>): AnnotationType {
   return {
@@ -98,6 +99,55 @@ describe('annotations API client', () => {
   it('fetchAnnotationTypes throws on non-ok response', async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 500, text: async () => 'boom' });
     await expect(fetchAnnotationTypes()).rejects.toThrow(/annotation-types failed \(500\)/);
+  });
+
+  it('fetchSessionAnnotations decodes the projected owner and author identities', async () => {
+    const village = artifactIdentityCases.find((entry) => entry.name === 'village-with-username')!;
+    const unknown = artifactIdentityCases.find((entry) => entry.name === 'unknown-withheld')!;
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => [{
+        id: 'a1',
+        targetKind: 'entry',
+        targetSessionId: 'sess-1',
+        targetEntryIndex: 2,
+        isPrimary: false,
+        annotatorKind: 'human',
+        annotatorName: 'human-web',
+        typeId: 'quality.frustration_signal',
+        typeName: 'Frustration Signal',
+        value: 'detected',
+        createdAt: 123,
+        owner: village.identity,
+        author: unknown.identity,
+      }],
+    });
+    const result = await fetchSessionAnnotations('sess-1');
+    expect(result).toHaveLength(1);
+    expect(result[0].owner).toEqual(village.identity);
+    expect(result[0].author).toEqual(unknown.identity);
+    expect(result[0].value).toBe('detected');
+  });
+
+  it('fetchSessionAnnotations keeps a legacy row fields and identity when strict decode declines it', async () => {
+    const village = artifactIdentityCases.find((entry) => entry.name === 'village-with-username')!;
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => [{
+        id: 'legacy-1',
+        targetKind: 'entry',
+        targetEntryIndex: 4,
+        typeId: 'quality.frustration_signal',
+        typeName: 'Frustration Signal',
+        value: 'detected',
+        author: village.identity,
+      }],
+    });
+    const result = await fetchSessionAnnotations('sess-1');
+    expect(result[0].id).toBe('legacy-1');
+    expect(result[0].value).toBe('detected');
+    expect(result[0].author).toEqual(village.identity);
+    expect(result[0].owner).toBeUndefined();
   });
 
   it('fetchSessionAnnotations normalizes null payload to []', async () => {

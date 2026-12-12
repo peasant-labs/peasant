@@ -109,6 +109,14 @@ type SessionRow struct {
 	// later in-session changes, in source order with consecutive duplicates
 	// collapsed. Nil when the column is NULL (no change observed).
 	ThinkingLevelHistory []schema.ThinkingLevelChange
+
+	// OwnerClaimID is the sessions.owner_claim_id claim-log pointer, or nil
+	// when the session is unclaimed. It is the only input (besides the local
+	// owner and the claim entry it names) to the projected artifact identity.
+	OwnerClaimID *string
+	// AdapterVersion is the sessions.adapter_version producer stamp, or nil
+	// when the column is NULL (unknown producer revision).
+	AdapterVersion *int
 }
 
 // DashboardRow holds global aggregate metrics from daily_summary.
@@ -229,7 +237,8 @@ var (
 	// scope_breadth(27), discovery_turns(28), parent_id(29), canonical_remote(30),
 	// git_worktree(31), session_origin(32), indexed_at(33), thinking_level(34),
 	// thinking_level_raw(35), thinking_level_history(36),
-	// conversation_turn_count(37)
+	// conversation_turn_count(37), active_generation(38),
+	// owner_claim_id(39), adapter_version(40)
 	//
 	// V23+: sessions stores opaque_host_id FK, but we JOIN host_slugs and return
 	// the human-readable h.host_slug at col 3 for backward-compatible SessionRow.HostSlug.
@@ -268,7 +277,8 @@ var (
     s.indexed_at,
     s.thinking_level, s.thinking_level_raw, s.thinking_level_history,
     ` + sqlSessionConversationTurnCount + `,
-    s.active_generation_id IS NOT NULL
+    s.active_generation_id IS NOT NULL,
+    s.owner_claim_id, s.adapter_version
 FROM sessions s
 JOIN session_metrics m ON s.session_id = m.session_id
 JOIN projects p ON s.project_hash = p.project_hash
@@ -292,11 +302,12 @@ ORDER BY s.start_ms ASC`
 )
 
 // sqlSessionDetailByID extends sqlAllSessions with extra columns for the detail
-// view. Columns 0-38 are the sqlAllSessions shape (scanned by scanSessionRow),
+// view. Columns 0-40 are the sqlAllSessions shape (scanned by scanSessionRow),
 // including column 33 s.indexed_at, columns 34-36 the thinking level,
-// column 37 the conversation turn count, and column 38 active_generation_id;
-// column 39 is h.git_remote (nullable, from the host_slugs JOIN on opaque_id);
-// column 40 is s.pushed_at (nullable); and column 41 is p.canonical_cwd (the
+// column 37 the conversation turn count, column 38 active_generation_id,
+// column 39 s.owner_claim_id, and column 40 s.adapter_version;
+// column 41 is h.git_remote (nullable, from the host_slugs JOIN on opaque_id);
+// column 42 is s.pushed_at (nullable); and column 43 is p.canonical_cwd (the
 // project working dir).
 var sqlSessionDetailByID = sqlSessionDetailByIDQuery(false)
 
@@ -366,6 +377,7 @@ func sqlSessionDetailByIDQuery(latestAttemptCounts bool) string {
     s.thinking_level, s.thinking_level_raw, s.thinking_level_history,
     ` + conversationTurnCount + `,
     s.active_generation_id IS NOT NULL,
+    s.owner_claim_id, s.adapter_version,
     h.git_remote, s.pushed_at, COALESCE(p.canonical_cwd, '')
 FROM sessions s
 JOIN session_metrics m ON s.session_id = m.session_id
@@ -1475,25 +1487,26 @@ func TruncateToRunes(s string, maxRunes int) string {
 // ---------------------------------------------------------------------------
 
 // scanSessionDetailRow reads a SessionDetailRow from the current statement.
-// Columns 0-38 are scanned by scanSessionRow (33 = s.indexed_at, 34-36 = the
-// thinking level, 37 = the conversation turn count, 38 = active_generation_id);
-// columns 39-41 are the extra detail fields.
+// Columns 0-40 are scanned by scanSessionRow (33 = s.indexed_at, 34-36 = the
+// thinking level, 37 = the conversation turn count, 38 = active_generation_id,
+// 39 = owner_claim_id, 40 = adapter_version);
+// columns 41-43 are the extra detail fields.
 func scanSessionDetailRow(stmt *sqlite.Stmt) SessionDetailRow {
 	row := SessionDetailRow{
 		SessionRow: scanSessionRow(stmt),
 	}
-	// Column 39: h.git_remote (nullable)
-	if stmt.ColumnType(39) != sqlite.TypeNull {
-		v := stmt.ColumnText(39)
+	// Column 41: h.git_remote (nullable)
+	if stmt.ColumnType(41) != sqlite.TypeNull {
+		v := stmt.ColumnText(41)
 		row.GitRemote = &v
 	}
-	// Column 40: s.pushed_at (nullable)
-	if stmt.ColumnType(40) != sqlite.TypeNull {
-		v := stmt.ColumnInt64(40)
+	// Column 42: s.pushed_at (nullable)
+	if stmt.ColumnType(42) != sqlite.TypeNull {
+		v := stmt.ColumnInt64(42)
 		row.PushedAt = &v
 	}
-	// Column 41: p.canonical_cwd (V23+: was project_path)
-	row.ProjectPath = stmt.ColumnText(41)
+	// Column 43: p.canonical_cwd (V23+: was project_path)
+	row.ProjectPath = stmt.ColumnText(43)
 	return row
 }
 
@@ -1623,6 +1636,17 @@ func scanSessionRow(stmt *sqlite.Stmt) SessionRow {
 
 	// Column 38: s.active_generation_id IS NOT NULL
 	row.HasActiveGeneration = stmt.ColumnInt(38) == 1
+
+	// Column 39: s.owner_claim_id (nullable claim pointer).
+	if stmt.ColumnCount() > 39 && stmt.ColumnType(39) != sqlite.TypeNull {
+		v := stmt.ColumnText(39)
+		row.OwnerClaimID = &v
+	}
+	// Column 40: s.adapter_version (nullable producer stamp).
+	if stmt.ColumnCount() > 40 && stmt.ColumnType(40) != sqlite.TypeNull {
+		v := stmt.ColumnInt(40)
+		row.AdapterVersion = &v
+	}
 
 	return row
 }

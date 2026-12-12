@@ -9,7 +9,7 @@ rules:
     web/src/app/share/ShareWizardClient.helper-groups.test.tsx: 1
     web/src/app/share/ShareWizardClient.tsx: 4
     web/src/hooks/useTourState.ts: 1
-    web/src/lib/api/annotations.ts: 3
+    web/src/lib/api/annotations.ts: 2
     web/src/lib/api/errors.ts: 1
     web/src/lib/api/grouped.ts: 1
     web/src/lib/api/map.ts: 1

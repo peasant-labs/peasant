@@ -25,6 +25,8 @@ import {
   type HelperMemberPaging,
 } from '@/lib/sessions/helperGroups';
 import { helperGroupStateKey, type ListGeneration } from '@/lib/sessions/listGeneration';
+import { ArtifactIdentityLine } from '@/lib/identity/ArtifactIdentityLine';
+import { ArtifactIdentityRole } from '@/lib/identity/artifactIdentity';
 
 /**
  * Explicit, host-owned per-member selection.
@@ -114,20 +116,25 @@ function SessionRow({
 }) {
   const presentation = rowPresentation(row);
   const selected = selection?.selectedIds.has(row.session.id) ?? false;
-  const ownerRow = (
+  const rowElement = (
     <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
       <HelperThreadRow
         {...presentation}
         selected={selection ? selected : undefined}
         onSelect={selection ? (id, next) => selection.onSelect(id, next) : undefined}
       >
+        <ArtifactIdentityLine
+          role={ArtifactIdentityRole.Owner}
+          identity={row.session.owner}
+          className="block font-mono text-xs text-ink-3"
+        />
         {rowDetail?.(row)}
       </HelperThreadRow>
     </div>
   );
-  if (groups.length === 0) return ownerRow;
+  if (groups.length === 0) return rowElement;
   return (
-    <HelperGroupListItem owner={ownerRow}>
+    <HelperGroupListItem owner={rowElement}>
       {groups.map((group) => (
         <MountedHelperGroup
           key={helperGroupStateKey(listGeneration, group.groupId)}

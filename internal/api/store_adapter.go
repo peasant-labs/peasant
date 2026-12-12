@@ -210,6 +210,15 @@ func (p *StoreDataProvider) summariesFromRows(ctx context.Context, rows []store.
 		return nil, fmt.Errorf("store adapter: session summaries teammate evidence: %w", err)
 	}
 
+	claimBySession := make(map[string]*string, len(rows))
+	for i := range rows {
+		claimBySession[rows[i].SessionID] = rows[i].OwnerClaimID
+	}
+	owners, err := p.store.ArtifactOwners(ctx, claimBySession)
+	if err != nil {
+		return nil, fmt.Errorf("store adapter: session summaries owner evidence: %w", err)
+	}
+
 	summaries := make([]SessionSummary, len(rows))
 	for i := range rows {
 		row := &rows[i]
@@ -238,9 +247,31 @@ func (p *StoreDataProvider) summariesFromRows(ctx context.Context, rows []store.
 		}
 		s.ParentSessionID = row.ParentID
 		s.Teammate = teammateFor(teammates, row.SessionID)
+		s.Owner = ownerFor(owners, row.SessionID)
+		s.AdapterVersion = adapterVersionFor(row.AdapterVersion)
 		summaries[i] = s
 	}
 	return summaries, nil
+}
+
+// adapterVersionFor carries a stored producer stamp to the wire, copying the
+// value so a summary never aliases the row's storage. A non-positive stamp is
+// omitted: the column CHECK already forbids it, and the wire refuses it.
+func adapterVersionFor(stored *int) *int {
+	if stored == nil || *stored <= 0 {
+		return nil
+	}
+	v := *stored
+	return &v
+}
+
+// ownerFor returns the projected identity for one artifact, or the unknown
+// identity when the bulk read named none for it.
+func ownerFor(owners map[string]*schema.LocalArtifactIdentity, id string) *schema.LocalArtifactIdentity {
+	if owner, ok := owners[id]; ok && owner != nil {
+		return owner
+	}
+	return &schema.LocalArtifactIdentity{Kind: schema.LocalArtifactIdentityKindUnknown}
 }
 
 // teammateFor returns the recorded teammate identity for one session, or nil
@@ -901,6 +932,46 @@ func annotationRowsToSummaries(rows []store.AnnotationRow) []schema.AnnotationSu
 		}
 	}
 	return out
+}
+
+// annotationLocalRows maps store annotation rows to the REST envelope: the
+// shared summary plus the owner (from the annotation's claim pointer) and the
+// author. The author comes from the row's annotator evidence, never from blank
+// custody: a human annotator is this data directory's local owner when one
+// exists, else unknown; an agent, rule, or any other annotator kind is unknown;
+// no Village identity is invented from the annotator name. Both projections
+// are always emitted on this route because the server now projects them.
+func annotationLocalRows(ctx context.Context, s *store.Store, rows []store.AnnotationRow) ([]schema.LocalAnnotationRow, error) {
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	claimByAnnotation := make(map[string]*string, len(rows))
+	for i := range rows {
+		claimByAnnotation[rows[i].ID] = rows[i].OwnerClaimID
+	}
+	owners, err := s.ArtifactOwners(ctx, claimByAnnotation)
+	if err != nil {
+		return nil, fmt.Errorf("store adapter: annotation owner evidence: %w", err)
+	}
+	local, err := s.LocalOwner(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store adapter: annotation author evidence: %w", err)
+	}
+	summaries := annotationRowsToSummaries(rows)
+	out := make([]schema.LocalAnnotationRow, len(rows))
+	for i := range rows {
+		author := &schema.LocalArtifactIdentity{Kind: schema.LocalArtifactIdentityKindUnknown}
+		if rows[i].AnnotatorKind == schema.AnnotatorHuman && local != nil && local.ID != "" {
+			id := local.ID
+			author = &schema.LocalArtifactIdentity{Kind: schema.LocalArtifactIdentityKindLocal, LocalOwnerID: &id}
+		}
+		out[i] = schema.LocalAnnotationRow{
+			AnnotationSummary: summaries[i],
+			Owner:             ownerFor(owners, rows[i].ID),
+			Author:            author,
+		}
+	}
+	return out, nil
 }
 
 // EntriesToTurns folds flat session_entries into the rendered Turn model. It

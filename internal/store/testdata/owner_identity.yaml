@@ -1,0 +1,129 @@
+# Projected artifact identity for local rows and pulled rows.
+#
+# Each case seeds the sessions, claim, and pulled rows it names, then asks the
+# store for the projected identity. A local unclaimed session reads kind
+# local when a local owner row exists; a claimed session reads kind village
+# from the claim entry alone, whatever account is signed in when it is read.
+# Pulled rows are asserted only at the stored-row level here: their owner
+# fields stay as committed through a local claim. The CLI owns the mapping
+# of stored pulled fields to a structured owner object. The producer stamp
+# is the stored adapter_version column, carried unchanged.
+requiredNames:
+  - owner-local-session-shows-local-owner
+  - owner-claimed-session-shows-village-account
+  - owner-dangling-claim-unknown
+  - owner-pulled-row-keeps-manifest-owner-after-claim
+  - owner-pulled-anonymous-row-never-local-holder
+  - owner-pulled-annotation-author
+  - owner-producer-from-existing-stamp
+  - owner-three-roles-distinct
+  - owner-survives-account-switch
+cases:
+  - name: owner-local-session-shows-local-owner
+    ensureOwner: true
+    sessions:
+      - {id: "33333333-3333-4333-8333-333333333333", adapterVersion: 3}
+    expect:
+      kind: local
+      localOwnerIdPresent: true
+      adapterVersion: 3
+
+  - name: owner-claimed-session-shows-village-account
+    ensureOwner: true
+    sessions:
+      - {id: "33333333-3333-4333-8333-333333333333", adapterVersion: 2}
+    claim: {user: one, username: alice, sessions: ["33333333-3333-4333-8333-333333333333"]}
+    expect:
+      kind: village
+      villageUrl: "https://village.example/team"
+      userId: "11111111-1111-4111-8111-111111111111"
+      username: alice
+      claimIdPresent: true
+      adapterVersion: 2
+
+  - name: owner-dangling-claim-unknown
+    ensureOwner: true
+    sessions:
+      - {id: "33333333-3333-4333-8333-333333333333", adapterVersion: 2}
+    danglingClaim: true
+    expect:
+      kind: unknown
+      adapterVersion: 2
+
+  - name: owner-pulled-row-keeps-manifest-owner-after-claim
+    ensureOwner: true
+    sessions:
+      - {id: "33333333-3333-4333-8333-333333333333"}
+    claimLocalAfter: true
+    pulled:
+      villageHost: "village.example/team"
+      transcriptId: "aaaaaaaa-bbbb-cccc-dddd-000000000001"
+      ownerUserId: "0a000000-0000-4000-8000-000000000001"
+      ownerUsername: alice
+    expect:
+      pulledUserId: "0a000000-0000-4000-8000-000000000001"
+      pulledUsername: alice
+
+  - name: owner-pulled-anonymous-row-never-local-holder
+    ensureOwner: true
+    sessions:
+      - {id: "33333333-3333-4333-8333-333333333333"}
+    claim: {user: one, username: alice, sessions: ["33333333-3333-4333-8333-333333333333"]}
+    pulled:
+      villageHost: "village.example/team"
+      transcriptId: "aaaaaaaa-bbbb-cccc-dddd-000000000002"
+      ownerUserId: ""
+      ownerUsername: ""
+    expect:
+      pulledUserId: ""
+      pulledUsername: ""
+
+  - name: owner-pulled-annotation-author
+    ensureOwner: true
+    sessions:
+      - {id: "33333333-3333-4333-8333-333333333333"}
+    pulledAnnotation:
+      villageHost: "village.example/team"
+      transcriptId: "aaaaaaaa-bbbb-cccc-dddd-000000000004"
+      contentHash: "1111111111111111111111111111111111111111111111111111111111111111"
+      authorUserId: "0a000000-0000-4000-8000-000000000002"
+      authorUsername: bob
+    claimLocalAfter: true
+    expect:
+      pulledAuthorUserId: "0a000000-0000-4000-8000-000000000002"
+      pulledAuthorUsername: bob
+
+  - name: owner-producer-from-existing-stamp
+    sessions:
+      - {id: "33333333-3333-4333-8333-333333333333", adapterVersion: 7}
+    expect:
+      adapterVersion: 7
+
+  - name: owner-three-roles-distinct
+    ensureOwner: true
+    sessions:
+      - {id: "33333333-3333-4333-8333-333333333333", adapterVersion: 5}
+    claim: {user: one, username: alice, sessions: ["33333333-3333-4333-8333-333333333333"]}
+    annotate: true
+    expect:
+      kind: village
+      villageUrl: "https://village.example/team"
+      userId: "11111111-1111-4111-8111-111111111111"
+      username: alice
+      claimIdPresent: true
+      adapterVersion: 5
+      annotationOwnerKind: village
+
+  - name: owner-survives-account-switch
+    ensureOwner: true
+    sessions:
+      - {id: "33333333-3333-4333-8333-333333333333", adapterVersion: 2}
+    claim: {user: one, username: alice, sessions: ["33333333-3333-4333-8333-333333333333"]}
+    switchTo: {user: two, username: bob}
+    expect:
+      kind: village
+      villageUrl: "https://village.example/team"
+      userId: "11111111-1111-4111-8111-111111111111"
+      username: alice
+      claimIdPresent: true
+      adapterVersion: 2

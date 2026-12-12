@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Tag, Loader2, Check, ChevronLeft } from 'lucide-react';
 import { TranscriptLabelPopover, type SavedLabel } from '@peasant-labs/fairtrade/ui';
+import type { LocalArtifactIdentity } from '@peasant-labs/schema';
 import { cn } from '@/lib/utils';
 import './TurnLabelPopover.css';
 import {
@@ -24,6 +25,10 @@ export interface SavedTurnLabel {
   value: string;
   /** DB id returned by the batch endpoint; empty for an optimistic pre-save. */
   id: string;
+  /** The projected owner of the labeled artifact, when the read carried one. */
+  owner?: LocalArtifactIdentity;
+  /** The projected author of the annotation, when the read carried one. */
+  author?: LocalArtifactIdentity;
 }
 
 interface TurnLabelPopoverProps {

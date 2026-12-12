@@ -15,8 +15,10 @@ import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { formatTokens } from '@/lib/sessions/columns';
 import { displayProject } from '@/lib/quality/utils';
 import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
-import { conditionalFeedbackMaskProps } from '@/lib/feedback/masking';
+import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
+import { ArtifactIdentityLine } from '@/lib/identity/ArtifactIdentityLine';
+import { ArtifactIdentityRole, formatArtifactIdentity } from '@/lib/identity/artifactIdentity';
 import type { SessionSummary } from '@/types/messages';
 
 /**
@@ -90,7 +92,8 @@ function SessionCell({ session }: { session: SessionSummary }) {
   const projectHash = parseProjectHash(session.projectHash);
   const project = session.project ? displayProject(session.project) : '—';
   const primary = rowTitle(session);
-  const label = `${primary}, ${session.harness}, ${displayedTurnCount(session)} turns, ${session.totalTokens.toLocaleString()} tokens${session.project ? `, ${project}` : ''}`;
+  const ownerText = formatArtifactIdentity(ArtifactIdentityRole.Owner, session.owner);
+  const label = `${primary}, ${session.harness}, ${displayedTurnCount(session)} turns, ${session.totalTokens.toLocaleString()} tokens${session.project ? `, ${project}` : ''}${ownerText ? `, ${ownerText}` : ''}`;
 
   const body = (
     <>
@@ -103,6 +106,12 @@ function SessionCell({ session }: { session: SessionSummary }) {
           {primary}
         </span>
         <span className="block text-[11px] text-ink-4 truncate">{sessionDate(session.startTime)}</span>
+        <ArtifactIdentityLine
+          role={ArtifactIdentityRole.Owner}
+          identity={session.owner}
+          className="block text-[11px] text-ink-4 truncate"
+          maskProps={feedbackMaskProps(MaskCategory.TranscriptContent)}
+        />
       </span>
     </>
   );

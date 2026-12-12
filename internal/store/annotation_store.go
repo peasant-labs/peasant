@@ -120,6 +120,11 @@ type AnnotationRow struct {
 	CreatedAt    int64
 	UpdatedAt    *int64
 	SupersededBy *string // V16: UUID
+
+	// OwnerClaimID is the annotations.owner_claim_id claim pointer, read off
+	// the base table by LEFT JOIN (the target view does not carry it), or nil
+	// when the annotation is unclaimed.
+	OwnerClaimID *string
 }
 
 // AnnotationTypeRow is a store-native annotation type representation.
@@ -230,6 +235,7 @@ SELECT ?1, ?2, ?3, ?4
 	// 23: v.created_at               (INT)
 	// 24: v.updated_at               (INT, nullable)
 	// 25: v.superseded_by            (TEXT UUID, nullable)
+	// 26: owner_a.owner_claim_id     (TEXT, nullable; LEFT JOIN annotations)
 
 	sqlAnnotationViewCols = `v.id, v.target_kind,
     v.target_session_id, v.target_entry_session_id,
@@ -238,7 +244,8 @@ SELECT ?1, ?2, ?3, ?4
     v.annotator_id, v.annotator_kind, v.annotator_name,
     v.annotation_type_id, v.type_id, v.type_name, v.family, v.class,
     v.value, v.confidence, v.reason, v.provenance,
-    v.is_primary, v.content_hash, v.created_at, v.updated_at, v.superseded_by`
+    v.is_primary, v.content_hash, v.created_at, v.updated_at, v.superseded_by,
+    owner_a.owner_claim_id`
 
 	// annotationPushRowColumns is the SELECT column list for an annotation push
 	// row, shared by active and retraction annotation queries. It
@@ -386,6 +393,7 @@ WHERE id = ?`
 
 	sqlGetAnnotationsForSession = `SELECT ` + sqlAnnotationViewCols + `
 FROM annotations_with_target v
+LEFT JOIN annotations owner_a ON owner_a.id = v.id
 WHERE v.target_session_id = ?
   AND v.superseded_by IS NULL
   AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
@@ -397,6 +405,7 @@ ORDER BY v.created_at DESC`
 	// The quality aggregate intentionally does not use this query.
 	sqlGetAssociationAnnotationsForSession = `SELECT ` + sqlAnnotationViewCols + `
 FROM annotations_with_target v
+LEFT JOIN annotations owner_a ON owner_a.id = v.id
 JOIN annotation_target_associations ata ON ata.annotation_id = v.id
 JOIN session_commit_associations sca ON sca.association_id = ata.association_id
 WHERE sca.session_id = ?
@@ -410,6 +419,7 @@ ORDER BY v.created_at DESC`
 	// each session's group in the same order GetAnnotationsForSession returns.
 	sqlGetAllSessionAnnotations = `SELECT ` + sqlAnnotationViewCols + `
 FROM annotations_with_target v
+LEFT JOIN annotations owner_a ON owner_a.id = v.id
 WHERE v.target_session_id IS NOT NULL
   AND v.superseded_by IS NULL
   AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
@@ -421,6 +431,7 @@ ORDER BY v.created_at DESC`
 	// the per-turn labels (incl. ingest-generated rule labels) are never served.
 	sqlGetEntryAnnotationsForSession = `SELECT ` + sqlAnnotationViewCols + `
 FROM annotations_with_target v
+LEFT JOIN annotations owner_a ON owner_a.id = v.id
 WHERE v.target_entry_session_id = ?
   AND v.superseded_by IS NULL
   AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
@@ -428,6 +439,7 @@ ORDER BY v.created_at DESC`
 
 	sqlGetAnnotationsForEntry = `SELECT ` + sqlAnnotationViewCols + `
 FROM annotations_with_target v
+LEFT JOIN annotations owner_a ON owner_a.id = v.id
 WHERE v.target_entry_session_id = ?
   AND v.target_entry_index = ?
   AND v.superseded_by IS NULL
@@ -438,6 +450,7 @@ ORDER BY v.created_at DESC`
 	// the given project_hash, ordered by created_at DESC.
 	sqlGetAnnotationsForProject = `SELECT ` + sqlAnnotationViewCols + `
 FROM annotations_with_target v
+LEFT JOIN annotations owner_a ON owner_a.id = v.id
 WHERE v.target_project_hash = ?
   AND v.superseded_by IS NULL
   AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
@@ -447,6 +460,7 @@ ORDER BY v.created_at DESC`
 	// COALESCE(t.priority_override, kind_priority) DESC, then most recent within tier.
 	sqlGetEffectiveAnnotation = `SELECT ` + sqlAnnotationViewCols + `
 FROM annotations_with_target v
+LEFT JOIN annotations owner_a ON owner_a.id = v.id
 JOIN annotation_types t ON t.id = v.annotation_type_id
 WHERE v.target_session_id = ?
   AND v.type_id = ?
@@ -2793,7 +2807,7 @@ type AnnotationTypeDep struct {
 // ---------------------------------------------------------------------------
 
 // scanAnnotationRow scans an annotations_with_target VIEW result row.
-// Column order must match sqlAnnotationViewCols (cols 0-25).
+// Column order must match sqlAnnotationViewCols (cols 0-26).
 func scanAnnotationRow(stmt *sqlite.Stmt) (AnnotationRow, error) {
 	row := AnnotationRow{
 		ID:               stmt.ColumnText(0),
@@ -2877,6 +2891,11 @@ func scanAnnotationRow(stmt *sqlite.Stmt) (AnnotationRow, error) {
 	if stmt.ColumnType(25) != sqlite.TypeNull {
 		v := stmt.ColumnText(25)
 		row.SupersededBy = &v
+	}
+	// owner_claim_id (col 26, from the annotations LEFT JOIN)
+	if stmt.ColumnCount() > 26 && stmt.ColumnType(26) != sqlite.TypeNull {
+		v := stmt.ColumnText(26)
+		row.OwnerClaimID = &v
 	}
 
 	return row, nil

@@ -75,6 +75,9 @@ type syncGroupedReader interface {
 	// ClaudeTeammates reads the recorded Claude Code teammate identity for the
 	// same page. A missing key means the session carries no recorded spawn edge.
 	ClaudeTeammates(ctx context.Context, sessionIDs []string) (map[string]schema.SessionTeammate, error)
+	// ArtifactOwners resolves each named artifact's projected identity from
+	// its claim pointer, in bulk.
+	ArtifactOwners(ctx context.Context, claimIDByArtifact map[string]*string) (map[string]*schema.LocalArtifactIdentity, error)
 }
 
 // gatherGroupedSyncCandidates builds the registered GroupedRouteSync predicate.
@@ -128,12 +131,20 @@ func (h *syncHandler) gatherGroupedSyncCandidates(ctx context.Context, filters G
 	if err != nil {
 		return nil, fmt.Errorf("api.syncHandler.gatherGroupedSyncCandidates: read recorded teammate evidence for the sync chooser: %w; no grouped rows were returned; retry, and if the failure repeats inspect the Peasant store", err)
 	}
+	claimBySession := make(map[string]*string, len(entries))
+	for _, entry := range entries {
+		claimBySession[entry.row.SessionID] = entry.row.OwnerClaimID
+	}
+	owners, err := reader.ArtifactOwners(ctx, claimBySession)
+	if err != nil {
+		return nil, fmt.Errorf("api.syncHandler.gatherGroupedSyncCandidates: read artifact owner evidence for the sync chooser: %w; no grouped rows were returned; retry, and if the failure repeats inspect the Peasant store", err)
+	}
 
 	candidates := make([]GroupedCandidate, 0, len(entries))
 	for _, entry := range entries {
 		row := entry.row
 		ev := evidence[row.SessionID]
-		summary, syncSummary, buildErr := buildSyncGroupedRow(entry, ev, previews[row.SessionID], teammateFor(teammates, row.SessionID))
+		summary, syncSummary, buildErr := buildSyncGroupedRow(entry, ev, previews[row.SessionID], teammateFor(teammates, row.SessionID), ownerFor(owners, row.SessionID))
 		if buildErr != nil {
 			return nil, buildErr
 		}
@@ -162,7 +173,7 @@ func (h *syncHandler) gatherGroupedSyncCandidates(ctx context.Context, filters G
 // teammate identity) can only hold or fail closed here rather than downstream.
 // The teammate is one read's answer, so both summaries carry the same pointer
 // and cannot disagree about it.
-func buildSyncGroupedRow(entry syncSessionEntry, ev store.GroupingEvidenceRow, preview string, teammate *schema.SessionTeammate) (schema.SessionSummary, schema.LocalSyncSummary, error) {
+func buildSyncGroupedRow(entry syncSessionEntry, ev store.GroupingEvidenceRow, preview string, teammate *schema.SessionTeammate, owner *schema.LocalArtifactIdentity) (schema.SessionSummary, schema.LocalSyncSummary, error) {
 	row := entry.row
 	parentID, unresolved := syncParentMarkers(entry.identity)
 	projectHash, hashErr := schema.NewProjectHash(row.ProjectHash)
@@ -191,6 +202,8 @@ func buildSyncGroupedRow(entry syncSessionEntry, ev store.GroupingEvidenceRow, p
 		ParentSessionID:  parentID,
 		ParentUnresolved: unresolved,
 		Teammate:         teammate,
+		Owner:            owner,
+		AdapterVersion:   adapterVersionFor(row.AdapterVersion),
 	}
 	syncSummary := schema.LocalSyncSummary{
 		ID:                    row.SessionID,
@@ -211,6 +224,8 @@ func buildSyncGroupedRow(entry syncSessionEntry, ev store.GroupingEvidenceRow, p
 		ParentSessionID:       parentID,
 		ParentUnresolved:      unresolved,
 		Teammate:              teammate,
+		Owner:                 owner,
+		AdapterVersion:        adapterVersionFor(row.AdapterVersion),
 	}
 	return summary, syncSummary, nil
 }
