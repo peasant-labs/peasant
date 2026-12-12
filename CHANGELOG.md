@@ -6,6 +6,11 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.31.5] - 2026-12-12
+
+- lift the web's vulnerable transitive packages to their patched releases (#1384)
+- link the privacy notice from the publish popup (#1386)
+
 ## [0.31.4] - 2026-12-12
 
 - run the web unit suite in a required job, and answer an out-of-range children page with the contract's code (#1381)
