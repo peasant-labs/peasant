@@ -1291,11 +1291,21 @@ function SessionDetailViewerBody({
             }}
             renderTurnActions={(turn) => (
               <span className="inline-flex items-center gap-1.5">
-                {(labelsByEntry.get(turn.index) ?? []).map((label) => (
-                  <span key={label.id || `${label.typeId}:${label.value}`} className="chip" title={label.typeName}>
-                    {label.value}
-                  </span>
-                ))}
+                {(labelsByEntry.get(turn.index) ?? []).map((label) => {
+                  const authorText = formatArtifactIdentity('author', label.author);
+                  const ownerText = formatArtifactIdentity('owner', label.owner);
+                  return (
+                    <span
+                      key={label.id || `${label.typeId}:${label.value}`}
+                      className="chip"
+                      title={[label.typeName, authorText, ownerText].filter(Boolean).join(' · ')}
+                      data-author={authorText ?? undefined}
+                      data-owner={ownerText ?? undefined}
+                    >
+                      {label.value}
+                    </span>
+                  );
+                })}
                 {entryTypes.length > 0 && (
                   <TurnLabelPopover
                     sessionId={sessionId}

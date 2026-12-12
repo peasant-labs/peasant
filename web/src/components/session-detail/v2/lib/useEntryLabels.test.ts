@@ -5,9 +5,10 @@ import {
   groupEntryAnnotations,
   summaryToTurnLabel,
 } from './useEntryLabels';
-import type { AnnotationSummary } from '@/lib/api/annotations';
+import type { SessionAnnotationRow } from '@/lib/api/annotations';
+import { artifactIdentityCases } from '@/test/fixtures/localOwner';
 
-function entryAnn(over: Partial<AnnotationSummary>): AnnotationSummary {
+function entryAnn(over: Partial<SessionAnnotationRow>): SessionAnnotationRow {
   return {
     id: 'a1',
     targetKind: 'entry',
@@ -39,6 +40,19 @@ describe('summaryToTurnLabel', () => {
   });
   it('drops entry annotations missing targetEntryIndex', () => {
     expect(summaryToTurnLabel(entryAnn({ targetEntryIndex: undefined }))).toBeNull();
+  });
+  for (const testCase of artifactIdentityCases) {
+    it(`carries the projected owner and author through: ${testCase.name}`, () => {
+      const label = summaryToTurnLabel(entryAnn({ owner: testCase.identity, author: testCase.identity }));
+      expect(label?.owner).toEqual(testCase.identity);
+      expect(label?.author).toEqual(testCase.identity);
+    });
+  }
+  it('omits owner and author when the row projected neither', () => {
+    const label = summaryToTurnLabel(entryAnn({}));
+    expect(label).not.toBeNull();
+    expect(label).not.toHaveProperty('owner');
+    expect(label).not.toHaveProperty('author');
   });
 });
 
