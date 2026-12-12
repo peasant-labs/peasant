@@ -293,6 +293,7 @@ cases:
       popup:
         heading: publish “{title}”
         texts: ['10 matches, all redacted', show 4 examples, Acme Platform, suggested · repo acme/ingest-api is linked, Acme Company, suggested · github org acme, add a collective, nothing leaves your machine until you publish.]
+        link: { text: privacy notice, href: 'https://village.peasantlabs.org/privacy' }
         primary: { label: publish to 2 collectives, enabled: true }
       request: null
 
