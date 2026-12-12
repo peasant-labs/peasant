@@ -25,9 +25,13 @@ func UnknownArtifactIdentity() *schema.LocalArtifactIdentity {
 //     claim id and the username snapshot (omitted when empty). A dangling or
 //     partial claim yields kind unknown, never a fallback to the local holder.
 //   - A nil claim pointer yields kind local when a local owner row exists,
-//     and kind unknown when none does.
+//     and kind unknown when none does. A non-nil empty claim pointer is a
+//     claim pointer that names nothing: kind unknown, never the local holder.
 func LocalArtifactIdentityFor(localOwnerID string, claimID *string, claims map[string]OwnerClaim) *schema.LocalArtifactIdentity {
-	if claimID != nil && *claimID != "" {
+	if claimID != nil {
+		if *claimID == "" {
+			return UnknownArtifactIdentity()
+		}
 		claim, ok := claims[*claimID]
 		if !ok {
 			return UnknownArtifactIdentity()
@@ -68,51 +72,6 @@ func villageArtifactIdentity(claim OwnerClaim) *schema.LocalArtifactIdentity {
 	return identity
 }
 
-// ForeignArtifactIdentity maps a pulled artifact's manifest identity to its
-// wire identity. It fails closed to unknown on a partial identity: a pulled
-// row is never attributed to the local holder or to a claim, and no Village
-// URL is ever fabricated from a bare host.
-func ForeignArtifactIdentity(villageURL, userID, username string) *schema.LocalArtifactIdentity {
-	if strings.TrimSpace(villageURL) == "" || strings.TrimSpace(userID) == "" {
-		return UnknownArtifactIdentity()
-	}
-	scope, err := schema.NormalizeCollectiveObservationScope(villageURL, schema.VillageUUID(userID))
-	if err != nil {
-		return UnknownArtifactIdentity()
-	}
-	url := scope.VillageURL
-	user := scope.UserID
-	identity := &schema.LocalArtifactIdentity{
-		Kind:       schema.LocalArtifactIdentityKindForeign,
-		VillageURL: &url,
-		UserID:     &user,
-	}
-	if strings.TrimSpace(username) != "" {
-		name := username
-		identity.Username = &name
-	}
-	return identity
-}
-
-// ClaimsByID reads the claim-log entries named by ids in bounded batches.
-// An id that names no entry is absent from the result; callers fail closed
-// for it rather than guessing.
-func (s *Store) ClaimsByID(ctx context.Context, ids []string) (map[string]OwnerClaim, error) {
-	if len(uniqueNonEmptyStrings(ids)) == 0 {
-		return map[string]OwnerClaim{}, nil
-	}
-	conn, err := s.pool.Take(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("read owner claims by id: take SQLite connection: %w", err)
-	}
-	defer s.pool.Put(conn)
-	claims, err := readClaimsOnConn(conn, ids)
-	if err != nil {
-		return nil, fmt.Errorf("read owner claims by id: %w; retry after repairing local store access", err)
-	}
-	return claims, nil
-}
-
 // ArtifactOwners resolves the projected identity for artifacts keyed by their
 // artifact id, given each artifact's claim pointer (nil when unclaimed). It
 // reads the local owner and the named claim entries in bulk; no credentials
@@ -144,63 +103,6 @@ func (s *Store) ArtifactOwners(ctx context.Context, claimIDByArtifact map[string
 	}
 	for artifactID, claimID := range claimIDByArtifact {
 		result[artifactID] = LocalArtifactIdentityFor(localOwnerID, claimID, claims)
-	}
-	return result, nil
-}
-
-// SessionOwners resolves the projected identity for the named sessions from
-// their stored claim pointers in bulk. A session id that names no stored
-// session is absent from the result.
-func (s *Store) SessionOwners(ctx context.Context, sessionIDs []string) (map[string]*schema.LocalArtifactIdentity, error) {
-	result := make(map[string]*schema.LocalArtifactIdentity)
-	if len(sessionIDs) == 0 {
-		return result, nil
-	}
-	conn, err := s.pool.Take(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("resolve session owners: take SQLite connection: %w", err)
-	}
-	defer s.pool.Put(conn)
-	claimBySession := make(map[string]*string, len(sessionIDs))
-	unique := uniqueNonEmptyStrings(sessionIDs)
-	for start := 0; start < len(unique); start += indexFormatReadBatchSize {
-		batch := unique[start:min(start+indexFormatReadBatchSize, len(unique))]
-		query := `SELECT session_id, owner_claim_id FROM sessions WHERE session_id IN (` + sqlPlaceholders(len(batch)) + `)`
-		if err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
-			Args: sessionIDArgs(batch),
-			ResultFunc: func(stmt *sqlite.Stmt) error {
-				id := stmt.ColumnText(0)
-				if stmt.ColumnType(1) != sqlite.TypeNull {
-					claimID := stmt.ColumnText(1)
-					claimBySession[id] = &claimID
-				} else {
-					claimBySession[id] = nil
-				}
-				return nil
-			},
-		}); err != nil {
-			return nil, fmt.Errorf("resolve session owners: read claim pointers: %w; retry after repairing local store access", err)
-		}
-	}
-	if len(claimBySession) == 0 {
-		return result, nil
-	}
-	localOwnerID, err := localOwnerIDOnConn(conn)
-	if err != nil {
-		return nil, err
-	}
-	claimIDs := make([]string, 0, len(claimBySession))
-	for _, claimID := range claimBySession {
-		if claimID != nil {
-			claimIDs = append(claimIDs, *claimID)
-		}
-	}
-	claims, err := readClaimsOnConn(conn, claimIDs)
-	if err != nil {
-		return nil, fmt.Errorf("resolve session owners: read claim entries: %w; retry after repairing local store access", err)
-	}
-	for sessionID, claimID := range claimBySession {
-		result[sessionID] = LocalArtifactIdentityFor(localOwnerID, claimID, claims)
 	}
 	return result, nil
 }

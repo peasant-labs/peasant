@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/json"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/store"
@@ -40,20 +41,19 @@ type ownerIdentityCase struct {
 	Annotate bool `yaml:"annotate"`
 	Pulled   *struct {
 		VillageHost   string `yaml:"villageHost"`
-		VillageURL    string `yaml:"villageUrl"`
 		TranscriptID  string `yaml:"transcriptId"`
 		OwnerUserID   string `yaml:"ownerUserId"`
 		OwnerUsername string `yaml:"ownerUsername"`
 	} `yaml:"pulled"`
 	PulledAnnotation *struct {
 		VillageHost    string `yaml:"villageHost"`
-		VillageURL     string `yaml:"villageUrl"`
 		TranscriptID   string `yaml:"transcriptId"`
 		ContentHash    string `yaml:"contentHash"`
 		AuthorUserID   string `yaml:"authorUserId"`
 		AuthorUsername string `yaml:"authorUsername"`
 	} `yaml:"pulledAnnotation"`
 	ClaimLocalAfter bool                `yaml:"claimLocalAfter"`
+	DanglingClaim   bool                `yaml:"danglingClaim"`
 	Expect          ownerIdentityExpect `yaml:"expect"`
 }
 
@@ -66,11 +66,8 @@ type ownerIdentityExpect struct {
 	LocalOwnerIDPresent  bool   `yaml:"localOwnerIdPresent"`
 	AdapterVersion       *int   `yaml:"adapterVersion"`
 	AnnotationOwnerKind  string `yaml:"annotationOwnerKind"`
-	AnnotationAuthorKind string `yaml:"annotationAuthorKind"`
-	PulledKind           string `yaml:"pulledKind"`
 	PulledUserID         string `yaml:"pulledUserId"`
 	PulledUsername       string `yaml:"pulledUsername"`
-	PulledAuthorKind     string `yaml:"pulledAuthorKind"`
 	PulledAuthorUserID   string `yaml:"pulledAuthorUserId"`
 	PulledAuthorUsername string `yaml:"pulledAuthorUsername"`
 }
@@ -134,10 +131,8 @@ func TestOwnerIdentityProjection(t *testing.T) {
 					t.Fatalf("claim sessions: %v", err)
 				}
 			}
-			if tc.SwitchTo != nil {
-				// Signing in as another account must not change a stored
-				// claim's projection; the resolver reads no credentials.
-				_ = ownerTestSnapshot(t, home, ownerIdentityUserID(tc.SwitchTo.User), tc.SwitchTo.Username)
+			if tc.DanglingClaim && len(tc.Sessions) > 0 {
+				ownerTestExec(t, db, `UPDATE sessions SET owner_claim_id = ? WHERE session_id = ?`, "oc_missing-fixture-claim", tc.Sessions[0].ID)
 			}
 			var annotationID string
 			if tc.Annotate && len(tc.Sessions) > 0 {
@@ -181,8 +176,9 @@ func TestOwnerIdentityProjection(t *testing.T) {
 			}
 
 			expect := tc.Expect
+			var projected *schema.LocalArtifactIdentity
 			if len(tc.Sessions) > 0 && (expect.Kind != "" || tc.Sessions[0].AdapterVersion != nil || tc.Annotate) {
-				assertSessionOwnerIdentity(t, db, tc, localOwnerID, expect)
+				projected = assertSessionOwnerIdentity(t, db, tc, localOwnerID, expect)
 			}
 			if tc.Pulled != nil {
 				assertPulledOwnerIdentity(t, db, tc, expect)
@@ -194,15 +190,27 @@ func TestOwnerIdentityProjection(t *testing.T) {
 				assertAnnotationRoles(t, db, tc, annotationID, expect)
 			}
 			if tc.SwitchTo != nil && len(tc.Sessions) > 0 {
-				// Re-resolve after the account switch (fixture already signed
-				// in as the other account before resolving above).
-				assertSessionOwnerIdentity(t, db, tc, localOwnerID, expect)
+				// Signing in as another account must not change a stored
+				// claim's projection; the resolver reads no credentials.
+				before, err := json.Marshal(projected)
+				if err != nil {
+					t.Fatalf("marshal projected identity before account switch: %v", err)
+				}
+				_ = ownerTestSnapshot(t, home, ownerIdentityUserID(tc.SwitchTo.User), tc.SwitchTo.Username)
+				afterIdentity := assertSessionOwnerIdentity(t, db, tc, localOwnerID, expect)
+				after, err := json.Marshal(afterIdentity)
+				if err != nil {
+					t.Fatalf("marshal projected identity after account switch: %v", err)
+				}
+				if string(before) != string(after) {
+					t.Fatalf("projected identity changed across account switch: before %s, after %s", before, after)
+				}
 			}
 		})
 	}
 }
 
-func assertSessionOwnerIdentity(t *testing.T, db *store.Store, tc ownerIdentityCase, localOwnerID string, expect ownerIdentityExpect) {
+func assertSessionOwnerIdentity(t *testing.T, db *store.Store, tc ownerIdentityCase, localOwnerID string, expect ownerIdentityExpect) *schema.LocalArtifactIdentity {
 	t.Helper()
 	ctx := context.Background()
 	sessionID := tc.Sessions[0].ID
@@ -215,13 +223,13 @@ func assertSessionOwnerIdentity(t *testing.T, db *store.Store, tc ownerIdentityC
 			t.Fatalf("stored adapter version = %v, want %d from the existing stamp", row.AdapterVersion, *expect.AdapterVersion)
 		}
 	}
-	owners, err := db.SessionOwners(ctx, []string{sessionID})
+	owners, err := db.ArtifactOwners(ctx, map[string]*string{sessionID: row.OwnerClaimID})
 	if err != nil {
-		t.Fatalf("SessionOwners: %v", err)
+		t.Fatalf("ArtifactOwners: %v", err)
 	}
 	identity := owners[sessionID]
 	if identity == nil {
-		t.Fatalf("SessionOwners named no identity for %q", sessionID)
+		t.Fatalf("ArtifactOwners named no identity for %q", sessionID)
 	}
 	if err := identity.Validate(); err != nil {
 		t.Fatalf("projected identity does not validate: %v (%+v)", err, identity)
@@ -252,6 +260,7 @@ func assertSessionOwnerIdentity(t *testing.T, db *store.Store, tc ownerIdentityC
 			t.Fatalf("unknown identity carries identity fields: %+v", identity)
 		}
 	}
+	return identity
 }
 
 func assertPulledOwnerIdentity(t *testing.T, db *store.Store, tc ownerIdentityCase, expect ownerIdentityExpect) {
@@ -261,37 +270,33 @@ func assertPulledOwnerIdentity(t *testing.T, db *store.Store, tc ownerIdentityCa
 	if err != nil || row == nil {
 		t.Fatalf("GetPulledTranscript: row=%v err=%v", row, err)
 	}
-	// The manifest URL is the full base the pull recorded; the stored host is
-	// its host part. The identity is built from the manifest pair alone.
-	identity := store.ForeignArtifactIdentity(tc.Pulled.VillageURL, row.OwnerUserID, row.OwnerUsername)
-	if string(identity.Kind) != expect.PulledKind {
-		t.Fatalf("pulled identity kind = %q, want %q (%+v)", identity.Kind, expect.PulledKind, identity)
-	}
-	if expect.PulledUserID != "" && (identity.UserID == nil || string(*identity.UserID) != expect.PulledUserID) {
-		t.Fatalf("pulled userId = %v, want %q", identity.UserID, expect.PulledUserID)
-	}
-	if expect.PulledUsername != "" && (identity.Username == nil || *identity.Username != expect.PulledUsername) {
-		t.Fatalf("pulled username = %v, want %q", identity.Username, expect.PulledUsername)
+	// Store level only: the stored pulled row keeps its manifest owner fields
+	// exactly as committed, whatever local claims were made. The CLI owns
+	// the mapping of those fields to a structured owner object.
+	if row.OwnerUserID != expect.PulledUserID || row.OwnerUsername != expect.PulledUsername {
+		t.Fatalf("stored pulled owner = %q/%q, want %q/%q; a local claim must not rewrite it", row.OwnerUserID, row.OwnerUsername, expect.PulledUserID, expect.PulledUsername)
 	}
 }
 
 func assertPulledAnnotationAuthor(t *testing.T, db *store.Store, tc ownerIdentityCase, expect ownerIdentityExpect) {
 	t.Helper()
 	ctx := context.Background()
-	rows, err := db.PulledAnnotationsForTranscript(ctx, tc.PulledAnnotation.VillageHost, schema.TranscriptID(tc.PulledAnnotation.TranscriptID))
+	// The production pulled-annotation read is the dedup comparison inside
+	// UpsertPulledAnnotations: re-upserting the byte-identical row is skipped
+	// only when the stored author fields still match it. A claim made after
+	// the pull must leave them unchanged, so the re-upsert must skip.
+	row := store.PulledAnnotationRow{
+		VillageHost: tc.PulledAnnotation.VillageHost, ContentHash: tc.PulledAnnotation.ContentHash,
+		TranscriptID: schema.TranscriptID(tc.PulledAnnotation.TranscriptID),
+		AuthorUserID: expect.PulledAuthorUserID, AuthorUsername: expect.PulledAuthorUsername,
+		Payload: `{}`, PulledAt: 9999,
+	}
+	created, updated, skipped, err := db.UpsertPulledAnnotations(ctx, []store.PulledAnnotationRow{row})
 	if err != nil {
-		t.Fatalf("PulledAnnotationsForTranscript: %v", err)
+		t.Fatalf("re-upsert pulled annotation: %v", err)
 	}
-	if len(rows) != 1 {
-		t.Fatalf("pulled annotations = %d, want 1", len(rows))
-	}
-	row := rows[0]
-	if row.AuthorUserID != expect.PulledAuthorUserID || row.AuthorUsername != expect.PulledAuthorUsername {
-		t.Fatalf("pulled author = %q/%q, want %q/%q; a local claim must not rewrite it", row.AuthorUserID, row.AuthorUsername, expect.PulledAuthorUserID, expect.PulledAuthorUsername)
-	}
-	identity := store.ForeignArtifactIdentity(tc.PulledAnnotation.VillageURL, row.AuthorUserID, row.AuthorUsername)
-	if string(identity.Kind) != expect.PulledAuthorKind {
-		t.Fatalf("pulled author kind = %q, want %q", identity.Kind, expect.PulledAuthorKind)
+	if created != 0 || updated != 0 || skipped != 1 {
+		t.Fatalf("pulled annotation after claim: created=%d updated=%d skipped=%d, want skipped=1 (stored author %q/%q unchanged)", created, updated, skipped, expect.PulledAuthorUserID, expect.PulledAuthorUsername)
 	}
 }
 
@@ -326,12 +331,8 @@ func assertAnnotationRoles(t *testing.T, db *store.Store, tc ownerIdentityCase, 
 	if err != nil || local == nil {
 		t.Fatalf("LocalOwner: %v %v", local, err)
 	}
-	// The author role for a local annotation is the local owner; the owner
-	// role is the village account from the claim; the producer stamp rides
-	// the session row. All three must be distinct projections.
-	if expect.AnnotationAuthorKind != string(schema.LocalArtifactIdentityKindLocal) {
-		t.Fatalf("fixture author kind = %q, want local", expect.AnnotationAuthorKind)
-	}
+	// The owner role is the village account from the claim, distinct from
+	// the local holder. The author role is carried by the API projection.
 	if ownerIdentity.UserID == nil || schema.VillageUUID(local.ID) == *ownerIdentity.UserID {
 		t.Fatalf("annotation owner and author roles are not distinct: owner=%+v local=%q", ownerIdentity, local.ID)
 	}
@@ -353,6 +354,10 @@ func TestLocalArtifactIdentityDanglingClaimFailsClosed(t *testing.T) {
 	})
 	if identity.Kind != schema.LocalArtifactIdentityKindUnknown {
 		t.Fatalf("partial claim identity = %+v, want kind unknown", identity)
+	}
+	empty := ""
+	if identity = store.LocalArtifactIdentityFor("lo_owner", &empty, map[string]store.OwnerClaim{}); identity.Kind != schema.LocalArtifactIdentityKindUnknown {
+		t.Fatalf("empty claim pointer identity = %+v, want kind unknown", identity)
 	}
 	// A claim with an empty username snapshot omits the username.
 	full := "oc_full"

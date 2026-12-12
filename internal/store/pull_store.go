@@ -383,46 +383,6 @@ func (s *Store) GetPulledTranscript(ctx context.Context, villageHost string, id 
 	return row, nil
 }
 
-// PulledAnnotationsForTranscript returns the stored pulled annotations for
-// one transcript on one village host, in content-hash order. The author
-// fields are the manifest identity the pull recorded; local claims never
-// rewrite them. Offline read.
-func (s *Store) PulledAnnotationsForTranscript(ctx context.Context, villageHost string, id schema.TranscriptID) ([]PulledAnnotationRow, error) {
-	conn, err := s.pool.Take(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("store.PulledAnnotationsForTranscript: take connection for %s @ %s: %w", id, villageHost, err)
-	}
-	defer s.pool.Put(conn)
-	var rows []PulledAnnotationRow
-	err = sqlitex.Execute(conn, `SELECT village_host, content_hash, transcript_id, COALESCE(local_session_id,''), author_user_id, author_username, payload, pulled_at, retracted_at
-FROM pulled_annotations WHERE village_host = ? AND transcript_id = ?
-ORDER BY content_hash`, &sqlitex.ExecOptions{
-		Args: []any{villageHost, string(id)},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			row := PulledAnnotationRow{
-				VillageHost:    stmt.ColumnText(0),
-				ContentHash:    stmt.ColumnText(1),
-				TranscriptID:   schema.TranscriptID(stmt.ColumnText(2)),
-				LocalSessionID: stmt.ColumnText(3),
-				AuthorUserID:   stmt.ColumnText(4),
-				AuthorUsername: stmt.ColumnText(5),
-				Payload:        stmt.ColumnText(6),
-				PulledAt:       stmt.ColumnInt64(7),
-			}
-			if stmt.ColumnType(8) != sqlite.TypeNull {
-				retracted := stmt.ColumnInt64(8)
-				row.RetractedAt = &retracted
-			}
-			rows = append(rows, row)
-			return nil
-		},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("store.PulledAnnotationsForTranscript: query for %s @ %s: %w", id, villageHost, err)
-	}
-	return rows, nil
-}
-
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
