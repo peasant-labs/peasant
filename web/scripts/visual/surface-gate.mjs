@@ -17,7 +17,7 @@
 
    Thresholds are calibrated against measured populations (both themes):
      blank capture : nonbg 0.00%, 1 distinct colour, ~5.9KB full-size
-     real content  : nonbg 2.46%..23.2%, 9..161 colours, 35KB..176KB full / 491..645B scrubber
+     real content  : nonbg 2.46%..23.2%, 9..161 colours, 35KB..176KB full / 491..645B pinned strip (measured on the earlier tick strip)
    each bound sits strictly between the two populations, so the gate fails every blank and passes
    every real surface. */
 
@@ -26,14 +26,14 @@ import { createHash } from 'node:crypto'
 
 export const DEFAULT_MIN_BYTES = 16 * 1024 // a full-size background-only PNG is ~5.9KB; the smallest real full surface (scorecard) is ~35KB
 export const BYTE_FLOORS = {
-  'txn-scrubber': 400, // sticky condensed header; small but real, so content signal matters more than byte size
+  'txn-timeline': 400, // pinned timeline header; small but real, so content signal matters more than byte size
   'context-teammate-prelude': 400, // a crop of the transcript prelude line (identity text + parent link), small but real
   'offline-home-short': 8 * 1024, // a 320x256 frame (~6% of a desktop frame's pixels); real captures are ~14KB, a blank one ~1KB
   'offline-transcript-short': 8 * 1024, // the same 320x256 frame, on the transcript
   'offline-share-mobile': 8 * 1024, // a 320x568 frame (~14% of a desktop frame's pixels); a blank one ~2KB
 }
 export const MIN_NONBG_RATIO = 0.012 // blank = 0.00%; the least-busy real surface diverges from its background by >= 2.46%
-export const MIN_DISTINCT_COLORS = 6 // a flat fill resolves to 1 colour; the sparsest real surface (the scrubber) has 9
+export const MIN_DISTINCT_COLORS = 6 // a flat fill resolves to 1 colour; the sparsest real surface (the timeline) has 9
 
 /* decode a PNG and measure: non-background-pixel ratio, dominant-colour share, distinct colours.
    the dominant colour is the mode over a 4-bit-per-channel quantization — for a blank capture that is

@@ -90,7 +90,7 @@ const SURFACE_SETS = {
     ['txn-highlights', null],
     ['txn-scorecard', null],
     ['txn-trace-canvas', null],
-    ['txn-scrubber', null],
+    ['txn-timeline', null],
     ['txn-rails', null],
     ['txn-label-popover', null],
     ['txn-graph', null],
