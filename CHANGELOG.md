@@ -6,6 +6,10 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.32.1] - 2026-12-15
+
+- re-pin fairtrade 0.9.0 and follow its one horizontal transcript timeline (#1392)
+
 ## [0.32.0] - 2026-12-12
 
 - project and show owner, author and producer on every local surface (#1387)
