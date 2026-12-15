@@ -91,16 +91,16 @@ const VIEWER_ROOT_PREFIX = 'txn';
 const SLOT_CONTENTS: readonly string[] = Object.values(PreviewSlotContent);
 /**
  * The viewer's pinned timeline, by Fairtrade's DOM classes: the header that
- * pins once the trace scrolls, the minimap and its per-turn bands, and the
- * segment-tick scrubber a windowed read draws instead.
+ * pins once the trace scrolls, the minimap mounted in it, its spans (a loaded
+ * span holds its per-turn bars; a hollow tail stands for source not read yet).
  */
 const Timeline = Object.freeze({
   Pinned: '.txn-sticky',
-  Minimap: '.txn-minimap',
-  Band: '.txn-minimap-seg',
-  Loaded: '.txn-minimap-loaded',
+  Minimap: '.txn-sticky .txn-minimap',
+  Span: '.txn-minimap-span',
+  Band: '.txn-minimap-span-bars .txn-minimap-seg',
+  Loaded: '.txn-minimap-span-loaded',
   HollowTail: '.txn-minimap-tail',
-  SegmentTicks: '.txn-scrub',
 });
 const CASE_KEYS = ['name', 'stream', 'steps', 'server', 'fakeTimers'];
 
@@ -179,13 +179,13 @@ async function runPreviewStep(step: PreviewStep, spec: StreamSpec, state: Conver
   }
   if (step.scroll) await scrollToEnd(mounted, at);
   if (step.jump) {
-    // A held segment is reached through the viewer's own scrubber, by pointer
+    // A held segment is reached through the viewer's own timeline, by pointer
     // and by keyboard; every segment the directory names is already held. The
-    // scrubber pins once the trace scrolls past its header.
+    // timeline pins once the trace scrolls past its header.
     await scrollToEnd(mounted, at);
     const viewer = mounted.container.querySelector('[data-preview-session]');
     const sliders = viewer === null ? [] : [...viewer.querySelectorAll<HTMLElement>('[role="slider"]')];
-    expect(sliders.length, `${at}: the viewer draws a scrubber to jump with`).toBeGreaterThan(0);
+    expect(sliders.length, `${at}: the viewer draws a timeline to jump with`).toBeGreaterThan(0);
     await act(async () => {
       for (const slider of sliders) {
         fireEvent.mouseDown(slider, { button: 0, clientX: 0 });
@@ -313,22 +313,30 @@ async function runPreviewStep(step: PreviewStep, spec: StreamSpec, state: Conver
     await waitFor(() => expect(pinned.querySelectorAll(Timeline.Band).length, `${at}: one minimap band per loaded turn`).toBe(bands));
     const sliders = [...pinned.querySelectorAll<HTMLElement>('[role="slider"]')];
     expect(sliders.length, `${at}: the pinned timeline is one slider`).toBe(1);
-    expect(sliders[0]!.matches(Timeline.Minimap), `${at}: the slider is the minimap (class ${sliders[0]!.className})`).toBe(true);
-    expect(sliders[0]!.getAttribute('aria-valuemax'), `${at}: the minimap spans the loaded turns`).toBe(String(bands - 1));
+    expect(sliders[0]!.matches(Timeline.Minimap), `${at}: the slider is the minimap mounted in the pinned header (class ${sliders[0]!.className})`).toBe(true);
+    // The slider steps between the drawn cards (stops), not the bars: a
+    // wordless tool turn draws a bar but rides on the card before it.
+    const stops = Number(/ of (\d+)/.exec(sliders[0]!.getAttribute('aria-valuetext') ?? '')?.[1] ?? Number.NaN);
+    expect(Number.isInteger(stops), `${at}: the minimap states its stop count`).toBe(true);
+    expect(stops, `${at}: there are no more stops than bars`).toBeLessThanOrEqual(bands);
+    expect(sliders[0]!.getAttribute('aria-valuemax'), `${at}: the minimap spans its stops`).toBe(String(Math.max(0, stops - 1)));
     if (hollowTail !== undefined) {
       const tailEl = pinned.querySelector(Timeline.HollowTail);
       if (hollowTail) expect(tailEl, `${at}: the minimap draws a hollow tail`).not.toBeNull();
       else expect(tailEl, `${at}: the minimap omits the hollow tail`).toBeNull();
     }
     if (loadedPercent !== undefined) {
-      const loadedEl = pinned.querySelector<HTMLElement>(Timeline.Loaded);
-      expect(loadedEl, `${at}: the minimap draws the loaded portion`).not.toBeNull();
-      expect(loadedEl!.style.width, `${at}: loaded percentage width`).toBe(`${loadedPercent}%`);
+      // The loaded spans hold the bars; their share of the track's flex
+      // weight is the loaded portion.
+      const spans = [...pinned.querySelectorAll<HTMLElement>(Timeline.Span)];
+      const weight = (list: HTMLElement[]) => list.reduce((sum, el) => sum + Number(el.style.flexGrow || 0), 0);
+      const loaded = spans.filter((el) => el.matches(Timeline.Loaded));
+      expect(loaded.length, `${at}: the minimap draws the loaded portion`).toBeGreaterThan(0);
+      expect(Math.round((weight(loaded) / weight(spans)) * 100), `${at}: loaded share of the track`).toBe(loadedPercent);
     }
     if (ariaValueTextIncludes !== undefined) {
       expect(sliders[0]!.getAttribute('aria-valuetext') ?? '', `${at}: minimap aria-valuetext`).toContain(ariaValueTextIncludes);
     }
-    expect(pinned.querySelector(Timeline.SegmentTicks), `${at}: a preview draws no segment ticks`).toBeNull();
     expect((pinned.textContent ?? '').trim(), `${at}: the pinned timeline carries no caption`).toBe('');
   }
   if (step.expectStateInPane !== undefined) {

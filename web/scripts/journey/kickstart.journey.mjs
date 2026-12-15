@@ -1082,8 +1082,8 @@ async function userTurnNumbers(page) {
 /**
  * The preview's pinned timeline, as drawn: the trace is scrolled past its
  * header so the timeline pins, then the pinned header is read. A preview's
- * timeline is the minimap over the loaded turns, one band per turn, never the
- * segment ticks a stored windowed read draws, and it carries no caption.
+ * timeline is the minimap over the loaded turns, one band per turn, its slider
+ * steps between the drawn cards, and it carries no caption.
  * Returns the band count.
  */
 async function expectPreviewMinimap(page) {
@@ -1095,18 +1095,19 @@ async function expectPreviewMinimap(page) {
     }
   });
   const pinned = pane(page).locator('.txn-sticky');
-  await expect(pinned.locator('.txn-minimap'), 'the pinned timeline is the minimap').toBeVisible();
+  await expect(pane(page).locator('.txn-sticky .txn-minimap'), 'the pinned timeline is the minimap').toBeVisible();
   const drawn = await pinned.evaluate((header) => ({
     sliders: [...header.querySelectorAll('[role="slider"]')].map((slider) => slider.className),
-    bands: header.querySelectorAll('.txn-minimap-seg').length,
+    bands: header.querySelectorAll('.txn-minimap-span-bars .txn-minimap-seg').length,
     valueMax: header.querySelector('.txn-minimap')?.getAttribute('aria-valuemax') ?? null,
-    segmentTicks: header.querySelectorAll('.txn-scrub').length,
+    stops: Number(/ of (\d+)/.exec(header.querySelector('.txn-minimap')?.getAttribute('aria-valuetext') ?? '')?.[1] ?? Number.NaN),
     text: (header.textContent ?? '').trim(),
   }));
   expect(drawn.sliders, 'the pinned timeline is one slider, the minimap').toEqual(['txn-minimap']);
   expect(drawn.bands, 'the minimap draws a band per loaded turn').toBeGreaterThan(0);
-  expect(drawn.valueMax, 'the minimap spans its bands').toBe(String(drawn.bands - 1));
-  expect(drawn.segmentTicks, 'a preview draws no segment ticks').toBe(0);
+  expect(Number.isInteger(drawn.stops), 'the minimap states its stop count').toBe(true);
+  expect(drawn.stops, 'there are no more stops than bands').toBeLessThanOrEqual(drawn.bands);
+  expect(drawn.valueMax, 'the minimap spans its stops, the drawn cards').toBe(String(Math.max(0, drawn.stops - 1)));
   expect(drawn.text, 'the pinned timeline carries no caption').toBe('');
   return drawn.bands;
 }

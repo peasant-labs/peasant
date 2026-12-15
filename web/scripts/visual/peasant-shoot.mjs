@@ -20,7 +20,7 @@
    matching production's `--app-header-height` contract, so the page itself never overflows. A surface
    whose content scrolls inside `.txn-stream` (the full trace canvas) is captured in FULL by temporarily
    growing the viewport to the stream's natural (scrollHeight) size — `shotTall`, ported from fairtrade's
-   shootdemo.mjs — then restoring the base viewport afterwards so the scroll-reveal surfaces (scrubber,
+   shootdemo.mjs — then restoring the base viewport afterwards so the scroll-reveal surfaces (timeline,
    rails) still behave normally. Theme is toggled via the harness route's own `.theme-btn` (which sets
    `[data-theme]` on the document element, the way the real app's theme control does), not a URL param.
 
@@ -152,8 +152,8 @@ const expandAllTools = async () => {
   if (!ok) console.error('note: "expand all tool calls" switch not found — trace captured with tools collapsed')
   await pause(500)
 }
-// scroll the .txn-stream past the sticky threshold (56px) so the condensed scrubber header reveals.
-const revealScrubber = async () => {
+// scroll the .txn-stream past the sticky threshold (56px) so the pinned timeline header reveals.
+const revealTimeline = async () => {
   const scrolled = await page.evaluate(() => {
     const sc = document.querySelector('.txn-stream')
     if (!sc) return false
@@ -161,9 +161,9 @@ const revealScrubber = async () => {
     sc.dispatchEvent(new Event('scroll', { bubbles: true })) // dispatch synchronously so React's onScroll fires
     return true
   })
-  if (!scrolled) throw new Error('.txn-stream not found — cannot reveal the scrubber (is "full trace" + list view-mode active?)')
-  const scrub = await waitFor('.txn-scrub', 2000).catch(() => null)
-  if (!scrub) throw new Error('.txn-scrub did not mount after scrolling .txn-stream past the 56px sticky threshold — the fixture stream may be too short')
+  if (!scrolled) throw new Error('.txn-stream not found — cannot reveal the pinned timeline (is "full trace" + list view-mode active?)')
+  const minimap = await waitFor('.txn-sticky .txn-minimap', 2000).catch(() => null)
+  if (!minimap) throw new Error('.txn-sticky .txn-minimap did not mount after scrolling .txn-stream past the 56px sticky threshold — the fixture stream may be too short')
   await pause(200)
 }
 // reset the inner stream scroll to top and wait for the sticky header to clear.
@@ -266,13 +266,13 @@ await surface('txn-trace-canvas', async () => {
   await shotTall('txn-trace-canvas')
 })
 
-// scrubber — the sticky condensed header (carrying the scrub bar + the condensed title/model) reveals
-// once the inner .txn-stream scrolls past the 56px threshold. Clips the .txn-scrub element directly.
-await surface('txn-scrubber', async () => {
+// timeline — the pinned header (carrying the minimap) reveals once the inner .txn-stream scrolls
+// past the 56px threshold. Clips the minimap inside the pinned header directly.
+await surface('txn-timeline', async () => {
   await resetView()
   await txnTab('full trace'); await viewMode('list'); await pause(300)
-  await revealScrubber()
-  await shotFold('txn-scrubber', '.txn-scrub')
+  await revealTimeline()
+  await shotFold('txn-timeline', '.txn-sticky .txn-minimap')
   await resetStreamScroll()
 })
 
