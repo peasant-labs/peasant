@@ -1138,7 +1138,7 @@ rules:
     internal/api/websocket_e2e_test.go: 1
     internal/autopublish/rules_test.go: 1
     internal/e2e/pull_e2e_test.go: 1
-    internal/e2e/village_users.go: 3
+    internal/e2e/village_users.go: 2
     internal/harnesslayout/kiro_crew.go: 1
     internal/ingest/codex_control_records.go: 1
     internal/ingest/codex_session_locator_test.go: 3
