@@ -164,6 +164,9 @@ func (c *fakeReportClient) CreateBumpPR(_ context.Context, branch, title, body s
 }
 
 func (c *fakeReportClient) UpdateBumpPR(_ context.Context, number int, title, body string) error {
+	if !c.writtenBranches[BumpBranch(c.harness)] {
+		return fmt.Errorf("bump branch was not written before the PR was updated")
+	}
 	c.updatedPRs = append(c.updatedPRs, prUpdateRecord{Number: number, Title: title, Body: body})
 	return nil
 }
@@ -413,7 +416,7 @@ func TestReporterCases(t *testing.T) {
 					t.Fatalf("issue body is empty or carries a ping:\n%s", issue.Body)
 				}
 				for _, fragment := range []string{
-					"## What failed", "Why this class:", "## Assertions", "## Evidence identity", "## Expected versus observed", "## Jobs", "## Reproduce locally",
+					"## What failed", "Why this class: " + classReason(IssueClass(class), primary), "## Assertions", "## Evidence identity", "## Expected versus observed", "## Jobs", "## Reproduce locally",
 					"verdict schema: `harness-drift-verdict/1`", "run id: `run-test`", "version under test: `2.2.0`", "control version: `2.1.47`",
 					"corpus digest: `sha256:test`", "adapter version: 6", "indexer version: 31", "redaction version: `3.2.1`", "image digest: `sha256:image`",
 					"Run: https://example.test/run/1", "## Upstream signal", "upstream release notes",
@@ -543,8 +546,14 @@ func TestReporterCases(t *testing.T) {
 				if updated.Title != BumpTitle(verdict) || !strings.Contains(updated.Body, "2.2.0") {
 					t.Fatalf("updated PR payload = %+v", updated)
 				}
-				if len(client.commentedPRs) != 1 || !strings.Contains(client.commentedPRs[0].Body, "2.2.0") || !strings.Contains(client.commentedPRs[0].Body, "https://example.test/run/1") {
+				if expect.BumpPR > 0 && updated.Number != expect.BumpPR {
+					t.Fatalf("updated PR number = %d, want %d", updated.Number, expect.BumpPR)
+				}
+				if len(client.commentedPRs) != 1 || client.commentedPRs[0].Number != updated.Number || !strings.Contains(client.commentedPRs[0].Body, "2.2.0") || !strings.Contains(client.commentedPRs[0].Body, "https://example.test/run/1") {
 					t.Fatalf("updated PR comment = %+v", client.commentedPRs)
+				}
+				if len(client.branchWrites) != 1 {
+					t.Fatalf("updated bump branch writes = %d, want 1", len(client.branchWrites))
 				}
 			}
 			if expect.OpenPRCount > 0 && len(client.openPRs) != expect.OpenPRCount {

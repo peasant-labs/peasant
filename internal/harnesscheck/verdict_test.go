@@ -195,6 +195,18 @@ func TestParseVerdictValidationCases(t *testing.T) {
 				}
 			case "full-jobs-without-canary-assertions":
 				verdict.Assertions = verdict.Assertions[:3]
+			case "trailing-data":
+				valid, marshalErr := json.Marshal(verdict)
+				if marshalErr != nil {
+					t.Fatal(marshalErr)
+				}
+				raw = append(valid, []byte(`{"second":true}`)...)
+			case "unknown-job":
+				verdict.Jobs["extra"] = JobRecord{Status: JobStatusComplete}
+			case "missing-corpus-job":
+				delete(verdict.Jobs, string(JobCorpus))
+			case "full-jobs-missing-one-job":
+				delete(verdict.Jobs, string(JobUnderTest))
 			case "duplicate-assertions":
 				verdict.Assertions = append(verdict.Assertions, verdict.Assertions[0])
 			case "wrong-job-set":

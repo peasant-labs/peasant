@@ -330,6 +330,9 @@ func assertionDetailText(detail *AssertionDetail) string {
 		}
 		return "unclassified " + strings.Join(names, ", ")
 	}
+	if detail.Fixture != "" && detail.Error != "" {
+		return "fixture " + detail.Fixture + ": " + detail.Error
+	}
 	if detail.Fixture != "" {
 		return "fixture " + detail.Fixture
 	}

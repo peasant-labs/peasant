@@ -851,7 +851,7 @@ func TestExecCanaryRunnerKillsChildTreeOnWallBudget(t *testing.T) {
 	}
 	dir := t.TempDir()
 	script := filepath.Join(dir, "slow.sh")
-	if err := executable.Write(script, []byte("#!/usr/bin/env bash\nsleep 6 &\nwait\n"), 0o755); err != nil {
+	if err := executable.Write(script, []byte("#!/usr/bin/env bash\nsleep 6 &\necho $! > \"$HOME/child.pid\"\nwait\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	declaration := CanaryDeclaration{
@@ -867,7 +867,8 @@ func TestExecCanaryRunnerKillsChildTreeOnWallBudget(t *testing.T) {
 		Harness: harnessClaudeCode, Version: "2.2.0", Job: "B", JobDir: dir, Declaration: declaration, Script: script,
 	})
 	elapsed := time.Since(start)
-	if !result.TimedOut || elapsed > 4*time.Second {
+	if !result.TimedOut || elapsed > 5*time.Second {
 		t.Fatalf("wall budget did not kill the child tree: elapsed=%s result=%+v", elapsed, result)
 	}
+	assertChildProcessGone(t, filepath.Join(dir, "child.pid"))
 }
