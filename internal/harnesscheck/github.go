@@ -207,6 +207,10 @@ func (c *GitHubClient) defaultRef(ctx context.Context) (string, error) {
 
 // FindOpenBumpPR finds the one open bump pull request for a harness branch.
 func (c *GitHubClient) FindOpenBumpPR(ctx context.Context, harness string) (int, bool, error) {
+	baseRef, err := c.defaultRef(ctx)
+	if err != nil {
+		return 0, false, err
+	}
 	query := url.Values{}
 	query.Set("state", "open")
 	query.Set("per_page", "100")
@@ -216,7 +220,7 @@ func (c *GitHubClient) FindOpenBumpPR(ctx context.Context, harness string) (int,
 	}
 	branch := BumpBranch(harness)
 	for _, pull := range pulls {
-		if pull.Head.Ref == branch && (pull.Head.Repo.FullName == "" || pull.Head.Repo.FullName == c.Repo) {
+		if pull.Head.Ref == branch && pull.Base.Ref == baseRef && (pull.Head.Repo.FullName == "" || pull.Head.Repo.FullName == c.Repo) {
 			return pull.Number, true, nil
 		}
 	}

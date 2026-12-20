@@ -320,6 +320,12 @@ func retainedTranscriptPath(metadataPath string, sid SessionID, format SourceFor
 	return filepath.Join(filepath.Dir(metadataPath), string(sid)+"--transcript."+string(format))
 }
 
+// RetainedTranscriptPath is the ingested transcript path beside a metadata
+// artifact for one session.
+func RetainedTranscriptPath(metadataPath string, sid SessionID, format SourceFormat) string {
+	return retainedTranscriptPath(metadataPath, sid, format)
+}
+
 // damagedPairText is the one text every reader of a damaged pair prints. It
 // names a stored copy only when one is actually serving: a completed index is
 // the only state that still has something to serve, so a row with nothing

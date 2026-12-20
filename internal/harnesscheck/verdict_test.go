@@ -183,6 +183,18 @@ func TestParseVerdictValidationCases(t *testing.T) {
 				verdict.Outcome = RunName("bogus")
 			case "unsafe-version":
 				verdict.UnderTest.Version = "2.2.0$(id)"
+			case "no-result-job-with-result":
+				verdict.Jobs[string(JobUnderTest)] = JobRecord{Status: JobStatusNoResult, Reason: "no result"}
+				verdict.Outcome = RunDrift
+				verdict.Reason = "drift"
+				verdict.Issues = []IssueRef{{Class: ClassDrift, PrimaryAssertion: AssertionCanaryIngest}}
+				for i := range verdict.Assertions {
+					if verdict.Assertions[i].ID == AssertionCanaryIngest {
+						verdict.Assertions[i].Jobs = map[string]AssertionResult{"A": ResultPass, "B": ResultFail}
+					}
+				}
+			case "full-jobs-without-canary-assertions":
+				verdict.Assertions = verdict.Assertions[:3]
 			case "duplicate-assertions":
 				verdict.Assertions = append(verdict.Assertions, verdict.Assertions[0])
 			case "wrong-job-set":

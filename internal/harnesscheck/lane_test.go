@@ -7,12 +7,15 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/testkit/executable"
 	"github.com/peasant-labs/peasant/internal/testutil"
 )
 
@@ -445,8 +448,14 @@ func TestCorpusDefectBesideDeadCanaryStillFiles(t *testing.T) {
 		t.Fatalf("reporter outcome = %+v created=%d branches=%d", outcome, len(client.createdIssues), len(client.branchWrites))
 	}
 	body := client.createdIssues[0].Body
-	if !strings.Contains(body, "retained-format-1/") || !strings.Contains(body, "corpus.coverage") {
-		t.Fatalf("issue body does not name the missing coverage key:\n%s", body)
+	missingKey := ""
+	for _, assertion := range verdict.Assertions {
+		if assertion.ID == AssertionCorpusCoverage && assertion.Detail != nil && len(assertion.Detail.Keys) > 0 {
+			missingKey = assertion.Detail.Keys[0]
+		}
+	}
+	if missingKey == "" || !strings.Contains(body, missingKey) || !strings.Contains(body, "corpus.coverage") {
+		t.Fatalf("issue body does not name missing coverage key %q:\n%s", missingKey, body)
 	}
 }
 
@@ -833,5 +842,32 @@ func TestEvaluateCanaryJobEnforcesModelCallBudget(t *testing.T) {
 	record, complete := EvaluateCanaryJob(CanaryJobRequest{Harness: harnessClaudeCode, Version: "2.2.0", Job: "B", JobDir: jobDir, Declaration: declaration}, CanaryRunResult{ExitCode: 0})
 	if complete || record.Status != JobStatusNoResult || !strings.Contains(record.Reason, "model call budget exceeded") {
 		t.Fatalf("record = %+v complete=%v", record, complete)
+	}
+}
+
+func TestExecCanaryRunnerKillsChildTreeOnWallBudget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("bash canary runner is unix-only")
+	}
+	dir := t.TempDir()
+	script := filepath.Join(dir, "slow.sh")
+	if err := executable.Write(script, []byte("#!/usr/bin/env bash\nsleep 6 &\nwait\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	declaration := CanaryDeclaration{
+		Harness:          harnessClaudeCode,
+		Script:           "slow.sh",
+		RequiredFeatures: []string{"assistant-line"},
+		FeatureEvidence:  map[string]FeatureProbe{"assistant-line": {PathGlob: "*.jsonl"}},
+		ModelCallType:    "assistant",
+		Budget:           CanaryBudget{MaxWallSeconds: 1, MaxModelCalls: 5},
+	}
+	start := time.Now()
+	result := (ExecCanaryRunner{}).RunCanary(context.Background(), CanaryJobRequest{
+		Harness: harnessClaudeCode, Version: "2.2.0", Job: "B", JobDir: dir, Declaration: declaration, Script: script,
+	})
+	elapsed := time.Since(start)
+	if !result.TimedOut || elapsed > 4*time.Second {
+		t.Fatalf("wall budget did not kill the child tree: elapsed=%s result=%+v", elapsed, result)
 	}
 }

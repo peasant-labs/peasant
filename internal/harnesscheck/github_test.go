@@ -145,11 +145,16 @@ func (f *githubTestServer) handle(w http.ResponseWriter, r *http.Request) {
 		otherRepo.Head.Ref = BumpBranch(harnessClaudeCode)
 		otherRepo.Head.Repo.FullName = "other/repo"
 		otherRepo.Base.Ref = "develop"
+		var otherBase ghTestPull
+		otherBase.Number = 36
+		otherBase.Head.Ref = BumpBranch(harnessClaudeCode)
+		otherBase.Head.Repo.FullName = "o/r"
+		otherBase.Base.Ref = "feature"
 		pull.Number = 33
 		pull.Head.Ref = BumpBranch(harnessClaudeCode)
 		pull.Head.Repo.FullName = "o/r"
 		pull.Base.Ref = "develop"
-		writeJSON([]ghTestPull{wrongBranch, otherRepo, pull})
+		writeJSON([]ghTestPull{wrongBranch, otherRepo, otherBase, pull})
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/o/r/pulls":
 		w.WriteHeader(http.StatusCreated)
 		writeJSON(ghTestCreatedIssue{Number: 33})
@@ -288,6 +293,14 @@ func TestGitHubClientBumpBranchAndPrBoundary(t *testing.T) {
 	if err != nil || string(content) != "original registry" {
 		t.Fatalf("ReadDefaultBranchFile = %q, %v", content, err)
 	}
+	contentsRequest := server.find(http.MethodGet, "/repos/o/r/contents/internal/harnesscheck/registry.yaml")
+	if contentsRequest == nil {
+		t.Fatal("no contents request recorded")
+	}
+	contentsQuery, err := url.ParseQuery(contentsRequest.Query)
+	if err != nil || contentsQuery.Get("ref") != "develop" {
+		t.Fatalf("contents query = %v", contentsQuery)
+	}
 	pr, found, err := client.FindOpenBumpPR(ctx, harnessClaudeCode)
 	if err != nil || !found || pr != 33 {
 		t.Fatalf("FindOpenBumpPR = %d, %v, %v", pr, found, err)
@@ -402,11 +415,18 @@ func assertGitHubRequestsClean(t *testing.T, server *githubTestServer) {
 	server.mu.Lock()
 	defer server.mu.Unlock()
 	for _, request := range server.requests {
+		method := strings.ToUpper(request.Method)
 		lowered := strings.ToLower(request.Method + " " + request.Path)
-		if strings.Contains(lowered, "merge") || strings.Contains(lowered, "approve") {
+		if strings.Contains(lowered, "merge") || strings.Contains(request.Body, "APPROVE") || strings.Contains(request.Body, "\"approve\"") {
 			t.Fatalf("GitHub client called a merge or approval endpoint: %s %s", request.Method, request.Path)
 		}
-		if request.Method != http.MethodGet && strings.Contains(request.Path, "/git/refs/heads/develop") {
+		if method != http.MethodGet && strings.Contains(request.Path, "/reviews") {
+			t.Fatalf("GitHub client submitted a review: %s %s", request.Method, request.Path)
+		}
+		if method != http.MethodGet && strings.Contains(request.Path, "/contents/") {
+			t.Fatalf("GitHub client wrote repository contents: %s %s", request.Method, request.Path)
+		}
+		if method != http.MethodGet && strings.Contains(request.Path, "/git/refs") && (strings.Contains(request.Path, "heads/develop") || strings.Contains(request.Body, "refs/heads/develop")) {
 			t.Fatalf("GitHub client wrote the default branch: %s %s", request.Method, request.Path)
 		}
 	}

@@ -126,16 +126,23 @@ jobs:
           RUN_ID: ${{ needs.watch.outputs.run_id }}
           # Canary credentials are an open ownership decision; an absent secret
           # leaves a canary job no_result and files nothing (infrastructure).
-          ANTHROPIC_API_KEY: ${{ secrets.HARNESS_CANARY_ANTHROPIC_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.HARNESS_CANARY_OPENAI_API_KEY }}
+          # Each lane leg receives only its own provider's credential.
+          ANTHROPIC_API_KEY: ${{ matrix.harness == 'claude-code' && secrets.HARNESS_CANARY_ANTHROPIC_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ matrix.harness == 'codex' && secrets.HARNESS_CANARY_OPENAI_API_KEY || '' }}
         run: |
           set -euo pipefail
           mkdir -p out
+          env_args=()
+          if [ "${HARNESS}" = "claude-code" ]; then
+            env_args+=(-e ANTHROPIC_API_KEY)
+          else
+            env_args+=(-e OPENAI_API_KEY)
+          fi
           set +e
           podman run --rm \
             -v "$PWD/internal/harnesscheck:/harness:ro" \
             -v "$PWD/out:/out" \
-            -e ANTHROPIC_API_KEY -e OPENAI_API_KEY \
+            "${env_args[@]}" \
             peasant-harness-test:lane lane-run \
               --harness "${HARNESS}" \
               --control-version "${CONTROL}" \

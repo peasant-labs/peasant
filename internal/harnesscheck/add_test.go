@@ -124,6 +124,8 @@ func TestAddFixtureSubstitutionRanIncludingNameNotInPath(t *testing.T) {
 	remoteURL := "https://github.com/acme/widget.git"
 	credential := "AKIAIOSFODNN7EXAMPLE"
 	name := "Zelda Quill"
+	branchFeature := "secret-org/secret-feature"
+	remoteBranch := "origin/private-branch"
 	type testMessage struct {
 		Role    string `json:"role"`
 		Content string `json:"content"`
@@ -139,7 +141,7 @@ func TestAddFixtureSubstitutionRanIncludingNameNotInPath(t *testing.T) {
 		Message: testMessage{
 			Role: "user",
 			Content: "my home is " + homePath + " and remote " + remoteURL + " with key " + credential +
-				"; ask " + name + " to review it",
+				"; ask " + name + " to review it\n* " + branchFeature + "\n  " + remoteBranch + "\nbenign content stays",
 		},
 	}
 	encoded, _ := json.Marshal(content)
@@ -164,9 +166,23 @@ func TestAddFixtureSubstitutionRanIncludingNameNotInPath(t *testing.T) {
 	text := string(committed)
 	for label, forbidden := range map[string]string{
 		"home path": homePath, "username": "alice", "remote URL": remoteURL, "credential": credential, "personal name": name,
+		"branch name": branchFeature, "remote branch": remoteBranch,
 	} {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("committed bytes still contain the %s: %s", label, text)
+		}
+	}
+	var decoded struct {
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(text)), &decoded); err != nil {
+		t.Fatalf("committed fixture is not JSON: %v", err)
+	}
+	for _, preserved := range []string{"my home is", "benign content stays", "<PROJECT_URL>", "<NAME>", "<BRANCH>", "<USER>"} {
+		if !strings.Contains(decoded.Message.Content, preserved) {
+			t.Fatalf("committed content lost %q or its substitution token: %q", preserved, decoded.Message.Content)
 		}
 	}
 	index := loadedFixtureRows(t, corpusDir, "claude-code")
@@ -333,5 +349,26 @@ func TestAddFixtureBenignHistorySessionRecordsEmptySubstitutions(t *testing.T) {
 	}
 	if err := result.PrivacyPass.Validate(); err != nil {
 		t.Fatalf("empty privacy pass invalid: %v", err)
+	}
+}
+
+func TestAddFixtureRefusesMalformedJSONLLineInsteadOfPassingItThrough(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	lines := []string{
+		`{"type":"session_meta","payload":{"id":"019e7724-38f5-7660-b2d7-2eda237d4a7d","cli_version":"0.99.0"}}`,
+		`{"type":"event_msg","payload":{"type":"token_count","text":"key sk-ant-0123456789abcdef"`,
+	}
+	session := testSessionFile(t, dir, lines)
+	corpusDir := filepath.Join(dir, "corpus")
+	_, err := AddFixture(AddOptions{
+		CorpusDir: corpusDir, Harness: harnessCodex, SessionPath: session,
+		CaptureVersion: "0.99.0", ReviewedBy: "reviewer", Source: FixtureSourceHistory,
+	})
+	if err == nil || !strings.Contains(err.Error(), "not a valid JSON object") {
+		t.Fatalf("malformed JSONL error = %v", err)
+	}
+	if _, statErr := os.Stat(corpusDir); !os.IsNotExist(statErr) {
+		t.Fatalf("refused add wrote to the corpus: %v", statErr)
 	}
 }

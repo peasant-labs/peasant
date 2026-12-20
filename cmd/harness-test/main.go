@@ -74,11 +74,12 @@ const (
 
 func usage(w io.Writer) {
 	fmt.Fprint(w, `usage:
-  harness-test check --harness <id> (--control | --version <v>) [--corpus-only] [--canary]
+  harness-test check --harness <id> (--control | --version <v>) [--canary | --corpus-only]
   harness-test corpus add --harness <id> --session <path> --capture-version <v> --substitute <name>... [--source history] [--reviewed-by <handle>]
   harness-test releases [--json]
   harness-test watch [--force-all] [--json]
   harness-test lane-run --harness <id> --version <v> --work-root <dir> --image-digest <d> [--control-version <v>] [--corpus-only] [--run-id <id>] [--corpus-fs <dir>]
+                           (--control-version is required unless --corpus-only)
   harness-test report --verdict <path>... --run-url <url> [--repo <owner/name>] [--registry-path <path>] [--upstream <harness=text>]...
 `)
 }

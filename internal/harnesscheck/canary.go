@@ -112,6 +112,7 @@ type CanaryRunResult struct {
 	ExitCode     int
 	TimedOut     bool
 	BudgetReason string
+	Detail       string
 	Err          error
 }
 
@@ -131,22 +132,18 @@ func (ExecCanaryRunner) RunCanary(ctx context.Context, request CanaryJobRequest)
 	budget := time.Duration(request.Declaration.Budget.MaxWallSeconds) * time.Second
 	runCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	command := exec.CommandContext(runCtx, "bash", request.Script)
+	enforcedCtx, cancelEnforced := context.WithCancel(runCtx)
+	defer cancelEnforced()
+	command := exec.CommandContext(enforcedCtx, "bash", request.Script)
 	command.Dir = request.JobDir
-	env := append([]string{}, os.Environ()...)
-	env = append(env,
+	command.Env = append(os.Environ(),
 		"HOME="+request.JobDir,
 		"HARNESS_VERSION="+request.Version,
 		"HARNESS_JOB="+request.Job,
 		"CLAUDE_CONFIG_DIR="+filepath.Join(request.JobDir, ".claude"),
 		"CODEX_HOME="+filepath.Join(request.JobDir, ".codex"),
 	)
-	command.Env = env
-	enforcedCtx, cancelEnforced := context.WithCancel(runCtx)
-	defer cancelEnforced()
-	command = exec.CommandContext(enforcedCtx, "bash", request.Script)
-	command.Dir = request.JobDir
-	command.Env = env
+	configureCanaryProcess(command)
 	var exceeded atomic.Bool
 	stopPoll := make(chan struct{})
 	go func() {
@@ -166,9 +163,12 @@ func (ExecCanaryRunner) RunCanary(ctx context.Context, request CanaryJobRequest)
 			}
 		}
 	}()
-	_, err := command.CombinedOutput()
+	output, err := command.CombinedOutput()
 	close(stopPoll)
 	result := CanaryRunResult{}
+	if detail := canaryOutputTail(output); detail != "" {
+		result.Detail = detail
+	}
 	if exceeded.Load() {
 		result.BudgetReason = "model call budget exceeded"
 		result.Err = fmt.Errorf("model call budget exceeded")
@@ -206,6 +206,9 @@ func EvaluateCanaryJob(request CanaryJobRequest, run CanaryRunResult) (JobRecord
 			reason = fmt.Sprintf("script exited non-zero (%d)", run.ExitCode)
 		} else if run.Err != nil {
 			reason = "script failed to run"
+		}
+		if run.Detail != "" {
+			reason += ": " + run.Detail
 		}
 		return JobRecord{Status: JobStatusNoResult, Reason: reason}, false
 	}
@@ -348,4 +351,28 @@ func CanarySessionRoot(harness, jobDir string) string {
 	default:
 		return jobDir
 	}
+}
+
+// canaryOutputTail bounds script output for a job reason without copying an
+// unbounded log into the verdict. Control characters are dropped.
+func canaryOutputTail(output []byte) string {
+	trimmed := bytes.TrimSpace(output)
+	if len(trimmed) == 0 {
+		return ""
+	}
+	if len(trimmed) > 240 {
+		trimmed = trimmed[len(trimmed)-240:]
+	}
+	var b strings.Builder
+	for _, r := range string(trimmed) {
+		if r == '\n' || r == '\r' || r == '\t' {
+			b.WriteByte(' ')
+			continue
+		}
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
 }

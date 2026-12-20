@@ -1,6 +1,8 @@
 package harnesscheck
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	regexp "github.com/wasilibs/go-re2"
@@ -44,6 +46,9 @@ func AddFixture(opts AddOptions) (AddResult, error) {
 	}
 	if strings.TrimSpace(opts.CaptureVersion) == "" {
 		return AddResult{}, fmt.Errorf("corpus add: --capture-version is required; a fixture with no version is refused")
+	}
+	if err := ValidateReleaseVersion(opts.CaptureVersion); err != nil {
+		return AddResult{}, fmt.Errorf("corpus add: capture version: %w", err)
 	}
 	if strings.TrimSpace(opts.SessionPath) == "" {
 		return AddResult{}, fmt.Errorf("corpus add: --session is required")
@@ -172,10 +177,21 @@ func remotePatterns() []redact.UserPattern {
 	return []redact.UserPattern{
 		{ID: "corpus_remote_url", Category: redact.CategoryProject, Pattern: `(?:https?|ssh)://[^\s"'<>]+`, Replacement: "<PROJECT_URL>"},
 		{ID: "corpus_remote_scp", Category: redact.CategoryProject, Pattern: `git@[A-Za-z0-9._-]+:[^\s"'<>]+`, Replacement: "<PROJECT_URL>"},
+		{ID: "corpus_branch_head", Category: redact.CategoryProject, Pattern: `(?m)^\* [^\s]+`, Replacement: "<BRANCH>"},
+		{ID: "corpus_branch_remote", Category: redact.CategoryProject, Pattern: `\b(?:origin|upstream)/[A-Za-z0-9._/-]+`, Replacement: "<BRANCH>"},
 	}
 }
 
 func redactJSONLLines(data []byte, redactor redact.Redactor) ([]byte, error) {
+	for i, line := range bytes.Split(data, []byte("\n")) {
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) == 0 {
+			continue
+		}
+		if trimmed[0] != '{' || !json.Valid(trimmed) {
+			return nil, fmt.Errorf("line %d is not a valid JSON object; refusing to pass unredacted bytes into the corpus", i+1)
+		}
+	}
 	return redact.RedactJSONLBytes(redactor, data, redact.WithRedactScannerBufSize(defaults.ScannerInitBuf, defaults.RedactScannerMaxLineBytes))
 }
 
@@ -233,32 +249,21 @@ func sanitizeVersionToken(version string) string {
 }
 
 func relativeFixturePath(harness, sessionPath string, data []byte, captureVersion string) (string, error) {
+	identity := SessionIdentity(harness, data)
+	if identity == "" {
+		return "", fmt.Errorf("session bytes name no session identity; a fixture needs a stable identity")
+	}
+	if !safeFixtureToken(identity) {
+		return "", fmt.Errorf("session identity %q is not a safe fixture token", identity)
+	}
 	switch harness {
 	case harnessCodex:
 		// Codex adapters walk {root}/sessions/YYYY/MM/DD/rollout-*.jsonl and
 		// read session_index.jsonl from the parent of sessions/.
-		base := filepath.Base(sessionPath)
-		if strings.HasPrefix(base, "rollout-") && safeFixtureToken(base) {
-			return filepath.ToSlash(filepath.Join("sessions", "2026", "01", "01", base)), nil
-		}
-		id := SessionIdentity(harness, data)
-		if id == "" {
-			id = fixtureNameFor(harness, data, captureVersion)
-		}
-		if !safeFixtureToken(id) {
-			return "", fmt.Errorf("session identity %q is not a safe fixture token", id)
-		}
-		return filepath.ToSlash(filepath.Join("sessions", "2026", "01", "01", "rollout-2026-01-01T00-00-00-"+id+".jsonl")), nil
+		return filepath.ToSlash(filepath.Join("sessions", "2026", "01", "01", "rollout-2026-01-01T00-00-00-"+identity+".jsonl")), nil
 	default:
 		// Claude discovers {slug}/{uuid}.jsonl beneath its source root.
-		id := SessionIdentity(harness, data)
-		if id == "" {
-			id = fixtureNameFor(harness, data, captureVersion)
-		}
-		if !safeFixtureToken(id) {
-			return "", fmt.Errorf("session identity %q is not a safe fixture token", id)
-		}
-		return filepath.ToSlash(filepath.Join("-home-user-projects-harness-corpus", id+".jsonl")), nil
+		return filepath.ToSlash(filepath.Join("-home-user-projects-harness-corpus", identity+".jsonl")), nil
 	}
 }
 

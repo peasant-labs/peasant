@@ -413,7 +413,9 @@ func TestReporterCases(t *testing.T) {
 					t.Fatalf("issue body is empty or carries a ping:\n%s", issue.Body)
 				}
 				for _, fragment := range []string{
-					"## Evidence identity", "## Expected versus observed", "## Jobs", "## Reproduce locally",
+					"## What failed", "Why this class:", "## Assertions", "## Evidence identity", "## Expected versus observed", "## Jobs", "## Reproduce locally",
+					"verdict schema: `harness-drift-verdict/1`", "run id: `run-test`", "version under test: `2.2.0`", "control version: `2.1.47`",
+					"corpus digest: `sha256:test`", "adapter version: 6", "indexer version: 31", "redaction version: `3.2.1`", "image digest: `sha256:image`",
 					"Run: https://example.test/run/1", "## Upstream signal", "upstream release notes",
 					"- `corpus`: complete", "- `A`: complete", "- `B`: complete",
 					"harness-test check --harness '" + harness + "' --version '2.2.0'",
@@ -423,10 +425,20 @@ func TestReporterCases(t *testing.T) {
 					}
 				}
 				for _, assertion := range verdict.Assertions {
-					if assertion.ID == primary && assertion.Detail != nil && len(assertion.Detail.Kinds) > 0 {
-						if !strings.Contains(issue.Body, assertion.Detail.Kinds[0].Kind) {
-							t.Fatalf("issue body does not name unclassified kind %s:\n%s", assertion.Detail.Kinds[0].Kind, issue.Body)
-						}
+					if assertion.ID != primary || assertion.Detail == nil {
+						continue
+					}
+					if len(assertion.Detail.Kinds) > 0 && !strings.Contains(issue.Body, assertion.Detail.Kinds[0].Kind) {
+						t.Fatalf("issue body does not name unclassified kind %s:\n%s", assertion.Detail.Kinds[0].Kind, issue.Body)
+					}
+					if len(assertion.Detail.Keys) > 0 && !strings.Contains(issue.Body, assertion.Detail.Keys[0]) {
+						t.Fatalf("issue body does not name missing key %s:\n%s", assertion.Detail.Keys[0], issue.Body)
+					}
+					if assertion.Detail.Fixture != "" && !strings.Contains(issue.Body, assertion.Detail.Fixture) {
+						t.Fatalf("issue body does not name fixture %s:\n%s", assertion.Detail.Fixture, issue.Body)
+					}
+					if assertion.Detail.Error != "" && !strings.Contains(issue.Body, assertion.Detail.Error) {
+						t.Fatalf("issue body does not carry detail error %q:\n%s", assertion.Detail.Error, issue.Body)
 					}
 				}
 			}
@@ -438,6 +450,38 @@ func TestReporterCases(t *testing.T) {
 			}
 			if len(client.closedIssues) != expect.ClosedIssues {
 				t.Fatalf("closed issues = %d, want %d", len(client.closedIssues), expect.ClosedIssues)
+			}
+			for _, comment := range client.commentedIssue {
+				if strings.TrimSpace(comment.Body) == "" {
+					t.Fatalf("empty comment posted to issue #%d", comment.Number)
+				}
+			}
+			if verdict.Outcome == RunPassed {
+				expectedNumbers := map[int]bool{}
+				for _, issue := range row.OpenIssues {
+					expectedNumbers[issue.Number] = true
+				}
+				for _, comment := range client.commentedIssue {
+					if !expectedNumbers[comment.Number] {
+						t.Fatalf("comment posted to unexpected issue #%d", comment.Number)
+					}
+					if !strings.Contains(comment.Body, "Passing verdict for `claude-code 2.2.0`") || !strings.Contains(comment.Body, "https://example.test/run/1") {
+						t.Fatalf("closing comment = %q", comment.Body)
+					}
+				}
+				for _, number := range client.closedIssues {
+					if !expectedNumbers[number] {
+						t.Fatalf("closed unexpected issue #%d", number)
+					}
+				}
+				if len(client.closedIssues) != len(expectedNumbers) {
+					t.Fatalf("closed issues = %v, want %v", client.closedIssues, expectedNumbers)
+				}
+			}
+			if row.Name == "repeat-drift-comments-existing-issue" {
+				if len(client.commentedIssue) != 1 || client.commentedIssue[0].Number != 40 || !strings.Contains(client.commentedIssue[0].Body, "canary.no-unclassified-kind") {
+					t.Fatalf("repeat drift comment = %+v", client.commentedIssue)
+				}
 			}
 			for class, want := range expect.OpenIssueCount {
 				got := 0
@@ -544,6 +588,9 @@ func TestReporterCases(t *testing.T) {
 					}
 					if record.Evidence.AdapterVersion != verdict.Adapter.AdapterVersion || record.Evidence.IndexerVersion != verdict.Adapter.IndexerVersion || record.Evidence.RedactionVersion != verdict.Redaction.Version {
 						t.Fatalf("evidence revisions = %+v", record.Evidence)
+					}
+					if record.Evidence.VerdictAt != "2026-12-20T12:00:00Z" {
+						t.Fatalf("evidence verdict_at = %q", record.Evidence.VerdictAt)
 					}
 					baseRecord := baseRegistry.Harnesses[harness]
 					if record.MinimumSupported != baseRecord.MinimumSupported || !reflect.DeepEqual(record.ReleaseSource, baseRecord.ReleaseSource) {

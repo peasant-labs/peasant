@@ -132,6 +132,7 @@ cases:
       commented_pr: 1
       registry_changed: true
       new_version: "2.2.0"
+      evidence_source: verdict
       open_pr_count: 1
   - name: corpus-unclassified-opens-defect-issue
     verdict:

@@ -308,7 +308,7 @@ func runIngestAndCensus(ctx context.Context, harness, sourceRoot, outputDir stri
 		}
 		dataPath := sourcePath
 		if outputPath := outputBySession[session.SessionID.String()]; outputPath != "" {
-			transcriptPath := filepath.Join(outputPath, session.SessionID.String()+defaults.TranscriptPrefix+string(session.SourceFormat))
+			transcriptPath := ingest.RetainedTranscriptPath(filepath.Join(outputPath, session.SessionID.String()+defaults.MetadataSuffix), session.SessionID, session.SourceFormat)
 			if _, statErr := os.Stat(transcriptPath); statErr == nil {
 				dataPath = transcriptPath
 			}

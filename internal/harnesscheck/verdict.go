@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 )
@@ -595,12 +596,33 @@ func ValidateVerdict(v Verdict) error {
 	if v.Outcome != RunPassed && strings.TrimSpace(v.Reason) == "" {
 		return fmt.Errorf("verdict: non-passing run name %q has an empty reason", v.Outcome)
 	}
+	allowedJobs := []string{string(JobCorpus), string(JobControl), string(JobUnderTest)}
 	for name, record := range v.Jobs {
+		if !slices.Contains(allowedJobs, name) {
+			return fmt.Errorf("verdict: unknown job %q", name)
+		}
 		if _, err := ParseJobStatus(string(record.Status)); err != nil {
 			return fmt.Errorf("verdict: job %s: %w", name, err)
 		}
 	}
+	if _, ok := v.Jobs[string(JobCorpus)]; !ok {
+		return fmt.Errorf("verdict: corpus job result is missing")
+	}
+	fullJobs := false
+	for _, name := range []string{string(JobControl), string(JobUnderTest)} {
+		if _, ok := v.Jobs[name]; ok {
+			fullJobs = true
+		}
+	}
+	if fullJobs {
+		for _, name := range []string{string(JobControl), string(JobUnderTest)} {
+			if _, ok := v.Jobs[name]; !ok {
+				return fmt.Errorf("verdict: job %s is missing from a full run", name)
+			}
+		}
+	}
 	seenAssertions := make(map[AssertionID]bool, len(v.Assertions))
+	normalizedAssertions := make([]Assertion, 0, len(v.Assertions))
 	for _, assertion := range v.Assertions {
 		if !slices.Contains(AssertionIDs, assertion.ID) {
 			return fmt.Errorf("verdict: unknown assertion %q", assertion.ID)
@@ -629,6 +651,16 @@ func ValidateVerdict(v Verdict) error {
 				return fmt.Errorf("verdict: assertion %q has no %s result", assertion.ID, name)
 			}
 		}
+		normalized, err := normalizeAssertion(assertion, v.Jobs)
+		if err != nil {
+			return err
+		}
+		for _, name := range wantJobs {
+			if normalized.Jobs[name] != assertion.Jobs[name] {
+				return fmt.Errorf("verdict: assertion %q job %s result %q does not match job completion %q", assertion.ID, name, assertion.Jobs[name], normalized.Jobs[name])
+			}
+		}
+		normalizedAssertions = append(normalizedAssertions, normalized)
 	}
 	for _, required := range []AssertionID{AssertionCorpusIngest, AssertionCorpusNoUnclassifiedKind, AssertionCorpusCoverage} {
 		if !seenAssertions[required] {
@@ -639,6 +671,9 @@ func ValidateVerdict(v Verdict) error {
 	hasCanaryUnknown := seenAssertions[AssertionCanaryNoUnclassifiedKind]
 	if hasCanaryIngest != hasCanaryUnknown {
 		return fmt.Errorf("verdict: canary assertions must be present together")
+	}
+	if fullJobs != hasCanaryIngest {
+		return fmt.Errorf("verdict: full job set and canary assertion pair must be present together")
 	}
 	hasDrift, hasDefect := false, false
 	for _, issue := range v.Issues {
@@ -672,10 +707,10 @@ func ValidateVerdict(v Verdict) error {
 		}
 	}
 	required := []JobName{JobCorpus}
-	if hasCanaryIngest || hasCanaryUnknown {
+	if fullJobs {
 		required = []JobName{JobCorpus, JobControl, JobUnderTest}
 	}
-	projectedIssues, _ := projectIssues(v.Assertions, v.Jobs)
+	projectedIssues, _ := projectIssues(normalizedAssertions, v.Jobs)
 	projectedOutcome := deriveOutcome(projectedIssues, v.Jobs, required)
 	if !issuesEqual(projectedIssues, v.Issues) {
 		return fmt.Errorf("verdict: issues %+v do not match the projection from completed assertions %+v", v.Issues, projectedIssues)
@@ -705,6 +740,10 @@ func ParseVerdict(data []byte) (Verdict, error) {
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&verdict); err != nil {
 		return Verdict{}, fmt.Errorf("verdict: decode: %w", err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return Verdict{}, fmt.Errorf("verdict: trailing data after the verdict document")
 	}
 	if err := ValidateVerdict(verdict); err != nil {
 		return Verdict{}, err

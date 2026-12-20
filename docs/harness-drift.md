@@ -23,13 +23,14 @@ in CI.
 
 ```sh
 harness-test check --harness <id> --control --corpus-only
-harness-test check --harness <id> --version <v>            # full run in a container
+harness-test check --harness <id> --version <v> [--canary] # full run in a container (--canary explicit; default full)
 harness-test corpus add --harness <id> --session <path> --capture-version <v> \
   --substitute "<name>" --reviewed-by <handle>             # re-record a redacted fixture
 harness-test releases [--json]
 harness-test watch [--force-all] [--json]
-harness-test lane-run --harness <id> --control-version <v> --version <v> --work-root <dir> \
-  --image-digest <sha256:...> [--corpus-fs <dir>] [--corpus-only]
+harness-test lane-run --harness <id> --version <v> --work-root <dir> \
+  --image-digest <sha256:...> [--control-version <v>] [--corpus-fs <dir>] [--corpus-only]
+                                # --control-version is required for a full run
 harness-test report --verdict <path>... --run-url <url> [--repo <owner/name>]
 ```
 
