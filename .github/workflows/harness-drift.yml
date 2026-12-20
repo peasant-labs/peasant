@@ -72,7 +72,12 @@ jobs:
   lane:
     name: stage two - lane ${{ matrix.harness }} ${{ matrix.version }}
     needs: watch
-    if: needs.watch.outputs.has_changes == 'true'
+    # The scheduled canary lane stays disabled until the canary credential and
+    # spend ownership decision is recorded by setting the repository variable
+    # HARNESS_DRIFT_CANARY_READY to true. A manual dispatch runs it directly.
+    if: >-
+      needs.watch.outputs.has_changes == 'true' &&
+      (vars.HARNESS_DRIFT_CANARY_READY == 'true' || github.event_name == 'workflow_dispatch')
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 45
     permissions:

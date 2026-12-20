@@ -26,6 +26,7 @@ func TestHarnessDriftWorkflowContract(t *testing.T) {
 		"harness-test lane-run",
 		"--corpus-fs /harness",
 		"stage one runs",
+		"HARNESS_DRIFT_CANARY_READY",
 		"permissions:\n      contents: read",
 		"pull-requests: write",
 		"issues: write",

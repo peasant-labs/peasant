@@ -56,5 +56,8 @@ bump pull request changing only the registry record's `validated_through` and
 The scheduled workflow's canary jobs read
 `secrets.HARNESS_CANARY_ANTHROPIC_API_KEY` and
 `secrets.HARNESS_CANARY_OPENAI_API_KEY`. Which account owns that spend and how
-the secret is rotated is an open ownership decision; an absent secret leaves
-the canary jobs `no_result` and files nothing (`infrastructure`).
+the secret is rotated is an open ownership decision: the scheduled lane stays
+disabled until the repository variable `HARNESS_DRIFT_CANARY_READY` is set to
+`true` after that decision is recorded. A manual `workflow_dispatch` runs the
+lane directly. An absent secret leaves the canary jobs `no_result` and files
+nothing (`infrastructure`).
