@@ -125,6 +125,7 @@ func TestAddFixtureSubstitutionRanIncludingNameNotInPath(t *testing.T) {
 	credential := "AKIAIOSFODNN7EXAMPLE"
 	name := "Zelda Quill"
 	branchFeature := "secret-org/secret-feature"
+	slashlessBranch := "release-candidate"
 	remoteBranch := "origin/private-branch"
 	type testMessage struct {
 		Role    string `json:"role"`
@@ -141,7 +142,7 @@ func TestAddFixtureSubstitutionRanIncludingNameNotInPath(t *testing.T) {
 		Message: testMessage{
 			Role: "user",
 			Content: "my home is " + homePath + " and remote " + remoteURL + " with key " + credential +
-				"; ask " + name + " to review it\n* " + branchFeature + "\n  " + remoteBranch + "\nbenign content stays",
+				"; ask " + name + " to review it\n* " + branchFeature + "\n* " + slashlessBranch + "\n  " + remoteBranch + "\n* a markdown bullet stays\nbenign content stays",
 		},
 	}
 	encoded, _ := json.Marshal(content)
@@ -166,7 +167,7 @@ func TestAddFixtureSubstitutionRanIncludingNameNotInPath(t *testing.T) {
 	text := string(committed)
 	for label, forbidden := range map[string]string{
 		"home path": homePath, "username": "alice", "remote URL": remoteURL, "credential": credential, "personal name": name,
-		"branch name": branchFeature, "remote branch": remoteBranch,
+		"branch name": branchFeature, "slashless branch": slashlessBranch, "remote branch": remoteBranch,
 	} {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("committed bytes still contain the %s: %s", label, text)
@@ -180,7 +181,7 @@ func TestAddFixtureSubstitutionRanIncludingNameNotInPath(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.TrimSpace(text)), &decoded); err != nil {
 		t.Fatalf("committed fixture is not JSON: %v", err)
 	}
-	for _, preserved := range []string{"my home is", "benign content stays", "<PROJECT_URL>", "<NAME>", "<BRANCH>", "<USER>"} {
+	for _, preserved := range []string{"my home is", "benign content stays", "* a markdown bullet stays", "<PROJECT_URL>", "<NAME>", "<BRANCH>", "<USER>"} {
 		if !strings.Contains(decoded.Message.Content, preserved) {
 			t.Fatalf("committed content lost %q or its substitution token: %q", preserved, decoded.Message.Content)
 		}
