@@ -1,0 +1,146 @@
+required_names:
+  - drift-opens-one-issue
+  - repeat-drift-comments-existing-issue
+  - control-red-test-green-is-defect-not-drift
+  - drift-and-defect-both-file
+  - passing-verdict-closes-both-classes
+  - clean-verdict-opens-one-bump-pull-request
+  - failed-run-never-bumps
+  - passing-never-writes-default-branch
+  - second-clean-version-rewrites-pull-request
+  - corpus-defect-opens-issue-and-no-bump
+cases:
+  - name: drift-opens-one-issue
+    verdict:
+      outcome: drift
+      issues:
+        - {class: drift, primary_assertion: canary.no-unclassified-kind}
+    open_issues: []
+    open_pr: false
+    expect:
+      created_issues: 1
+      created_classes: [drift]
+      commented_issues: 0
+      closed_issues: 0
+      bump_action: none
+      registry_changed: false
+  - name: repeat-drift-comments-existing-issue
+    verdict:
+      outcome: drift
+      issues:
+        - {class: drift, primary_assertion: canary.no-unclassified-kind}
+    open_issues:
+      - {class: drift, number: 40}
+    open_pr: false
+    expect:
+      created_issues: 0
+      commented_issues: 1
+      closed_issues: 0
+      open_issue_count:
+        drift: 1
+      bump_action: none
+      registry_changed: false
+  - name: control-red-test-green-is-defect-not-drift
+    verdict:
+      outcome: defect
+      issues:
+        - {class: defect, primary_assertion: canary.ingest}
+    open_issues: []
+    open_pr: false
+    expect:
+      created_issues: 1
+      created_classes: [defect]
+      bump_action: none
+      registry_changed: false
+  - name: drift-and-defect-both-file
+    verdict:
+      outcome: defect
+      issues:
+        - {class: drift, primary_assertion: canary.ingest}
+        - {class: defect, primary_assertion: canary.no-unclassified-kind}
+    assert_cross_reference: true
+    open_issues: []
+    open_pr: false
+    expect:
+      created_issues: 2
+      created_classes: [drift, defect]
+      bump_action: none
+      registry_changed: false
+  - name: passing-verdict-closes-both-classes
+    verdict:
+      outcome: passed
+      issues: []
+    open_issues:
+      - {class: drift, number: 51}
+      - {class: defect, number: 52}
+    open_pr: false
+    expect:
+      created_issues: 0
+      commented_issues: 2
+      closed_issues: 2
+      bump_action: created
+      registry_changed: true
+      new_version: "2.2.0"
+  - name: clean-verdict-opens-one-bump-pull-request
+    verdict:
+      outcome: passed
+      issues: []
+    open_issues: []
+    open_pr: false
+    expect:
+      created_issues: 0
+      bump_action: created
+      registry_changed: true
+      new_version: "2.2.0"
+      evidence_source: verdict
+  - name: failed-run-never-bumps
+    verdict:
+      outcome: infrastructure
+      issues: []
+      jobs:
+        A: {status: no_result, reason: script exited non-zero}
+    open_issues: []
+    open_pr: true
+    expect:
+      created_issues: 0
+      bump_action: none
+      registry_changed: false
+      unchanged_registry: true
+  - name: passing-never-writes-default-branch
+    verdict:
+      outcome: passed
+      issues: []
+    open_issues: []
+    open_pr: false
+    expect:
+      bump_action: created
+      registry_changed: true
+      new_version: "2.2.0"
+      default_branch_unchanged: true
+  - name: second-clean-version-rewrites-pull-request
+    verdict:
+      outcome: passed
+      issues: []
+    open_issues: []
+    open_pr: true
+    open_pr_number: 55
+    expect:
+      created_issues: 0
+      bump_action: updated
+      bump_pr: 55
+      commented_pr: 1
+      registry_changed: true
+      new_version: "2.2.0"
+      open_pr_count: 1
+  - name: corpus-defect-opens-issue-and-no-bump
+    verdict:
+      outcome: defect
+      issues:
+        - {class: defect, primary_assertion: corpus.coverage}
+    open_issues: []
+    open_pr: false
+    expect:
+      created_issues: 1
+      created_classes: [defect]
+      bump_action: none
+      registry_changed: false

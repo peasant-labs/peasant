@@ -1,0 +1,26 @@
+# Canary for codex: one image, one adapter, only the installed release
+# differs. required_features is the whole completion predicate.
+harness: codex
+script: canary.sh
+required_features:
+  - tool-use-round-trip
+  - reasoning-summary
+  - message-round-trip
+  - function-call-output
+feature_evidence:
+  tool-use-round-trip:
+    path_glob: ".codex/sessions/**/rollout-*.jsonl"
+    contains: '"type":"function_call"'
+  reasoning-summary:
+    path_glob: ".codex/sessions/**/rollout-*.jsonl"
+    contains: '"type":"reasoning"'
+  message-round-trip:
+    path_glob: ".codex/sessions/**/rollout-*.jsonl"
+    contains: '"role":"assistant"'
+  function-call-output:
+    path_glob: ".codex/sessions/**/rollout-*.jsonl"
+    contains: '"type":"function_call_output"'
+model_call_type: response_item
+budget:
+  max_wall_seconds: 600
+  max_model_calls: 12

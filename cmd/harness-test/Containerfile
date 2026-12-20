@@ -1,0 +1,15 @@
+# Image composition for the harness drift lane: one image carries the lane
+# binary, the adapter and both canary scripts; only the harness release each
+# canary job installs into its own HOME differs between job A and job B.
+FROM golang:1.24-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -o /out/harness-test ./cmd/harness-test
+
+FROM node:22-bookworm-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends bash ca-certificates git \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/harness-test /usr/local/bin/harness-test
+ENTRYPOINT ["/usr/local/bin/harness-test"]

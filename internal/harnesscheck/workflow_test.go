@@ -1,0 +1,65 @@
+package harnesscheck
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestHarnessDriftWorkflowContract(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("../../.github/workflows/harness-drift.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflow := string(data)
+	for _, required := range []string{
+		"schedule:",
+		"workflow_dispatch:",
+		"force_all:",
+		"stage one - resolve releases",
+		"stage two - lane",
+		"stage four - reporter",
+		"runs-on: ubuntu-latest",
+		"harness-test lane-run",
+		"--corpus-fs /harness",
+		"stage one runs",
+		"permissions:\n      contents: read",
+		"pull-requests: write",
+		"issues: write",
+	} {
+		if !strings.Contains(strings.ToLower(workflow), strings.ToLower(required)) {
+			t.Fatalf("workflow lacks %q", required)
+		}
+	}
+	for _, forbidden := range []string{
+		"gh pr merge",
+		"merge-async",
+		"pulls/merge",
+		"git push",
+	} {
+		if strings.Contains(workflow, forbidden) {
+			t.Fatalf("workflow contains forbidden merge/default-branch write %q", forbidden)
+		}
+	}
+	// Stage one must not carry a secret reference.
+	watchStart := strings.Index(workflow, "  watch:")
+	laneStart := strings.Index(workflow, "  lane:")
+	if watchStart < 0 || laneStart < 0 || laneStart <= watchStart {
+		t.Fatal("workflow job layout is not watch then lane")
+	}
+	if strings.Contains(workflow[watchStart:laneStart], "secrets.") {
+		t.Fatal("stage one references a secret")
+	}
+	// The reporter job owns contents write; stage one and stage two do not.
+	reportStart := strings.Index(workflow, "  report:")
+	if reportStart < 0 || reportStart <= laneStart {
+		t.Fatal("workflow lacks the reporter job after lane")
+	}
+	if strings.Contains(workflow[laneStart:reportStart], "contents: write") {
+		t.Fatal("stage two lane holds contents: write")
+	}
+	if !strings.Contains(workflow[reportStart:], "contents: write") {
+		t.Fatal("reporter job lacks the branch write permission it needs")
+	}
+}

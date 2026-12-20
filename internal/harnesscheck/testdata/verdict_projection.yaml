@@ -1,0 +1,254 @@
+required_names:
+  - all-pass-full
+  - all-pass-corpus-only
+  - corpus-ingest-fails
+  - corpus-no-unclassified-kind-fails
+  - corpus-coverage-fails-both-canaries-pass
+  - canary-pass-pass-passes
+  - canary-pass-fail-is-drift
+  - canary-fail-fail-is-defect
+  - canary-fail-pass-is-defect
+  - drift-and-defect-both-file
+  - corpus-defect-beside-drift
+  - corpus-failure-beside-dead-canary
+  - all-required-no-result-is-infrastructure
+  - required-job-missing-is-no-result
+  - assertion-result-for-no-result-job-is-not-run
+  - absent-job-result-is-not-run
+  - multiple-defects-collapse-to-one-class
+  - corpus-only-failure-is-defect
+cases:
+  - name: all-pass-full
+    required: [corpus, A, B]
+    jobs:
+      corpus: {status: complete}
+      A: {status: complete}
+      B: {status: complete}
+    assertions:
+      - {id: corpus.ingest, jobs: {corpus: pass}}
+      - {id: corpus.no-unclassified-kind, jobs: {corpus: pass}}
+      - {id: corpus.coverage, jobs: {corpus: pass}}
+      - {id: canary.ingest, jobs: {A: pass, B: pass}}
+      - {id: canary.no-unclassified-kind, jobs: {A: pass, B: pass}}
+    outcome: passed
+    issues: []
+  - name: all-pass-corpus-only
+    required: [corpus]
+    jobs:
+      corpus: {status: complete}
+    assertions:
+      - {id: corpus.ingest, jobs: {corpus: pass}}
+      - {id: corpus.no-unclassified-kind, jobs: {corpus: pass}}
+      - {id: corpus.coverage, jobs: {corpus: pass}}
+    outcome: passed
+    issues: []
+  - name: corpus-ingest-fails
+    required: [corpus, A, B]
+    jobs:
+      corpus: {status: complete}
+      A: {status: complete}
+      B: {status: complete}
+    assertions:
+      - {id: corpus.ingest, jobs: {corpus: fail}}
+      - {id: corpus.no-unclassified-kind, jobs: {corpus: pass}}
+      - {id: corpus.coverage, jobs: {corpus: pass}}
+      - {id: canary.ingest, jobs: {A: pass, B: pass}}
+      - {id: canary.no-unclassified-kind, jobs: {A: pass, B: pass}}
+    outcome: defect
+    issues:
+      - {class: defect, primary: corpus.ingest}
+    reason_contains: ["corpus.ingest failed"]
+  - name: corpus-no-unclassified-kind-fails
+    required: [corpus, A, B]
+    jobs:
+      corpus: {status: complete}
+      A: {status: complete}
+      B: {status: complete}
+    assertions:
+      - {id: corpus.ingest, jobs: {corpus: pass}}
+      - {id: corpus.no-unclassified-kind, jobs: {corpus: fail}}
+      - {id: corpus.coverage, jobs: {corpus: pass}}
+      - {id: canary.ingest, jobs: {A: pass, B: pass}}
+      - {id: canary.no-unclassified-kind, jobs: {A: pass, B: pass}}
+    outcome: defect
+    issues:
+      - {class: defect, primary: corpus.no-unclassified-kind}
+  - name: corpus-coverage-fails-both-canaries-pass
+    required: [corpus, A, B]
+    jobs:
+      corpus: {status: complete}
+      A: {status: complete}
+      B: {status: complete}
+    assertions:
+      - {id: corpus.ingest, jobs: {corpus: pass}}
+      - {id: corpus.no-unclassified-kind, jobs: {corpus: pass}}
+      - {id: corpus.coverage, jobs: {corpus: fail}}
+      - {id: canary.ingest, jobs: {A: pass, B: pass}}
+      - {id: canary.no-unclassified-kind, jobs: {A: pass, B: pass}}
+    outcome: defect
+    issues:
+      - {class: defect, primary: corpus.coverage}
+  - name: canary-pass-pass-passes
+    required: [corpus, A, B]
+    jobs:
+      corpus: {status: complete}
+      A: {status: complete}
+      B: {status: complete}
+    assertions:
+      - {id: corpus.ingest, jobs: {corpus: pass}}
+      - {id: canary.ingest, jobs: {A: pass, B: pass}}
+      - {id: canary.no-unclassified-kind, jobs: {A: pass, B: pass}}
+    outcome: passed
+    issues: []
+  - name: canary-pass-fail-is-drift
+    required: [corpus, A, B]
+    jobs:
+      corpus: {status: complete}
+      A: {status: complete}
+      B: {status: complete}
+    assertions:
+      - {id: corpus.ingest, jobs: {corpus: pass}}
+      - {id: corpus.coverage, jobs: {corpus: pass}}
+      - {id: canary.ingest, jobs: {A: pass, B: pass}}
+      - {id: canary.no-unclassified-kind, jobs: {A: pass, B: fail}}
+    outcome: drift
+    issues:
+      - {class: drift, primary: canary.no-unclassified-kind}
+    reason_contains: ["passes in A and fails in B"]
+  - name: canary-fail-fail-is-defect
+    required: [corpus, A, B]
+    jobs:
+      corpus: {status: complete}
+      A: {status: complete}
+      B: {status: complete}
+    assertions:
+      - {id: corpus.ingest, jobs: {corpus: pass}}
+      - {id: canary.ingest, jobs: {A: fail, B: fail}}
+    outcome: defect
+    issues:
+      - {class: defect, primary: canary.ingest}
+  - name: canary-fail-pass-is-defect
+    required: [corpus, A, B]
+    jobs:
+      corpus: {status: complete}
+      A: {status: complete}
+      B: {status: complete}
+    assertions:
+      - {id: corpus.ingest, jobs: {corpus: pass}}
+      - {id: canary.ingest, jobs: {A: fail, B: pass}}
+    outcome: defect
+    issues:
+      - {class: defect, primary: canary.ingest}
+  - name: drift-and-defect-both-file
+    required: [corpus, A, B]
+    jobs:
+      corpus: {status: complete}
+      A: {status: complete}
+      B: {status: complete}
+    assertions:
+      - {id: corpus.ingest, jobs: {corpus: pass}}
+      - {id: canary.ingest, jobs: {A: pass, B: fail}}
+      - {id: canary.no-unclassified-kind, jobs: {A: fail, B: fail}}
+    outcome: defect
+    issues:
+      - {class: drift, primary: canary.ingest}
+      - {class: defect, primary: canary.no-unclassified-kind}
+    reason_contains: ["drift"]
+  - name: corpus-defect-beside-drift
+    required: [corpus, A, B]
+    jobs:
+      corpus: {status: complete}
+      A: {status: complete}
+      B: {status: complete}
+    assertions:
+      - {id: corpus.ingest, jobs: {corpus: pass}}
+      - {id: corpus.coverage, jobs: {corpus: fail}}
+      - {id: canary.ingest, jobs: {A: pass, B: fail}}
+    outcome: defect
+    issues:
+      - {class: drift, primary: canary.ingest}
+      - {class: defect, primary: corpus.coverage}
+  - name: corpus-failure-beside-dead-canary
+    required: [corpus, A, B]
+    jobs:
+      corpus: {status: complete}
+      A: {status: no_result, reason: script exited non-zero}
+      B: {status: complete}
+    assertions:
+      - {id: corpus.ingest, jobs: {corpus: pass}}
+      - {id: corpus.coverage, jobs: {corpus: fail}}
+      - {id: canary.ingest, jobs: {A: pass, B: pass}}
+      - {id: canary.no-unclassified-kind, jobs: {A: pass, B: pass}}
+    outcome: defect
+    issues:
+      - {class: defect, primary: corpus.coverage}
+  - name: all-required-no-result-is-infrastructure
+    required: [corpus, A, B]
+    jobs:
+      corpus: {status: complete}
+      A: {status: no_result, reason: script exited non-zero}
+      B: {status: no_result, reason: declared feature absent}
+    assertions:
+      - {id: corpus.ingest, jobs: {corpus: pass}}
+      - {id: corpus.no-unclassified-kind, jobs: {corpus: pass}}
+      - {id: corpus.coverage, jobs: {corpus: pass}}
+      - {id: canary.ingest, jobs: {A: pass, B: pass}}
+      - {id: canary.no-unclassified-kind, jobs: {A: pass, B: pass}}
+    outcome: infrastructure
+    issues: []
+    reason_contains: ["A no_result", "B no_result"]
+  - name: required-job-missing-is-no-result
+    required: [corpus, A, B]
+    jobs:
+      corpus: {status: complete}
+    assertions:
+      - {id: corpus.ingest, jobs: {corpus: pass}}
+      - {id: canary.ingest, jobs: {A: pass, B: pass}}
+    outcome: infrastructure
+    issues: []
+  - name: assertion-result-for-no-result-job-is-not-run
+    required: [corpus, A, B]
+    jobs:
+      corpus: {status: complete}
+      A: {status: no_result, reason: script exited non-zero}
+      B: {status: complete}
+    assertions:
+      - {id: corpus.ingest, jobs: {corpus: pass}}
+      - {id: canary.ingest, jobs: {A: fail, B: pass}}
+    outcome: infrastructure
+    issues: []
+  - name: absent-job-result-is-not-run
+    required: [corpus, A, B]
+    jobs:
+      corpus: {status: complete}
+      A: {status: complete}
+      B: {status: complete}
+    assertions:
+      - {id: corpus.ingest, jobs: {corpus: pass}}
+      - {id: canary.ingest, jobs: {A: pass}}
+    outcome: passed
+    issues: []
+    not_run_assertions: [canary.ingest]
+  - name: multiple-defects-collapse-to-one-class
+    required: [corpus, A, B]
+    jobs:
+      corpus: {status: complete}
+      A: {status: complete}
+      B: {status: complete}
+    assertions:
+      - {id: corpus.ingest, jobs: {corpus: fail}}
+      - {id: corpus.coverage, jobs: {corpus: fail}}
+      - {id: canary.no-unclassified-kind, jobs: {A: fail, B: fail}}
+    outcome: defect
+    issues:
+      - {class: defect, primary: corpus.ingest}
+  - name: corpus-only-failure-is-defect
+    required: [corpus]
+    jobs:
+      corpus: {status: complete}
+    assertions:
+      - {id: corpus.ingest, jobs: {corpus: pass}}
+      - {id: corpus.coverage, jobs: {corpus: fail}}
+    outcome: defect
+    issues:
+      - {class: defect, primary: corpus.coverage}
