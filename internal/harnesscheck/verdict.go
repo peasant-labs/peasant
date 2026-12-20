@@ -629,14 +629,20 @@ func ValidateVerdict(v Verdict) error {
 	}
 	seenAssertions := make(map[AssertionID]bool, len(v.Assertions))
 	normalizedAssertions := make([]Assertion, 0, len(v.Assertions))
+	lastCanonicalIndex := -1
 	for _, assertion := range v.Assertions {
-		if !slices.Contains(AssertionIDs, assertion.ID) {
+		canonicalIndex := slices.Index(AssertionIDs, assertion.ID)
+		if canonicalIndex < 0 {
 			return fmt.Errorf("verdict: unknown assertion %q", assertion.ID)
 		}
 		if seenAssertions[assertion.ID] {
 			return fmt.Errorf("verdict: assertion %q appears more than once", assertion.ID)
 		}
 		seenAssertions[assertion.ID] = true
+		if canonicalIndex <= lastCanonicalIndex {
+			return fmt.Errorf("verdict: assertions are not in canonical order")
+		}
+		lastCanonicalIndex = canonicalIndex
 		wantJobs := []string{string(JobCorpus)}
 		if assertion.ID.IsCanary() {
 			wantJobs = []string{string(JobControl), string(JobUnderTest)}

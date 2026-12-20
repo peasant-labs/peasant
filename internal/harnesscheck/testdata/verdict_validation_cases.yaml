@@ -17,6 +17,7 @@ requiredNames:
   - missing-corpus-job
   - full-jobs-missing-one-job
   - not-run-for-complete-job
+  - assertions-reordered
 cases:
   - {name: bad-schema, mutation: bad-schema, expected_error: "schema"}
   - {name: unknown-field, mutation: unknown-field, expected_error: "unknown field"}
@@ -36,3 +37,4 @@ cases:
   - {name: missing-corpus-job, mutation: missing-corpus-job, expected_error: "corpus job result is missing"}
   - {name: full-jobs-missing-one-job, mutation: full-jobs-missing-one-job, expected_error: "job B is missing from a full run"}
   - {name: not-run-for-complete-job, mutation: not-run-for-complete-job, expected_error: "is not_run while the job is complete"}
+  - {name: assertions-reordered, mutation: assertions-reordered, expected_error: "canonical order"}

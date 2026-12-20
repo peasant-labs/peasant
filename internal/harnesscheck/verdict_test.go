@@ -207,6 +207,8 @@ func TestParseVerdictValidationCases(t *testing.T) {
 				delete(verdict.Jobs, string(JobCorpus))
 			case "full-jobs-missing-one-job":
 				delete(verdict.Jobs, string(JobUnderTest))
+			case "assertions-reordered":
+				verdict.Assertions[0], verdict.Assertions[len(verdict.Assertions)-1] = verdict.Assertions[len(verdict.Assertions)-1], verdict.Assertions[0]
 			case "not-run-for-complete-job":
 				for i := range verdict.Assertions {
 					if verdict.Assertions[i].ID == AssertionCorpusCoverage {

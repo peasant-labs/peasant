@@ -177,7 +177,7 @@ func remotePatterns() []redact.UserPattern {
 	return []redact.UserPattern{
 		{ID: "corpus_remote_url", Category: redact.CategoryProject, Pattern: `(?:https?|ssh)://[^\s"'<>]+`, Replacement: "<PROJECT_URL>"},
 		{ID: "corpus_remote_scp", Category: redact.CategoryProject, Pattern: `git@[A-Za-z0-9._-]+:[^\s"'<>]+`, Replacement: "<PROJECT_URL>"},
-		{ID: "corpus_branch_head", Category: redact.CategoryProject, Pattern: `(?m)^\* [^\s]+`, Replacement: "<BRANCH>"},
+		{ID: "corpus_branch_head", Category: redact.CategoryProject, Pattern: `(?m)^\* [A-Za-z0-9._-]+/[^\s]+`, Replacement: "<BRANCH>"},
 		{ID: "corpus_branch_remote", Category: redact.CategoryProject, Pattern: `\b(?:origin|upstream)/[A-Za-z0-9._/-]+`, Replacement: "<BRANCH>"},
 	}
 }
