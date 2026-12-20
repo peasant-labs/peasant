@@ -123,7 +123,7 @@ func AddFixture(opts AddOptions) (AddResult, error) {
 	name := fixtureNameFor(opts.Harness, data, opts.CaptureVersion)
 	id := opts.Harness + "/" + name
 	fixtureDir := filepath.Join(opts.CorpusDir, opts.Harness, name)
-	relative, err := relativeFixturePath(opts.Harness, opts.SessionPath, data, opts.CaptureVersion)
+	relative, err := relativeFixturePath(opts.Harness, data)
 	if err != nil {
 		return AddResult{}, fmt.Errorf("corpus add: %w", err)
 	}
@@ -248,7 +248,7 @@ func sanitizeVersionToken(version string) string {
 	return out.String()
 }
 
-func relativeFixturePath(harness, sessionPath string, data []byte, captureVersion string) (string, error) {
+func relativeFixturePath(harness string, data []byte) (string, error) {
 	identity := SessionIdentity(harness, data)
 	if identity == "" {
 		return "", fmt.Errorf("session bytes name no session identity; a fixture needs a stable identity")

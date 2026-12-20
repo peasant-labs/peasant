@@ -209,8 +209,9 @@ func normalizeAssertion(raw Assertion, jobs map[string]JobRecord) (Assertion, er
 		}
 	}
 	for _, name := range wantJobs {
-		result, ok := raw.Jobs[name]
-		if !ok || result == "" {
+		rawResult, present := raw.Jobs[name]
+		result := rawResult
+		if !present || result == "" {
 			result = ResultNotRun
 		}
 		if _, err := ParseAssertionResult(string(result)); err != nil {
@@ -219,6 +220,8 @@ func normalizeAssertion(raw Assertion, jobs map[string]JobRecord) (Assertion, er
 		record, known := jobs[name]
 		if !known || record.Status != JobStatusComplete {
 			result = ResultNotRun
+		} else if present && rawResult == ResultNotRun {
+			return Assertion{}, fmt.Errorf("verdict: assertion %q job %s is not_run while the job is complete", raw.ID, name)
 		}
 		normalized.Jobs[name] = result
 	}

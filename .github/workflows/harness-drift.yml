@@ -61,7 +61,7 @@ jobs:
           "${RUNNER_TEMP}/harness-test" watch ${FORCE_ALL} > watch.json
           cat watch.json
           run_id=$(jq -r '.run_id' watch.json)
-          matrix=$(jq -c '{include: [.changed[] | {harness: .harness, version: .to, control: .from, upstream: (.upstream_summary // "")}]}' watch.json)
+          matrix=$(jq -c '{include: [.changed[] | {harness: .harness, version: .to, control: .from}]}' watch.json)
           count=$(jq '.changed | length' watch.json)
           echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
           echo "run_id=${run_id}" >> "$GITHUB_OUTPUT"

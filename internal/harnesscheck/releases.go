@@ -37,7 +37,6 @@ type HTTPResolver struct {
 	Now           func() time.Time
 	NPMBase       string
 	GitHubAPIBase string
-	GitHubRawBase string
 }
 
 // NewHTTPResolver returns the production resolver.
