@@ -1,6 +1,7 @@
 package harnesscheck
 
 import (
+	"encoding/json"
 	"os"
 	"reflect"
 	"strings"
@@ -9,7 +10,10 @@ import (
 	"github.com/peasant-labs/peasant/internal/testutil"
 )
 
-const verdictCasesPath = "testdata/verdict_projection.yaml"
+const (
+	verdictCasesPath           = "testdata/verdict_projection.yaml"
+	verdictValidationCasesPath = "testdata/verdict_validation_cases.yaml"
+)
 
 func TestBuildVerdictProjectionTable(t *testing.T) {
 	t.Parallel()
@@ -140,5 +144,70 @@ func TestBuildVerdictRejectsUnknownAssertionAndMissingHarness(t *testing.T) {
 	}
 	if _, err := BuildVerdict(VerdictInput{Harness: "claude-code"}); err == nil {
 		t.Fatal("missing required jobs was accepted")
+	}
+}
+
+func TestParseVerdictValidationCases(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile(verdictValidationCasesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		RequiredNames []string `yaml:"requiredNames"`
+		Cases         []struct {
+			Name          string `yaml:"name"`
+			Mutation      string `yaml:"mutation"`
+			ExpectedError string `yaml:"expected_error"`
+		} `yaml:"cases"`
+	}
+	if err := testutil.DecodeNamedFixtureYAML(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range fixture.Cases {
+		row := row
+		t.Run(row.Name, func(t *testing.T) {
+			t.Parallel()
+			verdict := reporterTestVerdict("2.1.47", "2.2.0")
+			var raw []byte
+			switch row.Mutation {
+			case "unknown-field":
+				valid, marshalErr := json.Marshal(verdict)
+				if marshalErr != nil {
+					t.Fatal(marshalErr)
+				}
+				raw = append([]byte(`{"unknownField":1,`), valid[1:]...)
+			case "bad-schema":
+				verdict.Schema = "harness-drift-verdict/999"
+			case "bad-outcome":
+				verdict.Outcome = RunName("bogus")
+			case "duplicate-assertions":
+				verdict.Assertions = append(verdict.Assertions, verdict.Assertions[0])
+			case "wrong-job-set":
+				verdict.Assertions = []Assertion{{ID: AssertionCorpusIngest, Jobs: map[string]AssertionResult{"B": ResultPass}}}
+			case "drift-corpus-primary":
+				verdict.Outcome = RunDrift
+				verdict.Reason = "drift"
+				verdict.Issues = []IssueRef{{Class: ClassDrift, PrimaryAssertion: AssertionCorpusIngest}}
+			case "outcome-mismatch":
+				verdict.Outcome = RunDrift
+				verdict.Reason = "drift"
+				verdict.Issues = nil
+			case "empty-reason":
+				verdict.Outcome = RunDrift
+				verdict.Issues = []IssueRef{{Class: ClassDrift, PrimaryAssertion: AssertionCanaryIngest}}
+			default:
+				t.Fatalf("unknown mutation %q", row.Mutation)
+			}
+			if raw == nil {
+				raw, err = json.Marshal(verdict)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := ParseVerdict(raw); err == nil || !strings.Contains(err.Error(), row.ExpectedError) {
+				t.Fatalf("ParseVerdict error = %v, want containing %q (json %s)", err, row.ExpectedError, raw)
+			}
+		})
 	}
 }

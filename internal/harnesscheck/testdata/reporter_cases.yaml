@@ -8,6 +8,7 @@ requiredNames:
   - failed-run-never-bumps
   - passing-never-writes-default-branch
   - second-clean-version-rewrites-pull-request
+  - corpus-unclassified-opens-defect-issue
   - corpus-defect-opens-issue-and-no-bump
 cases:
   - name: drift-opens-one-issue
@@ -132,6 +133,18 @@ cases:
       registry_changed: true
       new_version: "2.2.0"
       open_pr_count: 1
+  - name: corpus-unclassified-opens-defect-issue
+    verdict:
+      outcome: defect
+      issues:
+        - {class: defect, primary_assertion: corpus.no-unclassified-kind}
+    open_issues: []
+    open_pr: false
+    expect:
+      created_issues: 1
+      created_classes: [defect]
+      bump_action: none
+      registry_changed: false
   - name: corpus-defect-opens-issue-and-no-bump
     verdict:
       outcome: defect

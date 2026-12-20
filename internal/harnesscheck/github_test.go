@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"sync"
@@ -80,7 +81,10 @@ type ghTestCounter struct {
 	Count int `json:"count"`
 }
 
-const gwClosedState = "closed"
+const (
+	gwClosedState  = "closed"
+	queryStateOpen = "open"
+)
 
 type githubTestServer struct {
 	mu            sync.Mutex
@@ -117,7 +121,10 @@ func (f *githubTestServer) handle(w http.ResponseWriter, r *http.Request) {
 		writeJSON(map[string]string{"default_branch": f.defaultBranch})
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues":
 		writeJSON([]ghTestIssue{
-			{Number: 3, Labels: []ghTestLabel{{Name: "harness:claude-code"}}, PullRequest: &struct{}{}},
+			{Number: 3, Labels: []ghTestLabel{{Name: LabelDrift}, {Name: HarnessLabel(harnessClaudeCode)}}, PullRequest: &struct{}{}},
+			{Number: 4, Labels: []ghTestLabel{{Name: HarnessLabel(harnessClaudeCode)}}},
+			{Number: 5, Labels: []ghTestLabel{{Name: LabelDrift}}},
+			{Number: 6, Labels: []ghTestLabel{{Name: LabelDefect}, {Name: HarnessLabel(harnessClaudeCode)}}},
 			{Number: 7, Labels: []ghTestLabel{{Name: LabelDrift}, {Name: HarnessLabel(harnessClaudeCode)}}},
 		})
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/o/r/issues":
@@ -129,18 +136,30 @@ func (f *githubTestServer) handle(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/repos/o/r/issues/"):
 		writeJSON(ghTestCreatedIssue{Number: 12})
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/pulls":
-		var pull ghTestPull
+		var wrongBranch, otherRepo, pull ghTestPull
+		wrongBranch.Number = 34
+		wrongBranch.Head.Ref = BumpBranch(harnessCodex)
+		wrongBranch.Head.Repo.FullName = "o/r"
+		wrongBranch.Base.Ref = "develop"
+		otherRepo.Number = 35
+		otherRepo.Head.Ref = BumpBranch(harnessClaudeCode)
+		otherRepo.Head.Repo.FullName = "other/repo"
+		otherRepo.Base.Ref = "develop"
 		pull.Number = 33
 		pull.Head.Ref = BumpBranch(harnessClaudeCode)
 		pull.Head.Repo.FullName = "o/r"
 		pull.Base.Ref = "develop"
-		writeJSON([]ghTestPull{pull})
+		writeJSON([]ghTestPull{wrongBranch, otherRepo, pull})
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/o/r/pulls":
 		w.WriteHeader(http.StatusCreated)
 		writeJSON(ghTestCreatedIssue{Number: 33})
 	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/repos/o/r/pulls/"):
 		writeJSON(ghTestCreatedIssue{Number: 33})
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/o/r/contents/"):
+		if strings.HasSuffix(r.URL.Path, "/bad-encoding") {
+			writeJSON(map[string]string{"encoding": "utf-8", "content": "text"})
+			return
+		}
 		writeJSON(map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString(f.content)})
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/git/ref/heads/develop":
 		var ref ghTestRef
@@ -219,8 +238,15 @@ func TestGitHubClientIssueBoundary(t *testing.T) {
 		t.Fatalf("FindOpenIssue = %d, %v; want 7, true", number, found)
 	}
 	findRequest := server.find(http.MethodGet, "/repos/o/r/issues")
-	if findRequest == nil || findRequest.Token != "Bearer test-token" || !strings.Contains(findRequest.Query, "label") {
+	if findRequest == nil || findRequest.Token != "Bearer test-token" {
 		t.Fatalf("find issue request = %+v", findRequest)
+	}
+	issueQuery, err := url.ParseQuery(findRequest.Query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issueQuery.Get("state") != queryStateOpen || issueQuery.Get("per_page") != "100" || issueQuery.Get("labels") != HarnessLabel(harnessClaudeCode) {
+		t.Fatalf("find issue query = %v, want state=open per_page=100 labels=%s", issueQuery, HarnessLabel(harnessClaudeCode))
 	}
 	created, err := client.CreateIssue(ctx, "title", "issue body text", IssueLabels(harnessCodex, ClassDefect))
 	if err != nil || created != 12 {
@@ -251,8 +277,8 @@ func TestGitHubClientIssueBoundary(t *testing.T) {
 	if closeReq == nil || decodeGithubBody[githubStateRequest](t, closeReq.Body).State != gwClosedState {
 		t.Fatalf("close request = %+v", closeReq)
 	}
+	assertGitHubRequestsClean(t, server)
 }
-
 func TestGitHubClientBumpBranchAndPrBoundary(t *testing.T) {
 	t.Parallel()
 	server := newGitHubTestServer(t, []byte("original registry"))
@@ -265,6 +291,17 @@ func TestGitHubClientBumpBranchAndPrBoundary(t *testing.T) {
 	pr, found, err := client.FindOpenBumpPR(ctx, harnessClaudeCode)
 	if err != nil || !found || pr != 33 {
 		t.Fatalf("FindOpenBumpPR = %d, %v, %v", pr, found, err)
+	}
+	pullsRequest := server.find(http.MethodGet, "/repos/o/r/pulls")
+	if pullsRequest == nil {
+		t.Fatal("no pulls list request recorded")
+	}
+	pullsQuery, err := url.ParseQuery(pullsRequest.Query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pullsQuery.Get("state") != queryStateOpen || pullsQuery.Get("per_page") != "100" {
+		t.Fatalf("pulls query = %v", pullsQuery)
 	}
 	if _, err := client.WriteBumpBranch(ctx, harnessClaudeCode, map[string][]byte{"internal/harnesscheck/registry.yaml": []byte("new registry")}, "harness: validate"); err != nil {
 		t.Fatal(err)
@@ -343,6 +380,25 @@ func TestGitHubClientBumpBranchAndPrBoundary(t *testing.T) {
 	if prComment == nil || decodeGithubBody[githubCommentRequest](t, prComment.Body).Body != "new verdict" {
 		t.Fatalf("PR comment payload = %+v", prComment)
 	}
+	assertGitHubRequestsClean(t, server)
+}
+
+func TestGitHubClientStatusErrors(t *testing.T) {
+	t.Parallel()
+	server := newGitHubTestServer(t, []byte("registry"))
+	client := newGitHubTestClient(server)
+	if _, err := client.ReadDefaultBranchFile(context.Background(), "bad-encoding"); err == nil || !strings.Contains(err.Error(), "base64") {
+		t.Fatalf("bad encoding error = %v", err)
+	}
+	client.BaseURL = server.server.URL + "/missing"
+	if _, err := client.ReadDefaultBranchFile(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("404 error = %v", err)
+	}
+	assertGitHubRequestsClean(t, server)
+}
+
+func assertGitHubRequestsClean(t *testing.T, server *githubTestServer) {
+	t.Helper()
 	server.mu.Lock()
 	defer server.mu.Unlock()
 	for _, request := range server.requests {
@@ -352,19 +408,6 @@ func TestGitHubClientBumpBranchAndPrBoundary(t *testing.T) {
 		}
 		if request.Method != http.MethodGet && strings.Contains(request.Path, "/git/refs/heads/develop") {
 			t.Fatalf("GitHub client wrote the default branch: %s %s", request.Method, request.Path)
-		}
-	}
-}
-
-func TestGitHubClientStatusErrors(t *testing.T) {
-	t.Parallel()
-	server := newGitHubTestServer(t, []byte("registry"))
-	client := newGitHubTestClient(server)
-	if _, err := client.ReadDefaultBranchFile(context.Background(), "missing"); err != nil {
-		// The server answers any contents path; a missing repository route is a 404.
-		client.BaseURL = server.server.URL + "/missing"
-		if _, err := client.ReadDefaultBranchFile(context.Background(), "missing"); err == nil || !strings.Contains(err.Error(), "404") {
-			t.Fatalf("404 error = %v", err)
 		}
 	}
 }

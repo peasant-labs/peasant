@@ -86,14 +86,12 @@ func TestExitForOutcomeDistinguishesRunNames(t *testing.T) {
 func TestCheckRequiresExactlyOneVersionSelector(t *testing.T) {
 	t.Parallel()
 	var stdout, stderr bytes.Buffer
-	for _, args := range [][]string{
-		{"check", "--harness", string(ingest.HarnessClaudeCode)},
-		{"check", "--harness", string(ingest.HarnessClaudeCode), "--control", "--version", "2.2.0"},
-	} {
-		stdout.Reset()
-		stderr.Reset()
-		if code := run(context.Background(), args, &stdout, &stderr); code != exitError {
-			t.Fatalf("run(%v) exit = %d, want %d", args, code, exitError)
-		}
+	if code := run(context.Background(), []string{"check", "--harness", string(ingest.HarnessClaudeCode)}, &stdout, &stderr); code != exitError {
+		t.Fatalf("missing selector exit = %d, want %d", code, exitError)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run(context.Background(), []string{"check", "--harness", string(ingest.HarnessClaudeCode), "--control", "--version", "2.2.0"}, &stdout, &stderr); code != exitError {
+		t.Fatalf("both selectors exit = %d, want %d", code, exitError)
 	}
 }

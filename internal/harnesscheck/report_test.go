@@ -31,6 +31,7 @@ type branchWriteRecord struct {
 }
 
 type prCreateRecord struct {
+	Number int
 	Branch string
 	Title  string
 	Body   string
@@ -43,20 +44,21 @@ type prUpdateRecord struct {
 }
 
 type fakeReportClient struct {
-	harness        string
-	registry       []byte
-	issues         map[string]int // harness/class -> number
-	issueByNumber  map[int]string
-	openPRs        map[string]int // harness -> number
-	nextIssue      int
-	nextPR         int
-	createdIssues  []createdIssueRecord
-	commentedIssue []commentRecord
-	closedIssues   []int
-	createdPRs     []prCreateRecord
-	updatedPRs     []prUpdateRecord
-	commentedPRs   []commentRecord
-	branchWrites   []branchWriteRecord
+	harness         string
+	registry        []byte
+	issues          map[string]int // harness/class -> number
+	issueByNumber   map[int]string
+	openPRs         map[string]int // harness -> number
+	nextIssue       int
+	nextPR          int
+	createdIssues   []createdIssueRecord
+	commentedIssue  []commentRecord
+	closedIssues    []int
+	createdPRs      []prCreateRecord
+	updatedPRs      []prUpdateRecord
+	commentedPRs    []commentRecord
+	branchWrites    []branchWriteRecord
+	writtenBranches map[string]bool
 }
 
 const (
@@ -70,13 +72,14 @@ func newFakeReportClient(t *testing.T, harness string, registry []byte, openIssu
 }, openPR bool, openPRNumber int) *fakeReportClient {
 	t.Helper()
 	client := &fakeReportClient{
-		harness:       harness,
-		registry:      append([]byte(nil), registry...),
-		issues:        map[string]int{},
-		issueByNumber: map[int]string{},
-		openPRs:       map[string]int{},
-		nextIssue:     100,
-		nextPR:        70,
+		harness:         harness,
+		registry:        append([]byte(nil), registry...),
+		issues:          map[string]int{},
+		issueByNumber:   map[int]string{},
+		openPRs:         map[string]int{},
+		writtenBranches: map[string]bool{},
+		nextIssue:       100,
+		nextPR:          70,
 	}
 	for _, issue := range openIssues {
 		key := harness + "/" + string(issue.Class)
@@ -145,14 +148,18 @@ func (c *fakeReportClient) WriteBumpBranch(_ context.Context, harness string, fi
 		copied[path] = append([]byte(nil), data...)
 	}
 	c.branchWrites = append(c.branchWrites, branchWriteRecord{Harness: harness, Message: message, Files: copied})
+	c.writtenBranches[BumpBranch(harness)] = true
 	return "commit-sha", nil
 }
 
 func (c *fakeReportClient) CreateBumpPR(_ context.Context, branch, title, body string) (int, error) {
+	if !c.writtenBranches[branch] {
+		return 0, fmt.Errorf("bump branch %s was not written before the PR was created", branch)
+	}
 	c.nextPR++
 	number := c.nextPR
 	c.openPRs[c.harness] = number
-	c.createdPRs = append(c.createdPRs, prCreateRecord{Branch: branch, Title: title, Body: body})
+	c.createdPRs = append(c.createdPRs, prCreateRecord{Number: number, Branch: branch, Title: title, Body: body})
 	return number, nil
 }
 
@@ -313,14 +320,29 @@ func TestReporterCases(t *testing.T) {
 					assertion.Detail = &AssertionDetail{Keys: []string{"retained-format-1/content_block/image"}}
 				case AssertionCorpusIngest:
 					assertion.Detail = &AssertionDetail{Fixture: "claude-code/corpus", Error: "ingest rejected the fixture"}
+				case AssertionCorpusNoUnclassifiedKind:
+					assertion.Detail = &AssertionDetail{Kinds: []UnclassifiedKind{{Context: "retained-format-1", Namespace: "record", Kind: "future-record"}}}
 				case AssertionCanaryNoUnclassifiedKind:
 					assertion.Detail = &AssertionDetail{Kinds: []UnclassifiedKind{{Context: "retained-format-1", Namespace: "record", Kind: "future-kind"}}}
 				case AssertionCanaryIngest:
 					assertion.Detail = &AssertionDetail{Error: "canary transcript malformed"}
 				}
 			}
-			if verdict.Outcome != RunPassed && len(verdict.Issues) > 0 {
-				verdict.Reason = "defect: corpus.coverage failed (missing retained-format-1/content_block/image)"
+			if verdict.Outcome == RunDrift {
+				verdict.Reason = string(verdict.Issues[0].PrimaryAssertion) + " passes in A and fails in B; corpus and every control assertion passed"
+			}
+			if verdict.Outcome == RunDefect && len(verdict.Issues) > 0 {
+				primary := verdict.Issues[len(verdict.Issues)-1].PrimaryAssertion
+				switch primary {
+				case AssertionCorpusCoverage:
+					verdict.Reason = "corpus.coverage failed (missing retained-format-1/content_block/image); A complete, B complete, corpus complete"
+				case AssertionCorpusNoUnclassifiedKind:
+					verdict.Reason = "corpus.no-unclassified-kind failed (unclassified record/future-record); A complete, B complete, corpus complete"
+				case AssertionCanaryNoUnclassifiedKind:
+					verdict.Reason = "canary.no-unclassified-kind fails in A and pass in B; corpus and every other assertion passed"
+				default:
+					verdict.Reason = string(primary) + " failed; A complete, B complete, corpus complete"
+				}
 			}
 			if verdict.Outcome == RunInfrastructure {
 				verdict.Reason = "no completed assertion failed and a required job produced no result: A no_result"
@@ -337,9 +359,10 @@ func TestReporterCases(t *testing.T) {
 			}
 			client := newFakeReportClient(t, harness, baseRegistryBytes, openIssues, row.OpenPR, row.OpenPRNumber)
 			outcome, err := ReportVerdict(context.Background(), verdict, client, ReportOptions{
-				RegistryPath: "internal/harnesscheck/registry.yaml",
-				RunURL:       "https://example.test/run/1",
-				Now:          func() time.Time { return time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC) },
+				RegistryPath:   "internal/harnesscheck/registry.yaml",
+				RunURL:         "https://example.test/run/1",
+				UpstreamByHarn: map[string]string{harness: "upstream release notes"},
+				Now:            func() time.Time { return time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC) },
 			})
 			if err != nil {
 				t.Fatalf("ReportVerdict: %v", err)
@@ -383,6 +406,16 @@ func TestReporterCases(t *testing.T) {
 				if len(issue.Body) == 0 || strings.Contains(issue.Body, "@") {
 					t.Fatalf("issue body is empty or carries a ping:\n%s", issue.Body)
 				}
+				for _, fragment := range []string{
+					"## Evidence identity", "## Expected versus observed", "## Jobs", "## Reproduce locally",
+					"Run: https://example.test/run/1", "## Upstream signal", "upstream release notes",
+					"- `corpus`: complete", "- `A`: complete", "- `B`: complete",
+					"harness-test check --harness " + harness + " --version 2.2.0",
+				} {
+					if !strings.Contains(issue.Body, fragment) {
+						t.Fatalf("issue body lacks %q:\n%s", fragment, issue.Body)
+					}
+				}
 				for _, assertion := range verdict.Assertions {
 					if assertion.ID == primary && assertion.Detail != nil && len(assertion.Detail.Kinds) > 0 {
 						if !strings.Contains(issue.Body, assertion.Detail.Kinds[0].Kind) {
@@ -420,11 +453,22 @@ func TestReporterCases(t *testing.T) {
 			if expect.CommentedPR > 0 && len(client.commentedPRs) != expect.CommentedPR {
 				t.Fatalf("commented PRs = %d, want %d", len(client.commentedPRs), expect.CommentedPR)
 			}
+			if verdict.Outcome != RunPassed {
+				if len(client.branchWrites) != 0 || len(client.createdPRs) != 0 || len(client.updatedPRs) != 0 || len(client.commentedPRs) != 0 {
+					t.Fatalf("non-passing run wrote PR state: branches=%d creates=%d updates=%d comments=%d", len(client.branchWrites), len(client.createdPRs), len(client.updatedPRs), len(client.commentedPRs))
+				}
+			}
 			if outcome.BumpPRAction == BumpActionCreated {
 				if len(client.createdPRs) != 1 {
 					t.Fatalf("created PR payloads = %d, want 1", len(client.createdPRs))
 				}
 				created := client.createdPRs[0]
+				if created.Number <= 0 || created.Number != outcome.BumpPRNumber {
+					t.Fatalf("created PR number = %d, outcome = %d", created.Number, outcome.BumpPRNumber)
+				}
+				if len(client.branchWrites) != 2 {
+					t.Fatalf("created bump branch writes = %d, want creation write plus pull_request-number write", len(client.branchWrites))
+				}
 				if created.Title != BumpTitle(verdict) {
 					t.Fatalf("bump title = %q, want %q", created.Title, BumpTitle(verdict))
 				}

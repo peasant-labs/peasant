@@ -16,6 +16,8 @@ import (
 	"github.com/peasant-labs/peasant/internal/testutil"
 )
 
+const canaryIncompleteCasesPath = "testdata/canary_incomplete_cases.yaml"
+
 func compactJSON(t *testing.T, value any) string {
 	t.Helper()
 	data, err := json.Marshal(value)
@@ -279,75 +281,76 @@ func TestStubCanaryCleanPairPasses(t *testing.T) {
 	}
 }
 
-func TestStubCanaryPartialSessionNonZeroExitIsNoResult(t *testing.T) {
+func TestStubCanaryIncompleteIsNoResult(t *testing.T) {
 	t.Parallel()
-	lines := cleanClaudeLines(t, "bbbbbbbb-0000-4000-8000-000000000001", "2.2.0")
-	runner := stubCanaryRunner{run: func(request CanaryJobRequest) CanaryRunResult {
-		if request.Job == JobControl {
-			writeStubCanarySession(t, request.JobDir, request.Version, lines[:1])
-			return CanaryRunResult{ExitCode: 1, Err: fmt.Errorf("script exited non-zero")}
-		}
-		writeStubCanarySession(t, request.JobDir, request.Version, lines)
-		return CanaryRunResult{ExitCode: 0}
-	}}
-	work := t.TempDir()
-	verdict, err := RunLane(context.Background(), LaneOptions{
-		Harness:      "claude-code",
-		UnderTest:    VersionIdentity{Version: "2.2.0"},
-		Control:      VersionIdentity{Version: "2.1.47"},
-		CanariesFS:   stubCanaryFS(t, false),
-		WorkRoot:     work,
-		RunID:        "run-stub-partial",
-		CanaryRunner: runner,
-	})
+	data, err := os.ReadFile(canaryIncompleteCasesPath)
 	if err != nil {
-		t.Fatalf("RunLane: %v", err)
+		t.Fatal(err)
 	}
-	if verdict.Jobs["A"].Status != JobStatusNoResult {
-		t.Fatalf("job A = %+v, want no_result", verdict.Jobs["A"])
+	var fixture struct {
+		RequiredNames []string `yaml:"requiredNames"`
+		Cases         []struct {
+			Name           string `yaml:"name"`
+			ExitCode       int    `yaml:"exit_code"`
+			PartialSession bool   `yaml:"partial_session"`
+			MissingFeature bool   `yaml:"missing_feature"`
+			ExpectedReason string `yaml:"expected_reason"`
+		} `yaml:"cases"`
 	}
-	if verdict.Outcome != RunInfrastructure {
-		t.Fatalf("outcome = %q, want infrastructure", verdict.Outcome)
+	if err := testutil.DecodeNamedFixtureYAML(data, &fixture); err != nil {
+		t.Fatal(err)
 	}
-	if len(verdict.Issues) != 0 {
-		t.Fatalf("issues = %+v, want none", verdict.Issues)
-	}
-	for _, assertion := range verdict.Assertions {
-		if assertion.ID.IsCanary() && assertion.Jobs["A"] != ResultNotRun {
-			t.Fatalf("assertion %s job A = %q, want not_run", assertion.ID, assertion.Jobs["A"])
-		}
-	}
-	if _, err := os.Stat(filepath.Join(work, "lane-claude-code", "canary-A-output")); !os.IsNotExist(err) {
-		t.Fatalf("partial canary bytes were ingested: %v", err)
-	}
-}
-
-func TestStubCanaryMissingFeatureIsNoResult(t *testing.T) {
-	t.Parallel()
-	lines := cleanClaudeLines(t, "bbbbbbbb-0000-4000-8000-000000000001", "2.2.0")
-	runner := stubCanaryRunner{run: func(request CanaryJobRequest) CanaryRunResult {
-		writeStubCanarySession(t, request.JobDir, request.Version, lines)
-		return CanaryRunResult{ExitCode: 0}
-	}}
-	verdict, err := RunLane(context.Background(), LaneOptions{
-		Harness:      "claude-code",
-		UnderTest:    VersionIdentity{Version: "2.2.0"},
-		Control:      VersionIdentity{Version: "2.1.47"},
-		CanariesFS:   stubCanaryFS(t, true),
-		WorkRoot:     t.TempDir(),
-		RunID:        "run-stub-missing-feature",
-		CanaryRunner: runner,
-	})
-	if err != nil {
-		t.Fatalf("RunLane: %v", err)
-	}
-	for _, name := range []string{"A", "B"} {
-		if verdict.Jobs[name].Status != JobStatusNoResult || !strings.Contains(verdict.Jobs[name].Reason, "declared feature absent") {
-			t.Fatalf("job %s = %+v, want no_result naming the absent feature", name, verdict.Jobs[name])
-		}
-	}
-	if verdict.Outcome != RunInfrastructure || len(verdict.Issues) != 0 {
-		t.Fatalf("outcome = %q issues = %+v, want infrastructure and no issues", verdict.Outcome, verdict.Issues)
+	for _, row := range fixture.Cases {
+		row := row
+		t.Run(row.Name, func(t *testing.T) {
+			t.Parallel()
+			lines := cleanClaudeLines(t, "bbbbbbbb-0000-4000-8000-000000000001", "2.2.0")
+			runner := stubCanaryRunner{run: func(request CanaryJobRequest) CanaryRunResult {
+				written := lines
+				if row.PartialSession {
+					written = lines[:1]
+				}
+				writeStubCanarySession(t, request.JobDir, request.Version, written)
+				if row.ExitCode != 0 {
+					return CanaryRunResult{ExitCode: row.ExitCode, Err: fmt.Errorf("script exited non-zero")}
+				}
+				return CanaryRunResult{ExitCode: 0}
+			}}
+			work := t.TempDir()
+			verdict, err := RunLane(context.Background(), LaneOptions{
+				Harness:      "claude-code",
+				UnderTest:    VersionIdentity{Version: "2.2.0"},
+				Control:      VersionIdentity{Version: "2.1.47"},
+				CanariesFS:   stubCanaryFS(t, row.MissingFeature),
+				WorkRoot:     work,
+				RunID:        "run-stub-incomplete-" + row.Name,
+				CanaryRunner: runner,
+			})
+			if err != nil {
+				t.Fatalf("RunLane: %v", err)
+			}
+			for _, name := range []string{"A", "B"} {
+				job := verdict.Jobs[name]
+				if job.Status != JobStatusNoResult || !strings.Contains(job.Reason, row.ExpectedReason) {
+					t.Fatalf("job %s = %+v, want no_result containing %q", name, job, row.ExpectedReason)
+				}
+			}
+			if verdict.Outcome != RunInfrastructure || len(verdict.Issues) != 0 {
+				t.Fatalf("outcome = %q issues = %+v, want infrastructure and no issues", verdict.Outcome, verdict.Issues)
+			}
+			for _, assertion := range verdict.Assertions {
+				if assertion.ID.IsCanary() && (assertion.Jobs["A"] != ResultNotRun || assertion.Jobs["B"] != ResultNotRun) {
+					t.Fatalf("assertion %s = %q/%q, want not_run/not_run", assertion.ID, assertion.Jobs["A"], assertion.Jobs["B"])
+				}
+			}
+			if row.PartialSession {
+				for _, job := range []string{"A", "B"} {
+					if _, err := os.Stat(filepath.Join(work, "lane-claude-code", "canary-"+job+"-output")); !os.IsNotExist(err) {
+						t.Fatalf("partial canary bytes for job %s were ingested: %v", job, err)
+					}
+				}
+			}
+		})
 	}
 }
 
