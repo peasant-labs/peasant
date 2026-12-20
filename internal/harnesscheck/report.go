@@ -125,7 +125,11 @@ func ReportVerdict(ctx context.Context, verdict Verdict, client ReportClient, op
 	if current.ValidatedThrough != verdict.Control.Version {
 		return outcome, fmt.Errorf("reporter: stale verdict for %s: default-branch validated_through is %q, verdict control is %q; refusing to bump", verdict.Harness, current.ValidatedThrough, verdict.Control.Version)
 	}
-	if compareVersions(verdict.UnderTest.Version, current.ValidatedThrough) < 0 {
+	if order, known := versionOrder(verdict.UnderTest.Version, current.ValidatedThrough); !known {
+		if verdict.UnderTest.Version != current.ValidatedThrough {
+			return outcome, fmt.Errorf("reporter: refusing to compare unrecognized versions %q and %q for %s", current.ValidatedThrough, verdict.UnderTest.Version, verdict.Harness)
+		}
+	} else if order < 0 {
 		return outcome, fmt.Errorf("reporter: refusing to lower %s validated_through from %q to %q", verdict.Harness, current.ValidatedThrough, verdict.UnderTest.Version)
 	}
 	evidence := Evidence{

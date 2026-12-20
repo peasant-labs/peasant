@@ -14,6 +14,7 @@ requiredNames:
   - missing-validated-through
   - missing-minimum-supported
   - unknown-field
+  - unsafe-version
 cases:
   - name: valid-seed
     yaml: |
@@ -154,6 +155,16 @@ cases:
           release_source: {kind: github-release, identifier: "openai/codex", upstream_signal: source-tags}
           evidence: {source: seed, verdict_at: "2026-11-09T04:12:00Z", corpus_digest: "sha256:abc", adapter_version: 4, indexer_version: 23, redaction_version: "3.2.1"}
     error: no minimum_supported
+  - name: unsafe-version
+    yaml: |
+      version: 1
+      harnesses:
+        codex:
+          minimum_supported: "0.50.0"
+          validated_through: "0.99.0$(id)"
+          release_source: {kind: github-release, identifier: "openai/codex", upstream_signal: source-tags}
+          evidence: {source: seed, verdict_at: "2026-11-09T04:12:00Z", corpus_digest: "sha256:abc", adapter_version: 4, indexer_version: 23, redaction_version: "3.2.1"}
+    error: contains characters outside
   - name: unknown-field
     yaml: |
       version: 1

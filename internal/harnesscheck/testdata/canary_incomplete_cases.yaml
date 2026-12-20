@@ -1,0 +1,14 @@
+requiredNames:
+  - partial-session-nonzero-exit
+  - exit-zero-missing-feature
+cases:
+  - name: partial-session-nonzero-exit
+    exit_code: 1
+    partial_session: true
+    missing_feature: false
+    expected_reason: script exited non-zero
+  - name: exit-zero-missing-feature
+    exit_code: 0
+    partial_session: false
+    missing_feature: true
+    expected_reason: declared feature absent

@@ -270,7 +270,7 @@ func (idx *ClaudeIndexer) parseClaudeSourceEntries(ctx context.Context, sessionI
 				return nil, decodeErr
 			}
 			if _, omitted := parseOmittedRecordSentinel(trimmed); !omitted {
-				if _, err := validateClaudeDecodedRecord(line); err != nil {
+				if _, err := validateClaudeDecodedRecordWith(ctx, line, kindRecordContextFrom(ctx)); err != nil {
 					return nil, err
 				}
 			}

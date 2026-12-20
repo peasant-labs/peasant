@@ -805,3 +805,33 @@ func TestCoverageIsPerContext(t *testing.T) {
 		t.Fatal("native-generation/record/user missing from coverage failure")
 	}
 }
+
+func TestEvaluateCanaryJobEnforcesModelCallBudget(t *testing.T) {
+	t.Parallel()
+	jobDir := t.TempDir()
+	sessionDir := filepath.Join(jobDir, ".claude", "projects", "-home-user-projects-canary")
+	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lines := `{"type":"assistant","text":"one"}
+{"type":"assistant","text":"two"}
+{"type":"assistant","text":"three"}
+`
+	if err := os.WriteFile(filepath.Join(sessionDir, "budget.jsonl"), []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	declaration := CanaryDeclaration{
+		Harness:          harnessClaudeCode,
+		Script:           "canary.sh",
+		RequiredFeatures: []string{"assistant-line"},
+		FeatureEvidence: map[string]FeatureProbe{
+			"assistant-line": {PathGlob: ".claude/projects/**/*.jsonl", Contains: `"type":"assistant"`},
+		},
+		ModelCallType: "assistant",
+		Budget:        CanaryBudget{MaxWallSeconds: 30, MaxModelCalls: 2},
+	}
+	record, complete := EvaluateCanaryJob(CanaryJobRequest{Harness: harnessClaudeCode, Version: "2.2.0", Job: "B", JobDir: jobDir, Declaration: declaration}, CanaryRunResult{ExitCode: 0})
+	if complete || record.Status != JobStatusNoResult || !strings.Contains(record.Reason, "model call budget exceeded") {
+		t.Fatalf("record = %+v complete=%v", record, complete)
+	}
+}

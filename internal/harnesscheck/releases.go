@@ -81,8 +81,12 @@ func (r *HTTPResolver) resolveNPM(ctx context.Context, source ReleaseSource, now
 	if strings.TrimSpace(payload.Version) == "" {
 		return ResolvedRelease{}, fmt.Errorf("npm %s: latest metadata names no version", source.Identifier)
 	}
+	version := strings.TrimSpace(payload.Version)
+	if err := ValidateReleaseVersion(version); err != nil {
+		return ResolvedRelease{}, fmt.Errorf("npm %s: %w", source.Identifier, err)
+	}
 	resolved := ResolvedRelease{
-		Version:        strings.TrimSpace(payload.Version),
+		Version:        version,
 		ResolvedFrom:   string(source.Kind),
 		ResolvedAt:     now,
 		UpstreamSignal: source.UpstreamSignal,
@@ -107,6 +111,9 @@ func (r *HTTPResolver) resolveGitHubRelease(ctx context.Context, source ReleaseS
 	version := normalizeReleaseTag(payload.TagName)
 	if version == "" {
 		return ResolvedRelease{}, fmt.Errorf("github release %s: latest release names no tag", source.Identifier)
+	}
+	if err := ValidateReleaseVersion(version); err != nil {
+		return ResolvedRelease{}, fmt.Errorf("github release %s: %w", source.Identifier, err)
 	}
 	resolved := ResolvedRelease{
 		Version:        version,

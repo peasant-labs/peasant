@@ -3,12 +3,11 @@ package harnesscheck
 import (
 	"fmt"
 	"io/fs"
-	"os"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 
+	"golang.org/x/mod/semver"
 	"gopkg.in/yaml.v3"
 )
 
@@ -142,8 +141,14 @@ func (rec HarnessRecord) Validate(harness string) error {
 	if strings.TrimSpace(rec.MinimumSupported) == "" {
 		return fmt.Errorf("registry: harness %q has no minimum_supported", harness)
 	}
+	if err := ValidateReleaseVersion(rec.MinimumSupported); err != nil {
+		return fmt.Errorf("registry: harness %q minimum_supported: %w", harness, err)
+	}
 	if strings.TrimSpace(rec.ValidatedThrough) == "" {
 		return fmt.Errorf("registry: harness %q has no validated_through", harness)
+	}
+	if err := ValidateReleaseVersion(rec.ValidatedThrough); err != nil {
+		return fmt.Errorf("registry: harness %q validated_through: %w", harness, err)
 	}
 	if rec.ReleaseSource.Kind == "" {
 		return fmt.Errorf("registry: harness %q has no release_source.kind", harness)
@@ -218,7 +223,11 @@ func (r Registry) UpdateValidated(harness, validatedThrough string, evidence Evi
 	if strings.TrimSpace(validatedThrough) == "" {
 		return Registry{}, fmt.Errorf("registry: refusing to record an empty validated_through for %q", harness)
 	}
-	if compareVersions(validatedThrough, record.ValidatedThrough) < 0 {
+	if order, known := versionOrder(validatedThrough, record.ValidatedThrough); !known {
+		if validatedThrough != record.ValidatedThrough {
+			return Registry{}, fmt.Errorf("registry: refusing to compare unrecognized versions %q and %q for %q", record.ValidatedThrough, validatedThrough, harness)
+		}
+	} else if order < 0 {
 		return Registry{}, fmt.Errorf("registry: refusing to lower %q validated_through from %q to %q", harness, record.ValidatedThrough, validatedThrough)
 	}
 	if err := evidence.Validate(); err != nil {
@@ -279,15 +288,6 @@ func (r Registry) Marshal() ([]byte, error) {
 	return []byte(out.String()), nil
 }
 
-// LoadRegistryFile reads and validates a registry file from disk.
-func LoadRegistryFile(path string) (Registry, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return Registry{}, fmt.Errorf("registry: read %s: %w", path, err)
-	}
-	return ParseRegistry(data)
-}
-
 // LoadRegistry reads the committed registry.yaml from an FS rooted at the
 // package directory (embedded or a mounted read-only corpus directory).
 func LoadRegistry(fsys fs.FS) (Registry, error) {
@@ -298,36 +298,13 @@ func LoadRegistry(fsys fs.FS) (Registry, error) {
 	return ParseRegistry(data)
 }
 
-// compareVersions orders two release versions by their numeric dot segments.
-// It is used only for the reporter's no-downgrade guard, never as a
-// compatibility oracle.
-func compareVersions(a, b string) int {
-	parse := func(version string) []string {
-		return strings.Split(strings.TrimPrefix(strings.TrimSpace(version), "v"), ".")
+// versionOrder orders two release versions with semver precedence. It returns
+// known=false when either version is not valid semver, so callers fail closed
+// rather than guessing an order.
+func versionOrder(a, b string) (int, bool) {
+	left, right := "v"+strings.TrimPrefix(strings.TrimSpace(a), "v"), "v"+strings.TrimPrefix(strings.TrimSpace(b), "v")
+	if !semver.IsValid(left) || !semver.IsValid(right) {
+		return 0, false
 	}
-	left, right := parse(a), parse(b)
-	for i := 0; i < len(left) || i < len(right); i++ {
-		var x, y string
-		if i < len(left) {
-			x = left[i]
-		}
-		if i < len(right) {
-			y = right[i]
-		}
-		xi, xerr := strconv.Atoi(x)
-		yi, yerr := strconv.Atoi(y)
-		if xerr == nil && yerr == nil {
-			if xi < yi {
-				return -1
-			}
-			if xi > yi {
-				return 1
-			}
-			continue
-		}
-		if comparison := strings.Compare(x, y); comparison != 0 {
-			return comparison
-		}
-	}
-	return 0
+	return semver.Compare(left, right), true
 }

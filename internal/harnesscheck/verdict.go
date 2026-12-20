@@ -127,16 +127,16 @@ func BuildVerdict(in VerdictInput) (Verdict, error) {
 	if len(in.Required) == 0 {
 		return Verdict{}, fmt.Errorf("verdict: required jobs are required")
 	}
-	if in.Jobs == nil {
-		in.Jobs = map[string]JobRecord{}
-	}
-	for _, job := range in.Required {
-		if _, ok := in.Jobs[string(job)]; !ok {
-			in.Jobs[string(job)] = JobRecord{Status: JobStatusNoResult, Reason: "job produced no result"}
-		}
-	}
 	jobs := make(map[string]JobRecord, len(in.Jobs))
 	for name, record := range in.Jobs {
+		jobs[name] = record
+	}
+	for _, job := range in.Required {
+		if _, ok := jobs[string(job)]; !ok {
+			jobs[string(job)] = JobRecord{Status: JobStatusNoResult, Reason: "job produced no result"}
+		}
+	}
+	for name, record := range jobs {
 		if record.Status == "" {
 			record.Status = JobStatusNoResult
 			if record.Reason == "" {
@@ -425,7 +425,11 @@ func BumpTitle(v Verdict) string {
 // LocalReproduceCommand is the command a developer runs to reproduce a lane
 // locally.
 func LocalReproduceCommand(v Verdict) string {
-	return fmt.Sprintf("harness-test check --harness %s --version %s", v.Harness, v.UnderTest.Version)
+	return fmt.Sprintf("harness-test check --harness %s --version %s", shellQuote(v.Harness), shellQuote(v.UnderTest.Version))
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
 // IssueBody renders the issue body for one class. The body names the other
@@ -575,6 +579,14 @@ func ValidateVerdict(v Verdict) error {
 	if strings.TrimSpace(v.UnderTest.Version) == "" {
 		return fmt.Errorf("verdict: under_test.version is required")
 	}
+	if err := ValidateReleaseVersion(v.UnderTest.Version); err != nil {
+		return fmt.Errorf("verdict: under_test: %w", err)
+	}
+	if v.Control.Version != "" {
+		if err := ValidateReleaseVersion(v.Control.Version); err != nil {
+			return fmt.Errorf("verdict: control: %w", err)
+		}
+	}
 	switch v.Outcome {
 	case RunPassed, RunDrift, RunDefect, RunInfrastructure:
 	default:
@@ -618,6 +630,16 @@ func ValidateVerdict(v Verdict) error {
 			}
 		}
 	}
+	for _, required := range []AssertionID{AssertionCorpusIngest, AssertionCorpusNoUnclassifiedKind, AssertionCorpusCoverage} {
+		if !seenAssertions[required] {
+			return fmt.Errorf("verdict: required corpus assertion %q is missing", required)
+		}
+	}
+	hasCanaryIngest := seenAssertions[AssertionCanaryIngest]
+	hasCanaryUnknown := seenAssertions[AssertionCanaryNoUnclassifiedKind]
+	if hasCanaryIngest != hasCanaryUnknown {
+		return fmt.Errorf("verdict: canary assertions must be present together")
+	}
 	hasDrift, hasDefect := false, false
 	for _, issue := range v.Issues {
 		switch issue.Class {
@@ -649,7 +671,31 @@ func ValidateVerdict(v Verdict) error {
 			return fmt.Errorf("verdict: outcome defect requires a defect issue")
 		}
 	}
+	required := []JobName{JobCorpus}
+	if hasCanaryIngest || hasCanaryUnknown {
+		required = []JobName{JobCorpus, JobControl, JobUnderTest}
+	}
+	projectedIssues, _ := projectIssues(v.Assertions, v.Jobs)
+	projectedOutcome := deriveOutcome(projectedIssues, v.Jobs, required)
+	if !issuesEqual(projectedIssues, v.Issues) {
+		return fmt.Errorf("verdict: issues %+v do not match the projection from completed assertions %+v", v.Issues, projectedIssues)
+	}
+	if projectedOutcome != v.Outcome {
+		return fmt.Errorf("verdict: outcome %q does not match the derived run name %q", v.Outcome, projectedOutcome)
+	}
 	return nil
+}
+
+func issuesEqual(a, b []IssueRef) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // ParseVerdict decodes and validates one verdict artifact.

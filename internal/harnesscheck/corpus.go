@@ -31,7 +31,6 @@ type Materialized struct {
 	Harness       string
 	SourceRoot    string
 	FixtureByFile map[string]string // absolute file path -> fixture id
-	FixturesByID  map[string][]string
 }
 
 // MaterializeCorpus expands every fixture into a harness-shaped source root
@@ -52,7 +51,6 @@ func MaterializeCorpus(corpusFS fs.FS, harness, workRoot string) (Materialized, 
 	materialized := Materialized{
 		Harness:       harness,
 		FixtureByFile: make(map[string]string),
-		FixturesByID:  make(map[string][]string),
 	}
 	fixtures := slices.Clone(index.Fixtures)
 	sort.Slice(fixtures, func(i, j int) bool { return fixtures[i].ID < fixtures[j].ID })
@@ -96,7 +94,6 @@ func MaterializeCorpus(corpusFS fs.FS, harness, workRoot string) (Materialized, 
 				return Materialized{}, fmt.Errorf("corpus materialize: %w", err)
 			}
 			materialized.FixtureByFile[absolute] = fixture.ID
-			materialized.FixturesByID[fixture.ID] = append(materialized.FixturesByID[fixture.ID], absolute)
 		}
 	}
 	materialized.SourceRoot = sourceRootFor(harness, treeRoot)

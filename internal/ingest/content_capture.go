@@ -309,10 +309,6 @@ func captureContentOmitted(meta *UnifiedMetadata) bool {
 	return false
 }
 
-func validateMessageContent(harness Harness, raw json.RawMessage) error {
-	return validateCaptureContent(harness, raw, true)
-}
-
 // Cursor's recorded tool blocks can omit IDs; their name and complete input
 // still carry meaningful traces. Claude's tool IDs remain required.
 //

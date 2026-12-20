@@ -291,3 +291,47 @@ func TestCorpusIngestNamesFixtureForMalformedCodexRollout(t *testing.T) {
 		}
 	}
 }
+
+func TestAddFixtureRefusesUnsafeSessionIdentity(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	session := testSessionFile(t, dir, []string{
+		`{"type":"user","version":"2.1.47","sessionId":"../../escape-probe","message":{"role":"user","content":"hello"}}`,
+	})
+	corpusDir := filepath.Join(dir, "corpus")
+	_, err := AddFixture(AddOptions{
+		CorpusDir: corpusDir, Harness: harnessClaudeCode, SessionPath: session,
+		CaptureVersion: "2.1.47", Source: FixtureSourceCanary,
+	})
+	if err == nil || !strings.Contains(err.Error(), "not a safe fixture token") {
+		t.Fatalf("unsafe identity error = %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "escape-probe.jsonl")); !os.IsNotExist(statErr) {
+		t.Fatalf("unsafe fixture escaped the corpus: %v", statErr)
+	}
+	if _, statErr := os.Stat(corpusDir); !os.IsNotExist(statErr) {
+		t.Fatalf("refused add wrote to the corpus: %v", statErr)
+	}
+}
+
+func TestAddFixtureBenignHistorySessionRecordsEmptySubstitutions(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	session := testSessionFile(t, dir, []string{
+		`{"type":"user","version":"2.1.47","sessionId":"11111111-1111-4111-8111-111111111111","message":{"role":"user","content":"hello"}}`,
+	})
+	corpusDir := filepath.Join(dir, "corpus")
+	result, err := AddFixture(AddOptions{
+		CorpusDir: corpusDir, Harness: harnessClaudeCode, SessionPath: session,
+		CaptureVersion: "2.1.47", ReviewedBy: "reviewer", Source: FixtureSourceHistory,
+	})
+	if err != nil {
+		t.Fatalf("AddFixture: %v", err)
+	}
+	if result.PrivacyPass == nil || len(result.PrivacyPass.Substitutions) != 0 {
+		t.Fatalf("privacy pass = %+v, want empty substitutions", result.PrivacyPass)
+	}
+	if err := result.PrivacyPass.Validate(); err != nil {
+		t.Fatalf("empty privacy pass invalid: %v", err)
+	}
+}

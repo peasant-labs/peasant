@@ -209,4 +209,12 @@ func TestHTTPResolverParsesNPMAndGitHub(t *testing.T) {
 	if _, err := resolver.Resolve(context.Background(), ReleaseSource{Kind: ReleaseSourceNPM, Identifier: "missing/pkg", UpstreamSignal: UpstreamSignalNone}); err == nil {
 		t.Fatal("unresolved release returned no error")
 	}
+	unsafeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"tag_name":"rust-v0.99.0$(id)","html_url":"https://example.test/release"}`))
+	}))
+	defer unsafeServer.Close()
+	unsafe := &HTTPResolver{Client: unsafeServer.Client(), GitHubAPIBase: unsafeServer.URL, Now: resolver.Now}
+	if _, err := unsafe.Resolve(context.Background(), ReleaseSource{Kind: ReleaseSourceGitHubRelease, Identifier: "openai/codex", UpstreamSignal: UpstreamSignalNone}); err == nil || !strings.Contains(err.Error(), "contains characters outside") {
+		t.Fatalf("unsafe release tag error = %v", err)
+	}
 }

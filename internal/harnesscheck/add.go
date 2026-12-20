@@ -29,10 +29,9 @@ type AddOptions struct {
 
 // AddResult reports the committed fixture identity and its privacy pass.
 type AddResult struct {
-	ID             string
-	Files          []string
-	PrivacyPass    *PrivacyPass
-	IndexWrittenAt string
+	ID          string
+	Files       []string
+	PrivacyPass *PrivacyPass
 }
 
 // AddFixture redacts one offered session through the pinned redaction engine,
@@ -91,9 +90,10 @@ func AddFixture(opts AddOptions) (AddResult, error) {
 	if err != nil {
 		return AddResult{}, err
 	}
-	// Corpus re-recording runs the full pinned rule set so project remotes are
-	// substituted too; the product's ingest policy stays standard.
-	redactor, err := redact.NewRedactor(redact.Maximum, namePatterns, redact.XDGPaths{})
+	// Corpus re-recording runs the product's standard rule set; remote URL
+	// shapes are substituted through the engine's user-pattern facility so a
+	// CGO_ENABLED=0 build can still produce a privacy-safe fixture.
+	redactor, err := redact.NewRedactor(redact.Standard, append(namePatterns, remotePatterns()...), redact.XDGPaths{})
 	if err != nil {
 		return AddResult{}, fmt.Errorf("corpus add: build redactor: %w", err)
 	}
@@ -118,8 +118,15 @@ func AddFixture(opts AddOptions) (AddResult, error) {
 	name := fixtureNameFor(opts.Harness, data, opts.CaptureVersion)
 	id := opts.Harness + "/" + name
 	fixtureDir := filepath.Join(opts.CorpusDir, opts.Harness, name)
-	relative := relativeFixturePath(opts.Harness, opts.SessionPath, data, opts.CaptureVersion)
+	relative, err := relativeFixturePath(opts.Harness, opts.SessionPath, data, opts.CaptureVersion)
+	if err != nil {
+		return AddResult{}, fmt.Errorf("corpus add: %w", err)
+	}
 	target := filepath.Join(fixtureDir, filepath.FromSlash(relative))
+	contained, err := filepath.Rel(fixtureDir, target)
+	if err != nil || filepath.IsAbs(contained) || strings.HasPrefix(contained, "..") {
+		return AddResult{}, fmt.Errorf("corpus add: fixture path %q escapes its fixture directory", relative)
+	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return AddResult{}, fmt.Errorf("corpus add: create fixture directory: %w", err)
 	}
@@ -159,6 +166,13 @@ func namePatterns(names []string) ([]redact.UserPattern, error) {
 		})
 	}
 	return patterns, nil
+}
+
+func remotePatterns() []redact.UserPattern {
+	return []redact.UserPattern{
+		{ID: "corpus_remote_url", Category: redact.CategoryProject, Pattern: `(?:https?|ssh)://[^\s"'<>]+`, Replacement: "<PROJECT_URL>"},
+		{ID: "corpus_remote_scp", Category: redact.CategoryProject, Pattern: `git@[A-Za-z0-9._-]+:[^\s"'<>]+`, Replacement: "<PROJECT_URL>"},
+	}
 }
 
 func redactJSONLLines(data []byte, redactor redact.Redactor) ([]byte, error) {
@@ -218,28 +232,48 @@ func sanitizeVersionToken(version string) string {
 	return out.String()
 }
 
-func relativeFixturePath(harness, sessionPath string, data []byte, captureVersion string) string {
+func relativeFixturePath(harness, sessionPath string, data []byte, captureVersion string) (string, error) {
 	switch harness {
 	case harnessCodex:
 		// Codex adapters walk {root}/sessions/YYYY/MM/DD/rollout-*.jsonl and
 		// read session_index.jsonl from the parent of sessions/.
 		base := filepath.Base(sessionPath)
-		if strings.HasPrefix(base, "rollout-") {
-			return filepath.ToSlash(filepath.Join("sessions", "2026", "01", "01", base))
+		if strings.HasPrefix(base, "rollout-") && safeFixtureToken(base) {
+			return filepath.ToSlash(filepath.Join("sessions", "2026", "01", "01", base)), nil
 		}
 		id := SessionIdentity(harness, data)
 		if id == "" {
 			id = fixtureNameFor(harness, data, captureVersion)
 		}
-		return filepath.ToSlash(filepath.Join("sessions", "2026", "01", "01", "rollout-2026-01-01T00-00-00-"+id+".jsonl"))
+		if !safeFixtureToken(id) {
+			return "", fmt.Errorf("session identity %q is not a safe fixture token", id)
+		}
+		return filepath.ToSlash(filepath.Join("sessions", "2026", "01", "01", "rollout-2026-01-01T00-00-00-"+id+".jsonl")), nil
 	default:
 		// Claude discovers {slug}/{uuid}.jsonl beneath its source root.
 		id := SessionIdentity(harness, data)
 		if id == "" {
 			id = fixtureNameFor(harness, data, captureVersion)
 		}
-		return filepath.ToSlash(filepath.Join("-home-user-projects-harness-corpus", id+".jsonl"))
+		if !safeFixtureToken(id) {
+			return "", fmt.Errorf("session identity %q is not a safe fixture token", id)
+		}
+		return filepath.ToSlash(filepath.Join("-home-user-projects-harness-corpus", id+".jsonl")), nil
 	}
+}
+
+func safeFixtureToken(token string) bool {
+	if token == "" || token == "." || token == ".." || strings.Contains(token, "..") {
+		return false
+	}
+	for _, r := range token {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func upsertIndexRow(corpusDir, harness string, row Fixture) error {

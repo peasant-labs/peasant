@@ -181,6 +181,8 @@ func TestParseVerdictValidationCases(t *testing.T) {
 				verdict.Schema = "harness-drift-verdict/999"
 			case "bad-outcome":
 				verdict.Outcome = RunName("bogus")
+			case "unsafe-version":
+				verdict.UnderTest.Version = "2.2.0$(id)"
 			case "duplicate-assertions":
 				verdict.Assertions = append(verdict.Assertions, verdict.Assertions[0])
 			case "wrong-job-set":
@@ -195,6 +197,16 @@ func TestParseVerdictValidationCases(t *testing.T) {
 				verdict.Issues = nil
 			case "empty-reason":
 				verdict.Outcome = RunDrift
+				verdict.Issues = []IssueRef{{Class: ClassDrift, PrimaryAssertion: AssertionCanaryIngest}}
+			case "passed-without-passing-assertions":
+				for i := range verdict.Assertions {
+					for job := range verdict.Assertions[i].Jobs {
+						verdict.Assertions[i].Jobs[job] = ResultFail
+					}
+				}
+			case "drift-assertion-passes":
+				verdict.Outcome = RunDrift
+				verdict.Reason = "drift"
 				verdict.Issues = []IssueRef{{Class: ClassDrift, PrimaryAssertion: AssertionCanaryIngest}}
 			default:
 				t.Fatalf("unknown mutation %q", row.Mutation)

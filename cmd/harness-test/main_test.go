@@ -95,3 +95,25 @@ func TestCheckRequiresExactlyOneVersionSelector(t *testing.T) {
 		t.Fatalf("both selectors exit = %d, want %d", code, exitError)
 	}
 }
+
+func TestReportDoesNotPrintTokenInFlagErrors(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "super-secret-token")
+	var stdout, stderr bytes.Buffer
+	if code := run(context.Background(), []string{"report", "--bogus"}, &stdout, &stderr); code != exitError {
+		t.Fatalf("exit = %d", code)
+	}
+	if strings.Contains(stdout.String()+stderr.String(), "super-secret-token") {
+		t.Fatalf("token leaked in flag output:\n%s\n%s", stdout.String(), stderr.String())
+	}
+}
+
+func TestCheckRejectsCanaryWithCorpusOnly(t *testing.T) {
+	t.Parallel()
+	var stdout, stderr bytes.Buffer
+	if code := run(context.Background(), []string{"check", "--harness", string(ingest.HarnessClaudeCode), "--control", "--canary", "--corpus-only"}, &stdout, &stderr); code != exitError {
+		t.Fatalf("exit = %d, want error", code)
+	}
+	if !strings.Contains(stderr.String(), "mutually exclusive") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}

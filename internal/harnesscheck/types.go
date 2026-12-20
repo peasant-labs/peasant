@@ -218,3 +218,27 @@ var (
 func HarnessLabel(harness string) string {
 	return "harness:" + strings.TrimSpace(harness)
 }
+
+// validReleaseVersion accepts only the characters release versions use, so a
+// version can never carry shell syntax into a printed reproduce command.
+func validReleaseVersion(version string) bool {
+	if version == "" {
+		return false
+	}
+	for _, r := range version {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-', r == '_', r == '+':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// ValidateReleaseVersion checks one release version at a trust boundary.
+func ValidateReleaseVersion(version string) error {
+	if !validReleaseVersion(version) {
+		return fmt.Errorf("release version %q contains characters outside letters, digits, dot, dash, underscore and plus", version)
+	}
+	return nil
+}

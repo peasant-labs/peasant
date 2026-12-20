@@ -263,13 +263,17 @@ func TestReporterCases(t *testing.T) {
 			for _, issue := range row.Verdict.Issues {
 				verdict.Issues = append(verdict.Issues, IssueRef{Class: IssueClass(issue.Class), PrimaryAssertion: AssertionID(issue.PrimaryAssertion)})
 			}
-			corpusResult := AssertionResult(ResultPass)
+			corpusResults := map[AssertionID]AssertionResult{
+				AssertionCorpusIngest:             ResultPass,
+				AssertionCorpusNoUnclassifiedKind: ResultPass,
+				AssertionCorpusCoverage:           ResultPass,
+			}
 			canaryIngest := map[string]AssertionResult{"A": ResultPass, "B": ResultPass}
 			canaryUnknown := map[string]AssertionResult{"A": ResultPass, "B": ResultPass}
 			for _, issue := range verdict.Issues {
 				switch issue.PrimaryAssertion {
 				case AssertionCorpusCoverage, AssertionCorpusIngest, AssertionCorpusNoUnclassifiedKind:
-					corpusResult = AssertionResult(ResultFail)
+					corpusResults[issue.PrimaryAssertion] = ResultFail
 				case AssertionCanaryIngest:
 					if issue.Class == ClassDrift {
 						canaryIngest = map[string]AssertionResult{"A": ResultPass, "B": ResultFail}
@@ -285,7 +289,9 @@ func TestReporterCases(t *testing.T) {
 				}
 			}
 			if verdict.Outcome == RunPassed {
-				corpusResult = AssertionResult(ResultPass)
+				for id := range corpusResults {
+					corpusResults[id] = ResultPass
+				}
 				canaryIngest = map[string]AssertionResult{"A": ResultPass, "B": ResultPass}
 				canaryUnknown = map[string]AssertionResult{"A": ResultPass, "B": ResultPass}
 			}
@@ -298,9 +304,9 @@ func TestReporterCases(t *testing.T) {
 				canaryUnknown["B"] = ResultNotRun
 			}
 			verdict.Assertions = []Assertion{
-				{ID: AssertionCorpusIngest, Jobs: map[string]AssertionResult{"corpus": corpusResult}},
-				{ID: AssertionCorpusNoUnclassifiedKind, Jobs: map[string]AssertionResult{"corpus": ResultPass}},
-				{ID: AssertionCorpusCoverage, Jobs: map[string]AssertionResult{"corpus": corpusResult}},
+				{ID: AssertionCorpusIngest, Jobs: map[string]AssertionResult{"corpus": corpusResults[AssertionCorpusIngest]}},
+				{ID: AssertionCorpusNoUnclassifiedKind, Jobs: map[string]AssertionResult{"corpus": corpusResults[AssertionCorpusNoUnclassifiedKind]}},
+				{ID: AssertionCorpusCoverage, Jobs: map[string]AssertionResult{"corpus": corpusResults[AssertionCorpusCoverage]}},
 				{ID: AssertionCanaryIngest, Jobs: canaryIngest},
 				{ID: AssertionCanaryNoUnclassifiedKind, Jobs: canaryUnknown},
 			}
@@ -410,7 +416,7 @@ func TestReporterCases(t *testing.T) {
 					"## Evidence identity", "## Expected versus observed", "## Jobs", "## Reproduce locally",
 					"Run: https://example.test/run/1", "## Upstream signal", "upstream release notes",
 					"- `corpus`: complete", "- `A`: complete", "- `B`: complete",
-					"harness-test check --harness " + harness + " --version 2.2.0",
+					"harness-test check --harness '" + harness + "' --version '2.2.0'",
 				} {
 					if !strings.Contains(issue.Body, fragment) {
 						t.Fatalf("issue body lacks %q:\n%s", fragment, issue.Body)
@@ -475,7 +481,7 @@ func TestReporterCases(t *testing.T) {
 				for _, fragment := range []string{
 					"version under test: `2.2.0`", "corpus digest: `sha256:test`", "adapter version: 6",
 					"indexer version: 31", "redaction version: `3.2.1`", "image digest: `sha256:image`",
-					"https://example.test/run/1", "harness-test check --harness " + harness + " --version 2.2.0",
+					"https://example.test/run/1", "harness-test check --harness '" + harness + "' --version '2.2.0'",
 				} {
 					if !strings.Contains(created.Body, fragment) {
 						t.Fatalf("bump body lacks %q:\n%s", fragment, created.Body)
@@ -600,7 +606,10 @@ func reporterTestVerdict(control, underTest string) Verdict {
 		},
 		Assertions: []Assertion{
 			{ID: AssertionCorpusIngest, Jobs: map[string]AssertionResult{"corpus": ResultPass}},
+			{ID: AssertionCorpusNoUnclassifiedKind, Jobs: map[string]AssertionResult{"corpus": ResultPass}},
+			{ID: AssertionCorpusCoverage, Jobs: map[string]AssertionResult{"corpus": ResultPass}},
 			{ID: AssertionCanaryIngest, Jobs: map[string]AssertionResult{"A": ResultPass, "B": ResultPass}},
+			{ID: AssertionCanaryNoUnclassifiedKind, Jobs: map[string]AssertionResult{"A": ResultPass, "B": ResultPass}},
 		},
 	}
 }
@@ -609,7 +618,11 @@ func TestReporterSkipsCorpusOnlyPassedVerdict(t *testing.T) {
 	t.Parallel()
 	verdict := reporterTestVerdict("2.1.47", "2.2.0")
 	verdict.Jobs = map[string]JobRecord{string(JobCorpus): {Status: JobStatusComplete}}
-	verdict.Assertions = []Assertion{{ID: AssertionCorpusIngest, Jobs: map[string]AssertionResult{"corpus": ResultPass}}}
+	verdict.Assertions = []Assertion{
+		{ID: AssertionCorpusIngest, Jobs: map[string]AssertionResult{"corpus": ResultPass}},
+		{ID: AssertionCorpusNoUnclassifiedKind, Jobs: map[string]AssertionResult{"corpus": ResultPass}},
+		{ID: AssertionCorpusCoverage, Jobs: map[string]AssertionResult{"corpus": ResultPass}},
+	}
 	registry, err := LoadRegistry(DefaultFS)
 	if err != nil {
 		t.Fatal(err)

@@ -95,9 +95,6 @@ func (p PrivacyPass) Validate() error {
 	if strings.TrimSpace(p.RedactionVersion) == "" {
 		return fmt.Errorf("privacy_pass.redaction_version is required")
 	}
-	if len(p.Substitutions) == 0 {
-		return fmt.Errorf("privacy_pass.substitutions is required")
-	}
 	for _, sub := range p.Substitutions {
 		if _, err := ParseSubstitutionCategory(string(sub.Category)); err != nil {
 			return err

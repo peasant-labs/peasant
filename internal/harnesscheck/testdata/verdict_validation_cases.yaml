@@ -1,0 +1,24 @@
+requiredNames:
+  - bad-schema
+  - unknown-field
+  - bad-outcome
+  - duplicate-assertions
+  - wrong-job-set
+  - drift-corpus-primary
+  - outcome-mismatch
+  - empty-reason
+  - passed-without-passing-assertions
+  - drift-assertion-passes
+  - unsafe-version
+cases:
+  - {name: bad-schema, mutation: bad-schema, expected_error: "schema"}
+  - {name: unknown-field, mutation: unknown-field, expected_error: "unknown field"}
+  - {name: bad-outcome, mutation: bad-outcome, expected_error: "outcome"}
+  - {name: duplicate-assertions, mutation: duplicate-assertions, expected_error: "appears more than once"}
+  - {name: wrong-job-set, mutation: wrong-job-set, expected_error: "unexpected job"}
+  - {name: drift-corpus-primary, mutation: drift-corpus-primary, expected_error: "not a canary assertion"}
+  - {name: outcome-mismatch, mutation: outcome-mismatch, expected_error: "outcome drift requires a drift issue"}
+  - {name: empty-reason, mutation: empty-reason, expected_error: "empty reason"}
+  - {name: passed-without-passing-assertions, mutation: passed-without-passing-assertions, expected_error: "do not match the projection"}
+  - {name: drift-assertion-passes, mutation: drift-assertion-passes, expected_error: "do not match the projection"}
+  - {name: unsafe-version, mutation: unsafe-version, expected_error: "contains characters outside"}

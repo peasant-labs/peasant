@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/harnesscheck"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/redact"
@@ -77,8 +78,8 @@ func usage(w io.Writer) {
   harness-test corpus add --harness <id> --session <path> --capture-version <v> --substitute <name>... [--source history] [--reviewed-by <handle>]
   harness-test releases [--json]
   harness-test watch [--force-all] [--json]
-  harness-test lane-run --harness <id> --control-version <v> --version <v> --work-root <dir> [--corpus-only] [--image-digest <d>] [--run-id <id>] [--corpus-fs <dir>]
-  harness-test report --verdict <path>... [--repo <owner/name>] [--registry-path <path>] [--run-url <url>] [--upstream <harness=text>]...
+  harness-test lane-run --harness <id> --version <v> --work-root <dir> --image-digest <d> [--control-version <v>] [--corpus-only] [--run-id <id>] [--corpus-fs <dir>]
+  harness-test report --verdict <path>... --run-url <url> [--repo <owner/name>] [--registry-path <path>] [--upstream <harness=text>]...
 `)
 }
 
@@ -94,14 +95,6 @@ func corpusFS(path string) (fs.FS, error) {
 		return nil, fmt.Errorf("corpus fs %s is not a directory", path)
 	}
 	return os.DirFS(path), nil
-}
-
-func loadRegistryFrom(corpus fs.FS) (harnesscheck.Registry, error) {
-	data, err := fs.ReadFile(corpus, "registry.yaml")
-	if err != nil {
-		return harnesscheck.Registry{}, fmt.Errorf("read registry.yaml: %w", err)
-	}
-	return harnesscheck.ParseRegistry(data)
 }
 
 func exitForOutcome(outcome harnesscheck.RunName) int {
@@ -194,6 +187,10 @@ func runLane(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "harness-test lane-run: --harness, --version, --work-root and --image-digest are required")
 		return exitError
 	}
+	if !*corpusOnly && *controlVersion == "" {
+		fmt.Fprintln(stderr, "harness-test lane-run: --control-version is required for a full run")
+		return exitError
+	}
 	corpus, err := corpusFS(*corpusPath)
 	if err != nil {
 		fmt.Fprintln(stderr, "harness-test:", err)
@@ -233,13 +230,13 @@ func runCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	version := flags.String("version", "", "release under test")
 	corpusOnly := flags.Bool("corpus-only", false, "run only the offline corpus half")
 	canary := flags.Bool("canary", false, "run the canary pair (the default for a full check)")
-	if *canary && *corpusOnly {
-		fmt.Fprintln(stderr, "harness-test check: --canary and --corpus-only are mutually exclusive")
-		return exitError
-	}
 	corpusPath := flags.String("corpus-fs", "", "corpus package directory (default embedded)")
 	podman := flags.String("podman", "podman", "podman executable")
 	if err := flags.Parse(args); err != nil {
+		return exitError
+	}
+	if *canary && *corpusOnly {
+		fmt.Fprintln(stderr, "harness-test check: --canary and --corpus-only are mutually exclusive")
 		return exitError
 	}
 	both := *control && *version != ""
@@ -253,7 +250,7 @@ func runCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stderr, "harness-test:", err)
 		return exitError
 	}
-	registry, err := loadRegistryFrom(corpus)
+	registry, err := harnesscheck.LoadRegistry(corpus)
 	if err != nil {
 		fmt.Fprintln(stderr, "harness-test:", err)
 		return exitError
@@ -410,7 +407,7 @@ type ReleaseComparison struct {
 func runReleases(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("releases", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	asJSON := flags.Bool(string(ingest.SourceFormatJSON), false, "print JSON")
+	asJSON := flags.Bool(defaults.JSONFlagName, false, "print JSON")
 	corpusPath := flags.String("corpus-fs", "", "corpus package directory (default embedded)")
 	if err := flags.Parse(args); err != nil {
 		return exitError
@@ -420,7 +417,7 @@ func runReleases(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		fmt.Fprintln(stderr, "harness-test:", err)
 		return exitError
 	}
-	registry, err := loadRegistryFrom(corpus)
+	registry, err := harnesscheck.LoadRegistry(corpus)
 	if err != nil {
 		fmt.Fprintln(stderr, "harness-test:", err)
 		return exitError
@@ -481,7 +478,7 @@ func runWatch(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	flags := flag.NewFlagSet("watch", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	forceAll := flags.Bool("force-all", false, "run every supported harness regardless of version")
-	_ = flags.Bool(string(ingest.SourceFormatJSON), false, "print JSON (the only watch output format)")
+	_ = flags.Bool(defaults.JSONFlagName, false, "print JSON (the only watch output format)")
 	corpusPath := flags.String("corpus-fs", "", "corpus package directory (default embedded)")
 	if err := flags.Parse(args); err != nil {
 		return exitError
@@ -491,7 +488,7 @@ func runWatch(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stderr, "harness-test:", err)
 		return exitError
 	}
-	registry, err := loadRegistryFrom(corpus)
+	registry, err := harnesscheck.LoadRegistry(corpus)
 	if err != nil {
 		fmt.Fprintln(stderr, "harness-test:", err)
 		return exitError
@@ -512,7 +509,7 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	runURL := flags.String("run-url", "", "run URL recorded in evidence and comments")
 	upstream := stringSliceFlag{}
 	flags.Var(&upstream, "upstream", "harness=upstream summary; repeatable")
-	token := flags.String("token", os.Getenv("GITHUB_TOKEN"), "GitHub token")
+	token := flags.String("token", "", "GitHub token (defaults to GITHUB_TOKEN)")
 	if err := flags.Parse(args); err != nil {
 		return exitError
 	}
@@ -535,18 +532,23 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 			upstreamMap[parts[0]] = parts[1]
 		}
 	}
-	client := harnesscheck.NewGitHubClient(*repo, *token)
+	tokenValue := *token
+	if tokenValue == "" {
+		tokenValue = os.Getenv("GITHUB_TOKEN")
+	}
+	client := harnesscheck.NewGitHubClient(*repo, tokenValue)
 	outcomes := []harnesscheck.ReportOutcome{}
+	var failures []string
 	for _, path := range verdicts {
 		raw, err := os.ReadFile(path)
 		if err != nil {
-			fmt.Fprintf(stderr, "harness-test report: read %s: %v\n", path, err)
-			return exitError
+			failures = append(failures, fmt.Sprintf("read %s: %v", path, err))
+			continue
 		}
 		verdict, err := harnesscheck.ParseVerdict(raw)
 		if err != nil {
-			fmt.Fprintf(stderr, "harness-test report: decode %s: %v\n", path, err)
-			return exitError
+			failures = append(failures, fmt.Sprintf("decode %s: %v", path, err))
+			continue
 		}
 		outcome, err := harnesscheck.ReportVerdict(ctx, verdict, client, harnesscheck.ReportOptions{
 			RegistryPath:   *registryPath,
@@ -554,12 +556,18 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 			UpstreamByHarn: upstreamMap,
 		})
 		if err != nil {
-			fmt.Fprintln(stderr, "harness-test report:", err)
-			return exitError
+			failures = append(failures, fmt.Sprintf("report %s: %v", path, err))
+			continue
 		}
 		outcomes = append(outcomes, outcome)
 	}
+	for _, failure := range failures {
+		fmt.Fprintln(stderr, "harness-test report:", failure)
+	}
 	encoded, _ := json.MarshalIndent(outcomes, "", "  ")
 	fmt.Fprintln(stdout, string(encoded))
+	if len(failures) > 0 {
+		return exitError
+	}
 	return exitPassed
 }

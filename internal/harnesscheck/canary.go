@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -108,9 +109,10 @@ type CanaryJobRequest struct {
 
 // CanaryRunResult is what the runner observed of one script execution.
 type CanaryRunResult struct {
-	ExitCode int
-	TimedOut bool
-	Err      error
+	ExitCode     int
+	TimedOut     bool
+	BudgetReason string
+	Err          error
 }
 
 // CanaryRunner executes one canary script. Production uses ExecCanaryRunner;
@@ -140,48 +142,74 @@ func (ExecCanaryRunner) RunCanary(ctx context.Context, request CanaryJobRequest)
 		"CODEX_HOME="+filepath.Join(request.JobDir, ".codex"),
 	)
 	command.Env = env
-	output, err := command.CombinedOutput()
+	enforcedCtx, cancelEnforced := context.WithCancel(runCtx)
+	defer cancelEnforced()
+	command = exec.CommandContext(enforcedCtx, "bash", request.Script)
+	command.Dir = request.JobDir
+	command.Env = env
+	var exceeded atomic.Bool
+	stopPoll := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopPoll:
+				return
+			case <-ticker.C:
+				calls, err := countModelCalls(request.Harness, request.JobDir, request.Declaration.ModelCallType)
+				if err == nil && calls > request.Declaration.Budget.MaxModelCalls {
+					exceeded.Store(true)
+					cancelEnforced()
+					return
+				}
+			}
+		}
+	}()
+	_, err := command.CombinedOutput()
+	close(stopPoll)
 	result := CanaryRunResult{}
+	if exceeded.Load() {
+		result.BudgetReason = "model call budget exceeded"
+		result.Err = fmt.Errorf("model call budget exceeded")
+		return result
+	}
 	if runCtx.Err() != nil && ctx.Err() == nil {
 		result.TimedOut = true
 		result.Err = fmt.Errorf("canary job %s wall budget %ds exceeded", request.Job, request.Declaration.Budget.MaxWallSeconds)
 		return result
 	}
 	if err != nil {
-		result.Err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(lastLines(output, 20))))
+		result.Err = err
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			result.ExitCode = exitErr.ExitCode()
 		} else {
 			result.ExitCode = 1
 		}
-		return result
 	}
 	return result
-}
-
-func lastLines(data []byte, limit int) []byte {
-	lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
-	if len(lines) <= limit {
-		return data
-	}
-	return bytes.Join(lines[len(lines)-limit:], []byte("\n"))
 }
 
 // EvaluateCanaryJob judges one completed script run against the declaration:
 // wall and model-call budget plus every declared feature evidence probe. It
 // returns a job record and whether the job completed.
 func EvaluateCanaryJob(request CanaryJobRequest, run CanaryRunResult) (JobRecord, bool) {
+	if run.BudgetReason != "" {
+		return JobRecord{Status: JobStatusNoResult, Reason: run.BudgetReason}, false
+	}
 	if run.TimedOut {
 		return JobRecord{Status: JobStatusNoResult, Reason: "wall budget exceeded"}, false
 	}
 	if run.Err != nil || run.ExitCode != 0 {
 		reason := "script exited non-zero"
-		if run.ExitCode != 0 && run.Err == nil {
+		if run.ExitCode != 0 {
 			reason = fmt.Sprintf("script exited non-zero (%d)", run.ExitCode)
+		} else if run.Err != nil {
+			reason = "script failed to run"
 		}
 		return JobRecord{Status: JobStatusNoResult, Reason: reason}, false
 	}
-	calls, err := countModelCalls(request.JobDir, request.Declaration.ModelCallType)
+	calls, err := countModelCalls(request.Harness, request.JobDir, request.Declaration.ModelCallType)
 	if err != nil {
 		return JobRecord{Status: JobStatusNoResult, Reason: "could not count model calls: " + err.Error()}, false
 	}
@@ -205,9 +233,13 @@ func EvaluateCanaryJob(request CanaryJobRequest, run CanaryRunResult) (JobRecord
 	return JobRecord{Status: JobStatusComplete, Features: append([]string(nil), request.Declaration.RequiredFeatures...)}, true
 }
 
-func countModelCalls(jobDir, modelCallType string) (int, error) {
+func countModelCalls(harness, jobDir, modelCallType string) (int, error) {
+	sessionRoot := CanarySessionRoot(harness, jobDir)
+	if _, err := os.Stat(sessionRoot); os.IsNotExist(err) {
+		return 0, nil
+	}
 	count := 0
-	err := filepath.WalkDir(jobDir, func(p string, d fs.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(sessionRoot, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
