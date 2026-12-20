@@ -15,3 +15,6 @@ scanner_calls:
   - file: internal/ingest/pipeline.go
     function: redactTranscript
     expected_calls: 1
+  - file: internal/harnesscheck/add.go
+    function: redactJSONLLines
+    expected_calls: 1

@@ -27,6 +27,10 @@ permissions:
 jobs:
   watch:
     name: stage one - resolve releases
+    # The whole scheduled check stays idle until the canary credential and
+    # spend ownership decision is recorded in HARNESS_DRIFT_CANARY_READY.
+    # A manual workflow_dispatch is an explicit operator action and runs.
+    if: vars.HARNESS_DRIFT_CANARY_READY == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -132,7 +136,7 @@ jobs:
             -v "$PWD/internal/harnesscheck:/harness:ro" \
             -v "$PWD/out:/out" \
             -e ANTHROPIC_API_KEY -e OPENAI_API_KEY \
-            peasant-harness-test:lane harness-test lane-run \
+            peasant-harness-test:lane lane-run \
               --harness "${HARNESS}" \
               --control-version "${CONTROL}" \
               --version "${VERSION}" \
@@ -158,7 +162,11 @@ jobs:
   report:
     name: stage four - reporter
     needs: [watch, lane]
-    if: needs.watch.outputs.has_changes == 'true' && needs.lane.result == 'success'
+    # Report whenever the lane produced any verdict, even when one matrix lane
+    # failed; a failed lane must not hide the other harness's findings.
+    if: >-
+      always() && needs.watch.outputs.has_changes == 'true' &&
+      (needs.lane.result == 'success' || needs.lane.result == 'failure')
     runs-on: ubuntu-latest
     # Every required workflow stays read-only on the default token. The reporter
     # authenticates with HARNESS_DRIFT_TOKEN, a fine-grained token scoped to this
@@ -203,6 +211,10 @@ jobs:
             [ -f "${verdict}" ] || continue
             args+=(--verdict "${verdict}")
           done
+          if [ "${#args[@]}" -eq 0 ]; then
+            echo "no verdict artifacts to report"
+            exit 0
+          fi
           while IFS=$'\t' read -r harness summary; do
             [ -n "${harness}" ] || continue
             args+=(--upstream "${harness}=${summary}")

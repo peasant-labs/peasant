@@ -1,6 +1,8 @@
 package harnesscheck
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -168,7 +170,7 @@ func BuildVerdict(in VerdictInput) (Verdict, error) {
 		}
 	}
 
-	issues, reason := projectIssues(assertions, jobs, in.Required)
+	issues, reason := projectIssues(assertions, jobs)
 	outcome := deriveOutcome(issues, jobs, in.Required)
 	if outcome == RunInfrastructure && strings.TrimSpace(reason) == "" {
 		reason = "no completed assertion failed and a required job produced no result: " + jobsSummary(jobs)
@@ -222,13 +224,6 @@ func normalizeAssertion(raw Assertion, jobs map[string]JobRecord) (Assertion, er
 	return normalized, nil
 }
 
-type completedAssertion struct {
-	id     AssertionID
-	pass   bool
-	drift  bool
-	defect bool
-}
-
 func completionOf(assertion Assertion) (completed bool, pass bool, controlResult, testResult AssertionResult) {
 	names := []string{string(JobCorpus)}
 	if assertion.ID.IsCanary() {
@@ -248,45 +243,32 @@ func completionOf(assertion Assertion) (completed bool, pass bool, controlResult
 	return true, controlResult == ResultPass && testResult == ResultPass, controlResult, testResult
 }
 
-func projectIssues(assertions []Assertion, jobs map[string]JobRecord, required []JobName) ([]IssueRef, string) {
+func projectIssues(assertions []Assertion, jobs map[string]JobRecord) ([]IssueRef, string) {
 	var defectPrimary, driftPrimary AssertionID
-	var driftIDs []AssertionID
-	var defectIDs []AssertionID
-	var firstDefectSummary, firstDriftSummary string
-	controlFailed := false
+	var defectSummary, driftDetail string
 	for _, assertion := range assertions {
 		completed, pass, controlResult, testResult := completionOf(assertion)
 		if !completed {
 			continue
 		}
 		if assertion.ID.IsCorpus() {
-			if !pass {
-				defectIDs = append(defectIDs, assertion.ID)
-				if firstDefectSummary == "" {
-					firstDefectSummary = corpusFailureSummary(assertion)
-				}
+			if !pass && defectPrimary == "" {
+				defectPrimary = assertion.ID
+				defectSummary = corpusFailureSummary(assertion)
 			}
 			continue
 		}
-		if controlResult == ResultFail {
-			controlFailed = true
-		}
 		switch {
 		case controlResult == ResultPass && testResult == ResultFail:
-			driftIDs = append(driftIDs, assertion.ID)
 			if driftPrimary == "" {
 				driftPrimary = assertion.ID
+				driftDetail = assertionDetailText(assertion.Detail)
 			}
 		case controlResult == ResultFail || testResult == ResultFail:
-			defectIDs = append(defectIDs, assertion.ID)
-			if firstDefectSummary == "" {
-				firstDefectSummary = canaryFailureSummary(assertion, controlResult, testResult)
+			if defectPrimary == "" {
+				defectPrimary = assertion.ID
+				defectSummary = canaryFailureSummary(assertion, testResult)
 			}
-		}
-	}
-	for _, id := range defectIDs {
-		if defectPrimary == "" {
-			defectPrimary = id
 		}
 	}
 	var issues []IssueRef
@@ -299,30 +281,17 @@ func projectIssues(assertions []Assertion, jobs map[string]JobRecord, required [
 	if len(issues) == 0 {
 		return nil, ""
 	}
-	var parts []string
 	if defectPrimary != "" {
-		summary := firstDefectSummary
-		if summary == "" {
-			summary = fmt.Sprintf("%s failed", defectPrimary)
-		}
-		parts = append(parts, summary)
+		parts := []string{defectSummary}
 		if driftPrimary != "" {
 			parts = append(parts, fmt.Sprintf("drift: %s passes in A and fails in B", driftPrimary))
 		}
 		return issues, strings.Join(parts, "; ") + "; " + jobsSummary(jobs)
 	}
-	detail := ""
-	for _, assertion := range assertions {
-		if assertion.ID == driftPrimary {
-			detail = assertionDetailText(assertion.Detail)
-		}
-	}
 	summary := fmt.Sprintf("%s passes in A and fails in B", driftPrimary)
-	if detail != "" {
-		summary += " (" + detail + ")"
+	if driftDetail != "" {
+		summary += " (" + driftDetail + ")"
 	}
-	_ = controlFailed
-	_ = firstDriftSummary
 	return issues, summary + "; corpus and every control assertion passed"
 }
 
@@ -334,11 +303,8 @@ func corpusFailureSummary(assertion Assertion) string {
 	return summary
 }
 
-func canaryFailureSummary(assertion Assertion, control, test AssertionResult) string {
+func canaryFailureSummary(assertion Assertion, test AssertionResult) string {
 	summary := fmt.Sprintf("%s fails in A and %s in B", assertion.ID, test)
-	if control == ResultPass {
-		summary = fmt.Sprintf("%s fails in A and %s in B", assertion.ID, test)
-	}
 	if detail := assertionDetailText(assertion.Detail); detail != "" {
 		summary += " (" + detail + ")"
 	}
@@ -459,7 +425,7 @@ func BumpTitle(v Verdict) string {
 // LocalReproduceCommand is the command a developer runs to reproduce a lane
 // locally.
 func LocalReproduceCommand(v Verdict) string {
-	return fmt.Sprintf("harness-test check --harness %s --version %s --control %s", v.Harness, v.UnderTest.Version, v.Control.Version)
+	return fmt.Sprintf("harness-test check --harness %s --version %s", v.Harness, v.UnderTest.Version)
 }
 
 // IssueBody renders the issue body for one class. The body names the other
@@ -595,4 +561,107 @@ func BumpPRBody(v Verdict, runURL string) string {
 	}
 	fmt.Fprintf(&b, "## Reproduce\n\n```sh\n%s\n```\n", LocalReproduceCommand(v))
 	return b.String()
+}
+
+// ValidateVerdict checks one verdict artifact against the closed sets and the
+// derived run-name invariant before any reporter action reads it.
+func ValidateVerdict(v Verdict) error {
+	if v.Schema != VerdictSchema {
+		return fmt.Errorf("verdict: schema %q is not %q", v.Schema, VerdictSchema)
+	}
+	if !slices.Contains(allSupportedHarnesses(), v.Harness) {
+		return fmt.Errorf("verdict: harness %q is not supported by this check", v.Harness)
+	}
+	if strings.TrimSpace(v.UnderTest.Version) == "" {
+		return fmt.Errorf("verdict: under_test.version is required")
+	}
+	switch v.Outcome {
+	case RunPassed, RunDrift, RunDefect, RunInfrastructure:
+	default:
+		return fmt.Errorf("verdict: outcome %q is not passed, drift, defect or infrastructure", v.Outcome)
+	}
+	if v.Outcome != RunPassed && strings.TrimSpace(v.Reason) == "" {
+		return fmt.Errorf("verdict: non-passing run name %q has an empty reason", v.Outcome)
+	}
+	for name, record := range v.Jobs {
+		if _, err := ParseJobStatus(string(record.Status)); err != nil {
+			return fmt.Errorf("verdict: job %s: %w", name, err)
+		}
+	}
+	seenAssertions := make(map[AssertionID]bool, len(v.Assertions))
+	for _, assertion := range v.Assertions {
+		if !slices.Contains(AssertionIDs, assertion.ID) {
+			return fmt.Errorf("verdict: unknown assertion %q", assertion.ID)
+		}
+		if seenAssertions[assertion.ID] {
+			return fmt.Errorf("verdict: assertion %q appears more than once", assertion.ID)
+		}
+		seenAssertions[assertion.ID] = true
+		wantJobs := []string{string(JobCorpus)}
+		if assertion.ID.IsCanary() {
+			wantJobs = []string{string(JobControl), string(JobUnderTest)}
+		}
+		if len(assertion.Jobs) != len(wantJobs) {
+			return fmt.Errorf("verdict: assertion %q names %d jobs, want %d", assertion.ID, len(assertion.Jobs), len(wantJobs))
+		}
+		for name, result := range assertion.Jobs {
+			if !slices.Contains(wantJobs, name) {
+				return fmt.Errorf("verdict: assertion %q names unexpected job %q", assertion.ID, name)
+			}
+			if _, err := ParseAssertionResult(string(result)); err != nil {
+				return fmt.Errorf("verdict: assertion %q job %s: %w", assertion.ID, name, err)
+			}
+		}
+		for _, name := range wantJobs {
+			if _, ok := assertion.Jobs[name]; !ok {
+				return fmt.Errorf("verdict: assertion %q has no %s result", assertion.ID, name)
+			}
+		}
+	}
+	hasDrift, hasDefect := false, false
+	for _, issue := range v.Issues {
+		switch issue.Class {
+		case ClassDrift:
+			hasDrift = true
+		case ClassDefect:
+			hasDefect = true
+		default:
+			return fmt.Errorf("verdict: issue class %q is not drift or defect", issue.Class)
+		}
+		if !slices.Contains(AssertionIDs, issue.PrimaryAssertion) {
+			return fmt.Errorf("verdict: issue primary assertion %q is unknown", issue.PrimaryAssertion)
+		}
+		if issue.Class == ClassDrift && !issue.PrimaryAssertion.IsCanary() {
+			return fmt.Errorf("verdict: drift issue primary assertion %q is not a canary assertion", issue.PrimaryAssertion)
+		}
+	}
+	switch v.Outcome {
+	case RunPassed, RunInfrastructure:
+		if len(v.Issues) != 0 {
+			return fmt.Errorf("verdict: outcome %q carries issues", v.Outcome)
+		}
+	case RunDrift:
+		if !hasDrift || hasDefect {
+			return fmt.Errorf("verdict: outcome drift requires a drift issue and no defect issue")
+		}
+	case RunDefect:
+		if !hasDefect {
+			return fmt.Errorf("verdict: outcome defect requires a defect issue")
+		}
+	}
+	return nil
+}
+
+// ParseVerdict decodes and validates one verdict artifact.
+func ParseVerdict(data []byte) (Verdict, error) {
+	var verdict Verdict
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&verdict); err != nil {
+		return Verdict{}, fmt.Errorf("verdict: decode: %w", err)
+	}
+	if err := ValidateVerdict(verdict); err != nil {
+		return Verdict{}, err
+	}
+	return verdict, nil
 }

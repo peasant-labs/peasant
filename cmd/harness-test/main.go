@@ -190,6 +190,10 @@ func runLane(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err := flags.Parse(args); err != nil {
 		return exitError
 	}
+	if *harness == "" || *version == "" || *workRoot == "" || *imageDigest == "" {
+		fmt.Fprintln(stderr, "harness-test lane-run: --harness, --version, --work-root and --image-digest are required")
+		return exitError
+	}
 	corpus, err := corpusFS(*corpusPath)
 	if err != nil {
 		fmt.Fprintln(stderr, "harness-test:", err)
@@ -228,7 +232,11 @@ func runCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	control := flags.Bool("control", false, "test the registry's validated_through release")
 	version := flags.String("version", "", "release under test")
 	corpusOnly := flags.Bool("corpus-only", false, "run only the offline corpus half")
-	_ = flags.Bool("canary", false, "run the canary pair (the default for a full check)")
+	canary := flags.Bool("canary", false, "run the canary pair (the default for a full check)")
+	if *canary && *corpusOnly {
+		fmt.Fprintln(stderr, "harness-test check: --canary and --corpus-only are mutually exclusive")
+		return exitError
+	}
 	corpusPath := flags.String("corpus-fs", "", "corpus package directory (default embedded)")
 	podman := flags.String("podman", "podman", "podman executable")
 	if err := flags.Parse(args); err != nil {
@@ -299,7 +307,7 @@ func runCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		}
 	}
 	runID := fmt.Sprintf("local-%d", time.Now().UTC().UnixNano())
-	runArgs = append(runArgs, imageTag, "harness-test", "lane-run",
+	runArgs = append(runArgs, imageTag, "lane-run",
 		"--harness", *harness,
 		"--control-version", pinned,
 		"--version", underTest,
@@ -421,7 +429,7 @@ func runReleases(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	rows := []ReleaseComparison{}
 	for _, harness := range registry.SupportedHarnesses() {
 		record := registry.Harnesses[harness]
-		versions := ingestVersions(harness)
+		versions := ingest.HarvesterVersionRegistry[ingest.Harness(harness)]
 		row := ReleaseComparison{
 			Harness:                harness,
 			ValidatedThrough:       record.ValidatedThrough,
@@ -473,6 +481,7 @@ func runWatch(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	flags := flag.NewFlagSet("watch", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	forceAll := flags.Bool("force-all", false, "run every supported harness regardless of version")
+	_ = flags.Bool(string(ingest.SourceFormatJSON), false, "print JSON (the only watch output format)")
 	corpusPath := flags.String("corpus-fs", "", "corpus package directory (default embedded)")
 	if err := flags.Parse(args); err != nil {
 		return exitError
@@ -515,6 +524,10 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		fmt.Fprintln(stderr, "harness-test report: --repo or GITHUB_REPOSITORY is required")
 		return exitError
 	}
+	if strings.TrimSpace(*runURL) == "" {
+		fmt.Fprintln(stderr, "harness-test report: --run-url is required")
+		return exitError
+	}
 	upstreamMap := map[string]string{}
 	for _, entry := range upstream {
 		parts := strings.SplitN(entry, "=", 2)
@@ -530,8 +543,8 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 			fmt.Fprintf(stderr, "harness-test report: read %s: %v\n", path, err)
 			return exitError
 		}
-		var verdict harnesscheck.Verdict
-		if err := json.Unmarshal(raw, &verdict); err != nil {
+		verdict, err := harnesscheck.ParseVerdict(raw)
+		if err != nil {
 			fmt.Fprintf(stderr, "harness-test report: decode %s: %v\n", path, err)
 			return exitError
 		}

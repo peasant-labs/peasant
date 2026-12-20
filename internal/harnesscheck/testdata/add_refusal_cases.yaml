@@ -1,0 +1,20 @@
+requiredNames:
+  - missing-capture-version
+  - history-without-privacy-pass
+  - capture-version-contradicts-bytes
+cases:
+  - name: missing-capture-version
+    capture_version: ""
+    reviewed_by: reviewer
+    sensitive: false
+    expected_error: capture-version is required
+  - name: history-without-privacy-pass
+    capture_version: "2.1.47"
+    reviewed_by: ""
+    sensitive: true
+    expected_error: requires --reviewed-by
+  - name: capture-version-contradicts-bytes
+    capture_version: "9.9.9"
+    reviewed_by: reviewer
+    sensitive: true
+    expected_error: contradicts the bytes

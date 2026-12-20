@@ -28,8 +28,9 @@ harness-test corpus add --harness <id> --session <path> --capture-version <v> \
   --substitute "<name>" --reviewed-by <handle>             # re-record a redacted fixture
 harness-test releases [--json]
 harness-test watch [--force-all] [--json]
-harness-test lane-run --harness <id> --control-version <v> --version <v> --work-root <dir>
-harness-test report --verdict <path>...
+harness-test lane-run --harness <id> --control-version <v> --version <v> --work-root <dir> \
+  --image-digest <sha256:...> [--corpus-fs <dir>] [--corpus-only]
+harness-test report --verdict <path>... --run-url <url> [--repo <owner/name>]
 ```
 
 Exit statuses of `check` and `lane-run` distinguish the four run names:
@@ -61,8 +62,8 @@ approves or writes the default branch.
 The scheduled workflow's canary jobs read
 `secrets.HARNESS_CANARY_ANTHROPIC_API_KEY` and
 `secrets.HARNESS_CANARY_OPENAI_API_KEY`. Which account owns that spend and how
-the secret is rotated is an open ownership decision: the scheduled lane stays
-disabled until the repository variable `HARNESS_DRIFT_CANARY_READY` is set to
+the secret is rotated is an open ownership decision: the scheduled workflow stays
+idle until the repository variable `HARNESS_DRIFT_CANARY_READY` is set to
 `true` after that decision is recorded. A manual `workflow_dispatch` runs the
-lane directly. An absent secret leaves the canary jobs `no_result` and files
+workflow directly. An absent secret leaves the canary jobs `no_result` and files
 nothing (`infrastructure`).

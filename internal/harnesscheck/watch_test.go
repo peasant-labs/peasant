@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/testutil"
-	"gopkg.in/yaml.v3"
 )
 
 type fakeResolver struct {
@@ -91,7 +90,7 @@ func TestWatchCases(t *testing.T) {
 		Error            string `yaml:"error"`
 	}
 	var fixture struct {
-		RequiredNames []string `yaml:"required_names"`
+		RequiredNames []string `yaml:"requiredNames"`
 		Cases         []struct {
 			Name      string                 `yaml:"name"`
 			ForceAll  bool                   `yaml:"force_all"`
@@ -112,14 +111,7 @@ func TestWatchCases(t *testing.T) {
 			} `yaml:"expect"`
 		} `yaml:"cases"`
 	}
-	if err := yaml.Unmarshal(data, &fixture); err != nil {
-		t.Fatal(err)
-	}
-	present := make(map[string]bool)
-	for _, row := range fixture.Cases {
-		present[row.Name] = true
-	}
-	if err := testutil.RequireFixtureNames(watchCasesPath, "case", fixture.RequiredNames, present); err != nil {
+	if err := testutil.DecodeNamedFixtureYAML(data, &fixture); err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range fixture.Cases {
@@ -188,7 +180,7 @@ func TestHTTPResolverParsesNPMAndGitHub(t *testing.T) {
 		case strings.Contains(r.URL.Path, "claude-code") && strings.HasSuffix(r.URL.Path, "/latest"):
 			_, _ = w.Write([]byte(`{"version":"2.2.0","description":"cli"}`))
 		case r.URL.Path == "/repos/openai/codex/releases/latest":
-			_, _ = w.Write([]byte(`{"tag_name":"v0.99.1","html_url":"https://example.test/release","body":"notes"}`))
+			_, _ = w.Write([]byte(`{"tag_name":"rust-v0.99.1","html_url":"https://example.test/release","body":"notes"}`))
 		default:
 			http.NotFound(w, r)
 		}

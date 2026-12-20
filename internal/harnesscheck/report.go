@@ -14,7 +14,7 @@ type ReportClient interface {
 	FindOpenIssue(ctx context.Context, harness string, class IssueClass) (number int, found bool, err error)
 	CreateIssue(ctx context.Context, title, body string, labels []string) (number int, err error)
 	CommentIssue(ctx context.Context, number int, body string) error
-	CloseIssue(ctx context.Context, number int, body string) error
+	CloseIssue(ctx context.Context, number int) error
 
 	FindOpenBumpPR(ctx context.Context, harness string) (number int, found bool, err error)
 	ReadDefaultBranchFile(ctx context.Context, path string) ([]byte, error)
@@ -41,6 +41,7 @@ type ReportOutcome struct {
 	BumpPRNumber    int
 	BumpPRAction    string // created | updated | none
 	RegistryChanged bool
+	Skipped         string
 }
 
 // Bump action names reported on ReportOutcome.
@@ -61,8 +62,8 @@ func BumpBranch(harness string) string {
 // open issue for the harness in both classes.
 func ReportVerdict(ctx context.Context, verdict Verdict, client ReportClient, opts ReportOptions) (ReportOutcome, error) {
 	outcome := ReportOutcome{Harness: verdict.Harness, BumpPRAction: BumpActionNone}
-	if verdict.Harness == "" {
-		return outcome, fmt.Errorf("reporter: verdict has no harness")
+	if err := ValidateVerdict(verdict); err != nil {
+		return outcome, fmt.Errorf("reporter: %w", err)
 	}
 	now := time.Now
 	if opts.Now != nil {
@@ -102,8 +103,12 @@ func ReportVerdict(ctx context.Context, verdict Verdict, client ReportClient, op
 		return outcome, nil
 	}
 
-	// Passing verdict: open or update the one bump pull request, then close
-	// every open issue for the harness in both classes.
+	// Passing verdict: only a full run with every required job complete may
+	// move the registry. A corpus-only or incomplete run changes nothing.
+	if !fullRunComplete(verdict) {
+		outcome.Skipped = "verdict is not a full run with every required job complete; no bump pull request opened"
+		return outcome, nil
+	}
 	prNumber, prFound, err := client.FindOpenBumpPR(ctx, verdict.Harness)
 	if err != nil {
 		return outcome, fmt.Errorf("reporter: find open bump pull request: %w", err)
@@ -115,6 +120,13 @@ func ReportVerdict(ctx context.Context, verdict Verdict, client ReportClient, op
 	registry, err := ParseRegistry(registryBytes)
 	if err != nil {
 		return outcome, fmt.Errorf("reporter: parse default-branch registry: %w", err)
+	}
+	current := registry.Harnesses[verdict.Harness]
+	if current.ValidatedThrough != verdict.Control.Version {
+		return outcome, fmt.Errorf("reporter: stale verdict for %s: default-branch validated_through is %q, verdict control is %q; refusing to bump", verdict.Harness, current.ValidatedThrough, verdict.Control.Version)
+	}
+	if compareVersions(verdict.UnderTest.Version, current.ValidatedThrough) < 0 {
+		return outcome, fmt.Errorf("reporter: refusing to lower %s validated_through from %q to %q", verdict.Harness, current.ValidatedThrough, verdict.UnderTest.Version)
 	}
 	evidence := Evidence{
 		Source:           EvidenceSourceVerdict,
@@ -186,16 +198,25 @@ func ReportVerdict(ctx context.Context, verdict Verdict, client ReportClient, op
 		if !found {
 			continue
 		}
-		comment := closingComment(verdict, runURL)
-		if err := client.CommentIssue(ctx, number, comment); err != nil {
+		if err := client.CommentIssue(ctx, number, closingComment(verdict, runURL)); err != nil {
 			return outcome, fmt.Errorf("reporter: comment on closing issue #%d: %w", number, err)
 		}
-		if err := client.CloseIssue(ctx, number, closingComment(verdict, runURL)); err != nil {
+		if err := client.CloseIssue(ctx, number); err != nil {
 			return outcome, fmt.Errorf("reporter: close issue #%d: %w", number, err)
 		}
 		outcome.ClosedIssues = append(outcome.ClosedIssues, number)
 	}
 	return outcome, nil
+}
+
+func fullRunComplete(verdict Verdict) bool {
+	for _, job := range []string{JobCorpus, JobControl, JobUnderTest} {
+		record, ok := verdict.Jobs[job]
+		if !ok || record.Status != JobStatusComplete {
+			return false
+		}
+	}
+	return true
 }
 
 func closingComment(verdict Verdict, runURL string) string {

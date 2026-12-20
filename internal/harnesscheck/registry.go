@@ -6,9 +6,9 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
-	"github.com/peasant-labs/peasant/internal/ingest"
 	"gopkg.in/yaml.v3"
 )
 
@@ -136,8 +136,8 @@ func (r Registry) Validate() error {
 
 // Validate checks one record.
 func (rec HarnessRecord) Validate(harness string) error {
-	if !slices.Contains(ingest.AllHarnesses, ingest.Harness(harness)) {
-		return fmt.Errorf("registry: harness %q is not a canonical harness key", harness)
+	if !slices.Contains(allSupportedHarnesses(), harness) {
+		return fmt.Errorf("registry: harness %q is not a harness this check supports", harness)
 	}
 	if strings.TrimSpace(rec.MinimumSupported) == "" {
 		return fmt.Errorf("registry: harness %q has no minimum_supported", harness)
@@ -218,6 +218,9 @@ func (r Registry) UpdateValidated(harness, validatedThrough string, evidence Evi
 	if strings.TrimSpace(validatedThrough) == "" {
 		return Registry{}, fmt.Errorf("registry: refusing to record an empty validated_through for %q", harness)
 	}
+	if compareVersions(validatedThrough, record.ValidatedThrough) < 0 {
+		return Registry{}, fmt.Errorf("registry: refusing to lower %q validated_through from %q to %q", harness, record.ValidatedThrough, validatedThrough)
+	}
 	if err := evidence.Validate(); err != nil {
 		return Registry{}, fmt.Errorf("registry: harness %q: %w", harness, err)
 	}
@@ -293,4 +296,38 @@ func LoadRegistry(fsys fs.FS) (Registry, error) {
 		return Registry{}, fmt.Errorf("registry: read registry.yaml: %w", err)
 	}
 	return ParseRegistry(data)
+}
+
+// compareVersions orders two release versions by their numeric dot segments.
+// It is used only for the reporter's no-downgrade guard, never as a
+// compatibility oracle.
+func compareVersions(a, b string) int {
+	parse := func(version string) []string {
+		return strings.Split(strings.TrimPrefix(strings.TrimSpace(version), "v"), ".")
+	}
+	left, right := parse(a), parse(b)
+	for i := 0; i < len(left) || i < len(right); i++ {
+		var x, y string
+		if i < len(left) {
+			x = left[i]
+		}
+		if i < len(right) {
+			y = right[i]
+		}
+		xi, xerr := strconv.Atoi(x)
+		yi, yerr := strconv.Atoi(y)
+		if xerr == nil && yerr == nil {
+			if xi < yi {
+				return -1
+			}
+			if xi > yi {
+				return 1
+			}
+			continue
+		}
+		if comparison := strings.Compare(x, y); comparison != 0 {
+			return comparison
+		}
+	}
+	return 0
 }

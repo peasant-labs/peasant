@@ -1,16 +1,22 @@
 package harnesscheck
 
 import (
+	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
+	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/redact"
 	"gopkg.in/yaml.v3"
 )
+
+const addRefusalCasesPath = "testdata/add_refusal_cases.yaml"
 
 func testSessionFile(t *testing.T, dir string, lines []string) string {
 	t.Helper()
@@ -36,38 +42,58 @@ func loadedFixtureRows(t *testing.T, corpusDir, harness string) FixtureIndex {
 
 func TestAddFixtureRefusalsWriteNothing(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	session := testSessionFile(t, dir, []string{
-		`{"type":"user","version":"2.1.47","sessionId":"11111111-1111-4111-8111-111111111111","message":{"role":"user","content":"hello"}}`,
-	})
-	corpusDir := filepath.Join(dir, "corpus")
-	cases := []struct {
-		name    string
-		options AddOptions
-		error   string
-	}{
-		{
-			name:    "missing-capture-version",
-			options: AddOptions{CorpusDir: corpusDir, Harness: "claude-code", SessionPath: session, ReviewedBy: "reviewer", Source: FixtureSourceHistory},
-			error:   "capture-version is required",
-		},
-		{
-			name:    "history-without-privacy-pass",
-			options: AddOptions{CorpusDir: corpusDir, Harness: "claude-code", SessionPath: session, CaptureVersion: "2.1.47", Source: FixtureSourceHistory},
-			error:   "requires --reviewed-by",
-		},
-		{
-			name:    "capture-version-contradicts-bytes",
-			options: AddOptions{CorpusDir: corpusDir, Harness: "claude-code", SessionPath: session, CaptureVersion: "9.9.9", ReviewedBy: "reviewer", Source: FixtureSourceHistory},
-			error:   "contradicts the bytes",
-		},
+	data, err := os.ReadFile(addRefusalCasesPath)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, row := range cases {
+	var fixture struct {
+		RequiredNames []string `yaml:"requiredNames"`
+		Cases         []struct {
+			Name           string `yaml:"name"`
+			CaptureVersion string `yaml:"capture_version"`
+			ReviewedBy     string `yaml:"reviewed_by"`
+			Sensitive      bool   `yaml:"sensitive"`
+			ExpectedError  string `yaml:"expected_error"`
+		} `yaml:"cases"`
+	}
+	if err := testutil.DecodeNamedFixtureYAML(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range fixture.Cases {
 		row := row
-		t.Run(row.name, func(t *testing.T) {
+		t.Run(row.Name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := AddFixture(row.options); err == nil || !strings.Contains(err.Error(), row.error) {
-				t.Fatalf("error = %v, want containing %q", err, row.error)
+			dir := t.TempDir()
+			content := "hello"
+			if row.Sensitive {
+				content = "home /Users/alice/projects/widget remote https://github.com/acme/widget.git key AKIAIOSFODNN7EXAMPLE name Zelda Quill"
+			}
+			type testMessage struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			}
+			type testRecord struct {
+				Type      string      `json:"type"`
+				Version   string      `json:"version"`
+				SessionID string      `json:"sessionId"`
+				Message   testMessage `json:"message"`
+			}
+			encoded, err := json.Marshal(testRecord{
+				Type: "user", Version: "2.1.47", SessionID: "11111111-1111-4111-8111-111111111111",
+				Message: testMessage{Role: "user", Content: content},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			session := testSessionFile(t, dir, []string{string(encoded)})
+			corpusDir := filepath.Join(dir, "corpus")
+			source := FixtureSourceHistory
+			_, err = AddFixture(AddOptions{
+				CorpusDir: corpusDir, Harness: "claude-code", SessionPath: session,
+				CaptureVersion: row.CaptureVersion, ReviewedBy: row.ReviewedBy, Source: source,
+			})
+			if err == nil || !strings.Contains(err.Error(), row.ExpectedError) {
+				t.Fatalf("error = %v, want containing %q", err, row.ExpectedError)
 			}
 			if _, statErr := os.Stat(corpusDir); !os.IsNotExist(statErr) {
 				t.Fatalf("refused add wrote to the corpus: %v", statErr)
@@ -158,7 +184,7 @@ func TestAddFixtureSubstitutionRanIncludingNameNotInPath(t *testing.T) {
 	for _, substitution := range row.PrivacyPass.Substitutions {
 		categories[string(substitution.Category)] = true
 	}
-	for _, want := range []string{"paths", "remotes", "secrets", "names"} {
+	for _, want := range []string{"paths", "project", "secrets", "pii", "names"} {
 		if !categories[want] {
 			t.Fatalf("privacy pass substitutions %+v lack category %q", row.PrivacyPass.Substitutions, want)
 		}
@@ -188,5 +214,80 @@ func TestAddFixtureCanarySourceHasNoPrivacyPass(t *testing.T) {
 	index := loadedFixtureRows(t, corpusDir, "claude-code")
 	if index.Fixtures[0].PrivacyPass != nil {
 		t.Fatal("canary index row carries a privacy_pass block")
+	}
+}
+
+func TestAddFixtureCodexNonRolloutFilenameIsDiscoverable(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	committed, err := fs.ReadFile(DefaultFS, "corpus/codex/synthetic-full/sessions/2026/01/05/rollout-2026-01-05T10-00-00-019e7724-38f5-7660-b2d7-2eda237d4a7d.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := testSessionFile(t, dir, []string{strings.TrimSpace(string(committed))})
+	corpusDir := filepath.Join(dir, "corpus")
+	result, err := AddFixture(AddOptions{
+		CorpusDir: corpusDir, Harness: harnessCodex, SessionPath: session,
+		CaptureVersion: "0.99.0", ReviewedBy: "reviewer", Source: FixtureSourceHistory,
+	})
+	if err != nil {
+		t.Fatalf("AddFixture: %v", err)
+	}
+	if len(result.Files) != 1 || !strings.HasPrefix(filepath.Base(result.Files[0]), "rollout-") {
+		t.Fatalf("fixture files = %v", result.Files)
+	}
+	verdict, err := RunLane(context.Background(), LaneOptions{
+		Harness:    harnessCodex,
+		UnderTest:  VersionIdentity{Version: "0.99.0"},
+		CorpusFS:   os.DirFS(dir),
+		WorkRoot:   t.TempDir(),
+		RunID:      "run-codex-add",
+		CorpusOnly: true,
+	})
+	if err != nil {
+		t.Fatalf("RunLane: %v", err)
+	}
+	for _, assertion := range verdict.Assertions {
+		if assertion.ID == AssertionCorpusIngest && assertion.Jobs["corpus"] != ResultPass {
+			t.Fatalf("codex fixture added from a non-rollout filename failed ingest: %+v", assertion.Detail)
+		}
+	}
+}
+
+func TestCorpusIngestNamesFixtureForMalformedCodexRollout(t *testing.T) {
+	t.Parallel()
+	index := `fixtures:
+  - id: codex/broken
+    harness: codex
+    capture_version: "0.99.0"
+    source: history
+    privacy_pass:
+      reviewed_by: "synthetic-corpus"
+      reviewed_at: "2026-12-20"
+      substitutions:
+        - {category: paths, detail: "synthetic home directory"}
+      redaction_version: "3.2.1"
+`
+	corpus := fstest.MapFS{
+		"corpus/codex/fixture-index.yaml": {Data: []byte(index)},
+		"corpus/codex/broken/sessions/2026/01/05/rollout-2026-01-05T10-00-00-019e7724-38f5-7660-b2d7-2eda237d4a7d.jsonl": {Data: []byte("{malformed json\n")},
+	}
+	verdict, err := RunLane(context.Background(), LaneOptions{
+		Harness:    harnessCodex,
+		UnderTest:  VersionIdentity{Version: "0.99.0"},
+		CorpusFS:   corpus,
+		WorkRoot:   t.TempDir(),
+		RunID:      "run-codex-broken",
+		CorpusOnly: true,
+	})
+	if err != nil {
+		t.Fatalf("RunLane: %v", err)
+	}
+	for _, assertion := range verdict.Assertions {
+		if assertion.ID == AssertionCorpusIngest {
+			if assertion.Jobs["corpus"] != ResultFail || assertion.Detail == nil || assertion.Detail.Fixture != "codex/broken" {
+				t.Fatalf("corpus.ingest assertion = %+v detail=%+v", assertion, assertion.Detail)
+			}
+		}
 	}
 }

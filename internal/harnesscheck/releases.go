@@ -47,7 +47,6 @@ func NewHTTPResolver() *HTTPResolver {
 		Now:           func() time.Time { return time.Now().UTC() },
 		NPMBase:       "https://registry.npmjs.org",
 		GitHubAPIBase: "https://api.github.com",
-		GitHubRawBase: "https://raw.githubusercontent.com",
 	}
 }
 
@@ -105,7 +104,7 @@ func (r *HTTPResolver) resolveGitHubRelease(ctx context.Context, source ReleaseS
 	if err := r.getJSON(ctx, endpoint, &payload); err != nil {
 		return ResolvedRelease{}, fmt.Errorf("github release %s: %w", source.Identifier, err)
 	}
-	version := strings.TrimPrefix(strings.TrimSpace(payload.TagName), "v")
+	version := normalizeReleaseTag(payload.TagName)
 	if version == "" {
 		return ResolvedRelease{}, fmt.Errorf("github release %s: latest release names no tag", source.Identifier)
 	}
@@ -150,6 +149,15 @@ func (r *HTTPResolver) getJSON(ctx context.Context, endpoint string, target any)
 		return fmt.Errorf("decode response: %w", err)
 	}
 	return nil
+}
+
+// normalizeReleaseTag strips the tag prefix families release sources use so
+// the registry compares the release version itself (Codex tags are rust-vX).
+func normalizeReleaseTag(tag string) string {
+	trimmed := strings.TrimSpace(tag)
+	trimmed = strings.TrimPrefix(trimmed, "rust-v")
+	trimmed = strings.TrimPrefix(trimmed, "v")
+	return trimmed
 }
 
 // ChangedHarness is one harness stage one routed to a lane.

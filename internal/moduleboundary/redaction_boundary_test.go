@@ -26,7 +26,7 @@ import (
 const (
 	expectedForbiddenImportFixtures = 1
 	expectedForbiddenTreeFixtures   = 1
-	expectedScannerCallFixtures     = 3
+	expectedScannerCallFixtures     = 4
 )
 
 //go:embed testdata/redaction.yaml

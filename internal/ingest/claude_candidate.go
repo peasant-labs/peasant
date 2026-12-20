@@ -272,7 +272,7 @@ func (idx *ClaudeIndexer) buildClaudeGeneration(ctx context.Context, in Generati
 func validateClaudeProducerRecords(ctx context.Context, session DiscoveredSession, data []byte) ([]IgnoredSourceRecord, error) {
 	relaxed := session
 	relaxed.ContentOmitted = false
-	return validateRetainingJSONL(ctx, relaxed, data, claudeCaptureRecordValidatorWith(ctx, RecordKindRetained))
+	return validateRetainingJSONL(ctx, relaxed, data, claudeCaptureRecordValidatorWith(ctx, kindRecordContextFrom(ctx)))
 }
 
 // claudeNativeKeyPrefix is the fixed provider prefix of every Claude record and

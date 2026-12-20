@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/testutil"
-	"gopkg.in/yaml.v3"
 )
 
 const verdictCasesPath = "testdata/verdict_projection.yaml"
@@ -31,7 +30,7 @@ func TestBuildVerdictProjectionTable(t *testing.T) {
 		Primary string `yaml:"primary"`
 	}
 	var fixture struct {
-		RequiredNames []string `yaml:"required_names"`
+		RequiredNames []string `yaml:"requiredNames"`
 		Cases         []struct {
 			Name             string                `yaml:"name"`
 			Required         []string              `yaml:"required"`
@@ -43,14 +42,7 @@ func TestBuildVerdictProjectionTable(t *testing.T) {
 			NotRunAssertions []string              `yaml:"not_run_assertions"`
 		} `yaml:"cases"`
 	}
-	if err := yaml.Unmarshal(data, &fixture); err != nil {
-		t.Fatal(err)
-	}
-	present := make(map[string]bool)
-	for _, row := range fixture.Cases {
-		present[row.Name] = true
-	}
-	if err := testutil.RequireFixtureNames(verdictCasesPath, "case", fixture.RequiredNames, present); err != nil {
+	if err := testutil.DecodeNamedFixtureYAML(data, &fixture); err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range fixture.Cases {

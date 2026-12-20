@@ -10,6 +10,7 @@ import (
 )
 
 type observationKey struct {
+	Harness   string
 	Context   string
 	Namespace string
 	Kind      string
@@ -44,7 +45,7 @@ func (c *KindCollector) ObserveKind(observation ingest.KindObservation) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	key := observationKey{Context: string(observation.Context), Namespace: observation.Namespace, Kind: observation.Kind}
+	key := observationKey{Harness: string(observation.Harness), Context: string(observation.Context), Namespace: observation.Namespace, Kind: observation.Kind}
 	c.seen[key] = struct{}{}
 	if c.current != "" {
 		if _, recorded := c.session[key]; !recorded {
@@ -53,16 +54,15 @@ func (c *KindCollector) ObserveKind(observation ingest.KindObservation) {
 	}
 }
 
-// AddRetainedUnknown records retained-unknown evidence as an unclassified
-// observation under its own namespace, since the fallback classified nothing.
-func (c *KindCollector) AddRetainedUnknown(namespace, kind string) {
-	c.ObserveKind(ingest.KindObservation{Context: ingest.RecordKindRetained, Namespace: namespace, Kind: kind})
+// AddRetainedUnknown records retained-unknown evidence under its harness and
+// namespace, since the fallback classified nothing.
+func (c *KindCollector) AddRetainedUnknown(harness, namespace, kind string) {
+	c.ObserveKind(ingest.KindObservation{Harness: ingest.Harness(harness), Context: ingest.RecordKindRetained, Namespace: namespace, Kind: kind})
 }
 
 // CensusAnalysis compares observed keys with the generated declarations.
 type CensusAnalysis struct {
 	Observed            []string
-	ObservedRaw         int
 	Unclassified        []UnclassifiedKind
 	UnclassifiedSession string
 	Missing             []string
@@ -114,8 +114,11 @@ func (c *KindCollector) Analyze(harness string) (CensusAnalysis, error) {
 		}
 		return keys[i].Kind < keys[j].Kind
 	})
-	analysis := CensusAnalysis{ObservedRaw: len(keys)}
+	analysis := CensusAnalysis{}
 	for _, key := range keys {
+		if key.Harness != harness {
+			continue
+		}
 		declared := section.Lookup(ingest.RecordKindContext(key.Context), key.Namespace, key.Kind)
 		if declared.Status == ingest.RecordKindRetainedUnknown {
 			// Lookup returns the fallback for an undeclared key. A kind that
@@ -155,22 +158,12 @@ func (c *KindCollector) Analyze(harness string) (CensusAnalysis, error) {
 	return analysis, nil
 }
 
-// declaresAnyContext reports whether any context inventory declares a matching
-// namespace and kind rule.
+// declaresAnyContext reports whether any context inventories declare the
+// namespace and kind, using the registry's own lookup for both contexts.
 func declaresAnyContext(h ingest.RecordKindHarness, namespace, kind string) bool {
-	for _, declared := range h.Kinds {
-		if declared.Namespace != namespace {
-			continue
-		}
-		switch declared.Match {
-		case ingest.RecordKindLiteral:
-			if declared.Kind == kind {
-				return true
-			}
-		case ingest.RecordKindPrefix:
-			if strings.HasPrefix(kind, declared.Kind) {
-				return true
-			}
+	for _, context := range []ingest.RecordKindContext{ingest.RecordKindRetained, ingest.RecordKindNative} {
+		if h.Lookup(context, namespace, kind).Status != ingest.RecordKindRetainedUnknown {
+			return true
 		}
 	}
 	return false

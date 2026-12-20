@@ -1,8 +1,6 @@
 package harnesscheck
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	regexp "github.com/wasilibs/go-re2"
@@ -12,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/redact"
 )
 
@@ -119,7 +118,7 @@ func AddFixture(opts AddOptions) (AddResult, error) {
 	name := fixtureNameFor(opts.Harness, data, opts.CaptureVersion)
 	id := opts.Harness + "/" + name
 	fixtureDir := filepath.Join(opts.CorpusDir, opts.Harness, name)
-	relative := relativeFixturePath(opts.Harness, opts.SessionPath, data)
+	relative := relativeFixturePath(opts.Harness, opts.SessionPath, data, opts.CaptureVersion)
 	target := filepath.Join(fixtureDir, filepath.FromSlash(relative))
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return AddResult{}, fmt.Errorf("corpus add: create fixture directory: %w", err)
@@ -163,26 +162,7 @@ func namePatterns(names []string) ([]redact.UserPattern, error) {
 }
 
 func redactJSONLLines(data []byte, redactor redact.Redactor) ([]byte, error) {
-	lines := bytes.Split(data, []byte("\n"))
-	var out bytes.Buffer
-	for i, line := range lines {
-		trimmed := bytes.TrimSpace(line)
-		if len(trimmed) == 0 {
-			continue
-		}
-		var value any
-		if err := json.Unmarshal(trimmed, &value); err != nil {
-			return nil, fmt.Errorf("line %d is not JSON: %w", i+1, err)
-		}
-		redacted := redactor.RedactJSON(value)
-		encoded, err := json.Marshal(redacted)
-		if err != nil {
-			return nil, fmt.Errorf("line %d: re-encode: %w", i+1, err)
-		}
-		out.Write(encoded)
-		out.WriteByte('\n')
-	}
-	return out.Bytes(), nil
+	return redact.RedactJSONLBytes(redactor, data, redact.WithRedactScannerBufSize(defaults.ScannerInitBuf, defaults.RedactScannerMaxLineBytes))
 }
 
 func engineSubstitutionCategories(categories []string) []SubstitutionCategory {
@@ -196,7 +176,7 @@ func engineSubstitutionCategories(categories []string) []SubstitutionCategory {
 		case string(redact.CategoryPII):
 			out = append(out, SubstitutionPII)
 		case string(redact.CategoryProject):
-			out = append(out, SubstitutionRemotes)
+			out = append(out, SubstitutionProject)
 		}
 	}
 	slices.Sort(out)
@@ -205,10 +185,9 @@ func engineSubstitutionCategories(categories []string) []SubstitutionCategory {
 
 var substitutionDetails = map[SubstitutionCategory]string{
 	SubstitutionPaths:   "home and work directories",
-	SubstitutionRemotes: "git remote URLs, branch names, import paths and hostnames",
 	SubstitutionSecrets: "credentials and environment values",
-	SubstitutionPII:     "emails, phone numbers, cards and addresses",
-	SubstitutionProject: "project identifiers",
+	SubstitutionPII:     "emails, phone numbers, cards, addresses and declared names",
+	SubstitutionProject: "project identifiers, git remote URLs, branch names and hostnames",
 	SubstitutionNames:   "covered by the declared name list that ran",
 }
 
@@ -221,43 +200,7 @@ func substitutionRows(categories []SubstitutionCategory) []Substitution {
 }
 
 func fixtureNameFor(harness string, data []byte, captureVersion string) string {
-	// A Codex rollout file carries its stable identity in the filename; a
-	// Claude session carries its uuid inside the first record. The name stays
-	// path-free apart from the harness prefix: a version plus a short hash of
-	// the session identity.
-	identity := ""
-	if harness == "claude-code" {
-		for _, line := range bytes.Split(data, []byte("\n")) {
-			trimmed := bytes.TrimSpace(line)
-			if len(trimmed) == 0 {
-				continue
-			}
-			var record struct {
-				SessionID string `json:"sessionId"`
-			}
-			if err := json.Unmarshal(trimmed, &record); err == nil && record.SessionID != "" {
-				identity = record.SessionID
-				break
-			}
-		}
-	} else {
-		for _, line := range bytes.Split(data, []byte("\n")) {
-			trimmed := bytes.TrimSpace(line)
-			if len(trimmed) == 0 {
-				continue
-			}
-			var record struct {
-				Type    string `json:"type"`
-				Payload struct {
-					ID string `json:"id"`
-				} `json:"payload"`
-			}
-			if err := json.Unmarshal(trimmed, &record); err == nil && record.Type == "session_meta" && record.Payload.ID != "" {
-				identity = record.Payload.ID
-				break
-			}
-		}
-	}
+	identity := SessionIdentity(harness, data)
 	sum := digestBytes([]byte(identity + "\x00" + captureVersion))
 	return "v" + sanitizeVersionToken(captureVersion) + "-" + strings.TrimPrefix(sum, "sha256:")[:12]
 }
@@ -275,7 +218,7 @@ func sanitizeVersionToken(version string) string {
 	return out.String()
 }
 
-func relativeFixturePath(harness, sessionPath string, data []byte) string {
+func relativeFixturePath(harness, sessionPath string, data []byte, captureVersion string) string {
 	switch harness {
 	case harnessCodex:
 		// Codex adapters walk {root}/sessions/YYYY/MM/DD/rollout-*.jsonl and
@@ -284,20 +227,16 @@ func relativeFixturePath(harness, sessionPath string, data []byte) string {
 		if strings.HasPrefix(base, "rollout-") {
 			return filepath.ToSlash(filepath.Join("sessions", "2026", "01", "01", base))
 		}
-		return filepath.ToSlash(filepath.Join("sessions", "2026", "01", "01", "rollout-2026-01-01T00-00-00-"+fixtureNameFor(harness, data, "0")+".jsonl"))
+		id := SessionIdentity(harness, data)
+		if id == "" {
+			id = fixtureNameFor(harness, data, captureVersion)
+		}
+		return filepath.ToSlash(filepath.Join("sessions", "2026", "01", "01", "rollout-2026-01-01T00-00-00-"+id+".jsonl"))
 	default:
 		// Claude discovers {slug}/{uuid}.jsonl beneath its source root.
-		var record struct {
-			SessionID string `json:"sessionId"`
-		}
-		for _, line := range bytes.Split(data, []byte("\n")) {
-			if err := json.Unmarshal(bytes.TrimSpace(line), &record); err == nil && record.SessionID != "" {
-				break
-			}
-		}
-		id := record.SessionID
+		id := SessionIdentity(harness, data)
 		if id == "" {
-			id = fixtureNameFor(harness, data, "0")
+			id = fixtureNameFor(harness, data, captureVersion)
 		}
 		return filepath.ToSlash(filepath.Join("-home-user-projects-harness-corpus", id+".jsonl"))
 	}

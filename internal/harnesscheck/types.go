@@ -90,7 +90,6 @@ type SubstitutionCategory string
 
 const (
 	SubstitutionPaths   SubstitutionCategory = "paths"
-	SubstitutionRemotes SubstitutionCategory = "remotes"
 	SubstitutionSecrets SubstitutionCategory = "secrets"
 	SubstitutionPII     SubstitutionCategory = "pii"
 	SubstitutionProject SubstitutionCategory = "project"
@@ -100,10 +99,10 @@ const (
 // ParseSubstitutionCategory validates one substitution category.
 func ParseSubstitutionCategory(raw string) (SubstitutionCategory, error) {
 	switch category := SubstitutionCategory(raw); category {
-	case SubstitutionPaths, SubstitutionRemotes, SubstitutionSecrets, SubstitutionPII, SubstitutionProject, SubstitutionNames:
+	case SubstitutionPaths, SubstitutionSecrets, SubstitutionPII, SubstitutionProject, SubstitutionNames:
 		return category, nil
 	default:
-		return "", fmt.Errorf("substitution category %q is not one of paths, remotes, secrets, pii, project or names", raw)
+		return "", fmt.Errorf("substitution category %q is not one of paths, secrets, pii, project or names", raw)
 	}
 }
 

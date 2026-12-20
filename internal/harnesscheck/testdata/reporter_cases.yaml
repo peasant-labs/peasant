@@ -1,4 +1,4 @@
-required_names:
+requiredNames:
   - drift-opens-one-issue
   - repeat-drift-comments-existing-issue
   - control-red-test-green-is-defect-not-drift

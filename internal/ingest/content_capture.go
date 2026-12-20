@@ -461,6 +461,7 @@ func validateClaudeDecodedRecordWith(ctx context.Context, line claudeIndexLine, 
 	if line.Subtype != "" {
 		observeKind(ctx, HarnessClaudeCode, recordContext, "system_subtype", line.Subtype)
 	}
+	ctx = withKindRecordContext(ctx, recordContext)
 	// The kinds slice governs reachability: a case body below cannot run
 	// for an unlisted kind, so extending the vocabulary means extending
 	// this production census.

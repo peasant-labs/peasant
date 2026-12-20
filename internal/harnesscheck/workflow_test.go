@@ -23,7 +23,7 @@ func TestHarnessDriftWorkflowContract(t *testing.T) {
 		"stage two - lane",
 		"stage four - reporter",
 		"runs-on: ubuntu-latest",
-		"harness-test lane-run",
+		"peasant-harness-test:lane lane-run",
 		"--corpus-fs /harness",
 		"stage one runs",
 		"HARNESS_DRIFT_CANARY_READY",
@@ -57,6 +57,9 @@ func TestHarnessDriftWorkflowContract(t *testing.T) {
 	if strings.Contains(workflow[watchStart:laneStart], "secrets.") {
 		t.Fatal("stage one references a secret")
 	}
+	if !strings.Contains(workflow[watchStart:laneStart], "HARNESS_DRIFT_CANARY_READY") {
+		t.Fatal("stage one is not gated on the canary credential readiness decision")
+	}
 	// Every job keeps the default token read-only and the reporter uses the
 	// dedicated fine-grained token secret instead.
 	reportStart := strings.Index(workflow, "  report:")
@@ -65,5 +68,8 @@ func TestHarnessDriftWorkflowContract(t *testing.T) {
 	}
 	if !strings.Contains(workflow[reportStart:], "secrets.HARNESS_DRIFT_TOKEN") {
 		t.Fatal("reporter job does not use the dedicated reporter token secret")
+	}
+	if !strings.Contains(workflow[reportStart:], "always()") {
+		t.Fatal("reporter does not run when a sibling lane job fails")
 	}
 }

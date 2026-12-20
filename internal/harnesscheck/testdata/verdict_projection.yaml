@@ -1,4 +1,4 @@
-required_names:
+requiredNames:
   - all-pass-full
   - all-pass-corpus-only
   - corpus-ingest-fails

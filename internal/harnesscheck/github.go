@@ -177,7 +177,7 @@ func (c *GitHubClient) CommentIssue(ctx context.Context, number int, body string
 }
 
 // CloseIssue closes an issue.
-func (c *GitHubClient) CloseIssue(ctx context.Context, number int, _ string) error {
+func (c *GitHubClient) CloseIssue(ctx context.Context, number int) error {
 	return c.do(ctx, http.MethodPatch, fmt.Sprintf("/repos/%s/issues/%d", c.Repo, number), githubStateRequest{State: "closed"}, nil)
 }
 

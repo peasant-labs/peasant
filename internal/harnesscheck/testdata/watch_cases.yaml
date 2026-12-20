@@ -1,4 +1,4 @@
-required_names:
+requiredNames:
   - unchanged-produces-no-item
   - newer-release-routes-work
   - unresolvable-release-produces-no-item

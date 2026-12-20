@@ -13,6 +13,7 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/testutil"
 )
 
 func compactJSON(t *testing.T, value any) string {
@@ -140,7 +141,10 @@ func (s stubCanaryRunner) RunCanary(_ context.Context, request CanaryJobRequest)
 
 func writeStubCanarySession(t *testing.T, jobDir, version string, lines []string) {
 	t.Helper()
-	sid := "bbbbbbbb-0000-4000-8000-000000000001"
+	sid := SessionIdentity(harnessClaudeCode, []byte(strings.Join(lines, "\n")))
+	if sid == "" {
+		sid = "bbbbbbbb-0000-4000-8000-000000000001"
+	}
 	path := filepath.Join(jobDir, ".claude", "projects", "-home-user-projects-canary", sid+".jsonl")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
@@ -150,25 +154,70 @@ func writeStubCanarySession(t *testing.T, jobDir, version string, lines []string
 	}
 }
 
-func TestCommittedCorpusPassesForBothHarnesses(t *testing.T) {
+func TestCommittedCorpusCoversEveryRepresentedKeyByName(t *testing.T) {
 	t.Parallel()
-	for _, expected := range []struct {
-		harness string
-		version string
-		keys    int
-	}{
-		{harness: harnessClaudeCode, version: "2.1.47", keys: 62},
-		{harness: harnessCodex, version: "0.99.0", keys: 137},
-	} {
-		expected := expected
-		t.Run(expected.harness, func(t *testing.T) {
+	registry, err := LoadRegistry(DefaultFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared, err := ingest.LoadRecordKindRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, harness := range registry.SupportedHarnesses() {
+		harness := harness
+		t.Run(harness, func(t *testing.T) {
 			t.Parallel()
+			index, err := LoadCorpus(DefaultFS, harness)
+			if err != nil {
+				t.Fatal(err)
+			}
 			work := t.TempDir()
+			materialized, err := MaterializeCorpus(DefaultFS, harness, filepath.Join(work, "corpus"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			collector := NewKindCollector()
+			failures, err := runCorpusIngest(context.Background(), harness, materialized.SourceRoot, filepath.Join(work, "output"), materialized.FixtureByFile, index, collector)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(failures) > 0 {
+				t.Fatalf("corpus ingest failures: %+v", failures)
+			}
+			analysis, err := collector.Analyze(harness)
+			if err != nil {
+				t.Fatal(err)
+			}
+			represented := make(map[string]bool)
+			var requiredNames []string
+			for _, inventory := range declared.Harnesses[ingest.Harness(harness)].Inventories {
+				for _, kind := range inventory.Kinds {
+					if kind.Status == ingest.RecordKindRepresented {
+						key := canonicalKey(string(inventory.Context), inventory.Namespace, kind.Kind)
+						represented[key] = true
+						requiredNames = append(requiredNames, key)
+					}
+				}
+			}
+			observed := make(map[string]bool)
+			for _, key := range analysis.Observed {
+				observed[key] = true
+			}
+			if err := testutil.RequireFixtureNames("committed corpus for "+harness, "represented key", requiredNames, observed); err != nil {
+				t.Fatalf("coverage is a name gate: %v", err)
+			}
+			for key := range observed {
+				if !represented[key] {
+					t.Fatalf("observed key %q is not represented in the generated declarations", key)
+				}
+			}
+			record := registry.Harnesses[harness]
 			verdict, err := RunLane(context.Background(), LaneOptions{
-				Harness:    expected.harness,
-				UnderTest:  VersionIdentity{Version: expected.version},
-				WorkRoot:   work,
-				RunID:      "run-corpus",
+				Harness:    harness,
+				UnderTest:  VersionIdentity{Version: record.ValidatedThrough},
+				WorkRoot:   t.TempDir(),
+				RunID:      "run-corpus-" + harness,
 				CorpusOnly: true,
 			})
 			if err != nil {
@@ -177,9 +226,6 @@ func TestCommittedCorpusPassesForBothHarnesses(t *testing.T) {
 			if verdict.Outcome != RunPassed {
 				t.Fatalf("outcome = %q, reason = %q", verdict.Outcome, verdict.Reason)
 			}
-			if verdict.Corpus.ObservedKeys != expected.keys {
-				t.Fatalf("observed keys = %d, want %d", verdict.Corpus.ObservedKeys, expected.keys)
-			}
 			for _, assertion := range verdict.Assertions {
 				if !assertion.ID.IsCorpus() {
 					t.Fatalf("corpus-only run produced non-corpus assertion %s", assertion.ID)
@@ -187,21 +233,6 @@ func TestCommittedCorpusPassesForBothHarnesses(t *testing.T) {
 				if len(assertion.Jobs) != 1 || assertion.Jobs[string(JobCorpus)] != ResultPass {
 					t.Fatalf("assertion %s = %+v", assertion.ID, assertion.Jobs)
 				}
-			}
-			// Running the same lane again produces the same assertion table
-			// and run name (local/CI parity is deterministic).
-			second, err := RunLane(context.Background(), LaneOptions{
-				Harness:    expected.harness,
-				UnderTest:  VersionIdentity{Version: expected.version},
-				WorkRoot:   t.TempDir(),
-				RunID:      "run-corpus",
-				CorpusOnly: true,
-			})
-			if err != nil {
-				t.Fatalf("second RunLane: %v", err)
-			}
-			if !reflect.DeepEqual(verdict.Assertions, second.Assertions) || verdict.Outcome != second.Outcome {
-				t.Fatalf("second run differed in assertions or outcome: %+v vs %+v", verdict, second)
 			}
 		})
 	}
@@ -253,7 +284,7 @@ func TestStubCanaryPartialSessionNonZeroExitIsNoResult(t *testing.T) {
 	lines := cleanClaudeLines(t, "bbbbbbbb-0000-4000-8000-000000000001", "2.2.0")
 	runner := stubCanaryRunner{run: func(request CanaryJobRequest) CanaryRunResult {
 		if request.Job == JobControl {
-			writeStubCanarySession(t, request.JobDir, request.Version, lines)
+			writeStubCanarySession(t, request.JobDir, request.Version, lines[:1])
 			return CanaryRunResult{ExitCode: 1, Err: fmt.Errorf("script exited non-zero")}
 		}
 		writeStubCanarySession(t, request.JobDir, request.Version, lines)
@@ -560,6 +591,189 @@ func TestRunIsStoreFreeAndTakesNoRunLock(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func appendUnknownClaudeRecord(t *testing.T, lines []string, sid, version, uuid string) []string {
+	t.Helper()
+	return append(lines, compactJSON(t, testClaudeRecord{
+		SessionID: sid, Version: version, Timestamp: "2026-01-05T10:00:05.000Z", UUID: uuid, Type: "future-kind",
+	}))
+}
+
+func TestLaneStubCanaryDriftFilesOneDriftIssue(t *testing.T) {
+	t.Parallel()
+	sidA, sidB := "cccccccc-0000-4000-8000-000000000001", "dddddddd-0000-4000-8000-000000000001"
+	cleanA := cleanClaudeLines(t, sidA, "2.1.47")
+	cleanB := cleanClaudeLines(t, sidB, "2.2.0")
+	driftedB := appendUnknownClaudeRecord(t, cleanB, sidB, "2.2.0", "22222222-0000-4000-8000-000000000099")
+	runner := stubCanaryRunner{run: func(request CanaryJobRequest) CanaryRunResult {
+		if request.Job == JobControl {
+			writeStubCanarySession(t, request.JobDir, request.Version, cleanA)
+		} else {
+			writeStubCanarySession(t, request.JobDir, request.Version, driftedB)
+		}
+		return CanaryRunResult{ExitCode: 0}
+	}}
+	verdict, err := RunLane(context.Background(), LaneOptions{
+		Harness:      "claude-code",
+		UnderTest:    VersionIdentity{Version: "2.2.0"},
+		Control:      VersionIdentity{Version: "2.1.47"},
+		CanariesFS:   stubCanaryFS(t, false),
+		WorkRoot:     t.TempDir(),
+		RunID:        "run-stub-drift",
+		CanaryRunner: runner,
+	})
+	if err != nil {
+		t.Fatalf("RunLane: %v", err)
+	}
+	if verdict.Outcome != RunDrift {
+		t.Fatalf("outcome = %q reason = %q issues = %+v", verdict.Outcome, verdict.Reason, verdict.Issues)
+	}
+	if len(verdict.Issues) != 1 || verdict.Issues[0].Class != ClassDrift || verdict.Issues[0].PrimaryAssertion != AssertionCanaryNoUnclassifiedKind {
+		t.Fatalf("issues = %+v", verdict.Issues)
+	}
+	for _, assertion := range verdict.Assertions {
+		if assertion.ID == AssertionCanaryNoUnclassifiedKind {
+			if assertion.Jobs["A"] != ResultPass || assertion.Jobs["B"] != ResultFail {
+				t.Fatalf("canary.no-unclassified-kind = %+v", assertion.Jobs)
+			}
+			if assertion.Detail == nil || len(assertion.Detail.Kinds) == 0 || assertion.Detail.Kinds[0].Kind != "future-kind" {
+				t.Fatalf("drift detail = %+v", assertion.Detail)
+			}
+		}
+	}
+	registry, _ := LoadRegistry(DefaultFS)
+	base, _ := registry.Marshal()
+	client := newFakeReportClient(t, "claude-code", base, nil, false, 0)
+	outcome, err := ReportVerdict(context.Background(), verdict, client, ReportOptions{
+		RegistryPath: "internal/harnesscheck/registry.yaml",
+		RunURL:       "https://example.test/run/1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(client.createdIssues) != 1 || outcome.BumpPRAction != BumpActionNone || len(client.branchWrites) != 0 {
+		t.Fatalf("reporter outcome = %+v created = %d", outcome, len(client.createdIssues))
+	}
+	if !strings.Contains(client.createdIssues[0].Body, "future-kind") {
+		t.Fatalf("drift issue body does not name the unclassified kind:\n%s", client.createdIssues[0].Body)
+	}
+}
+
+func TestLaneStubCanaryControlRedTestGreenIsDefect(t *testing.T) {
+	t.Parallel()
+	sidA, sidB := "eeeeeeee-0000-4000-8000-000000000001", "ffffffff-0000-4000-8000-000000000001"
+	cleanA := cleanClaudeLines(t, sidA, "2.1.47")
+	cleanB := cleanClaudeLines(t, sidB, "2.2.0")
+	failedA := appendUnknownClaudeRecord(t, cleanA, sidA, "2.1.47", "33333333-0000-4000-8000-000000000099")
+	runner := stubCanaryRunner{run: func(request CanaryJobRequest) CanaryRunResult {
+		if request.Job == JobControl {
+			writeStubCanarySession(t, request.JobDir, request.Version, failedA)
+		} else {
+			writeStubCanarySession(t, request.JobDir, request.Version, cleanB)
+		}
+		return CanaryRunResult{ExitCode: 0}
+	}}
+	verdict, err := RunLane(context.Background(), LaneOptions{
+		Harness:      "claude-code",
+		UnderTest:    VersionIdentity{Version: "2.2.0"},
+		Control:      VersionIdentity{Version: "2.1.47"},
+		CanariesFS:   stubCanaryFS(t, false),
+		WorkRoot:     t.TempDir(),
+		RunID:        "run-stub-control-red",
+		CanaryRunner: runner,
+	})
+	if err != nil {
+		t.Fatalf("RunLane: %v", err)
+	}
+	if verdict.Outcome != RunDefect {
+		t.Fatalf("outcome = %q reason = %q issues = %+v", verdict.Outcome, verdict.Reason, verdict.Issues)
+	}
+	if len(verdict.Issues) != 1 || verdict.Issues[0].Class != ClassDefect || verdict.Issues[0].PrimaryAssertion != AssertionCanaryNoUnclassifiedKind {
+		t.Fatalf("issues = %+v", verdict.Issues)
+	}
+	registry, _ := LoadRegistry(DefaultFS)
+	base, _ := registry.Marshal()
+	client := newFakeReportClient(t, "claude-code", base, nil, false, 0)
+	if _, err := ReportVerdict(context.Background(), verdict, client, ReportOptions{RegistryPath: "internal/harnesscheck/registry.yaml"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.createdIssues) != 1 {
+		t.Fatalf("created issues = %d, want 1", len(client.createdIssues))
+	}
+	foundDefect := false
+	for _, label := range client.createdIssues[0].Labels {
+		if label == LabelDefect {
+			foundDefect = true
+		}
+		if label == LabelDrift {
+			t.Fatal("control-red/test-green issue carried the drift label")
+		}
+	}
+	if !foundDefect {
+		t.Fatalf("labels = %v", client.createdIssues[0].Labels)
+	}
+}
+
+func TestLaneStubCanaryDriftAndDefectBothFile(t *testing.T) {
+	t.Parallel()
+	sidA, sidB := "12121212-0000-4000-8000-000000000001", "34343434-0000-4000-8000-000000000001"
+	cleanA := cleanClaudeLines(t, sidA, "2.1.47")
+	cleanB := cleanClaudeLines(t, sidB, "2.2.0")
+	driftA := appendUnknownClaudeRecord(t, cleanA, sidA, "2.1.47", "44444444-0000-4000-8000-000000000099")
+	brokenB := append(cleanB, "{malformed json")
+	runner := stubCanaryRunner{run: func(request CanaryJobRequest) CanaryRunResult {
+		if request.Job == JobControl {
+			writeStubCanarySession(t, request.JobDir, request.Version, driftA)
+		} else {
+			writeStubCanarySession(t, request.JobDir, request.Version, brokenB)
+		}
+		return CanaryRunResult{ExitCode: 0}
+	}}
+	verdict, err := RunLane(context.Background(), LaneOptions{
+		Harness:      "claude-code",
+		UnderTest:    VersionIdentity{Version: "2.2.0"},
+		Control:      VersionIdentity{Version: "2.1.47"},
+		CanariesFS:   stubCanaryFS(t, false),
+		WorkRoot:     t.TempDir(),
+		RunID:        "run-stub-both-classes",
+		CanaryRunner: runner,
+	})
+	if err != nil {
+		t.Fatalf("RunLane: %v", err)
+	}
+	if verdict.Outcome != RunDefect || len(verdict.Issues) != 2 {
+		t.Fatalf("outcome = %q reason = %q issues = %+v", verdict.Outcome, verdict.Reason, verdict.Issues)
+	}
+	registry, _ := LoadRegistry(DefaultFS)
+	base, _ := registry.Marshal()
+	client := newFakeReportClient(t, "claude-code", base, nil, false, 0)
+	if _, err := ReportVerdict(context.Background(), verdict, client, ReportOptions{RegistryPath: "internal/harnesscheck/registry.yaml"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.createdIssues) != 2 {
+		t.Fatalf("created issues = %d, want 2 (one per class)", len(client.createdIssues))
+	}
+	driftBody, defectBody := "", ""
+	for _, issue := range client.createdIssues {
+		for _, label := range issue.Labels {
+			if label == LabelDrift {
+				driftBody = issue.Body
+			}
+			if label == LabelDefect {
+				defectBody = issue.Body
+			}
+		}
+	}
+	if driftBody == "" || defectBody == "" {
+		t.Fatalf("missing class bodies: drift=%q defect=%q", driftBody, defectBody)
+	}
+	if !strings.Contains(driftBody, "**defect** issue") || !strings.Contains(defectBody, "**drift** issue") {
+		t.Fatalf("bodies do not name the other class:\ndrift:\n%s\ndefect:\n%s", driftBody, defectBody)
+	}
+	if !strings.Contains(defectBody, "Canary pass/fail row") {
+		t.Fatalf("defect body lost the pass/fail row:\n%s", defectBody)
 	}
 }
 

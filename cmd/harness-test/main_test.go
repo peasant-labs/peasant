@@ -63,3 +63,37 @@ func TestUnknownCommandExitsError(t *testing.T) {
 		t.Fatalf("exit = %d, want %d", code, exitError)
 	}
 }
+
+func TestExitForOutcomeDistinguishesRunNames(t *testing.T) {
+	t.Parallel()
+	if got := exitForOutcome(harnesscheck.RunPassed); got != exitPassed {
+		t.Fatalf("passed exit = %d", got)
+	}
+	if got := exitForOutcome(harnesscheck.RunDrift); got != exitDrift {
+		t.Fatalf("drift exit = %d", got)
+	}
+	if got := exitForOutcome(harnesscheck.RunDefect); got != exitDefect {
+		t.Fatalf("defect exit = %d", got)
+	}
+	if got := exitForOutcome(harnesscheck.RunInfrastructure); got != exitInfrastructure {
+		t.Fatalf("infrastructure exit = %d", got)
+	}
+	if got := exitForOutcome(harnesscheck.RunName("unknown")); got != exitError {
+		t.Fatalf("unknown exit = %d", got)
+	}
+}
+
+func TestCheckRequiresExactlyOneVersionSelector(t *testing.T) {
+	t.Parallel()
+	var stdout, stderr bytes.Buffer
+	for _, args := range [][]string{
+		{"check", "--harness", string(ingest.HarnessClaudeCode)},
+		{"check", "--harness", string(ingest.HarnessClaudeCode), "--control", "--version", "2.2.0"},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := run(context.Background(), args, &stdout, &stderr); code != exitError {
+			t.Fatalf("run(%v) exit = %d, want %d", args, code, exitError)
+		}
+	}
+}

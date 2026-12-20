@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -89,20 +88,14 @@ func RunLane(ctx context.Context, opts LaneOptions) (Verdict, error) {
 
 	corpusCollector := NewKindCollector()
 	outDir := filepath.Join(laneRoot, "corpus", "output")
-	ingestFailures, sessions, err := runCorpusIngest(ctx, opts.Harness, materialized.SourceRoot, outDir, materialized.FixtureByFile, fixtureIndex, corpusCollector)
+	ingestFailures, err := runCorpusIngest(ctx, opts.Harness, materialized.SourceRoot, outDir, materialized.FixtureByFile, fixtureIndex, corpusCollector)
 	if err != nil {
 		return Verdict{}, fmt.Errorf("lane: corpus run: %w", err)
 	}
-	_ = sessions
 	analysis, err := corpusCollector.Analyze(opts.Harness)
 	if err != nil {
 		return Verdict{}, err
 	}
-	corpusJobs := JobRecord{Status: JobStatusComplete}
-	if len(ingestFailures) > 0 {
-		corpusJobs = JobRecord{Status: JobStatusComplete, Reason: ingestFailures[0].Error}
-	}
-	_ = corpusJobs
 	jobs[string(JobCorpus)] = JobRecord{Status: JobStatusComplete}
 
 	corpusIngest := Assertion{ID: AssertionCorpusIngest, Jobs: map[string]AssertionResult{string(JobCorpus): ResultPass}}
@@ -165,7 +158,7 @@ func RunLane(ctx context.Context, opts LaneOptions) (Verdict, error) {
 			sourceRoot := CanarySessionRoot(opts.Harness, jobDir)
 			collector := NewKindCollector()
 			outDir := filepath.Join(laneRoot, "canary-"+string(run.name)+"-output")
-			failures, _, err := runCanaryIngest(ctx, opts.Harness, sourceRoot, outDir, collector)
+			failures, err := runCanaryIngest(ctx, opts.Harness, sourceRoot, outDir, collector)
 			if err != nil {
 				return Verdict{}, fmt.Errorf("lane: canary job %s corpus run: %w", run.name, err)
 			}
@@ -176,7 +169,7 @@ func RunLane(ctx context.Context, opts LaneOptions) (Verdict, error) {
 			if len(failures) > 0 {
 				canaryIngest.Jobs[string(run.name)] = ResultFail
 				if canaryIngest.Detail == nil {
-					canaryIngest.Detail = &AssertionDetail{Error: failures[0].Error, Session: failures[0].Fixture}
+					canaryIngest.Detail = &AssertionDetail{Error: failures[0].Error, Session: failures[0].Session}
 				}
 			} else {
 				canaryIngest.Jobs[string(run.name)] = ResultPass
@@ -224,8 +217,12 @@ type ingestFailure struct {
 
 // runCorpusIngest runs the store-free pipeline over the materialized corpus
 // and collects classified keys through the production capture and generation
-// paths.
-func runCorpusIngest(ctx context.Context, harness, sourceRoot, outputDir string, fixtureByPath map[string]string, index FixtureIndex, collector *KindCollector) ([]ingestFailure, int, error) {
+// paths. A store-free pipeline writes artifacts but has no store, so its
+// indexer capture and generation exits do not run; this pass reads the
+// pipeline's written transcript artifact with the registered production
+// indexer to observe the same classification an ordinary store-backed harvest
+// performs.
+func runCorpusIngest(ctx context.Context, harness, sourceRoot, outputDir string, fixtureByPath map[string]string, index FixtureIndex, collector *KindCollector) ([]ingestFailure, error) {
 	// Map every fixture's transcript content to its fixture id so a session
 	// that errors names the fixture it came from.
 	sessionFixture := make(map[string]string)
@@ -237,23 +234,26 @@ func runCorpusIngest(ctx context.Context, harness, sourceRoot, outputDir string,
 			if strings.HasSuffix(path, "session_index.jsonl") {
 				continue
 			}
-			sessionID, err := sessionIDFromFile(path)
+			sessionID, err := sessionIDFromFile(harness, path)
 			if err == nil {
 				sessionFixture[sessionID] = fixture.ID
+			}
+			if alias := rolloutUUIDFromFilename(path); alias != "" {
+				sessionFixture[alias] = fixture.ID
 			}
 		}
 	}
 	return runIngestAndCensus(ctx, harness, sourceRoot, outputDir, fixtureByPath, sessionFixture, collector)
 }
 
-func runCanaryIngest(ctx context.Context, harness, sourceRoot, outputDir string, collector *KindCollector) ([]ingestFailure, int, error) {
+func runCanaryIngest(ctx context.Context, harness, sourceRoot, outputDir string, collector *KindCollector) ([]ingestFailure, error) {
 	if _, err := os.Stat(sourceRoot); err != nil {
-		return []ingestFailure{{Error: "canary job produced no session directory: " + err.Error()}}, 0, nil
+		return []ingestFailure{{Error: "canary job produced no session directory: " + err.Error()}}, nil
 	}
 	return runIngestAndCensus(ctx, harness, sourceRoot, outputDir, map[string]string{}, map[string]string{}, collector)
 }
 
-func runIngestAndCensus(ctx context.Context, harness, sourceRoot, outputDir string, fixtureByPath, sessionFixture map[string]string, collector *KindCollector) ([]ingestFailure, int, error) {
+func runIngestAndCensus(ctx context.Context, harness, sourceRoot, outputDir string, fixtureByPath, sessionFixture map[string]string, collector *KindCollector) ([]ingestFailure, error) {
 	fsys := &ingest.OSFileSystem{}
 	sourceConfig := ingest.SourceConfig{Enabled: true, Paths: []ingest.ResolvedPath{ingest.ResolvedPath(sourceRoot)}}
 	cfg := ingest.PipelineConfig{
@@ -263,11 +263,11 @@ func runIngestAndCensus(ctx context.Context, harness, sourceRoot, outputDir stri
 	}
 	pipeline, err := ingest.NewPipeline(fsys, noGitResolver{}, ingest.DefaultAdapterRegistry, cfg)
 	if err != nil {
-		return nil, 0, fmt.Errorf("construct store-free pipeline: %w", err)
+		return nil, fmt.Errorf("construct store-free pipeline: %w", err)
 	}
 	result, err := pipeline.Run(ctx)
 	if err != nil {
-		return []ingestFailure{{Error: err.Error()}}, 0, nil
+		return []ingestFailure{{Error: err.Error()}}, nil
 	}
 	failures := []ingestFailure{}
 	outputBySession := make(map[string]string)
@@ -281,17 +281,20 @@ func runIngestAndCensus(ctx context.Context, harness, sourceRoot, outputDir stri
 	}
 	factory, ok := ingest.DefaultAdapterRegistry[ingest.Harness(harness)]
 	if !ok {
-		return nil, 0, fmt.Errorf("harness %q has no registered adapter", harness)
+		return nil, fmt.Errorf("harness %q has no registered adapter", harness)
 	}
 	adapter := factory(fsys, noGitResolver{}, salt.Salt{})
 	discovered, err := adapter.Discover(ctx, sourceConfig)
 	if err != nil {
-		return append(failures, ingestFailure{Error: "discover: " + err.Error()}), len(result.Sessions), nil
+		return append(failures, ingestFailure{Error: "discover: " + err.Error()}), nil
 	}
 	if len(discovered) == 0 {
 		failures = append(failures, ingestFailure{Error: "no session was discovered under the corpus source root"})
 	}
-	indexer := newCensusIndexer(fsys, harness)
+	indexer, ok := ingest.NewIndexerRegistry(fsys, ingest.IndexerRegistryOptions{})[ingest.Harness(harness)]
+	if !ok {
+		return nil, fmt.Errorf("harness %q has no registered indexer", harness)
+	}
 	seenFixtures := make(map[string]bool)
 	for _, session := range discovered {
 		collector.SetSession(session.SessionID.String())
@@ -303,39 +306,34 @@ func runIngestAndCensus(ctx context.Context, harness, sourceRoot, outputDir stri
 		if fixtureID != "" {
 			seenFixtures[fixtureID] = true
 		}
-		data, readErr := os.ReadFile(sourcePath)
+		dataPath := sourcePath
+		if outputPath := outputBySession[session.SessionID.String()]; outputPath != "" {
+			transcriptPath := filepath.Join(outputPath, session.SessionID.String()+defaults.TranscriptPrefix+string(session.SourceFormat))
+			if _, statErr := os.Stat(transcriptPath); statErr == nil {
+				dataPath = transcriptPath
+			}
+		}
+		data, readErr := os.ReadFile(dataPath)
 		if readErr != nil {
-			failures = append(failures, ingestFailure{Fixture: fixtureID, Session: session.SessionID.String(), Error: "read fixture: " + readErr.Error()})
+			failures = append(failures, ingestFailure{Fixture: fixtureID, Session: session.SessionID.String(), Error: "read fixture transcript: " + readErr.Error()})
 			continue
 		}
 		if err := classifyCensusSession(ctx, harness, indexer, session, data, outputBySession[session.SessionID.String()], collector); err != nil {
 			failures = append(failures, ingestFailure{Fixture: fixtureID, Session: session.SessionID.String(), Error: err.Error()})
 		}
 	}
+	reportedMissing := make(map[string]bool)
 	for _, id := range fixtureByPath {
-		if id != "" && !seenFixtures[id] {
-			failures = append(failures, ingestFailure{Fixture: id, Error: "fixture was not discovered by the production adapter"})
+		if id == "" || seenFixtures[id] || reportedMissing[id] {
+			continue
 		}
+		reportedMissing[id] = true
+		failures = append(failures, ingestFailure{Fixture: id, Error: "fixture was not discovered by the production adapter"})
 	}
-	return failures, len(discovered), nil
+	return failures, nil
 }
 
-type censusIndexer interface {
-	IndexTranscriptBytesForCapture(ctx context.Context, session ingest.DiscoveredSession, data []byte) (ingest.TranscriptCaptureResult, error)
-}
-
-func newCensusIndexer(fsys ingest.FileSystem, harness string) censusIndexer {
-	switch harness {
-	case harnessClaudeCode:
-		return ingest.NewClaudeIndexer(fsys)
-	case harnessCodex:
-		return ingest.NewCodexIndexer(fsys)
-	default:
-		return nil
-	}
-}
-
-func classifyCensusSession(ctx context.Context, harness string, indexer censusIndexer, session ingest.DiscoveredSession, data []byte, outputPath string, collector *KindCollector) error {
+func classifyCensusSession(ctx context.Context, harness string, indexer ingest.Indexer, session ingest.DiscoveredSession, data []byte, outputPath string, collector *KindCollector) error {
 	retainedCtx := ingest.WithKindObserver(ctx, collector)
 	capture, err := indexer.IndexTranscriptBytesForCapture(retainedCtx, session, data)
 	if err != nil {
@@ -345,7 +343,7 @@ func classifyCensusSession(ctx context.Context, harness string, indexer censusIn
 		}
 	} else {
 		for _, unknown := range capture.RetainedUnknown {
-			collector.AddRetainedUnknown(unknown.Namespace, unknown.Kind)
+			collector.AddRetainedUnknown(harness, unknown.Namespace, unknown.Kind)
 		}
 	}
 	builder, ok := indexer.(ingest.GenerationBuilder)
@@ -382,31 +380,31 @@ func classifyCensusSession(ctx context.Context, harness string, indexer censusIn
 	return nil
 }
 
-func sessionIDFromFile(path string) (string, error) {
+// rolloutUUIDFromFilename reads the five-segment UUID suffix of a Codex
+// rollout file name so a malformed rollout still attributes to its fixture.
+func rolloutUUIDFromFilename(path string) string {
+	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	if !strings.HasPrefix(base, "rollout-") {
+		return ""
+	}
+	parts := strings.Split(base, "-")
+	if len(parts) < 7 {
+		return ""
+	}
+	candidate := strings.Join(parts[len(parts)-5:], "-")
+	if _, err := ingest.NewSessionID(candidate); err != nil {
+		return ""
+	}
+	return candidate
+}
+
+func sessionIDFromFile(harness, path string) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
-	for _, line := range strings.Split(string(data), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		var claude struct {
-			SessionID string `json:"sessionId"`
-		}
-		if json.Unmarshal([]byte(trimmed), &claude) == nil && claude.SessionID != "" {
-			return claude.SessionID, nil
-		}
-		var codex struct {
-			Type    string `json:"type"`
-			Payload struct {
-				ID string `json:"id"`
-			} `json:"payload"`
-		}
-		if json.Unmarshal([]byte(trimmed), &codex) == nil && codex.Type == "session_meta" && codex.Payload.ID != "" {
-			return codex.Payload.ID, nil
-		}
+	if identity := SessionIdentity(harness, data); identity != "" {
+		return identity, nil
 	}
 	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	if base != "" {
@@ -427,14 +425,4 @@ func (noGitResolver) TrackingBranch(context.Context, string) (string, error) { r
 func (noGitResolver) UserEmail(context.Context) (string, error)              { return "", nil }
 func (noGitResolver) WalkUpRemoteURL(context.Context, string) (string, string, error) {
 	return "", "", nil
-}
-
-// SortedFixtures returns fixture ids sorted for deterministic reporting.
-func SortedFixtures(index FixtureIndex) []string {
-	ids := make([]string, 0, len(index.Fixtures))
-	for _, fixture := range index.Fixtures {
-		ids = append(ids, fixture.ID)
-	}
-	sort.Strings(ids)
-	return ids
 }

@@ -1,4 +1,4 @@
-required_names:
+requiredNames:
   - valid-seed
   - valid-verdict
   - duplicate-harness
@@ -75,7 +75,7 @@ cases:
           validated_through: "0.99.0"
           release_source: {kind: github-release, identifier: "openai/codex", upstream_signal: source-tags}
           evidence: {source: seed, verdict_at: "2026-11-09T04:12:00Z", corpus_digest: "sha256:abc", adapter_version: 4, indexer_version: 23, redaction_version: "3.2.1"}
-    error: not a canonical harness key
+    error: is not a harness this check supports
   - name: bad-release-kind
     yaml: |
       version: 1

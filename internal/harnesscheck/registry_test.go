@@ -1,13 +1,14 @@
 package harnesscheck
 
 import (
+	"bytes"
+	"io/fs"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/testutil"
-	"gopkg.in/yaml.v3"
 )
 
 const registryCasesPath = "testdata/registry_cases.yaml"
@@ -19,21 +20,14 @@ func TestRegistryCases(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fixture struct {
-		RequiredNames []string `yaml:"required_names"`
+		RequiredNames []string `yaml:"requiredNames"`
 		Cases         []struct {
 			Name  string `yaml:"name"`
 			YAML  string `yaml:"yaml"`
 			Error string `yaml:"error"`
 		} `yaml:"cases"`
 	}
-	if err := yaml.Unmarshal(data, &fixture); err != nil {
-		t.Fatal(err)
-	}
-	present := make(map[string]bool)
-	for _, row := range fixture.Cases {
-		present[row.Name] = true
-	}
-	if err := testutil.RequireFixtureNames(registryCasesPath, "case", fixture.RequiredNames, present); err != nil {
+	if err := testutil.DecodeNamedFixtureYAML(data, &fixture); err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range fixture.Cases {
@@ -89,6 +83,13 @@ func TestEmbeddedRegistryAndCorpus(t *testing.T) {
 	raw, err := registry.Marshal()
 	if err != nil {
 		t.Fatal(err)
+	}
+	committed, err := fs.ReadFile(DefaultFS, "registry.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(raw, committed) {
+		t.Fatalf("committed registry.yaml differs from its canonical marshal output:\ncommitted:\n%s\nmarshal:\n%s", committed, raw)
 	}
 	parsed, err := ParseRegistry(raw)
 	if err != nil {

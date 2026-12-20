@@ -55,8 +55,8 @@ func (f Fixture) Validate(dirHarness, dirName string) error {
 	if f.Harness != dirHarness {
 		return fmt.Errorf("fixture %q names harness %q, but its directory is under %q", f.ID, f.Harness, dirHarness)
 	}
-	if !slices.Contains(allSupportedHarnesses(), f.Harness) || !slices.Contains(ingestAllHarnesses(), f.Harness) {
-		return fmt.Errorf("fixture %q names unsupported harness %q", f.ID, f.Harness)
+	if !slices.Contains(allSupportedHarnesses(), f.Harness) {
+		return fmt.Errorf("fixture %q names a harness this check does not support: %q", f.ID, f.Harness)
 	}
 	if strings.TrimSpace(f.CaptureVersion) == "" {
 		return fmt.Errorf("fixture %q has no capture_version", f.ID)
@@ -307,4 +307,33 @@ func unmarshalYAMLStrict(data []byte, target any) error {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	return decoder.Decode(target)
+}
+
+// SessionIdentity reads the stable session identity recorded in transcript
+// bytes for one harness. It returns empty when the bytes carry none.
+func SessionIdentity(harness string, data []byte) string {
+	switch harness {
+	case harnessClaudeCode:
+		for _, line := range bytes.Split(data, []byte("\n")) {
+			var record struct {
+				SessionID string `json:"sessionId"`
+			}
+			if err := json.Unmarshal(bytes.TrimSpace(line), &record); err == nil && record.SessionID != "" {
+				return record.SessionID
+			}
+		}
+	case harnessCodex:
+		for _, line := range bytes.Split(data, []byte("\n")) {
+			var record struct {
+				Type    string `json:"type"`
+				Payload struct {
+					ID string `json:"id"`
+				} `json:"payload"`
+			}
+			if err := json.Unmarshal(bytes.TrimSpace(line), &record); err == nil && record.Type == "session_meta" && record.Payload.ID != "" {
+				return record.Payload.ID
+			}
+		}
+	}
+	return ""
 }

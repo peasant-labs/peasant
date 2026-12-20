@@ -11,8 +11,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-
-	"github.com/peasant-labs/peasant/internal/ingest"
 )
 
 func digestBytes(data []byte) string {
@@ -20,17 +18,9 @@ func digestBytes(data []byte) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-func ingestAllHarnesses() []string {
-	out := make([]string, 0, len(ingest.AllHarnesses))
-	for _, harness := range ingest.AllHarnesses {
-		out = append(out, string(harness))
-	}
-	return out
-}
-
-// allSupportedHarnesses is the harness set this check knows how to expand and
-// run. A later milestone adds a harness by adding its registry record, corpus
-// and canary; the runner itself needs no change for the two here.
+// allSupportedHarnesses is the harness set this check can expand and run.
+// Adding another harness needs its adapter/version/layout support in this
+// package, a registry record, a corpus and a canary declaration.
 func allSupportedHarnesses() []string {
 	return []string{harnessClaudeCode, harnessCodex}
 }
@@ -39,12 +29,9 @@ func allSupportedHarnesses() []string {
 // the committed corpus into the caller-supplied root.
 type Materialized struct {
 	Harness       string
-	TreeRoot      string
 	SourceRoot    string
 	FixtureByFile map[string]string // absolute file path -> fixture id
 	FixturesByID  map[string][]string
-	FixtureOrder  []string
-	SourcePaths   []string
 }
 
 // MaterializeCorpus expands every fixture into a harness-shaped source root
@@ -64,7 +51,6 @@ func MaterializeCorpus(corpusFS fs.FS, harness, workRoot string) (Materialized, 
 	}
 	materialized := Materialized{
 		Harness:       harness,
-		TreeRoot:      treeRoot,
 		FixtureByFile: make(map[string]string),
 		FixturesByID:  make(map[string][]string),
 	}
@@ -111,9 +97,7 @@ func MaterializeCorpus(corpusFS fs.FS, harness, workRoot string) (Materialized, 
 			}
 			materialized.FixtureByFile[absolute] = fixture.ID
 			materialized.FixturesByID[fixture.ID] = append(materialized.FixturesByID[fixture.ID], absolute)
-			materialized.SourcePaths = append(materialized.SourcePaths, absolute)
 		}
-		materialized.FixtureOrder = append(materialized.FixtureOrder, fixture.ID)
 	}
 	materialized.SourceRoot = sourceRootFor(harness, treeRoot)
 	return materialized, nil
@@ -130,17 +114,4 @@ func sourceRootFor(harness, treeRoot string) string {
 	default:
 		return treeRoot
 	}
-}
-
-// TranscriptFiles returns the provider transcript files (not the shared Codex
-// session index) among a fixture's materialized files.
-func TranscriptFiles(materialized Materialized, fixtureID string) []string {
-	var out []string
-	for _, file := range materialized.FixturesByID[fixtureID] {
-		if filepath.Base(file) == "session_index.jsonl" {
-			continue
-		}
-		out = append(out, file)
-	}
-	return out
 }
