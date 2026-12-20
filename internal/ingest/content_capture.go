@@ -313,6 +313,81 @@ func validateMessageContent(harness Harness, raw json.RawMessage) error {
 	return validateCaptureContent(harness, raw, true)
 }
 
+func validateCaptureContentObserved(ctx context.Context, harness Harness, raw json.RawMessage, requireToolID bool) error {
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return fmt.Errorf("required message content missing")
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return nil
+	}
+	var blocks []cursorContentBlock
+	if err := json.Unmarshal(raw, &blocks); err != nil {
+		return fmt.Errorf("malformed message blocks: %w", err)
+	}
+	var fields []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	var refusal *UnrepresentedRecordError
+	for i, block := range blocks {
+		if block.Type == "" {
+			return fmt.Errorf("content block lacks its type")
+		}
+		observeKindFrom(ctx, harness, "content_block", block.Type)
+		if !slices.Contains(captureContentBlockKinds(harness), block.Type) {
+			if refusal == nil {
+				refusal = &UnrepresentedRecordError{Harness: harness, Kind: block.Type}
+			}
+			continue
+		}
+		switch block.Type {
+		case "text":
+			if fields[i]["text"] == nil {
+				return fmt.Errorf("text block requires text")
+			}
+		case "image":
+			if !imageSourceFromFields(fields[i]).OK {
+				return fmt.Errorf("image block requires an image source")
+			}
+		case "thinking":
+			if fields[i]["thinking"] == nil && fields[i]["text"] == nil {
+				return fmt.Errorf("thinking block requires thinking or text")
+			}
+		case "tool_use":
+			if requireToolID && block.ID == "" {
+				return fmt.Errorf("tool_use requires id")
+			}
+			if block.Name == "" || len(block.Input) == 0 {
+				return fmt.Errorf("tool_use requires name and input")
+			}
+		case "tool_result":
+			if block.ToolUseID == "" || len(block.Content) == 0 {
+				return fmt.Errorf("tool_result requires tool_use_id and content")
+			}
+			err := validateCaptureContentObserved(ctx, harness, block.Content, requireToolID)
+			if err == nil {
+				continue
+			}
+			var unrepresented *UnrepresentedRecordError
+			if !errors.As(err, &unrepresented) {
+				return err
+			}
+			if refusal == nil {
+				refusal = unrepresented
+			}
+		case "tool_reference":
+			if block.ToolName == "" && block.Name == "" {
+				return fmt.Errorf("tool_reference requires tool_name")
+			}
+		}
+	}
+	if refusal != nil {
+		return refusal
+	}
+	return nil
+}
+
 // Cursor's recorded tool blocks can omit IDs; their name and complete input
 // still carry meaningful traces. Claude's tool IDs remain required.
 //
@@ -414,7 +489,7 @@ func (idx *ClaudeIndexer) IndexTranscriptForCapture(ctx context.Context, s Disco
 	return captureTranscriptFile(ctx, idx.fs, idx, s)
 }
 func (idx *ClaudeIndexer) IndexTranscriptBytesForCapture(ctx context.Context, s DiscoveredSession, data []byte) (TranscriptCaptureResult, error) {
-	ignored, err := validateRetainingJSONL(ctx, s, data, claudeCaptureRecordValidator)
+	ignored, err := validateRetainingJSONL(ctx, s, data, claudeCaptureRecordValidatorWith(ctx, RecordKindRetained))
 	if err != nil {
 		return TranscriptCaptureResult{}, err
 	}
@@ -442,13 +517,34 @@ func claudeCaptureRecordValidator(raw []byte) (*IgnoredSourceRecord, error) {
 	return validateClaudeDecodedRecord(line)
 }
 
+// claudeCaptureRecordValidatorWith validates one Claude record and reports its
+// classified record, subtype and content-block keys to the observer attached
+// to ctx under the named record-key context.
+func claudeCaptureRecordValidatorWith(ctx context.Context, recordContext RecordKindContext) func([]byte) (*IgnoredSourceRecord, error) {
+	return func(raw []byte) (*IgnoredSourceRecord, error) {
+		var line claudeIndexLine
+		if err := json.Unmarshal(raw, &line); err != nil {
+			return nil, err
+		}
+		return validateClaudeDecodedRecordWith(ctx, line, recordContext)
+	}
+}
+
 // validateClaudeDecodedRecord shares the strict envelope checks with callers
 // that already decoded a record for classification.
 func validateClaudeDecodedRecord(line claudeIndexLine) (*IgnoredSourceRecord, error) {
+	return validateClaudeDecodedRecordWith(context.Background(), line, RecordKindRetained)
+}
+
+func validateClaudeDecodedRecordWith(ctx context.Context, line claudeIndexLine, recordContext RecordKindContext) (*IgnoredSourceRecord, error) {
 	if line.Type == "" {
 		// A missing discriminator is corruption, not vocabulary:
 		// settling it would hide an actionable malformed record.
 		return nil, fmt.Errorf("record lacks its type")
+	}
+	observeKind(ctx, HarnessClaudeCode, recordContext, "record", line.Type)
+	if line.Subtype != "" {
+		observeKind(ctx, HarnessClaudeCode, recordContext, "system_subtype", line.Subtype)
 	}
 	// The kinds slice governs reachability: a case body below cannot run
 	// for an unlisted kind, so extending the vocabulary means extending
@@ -463,14 +559,14 @@ func validateClaudeDecodedRecord(line claudeIndexLine) (*IgnoredSourceRecord, er
 				return nil, err
 			}
 		}
-		return nil, validateMessageContent(HarnessClaudeCode, line.Message.Content)
+		return nil, validateCaptureContentObserved(ctx, HarnessClaudeCode, line.Message.Content, true)
 	case "system":
 		content := line.Content
 		if len(content) == 0 {
 			content = line.Message.Content
 		}
 		if len(content) == 0 && !slices.Contains(claudeStrictSystemSubtypes(), line.Subtype) {
-			return nil, validateMessageContent(HarnessClaudeCode, content)
+			return nil, validateCaptureContentObserved(ctx, HarnessClaudeCode, content, true)
 		}
 		if len(content) == 0 {
 			switch line.Subtype {
@@ -483,14 +579,14 @@ func validateClaudeDecodedRecord(line claudeIndexLine) (*IgnoredSourceRecord, er
 				return nil, nil
 			}
 		}
-		return nil, validateMessageContent(HarnessClaudeCode, content)
+		return nil, validateCaptureContentObserved(ctx, HarnessClaudeCode, content, true)
 	case "summary":
 		if line.Summary == nil {
 			return nil, fmt.Errorf("summary requires text")
 		}
 		return nil, nil
 	case "result":
-		return nil, validateMessageContent(HarnessClaudeCode, line.Result)
+		return nil, validateCaptureContentObserved(ctx, HarnessClaudeCode, line.Result, true)
 	case "progress", "queue-operation", "file-history-snapshot":
 		if len(line.Message.Content) > 0 || len(line.Content) > 0 {
 			return nil, &UnrepresentedRecordError{Harness: HarnessClaudeCode, Kind: line.Type}
@@ -571,6 +667,15 @@ func (idx *CodexIndexer) IndexTranscriptBytesForCapture(ctx context.Context, s D
 		if env.Type == "" {
 			return nil, fmt.Errorf("rollout record lacks its type")
 		}
+		observeKind(ctx, HarnessCodex, RecordKindRetained, "envelope", env.Type)
+		if env.Type == codexTypeEventMsg {
+			var header struct {
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal(env.Payload, &header); err == nil && header.Type != "" {
+				observeKind(ctx, HarnessCodex, RecordKindRetained, "event", header.Type)
+			}
+		}
 		// The envelope slice governs reachability, as with the Claude record
 		// gate above: extending the vocabulary means extending the slice.
 		if !slices.Contains(codexStrictEnvelopeKinds(), env.Type) {
@@ -600,6 +705,7 @@ func (idx *CodexIndexer) IndexTranscriptBytesForCapture(ctx context.Context, s D
 			if event.Type == "" {
 				return nil, fmt.Errorf("event message lacks its type")
 			}
+			observeKind(ctx, HarnessCodex, RecordKindRetained, "event", event.Type)
 			// The event slice governs reachability: a case body below cannot
 			// run for an unlisted event type.
 			if !slices.Contains(codexStrictEventMsgKinds(), event.Type) {
@@ -623,6 +729,7 @@ func (idx *CodexIndexer) IndexTranscriptBytesForCapture(ctx context.Context, s D
 			if err := json.Unmarshal(env.Payload, &payload); err != nil {
 				return nil, err
 			}
+			observeKind(ctx, HarnessCodex, RecordKindRetained, "response_item", payload.Type)
 			responseEntry, ok := codexResponseItemEntry(s.SessionID, 0, env, len(raw), true, payload, nil)
 			if !ok {
 				return nil, &UnrepresentedRecordError{Harness: HarnessCodex, Kind: "response_item"}
@@ -656,6 +763,7 @@ func (idx *CodexIndexer) IndexTranscriptBytesForCapture(ctx context.Context, s D
 					if block.Type == "" {
 						return nil, fmt.Errorf("message block lacks its type")
 					}
+					observeKind(ctx, HarnessCodex, RecordKindRetained, "message_block", block.Type)
 					if !slices.Contains(codexStrictMessageBlockKinds(), block.Type) {
 						if refusal == nil {
 							refusal = &UnrepresentedRecordError{Harness: HarnessCodex, Kind: block.Type}
@@ -675,6 +783,7 @@ func (idx *CodexIndexer) IndexTranscriptBytesForCapture(ctx context.Context, s D
 					if block.Type == "" {
 						return nil, fmt.Errorf("reasoning summary block lacks its type")
 					}
+					observeKind(ctx, HarnessCodex, RecordKindRetained, "reasoning_summary", block.Type)
 					if !slices.Contains(codexStrictReasoningSummaryKinds(), block.Type) && refusal == nil {
 						refusal = &UnrepresentedRecordError{Harness: HarnessCodex, Kind: block.Type}
 					}
@@ -683,6 +792,7 @@ func (idx *CodexIndexer) IndexTranscriptBytesForCapture(ctx context.Context, s D
 					if block.Type == "" {
 						return nil, fmt.Errorf("reasoning block lacks its type")
 					}
+					observeKind(ctx, HarnessCodex, RecordKindRetained, "reasoning_content", block.Type)
 					if !slices.Contains(codexStrictReasoningContentKinds(), block.Type) && refusal == nil {
 						refusal = &UnrepresentedRecordError{Harness: HarnessCodex, Kind: block.Type}
 					}

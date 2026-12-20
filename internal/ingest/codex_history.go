@@ -423,6 +423,10 @@ type CodexCapturedHistory struct {
 	// it is not a fingerprint input: the fingerprint hashes decoded segment
 	// bytes only.
 	Controls []CodexCapturedControl
+	// kindObserver carries the record-kind census observation point from the
+	// capture context to the later native block classification. Nil when no
+	// observer is attached; it never affects the captured evidence.
+	kindObserver KindObserver
 }
 
 // CodexCapturedControl is one turn_context record surfaced as non-display

@@ -259,6 +259,12 @@ func (idx *ClaudeIndexer) parseClaudeSourceEntries(ctx context.Context, sessionI
 
 		var line claudeIndexLine
 		decodeErr := json.Unmarshal(trimmed, &line)
+		if decodeErr == nil {
+			observeKindFrom(ctx, HarnessClaudeCode, "record", line.Type)
+			if line.Subtype != "" {
+				observeKindFrom(ctx, HarnessClaudeCode, "system_subtype", line.Subtype)
+			}
+		}
 		if strict {
 			if decodeErr != nil {
 				return nil, decodeErr
@@ -870,6 +876,7 @@ func decomposeClaudeContentBlocks(ctx context.Context, idx *ClaudeIndexer, sessi
 
 	var entries []schema.SessionEntry
 	for _, block := range blocks {
+		observeKindFrom(ctx, HarnessClaudeCode, "content_block", block.Type)
 		if plainUserPrompt && block.Type == "text" {
 			continue
 		}
