@@ -50,6 +50,8 @@ type fakeReportClient struct {
 	mergeCalls     int
 }
 
+const reporterCasesPath = "testdata/reporter_cases.yaml"
+
 func newFakeReportClient(t *testing.T, harness string, registry []byte, openIssues []struct {
 	Class  IssueClass
 	Number int
@@ -155,7 +157,7 @@ func (c *fakeReportClient) CommentBumpPR(_ context.Context, number int, body str
 
 func TestReporterCases(t *testing.T) {
 	t.Parallel()
-	data, err := os.ReadFile("testdata/reporter_cases.yaml")
+	data, err := os.ReadFile(reporterCasesPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +210,7 @@ func TestReporterCases(t *testing.T) {
 	for _, row := range fixture.Cases {
 		present[row.Name] = true
 	}
-	if err := testutil.RequireFixtureNames("testdata/reporter_cases.yaml", "case", fixture.RequiredNames, present); err != nil {
+	if err := testutil.RequireFixtureNames(reporterCasesPath, "case", fixture.RequiredNames, present); err != nil {
 		t.Fatal(err)
 	}
 	baseRegistry, err := LoadRegistry(DefaultFS)
@@ -250,13 +252,13 @@ func TestReporterCases(t *testing.T) {
 			for _, issue := range row.Verdict.Issues {
 				verdict.Issues = append(verdict.Issues, IssueRef{Class: IssueClass(issue.Class), PrimaryAssertion: AssertionID(issue.PrimaryAssertion)})
 			}
-			corpusResult := ResultPass
+			corpusResult := AssertionResult(ResultPass)
 			canaryIngest := map[string]AssertionResult{"A": ResultPass, "B": ResultPass}
 			canaryUnknown := map[string]AssertionResult{"A": ResultPass, "B": ResultPass}
 			for _, issue := range verdict.Issues {
 				switch issue.PrimaryAssertion {
 				case AssertionCorpusCoverage, AssertionCorpusIngest, AssertionCorpusNoUnclassifiedKind:
-					corpusResult = ResultFail
+					corpusResult = AssertionResult(ResultFail)
 				case AssertionCanaryIngest:
 					if issue.Class == ClassDrift {
 						canaryIngest = map[string]AssertionResult{"A": ResultPass, "B": ResultFail}
@@ -272,7 +274,7 @@ func TestReporterCases(t *testing.T) {
 				}
 			}
 			if verdict.Outcome == RunPassed {
-				corpusResult = ResultPass
+				corpusResult = AssertionResult(ResultPass)
 				canaryIngest = map[string]AssertionResult{"A": ResultPass, "B": ResultPass}
 				canaryUnknown = map[string]AssertionResult{"A": ResultPass, "B": ResultPass}
 			}
@@ -341,10 +343,10 @@ func TestReporterCases(t *testing.T) {
 				if !harnessLabelFound {
 					t.Fatalf("issue labels %v lack %s", issue.Labels, HarnessLabel(harness))
 				}
-				if class == "drift" && !strings.HasPrefix(issue.Title, "harness drift: "+harness+" 2.2.0 — ") {
+				if class == string(ClassDrift) && !strings.HasPrefix(issue.Title, "harness drift: "+harness+" 2.2.0 — ") {
 					t.Fatalf("drift title = %q", issue.Title)
 				}
-				if class == "defect" && !strings.HasPrefix(issue.Title, "harness defect: "+harness+" — ") {
+				if class == string(ClassDefect) && !strings.HasPrefix(issue.Title, "harness defect: "+harness+" — ") {
 					t.Fatalf("defect title = %q", issue.Title)
 				}
 			}
@@ -411,7 +413,7 @@ func TestReporterCases(t *testing.T) {
 				if expect.EvidenceSource != "" && string(record.Evidence.Source) != expect.EvidenceSource {
 					t.Fatalf("evidence source = %q, want %q", record.Evidence.Source, expect.EvidenceSource)
 				}
-				if expect.EvidenceSource == "verdict" {
+				if expect.EvidenceSource == string(EvidenceSourceVerdict) {
 					if record.Evidence.PullRequest != outcome.BumpPRNumber {
 						t.Fatalf("evidence pull_request = %d, want %d", record.Evidence.PullRequest, outcome.BumpPRNumber)
 					}
@@ -422,8 +424,8 @@ func TestReporterCases(t *testing.T) {
 				if len(updated.Harnesses) != len(baseRegistry.Harnesses) {
 					t.Fatal("bump registry dropped another harness record")
 				}
-				other := "codex"
-				if harness == "codex" {
+				other := harnessCodex
+				if harness == harnessCodex {
 					other = "claude-code"
 				}
 				if !reflect.DeepEqual(updated.Harnesses[other], baseRegistry.Harnesses[other]) {

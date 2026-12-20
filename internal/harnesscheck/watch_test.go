@@ -27,6 +27,8 @@ type fakeRelease struct {
 	Error           string
 }
 
+const watchCasesPath = "testdata/watch_cases.yaml"
+
 func (r fakeResolver) Resolve(_ context.Context, source ReleaseSource) (ResolvedRelease, error) {
 	row, ok := r.results[source.Identifier]
 	if !ok {
@@ -76,7 +78,7 @@ func registryForWatch(t *testing.T, harnesses map[string]struct {
 
 func TestWatchCases(t *testing.T) {
 	t.Parallel()
-	data, err := os.ReadFile("testdata/watch_cases.yaml")
+	data, err := os.ReadFile(watchCasesPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +119,7 @@ func TestWatchCases(t *testing.T) {
 	for _, row := range fixture.Cases {
 		present[row.Name] = true
 	}
-	if err := testutil.RequireFixtureNames("testdata/watch_cases.yaml", "case", fixture.RequiredNames, present); err != nil {
+	if err := testutil.RequireFixtureNames(watchCasesPath, "case", fixture.RequiredNames, present); err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range fixture.Cases {
@@ -202,7 +204,7 @@ func TestHTTPResolverParsesNPMAndGitHub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if npm.Version != "2.2.0" || npm.ResolvedFrom != "npm" || npm.UpstreamSignal != UpstreamSignalChangelog {
+	if npm.Version != "2.2.0" || npm.ResolvedFrom != string(ReleaseSourceNPM) || npm.UpstreamSignal != UpstreamSignalChangelog {
 		t.Fatalf("npm resolved = %+v", npm)
 	}
 	gh, err := resolver.Resolve(context.Background(), ReleaseSource{Kind: ReleaseSourceGitHubRelease, Identifier: "openai/codex", UpstreamSignal: UpstreamSignalChangelog})

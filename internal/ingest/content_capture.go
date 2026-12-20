@@ -313,6 +313,18 @@ func validateMessageContent(harness Harness, raw json.RawMessage) error {
 	return validateCaptureContent(harness, raw, true)
 }
 
+// Cursor's recorded tool blocks can omit IDs; their name and complete input
+// still carry meaningful traces. Claude's tool IDs remain required.
+//
+// A content block of a kind this build does not represent is a REFUSAL this
+// build cannot lift (UnrepresentedRecordError), not corruption: the tolerant
+// projection still stores the rest of the session, and the refusal records why
+// the capture stays incomplete so the session settles until a newer build can
+// represent the block.
+func validateCaptureContent(harness Harness, raw json.RawMessage, requireToolID bool) error {
+	return validateCaptureContentObserved(context.Background(), harness, raw, requireToolID)
+}
+
 func validateCaptureContentObserved(ctx context.Context, harness Harness, raw json.RawMessage, requireToolID bool) error {
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
 		return fmt.Errorf("required message content missing")
@@ -387,103 +399,6 @@ func validateCaptureContentObserved(ctx context.Context, harness Harness, raw js
 	}
 	return nil
 }
-
-// Cursor's recorded tool blocks can omit IDs; their name and complete input
-// still carry meaningful traces. Claude's tool IDs remain required.
-//
-// A content block of a kind this build does not represent is a REFUSAL this
-// build cannot lift (UnrepresentedRecordError), not corruption: the tolerant
-// projection still stores the rest of the session, and the refusal records why
-// the capture stays incomplete so the session settles until a newer build can
-// represent the block.
-func validateCaptureContent(harness Harness, raw json.RawMessage, requireToolID bool) error {
-	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
-		return fmt.Errorf("required message content missing")
-	}
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
-		return nil
-	}
-	var blocks []cursorContentBlock
-	if err := json.Unmarshal(raw, &blocks); err != nil {
-		return fmt.Errorf("malformed message blocks: %w", err)
-	}
-	var fields []map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return err
-	}
-	// The same corruption-wins rule as validateCaptureJSONL applies WITHIN a
-	// content-block array: one unrepresented block must not mask a malformed
-	// known block after it. The first refusal is remembered, every remaining
-	// block is still validated (including recursive tool_result content), an
-	// ordinary error is returned wherever it appears, and the refusal is
-	// returned only when the whole array is otherwise valid.
-	var refusal *UnrepresentedRecordError
-	for i, block := range blocks {
-		if block.Type == "" {
-			return fmt.Errorf("content block lacks its type")
-		}
-		if !slices.Contains(captureContentBlockKinds(harness), block.Type) {
-			if refusal == nil {
-				refusal = &UnrepresentedRecordError{Harness: harness, Kind: block.Type}
-			}
-			continue
-		}
-		switch block.Type {
-		case "text":
-			if fields[i]["text"] == nil {
-				return fmt.Errorf("text block requires text")
-			}
-		case "image":
-			if !imageSourceFromFields(fields[i]).OK {
-				return fmt.Errorf("image block requires an image source")
-			}
-		case "thinking":
-			if fields[i]["thinking"] == nil && fields[i]["text"] == nil {
-				return fmt.Errorf("thinking block requires thinking or text")
-			}
-		case "tool_use":
-			if requireToolID && block.ID == "" {
-				return fmt.Errorf("tool_use requires id")
-			}
-			if block.Name == "" || len(block.Input) == 0 {
-				return fmt.Errorf("tool_use requires name and input")
-			}
-		case "tool_result":
-			if block.ToolUseID == "" || len(block.Content) == 0 {
-				return fmt.Errorf("tool_result requires tool_use_id and content")
-			}
-			err := validateCaptureContent(harness, block.Content, requireToolID)
-			if err == nil {
-				continue
-			}
-			var unrepresented *UnrepresentedRecordError
-			if !errors.As(err, &unrepresented) {
-				return err
-			}
-			if refusal == nil {
-				refusal = unrepresented
-			}
-		case "tool_reference":
-			// Claude attaches a tool_reference block when it loads a deferred
-			// tool's schema. It is a control block with no conversation
-			// content, so it is accepted as long as it names its tool. The
-			// kinds gate above admits it for Claude only.
-			if block.ToolName == "" && block.Name == "" {
-				return fmt.Errorf("tool_reference requires tool_name")
-			}
-		}
-	}
-	if refusal != nil {
-		return refusal
-	}
-	return nil
-}
-
-var _ AuthoritativeTranscriptIndexer = (*ClaudeIndexer)(nil)
-var _ AuthoritativeTranscriptIndexer = (*CursorIndexer)(nil)
-var _ AuthoritativeTranscriptIndexer = (*CodexIndexer)(nil)
-var _ AuthoritativeTranscriptIndexer = (*StrikeIndexer)(nil)
 
 func (idx *ClaudeIndexer) IndexTranscriptForCapture(ctx context.Context, s DiscoveredSession) (TranscriptCaptureResult, error) {
 	return captureTranscriptFile(ctx, idx.fs, idx, s)

@@ -560,7 +560,9 @@ func classReason(class IssueClass, primary AssertionID) string {
 func hasDriftRow(v Verdict) bool {
 	for _, assertion := range v.Assertions {
 		completed, _, control, test := completionOf(assertion)
-		if completed && assertion.ID.IsCanary() && control == ResultPass && test == ResultFail {
+		canary := assertion.ID.IsCanary()
+		driftRow := control == ResultPass && test == ResultFail
+		if completed && canary && driftRow {
 			return true
 		}
 	}

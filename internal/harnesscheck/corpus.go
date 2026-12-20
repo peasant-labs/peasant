@@ -32,7 +32,7 @@ func ingestAllHarnesses() []string {
 // run. A later milestone adds a harness by adding its registry record, corpus
 // and canary; the runner itself needs no change for the two here.
 func allSupportedHarnesses() []string {
-	return []string{"claude-code", "codex"}
+	return []string{harnessClaudeCode, harnessCodex}
 }
 
 // MaterializedCorpus is the expanded, harness-shaped source tree written from
@@ -123,9 +123,9 @@ func MaterializeCorpus(corpusFS fs.FS, harness, workRoot string) (Materialized, 
 // materialized tree.
 func sourceRootFor(harness, treeRoot string) string {
 	switch harness {
-	case "claude-code":
+	case harnessClaudeCode:
 		return treeRoot
-	case "codex":
+	case harnessCodex:
 		return filepath.Join(treeRoot, "sessions")
 	default:
 		return treeRoot

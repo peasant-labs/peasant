@@ -10,9 +10,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+const verdictCasesPath = "testdata/verdict_projection.yaml"
+
 func TestBuildVerdictProjectionTable(t *testing.T) {
 	t.Parallel()
-	data, err := os.ReadFile("testdata/verdict_projection.yaml")
+	data, err := os.ReadFile(verdictCasesPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +50,7 @@ func TestBuildVerdictProjectionTable(t *testing.T) {
 	for _, row := range fixture.Cases {
 		present[row.Name] = true
 	}
-	if err := testutil.RequireFixtureNames("testdata/verdict_projection.yaml", "case", fixture.RequiredNames, present); err != nil {
+	if err := testutil.RequireFixtureNames(verdictCasesPath, "case", fixture.RequiredNames, present); err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range fixture.Cases {

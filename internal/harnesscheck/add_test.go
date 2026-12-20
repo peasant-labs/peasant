@@ -98,11 +98,21 @@ func TestAddFixtureSubstitutionRanIncludingNameNotInPath(t *testing.T) {
 	remoteURL := "https://github.com/acme/widget.git"
 	credential := "AKIAIOSFODNN7EXAMPLE"
 	name := "Zelda Quill"
-	content := map[string]any{
-		"type": "user", "version": "2.1.47", "sessionId": "11111111-1111-4111-8111-111111111111",
-		"message": map[string]any{
-			"role": "user",
-			"content": "my home is " + homePath + " and remote " + remoteURL + " with key " + credential +
+	type testMessage struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	}
+	type testRecord struct {
+		Type      string      `json:"type"`
+		Version   string      `json:"version"`
+		SessionID string      `json:"sessionId"`
+		Message   testMessage `json:"message"`
+	}
+	content := testRecord{
+		Type: "user", Version: "2.1.47", SessionID: "11111111-1111-4111-8111-111111111111",
+		Message: testMessage{
+			Role: "user",
+			Content: "my home is " + homePath + " and remote " + remoteURL + " with key " + credential +
 				"; ask " + name + " to review it",
 		},
 	}

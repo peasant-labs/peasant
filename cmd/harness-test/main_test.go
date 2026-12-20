@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/harnesscheck"
+	"github.com/peasant-labs/peasant/internal/ingest"
 )
 
 func TestLaneRunCorpusOnlyExitsZeroOnEmbeddedCorpus(t *testing.T) {
@@ -27,7 +28,7 @@ func TestLaneRunCorpusOnlyExitsZeroOnEmbeddedCorpus(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &verdict); err != nil {
 		t.Fatalf("stdout is not one JSON verdict: %v\n%s", err, stdout.String())
 	}
-	if verdict.Outcome != harnesscheck.RunPassed || verdict.Harness != "claude-code" {
+	if verdict.Outcome != harnesscheck.RunPassed || verdict.Harness != string(ingest.HarnessClaudeCode) {
 		t.Fatalf("verdict = %+v", verdict)
 	}
 	if !strings.Contains(stderr.String(), "harness claude-code: passed") {

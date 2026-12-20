@@ -3,6 +3,8 @@ package harnesscheck
 import (
 	"fmt"
 	"strings"
+
+	"github.com/peasant-labs/schema"
 )
 
 // Closed sets. Each is a named string type parsed at the boundary and
@@ -30,9 +32,9 @@ func ParseReleaseSourceKind(raw string) (ReleaseSourceKind, error) {
 type UpstreamSignal string
 
 const (
-	UpstreamSignalNone       UpstreamSignal = "none"
-	UpstreamSignalChangelog  UpstreamSignal = "changelog"
-	UpstreamSignalSourceTags UpstreamSignal = "source-tags"
+	UpstreamSignalNone       = "none"
+	UpstreamSignalChangelog  = "changelog"
+	UpstreamSignalSourceTags = "source-tags"
 )
 
 // ParseUpstreamSignal validates one upstream signal value.
@@ -140,9 +142,9 @@ func (id AssertionID) IsCanary() bool {
 type JobName string
 
 const (
-	JobCorpus    JobName = "corpus"
-	JobControl   JobName = "A"
-	JobUnderTest JobName = "B"
+	JobCorpus    = "corpus"
+	JobControl   = "A"
+	JobUnderTest = "B"
 )
 
 // JobStatus is the closed set for a job's completion state.
@@ -167,9 +169,9 @@ func ParseJobStatus(raw string) (JobStatus, error) {
 type AssertionResult string
 
 const (
-	ResultPass   AssertionResult = "pass"
-	ResultFail   AssertionResult = "fail"
-	ResultNotRun AssertionResult = "not_run"
+	ResultPass   = "pass"
+	ResultFail   = "fail"
+	ResultNotRun = "not_run"
 )
 
 // ParseAssertionResult validates one assertion result.
@@ -205,6 +207,12 @@ const (
 const (
 	LabelDrift  = "harness-drift"
 	LabelDefect = "harness-defect"
+)
+
+// Supported harness keys come from the schema contract's closed set.
+var (
+	harnessClaudeCode = string(schema.HarnessClaudeCode)
+	harnessCodex      = string(schema.HarnessCodex)
 )
 
 // HarnessLabel returns the per-harness label such as harness:claude-code.

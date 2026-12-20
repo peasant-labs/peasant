@@ -11,6 +11,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 )
 
@@ -23,36 +24,64 @@ func compactJSON(t *testing.T, value any) string {
 	return string(data)
 }
 
+type testClaudeMessage struct {
+	Role    string `json:"role"`
+	Model   string `json:"model,omitempty"`
+	Content any    `json:"content"`
+}
+
+type testClaudeBlock struct {
+	Type      string `json:"type"`
+	Text      string `json:"text,omitempty"`
+	Thinking  string `json:"thinking,omitempty"`
+	ID        string `json:"id,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Input     any    `json:"input,omitempty"`
+	ToolUseID string `json:"tool_use_id,omitempty"`
+	Content   any    `json:"content,omitempty"`
+}
+
+type testClaudeRecord struct {
+	SessionID   string             `json:"sessionId"`
+	Version     string             `json:"version"`
+	Cwd         string             `json:"cwd"`
+	GitBranch   string             `json:"gitBranch"`
+	IsSidechain bool               `json:"isSidechain"`
+	UserType    string             `json:"userType"`
+	Timestamp   string             `json:"timestamp"`
+	UUID        string             `json:"uuid"`
+	ParentUUID  string             `json:"parentUuid,omitempty"`
+	Type        string             `json:"type"`
+	Message     *testClaudeMessage `json:"message,omitempty"`
+	Subtype     string             `json:"subtype,omitempty"`
+	Summary     string             `json:"summary,omitempty"`
+	Result      any                `json:"result,omitempty"`
+}
+
 func cleanClaudeLines(t *testing.T, sid, version string) []string {
 	t.Helper()
-	envelope := func(uuid string, fields map[string]any) string {
-		record := map[string]any{
-			"sessionId": sid, "version": version, "cwd": "/home/user/projects/case",
-			"gitBranch": "fixture-main", "isSidechain": false, "userType": "external",
-			"timestamp": "2026-01-05T10:00:00.000Z", "uuid": uuid,
-		}
-		for key, value := range fields {
-			record[key] = value
-		}
-		return compactJSON(t, record)
+	record := func(uuid, parent, typ string, message *testClaudeMessage) string {
+		return compactJSON(t, testClaudeRecord{
+			SessionID: sid, Version: version, Cwd: "/home/user/projects/case",
+			GitBranch: "fixture-main", IsSidechain: false, UserType: "external",
+			Timestamp: "2026-01-05T10:00:00.000Z", UUID: uuid, ParentUUID: parent, Type: typ, Message: message,
+		})
 	}
 	return []string{
-		envelope("11111111-0000-4000-8000-000000000001", map[string]any{
-			"type": "user", "message": map[string]any{"role": "user", "content": "run the canary tool"},
+		record("11111111-0000-4000-8000-000000000001", "", "user", &testClaudeMessage{Role: "user", Content: "run the canary tool"}),
+		record("11111111-0000-4000-8000-000000000002", "11111111-0000-4000-8000-000000000001", "assistant", &testClaudeMessage{
+			Role: "assistant", Model: "claude-sonnet-4-5", Content: []any{
+				testClaudeBlock{Type: "thinking", Thinking: "plan the canary"},
+				testClaudeBlock{Type: "text", Text: "running the canary"},
+				testClaudeBlock{Type: "tool_use", ID: "toolu_canary", Name: "Read", Input: struct {
+					FilePath string `json:"file_path"`
+				}{FilePath: "/home/user/projects/case/canary.txt"}},
+			},
 		}),
-		envelope("11111111-0000-4000-8000-000000000002", map[string]any{
-			"type": "assistant", "parentUuid": "11111111-0000-4000-8000-000000000001",
-			"message": map[string]any{"role": "assistant", "model": "claude-sonnet-4-5", "content": []any{
-				map[string]any{"type": "thinking", "thinking": "plan the canary"},
-				map[string]any{"type": "text", "text": "running the canary"},
-				map[string]any{"type": "tool_use", "id": "toolu_canary", "name": "Read", "input": map[string]any{"file_path": "/home/user/projects/case/canary.txt"}},
-			}},
-		}),
-		envelope("11111111-0000-4000-8000-000000000003", map[string]any{
-			"type": "user", "parentUuid": "11111111-0000-4000-8000-000000000002",
-			"message": map[string]any{"role": "user", "content": []any{
-				map[string]any{"type": "tool_result", "tool_use_id": "toolu_canary", "content": "canary output"},
-			}},
+		record("11111111-0000-4000-8000-000000000003", "11111111-0000-4000-8000-000000000002", "user", &testClaudeMessage{
+			Role: "user", Content: []any{
+				testClaudeBlock{Type: "tool_result", ToolUseID: "toolu_canary", Content: "canary output"},
+			},
 		}),
 	}
 }
@@ -128,8 +157,8 @@ func TestCommittedCorpusPassesForBothHarnesses(t *testing.T) {
 		version string
 		keys    int
 	}{
-		{harness: "claude-code", version: "2.1.47", keys: 62},
-		{harness: "codex", version: "0.99.0", keys: 137},
+		{harness: harnessClaudeCode, version: "2.1.47", keys: 62},
+		{harness: harnessCodex, version: "0.99.0", keys: 137},
 	} {
 		expected := expected
 		t.Run(expected.harness, func(t *testing.T) {
@@ -223,7 +252,7 @@ func TestStubCanaryPartialSessionNonZeroExitIsNoResult(t *testing.T) {
 	t.Parallel()
 	lines := cleanClaudeLines(t, "bbbbbbbb-0000-4000-8000-000000000001", "2.2.0")
 	runner := stubCanaryRunner{run: func(request CanaryJobRequest) CanaryRunResult {
-		if request.Job == "A" {
+		if request.Job == JobControl {
 			writeStubCanarySession(t, request.JobDir, request.Version, lines)
 			return CanaryRunResult{ExitCode: 1, Err: fmt.Errorf("script exited non-zero")}
 		}
@@ -333,7 +362,7 @@ func TestCorpusDefectBesideDeadCanaryStillFiles(t *testing.T) {
 	corpus := claudeCorpusFS(t, "partial", "2.1.47", cleanClaudeLines(t, "aaaaaaaa-0000-4000-8000-000000000001", "2.1.47"))
 	lines := cleanClaudeLines(t, "bbbbbbbb-0000-4000-8000-000000000001", "2.2.0")
 	runner := stubCanaryRunner{run: func(request CanaryJobRequest) CanaryRunResult {
-		if request.Job == "A" {
+		if request.Job == JobControl {
 			return CanaryRunResult{ExitCode: 1, Err: fmt.Errorf("script exited non-zero")}
 		}
 		writeStubCanarySession(t, request.JobDir, request.Version, lines)
@@ -378,7 +407,7 @@ func TestCorpusDefectBesideDeadCanaryStillFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(client.createdIssues) != 1 || len(client.branchWrites) != 0 || outcome.BumpPRAction != "none" {
+	if len(client.createdIssues) != 1 || len(client.branchWrites) != 0 || outcome.BumpPRAction != BumpActionNone {
 		t.Fatalf("reporter outcome = %+v created=%d branches=%d", outcome, len(client.createdIssues), len(client.branchWrites))
 	}
 	body := client.createdIssues[0].Body
@@ -390,9 +419,9 @@ func TestCorpusDefectBesideDeadCanaryStillFiles(t *testing.T) {
 func TestUnclassifiedKindIsDefectNamingKindAndSession(t *testing.T) {
 	t.Parallel()
 	lines := cleanClaudeLines(t, "aaaaaaaa-0000-4000-8000-000000000001", "2.1.47")
-	lines = append(lines, compactJSON(t, map[string]any{
-		"type": "future-record", "sessionId": "aaaaaaaa-0000-4000-8000-000000000001", "version": "2.1.47",
-		"timestamp": "2026-01-05T10:00:05.000Z", "uuid": "11111111-0000-4000-8000-000000000004",
+	lines = append(lines, compactJSON(t, testClaudeRecord{
+		SessionID: "aaaaaaaa-0000-4000-8000-000000000001", Version: "2.1.47",
+		Timestamp: "2026-01-05T10:00:05.000Z", UUID: "11111111-0000-4000-8000-000000000004", Type: "future-record",
 	}))
 	corpus := claudeCorpusFS(t, "future-kind", "2.1.47", lines)
 	work := t.TempDir()
@@ -496,8 +525,8 @@ func TestRunIsStoreFreeAndTakesNoRunLock(t *testing.T) {
 	config := t.TempDir()
 	data := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", config)
-	t.Setenv("XDG_DATA_HOME", data)
+	t.Setenv(defaults.EnvXDGConfigHome.String(), config)
+	t.Setenv(defaults.EnvXDGDataHome.String(), data)
 	work := t.TempDir()
 	verdict, err := RunLane(context.Background(), LaneOptions{
 		Harness:    "claude-code",

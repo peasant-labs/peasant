@@ -6,9 +6,11 @@ import (
 	"testing"
 )
 
+const harnessDriftWorkflowPath = "../../.github/workflows/harness-drift.yml"
+
 func TestHarnessDriftWorkflowContract(t *testing.T) {
 	t.Parallel()
-	data, err := os.ReadFile("../../.github/workflows/harness-drift.yml")
+	data, err := os.ReadFile(harnessDriftWorkflowPath)
 	if err != nil {
 		t.Fatal(err)
 	}

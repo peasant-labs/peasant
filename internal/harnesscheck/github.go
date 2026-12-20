@@ -50,6 +50,65 @@ type githubIssue struct {
 	PullRequest *struct{} `json:"pull_request,omitempty"`
 }
 
+type githubIssueRequest struct {
+	Title  string   `json:"title"`
+	Body   string   `json:"body"`
+	Labels []string `json:"labels,omitempty"`
+}
+
+type githubCommentRequest struct {
+	Body string `json:"body"`
+}
+
+type githubStateRequest struct {
+	State string `json:"state"`
+}
+
+type githubBlobRequest struct {
+	Content  string `json:"content"`
+	Encoding string `json:"encoding"`
+}
+
+type githubTreeEntry struct {
+	Path string `json:"path"`
+	Mode string `json:"mode"`
+	Type string `json:"type"`
+	SHA  string `json:"sha"`
+}
+
+type githubTreeRequest struct {
+	BaseTree string            `json:"base_tree"`
+	Tree     []githubTreeEntry `json:"tree"`
+}
+
+type githubCommitRequest struct {
+	Message string   `json:"message"`
+	Tree    string   `json:"tree"`
+	Parents []string `json:"parents"`
+}
+
+type githubRefUpdate struct {
+	SHA   string `json:"sha"`
+	Force bool   `json:"force,omitempty"`
+}
+
+type githubRefCreate struct {
+	Ref string `json:"ref"`
+	SHA string `json:"sha"`
+}
+
+type githubPRCreateRequest struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	Head  string `json:"head"`
+	Base  string `json:"base"`
+}
+
+type githubPRUpdateRequest struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+}
+
 type githubPull struct {
 	Number int    `json:"number"`
 	State  string `json:"state"`
@@ -101,7 +160,7 @@ func (c *GitHubClient) FindOpenIssue(ctx context.Context, harness string, class 
 
 // CreateIssue files one unassigned issue.
 func (c *GitHubClient) CreateIssue(ctx context.Context, title, body string, labels []string) (int, error) {
-	payload := map[string]any{"title": title, "body": body, "labels": labels}
+	payload := githubIssueRequest{Title: title, Body: body, Labels: labels}
 	var created githubIssue
 	if err := c.do(ctx, http.MethodPost, "/repos/"+c.Repo+"/issues", payload, &created); err != nil {
 		return 0, err
@@ -114,12 +173,12 @@ func (c *GitHubClient) CreateIssue(ctx context.Context, title, body string, labe
 
 // CommentIssue adds one comment to an issue.
 func (c *GitHubClient) CommentIssue(ctx context.Context, number int, body string) error {
-	return c.do(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/issues/%d/comments", c.Repo, number), map[string]string{"body": body}, nil)
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/issues/%d/comments", c.Repo, number), githubCommentRequest{Body: body}, nil)
 }
 
 // CloseIssue closes an issue.
 func (c *GitHubClient) CloseIssue(ctx context.Context, number int, _ string) error {
-	return c.do(ctx, http.MethodPatch, fmt.Sprintf("/repos/%s/issues/%d", c.Repo, number), map[string]string{"state": "closed"}, nil)
+	return c.do(ctx, http.MethodPatch, fmt.Sprintf("/repos/%s/issues/%d", c.Repo, number), githubStateRequest{State: "closed"}, nil)
 }
 
 // defaultRef returns and caches the repository default branch.
@@ -215,35 +274,35 @@ func (c *GitHubClient) WriteBumpBranch(ctx context.Context, harness string, file
 	if err := c.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/git/commits/%s", c.Repo, baseRef.Object.SHA), nil, &baseCommit); err != nil {
 		return "", err
 	}
-	var entries []map[string]string
+	var entries []githubTreeEntry
 	for path, data := range files {
 		var blob struct {
 			SHA string `json:"sha"`
 		}
-		if err := c.do(ctx, http.MethodPost, "/repos/"+c.Repo+"/git/blobs", map[string]string{
-			"content":  base64.StdEncoding.EncodeToString(data),
-			"encoding": "base64",
+		if err := c.do(ctx, http.MethodPost, "/repos/"+c.Repo+"/git/blobs", githubBlobRequest{
+			Content:  base64.StdEncoding.EncodeToString(data),
+			Encoding: "base64",
 		}, &blob); err != nil {
 			return "", err
 		}
-		entries = append(entries, map[string]string{"path": path, "mode": "100644", "type": "blob", "sha": blob.SHA})
+		entries = append(entries, githubTreeEntry{Path: path, Mode: "100644", Type: "blob", SHA: blob.SHA})
 	}
 	var tree struct {
 		SHA string `json:"sha"`
 	}
-	if err := c.do(ctx, http.MethodPost, "/repos/"+c.Repo+"/git/trees", map[string]any{
-		"base_tree": baseCommit.Tree.SHA,
-		"tree":      entries,
+	if err := c.do(ctx, http.MethodPost, "/repos/"+c.Repo+"/git/trees", githubTreeRequest{
+		BaseTree: baseCommit.Tree.SHA,
+		Tree:     entries,
 	}, &tree); err != nil {
 		return "", err
 	}
 	var commit struct {
 		SHA string `json:"sha"`
 	}
-	if err := c.do(ctx, http.MethodPost, "/repos/"+c.Repo+"/git/commits", map[string]any{
-		"message": message,
-		"tree":    tree.SHA,
-		"parents": []string{baseRef.Object.SHA},
+	if err := c.do(ctx, http.MethodPost, "/repos/"+c.Repo+"/git/commits", githubCommitRequest{
+		Message: message,
+		Tree:    tree.SHA,
+		Parents: []string{baseRef.Object.SHA},
 	}, &commit); err != nil {
 		return "", err
 	}
@@ -256,7 +315,7 @@ func (c *GitHubClient) WriteBumpBranch(ctx context.Context, harness string, file
 	}
 	err = c.do(ctx, http.MethodGet, refPath, nil, &existing)
 	if err == nil {
-		if err := c.do(ctx, http.MethodPatch, refPath, map[string]any{"sha": commit.SHA, "force": true}, nil); err != nil {
+		if err := c.do(ctx, http.MethodPatch, refPath, githubRefUpdate{SHA: commit.SHA, Force: true}, nil); err != nil {
 			return "", err
 		}
 		return commit.SHA, nil
@@ -265,9 +324,9 @@ func (c *GitHubClient) WriteBumpBranch(ctx context.Context, harness string, file
 	if !errors.As(err, &statusErr) || statusErr.Status != http.StatusNotFound {
 		return "", err
 	}
-	if err := c.do(ctx, http.MethodPost, "/repos/"+c.Repo+"/git/refs", map[string]string{
-		"ref": "refs/heads/" + bumpBranch,
-		"sha": commit.SHA,
+	if err := c.do(ctx, http.MethodPost, "/repos/"+c.Repo+"/git/refs", githubRefCreate{
+		Ref: "refs/heads/" + bumpBranch,
+		SHA: commit.SHA,
 	}, nil); err != nil {
 		return "", err
 	}
@@ -283,11 +342,11 @@ func (c *GitHubClient) CreateBumpPR(ctx context.Context, branch, title, body str
 	var created struct {
 		Number int `json:"number"`
 	}
-	if err := c.do(ctx, http.MethodPost, "/repos/"+c.Repo+"/pulls", map[string]any{
-		"title": title,
-		"body":  body,
-		"head":  branch,
-		"base":  base,
+	if err := c.do(ctx, http.MethodPost, "/repos/"+c.Repo+"/pulls", githubPRCreateRequest{
+		Title: title,
+		Body:  body,
+		Head:  branch,
+		Base:  base,
 	}, &created); err != nil {
 		return 0, err
 	}
@@ -299,15 +358,15 @@ func (c *GitHubClient) CreateBumpPR(ctx context.Context, branch, title, body str
 
 // UpdateBumpPR rewrites the title and body of the open bump pull request.
 func (c *GitHubClient) UpdateBumpPR(ctx context.Context, number int, title, body string) error {
-	return c.do(ctx, http.MethodPatch, fmt.Sprintf("/repos/%s/pulls/%d", c.Repo, number), map[string]string{
-		"title": title,
-		"body":  body,
+	return c.do(ctx, http.MethodPatch, fmt.Sprintf("/repos/%s/pulls/%d", c.Repo, number), githubPRUpdateRequest{
+		Title: title,
+		Body:  body,
 	}, nil)
 }
 
 // CommentBumpPR comments one verdict on the open bump pull request.
 func (c *GitHubClient) CommentBumpPR(ctx context.Context, number int, body string) error {
-	return c.do(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/issues/%d/comments", c.Repo, number), map[string]string{"body": body}, nil)
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/issues/%d/comments", c.Repo, number), githubCommentRequest{Body: body}, nil)
 }
 
 type githubStatusError struct {

@@ -326,9 +326,9 @@ type censusIndexer interface {
 
 func newCensusIndexer(fsys ingest.FileSystem, harness string) censusIndexer {
 	switch harness {
-	case "claude-code":
+	case harnessClaudeCode:
 		return ingest.NewClaudeIndexer(fsys)
-	case "codex":
+	case harnessCodex:
 		return ingest.NewCodexIndexer(fsys)
 	default:
 		return nil

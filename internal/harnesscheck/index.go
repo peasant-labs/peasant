@@ -230,9 +230,9 @@ func CorpusDigest(corpusFS fs.FS, harness string) (string, error) {
 // writes one the same way; a missing version is an error, never a default.
 func ExtractCaptureVersion(harness string, data []byte) (string, error) {
 	switch harness {
-	case "claude-code":
+	case harnessClaudeCode:
 		return extractClaudeCaptureVersion(data)
-	case "codex":
+	case harnessCodex:
 		return extractCodexCaptureVersion(data)
 	default:
 		return "", fmt.Errorf("unsupported harness %q", harness)

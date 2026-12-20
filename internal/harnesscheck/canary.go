@@ -309,9 +309,9 @@ func globToRegexp(glob string) (*regexp.Regexp, error) {
 // under its job directory.
 func CanarySessionRoot(harness, jobDir string) string {
 	switch harness {
-	case "claude-code":
+	case harnessClaudeCode:
 		return filepath.Join(jobDir, ".claude", "projects")
-	case "codex":
+	case harnessCodex:
 		return filepath.Join(jobDir, ".codex", "sessions")
 	default:
 		return jobDir

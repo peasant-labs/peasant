@@ -10,9 +10,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+const registryCasesPath = "testdata/registry_cases.yaml"
+
 func TestRegistryCases(t *testing.T) {
 	t.Parallel()
-	data, err := os.ReadFile("testdata/registry_cases.yaml")
+	data, err := os.ReadFile(registryCasesPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +33,7 @@ func TestRegistryCases(t *testing.T) {
 	for _, row := range fixture.Cases {
 		present[row.Name] = true
 	}
-	if err := testutil.RequireFixtureNames("testdata/registry_cases.yaml", "case", fixture.RequiredNames, present); err != nil {
+	if err := testutil.RequireFixtureNames(registryCasesPath, "case", fixture.RequiredNames, present); err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range fixture.Cases {
@@ -64,7 +66,7 @@ func TestEmbeddedRegistryAndCorpus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := registry.SupportedHarnesses(), []string{"claude-code", "codex"}; !reflect.DeepEqual(got, want) {
+	if got, want := registry.SupportedHarnesses(), []string{harnessClaudeCode, harnessCodex}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("supported harnesses = %v, want %v", got, want)
 	}
 	for _, harness := range registry.SupportedHarnesses() {
@@ -114,12 +116,12 @@ func TestUpdateValidatedChangesOnlyOneRecord(t *testing.T) {
 		RunURL:           "https://example.test/run/1",
 		PullRequest:      9,
 	}
-	updated, err := registry.UpdateValidated("claude-code", "2.2.0", evidence)
+	updated, err := registry.UpdateValidated(harnessClaudeCode, "2.2.0", evidence)
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherBefore := registry.Harnesses["codex"]
-	otherAfter := updated.Harnesses["codex"]
+	otherBefore := registry.Harnesses[harnessCodex]
+	otherAfter := updated.Harnesses[harnessCodex]
 	if !reflect.DeepEqual(otherBefore, otherAfter) {
 		t.Fatalf("updating claude-code changed the codex record: %+v -> %+v", otherBefore, otherAfter)
 	}
@@ -127,7 +129,7 @@ func TestUpdateValidatedChangesOnlyOneRecord(t *testing.T) {
 	if got.ValidatedThrough != "2.2.0" || got.Evidence != evidence {
 		t.Fatalf("updated record = %+v", got)
 	}
-	if updated.Harnesses["claude-code"].MinimumSupported != registry.Harnesses["claude-code"].MinimumSupported {
+	if updated.Harnesses[harnessClaudeCode].MinimumSupported != registry.Harnesses[harnessClaudeCode].MinimumSupported {
 		t.Fatal("minimum_supported changed")
 	}
 }

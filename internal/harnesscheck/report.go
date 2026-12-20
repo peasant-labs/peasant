@@ -43,6 +43,13 @@ type ReportOutcome struct {
 	RegistryChanged bool
 }
 
+// Bump action names reported on ReportOutcome.
+const (
+	BumpActionNone    = "none"
+	BumpActionCreated = "created"
+	BumpActionUpdated = "updated"
+)
+
 // BumpBranch is the one bot-owned branch per harness.
 func BumpBranch(harness string) string {
 	return "harness-drift/" + harness
@@ -53,7 +60,7 @@ func BumpBranch(harness string) string {
 // the registry; a passing verdict writes only the bump branch and closes every
 // open issue for the harness in both classes.
 func ReportVerdict(ctx context.Context, verdict Verdict, client ReportClient, opts ReportOptions) (ReportOutcome, error) {
-	outcome := ReportOutcome{Harness: verdict.Harness, BumpPRAction: "none"}
+	outcome := ReportOutcome{Harness: verdict.Harness, BumpPRAction: BumpActionNone}
 	if verdict.Harness == "" {
 		return outcome, fmt.Errorf("reporter: verdict has no harness")
 	}
@@ -147,7 +154,7 @@ func ReportVerdict(ctx context.Context, verdict Verdict, client ReportClient, op
 			return outcome, fmt.Errorf("reporter: comment on bump pull request: %w", err)
 		}
 		outcome.BumpPRNumber = prNumber
-		outcome.BumpPRAction = "updated"
+		outcome.BumpPRAction = BumpActionUpdated
 	} else {
 		number, err := client.CreateBumpPR(ctx, branch, title, body)
 		if err != nil {
@@ -168,7 +175,7 @@ func ReportVerdict(ctx context.Context, verdict Verdict, client ReportClient, op
 			return outcome, fmt.Errorf("reporter: record pull request number on bump branch: %w", err)
 		}
 		outcome.BumpPRNumber = number
-		outcome.BumpPRAction = "created"
+		outcome.BumpPRAction = BumpActionCreated
 	}
 
 	for _, class := range []IssueClass{ClassDrift, ClassDefect} {

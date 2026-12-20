@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/harnesscheck"
+	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/redact"
 )
 
@@ -55,7 +56,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return runLane(ctx, args[1:], stdout, stderr)
 	case "report":
 		return runReport(ctx, args[1:], stdout, stderr)
-	case "-h", "--help", "help":
+	case "-h", "--help", subcommandHelp:
 		usage(stdout)
 		return exitPassed
 	default:
@@ -64,6 +65,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 }
+
+const (
+	subcommandHelp = "help"
+	subcommandAdd  = "add"
+)
 
 func usage(w io.Writer) {
 	fmt.Fprint(w, `usage:
@@ -228,7 +234,9 @@ func runCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err := flags.Parse(args); err != nil {
 		return exitError
 	}
-	if (*control && *version != "") || (!*control && *version == "") {
+	both := *control && *version != ""
+	neither := !*control && *version == ""
+	if both || neither {
 		fmt.Fprintln(stderr, "harness-test check: name exactly one of --control or --version")
 		return exitError
 	}
@@ -318,7 +326,7 @@ func runCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 }
 
 func runCorpus(_ context.Context, args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "add" {
+	if len(args) == 0 || args[0] != subcommandAdd {
 		fmt.Fprintln(stderr, "harness-test corpus: expected subcommand add")
 		return exitError
 	}
@@ -394,7 +402,7 @@ type ReleaseComparison struct {
 func runReleases(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("releases", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	asJSON := flags.Bool("json", false, "print JSON")
+	asJSON := flags.Bool(string(ingest.SourceFormatJSON), false, "print JSON")
 	corpusPath := flags.String("corpus-fs", "", "corpus package directory (default embedded)")
 	if err := flags.Parse(args); err != nil {
 		return exitError

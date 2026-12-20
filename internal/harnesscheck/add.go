@@ -277,7 +277,7 @@ func sanitizeVersionToken(version string) string {
 
 func relativeFixturePath(harness, sessionPath string, data []byte) string {
 	switch harness {
-	case "codex":
+	case harnessCodex:
 		// Codex adapters walk {root}/sessions/YYYY/MM/DD/rollout-*.jsonl and
 		// read session_index.jsonl from the parent of sessions/.
 		base := filepath.Base(sessionPath)
