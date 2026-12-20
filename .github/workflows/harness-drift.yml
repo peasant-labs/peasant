@@ -160,10 +160,12 @@ jobs:
     needs: [watch, lane]
     if: needs.watch.outputs.has_changes == 'true' && needs.lane.result == 'success'
     runs-on: ubuntu-latest
+    # Every required workflow stays read-only on the default token. The reporter
+    # authenticates with HARNESS_DRIFT_TOKEN, a fine-grained token scoped to this
+    # repository's issues, pull requests and contents; it never merges, approves
+    # or writes the default branch.
     permissions:
-      contents: write
-      pull-requests: write
-      issues: write
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -192,7 +194,7 @@ jobs:
 
       - name: File issues or open bump pull requests
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ secrets.HARNESS_DRIFT_TOKEN }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail

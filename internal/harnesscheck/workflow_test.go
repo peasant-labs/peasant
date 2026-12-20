@@ -28,8 +28,7 @@ func TestHarnessDriftWorkflowContract(t *testing.T) {
 		"stage one runs",
 		"HARNESS_DRIFT_CANARY_READY",
 		"permissions:\n      contents: read",
-		"pull-requests: write",
-		"issues: write",
+		"secrets.HARNESS_DRIFT_TOKEN",
 	} {
 		if !strings.Contains(strings.ToLower(workflow), strings.ToLower(required)) {
 			t.Fatalf("workflow lacks %q", required)
@@ -40,6 +39,10 @@ func TestHarnessDriftWorkflowContract(t *testing.T) {
 		"merge-async",
 		"pulls/merge",
 		"git push",
+		"contents: write",
+		"pull-requests: write",
+		"issues: write",
+		"github.token",
 	} {
 		if strings.Contains(workflow, forbidden) {
 			t.Fatalf("workflow contains forbidden merge/default-branch write %q", forbidden)
@@ -54,15 +57,13 @@ func TestHarnessDriftWorkflowContract(t *testing.T) {
 	if strings.Contains(workflow[watchStart:laneStart], "secrets.") {
 		t.Fatal("stage one references a secret")
 	}
-	// The reporter job owns contents write; stage one and stage two do not.
+	// Every job keeps the default token read-only and the reporter uses the
+	// dedicated fine-grained token secret instead.
 	reportStart := strings.Index(workflow, "  report:")
 	if reportStart < 0 || reportStart <= laneStart {
 		t.Fatal("workflow lacks the reporter job after lane")
 	}
-	if strings.Contains(workflow[laneStart:reportStart], "contents: write") {
-		t.Fatal("stage two lane holds contents: write")
-	}
-	if !strings.Contains(workflow[reportStart:], "contents: write") {
-		t.Fatal("reporter job lacks the branch write permission it needs")
+	if !strings.Contains(workflow[reportStart:], "secrets.HARNESS_DRIFT_TOKEN") {
+		t.Fatal("reporter job does not use the dedicated reporter token secret")
 	}
 }

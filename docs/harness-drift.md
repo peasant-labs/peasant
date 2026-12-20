@@ -53,6 +53,11 @@ bump pull request changing only the registry record's `validated_through` and
 
 ## Canary credentials
 
+The reporter authenticates with `secrets.HARNESS_DRIFT_TOKEN`, a fine-grained
+repository token with issues, pull-request and contents write access; every
+workflow job keeps the default token read-only and the reporter never merges,
+approves or writes the default branch.
+
 The scheduled workflow's canary jobs read
 `secrets.HARNESS_CANARY_ANTHROPIC_API_KEY` and
 `secrets.HARNESS_CANARY_OPENAI_API_KEY`. Which account owns that spend and how
