@@ -311,6 +311,9 @@ func mapMetadataWithPolicy(opts MapOptions, limitBytes int) (_ []byte, err error
 			redactedDocument.Entries[index].Extra = restored
 		}
 	}
+	if err := restoreCommitRepositories(&redactedDocument, document.Git.Commits); err != nil {
+		return nil, err
+	}
 	final, err := json.Marshal(redactedDocument)
 	if err != nil {
 		return nil, err
@@ -387,6 +390,26 @@ func projectWireLabel(meta *ingest.UnifiedMetadata, fields config.PushFields) (l
 		return "", false
 	}
 	return label, true
+}
+
+// restoreCommitRepositories puts each commit's assembled Repository back after
+// whole-document redaction. Repository is the canonical repository remote that
+// git.commits[] exists to carry for pull-request matching, and the documented
+// contract keeps a git remote URL unredacted at the offered level (the git
+// remote rules are Maximum-only and Maximum is refused). The email rule still
+// rewrites "git@" inside ssh://git@host/... and self-hosted scp remotes, so
+// without this restore those supported remotes would publish as rewritten
+// values and no longer match. The assembled value already carries the
+// gitRemote field-visibility gate, so hidden remotes stay empty; every other
+// commit field keeps the redactor's result.
+func restoreCommitRepositories(redacted *publishMirrorDocument, assembled []schema.CommitInfo) error {
+	if len(redacted.Git.Commits) != len(assembled) {
+		return fmt.Errorf("restore canonical commit repositories after publish-request redaction: commit count changed from %d to %d; no request was created because commit evidence cannot be matched safely; fix the redaction rule and retry", len(assembled), len(redacted.Git.Commits))
+	}
+	for index := range assembled {
+		redacted.Git.Commits[index].Repository = assembled[index].Repository
+	}
+	return nil
 }
 
 // publishCommits copies the recorded commits onto the publish wire. A commit's

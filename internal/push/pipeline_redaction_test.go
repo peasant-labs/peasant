@@ -148,7 +148,7 @@ func TestPipeline_PublishedBodyIsRedacted(t *testing.T) {
 	const commitMessageSecret = "sk-ant-api03-COMMITMESSAGEKEY0000000"
 	const commitAuthorSecret = "sk-ant-api03-COMMITAUTHORKKEY00000000"
 	const commitEmailSecret = "commit-author@example.test"
-	const commitRepository = "git@github.com:peasant-labs/peasant.git"
+	const commitRepository = "ssh://git@gitlab.com/peasant-labs/peasant.git"
 	// A planted secret in a META-SOURCED field, which is a third population
 	// beside the two store-sourced types below.
 	//
@@ -288,8 +288,25 @@ func TestPipeline_PublishedBodyIsRedacted(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(string(pub.Calls[0].MetadataJSON), commitRepository) {
-		t.Errorf("published metadata does not carry the commit repository %q through Standard redaction", commitRepository)
+	var published schema.PublishRequest
+	if err := json.Unmarshal(pub.Calls[0].MetadataJSON, &published); err != nil {
+		t.Fatalf("decode published metadata: %v", err)
+	}
+	if len(published.Git.Commits) != 1 {
+		t.Fatalf("published commits = %d, want 1", len(published.Git.Commits))
+	}
+	publishedCommit := published.Git.Commits[0]
+	if publishedCommit.Repository != commitRepository {
+		t.Errorf("published commit repository = %q, want canonical repository %q through Standard redaction", publishedCommit.Repository, commitRepository)
+	}
+	if publishedCommit.Message == "" || strings.Contains(publishedCommit.Message, commitMessageSecret) {
+		t.Errorf("published commit message = %q, want it present and redacted", publishedCommit.Message)
+	}
+	if publishedCommit.AuthorName == "" || strings.Contains(publishedCommit.AuthorName, commitAuthorSecret) {
+		t.Errorf("published commit author name = %q, want it present and redacted", publishedCommit.AuthorName)
+	}
+	if publishedCommit.AuthorEmail == "" || strings.Contains(publishedCommit.AuthorEmail, commitEmailSecret) {
+		t.Errorf("published commit author email = %q, want it present and redacted", publishedCommit.AuthorEmail)
 	}
 	// And the code block survives, because below Maximum the rules run over code
 	// rather than the block being masked away unscanned.
@@ -469,13 +486,8 @@ func TestPipeline_RedactionFailureStopsTheSessionInsteadOfPublishing(t *testing.
 	}
 }
 
-// plantMetaSecret rewrites the seeded metadata.json so a meta-sourced field the
-// redactor's hand-enumerated list does NOT cover carries a planted secret.
-//
-// Model is that field: redact.RedactMetadata names Project.FilePath,
-// Project.Name, HostSlug, CWD and the git context, and stops. Whatever it misses
-// is covered only by the whole-document redaction of the two published parts, so
-// a plant here is what tells those two seams apart from the hand-list.
+// plantMetaCommits rewrites the seeded metadata.json so the recorded commit
+// fields carry planted values into the published parts.
 func plantMetaCommits(t *testing.T, fs *testutil.MemFS, hostSlug, sessionID string, commits []ingest.CommitInfo) {
 	t.Helper()
 	path := ingest.SessionMetadataPath("/sync", hostSlug, sessionID, "")
@@ -497,6 +509,13 @@ func plantMetaCommits(t *testing.T, fs *testutil.MemFS, hostSlug, sessionID stri
 	}
 }
 
+// plantMetaSecret rewrites the seeded metadata.json so a meta-sourced field the
+// redactor's hand-enumerated list does NOT cover carries a planted secret.
+//
+// Model is that field: redact.RedactMetadata names Project.FilePath,
+// Project.Name, HostSlug, CWD and the git context, and stops. Whatever it misses
+// is covered only by the whole-document redaction of the two published parts, so
+// a plant here is what tells those two seams apart from the hand-list.
 func plantMetaSecret(t *testing.T, fs *testutil.MemFS, hostSlug, sessionID, secret string) {
 	t.Helper()
 	path := filepath.Join("/sync", hostSlug, sessionID, sessionID+"--metadata.json")
