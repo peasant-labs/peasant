@@ -425,10 +425,11 @@ func TestMapMetadata_RedactsCredentialedCommitRepository(t *testing.T) {
 // repository host.
 func TestMapMetadata_ConfiguredPatternRedactsCommitRepository(t *testing.T) {
 	t.Parallel()
+	const pattern = `git@host\.example\.com`
 	redactor, err := redact.NewRedactor(redact.Standard, []redact.UserPattern{{
 		ID:          "private-host",
 		Category:    redact.CategoryProject,
-		Pattern:     `host\.example\.com`,
+		Pattern:     pattern,
 		Replacement: "<PRIVATE_HOST>",
 	}}, redact.XDGPaths{})
 	if err != nil {
@@ -446,6 +447,12 @@ func TestMapMetadata_ConfiguredPatternRedactsCommitRepository(t *testing.T) {
 		Repository:  repository,
 	}}
 	opts := mapOpts(meta, nil, nil)
+	opts.CustomPatterns = []config.CustomPattern{{
+		ID:          "private-host",
+		Category:    config.CategoryProject,
+		Pattern:     pattern,
+		Replacement: "<PRIVATE_HOST>",
+	}}
 	opts.Redactor = redactor
 
 	payload, err := push.MapMetadata(opts)

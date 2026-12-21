@@ -3,6 +3,7 @@ package push
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/peasant-labs/peasant/internal/config"
@@ -56,6 +57,10 @@ type MapOptions struct {
 	// The tri-state absent-defaults-to-true resolution happens once at the
 	// caller, so this function never has to reason about nil.
 	Fields config.PushFields
+	// CustomPatterns is the configured redaction pattern list. It is applied to
+	// each commit repository before the email-userinfo mask so a configured
+	// pattern spanning the git@ boundary still matches.
+	CustomPatterns []config.CustomPattern
 	// Redactor redacts the ASSEMBLED document before it is returned.
 	//
 	// It is here rather than at the call site because this function is where the
@@ -268,7 +273,11 @@ func mapMetadataWithPolicy(opts MapOptions, limitBytes int) (_ []byte, err error
 	}
 	if opts.Redactor != nil {
 		for index := range document.Git.Commits {
-			document.Git.Commits[index].Repository = maskRepositoryEmailUserinfo(document.Git.Commits[index].Repository)
+			repository, patternErr := applyCommitRepositoryCustomPatterns(document.Git.Commits[index].Repository, opts.CustomPatterns)
+			if patternErr != nil {
+				return nil, patternErr
+			}
+			document.Git.Commits[index].Repository = maskRepositoryEmailUserinfo(repository)
 		}
 	}
 	result, err := json.Marshal(document)
@@ -396,6 +405,29 @@ func projectWireLabel(meta *ingest.UnifiedMetadata, fields config.PushFields) (l
 		return "", false
 	}
 	return label, true
+}
+
+// applyCommitRepositoryCustomPatterns applies configured redaction patterns to a
+// commit repository before the email-userinfo mask runs. Configured patterns
+// take priority over the built-in email heuristic: a pattern spanning "git@"
+// must still match the repository text, while the masked document redaction
+// then applies credentials, paths, and secrets to whatever remains.
+func applyCommitRepositoryCustomPatterns(repository string, patterns []config.CustomPattern) (string, error) {
+	if repository == "" || len(patterns) == 0 {
+		return repository, nil
+	}
+	userPatterns, err := config.CustomPatternsToUserPatterns(patterns)
+	if err != nil {
+		return "", fmt.Errorf("apply configured redaction patterns to commit repository: %w; no request was created", err)
+	}
+	for _, pattern := range userPatterns {
+		compiled, compileErr := regexp.Compile(pattern.Pattern)
+		if compileErr != nil {
+			return "", fmt.Errorf("compile configured redaction pattern %q while mapping commit repository: %w; no request was created", pattern.ID, compileErr)
+		}
+		repository = compiled.ReplaceAllString(repository, pattern.Replacement)
+	}
+	return repository, nil
 }
 
 // maskRepositoryEmailUserinfo inserts a NUL between the standard git userinfo

@@ -1144,13 +1144,14 @@ func (p *Pipeline) pushSession(
 
 	// 5. Map metadata to publishRequest JSON.
 	publishJSON, err := MapMetadata(MapOptions{
-		Meta:          &meta,
-		Metrics:       metrics,
-		Entries:       entries,
-		Associations:  input.Associations,
-		License:       license,
-		Fields:        p.cfg.Push.Fields.Resolve(),
-		TitlePipeline: p.titles,
+		Meta:           &meta,
+		Metrics:        metrics,
+		Entries:        entries,
+		Associations:   input.Associations,
+		License:        license,
+		Fields:         p.cfg.Push.Fields.Resolve(),
+		CustomPatterns: p.cfg.Redaction.CustomPatterns,
+		TitlePipeline:  p.titles,
 		// The metadata part is redacted as an assembled DOCUMENT, the way the
 		// transcript part always has been. Per-source redaction historically
 		// missed user-derived quality fields attached from the store. MapMetadata
