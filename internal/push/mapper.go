@@ -137,6 +137,7 @@ func mapMetadataWithPolicy(opts MapOptions, limitBytes int) (_ []byte, err error
 			Remote:       conditionalStringPtr(opts.Fields.GitRemote, meta.Git.Remote),
 			Worktree:     meta.Git.Worktree,
 			Tracking:     meta.Git.Tracking,
+			Commits:      publishCommits(meta.Git.Commits, opts.Fields.GitRemote),
 			Associations: append([]schema.PublishedAssociation(nil), opts.Associations...),
 		},
 		Project: projectContextWire(meta, opts.Fields),
@@ -386,6 +387,24 @@ func projectWireLabel(meta *ingest.UnifiedMetadata, fields config.PushFields) (l
 		return "", false
 	}
 	return label, true
+}
+
+// publishCommits copies the recorded commits onto the publish wire. A commit's
+// Repository is a canonical repository remote, so it is withheld when the
+// gitRemote field is hidden; the rest of the commit evidence stays. The slice
+// is copied so the mapped request never aliases the caller's metadata.
+func publishCommits(commits []schema.CommitInfo, includeRepository bool) []schema.CommitInfo {
+	if len(commits) == 0 {
+		return nil
+	}
+	published := make([]schema.CommitInfo, len(commits))
+	copy(published, commits)
+	if !includeRepository {
+		for i := range published {
+			published[i].Repository = ""
+		}
+	}
+	return published
 }
 
 // conditionalStringPtr returns nil if include is false or val is nil.

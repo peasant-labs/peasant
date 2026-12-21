@@ -2223,6 +2223,68 @@ func TestPipeline_PublishesCurrentDurableAssociations(t *testing.T) {
 	}
 }
 
+// TestPipeline_PublishesGitCommits verifies the mounted push production path
+// carries the session's recorded commits, including each commit's repository,
+// into the authoritative publish request.
+func TestPipeline_PublishesGitCommits(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fs := testutil.NewMemFS()
+	const hostSlug = testutil.TestHostSlug
+	sessionID := testutil.TestSessionUUID
+	seedMemFS(t, fs, hostSlug, sessionID, defaults.HarnessClaudeCode)
+
+	store := &testutil.StubPushStore{
+		Sessions: []ingest.PushSessionRow{
+			makeSession(sessionID, hostSlug, string(defaults.HarnessClaudeCode), nil),
+		},
+	}
+	publisher := &testutil.StubPublisher{StatusCode: 201}
+	var stderr bytes.Buffer
+	pipeline := newTestPipeline(store, publisher, fs, baseTestConfig(), push.PipelineConfig{}, &stderr)
+
+	id := ingest.SessionID(sessionID)
+	input := store.PublicationInputs[id]
+	input.Metadata.Git.Commits = []ingest.CommitInfo{
+		{
+			Hash:        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			Message:     "feat: work in the session repository",
+			AuthorName:  "Test Author",
+			AuthorEmail: "author@example.com",
+			CommitTime:  1740312100000,
+			AuthorTime:  1740312050000,
+		},
+		{
+			Hash:        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			Message:     "fix: work in a nested repository",
+			AuthorName:  "Test Author",
+			AuthorEmail: "author@example.com",
+			CommitTime:  1740312200000,
+			AuthorTime:  1740312150000,
+			Repository:  "git@github.com:peasant-labs/schema.git",
+		},
+	}
+	store.PublicationInputs[id] = input
+
+	result, err := pipeline.Run(ctx)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if result.New != 1 || len(publisher.AuthoritativeCalls) != 1 {
+		t.Fatalf("push result new=%d authoritative calls=%d, want 1 successful publish", result.New, len(publisher.AuthoritativeCalls))
+	}
+	commits := publisher.AuthoritativeCalls[0].Git.Commits
+	if len(commits) != 2 {
+		t.Fatalf("published commits = %d, want 2", len(commits))
+	}
+	if got := commits[0]; got.Hash != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || got.Repository != "" {
+		t.Errorf("published commit[0] = %+v, want session-repository commit with no separate repository", got)
+	}
+	if got := commits[1]; got.Hash != "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" || got.Repository != "git@github.com:peasant-labs/schema.git" {
+		t.Errorf("published commit[1] = %+v, want nested-repository commit with its repository", got)
+	}
+}
+
 func TestPipeline_StatusCode_201New_200Updated(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
