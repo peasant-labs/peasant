@@ -218,6 +218,21 @@ func TestMapMetadata_PublishesGitCommits(t *testing.T) {
 	}
 }
 
+// TestMapMetadata_OmitsGitCommitsWhenNoneRecorded pins the no-commit wire shape:
+// the git object carries no commits key when the session recorded none.
+func TestMapMetadata_OmitsGitCommitsWhenNoneRecorded(t *testing.T) {
+	t.Parallel()
+	payload, err := push.MapMetadata(mapOpts(fixtureMetadata(), nil, nil))
+	if err != nil {
+		t.Fatalf("MapMetadata: %v", err)
+	}
+	raw := parsePublishRequest(t, payload)
+	git := raw["git"].(map[string]any)
+	if _, exists := git["commits"]; exists {
+		t.Error("git.commits should be absent when the session recorded no commits")
+	}
+}
+
 // TestMapMetadata_WithholdsCommitRepositoryWhenGitRemoteHidden holds the
 // gitRemote field-visibility contract: the per-commit repository is a git
 // remote, so it is withheld when the remote field is turned off while the
@@ -254,22 +269,34 @@ func TestMapMetadata_WithholdsCommitRepositoryWhenGitRemoteHidden(t *testing.T) 
 	if got := request.Git.Commits[0].Hash; got != "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" {
 		t.Errorf("published commit hash = %q, want the commit evidence kept", got)
 	}
+	if got := meta.Git.Commits[0].Repository; got != "git@github.com:peasant-labs/peasant.git" {
+		t.Errorf("source commit repository = %q, want it unchanged by mapping", got)
+	}
+	if strings.Contains(string(payload), "peasant-labs/peasant.git") {
+		t.Error("raw publish request leaked the hidden commit repository")
+	}
+	raw := parsePublishRequest(t, payload)
+	rawCommit := raw["git"].(map[string]any)["commits"].([]any)[0].(map[string]any)
+	if _, exists := rawCommit["repository"]; exists {
+		t.Error("raw git.commits entry should omit repository when gitRemote is hidden")
+	}
 }
 
 // TestMapMetadata_GitCommitsSurviveWholeDocumentRedaction verifies the
-// assembled-document redaction curves around a commit's repository URL instead
-// of dropping it; the redactor still applies to the commit's sensitive fields.
+// assembled-document redaction keeps a commit's repository URL and hash while
+// redacting sensitive free-text commit fields.
 func TestMapMetadata_GitCommitsSurviveWholeDocumentRedaction(t *testing.T) {
 	t.Parallel()
 	redactor, err := redact.NewRedactor(redact.Standard, nil, redact.XDGPaths{})
 	if err != nil {
 		t.Fatalf("NewRedactor: %v", err)
 	}
+	const secret = "sk-ant-api03-EXAMPLEKEY0000000000000"
 	meta := fixtureMetadata()
 	meta.Git.Commits = []ingest.CommitInfo{{
 		Hash:        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		Message:     "fix: work in a nested repository",
-		AuthorName:  "Test Author",
+		Message:     "fix: contact author@example.com with " + secret,
+		AuthorName:  "Test author@example.com",
 		AuthorEmail: "author@example.com",
 		CommitTime:  1740312200000,
 		AuthorTime:  1740312150000,
@@ -298,6 +325,12 @@ func TestMapMetadata_GitCommitsSurviveWholeDocumentRedaction(t *testing.T) {
 	}
 	if commit.AuthorEmail == "author@example.com" {
 		t.Error("published commit author email was not redacted")
+	}
+	if strings.Contains(commit.Message, secret) || strings.Contains(commit.Message, "author@example.com") {
+		t.Errorf("published commit message = %q, want its secret and email redacted", commit.Message)
+	}
+	if strings.Contains(commit.AuthorName, "author@example.com") {
+		t.Errorf("published commit author name = %q, want its email redacted", commit.AuthorName)
 	}
 }
 

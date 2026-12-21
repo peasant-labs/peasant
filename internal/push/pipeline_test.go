@@ -2233,19 +2233,16 @@ func TestPipeline_PublishesGitCommits(t *testing.T) {
 	const hostSlug = testutil.TestHostSlug
 	sessionID := testutil.TestSessionUUID
 	seedMemFS(t, fs, hostSlug, sessionID, defaults.HarnessClaudeCode)
-
-	store := &testutil.StubPushStore{
-		Sessions: []ingest.PushSessionRow{
-			makeSession(sessionID, hostSlug, string(defaults.HarnessClaudeCode), nil),
-		},
+	metaPath := ingest.SessionMetadataPath(baseTestConfig().Output.BasePath, hostSlug, sessionID, "")
+	rawMeta, err := fs.ReadFile(metaPath)
+	if err != nil {
+		t.Fatalf("read seeded metadata: %v", err)
 	}
-	publisher := &testutil.StubPublisher{StatusCode: 201}
-	var stderr bytes.Buffer
-	pipeline := newTestPipeline(store, publisher, fs, baseTestConfig(), push.PipelineConfig{}, &stderr)
-
-	id := ingest.SessionID(sessionID)
-	input := store.PublicationInputs[id]
-	input.Metadata.Git.Commits = []ingest.CommitInfo{
+	var meta ingest.UnifiedMetadata
+	if err := json.Unmarshal(rawMeta, &meta); err != nil {
+		t.Fatalf("decode seeded metadata: %v", err)
+	}
+	meta.Git.Commits = []ingest.CommitInfo{
 		{
 			Hash:        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 			Message:     "feat: work in the session repository",
@@ -2264,7 +2261,22 @@ func TestPipeline_PublishesGitCommits(t *testing.T) {
 			Repository:  "git@github.com:peasant-labs/schema.git",
 		},
 	}
-	store.PublicationInputs[id] = input
+	rewrittenMeta, err := json.Marshal(meta)
+	if err != nil {
+		t.Fatalf("encode seeded metadata: %v", err)
+	}
+	if err := fs.WriteFile(metaPath, rewrittenMeta, 0o644); err != nil {
+		t.Fatalf("write seeded metadata: %v", err)
+	}
+
+	store := &testutil.StubPushStore{
+		Sessions: []ingest.PushSessionRow{
+			makeSession(sessionID, hostSlug, string(defaults.HarnessClaudeCode), nil),
+		},
+	}
+	publisher := &testutil.StubPublisher{StatusCode: 201}
+	var stderr bytes.Buffer
+	pipeline := newTestPipeline(store, publisher, fs, baseTestConfig(), push.PipelineConfig{}, &stderr)
 
 	result, err := pipeline.Run(ctx)
 	if err != nil {

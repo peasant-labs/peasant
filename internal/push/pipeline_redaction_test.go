@@ -145,6 +145,10 @@ func TestPipeline_PublishedBodyIsRedacted(t *testing.T) {
 	const scopeSecret = "sk-ant-api03-SCOPEKEY0000000000000xx"
 	const costModelSecret = "sk-ant-api03-COSTMODELKEY00000000000"
 	const modelSecret = "sk-ant-api03-METAMODELKEY00000000000"
+	const commitMessageSecret = "sk-ant-api03-COMMITMESSAGEKEY0000000"
+	const commitAuthorSecret = "sk-ant-api03-COMMITAUTHORKKEY00000000"
+	const commitEmailSecret = "commit-author@example.test"
+	const commitRepository = "git@github.com:peasant-labs/peasant.git"
 	// A planted secret in a META-SOURCED field, which is a third population
 	// beside the two store-sourced types below.
 	//
@@ -160,6 +164,15 @@ func TestPipeline_PublishedBodyIsRedacted(t *testing.T) {
 	// it deliberately rather than by accident.
 	requireMetaFieldOutsideTheHandList(t, modelSecret)
 	plantMetaSecret(t, fs, hostSlug, sessionID, modelSecret)
+	plantMetaCommits(t, fs, hostSlug, sessionID, []ingest.CommitInfo{{
+		Hash:        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Message:     "fix: " + commitMessageSecret,
+		AuthorName:  "Author " + commitAuthorSecret,
+		AuthorEmail: commitEmailSecret,
+		CommitTime:  1740312100000,
+		AuthorTime:  1740312050000,
+		Repository:  commitRepository,
+	}})
 	// A fenced block with text before it: the masking pattern needs a preceding
 	// newline, so a fence at byte 0 is unreachable by it and a fixture starting
 	// there cannot observe masking at all.
@@ -253,16 +266,19 @@ func TestPipeline_PublishedBodyIsRedacted(t *testing.T) {
 	// rather than the one this test used to name.
 	for name, part := range parts {
 		for label, planted := range map[string]string{
-			"contentPreview":         secret,
-			"toolInput":              toolInputSecret,
-			"toolOutput":             toolOutputSecret,
-			"toolNamesCsv":           toolNamesSecret,
-			"extra":                  extraSecret,
-			"partType":               partTypeSecret,
-			"quality.titleGenerated": titleSecret,
-			"quality.scope":          scopeSecret,
-			"quality.costModelId":    costModelSecret,
-			"metadata model":         modelSecret,
+			"contentPreview":            secret,
+			"toolInput":                 toolInputSecret,
+			"toolOutput":                toolOutputSecret,
+			"toolNamesCsv":              toolNamesSecret,
+			"extra":                     extraSecret,
+			"partType":                  partTypeSecret,
+			"quality.titleGenerated":    titleSecret,
+			"quality.scope":             scopeSecret,
+			"quality.costModelId":       costModelSecret,
+			"metadata model":            modelSecret,
+			"git.commits[].message":     commitMessageSecret,
+			"git.commits[].authorName":  commitAuthorSecret,
+			"git.commits[].authorEmail": commitEmailSecret,
 		} {
 			if strings.Contains(part, planted) {
 				t.Errorf("the %s part of the publish carries the %s secret VERBATIM.\n"+
@@ -271,6 +287,9 @@ func TestPipeline_PublishedBodyIsRedacted(t *testing.T) {
 					"other one as recorded, which is what shipped.\n%s part:\n%s", name, label, name, part)
 			}
 		}
+	}
+	if !strings.Contains(string(pub.Calls[0].MetadataJSON), commitRepository) {
+		t.Errorf("published metadata does not carry the commit repository %q through Standard redaction", commitRepository)
 	}
 	// And the code block survives, because below Maximum the rules run over code
 	// rather than the block being masked away unscanned.
@@ -457,6 +476,27 @@ func TestPipeline_RedactionFailureStopsTheSessionInsteadOfPublishing(t *testing.
 // Project.Name, HostSlug, CWD and the git context, and stops. Whatever it misses
 // is covered only by the whole-document redaction of the two published parts, so
 // a plant here is what tells those two seams apart from the hand-list.
+func plantMetaCommits(t *testing.T, fs *testutil.MemFS, hostSlug, sessionID string, commits []ingest.CommitInfo) {
+	t.Helper()
+	path := ingest.SessionMetadataPath("/sync", hostSlug, sessionID, "")
+	raw, err := fs.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read seeded metadata: %v", err)
+	}
+	var meta ingest.UnifiedMetadata
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatalf("parse seeded metadata: %v", err)
+	}
+	meta.Git.Commits = commits
+	rewritten, err := json.Marshal(meta)
+	if err != nil {
+		t.Fatalf("marshal metadata with commits: %v", err)
+	}
+	if err := fs.WriteFile(path, rewritten, 0o600); err != nil {
+		t.Fatalf("write metadata with commits: %v", err)
+	}
+}
+
 func plantMetaSecret(t *testing.T, fs *testutil.MemFS, hostSlug, sessionID, secret string) {
 	t.Helper()
 	path := filepath.Join("/sync", hostSlug, sessionID, sessionID+"--metadata.json")
