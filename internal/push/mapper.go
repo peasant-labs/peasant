@@ -266,6 +266,11 @@ func mapMetadataWithPolicy(opts MapOptions, limitBytes int) (_ []byte, err error
 			SchemaVersion:   req.Identity.SchemaVersion,
 		},
 	}
+	if opts.Redactor != nil {
+		for index := range document.Git.Commits {
+			document.Git.Commits[index].Repository = maskRepositoryEmailUserinfo(document.Git.Commits[index].Repository)
+		}
+	}
 	result, err := json.Marshal(document)
 	if err != nil {
 		return nil, fmt.Errorf("marshal publish request: %w", err)
@@ -312,7 +317,7 @@ func mapMetadataWithPolicy(opts MapOptions, limitBytes int) (_ []byte, err error
 			redactedDocument.Entries[index].Extra = restored
 		}
 	}
-	if err := restoreCommitRepositories(&redactedDocument, document.Git.Commits); err != nil {
+	if err := restoreCommitRepositories(&redactedDocument, len(document.Git.Commits)); err != nil {
 		return nil, err
 	}
 	final, err := json.Marshal(redactedDocument)
@@ -393,70 +398,34 @@ func projectWireLabel(meta *ingest.UnifiedMetadata, fields config.PushFields) (l
 	return label, true
 }
 
-// restoreCommitRepositories repairs one false positive of the Standard email
-// rule after whole-document redaction. The email rule rewrites "git@" inside
-// ssh://git@host/... and self-hosted scp remotes even though no credential is
-// present and git remote rules are Maximum-only (Maximum is refused), so those
-// supported remote spellings would publish as <EMAIL>-rewritten values and no
-// longer identify a repository. Only that exact rewrite is restored, and only
-// when the commit hash and the assembled value are unchanged; any other
-// redaction result (embedded credentials, custom patterns, paths) stays
-// redacted. The assembled value already carries the gitRemote field-visibility
-// gate, so a hidden remote stays empty.
-func restoreCommitRepositories(redacted *publishMirrorDocument, assembled []schema.CommitInfo) error {
-	if len(redacted.Git.Commits) != len(assembled) {
-		return fmt.Errorf("restore canonical commit repositories after publish-request redaction: commit count changed from %d to %d; no request was created because commit evidence cannot be matched safely; fix the redaction rule and retry", len(assembled), len(redacted.Git.Commits))
+// maskRepositoryEmailUserinfo inserts a NUL between the standard git userinfo
+// "git@" and the host while whole-document redaction runs. The Standard email
+// rule otherwise treats the "git@" inside git@host:path and ssh://git@host/path
+// as an email address and rewrites it to <EMAIL>, even though no credential is
+// present and git remote rules are Maximum-only (Maximum is refused). Masking
+// only the false-positive boundary leaves every real redaction rule running:
+// embedded credentials, paths, secrets, and user-configured patterns still
+// rewrite the rest of the value, and a custom pattern matching the host still
+// matches because the host text is intact.
+func maskRepositoryEmailUserinfo(repository string) string {
+	if !strings.HasPrefix(repository, "git@") && !strings.Contains(repository, "://git@") {
+		return repository
 	}
-	for index := range assembled {
-		if redacted.Git.Commits[index].Hash != assembled[index].Hash {
-			continue
-		}
-		if redacted.Git.Commits[index].Repository == assembled[index].Repository {
-			continue
-		}
-		if expected, ok := repositoryEmailRewrite(assembled[index].Repository); ok && redacted.Git.Commits[index].Repository == expected {
-			redacted.Git.Commits[index].Repository = assembled[index].Repository
-		}
-	}
-	return nil
+	return strings.Replace(repository, "git@", "git@\x00", 1)
 }
 
-// repositoryEmailRewrite returns the value the email rule produces when it
-// rewrites only the "git@" userinfo of a credential-free git remote. It
-// recognizes the scp form git@host:path and ssh://git@host/path, the two
-// supported forms whose userinfo looks like an email address.
-func repositoryEmailRewrite(repository string) (string, bool) {
-	var host string
-	switch {
-	case strings.HasPrefix(repository, "git@"):
-		host = strings.TrimPrefix(repository, "git@")
-		colon := strings.IndexByte(host, ':')
-		if colon < 0 {
-			return "", false
-		}
-		host = host[:colon]
-	case strings.HasPrefix(repository, "ssh://git@"):
-		host = strings.TrimPrefix(repository, "ssh://git@")
-		slash := strings.IndexByte(host, '/')
-		if slash < 0 {
-			return "", false
-		}
-		host = host[:slash]
-		if colon := strings.IndexByte(host, ':'); colon >= 0 {
-			host = host[:colon]
-		}
-	default:
-		return "", false
+// restoreCommitRepositories removes the redaction mask and fails closed when
+// redaction changed the commit count, since commit evidence could no longer be
+// matched safely. The assembled value already carries the gitRemote
+// field-visibility gate, so a hidden remote stays empty.
+func restoreCommitRepositories(redacted *publishMirrorDocument, assembledCount int) error {
+	if len(redacted.Git.Commits) != assembledCount {
+		return fmt.Errorf("restore canonical commit repositories after publish-request redaction: commit count changed from %d to %d; no request was created because commit evidence cannot be matched safely; fix the redaction rule and retry", assembledCount, len(redacted.Git.Commits))
 	}
-	if !strings.Contains(host, ".") {
-		return "", false
+	for index := range redacted.Git.Commits {
+		redacted.Git.Commits[index].Repository = strings.ReplaceAll(redacted.Git.Commits[index].Repository, "\x00", "")
 	}
-	token := "git@" + host
-	expected := strings.Replace(repository, token, "<EMAIL>", 1)
-	if expected == repository {
-		return "", false
-	}
-	return expected, true
+	return nil
 }
 
 // publishCommits copies the recorded commits onto the publish wire. A commit's

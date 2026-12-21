@@ -263,6 +263,7 @@ func TestMapMetadata_WithholdsCommitRepositoryWhenGitRemoteHidden(t *testing.T) 
 	opts := mapOpts(meta, nil, nil)
 	opts.Fields = config.PushFieldVisibility{GitRemote: testutil.BoolPtr(false)}.Resolve()
 	opts.Redactor = redactor
+	source := meta.Git.Commits[0]
 
 	payload, err := push.MapMetadata(opts)
 	if err != nil {
@@ -282,8 +283,8 @@ func TestMapMetadata_WithholdsCommitRepositoryWhenGitRemoteHidden(t *testing.T) 
 	if got := request.Git.Commits[0]; got != want {
 		t.Errorf("published commit = %+v, want every commit field kept (redacted) and repository withheld: %+v", got, want)
 	}
-	if got := meta.Git.Commits[0].Repository; got != "ssh://git@gitlab.com/peasant-labs/peasant.git" {
-		t.Errorf("source commit repository = %q, want it unchanged by mapping", got)
+	if got := meta.Git.Commits[0]; got != source {
+		t.Errorf("source commit = %+v, want it unchanged by mapping: %+v", got, source)
 	}
 	if strings.Contains(string(payload), "peasant-labs/peasant.git") {
 		t.Error("raw publish request leaked the hidden commit repository")
@@ -413,6 +414,81 @@ func TestMapMetadata_RedactsCredentialedCommitRepository(t *testing.T) {
 	}
 	if commit.Repository == credentialed || strings.Contains(commit.Repository, token) {
 		t.Errorf("published commit repository = %q, want embedded credentials redacted", commit.Repository)
+	}
+	if !strings.Contains(commit.Repository, "<BASIC_AUTH_URI>") || !strings.Contains(commit.Repository, "github.com/peasant-labs/peasant.git") {
+		t.Errorf("published commit repository = %q, want the credential redacted with host and path kept", commit.Repository)
+	}
+}
+
+// TestMapMetadata_ConfiguredPatternRedactsCommitRepository verifies the
+// email-userinfo mask does not hide a user-configured pattern matching the
+// repository host.
+func TestMapMetadata_ConfiguredPatternRedactsCommitRepository(t *testing.T) {
+	t.Parallel()
+	redactor, err := redact.NewRedactor(redact.Standard, []redact.UserPattern{{
+		ID:          "private-host",
+		Category:    redact.CategoryProject,
+		Pattern:     `host\.example\.com`,
+		Replacement: "<PRIVATE_HOST>",
+	}}, redact.XDGPaths{})
+	if err != nil {
+		t.Fatalf("NewRedactor: %v", err)
+	}
+	const repository = "git@host.example.com:team/project.git"
+	meta := fixtureMetadata()
+	meta.Git.Commits = []ingest.CommitInfo{{
+		Hash:        "dddddddddddddddddddddddddddddddddddddddd",
+		Message:     "fix: configured pattern",
+		AuthorName:  "Test Author",
+		AuthorEmail: "author@example.com",
+		CommitTime:  1740312200000,
+		AuthorTime:  1740312150000,
+		Repository:  repository,
+	}}
+	opts := mapOpts(meta, nil, nil)
+	opts.Redactor = redactor
+
+	payload, err := push.MapMetadata(opts)
+	if err != nil {
+		t.Fatalf("MapMetadata: %v", err)
+	}
+	var request schema.PublishRequest
+	if err := json.Unmarshal(payload, &request); err != nil {
+		t.Fatalf("unmarshal publish request: %v", err)
+	}
+	got := request.Git.Commits[0].Repository
+	if got == repository || strings.Contains(got, "host.example.com") || !strings.Contains(got, "<PRIVATE_HOST>") {
+		t.Errorf("published commit repository = %q, want the configured pattern applied", got)
+	}
+}
+
+// TestMapMetadata_CommitCountChangeDuringRedactionFailsClosed verifies a
+// redactor that drops commits stops the publish instead of matching evidence
+// by index.
+func TestMapMetadata_CommitCountChangeDuringRedactionFailsClosed(t *testing.T) {
+	t.Parallel()
+	redactor, err := redact.NewRedactor(redact.Standard, nil, redact.XDGPaths{})
+	if err != nil {
+		t.Fatalf("NewRedactor: %v", err)
+	}
+	meta := fixtureMetadata()
+	meta.Git.Commits = []ingest.CommitInfo{{
+		Hash:        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+		Message:     "fix: dropped by redactor",
+		AuthorName:  "Test Author",
+		AuthorEmail: "author@example.com",
+		CommitTime:  1740312200000,
+		AuthorTime:  1740312150000,
+		Repository:  "git@github.com:peasant-labs/peasant.git",
+	}}
+	opts := mapOpts(meta, nil, nil)
+	opts.Redactor = stubJSONRedactor{
+		json:   map[string]any{},
+		breaks: seamMetadata,
+		real:   redactor,
+	}
+	if _, err := push.MapMetadata(opts); err == nil || !strings.Contains(err.Error(), "commit count changed") {
+		t.Fatalf("MapMetadata error = %v, want commit count change refusal", err)
 	}
 }
 

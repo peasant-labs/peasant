@@ -256,7 +256,7 @@ Fields that can identify the user or their projects:
 | `git.commits[].message` | Yes | Yes | **Yes — whole-document redaction by pattern** | No | HIGH |
 | `git.commits[].authorName` | Yes | Yes | **Yes — whole-document redaction by pattern** | No | MEDIUM |
 | `git.commits[].authorEmail` | Yes | Yes | **Yes — whole-document redaction by pattern** | No | HIGH |
-| `git.commits[].repository` | Yes | Yes | Credentials/configured patterns redacted; credential-free remote restored after Standard redaction | **Yes** via `gitRemote` | HIGH |
+| `git.commits[].repository` | Yes | Yes | Credentials/configured patterns redacted; `git@host:path` and `ssh://git@host/path` userinfo protected from the email-rule false positive | **Yes** via `gitRemote` | HIGH |
 | `git.commits[].commitTime` / `authorTime` | Yes | Yes | No | No | LOW |
 | `project.hash` | Yes | Yes | No | No | HIGH (unsalted) |
 | `project.filePath` | Yes | Yes | Partial (literal path) | **Yes** (default: omit) | HIGH |
