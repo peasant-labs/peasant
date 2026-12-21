@@ -164,7 +164,7 @@ func TestPipeline_PublishedBodyIsRedacted(t *testing.T) {
 	// it deliberately rather than by accident.
 	requireMetaFieldOutsideTheHandList(t, modelSecret)
 	plantMetaSecret(t, fs, hostSlug, sessionID, modelSecret)
-	plantMetaCommits(t, fs, hostSlug, sessionID, []ingest.CommitInfo{{
+	commit := schema.CommitInfo{
 		Hash:        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		Message:     "fix: " + commitMessageSecret,
 		AuthorName:  "Author " + commitAuthorSecret,
@@ -172,7 +172,9 @@ func TestPipeline_PublishedBodyIsRedacted(t *testing.T) {
 		CommitTime:  1740312100000,
 		AuthorTime:  1740312050000,
 		Repository:  commitRepository,
-	}})
+	}
+	requireEveryStringFieldPopulated(t, "schema.CommitInfo", commit)
+	plantMetaCommits(t, fs, hostSlug, sessionID, []ingest.CommitInfo{commit})
 	// A fenced block with text before it: the masking pattern needs a preceding
 	// newline, so a fence at byte 0 is unreachable by it and a fixture starting
 	// there cannot observe masking at all.
@@ -299,14 +301,14 @@ func TestPipeline_PublishedBodyIsRedacted(t *testing.T) {
 	if publishedCommit.Repository != commitRepository {
 		t.Errorf("published commit repository = %q, want canonical repository %q through Standard redaction", publishedCommit.Repository, commitRepository)
 	}
-	if publishedCommit.Message == "" || strings.Contains(publishedCommit.Message, commitMessageSecret) {
-		t.Errorf("published commit message = %q, want it present and redacted", publishedCommit.Message)
+	if publishedCommit.Message != "fix: <ANTHROPIC_KEY>" {
+		t.Errorf("published commit message = %q, want its secret redacted with the context kept", publishedCommit.Message)
 	}
-	if publishedCommit.AuthorName == "" || strings.Contains(publishedCommit.AuthorName, commitAuthorSecret) {
-		t.Errorf("published commit author name = %q, want it present and redacted", publishedCommit.AuthorName)
+	if publishedCommit.AuthorName != "Author <ANTHROPIC_KEY>" {
+		t.Errorf("published commit author name = %q, want its secret redacted with the name kept", publishedCommit.AuthorName)
 	}
-	if publishedCommit.AuthorEmail == "" || strings.Contains(publishedCommit.AuthorEmail, commitEmailSecret) {
-		t.Errorf("published commit author email = %q, want it present and redacted", publishedCommit.AuthorEmail)
+	if publishedCommit.AuthorEmail != "<EMAIL>" {
+		t.Errorf("published commit author email = %q, want it redacted to <EMAIL>", publishedCommit.AuthorEmail)
 	}
 	// And the code block survives, because below Maximum the rules run over code
 	// rather than the block being masked away unscanned.

@@ -72,7 +72,7 @@ The push payload is a `multipart/form-data` request with two parts:
 | `git.commits[].authorEmail` | `"ada@example.com"` | **HIGH** | Commit author email. Redacted to `<EMAIL>` at Standard by pattern |
 | `git.commits[].commitTime` | `1740312100000` | Low | Committer date, Unix milliseconds |
 | `git.commits[].authorTime` | `1740312050000` | Low | Author date, Unix milliseconds |
-| `git.commits[].repository` | `"git@github.com:owner/repo.git"` | **HIGH** | Repository remote for a commit recorded in a nested repository; absent when the commit belongs to the session's own remote. Withheld when `gitRemote` is false; not redacted at the standard level |
+| `git.commits[].repository` | `"git@github.com:owner/repo.git"` | **HIGH** | Repository remote for a commit recorded in a nested repository; absent when the commit belongs to the session's own remote. Withheld when `gitRemote` is false. A credential-free git remote survives Standard redaction; embedded credentials and configured patterns are still redacted |
 | `git.associations[].id` | `"assoc-..."` | Low | Opaque durable ID for one local session-to-observed-commit fact |
 | `git.associations[].observedCommitHash` | `"abc123..."` | Medium | Commit hash observed during the session; sent so Village can validate later association-target annotations |
 | `project.hash` | `"a1b2c3..."` | **HIGH** | Per-installation salted, non-correlatable identifier. **Always sent**, never field-visibility-gated |
@@ -159,7 +159,8 @@ user's sessions by project without recovering any plaintext.
 `gitRemote: false` also withholds each `git.commits[].repository` while the
 remaining commit fields (`hash`, `message`, `authorName`, `authorEmail`, and the
 timestamps) are still sent; `authorEmail` and pattern-matching text are redacted at
-Standard.
+Standard. A credential-free commit repository remote survives Standard redaction;
+embedded credentials and configured patterns are still redacted.
 
 A field set to `false` produces `null` or empty values in the JSON — it never
 reaches the network.

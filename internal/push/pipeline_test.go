@@ -2233,16 +2233,7 @@ func TestPipeline_PublishesGitCommits(t *testing.T) {
 	const hostSlug = testutil.TestHostSlug
 	sessionID := testutil.TestSessionUUID
 	seedMemFS(t, fs, hostSlug, sessionID, defaults.HarnessClaudeCode)
-	metaPath := ingest.SessionMetadataPath(baseTestConfig().Output.BasePath, hostSlug, sessionID, "")
-	rawMeta, err := fs.ReadFile(metaPath)
-	if err != nil {
-		t.Fatalf("read seeded metadata: %v", err)
-	}
-	var meta ingest.UnifiedMetadata
-	if err := json.Unmarshal(rawMeta, &meta); err != nil {
-		t.Fatalf("decode seeded metadata: %v", err)
-	}
-	meta.Git.Commits = []ingest.CommitInfo{
+	plantMetaCommits(t, fs, hostSlug, sessionID, []ingest.CommitInfo{
 		{
 			Hash:        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 			Message:     "feat: work in the session repository",
@@ -2260,14 +2251,7 @@ func TestPipeline_PublishesGitCommits(t *testing.T) {
 			AuthorTime:  1740312150000,
 			Repository:  "git@github.com:peasant-labs/schema.git",
 		},
-	}
-	rewrittenMeta, err := json.Marshal(meta)
-	if err != nil {
-		t.Fatalf("encode seeded metadata: %v", err)
-	}
-	if err := fs.WriteFile(metaPath, rewrittenMeta, 0o644); err != nil {
-		t.Fatalf("write seeded metadata: %v", err)
-	}
+	})
 
 	store := &testutil.StubPushStore{
 		Sessions: []ingest.PushSessionRow{
