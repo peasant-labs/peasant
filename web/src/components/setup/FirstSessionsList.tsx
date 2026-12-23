@@ -6,7 +6,7 @@ import { Checkbox, Select, SelectionNodeKind, SelectionTree, Skeleton, Switch } 
 import PreviewSlot, { PreviewSlotContent } from '@/components/kickstart/PreviewSlot';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
-import { harnessesOf, selectableIds, sessionRows, viewForest, type ForestNode } from '@/lib/setup/forest';
+import { describeGroups, foldableIds, harnessesOf, selectableIds, sessionRows, viewForest, type ForestNode } from '@/lib/setup/forest';
 import { formatCount } from '@/lib/setup/format';
 import { harnessName } from '@/lib/setup/harnesses';
 import { useSlashFocus } from '@/lib/setup/useSetupKeys';
@@ -41,12 +41,16 @@ export function FirstSessionsList({
   const [harness, setHarness] = useState<string | null>(null);
   const [byBranch, setByBranch] = useState(true);
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [folded, setFolded] = useState<readonly string[]>([]);
   const search = useRef<HTMLInputElement>(null);
   useSlashFocus(() => search.current?.focus());
 
   const rows = useMemo(() => viewForest(nodes, { query, harness, byBranch }), [nodes, query, harness, byBranch]);
   const harnesses = useMemo(() => harnessesOf(nodes), [nodes]);
   const drawn = useMemo(() => sessionRows(rows).length, [rows]);
+  const described = useMemo(() => describeGroups(rows), [rows]);
+  const foldable = useMemo(() => foldableIds(rows), [rows]);
+  const allFolded = foldable.length > 0 && foldable.every((id) => folded.includes(id));
   const selectable = useMemo(() => selectableIds(rows), [rows]);
   const held = useMemo(() => new Set(chosen), [chosen]);
   const heldHere = selectable.filter((id) => held.has(id)).length;
@@ -67,7 +71,11 @@ export function FirstSessionsList({
             aria-label="search sessions"
             placeholder="search sessions"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              // A match inside a folded row would not be seen.
+              setFolded([]);
+            }}
             onKeyDown={(event) => {
               if (event.key !== 'Escape') return;
               if (query !== '') setQuery('');
@@ -97,6 +105,11 @@ export function FirstSessionsList({
         >
           select all <span className="setup-dim">{formatCount(drawn)} {drawn === 1 ? 'session' : 'sessions'}</span>
         </Checkbox>
+        {foldable.length > 0 && (
+          <button type="button" className="setup-link setup-fold" onClick={() => setFolded(allFolded ? [] : foldable)}>
+            {allFolded ? 'expand all' : 'collapse all'}
+          </button>
+        )}
         <span className="setup-tree-group">
           <Switch id="setup-by-branch" checked={byBranch} onChange={setByBranch} />
           <label htmlFor="setup-by-branch">group by Git branch</label>
@@ -107,7 +120,7 @@ export function FirstSessionsList({
           {drawn === 0 ? (
             <p className="setup-sub setup-nothing" role="status">no session matches.</p>
           ) : (
-            <SelectionTree nodes={rows} value={chosen} onSelectionChange={onSelectionChange} onPreview={setPreviewId} previewId={previewId} ariaLabel="sessions to import" />
+            <SelectionTree nodes={described} value={chosen} collapsedIds={folded} onCollapsedChange={setFolded} onSelectionChange={onSelectionChange} onPreview={setPreviewId} previewId={previewId} ariaLabel="sessions to import" />
           )}
         </div>
         {previewRow !== null && sessionId !== null && (
