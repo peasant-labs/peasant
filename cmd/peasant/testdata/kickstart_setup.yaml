@@ -32,6 +32,13 @@ cases:
     wantOpened: true
     wantStored: 0
     wantSaved: false
+# A port something else already serves. A peasant is used and left running, and
+# the page of any other program is not opened.
+takenPort:
+  requiredNames: [a-running-peasant, another-program]
+  cases:
+    - {name: a-running-peasant, answer: '{"configured":true}', wantUsed: true}
+    - {name: another-program, answer: "<html>something else</html>", wantUsed: false}
 # The command line of each next step. A folder or port chosen for setup goes on.
 nextArgs:
   requiredNames: [open-the-sessions, open-them-on-another-port, publish, log-in-with-another-folder]

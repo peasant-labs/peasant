@@ -24,7 +24,7 @@ peasant [flags]
 * [peasant config](peasant_config.md)	 - Edit peasant configuration
 * [peasant export](peasant_export.md)	 - Export session data, annotations, and schemas
 * [peasant harvest](peasant_harvest.md)	 - Harvest AI coding agent transcripts
-* [peasant kickstart](peasant_kickstart.md)	 - Run the first-time setup wizard
+* [peasant kickstart](peasant_kickstart.md)	 - Set peasant up, then import your first sessions
 * [peasant layout](peasant_layout.md)	 - Describe and capture the storage layout of tools Peasant does not ingest yet
 * [peasant metrics](peasant_metrics.md)	 - Manage session metrics
 * [peasant migrate](peasant_migrate.md)	 - Upgrade the store schema, then convert file-backed sessions to the harmonized content model

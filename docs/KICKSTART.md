@@ -1,8 +1,7 @@
 # Kickstart
 
-`peasant kickstart` opens Peasant's guided local setup flow. It discovers recorded agent sessions,
-walks through the canonical settings one section at a time, saves once after review, and then imports
-the selected sessions into the local Peasant store.
+`peasant kickstart` sets peasant up. It asks where you want to do it, in your browser or in the
+terminal. Both ask the same three short steps, save, and then offer to import your first sessions.
 
 Kickstart never publishes a transcript. Sharing remains a separate, explicit action.
 
@@ -15,100 +14,67 @@ peasant kickstart --reset
 `peasant ftue` is an alias for the same command. Kickstart currently starts only when invoked; the
 bare `peasant` command does not automatically open it.
 
-## Guided flow
+## Setup in the terminal
 
-Discovery runs before the interactive screen. The guided flow then presents:
+The first page offers two places:
 
-1. **Village connection:** connect now or continue locally. A machine with valid credentials skips
-   this prompt. Connecting only authenticates the machine; publishing stays explicit and opt-in.
-2. **Transcript selection:** choose all recorded sessions or narrow the project-first tree by project,
-   branch, or session. The harness facet filters the same tree without redefining the selection.
-   An unnamed project with no parseable remote is labeled with its resolved path suffix; a named
-   project with an unparseable remote keeps its bare discovery name. A project whose only
-   sessions are branchless shows them directly under the project row.
-3. **New branches:** for a narrowed selection, choose whether future branches in fully selected
-   projects should be imported automatically. This section is hidden when all sessions are selected.
-4. **Publication:** keep transcripts local, or plan to publish later. Either answer only records a
-   preference.
-5. **Auto-publish:** "publish automatically?" with the answers `yes` and `not now`, which is the
-   default. The line under the question says that you choose which folders go to which collectives
-   in settings later. `yes` saves `push.autoPublishIntent: true` and also sets
-   `push.sharePreference` to `share-later`, because the intent never holds beside keep local:
-   choosing keep local afterwards withdraws it. `not now` changes nothing else. Neither answer saves
-   an auto-publish rule, installs a Git hook, or contacts a Village. The intent is a saved answer
-   that the local settings read reports; the auto-publish rules in `hooks.yaml` decide what a push
-   publishes.
-6. **Privacy:** review synthetic examples processed by the real Standard redactor used before a later
-   explicit publication. Each canonical category leads a tokenized diff: `- before:` marks removed
-   input and `+ after:` marks replacement output, so color is never the only distinction. Local
-   imports remain original unless you explicitly run `peasant redact`. If kickstart cannot validate
-   an example, it withholds that unverified output and displays an actionable error; the settings flow
-   remains available.
-7. **Content license:** choose the default license for a later explicit share. No license is the
-   default, and saving any default does not publish anything.
-8. **Sharing visibility:** when connected to a Village, choose the default visibility for later
-   explicit pushes. A disconnected flow offers an optional login at this boundary before continuing
-   locally without the visibility section. Login keeps the buffered selection, filters, tree position,
-   and preview focus in place, and publishes nothing.
-9. **Claude retention:** when Claude Code sessions were discovered, choose how long Claude Code keeps
-   its local transcript files.
-10. **Review and save:** review every visible buffered value and the promised local effects, then
-    confirm one config commit. The consent summary states that kickstart publishes nothing.
+- **set up in your browser** starts the local web app from this window, opens
+  [its setup page](#setup-in-the-browser), and shows the address in case the browser did not open.
+  Peasant keeps running in the window until you press `ctrl+c`. `set up here instead` goes on in the
+  terminal while the page keeps working. If peasant was already running, kickstart opens that one
+  and leaves it running when you go. `--port` chooses another port.
+- **set up here in the terminal** goes on in the window.
 
-Where a section includes narrative guidance, it shows its setting heading first, then its short guide
-band and field description, then the control. Background-bearing guide and diff rows fill the complete
-available line in both themes. Conditional sections and their guidance disappear together. The fields,
-validation, and persisted values are the same canonical definitions used by the dense config editor.
+Then come three steps. A line at the top shows where you are, and a finished step is green.
 
-On the transcript-selection step, the left pane is the project tree and the right pane previews the
-highlighted session. An imported session is read through the same local-store path used by the
-transcript viewer. A session that Peasant has not imported yet is read from the transcript its
-harness wrote, which discovery found before any import. Peasant reads that file in place. It copies
-no transcript, and it writes nothing to disk or to the local store to show the preview. Kickstart
-keeps the turns of the last few previewed sessions in memory only, and it drops them when it exits.
-A session that discovery found no transcript for is identified as not imported yet.
+1. **How you'll use.** `local` keeps everything on this computer. `online` logs you in to peasant
+   online with GitHub. The page shows the log in address for a browser that did not open; it works
+   only on this computer, and `c` copies it. If the log in does not finish, the step says why, names
+   the log file, and lets you choose again.
+2. **Import & privacy.** Whether sessions on a new Git branch come in without asking, how long Claude
+   Code keeps its sessions (when Claude Code is on this computer), and what redaction hides. Local
+   imports stay original unless you run `peasant redact`; redaction applies to what you publish.
+3. **Review & save.** Every answer, and `save`. Until then nothing is written. Leaving earlier asks
+   first, and changes neither `config.yaml` nor Claude Code's settings.
 
-Changing selection controls future discovery and import. It does not hide sessions already in the
-local store, delete them, or remove copies shared previously.
+After the save, peasant shows how many sessions it found and where they came from. The scan starts
+with the first step, so it has usually ended by then.
 
-## Save, retention, and local import
+- **import all** takes every session listed.
+- **choose which ones** opens the list. Everything starts in when nothing was chosen or imported
+  before. `enter` puts a session, a Git branch or a whole project in or out. A wide window shows what
+  the highlighted row holds beside the list.
+- **import the ones you chose before** comes first when a saved choice takes in only some of them.
+- **skip for now** saves no choice, so a later `peasant harvest` still imports every session.
 
-Kickstart buffers edits in a draft. Moving between sections writes nothing. The final confirmation:
+The preview reads an imported session from the local store, and any other from the transcript its
+harness wrote. It copies no transcript and writes nothing.
 
-1. drops edits from settings that became hidden;
-2. validates every visible field;
-3. atomically commits the resolved configuration file, rejecting concurrent changes;
-4. applies the selected Claude retention value when that section was offered; and
-5. runs the existing local ingest path over the committed selection.
+The import names its real stages and counts, and gives an estimate only when finished work supports
+one. `ctrl+c` stops it; what was already imported stays. If it fails, your settings are saved and you
+can try again. The count at the end can be higher than the number you chose, because sessions that
+yours started come with them.
 
-The order is config first, Claude retention second, local import third. There is no push client,
-publisher, publication receipt, or background sharing step in this path.
-
-Local import preserves the original recorded transcript content. The configured privacy level protects
-a later explicit publication; use `peasant redact` when you intentionally want to rewrite local data.
-
-While local import runs, kickstart names the real import stages and shows elapsed time. It only offers
-a qualified estimate when completed bounded work supports one. The completion screen remains visible
-until you explicitly leave it. If import fails, the committed configuration and any applied retention
-setting remain in force; retry reruns only local import and does not recommit or reapply either setting.
-
-After a successful import, the completion screen reports that kickstart published nothing and introduces
-the command list with: "these useful next steps let you modify config, open the local dashboard,
-connect to a village, or explicitly publish later; kickstart runs none of them."
+The last page offers commands, and `enter` runs the highlighted one after setup closes:
 
 ```text
-peasant config
 peasant web start
-peasant village login
 peasant village push
+peasant village login
 ```
 
-`peasant config` opens the interactive settings editor without importing or publishing. `peasant web
-start` reports the real local address when it starts, so kickstart does not invent a localhost URL.
-Village login and push remain separate, explicit actions.
+Setup needs a window of at least 60 columns by 20 rows. In a smaller one it asks for more room and
+keeps your place.
 
-Pressing `esc` or `q` opens a leave-without-saving confirmation. Confirming that exit leaves the config
-and Claude settings bytes unchanged and does not run local ingest.
+### What a save does
+
+The save writes `config.yaml` in one step and refuses to overwrite a change made meanwhile. If you
+chose how long Claude Code keeps its sessions, that is written next, to Claude Code's own settings.
+Publishing preferences, the default license, the default visibility and automatic publishing are not
+asked. They are in `peasant config`, and a save of setup leaves their saved values as they are.
+
+Choosing sessions changes what is discovered and imported from then on. It does not hide sessions
+already in the local store, delete them, or remove copies you shared.
 
 ## Setup in the browser
 
@@ -174,8 +140,7 @@ the app's own origin. `--reset` exists only on the command line.
 ## Dense config editor
 
 Use `peasant config` when setup guidance is not needed. `peasant settings` is an alias for the same
-dense section-navigation screen. It mounts the same registry and fields as kickstart but intentionally
-does not render the guide bands.
+dense section-navigation screen. It has every setting, and setup asks only a few of them.
 
 The config editor saves with `ctrl+s`, confirms discard on exit, and never imports or shares sessions.
 If its Claude retention value changed, it commits config first and writes retention once afterward.
@@ -185,27 +150,21 @@ See [TUI keyboard shortcuts](TUI.md#config-screen) for its controls.
 
 | Action | Keys |
 |--------|------|
-| Move within a field | `arrow keys` or `j` / `k` where offered |
-| Toggle or select | `space` |
-| Next guided section | `tab` |
-| Previous guided section | `shift+tab` |
-| Confirm final review | `enter` |
-| Leave without saving | `esc` or `q`, then confirm |
-| Show or close help | `?` |
+| Move | `arrow keys` or `j` / `k` |
+| Choose the highlighted row, or change it | `enter` |
+| Go back | `esc` |
+| Leave setup | `q`, or `ctrl+c`; asks first when something is not saved |
+| Copy the log in address | `c` |
 
-In the selection tree, use left/right or `h`/`l` to collapse and expand, `f` to cycle the harness view,
-and `/` to start filtering. Type a query and press `enter` to keep the filter or `esc` to clear it.
-The page and jump keys are shown in the footer. `ctrl+l` moves focus to the preview pane and `ctrl+h`
-returns focus to the tree. `space` applies to the highlighted row: a project, a branch, and a session
-row each change the selection at their own grain. [Sessions with no recorded branch](#sessions-with-no-recorded-branch)
-describes what the branchless rows save.
+The list of sessions has more keys, shown under it. See
+[TUI keyboard shortcuts](TUI.md#kickstart-session-selection).
 
 ## Reset and standalone boundaries
 
 `--reset` removes Peasant configuration, credentials, database, ingested data, and state before
 starting again. It lists those paths and asks for confirmation first. Without a terminal it refuses
 and removes nothing; pass `--confirm` to reset from a script. `--confirm` without `--reset` is
-rejected. After a confirmed reset kickstart starts the setup wizard, which needs a terminal, so
+rejected. After a confirmed reset kickstart starts setup, which needs a terminal, so
 `--reset --confirm` from a script removes the data and then exits 1 with the no-terminal error.
 At the prompt only `y` or `yes` (any case, surrounding blanks ignored) resets; anything else,
 including `y` followed by more words, keeps everything. `peasant prune` reads its prompt the same way.
@@ -226,7 +185,8 @@ during the same run, it keeps edits that you already made on the screen.
 
 A project that Peasant finds for the first time starts clear. This is also true after you used
 **Select all projects** on an earlier run. That action saves only the projects on the current screen.
-It does not select projects that Peasant finds later.
+It does not select projects that Peasant finds later. On the first run, with nothing saved or
+imported yet, every project starts in.
 
 A new branch in a selected project follows the saved `autoIngestNewBranches` value:
 
@@ -286,7 +246,7 @@ also records a real branch keeps the branch level, and its branchless sessions s
 `(no branch detected)` row beside the named branches. That label is display text only: the matcher
 compares recorded branch names, so the placeholder can never match one.
 
-`space` applies at every visible row grain:
+Choosing works at every visible row grain:
 
 - On the project row, Peasant saves a project rule for that exact clone path. The rule carries no
   branch list, so it admits the project's named branches and its branchless sessions together.
@@ -359,26 +319,15 @@ which projects existed when the old setting was written.
 
 ## Save with no effective project
 
-Before the final write, kickstart checks the current selection against evidence from the current
-discovery scan and the local session store. It asks for confirmation only when no effective project
-and no available selected child session remain. A selected child with canonical project evidence
-makes its parent project effective. A selected explicit session that is already in the local store can
-also suppress the warning even when the discovery scan cannot find its project or path. Peasant keeps
-its exact descendant identity and does not guess a project identity. A saved choice that is absent
-from both the scan and the local store stays in the config, but it cannot suppress the warning or
-create an unknown project row.
+The list of sessions starts no import and saves nothing while no session is in; it asks for at least
+one. To go on without sessions, choose `skip for now`.
 
-The confirmation states these effects:
+In the browser, `/selection` can save an empty choice, and its review says `selection: nothing chosen`
+first. An empty choice has these effects:
 
 - Existing projects stay ingested and indexed.
-- The web viewer does not list them.
 - They are not available for a future push until you change the selection.
 - Peasant does not delete data.
-
-The No choice is selected by default. Kickstart asks again on every run that reaches this state.
-Choosing No or Back returns without a write. If you cancel, kickstart exits without a write. These
-paths do not start ingest. Yes saves the no-project choice through the normal atomic config write. It
-does not delete existing data.
 
 ## Viewer lists and stored data
 

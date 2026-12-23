@@ -246,7 +246,8 @@ func (p *Program) Init() tea.Cmd { return nil }
 
 // busy reports whether something on this computer is still running.
 func (p *Program) busy() bool {
-	return p.starting || p.login || p.saving || p.opening || p.importing || p.scan == onboarding.ScanRunning
+	looking := p.opening || p.scan == onboarding.ScanRunning
+	return looking || p.starting || p.login || p.saving || p.importing
 }
 
 // spin starts the spinner's ticks if they are not running.
@@ -357,7 +358,10 @@ func (p *Program) tooSmall() bool { return p.width < MinWidth || p.height < MinH
 
 // unsaved reports whether leaving now gives up something the person chose.
 func (p *Program) unsaved() bool {
-	return !p.saved && p.answers != nil && (p.use != "" || len(p.answers.given) > 0)
+	if p.saved || p.answers == nil {
+		return false
+	}
+	return p.use != "" || len(p.answers.given) > 0
 }
 
 type actions []keymap.ActionID
@@ -748,7 +752,9 @@ func (p *Program) scanDone(m scanDoneMsg) tea.Cmd {
 		p.answers.scan = p.scan
 		p.answers.claude = false
 		for _, listing := range m.found.Listings {
-			p.answers.claude = p.answers.claude || listing.Harness == defaults.HarnessClaudeCode.String()
+			if defaults.Harness(listing.Harness) == defaults.HarnessClaudeCode {
+				p.answers.claude = true
+			}
 		}
 	}
 	return p.layOut()
@@ -756,7 +762,8 @@ func (p *Program) scanDone(m scanDoneMsg) tea.Cmd {
 
 // layOut reads the saved choice over a finished scan, once both are there.
 func (p *Program) layOut() tea.Cmd {
-	if p.screen != screenSessions || p.scan != onboarding.ScanDone || p.choice != nil || p.opening {
+	laidOut := p.choice != nil || p.opening
+	if laidOut || p.screen != screenSessions || p.scan != onboarding.ScanDone {
 		return nil
 	}
 	p.opening = true

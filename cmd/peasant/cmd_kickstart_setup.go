@@ -36,6 +36,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/tui/setup"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
 	"github.com/peasant-labs/schema"
+	"github.com/peasant-labs/schema/route"
 )
 
 // kickstartSetupDeps are the boundaries of the terminal setup outside this
@@ -262,7 +263,7 @@ const setupPagePath = "/kickstart"
 func servesSetup(ctx context.Context, addr string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/api/v1/kickstart/status", nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+route.LocalGetKickstartStatus.Pattern(), nil)
 	if err != nil {
 		return false
 	}

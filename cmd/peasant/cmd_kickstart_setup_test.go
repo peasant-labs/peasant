@@ -57,7 +57,15 @@ type kickstartSetupDocument struct {
 	RequiredNames []string                `yaml:"requiredNames"`
 	Sessions      []kickstartSetupSession `yaml:"sessions"`
 	Cases         []kickstartSetupCase    `yaml:"cases"`
-	NextArgs      struct {
+	TakenPort     struct {
+		RequiredNames []string `yaml:"requiredNames"`
+		Cases         []struct {
+			Name     string `yaml:"name"`
+			Answer   string `yaml:"answer"`
+			WantUsed bool   `yaml:"wantUsed"`
+		} `yaml:"cases"`
+	} `yaml:"takenPort"`
+	NextArgs struct {
 		RequiredNames []string       `yaml:"requiredNames"`
 		Cases         []nextArgsCase `yaml:"cases"`
 	} `yaml:"nextArgs"`
@@ -72,6 +80,27 @@ func loadKickstartSetupDocument(t *testing.T) kickstartSetupDocument {
 	return document
 }
 
+// claudeLine is one line of a Claude Code transcript.
+type claudeLine struct {
+	Type      string        `json:"type"`
+	Message   claudeMessage `json:"message"`
+	UUID      string        `json:"uuid"`
+	SessionID string        `json:"sessionId"`
+	Cwd       string        `json:"cwd"`
+	GitBranch string        `json:"gitBranch"`
+	UserType  string        `json:"userType"`
+	Version   string        `json:"version"`
+	Timestamp time.Time     `json:"timestamp"`
+}
+
+type claudeMessage struct {
+	Role    string `json:"role"`
+	ID      string `json:"id,omitempty"`
+	Type    string `json:"type,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Content string `json:"content"`
+}
+
 // writeClaudeSession writes one finished two-turn session into home.
 func writeClaudeSession(t *testing.T, home string, session kickstartSetupSession) {
 	t.Helper()
@@ -84,14 +113,14 @@ func writeClaudeSession(t *testing.T, home string, session kickstartSetupSession
 	}
 	finished := time.Date(2026, time.January, 5, 9, 0, 0, 0, time.UTC)
 	var lines []byte
-	for i, message := range []map[string]any{
-		{"role": "user", "content": session.Title},
-		{"role": "assistant", "id": "msg_" + session.ID, "type": "message", "model": "claude-opus-5-5", "content": []map[string]string{{"type": "text", "text": "Done."}}},
+	for i, message := range []claudeMessage{
+		{Role: "user", Content: session.Title},
+		{Role: "assistant", ID: "msg_" + session.ID, Type: "message", Model: "claude-opus-5-5", Content: "Done."},
 	} {
-		line, err := json.Marshal(map[string]any{
-			"type": message["role"], "message": message, "uuid": fmt.Sprintf("%s-%d", session.ID, i), "sessionId": session.ID,
-			"cwd": project, "gitBranch": session.Branch, "userType": "external", "version": "2.1.0",
-			"timestamp": finished.Add(time.Duration(i) * time.Minute).Format(time.RFC3339),
+		line, err := json.Marshal(claudeLine{
+			Type: message.Role, Message: message, UUID: fmt.Sprintf("%s-%d", session.ID, i), SessionID: session.ID,
+			Cwd: project, GitBranch: session.Branch, UserType: "external", Version: "2.1.0",
+			Timestamp: finished.Add(time.Duration(i) * time.Minute),
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -262,17 +291,15 @@ func TestNextCommandArgs(t *testing.T) {
 	}
 }
 
-// TestSetupServerLeavesOthersAlone covers a port something else already serves:
-// a peasant is used and stays on, and any other program is not opened.
+// TestSetupServerLeavesOthersAlone covers a port something else already serves.
 func TestSetupServerLeavesOthersAlone(t *testing.T) {
-	for name, peasant := range map[string]bool{"a running peasant": true, "another program": false} {
-		t.Run(name, func(t *testing.T) {
+	document := loadKickstartSetupDocument(t)
+	names := make([]string, 0, len(document.TakenPort.Cases))
+	for _, test := range document.TakenPort.Cases {
+		names = append(names, test.Name)
+		t.Run(test.Name, func(t *testing.T) {
 			other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				if peasant {
-					fmt.Fprint(w, `{"configured":true}`)
-					return
-				}
-				fmt.Fprint(w, "<html>something else</html>")
+				fmt.Fprint(w, test.Answer)
 			}))
 			defer other.Close()
 			address, err := url.Parse(other.URL)
@@ -287,15 +314,19 @@ func TestSetupServerLeavesOthersAlone(t *testing.T) {
 			server := &setupServer{port: port, openBrowser: func(string) error { opened++; return nil }}
 			page, err := server.open(t.Context())
 			server.stop()
-			if peasant && (err != nil || page.Ours || opened != 1) {
-				t.Errorf("page = %+v, opened %d, error %v; want the running server used and not owned", page, opened, err)
+			if used := err == nil && opened == 1; used != test.WantUsed {
+				t.Errorf("used = %v (opened %d, error %v), want %v", used, opened, err, test.WantUsed)
 			}
-			if !peasant && (err == nil || opened != 0) {
-				t.Errorf("opened %d pages of another program, error %v", opened, err)
+			if page.Ours {
+				t.Error("setup says it started a server that was already there")
 			}
 			if _, served := api.ServedLoopbackAddr(port); !served {
 				t.Error("a server setup did not start was stopped")
 			}
 		})
+	}
+	manifest := testutil.RequiredNamesManifest{RequiredNames: document.TakenPort.RequiredNames}
+	if err := testutil.ValidateRequiredNames(manifest, names, "taken port"); err != nil {
+		t.Fatal(err)
 	}
 }

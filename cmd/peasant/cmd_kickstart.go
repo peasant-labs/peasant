@@ -115,7 +115,7 @@ func buildKickstartCommand(deps kickstartCommandDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "kickstart",
 		Aliases: []string{"ftue"},
-		Short:   "Run the first-time setup wizard",
+		Short:   "Set peasant up, then import your first sessions",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			configPath := resolveConfigPath(cmd)

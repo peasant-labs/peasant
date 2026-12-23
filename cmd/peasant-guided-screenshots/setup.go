@@ -25,6 +25,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/tui/kickstart"
 	"github.com/peasant-labs/peasant/internal/tui/kit"
 	"github.com/peasant-labs/peasant/internal/tui/setup"
+	"github.com/peasant-labs/schema/route"
 )
 
 // setupOutcome is how one of setup's outside calls ends in a capture. The
@@ -69,8 +70,9 @@ type setupFixture struct {
 func validateSetupFixture(fixture setupFixture) error {
 	present := make(map[string]bool, len(fixture.States))
 	for _, state := range fixture.States {
-		if state.Key == "" || present[state.Key] || !nonEmptyStrings(state.WantContains) ||
-			!state.Login.valid() || !state.Scan.valid() || !state.Import.valid() {
+		named := state.Key != "" && !present[state.Key]
+		outcomes := state.Login.valid() && state.Scan.valid() && state.Import.valid()
+		if !named || !outcomes || !nonEmptyStrings(state.WantContains) {
 			return fmt.Errorf("screenshot fixture has an unnamed, duplicate, or invalid setup state %q", state.Key)
 		}
 		present[state.Key] = true
@@ -143,7 +145,7 @@ func renderSetupCapture(directory string, index int, state setupStateFixture, mo
 			return setup.Page{URL: "http://localhost:8690/kickstart", Ours: true}, nil
 		},
 		Login: func(_ context.Context, onURL func(string)) (string, error) {
-			onURL("https://api.village.example.org/api/v1/auth/cli/login?port=17249&state=demo-state-0000-0000-0000-0000")
+			onURL("https://api.village.example.org" + route.VillageCliLogin.Pattern() + "?port=17249&state=demo-state-0000-0000-0000-0000")
 			switch state.Login {
 			case setupWaits:
 				return "", driver.Park(ctx)
@@ -206,10 +208,10 @@ func renderSetupCapture(directory string, index int, state setupStateFixture, mo
 // setupPresses reads one press of the fixture: a named key, or text typed one
 // letter at a time.
 func setupPresses(entry string) []tea.KeyPressMsg {
-	switch entry {
-	case "enter":
+	switch defaults.Key(entry) {
+	case defaults.KeyEnter:
 		return []tea.KeyPressMsg{{Code: tea.KeyEnter}}
-	case "down":
+	case defaults.KeyDown:
 		return []tea.KeyPressMsg{{Code: tea.KeyDown}}
 	}
 	var out []tea.KeyPressMsg

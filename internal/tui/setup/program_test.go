@@ -25,12 +25,32 @@ import (
 	"github.com/peasant-labs/peasant/internal/tui/ftue"
 	"github.com/peasant-labs/peasant/internal/tui/kickstart"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
+	"github.com/peasant-labs/schema/route"
 )
 
 //go:embed testdata/journeys.yaml
 var journeysData []byte
 
-const testLoginURL = "https://api.village.example.org/api/v1/auth/cli/login?port=17249&state=demo-state-0000-0000-0000-0000"
+var testLoginURL = "https://api.village.example.org" + route.VillageCliLogin.Pattern() + "?port=17249&state=demo-state-0000-0000-0000-0000"
+
+// outcome is how one of setup's outside calls ends in a journey. The empty
+// value is a call that works.
+type outcome string
+
+const (
+	callWaits   outcome = "waits"
+	callFails   outcome = "fails"
+	loginDenied outcome = "refused"
+	// serverRunning is a browser page served before setup began, and
+	// serverStops one whose server is stopped from elsewhere.
+	serverRunning outcome = "running"
+	serverStops   outcome = "stops"
+	scanEmpty     outcome = "empty"
+	scanOne       outcome = "one"
+	// importMore brings more sessions than were chosen, and importPartly fewer.
+	importMore   outcome = "more"
+	importPartly outcome = "partly"
+)
 
 // journey is one way through setup. Its outside world is a few words: what the
 // browser, the login, the scan and the import do.
@@ -39,10 +59,10 @@ type journey struct {
 	Sizes    []string `yaml:"sizes"`
 	Config   string   `yaml:"config"`
 	LoggedIn bool     `yaml:"loggedIn"`
-	Browser  string   `yaml:"browser"`
-	Login    string   `yaml:"login"`
-	Scan     string   `yaml:"scan"`
-	Import   string   `yaml:"import"`
+	Browser  outcome  `yaml:"browser"`
+	Login    outcome  `yaml:"login"`
+	Scan     outcome  `yaml:"scan"`
+	Import   outcome  `yaml:"import"`
 	Press    []string `yaml:"press"`
 	// Meanwhile is written to the configuration file before the last press.
 	Meanwhile    string   `yaml:"meanwhile"`
@@ -100,13 +120,13 @@ func newWorld(t *testing.T, test journey) (*world, Source) {
 		Tick:      func(time.Duration, func(time.Time) tea.Msg) tea.Cmd { return nil },
 		Browser: func(context.Context) (Page, error) {
 			switch test.Browser {
-			case "fails":
+			case callFails:
 				return Page{}, errors.New("port 8690 is taken by another program")
-			case "stops":
+			case serverStops:
 				ended := make(chan struct{})
 				close(ended)
 				return Page{URL: "http://localhost:8690/kickstart", Ours: true, Ended: ended}, nil
-			case "running":
+			case serverRunning:
 				return Page{URL: "http://localhost:8690/kickstart"}, nil
 			}
 			return Page{URL: "http://localhost:8690/kickstart", Ours: true}, nil
@@ -114,9 +134,9 @@ func newWorld(t *testing.T, test journey) (*world, Source) {
 		Login: func(ctx context.Context, onURL func(string)) (string, error) {
 			onURL(testLoginURL)
 			switch test.Login {
-			case "waits":
+			case callWaits:
 				return "", w.Park(ctx)
-			case "refused":
+			case loginDenied:
 				return "", &auth.LoginError{Failure: auth.LoginFailureDenied, LogPath: "/state/peasant/logs/login--error--2026-12-23T14-00-00.log"}
 			}
 			return "wren", nil
@@ -129,14 +149,14 @@ func newWorld(t *testing.T, test journey) (*world, Source) {
 				defaults.HarnessCursor: {State: discovery.DiscoveryFailed}, defaults.HarnessOpenCode: {State: discovery.DiscoveryUnavailable},
 			}
 			switch test.Scan {
-			case "waits":
+			case callWaits:
 				progress.SetProgress(3, 12)
 				return Found{}, w.Park(ctx)
-			case "empty":
+			case scanEmpty:
 				found.Listings = nil
-			case "one":
+			case scanOne:
 				found.Listings = found.Listings[:1]
-			case "fails":
+			case callFails:
 				return Found{}, errors.New("the index of codex can't be read")
 			}
 			return found, nil
@@ -145,13 +165,13 @@ func newWorld(t *testing.T, test journey) (*world, Source) {
 			return func(ctx context.Context) (*ftue.IngestResult, error) {
 				w.imports++
 				switch test.Import {
-				case "waits":
+				case callWaits:
 					return nil, w.Park(ctx)
-				case "fails":
+				case callFails:
 					return nil, errors.New("the disk is full")
-				case "more":
+				case importMore:
 					return &ftue.IngestResult{New: len(listings) + 2}, nil
-				case "partly":
+				case importPartly:
 					return &ftue.IngestResult{New: 10, Errors: 2, Diagnostics: []ingest.DiagnosticEntry{{}}}, nil
 				}
 				return &ftue.IngestResult{New: len(listings)}, nil
