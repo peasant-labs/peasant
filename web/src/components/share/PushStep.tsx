@@ -1,403 +1,267 @@
 'use client';
-import { SyncPushSessionStatus as SchemaSyncPushSessionStatus } from '@peasant-labs/schema';
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { WhereDoesThisGo, Button } from '@/lib/ft-ui';
-import { displayProject } from '@/lib/quality/utils';
-import { shortSessionId } from '@/lib/share/sessionLabel';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, CircleAlert, Clock, ExternalLink, LoaderCircle, LockKeyhole, Minus, RotateCcw, ShieldCheck } from 'lucide-react';
+import type { SyncPushResponse } from '@peasant-labs/schema';
+import { Button, Checkbox, ProviderIcon } from '@/lib/ft-ui';
 import { runPush } from '@/lib/share/push';
+import { PublishingRequestError } from '@/lib/share/publishing';
+import { pushHeadline, pushRowResult, type PushRowResult } from '@/lib/share/pushSummary';
+import { redactionCacheKey, type RedactionCache } from '@/lib/share/redactionScan';
+import { sessionPreviewTitle } from '@/lib/share/sessionLabel';
+import { SLOW_AFTER_MS, timeSoFar } from '@/lib/share/checkingStage';
 import type { ShareSession } from '@/lib/share/types';
-import {
-  DEFAULT_REDACTION_LEVEL,
-  type SelectableRedactionLevel,
-} from '@/lib/share/redactions';
-import {
-  CheckCircle2Icon,
-  CircleAlertIcon,
-  LoaderIcon,
-  ExternalLinkIcon,
-  ShieldCheckIcon,
-} from 'lucide-react';
+import { DEFAULT_REDACTION_LEVEL, type SelectableRedactionLevel } from '@/lib/share/redactions';
+import { useVillageSignIn } from '@/lib/kickstart/useVillageSignIn';
+import { collectiveNames, collectiveNote } from '@/components/session-detail/v2/publish/publishModel';
 import type { SetShareFooterActions } from '@/components/share/footer-actions';
+import { useWizardCollectives } from '@/components/share/useWizardCollectives';
+import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import ErrorCard from '@/components/ErrorCard';
 
-/** The village transcripts are published to. */
-function villageUrl(): string {
+/** Peasant online, where transcripts are published to. */
+function onlineUrl(): string {
   return process.env.NEXT_PUBLIC_COMMONS_URL ?? 'https://village.peasantlabs.org';
 }
 
-// Where the local copy stays after a push under the default XDG data directory.
-const LOCAL_SYNC_PATH = '~/.local/share/peasant/peasant-sync/';
+type Push =
+  | { phase: 'idle' }
+  | { phase: 'pushing'; startedAt: number }
+  | { phase: 'done'; response: SyncPushResponse }
+  /** `refused`: the server turned the request away, so nothing was sent. */
+  | { phase: 'error'; message: string; refused: boolean };
 
-/**
- * Rough byte estimate for a transcript from its token count. Transcripts are
- * JSONL; ~4 bytes/token is the usual ballpark, and the JSON envelope roughly
- * doubles it. Used only for the "what gets sent" panel and clearly labelled
- * approximate — the real size is computed server-side at push time.
- */
-function estimateTranscriptBytes(totalTokens: number): number {
-  return Math.round(totalTokens * 4 * 2);
-}
+const NO_COLLECTIVES: ReadonlySet<string> = new Set();
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+const plural = (count: number, one: string) => `${count.toLocaleString('en-US')} ${one}${count === 1 ? '' : 's'}`;
 
-// ---------------------------------------------------------------------------
-// Per-session push state
-// ---------------------------------------------------------------------------
+function usePush(sessionIds: string[], redactionLevel: SelectableRedactionLevel) {
+  const [push, setPush] = useState<Push>({ phase: 'idle' });
+  const running = useRef(false);
 
-type PushState = 'pending' | 'uploading' | 'done' | 'skipped' | 'error';
+  // A new selection is a new push.
+  useEffect(() => { setPush({ phase: 'idle' }); }, [sessionIds]);
 
-interface SessionPushState {
-  sessionId: string;
-  state: PushState;
-  error?: string;
-}
-
-interface PushSummary {
-  done: number; // new + updated
-  skipped: number;
-  errors: number;
-  total: number;
-}
-
-// ---------------------------------------------------------------------------
-// Real push (POST /sync/push) — or an honest no-op simulation in mock mode.
-// ---------------------------------------------------------------------------
-
-function usePush(sessionIds: string[], redactionLevel: SelectableRedactionLevel, useMock: boolean) {
-  const [states, setStates] = useState<SessionPushState[]>(() =>
-    sessionIds.map((id) => ({ sessionId: id, state: 'pending' })),
-  );
-  const [phase, setPhase] = useState<'idle' | 'pushing' | 'done' | 'error'>('idle');
-  const [topError, setTopError] = useState<string | null>(null);
-  const [summary, setSummary] = useState<PushSummary>({
-    done: 0,
-    skipped: 0,
-    errors: 0,
-    total: sessionIds.length,
-  });
-
-  // Reset whenever the selection changes.
-  useEffect(() => {
-    setStates(sessionIds.map((id) => ({ sessionId: id, state: 'pending' })));
-    setPhase('idle');
-    setTopError(null);
-    setSummary({ done: 0, skipped: 0, errors: 0, total: sessionIds.length });
-  }, [sessionIds]);
-
-  const start = useCallback(async () => {
-    setPhase('pushing');
-    setTopError(null);
-    setStates((prev) => prev.map((s) => ({ ...s, state: 'uploading' })));
-
-    if (useMock) {
-      // Mock mode has no village + fake session ids; don't pretend to push.
-      setStates((prev) => prev.map((s) => ({ ...s, state: 'skipped' })));
-      setSummary({ done: 0, skipped: sessionIds.length, errors: 0, total: sessionIds.length });
-      setTopError(
-        'mock mode · the push is not run. Disable mock data to publish for real.',
-      );
-      setPhase('done');
-      return;
-    }
-
+  const start = useCallback(async (add: readonly string[]) => {
+    if (running.current) return;
+    running.current = true;
+    setPush({ phase: 'pushing', startedAt: Date.now() });
     try {
-      const result = await runPush(sessionIds, redactionLevel);
-      const byId = new Map(result.sessions.map((s) => [s.sessionId, s]));
-      setStates(
-        sessionIds.map((id) => {
-          const r = byId.get(id);
-          if (!r) return { sessionId: id, state: 'skipped' };
-          if (r.status === SchemaSyncPushSessionStatus.Error) return { sessionId: id, state: 'error', error: r.error };
-          // A held session waits for ingest: nothing was sent, so it is not done.
-          if (r.status === SchemaSyncPushSessionStatus.Skipped || r.status === SchemaSyncPushSessionStatus.Held) return { sessionId: id, state: 'skipped' };
-          return { sessionId: id, state: 'done' };
-        }),
-      );
-      setSummary({
-        done: result.new + result.updated,
-        skipped: result.skipped,
-        errors: result.errors,
-        total: sessionIds.length,
+      const response = await runPush(sessionIds, redactionLevel, { add, remove: [] });
+      setPush({ phase: 'done', response });
+    } catch (error: unknown) {
+      setPush({
+        phase: 'error',
+        message: error instanceof Error ? error.message : String(error),
+        refused: error instanceof PublishingRequestError && error.status >= 400 && error.status < 500,
       });
-      setPhase('done');
-    } catch (e: unknown) {
-      // Honest failure (e.g. 401 "run 'peasant village login' first").
-      setTopError(e instanceof Error ? e.message : String(e));
-      setStates((prev) => prev.map((s) => ({ ...s, state: 'pending' })));
-      setPhase('error');
+    } finally {
+      running.current = false;
     }
-  }, [sessionIds, redactionLevel, useMock]);
+  }, [sessionIds, redactionLevel]);
 
-  return { states, phase, topError, start, summary };
+  return { push, start };
 }
 
-// ---------------------------------------------------------------------------
-// Session push row
-// ---------------------------------------------------------------------------
+/** Milliseconds since `startedAt`, once a second; 0 while nothing runs. */
+function useElapsed(startedAt: number | null): number {
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    if (startedAt === null) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [startedAt]);
+  return startedAt === null ? 0 : Math.max(0, now - startedAt);
+}
 
-function SessionPushRow({
-  session,
-  pushState,
-}: {
-  session: ShareSession;
-  pushState: SessionPushState;
-}) {
+const ROW_ICONS = {
+  done: CheckCircle2,
+  unchanged: Minus,
+  held: Clock,
+  error: CircleAlert,
+} as const;
+
+function SentRow({ session, hidden, result }: { session: ShareSession; hidden: number | undefined; result: PushRowResult | null }) {
+  const Icon = result ? ROW_ICONS[result.state] : null;
   return (
-    <div className="flex items-center gap-3 px-3 py-2.5">
-      {/* Status slot — reserved so rows stay aligned. Pending shows nothing:
-          an empty box reads as an unchecked checkbox. The spinner appears only
-          while a transcript is uploading. */}
-      <div className="size-5 flex-shrink-0">
-        {pushState.state === 'uploading' && (
-          <LoaderIcon className="size-5 text-ink-2 animate-spin" />
-        )}
-        {pushState.state === 'done' && (
-          <CheckCircle2Icon className="size-5 text-success" />
-        )}
-        {pushState.state === 'error' && (
-          <CircleAlertIcon className="size-5 text-danger" />
-        )}
+    <li className="share-send-row">
+      <ProviderIcon harness={session.provider} accent />
+      <div className="share-send-name">
+        <span className="share-send-title" {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(session.preview?.trim()))}>{sessionPreviewTitle(session.preview, session.id)}</span>
+        {result?.notes.map((note) => <p key={note} className="share-send-note" data-state={result.state}>{note}</p>)}
       </div>
-
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2">
-          <span className="text-sm font-medium font-mono tabular-nums truncate text-ink">
-            {shortSessionId(session.id)}
-          </span>
-          <span className="text-xs text-ink-3" title={session.projectName}>{displayProject(session.projectName)}</span>
-        </div>
-        {pushState.state === 'error' && pushState.error && (
-          <p className="text-xs text-danger mt-0.5">{pushState.error}</p>
-        )}
-      </div>
-
-      {pushState.state === 'error' && (
-        <span className="inline-flex items-center border border-danger/30 bg-danger-soft text-danger px-1.5 py-0.5 text-[10px] font-medium">
-          Failed
+      {result && Icon
+        ? <span className="share-send-state" data-state={result.state}>
+          <Icon aria-hidden="true" />{result.label}
+          {result.url && <a href={result.url} target="_blank" rel="noopener noreferrer" aria-label={`open ${sessionPreviewTitle(session.preview, session.id)} on peasant online`}><ExternalLink aria-hidden="true" /></a>}
         </span>
-      )}
-      {pushState.state === 'skipped' && (
-        <span className="inline-flex items-center border border-rule bg-surface-hover text-ink-3 px-1.5 py-0.5 text-[10px] font-medium">
-          Skipped
-        </span>
-      )}
-    </div>
+        : hidden !== undefined && <span className="share-send-state tabular-nums">{hidden.toLocaleString('en-US')} hidden</span>}
+    </li>
   );
 }
-
-// ---------------------------------------------------------------------------
-// Main component
-// ---------------------------------------------------------------------------
 
 interface PushStepProps {
   sessions: ShareSession[];
   selectedIds: Set<string>;
-  /** Redaction level chosen on the Redact step — sent with the push. */
+  /** Redaction level chosen on the Redact step, sent with the push. */
   redactionLevel?: SelectableRedactionLevel;
-  /** When true, the push is not run (mock mode has no village). */
+  /** The Redact step's scans, for how much each session has hidden. */
+  cache?: RedactionCache;
+  /** When true, the push is not run: mock sessions are not on this computer. */
   useMock?: boolean;
   onFooterActionsChange: SetShareFooterActions;
 }
 
+/**
+ * The wizard's last step: what leaves this computer, and who can read it. No
+ * collective is needed to publish; with none ticked a first publication is
+ * private to its author, and an update keeps its readers.
+ */
 export function PushStep({
   sessions,
   selectedIds,
   redactionLevel = DEFAULT_REDACTION_LEVEL,
+  cache,
   useMock = false,
   onFooterActionsChange,
 }: PushStepProps) {
-  const selectedSessions = useMemo(
-    () => sessions.filter((s) => selectedIds.has(s.id)),
-    [sessions, selectedIds],
-  );
+  const selected = useMemo(() => sessions.filter((session) => selectedIds.has(session.id)), [sessions, selectedIds]);
+  const sessionIds = useMemo(() => selected.map((session) => session.id), [selected]);
+  const updates = selected.filter((session) => session.shareStatus === 'updated').length;
 
-  const sessionIds = useMemo(
-    () => selectedSessions.map((s) => s.id),
-    [selectedSessions],
-  );
+  const { push, start } = usePush(sessionIds, redactionLevel);
+  const elapsedMs = useElapsed(push.phase === 'pushing' ? push.startedAt : null);
+  const { read, retry } = useWizardCollectives(sessionIds[0], !useMock);
+  const { waiting, failure, signIn } = useVillageSignIn();
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(NO_COLLECTIVES);
 
-  // Aggregate the "what gets sent" figures for the transparency panel.
-  const totalTokens = useMemo(
-    () => selectedSessions.reduce((sum, s) => sum + s.totalTokens, 0),
-    [selectedSessions],
-  );
-  const transcriptBytes = useMemo(
-    () => selectedSessions.reduce((sum, s) => sum + estimateTranscriptBytes(s.totalTokens), 0),
-    [selectedSessions],
-  );
+  const collectives = useMemo(() => (read.status === 'ready' ? read.collectives : []), [read]);
+  const names = useMemo(() => collectiveNames(collectives, null), [collectives]);
+  const add = useMemo(() => collectives.map((collective) => collective.group.id).filter((id) => ticked.has(id)), [collectives, ticked]);
+  const tick = (id: string, on: boolean) => setTicked((previous) => {
+    const next = new Set(previous);
+    if (on) next.add(id);
+    else next.delete(id);
+    return next;
+  });
 
-  // The two-column transparency split, encoded for the fairtrade
-  // `WhereDoesThisGo` composite: each line names a thing + its measure.
-  const sentItems = useMemo(
-    () => [
-      `redacted transcripts (~${formatBytes(transcriptBytes)})`,
-      `session metadata · ${totalTokens.toLocaleString()} tokens`,
-    ],
-    [transcriptBytes, totalTokens],
-  );
+  const logIn = () => { void signIn().then((done) => { if (done) retry(); }); };
 
-  const privateItems = useMemo(
-    () => [
-      'raw file paths · hashed before upload',
-      // "matching redaction patterns" is the load-bearing qualifier. Pattern
-      // matching is best effort, so this line describes what the ${redactionLevel}
-      // level FINDS rather than promising it found everything.
-      `PII matching known redaction patterns · rewritten at the ${redactionLevel} level, best effort`,
-    ],
-    [redactionLevel],
-  );
-
-  const { states, phase, topError, start, summary } = usePush(sessionIds, redactionLevel, useMock);
-  const destination = villageUrl();
-
+  const signedOut = read.status === 'signed-out';
+  const reading = !useMock && read.status === 'loading';
   useLayoutEffect(() => {
-    onFooterActionsChange(
-      phase === 'idle' || phase === 'error'
-        ? { primary: { label: phase === 'error' ? 'try again' : 'publish', onClick: start } }
-        : null,
-    );
+    const label = push.phase === 'error' ? 'try again' : add.length > 0 ? `publish to ${plural(add.length, 'collective')}` : 'publish';
+    onFooterActionsChange(push.phase === 'idle' || push.phase === 'error'
+      ? { primary: {
+          label,
+          onClick: () => void start(add),
+          disabled: useMock || signedOut || reading,
+          title: useMock ? 'these are example sessions, so nothing can be published' : signedOut ? 'log in to peasant online first' : undefined,
+        } }
+      : null);
     return () => onFooterActionsChange(null);
-  }, [onFooterActionsChange, phase, start]);
+  }, [add, onFooterActionsChange, push.phase, reading, signedOut, start, useMock]);
+
+  const results = useMemo(
+    () => (push.phase === 'done' ? new Map(push.response.sessions.map((session) => [session.sessionId, session])) : null),
+    [push],
+  );
+  const url = onlineUrl();
+  const editable = push.phase === 'idle' || push.phase === 'error';
 
   return (
-    <div className="flex flex-col gap-5">
-      {/* Transparency panel — "where does this go?" Shown before push begins so
-          the user sees the destination, payload, redactions, and post-publish
-          state up front. Collapses once the push starts to keep focus on
-          progress. */}
-      {phase === 'idle' && (
-        <div className="flex flex-col gap-3">
-          <WhereDoesThisGo
-             destination={destination}
-            sent={sentItems}
-            private={privateItems}
-          />
-
-          {/* Destination context + the context-travels line — kept as
-              app chrome; the composite carries the two-column split. */}
-          <p className="px-1 text-xs text-ink-3">
-            {selectedSessions.length} session
-            {selectedSessions.length === 1 ? '' : 's'} will be uploaded to peasant online.
-          </p>
-          <p className="px-1 text-xs text-ink-3">
-            Annotations and commit links travel with the transcript — minus whatever
-            redaction removed.
-          </p>
-
-          {/* Post-publish note — kept as app chrome; the local copy is untouched. */}
-          <div className="flex items-start gap-2 border border-rule bg-surface-hover px-5 py-3">
-            <ShieldCheckIcon className="mt-0.5 size-3.5 flex-shrink-0 text-ink-2" />
-            {/* The push opens a first publication private and keeps the
-                audience of an update; who can read a transcript is set from
-                its own page, in the publish popup. */}
-            <p className="text-xs text-ink-2">
-              A first publication is{' '}
-              <span className="font-medium text-ink">private</span> on peasant online, and an
-              update keeps who can read it. Share a transcript with a collective from
-              its own page. Your local copy is untouched and stays in{' '}
-              <span className="font-mono text-ink">{LOCAL_SYNC_PATH}</span>.
-            </p>
-          </div>
+    <div className="share-send">
+      {push.phase === 'pushing' && (
+        <div className="share-send-status" role="status">
+          <p><LoaderCircle className="animate-spin" aria-hidden="true" />publishing {plural(selected.length, 'session')}…</p>
+          {elapsedMs >= SLOW_AFTER_MS && <p className="share-send-note"><span className="tabular-nums">{timeSoFar(elapsedMs)}.</span> long sessions take longer to send. keep this page open.</p>}
         </div>
       )}
-
-      {(phase === 'pushing' || phase === 'done') && <div className="px-5 py-3 bg-surface border border-rule-strong">
-        {phase === 'pushing' ? (
-          <span className="inline-flex items-center gap-2 text-sm text-ink-3">
-            <LoaderIcon className="size-4 animate-spin" /> publishing…
-          </span>
-        ) : (
-          <span className="text-sm text-ink-3 tabular-nums">
-            {summary.done} published
-            {summary.skipped > 0 ? `, ${summary.skipped} skipped` : ''}
-            {summary.errors > 0 ? `, ${summary.errors} failed` : ''}
-          </span>
-        )}
-      </div>}
-
-      {/* Honest failure — the push didn't run (e.g. not signed in). The server's
-          message is shown verbatim; for the common "log in first" case it tells
-          the user exactly what to do. No fabricated success. */}
-      {phase === 'error' && topError && (
+      {push.phase === 'done' && (
+        <div className="share-send-status" role="status">
+          <h2>{pushHeadline(push.response, selected.length)}</h2>
+          <Button as="a" size="sm" variant="secondary" href={url} target="_blank" rel="noopener noreferrer" iconRight={ExternalLink}>open peasant online</Button>
+        </div>
+      )}
+      {push.phase === 'error' && (
         <ErrorCard>
-          <p className="text-sm font-medium text-ink">Nothing was sent.</p>
-          <p className="mt-1 text-[13px] text-danger">{topError}</p>
+          {/* No answer is not proof that nothing left: a push that lost its
+              connection may have sent some sessions already. */}
+          <p className="share-send-title">{push.refused ? 'nothing was sent.' : 'publishing stopped before peasant said what was sent.'}</p>
+          <p className="share-send-note">{push.message}</p>
+          {!push.refused && <p className="share-send-note">some sessions may be online already. trying again updates those and sends the rest.</p>}
         </ErrorCard>
       )}
 
-      {/* Completion — only claim success when something actually published. */}
-      {phase === 'done' && summary.done > 0 && (
-        <div className="border border-success/30 bg-success-soft">
-          <div className="flex flex-col items-center text-center px-6 py-8">
-            <CheckCircle2Icon className="size-10 text-success mb-3" />
-            <h3 className="font-[family-name:var(--font-display)] text-lg font-semibold text-ink">
-              {summary.done} published to village
-              {summary.errors > 0 ? ` · ${summary.errors} failed` : ''}
-            </h3>
-            <Button
-              as="a"
-              size="sm"
-              variant="secondary"
-              className="mt-4"
-              href={destination}
-              target="_blank"
-              rel="noopener noreferrer"
-              iconRight={ExternalLinkIcon}
-            >
-              dashboard
-            </Button>
-          </div>
-        </div>
-      )}
+      <section className="share-send-what" aria-labelledby="share-send-what">
+        <h2 id="share-send-what">what leaves this computer</h2>
+        <ul>
+          {selected.map((session) => {
+            const scan = cache?.get(redactionCacheKey(redactionLevel, session.id));
+            const hidden = scan?.status === 'success' ? scan.matchCount ?? scan.redactions.length : undefined;
+            return <SentRow key={session.id} session={session} hidden={hidden} result={results ? pushRowResult(results.get(session.id), names) : null} />;
+          })}
+        </ul>
+        <p className="share-send-fact"><ShieldCheck aria-hidden="true" /><span>redacted here first, at the {redactionLevel} level, which hides what its patterns match. the originals stay on this computer.</span></p>
+        <p className="share-send-fact"><ExternalLink aria-hidden="true" /><span>annotations and commit links go with each session, to <a href={url} target="_blank" rel="noopener noreferrer">peasant online</a>.</span></p>
+      </section>
 
-      {/* Done but nothing published. Distinguish a genuine no-op (all skipped /
-          mock) from a total failure (every session rejected, e.g. a server-side
-          secret-scan 422 which returns 200 with errors>0) — the latter must read
-          as a failure, not "already up to date". */}
-      {phase === 'done' && summary.done === 0 && (
-        summary.errors > 0 ? (
-          <ErrorCard>
-            <p className="text-sm font-medium text-ink">Nothing was sent.</p>
-            <p className="mt-1 text-[13px] text-danger">
-              {topError ??
-                `${summary.errors} session${summary.errors === 1 ? '' : 's'} failed; see the rows below.`}
-            </p>
-          </ErrorCard>
-        ) : (
-          <div className="border border-rule bg-surface px-5 py-4">
-            <p className="text-sm text-ink-2">
-              {topError ??
-                `nothing new to send; ${summary.skipped} session${summary.skipped === 1 ? ' was' : 's were'} already up to date.`}
-            </p>
+      <section className="share-send-who" aria-labelledby="share-send-who">
+        <h2 id="share-send-who">who can read {selected.length === 1 ? 'it' : 'them'}</h2>
+        {useMock && <p className="share-send-fact">these are example sessions, so nothing can be published.</p>}
+        {reading && <p className="share-send-fact" role="status"><LoaderCircle className="animate-spin" aria-hidden="true" />reading your collectives…</p>}
+        {signedOut && (
+          <div className="share-send-login">
+            <p>log in to peasant online to share your sessions with others.</p>
+            <Button variant="primary" onClick={logIn} disabled={waiting}>{waiting ? 'waiting for your browser…' : 'log in'}</Button>
+            {failure && <p className="share-send-note" data-state="error" role="alert">{failure}</p>}
           </div>
-        )
-      )}
-
-      {/* Per-session rows */}
-      <div className="border border-rule bg-surface">
-        <div className="px-5 py-4">
-          <div className="space-y-1">
-            {selectedSessions.map((session) => {
-              const pushState = states.find((s) => s.sessionId === session.id) ?? {
-                sessionId: session.id,
-                state: 'pending' as const,
-              };
+        )}
+        {read.status === 'error' && (
+          <div className="share-send-login" role="alert">
+            <p>couldn’t read your collectives. you can still publish, and share later.</p>
+            <p className="share-send-note">{read.message}</p>
+            <Button size="sm" variant="secondary" icon={RotateCcw} onClick={retry}>try again</Button>
+          </div>
+        )}
+        {collectives.length > 0 && (
+          <ul>
+            {collectives.map((collective) => {
+              const { id, name, member_count: members } = collective.group;
+              const note = collectiveNote(collective);
               return (
-                <SessionPushRow
-                  key={session.id}
-                  session={session}
-                  pushState={pushState}
-                />
+                <li key={id}>
+                  <label className="share-send-row">
+                    <Checkbox checked={ticked.has(id)} disabled={!editable} onChange={(on) => tick(id, on)} aria-label={name} />
+                    <span className="share-send-name">
+                      <span className="share-send-title" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{name}</span>
+                      {note && <span className="share-send-note">{note}</span>}
+                    </span>
+                    <span className="share-send-state tabular-nums">{plural(members, 'member')}</span>
+                  </label>
+                </li>
               );
             })}
-          </div>
-        </div>
-      </div>
+          </ul>
+        )}
+        {(read.status === 'ready' || read.status === 'error') && editable && (
+          <p className="share-send-fact">
+            <LockKeyhole aria-hidden="true" />
+            <span>{audienceLine({ total: selected.length, updates, ticked: add.length, listed: collectives.length })}</span>
+          </p>
+        )}
+      </section>
     </div>
   );
+}
+
+/** Who reads the sessions with the collectives as they are ticked now. */
+function audienceLine({ total, updates, ticked, listed }: { total: number; updates: number; ticked: number; listed: number }): string {
+  const them = total === 1 ? 'it' : 'them';
+  if (updates === total) return ticked > 0 ? `${total === 1 ? 'its' : 'their'} current readers stay too.` : `who can read ${them} now stays the same.`;
+  const kept = updates > 0 ? ' an update keeps its readers.' : '';
+  if (ticked > 0) return `you and the collectives you ticked can read ${them}.${kept}`;
+  return listed > 0 ? `with none ticked, only you can read ${updates > 0 ? 'the new ones' : them}.${kept}` : `only you can read ${updates > 0 ? 'the new ones' : them} until you add a collective.${kept}`;
 }

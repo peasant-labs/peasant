@@ -159,7 +159,7 @@ export function RedactionStep({
   useLayoutEffect(() => {
     onFooterActionsChange({
       primary: {
-        label: 'Continue',
+        label: 'next: publish',
         onClick: continueReview,
         disabled: continueDisabled,
         title: isScanning

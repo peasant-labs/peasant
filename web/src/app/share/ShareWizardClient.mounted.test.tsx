@@ -66,8 +66,13 @@ function installFetch(items: unknown = fixture.items, redactionsGate: Promise<vo
       case '/api/v1/sync/redactions':
         await redactionsGate;
         return response({ total: 0, categories: [] });
+      case '/api/v1/village/collectives':
+        return response({ collectives: [] });
       case '/api/v1/sync/push':
-        return response({ new: 4, updated: 0, skipped: 0, errors: 0, sessions: [] });
+        return response({
+          new: 4, updated: 0, skipped: 0, errors: 0,
+          sessions: (JSON.parse(String(init?.body)) as { sessionIds: string[] }).sessionIds.map((sessionId) => ({ sessionId, status: 'new' })),
+        });
       default:
         throw new Error(`unexpected mounted Share fetch: ${url} ${init?.method ?? 'GET'}`);
     }
@@ -124,11 +129,11 @@ describe('mounted Share production boundary', () => {
     for (const id of ['sess-held']) expect(within(otherProject).getByRole('checkbox', { name: `select session ${id}` })).toBeDisabled();
     await user.click(otherProjectBox);
     const footer = document.querySelector('.swz-foot') as HTMLElement;
-    expect(within(footer).getByRole('button', { name: 'Continue' })).toBeEnabled();
-    expect(screen.getAllByRole('button', { name: 'Continue' })).toHaveLength(1);
+    expect(within(footer).getByRole('button', { name: 'next: redact' })).toBeEnabled();
+    expect(screen.getAllByRole('button', { name: 'next: redact' })).toHaveLength(1);
     // Choose leads straight to Redact: there is no labels step to skip.
-    await user.click(within(footer).getByRole('button', { name: 'Continue' }));
-    await waitFor(() => expect(within(footer).getByRole('button', { name: 'Continue' })).toBeDisabled());
+    await user.click(within(footer).getByRole('button', { name: 'next: redact' }));
+    await waitFor(() => expect(within(footer).getByRole('button', { name: 'next: publish' })).toBeDisabled());
     expect(screen.queryByRole('button', { name: 'Skip' })).not.toBeInTheDocument();
     releaseRedactions();
     const review = await screen.findByRole('region', { name: 'redaction review' });
@@ -136,19 +141,20 @@ describe('mounted Share production boundary', () => {
     expect(screen.queryByText('minimal', { exact: true })).not.toBeInTheDocument();
     expect(screen.queryByText('maximum', { exact: true })).not.toBeInTheDocument();
     const continueRedaction = await waitFor(() => {
-      const action = within(footer).getByRole('button', { name: 'Continue' });
+      const action = within(footer).getByRole('button', { name: 'next: publish' });
       expect(action).toBeEnabled();
       return action;
     });
-    expect(screen.getAllByRole('button', { name: 'Continue' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'next: publish' })).toHaveLength(1);
     await user.click(continueRedaction);
-    expect(await screen.findByText((_, element) => element?.tagName === 'P' && element.textContent?.includes('4 sessions will be uploaded to peasant online.') === true)).toBeInTheDocument();
+    // The scans of the Redact step carry over: each session says what it has hidden.
+    expect(await screen.findAllByText('0 hidden')).toHaveLength(4);
+    // No collective is needed to publish.
+    expect(await screen.findByText('only you can read the new ones until you add a collective. an update keeps its readers.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'publish' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/v1/sync/push'), expect.objectContaining({ body: JSON.stringify({ sessionIds: ['sess-new', 'sess-updated', 'sess-repo-main', 'sess-repo-feature'], redactionLevel: 'standard' }) })));
-    expect(await screen.findByRole('link', { name: /^dashboard/ })).toHaveAttribute(
-      'href',
-      'https://village.peasantlabs.org',
-    );
+    expect(await screen.findByRole('heading', { name: '4 published' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'open peasant online' })).toHaveAttribute('href', 'https://village.peasantlabs.org');
   });
 
   it.each(fixture.invalidCases)('fails closed for $name discovery metadata', async ({ operation, sessionId }) => {
@@ -163,6 +169,6 @@ describe('mounted Share production boundary', () => {
     installFetch(items);
     render(<PublishProvider><ShareWizardClient /></PublishProvider>);
     expect(await screen.findByText(/discovery|metadata|duplicate|locationLabel/i)).toBeInTheDocument();
-    expect(screen.getByText('retry')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'try again' })).toBeInTheDocument();
   });
 });

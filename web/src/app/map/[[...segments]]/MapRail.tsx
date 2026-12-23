@@ -115,7 +115,7 @@ function TaskRow({
           {cleanSessionTitle(task.title ?? '') || `turn ${task.entryIndex}`}
         </span>
         {task.retryLoop && (
-          <RotateCw size={12} aria-label="Retry loop recorded" className="shrink-0 text-ink-3" />
+          <RotateCw size={12} aria-label="Retry loop" className="shrink-0 text-ink-3" />
         )}
       </span>
       <span className="mt-0.5 flex min-w-0 items-baseline justify-between gap-2">
@@ -701,7 +701,7 @@ export function NodeRail({
         <>
           <RailSection title="Effort totals">
             <p className="mb-2 text-[length:var(--fs-label)] leading-snug text-ink-3">
-              Across every recorded conversation that touched this area.
+              Across every indexed conversation that touched this area.
             </p>
             <div className="flex flex-col gap-1">
               <FootnoteRow label="times the AI retried" value={String(detail.retryLoops)} />

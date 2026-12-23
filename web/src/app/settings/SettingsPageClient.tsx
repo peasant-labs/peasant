@@ -274,7 +274,7 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
             <ReadOnlyRow
               key="selection"
               keys={['selection.mode', ...(harnesses ? ['selection.harnesses'] : [])]}
-              label="record sessions from"
+              label="index sessions from"
               value={optionLabel('selection.mode', String(shownValue(mode)))}
               help={selectionSummary(mode, harnesses).trim()}
               action={(
@@ -311,7 +311,7 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
             />
           ) : projectMode ? <SettingKeyRow key="project-mode" setting={projectMode} onSaved={onSaved} /> : null,
         ],
-        notes: <p className="stg-note">this only filters lists and search; recorded sessions stay. <DocsLink topic="prune" variant="inline">remove recorded sessions</DocsLink></p>,
+        notes: <p className="stg-note">this only filters lists and search; indexed sessions stay. <DocsLink topic="prune" variant="inline">remove indexed sessions</DocsLink></p>,
       };
     },
     sources: () => {
@@ -386,7 +386,7 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
           <ReadOnlyRow
             key="hooks"
             keys={[]}
-            label="auto-publish rules"
+            label="automatic publishing rules"
             value={<code className="stg-code">hooks.yaml</code>}
             help="in the same config folder. this page writes it."
           />,

@@ -232,7 +232,7 @@ export const ReindexFailureCode = Object.freeze({
   /** The server stopped the run at its bound. */
   SessionIngestTimeout: closed('session_ingest_timeout', 'took too long', { line: 'updating this session’s index took too long and was stopped.', retryable: true }),
   /** Nothing recorded here to re-index; running it again cannot change that. */
-  SessionNotRecorded: closed('session_not_recorded', 'not recorded here', { line: 'this session is not recorded on this computer yet.', retryable: false }),
+  SessionNotRecorded: closed('session_not_recorded', 'not indexed here', { line: 'this session is not indexed on this computer yet.', retryable: false }),
   /** The peasant app on this computer stopped answering. */
   Unreachable: closed('unreachable', 'app stopped answering', { line: 'the peasant app on this computer stopped answering.', retryable: true }),
   /** Anything else: an unknown server code, or an error this app raised. */

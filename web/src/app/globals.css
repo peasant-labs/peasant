@@ -699,15 +699,15 @@ textarea::placeholder {
   position: relative;
 }
 /* On a phone or a touch screen every checkbox in the share chooser takes a
-   comfortable tap without moving the box the rail is drawn to: an invisible
+   comfortable tap without moving the box: an invisible
    square the size of the comfortable target, centred on the box, belongs to
    the checkbox's label. */
 @media (max-width: 40rem), (pointer: coarse) {
-  .share-rail-rows .check,
+  .share-rows .check,
   .share-helper-contexts .check {
     position: relative;
   }
-  .share-rail-rows .check::before,
+  .share-rows .check::before,
   .share-helper-contexts .check::before {
     content: '';
     position: absolute;
@@ -728,47 +728,115 @@ textarea::placeholder {
   pointer-events: none;
 }
 
-/* Railway-style single-line connector for the Share hierarchy.
-
-   The whole ordered hierarchy is traced by ONE continuous connector — a single
-   SVG <path> rendered behind the rows, whose geometry is measured from the
-   mounted checkbox anchors (so wrapped mobile rows are handled by construction).
-   At any y there is exactly one vertical segment: the path stays vertical at the
-   current depth column, takes ONE square step in (deeper) or out (shallower) at
-   the deeper of two adjacent rows, and carries a single start/end cap at the
-   first/last row. No parallel rails, no tees, no per-parent subtree spines.
-
-   The connector layer only paints; the rows sit above it so each control sits on
-   the rail. Depth columns come from one constant indent step per nested list. */
-.share-rail {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-  z-index: 0;
-}
-.share-rail__path {
-  fill: none;
-  stroke: var(--rule);
-  stroke-width: 1px;
-}
-.share-rail-rows {
-  position: relative;
-  z-index: 1;
-  min-width: 0;
-}
-.share-rail-rows h2,
-.share-rail-rows h3,
-.share-rail-rows h4 {
+.share-rows h2,
+.share-rows h3,
+.share-rows h4 {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* The chooser: search, filter and tally over one list. A project is a band with
+   its own checkbox and disclosure; its sessions sit one step in. */
+.share-choose-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.share-choose-tally { display: flex; align-items: center; gap: var(--sp-3); margin-left: auto; min-width: 0; }
+.share-choose-list { border-top: var(--bd); }
+.share-choose-empty { margin: 0; max-width: none; padding: var(--sp-5) 0; border-bottom: var(--bd); color: var(--ink-2); font-size: var(--fs-body); }
+.share-project { padding: 0; }
+.share-project-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin: 0;
+  background: var(--surface-2);
+  border-bottom: var(--bd);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+}
+.share-project-toggle {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.share-project-toggle .lucide { width: var(--ic-sm); height: var(--ic-sm); flex: none; }
+.share-project-name { min-width: 0; overflow-wrap: anywhere; font-weight: 700; color: var(--ink-strong); }
+.share-project-count { flex: none; }
+.share-session { display: flex; align-items: center; gap: var(--sp-3); border-bottom: var(--bd); }
+.share-session-name { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.share-session-title { font-size: var(--fs-body); font-weight: 700; line-height: var(--lh-body); color: var(--ink-strong); overflow-wrap: anywhere; }
+.share-session-harness { display: inline-flex; font-size: var(--fs-label); }
+.share-session-harness .pv-name-label { color: var(--ink-3); }
+.share-session-facts {
+  display: grid;
+  grid-template-columns: 6rem 6rem 9.5rem;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.share-session-facts > :first-child { text-align: right; }
+@media (max-width: 64rem) {
+  .share-session { flex-wrap: wrap; align-items: flex-start; }
+  .share-session-name { flex-basis: calc(100% - 3rem); }
+  .share-session-facts { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); padding-left: calc(var(--sp-3) + 1.125rem); }
+  .share-choose-tally { width: 100%; margin-left: 0; justify-content: space-between; }
+}
+
+/* /share opened from a change or a code area: which sessions are listed, and why. */
+.share-evidence { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-4); margin-bottom: var(--sp-4); }
+.share-evidence-icon { width: var(--ic-md); height: var(--ic-md); flex: none; color: var(--amber); }
+.share-evidence-text { flex: 1 1 16rem; margin: 0; max-width: none; font-size: var(--fs-body); color: var(--ink); }
+.share-evidence-text strong { color: var(--ink-strong); }
+.share-evidence-all { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--ink-2); text-underline-offset: 3px; }
+
+.share-load-failed { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-4); padding-block: var(--sp-5); }
+.share-load-failed p { margin: 0; font-size: var(--fs-body); color: var(--ink-2); overflow-wrap: anywhere; }
+.share-load-failed-title { display: flex; align-items: center; gap: var(--sp-3); margin: 0; }
+.share-load-failed-title .lucide { width: var(--ic-md); height: var(--ic-md); flex: none; color: var(--danger); }
+.share-load-failed-details summary { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--ink-3); cursor: pointer; }
+.share-load-failed-details p { margin-top: var(--sp-3); }
+
+/* The last step: what leaves this computer beside who can read it. */
+.share-send { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--sp-6) var(--sp-7); align-items: start; }
+.share-send > .share-send-status,
+.share-send > [role="alert"] { grid-column: 1 / -1; }
+.share-send h2 { margin: 0; }
+.share-send ul { list-style: none; margin: var(--sp-3) 0 0; padding: 0; border-top: var(--bd); }
+.share-send p { margin: 0; max-width: 70ch; }
+.share-send-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); }
+.share-send-status > p:first-child { display: flex; align-items: center; gap: var(--sp-3); color: var(--ink); }
+.share-send-status .lucide,
+.share-send-fact .lucide { width: var(--ic-md); height: var(--ic-md); flex: none; }
+.share-send-row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) 0; border-bottom: var(--bd); }
+label.share-send-row { cursor: pointer; }
+.share-send-name { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.share-send-title { font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-strong); overflow-wrap: anywhere; }
+.share-send-note { font-size: var(--fs-label); line-height: var(--lh-body); color: var(--ink-2); overflow-wrap: anywhere; }
+.share-send-note[data-state="error"] { color: var(--danger); }
+.share-send-state { display: inline-flex; flex: none; align-items: center; gap: var(--sp-2); font-family: var(--font-mono); font-size: var(--fs-label); color: var(--ink-2); }
+.share-send-state .lucide { width: var(--ic-sm); height: var(--ic-sm); }
+.share-send-state[data-state="done"] { color: var(--success); }
+.share-send-state[data-state="error"] { color: var(--danger); }
+.share-send-state a { display: inline-flex; padding: var(--sp-1); color: var(--ink-2); }
+.share-send-fact { display: flex; align-items: flex-start; gap: var(--sp-3); padding-top: var(--sp-4); font-size: var(--fs-body); color: var(--ink-2); }
+.share-send-login { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); padding-top: var(--sp-4); }
+@media (max-width: 64rem) { .share-send { grid-template-columns: minmax(0, 1fr); } }
+
 /* The hierarchy members are <section>s (each an accessible region). Drop the
    global `section { padding: 0 var(--gutter) }` content gutter on them, and
-   indent each nested list by one constant step, so the depth columns the single
-   rail traces stay uniform and fit a narrow viewport. */
+   indent each nested list by one constant step, so the levels line up
+   and fit a narrow viewport. */
 .share-node {
   padding-left: 0;
   padding-right: 0;

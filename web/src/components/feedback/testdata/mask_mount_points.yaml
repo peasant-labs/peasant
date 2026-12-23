@@ -25,6 +25,8 @@ requiredNames:
   - share-session-picker-location
   - share-session-picker-project
   - share-session-picker-branch
+  - share-push-step-title
+  - share-push-step-collective
   - share-helper-group-tree
   - grouped-sessions-helper-row
   - grouped-sessions-project-cell
@@ -183,6 +185,16 @@ cases:
     file: src/components/share/SessionPicker.tsx
     category: transcript-content
     expectedText: feat/secret-picker-branch
+  - name: share-push-step-title
+    component: PushStep (session row)
+    file: src/components/share/PushStep.tsx
+    category: transcript-content
+    expectedText: Rotate the private billing keys
+  - name: share-push-step-collective
+    component: PushStep (collective row)
+    file: src/components/share/PushStep.tsx
+    category: transcript-content
+    expectedText: Secret Collective Gamma
   - name: share-helper-group-tree
     component: HelperGroupTree (HelperGroup + HelperThreadRow)
     file: src/components/share/HelperGroupTree.tsx

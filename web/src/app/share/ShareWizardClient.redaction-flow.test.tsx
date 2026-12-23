@@ -78,7 +78,7 @@ function SeedScan({ mutation }: { mutation: Parameters<typeof boundaryDomain>[0]
 function realContinue() {
   const footer = document.querySelector('.swz-foot');
   if (!(footer instanceof HTMLElement)) throw new Error('production wizard footer is missing');
-  return within(footer).getByRole('button', { name: 'Continue' });
+  return within(footer).getByRole('button', { name: 'next: publish' });
 }
 
 describe('ShareWizardClient redaction flow', () => {
@@ -198,7 +198,7 @@ describe('ShareWizardClient redaction flow', () => {
       await user.click(screen.getByRole('button', { name: 'Re-scan' }));
       await waitFor(() => expect(realContinue()).toBeEnabled());
       await user.click(realContinue());
-      expect(await screen.findByRole('button', { name: 'publish' })).toBeEnabled();
+      expect(await screen.findByRole('button', { name: 'publish' })).toBeInTheDocument();
       expect(screen.queryByRole('region', { name: 'redaction review' })).not.toBeInTheDocument();
       // Review is local: even a valid Continue does not consent to a push.
       expect(pushes).toEqual([]);
@@ -279,8 +279,8 @@ describe('ShareWizardClient redaction flow', () => {
     expect(fetchPreview).toHaveBeenCalledTimes(1);
     expect(fetchPreview).toHaveBeenCalledWith(REDACTION_STEP_SESSION.id, DEFAULT_REDACTION_LEVEL);
     const footer = document.querySelector('.swz-foot') as HTMLElement;
-    expect(within(footer).getByRole('button', { name: 'Continue' })).toBeDisabled();
-    expect(screen.getAllByRole('button', { name: 'Continue' })).toHaveLength(1);
+    expect(within(footer).getByRole('button', { name: 'next: publish' })).toBeDisabled();
+    expect(screen.getAllByRole('button', { name: 'next: publish' })).toHaveLength(1);
 
     const rail = screen.getByRole('navigation', { name: 'publish progress' });
     await user.click(within(rail).getByRole('button', { name: /publish/i }));

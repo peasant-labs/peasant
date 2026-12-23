@@ -167,6 +167,8 @@ import { ConfigDiff } from '@/components/kickstart/ConfigDiff';
 import { RedactionDiffView } from '@/components/session-detail/RedactionDiffView';
 import { RedactionStep } from '@/components/share/RedactionStep';
 import { SessionPicker } from '@/components/share/SessionPicker';
+import { PushStep } from '@/components/share/PushStep';
+import * as publishing from '@/lib/share/publishing';
 import { HelperGroupTree } from '@/components/share/HelperGroupTree';
 import { INITIAL_LIST_GENERATION, nextListGeneration } from '@/lib/sessions/listGeneration';
 import { GroupedItemCell } from '@/components/sessions/GroupedSessionRows';
@@ -768,6 +770,57 @@ const RENDERERS: Record<string, MountRenderer> = {
     expect(branchHeading).not.toBeNull();
     expect(isInsideMaskedElement(branchHeading, MaskMode.Masked)).toBe(false);
     return screen.getByText(c.expectedText);
+  },
+
+  'share-push-step-title': async (c) => {
+    render(
+      <PushStep
+        sessions={[{
+          id: 'push-sess-1',
+          provider: Harness.ClaudeCode,
+          projectName: 'alpha-project',
+          projectHash: ALPHA_HASH,
+          hostSlug: 'local',
+          startTime: '2026-08-12T00:00:00Z',
+          durationMins: 5,
+          totalTokens: 1200,
+          conversationTurns: 3,
+          model: 'claude',
+          shareStatus: 'new',
+          preview: c.expectedText,
+        }]}
+        selectedIds={new Set(['push-sess-1'])}
+        onFooterActionsChange={() => {}}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'share-push-step-collective': async (c) => {
+    vi.spyOn(publishing, 'fetchVillageCollectives').mockResolvedValueOnce([{
+      group: { id: '33333333-3333-4333-8333-333333333333', name: c.expectedText, member_count: 2, acceptance_mode: 'open' },
+    } as unknown as Awaited<ReturnType<typeof publishing.fetchVillageCollectives>>[number]]);
+    render(
+      <PushStep
+        sessions={[{
+          id: 'push-sess-1',
+          provider: Harness.ClaudeCode,
+          projectName: 'alpha-project',
+          projectHash: ALPHA_HASH,
+          hostSlug: 'local',
+          startTime: '2026-08-12T00:00:00Z',
+          durationMins: 5,
+          totalTokens: 1200,
+          conversationTurns: 3,
+          model: 'claude',
+          shareStatus: 'new',
+          preview: 'Session preview',
+        }]}
+        selectedIds={new Set(['push-sess-1'])}
+        onFooterActionsChange={() => {}}
+      />,
+    );
+    return screen.findByText(c.expectedText);
   },
 
   'share-helper-group-tree': async (c) => {

@@ -484,7 +484,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
         retry: read.transcriptMissing ? undefined : reread,
       }
       : read.status === 'ready' && publication === null
-        ? { stoppedAt: 'reading this session: it is not recorded on this computer yet; run peasant ingest, then retry', retry: reread }
+        ? { stoppedAt: 'reading this session: it is not indexed on this computer yet; run peasant ingest, then retry', retry: reread }
         : read.status === 'ready' && publication?.state === SchemaLocalPublicationState.Published && !read.audienceKnown
         ? { stoppedAt: 'reading who can read it online', retry: reread }
         : null;

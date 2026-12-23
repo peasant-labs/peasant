@@ -265,6 +265,18 @@ export function pickerSuggestions(collectives: readonly LocalVillageCollective[]
     }));
 }
 
+/** Why a collective is offered, and whether an owner approves first, as one quiet line. */
+export function collectiveNote(collective: LocalVillageCollective): string | undefined {
+  const link = collective.suggestion;
+  const parts = [
+    link && (link.reason === SchemaLocalCollectiveSuggestionReason.LinkedRepository
+      ? `linked to ${link.match.replace(/^github\.com:/, '')}`
+      : `github org ${link.match}`),
+    waitsForApproval(collective) && 'an owner approves first',
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(', ') : undefined;
+}
+
 /** An update's access change in words, as the popup's delta line. */
 export function accessSummary(draft: AccessDraft, names: ReadonlyMap<string, string>): string {
   const adds = draft.add.map((id) => names.get(id)).filter((name): name is string => Boolean(name));
