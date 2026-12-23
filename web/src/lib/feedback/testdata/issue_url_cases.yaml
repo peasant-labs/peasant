@@ -12,6 +12,8 @@ requiredNames:
   - a-long-text-is-cut-at-its-end
   - a-cut-never-splits-a-letter
   - a-link-with-no-room-opens-an-empty-form
+  - a-name-in-the-address-is-left-out
+  - an-element-of-another-page-says-which
 cases:
   - name: a-problem-with-only-text
     input: {kind: problem, title: it broke, description: " it broke when I clicked. "}
@@ -46,8 +48,8 @@ cases:
 
         ## Screenshots
 
-        1. **the page `/projects`** (peasant-feedback-problem-1.png)
-        2. **error message** (peasant-feedback-problem-2.png)
+        1. **the page `/projects`** (peasant-feedback-20261223-143205-1.png)
+        2. **error message** (peasant-feedback-20261223-143205-2.png)
            this is the message.
            no reason is given.
   - name: a-picked-element-is-described-in-the-environment
@@ -75,3 +77,16 @@ cases:
     maxLength: 120
     input: {kind: problem, title: it broke, description: it broke.}
     expect: {truncated: true, template: in-app-problem.yml, details: null, environment: null}
+  - name: a-name-in-the-address-is-left-out
+    input: {kind: problem, title: it broke, description: it broke., route: /projects/secret-plan/26b72a23-cbfb-5d69-a87f-609bf30d3b85/, attachments: [{page: /map/secret-plan}]}
+    expect:
+      truncated: false
+      has: ["the page `/map/[hidden]`"]
+      lacks: [secret]
+      environmentHas: ["route: /projects/[hidden]/26b72a23-cbfb-5d69-a87f-609bf30d3b85/\n"]
+      environmentLacks: [secret]
+  - name: an-element-of-another-page-says-which
+    input: {kind: problem, title: it broke, description: it broke., route: /, attachments: [{page: /}, {element: row, route: /settings/}]}
+    expect:
+      truncated: false
+      environmentHas: ["screenshot 2: row\nroute: /settings/\n"]

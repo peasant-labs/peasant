@@ -202,15 +202,17 @@ describe:
     - a-masked-title-inside-a-picked-link-is-left-out
     - an-error-message-is-named-by-its-role
     - an-accessible-name-is-not-read
+    - a-section-is-named-by-its-heading-only
+    - an-id-made-from-a-name-stays-out
   cases:
     - name: describe-picked-element-captures-box
       html: '<section aria-label="Transcript"><div data-turn="1"><p id="p1">secret prompt</p></div><button id="btn">action</button></section>'
       pick: '#btn'
       masked: false
-      selector: '#btn'
-      label: 'button#btn'
+      selector: 'section > button'
+      label: 'button'
       displayName: 'button: action'
-      section: 'Transcript'
+      section: ''
       textSnippet: 'action'
       box:
         top: 10
@@ -221,10 +223,10 @@ describe:
       html: '<section aria-label="Transcript"><div data-turn="1"><p id="p1">secret prompt</p></div></section>'
       pick: '#p1'
       masked: true
-      selector: '#p1'
-      label: 'p#p1'
+      selector: 'section > div > p'
+      label: 'p'
       displayName: 'text'
-      section: 'Transcript'
+      section: ''
       textSnippet: '[masked transcript content]'
       box:
         top: 4
@@ -236,8 +238,8 @@ describe:
       html: '<section><h2 data-feedback-mask="transcript-content">secret title</h2><a id="row" href="/x"><b data-feedback-mask="transcript-content">secret prompt</b> 41 turns</a></section>'
       pick: '#row'
       masked: false
-      selector: '#row'
-      label: 'a#row'
+      selector: 'section > a'
+      label: 'a'
       displayName: 'link: 41 turns'
       section: ''
       textSnippet: '41 turns'
@@ -246,8 +248,8 @@ describe:
       html: '<div id="err" role="alert">could not publish</div>'
       pick: '#err'
       masked: false
-      selector: '#err'
-      label: 'div#err'
+      selector: 'div'
+      label: 'div'
       displayName: 'error message'
       section: ''
       textSnippet: 'could not publish'
@@ -256,11 +258,31 @@ describe:
       html: '<button id="open" aria-label="open secret prompt"><svg></svg></button>'
       pick: '#open'
       masked: false
-      selector: '#open'
-      label: 'button#open'
+      selector: 'button'
+      label: 'button'
       displayName: 'button'
       section: ''
       textSnippet: ''
+      box: {top: 0, left: 0, width: 10, height: 10}
+    - name: a-section-is-named-by-its-heading-only
+      html: '<section aria-label="branch secret-feature" id="branch-secret-feature"><h2>sessions</h2><button>choose</button></section>'
+      pick: 'button'
+      masked: false
+      selector: 'section > button'
+      label: 'button'
+      displayName: 'button: choose'
+      section: 'sessions'
+      textSnippet: 'choose'
+      box: {top: 0, left: 0, width: 10, height: 10}
+    - name: an-id-made-from-a-name-stays-out
+      html: '<div id="file-secret-plan" class="row"><span id="coverage-secret-project" class="note">all</span></div>'
+      pick: '.note'
+      masked: false
+      selector: 'div.row > span.note'
+      label: 'span.note'
+      displayName: 'part of the page'
+      section: ''
+      textSnippet: 'all'
       box: {top: 0, left: 0, width: 10, height: 10}
 
 pageRoots:

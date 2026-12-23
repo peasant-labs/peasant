@@ -144,7 +144,7 @@ describe('masking', () => {
   });
 
   it('derives targets and attribute props for every MaskCategory without leaf-class selectors', () => {
-    expect(FEEDBACK_EXCLUDE_SELECTORS).toEqual(['[data-feedback-widget]', '[data-fb]']);
+    expect(FEEDBACK_EXCLUDE_SELECTORS).toEqual(['[data-feedback-widget]', '[data-fb]', '.asb-scrim']);
     for (const category of ALL_MASK_CATEGORIES) {
       expect(feedbackMaskProps(category)).toEqual({ [FEEDBACK_MASK_ATTRIBUTE]: category.wire });
       expect(FEEDBACK_MASK_TARGETS[category.wire]).toContain(`[${FEEDBACK_MASK_ATTRIBUTE}="${category.wire}"]`);
@@ -155,6 +155,7 @@ describe('masking', () => {
     expect(FEEDBACK_MASK_TARGETS[MaskCategory.SensitiveInputs.wire]).toEqual([
       `[${FEEDBACK_MASK_ATTRIBUTE}="${MaskCategory.SensitiveInputs.wire}"]`,
       'input[type="password"]',
+      '.asb-account',
     ]);
     expect(selectorsForMaskMode(MaskMode.Masked)).toEqual([
       ...FEEDBACK_MASK_TARGETS[MaskCategory.TranscriptContent.wire],
@@ -187,7 +188,7 @@ describe('masking', () => {
     const [transcriptSection, sensitiveSection] = maskedCss.split('[data-feedback-mask="sensitive-inputs"],');
     // A shadow keeps the shape of the letters, so blurred text can be read back.
     expect(maskedCss.match(/text-shadow: [^;]+;/g)).toEqual(['text-shadow: none !important;', 'text-shadow: none !important;']);
-    expect(transcriptSection).toContain('text-decoration: line-through 1em var(--ink-3) !important;');
+    expect(transcriptSection).toContain('text-decoration-thickness: 1em !important;');
     expect(transcriptSection).not.toContain('background:');
     expect(transcriptSection).toContain('[data-feedback-mask="transcript-content"] svg {\n  color: var(--ink-2) !important;\n}');
     expect(transcriptSection).toContain('[data-feedback-mask="transcript-content"] img');

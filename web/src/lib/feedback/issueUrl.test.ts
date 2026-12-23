@@ -8,6 +8,7 @@ import { ALL_FEEDBACK_KINDS, IssueFormFieldId, type IssueDraftInput } from './ty
 interface AttachmentRow {
   readonly page?: string;
   readonly element?: string;
+  readonly route?: string;
   readonly note?: string;
   readonly snippet?: string;
 }
@@ -43,10 +44,11 @@ function draft({ input }: Case): IssueDraftInput {
   if (kind === undefined) throw new Error(`unknown kind ${input.kind}`);
   return {
     kind,
+    stamp: '20261223-143205',
     title: input.title,
     description: input.description.repeat(input.repeat ?? 1),
     attachments: (input.attachments ?? []).map((row, index) => ({
-      route: row.page ?? '/',
+      route: row.page ?? row.route ?? input.route ?? '/projects',
       note: row.note ?? '',
       element:
         row.element === undefined

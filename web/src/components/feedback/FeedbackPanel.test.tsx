@@ -33,6 +33,10 @@ interface Case {
   readonly holdCapture?: boolean;
   /** The browser refuses every download. */
   readonly blockDownloads?: boolean;
+  /** The browser refuses to copy text. */
+  readonly refuseCopy?: boolean;
+  /** The panel covers the page. */
+  readonly phone?: boolean;
   readonly search?: string;
   readonly steps: Step[];
 }
@@ -46,11 +50,14 @@ function Switch() {
 }
 
 let releases: (() => void)[] = [];
+let nextError: string | null = null;
 const open = vi.fn(() => null);
 const writeText = vi.fn(async (_text: string) => {});
 
 beforeEach(() => {
   releases = [];
+  nextError = null;
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 23, 14, 32, 5) });
   vi.stubGlobal('open', open);
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
   URL.createObjectURL = vi.fn(() => 'blob:shot');
@@ -60,6 +67,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   document.body.innerHTML = '';
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
   window.history.replaceState({}, '', '/');
@@ -91,6 +99,9 @@ const PLAY: Record<string, (value: never) => void | Promise<unknown>> = {
   pick: (id: string) => { fireEvent.click(document.getElementById(id)!); },
   pickerCancel: () => { fireEvent.click(document.querySelector('.fbw-picker-cancel')!); },
   drop: (id: string) => { document.getElementById(id)!.remove(); },
+  goTo: (path: string) => { window.history.replaceState({}, '', path); },
+  failNext: (error: string) => { nextError = error; },
+  inert: (inert: boolean) => { expect(document.querySelector('.asb-layout')!.hasAttribute('inert')).toBe(inert); },
   release: () => { releases.forEach((done) => done()); },
   text: (text: string) => waitFor(() => {
     const wanted = /^\/.*\/$/.test(text) ? text.slice(1, -1) : null;
@@ -145,9 +156,18 @@ describe('the feedback panel', () => {
     capture.downloadPngBlob.mockImplementation(() => {
       if (row.blockDownloads) throw new Error('blocked');
     });
+    writeText.mockImplementation(async () => {
+      if (row.refuseCopy) throw new Error('refused');
+    });
+    vi.stubGlobal('matchMedia', () => ({ matches: row.phone === true, addEventListener: () => {}, removeEventListener: () => {} }));
     capture.captureFeedbackArtifacts.mockImplementation(async (request: CaptureRequest): Promise<CaptureBatchResult> => {
       if (row.holdCapture) await new Promise<void>((done) => releases.push(done));
       if (row.captureError !== undefined) return { captures: [], errors: [row.captureError] };
+      if (nextError !== null) {
+        const errors = [nextError];
+        nextError = null;
+        return { captures: [], errors };
+      }
       const element = request.elements[0];
       return {
         errors: [],
@@ -166,7 +186,11 @@ describe('the feedback panel', () => {
     const save = document.body.appendChild(document.createElement('button'));
     save.id = 'save-button';
     save.textContent = 'save';
-    render(<FeedbackProvider><Switch /></FeedbackProvider>);
+    const secret = document.body.appendChild(document.createElement('p'));
+    secret.id = 'secret-block';
+    secret.setAttribute('data-feedback-mask', 'transcript-content');
+    secret.textContent = 'a prompt';
+    render(<FeedbackProvider><div className="asb-layout"><Switch /></div></FeedbackProvider>);
     await act(async () => {});
     for (const step of row.steps) {
       const [verb, value] = Object.entries(step)[0];

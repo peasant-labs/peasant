@@ -25,8 +25,10 @@
   }
 }
 
+/* The whole screen on a phone. FeedbackProvider makes the page behind it inert at the same width. */
 @media (width < 768px) {
   .fbp {
+    width: 100vw;
     border-left: 0;
   }
 }
@@ -47,7 +49,8 @@
   line-height: var(--lh-mono);
 }
 
-.fbp-head h2:focus {
+.fbp-head h2:focus,
+.fbp [tabindex='-1']:focus {
   outline: none;
 }
 

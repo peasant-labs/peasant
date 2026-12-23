@@ -74,7 +74,7 @@ cssCases:
       mustContain:
         - 'color: transparent !important;'
         - '-webkit-text-fill-color: transparent !important;'
-        - 'text-decoration: line-through 1em var(--ink-3) !important;'
+        - 'text-decoration-color: var(--ink-3) !important;'
         - 'text-shadow: none !important;'
         - 'background: var(--surface-2) !important;'
         - '[data-feedback-mask="transcript-content"]'

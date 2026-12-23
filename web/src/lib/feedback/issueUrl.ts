@@ -3,7 +3,6 @@
 import {
   IssueFormFieldId,
   type FeedbackContextInfo,
-  type FeedbackKind,
   type IssueDraftInput,
   type PickedElementInfo,
 } from './types';
@@ -25,26 +24,49 @@ export interface IssueUrlResult {
   readonly truncated: boolean;
 }
 
-/** The name a screenshot is saved under. The issue names it, so the two can be matched. */
-export function screenshotFilename(kind: FeedbackKind, imageNumber: number): string {
-  return `peasant-feedback-${kind.wire}-${imageNumber}.png`;
+/** When a report was put together, in local time: "20261223-143205". */
+export function reportStamp(now: Date = new Date()): string {
+  const two = (value: number) => String(value).padStart(2, '0');
+  const day = `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}`;
+  return `${day}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
+}
+
+/**
+ * The name a screenshot is saved under. The issue names it, so the two can be matched.
+ * Without the stamp a browser would rename the second report's file, and the name in
+ * the issue would be an older screenshot.
+ */
+export function screenshotFilename(stamp: string, imageNumber: number): string {
+  return `peasant-feedback-${stamp}-${imageNumber}.png`;
+}
+
+/** Pages whose address holds a project or a session. */
+const NAMED_PAGES: ReadonlySet<string> = new Set(['projects', 'sessions', 'review', 'map']);
+const OPAQUE_ID = /^[0-9a-f][0-9a-f-]{15,}$/i;
+
+/** A page's address without query and hash. A part that is a name, not an id, is left out. */
+export function publicRoute(route: string): string {
+  const [path] = route.split(/[?#]/, 1);
+  const [root, page, ...rest] = path.split('/');
+  if (!NAMED_PAGES.has(page)) return path;
+  return [root, page, ...rest.map((part) => (part === '' || OPAQUE_ID.test(part) ? part : '[hidden]'))].join('/');
 }
 
 export function formatEnvironmentBlock(ctx: FeedbackContextInfo): string {
-  // Defensively strip query/hash in case a caller passed a full location path.
-  const route = (ctx.route.split('?')[0] ?? '').split('#')[0] ?? '';
   return [
     `peasant version: ${ctx.appVersion}`,
-    `route: ${route}`,
+    `route: ${publicRoute(ctx.route)}`,
     `viewport: ${ctx.viewport.width}x${ctx.viewport.height}`,
     `theme: ${ctx.theme}`,
     `browser: ${ctx.userAgent}`,
   ].join('\n');
 }
 
-export function formatElementBlock(target: PickedElementInfo, imageNumber: number): string {
+/** `route` is where the element was, when that is not the page the report is about. */
+export function formatElementBlock(target: PickedElementInfo, imageNumber: number, route: string | null = null): string {
   const lines = [
     `screenshot ${imageNumber}: ${target.name}`,
+    ...(route === null ? [] : [`route: ${publicRoute(route)}`]),
     `element: ${target.label}`,
     `section: ${target.section}`,
     `selector: ${target.selector}`,
@@ -61,13 +83,13 @@ function fenceTextBlock(content: string): string {
 }
 
 /** What the person wrote, then their notes in the order of the screenshots. */
-export function formatDetails(input: Pick<IssueDraftInput, 'kind' | 'description' | 'attachments'>): string {
+export function formatDetails(input: Pick<IssueDraftInput, 'stamp' | 'description' | 'attachments'>): string {
   const description = input.description.trim();
   if (input.attachments.length === 0) return description;
   const rows = input.attachments.map((item, index) => {
-    const name = item.element === null ? `${PAGE_NAME} \`${item.route}\`` : item.element.name;
+    const name = item.element === null ? `${PAGE_NAME} \`${publicRoute(item.route)}\`` : item.element.name;
     const note = item.note.trim().replace(/\n+/g, '\n   ');
-    const head = `${index + 1}. **${name}** (${screenshotFilename(input.kind, index + 1)})`;
+    const head = `${index + 1}. **${name}** (${screenshotFilename(input.stamp, index + 1)})`;
     return note === '' ? head : `${head}\n   ${note}`;
   });
   return `${description}\n\n## Screenshots\n\n${rows.join('\n')}`;
@@ -76,7 +98,9 @@ export function formatDetails(input: Pick<IssueDraftInput, 'kind' | 'description
 /** The environment field: the page and version, then the first `kept` picked elements. */
 function formatEnvironment(input: IssueDraftInput, kept: number): string {
   const blocks = input.attachments.flatMap((item, index) =>
-    item.element === null ? [] : [fenceTextBlock(formatElementBlock(item.element, index + 1))],
+    item.element === null ? [] : [
+      fenceTextBlock(formatElementBlock(item.element, index + 1, item.route === input.context.route ? null : item.route)),
+    ],
   );
   const parts = [fenceTextBlock(formatEnvironmentBlock(input.context)), ...blocks.slice(0, kept)];
   const omitted = blocks.length - Math.min(kept, blocks.length);

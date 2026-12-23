@@ -24,6 +24,7 @@ const CASES_PATH = 'src/lib/feedback/testdata/state_machine_cases.yaml';
 const fixture = YAML.parse(readFileSync(resolve(process.cwd(), CASES_PATH), 'utf8')) as { requiredNames: string[]; cases: Case[] };
 
 const ROUTE = '/projects';
+const STAMP = '20261223-143205';
 
 /** The screenshot the pending capture asked for. */
 function shot(state: FeedbackState, kind: CaptureKind): CaptureArtifact {
@@ -60,9 +61,10 @@ const PLAY: Record<string, (value: never, state: FeedbackState) => FeedbackEvent
   fail: () => ({ type: Type.CaptureFailed, error: 'no canvas' }),
   remove: (id: number) => ({ type: Type.RemoveAttachment, id }),
   show: (id: number) => ({ type: Type.SetMaskMode, id, maskMode: MaskMode.Unmasked, route: ROUTE }),
-  review: () => ({ type: Type.Review }),
+  showElsewhere: (id: number) => ({ type: Type.SetMaskMode, id, maskMode: MaskMode.Unmasked, route: '/elsewhere' }),
+  review: () => ({ type: Type.Review, stamp: STAMP }),
   finish: () => ({ type: Type.Finished, finish: { url: 'https://example.test/', truncated: false, unsavedIds: [] } }),
-  back: () => ({ type: Type.BackToReview }),
+  back: () => ({ type: Type.BackToReview, stamp: STAMP }),
 };
 
 function eventFor(step: Step, state: FeedbackState): FeedbackEvent {
