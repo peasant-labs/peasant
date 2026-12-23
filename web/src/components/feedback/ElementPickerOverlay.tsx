@@ -63,6 +63,12 @@ function sameBox(a: ElementBox | null, b: ElementBox): boolean {
   return Boolean(a && a.top === b.top && a.left === b.left && a.width === b.width && a.height === b.height);
 }
 
+/** Which edge of the element its name starts from: the one that leaves the name the most room. */
+function nameEdge(box: ElementBox, viewportWidth: number): { left: number } | { right: number } {
+  const right = viewportWidth - (box.left + box.width);
+  return box.left > viewportWidth / 2 ? { right: Math.max(0, right) } : { left: Math.max(0, box.left) };
+}
+
 /**
  * Full-viewport element picker overlay using four non-interactive scrim rects
  * around the highlighted target, an amber focus ring, and keyboard traversal.
@@ -275,7 +281,7 @@ export function ElementPickerOverlay({ active, adapter, onConfirm, onCancel }: E
           <span
             className="fbw-picker-name"
             aria-hidden="true"
-            style={{ left: Math.max(0, box.left), top: box.top }}
+            style={{ ...nameEdge(box, vw), top: box.top }}
             // Above the element, or inside its top edge where there is no room above.
             data-inside={box.top < NAME_ROOM_PX || undefined}
           >

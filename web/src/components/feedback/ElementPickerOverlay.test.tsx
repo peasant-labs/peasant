@@ -174,6 +174,17 @@ describe('ElementPickerOverlay', () => {
     expect(root.querySelector('.fbw-picker-ring')).toBeNull();
   });
 
+  it('keeps the name on screen for an element at the right edge', () => {
+    const card = document.body.appendChild(document.createElement('button'));
+    const { adapter } = createFakeAdapter();
+    render(<ElementPickerOverlay active adapter={adapter} onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    const name = () => document.querySelector<HTMLElement>('.fbw-picker-name')!.style;
+
+    mockRect(card, { top: 100, left: window.innerWidth - 120, width: 100, height: 28 });
+    fireEvent.pointerMove(card);
+    expect([name().left, name().right]).toEqual(['', '20px']);
+  });
+
   it('intercepts capture-phase click and confirms without activating page listeners', () => {
     const pageClick = vi.fn();
     const target = document.createElement('button');
