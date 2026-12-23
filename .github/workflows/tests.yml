@@ -577,12 +577,14 @@ jobs:
     permissions:
       contents: read
     runs-on: blacksmith-2vcpu-ubuntu-2404-arm
-    # 20 minutes = the measured arm64 subset job wall (9m54s-10m31s on a 2-vCPU
-    # Blacksmith runner) plus ~2x headroom. This lane is measured and reported,
-    # not a budget commitment (its wall-clock variance is not deterministically
-    # testable); the cap is wedging protection only. It is NOT gated on the
-    # 5-minute aggregate, which is assessed on the amd64 pool gate.
-    timeout-minutes: 20
+    # 35 minutes = the measured job wall on a 2-vCPU Blacksmith runner plus
+    # headroom: the subset takes about 11 minutes and the Windows typecheck more
+    # than 8, so passing runs took 18m38s-18m53s and two were cut off at 20
+    # minutes. This lane is measured and reported, not a budget commitment (its
+    # wall-clock variance is not deterministically testable); the cap is wedging
+    # protection only. It is NOT gated on the 5-minute aggregate, which is
+    # assessed on the amd64 pool gate.
+    timeout-minutes: 35
     # The lane's no-race posture is pinned explicitly by -race=false in the
     # test step below: the gate's -race flag defaults ON, so the flag is the
     # single driver. No RACE env is set here — the gate reads no environment.
@@ -633,7 +635,7 @@ jobs:
           # budget is not applicable (TESTING.md, "Subset runs"). The gate's
           # -race flag defaults ON, so -race=false pins the lane's no-race
           # posture explicitly. The gate runs each package with -timeout=0, so
-          # this job's 20-minute cap is the wall.
+          # this job's 35-minute cap is the wall.
           # The out dir follows the gate's local convention — UTC-stamped
           # $TESTGATE_OUT — and lands in $RUNNER_TEMP, not the workspace; the
           # GITHUB_ENV stamp is the artifact step's pointer to it.
@@ -693,7 +695,8 @@ jobs:
       # this branch: it broke no build and ran in no job. `go vet` does typecheck
       # test files, and the repository's own vet wrapper already keeps the
       # vendored driver's audited uintptr conversions exempt, so it is reused
-      # here with the target set rather than reimplemented. About 17 seconds.
+      # here with the target set rather than reimplemented. More than 8 minutes with
+      # no Windows build cache.
       - name: Typecheck Windows test files
         run: nix develop -c env CGO_ENABLED=0 GOOS=windows GOARCH=amd64 ./scripts/vet-go.sh
 
