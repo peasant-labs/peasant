@@ -10,6 +10,8 @@ import { useMemo } from 'react';
 import type { DecodedChangeDetailPayload } from '@/lib/api/map';
 import { quantizeLevel } from '@/components/map';
 import { Treemap, type TreemapDatum } from '@/lib/ft-ui';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 
 /** Stable DOM id for a changed-file row, shared with ChangeDetail's FileRow so
  *  the treemap can scroll to the exact file. getElementById tolerates slashes. */
@@ -76,12 +78,14 @@ export function ChangeTreemap({
       </div>
       {/* ft-ui Treemap: squarified, one tile per file, area ∝ churn.
           height=240 gives a reasonable banner aspect in a 4:3 layout space. */}
-      <Treemap
-        data={data}
-        height={240}
-        ariaLabel={`Changed files sized by churn${churnLabel}`}
-        onSelect={(id) => onSelectFile(id)}
-      />
+      <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
+        <Treemap
+          data={data}
+          height={240}
+          ariaLabel={`Changed files sized by churn${churnLabel}`}
+          onSelect={(id) => onSelectFile(id)}
+        />
+      </div>
     </section>
   );
 }

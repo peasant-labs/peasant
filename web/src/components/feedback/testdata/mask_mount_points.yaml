@@ -118,6 +118,14 @@ requiredNames:
   - dev-visual-harness
   - dev-changes-harness
   - session-detail-publish-dialog-panel
+  - setup-review-username
+  - home-browse-channel-error
+  - home-browse-discovery-error
+  - review-treemap-dormant
+  - settings-load-error
+  - share-load-error
+  - village-observations
+  - village-history-collective-filter
 cases:
   - name: kickstart-privacy-example-lines
     component: ExampleLines
@@ -654,3 +662,43 @@ cases:
     file: src/components/session-detail/v2/publish/useTranscriptPublish.tsx
     category: sensitive-inputs
     expectedText: Secret Publish Session Title
+  - name: setup-review-username
+    component: ReviewSaveStep (logged-in name)
+    file: src/components/setup/ReviewSaveStep.tsx
+    category: sensitive-inputs
+    expectedText: secret-login-name
+  - name: home-browse-channel-error
+    component: LegacyHomeBrowse (channel error)
+    file: src/components/home/LegacyHomeBrowse.tsx
+    category: sensitive-inputs
+    expectedText: failed opening /home/alice/secret-store.db
+  - name: home-browse-discovery-error
+    component: LegacyHomeBrowse (project discovery error)
+    file: src/components/home/LegacyHomeBrowse.tsx
+    category: sensitive-inputs
+    expectedText: failed reading /home/alice/secret-project
+  - name: review-treemap-dormant
+    component: ChangeTreemap (file names)
+    file: src/app/review/[[...segments]]/ChangeTreemap.tsx
+    category: transcript-content
+    expectedText: src/secret-treemap-file.ts
+  - name: settings-load-error
+    component: SettingsPageClient (settings could not be read)
+    file: src/app/settings/SettingsPageClient.tsx
+    category: sensitive-inputs
+    expectedText: failed reading /home/alice/.config/peasant/config.yaml
+  - name: share-load-error
+    component: ShareWizardClient (technical details)
+    file: src/app/share/ShareWizardClient.tsx
+    category: sensitive-inputs
+    expectedText: failed opening /home/alice/secret-sessions.db
+  - name: village-observations
+    component: VillagePageClient (observations view)
+    file: src/app/village/VillagePageClient.tsx
+    category: transcript-content
+    expectedText: Secret Observed Collective
+  - name: village-history-collective-filter
+    component: VillagePageClient (collective filter)
+    file: src/app/village/VillagePageClient.tsx
+    category: sensitive-inputs
+    expectedText: secret-collective-id

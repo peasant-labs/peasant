@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { parse } from 'yaml';
 import {
   AutoPublishEvent,
   AutoPublishHookStatus,
@@ -38,6 +39,7 @@ import { SelectionNodeKind } from '@/lib/ft-ui';
 import { kickstartCopy } from '@/lib/kickstart/copy';
 import type { KickstartSession } from '@/lib/kickstart/model';
 import {
+  KickstartConnectAnswer,
   KickstartDiffLineType,
   KickstartFieldKind,
   KickstartIngestState,
@@ -65,6 +67,7 @@ const envState = vi.hoisted(() => ({
   searchParams: new URLSearchParams(),
   pathname: `/projects/${'a'.repeat(64)}/sess-1`,
   wsChannel: (_sub: unknown): unknown => ({ sessions: [] }),
+  channelFault: null as { message: string } | null,
   previewListener: null as ((event: unknown) => void) | null,
   previewLines: [] as string[],
 }));
@@ -124,7 +127,7 @@ vi.mock('@/contexts/WebSocketContext', () => ({
   useChannel: (sub: unknown) => ({
     data: envState.wsChannel(sub),
     connected: true,
-    channelFault: null,
+    channelFault: envState.channelFault,
     connectionFault: null,
     refresh: vi.fn(),
   }),
@@ -162,6 +165,7 @@ import { ExampleLines } from '@/components/kickstart/PrivacyStep';
 import PreviewSlot, { PreviewSlotContent } from '@/components/kickstart/PreviewSlot';
 import { ImportPrivacyStep } from '@/components/setup/ImportPrivacyStep';
 import { FirstSessionsList } from '@/components/setup/FirstSessionsList';
+import { ReviewSaveStep } from '@/components/setup/ReviewSaveStep';
 import { SelectionStep } from '@/components/kickstart/SelectionStep';
 import SessionPreview from '@/components/kickstart/SessionPreview';
 import { FinishPanel } from '@/components/kickstart/FinishPanel';
@@ -178,6 +182,7 @@ import { GroupedSessionsSection } from '@/components/sessions/GroupedSessionsSec
 import { AllSessions } from '@/components/sessions/AllSessions';
 import { RootSessionList } from '@/components/home/RootSessionList';
 import { HomeColumn, HomeGroupBy } from '@/components/home/homeColumns';
+import LegacyHomeBrowse from '@/components/home/LegacyHomeBrowse';
 import HomePage from '@/app/page';
 import { CommandPalette, OPEN_COMMAND_PALETTE_EVENT } from '@/components/command/CommandPalette';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
@@ -194,6 +199,9 @@ import { MapPageClient, MapShell } from '@/app/map/[[...segments]]/MapPageClient
 import { ProjectPicker } from '@/components/picker/ProjectPicker';
 import { TimeStrip } from '@/components/map/TimeStrip';
 import { AnalyticsPageClient } from '@/app/analytics/AnalyticsPageClient';
+import { ChangeTreemap } from '@/app/review/[[...segments]]/ChangeTreemap';
+import { ShareWizardClient } from '@/app/share/ShareWizardClient';
+import VillagePageClient from '@/app/village/VillagePageClient';
 import SettingsPageClient from '@/app/settings/SettingsPageClient';
 import { SettingKeyRow } from '@/components/settings/SettingKeyRow';
 import { VillageAccountRow } from '@/components/settings/VillageAccountRow';
@@ -322,9 +330,122 @@ function renderPicker(label: string): void {
   );
 }
 
+const SETUP_SESSION: KickstartSession = {
+  id: 'ks-1',
+  scope: KickstartScope.Full,
+  revision: 1,
+  openedAt: '2026-08-12T00:00:00Z',
+  stops: [],
+  connect: { offered: false, afterStop: null, prompt: null, skip: null },
+  scan: { state: KickstartScanState.Done, phase: null, notice: null, done: 0, total: 0, error: null, lockedNodes: 0, droppedSelections: 0, droppedLabels: [] },
+  village: { connected: false, url: null, userId: null },
+  conflicts: [],
+};
+
+/** Mounts the online page with one saved collective of this name. */
+async function renderVillage(collective: string): Promise<HTMLElement> {
+  const { catalog } = parse(readFileSync(resolve(process.cwd(), 'src/lib/village/testdata/observations.yaml'), 'utf8'), { merge: true }) as {
+    catalog: { collectives: { name: string }[] };
+  };
+  catalog.collectives[0].name = collective;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === LocalRoute.GetSyncAuth.pattern) return jsonResponse({ authenticated: false });
+      return jsonResponse(catalog);
+    }),
+  );
+  const { container } = render(<VillagePageClient />);
+  await screen.findAllByText(collective);
+  return container;
+}
+
 type MountRenderer = (c: MountPointCase) => Promise<Element>;
 
 const RENDERERS: Record<string, MountRenderer> = {
+  'setup-review-username': async (c) => {
+    const stop = { key: 'how', kind: KickstartStopKind.Config, title: 'how', visible: true, intro: null, hints: [], summary: null, diff: null };
+    const { container } = render(
+      <ReviewSaveStep
+        stop={{ ...stop, key: 'review', kind: KickstartStopKind.Review, fields: [] }}
+        session={{
+          ...SETUP_SESSION,
+          stops: [
+            {
+              ...stop,
+              fields: [{ key: 'connect', kind: KickstartFieldKind.Action, label: 'publishing', description: null, value: null, options: [], example: [], refusal: null }],
+            },
+          ],
+        }}
+        api={{ refusal: [], resolve: vi.fn() } as unknown as Parameters<typeof ReviewSaveStep>[0]['api']}
+        copy={kickstartCopy(KickstartScope.Full)}
+        how={KickstartConnectAnswer.Accept}
+        username={c.expectedText}
+        onEdit={vi.fn()}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelector('dt')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'home-browse-channel-error': async (c) => {
+    envState.channelFault = { message: c.expectedText };
+    render(<LegacyHomeBrowse view="flat" />);
+    return screen.getByText(c.expectedText);
+  },
+
+  'home-browse-discovery-error': async (c) => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: c.expectedText }, 500)));
+    render(<LegacyHomeBrowse view="projects" />);
+    return screen.findByText((text) => text.includes(c.expectedText));
+  },
+
+  'review-treemap-dormant': async (c) => {
+    const { container } = render(
+      <ChangeTreemap
+        payload={{ ...CHANGE_DETAIL_PAYLOAD, files: [{ ...CHANGE_DETAIL_PAYLOAD.files[0], path: c.expectedText }] }}
+        onSelectFile={vi.fn()}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelector('.v2-eyebrow')!, MaskMode.Masked)).toBe(false);
+    return screen.getByRole('button', { name: (name) => name.includes(c.expectedText) });
+  },
+
+  'settings-load-error': async (c) => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: c.expectedText }, 500)));
+    render(<SettingsPageClient section="advanced" />);
+    return screen.findByText((text) => text.includes(c.expectedText));
+  },
+
+  'share-load-error': async (c) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).includes('/config/mock') ? jsonResponse({ enabled: false }) : jsonResponse({ error: c.expectedText }, 500)),
+    );
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
+    const details = await screen.findByText((text) => text.includes(c.expectedText));
+    expect(isInsideMaskedElement(screen.getByText('technical details'), MaskMode.Masked)).toBe(false);
+    return details;
+  },
+
+  'village-observations': async (c) => {
+    const container = await renderVillage(c.expectedText);
+    expect(isInsideMaskedElement(container.querySelector('h1')!, MaskMode.Masked)).toBe(false);
+    return screen.getAllByText(c.expectedText)[0];
+  },
+
+  'village-history-collective-filter': async (c) => {
+    const user = userEvent.setup();
+    await renderVillage('any collective');
+    await user.click(screen.getByRole('tab', { name: /history/i }));
+    const input = await screen.findByLabelText(/^collective id/);
+    await user.type(input, c.expectedText);
+    expect(input).toHaveValue(c.expectedText);
+    return input;
+  },
+
   'kickstart-privacy-example-lines': async (c) => {
     render(
       <ExampleLines
@@ -3924,6 +4045,7 @@ describe('feedback mask mount points', () => {
     envState.searchParams = new URLSearchParams();
     envState.pathname = `/projects/${ALPHA_HASH}/sess-1`;
     envState.wsChannel = () => ({ sessions: [] });
+    envState.channelFault = null;
     envState.previewListener = null;
     envState.previewLines = [];
     window.localStorage.clear();
