@@ -48,6 +48,8 @@ export function useFeedbackControl(): FeedbackControl | null {
 
 /** Says on the document that the panel has a column of its own, so the page makes room (feedback-panel.css). */
 const DOCKED_ATTRIBUTE = 'data-feedback-docked';
+/** Says that the panel is on screen, docked or not, so what floats at the right edge can move (`--feedback-dock-width`). */
+const OPEN_ATTRIBUTE = 'data-feedback-open';
 
 /** Where the panel covers the whole page (feedback-panel.css), so nothing behind it can be reached. */
 const COVERS_PAGE = '(width < 768px)';
@@ -101,6 +103,11 @@ export function FeedbackProvider({ children }: { children: ReactNode }): ReactEl
   const { step, pending } = state;
   const visible = enabled && step !== FeedbackStep.Closed && step !== FeedbackStep.Picking;
   const docked = visible && pending === null;
+  useEffect(() => {
+    if (!visible) return;
+    document.documentElement.setAttribute(OPEN_ATTRIBUTE, '');
+    return () => document.documentElement.removeAttribute(OPEN_ATTRIBUTE);
+  }, [visible]);
   useEffect(() => {
     if (!docked) return;
     document.documentElement.setAttribute(DOCKED_ATTRIBUTE, '');
