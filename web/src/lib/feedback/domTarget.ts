@@ -1,3 +1,4 @@
+import { isInsideMaskedElement } from './masking';
 import {
   PickerDirection,
   type ElementPickerAdapter,
@@ -93,6 +94,82 @@ export function feedbackLabelFor(el: Element): string {
 }
 
 /**
+ * The text an element shows, without what a screenshot of it would hide: a row
+ * is not masked itself, but the session title inside it is. An accessible name is
+ * never read, because it can say what the screen does not.
+ */
+export function unmaskedTextOf(el: Element): string {
+  const doc = el.ownerDocument;
+  const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let text = '';
+  while (walker.nextNode()) {
+    const parent = walker.currentNode.parentElement;
+    if (parent !== null && !isInsideMaskedElement(parent)) text += `${walker.currentNode.nodeValue ?? ''} `;
+  }
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+/** What a person calls an element, by its role and then its tag. */
+const NAME_BY_ROLE: ReadonlyMap<string, string> = new Map([
+  ['alert', 'error message'],
+  ['status', 'status message'],
+  ['dialog', 'dialog'],
+  ['button', 'button'],
+  ['link', 'link'],
+  ['tab', 'tab'],
+  ['checkbox', 'checkbox'],
+  ['switch', 'switch'],
+  ['row', 'row'],
+  ['img', 'picture'],
+  ['navigation', 'navigation'],
+]);
+const NAME_BY_TAG: ReadonlyMap<string, string> = new Map([
+  ['button', 'button'],
+  ['a', 'link'],
+  ['input', 'field'],
+  ['textarea', 'field'],
+  ['select', 'field'],
+  ['label', 'label'],
+  ['img', 'picture'],
+  ['svg', 'icon'],
+  ['h1', 'heading'],
+  ['h2', 'heading'],
+  ['h3', 'heading'],
+  ['h4', 'heading'],
+  ['p', 'text'],
+  ['table', 'table'],
+  ['tr', 'row'],
+  ['td', 'cell'],
+  ['th', 'column heading'],
+  ['li', 'list item'],
+  ['ul', 'list'],
+  ['ol', 'list'],
+  ['nav', 'navigation'],
+  ['aside', 'side panel'],
+  ['main', 'page body'],
+  ['form', 'form'],
+  ['pre', 'code'],
+  ['code', 'code'],
+]);
+const UNNAMED = 'part of the page';
+/** The kinds whose own words say which one it is. */
+const NAMED_BY_TEXT: ReadonlySet<string> = new Set(['button', 'link', 'tab', 'heading', 'label']);
+const NAME_TEXT_MAX_CHARS = 40;
+
+/**
+ * What a person would call an element: "button: save", "error message". The words
+ * after the colon are the ones a screenshot of it would show.
+ */
+export function feedbackNameFor(el: Element): string {
+  const kind =
+    NAME_BY_ROLE.get(el.getAttribute('role') ?? '') ?? NAME_BY_TAG.get(el.tagName.toLowerCase()) ?? UNNAMED;
+  if (isInsideMaskedElement(el)) return kind;
+  const words = NAMED_BY_TEXT.has(kind) ? unmaskedTextOf(el) : '';
+  if (words === '') return kind;
+  return `${kind}: ${words.length <= NAME_TEXT_MAX_CHARS ? words : `${words.slice(0, NAME_TEXT_MAX_CHARS)}…`}`;
+}
+
+/**
  * The owning section of an element: the nearest `<section>` ancestor, named by its
  * `aria-label`, its first heading, or its id. Empty when no section scopes it.
  */
@@ -105,7 +182,8 @@ export function feedbackSectionOf(el: Element): string {
       if (label && label.trim()) return label.trim();
       const heading =
         node.querySelector(':scope > h1, :scope > h2, :scope > h3, :scope > h4') ?? node.querySelector('h1, h2, h3, h4');
-      const headingText = (heading?.textContent ?? '').trim();
+      // A heading can be transcript text, such as a session's title.
+      const headingText = heading ? unmaskedTextOf(heading) : '';
       if (headingText) return headingText;
       if (node.id) return '#' + node.id;
     }
@@ -126,7 +204,8 @@ export function feedbackTargetFrom(el: Element): LegacyDomTarget {
 
 /**
  * Collapses whitespace in `textContent` and caps at `maxChars` (default 120).
- * Returns a fixed placeholder when the element is inside a masked region.
+ * Text a screenshot would hide is left out, and an element inside a masked region
+ * gives a fixed placeholder.
  */
 export function safeTextSnippetFor(
   el: Element,
@@ -135,7 +214,7 @@ export function safeTextSnippetFor(
 ): string {
   if (masked) return MASKED_TEXT_SNIPPET;
   if (maxChars <= 0) return '';
-  const collapsed = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const collapsed = unmaskedTextOf(el);
   return collapsed.length <= maxChars ? collapsed : collapsed.slice(0, maxChars);
 }
 
@@ -145,6 +224,7 @@ export function describePickedElement(el: Element, masked: boolean): PickedEleme
   return {
     selector: feedbackSelectorFor(el),
     label: feedbackLabelFor(el),
+    name: feedbackNameFor(el),
     section: feedbackSectionOf(el),
     textSnippet: safeTextSnippetFor(el, masked),
     box: {
@@ -274,7 +354,7 @@ export function createBrowserPickerAdapter(isMasked: (el: Element) => boolean): 
   return {
     isIgnoredElement: isIgnoredFeedbackElement,
     isTooLargeRect,
-    labelFor: feedbackLabelFor,
+    nameFor: feedbackNameFor,
     sectionOf: feedbackSectionOf,
     describe: (el) => describePickedElement(el, isMasked(el)),
     step: stepDomTarget,

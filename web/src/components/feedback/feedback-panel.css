@@ -1,0 +1,336 @@
+/* The feedback panel: a column at the right of the page. Tokens only, square,
+   both themes via [data-theme]. */
+
+:root {
+  --fbp-width: 30rem;
+}
+
+.fbp {
+  position: fixed;
+  inset: 0 0 0 auto;
+  z-index: var(--z-nav);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(var(--fbp-width), 100vw);
+  border-left: var(--bd-strong);
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+/* Beside the page where both fit. Below that the panel lies over the page. */
+@media (width >= 1200px) {
+  [data-feedback-docked] .asb-layout {
+    margin-inline-end: var(--fbp-width);
+  }
+}
+
+@media (width < 768px) {
+  .fbp {
+    border-left: 0;
+  }
+}
+
+.fbp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: var(--bd);
+}
+
+.fbp-head h2 {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-md);
+  line-height: var(--lh-mono);
+}
+
+.fbp-head h2:focus {
+  outline: none;
+}
+
+.fbp-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-5);
+}
+
+.fbp-body > * {
+  flex: none;
+}
+
+.fbp .is-field {
+  margin-bottom: 0;
+}
+
+.fbp-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.fbp .segmented,
+.fbp .seg,
+.fbp-wide {
+  width: 100%;
+  justify-content: center;
+}
+
+.fbp-items,
+.fbp-review-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fbp-item {
+  border: var(--bd);
+}
+
+.fbp-item-body {
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr);
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+}
+
+/* One screenshot has the room to be read. */
+.fbp-item:only-child .fbp-item-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.fbp-item:only-child .fbp-shot {
+  aspect-ratio: 16 / 9;
+}
+
+.fbp-shot {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  aspect-ratio: 8 / 5;
+  /* A small close-up is never drawn larger than it is: it would blur. */
+  object-fit: scale-down;
+  border: var(--bd);
+  background: var(--surface-2);
+}
+
+.fbp-item-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.fbp-item-name {
+  font-family: var(--font-body);
+  font-size: var(--fs-body);
+  overflow-wrap: anywhere;
+}
+
+.fbp-quiet,
+.fbp-mask,
+.fbp-file {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  line-height: var(--lh-mono);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.fbp-mask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.fbp-mask .lucide {
+  width: var(--ic-sm);
+  height: var(--ic-sm);
+}
+
+.fbp-link {
+  padding: var(--sp-1) 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+  cursor: pointer;
+}
+
+.fbp-link:disabled {
+  color: var(--ink-3);
+  cursor: default;
+}
+
+.fbp-link:focus-visible,
+.fbp-note:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.fbp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.fbp-item-text .fbp-actions {
+  margin-inline-start: calc(-1 * var(--sp-2));
+}
+
+.fbp-note {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--control-h);
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  border-top: var(--bd);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  field-sizing: content;
+  resize: vertical;
+}
+
+.fbp-note::placeholder {
+  color: var(--ink-3);
+}
+
+.fbp-notice {
+  display: flex;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: var(--stroke-hairline) solid var(--warning);
+  background: var(--warning-soft);
+}
+
+.fbp-item .fbp-notice {
+  border-width: var(--stroke-hairline) 0 0;
+}
+
+.fbp-notice.is-err {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.fbp-notice > .lucide {
+  flex: none;
+  width: var(--ic-md);
+  height: var(--ic-md);
+  margin-top: var(--sp-1);
+}
+
+.fbp-notice p,
+.fbp-prose,
+.fbp-hint,
+.fbp-target p,
+.fbp-review-note {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  overflow-wrap: anywhere;
+}
+
+.fbp-notice .fbp-actions,
+.fbp-notice .btn {
+  margin-top: var(--sp-2);
+}
+
+.fbp-hint,
+.fbp-target p {
+  color: var(--ink-2);
+}
+
+.fbp-taking {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  min-height: var(--control-h);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  color: var(--ink-2);
+}
+
+.fbp-target {
+  padding: var(--sp-3);
+  border: var(--bd-strong);
+  background: var(--surface-elev);
+}
+
+.fbp-target .is-warn {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.fbp-review-items {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.fbp-review-items li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.fbp-added summary {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  cursor: pointer;
+}
+
+.fbp-added[open] summary {
+  margin-bottom: var(--sp-2);
+}
+
+.fbp-environment {
+  margin: 0;
+  padding: var(--sp-3);
+  border: var(--bd);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  line-height: var(--lh-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.fbp-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  border-top: var(--bd);
+}
+
+.fbp-foot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
