@@ -1,0 +1,212 @@
+# The feedback panel, played as a person would use it: from the switch in the
+# sidebar to GitHub's form. Each step is one action or one check.
+# `capture` scripts what taking a screenshot does: ok, held (until `release`),
+# or an error text.
+requiredNames:
+  - opening-takes-a-screenshot-and-asks-what-happened
+  - the-page-gets-its-room-back-when-the-panel-closes
+  - escape-closes-and-keeps-what-was-written
+  - cancel-throws-the-report-away
+  - finishing-opens-github-and-saves-the-screenshots
+  - finishing-never-says-sent
+  - a-report-needs-words
+  - an-idea-asks-for-the-idea
+  - a-picked-element-gets-its-own-note
+  - escape-stops-picking
+  - the-cancel-button-stops-picking
+  - showing-transcripts-asks-first
+  - transcripts-can-be-hidden-again
+  - review-says-when-transcripts-are-visible
+  - a-gone-element-is-named-as-gone
+  - a-failed-screenshot-leaves-the-report-usable
+  - a-removed-page-can-be-attached-again
+  - review-shows-what-peasant-adds
+  - a-long-text-can-be-copied-whole
+  - a-screenshot-that-cannot-be-saved-is-named
+  - turned-off-by-the-address
+cases:
+  - name: opening-takes-a-screenshot-and-asks-what-happened
+    capture: held
+    steps:
+      - open: true
+      - focused: "what happened?"
+      - text: taking a screenshot
+      - docked: false
+      - disabled: review
+      - release: true
+      - text: this page
+      - text: taken as you opened feedback
+      - text: transcripts hidden
+      - docked: true
+      - captured: [page masked]
+  - name: the-page-gets-its-room-back-when-the-panel-closes
+    steps: [{open: true}, {docked: true}, {click: close feedback}, {docked: false}, {panel: false}, {focused: feedback}]
+  - name: escape-closes-and-keeps-what-was-written
+    steps:
+      - open: true
+      - type: {"what happened?": it broke}
+      - key: Escape
+      - panel: false
+      - open: true
+      - value: {"what happened?": it broke}
+      # The screenshot is the one from before: opening again takes no other.
+      - captured: [page masked]
+  - name: cancel-throws-the-report-away
+    steps:
+      - open: true
+      - type: {"what happened?": it broke}
+      - click: cancel
+      - panel: false
+      - open: true
+      - value: {"what happened?": ""}
+  - name: finishing-opens-github-and-saves-the-screenshots
+    steps:
+      - open: true
+      - type: {"what happened?": it broke}
+      - type: {"note for screenshot 1, this page": top left}
+      - click: review
+      - focused: review
+      - value: {title: it broke}
+      - type: {title: the panel broke}
+      - click: finish on github
+      - opened:
+          template: in-app-problem.yml
+          title: the panel broke
+          detailsHas: [it broke, top left, peasant-feedback-problem-1.png]
+          environmentHas: ["peasant version: 0.14.2", "route: /projects/wren"]
+          environmentLacks: [secret]
+      - saved: [peasant-feedback-problem-1.png]
+      - focused: finish on github
+      - link: open the issue again
+      - click: "copy: peasant-feedback-problem-1.png"
+      - text: image copied; paste it into the issue
+      - click: done
+      - panel: false
+  - name: finishing-never-says-sent
+    steps:
+      - open: true
+      - type: {"what happened?": it broke}
+      - click: review
+      - noText: [sent]
+      - click: finish on github
+      - text: a filled-in issue opened in a new tab. nothing is posted until you submit it there.
+      - noText: [sent]
+  - name: a-report-needs-words
+    steps:
+      - open: true
+      - click: review
+      - text: say what happened first.
+      - focused: "what happened?"
+      - type: {"what happened?": it broke}
+      - noText: [say what happened first.]
+  - name: an-idea-asks-for-the-idea
+    steps:
+      - open: true
+      - click: idea
+      - type: {"what is your idea?": show the turn count}
+      - click: review
+      - text: new idea · peasant-labs/peasant
+      - click: finish on github
+      - opened: {template: in-app-feature.yml, title: show the turn count, detailsHas: [], environmentHas: [], environmentLacks: []}
+      - saved: [peasant-feedback-feature-1.png]
+  - name: a-picked-element-gets-its-own-note
+    steps:
+      - open: true
+      - click: pick an element
+      - panel: false
+      - pick: save-button
+      - focused: "note for screenshot 2, button: save"
+      - captured: [page masked, save-button masked]
+      - text: close-up of one element
+      - button: pick another element
+  - name: escape-stops-picking
+    steps: [{open: true}, {click: pick an element}, {panel: false}, {key: Escape}, {panel: true}, {captured: [page masked]}, {focused: feedback}]
+  - name: the-cancel-button-stops-picking
+    steps: [{open: true}, {click: pick an element}, {pickerCancel: true}, {panel: true}, {captured: [page masked]}]
+  - name: showing-transcripts-asks-first
+    steps:
+      - open: true
+      - click: "show transcripts: screenshot 1, this page"
+      - captured: [page masked]
+      - click: keep hidden
+      - captured: [page masked]
+      - click: "show transcripts: screenshot 1, this page"
+      - click: show transcripts
+      - text: transcripts visible
+      - captured: [page masked, page unmasked]
+  - name: transcripts-can-be-hidden-again
+    steps:
+      - open: true
+      - click: "show transcripts: screenshot 1, this page"
+      - click: show transcripts
+      - click: "hide: screenshot 1, this page"
+      - text: transcripts hidden
+      - captured: [page masked, page unmasked, page masked]
+  - name: review-says-when-transcripts-are-visible
+    steps:
+      - open: true
+      - type: {"what happened?": it broke}
+      - click: review
+      - text: "public: anyone can read it. transcripts stay hidden."
+      - click: back
+      - click: "show transcripts: screenshot 1, this page"
+      - click: show transcripts
+      - text: transcripts visible
+      - click: review
+      - text: "public: anyone can read it. transcripts are visible in a screenshot."
+  - name: a-gone-element-is-named-as-gone
+    steps:
+      - open: true
+      - click: pick an element
+      - pick: save-button
+      - text: close-up of one element
+      - drop: save-button
+      - click: "show transcripts: screenshot 2, button: save"
+      - click: show transcripts
+      - text: that part of the page is gone. pick it again.
+      - captured: [page masked, save-button masked]
+  - name: a-failed-screenshot-leaves-the-report-usable
+    capture: the canvas is blocked
+    steps:
+      - open: true
+      - text: couldn't take the screenshot. the canvas is blocked
+      - type: {"what happened?": it broke}
+      - click: review
+      - text: no screenshots
+      - click: finish on github
+      - opened: {template: in-app-problem.yml, title: it broke, detailsHas: [it broke], environmentHas: [], environmentLacks: []}
+      - saved: []
+  - name: a-removed-page-can-be-attached-again
+    steps:
+      - open: true
+      - click: "remove: screenshot 1, this page"
+      - noText: [taken as you opened feedback]
+      - click: attach this page
+      - text: /projects/wren
+      - captured: [page masked, page masked]
+  - name: review-shows-what-peasant-adds
+    steps:
+      - open: true
+      - type: {"what happened?": it broke}
+      - click: review
+      - text: "/peasant version: 0.14.2/"
+  - name: a-long-text-can-be-copied-whole
+    steps:
+      - open: true
+      - type: {"what happened?": start, times: 2000}
+      - click: review
+      - click: copy the full text
+      - copied: 10000
+      - click: finish on github
+      - button: copy the full text
+  - name: a-screenshot-that-cannot-be-saved-is-named
+    downloads: blocked
+    steps:
+      - open: true
+      - type: {"what happened?": it broke}
+      - click: review
+      - click: finish on github
+      - text: could not be saved. copy it instead.
+  - name: turned-off-by-the-address
+    search: "?fb=off"
+    steps: [{noSwitch: true}]

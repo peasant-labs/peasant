@@ -199,6 +199,9 @@ describe:
   requiredNames:
     - describe-picked-element-captures-box
     - browser-picker-adapter-delegates
+    - a-masked-title-inside-a-picked-link-is-left-out
+    - an-error-message-is-named-by-its-role
+    - an-accessible-name-is-not-read
   cases:
     - name: describe-picked-element-captures-box
       html: '<section aria-label="Transcript"><div data-turn="1"><p id="p1">secret prompt</p></div><button id="btn">action</button></section>'
@@ -206,6 +209,7 @@ describe:
       masked: false
       selector: '#btn'
       label: 'button#btn'
+      displayName: 'button: action'
       section: 'Transcript'
       textSnippet: 'action'
       box:
@@ -219,6 +223,7 @@ describe:
       masked: true
       selector: '#p1'
       label: 'p#p1'
+      displayName: 'text'
       section: 'Transcript'
       textSnippet: '[masked transcript content]'
       box:
@@ -226,6 +231,37 @@ describe:
         left: 8
         width: 200
         height: 24
+    # The link is not masked itself. What a screenshot hides inside it stays out of the words too.
+    - name: a-masked-title-inside-a-picked-link-is-left-out
+      html: '<section><h2 data-feedback-mask="transcript-content">secret title</h2><a id="row" href="/x"><b data-feedback-mask="transcript-content">secret prompt</b> 41 turns</a></section>'
+      pick: '#row'
+      masked: false
+      selector: '#row'
+      label: 'a#row'
+      displayName: 'link: 41 turns'
+      section: ''
+      textSnippet: '41 turns'
+      box: {top: 0, left: 0, width: 10, height: 10}
+    - name: an-error-message-is-named-by-its-role
+      html: '<div id="err" role="alert">could not publish</div>'
+      pick: '#err'
+      masked: false
+      selector: '#err'
+      label: 'div#err'
+      displayName: 'error message'
+      section: ''
+      textSnippet: 'could not publish'
+      box: {top: 0, left: 0, width: 10, height: 10}
+    - name: an-accessible-name-is-not-read
+      html: '<button id="open" aria-label="open secret prompt"><svg></svg></button>'
+      pick: '#open'
+      masked: false
+      selector: '#open'
+      label: 'button#open'
+      displayName: 'button'
+      section: ''
+      textSnippet: ''
+      box: {top: 0, left: 0, width: 10, height: 10}
 
 pageRoots:
   requiredNames:

@@ -77,6 +77,9 @@ hide:
   header-row:
     # The one-row header the sidebar replaced.
     selector: 'header.app-header'
+  feedback-launcher:
+    # The floating button the sidebar's feedback item replaced.
+    selector: '.fbw-launcher'
   online-switcher:
     # The app switcher's online entry. The local app reaches online through the
     # collectives link only; the switcher offers the docs alone.

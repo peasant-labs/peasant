@@ -38,6 +38,13 @@ body:
     validations:
       required: true
   - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: Drop in the screenshots peasant saved to your downloads, or paste one. Their names start with "peasant-feedback".
+    validations:
+      required: false
+  - type: textarea
     id: environment
     attributes:
       label: System Information

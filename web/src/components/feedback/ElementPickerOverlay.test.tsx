@@ -43,6 +43,7 @@ function createFakeAdapter(options?: {
     return {
       selector: el.id ? `#${el.id}` : el.tagName.toLowerCase(),
       label: labelForMock(el),
+      name: labelForMock(el),
       section: sectionOfMock(el),
       textSnippet: (el.textContent ?? '').slice(0, 120),
       box: { top: r.top, left: r.left, width: r.width, height: r.height },
@@ -57,7 +58,7 @@ function createFakeAdapter(options?: {
     adapter: {
       isIgnoredElement: isIgnoredMock,
       isTooLargeRect: isTooLargeMock,
-      labelFor: labelForMock,
+      nameFor: labelForMock,
       sectionOf: sectionOfMock,
       describe: describeMock,
       step: stepMock,
@@ -120,8 +121,8 @@ describe('ElementPickerOverlay', () => {
     rerender(<ElementPickerOverlay active adapter={adapter} onConfirm={vi.fn()} onCancel={vi.fn()} />);
     const root = document.body.querySelector('[data-feedback-widget]');
     expect(root).not.toBeNull();
-    expect(ElementPickerLabels.StatusHint).not.toMatch(/[—·]/);
-    expect(screen.getByText(ElementPickerLabels.StatusHint)).toBeInTheDocument();
+    expect(ElementPickerLabels.Hint).not.toMatch(/[—·]/);
+    expect(screen.getByText(ElementPickerLabels.Hint)).toBeInTheDocument();
     expect(root?.querySelectorAll('.fbw-picker-scrim')).toHaveLength(1);
     expect(root?.querySelector('.fbw-picker-ring')).toBeNull();
   });
