@@ -1,0 +1,18 @@
+# An import that is stopped while sessions are being indexed, then run again.
+#   damage        what happens in between to one session the stop left half done
+#   wantWarnings  the exact warnings of the second run; each is about that session
+requiredNames:
+  - the-next-run-repairs-every-session
+  - a-session-that-stays-unreadable-is-still-reported
+sessions:
+  - 5c000000-0000-4000-8000-000000000001
+  - 5c000000-0000-4000-8000-000000000002
+  - 5c000000-0000-4000-8000-000000000003
+entryLine: '{"sessionId":"{{session}}","version":"2.1.14","cwd":"/work/project","gitBranch":"main","type":"user","message":{"role":"user","content":"synthetic entry {{n}}"},"timestamp":"2026-08-09T12:0{{n}}:00Z","uuid":"{{session}}-{{n}}"}'
+cases:
+  - name: the-next-run-repairs-every-session
+    damage: none
+    wantWarnings: []
+  - name: a-session-that-stays-unreadable-is-still-reported
+    damage: source-and-saved-copy-lost
+    wantWarnings: [content_recovery_unavailable, metrics_incomplete, pair_repair_unavailable]

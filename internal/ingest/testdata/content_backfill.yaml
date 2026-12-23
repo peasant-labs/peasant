@@ -16,8 +16,8 @@
 #                      replace them either)
 # A refused shape mismatch is content-only recovery declining to reshape the
 # projection; the ordinary index run then replaces the unproven projection
-# through captured input. Without --force the refusal is reported; under
-# --force the same run replaces the projection, so nothing is reported.
+# through captured input in the same run, with or without --force, so nothing is
+# reported. A session that run cannot complete either is reported.
 # required_names guards deletion by name; adding a case need not appear here.
 required_names: [retained-root, retained-child, corrupt-snapshot-rollback, force-shape-replacement, shape-mismatch-defers-to-ordinary-index, failing-first-target-page-progress, cursor-query-shape-defers-to-ordinary-index, cursor-query-force-remaps-anchor, invalid-project-proof-rollback]
 cases:
@@ -28,10 +28,8 @@ cases:
     recovery_reported: true
     unchanged: true
   - name: cursor-query-shape-defers-to-ordinary-index
-    preservation_phrase: "preserved"
-    expected_diagnostics: [content_recovery_unavailable]
+    expected_diagnostics: []
     cursor: true
-    recovery_reported: true
   - name: cursor-query-force-remaps-anchor
     expected_diagnostics: [native_refresh_unavailable]
     cursor: true
@@ -52,10 +50,8 @@ cases:
     mismatch: true
     force: true
   - name: shape-mismatch-defers-to-ordinary-index
-    preservation_phrase: "preserved"
-    expected_diagnostics: [content_recovery_unavailable]
+    expected_diagnostics: []
     mismatch: true
-    recovery_reported: true
   - name: failing-first-target-page-progress
     preservation_phrase: "preserved"
     expected_diagnostics: [content_recovery_unavailable, index_refused]

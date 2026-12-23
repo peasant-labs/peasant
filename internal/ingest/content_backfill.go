@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/indexformat"
@@ -259,15 +260,56 @@ func (p *Pipeline) backfillIncompleteContent(ctx context.Context, budgetBytes in
 				if state.Completed() {
 					preserved = "the prior content and producer evidence were preserved; the stored copy keeps serving meanwhile; ordinary supported indexing remains eligible"
 				}
-				p.reportSessionDiagnostic(id, DiagnosticEntry{
+				// The index stage of this run can still complete the session, so
+				// reportUnrecoveredContent decides after it.
+				p.unrecoveredContent = append(p.unrecoveredContent, sessionDiagnostic{sessionID: id, diagnostic: DiagnosticEntry{
 					ErrorType: "content_recovery_unavailable", Location: fmt.Sprintf("session %s stored-content recovery", id),
 					Message:     err.Error() + "; " + preserved,
 					Remediation: "Restore the stored transcript or native source and retry harvest; inspect the recovery error before forcing replacement.",
-				})
+				}})
 				continue
 			}
 			recovered[id] = recovery
 			charged += recovery.charged
+		}
+	}
+}
+
+// reportUnrecoveredContent reports the sessions stored-content recovery could
+// not complete, once the index stage of the same run is over. A session that
+// stage completed is no longer listed as incomplete: nothing is wrong with it,
+// so it is not reported. When the list cannot be read, every one is reported.
+func (p *Pipeline) reportUnrecoveredContent(ctx context.Context) {
+	held := p.unrecoveredContent
+	p.unrecoveredContent = nil
+	if len(held) == 0 {
+		return
+	}
+	ids := make([]SessionID, len(held))
+	for i, entry := range held {
+		ids[i] = entry.sessionID
+	}
+	incomplete := make(map[SessionID]bool, len(held))
+	var err error
+	if store, ok := p.metricsStore.(ContentBackfillTargetStore); !ok {
+		err = errors.New("the store does not list incomplete sessions")
+	} else {
+		for page := range slices.Chunk(ids, contentBackfillPageSize) {
+			var targets []ContentCaptureIncompleteSession
+			if targets, err = store.ListContentCaptureIncompleteSessionsAfter(ctx, "", len(page), StoredSessions(page)); err != nil {
+				break
+			}
+			for _, target := range targets {
+				incomplete[target.SessionID] = true
+			}
+		}
+	}
+	if err != nil {
+		p.log().Warn("content backfill: reporting every unrecovered session, because the sessions still incomplete could not be listed", "error", err)
+	}
+	for _, entry := range held {
+		if err != nil || incomplete[entry.sessionID] {
+			p.reportSessionDiagnostic(entry.sessionID, entry.diagnostic)
 		}
 	}
 }
