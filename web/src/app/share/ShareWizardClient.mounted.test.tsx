@@ -2,6 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import YAML from 'yaml';
+import { zSyncPushRequest } from '@peasant-labs/schema';
+import { LocalRoute } from '@peasant-labs/schema/local-api';
+import { PushStepLabels } from '@/components/share/PushStep';
+import { RedactionStepLabels } from '@/components/share/RedactionStep';
+import { SessionPickerLabels } from '@/components/share/SessionPicker';
 import fixtureSource from './testdata/mounted-share.yaml?raw';
 import { buildGroupedSyncResponse } from './testdata/grouped-sync';
 import { ShareWizardClient } from './ShareWizardClient';
@@ -59,19 +64,19 @@ function installFetch(items: unknown = fixture.items, redactionsGate: Promise<vo
     const url = String(input);
     const { pathname } = new URL(url, 'http://mounted.test');
     switch (pathname) {
-      case '/api/v1/sync/sessions':
+      case LocalRoute.ListSyncSessionsGrouped.path():
         return response(groupedSyncPayload());
       case '/api/v1/web/discovery':
         return response({ items });
-      case '/api/v1/sync/redactions':
+      case LocalRoute.GetSyncRedactions.path():
         await redactionsGate;
         return response({ total: 0, categories: [] });
-      case '/api/v1/village/collectives':
+      case LocalRoute.ListVillageCollectives.path():
         return response({ collectives: [] });
-      case '/api/v1/sync/push':
+      case LocalRoute.PushSyncSessions.path():
         return response({
           new: 4, updated: 0, skipped: 0, errors: 0,
-          sessions: (JSON.parse(String(init?.body)) as { sessionIds: string[] }).sessionIds.map((sessionId) => ({ sessionId, status: 'new' })),
+          sessions: zSyncPushRequest.parse(JSON.parse(String(init?.body))).sessionIds.map((sessionId) => ({ sessionId, status: 'new' })),
         });
       default:
         throw new Error(`unexpected mounted Share fetch: ${url} ${init?.method ?? 'GET'}`);
@@ -129,11 +134,11 @@ describe('mounted Share production boundary', () => {
     for (const id of ['sess-held']) expect(within(otherProject).getByRole('checkbox', { name: `select session ${id}` })).toBeDisabled();
     await user.click(otherProjectBox);
     const footer = document.querySelector('.swz-foot') as HTMLElement;
-    expect(within(footer).getByRole('button', { name: 'next: redact' })).toBeEnabled();
-    expect(screen.getAllByRole('button', { name: 'next: redact' })).toHaveLength(1);
+    expect(within(footer).getByRole('button', { name: SessionPickerLabels.Next })).toBeEnabled();
+    expect(screen.getAllByRole('button', { name: SessionPickerLabels.Next })).toHaveLength(1);
     // Choose leads straight to Redact: there is no labels step to skip.
-    await user.click(within(footer).getByRole('button', { name: 'next: redact' }));
-    await waitFor(() => expect(within(footer).getByRole('button', { name: 'next: publish' })).toBeDisabled());
+    await user.click(within(footer).getByRole('button', { name: SessionPickerLabels.Next }));
+    await waitFor(() => expect(within(footer).getByRole('button', { name: RedactionStepLabels.Next })).toBeDisabled());
     expect(screen.queryByRole('button', { name: 'Skip' })).not.toBeInTheDocument();
     releaseRedactions();
     const review = await screen.findByRole('region', { name: 'redaction review' });
@@ -141,20 +146,20 @@ describe('mounted Share production boundary', () => {
     expect(screen.queryByText('minimal', { exact: true })).not.toBeInTheDocument();
     expect(screen.queryByText('maximum', { exact: true })).not.toBeInTheDocument();
     const continueRedaction = await waitFor(() => {
-      const action = within(footer).getByRole('button', { name: 'next: publish' });
+      const action = within(footer).getByRole('button', { name: RedactionStepLabels.Next });
       expect(action).toBeEnabled();
       return action;
     });
-    expect(screen.getAllByRole('button', { name: 'next: publish' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: RedactionStepLabels.Next })).toHaveLength(1);
     await user.click(continueRedaction);
     // The scans of the Redact step carry over: each session says what it has hidden.
     expect(await screen.findAllByText('0 hidden')).toHaveLength(4);
     // No collective is needed to publish.
     expect(await screen.findByText('only you can read the new ones until you add a collective. an update keeps its readers.')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'publish' }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/v1/sync/push'), expect.objectContaining({ body: JSON.stringify({ sessionIds: ['sess-new', 'sess-updated', 'sess-repo-main', 'sess-repo-feature'], redactionLevel: 'standard' }) })));
+    await user.click(screen.getByRole('button', { name: PushStepLabels.Publish }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining(LocalRoute.PushSyncSessions.path()), expect.objectContaining({ body: JSON.stringify({ sessionIds: ['sess-new', 'sess-updated', 'sess-repo-main', 'sess-repo-feature'], redactionLevel: 'standard' }) })));
     expect(await screen.findByRole('heading', { name: '4 published' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'open peasant online' })).toHaveAttribute('href', 'https://village.peasantlabs.org');
+    expect(screen.getByRole('link', { name: PushStepLabels.OpenOnline })).toHaveAttribute('href', 'https://village.peasantlabs.org');
   });
 
   it.each(fixture.invalidCases)('fails closed for $name discovery metadata', async ({ operation, sessionId }) => {

@@ -58,6 +58,9 @@ interface RedactionStepProps {
   useMock?: boolean;
 }
 
+/** The words this step's footer carries. */
+export const RedactionStepLabels = Object.freeze({ Next: 'next: publish' } as const);
+
 export function RedactionStep({
   sessions,
   selectedIds,
@@ -159,7 +162,7 @@ export function RedactionStep({
   useLayoutEffect(() => {
     onFooterActionsChange({
       primary: {
-        label: 'next: publish',
+        label: RedactionStepLabels.Next,
         onClick: continueReview,
         disabled: continueDisabled,
         title: isScanning

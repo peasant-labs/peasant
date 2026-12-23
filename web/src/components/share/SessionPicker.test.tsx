@@ -5,7 +5,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
-import { SessionPicker } from './SessionPicker';
+import { SessionPicker, SessionPickerLabels, sessionCheckboxLabel } from './SessionPicker';
 import type { ShareHierarchySession } from '@/lib/share/types';
 
 interface PickerFixture {
@@ -64,12 +64,12 @@ function MountedPicker({ sessions }: { sessions: ShareHierarchySession[] }) {
 describe('SessionPicker large-history interactions', () => {
   it('preserves leaf and ancestor tri-state semantics over a long history', async () => {
     render(<MountedPicker sessions={loadLargeHistory()} />);
-    const leaf = screen.getByRole('checkbox', { name: `select session ${fixture.interactions.leaf.sessionId}` });
+    const leaf = screen.getByRole('checkbox', { name: sessionCheckboxLabel(fixture.interactions.leaf.sessionId) });
     const project = screen.getByRole('checkbox', { name: fixture.interactions.leaf.projectLabel });
     const location = screen.getByRole('checkbox', { name: fixture.interactions.leaf.locationLabel });
-    const locationSection = screen.getByRole('region', { name: 'repository location workspace-0-0' });
+    const locationSection = screen.getByRole('region', { name: SessionPickerLabels.location('workspace-0-0') });
     const branch = within(locationSection).getByRole('checkbox', { name: fixture.interactions.leaf.branchLabel });
-    const disabled = screen.getByRole('checkbox', { name: `select session ${fixture.interactions.disabled.sessionId}` });
+    const disabled = screen.getByRole('checkbox', { name: sessionCheckboxLabel(fixture.interactions.disabled.sessionId) });
 
     expect(disabled).toBeDisabled();
 
@@ -94,7 +94,7 @@ describe('the publish chooser list', () => {
     startTime: '2026-08-12T00:00:00Z', durationMins: 1, totalTokens: 100, conversationTurns: row.turns, model: 'fixture-model',
     shareStatus: row.status, preview: row.preview, locationLabel: 'workspace', repositoryLocationId: `location-${row.project}`, branch: 'main',
   }));
-  const listed = () => screen.queryAllByRole('checkbox', { name: /^select session / }).map((box) => box.getAttribute('aria-label')!.replace('select session ', ''));
+  const listed = () => screen.queryAllByRole('checkbox', { name: SessionPickerLabels.AnySession }).map((box) => box.getAttribute('aria-label')!.replace(SessionPickerLabels.AnySession, ''));
 
   it('names its fixture cases', () => {
     expect(chooser.cases.map((row) => row.name).sort()).toEqual([...chooser.requiredNames].sort());
@@ -103,54 +103,54 @@ describe('the publish chooser list', () => {
   it('says turns and publish state on each row, and draws no level that adds nothing', () => {
     render(<MountedPicker sessions={sessions} />);
     for (const [id, label] of Object.entries(chooser.labels)) {
-      const row = screen.getByRole('checkbox', { name: `select session ${id}` }).closest('.share-session') as HTMLElement;
+      const row = screen.getByRole('checkbox', { name: sessionCheckboxLabel(id) }).closest('.share-session') as HTMLElement;
       expect(within(row).getByText(label.turns)).toBeInTheDocument();
       expect(within(row).getByText(label.status)).toBeInTheDocument();
     }
     // One location with one branch: the project row already says where it is.
-    expect(screen.queryByRole('region', { name: /^repository location / })).toBeNull();
-    expect(screen.queryByRole('region', { name: /^branch / })).toBeNull();
+    expect(screen.queryByRole('region', { name: SessionPickerLabels.location('workspace') })).toBeNull();
+    expect(screen.queryByRole('region', { name: SessionPickerLabels.branch('main') })).toBeNull();
     // Every session is in the list: there is nothing to ask for more of.
-    expect(screen.queryByRole('button', { name: /more/ })).toBeNull();
+    expect(listed().sort()).toEqual(sessions.map((session) => session.id).sort());
   });
 
   for (const testCase of chooser.cases) {
     it(testCase.name, async () => {
       render(<MountedPicker sessions={sessions} />);
-      if (testCase.search) await userEvent.type(screen.getByRole('searchbox', { name: 'search sessions to publish' }), testCase.search);
+      if (testCase.search) await userEvent.type(screen.getByRole('searchbox', { name: SessionPickerLabels.Search }), testCase.search);
       if (testCase.status) {
-        await userEvent.click(screen.getByRole('button', { name: /^filters/ }));
+        await userEvent.click(screen.getByRole('button', { name: SessionPickerLabels.Filters }));
         await userEvent.click(screen.getByRole('menuitemradio', { name: testCase.status }));
       }
       expect(listed()).toEqual(testCase.listed);
-      expect(screen.queryByText(/no session here matches/) !== null).toBe(testCase.listed.length === 0);
+      expect(screen.queryByText(SessionPickerLabels.NoMatch) !== null).toBe(testCase.listed.length === 0);
     });
   }
 
   it('selects only what the search lists, and keeps a pick the search hides', async () => {
     render(<MountedPicker sessions={sessions} />);
     const tally = () => document.querySelector('.gms-tally')!.textContent;
-    await userEvent.click(screen.getByRole('checkbox', { name: 'select session s-round' }));
-    const search = screen.getByRole('searchbox', { name: 'search sessions to publish' });
+    await userEvent.click(screen.getByRole('checkbox', { name: sessionCheckboxLabel('s-round') }));
+    const search = screen.getByRole('searchbox', { name: SessionPickerLabels.Search });
     await userEvent.type(search, 'pricing');
-    await userEvent.click(screen.getByRole('button', { name: 'select all' }));
+    await userEvent.click(screen.getByRole('button', { name: SessionPickerLabels.SelectAll }));
     // s-footer is published, so it cannot be picked.
     expect(tally()).toContain('2 selected');
-    await userEvent.click(screen.getByRole('button', { name: 'deselect all' }));
+    await userEvent.click(screen.getByRole('button', { name: SessionPickerLabels.DeselectAll }));
     expect(tally()).toContain('1 selected');
     await userEvent.clear(search);
-    expect(screen.getByRole('checkbox', { name: 'select session s-round' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: sessionCheckboxLabel('s-round') })).toBeChecked();
   });
 
   it('closes and opens a project without dropping its picks', async () => {
     render(<MountedPicker sessions={sessions} />);
-    await userEvent.click(screen.getByRole('checkbox', { name: 'select project ledger' }));
-    const toggle = screen.getByRole('button', { name: 'ledger 2 sessions' });
+    await userEvent.click(screen.getByRole('checkbox', { name: SessionPickerLabels.project('ledger') }));
+    const toggle = screen.getByRole('button', { name: SessionPickerLabels.projectRow('ledger', 2) });
     await userEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(listed()).toEqual(['s-footer', 's-hero']);
     expect(document.querySelector('.gms-tally')!.textContent).toContain('2 selected');
     await userEvent.click(toggle);
-    expect(screen.getByRole('checkbox', { name: 'select session s-export' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: sessionCheckboxLabel('s-export') })).toBeChecked();
   });
 });

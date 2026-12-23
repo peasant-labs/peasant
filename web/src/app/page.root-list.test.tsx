@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AutoPublishTipLabels } from '@/components/home/AutoPublishTip';
 import { DOCS } from '@/lib/docs';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
@@ -512,7 +513,7 @@ describe('root page publish filters', () => {
           expect(cells).toHaveLength(5);
           const served = syncRow(spec, specs.indexOf(spec));
           // The header names the group's project; a row says its own only when it differs.
-          const group = [...list.querySelectorAll('tr')].slice(0, [...list.querySelectorAll('tr')].indexOf(row)).reverse().find((entry) => entry.dataset.rowKind === 'group')!;
+          const group = [...list.querySelectorAll('tr')].slice(0, [...list.querySelectorAll('tr')].indexOf(row)).reverse().find((entry) => entry.matches('[data-row-kind="group"]'))!;
           const own = PROJECTS[spec.project].name;
           expect(child.querySelector('.home-session-project')?.textContent ?? null).toBe(group.textContent!.includes(own) ? null : own);
           expect(cells[1].textContent?.trim()).toBe(served.turnCount.toLocaleString('en-US'));
@@ -766,7 +767,7 @@ for (const row of tipCases) {
     const requests = serve([spec]);
     render(<HomePage />);
     const list = await screen.findByRole('region', { name: 'sessions' });
-    const tip = screen.getByRole('complementary', { name: 'automatic publishing tip' });
+    const tip = screen.getByRole('complementary', { name: AutoPublishTipLabels.Tip });
     expect(tip.textContent?.replace(/\s+/g, ' ').trim()).toBe(row.copy);
     // How to set it up lives in the docs: the tip links there and teaches no command.
     const docs = within(tip).getByRole('link', { name: new RegExp(`^${String(row.docs)}`) });
@@ -776,7 +777,7 @@ for (const row of tipCases) {
     const exit = await within(list).findByRole('link', { name: spec.id });
     expect(exit).toHaveAttribute('href', `/projects/${PROJECTS[spec.project].hash}/${spec.id}`);
     fireEvent.click(within(tip).getByRole('button', { name: String(row.dismiss) }));
-    expect(screen.queryByRole('complementary', { name: 'automatic publishing tip' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: AutoPublishTipLabels.Tip })).not.toBeInTheDocument();
     expect(exit).toHaveAttribute('href', `/projects/${PROJECTS[spec.project].hash}/${spec.id}`);
     expect(requests.every((url) => !url.pathname.startsWith('/api/v1/settings'))).toBe(true);
   });

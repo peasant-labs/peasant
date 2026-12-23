@@ -25,6 +25,15 @@ function onlineUrl(): string {
   return process.env.NEXT_PUBLIC_COMMONS_URL ?? 'https://village.peasantlabs.org';
 }
 
+/** The words this step's controls carry. */
+export const PushStepLabels = Object.freeze({
+  Publish: 'publish',
+  TryAgain: 'try again',
+  LogIn: 'log in',
+  OpenOnline: 'open peasant online',
+  Sessions: 'your sessions',
+} as const);
+
 type Push =
   | { phase: 'idle' }
   | { phase: 'pushing'; startedAt: number }
@@ -84,17 +93,17 @@ const ROW_ICONS = {
 } as const;
 
 function SentRow({ session, hidden, result }: { session: ShareSession; hidden: number | undefined; result: PushRowResult | null }) {
-  const Icon = result ? ROW_ICONS[result.state] : null;
+  const Icon = result ? ROW_ICONS[result.state.wire] : null;
   return (
     <li className="share-send-row">
       <ProviderIcon harness={session.provider} accent />
       <div className="share-send-name">
         <span className="share-send-title" {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(session.preview?.trim()))}>{sessionPreviewTitle(session.preview, session.id)}</span>
-        {result?.notes.map((note) => <p key={note} className="share-send-note" data-state={result.state}>{note}</p>)}
+        {result?.notes.map((note) => <p key={note} className="share-send-note" data-state={result.state.wire}>{note}</p>)}
       </div>
       {result && Icon
-        ? <span className="share-send-state" data-state={result.state}>
-          <Icon aria-hidden="true" />{result.label}
+        ? <span className="share-send-state" data-state={result.state.wire}>
+          <Icon aria-hidden="true" />{result.state.label}
           {result.url && <a href={result.url} target="_blank" rel="noopener noreferrer" aria-label={`open ${sessionPreviewTitle(session.preview, session.id)} on peasant online`}><ExternalLink aria-hidden="true" /></a>}
         </span>
         : hidden !== undefined && <span className="share-send-state tabular-nums">{hidden.toLocaleString('en-US')} hidden</span>}
@@ -132,7 +141,10 @@ export function PushStep({
   const updates = selected.filter((session) => session.shareStatus === 'updated').length;
 
   const { push, start } = usePush(sessionIds, redactionLevel);
-  const elapsedMs = useElapsed(push.phase === 'pushing' ? push.startedAt : null);
+  const startedAt = push.phase === 'pushing' ? push.startedAt : null;
+  const answer = push.phase === 'done' ? push.response : null;
+  const stopped = push.phase === 'error' ? push : null;
+  const elapsedMs = useElapsed(startedAt);
   const { read, retry } = useWizardCollectives(sessionIds[0], !useMock);
   const { waiting, failure, signIn } = useVillageSignIn();
   const [ticked, setTicked] = useState<ReadonlySet<string>>(NO_COLLECTIVES);
@@ -153,10 +165,11 @@ export function PushStep({
   const reading = !useMock && read.status === 'loading';
   // Sending everything again is safe: a session that is already online is
   // skipped or updated, so only the failed ones are new work.
-  const retryable = push.phase === 'error' || (push.phase === 'done' && push.response.errors > 0);
+  const editable = startedAt === null && answer === null;
+  const retryable = stopped !== null || (answer !== null && answer.errors > 0);
   useLayoutEffect(() => {
-    const label = retryable ? 'try again' : add.length > 0 ? `publish to ${plural(add.length, 'collective')}` : 'publish';
-    onFooterActionsChange(push.phase === 'idle' || retryable
+    const label = retryable ? PushStepLabels.TryAgain : add.length > 0 ? `publish to ${plural(add.length, 'collective')}` : PushStepLabels.Publish;
+    onFooterActionsChange(editable || retryable
       ? { primary: {
           label,
           onClick: () => void start(add),
@@ -165,41 +178,40 @@ export function PushStep({
         } }
       : null);
     return () => onFooterActionsChange(null);
-  }, [add, onFooterActionsChange, push.phase, reading, retryable, signedOut, start, useMock]);
+  }, [add, editable, onFooterActionsChange, reading, retryable, signedOut, start, useMock]);
 
   const results = useMemo(
-    () => (push.phase === 'done' ? new Map(push.response.sessions.map((session) => [session.sessionId, session])) : null),
-    [push],
+    () => answer && new Map(answer.sessions.map((session) => [session.sessionId, session])),
+    [answer],
   );
   const url = onlineUrl();
-  const editable = push.phase === 'idle' || push.phase === 'error';
 
   return (
     <div className="share-send">
-      {push.phase === 'pushing' && (
+      {startedAt !== null && (
         <div className="share-send-status" role="status">
           <p><LoaderCircle className="animate-spin" aria-hidden="true" />publishing {plural(selected.length, 'session')}…</p>
           {elapsedMs >= SLOW_AFTER_MS && <p className="share-send-note"><span className="tabular-nums">{timeSoFar(elapsedMs)}.</span> long sessions take longer to send. keep this page open.</p>}
         </div>
       )}
-      {push.phase === 'done' && (
+      {answer && (
         <div className="share-send-status" role="status">
-          <h2>{pushHeadline(push.response, selected.length)}</h2>
-          <Button as="a" size="sm" variant="secondary" href={url} target="_blank" rel="noopener noreferrer" iconRight={ExternalLink}>open peasant online</Button>
+          <h2>{pushHeadline(answer, selected.length)}</h2>
+          <Button as="a" size="sm" variant="secondary" href={url} target="_blank" rel="noopener noreferrer" iconRight={ExternalLink}>{PushStepLabels.OpenOnline}</Button>
         </div>
       )}
-      {push.phase === 'error' && (
+      {stopped && (
         <ErrorCard>
           {/* No answer is not proof that nothing left: a push that lost its
               connection may have sent some sessions already. */}
-          <p className="share-send-title">{push.refused ? 'nothing was sent.' : 'publishing stopped before peasant said what was sent.'}</p>
-          <p className="share-send-note">{push.message}</p>
-          {!push.refused && <p className="share-send-note">some sessions may be online already. trying again updates those and sends the rest.</p>}
+          <p className="share-send-title">{stopped.refused ? 'nothing was sent.' : 'publishing stopped before peasant said what was sent.'}</p>
+          <p className="share-send-note">{stopped.message}</p>
+          {!stopped.refused && <p className="share-send-note">some sessions may be online already. trying again updates those and sends the rest.</p>}
         </ErrorCard>
       )}
 
       <section className="share-send-what" aria-labelledby="share-send-what">
-        <h2 id="share-send-what">{results ? 'your sessions' : 'what leaves this computer'}</h2>
+        <h2 id="share-send-what">{results ? PushStepLabels.Sessions : 'what leaves this computer'}</h2>
         <ul>
           {selected.map((session) => {
             const scan = cache?.get(redactionCacheKey(redactionLevel, session.id));
@@ -220,7 +232,7 @@ export function PushStep({
         {signedOut && (
           <div className="share-send-login">
             <p>log in to peasant online to share your sessions with others.</p>
-            <Button variant="primary" onClick={logIn} disabled={waiting}>{waiting ? 'waiting for your browser…' : 'log in'}</Button>
+            <Button variant="primary" onClick={logIn} disabled={waiting}>{waiting ? 'waiting for your browser…' : PushStepLabels.LogIn}</Button>
             {failure && <p className="share-send-note" data-state="error" role="alert">{failure}</p>}
           </div>
         )}
@@ -228,7 +240,7 @@ export function PushStep({
           <div className="share-send-login" role="alert">
             <p>couldn’t read your collectives. you can still publish, and share later.</p>
             <p className="share-send-note">{read.message}</p>
-            <Button size="sm" variant="secondary" icon={RotateCcw} onClick={retry}>try again</Button>
+            <Button size="sm" variant="secondary" icon={RotateCcw} onClick={retry}>{PushStepLabels.TryAgain}</Button>
           </div>
         )}
         {(results ? add.length : collectives.length) > 0 && (

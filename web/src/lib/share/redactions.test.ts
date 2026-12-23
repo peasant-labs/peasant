@@ -1,3 +1,4 @@
+import type { SyncRedactionsResponse } from '@peasant-labs/schema';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   SELECTABLE_REDACTION_LEVELS,
@@ -122,7 +123,7 @@ describe('fetchRedactionScan transport boundary', () => {
     }));
     const scan = fetchRedactionScan('transport-session', DEFAULT_REDACTION_LEVEL);
     await vi.advanceTimersByTimeAsync(3_600_000);
-    answer(new Response(JSON.stringify({ total: 0, categories: [] }), { status: 200 }));
+    answer(new Response(JSON.stringify({ total: 0, categories: [] } satisfies SyncRedactionsResponse), { status: 200 }));
     expect(await scan).toEqual({ redactions: [], matchCount: 0 });
     expect(signals).toHaveLength(1);
     expect(signals[0]?.aborted ?? false).toBe(false);

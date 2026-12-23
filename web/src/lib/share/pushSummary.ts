@@ -1,3 +1,4 @@
+import { closed } from '@peasant-labs/fairtrade/closed-value';
 import {
   SyncPushSessionStatus,
   SyncPushStep,
@@ -7,24 +8,31 @@ import {
 } from '@peasant-labs/schema';
 
 /** What the publish wizard says about each session once a push answered. */
-export type PushRowState = 'done' | 'unchanged' | 'held' | 'error';
+export const PushRowState = Object.freeze({
+  Published: closed('done', 'published'),
+  Updated: closed('done', 'updated'),
+  Unchanged: closed('unchanged', 'already up to date'),
+  Held: closed('held', 'not sent, still indexing'),
+  Failed: closed('error', 'failed'),
+  /** The answer left the session out. */
+  Unanswered: closed('error', 'no answer'),
+} as const);
+export type PushRowState = (typeof PushRowState)[keyof typeof PushRowState];
 
 export interface PushRowResult {
   state: PushRowState;
-  /** The state in words. */
-  label: string;
   /** What the reader should know besides the state: a failure's reason, or a collective that did not take it. */
   notes: string[];
   /** The transcript online, when it is there. */
   url?: string;
 }
 
-const ROW_STATES: Record<SyncPushSessionResult['status'], { state: PushRowState; label: string }> = {
-  [SyncPushSessionStatus.New]: { state: 'done', label: 'published' },
-  [SyncPushSessionStatus.Updated]: { state: 'done', label: 'updated' },
-  [SyncPushSessionStatus.Skipped]: { state: 'unchanged', label: 'already up to date' },
-  [SyncPushSessionStatus.Held]: { state: 'held', label: 'not sent, still indexing' },
-  [SyncPushSessionStatus.Error]: { state: 'error', label: 'failed' },
+const ROW_STATES: Record<SyncPushSessionResult['status'], PushRowState> = {
+  [SyncPushSessionStatus.New]: PushRowState.Published,
+  [SyncPushSessionStatus.Updated]: PushRowState.Updated,
+  [SyncPushSessionStatus.Skipped]: PushRowState.Unchanged,
+  [SyncPushSessionStatus.Held]: PushRowState.Held,
+  [SyncPushSessionStatus.Error]: PushRowState.Failed,
 };
 
 /** The server's address, only when a browser may open it. */
@@ -39,8 +47,7 @@ function sentence(text: string): string {
 
 /** One session's row. A session the answer leaves out was not sent, and says so. */
 export function pushRowResult(result: SyncPushSessionResult | undefined, names: ReadonlyMap<string, string>): PushRowResult {
-  if (!result) return { state: 'error', label: 'no answer', notes: ['peasant online did not say what happened to this session. open it to see if it is there.'] };
-  const row = ROW_STATES[result.status];
+  if (!result) return { state: PushRowState.Unanswered, notes: ['peasant online did not say what happened to this session. open it to see if it is there.'] };
   const notes = result.status === SyncPushSessionStatus.Error && result.error ? [sentence(result.error)] : [];
   for (const step of result.steps ?? []) {
     if (step.step !== SyncPushStep.AddCollective || !step.collectiveId) continue;
@@ -49,7 +56,7 @@ export function pushRowResult(result: SyncPushSessionResult | undefined, names: 
     // A failed step is the row's own failure; a skipped one is not.
     if (step.outcome === SyncPushStepOutcome.Skipped && step.reason && result.status !== SyncPushSessionStatus.Held) notes.push(`${name}: ${sentence(step.reason)}`);
   }
-  return { ...row, notes, url: webUrl(result.transcriptUrl) };
+  return { state: ROW_STATES[result.status], notes, url: webUrl(result.transcriptUrl) };
 }
 
 /** The headline of a finished push. */

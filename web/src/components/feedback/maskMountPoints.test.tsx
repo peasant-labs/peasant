@@ -1389,6 +1389,7 @@ const RENDERERS: Record<string, MountRenderer> = {
   },
 
   'home-root-session-child-project': async (c) => {
+    const childTitle = 'Child session';
     render(
       <RootSessionList
         rows={[
@@ -1430,7 +1431,7 @@ const RENDERERS: Record<string, MountRenderer> = {
             publication: { state: LocalPublicationState.Unpublished, autoPublish: false, outsideSelection: false, sessionId: 'root-child-1' },
           },
         ]]])}
-        titles={new Map([['root-proj-1', 'Parent session'], ['root-child-1', 'Child session']])}
+        titles={new Map([['root-proj-1', 'Parent session'], ['root-child-1', childTitle]])}
         previews={new Map()}
         home={{
           rootPage: null,
@@ -1468,7 +1469,7 @@ const RENDERERS: Record<string, MountRenderer> = {
         onPageSizeChange={() => {}}
       />,
     );
-    expect(isInsideMaskedElement(screen.getByText('Child session'), MaskMode.Masked)).toBe(true);
+    expect(isInsideMaskedElement(screen.getByText(childTitle), MaskMode.Masked)).toBe(true);
     return screen.getByText(c.expectedText);
   },
 

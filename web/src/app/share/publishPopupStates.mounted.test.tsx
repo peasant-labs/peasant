@@ -6,6 +6,8 @@ import { parseDocument } from 'yaml';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { checkingStage } from '@/lib/share/checkingStage';
+import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { parseSessionDetailPayloadValue, type SessionDetailPayload, type SessionDetailReadPayload } from '@peasant-labs/schema';
 import { ProjectsRouter } from '@/app/projects/[[...segments]]/ProjectsRouter';
 import { SharePageClient } from '@/app/share/SharePageClient';
@@ -792,12 +794,12 @@ describe('the app-level scan cache under the transcript page', () => {
     const world = createPublishWorld(fixture, caseNamed('ready-to-publish'), { sessionId: SESSION_ID, turns: detail.turns ?? [] });
     let releaseScan!: () => void;
     const scanGate = new Promise<void>((resolveGate) => { releaseScan = resolveGate; });
-    installWorld(world, { hold: (url) => (url.includes('/api/v1/sync/redactions') ? scanGate : undefined) });
+    installWorld(world, { hold: (url) => (url.includes(LocalRoute.GetSyncRedactions.path()) ? scanGate : undefined) });
     const user = userEvent.setup();
 
     const view = render(<Page />);
     await runStep('open', user);
-    expect(await within(dialog()).findByText('checking 12 turns for secrets and personal details', {}, WAIT)).toBeInTheDocument();
+    expect(await within(dialog()).findByText(checkingStage('scanning', { turns: 12, elapsedMs: 0 }).stage, {}, WAIT)).toBeInTheDocument();
     await user.click(within(dialog()).getByRole('button', { name: 'cancel' }));
 
     // Leave the transcript (the provider stays, as the app shell does) and come back.
@@ -805,7 +807,7 @@ describe('the app-level scan cache under the transcript page', () => {
     expect(screen.queryByRole('group', { name: 'publish' })).not.toBeInTheDocument();
     view.rerender(<Page />);
     await runStep('open', user);
-    expect(await within(dialog()).findByText('checking 12 turns for secrets and personal details', {}, WAIT)).toBeInTheDocument();
+    expect(await within(dialog()).findByText(checkingStage('scanning', { turns: 12, elapsedMs: 0 }).stage, {}, WAIT)).toBeInTheDocument();
     expect(world.scanRequests).toBe(1);
 
     await act(async () => { releaseScan(); });
@@ -842,11 +844,11 @@ describe('the app-level scan cache under the transcript page', () => {
     const world = createPublishWorld(fixture, caseNamed('ready-to-publish'), { sessionId: SESSION_ID, turns: detail.turns ?? [] });
     let releaseScan!: () => void;
     const scanGate = new Promise<void>((resolveGate) => { releaseScan = resolveGate; });
-    const fetchMock = installWorld(world, { hold: (url) => (url.includes('/api/v1/sync/redactions') ? scanGate : undefined) });
+    const fetchMock = installWorld(world, { hold: (url) => (url.includes(LocalRoute.GetSyncRedactions.path()) ? scanGate : undefined) });
     const user = userEvent.setup();
     render(<Page />);
     await runStep('open', user);
-    expect(await within(dialog()).findByText('checking 12 turns for secrets and personal details', {}, WAIT)).toBeInTheDocument();
+    expect(await within(dialog()).findByText(checkingStage('scanning', { turns: 12, elapsedMs: 0 }).stage, {}, WAIT)).toBeInTheDocument();
     await user.click(within(dialog()).getByRole('button', { name: 'cancel' }));
 
     const realNow = Date.now.bind(Date);

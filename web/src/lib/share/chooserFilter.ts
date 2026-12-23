@@ -1,7 +1,24 @@
 import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { displayProject } from '@/lib/quality/utils';
 import { sessionPreviewTitle } from './sessionLabel';
+import type { PublishStateLabelProps } from '@/lib/ft-ui';
 import type { ShareHierarchyProject, ShareSession, ShareStatus } from './types';
+
+type LabelState = PublishStateLabelProps['state'];
+
+/** The publish state a row's label shows, or null for a status that is not one. */
+const LABEL_STATES: Readonly<Record<ShareStatus, LabelState | null>> = {
+  new: 'not-published',
+  updated: 'new-turns',
+  shared: 'published',
+  held: null,
+  error: null,
+  pushing: null,
+};
+
+export function chooserPublishState(status: ShareStatus): LabelState | null {
+  return LABEL_STATES[status];
+}
 
 /**
  * What the publish chooser lists: a search over the sessions it already holds
@@ -9,12 +26,12 @@ import type { ShareHierarchyProject, ShareSession, ShareStatus } from './types';
  * which sessions may be offered at all is the server's answer.
  */
 
-/** The publish-state filters of the chooser. */
+/** The publish-state filters of the chooser, each with the row state it lists; null lists every session. */
 export const ChooserStatus = Object.freeze({
-  All: closed('all', 'all'),
-  NotPublished: closed('not-published', 'not published'),
-  NeedsUpdate: closed('needs-update', 'needs update'),
-  Published: closed('published', 'published'),
+  All: closed('all', 'all', { lists: null }),
+  NotPublished: closed('not-published', 'not published', { lists: LABEL_STATES.new }),
+  NeedsUpdate: closed('needs-update', 'needs update', { lists: LABEL_STATES.updated }),
+  Published: closed('published', 'published', { lists: LABEL_STATES.shared }),
 } as const);
 export type ChooserStatus = (typeof ChooserStatus)[keyof typeof ChooserStatus];
 
@@ -32,30 +49,8 @@ export function parseChooserStatus(raw: unknown): ChooserStatus {
   return ALL_CHOOSER_STATUSES.find((member) => member.wire === raw) ?? ChooserStatus.All;
 }
 
-/** The publish state a row's label shows, or null for a status that is not one. */
-export function chooserPublishState(status: ShareStatus): 'not-published' | 'new-turns' | 'published' | null {
-  switch (status) {
-    case 'new': return 'not-published';
-    case 'updated': return 'new-turns';
-    case 'shared': return 'published';
-    case 'held':
-    case 'error':
-    case 'pushing':
-      return null;
-  }
-}
-
-/** The publish state each filter lists; null lists every session. */
-const FILTER_STATES: Readonly<Record<ChooserStatus['wire'], ReturnType<typeof chooserPublishState>>> = {
-  all: null,
-  'not-published': 'not-published',
-  'needs-update': 'new-turns',
-  published: 'published',
-};
-
 function matchesStatus(session: ShareSession, status: ChooserStatus): boolean {
-  const state = FILTER_STATES[status.wire];
-  return state === null || chooserPublishState(session.shareStatus) === state;
+  return status.lists === null || chooserPublishState(session.shareStatus) === status.lists;
 }
 
 /** The sessions the search and the status filter list, in their given order. */

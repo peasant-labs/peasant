@@ -614,10 +614,10 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   const [stepClock, setStepClock] = useState<{ step: CheckingStep | null; startedAt: number; now: number }>({ step: null, startedAt: 0, now: 0 });
   useEffect(() => {
     if (checkingStep === null) return;
-    // The scan outlives this popup, so its time counts from its own start.
+    // The scan outlives this popup, so its time counts from its own start. No
+    // other step runs while a scan does.
     const now = Date.now();
-    const startedAt = checkingStep === 'scanning' ? scan.scanStartedAt ?? now : now;
-    setStepClock({ step: checkingStep, startedAt, now });
+    setStepClock({ step: checkingStep, startedAt: scan.scanStartedAt ?? now, now });
     const timer = window.setInterval(() => setStepClock((clock) => ({ ...clock, now: Date.now() })), 1000);
     return () => window.clearInterval(timer);
   }, [checkingStep, scan.scanStartedAt]);

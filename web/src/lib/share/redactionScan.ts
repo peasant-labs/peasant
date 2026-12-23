@@ -130,13 +130,11 @@ export function useRedactionPipeline(
       const entry = cache.get(redactionCacheKey(redactionLevel, target.id));
       return entry != null && entry.status !== 'scanning' && entryIsCurrent(entry, target);
     });
-  const hasInFlight = targets.some(
-    (target) => cache.get(redactionCacheKey(redactionLevel, target.id))?.status === 'scanning',
-  );
   const scanStartedAt = targets.reduce<number | null>((earliest, target) => {
     const entry = cache.get(redactionCacheKey(redactionLevel, target.id));
     return entry?.status === 'scanning' ? Math.min(entry.startedAt, earliest ?? entry.startedAt) : earliest;
   }, null);
+  const hasInFlight = scanStartedAt !== null;
   const scannedCount = targets.filter(
     (target) => cache.get(redactionCacheKey(redactionLevel, target.id))?.status === 'success',
   ).length;

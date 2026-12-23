@@ -70,10 +70,28 @@ const projectNodeKey = (projectKey: string) => `p:${projectKey}`;
 const locationNodeKey = (projectKey: string, locationId: string) => `l:${projectKey}:${locationId}`;
 const branchNodeKey = (projectKey: string, locationId: string, branch: string) => `b:${projectKey}:${locationId}:${branch}`;
 
+const SESSION_CHECKBOX = 'select session ';
+
 /** The accessible name of a session's checkbox on the share chooser. */
 export function sessionCheckboxLabel(sessionId: string): string {
-  return `select session ${sessionId}`;
+  return `${SESSION_CHECKBOX}${sessionId}`;
 }
+
+/** The words the chooser's own controls and levels carry. */
+export const SessionPickerLabels = Object.freeze({
+  Search: 'search sessions to publish',
+  Filters: 'filters',
+  SelectAll: 'select all',
+  DeselectAll: 'deselect all',
+  Next: 'next: redact',
+  NoMatch: 'no session here matches. clear the search or the filter to see them all.',
+  /** Any session's checkbox. */
+  AnySession: new RegExp(`^${SESSION_CHECKBOX}`),
+  project: (name: string) => `select project ${name}`,
+  projectRow: (name: string, count: number) => `${name} ${count.toLocaleString('en-US')} ${count === 1 ? 'session' : 'sessions'}`,
+  location: (label: string) => `repository location ${label}`,
+  branch: (name: string) => `branch ${name || 'unknown'}`,
+} as const);
 
 const SessionRow = memo(function SessionRow({ session, checked, disabled, onToggle }: {
   session: ShareHierarchySession;
@@ -239,7 +257,7 @@ export function SessionPicker({
 
   useLayoutEffect(() => {
     onFooterActionsChange({
-      primary: { label: 'next: redact', onClick: onNext, disabled: selectedCount === 0 },
+      primary: { label: SessionPickerLabels.Next, onClick: onNext, disabled: selectedCount === 0 },
     });
     return () => onFooterActionsChange(null);
   }, [onFooterActionsChange, onNext, selectedCount]);
@@ -276,9 +294,9 @@ export function SessionPicker({
   return (
     <div className="flex flex-col gap-4">
       <div className="share-choose-toolbar">
-        <SearchField label="search sessions to publish" placeholder="search sessions" value={query} onChange={setQuery} />
+        <SearchField label={SessionPickerLabels.Search} placeholder="search sessions" value={query} onChange={setQuery} />
         <ChoiceMenu
-          ariaLabel="filters"
+          ariaLabel={SessionPickerLabels.Filters}
           trigger={<><SlidersHorizontal aria-hidden="true" />filters{status !== ChooserStatus.All && <><span className="choice-menu-count" aria-hidden="true">1</span><span className="sr-only">, 1 set</span></>}</>}
           groups={[{
             id: 'status',
@@ -292,12 +310,12 @@ export function SessionPicker({
         <div className="share-choose-tally">
           <div className="gms-tally min-w-0 truncate font-mono text-sm tabular-nums" role="status">{selectedCount} selected{selectedCount > 0 && <span className="max-[40rem]:hidden">, {selectedTokensLabel} tokens</span>}</div>
           <Button className="shrink-0" size="sm" variant="ghost" disabled={listedIds.length === 0} pressed={allListedSelected} onClick={toggleListed}>
-            {allListedSelected ? 'deselect all' : 'select all'}
+            {allListedSelected ? SessionPickerLabels.DeselectAll : SessionPickerLabels.SelectAll}
           </Button>
         </div>
       </div>
       <div className="share-choose-list" aria-label="choose sessions to publish">
-        {groups.length === 0 && filtering && <p className="share-choose-empty">no session here matches. clear the search or the filter to see them all.</p>}
+        {groups.length === 0 && filtering && <p className="share-choose-empty">{SessionPickerLabels.NoMatch}</p>}
         <div className="share-rows">
         {groups.map((project) => {
           const cleanName = displayProject(project.projectName);
@@ -310,7 +328,7 @@ export function SessionPicker({
           const count = project.locations.reduce((total, location) => total + location.branches.reduce((sum, branch) => sum + branch.sessions.length, 0), 0);
           return <section key={project.key} className="share-project" aria-label={`project ${cleanName}`}>
             <h2 className="share-project-head px-4 py-3" title={fullPath !== cleanName ? fullPath : undefined}>
-              <TriStateCheckbox {...projectState} onChange={() => toggleDescendants(projectIds)} label={`select project ${cleanName}`} />
+              <TriStateCheckbox {...projectState} onChange={() => toggleDescendants(projectIds)} label={SessionPickerLabels.project(cleanName)} />
               <button type="button" className="share-project-toggle focus-mono" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => toggleProject(project.key)}>
                 {open ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
                 <span className="share-project-name" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{cleanName}</span>
@@ -323,13 +341,13 @@ export function SessionPicker({
               : project.locations.map((location) => {
                const locationKey = locationNodeKey(project.key, location.repositoryLocationId);
                const locationIds = selectionIndex.eligibleIds.get(locationKey) ?? [];
-              return <section key={location.repositoryLocationId} className="share-node" aria-label={`repository location ${location.locationLabel}`}>
+              return <section key={location.repositoryLocationId} className="share-node" aria-label={SessionPickerLabels.location(location.locationLabel)}>
                <h3 className="px-4 py-2 font-mono text-sm text-ink-2 flex items-center gap-3"><TriStateCheckbox {...selectionState(locationKey)} onChange={() => toggleDescendants(locationIds)} label={`select repository location ${location.locationLabel}`} /><span>in <span {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{location.locationLabel}</span></span></h3>
               <div className="share-subtree">
               {location.branches.map((branch) => {
                  const branchKey = branchNodeKey(project.key, location.repositoryLocationId, branch.branch);
                  const branchIds = selectionIndex.eligibleIds.get(branchKey) ?? [];
-                return <section key={branch.branch} className="share-node" aria-label={`branch ${branch.branch || 'unknown'}`}>
+                return <section key={branch.branch} className="share-node" aria-label={SessionPickerLabels.branch(branch.branch)}>
                  <h4 className="px-4 py-2 font-mono text-sm text-ink-3 flex items-center gap-3"><TriStateCheckbox {...selectionState(branchKey)} onChange={() => toggleDescendants(branchIds)} label={`select branch ${branch.branch || 'unknown'}`} /><span>Git branch {branch.branch ? <span {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{branch.branch}</span> : 'unknown'}</span></h4>
                 <div className="share-subtree">
                   {branch.sessions.map((session) => renderSessionRow(session))}

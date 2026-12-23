@@ -1,11 +1,11 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import YAML from 'yaml';
-import { PushStep } from '@/components/share/PushStep';
+import pushStepCases from '@/lib/share/testdata/push_step.yaml?raw';
+import { LocalRoute } from '@peasant-labs/schema/local-api';
+import { PushStep, PushStepLabels } from '@/components/share/PushStep';
 import type { ShareFooterActions } from '@/components/share/footer-actions';
 import type { RedactionCache } from '@/lib/share/redactionScan';
 import type { ShareSession, ShareStatus } from '@/lib/share/types';
@@ -34,7 +34,7 @@ interface Fixture {
   cases: Case[];
 }
 
-const fixture = YAML.parse(readFileSync(resolve(process.cwd(), 'src/lib/share/testdata/push_step.yaml'), 'utf8')) as Fixture;
+const fixture = YAML.parse(pushStepCases) as Fixture;
 const idOf = (name: string) => fixture.collectives.find((entry) => entry.name === name)!.id;
 
 const COLLECTIVES = fixture.collectives.map((entry) => ({
@@ -81,10 +81,10 @@ function mount(options: { statuses?: ShareStatus[]; collectives?: () => Response
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(String(input), 'http://mounted.test');
     switch (pathname) {
-      case '/api/v1/village/collectives': return (options.collectives ?? (() => Response.json({ collectives: COLLECTIVES })))();
-      case '/api/v1/sync/push': return options.push!();
-      case '/api/v1/sync/login': return Response.json({ status: 'pending' });
-      case '/api/v1/sync/auth': return Response.json(options.authenticated?.() ? { authenticated: true, username: 'demo' } : { authenticated: false });
+      case LocalRoute.ListVillageCollectives.path(): return (options.collectives ?? (() => Response.json({ collectives: COLLECTIVES })))();
+      case LocalRoute.PushSyncSessions.path(): return options.push!();
+      case LocalRoute.SyncLogin.path(): return Response.json({ status: 'pending' });
+      case LocalRoute.GetSyncAuth.path(): return Response.json(options.authenticated?.() ? { authenticated: true, username: 'demo' } : { authenticated: false });
       default: throw new Error(`unexpected request ${init?.method ?? 'GET'} ${pathname}`);
     }
   });
@@ -101,7 +101,7 @@ function mount(options: { statuses?: ShareStatus[]; collectives?: () => Response
 }
 
 const pushBodies = (fetchMock: ReturnType<typeof mount>) => fetchMock.mock.calls
-  .filter(([input]) => String(input).includes('/sync/push'))
+  .filter(([input]) => String(input).includes(LocalRoute.PushSyncSessions.path()))
   .map(([, init]) => JSON.parse(String(init!.body)));
 const pushBody = (fetchMock: ReturnType<typeof mount>) => pushBodies(fetchMock)[0];
 const publish = () => within(screen.getByRole('contentinfo')).getByRole('button');
@@ -160,7 +160,7 @@ describe('the publish step', () => {
       return;
     }
     expect(await screen.findByRole('heading', { name: entry.headline })).toBeInTheDocument();
-    const rows = within(screen.getByRole('region', { name: 'your sessions' })).getAllByRole('listitem');
+    const rows = within(screen.getByRole('region', { name: PushStepLabels.Sessions })).getAllByRole('listitem');
     expect(rows.map((row) => row.querySelector('.share-send-state')!.textContent)).toEqual(entry.rows);
     expect(rows.flatMap((row) => [...row.querySelectorAll('.share-send-note')].map((note) => note.textContent))).toEqual(entry.notes ?? []);
     if (entry.links) expect(within(rows[0]).getByRole('link')).toHaveAttribute('href', entry.links[0]);
@@ -201,7 +201,7 @@ describe('the publish step', () => {
     expect(await screen.findByText('log in to peasant online to share your sessions with others.')).toBeInTheDocument();
     expect(publish()).toBeDisabled();
     signedIn = true;
-    await userEvent.click(screen.getByRole('button', { name: 'log in' }));
+    await userEvent.click(screen.getByRole('button', { name: PushStepLabels.LogIn }));
     expect(await screen.findByRole('checkbox', { name: 'Acme Platform' })).toBeInTheDocument();
     expect(publish()).toBeEnabled();
   });
@@ -212,7 +212,7 @@ describe('the publish step', () => {
     expect(await screen.findByText('peasant online did not answer')).toBeInTheDocument();
     expect(publish()).toBeEnabled();
     down = false;
-    await userEvent.click(screen.getByRole('button', { name: 'try again' }));
+    await userEvent.click(screen.getByRole('button', { name: PushStepLabels.TryAgain }));
     expect(await screen.findByRole('checkbox', { name: 'Acme Platform' })).toBeInTheDocument();
   });
 

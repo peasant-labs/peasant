@@ -531,7 +531,9 @@ describe('mounted bounded Home', () => {
         expect(group).toHaveTextContent('fixture-project');
         expect(screen.getAllByText('fixture-project').length).toBeGreaterThan(0);
         // Ungrouped, the stored project column is back: hiding it was never saved.
+        // unstring-allow: copy-query-literal — the group menu's words are fairtrade's own and fairtrade exports no member for them
         fireEvent.click(screen.getByRole('button', { name: 'group by: project' }));
+        // unstring-allow: copy-query-literal — the group menu's words are fairtrade's own and fairtrade exports no member for them
         fireEvent.click(screen.getByRole('radio', { name: 'none' }));
         await waitFor(() => expect(within(document.querySelector('[data-root-session-list] table') as HTMLElement)
           .getAllByRole('columnheader').map(cell => cell.textContent?.trim())).toEqual(['session', 'project', 'status']));
