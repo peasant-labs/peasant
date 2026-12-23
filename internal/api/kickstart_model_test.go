@@ -47,7 +47,7 @@ func TestKickstartServedModelEqualsTheNeutralModel(t *testing.T) {
 				t.Fatalf("the served session does not decode under the contract: %v\n%s", err, raw)
 			}
 
-			model := onboarding.BuildModel(onboarding.Options{Scope: scope})
+			model := kickstartModel(scope)
 			// The session opens before the scan finds anything, signed out, with
 			// the defaults every command applies to a missing file.
 			facts := onboarding.WriteContext{Config: config.BaseConfig(), LoginAvailable: true}

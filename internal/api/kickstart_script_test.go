@@ -71,6 +71,11 @@ type kickstartCase struct {
 
 // kickstartSpec is the world a case runs in.
 type kickstartSpec struct {
+	// Model is the model the full scope serves. Empty is what production serves,
+	// the three setup steps. "sections" serves the whole section list instead, to
+	// drive what a session does with stops setup does not have (the tree beside
+	// other answers, the login offer, the license) through the same handlers.
+	Model string `yaml:"model"`
 	// Config is the configuration file, absent when empty.
 	Config string `yaml:"config"`
 	// Village is "connected" or empty.
@@ -345,6 +350,8 @@ type kickstartWorld struct {
 	idle        []time.Duration
 	idleMu      sync.Mutex
 	saving      kickstartCommitWorld
+	// sections serves the whole section list for the full scope.
+	sections bool
 }
 
 // identityPaths resolves a working directory to itself. The fixture directories
@@ -359,6 +366,13 @@ func newKickstartWorld(t *testing.T, c kickstartCase, sets kickstartListingSets)
 		t: t, name: c.Name, sets: sets, log: newKickstartLog(),
 		vars: map[string]any{}, clients: map[string]*kickstartWSClient{},
 		dir: t.TempDir(),
+	}
+	switch c.World.Model {
+	case "":
+	case "sections":
+		w.sections = true
+	default:
+		t.Fatalf("world.model is %q; it is sections, or absent for what production serves", c.World.Model)
 	}
 	if c.World.Gate {
 		w.gate = make(chan struct{}, 16)
@@ -462,6 +476,11 @@ func (w *kickstartWorld) tune(env *kickstartEnv) {
 	}
 	env.writeRetention = w.saving.writeRetention(w.configPath)
 	w.saving.tuneEnv(env)
+	if w.sections {
+		env.model = func(scope onboarding.ModelScope) onboarding.Model {
+			return onboarding.BuildModel(onboarding.Options{Scope: scope})
+		}
+	}
 	env.stored = func(context.Context) ([]store.IngestedSessionRow, error) {
 		if message := *w.storedError.Load(); message != "" {
 			return nil, errors.New(message)

@@ -1,0 +1,144 @@
+# Setup in the browser, as production serves it: three steps, a save that
+# imports nothing, and the choice of first sessions in a session of its own
+# after the save. Every case runs against the mounted server (the step
+# vocabulary is in kickstart_script_test.go).
+requiredNames:
+  - setup-has-three-steps-and-no-tree
+  - retention-leaves-when-the-scan-finds-no-claude-code
+  - first-step-stays-when-connected
+  - fields-of-the-older-flow-are-out-of-scope
+  - save-writes-the-three-steps-and-imports-nothing
+  - save-keeps-what-setup-does-not-ask
+  - first-sessions-after-the-save-start-the-import
+cases:
+  - name: setup-has-three-steps-and-no-tree
+    world: {listings: two-projects, gate: true}
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: full}
+        save: {full: id}
+        json:
+          scope: full
+          connect.offered: false
+          stops.0.key: village
+          stops.0.kind: connection
+          stops.0.visible: true
+          stops.1.key: import-privacy
+          stops.1.kind: config
+          stops.1.fields.0.key: auto-ingest-new-branches
+          stops.1.fields.1.key: claude-retention-days
+          stops.1.fields.2.key: redaction-level
+          stops.1.fields.2.example.0.text: wren@example.com
+          stops.1.fields.2.example.1.text: <EMAIL>
+          stops.2.key: review
+          stops.2.kind: review
+        len: {stops: 3}
+
+  - name: retention-leaves-when-the-scan-finds-no-claude-code
+    world: {gate: true}
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: full}
+        save: {full: id}
+        json: {stops.1.fields.1.key: claude-retention-days}
+        len: {stops.1.fields: 3}
+      - release: true
+      - await: {kind: session, session: "{full}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{full}
+        json: {stops.1.fields.1.key: redaction-level}
+        len: {stops.1.fields: 2}
+
+  - name: first-step-stays-when-connected
+    world: {village: connected, listings: two-projects, gate: true}
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: full}
+        json: {village.connected: true, connect.offered: false, stops.0.key: village, stops.0.visible: true}
+        len: {stops: 3}
+
+  - name: fields-of-the-older-flow-are-out-of-scope
+    world: {listings: two-projects, gate: true}
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: full}
+        save: {full: id}
+      - call: PATCH /api/v1/kickstart/sessions/{full}
+        body: {revision: 1, values: {content-license: CC0-1.0}}
+        status: 400
+        json: {code: kickstart_field_out_of_scope}
+
+  - name: save-writes-the-three-steps-and-imports-nothing
+    world: {listings: two-projects, gate: true}
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: full}
+        save: {full: id}
+      - release: true
+      - await: {kind: session, session: "{full}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{full}
+        save: {rev: revision}
+      - call: PATCH /api/v1/kickstart/sessions/{full}
+        body: {revision: "{rev}", values: {village-connect: skip, auto-ingest-new-branches: true, claude-retention-days: 99999}}
+      - await: {kind: answers, session: "{full}"}
+      - call: POST /api/v1/kickstart/sessions/{full}/commit
+        json: {saved: true, ingest.state: idle, ingest.new: 0, ingest.updated: 0}
+      # the closed event is the last one: no import was started to report
+      - events:
+          - {kind: closed, session: "{full}", json: {reason: committed, committed.ingest.state: idle}}
+      - ingest: {none: true}
+      - retention: {calls: [99999], sawSavedFile: true}
+      - configHas: ["autoIngestNewBranches: true", "level: standard"]
+
+  - name: save-keeps-what-setup-does-not-ask
+    world:
+      listings: two-projects
+      gate: true
+      config: |
+        version: 1
+        push:
+          visibility: private
+          license: CC-BY-4.0
+        selection:
+          mode: selected
+          sessions:
+            - 11111111-1111-4111-8111-111111111111
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: full}
+        save: {full: id}
+      - call: PATCH /api/v1/kickstart/sessions/{full}
+        body: {revision: 1, values: {auto-ingest-new-branches: true}}
+      - call: POST /api/v1/kickstart/sessions/{full}/commit
+        json: {saved: true, ingest.state: idle}
+      - configHas: ["license: CC-BY-4.0", "mode: selected", "11111111-1111-4111-8111-111111111111", "autoIngestNewBranches: true"]
+      - ingest: {none: true}
+
+  - name: first-sessions-after-the-save-start-the-import
+    world: {listings: two-projects, gate: true, holdIngest: true}
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: full}
+        save: {full: id}
+      - call: PATCH /api/v1/kickstart/sessions/{full}
+        body: {revision: 1, values: {auto-ingest-new-branches: true}}
+      - call: POST /api/v1/kickstart/sessions/{full}/commit
+        json: {saved: true, ingest.state: idle}
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {selection: id}
+        json: {stops.0.key: selection}
+      - release: true
+      - release: true
+      - await: {kind: session, session: "{selection}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{selection}
+        save: {rev: revision}
+      - call: PATCH /api/v1/kickstart/sessions/{selection}
+        body: {revision: "{rev}", selectedIds: [11111111-1111-4111-8111-111111111111]}
+      - call: POST /api/v1/kickstart/sessions/{selection}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          selectionMode: selected
+          sessions: [11111111-1111-4111-8111-111111111111]
+      # choosing sessions by hand keeps the answer about new branches
+      - configHas: ["autoIngestNewBranches: true"]

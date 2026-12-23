@@ -28,7 +28,7 @@ requiredNames:
   - no-reset-control-in-any-payload
 cases:
   - name: post-full-scope-opens-session
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -56,7 +56,7 @@ cases:
       - events: []
 
   - name: post-same-scope-joins-same-id-and-revision
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -71,7 +71,7 @@ cases:
       - events: []
 
   - name: post-other-scope-opens-different-session
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -92,7 +92,7 @@ cases:
         json: {activeSessionId: "{full}"}
 
   - name: other-scope-does-not-touch-first
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -113,7 +113,7 @@ cases:
           - {kind: answers, session: "{full}", revision: 2}
 
   - name: reconnect-get-snapshot
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -134,7 +134,7 @@ cases:
         json: {code: kickstart_session_not_found}
 
   - name: no-410-for-a-dropped-session
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -152,7 +152,7 @@ cases:
         json: {id: ses-2, revision: 1}
 
   - name: scope-token-invalid-refused
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: kickstart}
@@ -188,7 +188,7 @@ cases:
         keys: [configured]
 
   - name: status-active-session-id
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: GET /api/v1/kickstart/status
         json: {configured: false}
@@ -204,7 +204,7 @@ cases:
         keys: [configured]
 
   - name: subscribe-yields-one-snapshot-per-session-id
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -226,7 +226,7 @@ cases:
             - {kind: answers, session: "{full}", revision: 2}
 
   - name: revision-bumped-on-accepted-mutation
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -242,7 +242,7 @@ cases:
           - {kind: answers, session: "{full}", revision: 3, json: {view.revision: 3}}
 
   - name: stale-patch-applied-and-reported
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -269,7 +269,7 @@ cases:
               "view.stops[key=publication].fields[key=publication-preference].value": ""
 
   - name: current-patch-not-stale
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -284,7 +284,7 @@ cases:
         absent: [overwritten]
 
   - name: overwritten-names-only-fields-changed-after-request-revision
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -310,7 +310,7 @@ cases:
         len: {overwritten: 2}
 
   - name: delta-is-per-changed-field
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -336,6 +336,7 @@ cases:
 
   - name: closed-committed-reason
     world:
+      model: sections
       listings: two-projects
       gate: true
       config: |
@@ -389,7 +390,7 @@ cases:
         absent: [activeSessionId]
 
   - name: closed-expired-reason
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -406,7 +407,7 @@ cases:
         status: 404
 
   - name: origin-guard-403-on-every-unsafe-route
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -438,7 +439,7 @@ cases:
       - events: []
 
   - name: no-reset-control-in-any-payload
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: GET /api/v1/kickstart/status
         noReset: true

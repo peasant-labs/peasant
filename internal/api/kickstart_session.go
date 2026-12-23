@@ -155,6 +155,10 @@ type kickstartEnv struct {
 	// review previews a save of a draft. It reads the configuration file, which
 	// is why it is never run under the store lock; a test holds it to prove that.
 	review func(ctx context.Context, draft *onboarding.Draft, input onboarding.ReviewInput) (onboarding.ReviewResult, error)
+	// model is the stops a session of a scope has. Production serves the
+	// three-step setup for the full scope; a test may serve the section list to
+	// drive the parts of a session that setup's own steps do not reach.
+	model func(scope onboarding.ModelScope) onboarding.Model
 	// nextSteps is the finish menu a save answers with. The setup model owns it;
 	// a test replaces it to reach a menu the contract refuses.
 	nextSteps func() []onboarding.NextStep
@@ -213,6 +217,9 @@ func (e kickstartEnv) withDefaults() kickstartEnv {
 			return draft.Review(ctx, input)
 		}
 	}
+	if e.model == nil {
+		e.model = kickstartModel
+	}
 	if e.nextSteps == nil {
 		e.nextSteps = onboarding.NextStepsWeb
 	}
@@ -220,6 +227,15 @@ func (e kickstartEnv) withDefaults() kickstartEnv {
 		e.previewFS = &ingest.OSFileSystem{}
 	}
 	return e
+}
+
+// kickstartModel is the model the browser walks for a scope: the three setup
+// steps, or the choice of sessions that follows them.
+func kickstartModel(scope onboarding.ModelScope) onboarding.Model {
+	if scope == onboarding.ScopeFull {
+		return onboarding.BuildSetupModel()
+	}
+	return onboarding.BuildModel(onboarding.Options{Scope: scope})
 }
 
 func newKickstartSessionID() string {
@@ -535,7 +551,7 @@ func (st *kickstartSessions) createLocked(scope onboarding.ModelScope, loaded *c
 	sess := &kickstartSession{
 		id:                st.env.newID(),
 		scope:             scope,
-		model:             onboarding.BuildModel(onboarding.Options{Scope: scope}),
+		model:             st.env.model(scope),
 		openedAt:          st.env.now(),
 		revision:          1,
 		fieldClock:        map[string]uint64{},
