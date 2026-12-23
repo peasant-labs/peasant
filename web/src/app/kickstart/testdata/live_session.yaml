@@ -136,7 +136,7 @@ cases:
     steps:
       - expectCalls: {route: "GET /api/v1/kickstart/sessions/ses-full/tree", count: 1}
       - click: "no"
-      - expectText: [reading projects, no sessions found]
+      - expectText: [reading projects, didn't find any sessions]
       # The scan ends: the forest is read again, once, with no reload.
       - push: {kind: scan, sessionId: ses-full, revision: 3, scan: {state: done, done: 4, total: 4}}
       - expectCalls: {route: "GET /api/v1/kickstart/sessions/ses-full/tree", count: 2}

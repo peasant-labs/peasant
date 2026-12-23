@@ -201,7 +201,8 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
 
   const loadTree = useCallback(async (): Promise<void> => {
     const id = sessionId.current;
-    if (id === null) return;
+    // A session with no tree field has no forest to draw, so none is read.
+    if (id === null || selection.current === null) return;
     if (treeRead.current.inFlight) {
       treeRead.current.queued = true;
       return;

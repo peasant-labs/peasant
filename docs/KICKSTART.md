@@ -112,14 +112,34 @@ and Claude settings bytes unchanged and does not run local ingest.
 
 ## Setup in the browser
 
-The local web app runs the same setup at `/kickstart`. It reads the same steps, in the same order
-and with the same words as the terminal flow, from one definition on the server, and it saves the
-same `config.yaml` for the same answers. The page decides none of that: what a step offers, when it
-shows, and whether an answer is valid are the server's.
+The local web app sets peasant up at `/kickstart`, in three short steps, and then offers to import
+your first sessions. The steps, their words and their rules come from the server: what a step offers,
+when it shows, and whether an answer is valid are decided there, and the page draws them. Setup fills
+the whole screen, without the sidebar.
 
+1. **How you'll use.** `local` keeps everything on this computer. `online` asks you to log in to
+   peasant online with GitHub, on the same row. You can go on with `online` only once you are logged
+   in. If the log in does not finish, the choice goes back to `local` and the row says why.
+2. **Import & privacy.** Whether sessions on a new Git branch come in without asking, how long Claude
+   Code keeps its sessions (shown when Claude Code sessions were found, or while the scan still runs),
+   and the redaction level with an example made by the real redactor.
+3. **Review & save.** Every answer with a way back to it, and the exact changes to `config.yaml`.
+
+Saving comes before choosing sessions, so leaving after the third step loses nothing. The save imports
+nothing by itself.
+
+- **First sessions (optional).** After the save you can choose sessions and import them, or skip. Only
+  sessions that peasant already holds, or that you saved before, start chosen. Search, a harness
+  filter and grouping by Git branch change which rows are listed, and never what is chosen. Skipping
+  saves no selection, so a later `peasant harvest` still imports every session; `/selection` narrows
+  it whenever you want.
+- **What setup does not ask.** Publishing preferences, the default license, the default visibility and
+  automatic publishing are in settings. A save of setup leaves their saved values as they are.
+- **Leaving.** `exit setup` asks first, because the answers are not saved yet. After you leave, the
+  other pages open in that browser tab, and a new tab offers setup again.
 - **First run.** Until setup has been saved, every top-level page of the app sends you to
   `/kickstart`, and so does `/selection`, which changes the file that setup creates. Once setup is
-  saved the app never redirects again. A link to a recorded session or the publish wizard is never
+  saved the app never redirects again. A link to an indexed session or the publish wizard is never
   redirected. `/selection` waits for the answer before it starts anything, so it opens no session on
   the way to setup. If the app cannot tell whether setup was saved, it redirects nothing.
 - **Run it again.** Settings has a "run setup again" link at the top. It opens `/kickstart` with your
@@ -132,8 +152,9 @@ shows, and whether an answer is valid are the server's.
 - **Many tabs.** Every tab of a page shares one live session. An answer in one tab appears in the
   others without a reload. If you change a field that another tab changed after you last looked, your
   answer is applied and the page says which field it replaced.
-- **Scan and import.** The scan of your recorded sessions starts when the page opens and its progress
-  is shown as it runs. The import runs once, after you save, and keeps running if you close the page.
+- **Scan and import.** The scan of your sessions starts when the page opens and its progress
+  is shown as it runs. The import runs once, after you import your first sessions or save `/selection`,
+  and keeps running if you close the page.
 - **Saving.** Nothing is written until the review step. The review lists any answered field whose
   saved value changed while you were setting up, with a choice of keeping yours or taking the saved
   value for each. A field you did not answer is never overwritten, with one exception: an answer can
@@ -143,10 +164,9 @@ shows, and whether an answer is valid are the server's.
   saved value shows the saved value. When the retention step showed a Claude Code period, the save
   applies that period after the configuration is saved, whether you changed it or not, as the terminal
   does. Under the summary, a collapsed view shows the exact lines that change in `config.yaml`.
-- **After saving.** The page shows the import's progress, the notes from reading your sessions, and
-  links to what you may want next, including the automatic publishing section of settings. Setup
-  never publishes a transcript and never installs a Git hook. Both stay explicit actions that you
-  start yourself.
+- **After the import.** The page counts the sessions as they are read, then says how many came in and
+  links to publishing a session, home, and the collectives on peasant online. Setup never publishes a
+  transcript and never installs a Git hook. Both stay explicit actions that you start yourself.
 
 The page is a client of the same local API as the rest of the app, and it accepts changes only from
 the app's own origin. `--reset` exists only on the command line.

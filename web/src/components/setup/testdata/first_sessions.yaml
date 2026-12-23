@@ -1,0 +1,281 @@
+# The optional step after setup is saved, opened by its own address: the choice of
+# first sessions, the import and the finish. Saving this session is what starts
+# the import.
+defaultServer:
+  "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-none-selected}}
+  "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: two-harnesses}}
+  "GET /api/v1/sync/ingest/status": {body: {status: idle}}
+requiredNames:
+  - nothing-is-chosen-and-skip-imports-nothing
+  - search-draws-the-rows-that-match
+  - slash-moves-to-the-search
+  - a-harness-narrows-the-list
+  - grouping-by-git-branch-can-be-turned-off
+  - select-all-adds-only-what-is-drawn
+  - the-list-waits-for-the-scan
+  - an-empty-computer-names-the-harnesses
+  - a-failed-scan-offers-another
+  - a-preview-has-a-close-only-while-it-is-open
+  - import-shows-the-servers-count-and-ends-on-the-finish
+  - no-count-until-the-server-has-one
+  - an-import-says-about-how-long-is-left
+  - an-import-with-nothing-new-says-so
+  - an-import-that-fails-can-be-tried-again
+  - back-returns-to-the-saved-steps
+  - two-quick-ticks-keep-both
+  - a-refused-tick-gives-way-to-the-saved-choice
+  - enter-on-a-checkbox-imports-nothing
+  - the-rail-is-closed-once-the-import-starts
+  - nothing-is-said-missing-while-the-list-is-read-again
+  - skipping-with-sessions-already-chosen-does-not-say-none
+  - another-tabs-choice-that-was-replaced-is-named
+cases:
+  - name: nothing-is-chosen-and-skip-imports-nothing
+    steps:
+      - expectText: [ledger, orchard, 3 sessions]
+      - expectNoText: [chosen, last active]
+      - expectControl: {role: button, name: import, disabled: true}
+      - click: skip for now
+      - expectText: [peasant is set up, no sessions imported yet.]
+      - expectNoCalls: "/commit"
+      - expectLink: {name: choose sessions, href: /selection}
+      - click: finish
+      - expectRedirect: /
+
+  - name: search-draws-the-rows-that-match
+    steps:
+      - expectText: [3 sessions]
+      - type: {name: search sessions, text: csv}
+      - expectRows: [p-ledger, g-export, s-two]
+      - expectText: [1 session]
+      # A project's name finds its sessions.
+      - type: {name: search sessions, text: orchard}
+      - expectRows: [p-orchard, g-orchard, s-three]
+      - type: {name: search sessions, text: nothing like this}
+      - expectText: [no session matches.]
+
+  - name: slash-moves-to-the-search
+    steps:
+      - expectText: [3 sessions]
+      - press: /
+      - expectFocus: search sessions
+
+  - name: a-harness-narrows-the-list
+    steps:
+      - expectText: [3 sessions]
+      - select: {name: harness, value: claude-code}
+      - expectRows: [p-ledger, g-main, s-one]
+
+  - name: grouping-by-git-branch-can-be-turned-off
+    steps:
+      - expectRows: [p-ledger, g-main, s-one, g-export, s-two, p-orchard, g-orchard, s-three]
+      - toggle: group by Git branch
+      - expectRows: [p-ledger, s-one, s-two, p-orchard, s-three]
+
+  - name: select-all-adds-only-what-is-drawn
+    server:
+      "PATCH /api/v1/kickstart/sessions/ses-selection": {body: {revision: 6, stale: false}}
+    steps:
+      - expectText: [3 sessions]
+      - select: {name: harness, value: codex}
+      - check: select all 2 sessions
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", subset: {selectedIds: [s-two, s-three]}}
+
+  - name: the-list-waits-for-the-scan
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-scanning}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": [{body: {$tree: empty}}, {body: {$tree: two-harnesses}}]
+    steps:
+      - expectText: [reading projects]
+      - expectNoText: ["didn't find any sessions"]
+      - expectControl: {role: button, name: skip for now}
+      - push: {kind: scan, sessionId: ses-selection, revision: 2, scan: {state: done, done: 4, total: 4}}
+      - expectText: [3 sessions]
+
+  - name: an-empty-computer-names-the-harnesses
+    server:
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: empty}}
+      "POST /api/v1/kickstart/sessions/ses-selection/scan": {body: {state: running, done: 0, total: 0}}
+    steps:
+      - expectText: ["didn't find any sessions", "scan again once you've used any of these harnesses.", claude code, codex, cursor, opencode]
+      - expectControl: {role: button, name: skip for now, count: 1}
+      - click: scan again
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions/ses-selection/scan", count: 1}
+
+  - name: a-failed-scan-offers-another
+    server:
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: empty}}
+    steps:
+      - push: {kind: scan, sessionId: ses-selection, revision: 6, scan: {state: error, done: 1, total: 4, error: the projects folder could not be read}}
+      - expectText: [the projects folder could not be read]
+      - expectNoText: ["didn't find any sessions"]
+
+  - name: a-preview-has-a-close-only-while-it-is-open
+    server:
+      "GET /api/v1/kickstart/sessions/ses-selection/tree/s-one/preview": {body: {lines: [{kind: text, text: the first lines of this session}]}}
+    steps:
+      - expectText: [3 sessions]
+      - expectControl: {role: button, name: close preview, present: false}
+      - click: preview fix the ledger rounding
+      - click: close preview
+      - expectControl: {role: button, name: close preview, present: false}
+
+  - name: import-shows-the-servers-count-and-ends-on-the-finish
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: running, new: 0, updated: 0}, nextSteps: [config]}}
+      "GET /api/v1/sync/ingest/status": {body: {status: running, progress: {EXTRACT+WRITE: {total: 40, done: 12, ended: false}}}}
+    steps:
+      - expectText: [2 chosen]
+      - click: import 2
+      - expectText: [importing your sessions, 12 of 40 sessions, setup saved]
+      - expectControl: {role: progressbar, name: sessions imported, valueNow: 12}
+      - expectControl: {role: button, name: finish, disabled: true}
+      - push: {kind: ingest, sessionId: ses-selection, revision: 5, ingest: {state: idle, new: 2, updated: 0}}
+      - expectText: [your sessions are in, 2 sessions imported]
+      - expectControl: {role: button, name: finish, disabled: false}
+      - click: finish
+      - expectText: [peasant is set up, 2 sessions imported., only you can read it until you add a collective.]
+      - expectLink: {name: choose a session, href: /share}
+      - expectLink: {name: open home, href: /}
+      - expectControl: {role: link, name: browse collectives}
+
+  - name: no-count-until-the-server-has-one
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: running, new: 0, updated: 0}, nextSteps: [config]}}
+      "GET /api/v1/sync/ingest/status": {body: {status: running}}
+    steps:
+      - click: import 2
+      - expectText: [finding your sessions]
+      - expectNoText: [" of "]
+
+  - name: an-import-says-about-how-long-is-left
+    fakeTimers: clock
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: running, new: 0, updated: 0}, nextSteps: [config]}}
+      "GET /api/v1/sync/ingest/status": {body: {status: running, progress: {EXTRACT+WRITE: {total: 20, done: 5, ended: false}}}}
+    steps:
+      - click: import 2
+      - expectText: [5 of 20 sessions]
+      # Five were done at the first look. How fast they went is not known.
+      - advance: 8000
+      - expectText: [s so far]
+      - expectNoText: [left]
+      - script: {route: "GET /api/v1/sync/ingest/status", answers: {body: {status: running, progress: {EXTRACT+WRITE: {total: 20, done: 17, ended: false}}}}}
+      - advance: 2000
+      - expectText: [17 of 20 sessions, s so far · about 5 s left]
+      - push: {kind: ingest, sessionId: ses-selection, revision: 5, ingest: {state: idle, new: 2, updated: 0}}
+      - expectNoText: [left, so far]
+
+  - name: an-import-with-nothing-new-says-so
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: idle, new: 0, updated: 0}, nextSteps: [config]}}
+    steps:
+      - click: import 2
+      - expectText: [the import is done, no new sessions imported.]
+      - expectNoText: [your sessions are in, 0 sessions]
+      - click: finish
+      - expectText: [no new sessions imported.]
+
+  - name: an-import-that-fails-can-be-tried-again
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: failed, new: 0, updated: 0, error: the store is locked}, nextSteps: [config]}}
+      "POST /api/v1/sync/ingest": {body: {status: started}}
+    steps:
+      - click: import 2
+      - expectText: [the store is locked]
+      - click: try again
+      - expectCalls: {route: "POST /api/v1/sync/ingest", count: 1}
+
+  - name: back-returns-to-the-saved-steps
+    server:
+      "POST /api/v1/kickstart/sessions": [{body: {$model: selection-scope-none-selected}}, {body: {$model: setup-edited}}]
+      "GET /api/v1/sync/auth": {body: {authenticated: false}}
+    steps:
+      - expectText: [3 sessions]
+      - click: back
+      - expectRedirect: /kickstart
+      - expectControl: {role: button, name: save}
+
+  # The second tick is made before the first one's answer is back.
+  - name: two-quick-ticks-keep-both
+    server:
+      "PATCH /api/v1/kickstart/sessions/ses-selection": {held: true, body: {revision: 6, stale: false}}
+    steps:
+      - expectText: [3 sessions]
+      - check: fix the ledger rounding
+      - check: prune the old rows
+      - release: "PATCH /api/v1/kickstart/sessions/ses-selection"
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", nth: 0, subset: {selectedIds: [s-one]}}
+      - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", count: 2}
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", nth: 1, subset: {selectedIds: [s-one, s-three]}}
+
+  - name: a-refused-tick-gives-way-to-the-saved-choice
+    server:
+      "PATCH /api/v1/kickstart/sessions/ses-selection": {status: 500, body: {code: kickstart_failed, error: the answer could not be kept}}
+    steps:
+      - expectText: [3 sessions]
+      - check: fix the ledger rounding
+      - expectText: [the answer could not be kept]
+      - expectNoText: [chosen]
+
+  - name: enter-on-a-checkbox-imports-nothing
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+    steps:
+      - expectText: [2 chosen]
+      - focus: fix the ledger rounding
+      - press: Enter
+      - expectNoCalls: /commit
+
+  - name: the-rail-is-closed-once-the-import-starts
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: running, new: 0, updated: 0}, nextSteps: [config]}}
+    steps:
+      - click: import 2
+      - expectText: [importing your sessions]
+      - click: review & save
+      - expectText: [importing your sessions]
+      - expectNoRedirect: true
+
+  - name: nothing-is-said-missing-while-the-list-is-read-again
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-scanning}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: empty}}
+    steps:
+      - expectText: [reading projects]
+      - script: {route: "GET /api/v1/kickstart/sessions/ses-selection/tree", answers: {held: true, body: {$tree: two-harnesses}}}
+      - push: {kind: scan, sessionId: ses-selection, revision: 2, scan: {state: done, done: 4, total: 4}}
+      - expectNoText: ["didn't find any sessions"]
+      - release: "GET /api/v1/kickstart/sessions/ses-selection/tree"
+      - expectText: [3 sessions]
+
+  - name: skipping-with-sessions-already-chosen-does-not-say-none
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+    steps:
+      - expectText: [2 chosen]
+      - click: skip for now
+      - expectText: [no new sessions imported.]
+      - expectLink: {name: open home, href: /}
+
+  - name: another-tabs-choice-that-was-replaced-is-named
+    server:
+      "PATCH /api/v1/kickstart/sessions/ses-selection": {body: {revision: 6, stale: true, overwritten: [{key: transcripts, previous: [s-two], revision: 5}]}}
+    steps:
+      - expectText: [3 sessions]
+      - check: fix the ledger rounding
+      - expectControl: {role: button, name: dismiss}

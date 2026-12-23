@@ -136,6 +136,9 @@ type kickstartEnv struct {
 	village func() kickstartFacts
 	// retentionSeed is the Claude retention value the retention stop starts on.
 	retentionSeed func() int
+	// claudeInstalled reports whether Claude Code has a folder here. It is read
+	// once, when a session opens.
+	claudeInstalled func() bool
 	// stored reads the sessions the local store already holds.
 	stored func(ctx context.Context) ([]store.IngestedSessionRow, error)
 	// scan runs discovery. known may be nil.
@@ -155,6 +158,10 @@ type kickstartEnv struct {
 	// review previews a save of a draft. It reads the configuration file, which
 	// is why it is never run under the store lock; a test holds it to prove that.
 	review func(ctx context.Context, draft *onboarding.Draft, input onboarding.ReviewInput) (onboarding.ReviewResult, error)
+	// model is the stops a session of a scope has. Production serves the
+	// three-step setup for the full scope; a test may serve the section list to
+	// drive the parts of a session that setup's own steps do not reach.
+	model func(scope onboarding.ModelScope) onboarding.Model
 	// nextSteps is the finish menu a save answers with. The setup model owns it;
 	// a test replaces it to reach a menu the contract refuses.
 	nextSteps func() []onboarding.NextStep
@@ -188,6 +195,9 @@ func (e kickstartEnv) withDefaults() kickstartEnv {
 	if e.village == nil {
 		e.village = func() kickstartFacts { return kickstartFacts{} }
 	}
+	if e.claudeInstalled == nil {
+		e.claudeInstalled = func() bool { return false }
+	}
 	if e.retentionSeed == nil {
 		e.retentionSeed = func() int { return onboarding.RecommendedRetentionDays }
 	}
@@ -213,6 +223,9 @@ func (e kickstartEnv) withDefaults() kickstartEnv {
 			return draft.Review(ctx, input)
 		}
 	}
+	if e.model == nil {
+		e.model = kickstartModel
+	}
 	if e.nextSteps == nil {
 		e.nextSteps = onboarding.NextStepsWeb
 	}
@@ -220,6 +233,15 @@ func (e kickstartEnv) withDefaults() kickstartEnv {
 		e.previewFS = &ingest.OSFileSystem{}
 	}
 	return e
+}
+
+// kickstartModel is the model the browser walks for a scope: the three setup
+// steps, or the choice of sessions that follows them.
+func kickstartModel(scope onboarding.ModelScope) onboarding.Model {
+	if scope == onboarding.ScopeFull {
+		return onboarding.BuildSetupModel()
+	}
+	return onboarding.BuildModel(onboarding.Options{Scope: scope})
 }
 
 func newKickstartSessionID() string {
@@ -266,6 +288,7 @@ type kickstartSession struct {
 	// the working copy starts from and the tree is restored from.
 	preparedSelection config.SelectionConfig
 	retentionSeed     int
+	claudeInstalled   bool
 
 	// answers holds every answer by field. A tree answer is {"ids": [...]}, the
 	// session ids it selects.
@@ -535,13 +558,14 @@ func (st *kickstartSessions) createLocked(scope onboarding.ModelScope, loaded *c
 	sess := &kickstartSession{
 		id:                st.env.newID(),
 		scope:             scope,
-		model:             onboarding.BuildModel(onboarding.Options{Scope: scope}),
+		model:             st.env.model(scope),
 		openedAt:          st.env.now(),
 		revision:          1,
 		fieldClock:        map[string]uint64{},
 		loaded:            loaded,
 		preparedSelection: loaded.Selection,
 		retentionSeed:     st.env.retentionSeed(),
+		claudeInstalled:   st.env.claudeInstalled(),
 		answers:           onboarding.Answers{},
 		resolutions:       onboarding.Resolutions{},
 		conflicts:         []schema.LocalKickstartConflict{},
@@ -636,6 +660,7 @@ func (s *kickstartSession) writeContext(cfg *config.Config, answers onboarding.A
 		LoginAvailable:   true,
 		ConnectAnswer:    s.connect,
 		ClaudeSessions:   s.claudeSessions,
+		ClaudeInstalled:  s.claudeInstalled,
 		ScanState:        s.scan.state,
 		ScanErr:          scanErr,
 		LockedNodes:      s.scan.locked,
@@ -1403,6 +1428,7 @@ func (s *Server) kickstartEnv(ctx context.Context) kickstartEnv {
 			}
 			return kickstartFacts{villageConnected: true, villageURL: creds.VillageURL, villageUserID: creds.UserID}
 		},
+		claudeInstalled: claudesettings.Installed,
 		retentionSeed: func() int {
 			// The retention stop starts on the value Claude Code already has in
 			// force, or the recommended keep-forever when it has none.

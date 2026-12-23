@@ -6,6 +6,7 @@ import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { fetchKickstartStatus } from '@/lib/kickstart/client';
 import { KICKSTART_ROUTE, SELECTION_ROUTE } from '@/lib/kickstart/entry';
 import { LOCAL_SECTIONS } from '@/lib/nav/sections';
+import { setupWasExited } from '@/lib/setup/exit';
 
 /**
  * The first-run redirect: while no setup has been saved, every top-level page
@@ -112,6 +113,12 @@ export function useFirstRunDecision(): FirstRunDecision {
           return;
         }
         if (!current) return;
+        // The person left setup in this tab. Every page opens but the one that
+        // edits a saved setup, which has nothing to edit.
+        if (setupWasExited() && !isUnder(normalize(pathname), SELECTION_ROUTE)) {
+          setAnswer({ path: pathname, decision: FirstRunDecision.Open });
+          return;
+        }
         setAnswer({ path: pathname, decision: FirstRunDecision.Redirecting });
         latestRouter.current.replace(KICKSTART_ROUTE);
       },

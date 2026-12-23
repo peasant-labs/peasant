@@ -39,6 +39,17 @@ func Path() (string, error) {
 	return filepath.Join(home, ".claude", "settings.json"), nil
 }
 
+// Installed reports whether Claude Code has a folder for this user, which is
+// where its settings file is kept.
+func Installed() bool {
+	path, err := Path()
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(filepath.Dir(path))
+	return err == nil && info.IsDir()
+}
+
 // Open resolves the default Claude settings path once and opens that exact
 // file for strict reads and atomic writes.
 func Open() (*File, error) {

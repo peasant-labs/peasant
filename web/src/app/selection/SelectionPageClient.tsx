@@ -4,7 +4,7 @@ import { KickstartFlow } from '@/components/kickstart/KickstartFlow';
 import { KickstartScope } from '@/lib/kickstart/values';
 
 /**
- * The standalone selection page: pick which recorded sessions peasant imports,
+ * The standalone selection page: pick which sessions peasant imports,
  * without walking the rest of setup.
  *
  * It is the setup wizard's own component with the `selection` scope. The scope

@@ -286,12 +286,37 @@ export interface SyncIngestStatus {
   readonly updated: number;
   /** Why the last run failed; null unless it did. */
   readonly error: string | null;
+  /**
+   * How far the current or last run has read, in sessions; null until the run
+   * has found what it will read. It counts every session the run reads, so a
+   * session's own helper sessions are in it.
+   */
+  readonly progress: SyncIngestProgress | null;
+}
+
+export interface SyncIngestProgress {
+  readonly done: number;
+  readonly total: number;
+}
+
+/** The stage of an import that reads and stores sessions, as the status route names it. */
+const READING_STAGE = 'EXTRACT+WRITE';
+
+/** The reading stage's counts, or null when the body has none that make sense. */
+function readingProgress(raw: unknown): SyncIngestProgress | null {
+  if (raw === null || typeof raw !== 'object') return null;
+  const stage = (raw as Record<string, unknown>)[READING_STAGE];
+  if (stage === null || typeof stage !== 'object') return null;
+  const { done, total } = stage as { done?: unknown; total?: unknown };
+  if (typeof done !== 'number' || typeof total !== 'number' || total <= 0 || done < 0) return null;
+  return { done: Math.min(done, total), total };
 }
 
 /** Read the import status route's body, or refuse it. */
 export function parseSyncIngestStatus(raw: unknown, where: string): SyncIngestStatus {
   if (raw === null || typeof raw !== 'object') throw new KickstartContractError(where, 'the status is not an object');
-  const body = raw as { status?: unknown; result?: unknown; error?: unknown };
+  const body = raw as { status?: unknown; result?: unknown; error?: unknown; progress?: unknown };
+  const progress = readingProgress(body.progress);
   const state = parseSyncIngestStatusState(body.status, where);
   switch (state) {
     case SyncIngestStatusState.Done: {
@@ -300,12 +325,12 @@ export function parseSyncIngestStatus(raw: unknown, where: string): SyncIngestSt
       if (!counts.every((count) => typeof count === 'number' && Number.isInteger(count) && count >= 0)) {
         throw new KickstartContractError(where, 'a finished import reports no counts of the sessions it wrote');
       }
-      return { state, new: result.new as number, updated: result.updated as number, error: null };
+      return { state, new: result.new as number, updated: result.updated as number, error: null, progress };
     }
     case SyncIngestStatusState.Error:
-      return { state, new: 0, updated: 0, error: typeof body.error === 'string' && body.error !== '' ? body.error : 'the import ended without a reason' };
+      return { state, new: 0, updated: 0, error: typeof body.error === 'string' && body.error !== '' ? body.error : 'the import ended without a reason', progress };
     default:
-      return { state, new: 0, updated: 0, error: null };
+      return { state, new: 0, updated: 0, error: null, progress };
   }
 }
 

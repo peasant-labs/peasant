@@ -1,6 +1,6 @@
 'use client';
 
-import { lazy, Suspense, useCallback, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { Button, FeedbackPanel, Progress, SelectionNodeKind, SelectionTree, Skeleton } from '@/lib/ft-ui';
 import type { KickstartField, KickstartScan } from '@/lib/kickstart/model';
 import type { KickstartSessionApi } from '@/lib/kickstart/useKickstartSession';
@@ -11,6 +11,8 @@ import { ExampleLines } from './PrivacyStep';
 import PreviewSlot, { PreviewSlotContent } from './PreviewSlot';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
+import { useSelectedIds } from '@/lib/kickstart/useSelectedIds';
+import { SETUP_COPY } from '@/lib/setup/copy';
 
 // The transcript viewer is large; it loads the first time a session row is previewed.
 const SessionPreview = lazy(() => import('./SessionPreview'));
@@ -28,8 +30,9 @@ const countFormat = new Intl.NumberFormat('en-US');
 
 /** The rows of a forest that has not been read: one array, so the tree is not handed a new list each render. */
 const NO_ROWS: readonly never[] = [];
+const NO_IDS: readonly string[] = [];
 
-function ScanProgress({ api }: { api: KickstartSessionApi }) {
+export function ScanProgress({ api }: { api: KickstartSessionApi }) {
   const scan = api.scan;
   if (scan === null) return null;
   if (scan.state === KickstartScanState.Error) {
@@ -68,7 +71,7 @@ function ScanProgress({ api }: { api: KickstartSessionApi }) {
  * field on the scan, drawn once the scan is done; the progress line's `phase`
  * is only for a scan that is still running and is never read after it ends.
  */
-function ScanNotice({ scan }: { scan: KickstartScan | null }) {
+export function ScanNotice({ scan }: { scan: KickstartScan | null }) {
   if (scan === null || scan.state !== KickstartScanState.Done || scan.notice === null) return null;
   return (
     <p className="ks-help" role="status">
@@ -81,7 +84,7 @@ function ScanNotice({ scan }: { scan: KickstartScan | null }) {
  * A number that changes each time a scan finishes after the page drew it. A
  * finished scan closes an open session preview: its rows may have moved.
  */
-function useFinishedScans(scan: KickstartScan | null): number {
+export function useFinishedScans(scan: KickstartScan | null): number {
   const last = useRef(scan?.state ?? null);
   const [finished, setFinished] = useState(0);
   const state = scan?.state ?? null;
@@ -114,7 +117,7 @@ export function SelectionStep({ field, api }: { field: KickstartField; api: Kick
     }
   }, [field]);
 
-  const onSelectionChange = useCallback((ids: readonly string[]) => void api.selectIds(ids), [api]);
+  const { ids: chosen, select } = useSelectedIds(selection.ids ?? NO_IDS, api.selectIds);
   const sessions = rows.filter((node) => node.kind === SelectionNodeKind.Session.wire).length;
 
   return (
@@ -152,12 +155,12 @@ export function SelectionStep({ field, api }: { field: KickstartField; api: Kick
       {tree !== null && selection.ids !== null && (
         <div className="ks-select">
           {rows.length === 0 ? (
-            <FeedbackPanel variant="empty" title="no sessions found">
-              <span>peasant found no recorded sessions on this computer. scan again after you use an agent.</span>
+            <FeedbackPanel variant="empty" title={SETUP_COPY.noSessionsTitle}>
+              <span>scan again once you&apos;ve used a harness.</span>
             </FeedbackPanel>
           ) : (
             <div className="ks-tree" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
-              <SelectionTree nodes={rows} value={selection.ids} onSelectionChange={onSelectionChange} onPreview={setHighlighted} previewId={highlighted} ariaLabel="sessions to import" />
+              <SelectionTree nodes={rows} value={chosen} onSelectionChange={select} onPreview={setHighlighted} previewId={highlighted} ariaLabel="sessions to import" />
             </div>
           )}
           <div className="ks-preview" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>

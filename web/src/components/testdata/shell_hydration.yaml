@@ -8,3 +8,9 @@ cases:
   - name: ordinary-home
     pathname: /
     bounded: false
+# Setup is the one page without the sidebar and the feedback launcher: nothing
+# they lead to can be used before it is saved.
+chrome:
+  - {pathname: /kickstart, sidebar: false}
+  - {pathname: /kickstart/, sidebar: false}
+  - {pathname: /selection, sidebar: true}
