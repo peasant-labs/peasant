@@ -628,7 +628,7 @@ export function ShareWizardClient() {
   // Which steps the StepIndicator allows jumping to. Choose is always
   // reachable, Redact needs a selection, and Submit needs a passed scan of
   // every selected session.
-  const scansPassed = useMemo(() => everyScanPassed(redactionCache, redactionLevel, selectedIds), [redactionCache, redactionLevel, selectedIds]);
+  const scansPassed = useMemo(() => everyScanPassed(redactionCache, redactionLevel, [...selectedIds].map((id) => ({ id }))), [redactionCache, redactionLevel, selectedIds]);
   const reachable = useMemo<Set<WizardStep>>(() => {
     const r = new Set<WizardStep>(['select']);
     if (selectedIds.size > 0) {

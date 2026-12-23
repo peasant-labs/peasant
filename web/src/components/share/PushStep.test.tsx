@@ -26,9 +26,9 @@ interface Case {
   rows?: string[];
   notes?: string[];
   links?: string[];
-  took?: string[];
+  online: Record<string, string>[];
+  readers?: string[];
   afterwards?: string;
-  nobody?: boolean;
   refusal?: { status: number; error: string };
   retry?: { status: number; error: string };
   failure?: string;
@@ -80,7 +80,18 @@ function sessionsOf(statuses: ShareStatus[]): ShareSession[] {
   }));
 }
 
-function mount(options: { statuses?: ShareStatus[]; collectives?: () => Response; push?: () => Response | Promise<Response>; useMock?: boolean; cache?: RedactionCache; authenticated?: () => boolean } = {}) {
+/** The publications read: `online` holds the collectives of each session that is online, by name. */
+function publicationsOf(sessions: ShareSession[], online: Case['online']) {
+  return sessions.map(({ id }, index) => ({
+    sessionId: id, autoPublish: false, outsideSelection: false,
+    ...(online[index] ? {
+      state: 'published', transcriptId: `aaaaaaaa-aaaa-4aaa-8aaa-00000000000${index}`, transcriptUrl: `https://online.example.test/t${index}`, publishedAt: '2026-02-24T10:00:00Z',
+      audience: Object.entries(online[index]).map(([name, status]) => ({ collectiveId: idOf(name), name, status })),
+    } : { state: 'unpublished' }),
+  }));
+}
+
+function mount(options: { statuses?: ShareStatus[]; collectives?: () => Response; push?: () => Response | Promise<Response>; online?: Case['online']; publications?: () => Response; useMock?: boolean; cache?: RedactionCache; authenticated?: () => boolean } = {}) {
   const sessions = sessionsOf(options.statuses ?? ['new']);
   const ids = new Set(sessions.map((session) => session.id));
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -88,6 +99,7 @@ function mount(options: { statuses?: ShareStatus[]; collectives?: () => Response
     switch (pathname) {
       case LocalRoute.ListVillageCollectives.path(): return (options.collectives ?? (() => Response.json({ collectives: COLLECTIVES })))();
       case LocalRoute.PushSyncSessions.path(): return options.push!();
+      case LocalRoute.ListPublications.path(): return options.publications?.() ?? Response.json({ publications: publicationsOf(sessions, options.online ?? []) });
       case LocalRoute.SyncLogin.path(): return Response.json({ status: 'pending' });
       case LocalRoute.GetSyncAuth.path(): return Response.json(options.authenticated?.() ? { authenticated: true, username: 'demo' } : { authenticated: false });
       default: throw new Error(`unexpected request ${init?.method ?? 'GET'} ${pathname}`);
@@ -123,6 +135,7 @@ describe('the publish step', () => {
     let answers = 0;
     const fetchMock = mount({
       statuses: entry.statuses,
+      online: entry.online,
       push: () => {
         answers += 1;
         if (entry.retry && answers > 1) return Response.json({ error: entry.retry.error }, { status: entry.retry.status });
@@ -171,13 +184,11 @@ describe('the publish step', () => {
     const rowsShown = () => within(screen.getByRole('region', { name: PushStepLabels.Sessions })).getAllByRole('listitem');
     const rows = rowsShown();
     expect(rows.map((row) => row.querySelector('.share-send-state')!.textContent)).toEqual(entry.rows);
-    // Who can read it is what the collectives did, not what was asked of them.
-    const who = screen.queryByRole('region', { name: PushStepLabels.Readers });
-    if (entry.nobody) expect(who).toBeNull();
-    else {
-      expect(within(who!).queryAllByRole('listitem').map((row) => `${row.querySelector('.share-send-title')!.textContent}: ${row.querySelector('.share-send-note')!.textContent}`)).toEqual(entry.took ?? []);
-      if (entry.afterwards) expect(within(who!).getByText(entry.afterwards)).toBeInTheDocument();
-    }
+    // Who can read it is what peasant online answers, not what was asked of it.
+    const region = () => screen.queryByRole('region', { name: PushStepLabels.Readers });
+    if (entry.afterwards) await waitFor(() => expect(within(region()!).getByText(entry.afterwards!)).toBeInTheDocument());
+    else if (!entry.readers) await waitFor(() => expect(region()).toBeNull());
+    await waitFor(() => expect([...region()?.querySelectorAll('li') ?? []].map((row) => `${row.querySelector('.share-send-title')!.textContent}: ${row.querySelector('.share-send-note')!.textContent}`)).toEqual(entry.readers ?? []));
     expect(rows.flatMap((row) => [...row.querySelectorAll('.share-send-note')].map((note) => note.textContent))).toEqual(entry.notes ?? []);
     if (entry.links) expect(within(rows[0]).getByRole('link')).toHaveAttribute('href', entry.links[0]);
     // The push is over: no collective can be ticked, and only a failed session leaves anything to do.
@@ -195,6 +206,23 @@ describe('the publish step', () => {
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByText(entry.failure!)).toBeInTheDocument();
     expect(rowsShown().map((row) => row.querySelector('.share-send-state')!.textContent)).toEqual(entry.rows);
+  });
+
+  it('says so when peasant online cannot say who can read it', async () => {
+    const user = userEvent.setup();
+    let down = true;
+    mount({
+      push: () => Response.json({ new: 1, updated: 0, skipped: 0, errors: 0, sessions: [{ sessionId: 'sess-0', status: 'new' }] }),
+      publications: () => (down ? Response.json({ error: 'no connection' }, { status: 502 }) : Response.json({ publications: publicationsOf(sessionsOf(['new']), [{ 'Acme Platform': 'approved' }]) })),
+    });
+    await waitFor(() => expect(publish()).toBeEnabled());
+    await user.click(publish());
+    const who = await screen.findByRole('region', { name: PushStepLabels.Readers });
+    expect(await within(who).findByRole('alert')).toHaveTextContent('no connection');
+    expect(who.querySelector('li')).toBeNull();
+    down = false;
+    await user.click(within(who).getByRole('button', { name: PushStepLabels.ReadAgain }));
+    await waitFor(() => expect(who.querySelector('li')).toHaveTextContent('Acme Platformcan read'));
   });
 
   it('keeps the running time out of what a screen reader is told', async () => {

@@ -1,8 +1,11 @@
 import { closed } from '@peasant-labs/fairtrade/closed-value';
 import {
+  LocalPublicationState,
   SyncPushSessionStatus,
   SyncPushStep,
   SyncPushStepOutcome,
+  VillageShareStatus,
+  type LocalPublication,
   type SyncPushResponse,
   type SyncPushSessionResult,
 } from '@peasant-labs/schema';
@@ -59,37 +62,46 @@ export function pushRowResult(result: SyncPushSessionResult | undefined, names: 
   return { state: ROW_STATES[result.status], notes, url: webUrl(result.transcriptUrl) };
 }
 
-/** How many of the push's sessions peasant online holds now. */
-export function sessionsOnline(response: SyncPushResponse): number {
-  const held: ReadonlySet<SyncPushSessionResult['status']> = new Set([SyncPushSessionStatus.New, SyncPushSessionStatus.Updated, SyncPushSessionStatus.Skipped]);
-  return response.sessions.filter((session) => held.has(session.status) || Boolean(session.transcriptUrl)).length;
-}
-
-/** What one collective did with the sessions of a finished push. */
-export interface CollectiveOutcome {
-  /** Sessions it can read now. */
+/** One collective and what it can do with the published sessions. */
+export interface Reader {
+  id: string;
+  name: string;
+  /** Sessions its members can read. */
   shared: number;
-  /** Sessions an owner of it has to approve first. */
+  /** Sessions one of its owners has to approve first. */
   waiting: number;
 }
 
-/** The collectives that took a session, by id. One that took none is left out; the session's row says why. */
-export function collectiveOutcomes(response: SyncPushResponse): Map<string, CollectiveOutcome> {
-  const outcomes = new Map<string, CollectiveOutcome>();
-  for (const step of response.sessions.flatMap((session) => session.steps ?? [])) {
-    if (step.step !== SyncPushStep.AddCollective || !step.collectiveId) continue;
-    const shared = step.outcome === SyncPushStepOutcome.Succeeded;
-    if (!shared && step.outcome !== SyncPushStepOutcome.PendingApproval) continue;
-    const before = outcomes.get(step.collectiveId) ?? { shared: 0, waiting: 0 };
-    outcomes.set(step.collectiveId, shared ? { ...before, shared: before.shared + 1 } : { ...before, waiting: before.waiting + 1 });
+/** Who can read a set of sessions, as peasant online says it. */
+export interface Readers {
+  /** How many of the sessions are online. */
+  published: number;
+  collectives: Reader[];
+}
+
+/**
+ * The readers from the publications read with its audience. The push answer
+ * cannot say this: a collective that had a transcript before, and a share whose
+ * receipt was not recorded, are not a success there.
+ */
+export function readersOf(publications: readonly LocalPublication[]): Readers {
+  const byId = new Map<string, Reader>();
+  for (const member of publications.flatMap((publication) => publication.audience ?? [])) {
+    const reader = byId.get(member.collectiveId) ?? { id: member.collectiveId, name: member.name, shared: 0, waiting: 0 };
+    if (member.status === VillageShareStatus.Approved) reader.shared += 1;
+    else reader.waiting += 1;
+    byId.set(reader.id, reader);
   }
-  return outcomes;
+  return {
+    published: publications.filter((publication) => publication.state === LocalPublicationState.Published).length,
+    collectives: [...byId.values()].sort((a, b) => a.name.localeCompare(b.name)),
+  };
 }
 
 /** How a collective's row reads: whole answers in words, and a count only when the sessions differ. */
-export function collectiveOutcomeLine({ shared, waiting }: CollectiveOutcome, sent: number): string {
-  if (waiting === 0) return shared === sent ? 'can read' : `can read ${shared} of ${sent}`;
-  if (shared === 0) return waiting === sent ? 'waits for approval' : `${waiting} of ${sent} wait for approval`;
+export function readerLine({ shared, waiting }: Reader, published: number): string {
+  if (waiting === 0) return shared === published ? 'can read' : `can read ${shared} of ${published}`;
+  if (shared === 0) return waiting === published ? 'waits for approval' : `${waiting} of ${published} ${waiting === 1 ? 'waits' : 'wait'} for approval`;
   return `can read ${shared}, ${waiting} ${waiting === 1 ? 'waits' : 'wait'} for approval`;
 }
 

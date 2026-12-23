@@ -28,6 +28,10 @@ func autoPublishRulesPath(cmd *cobra.Command) string {
 	return autopublish.Path(defaults.ResolveConfigDirPathWith(configDirOverride(cmd)))
 }
 
+// autoPublishPrivate says who can read what a rule without a collective
+// publishes.
+const autoPublishPrivate = "a new transcript is private to you, and an update keeps its readers"
+
 // autoPublishPlan is what the auto-publish rules decide for one push.
 //
 // The rules are matched per session, against the repository the session was
@@ -37,10 +41,6 @@ func autoPublishRulesPath(cmd *cobra.Command) string {
 // publishes collectives-only (private, no license): a session no rule covers
 // is then published private and shared with no one, which is never wider than
 // what it would otherwise get.
-// autoPublishPrivate says who can read what a rule without a collective
-// publishes.
-const autoPublishPrivate = "a new transcript is private to you, and an update keeps its readers"
-
 type autoPublishPlan struct {
 	// pinned are the sessions the push may send once hooks.yaml holds a rule:
 	// the ones matched here and not held. A session the push would pick up

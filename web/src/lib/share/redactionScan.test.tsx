@@ -82,12 +82,14 @@ describe('several sessions', () => {
     // A session that waits for its turn is not scanning yet, and not passed.
     expect(hook.result.current.cache.has('standard:next')).toBe(false);
     expect(hook.result.current.phase).toBe('scanning');
-    expect(everyScanPassed(hook.result.current.cache, 'standard', new Set(['stuck', 'next']))).toBe(false);
+    expect(everyScanPassed(hook.result.current.cache, 'standard', [{ id: 'stuck' }, { id: 'next' }])).toBe(false);
     hook.rerender({ ids: ['next'] });
     await waitFor(() => expect(hook.result.current.phase).toBe('ready'));
     expect(asked).toEqual(['stuck', 'next']);
     expect(hook.result.current.isReviewReady()).toBe(true);
-    expect(everyScanPassed(hook.result.current.cache, 'standard', new Set(['next']))).toBe(true);
+    expect(everyScanPassed(hook.result.current.cache, 'standard', [{ id: 'next' }])).toBe(true);
+    // A scan of other content, such as one the transcript page made, is not a pass.
+    expect(everyScanPassed(hook.result.current.cache, 'standard', [{ id: 'next', version: 'grown' }])).toBe(false);
   });
 });
 

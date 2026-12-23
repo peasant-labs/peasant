@@ -6,8 +6,9 @@ import type { SyncPushResponse } from '@peasant-labs/schema';
 import { Button, Checkbox, ProviderIcon } from '@/lib/ft-ui';
 import { runPush } from '@/lib/share/push';
 import { PublishingRequestError } from '@/lib/share/publishing';
-import { collectiveOutcomeLine, collectiveOutcomes, pushHeadline, pushRowResult, sessionsOnline, type PushRowResult } from '@/lib/share/pushSummary';
+import { pushHeadline, pushRowResult, readerLine, type PushRowResult } from '@/lib/share/pushSummary';
 import { redactionCacheKey, type RedactionCache } from '@/lib/share/redactionScan';
+import { ChooserStatus, chooserPublishState } from '@/lib/share/chooserFilter';
 import { sessionPreviewTitle } from '@/lib/share/sessionLabel';
 import { SLOW_AFTER_MS, timeSoFar } from '@/lib/share/checkingStage';
 import type { ShareSession } from '@/lib/share/types';
@@ -15,6 +16,7 @@ import { DEFAULT_REDACTION_LEVEL, type SelectableRedactionLevel } from '@/lib/sh
 import { useVillageSignIn } from '@/lib/kickstart/useVillageSignIn';
 import { collectiveNames, collectiveNote } from '@/components/session-detail/v2/publish/publishModel';
 import type { SetShareFooterActions } from '@/components/share/footer-actions';
+import { useReaders, type ReadersRead } from '@/components/share/useReaders';
 import { useWizardCollectives } from '@/components/share/useWizardCollectives';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
@@ -29,6 +31,7 @@ function onlineUrl(): string {
 export const PushStepLabels = Object.freeze({
   Publish: 'publish',
   TryAgain: 'try again',
+  ReadAgain: 'read again',
   LogIn: 'log in',
   OpenOnline: 'open peasant online',
   Sessions: 'your sessions',
@@ -196,9 +199,8 @@ export function PushStep({
     () => answered && new Map(answered.sessions.map((session) => [session.sessionId, session])),
     [answered],
   );
-  const took = useMemo(() => answered && collectiveOutcomes(answered), [answered]);
-  const online = answered ? sessionsOnline(answered) : 0;
-  const listed = took ? collectives.filter((collective) => took.has(collective.group.id)) : collectives;
+  const readersRead = useReaders(sessionIds, answered);
+  const members = useMemo(() => new Map(collectives.map(({ group }) => [group.id, group.member_count])), [collectives]);
   const url = onlineUrl();
 
   return (
@@ -241,7 +243,8 @@ export function PushStep({
         </>}
       </section>
 
-      {(!answered || online > 0) && <section className="share-send-who" aria-labelledby="share-send-who">
+      {answered && <ReadersNow read={readersRead} total={selected.length} firstOnly={selected.every((session) => chooserPublishState(session.shareStatus) === ChooserStatus.NotPublished.lists)} members={members} />}
+      {!answered && <section className="share-send-who" aria-labelledby="share-send-who">
         <h2 id="share-send-who">who can read {selected.length === 1 ? 'it' : 'them'}</h2>
         {useMock && <p className="share-send-fact">these are example sessions, so nothing can be published.</p>}
         {reading && <p className="share-send-fact" role="status"><LoaderCircle className="animate-spin" aria-hidden="true" />reading your collectives…</p>}
@@ -259,20 +262,16 @@ export function PushStep({
             <Button size="sm" variant="secondary" icon={RotateCcw} onClick={retry}>{PushStepLabels.TryAgain}</Button>
           </div>
         )}
-        {listed.length > 0 && (
+        {collectives.length > 0 && (
           <ul>
-            {listed.map((collective) => {
+            {collectives.map((collective) => {
               const { id, name, member_count: members } = collective.group;
-              const outcome = took?.get(id);
-              const note = outcome ? collectiveOutcomeLine(outcome, online) : collectiveNote(collective);
+              const note = collectiveNote(collective);
               return (
                 <li key={id}>
                   <label className="share-send-row">
-                    {!results && <Checkbox checked={ticked.has(id)} disabled={!editable} onChange={(on) => tick(id, on)} aria-label={name} />}
-                    <span className="share-send-name">
-                      <span className="share-send-title" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{name}</span>
-                      {note && <span className="share-send-note">{note}</span>}
-                    </span>
+                    <Checkbox checked={ticked.has(id)} disabled={!editable} onChange={(on) => tick(id, on)} aria-label={name} />
+                    <CollectiveName name={name} note={note} />
                     <span className="share-send-state tabular-nums">{plural(members, 'member')}</span>
                   </label>
                 </li>
@@ -280,17 +279,69 @@ export function PushStep({
             })}
           </ul>
         )}
-        {answered && add.length > 0 && listed.length === 0 && (
-          <p className="share-send-fact"><LockKeyhole aria-hidden="true" /><span>no collective you ticked took {online === 1 ? 'it' : 'them'}. the sessions above say why.</span></p>
-        )}
-        {(read.status === 'ready' || read.status === 'error') && (!results || add.length === 0) && (
+        {(read.status === 'ready' || read.status === 'error') && (
           <p className="share-send-fact">
             <LockKeyhole aria-hidden="true" />
-            <span>{audienceLine({ total: selected.length, updates, ticked: add.length, listed: results ? 0 : collectives.length })}</span>
+            <span>{audienceLine({ total: selected.length, updates, ticked: add.length, listed: collectives.length })}</span>
           </p>
         )}
       </section>}
     </div>
+  );
+}
+
+function CollectiveName({ name, note }: { name: string; note?: string | null }) {
+  return (
+    <span className="share-send-name">
+      <span className="share-send-title" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{name}</span>
+      {note && <span className="share-send-note">{note}</span>}
+    </span>
+  );
+}
+
+/** Who can read the sessions once a push answered. With none of them online, there is nothing to read. */
+function ReadersNow({ read: { readers, error, retry }, total, firstOnly, members }: {
+  read: ReadersRead;
+  total: number;
+  /** None of the sessions was online before. */
+  firstOnly: boolean;
+  /** How many members each of the account's collectives has. */
+  members: ReadonlyMap<string, number>;
+}) {
+  if (readers?.published === 0) return null;
+  const them = total === 1 ? 'it' : 'them';
+  return (
+    <section className="share-send-who" aria-labelledby="share-send-who">
+      <h2 id="share-send-who">who can read {them}</h2>
+      {error !== null && (
+        <div className="share-send-login" role="alert">
+          <p>couldn’t read who can read {them}. open peasant online to see.</p>
+          <p className="share-send-note">{error}</p>
+          <Button size="sm" variant="secondary" icon={RotateCcw} onClick={retry}>{PushStepLabels.ReadAgain}</Button>
+        </div>
+      )}
+      {readers === null && error === null && <p className="share-send-fact" role="status"><LoaderCircle className="animate-spin" aria-hidden="true" />asking peasant online…</p>}
+      {readers !== null && readers.collectives.length > 0 && (
+        <ul>
+          {readers.collectives.map((reader) => {
+            const count = members.get(reader.id);
+            return (
+              <li key={reader.id} className="share-send-row">
+                <CollectiveName name={reader.name} note={readerLine(reader, readers.published)} />
+                {count !== undefined && <span className="share-send-state tabular-nums">{plural(count, 'member')}</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {readers !== null && readers.collectives.length === 0 && (
+        <p className="share-send-fact">
+          <LockKeyhole aria-hidden="true" />
+          {/* An update can be public, which the collectives do not say. */}
+          <span>{firstOnly ? `only you can read ${them} until you add a collective.` : `no collective can read ${them}.`}</span>
+        </p>
+      )}
+    </section>
   );
 }
 

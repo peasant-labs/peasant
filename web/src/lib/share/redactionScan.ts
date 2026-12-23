@@ -86,9 +86,12 @@ function validatedEntry(entry: RedactionCacheEntry): RedactionCacheEntry {
   }
 }
 
-/** Whether every session has a finished, readable scan at the level. Nothing is published without one. */
-export function everyScanPassed(cache: RedactionCache, level: RedactionLevel, sessionIds: ReadonlySet<string>): boolean {
-  return [...sessionIds].every((id) => scanPassed(cache.get(redactionCacheKey(level, id))));
+/** Whether every target has a finished, readable scan of its current content. Nothing is published without one. */
+export function everyScanPassed(cache: RedactionCache, level: RedactionLevel, targets: readonly RedactionScanTarget[]): boolean {
+  return targets.every((target) => {
+    const entry = cache.get(redactionCacheKey(level, target.id));
+    return scanPassed(entry) && entryIsCurrent(entry, target);
+  });
 }
 
 function scanPassed(entry: RedactionCacheEntry | undefined): boolean {
@@ -265,7 +268,7 @@ export function useRedactionPipeline(
     runScan,
     isReviewReady: () => activeScanRef.current === null && targets.length > 0 && targets.every((target) => {
       const entry = cacheRef.current.get(redactionCacheKey(redactionLevel, target.id));
-      return entry !== undefined && entryIsCurrent(entry, target) && scanPassed(entry);
+      return entryIsCurrent(entry, target) && scanPassed(entry);
     }),
   };
 }
