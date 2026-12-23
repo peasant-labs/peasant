@@ -100,10 +100,10 @@ function mount(options: { statuses?: ShareStatus[]; collectives?: () => Response
   return fetchMock;
 }
 
-const pushBody = (fetchMock: ReturnType<typeof mount>) => {
-  const call = fetchMock.mock.calls.find(([input]) => String(input).includes('/sync/push'));
-  return call ? JSON.parse(String(call[1]!.body)) : undefined;
-};
+const pushBodies = (fetchMock: ReturnType<typeof mount>) => fetchMock.mock.calls
+  .filter(([input]) => String(input).includes('/sync/push'))
+  .map(([, init]) => JSON.parse(String(init!.body)));
+const pushBody = (fetchMock: ReturnType<typeof mount>) => pushBodies(fetchMock)[0];
 const publish = () => within(screen.getByRole('contentinfo')).getByRole('button');
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
@@ -164,9 +164,17 @@ describe('the publish step', () => {
     expect(rows.map((row) => row.querySelector('.share-send-state')!.textContent)).toEqual(entry.rows);
     expect(rows.flatMap((row) => [...row.querySelectorAll('.share-send-note')].map((note) => note.textContent))).toEqual(entry.notes ?? []);
     if (entry.links) expect(within(rows[0]).getByRole('link')).toHaveAttribute('href', entry.links[0]);
-    // The push is over: no collective can be ticked, and there is nothing left to confirm.
+    // The push is over: no collective can be ticked, and only a failed session leaves anything to do.
     expect(screen.queryAllByRole('checkbox')).toEqual([]);
-    expect(within(screen.getByRole('contentinfo')).queryByRole('button')).toBeNull();
+    if (!entry.response!.errors) {
+      expect(within(screen.getByRole('contentinfo')).queryByRole('button')).toBeNull();
+      return;
+    }
+    expect(publish()).toHaveTextContent(/^try again$/);
+    await user.click(publish());
+    await waitFor(() => expect(pushBodies(fetchMock)).toHaveLength(2));
+    const [first, second] = pushBodies(fetchMock);
+    expect(second).toEqual(first);
   });
 
   it('says how much each session has hidden, and where it goes', async () => {

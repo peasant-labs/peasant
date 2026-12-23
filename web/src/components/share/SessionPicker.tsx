@@ -230,9 +230,9 @@ export function SessionPicker({
   const toggleListed = () => {
     if (!allListedSelected) { handleChange(new Set([...selectedIds, ...listedIds])); return; }
     if (!filtering) { handleChange(new Set()); return; }
-    const hidden = new Set(selectedIds);
-    for (const id of listedIds) hidden.delete(id);
-    handleChange(hidden);
+    const unlisted = new Set(selectedIds);
+    for (const id of listedIds) unlisted.delete(id);
+    handleChange(unlisted);
   };
   const selectedTokens = useMemo(() => sessions.reduce((total, session) => selectedIds.has(session.id) ? total + session.totalTokens : total, 0), [sessions, selectedIds]);
   const selectedTokensLabel = selectedTokens >= 1000 ? `${Math.round(selectedTokens / 1000)}k` : String(selectedTokens);

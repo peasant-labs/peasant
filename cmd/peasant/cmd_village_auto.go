@@ -216,8 +216,8 @@ func collectiveNames(ctx context.Context, client *village.VillageClient, ids []s
 
 // lastPublishedCollectives reads, from the village, the collectives that can
 // read or wait to read the transcript this computer published last for the
-// signed-in account, by name. None is an answer, not a failure: that
-// transcript is private to its owner, and the rule publishes the same way.
+// signed-in account, by name. None is an answer, not a failure: the rule then
+// names none, and what it publishes is private to its owner.
 func lastPublishedCollectives(ctx context.Context, db *store.Store, client *village.VillageClient, creds *auth.Credentials) ([]village.TranscriptShare, error) {
 	latest, err := db.LatestPublication(ctx, creds.VillageURL, creds.UserID)
 	if err != nil {

@@ -151,9 +151,12 @@ export function PushStep({
 
   const signedOut = read.status === 'signed-out';
   const reading = !useMock && read.status === 'loading';
+  // Sending everything again is safe: a session that is already online is
+  // skipped or updated, so only the failed ones are new work.
+  const retryable = push.phase === 'error' || (push.phase === 'done' && push.response.errors > 0);
   useLayoutEffect(() => {
-    const label = push.phase === 'error' ? 'try again' : add.length > 0 ? `publish to ${plural(add.length, 'collective')}` : 'publish';
-    onFooterActionsChange(push.phase === 'idle' || push.phase === 'error'
+    const label = retryable ? 'try again' : add.length > 0 ? `publish to ${plural(add.length, 'collective')}` : 'publish';
+    onFooterActionsChange(push.phase === 'idle' || retryable
       ? { primary: {
           label,
           onClick: () => void start(add),
@@ -162,7 +165,7 @@ export function PushStep({
         } }
       : null);
     return () => onFooterActionsChange(null);
-  }, [add, onFooterActionsChange, push.phase, reading, signedOut, start, useMock]);
+  }, [add, onFooterActionsChange, push.phase, reading, retryable, signedOut, start, useMock]);
 
   const results = useMemo(
     () => (push.phase === 'done' ? new Map(push.response.sessions.map((session) => [session.sessionId, session])) : null),
