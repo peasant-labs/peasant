@@ -96,7 +96,7 @@ export function isInsideMaskedElement(el: Element, mode: MaskMode = MaskMode.Mas
   return el.closest(selectors.join(', ')) !== null;
 }
 
-const BLURRED_TEXT_COLOR = 'var(--ink-3)';
+const MASK_BAR_COLOR = 'var(--ink-3)';
 const MASK_BLOCK_BACKGROUND = 'var(--surface-2)';
 
 function buildCategoryMaskRules(category: MaskCategory): string {
@@ -125,7 +125,10 @@ function buildCategoryMaskRules(category: MaskCategory): string {
         `${textTargets} {`,
         '  color: transparent !important;',
         '  -webkit-text-fill-color: transparent !important;',
-        `  text-shadow: 0 0 7px ${BLURRED_TEXT_COLOR} !important;`,
+        // A solid bar for each line. Never a blur: it keeps the shape of the letters,
+        // and these images go into a public issue.
+        '  text-shadow: none !important;',
+        `  text-decoration: line-through 1em ${MASK_BAR_COLOR} !important;`,
         '  caret-color: transparent !important;',
         '}',
         `${iconTargets} {`,
@@ -170,7 +173,7 @@ function buildCategoryMaskRules(category: MaskCategory): string {
 }
 
 /**
- * Generates temporary stylesheet rules that obscure transcript prose in place
+ * Generates temporary stylesheet rules that put a solid bar over transcript prose in place
  * (preserving layout chrome and SVG icons) while blocking sensitive inputs solidly
  * and hiding content media.
  */

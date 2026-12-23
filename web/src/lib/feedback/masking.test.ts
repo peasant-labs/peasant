@@ -185,7 +185,9 @@ describe('masking', () => {
   it('transcript mask obscures only text and non-SVG media while sensitive inputs keep solid background blocks', () => {
     const maskedCss = buildMaskStyleCss(MaskMode.Masked);
     const [transcriptSection, sensitiveSection] = maskedCss.split('[data-feedback-mask="sensitive-inputs"],');
-    expect(transcriptSection).toContain('text-shadow: 0 0 7px var(--ink-3) !important;');
+    // A shadow keeps the shape of the letters, so blurred text can be read back.
+    expect(maskedCss.match(/text-shadow: [^;]+;/g)).toEqual(['text-shadow: none !important;', 'text-shadow: none !important;']);
+    expect(transcriptSection).toContain('text-decoration: line-through 1em var(--ink-3) !important;');
     expect(transcriptSection).not.toContain('background:');
     expect(transcriptSection).toContain('[data-feedback-mask="transcript-content"] svg {\n  color: var(--ink-2) !important;\n}');
     expect(transcriptSection).toContain('[data-feedback-mask="transcript-content"] img');

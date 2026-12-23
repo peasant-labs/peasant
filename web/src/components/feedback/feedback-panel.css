@@ -104,6 +104,16 @@
   padding: var(--sp-3);
 }
 
+@media (width < 480px) {
+  .fbp-item-body {
+    grid-template-columns: 5.5rem minmax(0, 1fr);
+  }
+
+  .fbp-item-text .fbp-mask {
+    column-gap: var(--sp-1);
+  }
+}
+
 /* One screenshot has the room to be read. */
 .fbp-item:only-child .fbp-item-body {
   grid-template-columns: minmax(0, 1fr);
