@@ -7,6 +7,7 @@ import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { helperGroupStateKey, type ListGeneration } from '@/lib/sessions/listGeneration';
 import type { ShareHelperGroup, ShareSession } from '@/lib/share/types';
+import { ServerText } from '@/components/ServerText';
 
 /**
  * One decorated helper member row, mapped by the host from its typed wire row.
@@ -220,7 +221,7 @@ function HelperGroupBranch({ groups, listGeneration, selectedIds, onMemberToggle
             memberFooter={
               state.error ? (
                 <p className="share-helper-error text-xs text-danger" role="alert">
-                  {state.error}
+                  <ServerText>{state.error}</ServerText>
                 </p>
               ) : state.loaded && state.total > state.perPage ? (
                 <div className="share-helper-paging flex flex-wrap items-center gap-x-3 gap-y-2 font-mono text-xs text-ink-3">

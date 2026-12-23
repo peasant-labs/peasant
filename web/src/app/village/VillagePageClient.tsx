@@ -4,6 +4,8 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { zLocalContributionEvidenceKind, type LocalContributionEvidenceKind } from '@peasant-labs/schema';
 import { VillageObservations } from '@peasant-labs/fairtrade/ui';
 import { Button, Input } from '@/lib/ft-ui';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 import { villageAuthFocusReader } from '@/lib/api/villageAuthFocus';
 import { ObservationController } from '@/lib/village/observations';
 import { presentObservations } from '@/lib/village/presentation';
@@ -54,23 +56,26 @@ export default function VillagePageClient() {
           void controller.filter(category, filter.trim() || undefined, Number(limit));
         }}>
           <label htmlFor="history-collective">collective id (optional; includes history-only collectives)</label>
-          <Input id="history-collective" value={filter} onChange={event => setFilter(event.target.value)} />
+          <Input id="history-collective" {...feedbackMaskProps(MaskCategory.SensitiveInputs)} value={filter} onChange={event => setFilter(event.target.value)} />
           <label htmlFor="history-limit">items per page</label>
           <Input id="history-limit" type="number" min={1} max={200} required value={limit} onChange={event => setLimit(event.target.value)} />
           <Button type="submit" disabled={!state.catalog}>apply to this category</Button>
         </form>
       </details>}
     </div>
-    <VillageObservations
-      key={state.catalog ? JSON.stringify([state.catalog.scope.villageUrl, state.catalog.scope.userId]) : 'unselected'}
-      {...presentObservations(state, handle)}
-      view={view} categoryId={category}
-      onFetch={() => { void controller.fetch(); }}
-      onTrack={(id: string, tracking: boolean) => { void controller.track(id, tracking); }}
-      onViewChange={setView}
-      onCategoryChange={selectCategory}
-      onPageChange={(id: string, page: number) => { void controller.history(zLocalContributionEvidenceKind.parse(id), page); }}
-      onRestart={(id: string) => { void controller.restart(zLocalContributionEvidenceKind.parse(id)); }}
-    />
+    {/* Collective names and session titles are all through this view, so all of it is hidden. */}
+    <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
+      <VillageObservations
+        key={state.catalog ? JSON.stringify([state.catalog.scope.villageUrl, state.catalog.scope.userId]) : 'unselected'}
+        {...presentObservations(state, handle)}
+        view={view} categoryId={category}
+        onFetch={() => { void controller.fetch(); }}
+        onTrack={(id: string, tracking: boolean) => { void controller.track(id, tracking); }}
+        onViewChange={setView}
+        onCategoryChange={selectCategory}
+        onPageChange={(id: string, page: number) => { void controller.history(zLocalContributionEvidenceKind.parse(id), page); }}
+        onRestart={(id: string) => { void controller.restart(zLocalContributionEvidenceKind.parse(id)); }}
+      />
+    </div>
   </div></div>;
 }

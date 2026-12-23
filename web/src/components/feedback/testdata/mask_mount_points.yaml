@@ -10,6 +10,12 @@ dedicatedRequiredNames:
   - home-root-session-group-continuation
   - home-root-session-group-continues
   - home-root-session-no-whole-table-mask
+  - home-browse-channel-error
+  - home-browse-discovery-error
+  - connection-notice-server-part
+  - connection-notice-own-words-only
+  - settings-refused-change
+  - settings-ownership-error
 requiredNames:
   - kickstart-privacy-example-lines
   - kickstart-preview-slot
@@ -118,6 +124,13 @@ requiredNames:
   - dev-visual-harness
   - dev-changes-harness
   - session-detail-publish-dialog-panel
+  - setup-review-username
+  - server-text
+  - review-treemap-dormant
+  - settings-load-error
+  - share-load-error
+  - village-observations
+  - village-history-collective-filter
 cases:
   - name: kickstart-privacy-example-lines
     component: ExampleLines
@@ -654,3 +667,181 @@ cases:
     file: src/components/session-detail/v2/publish/useTranscriptPublish.tsx
     category: sensitive-inputs
     expectedText: Secret Publish Session Title
+  - name: setup-review-username
+    component: ReviewSaveStep (logged-in name)
+    file: src/components/setup/ReviewSaveStep.tsx
+    category: sensitive-inputs
+    expectedText: secret-login-name
+  - name: server-text
+    component: ServerText
+    file: src/components/ServerText.tsx
+    category: sensitive-inputs
+    expectedText: failed reading /home/alice/secret-project
+  - name: review-treemap-dormant
+    component: ChangeTreemap (file names)
+    file: src/app/review/[[...segments]]/ChangeTreemap.tsx
+    category: transcript-content
+    expectedText: src/secret-treemap-file.ts
+  - name: settings-load-error
+    component: SettingsPageClient (settings could not be read)
+    file: src/app/settings/SettingsPageClient.tsx
+    category: sensitive-inputs
+    expectedText: failed reading /home/alice/.config/peasant/config.yaml
+  - name: share-load-error
+    component: ShareWizardClient (technical details)
+    file: src/app/share/ShareWizardClient.tsx
+    category: sensitive-inputs
+    expectedText: failed opening /home/alice/secret-sessions.db
+  - name: village-observations
+    component: VillagePageClient (observations view)
+    file: src/app/village/VillagePageClient.tsx
+    category: transcript-content
+    expectedText: Secret Observed Collective
+  - name: village-history-collective-filter
+    component: VillagePageClient (collective filter)
+    file: src/app/village/VillagePageClient.tsx
+    category: sensitive-inputs
+    expectedText: secret-collective-id
+# Every place that draws words of the server or the system through ServerText or FaultText,
+# in the order of the file. Both hide them, so the places are listed and counted, not mounted.
+serverTexts:
+  - file: 'src/app/page.tsx'
+    texts:
+      - 'session list: the server part of the fault'
+      - 'session list: any other error'
+      - 'project choices: the server part of the fault'
+      - 'project choices: any other error'
+  - file: 'src/app/map/[[...segments]]/MapPageClient.tsx'
+    texts:
+      - 'live updates: the server part of the fault'
+  - file: 'src/app/sessions/[[...segments]]/SessionsRouter.tsx'
+    texts:
+      - 'session list of a project: the server part of the fault'
+  - file: 'src/app/review/[[...segments]]/ReviewPageClient.tsx'
+    texts:
+      - 'project name of a project without an id'
+      - 'changes could not load: why'
+  - file: 'src/app/review/[[...segments]]/ReviewSurface.tsx'
+    texts:
+      - 'changes could not load: why'
+  - file: 'src/app/analytics/AnalyticsPageClient.tsx'
+    texts:
+      - 'no data: the server part of the fault'
+      - 'with data: the server part of the fault'
+  - file: 'src/app/share/SharePageClient.tsx'
+    texts:
+      - 'the transcript could not be opened: why'
+  - file: 'src/components/ConnectionFaultNotice.tsx'
+    texts:
+      - 'page notice: the server part of the fault'
+  - file: 'src/components/LocalClaimPrompt.tsx'
+    texts:
+      - 'claiming failed: why'
+  - file: 'src/components/ProjectIdentityProblem.tsx'
+    texts:
+      - 'project could not be opened: details'
+  - file: 'src/components/picker/ProjectPickerPage.tsx'
+    texts:
+      - 'project list: why'
+  - file: 'src/components/home/LegacyHomeBrowse.tsx'
+    texts:
+      - 'session list: the server part of the fault'
+      - 'project list: why'
+  - file: 'src/components/command/CommandPalette.tsx'
+    texts:
+      - 'search failed: why'
+  - file: 'src/components/sessions/GroupedSessionRows.tsx'
+    texts:
+      - 'subagents could not load: why'
+  - file: 'src/components/sessions/GroupedSessionsSection.tsx'
+    texts:
+      - 'grouped list could not load: why'
+  - file: 'src/components/session-detail/v2/SessionDetailV2.tsx'
+    texts:
+      - 'json download failed: why'
+      - 'no transcript: the server part of the fault'
+      - 'transcript update: the server part of the fault'
+  - file: 'src/components/session-detail/v2/SessionNotIndexed.tsx'
+    texts:
+      - 're-index failed: details'
+  - file: 'src/components/session-detail/v2/canvas/TurnLabelPopover.tsx'
+    texts:
+      - 'label not saved, popover closed: why'
+      - 'label not saved, popover open: why'
+  - file: 'src/components/share/PushStep.tsx'
+    texts:
+      - 'publishing stopped: why'
+      - 'log in failed: why'
+      - 'collectives could not be read: why'
+      - 'readers could not be read: why'
+  - file: 'src/components/share/RedactionStep.tsx'
+    texts:
+      - 'scan failed: details'
+      - 'scan failed: a line that quotes the server'
+  - file: 'src/components/share/HelperGroupTree.tsx'
+    texts:
+      - 'subagents could not load: why'
+  - file: 'src/components/setup/SetupSteps.tsx'
+    texts:
+      - 'setup could not open: why'
+      - 'answer or save refused: why'
+  - file: 'src/components/setup/FirstSessions.tsx'
+    texts:
+      - 'notes from the save'
+      - 'choice or import refused: why'
+      - 'setup could not open: why'
+      - 'sessions could not be listed: why'
+      - 'selection cannot be shown: why'
+  - file: 'src/components/setup/HowStep.tsx'
+    texts:
+      - 'log in failed: why'
+  - file: 'src/components/setup/ImportPrivacyStep.tsx'
+    texts:
+      - 'answer refused: why'
+  - file: 'src/components/setup/Importing.tsx'
+    texts:
+      - 'notes from the save'
+      - 'note from the import'
+      - 'import failed: why'
+      - 'import could not start: why'
+  - file: 'src/components/kickstart/SelectionStep.tsx'
+    texts:
+      - 'scan failed: why'
+      - 'note from the scan'
+      - 'sessions could not be listed: why'
+      - 'selection cannot be shown: why'
+      - 'selection refused: why'
+  - file: 'src/components/kickstart/StaleNotice.tsx'
+    texts:
+      - 'answers replaced in another tab'
+  - file: 'src/components/kickstart/ConnectionStep.tsx'
+    texts:
+      - 'log in failed: why'
+  - file: 'src/components/kickstart/PrivacyStep.tsx'
+    texts:
+      - 'privacy answer refused: why'
+  - file: 'src/components/kickstart/ChoiceStep.tsx'
+    texts:
+      - 'answer refused: why'
+  - file: 'src/components/kickstart/FinishPanel.tsx'
+    texts:
+      - 'note from the import'
+      - 'import failed: why'
+      - 'import could not start: why'
+      - 'notes from the save'
+  - file: 'src/components/kickstart/KickstartFlow.tsx'
+    texts:
+      - 'setup could not open: why'
+      - 'answer refused: why'
+      - 'save failed: why'
+# Error texts drawn without ServerText, and why each is safe. Any other fails the test.
+bareErrorTexts:
+  - {file: 'src/app/projects/[[...segments]]/ProjectsRouter.tsx', count: 1, why: 'a fixed sentence about a bad link'}
+  - {file: 'src/app/map/[[...segments]]/MapRouter.tsx', count: 1, why: 'a fixed sentence about a bad link'}
+  - {file: 'src/app/review/[[...segments]]/ReviewRouter.tsx', count: 1, why: 'a fixed sentence about a bad link'}
+  - {file: 'src/app/review/[[...segments]]/ReviewPageClient.tsx', count: 1, why: 'its callers mark the server part'}
+  - {file: 'src/app/map/[[...segments]]/MapRail.tsx', count: 2, why: 'two fixed sentences of peasant'}
+  - {file: src/components/settings/LocalOwnershipRow.tsx, count: 2, why: 'the .srow-error selector hides them'}
+  - {file: src/components/kickstart/SelectionStep.tsx, count: 1, why: 'inside the preview, which is hidden'}
+  - {file: src/components/kickstart/SessionPreview.tsx, count: 3, why: 'its hosts hide the whole preview'}
+  - {file: src/components/feedback/FeedbackPanel.tsx, count: 1, why: 'the panel is never in a screenshot'}

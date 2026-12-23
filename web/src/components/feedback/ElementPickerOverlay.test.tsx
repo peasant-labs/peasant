@@ -43,6 +43,7 @@ function createFakeAdapter(options?: {
     return {
       selector: el.id ? `#${el.id}` : el.tagName.toLowerCase(),
       label: labelForMock(el),
+      name: labelForMock(el),
       section: sectionOfMock(el),
       textSnippet: (el.textContent ?? '').slice(0, 120),
       box: { top: r.top, left: r.left, width: r.width, height: r.height },
@@ -57,7 +58,7 @@ function createFakeAdapter(options?: {
     adapter: {
       isIgnoredElement: isIgnoredMock,
       isTooLargeRect: isTooLargeMock,
-      labelFor: labelForMock,
+      nameFor: labelForMock,
       sectionOf: sectionOfMock,
       describe: describeMock,
       step: stepMock,
@@ -120,8 +121,8 @@ describe('ElementPickerOverlay', () => {
     rerender(<ElementPickerOverlay active adapter={adapter} onConfirm={vi.fn()} onCancel={vi.fn()} />);
     const root = document.body.querySelector('[data-feedback-widget]');
     expect(root).not.toBeNull();
-    expect(ElementPickerLabels.StatusHint).not.toMatch(/[—·]/);
-    expect(screen.getByText(ElementPickerLabels.StatusHint)).toBeInTheDocument();
+    expect(ElementPickerLabels.Hint).not.toMatch(/[—·]/);
+    expect(screen.getByText(ElementPickerLabels.Hint)).toBeInTheDocument();
     expect(root?.querySelectorAll('.fbw-picker-scrim')).toHaveLength(1);
     expect(root?.querySelector('.fbw-picker-ring')).toBeNull();
   });
@@ -171,6 +172,17 @@ describe('ElementPickerOverlay', () => {
     // Moving onto an ignored element stays ignored.
     fireEvent.pointerMove(ignored);
     expect(root.querySelector('.fbw-picker-ring')).toBeNull();
+  });
+
+  it('keeps the name on screen for an element at the right edge', () => {
+    const card = document.body.appendChild(document.createElement('button'));
+    const { adapter } = createFakeAdapter();
+    render(<ElementPickerOverlay active adapter={adapter} onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    const name = () => document.querySelector<HTMLElement>('.fbw-picker-name')!.style;
+
+    mockRect(card, { top: 100, left: window.innerWidth - 120, width: 100, height: 28 });
+    fireEvent.pointerMove(card);
+    expect([name().left, name().right]).toEqual(['', '20px']);
   });
 
   it('intercepts capture-phase click and confirms without activating page listeners', () => {

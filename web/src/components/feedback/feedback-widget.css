@@ -1,174 +1,4 @@
-/* In-app feedback widget styles: tokens only, square (radius 0), static-first motion,
-   both themes via [data-theme]. */
-
-.fbw-launcher-root {
-  position: fixed;
-  right: var(--sp-4);
-  bottom: var(--sp-4);
-  z-index: var(--z-dropdown);
-}
-
-/* The launcher is fairtrade's icon button (.btn.btn-secondary.btn-icon), which sizes, borders and
-   colors it, and whose disabled state it takes whole. Only an enabled launcher is lifted off the page
-   as a floating control, so these rules never compete with fairtrade's disabled one. */
-.fbw-launcher {
-  margin: 0;
-}
-
-.fbw-launcher:not(:disabled) {
-  background: var(--surface-elev);
-  box-shadow: var(--overlay-shadow);
-}
-
-.fbw-launcher .lucide {
-  width: var(--ic-md);
-  height: var(--ic-md);
-  flex: none;
-}
-
-.fbw-launcher:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring);
-  outline-offset: var(--focus-ring-offset);
-}
-
-.fbw-menu {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  pointer-events: none;
-}
-
-.fbw-menu[hidden] {
-  display: none;
-}
-
-.fbw-menu-item {
-  pointer-events: auto;
-  position: absolute;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-2);
-  box-sizing: border-box;
-  width: calc(var(--sp-8) * 2);
-  min-height: calc(var(--sp-8) * 2);
-  margin: 0;
-  padding: var(--sp-3);
-  border: var(--bd-strong);
-  border-radius: 0;
-  background: var(--surface-elev);
-  color: var(--ink);
-  box-shadow: var(--overlay-shadow);
-  font-family: var(--font-mono);
-  font-size: var(--fs-label);
-  line-height: var(--lh-mono);
-  text-transform: lowercase;
-  text-align: center;
-  cursor: pointer;
-  appearance: none;
-}
-
-.fbw-menu-item .lucide {
-  width: var(--ic-md);
-  height: var(--ic-md);
-  flex: none;
-}
-
-.fbw-menu-item:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring);
-  outline-offset: var(--focus-ring-offset);
-}
-
-/* Fan orthogonally around the launcher on >=480px without tile overlap (<=248px from right edge). */
-.fbw-menu-item--above {
-  right: 0;
-  bottom: calc(var(--control-h) + var(--sp-2));
-}
-
-.fbw-menu-item--left {
-  bottom: 0;
-  right: calc(var(--sp-8) * 2 + var(--sp-2));
-}
-
-@media (pointer: coarse) {
-  .fbw-launcher {
-    width: var(--target-comfortable);
-    height: var(--target-comfortable);
-  }
-
-  .fbw-menu-item {
-    min-width: var(--target-comfortable);
-    min-height: var(--target-comfortable);
-  }
-
-  .fbw-menu-item--above {
-    bottom: calc(var(--target-comfortable) + var(--sp-2));
-  }
-}
-
-@media (width < 480px) {
-  .fbw-menu {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: var(--sp-2);
-    bottom: calc(var(--control-h) + var(--sp-2));
-  }
-
-  .fbw-menu-item--above,
-  .fbw-menu-item--left {
-    position: static;
-  }
-}
-
-@media (width < 480px) and (pointer: coarse) {
-  .fbw-menu {
-    bottom: calc(var(--target-comfortable) + var(--sp-2));
-  }
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .fbw-launcher:not(:disabled):hover,
-  .fbw-menu-item:hover {
-    background: var(--surface-hover);
-    color: var(--ink-strong);
-    border-color: var(--amber-dim);
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .fbw-launcher,
-  .fbw-menu-item {
-    transition:
-      background var(--dur-1) var(--ease-standard),
-      border-color var(--dur-1) var(--ease-standard),
-      color var(--dur-1) var(--ease-standard),
-      transform var(--dur-1) var(--ease-out);
-  }
-
-  .fbw-launcher:not(:disabled):active,
-  .fbw-menu-item:active {
-    transform: scale(0.97);
-  }
-
-  .fbw-menu-item {
-    animation: fbw-fan-in var(--dur-2) var(--ease-out) both;
-  }
-
-  @keyframes fbw-fan-in {
-    from {
-      opacity: 0;
-      transform: translateY(var(--sp-1));
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
-}
-
-/* ── Element picker overlay ─────────────────────────────────────────────── */
+/* The element picker: tokens only, square (radius 0), both themes via [data-theme]. */
 
 .fbw-picker-root {
   position: fixed;
@@ -192,27 +22,74 @@
   border-radius: 0;
 }
 
-.fbw-picker-status {
+.fbw-picker-name {
+  position: fixed;
+  transform: translateY(-100%);
+  max-width: min(60ch, 80vw);
+  overflow: hidden;
+  padding: var(--sp-1) var(--sp-2);
+  background: var(--amber);
+  color: var(--on-amber);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 700;
+  line-height: var(--lh-mono);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.fbw-picker-name[data-inside] {
+  transform: none;
+}
+
+.fbw-picker-bar {
   position: fixed;
   top: var(--sp-4);
   left: 50%;
   transform: translateX(-50%);
-  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
   box-sizing: border-box;
-  max-width: calc(100vw - var(--sp-8));
-  margin: 0;
+  width: min(60rem, calc(100vw - var(--sp-8)));
   padding: var(--sp-2) var(--sp-3);
   border: var(--bd-strong);
-  border-radius: 0;
   background: var(--surface-elev);
   color: var(--ink);
   box-shadow: var(--overlay-shadow);
   font-family: var(--font-mono);
   font-size: var(--fs-label);
   line-height: var(--lh-mono);
-  text-transform: lowercase;
-  text-align: center;
-  pointer-events: none;
+  pointer-events: auto;
+}
+
+.fbw-picker-bar .lucide {
+  flex: none;
+  width: var(--ic-md);
+  height: var(--ic-md);
+  color: var(--amber);
+}
+
+.fbw-picker-hint {
+  flex: 1;
+  font-family: var(--font-body);
+  font-size: var(--fs-body);
+  color: var(--ink-2);
+}
+
+.fbw-picker-stop {
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+@media (width < 768px) {
+  .fbw-picker-hint,
+  .fbw-picker-stop {
+    display: none;
+  }
+  .fbw-picker-bar strong {
+    flex: 1;
+  }
 }
 
 .fbw-sr-only {

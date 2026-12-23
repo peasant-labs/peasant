@@ -13,11 +13,9 @@ body:
     id: details
     attributes:
       label: Details
-      description: Paste your copied screenshot(s), describe what happened, and list expected behaviour.
+      description: Describe what happened, and list expected behaviour.
       value: |
         ## Problem Statement
-
-        <!-- paste image -->
 
         <!-- what happened -->
         <!-- example:
@@ -37,6 +35,13 @@ body:
         <!-- optional: what would ensure user satisfaction -->
     validations:
       required: true
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: Drop in the screenshots peasant saved to your downloads, or paste one. Their names start with "peasant-feedback".
+    validations:
+      required: false
   - type: textarea
     id: environment
     attributes:

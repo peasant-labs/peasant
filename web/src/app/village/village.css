@@ -19,7 +19,7 @@
   align-items: flex-start;
   gap: var(--sp-3);
 }
-.village-page > .vobs {
+.village-page .vobs {
   --vobs-height: 100%;
   flex: 1;
   min-height: 0;

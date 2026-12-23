@@ -19,14 +19,29 @@ import { closed } from '@peasant-labs/fairtrade/closed-value';
 import type { Theme } from '@/lib/theme';
 
 export const MAX_PICKED_ELEMENTS = 5;
-export const MAX_CAPTURES = 10;
+
+/** Limits on what a person writes, so an issue link stays short enough for GitHub to open. */
+export const MAX_TITLE_LENGTH = 120;
+export const MAX_NOTE_LENGTH = 500;
 
 // -- Closed sets -------------------------------------------------------------
 
-/** What the user is filing. `template` is the issue-form file in `.github/ISSUE_TEMPLATE/`. */
+/**
+ * What the user is filing. `template` is the issue-form file in
+ * `.github/ISSUE_TEMPLATE/`, `question` asks for the description, and `report`
+ * names the issue on the review screen.
+ */
 export const FeedbackKind = Object.freeze({
-  Problem: closed('problem', 'report a problem', { template: 'in-app-problem.yml' }),
-  Feature: closed('feature', 'request a feature', { template: 'in-app-feature.yml' }),
+  Problem: closed('problem', 'problem', {
+    template: 'in-app-problem.yml',
+    question: 'what happened?',
+    report: 'new problem report',
+  }),
+  Feature: closed('feature', 'idea', {
+    template: 'in-app-feature.yml',
+    question: 'what is your idea?',
+    report: 'new idea',
+  }),
 } as const);
 export type FeedbackKind = (typeof FeedbackKind)[keyof typeof FeedbackKind];
 export const ALL_FEEDBACK_KINDS = Object.freeze([FeedbackKind.Problem, FeedbackKind.Feature] as const);
@@ -61,18 +76,16 @@ export const ALL_MASK_CATEGORIES = Object.freeze([MaskCategory.TranscriptContent
 type MissingMaskCategory = Exclude<MaskCategory, (typeof ALL_MASK_CATEGORIES)[number]>;
 const _allMaskCategories: MissingMaskCategory extends never ? true : never = true;
 
-/** What happened to the capture image when the user opened GitHub. */
+/** What happened when the user copied a screenshot. */
 export const ClipboardOutcome = Object.freeze({
   Copied: closed('copied', 'image copied; paste it into the issue'),
   Downloaded: closed('downloaded', 'image downloaded; drop it into the issue'),
-  NotNeeded: closed('not-needed', 'no image attached'),
   Failed: closed('failed', 'the image could not be copied or downloaded'),
 } as const);
 export type ClipboardOutcome = (typeof ClipboardOutcome)[keyof typeof ClipboardOutcome];
 export const ALL_CLIPBOARD_OUTCOMES = Object.freeze([
   ClipboardOutcome.Copied,
   ClipboardOutcome.Downloaded,
-  ClipboardOutcome.NotNeeded,
   ClipboardOutcome.Failed,
 ] as const);
 type MissingClipboardOutcome = Exclude<ClipboardOutcome, (typeof ALL_CLIPBOARD_OUTCOMES)[number]>;
@@ -102,11 +115,13 @@ const _allPickerDirections: MissingPickerDirection extends never ? true : never 
 /** Issue-form field ids. `wire` is both the YAML `id` and the prefill query-parameter name. */
 export const IssueFormFieldId = Object.freeze({
   Details: closed('details', 'Details'),
+  Screenshots: closed('screenshots', 'Screenshots'),
   Environment: closed('environment', 'System Information'),
 } as const);
 export type IssueFormFieldId = (typeof IssueFormFieldId)[keyof typeof IssueFormFieldId];
 export const ALL_ISSUE_FORM_FIELD_IDS = Object.freeze([
   IssueFormFieldId.Details,
+  IssueFormFieldId.Screenshots,
   IssueFormFieldId.Environment,
 ] as const);
 type MissingIssueFormFieldId = Exclude<IssueFormFieldId, (typeof ALL_ISSUE_FORM_FIELD_IDS)[number]>;
@@ -116,44 +131,44 @@ const _allIssueFormFieldIds: MissingIssueFormFieldId extends never ? true : neve
 
 export const FeedbackStep = {
   Closed: 'closed',
-  MenuOpen: 'menu_open',
-  Picking: 'picking',
-  Capturing: 'capturing',
   Compose: 'compose',
-  Submitted: 'submitted',
+  Picking: 'picking',
+  Review: 'review',
+  Finish: 'finish',
 } as const;
 export type FeedbackStep = (typeof FeedbackStep)[keyof typeof FeedbackStep];
-
-export type ActiveFeedbackDialogStep = typeof FeedbackStep.Compose | typeof FeedbackStep.Submitted;
 
 export const PendingCaptureKind = {
   Element: 'element',
   Page: 'page',
-  All: 'all',
 } as const;
 export type PendingCaptureKind = (typeof PendingCaptureKind)[keyof typeof PendingCaptureKind];
 
+/** The one screenshot being taken. The panel stays open, over the page, until it is done. */
 export type PendingCapture =
-  | { readonly kind: typeof PendingCaptureKind.Element; readonly elementId: number }
-  | { readonly kind: typeof PendingCaptureKind.Page }
-  | { readonly kind: typeof PendingCaptureKind.All };
+  | { readonly kind: typeof PendingCaptureKind.Page; readonly route: string; readonly onOpen: boolean; readonly maskMode: MaskMode }
+  | { readonly kind: typeof PendingCaptureKind.Element; readonly element: PickedElementInfo; readonly route: string; readonly maskMode: MaskMode };
 
 export const FeedbackEventType = {
-  OpenMenu: 'open_menu',
-  CloseAll: 'close_all',
-  SelectKind: 'select_kind',
+  Open: 'open',
+  Close: 'close',
+  Discard: 'discard',
   ChangeKind: 'change_kind',
-  CaptureScreen: 'capture_screen',
+  ChangeDescription: 'change_description',
+  ChangeTitle: 'change_title',
+  ChangeNote: 'change_note',
+  CapturePage: 'capture_page',
+  StartPicking: 'start_picking',
   PickConfirmed: 'pick_confirmed',
   PickCancelled: 'pick_cancelled',
   CaptureSucceeded: 'capture_succeeded',
   CaptureFailed: 'capture_failed',
-  RemoveCapture: 'remove_capture',
+  RemoveAttachment: 'remove_attachment',
   SetMaskMode: 'set_mask_mode',
-  UpdateDraft: 'update_draft',
-  SubmitSucceeded: 'submit_succeeded',
-  CopyCaptureSettled: 'copy_capture_settled',
-  ReopenPicker: 'reopen_picker',
+  Review: 'review',
+  BackToCompose: 'back_to_compose',
+  Finished: 'finished',
+  BackToReview: 'back_to_review',
 } as const;
 export type FeedbackEventType = (typeof FeedbackEventType)[keyof typeof FeedbackEventType];
 
@@ -183,6 +198,8 @@ export interface PickedElementInfo {
   readonly id: number;
   readonly selector: string;
   readonly label: string;
+  /** What a person would call it: "button: save", "error message". */
+  readonly name: string;
   readonly section: string;
   /** Plain text, at most 120 chars; `[masked transcript content]` inside masked regions. */
   readonly textSnippet: string;
@@ -217,61 +234,81 @@ export interface CaptureArtifact {
   readonly maskMode: MaskMode;
 }
 
+/**
+ * One screenshot the person attached: the page, or one element of it. There is
+ * at most one of the page, always first. Each hides transcripts until the person
+ * shows them in that one.
+ */
+export interface FeedbackAttachment {
+  readonly id: number;
+  /** The element in the screenshot, or null when it is the whole page. */
+  readonly element: PickedElementInfo | null;
+  readonly image: CaptureArtifact;
+  /** The page it was taken on: `location.pathname` only. */
+  readonly route: string;
+  /** Whether opening the panel took it, rather than the person. */
+  readonly onOpen: boolean;
+  readonly note: string;
+}
+
 export interface IssueDraftInput {
   readonly kind: FeedbackKind;
+  /** Names this report's screenshots (`reportStamp`). */
+  readonly stamp: string;
   readonly title: string;
-  readonly elements: readonly PickedElementInfo[];
-  readonly elementImageNumbers?: Readonly<Record<number, number>>;
-  readonly imageCount: number;
+  readonly description: string;
+  readonly attachments: readonly Pick<FeedbackAttachment, 'element' | 'route' | 'note'>[];
   readonly context: FeedbackContextInfo;
+}
+
+/** What finishing did on this computer. It says nothing about GitHub, which peasant cannot see. */
+export interface FeedbackFinish {
+  readonly url: string;
+  /** Whether the text was too long for a link and its end was left out. */
+  readonly truncated: boolean;
+  /** Attachments whose screenshot could not be handed to the browser to save. */
+  readonly unsavedIds: readonly number[];
 }
 
 export interface FeedbackState {
   readonly step: FeedbackStep;
   readonly kind: FeedbackKind;
-  readonly pickedElements: readonly PickedElementInfo[];
-  readonly nextElementId: number;
-  readonly nextCaptureId: number;
-  readonly pendingCapture: PendingCapture | null;
-  readonly returnStep: ActiveFeedbackDialogStep;
-  readonly maskMode: MaskMode;
-  readonly captures: readonly CaptureArtifact[];
+  readonly description: string;
+  /** Set once the person tried to review with nothing written, until they write. */
+  readonly descriptionMissing: boolean;
+  /** Names the screenshots of the report under review. A new one each time it is put together. */
+  readonly stamp: string;
+  /** The title the person typed, or null while it follows the description. */
+  readonly title: string | null;
+  readonly attachments: readonly FeedbackAttachment[];
+  readonly nextId: number;
+  readonly pending: PendingCapture | null;
+  /** The attachment whose element is being picked again, or null for a new one. */
+  readonly replacingId: number | null;
   readonly captureError: string | null;
-  readonly title: string;
-  readonly submittedUrl: string | null;
-  readonly clipboardOutcome: ClipboardOutcome;
-  readonly copiedCaptureId: number | null;
+  readonly finish: FeedbackFinish | null;
 }
 
 export type FeedbackEvent =
-  | { readonly type: typeof FeedbackEventType.OpenMenu }
-  | { readonly type: typeof FeedbackEventType.CloseAll }
-  | { readonly type: typeof FeedbackEventType.SelectKind; readonly kind: FeedbackKind }
+  | { readonly type: typeof FeedbackEventType.Open; readonly route: string }
+  | { readonly type: typeof FeedbackEventType.Close }
+  | { readonly type: typeof FeedbackEventType.Discard }
   | { readonly type: typeof FeedbackEventType.ChangeKind; readonly kind: FeedbackKind }
-  | { readonly type: typeof FeedbackEventType.CaptureScreen }
-  | { readonly type: typeof FeedbackEventType.PickConfirmed; readonly element: PickedElementDraft }
+  | { readonly type: typeof FeedbackEventType.ChangeDescription; readonly description: string }
+  | { readonly type: typeof FeedbackEventType.ChangeTitle; readonly title: string }
+  | { readonly type: typeof FeedbackEventType.ChangeNote; readonly id: number; readonly note: string }
+  | { readonly type: typeof FeedbackEventType.CapturePage; readonly route: string }
+  | { readonly type: typeof FeedbackEventType.StartPicking; readonly replacingId: number | null }
+  | { readonly type: typeof FeedbackEventType.PickConfirmed; readonly element: PickedElementDraft; readonly route: string }
   | { readonly type: typeof FeedbackEventType.PickCancelled }
-  | { readonly type: typeof FeedbackEventType.CaptureSucceeded; readonly captures: readonly CaptureArtifact[] }
-  | {
-      readonly type: typeof FeedbackEventType.CaptureFailed;
-      readonly error: string;
-      readonly partialCaptures?: readonly CaptureArtifact[];
-    }
-  | { readonly type: typeof FeedbackEventType.RemoveCapture; readonly id: number }
-  | { readonly type: typeof FeedbackEventType.SetMaskMode; readonly maskMode: MaskMode }
-  | { readonly type: typeof FeedbackEventType.UpdateDraft; readonly title: string }
-  | {
-      readonly type: typeof FeedbackEventType.SubmitSucceeded;
-      readonly url: string;
-      readonly clipboardOutcome: ClipboardOutcome;
-      readonly copiedCaptureId?: number | null;
-    }
-  | {
-      readonly type: typeof FeedbackEventType.CopyCaptureSettled;
-      readonly captureId: number;
-      readonly clipboardOutcome: ClipboardOutcome;
-    }
-  | { readonly type: typeof FeedbackEventType.ReopenPicker };
+  | { readonly type: typeof FeedbackEventType.CaptureSucceeded; readonly image: CaptureArtifact }
+  | { readonly type: typeof FeedbackEventType.CaptureFailed; readonly error: string }
+  | { readonly type: typeof FeedbackEventType.RemoveAttachment; readonly id: number }
+  | { readonly type: typeof FeedbackEventType.SetMaskMode; readonly id: number; readonly maskMode: MaskMode; readonly route: string }
+  | { readonly type: typeof FeedbackEventType.Review; readonly stamp: string }
+  | { readonly type: typeof FeedbackEventType.BackToCompose }
+  | { readonly type: typeof FeedbackEventType.Finished; readonly finish: FeedbackFinish }
+  | { readonly type: typeof FeedbackEventType.BackToReview; readonly stamp: string };
 
 // -- Ports -------------------------------------------------------------------
 
@@ -279,7 +316,8 @@ export type FeedbackEvent =
 export interface ElementPickerAdapter {
   isIgnoredElement(el: Element): boolean;
   isTooLargeRect(rect: ViewportSize, viewport: ViewportSize): boolean;
-  labelFor(el: Element): string;
+  /** What a person would call the element, shown beside it while picking. */
+  nameFor(el: Element): string;
   sectionOf(el: Element): string;
   describe(el: Element): PickedElementDraft;
   step(current: Element | null, direction: PickerDirection, doc?: Document): Element | null;

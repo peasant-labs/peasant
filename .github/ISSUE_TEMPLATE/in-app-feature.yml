@@ -13,11 +13,9 @@ body:
     id: details
     attributes:
       label: Details
-      description: Paste your copied screenshot(s), describe the problem or need, and list what peasant should do instead.
+      description: Describe the problem or need, and list what peasant should do instead.
       value: |
         ## Problem Statement
-
-        <!-- paste image -->
 
         <!-- what is the problem or need? -->
         <!-- example: in a long session, I lose my place every time I open a tool call. -->
@@ -33,6 +31,13 @@ body:
         <!-- optional: what would ensure user satisfaction -->
     validations:
       required: true
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: Drop in the screenshots peasant saved to your downloads, or paste one. Their names start with "peasant-feedback".
+    validations:
+      required: false
   - type: textarea
     id: environment
     attributes:

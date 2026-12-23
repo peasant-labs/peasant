@@ -8,6 +8,8 @@ import type { KickstartField, KickstartSession, KickstartStop } from '@/lib/kick
 import type { KickstartSessionApi } from '@/lib/kickstart/useKickstartSession';
 import { describeValue, visibleStops } from '@/lib/kickstart/view';
 import { KickstartConnectAnswer, KickstartFieldKind, KickstartStopKind } from '@/lib/kickstart/values';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 
 /**
  * Step 3: one row per answer, each with a way back to where it was given, then
@@ -44,7 +46,7 @@ export function ReviewSaveStep({
       <>
         {label}{' '}
         <span className="setup-dim">
-          · <BrandMark name="github" size={14} label="github" /> <span className="setup-asis">{username}</span>
+          · <BrandMark name="github" size={14} label="github" /> <span className="setup-asis" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{username}</span>
         </span>
       </>
     );

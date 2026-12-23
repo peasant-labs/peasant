@@ -32,6 +32,7 @@ import { AutoPublishRules, type CollectiveNames } from '@/components/settings/Au
 import { RedactionCategories } from '@/components/settings/RedactionCategories';
 import { onlineCollectivesHref } from '@/lib/village/links';
 import { KickstartOrigin, SELECTION_ROUTE, kickstartHref } from '@/lib/kickstart/entry';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import './settings.css';
 
@@ -197,7 +198,7 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
             <FeedbackPanel variant="loading" title="reading your settings" />
           ) : (
             <FeedbackPanel variant="error" title="the settings could not be read">
-              <span className="stg-load-error">{load.error}</span>
+              <span className="stg-load-error" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{load.error}</span>
               <Button variant="secondary" size="sm" onClick={() => { setLoad({ state: 'loading' }); void readSettings(); }}>try again</Button>
             </FeedbackPanel>
           )}

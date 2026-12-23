@@ -16,6 +16,7 @@ import {
   TURN_FLAG_TYPE_ID,
   type AnnotationType,
 } from '@/lib/api/annotations';
+import { ServerText } from '@/components/ServerText';
 
 export interface SavedTurnLabel {
   /** The entry index this label targets (turn.index). */
@@ -231,7 +232,7 @@ function OutcomeFlagPopover({
       )}
       {!open && error && (
         <span role="alert" className="peasant-turn-label-error">
-          {error}{' '}
+          <ServerText>{error}</ServerText>{' '}
           <button
             type="button"
             className="btn btn-ghost btn-sm focus-mono"
@@ -466,7 +467,7 @@ function MoreLabelsPopover({
               )}
               {error && (
                 <p className="px-3 py-2 text-[length:var(--fs-body)] text-danger border-t border-rule">
-                  {error}
+                  <ServerText>{error}</ServerText>
                 </p>
               )}
             </div>

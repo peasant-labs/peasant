@@ -28,6 +28,7 @@ import {
 } from '@/lib/api/grouped';
 import { GroupedItemCell, itemKey, itemProjectKeys, type GroupedSelection } from './GroupedSessionRows';
 import { INITIAL_LIST_GENERATION, nextListGeneration } from '@/lib/sessions/listGeneration';
+import { ServerText } from '@/components/ServerText';
 
 export interface GroupedSessionsSectionProps {
   /** The originating route: the session list or the full-text search. */
@@ -255,7 +256,7 @@ export function GroupedSessionsSection({
   if (error !== null) {
     return (
       <FeedbackPanel variant="error">
-        {error instanceof Error ? error.message : String(error)}
+        <ServerText>{error instanceof Error ? error.message : String(error)}</ServerText>
       </FeedbackPanel>
     );
   }

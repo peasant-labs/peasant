@@ -78,7 +78,26 @@ async function defaultLoadSnapdom(): Promise<SnapdomFn> {
   return mod.snapdom;
 }
 
-function defaultWaitForPaint(win: Window): Promise<void> {
+/** The longest wait for the page to stop moving. A page that never stops is taken as it is. */
+const SETTLE_LIMIT_MS = 600;
+
+/** Resolves once what is moving has arrived: on a phone, the sidebar that opened the panel slides away. */
+async function settle(win: Window): Promise<void> {
+  const moving = win.document?.getAnimations?.().filter((animation) =>
+    animation.effect?.getComputedTiming().endTime !== Infinity) ?? [];
+  if (moving.length === 0) return;
+  await Promise.race([
+    Promise.allSettled(moving.map((animation) => animation.finished)),
+    new Promise((resolve) => setTimeout(resolve, SETTLE_LIMIT_MS)),
+  ]);
+}
+
+async function defaultWaitForPaint(win: Window): Promise<void> {
+  await nextPaint(win);
+  await settle(win);
+}
+
+function nextPaint(win: Window): Promise<void> {
   return new Promise((resolve) => {
     if (typeof win.requestAnimationFrame === 'function') {
       // Two frames: the first lets React's commit (dialog and scrim removal) reach

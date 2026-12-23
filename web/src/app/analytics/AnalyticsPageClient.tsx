@@ -13,6 +13,7 @@ import { SkeletonList } from '@/lib/skeleton';
 import { subscribe, type QualityPayload } from '@/types/messages';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
+import { FaultText } from '@/components/ServerText';
 
 export function AnalyticsPageClient() {
   const { data: quality, connected, channelFault, connectionFault, refresh } = useChannel<QualityPayload>(subscribe.quality());
@@ -39,7 +40,7 @@ export function AnalyticsPageClient() {
     if (channelFault) {
       return (
         <div className="asb-page">
-          <FeedbackPanel variant="error">{channelFault.message}</FeedbackPanel>
+          <FeedbackPanel variant="error"><FaultText fault={channelFault} /></FeedbackPanel>
           <div className="mt-3">
             <Button variant="secondary" size="sm" onClick={refresh}>try again</Button>
           </div>
@@ -77,7 +78,7 @@ export function AnalyticsPageClient() {
       <header className="asb-page analytics-head">
         <h1 className="iu-page-title page-title">analytics</h1>
         {channelFault && <div className="flex flex-col items-start gap-3">
-          <FeedbackPanel variant="error">{channelFault.message}</FeedbackPanel>
+          <FeedbackPanel variant="error"><FaultText fault={channelFault} /></FeedbackPanel>
           <Button variant="secondary" size="sm" onClick={refresh}>try again</Button>
         </div>}
         {!connected && <ConnectionStatus connected={connected} hasData />}

@@ -3,9 +3,11 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Users } from 'lucide-react';
+import { MessageSquare, Users } from 'lucide-react';
 import type { SyncAuthResponse } from '@peasant-labs/schema';
 import { AppSidebar, APP_SIDEBAR_APPS, type AppSidebarGroup } from '@/lib/ft-ui';
+import { useFeedbackControl } from '@/components/feedback/FeedbackProvider';
+import { FEEDBACK_COPY } from '@/lib/feedback/copy';
 import { useTheme } from '@/hooks/useTheme';
 import { useServerCapabilities } from '@/contexts/ServerCapabilitiesContext';
 import { OPEN_COMMAND_PALETTE_EVENT } from '@/components/command/CommandPalette';
@@ -56,13 +58,15 @@ function NextLink({ href, ...rest }: { href: string } & React.AnchorHTMLAttribut
  * order, the same in every app: the app's pages, then shortcuts near the
  * footer (search, the command palette on ⌘K; the docs; then the collectives
  * link, which opens online), then the account, settings gear and theme toggle.
- * Fairtrade turns the registry's settings entry into that gear.
+ * Fairtrade turns the registry's settings entry into that gear. `feedback` opens
+ * the panel beside the page (components/feedback), wherever there is one.
  */
 export function LocalSidebar() {
   const pathname = usePathname() ?? '/';
   const { theme, setTheme } = useTheme();
   const { capabilities } = useServerCapabilities();
   const auth = useSignIn();
+  const feedback = useFeedbackControl();
   const nav = visibleNavSections(capabilities);
   const home = nav.find((entry) => entry.href === '/');
 
@@ -73,6 +77,9 @@ export function LocalSidebar() {
       items: [
         // No description tooltips: an item is named by its label alone.
         ...nav.map((entry) => ({ id: entry.id, label: entry.label, href: entry.href, icon: entry.icon })),
+        // Opens a panel beside the page, so it is never the current item. It belongs with
+        // the shortcuts, which take no in-app action in the fairtrade version pinned here.
+        ...(feedback === null ? [] : [{ id: 'feedback', label: FEEDBACK_COPY.panel, icon: MessageSquare, onSelect: feedback.toggle }]),
         // Leaves this app: fairtrade lists it with the shortcuts, not the pages.
         { id: 'collectives', label: 'collectives', href: onlineCollectivesHref(), icon: Users, external: true, target: '_blank', rel: 'noreferrer' },
       ],

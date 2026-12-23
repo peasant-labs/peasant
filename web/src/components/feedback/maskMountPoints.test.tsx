@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { parse } from 'yaml';
 import {
   AutoPublishEvent,
   AutoPublishHookStatus,
@@ -34,10 +35,11 @@ import {
 } from '@/test/strictYaml';
 import { FEEDBACK_MASK_ATTRIBUTE, isInsideMaskedElement } from '@/lib/feedback/masking';
 import { ALL_MASK_CATEGORIES, MaskCategory, MaskMode } from '@/lib/feedback/types';
-import { SelectionNodeKind } from '@/lib/ft-ui';
+import { SelectionNodeKind, SettingRow } from '@/lib/ft-ui';
 import { kickstartCopy } from '@/lib/kickstart/copy';
 import type { KickstartSession } from '@/lib/kickstart/model';
 import {
+  KickstartConnectAnswer,
   KickstartDiffLineType,
   KickstartFieldKind,
   KickstartIngestState,
@@ -48,6 +50,7 @@ import {
 } from '@/lib/kickstart/values';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { PublishProvider } from '@/contexts/PublishContext';
+import { FaultOperation, WebFault } from '@/lib/faults';
 import { DEFAULT_REDACTION_LEVEL } from '@/lib/share/redactions';
 import { buildFrame } from '@/test/fixtures/sourcePreviewStream';
 import { displayProject } from '@/lib/quality/utils';
@@ -65,6 +68,8 @@ const envState = vi.hoisted(() => ({
   searchParams: new URLSearchParams(),
   pathname: `/projects/${'a'.repeat(64)}/sess-1`,
   wsChannel: (_sub: unknown): unknown => ({ sessions: [] }),
+  channelFault: null as WebFault | null,
+  connectionFault: null as WebFault | null,
   previewListener: null as ((event: unknown) => void) | null,
   previewLines: [] as string[],
 }));
@@ -124,10 +129,11 @@ vi.mock('@/contexts/WebSocketContext', () => ({
   useChannel: (sub: unknown) => ({
     data: envState.wsChannel(sub),
     connected: true,
-    channelFault: null,
+    channelFault: envState.channelFault,
     connectionFault: null,
     refresh: vi.fn(),
   }),
+  useConnectionState: () => ({ connected: true, connectionFault: envState.connectionFault }),
   useKickstartPreviewTransport: () => previewTransport,
 }));
 
@@ -162,6 +168,7 @@ import { ExampleLines } from '@/components/kickstart/PrivacyStep';
 import PreviewSlot, { PreviewSlotContent } from '@/components/kickstart/PreviewSlot';
 import { ImportPrivacyStep } from '@/components/setup/ImportPrivacyStep';
 import { FirstSessionsList } from '@/components/setup/FirstSessionsList';
+import { ReviewSaveStep } from '@/components/setup/ReviewSaveStep';
 import { SelectionStep } from '@/components/kickstart/SelectionStep';
 import SessionPreview from '@/components/kickstart/SessionPreview';
 import { FinishPanel } from '@/components/kickstart/FinishPanel';
@@ -178,6 +185,7 @@ import { GroupedSessionsSection } from '@/components/sessions/GroupedSessionsSec
 import { AllSessions } from '@/components/sessions/AllSessions';
 import { RootSessionList } from '@/components/home/RootSessionList';
 import { HomeColumn, HomeGroupBy } from '@/components/home/homeColumns';
+import LegacyHomeBrowse from '@/components/home/LegacyHomeBrowse';
 import HomePage from '@/app/page';
 import { CommandPalette, OPEN_COMMAND_PALETTE_EVENT } from '@/components/command/CommandPalette';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
@@ -194,17 +202,24 @@ import { MapPageClient, MapShell } from '@/app/map/[[...segments]]/MapPageClient
 import { ProjectPicker } from '@/components/picker/ProjectPicker';
 import { TimeStrip } from '@/components/map/TimeStrip';
 import { AnalyticsPageClient } from '@/app/analytics/AnalyticsPageClient';
+import { ChangeTreemap } from '@/app/review/[[...segments]]/ChangeTreemap';
+import { ShareWizardClient } from '@/app/share/ShareWizardClient';
+import VillagePageClient from '@/app/village/VillagePageClient';
 import SettingsPageClient from '@/app/settings/SettingsPageClient';
 import { SettingKeyRow } from '@/components/settings/SettingKeyRow';
 import { VillageAccountRow } from '@/components/settings/VillageAccountRow';
 import { CustomPatterns } from '@/components/settings/CustomPatterns';
 import { AutoPublishRules } from '@/components/settings/AutoPublishRules';
+import { ServerText } from '@/components/ServerText';
+import { ConnectionFaultNotice } from '@/components/ConnectionFaultNotice';
+import { LocalOwnershipRow } from '@/components/settings/LocalOwnershipRow';
 import { ConflictPane } from '@/components/kickstart/ConflictPane';
 import { useTranscriptPublish } from '@/components/session-detail/v2/publish/useTranscriptPublish';
 
 // -- Fixture loading -----------------------------------------------------------
 
 const FIXTURE_PATH = 'src/components/feedback/testdata/mask_mount_points.yaml';
+const OBSERVATIONS_PATH = 'src/lib/village/testdata/observations.yaml';
 const SKIP_DIR_NAMES = new Set([basename(dirname(FIXTURE_PATH)), 'node_modules']);
 
 const CATEGORY_BY_WIRE: Readonly<Record<string, MaskCategory>> = Object.fromEntries(
@@ -217,6 +232,19 @@ interface MountPointCase {
   readonly file: string;
   readonly category: MaskCategory;
   readonly expectedText: string;
+}
+
+/** A file that draws words of the server through ServerText or FaultText, and what each one is. */
+interface ServerTextFile {
+  readonly file: string;
+  readonly texts: readonly string[];
+}
+
+/** A file that draws an error text without ServerText, how often, and why that is safe. */
+interface BareErrorTextFile {
+  readonly file: string;
+  readonly count: number;
+  readonly why: string;
 }
 
 function requireUniqueStringList(value: unknown, label: string): readonly string[] {
@@ -234,12 +262,14 @@ function requireUniqueStringList(value: unknown, label: string): readonly string
 function loadMountPointFixture(): {
   cases: MountPointCase[];
   dedicatedRequiredNames: readonly string[];
+  serverTexts: readonly ServerTextFile[];
+  bareErrorTexts: readonly BareErrorTextFile[];
 } {
   const root = requireRecord(
     parseStrictYAML(readFileSync(resolve(process.cwd(), FIXTURE_PATH), 'utf8'), 'mask_mount_points'),
     'mask_mount_points',
   );
-  requireExactRequiredFields(root, ['dedicatedRequiredNames', 'requiredNames', 'cases'], 'mask_mount_points');
+  requireExactRequiredFields(root, ['dedicatedRequiredNames', 'requiredNames', 'cases', 'serverTexts', 'bareErrorTexts'], 'mask_mount_points');
   const dedicatedRequiredNames = requireUniqueStringList(root.dedicatedRequiredNames, 'mask_mount_points.dedicatedRequiredNames');
   const requiredNames = requireUniqueStringList(root.requiredNames, 'mask_mount_points.requiredNames');
   if (!Array.isArray(root.cases) || root.cases.length === 0) {
@@ -271,10 +301,29 @@ function loadMountPointFixture(): {
       expectedText: row.expectedText,
     };
   });
-  return { cases, dedicatedRequiredNames };
+
+  const serverTexts = (root.serverTexts as unknown[]).map((value, index) => {
+    const label = `mask_mount_points.serverTexts[${index}]`;
+    const row = requireRecord(value, label);
+    requireExactRequiredFields(row, ['file', 'texts'], label);
+    return { file: String(row.file), texts: requireUniqueStringList(row.texts, `${label}.texts`) };
+  });
+  const bareErrorTexts = (root.bareErrorTexts as unknown[]).map((value, index) => {
+    const label = `mask_mount_points.bareErrorTexts[${index}]`;
+    const row = requireRecord(value, label);
+    requireExactRequiredFields(row, ['file', 'count', 'why'], label);
+    return { file: String(row.file), count: Number(row.count), why: String(row.why) };
+  });
+  return { cases, dedicatedRequiredNames, serverTexts, bareErrorTexts };
 }
 
-const { cases: MOUNT_POINTS, dedicatedRequiredNames: DEDICATED_REQUIRED_NAMES } = loadMountPointFixture();
+const {
+  cases: MOUNT_POINTS,
+  dedicatedRequiredNames: DEDICATED_REQUIRED_NAMES,
+  serverTexts: SERVER_TEXTS,
+  bareErrorTexts: BARE_ERROR_TEXTS,
+} = loadMountPointFixture();
+const SERVER_SECRET = 'failed reading /home/alice/secret-project';
 const ALPHA_HASH = 'a'.repeat(64) as ProjectHash;
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -322,9 +371,120 @@ function renderPicker(label: string): void {
   );
 }
 
+const SETUP_SESSION: KickstartSession = {
+  id: 'ks-1',
+  scope: KickstartScope.Full,
+  revision: 1,
+  openedAt: '2026-08-12T00:00:00Z',
+  stops: [],
+  connect: { offered: false, afterStop: null, prompt: null, skip: null },
+  scan: { state: KickstartScanState.Done, phase: null, notice: null, done: 0, total: 0, error: null, lockedNodes: 0, droppedSelections: 0, droppedLabels: [] },
+  village: { connected: false, url: null, userId: null },
+  conflicts: [],
+};
+
+/** Mounts the online page with one saved collective of this name. */
+async function renderVillage(collective: string): Promise<HTMLElement> {
+  const { catalog } = parse(readFileSync(resolve(process.cwd(), OBSERVATIONS_PATH), 'utf8'), { merge: true }) as {
+    catalog: { collectives: { name: string }[] };
+  };
+  catalog.collectives[0].name = collective;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === LocalRoute.GetSyncAuth.pattern) return jsonResponse({ authenticated: false });
+      return jsonResponse(catalog);
+    }),
+  );
+  const { container } = render(<VillagePageClient />);
+  await screen.findAllByText(collective);
+  return container;
+}
+
 type MountRenderer = (c: MountPointCase) => Promise<Element>;
 
 const RENDERERS: Record<string, MountRenderer> = {
+  'setup-review-username': async (c) => {
+    const stop = { key: 'how', kind: KickstartStopKind.Config, title: 'how', visible: true, intro: null, hints: [], summary: null, diff: null };
+    const { container } = render(
+      <ReviewSaveStep
+        stop={{ ...stop, key: 'review', kind: KickstartStopKind.Review, fields: [] }}
+        session={{
+          ...SETUP_SESSION,
+          stops: [
+            {
+              ...stop,
+              fields: [{ key: 'connect', kind: KickstartFieldKind.Action, label: 'publishing', description: null, value: null, options: [], example: [], refusal: null }],
+            },
+          ],
+        }}
+        api={{ refusal: [], resolve: vi.fn() } as unknown as Parameters<typeof ReviewSaveStep>[0]['api']}
+        copy={kickstartCopy(KickstartScope.Full)}
+        how={KickstartConnectAnswer.Accept}
+        username={c.expectedText}
+        onEdit={vi.fn()}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelector('dt')!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'server-text': async (c) => {
+    render(<ServerText>{c.expectedText}</ServerText>);
+    return screen.getByText(c.expectedText);
+  },
+
+  'review-treemap-dormant': async (c) => {
+    const { container } = render(
+      <ChangeTreemap
+        payload={{ ...CHANGE_DETAIL_PAYLOAD, files: [{ ...CHANGE_DETAIL_PAYLOAD.files[0], path: c.expectedText }] }}
+        onSelectFile={vi.fn()}
+      />,
+    );
+    expect(isInsideMaskedElement(container.querySelector('.v2-eyebrow')!, MaskMode.Masked)).toBe(false);
+    return screen.getByRole('button', { name: (name) => name.includes(c.expectedText) });
+  },
+
+  'settings-load-error': async (c) => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: c.expectedText }, 500)));
+    render(<SettingsPageClient section="advanced" />);
+    return screen.findByText((text) => text.includes(c.expectedText));
+  },
+
+  'share-load-error': async (c) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).includes('/config/mock') ? jsonResponse({ enabled: false }) : jsonResponse({ error: c.expectedText }, 500)),
+    );
+    const { container } = render(<PublishProvider><ShareWizardClient /></PublishProvider>);
+    const details = await screen.findByText((text) => text.includes(c.expectedText));
+    expect(isInsideMaskedElement(container.querySelector('summary')!, MaskMode.Masked)).toBe(false);
+    return details;
+  },
+
+  'village-observations': async (c) => {
+    const container = await renderVillage(c.expectedText);
+    expect(isInsideMaskedElement(container.querySelector('h1')!, MaskMode.Masked)).toBe(false);
+    return screen.getAllByText(c.expectedText)[0];
+  },
+
+  'village-history-collective-filter': async (c) => {
+    const user = userEvent.setup();
+    const container = await renderVillage('any collective');
+    const [, history] = screen.getAllByRole('tab');
+    await user.click(history);
+    const input = await waitFor(() => {
+      const field = container.querySelector('#history-collective');
+      expect(field).not.toBeNull();
+      return field!;
+    });
+    await user.type(input, c.expectedText);
+    expect(input).toHaveValue(c.expectedText);
+    return input;
+  },
+
   'kickstart-privacy-example-lines': async (c) => {
     render(
       <ExampleLines
@@ -3580,6 +3740,56 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
     assertMaskedWithCategory(valueEl, MaskCategory.SensitiveInputs);
   },
 
+  'home-browse-channel-error': async () => {
+    envState.channelFault = WebFault.topicError(FaultOperation.SessionsRead, ChannelTopic.Sessions, SERVER_SECRET);
+    render(<LegacyHomeBrowse view="flat" />);
+    const hidden = screen.getByText(SERVER_SECRET);
+    assertMaskedWithCategory(hidden, MaskCategory.SensitiveInputs);
+    expect(isInsideMaskedElement(hidden.parentElement!, MaskMode.Unmasked)).toBe(false);
+  },
+
+  'home-browse-discovery-error': async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: SERVER_SECRET }, 500)));
+    render(<LegacyHomeBrowse view="projects" />);
+    assertMaskedWithCategory(await screen.findByText((text) => text.includes(SERVER_SECRET)), MaskCategory.SensitiveInputs);
+  },
+
+  'connection-notice-server-part': async () => {
+    const fault = WebFault.frameInvalid(FaultOperation.SessionsRead, SERVER_SECRET);
+    envState.connectionFault = fault;
+    render(<ConnectionFaultNotice />);
+    const hidden = screen.getByText(SERVER_SECRET);
+    assertMaskedWithCategory(hidden, MaskCategory.SensitiveInputs);
+    // Peasant's own words around it stay readable, and the whole sentence is unchanged.
+    expect(isInsideMaskedElement(hidden.parentElement!, MaskMode.Masked)).toBe(false);
+    expect(hidden.parentElement!.textContent).toBe(fault.message);
+  },
+
+  'connection-notice-own-words-only': async () => {
+    const fault = WebFault.payloadTooLarge(FaultOperation.SessionsRead, 9, 8);
+    envState.connectionFault = fault;
+    const { container } = render(<ConnectionFaultNotice />);
+    expect(screen.getByRole('status').textContent).toContain(fault.message);
+    expect(container.querySelector(`[${FEEDBACK_MASK_ATTRIBUTE}]`)).toBeNull();
+  },
+
+  'settings-refused-change': async () => {
+    // fairtrade's row draws this reason itself, so a selector hides it.
+    const refuse = async () => { throw new Error(SERVER_SECRET); };
+    render(<SettingRow label="check for updates" control="switch" value={false} onCommit={refuse} />);
+    fireEvent.click(screen.getByRole('switch'));
+    const hidden = await screen.findByText((text) => text.includes(SERVER_SECRET));
+    expect(isInsideMaskedElement(hidden, MaskMode.Masked)).toBe(true);
+    expect(isInsideMaskedElement(hidden, MaskMode.Unmasked)).toBe(true);
+  },
+
+  'settings-ownership-error': async () => {
+    render(<LocalOwnershipRow status={null} readError={SERVER_SECRET} onChanged={() => {}} />);
+    const hidden = screen.getByRole('alert');
+    expect(hidden.textContent).toBe(SERVER_SECRET);
+    expect(isInsideMaskedElement(hidden, MaskMode.Unmasked)).toBe(true);
+  },
+
   'settings-output-base-path': async () => {
     const secretBasePath = '/Users/alice/.local/share/peasant-secret';
     const response = loadSettingsResponse();
@@ -3924,6 +4134,8 @@ describe('feedback mask mount points', () => {
     envState.searchParams = new URLSearchParams();
     envState.pathname = `/projects/${ALPHA_HASH}/sess-1`;
     envState.wsChannel = () => ({ sessions: [] });
+    envState.channelFault = null;
+    envState.connectionFault = null;
     envState.previewListener = null;
     envState.previewLines = [];
     window.localStorage.clear();
@@ -3983,6 +4195,25 @@ describe('feedback mask mount points', () => {
     }
 
     expect([...Object.keys(DEDICATED_TESTS)].sort()).toEqual([...DEDICATED_REQUIRED_NAMES].sort());
+  });
+
+  it('lists every place that draws words of the server or the system', () => {
+    // An element's child such as {error} or {scan.notice}, drawn as it is in an
+    // element that does not hide itself.
+    const bareErrorText = /(?<![=$(\w])(?<!<ServerText>|\.\.\.feedbackMaskProps\([\w.]+\)\}>)\{[\w.?!]*(?:message|[eE]rror|[fF]ailure|[rR]eason|[nN]otice)\}/g;
+    const found = { marked: {} as Record<string, number>, bare: {} as Record<string, number> };
+    const srcRoot = resolve(process.cwd(), 'src');
+    for (const fullPath of collectSourceFiles(srcRoot)) {
+      const file = `src/${relative(srcRoot, fullPath).replaceAll('\\', '/')}`;
+      if (!file.endsWith('.tsx') || file.startsWith('src/app/dev/') || file === 'src/components/ServerText.tsx') continue;
+      const source = readFileSync(fullPath, 'utf8');
+      const marked = source.match(/<(?:ServerText|FaultText)\b/g)?.length ?? 0;
+      const bare = source.match(bareErrorText)?.length ?? 0;
+      if (marked > 0) found.marked[file] = marked;
+      if (bare > 0) found.bare[file] = bare;
+    }
+    expect(found.marked).toEqual(Object.fromEntries(SERVER_TEXTS.map(({ file, texts }) => [file, texts.length])));
+    expect(found.bare).toEqual(Object.fromEntries(BARE_ERROR_TEXTS.map(({ file, count }) => [file, count])));
   });
 
   it.each(MOUNT_POINTS)('$name ($file)', async (c) => {

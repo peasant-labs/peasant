@@ -2,7 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { ComponentProps } from 'react';
 import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { ChannelTopic } from '@peasant-labs/schema';
 import type { CodeMapComposition } from '@peasant-labs/fairtrade/graph';
+import { FaultOperation, WebFault } from '@/lib/faults';
 import type { SessionsPayload } from '@/types/messages';
 import { MapPageClient, MapShell } from './MapPageClient';
 import { UNASSIGNED_PROJECT } from '../lib/mapData';
@@ -40,7 +42,7 @@ vi.mock('@/contexts/WebSocketContext', () => ({
   useChannel: () => ({
     data: ws.data,
     connected: ws.connected,
-    channelFault: ws.error ? { message: ws.error } : null,
+    channelFault: ws.error ? WebFault.topicError(FaultOperation.SessionsRead, ChannelTopic.Sessions, ws.error) : null,
     errorCode: ws.errorCode,
   }),
 }));
