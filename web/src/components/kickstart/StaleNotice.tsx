@@ -3,6 +3,7 @@
 import { Button } from '@/lib/ft-ui';
 import type { KickstartOverwrite, KickstartSession } from '@/lib/kickstart/model';
 import { overwriteNotices } from '@/lib/kickstart/view';
+import { ServerText } from '@/components/ServerText';
 
 /**
  * What a stale write of this tab replaced in another tab. The server applied
@@ -20,7 +21,7 @@ export function StaleNotice({
   if (overwritten.length === 0) return null;
   return (
     <div className="ks-notice" role="status">
-      <span>{overwriteNotices(session, overwritten).join(' ')}</span>
+      <ServerText>{overwriteNotices(session, overwritten).join(' ')}</ServerText>
       <Button variant="ghost" size="sm" onClick={dismiss}>
         dismiss
       </Button>

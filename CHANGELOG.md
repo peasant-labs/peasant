@@ -6,6 +6,11 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.33.1] - 2026-12-23
+
+- hide transcript text in screenshots for good, and keep names out of the issue link (#1417)
+- keep left-out sessions out of later imports (#1419)
+
 ## [0.33.0] - 2026-12-23
 
 - publish without a collective, and one list to choose from (#1409)

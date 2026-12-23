@@ -199,11 +199,11 @@ describe:
   requiredNames:
     - describe-picked-element-captures-box
     - browser-picker-adapter-delegates
+    - a-masked-title-inside-a-picked-link-is-left-out
+    - an-error-message-is-named-by-its-role
+    - an-accessible-name-is-not-read
+    - a-section-is-named-by-its-heading-only
     - an-id-made-from-a-name-stays-out
-    - a-parent-id-made-from-a-name-stays-out
-    - a-section-label-made-from-a-name-stays-out
-    - a-hidden-section-heading-stays-out
-    - hidden-text-inside-a-picked-row-stays-out
   cases:
     - name: describe-picked-element-captures-box
       html: '<section aria-label="Transcript"><div data-turn="1"><p id="p1">secret prompt</p></div><button id="btn">action</button></section>'
@@ -211,6 +211,7 @@ describe:
       masked: false
       selector: 'section > button'
       label: 'button'
+      displayName: 'button: action'
       section: ''
       textSnippet: 'action'
       box:
@@ -224,6 +225,7 @@ describe:
       masked: true
       selector: 'section > div > p'
       label: 'p'
+      displayName: 'text'
       section: ''
       textSnippet: '[masked transcript content]'
       box:
@@ -231,50 +233,56 @@ describe:
         left: 8
         width: 200
         height: 24
-    - name: an-id-made-from-a-name-stays-out
-      html: '<div class="row"><span id="coverage-secret-project" class="note">all</span></div>'
-      pick: '.note'
+    # The link is not masked itself. What a screenshot hides inside it stays out of the words too.
+    - name: a-masked-title-inside-a-picked-link-is-left-out
+      html: '<section><h2 data-feedback-mask="transcript-content">secret title</h2><a id="row" href="/x"><b data-feedback-mask="transcript-content">secret prompt</b> 41 turns</a></section>'
+      pick: '#row'
       masked: false
-      selector: 'div.row > span.note'
-      label: 'span.note'
+      selector: 'section > a'
+      label: 'a'
+      displayName: 'link: 41 turns'
       section: ''
-      textSnippet: 'all'
+      textSnippet: '41 turns'
       box: {top: 0, left: 0, width: 10, height: 10}
-    - name: a-parent-id-made-from-a-name-stays-out
-      html: '<div id="file-secret-plan" class="row"><span class="note">all</span></div>'
-      pick: '.note'
+    - name: an-error-message-is-named-by-its-role
+      html: '<div id="err" role="alert">could not publish</div>'
+      pick: '#err'
       masked: false
-      selector: 'div.row > span.note'
-      label: 'span.note'
+      selector: 'div'
+      label: 'div'
+      displayName: 'error message'
       section: ''
-      textSnippet: 'all'
+      textSnippet: 'could not publish'
       box: {top: 0, left: 0, width: 10, height: 10}
-    - name: a-section-label-made-from-a-name-stays-out
+    - name: an-accessible-name-is-not-read
+      html: '<button id="open" aria-label="open secret prompt"><svg></svg></button>'
+      pick: '#open'
+      masked: false
+      selector: 'button'
+      label: 'button'
+      displayName: 'button'
+      section: ''
+      textSnippet: ''
+      box: {top: 0, left: 0, width: 10, height: 10}
+    - name: a-section-is-named-by-its-heading-only
       html: '<section aria-label="branch secret-feature" id="branch-secret-feature"><h2>sessions</h2><button>choose</button></section>'
       pick: 'button'
       masked: false
       selector: 'section > button'
       label: 'button'
+      displayName: 'button: choose'
       section: 'sessions'
       textSnippet: 'choose'
       box: {top: 0, left: 0, width: 10, height: 10}
-    - name: a-hidden-section-heading-stays-out
-      html: '<section><h2><b data-feedback-mask="transcript-content">secret title</b></h2><button>choose</button></section>'
-      pick: 'button'
+    - name: an-id-made-from-a-name-stays-out
+      html: '<div id="file-secret-plan" class="row"><span id="coverage-secret-project" class="note">all</span></div>'
+      pick: '.note'
       masked: false
-      selector: 'section > button'
-      label: 'button'
+      selector: 'div.row > span.note'
+      label: 'span.note'
+      displayName: 'part of the page'
       section: ''
-      textSnippet: 'choose'
-      box: {top: 0, left: 0, width: 10, height: 10}
-    - name: hidden-text-inside-a-picked-row-stays-out
-      html: '<a href="/x"><b data-feedback-mask="transcript-content">secret prompt</b> 41 turns</a>'
-      pick: 'a'
-      masked: false
-      selector: 'a'
-      label: 'a'
-      section: ''
-      textSnippet: '41 turns'
+      textSnippet: 'all'
       box: {top: 0, left: 0, width: 10, height: 10}
 
 pageRoots:

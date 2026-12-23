@@ -27,6 +27,7 @@ import {
 import { helperGroupStateKey, type ListGeneration } from '@/lib/sessions/listGeneration';
 import { ArtifactIdentityLine } from '@/lib/identity/ArtifactIdentityLine';
 import { ArtifactIdentityRole } from '@/lib/identity/artifactIdentity';
+import { ServerText } from '@/components/ServerText';
 
 /**
  * Explicit, host-owned per-member selection.
@@ -298,7 +299,7 @@ function MountedHelperGroup({
       />
       {error !== null && (
         <p role="alert" className="px-3 py-2 text-xs text-danger">
-          {error instanceof Error ? error.message : String(error)}
+          <ServerText>{error instanceof Error ? error.message : String(error)}</ServerText>
         </p>
       )}
     </>

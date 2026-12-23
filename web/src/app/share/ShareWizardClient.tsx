@@ -41,6 +41,8 @@ import { PageSize } from '@peasant-labs/schema';
 import { fetchDiscovery, requireDiscoveryItem } from '@/lib/api/discovery';
 import { INITIAL_LIST_GENERATION, nextListGeneration } from '@/lib/sessions/listGeneration';
 import type { ShareFooterActions } from '@/components/share/footer-actions';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
 
 // Prior-version Contribute wizard: a deprecation candidate. A single transcript
 // is published from its own page, through the publish popup; this wizard stays
@@ -681,7 +683,7 @@ export function ShareWizardClient() {
           </Button>
           <details className="share-load-failed-details">
             <summary>technical details</summary>
-            <p>{fetchError}</p>
+            <p {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{fetchError}</p>
           </details>
         </div>
       </div>

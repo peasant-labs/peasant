@@ -29,6 +29,7 @@ import type {
   ReactNode,
   RefObject,
   SelectHTMLAttributes,
+  TextareaHTMLAttributes,
 } from 'react';
 import type { Harness } from '@peasant-labs/schema';
 import {
@@ -51,6 +52,7 @@ import {
   HelperGroupListItem as FtHelperGroupListItem,
   HelperThreadRow as FtHelperThreadRow,
   Input as FtInput,
+  Textarea as FtTextarea,
   // the root page: stats strip, publish-state filters, session table
   ColumnAlign,
   DataTable as FtDataTable,
@@ -217,6 +219,15 @@ export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   iconLeft?: ComponentType<{ size?: number }>;
 }
 export const Input = FtInput as unknown as ComponentType<InputProps>;
+
+/** The multi-line sibling of `Input`. */
+export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
+  label?: ReactNode;
+  hint?: string;
+  error?: string;
+  invalid?: boolean;
+}
+export const Textarea = FtTextarea as unknown as ComponentType<TextareaProps>;
 
 /** Left-aligned empty/zero-state block (ringed icon, title, message, action). */
 export interface EmptyStateProps {
@@ -929,7 +940,9 @@ export interface SessionGroupDisclosureProps {
   onToggle: () => void;
   rowsID: string;
   bare?: boolean;
+  /** @deprecated Ignored since fairtrade 0.9.1: the disclosure has one compact form. */
   indent?: boolean;
+  /** @deprecated Ignored since fairtrade 0.9.1: the disclosure shows no action hint. */
   showActionHint?: boolean;
   children?: ReactNode;
 }

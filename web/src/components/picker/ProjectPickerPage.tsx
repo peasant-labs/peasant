@@ -14,6 +14,7 @@ import type { DocsTopic } from '@/lib/docs';
 import { discoveryErrorMessage } from '@/lib/selectionGuidance';
 import { ProjectPicker, rowsFromSummaries } from './ProjectPicker';
 import { ProjectListState, projectListState } from './projectListState';
+import { ServerText } from '@/components/ServerText';
 
 /**
  * The page a project surface shows before a project is chosen: /map and
@@ -72,7 +73,7 @@ export function ProjectPickerPage({
 
       {error !== null && (
         <div className="flex flex-col items-start gap-3">
-          <FeedbackPanel variant="error">{discoveryErrorMessage(error)}</FeedbackPanel>
+          <FeedbackPanel variant="error"><ServerText>{discoveryErrorMessage(error)}</ServerText></FeedbackPanel>
           <button
             type="button"
             className="border border-rule px-3 py-2 font-mono text-sm text-ink focus-mono"

@@ -37,7 +37,10 @@ function homeRow(title) {
 }
 
 async function openHome(browser, title) {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  // Below 1200px the panel lies over the page, so opening it does not move the title.
+  const page = await browser.newPage({ viewport: { width: 1180, height: 800 }, reducedMotion: 'reduce' });
+  // Nothing is sent: the filled-in issue is read from the panel's own link.
+  await page.addInitScript(() => { window.open = () => null; });
   await page.route('**/api/v1/**', route => {
     const url = new URL(route.request().url());
     const view = url.searchParams.get('view');
@@ -52,9 +55,9 @@ async function openHome(browser, title) {
   return page;
 }
 
-/** The saved image at `index` in the feedback dialog: its bytes, and its decoded pixels as rows of RGBA. */
-async function savedImage(page, index) {
-  const image = page.locator('.fbw-capture-img').nth(index);
+/** The screenshot numbered `number` in the feedback panel: its bytes, and its decoded pixels as rows of RGBA. */
+async function savedImage(page, number, state) {
+  const image = page.getByRole('img', { name: new RegExp(`^screenshot ${number}: .*, transcripts ${state}$`) });
   await image.waitFor({ timeout: 30000 });
   return image.evaluate(async node => {
     const bytes = new Uint8Array(await (await fetch(node.src)).arrayBuffer());
@@ -94,17 +97,22 @@ async function takeScreenshots(browser, title, name) {
   const page = await openHome(browser, title);
   const titleBox = await page.getByRole('link', { name: title, exact: true }).boundingBox();
   await page.getByRole('button', { name: 'feedback', exact: true }).click();
-  await page.getByRole('menuitem').first().click();
-  await page.getByRole('button', { name: 'pick an element', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'feedback' });
+  // Opening the panel takes the page by itself.
+  const images = { page: await savedImage(page, 1, 'hidden') };
+  await panel.getByRole('button', { name: 'pick an element', exact: true }).click();
   await page.locator('.fbw-picker-root').waitFor({ state: 'attached' });
   await page.getByRole('link', { name: title, exact: true }).click();
-  await page.getByRole('button', { name: 'capture screen', exact: true }).click();
-  const images = { 'close-up': await savedImage(page, 0), page: await savedImage(page, 1) };
-  const issue = await page.locator('.fbw-template-preview').innerText();
-  await page.getByRole('button', { name: 'unmask transcript', exact: true }).click();
-  await page.getByRole('button', { name: 'confirm unmask', exact: true }).click();
-  await page.getByRole('button', { name: 'mask transcript', exact: true }).waitFor({ timeout: 30000 });
-  images['shown page'] = await savedImage(page, 1);
+  images['close-up'] = await savedImage(page, 2, 'hidden');
+  await panel.getByRole('button', { name: 'show transcripts: screenshot 1, the page', exact: true }).click();
+  await panel.getByRole('button', { name: 'show transcripts', exact: true }).click();
+  images['shown page'] = await savedImage(page, 1, 'visible');
+  await panel.getByRole('textbox', { name: 'what happened?' }).fill('a made-up report');
+  await panel.getByRole('button', { name: 'review', exact: true }).click();
+  await panel.getByRole('button', { name: 'finish on github', exact: true }).click();
+  const link = await panel.getByRole('link', { name: 'no tab? open the issue', exact: true }).getAttribute('href');
+  const issue = [...new URL(link).searchParams.values()].join('\n');
+  assert.ok(issue.includes('screenshot 2: '), 'the issue text must describe the picked element');
   for (const [kind, image] of Object.entries(images)) writeFileSync(join(out, `${name}-${kind.replaceAll(' ', '-')}.png`), Buffer.from(image.png));
   await page.close();
   return { images, issue, titleBox };

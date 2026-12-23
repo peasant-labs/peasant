@@ -9,6 +9,7 @@ import { getApiBaseUrl } from '@/lib/api/base';
 import { parseProjectHash, transcriptHref, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { ShareWizardClient } from './ShareWizardClient';
 import { SHARE_CHOOSE_ROUTE } from '@/lib/share/entry';
+import { ServerText } from '@/components/ServerText';
 
 /**
  * `/share` is the canonical publish route. A link that names one session and
@@ -71,7 +72,7 @@ function OpenTranscriptPublish({ sessionId }: { sessionId: string }) {
     return (
       <div className="asb-page share-page wizard-page" role="alert">
         <FeedbackPanel variant="error" title="the transcript could not be opened">
-          {failure}{' '}
+          <ServerText>{failure}</ServerText>{' '}
           <Link href={SHARE_CHOOSE_ROUTE} className="link">publish several sessions instead</Link>
         </FeedbackPanel>
       </div>

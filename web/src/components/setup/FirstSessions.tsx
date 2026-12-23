@@ -21,6 +21,7 @@ import { SetupDone } from './SetupDone';
 import { FirstSessionsList } from './FirstSessionsList';
 import { SetupPicture } from './SetupPicture';
 import { SetupShell, type SetupAction, type SetupRail } from './SetupShell';
+import { ServerText } from '@/components/ServerText';
 
 const NO_ROWS: readonly ForestNode[] = [];
 const NO_IDS: readonly string[] = [];
@@ -141,18 +142,18 @@ export function FirstSessions({
       {notes.length > 0 && (
         <ul className="setup-notes" aria-label="notes from the save">
           {notes.map((note, index) => (
-            <li key={`${index}:${note}`}>{note}</li>
+            <li key={`${index}:${note}`}><ServerText>{note}</ServerText></li>
           ))}
         </ul>
       )}
       {problems.map((problem) => (
         <p key={problem.message} className="ks-refusal" role="alert">
-          {problem.message}
+          <ServerText>{problem.message}</ServerText>
         </p>
       ))}
       {failure ? (
         <FeedbackPanel variant={expired ? 'empty' : 'error'} title={expired ? copy.expired.title : copy.openFailed}>
-          <span>{expired ? copy.expired.body : api.openError?.message}</span>
+          <span>{expired ? copy.expired.body : <ServerText>{api.openError?.message}</ServerText>}</span>
           <Button variant="secondary" size="sm" onClick={() => void api.reopen()}>
             {expired ? copy.expired.reopen : 'try again'}
           </Button>
@@ -169,7 +170,7 @@ export function FirstSessions({
           <ScanNotice scan={scan} />
           {api.treeError !== null && (
             <FeedbackPanel variant="error" title="the sessions could not be listed">
-              <span>{api.treeError.message}</span>
+              <ServerText>{api.treeError.message}</ServerText>
               <Button variant="secondary" size="sm" onClick={() => void api.reloadTree()}>
                 try again
               </Button>
@@ -177,7 +178,7 @@ export function FirstSessions({
           )}
           {chosenError !== null && (
             <FeedbackPanel variant="error" title="the selection cannot be shown">
-              <span>{chosenError}</span>
+              <ServerText>{chosenError}</ServerText>
             </FeedbackPanel>
           )}
           {!listing && api.treeError === null && scan?.state !== KickstartScanState.Error && <Skeleton label="listing your sessions" lines={4} />}

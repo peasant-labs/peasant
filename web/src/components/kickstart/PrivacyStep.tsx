@@ -4,6 +4,7 @@ import type { KickstartField, KickstartLine } from '@/lib/kickstart/model';
 import { KickstartLineKind } from '@/lib/kickstart/values';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
+import { ServerText } from '@/components/ServerText';
 
 /**
  * Typed lines, as the server sends a preview or a privacy example: plain text,
@@ -46,7 +47,7 @@ export function FieldExample({ field }: { field: KickstartField }) {
   if (field.refusal !== null) {
     return (
       <p className="ks-refusal" role="alert">
-        {field.refusal.error}
+        <ServerText>{field.refusal.error}</ServerText>
       </p>
     );
   }

@@ -8,6 +8,7 @@ import { SETUP_COPY } from '@/lib/setup/copy';
 import { formatCount, formatElapsed, formatTimeLeft } from '@/lib/setup/format';
 import { useElapsedSeconds, useImportProgress } from '@/lib/setup/useImportProgress';
 import { SetupShell, type SetupRail } from './SetupShell';
+import { ServerText } from '@/components/ServerText';
 
 /**
  * The import, with its total under the title. Every number is the
@@ -66,19 +67,19 @@ export function Importing({
           {notes.length > 0 && (
             <ul className="setup-notes" aria-label="notes from the save">
               {notes.map((note, index) => (
-                <li key={`${index}:${note}`}>{note}</li>
+                <li key={`${index}:${note}`}><ServerText>{note}</ServerText></li>
               ))}
             </ul>
           )}
-          {ingest.note !== null && <p className="setup-sub">{ingest.note}</p>}
+          {ingest.note !== null && <p className="setup-sub"><ServerText>{ingest.note}</ServerText></p>}
           {ingest.error !== null && (
             <p className="ks-refusal" role="alert">
-              {ingest.error}
+              <ServerText>{ingest.error}</ServerText>
             </p>
           )}
           {error !== null && (
             <p className="ks-refusal" role="alert">
-              {error.message}
+              <ServerText>{error.message}</ServerText>
             </p>
           )}
           {!running && !done && (

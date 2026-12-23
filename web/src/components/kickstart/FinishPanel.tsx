@@ -7,6 +7,7 @@ import type { KickstartCommitted, KickstartIngest } from '@/lib/kickstart/model'
 import { KickstartIngestState } from '@/lib/kickstart/values';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
+import { ServerText } from '@/components/ServerText';
 
 const countFormat = new Intl.NumberFormat('en-US');
 
@@ -46,10 +47,10 @@ export function FinishPanel({
           <span className="ks-num">{countFormat.format(ingest.new)}</span> new,{' '}
           <span className="ks-num">{countFormat.format(ingest.updated)}</span> updated
         </span>
-        {ingest.note !== null && <span className="ks-help">{ingest.note}</span>}
+        {ingest.note !== null && <span className="ks-help"><ServerText>{ingest.note}</ServerText></span>}
         {ingest.error !== null && (
           <p className="ks-refusal" role="alert">
-            {ingest.error}
+            <ServerText>{ingest.error}</ServerText>
           </p>
         )}
         <div className="ks-answers">
@@ -59,7 +60,7 @@ export function FinishPanel({
         </div>
         {error !== null && (
           <p className="ks-refusal" role="alert">
-            {error.message}
+            <ServerText>{error.message}</ServerText>
           </p>
         )}
       </div>
@@ -71,7 +72,7 @@ export function FinishPanel({
           </h3>
           <ul className="ks-diagnostics">
             {committed.diagnostics.map((line, index) => (
-              <li key={`${index}:${line}`}>{line}</li>
+              <li key={`${index}:${line}`}><ServerText>{line}</ServerText></li>
             ))}
           </ul>
         </section>

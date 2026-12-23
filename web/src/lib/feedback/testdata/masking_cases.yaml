@@ -121,6 +121,7 @@ cssCases:
       mustContain:
         - 'color: transparent !important;'
         - '-webkit-text-fill-color: transparent !important;'
+        - 'text-decoration-color: var(--ink-3) !important;'
         - 'text-decoration-line: line-through !important;'
         - 'text-decoration-thickness: 1em !important;'
         - 'text-shadow: none !important;'

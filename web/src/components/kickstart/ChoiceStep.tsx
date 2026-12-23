@@ -4,6 +4,7 @@ import { Checkbox } from '@/lib/ft-ui';
 import type { KickstartField, LocalSettingValue } from '@/lib/kickstart/model';
 import { answerGroupLabelId, isOptionSelected } from '@/lib/kickstart/view';
 import { KickstartFieldKind } from '@/lib/kickstart/values';
+import { ServerText } from '@/components/ServerText';
 
 /**
  * The control for one served field. The field kind picks the control; the
@@ -18,7 +19,7 @@ function Refusal({ field, hidden }: { field: KickstartField; hidden: boolean }) 
   if (hidden || field.refusal === null) return null;
   return (
     <p className="ks-refusal" role="alert">
-      {field.refusal.error}
+      <ServerText>{field.refusal.error}</ServerText>
     </p>
   );
 }

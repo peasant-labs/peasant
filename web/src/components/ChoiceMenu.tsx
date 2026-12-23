@@ -23,7 +23,7 @@ export interface ChoiceGroup {
   items: readonly ChoiceItem[];
   onChoose: (value: string) => void;
   /** A line under the rows, such as `loading project choices…`. */
-  note?: string;
+  note?: ReactNode;
   /** An action row under the rows, such as a retry after a failed read. */
   retry?: ChoiceAction;
 }

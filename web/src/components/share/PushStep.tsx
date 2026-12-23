@@ -21,6 +21,7 @@ import { useWizardCollectives } from '@/components/share/useWizardCollectives';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import ErrorCard from '@/components/ErrorCard';
+import { ServerText } from '@/components/ServerText';
 
 /** Peasant online, where transcripts are published to. */
 function onlineUrl(): string {
@@ -223,7 +224,7 @@ export function PushStep({
           {/* No answer is not proof that nothing left: a push that lost its
               connection may have sent some sessions already. */}
           <p className="share-send-title">{stopped.refused ? (stopped.before ? 'nothing more was sent.' : 'nothing was sent.') : 'publishing stopped before peasant said what was sent.'}</p>
-          <p className="share-send-note">{stopped.message}</p>
+          <p className="share-send-note"><ServerText>{stopped.message}</ServerText></p>
           {!stopped.refused && <p className="share-send-note">some sessions may be online already. trying again updates those and sends the rest.</p>}
         </ErrorCard>
       )}
@@ -252,13 +253,13 @@ export function PushStep({
           <div className="share-send-login">
             <p>log in to peasant online to share your sessions with others.</p>
             <Button variant="primary" onClick={logIn} disabled={waiting}>{waiting ? 'waiting for your browser…' : PushStepLabels.LogIn}</Button>
-            {failure && <p className="share-send-note" data-state="error" role="alert">{failure}</p>}
+            {failure && <p className="share-send-note" data-state="error" role="alert"><ServerText>{failure}</ServerText></p>}
           </div>
         )}
         {read.status === 'error' && (
           <div className="share-send-login" role="alert">
             <p>couldn’t read your collectives. you can still publish, and share later.</p>
-            <p className="share-send-note">{read.message}</p>
+            <p className="share-send-note"><ServerText>{read.message}</ServerText></p>
             <Button size="sm" variant="secondary" icon={RotateCcw} onClick={retry}>{PushStepLabels.TryAgain}</Button>
           </div>
         )}
@@ -316,7 +317,7 @@ function ReadersNow({ read: { readers, error, retry }, total, firstOnly, members
       {error !== null && (
         <div className="share-send-login" role="alert">
           <p>couldn’t read who can read {them}. open peasant online to see.</p>
-          <p className="share-send-note">{error}</p>
+          <p className="share-send-note"><ServerText>{error}</ServerText></p>
           <Button size="sm" variant="secondary" icon={RotateCcw} onClick={retry}>{PushStepLabels.ReadAgain}</Button>
         </div>
       )}

@@ -6,6 +6,7 @@ import type { KickstartField } from '@/lib/kickstart/model';
 import type { VillageSignIn } from '@/lib/kickstart/useVillageSignIn';
 import { KickstartConnectAnswer } from '@/lib/kickstart/values';
 import { SETUP_COPY } from '@/lib/setup/copy';
+import { ServerText } from '@/components/ServerText';
 
 /**
  * Step 1. The two answers are the server's: local and online, in its words.
@@ -59,7 +60,7 @@ export function HowStep({
                 <span className="setup-sub" id={describedBy}>
                   {failed ? (
                     <span className="setup-failed" role="alert">
-                      <CircleAlert aria-hidden="true" /> {SETUP_COPY.logInUnfinished} {signIn.failure}
+                      <CircleAlert aria-hidden="true" /> {SETUP_COPY.logInUnfinished} <ServerText>{signIn.failure}</ServerText>
                     </span>
                   ) : online && signIn.waiting ? (
                     <span role="status">finish logging in on the page that opened in your browser.</span>

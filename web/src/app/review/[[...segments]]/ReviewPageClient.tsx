@@ -29,6 +29,7 @@ import { ChangeGraph } from './ChangeGraph';
 import { ChangeDetail } from './ChangeDetail';
 import { DocsLink } from '@/components/DocsLink';
 import { projectNames, resolveProjectHash } from './sessions';
+import { ServerText } from '@/components/ServerText';
 
 const CHANNELS: ['sessions'] = ['sessions'];
 
@@ -88,7 +89,7 @@ export function ReviewPageClient({
   } else if (!projectHash) {
     body = (
       <ErrorPill
-        message={`No project hash is recorded for ${displayProject(effectiveProject)} — the server may predate this surface, or the project has not been ingested yet.`}
+        message={<>No project hash is recorded for <ServerText>{displayProject(effectiveProject)}</ServerText> — the server may predate this surface, or the project has not been ingested yet.</>}
       />
     );
   } else {
@@ -209,7 +210,7 @@ function ReviewData({
   }, [projectHash, branch]);
 
   if (error) {
-    return <ErrorPill message={`Couldn't load changes: ${error}`} />;
+    return <ErrorPill message={<>Couldn&apos;t load changes: <ServerText>{error}</ServerText></>} />;
   }
   if (loading) {
     return branch ? <ChangeDetailSkeleton /> : <ChangeListSkeleton />;
@@ -258,7 +259,7 @@ function ChooseFromHome({ anyProjects }: { anyProjects: boolean }) {
   );
 }
 
-function ErrorPill({ message }: { message: string }) {
+function ErrorPill({ message }: { message: ReactNode }) {
   return <FeedbackPanel variant="error">{message}</FeedbackPanel>;
 }
 

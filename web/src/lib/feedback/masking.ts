@@ -4,6 +4,8 @@ import { ALL_MASK_CATEGORIES, MaskCategory, MaskMode } from './types';
 export const FEEDBACK_EXCLUDE_SELECTORS: readonly string[] = Object.freeze([
   '[data-feedback-widget]',
   '[data-fb]',
+  // The shade behind fairtrade's sidebar on a phone, where the sidebar opens the panel.
+  '.asb-scrim',
 ]);
 
 export const FEEDBACK_MASK_ATTRIBUTE = 'data-feedback-mask' as const;
@@ -33,7 +35,13 @@ function maskAttributeSelector(category: MaskCategory): string {
 
 const EXTRA_SELECTORS_BY_CATEGORY: Readonly<Record<MaskCategory['wire'], readonly string[]>> = Object.freeze({
   [MaskCategory.TranscriptContent.wire]: Object.freeze([]),
-  [MaskCategory.SensitiveInputs.wire]: Object.freeze(['input[type="password"]']),
+  [MaskCategory.SensitiveInputs.wire]: Object.freeze([
+    'input[type="password"]',
+    // The signed-in name in fairtrade's sidebar, which takes no attribute of ours.
+    '.asb-account',
+    // The reason fairtrade's settings row shows when a change was refused.
+    '.srow-error',
+  ]),
 });
 
 /**

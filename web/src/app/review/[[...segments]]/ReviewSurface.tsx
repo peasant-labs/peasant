@@ -19,6 +19,7 @@ import { discoveryErrorMessage } from '@/lib/selectionGuidance';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { resolveTimelineNavigation } from './timelineNavigation';
+import { ServerText } from '@/components/ServerText';
 
 /** A fetch's three observable phases. `error` carries a message for the actionable state. */
 type Load<T> =
@@ -302,7 +303,7 @@ function ReviewError({
     <div className="gmp-root gmp-changes-root">
       <div className="gmp-changes-body gmp-error-body" role="alert">
         <p className="gmp-diff-state gmp-diff-error mono">{label}</p>
-        {detail && <p className="gmp-diff-state mono [overflow-wrap:anywhere]">{detail}</p>}
+        {detail && <p className="gmp-diff-state mono [overflow-wrap:anywhere]"><ServerText>{detail}</ServerText></p>}
         <button type="button" className="btn btn-secondary btn-sm" onClick={onRetry}>
           retry
         </button>

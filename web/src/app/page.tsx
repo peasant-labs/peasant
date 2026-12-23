@@ -43,6 +43,7 @@ import {
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import './home.css';
+import { FaultText, ServerText } from '@/components/ServerText';
 
 const LegacyHomeBrowse = lazy(() => import('@/components/home/LegacyHomeBrowse'));
 
@@ -256,7 +257,7 @@ function HomeView() {
         ...projectChoices.map(option => projectChoice(option.projectHash, option.projectName)),
       ],
       onChoose: hash => commit({ project: hash === ALL_PROJECTS ? null : newProjectHash(hash) }),
-      note: home.projectsLoading ? 'loading project choices…' : home.projectError != null ? (home.projectFault?.message ?? discoveryErrorMessage(home.projectError)) : undefined,
+      note: home.projectsLoading ? 'loading project choices…' : home.projectError == null ? undefined : home.projectFault ? <FaultText fault={home.projectFault} /> : <ServerText>{discoveryErrorMessage(home.projectError)}</ServerText>,
       retry: home.projectError != null ? { label: 'retry project choices', onSelect: () => { void home.loadProjects(); } } : undefined,
     },
   ];
@@ -289,7 +290,7 @@ function HomeView() {
     </header>
     <AutoPublishTip />
     {home.error != null && <div className="flex flex-col items-start gap-3">
-      <FeedbackPanel variant="error">{home.fault ? home.fault.message : discoveryErrorMessage(home.error)}</FeedbackPanel>
+      <FeedbackPanel variant="error">{home.fault ? <FaultText fault={home.fault} /> : <ServerText>{discoveryErrorMessage(home.error)}</ServerText>}</FeedbackPanel>
       <Button variant="secondary" size="sm" onClick={() => home.retry()}>retry the session list</Button>
     </div>}
     <div className="home-board">

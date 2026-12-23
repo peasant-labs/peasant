@@ -9,6 +9,7 @@ import type { KickstartField, KickstartStop, LocalSettingValue } from '@/lib/kic
 import { KickstartFieldKind, KickstartLineKind } from '@/lib/kickstart/values';
 import { selectedOptionLabel } from '@/lib/kickstart/view';
 import { SETUP_COPY } from '@/lib/setup/copy';
+import { ServerText } from '@/components/ServerText';
 
 /** The served fields this step adds something to. Any other field is drawn from its kind alone. */
 const RETENTION_FIELD = 'claude-retention-days';
@@ -78,7 +79,7 @@ export function ImportPrivacyStep({ stop, answer }: { stop: KickstartStop; answe
               )}
               {field.refusal !== null && (
                 <p className="ks-refusal" role="alert">
-                  {field.refusal.error}
+                  <ServerText>{field.refusal.error}</ServerText>
                 </p>
               )}
             </div>

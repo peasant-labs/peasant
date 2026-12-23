@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, act, within } from '@testing-library/react';
+import { render, screen, cleanup, act, fireEvent, within } from '@testing-library/react';
 import { capabilitiesResponse, UI_CAPABILITY_CASES, type CapabilityCase } from '@/test/fixtures/uiCapabilities';
 import {
   chromeFailures,
@@ -9,9 +9,9 @@ import {
 } from '../../scripts/visual/shell-chrome-manifest.mjs';
 import { usePublishState } from '@/contexts/PublishContext';
 import { otherScanFailure } from '@/lib/share/scanFailure';
+import { FEEDBACK_COPY } from '@/lib/feedback/copy';
 import { LayoutShell } from './LayoutShell';
 import { OPEN_COMMAND_PALETTE_EVENT } from './command/CommandPalette';
-import { FeedbackLauncherLabels } from './feedback/FeedbackLauncher';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { renderToString } from 'react-dom/server';
@@ -126,7 +126,7 @@ describe('LayoutShell — setup owns the whole screen', () => {
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(container.querySelector('.asb-layout') !== null).toBe(sidebar);
-    expect(screen.queryByRole('button', { name: FeedbackLauncherLabels.Trigger }) !== null).toBe(sidebar);
+    expect(screen.queryByRole('button', { name: FEEDBACK_COPY.panel }) !== null).toBe(sidebar);
     expect(screen.getByRole('main')).toHaveTextContent('body');
   });
 });
@@ -188,7 +188,7 @@ it('is the composition that supplies the publish provider: a consumer outside th
   expect(() => render(<BareConsumer />)).toThrow(/PublishProvider/);
 });
 
-it('mounts the feedback launcher outside <main> and omits it under ?fb=off', async () => {
+it('opens feedback from the sidebar, outside <main>, and omits it under ?fb=off', async () => {
   mockHttp(UI_CAPABILITY_CASES[0]);
   render(
     <LayoutShell>
@@ -196,11 +196,16 @@ it('mounts the feedback launcher outside <main> and omits it under ?fb=off', asy
     </LayoutShell>,
   );
 
-  const launcher = await screen.findByRole('button', { name: FeedbackLauncherLabels.Trigger });
+  const launcher = await screen.findByRole('button', { name: FEEDBACK_COPY.panel });
   const main = document.querySelector('main');
   expect(main).not.toBeNull();
   expect(main?.contains(launcher)).toBe(false);
-  expect(launcher.closest('[data-feedback-widget]')).not.toBeNull();
+  expect(launcher.closest('.asb')).not.toBeNull();
+  fireEvent.click(launcher);
+  const panel = await screen.findByRole('complementary', { name: FEEDBACK_COPY.panel });
+  expect(main?.contains(panel)).toBe(false);
+  // A screenshot of the page never holds the panel.
+  expect(panel.closest('[data-feedback-widget]')).not.toBeNull();
 
   cleanup();
   window.history.replaceState({}, '', '/?fb=off');
@@ -212,5 +217,5 @@ it('mounts the feedback launcher outside <main> and omits it under ?fb=off', asy
   await act(async () => {
     await new Promise((r) => setTimeout(r, 0));
   });
-  expect(screen.queryByRole('button', { name: FeedbackLauncherLabels.Trigger })).toBeNull();
+  expect(screen.queryByRole('button', { name: FEEDBACK_COPY.panel })).toBeNull();
 });

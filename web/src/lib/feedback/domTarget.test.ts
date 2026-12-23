@@ -118,6 +118,7 @@ interface DescribeCase {
   masked: boolean;
   selector: string;
   label: string;
+  displayName: string;
   section: string;
   textSnippet: string;
   box: { top: number; left: number; width: number; height: number };
@@ -192,7 +193,7 @@ function loadFixture() {
   const describeCases = loadInventory(root, 'describe').map((row, index) => {
     requireExactRequiredFields(
       row,
-      ['name', 'html', 'pick', 'masked', 'selector', 'label', 'section', 'textSnippet', 'box'],
+      ['name', 'html', 'pick', 'masked', 'selector', 'label', 'displayName', 'section', 'textSnippet', 'box'],
       `describe[${index}]`,
     );
     const box = requireRecord(row.box, `describe[${index}].box`);
@@ -300,6 +301,7 @@ describe('domTarget', () => {
     expect(info).toEqual({
       selector: c.selector,
       label: c.label,
+      name: c.displayName,
       section: c.section,
       textSnippet: c.textSnippet,
       box: c.box,
@@ -307,8 +309,7 @@ describe('domTarget', () => {
 
     const adapter = createBrowserPickerAdapter(() => c.masked);
     expect(adapter.describe(el!)).toEqual(info);
-    // The name beside the pointer is only on this screen, so it may hold more than the link does.
-    expect(adapter.labelFor(el!)).toBe(feedbackLabelFor(el!));
+    expect(adapter.nameFor(el!)).toBe(c.displayName);
     expect(adapter.sectionOf(el!)).toBe(feedbackSectionOf(el!));
     expect(adapter.isIgnoredElement(el!)).toBe(false);
   });

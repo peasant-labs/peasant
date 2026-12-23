@@ -25,6 +25,7 @@ import { FootAnswers } from './FootAnswers';
 import { StaleNotice } from './StaleNotice';
 import { StopRenderer } from './StopRenderer';
 import './kickstart.css';
+import { ServerText } from '@/components/ServerText';
 
 /**
  * The stop the page is on. The server lists the stops and says which are
@@ -96,7 +97,7 @@ export function KickstartFlow({ scope, title, trail, ariaLabel }: KickstartFlowP
   if (api.openError !== null) {
     return frame(
       <FeedbackPanel variant="error" title={copy.openFailed}>
-        <span>{api.openError.message}</span>
+        <ServerText>{api.openError.message}</ServerText>
         <Button variant="secondary" size="sm" onClick={() => void api.reopen()}>
           try again
         </Button>
@@ -144,12 +145,12 @@ export function KickstartFlow({ scope, title, trail, ariaLabel }: KickstartFlowP
           )}
           {api.answerError !== null && (
             <div className="ks-notice" role="alert">
-              {api.answerError.message}
+              <ServerText>{api.answerError.message}</ServerText>
             </div>
           )}
           {api.commitError !== null && (
             <div className="ks-notice" role="alert">
-              {api.commitError.message}
+              <ServerText>{api.commitError.message}</ServerText>
             </div>
           )}
         </div>

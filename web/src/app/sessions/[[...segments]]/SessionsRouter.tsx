@@ -13,6 +13,7 @@ import { IngestTeach } from '@/components/IngestTeach';
 import { displayProject } from '@/lib/quality/utils';
 import { parseProjectHash } from '@/lib/navigation/projectRoutes';
 import type { SessionsPayload, SessionSummary } from '@/types/messages';
+import { FaultText } from '@/components/ServerText';
 
 /**
  * `/sessions/{projectHash}` — every ingested session for one project.
@@ -125,7 +126,7 @@ export function SessionsRouter() {
       {channelFault && (
         <div className="flex flex-col items-start gap-3">
           <p role="alert" className="text-base leading-relaxed text-danger">
-            Couldn&rsquo;t load sessions: {channelFault.message}
+            Couldn&rsquo;t load sessions: <FaultText fault={channelFault} />
           </p>
           <Button variant="secondary" size="sm" onClick={refresh}>try again</Button>
         </div>
