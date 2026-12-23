@@ -20,9 +20,8 @@ interface Case {
   readonly events: Step[];
   readonly expect: Record<string, unknown>;
 }
-const fixture = YAML.parse(
-  readFileSync(resolve(process.cwd(), 'src/lib/feedback/testdata/state_machine_cases.yaml'), 'utf8'),
-) as { requiredNames: string[]; cases: Case[] };
+const CASES_PATH = 'src/lib/feedback/testdata/state_machine_cases.yaml';
+const fixture = YAML.parse(readFileSync(resolve(process.cwd(), CASES_PATH), 'utf8')) as { requiredNames: string[]; cases: Case[] };
 
 const ROUTE = '/projects';
 
@@ -39,38 +38,37 @@ function shot(state: FeedbackState, kind: CaptureKind): CaptureArtifact {
   };
 }
 
+/** The verbs a case may play. An unknown one fails. */
+const PLAY: Record<string, (value: never, state: FeedbackState) => FeedbackEvent> = {
+  open: () => ({ type: Type.Open, route: ROUTE }),
+  close: () => ({ type: Type.Close }),
+  discard: () => ({ type: Type.Discard }),
+  describe: (description: string) => ({ type: Type.ChangeDescription, description }),
+  title: (title: string) => ({ type: Type.ChangeTitle, title }),
+  note: ([id, note]: [number, string]) => ({ type: Type.ChangeNote, id, note }),
+  retake: () => ({ type: Type.CapturePage, route: ROUTE }),
+  pick: () => ({ type: Type.StartPicking, replacingId: null }),
+  again: (replacingId: number) => ({ type: Type.StartPicking, replacingId }),
+  cancel: () => ({ type: Type.PickCancelled }),
+  confirm: (name: string) => ({
+    type: Type.PickConfirmed,
+    route: ROUTE,
+    element: { selector: '#x', label: 'x', name, section: '', textSnippet: '', box: { top: 0, left: 0, width: 1, height: 1 } },
+  }),
+  page: (_value, state) => ({ type: Type.CaptureSucceeded, image: shot(state, CaptureKind.Page) }),
+  element: (_value, state) => ({ type: Type.CaptureSucceeded, image: shot(state, CaptureKind.Element) }),
+  fail: () => ({ type: Type.CaptureFailed, error: 'no canvas' }),
+  remove: (id: number) => ({ type: Type.RemoveAttachment, id }),
+  show: (id: number) => ({ type: Type.SetMaskMode, id, maskMode: MaskMode.Unmasked, route: ROUTE }),
+  review: () => ({ type: Type.Review }),
+  finish: () => ({ type: Type.Finished, finish: { url: 'https://example.test/', truncated: false, unsavedIds: [] } }),
+  back: () => ({ type: Type.BackToReview }),
+};
+
 function eventFor(step: Step, state: FeedbackState): FeedbackEvent {
   const [verb, value] = typeof step === 'string' ? [step, undefined] : Object.entries(step)[0];
-  switch (verb) {
-    case 'open': return { type: Type.Open, route: ROUTE };
-    case 'close': return { type: Type.Close };
-    case 'discard': return { type: Type.Discard };
-    case 'describe': return { type: Type.ChangeDescription, description: value as string };
-    case 'title': return { type: Type.ChangeTitle, title: value as string };
-    case 'note': {
-      const [id, note] = value as [number, string];
-      return { type: Type.ChangeNote, id, note };
-    }
-    case 'retake': return { type: Type.CapturePage, route: ROUTE };
-    case 'pick': return { type: Type.StartPicking, replacingId: null };
-    case 'again': return { type: Type.StartPicking, replacingId: value as number };
-    case 'cancel': return { type: Type.PickCancelled };
-    case 'confirm':
-      return {
-        type: Type.PickConfirmed,
-        route: ROUTE,
-        element: { selector: '#x', label: 'x', name: value as string, section: '', textSnippet: '', box: { top: 0, left: 0, width: 1, height: 1 } },
-      };
-    case 'page': return { type: Type.CaptureSucceeded, image: shot(state, CaptureKind.Page) };
-    case 'element': return { type: Type.CaptureSucceeded, image: shot(state, CaptureKind.Element) };
-    case 'fail': return { type: Type.CaptureFailed, error: 'no canvas' };
-    case 'remove': return { type: Type.RemoveAttachment, id: value as number };
-    case 'show': return { type: Type.SetMaskMode, id: value as number, maskMode: MaskMode.Unmasked, route: ROUTE };
-    case 'review': return { type: Type.Review };
-    case 'finish': return { type: Type.Finished, finish: { url: 'https://example.test/', truncated: false, unsavedIds: [] } };
-    case 'back': return { type: Type.BackToReview };
-    default: throw new Error(`unknown event ${String(verb)}`);
-  }
+  if (!(verb in PLAY)) throw new Error(`unknown event ${verb}`);
+  return PLAY[verb](value as never, state);
 }
 
 function told(item: FeedbackAttachment): string {

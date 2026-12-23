@@ -1,7 +1,6 @@
 # The feedback panel, played as a person would use it: from the switch in the
 # sidebar to GitHub's form. Each step is one action or one check.
-# `capture` scripts what taking a screenshot does: ok, held (until `release`),
-# or an error text.
+# Screenshots succeed at once unless a case says otherwise.
 requiredNames:
   - opening-takes-a-screenshot-and-asks-what-happened
   - the-page-gets-its-room-back-when-the-panel-closes
@@ -26,7 +25,7 @@ requiredNames:
   - turned-off-by-the-address
 cases:
   - name: opening-takes-a-screenshot-and-asks-what-happened
-    capture: held
+    holdCapture: true
     steps:
       - open: true
       - focused: "what happened?"
@@ -166,7 +165,7 @@ cases:
       - text: that part of the page is gone. pick it again.
       - captured: [page masked, save-button masked]
   - name: a-failed-screenshot-leaves-the-report-usable
-    capture: the canvas is blocked
+    captureError: the canvas is blocked
     steps:
       - open: true
       - text: couldn't take the screenshot. the canvas is blocked
@@ -200,7 +199,7 @@ cases:
       - click: finish on github
       - button: copy the full text
   - name: a-screenshot-that-cannot-be-saved-is-named
-    downloads: blocked
+    blockDownloads: true
     steps:
       - open: true
       - type: {"what happened?": it broke}

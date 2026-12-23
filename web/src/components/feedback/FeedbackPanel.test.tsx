@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import YAML from 'yaml';
+import { FEEDBACK_COPY } from '@/lib/feedback/copy';
 import { CaptureKind, ClipboardOutcome, type CaptureBatchResult, type CaptureRequest } from '@/lib/feedback/types';
 
 const capture = vi.hoisted(() => ({
@@ -26,19 +27,22 @@ interface Opened {
 type Step = Record<string, unknown>;
 interface Case {
   readonly name: string;
-  readonly capture?: string;
-  readonly downloads?: string;
+  /** Every screenshot fails with this. */
+  readonly captureError?: string;
+  /** Screenshots wait for `release`. */
+  readonly holdCapture?: boolean;
+  /** The browser refuses every download. */
+  readonly blockDownloads?: boolean;
   readonly search?: string;
   readonly steps: Step[];
 }
-const fixture = YAML.parse(
-  readFileSync(resolve(process.cwd(), 'src/components/feedback/testdata/feedback_panel.yaml'), 'utf8'),
-) as { requiredNames: string[]; cases: Case[] };
+const CASES_PATH = 'src/components/feedback/testdata/feedback_panel.yaml';
+const fixture = YAML.parse(readFileSync(resolve(process.cwd(), CASES_PATH), 'utf8')) as { requiredNames: string[]; cases: Case[] };
 
 /** Stands in for the sidebar's item, which LocalSidebar.test.tsx mounts. */
 function Switch() {
   const control = useFeedbackControl();
-  return control === null ? null : <button type="button" onClick={control.toggle}>feedback</button>;
+  return control === null ? null : <button type="button" onClick={control.toggle}>{FEEDBACK_COPY.panel}</button>;
 }
 
 let releases: (() => void)[] = [];
@@ -61,7 +65,7 @@ afterEach(() => {
   window.history.replaceState({}, '', '/');
 });
 
-const panel = () => screen.queryByRole('complementary', { name: 'feedback' });
+const panel = () => screen.queryByRole('complementary', { name: FEEDBACK_COPY.panel });
 const named = (name: string) => within(panel()!).getByRole('button', { name });
 
 /** Every screenshot asked for, as "<page or element id> <mask>". */
@@ -73,7 +77,7 @@ function captured(): string[] {
 
 const PLAY: Record<string, (value: never) => void | Promise<unknown>> = {
   open: async () => {
-    const control = await screen.findByRole('button', { name: 'feedback' });
+    const control = await screen.findByRole('button', { name: FEEDBACK_COPY.panel });
     control.focus();
     fireEvent.click(control);
   },
@@ -119,7 +123,7 @@ const PLAY: Record<string, (value: never) => void | Promise<unknown>> = {
   captured: (wanted: string[]) => waitFor(() => expect(captured()).toEqual(wanted)),
   saved: (files: string[]) => { expect(capture.downloadPngBlob.mock.calls.map((call) => call[1])).toEqual(files); },
   copied: (length: number) => { expect(writeText.mock.calls[0][0]).toMatch(new RegExp(`^.{${length}}\n`)); },
-  noSwitch: () => { expect(screen.queryByRole('button', { name: 'feedback' })).toBeNull(); },
+  noSwitch: () => { expect(screen.queryByRole('button', { name: FEEDBACK_COPY.panel })).toBeNull(); },
   opened: (wanted: Opened) => {
     expect(open).toHaveBeenCalledExactlyOnceWith(expect.any(String), '_blank', 'noopener,noreferrer');
     const params = new URL((open.mock.calls as unknown[][])[0][0] as string).searchParams;
@@ -139,11 +143,11 @@ describe('the feedback panel', () => {
   it.each(fixture.cases)('$name', async (row) => {
     window.history.replaceState({}, '', `/projects/wren${row.search ?? '?q=secret'}`);
     capture.downloadPngBlob.mockImplementation(() => {
-      if (row.downloads === 'blocked') throw new Error('blocked');
+      if (row.blockDownloads) throw new Error('blocked');
     });
     capture.captureFeedbackArtifacts.mockImplementation(async (request: CaptureRequest): Promise<CaptureBatchResult> => {
-      if (row.capture === 'held') await new Promise<void>((done) => releases.push(done));
-      else if (row.capture !== undefined) return { captures: [], errors: [row.capture] };
+      if (row.holdCapture) await new Promise<void>((done) => releases.push(done));
+      if (row.captureError !== undefined) return { captures: [], errors: [row.captureError] };
       const element = request.elements[0];
       return {
         errors: [],

@@ -9,6 +9,7 @@ import {
 } from '../../scripts/visual/shell-chrome-manifest.mjs';
 import { usePublishState } from '@/contexts/PublishContext';
 import { otherScanFailure } from '@/lib/share/scanFailure';
+import { FEEDBACK_COPY } from '@/lib/feedback/copy';
 import { LayoutShell } from './LayoutShell';
 import { OPEN_COMMAND_PALETTE_EVENT } from './command/CommandPalette';
 import { readFileSync } from 'node:fs';
@@ -125,7 +126,7 @@ describe('LayoutShell — setup owns the whole screen', () => {
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(container.querySelector('.asb-layout') !== null).toBe(sidebar);
-    expect(screen.queryByRole('button', { name: 'feedback' }) !== null).toBe(sidebar);
+    expect(screen.queryByRole('button', { name: FEEDBACK_COPY.panel }) !== null).toBe(sidebar);
     expect(screen.getByRole('main')).toHaveTextContent('body');
   });
 });
@@ -195,13 +196,13 @@ it('opens feedback from the sidebar, outside <main>, and omits it under ?fb=off'
     </LayoutShell>,
   );
 
-  const launcher = await screen.findByRole('button', { name: 'feedback' });
+  const launcher = await screen.findByRole('button', { name: FEEDBACK_COPY.panel });
   const main = document.querySelector('main');
   expect(main).not.toBeNull();
   expect(main?.contains(launcher)).toBe(false);
   expect(launcher.closest('.asb')).not.toBeNull();
   fireEvent.click(launcher);
-  const panel = await screen.findByRole('complementary', { name: 'feedback' });
+  const panel = await screen.findByRole('complementary', { name: FEEDBACK_COPY.panel });
   expect(main?.contains(panel)).toBe(false);
   // A screenshot of the page never holds the panel.
   expect(panel.closest('[data-feedback-widget]')).not.toBeNull();
@@ -216,5 +217,5 @@ it('opens feedback from the sidebar, outside <main>, and omits it under ?fb=off'
   await act(async () => {
     await new Promise((r) => setTimeout(r, 0));
   });
-  expect(screen.queryByRole('button', { name: 'feedback' })).toBeNull();
+  expect(screen.queryByRole('button', { name: FEEDBACK_COPY.panel })).toBeNull();
 });
