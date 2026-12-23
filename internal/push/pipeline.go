@@ -989,9 +989,9 @@ func (p *Pipeline) noticeWithheld(withheld []ingest.PushSessionRow) {
 	}
 }
 
-// errStoppedBeforeSent is the failure of a session stopped before every byte of
-// it left. Village acts only on a complete request.
-var errStoppedBeforeSent = fmt.Errorf("%w before all of it was sent, so peasant online stored nothing new", syncjobs.ErrStopped)
+// errStoppedBeforePublished is the failure of a session stopped before Village was
+// asked to publish it. Parts that already arrived are not a transcript.
+var errStoppedBeforePublished = fmt.Errorf("%w before it was published, so nothing new is online", syncjobs.ErrStopped)
 
 // pushFollowedSession is pushSession under the session's job. A stop that comes
 // before everything was sent is the session's own failure, whatever error the
@@ -1013,16 +1013,16 @@ func (p *Pipeline) pushFollowedSession(
 	ctx, release := job.Bind(ctx)
 	defer release()
 	if job.Prepare() != nil {
-		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: errStoppedBeforeSent}
+		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: errStoppedBeforePublished}
 	}
 	result := p.pushSession(village.ContextWithUploadProgress(ctx, job), sess, visibility, license, emit, support, parentSpanID)
-	if result.Status == PushStatusError && stoppedBeforeSent(job) {
-		result.Error = errStoppedBeforeSent
+	if result.Status == PushStatusError && stoppedBeforePublished(job) {
+		result.Error = errStoppedBeforePublished
 	}
 	return result
 }
 
-func stoppedBeforeSent(job *syncjobs.Job) bool { return job.Stopped() && !job.Arrived() }
+func stoppedBeforePublished(job *syncjobs.Job) bool { return job.Stopped() && !job.Arrived() }
 
 // pushSession publishes one coherent database capture without source file access.
 func (p *Pipeline) pushSession(
@@ -1390,10 +1390,10 @@ func (p *Pipeline) pushSession(
 		if trace != nil {
 			rec.RecordUpload(trace.Sample(sess.SessionID))
 		}
-		if err != nil && stoppedBeforeSent(p.jobs.Session(sess.SessionID)) {
+		if err != nil && stoppedBeforePublished(p.jobs.Session(sess.SessionID)) {
 			// Nothing was asked of Village, so there is no failed attempt to
 			// record.
-			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: errStoppedBeforeSent}
+			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: errStoppedBeforePublished}
 		}
 		if err != nil {
 			diagnosticCtx, cancelDiagnostic := persistenceContext(ctx)

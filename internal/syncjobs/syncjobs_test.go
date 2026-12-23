@@ -6,24 +6,45 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/peasant-labs/schema"
-	"gopkg.in/yaml.v3"
+
+	"github.com/peasant-labs/peasant/internal/testutil"
 )
 
 //go:embed testdata/jobs.yaml
 var jobsYAML []byte
 
+// jobsCall is one call a case makes on the registry or on a job.
+type jobsCall string
+
+const (
+	callPush    jobsCall = "push"
+	callCheck   jobsCall = "check"
+	callPrepare jobsCall = "prepare"
+	callUpload  jobsCall = "upload"
+	callSend    jobsCall = "send"
+	callRest    jobsCall = "rest"
+	callPublish jobsCall = "publish"
+	callSettle  jobsCall = "settle"
+	callShare   jobsCall = "share"
+	callNext    jobsCall = "next"
+	callCover   jobsCall = "cover"
+	callEnd     jobsCall = "end"
+	callStop    jobsCall = "stop"
+)
+
 type jobsOp struct {
-	Do      string    `yaml:"do"`
+	Do      jobsCall  `yaml:"do"`
 	ID      string    `yaml:"id"`
 	IDs     []string  `yaml:"ids"`
 	Add     []string  `yaml:"add"`
 	Done    int64     `yaml:"done"`
 	Total   int64     `yaml:"total"`
+	Part    int64     `yaml:"part"`
+	Kept    int64     `yaml:"kept"`
 	Error   string    `yaml:"error"`
 	Answers string    `yaml:"answers"`
 	Cancels *bool     `yaml:"cancels"`
@@ -31,7 +52,7 @@ type jobsOp struct {
 }
 
 type jobsFixture struct {
-	RequiredNames []string `yaml:"required_names"`
+	RequiredNames []string `yaml:"requiredNames"`
 	Cases         []struct {
 		Name string   `yaml:"name"`
 		Ops  []jobsOp `yaml:"ops"`
@@ -43,20 +64,8 @@ var errorNames = map[string]error{"stopped": ErrStopped, "running": ErrPushRunni
 func loadJobsFixture(t *testing.T) jobsFixture {
 	t.Helper()
 	var fixture jobsFixture
-	decoder := yaml.NewDecoder(strings.NewReader(string(jobsYAML)))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&fixture); err != nil {
-		t.Fatalf("decode testdata/jobs.yaml: %v", err)
-	}
-	var names []string
-	for _, c := range fixture.Cases {
-		names = append(names, c.Name)
-	}
-	want := slices.Clone(fixture.RequiredNames)
-	slices.Sort(names)
-	slices.Sort(want)
-	if !slices.Equal(names, want) {
-		t.Fatalf("testdata/jobs.yaml cases %q differ from its required names %q", names, want)
+	if err := testutil.DecodeNamedFixtureYAML(jobsYAML, &fixture); err != nil {
+		t.Fatal(err)
 	}
 	return fixture
 }
@@ -67,6 +76,9 @@ func describe(jobs []schema.SyncJob) []string {
 		row := job.SessionID + " " + job.Step.String()
 		if job.Bytes != nil {
 			row += fmt.Sprintf(" %d/%d", job.Bytes.Done, job.Bytes.Total)
+			if job.Bytes.Part > 0 {
+				row += fmt.Sprintf(" by %d", job.Bytes.Part)
+			}
 		}
 		if job.Collectives != nil {
 			for _, id := range job.Collectives.Add {
@@ -96,7 +108,7 @@ func TestRegistry(t *testing.T) {
 					contexts[id] = ctx
 				}
 				switch op.Do {
-				case "push":
+				case callPush:
 					var change *schema.SyncPushCollectives
 					if len(op.Add) > 0 {
 						change = &schema.SyncPushCollectives{}
@@ -112,28 +124,30 @@ func TestRegistry(t *testing.T) {
 							bind(id)
 						}
 					}
-				case "check":
+				case callCheck:
 					jobs[op.ID] = registry.StartCheck(op.ID)
 					bind(op.ID)
-				case "prepare":
+				case callPrepare:
 					err = job.Prepare()
-				case "upload":
-					err = job.UploadStarts(op.Total)
-				case "send":
+				case callUpload:
+					err = job.UploadStarts(op.Total, op.Part)
+				case callSend:
 					err = job.UploadSends(op.Done)
-				case "rest":
-					err = job.UploadRests()
-				case "settle":
+				case callRest:
+					err = job.UploadRests(op.Kept)
+				case callPublish:
+					err = job.UploadPublishes()
+				case callSettle:
 					job.Settle()
-				case "share":
+				case callShare:
 					err = job.Share()
-				case "next":
+				case callNext:
 					err = job.Next()
-				case "cover":
+				case callCover:
 					job.Cover(op.Done, op.Total)
-				case "end":
+				case callEnd:
 					job.End()
-				case "stop":
+				case callStop:
 					stopping = make(chan error, 1)
 					go func() { stopping <- registry.Stop(context.Background(), op.ID) }()
 					if op.Error != "" {
@@ -194,7 +208,7 @@ func TestNilJobAllowsEverything(t *testing.T) {
 	job := push.Session("a")
 	ctx, release := job.Bind(context.Background())
 	defer release()
-	for _, err := range []error{job.Prepare(), job.UploadStarts(1), job.UploadSends(1), job.UploadRests(), job.Share(), job.Next(), ctx.Err()} {
+	for _, err := range []error{job.Prepare(), job.UploadStarts(1, 0), job.UploadSends(1), job.UploadPublishes(), job.UploadRests(0), job.Share(), job.Next(), ctx.Err()} {
 		if err != nil {
 			t.Errorf("a run without jobs was refused: %v", err)
 		}
@@ -224,7 +238,7 @@ func TestCloseStopsWhatRuns(t *testing.T) {
 	sentCtx, releaseSent := sent.Bind(work)
 	defer releaseSent()
 	leave()
-	if err := errors.Join(sent.Prepare(), sent.UploadStarts(1), sent.UploadSends(1)); err != nil {
+	if err := errors.Join(sent.Prepare(), sent.UploadStarts(1, 0), sent.UploadPublishes()); err != nil {
 		t.Fatal(err)
 	}
 	registry.Close()

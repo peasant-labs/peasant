@@ -178,7 +178,9 @@ async function runStep(page, step) {
   if (step === 'retry') return click('[role="dialog"] .pub-foot .btn-primary:not([disabled])', 'retry')
   if (step === 'rescan') return click('[role="dialog"] .pub-rescan:not([disabled]):not([aria-disabled="true"])', 'an enabled re-scan button')
   const [verb, ...rest] = step.split(' ')
-  return click(`[role="dialog"] .pub-choice:has(input[aria-label="${rest.join(' ')}"]${verb === 'add' ? ':not(:checked)' : ':checked'})`, `the checkbox to ${verb}`)
+  const before = { add: ':not(:checked)', remove: ':checked' }[verb]
+  if (!before) throw fail('running the case', `${verb} is not a step`)
+  return click(`[role="dialog"] .pub-choice:has(input[aria-label="${rest.join(' ')}"]${before})`, `the checkbox to ${verb}`)
 }
 
 /** Wait until the page shows what the case expects, or fail naming the difference. */

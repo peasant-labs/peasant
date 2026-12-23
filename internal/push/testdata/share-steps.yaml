@@ -397,7 +397,7 @@ cases:
       steps:
         - {step: content, outcome: failed, reason: true}
         - {step: add_collective, collective: platform, outcome: not_attempted}
-      errorContains: [stopped on this computer before all of it was sent, stored nothing new]
+      errorContains: ["stopped on this computer before it was published, so nothing new is online"]
       publishes: 0
       failedAttempt: false
       audience: {}
@@ -411,7 +411,7 @@ cases:
       counts: {errors: 1}
       steps:
         - {step: content, outcome: failed, reason: true}
-      errorContains: [stopped on this computer before all of it was sent, stored nothing new]
+      errorContains: ["stopped on this computer before it was published, so nothing new is online"]
       publishes: 0
       failedAttempt: false
       audience: {}
@@ -459,7 +459,7 @@ cases:
         - {step: content, outcome: failed, reason: true}
         - {step: add_collective, collective: platform, outcome: not_attempted}
       errorContains: ["peasant online returned 500"]
-      errorOmits: [stored nothing new]
+      errorOmits: [nothing new is online]
       publishes: 1
       failedAttempt: true
       audience: {}
@@ -492,7 +492,7 @@ cases:
       steps:
         - {step: content, outcome: failed, reason: true}
         - {step: remove_collective, collective: platform, outcome: not_attempted}
-      errorContains: [stopped on this computer before all of it was sent, "not attempted: take back from"]
+      errorContains: [stopped on this computer before it was published, "not attempted: take back from"]
       publishes: 0
       failedAttempt: false
       audience: {platform: approved}

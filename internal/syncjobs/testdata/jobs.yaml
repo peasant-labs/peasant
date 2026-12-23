@@ -2,16 +2,17 @@
 #
 #   push      starts a publish of ids; add names the collectives it asks for
 #   check     starts a privacy check of id
-#   prepare, upload (total), send (done), rest, settle, share, next, end: the calls
-#             the publish makes as it goes
+#   prepare, upload (total, part), send (done), publish, rest (kept), settle, share,
+#             next, end: the calls the publish makes as it goes. publish is the
+#             moment before Village is asked to publish.
 #   cover     (done, total) a check's progress
 #   stop      asks the registry to stop id
 #
 # error says what the call answers: stopped, running, or missing. A stop answers
 # waits when the session's work must finish first, and ended when it is over.
 # lists is the whole list after the operation, one "session step" per row, with
-# " done/total" when the row counts bytes and " +name" for each collective.
-required_names:
+# " done/total" when the row counts bytes, " by part" when it is sent in parts, and " +name" for each collective.
+requiredNames:
   - publish-takes-every-step
   - without-collectives-ends-after-the-answer
   - other-sessions-wait-their-turn
@@ -32,6 +33,10 @@ required_names:
   - stop-ends-a-check
   - one-row-for-a-publish-and-a-check
   - stop-with-nothing-running
+  - parts-that-arrived-still-count-after-a-failure
+  - an-upload-that-starts-over-counts-from-zero
+  - stop-with-every-part-sent-publishes-nothing
+  - stop-between-two-tries-of-a-part-ends-at-once
 cases:
   - name: publish-takes-every-step
     ops:
@@ -39,7 +44,7 @@ cases:
       - {do: prepare, id: a, lists: [a preparing +acme]}
       - {do: upload, id: a, total: 100, lists: [a uploading 0/100 +acme]}
       - {do: send, id: a, done: 40, lists: [a uploading 40/100 +acme]}
-      - {do: send, id: a, done: 100, lists: [a confirming +acme]}
+      - {do: publish, id: a, lists: [a confirming +acme]}
       - {do: settle, id: a, lists: [a sharing +acme]}
       - {do: share, id: a, lists: [a sharing +acme]}
       - {do: next, id: a, lists: [a sharing +acme]}
@@ -49,7 +54,7 @@ cases:
       - {do: push, ids: [a], lists: [a waiting]}
       - {do: prepare, id: a}
       - {do: upload, id: a, total: 10}
-      - {do: send, id: a, done: 10, lists: [a confirming]}
+      - {do: publish, id: a, lists: [a confirming]}
       - {do: settle, id: a, lists: []}
   - name: other-sessions-wait-their-turn
     ops:
@@ -82,13 +87,13 @@ cases:
       - {do: upload, id: a, total: 100}
       - {do: send, id: a, done: 99}
       - {do: stop, id: a, answers: ended, lists: []}
-      - {do: send, id: a, done: 100, error: stopped, lists: []}
+      - {do: publish, id: a, error: stopped, lists: []}
   - name: stop-while-confirming-waits-and-shares-nothing
     ops:
       - {do: push, ids: [a], add: [acme]}
       - {do: prepare, id: a}
       - {do: upload, id: a, total: 100}
-      - {do: send, id: a, done: 100}
+      - {do: publish, id: a}
       - {do: stop, id: a, answers: waits, lists: [a confirming +acme]}
       - {do: settle, id: a, answers: ended, lists: []}
       - {do: share, id: a, error: stopped, lists: []}
@@ -97,7 +102,7 @@ cases:
       - {do: push, ids: [a, b], add: [acme]}
       - {do: prepare, id: a}
       - {do: upload, id: a, total: 100}
-      - {do: send, id: a, done: 100}
+      - {do: publish, id: a}
       - {do: settle, id: a, lists: [a sharing +acme, b waiting +acme]}
       - {do: stop, id: a, answers: ended, lists: [b waiting +acme]}
       - {do: share, id: a, error: stopped}
@@ -115,7 +120,7 @@ cases:
       - {do: push, ids: [a]}
       - {do: prepare, id: a}
       - {do: upload, id: a, total: 100}
-      - {do: send, id: a, done: 100, lists: [a confirming]}
+      - {do: publish, id: a, lists: [a confirming]}
       - {do: upload, id: a, total: 100, lists: [a uploading 0/100]}
   - name: stop-in-a-retry-after-everything-was-sent-waits
     # The first try reached Village whole, so what it holds is not known yet and
@@ -124,17 +129,17 @@ cases:
       - {do: push, ids: [a]}
       - {do: prepare, id: a}
       - {do: upload, id: a, total: 100}
-      - {do: send, id: a, done: 100}
+      - {do: publish, id: a}
       - {do: upload, id: a, total: 100}
       - {do: stop, id: a, answers: waits, cancels: true}
-      - {do: send, id: a, done: 100, error: stopped}
+      - {do: publish, id: a, error: stopped}
       - {do: settle, id: a, answers: ended, lists: []}
   - name: stop-while-confirming-refuses-the-retry
     ops:
       - {do: push, ids: [a]}
       - {do: prepare, id: a}
       - {do: upload, id: a, total: 100}
-      - {do: send, id: a, done: 100}
+      - {do: publish, id: a}
       - {do: stop, id: a, answers: waits, cancels: false}
       - {do: upload, id: a, total: 100, error: stopped}
   - name: stop-between-tries-ends-the-wait
@@ -142,7 +147,7 @@ cases:
       - {do: push, ids: [a]}
       - {do: prepare, id: a}
       - {do: upload, id: a, total: 100}
-      - {do: send, id: a, done: 100}
+      - {do: publish, id: a}
       - {do: rest, id: a, lists: [a uploading]}
       - {do: stop, id: a, answers: waits, cancels: true}
       - {do: rest, id: a, error: stopped}
@@ -172,3 +177,35 @@ cases:
   - name: stop-with-nothing-running
     ops:
       - {do: stop, id: a, error: missing, lists: []}
+  - name: parts-that-arrived-still-count-after-a-failure
+    ops:
+      - {do: push, ids: [a]}
+      - {do: prepare, id: a}
+      - {do: upload, id: a, total: 100, part: 40, lists: [a uploading 0/100 by 40]}
+      - {do: send, id: a, done: 60, lists: [a uploading 60/100 by 40]}
+      - {do: rest, id: a, kept: 40, lists: [a uploading 40/100 by 40]}
+      - {do: send, id: a, done: 100, lists: [a uploading 100/100 by 40]}
+      - {do: publish, id: a, lists: [a confirming]}
+  - name: an-upload-that-starts-over-counts-from-zero
+    ops:
+      - {do: push, ids: [a]}
+      - {do: prepare, id: a}
+      - {do: upload, id: a, total: 100, part: 40}
+      - {do: send, id: a, done: 80}
+      - {do: upload, id: a, total: 100, part: 40, lists: [a uploading 0/100 by 40]}
+  - name: stop-with-every-part-sent-publishes-nothing
+    # Every byte is with Village, and nobody asked it to publish them.
+    ops:
+      - {do: push, ids: [a]}
+      - {do: prepare, id: a}
+      - {do: upload, id: a, total: 100, part: 40}
+      - {do: send, id: a, done: 100}
+      - {do: stop, id: a, answers: ended, cancels: true, lists: []}
+      - {do: publish, id: a, error: stopped, lists: []}
+  - name: stop-between-two-tries-of-a-part-ends-at-once
+    ops:
+      - {do: push, ids: [a]}
+      - {do: prepare, id: a}
+      - {do: upload, id: a, total: 100, part: 40}
+      - {do: rest, id: a, kept: 40}
+      - {do: stop, id: a, answers: ended, cancels: true, lists: []}

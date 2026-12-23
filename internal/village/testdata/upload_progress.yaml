@@ -1,6 +1,6 @@
 # A publish that reports its progress and can be ended.
 #
-#   refuse      where progress refuses: sends (the bytes that would complete the
+#   refuse      where progress refuses: publish (the bytes that would complete the
 #               try), starts (the second try), rests (between two tries), or
 #               nothing when empty.
 #   failures    how many tries Village answers with 503.
@@ -17,6 +17,6 @@ requiredNames:
 cases:
   - {name: counts-every-byte, whole: 1, tries: 1}
   - {name: counts-again-on-a-retry, failures: 1, whole: 2, tries: 2}
-  - {name: withholds-the-last-bytes, refuse: sends, whole: 0, tries: 1, error: refused}
+  - {name: withholds-the-last-bytes, refuse: publish, whole: 0, tries: 1, error: refused}
   - {name: ends-between-two-tries, refuse: rests, failures: 1, whole: 1, tries: 1, error: village}
   - {name: ends-before-the-second-try, refuse: starts, failures: 1, whole: 1, tries: 1, error: refused}

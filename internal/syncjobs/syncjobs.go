@@ -219,8 +219,8 @@ type Job struct {
 	// for an answer of Village.
 	interrupted bool
 	interrupt   context.CancelCauseFunc
-	// arrived is that one try sent every byte. Village may hold the content
-	// from then on, whether or not it answered.
+	// arrived is that one try sent what makes Village publish. Village may hold
+	// the content from then on, whether or not it answered.
 	arrived bool
 	// sharing is that the collective steps started.
 	sharing bool
@@ -304,13 +304,14 @@ func (j *Job) Prepare() error {
 	return j.goOn(func() { j.step = schema.SyncJobStepPreparing })
 }
 
-// UploadStarts says a try to send total bytes starts from zero.
-func (j *Job) UploadStarts(total int64) error {
+// UploadStarts says the sending of total bytes starts from zero, in parts of
+// part bytes, or as one request when part is zero.
+func (j *Job) UploadStarts(total, part int64) error {
 	return j.goOn(func() {
 		j.step = schema.SyncJobStepUploading
 		j.bytes = nil
 		if total > 0 {
-			j.bytes = &schema.SyncJobBytes{Total: total}
+			j.bytes = &schema.SyncJobBytes{Total: total, Part: part}
 		}
 	})
 }
@@ -319,21 +320,29 @@ func (j *Job) UploadStarts(total int64) error {
 // returns nil.
 func (j *Job) UploadSends(done int64) error {
 	return j.goOn(func() {
-		if j.bytes == nil {
-			return
+		if j.bytes != nil {
+			j.bytes.Done = min(done, j.bytes.Total)
 		}
-		if done < j.bytes.Total {
-			j.bytes.Done = done
-			return
-		}
-		j.step, j.bytes, j.arrived = schema.SyncJobStepConfirming, nil, true
 	})
 }
 
-// UploadRests says a try failed and the next one waits for its turn. What was
-// sent does not count any more.
-func (j *Job) UploadRests() error {
-	return j.goOn(func() { j.step, j.bytes = schema.SyncJobStepUploading, nil })
+// UploadPublishes asks to send what makes Village publish. Village may hold the
+// content from then on.
+func (j *Job) UploadPublishes() error {
+	return j.goOn(func() { j.step, j.bytes, j.arrived = schema.SyncJobStepConfirming, nil, true })
+}
+
+// UploadRests says a try failed and the next one waits for its turn. Only the
+// kept bytes still count.
+func (j *Job) UploadRests(kept int64) error {
+	return j.goOn(func() {
+		j.step = schema.SyncJobStepUploading
+		if kept == 0 || j.bytes == nil {
+			j.bytes = nil
+			return
+		}
+		j.bytes.Done = min(kept, j.bytes.Total)
+	})
 }
 
 // Settle says the session's content is dealt with, sent or not. A publish that
@@ -390,8 +399,8 @@ func (j *Job) Stopped() bool {
 	return j.stopped
 }
 
-// Arrived reports whether one try sent every byte, so Village may hold the
-// content even without an answer.
+// Arrived reports whether one try sent what makes Village publish, so Village
+// may hold the content even without an answer.
 func (j *Job) Arrived() bool {
 	if j == nil {
 		return false

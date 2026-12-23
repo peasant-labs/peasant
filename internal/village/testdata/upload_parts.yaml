@@ -1,0 +1,106 @@
+# How one publish reaches Village when it is large, as the requests Village sees.
+#
+#   small       the transcript is smaller than what is worth sending in parts
+#   publishes   how many times the same client publishes (1 when absent)
+#   answers     what Village does with a request the first time it would succeed,
+#               in order: an HTTP status, or drop for a connection that ends
+#               without an answer. Every other request succeeds.
+#   refuse      where the caller refuses to go on: "part 2", or publish for the
+#               moment before the request that makes Village publish
+#   cancel      the request during which the caller cancels its context, which is
+#               how a publish is stopped while bytes are on their way
+#   requests    every request in order. whole is publishTranscript.
+#   error       refused when the caller gets its own refusal, canceled when it gets
+#               the end of its context, or a substring of the error; empty for a
+#               receipt
+requiredNames:
+  - sends-every-part-then-publishes
+  - small-publish-goes-whole
+  - older-village-gets-one-request
+  - older-village-without-the-method-gets-one-request
+  - older-village-with-a-stub-gets-one-request
+  - older-village-is-asked-once
+  - too-many-open-uploads-goes-whole
+  - a-start-that-fails-is-tried-again
+  - a-failed-part-is-sent-again
+  - a-dropped-part-is-sent-again
+  - gives-up-on-a-part-and-drops-the-upload
+  - a-refused-publish-drops-the-upload
+  - a-lost-answer-starts-over
+  - an-expired-upload-starts-over
+  - a-second-expired-upload-is-an-error
+  - missing-parts-start-over
+  - a-document-too-large-is-an-error
+  - a-stop-in-a-part-drops-the-upload
+  - a-stop-before-publishing-drops-the-upload
+  - a-cancel-in-a-part-drops-the-upload
+cases:
+  - name: sends-every-part-then-publishes
+    requests: [start, part 1, part 2, part 3, complete]
+  - name: small-publish-goes-whole
+    small: true
+    requests: [whole]
+  - name: older-village-gets-one-request
+    answers: [{to: start, with: "404"}]
+    requests: [start, whole]
+  - name: older-village-without-the-method-gets-one-request
+    answers: [{to: start, with: "405"}]
+    requests: [start, whole]
+  - name: older-village-with-a-stub-gets-one-request
+    answers: [{to: start, with: "501"}]
+    requests: [start, whole]
+  - name: older-village-is-asked-once
+    publishes: 2
+    answers: [{to: start, with: "404"}]
+    requests: [start, whole, whole]
+  - name: too-many-open-uploads-goes-whole
+    answers: [{to: start, with: "429"}]
+    requests: [start, whole]
+  - name: a-start-that-fails-is-tried-again
+    answers: [{to: start, with: "503"}]
+    requests: [start, start, part 1, part 2, part 3, complete]
+  - name: a-failed-part-is-sent-again
+    answers: [{to: part 2, with: "503"}]
+    requests: [start, part 1, part 2, part 2, part 3, complete]
+  - name: a-dropped-part-is-sent-again
+    answers: [{to: part 3, with: drop}]
+    requests: [start, part 1, part 2, part 3, part 3, complete]
+  - name: gives-up-on-a-part-and-drops-the-upload
+    answers: [{to: part 2, with: "503"}, {to: part 2, with: "503"}, {to: part 2, with: "503"}, {to: part 2, with: "503"}]
+    requests: [start, part 1, part 2, part 2, part 2, part 2, cancel]
+    error: gave up after 4 attempts
+  - name: a-refused-publish-drops-the-upload
+    answers: [{to: complete, with: "422"}]
+    requests: [start, part 1, part 2, part 3, complete, cancel]
+    error: peasant online returned 422
+  - name: a-lost-answer-starts-over
+    # Village published and the answer was lost, so the upload is gone. Publishing
+    # again is safe: Village answers with the receipt it holds.
+    answers: [{to: complete, with: drop}, {to: complete, with: "404"}]
+    requests: [start, part 1, part 2, part 3, complete, complete, start, part 1, part 2, part 3, complete]
+  - name: an-expired-upload-starts-over
+    answers: [{to: part 2, with: "404"}]
+    requests: [start, part 1, part 2, start, part 1, part 2, part 3, complete]
+  - name: a-second-expired-upload-is-an-error
+    answers: [{to: part 2, with: "404"}, {to: part 2, with: "404"}]
+    requests: [start, part 1, part 2, start, part 1, part 2]
+    error: peasant online returned 404
+  - name: missing-parts-start-over
+    answers: [{to: complete, with: "412"}]
+    requests: [start, part 1, part 2, part 3, complete, cancel, start, part 1, part 2, part 3, complete]
+  - name: a-document-too-large-is-an-error
+    answers: [{to: start, with: "413"}]
+    requests: [start]
+    error: peasant online returned 413
+  - name: a-stop-in-a-part-drops-the-upload
+    refuse: part 2
+    requests: [start, part 1, cancel]
+    error: refused
+  - name: a-stop-before-publishing-drops-the-upload
+    refuse: publish
+    requests: [start, part 1, part 2, part 3, cancel]
+    error: refused
+  - name: a-cancel-in-a-part-drops-the-upload
+    cancel: part 2
+    requests: [start, part 1, part 2, cancel]
+    error: canceled

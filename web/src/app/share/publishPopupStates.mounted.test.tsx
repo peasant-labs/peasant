@@ -54,6 +54,8 @@ const SESSION_ID = 'sess_publishstates';
 const TITLE = 'Fix flaky ingest test';
 /** A flow is several Local API round trips; give each wait room on a busy machine. */
 const WAIT = { timeout: 3500 };
+/** The names of the popup's own controls, which fairtrade's dialog writes. */
+const PopupControl = Object.freeze({ Automatic: 'automatic publishing', Cancel: 'cancel publish', Cancelling: 'cancelling', Close: 'close' });
 
 let pathname = `/projects/${PROJECT_HASH}/${SESSION_ID}`;
 let search = '';
@@ -800,7 +802,7 @@ describe('the app-level scan cache under the transcript page', () => {
     const view = render(<Page />);
     await runStep('open', user);
     expect(await within(dialog()).findByText(checkingStage('scanning', { turns: 12, elapsedMs: 0 }).stage, {}, WAIT)).toBeInTheDocument();
-    await user.click(within(dialog()).getByRole('button', { name: 'close' }));
+    await user.click(within(dialog()).getByRole('button', { name: PopupControl.Close }));
 
     // Leave the transcript (the provider stays, as the app shell does) and come back.
     view.rerender(<Page><p>another page</p></Page>);
@@ -849,7 +851,7 @@ describe('the app-level scan cache under the transcript page', () => {
     render(<Page />);
     await runStep('open', user);
     expect(await within(dialog()).findByText(checkingStage('scanning', { turns: 12, elapsedMs: 0 }).stage, {}, WAIT)).toBeInTheDocument();
-    await user.click(within(dialog()).getByRole('button', { name: 'close' }));
+    await user.click(within(dialog()).getByRole('button', { name: PopupControl.Close }));
 
     const realNow = Date.now.bind(Date);
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 252_000);
@@ -870,7 +872,7 @@ describe('a running publish, in the popup', () => {
   const JOBS = LocalRoute.ListSyncJobs.path();
   const ready = () => fixture.cases.find((entry) => entry.name === 'ready-to-publish')!;
   const json = (status: number, body?: unknown) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-  const UNSENT = 'stopped on this computer before all of it was sent, so peasant online stored nothing new';
+  const UNSENT = 'stopped on this computer before it was published, so nothing new is online';
 
   /** A server that lists what `jobs` holds, and answers a push only when told to. */
   function runningServer(options: { stop?: () => Response } = {}) {
@@ -882,7 +884,7 @@ describe('a running publish, in the popup', () => {
       const path = new URL(request.url, 'http://peasant.local').pathname;
       if (path === JOBS) return { status: 200, json: { jobs: server.jobs } };
       if (path.startsWith(`${JOBS}/`)) { server.stops += 1; return null; }
-      if (path.startsWith('/api/v1/settings/auto-publish/')) { server.ruleWrites += 1; return null; }
+      if (path.startsWith(LocalRoute.SaveAutoPublishRule.pattern.replace('{id}', ''))) { server.ruleWrites += 1; return null; }
       if (path === LocalRoute.PushSyncSessions.path()) { world.pushRequests.push(request.body); return null; }
       return respond(request);
     };
@@ -927,12 +929,12 @@ describe('a running publish, in the popup', () => {
     const user = userEvent.setup();
     render(<App />);
     await runStep('open', user);
-    await user.click(await within(dialog()).findByRole('switch', { name: 'automatic publishing' }, WAIT));
+    await user.click(await within(dialog()).findByRole('switch', { name: PopupControl.Automatic }, WAIT));
     await runStep('publish', user);
     server.jobs = [job('preparing')];
     await waitFor(() => expect(dialog()).toHaveTextContent('redacting on this computer'), WAIT);
-    await user.click(within(dialog()).getByRole('button', { name: 'cancel publish' }));
-    await waitFor(() => expect(within(dialog()).getByRole('button', { name: 'cancelling' })).toHaveAttribute('aria-disabled', 'true'), WAIT);
+    await user.click(within(dialog()).getByRole('button', { name: PopupControl.Cancel }));
+    await waitFor(() => expect(within(dialog()).getByRole('button', { name: PopupControl.Cancelling })).toHaveAttribute('aria-disabled', 'true'), WAIT);
     server.jobs = [];
     server.answer({ status: 200, json: stoppedBeforeSent });
     await waitFor(() => expect(within(dialog()).getByRole('alert')).toHaveTextContent(`stopped while sending the content: ${UNSENT}`), WAIT);
@@ -947,7 +949,7 @@ describe('a running publish, in the popup', () => {
       return json(404, { error: 'nothing is running for this session', code: SyncJobErrorCode.NotFound });
     } });
     const { user } = await publishing(server);
-    await user.click(within(dialog()).getByRole('button', { name: 'cancel publish' }));
+    await user.click(within(dialog()).getByRole('button', { name: PopupControl.Cancel }));
     await waitFor(() => expect(server.stops).toBe(2), WAIT);
     server.answer({ status: 200, json: stoppedBeforeSent });
     await waitFor(() => expect(within(dialog()).getByRole('alert')).toHaveTextContent(UNSENT), WAIT);
@@ -957,9 +959,9 @@ describe('a running publish, in the popup', () => {
     const server = runningServer({ stop: () => json(500, { error: 'the publish did not stop' }) });
     const { user } = await publishing(server);
     server.jobs = [job('confirming')];
-    await user.click(within(dialog()).getByRole('button', { name: 'cancel publish' }));
+    await user.click(within(dialog()).getByRole('button', { name: PopupControl.Cancel }));
     await waitFor(() => expect(dialog()).toHaveTextContent(/it was not cancelled\. .*the publish did not stop/), WAIT);
-    expect(within(dialog()).getByRole('button', { name: 'cancel publish' })).not.toHaveAttribute('aria-disabled');
+    expect(within(dialog()).getByRole('button', { name: PopupControl.Cancel })).not.toHaveAttribute('aria-disabled');
   }, 15000);
 
   it('shows a publish another page sent, and reads the publication again when it ends', async () => {
@@ -1131,7 +1133,7 @@ describe.each(automaticFixture.cases)('automatic publishing consent: $name', (en
       expect(world.pushRequests).toEqual([]);
       return;
     }
-    const offer = await within(dialog()).findByRole('switch', { name: 'automatic publishing' }, WAIT);
+    const offer = await within(dialog()).findByRole('switch', { name: PopupControl.Automatic }, WAIT);
     if (entry.intent === true) expect(offer).toBeChecked();
     else expect(offer).not.toBeChecked();
     if (entry.action === 'toggle') await user.click(offer);

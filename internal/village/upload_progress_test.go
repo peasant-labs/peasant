@@ -30,7 +30,6 @@ type uploadProgressCase struct {
 }
 
 const (
-	refuseSends  = "sends"
 	refuseStarts = "starts"
 	refuseRests  = "rests"
 
@@ -48,9 +47,11 @@ type recordingProgress struct {
 	total  int64
 	done   int64
 	broken string
+	// published is the try that was last allowed to finish.
+	published int
 }
 
-func (p *recordingProgress) UploadStarts(total int64) error {
+func (p *recordingProgress) UploadStarts(total, _ int64) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.refuse == refuseStarts && p.tries == 1 {
@@ -66,14 +67,21 @@ func (p *recordingProgress) UploadSends(done int64) error {
 	if done <= p.done || done > p.total {
 		p.broken = "the count did not grow toward the total"
 	}
-	if p.refuse == refuseSends && done == p.total {
-		return errUploadRefused
-	}
 	p.done = done
 	return nil
 }
 
-func (p *recordingProgress) UploadRests() error {
+func (p *recordingProgress) UploadPublishes() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.refuse == refusePublish {
+		return errUploadRefused
+	}
+	p.published = p.tries
+	return nil
+}
+
+func (p *recordingProgress) UploadRests(int64) error {
 	if p.refuse == refuseRests {
 		return errUploadRefused
 	}
@@ -136,7 +144,7 @@ func TestPublishReportsItsProgressAndCanBeEnded(t *testing.T) {
 			if progress.broken != "" {
 				t.Error(progress.broken)
 			}
-			if c.Error == "" && (progress.done != progress.total || progress.total <= int64(len(transcript))) {
+			if c.Error == "" && (progress.published != progress.tries || progress.done == 0 || progress.total <= int64(len(transcript))) {
 				t.Errorf("counted %d of %d bytes for a transcript of %d", progress.done, progress.total, len(transcript))
 			}
 		})
