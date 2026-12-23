@@ -35,7 +35,7 @@ cases:
     press: [/, retry backoff, enter, down, down, enter]
     wantCursor: Add retry backoff to webhook sender
     wantChosen: 11
-    wantLeftOut: [ledger-retry]
+    wantLeftOut: [ses_ledgerRetry]
     wantShown: ["leave out"]
   - name: enter-twice-puts-it-back
     press: [/, retry backoff, enter, down, down, enter, enter]
@@ -45,14 +45,14 @@ cases:
     wantChosen: 4
     wantShown: ["0 of 8"]
   - name: enter-on-a-partly-chosen-project-takes-all-of-it
-    saved: "version: 1\nselection:\n  mode: selected\n  harnesses:\n    codex: {sessions: [ledger-notes]}\n"
+    saved: "version: 1\nselection:\n  mode: selected\n  harnesses:\n    codex: {sessions: [ses_ledgerNotes]}\n"
     press: [enter]
     wantChosen: 8
     wantShown: ["8 of 8"]
   - name: enter-on-a-branch-flips-that-branch
     press: [/, feat/refunds, enter, down, enter]
     wantCursor: feat/refunds
-    wantLeftOut: [refunds-draft, refunds-retry]
+    wantLeftOut: [ses_refundsDraft, ses_refundsRetry]
     wantChosen: 10
   - name: a-all-or-none
     press: [a]
@@ -126,6 +126,6 @@ cases:
   - name: a-list-that-fits-says-nothing
     wantHidden: ["more above", "more below"]
   - name: a-saved-choice-shows-what-is-out
-    saved: "version: 1\nselection:\n  mode: selected\n  harnesses:\n    codex: {sessions: [notes-index]}\n"
+    saved: "version: 1\nselection:\n  mode: selected\n  harnesses:\n    codex: {sessions: [ses_notesIndex]}\n"
     wantChosen: 1
     wantShown: ["0 of 8", "1 of 1", "import 1 session"]

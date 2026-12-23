@@ -271,13 +271,13 @@ cases:
     wantSaved: true
     wantScans: 1
   - name: a-saved-choice-comes-first
-    config: "version: 1\nselection:\n  mode: selected\n  autoIngestNewBranches: false\n  harnesses:\n    codex: {sessions: [ledger-notes, notes-index]}\n"
+    config: "version: 1\nselection:\n  mode: selected\n  autoIngestNewBranches: false\n  harnesses:\n    codex: {sessions: [ses_ledgerNotes, ses_notesIndex]}\n"
     press: [down, enter, enter, down, down, enter, enter]
     wantShown: [12 sessions found on this computer, "› import the 2 you chose before", import all 12, choose which ones]
   - name: importing-the-saved-choice-again
-    config: "version: 1\nselection:\n  mode: selected\n  autoIngestNewBranches: false\n  harnesses:\n    codex: {sessions: [ledger-notes, notes-index]}\n"
+    config: "version: 1\nselection:\n  mode: selected\n  autoIngestNewBranches: false\n  harnesses:\n    codex: {sessions: [ses_ledgerNotes, ses_notesIndex]}\n"
     press: [down, enter, enter, down, down, enter, enter, enter]
-    wantAdmitted: [ledger-notes, notes-index]
+    wantAdmitted: [ses_ledgerNotes, ses_notesIndex]
     wantImports: 1
     wantShown: ["you're set up"]
   - name: a-saved-choice-that-contradicts-itself
@@ -341,7 +341,7 @@ cases:
     wantShown: [import 0 sessions]
   - name: importing-a-choice
     press: [down, enter, enter, down, enter, down, enter, enter, down, enter, a, "/", notes, enter, a, shift+g, down, enter]
-    wantAdmitted: [ledger-notes, notes-index]
+    wantAdmitted: [ses_ledgerNotes, ses_notesIndex]
     wantImports: 1
     wantShown: ["you're set up"]
   - name: nothing-chosen-imports-nothing

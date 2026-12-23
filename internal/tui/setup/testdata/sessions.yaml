@@ -1,39 +1,39 @@
 # The sessions of one invented computer. Setup's tests and its captures list these.
 requiredNames:
-  - ledger-retry
-  - ledger-explain
-  - ledger-sdk
-  - ledger-notes
-  - rounding-flaky
-  - rounding-names
-  - refunds-draft
-  - refunds-retry
-  - board-charts
-  - board-keys
-  - cli-upload
-  - notes-index
+  - ses_ledgerRetry
+  - ses_ledgerExplain
+  - ses_ledgerSdk
+  - ses_ledgerNotes
+  - ses_roundingFlaky
+  - ses_roundingNames
+  - ses_refundsDraft
+  - ses_refundsRetry
+  - ses_boardCharts
+  - ses_boardKeys
+  - ses_cliUpload
+  - ses_notesIndex
 cases:
-  - name: ledger-retry
+  - name: ses_ledgerRetry
     listing: {harness: claude-code, projectName: billing-api, gitRemote: "https://github.com/acme/billing-api", branch: main, title: Add retry backoff to webhook sender, date: 2026-12-08T09:00:00Z, turnCount: 24, workingDir: /home/wren/code/billing-api}
-  - name: ledger-explain
+  - name: ses_ledgerExplain
     listing: {harness: codex, projectName: billing-api, gitRemote: "https://github.com/acme/billing-api", branch: main, title: Explain the ledger migration, date: 2026-12-07T09:00:00Z, turnCount: 9, workingDir: /home/wren/code/billing-api}
-  - name: ledger-sdk
+  - name: ses_ledgerSdk
     listing: {harness: claude-code, projectName: billing-api, gitRemote: "https://github.com/acme/billing-api", branch: main, title: Bump the payments SDK, date: 2026-12-06T09:00:00Z, turnCount: 12, workingDir: /home/wren/code/billing-api}
-  - name: ledger-notes
+  - name: ses_ledgerNotes
     listing: {harness: codex, projectName: billing-api, gitRemote: "https://github.com/acme/billing-api", branch: main, title: Write release notes for v2.4, date: 2026-12-05T09:00:00Z, turnCount: 7, workingDir: /home/wren/code/billing-api}
-  - name: rounding-flaky
+  - name: ses_roundingFlaky
     listing: {harness: cursor, projectName: billing-api, gitRemote: "https://github.com/acme/billing-api", branch: fix/rounding, title: Fix flaky invoice rounding test, date: 2026-12-05T09:00:00Z, turnCount: 18, workingDir: /home/wren/code/billing-api}
-  - name: rounding-names
+  - name: ses_roundingNames
     listing: {harness: claude-code, projectName: billing-api, gitRemote: "https://github.com/acme/billing-api", branch: fix/rounding, title: Rename currency helpers, date: 2026-12-04T09:00:00Z, turnCount: 11, workingDir: /home/wren/code/billing-api}
-  - name: refunds-draft
+  - name: ses_refundsDraft
     listing: {harness: claude-code, projectName: billing-api, gitRemote: "https://github.com/acme/billing-api", branch: feat/refunds, title: Draft the refunds endpoint, date: 2026-12-03T09:00:00Z, turnCount: 31, workingDir: /home/wren/code/billing-api}
-  - name: refunds-retry
+  - name: ses_refundsRetry
     listing: {harness: cursor, projectName: billing-api, gitRemote: "https://github.com/acme/billing-api", branch: feat/refunds, title: Make the ledger client retry on 503, date: 2026-12-02T09:00:00Z, turnCount: 15, workingDir: /home/wren/code/billing-api}
-  - name: board-charts
+  - name: ses_boardCharts
     listing: {harness: claude-code, projectName: web-dashboard, gitRemote: "https://github.com/acme/web-dashboard", branch: main, title: Load the charts on demand, date: 2026-12-01T09:00:00Z, turnCount: 20, workingDir: /home/wren/code/web-dashboard}
-  - name: board-keys
+  - name: ses_boardKeys
     listing: {harness: opencode, projectName: web-dashboard, gitRemote: "https://github.com/acme/web-dashboard", branch: feat/keyboard, title: Move between cells with the arrow keys, date: 2026-11-30T09:00:00Z, turnCount: 16, workingDir: /home/wren/code/web-dashboard}
-  - name: cli-upload
+  - name: ses_cliUpload
     listing: {harness: claude-code, projectName: cli, gitRemote: "https://github.com/ferncloud/cli", branch: main, title: Add a retry flag to upload, date: 2026-11-29T09:00:00Z, turnCount: 13, workingDir: /home/wren/code/cli}
-  - name: notes-index
+  - name: ses_notesIndex
     listing: {harness: codex, projectName: notes, title: Build an index of the notes folder, date: 2026-11-28T09:00:00Z, turnCount: 5, workingDir: /home/wren/code/notes}

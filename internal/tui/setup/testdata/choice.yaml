@@ -20,26 +20,26 @@ cases:
   - name: a-session-left-out-stays-out
     config: "version: 1\n"
     wantChosen: [all]
-    choose: [ledger-retry, rounding-flaky, rounding-names, notes-index]
-    wantAdmitted: [ledger-retry, rounding-flaky, rounding-names, notes-index]
+    choose: [ses_ledgerRetry, ses_roundingFlaky, ses_roundingNames, ses_notesIndex]
+    wantAdmitted: [ses_ledgerRetry, ses_roundingFlaky, ses_roundingNames, ses_notesIndex]
   - name: a-saved-choice-is-where-the-list-starts
     config: |
       version: 1
       selection:
         mode: selected
         harnesses:
-          claude-code: {sessions: [board-charts]}
-          codex: {sessions: [notes-index]}
-    wantChosen: [board-charts, notes-index]
-    choose: [notes-index]
-    wantAdmitted: [notes-index]
+          claude-code: {sessions: [ses_boardCharts]}
+          codex: {sessions: [ses_notesIndex]}
+    wantChosen: [ses_boardCharts, ses_notesIndex]
+    choose: [ses_notesIndex]
+    wantAdmitted: [ses_notesIndex]
   - name: a-choice-saved-elsewhere-is-refused-once
     config: "version: 1\nselection:\n  mode: selected\n"
     wantChosen: []
-    choose: [cli-upload]
-    meanwhile: "version: 1\nselection:\n  mode: selected\n  harnesses:\n    codex: {sessions: [notes-index]}\n"
+    choose: [ses_cliUpload]
+    meanwhile: "version: 1\nselection:\n  mode: selected\n  harnesses:\n    codex: {sessions: [ses_notesIndex]}\n"
     wantRefusedFirst: true
-    wantAdmitted: [cli-upload]
+    wantAdmitted: [ses_cliUpload]
   - name: without-a-configuration-nothing-is-saved
     wantChosen: [all]
     choose: [all]
