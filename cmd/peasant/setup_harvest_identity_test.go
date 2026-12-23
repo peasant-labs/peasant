@@ -6,10 +6,12 @@ import (
 	_ "embed"
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -33,6 +35,7 @@ var setupHarvestIdentityYAML []byte
 type setupHarvestIdentityCase struct {
 	Name             string `yaml:"name"`
 	EarlierRelease   bool   `yaml:"earlierRelease"`
+	InUse            string `yaml:"inUse"`
 	HarvestUpdated   int    `yaml:"harvestUpdated"`
 	HarvestUnchanged int    `yaml:"harvestUnchanged"`
 	ProjectIDsChange bool   `yaml:"projectIdsChange"`
@@ -51,7 +54,7 @@ func loadSetupHarvestIdentityFixture(t *testing.T) ([]selectionRunnerSourceSessi
 	if err := decoder.Decode(&fixture); err != nil {
 		t.Fatal(err)
 	}
-	required := []string{"setup-import", "import-before-one-project-id"}
+	required := []string{"setup-import", "setup-import-of-a-session-in-use", "import-before-one-project-id"}
 	seen := map[string]bool{}
 	for _, row := range fixture.Cases {
 		seen[row.Name] = true
@@ -99,6 +102,34 @@ func TestSetupAndHarvestGiveAProjectOneID(t *testing.T) {
 			owner := testutil.VillageFixtureAccountID.String()
 			published := sessions[0].SessionID
 
+			for _, session := range sessions {
+				if session.SessionID == row.InUse {
+					now := time.Now()
+					if err := os.Chtimes(filepath.Join(source, session.ProjectDir, session.SessionID+".jsonl"), now, now); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			// setup runs setup's import and checks what it tells the person.
+			setup := func(isNew, updated, unchanged int) {
+				t.Helper()
+				cmd := &cobra.Command{Use: "kickstart"}
+				cmd.Flags().String("data-dir", root, "")
+				cmd.Flags().String("config-dir", root, "")
+				run, _ := kickstartLocalIngest(cmd, configPath, selectionRunnerListings(sessions))
+				result, err := run(t.Context())
+				if err != nil || result == nil || result.New != isNew || result.Updated != updated || result.Unchanged != unchanged {
+					t.Fatalf("setup import = %+v, %v; want %d new, %d updated, %d unchanged", result, err, isNew, updated, unchanged)
+				}
+				perHarness := 0
+				for _, counts := range result.ProviderCounts {
+					perHarness += counts.New + counts.Updated
+				}
+				if perHarness != isNew+updated {
+					t.Fatalf("setup import counts %d sessions per harness, want %d", perHarness, isNew+updated)
+				}
+			}
+
 			if row.EarlierRelease {
 				db := open()
 				importWithoutInstallationSalt(t, db, source, output, len(sessions))
@@ -106,14 +137,7 @@ func TestSetupAndHarvestGiveAProjectOneID(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				cmd := &cobra.Command{Use: "kickstart"}
-				cmd.Flags().String("data-dir", root, "")
-				cmd.Flags().String("config-dir", root, "")
-				run, _ := kickstartLocalIngest(cmd, configPath, selectionRunnerListings(sessions))
-				result, err := run(t.Context())
-				if err != nil || result == nil || result.New != len(sessions) {
-					t.Fatalf("setup import = %+v, %v; want %d new", result, err, len(sessions))
-				}
+				setup(len(sessions), 0, 0)
 			}
 			before := storedProjectIDs(t, open)
 			if before[published] != before[sessions[1].SessionID] || before[published] == before[sessions[2].SessionID] {
@@ -166,6 +190,8 @@ func TestSetupAndHarvestGiveAProjectOneID(t *testing.T) {
 			if got := publish(); got != push.PushStatusSkipped.String() {
 				t.Fatalf("push with nothing changed = %q, want %q", got, push.PushStatusSkipped.String())
 			}
+			// Setup run again finds every session there.
+			setup(0, 0, len(sessions))
 		})
 	}
 }

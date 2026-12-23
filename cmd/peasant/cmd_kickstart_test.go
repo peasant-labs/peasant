@@ -530,7 +530,7 @@ func TestAggregateProviderCounts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := aggregateProviderCounts(tt.sessions)
+			got := aggregateProviderCounts(tt.sessions, func(ingest.SessionID) bool { return false })
 			if len(got) != len(tt.want) {
 				t.Fatalf("got %d counts, want %d", len(got), len(tt.want))
 			}

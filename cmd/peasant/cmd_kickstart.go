@@ -622,28 +622,38 @@ func buildFTUEIngestRunnerWithProgress(cmd *cobra.Command, configPath string) (f
 		if err != nil {
 			return nil, fmt.Errorf("create pipeline: %w", err)
 		}
+		// What the store holds before the run decides whether a session that is
+		// still being written counts as new or updated.
+		stored, err := db.AllSessionIDs(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("read the sessions the local store already holds: %w; the import did not start and nothing was changed; fix the store error above and retry", err)
+		}
+		storedBefore := make(map[string]bool, len(stored))
+		for _, id := range stored {
+			storedBefore[id] = true
+		}
 		result, err := pipeline.Run(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("pipeline failed: %w", err)
 		}
 
-		return kickstartIngestResult(result), nil
+		return kickstartIngestResult(result, func(id ingest.SessionID) bool { return storedBefore[id.String()] }), nil
 	}, progState
 }
 
 // kickstartIngestResult is the wizard's view of a pipeline run. Sessions the
 // selection excluded are carried as their own count so the wizard's totals
-// add up.
-func kickstartIngestResult(result *ingest.PipelineResult) *ftue.IngestResult {
-	s := result.Summary
+// add up. existed says whether the store held a session before the run.
+func kickstartIngestResult(result *ingest.PipelineResult, existed func(ingest.SessionID) bool) *ftue.IngestResult {
+	s, written := result.Summary, result.Written(existed)
 	view := &ftue.IngestResult{
-		New:                 s.New,
-		Updated:             s.Updated,
+		New:                 written.New,
+		Updated:             written.Updated,
 		Unchanged:           s.Unchanged,
 		ExcludedBySelection: s.ExcludedBySelection,
 		Errors:              s.Errors,
 		Duration:            result.Duration,
-		ProviderCounts:      aggregateProviderCounts(result.Sessions),
+		ProviderCounts:      aggregateProviderCounts(result.Sessions, existed),
 		Diagnostics:         append([]ingest.DiagnosticEntry(nil), result.Diagnostics...),
 		CensusReported:      true,
 	}
@@ -702,7 +712,7 @@ func ftueSources(cfg *config.Config, answers ftue.WizardAnswers) map[defaults.Ha
 
 // aggregateProviderCounts builds per-provider new/updated counts from session results,
 // skipping errored sessions.
-func aggregateProviderCounts(sessions []ingest.SessionResult) []ftue.ProviderIngestCount {
+func aggregateProviderCounts(sessions []ingest.SessionResult, existed func(ingest.SessionID) bool) []ftue.ProviderIngestCount {
 	providerMap := map[string]*ftue.ProviderIngestCount{}
 	for _, sr := range sessions {
 		if sr.Error != nil {
@@ -714,7 +724,7 @@ func aggregateProviderCounts(sessions []ingest.SessionResult) []ftue.ProviderIng
 			pc = &ftue.ProviderIngestCount{Harness: name}
 			providerMap[name] = pc
 		}
-		switch sr.Status {
+		switch sr.WrittenStatus(existed) {
 		case ingest.DiffNew:
 			pc.New++
 		case ingest.DiffUpdated:
