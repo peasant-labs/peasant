@@ -576,7 +576,7 @@ func TestStoreUpgradeEntryPoints(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 				defer cancel()
 				cmd.SetContext(ctx)
-				err = runWebForeground(cmd, cfgPath, 0, false, "", false)
+				err = runWebForeground(ctx, cmd, webServeOptions{configPath: cfgPath})
 			case "ftueRunner":
 				cfgPath := writeTestConfigFile(t, dir)
 				runner, _ := buildFTUEIngestRunnerWithProgress(cmd, cfgPath)
@@ -849,7 +849,7 @@ func runWebStartSharesOpenOptions(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	childCmd.SetContext(ctx)
-	_ = runWebForeground(childCmd, cfgPath, 0, false, "", false)
+	_ = runWebForeground(ctx, childCmd, webServeOptions{configPath: cfgPath})
 
 	if len(targets) != 2 {
 		t.Fatalf("the store was opened %d times, want once by the parent and once by the child", len(targets))

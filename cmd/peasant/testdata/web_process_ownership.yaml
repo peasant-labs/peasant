@@ -1,11 +1,32 @@
-requiredNames: [detached server, equals port, another port, no foreground, unrelated process, server tokens after another command, empty process, duplicate port, disabled foreground]
+requiredNames:
+  - detached server
+  - detached server of an older build
+  - equals port
+  - another port
+  - server in a terminal
+  - server in a terminal on the default port
+  - directories before the command
+  - flag of another build
+  - background start that forks a server
+  - web stop on the same port
+  - unrelated process
+  - server tokens after another command
+  - empty process
+  - last port wins
 cases:
   - {name: detached server, args: [peasant, web, start, --foreground, --port, '18693', --no-browser], want: true}
+  - {name: detached server of an older build, args: [peasant, web, start, --foreground, --port, '18693', --config, /cfg/config.yaml], want: true}
   - {name: equals port, args: [peasant, web, start, --foreground, --port=18693], want: true}
   - {name: another port, args: [peasant, web, start, --foreground, --port, '18694'], want: false}
-  - {name: no foreground, args: [peasant, web, start, --port, '18693'], want: false}
+  - {name: server in a terminal, args: [peasant, web, start, --port, '18693'], want: true}
+  # No --port means 8690, which is not the port the test asks about.
+  - {name: server in a terminal on the default port, args: [peasant, web, start], want: false}
+  - {name: directories before the command, args: [peasant, --data-dir, /data, web, start, --port, '18693'], want: true}
+  - {name: flag of another build, args: [peasant, web, start, --retired-switch, --port, '18693'], want: true}
+  - {name: background start that forks a server, args: [peasant, web, start, --background, --port, '18693'], want: false}
+  - {name: web stop on the same port, args: [peasant, web, stop, --port, '18693'], want: false}
   - {name: unrelated process, args: [sleep, '300'], want: false}
   - {name: server tokens after another command, args: [peasant, harvest, --source-path, web, start, --foreground, --port, '18693'], want: false}
   - {name: empty process, args: [], want: false}
-  - {name: duplicate port, args: [peasant, web, start, --foreground, --port, '18693', --port, '18694'], want: false}
-  - {name: disabled foreground, args: [peasant, web, start, --foreground, --port, '18693', --foreground=false], want: false}
+  # The command itself takes the last value, so this process serves 18694.
+  - {name: last port wins, args: [peasant, web, start, --foreground, --port, '18693', --port, '18694'], want: false}

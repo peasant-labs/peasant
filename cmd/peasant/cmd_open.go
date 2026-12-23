@@ -421,7 +421,7 @@ func lookupOpenSession(cmd *cobra.Command, id ingest.SessionID, noRelated bool) 
 //
 // A cancel ends every wait at once. When it lands while a server open started
 // is still coming up, that server keeps running and keeps its PID file, as
-// after a cancelled `peasant web start`: it may answer a moment later, and
+// after a cancelled `peasant web start --background`: it may answer a moment later, and
 // stopping it would race a process that has not yet installed its shutdown
 // route. Its PID file is the only record `peasant web stop` can find it by, so
 // it is never removed for a server that may be live.
@@ -443,7 +443,7 @@ func ensureDashboard(cmd *cobra.Command, deps openDependencies, port int, id ing
 				step:   openStepDashboardStart,
 				reason: reason,
 				fix: fmt.Sprintf("run `%s` to see why, or pass --port with a free port",
-					peasantCommand(cmd, "web", "start", "--foreground", "--port", fmt.Sprint(port))),
+					peasantCommand(cmd, "web", "start", "--port", fmt.Sprint(port))),
 			}
 		}
 		pid, pidFile, err := deps.startServer(webServerSpawnFor(cmd, port))

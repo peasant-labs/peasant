@@ -1,6 +1,13 @@
 ## peasant web start
 
-Start the web dashboard server
+Open peasant in your browser
+
+### Synopsis
+
+Open peasant in your browser.
+
+The server runs in this terminal until you press ctrl+c. With --background it
+keeps running after the command returns, and "peasant web stop" stops it.
 
 ```
 peasant web start [flags]
@@ -9,12 +16,12 @@ peasant web start [flags]
 ### Options
 
 ```
-      --dev                      Dev mode: proxy to Next.js dev server (implies --foreground)
+      --background               Keep the server running after this command returns; stop it with 'peasant web stop'
+      --dev                      Dev mode: proxy to the Next.js dev server
       --experimental             Advertise the code-map navigation capability; the local app currently keeps the code map reachable by URL only, so the header and palette do not change
-      --foreground               Run in foreground (no background fork)
   -h, --help                     help for start
       --mock-data-store string   Use mock data store (comma-separated: web,tui,api or dashboard,sessions,trends,metrics,qualitySessions)
-      --no-browser               Don't auto-open browser
+      --no-browser               Do not open the browser
       --port int                 Port to listen on (1-65535) (default 8690)
       --verbose                  Enable verbose logging (debug level)
 ```
@@ -31,5 +38,5 @@ peasant web start [flags]
 
 ### SEE ALSO
 
-* [peasant web](peasant_web.md)	 - Launch the web dashboard
+* [peasant web](peasant_web.md)	 - Open peasant in your browser, or stop it
 

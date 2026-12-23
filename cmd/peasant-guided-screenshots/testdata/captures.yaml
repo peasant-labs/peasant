@@ -606,44 +606,44 @@ discoveryProgressCaptures:
 
 upgradeProgressStates:
   - key: plan-quick-only
-    wantContains: [upgrading the local store, "schema 71 → 74", "step 1 of 3", "add the model reference table", "○"]
-    wantAbsent: ["█", "estimate", "finished 7 step(s)"]
+    wantContains: ["upgrading your local store · step 1 of 3", "1.  add the model reference table", slower]
+    wantAbsent: ["left", "✓", "✗"]
   - key: plan-with-long-step-before-start
-    wantContains: [upgrading the local store, "schema 69 → 76", "step 6 of 7", "widen entry types and rebuild search", "long", "a precise fraction is not available"]
-    wantAbsent: ["█", "estimate"]
+    wantContains: ["upgrading your local store · step 1 of 7", "6.  widen entry types and rebuild search", slower]
+    wantAbsent: ["left", "✓"]
   - key: running-uncounted-step
-    wantContains: ["step 6 of 7", "41s elapsed", "write-ahead log grew 12.5 MiB", "●"]
-    wantAbsent: [estimate, "█"]
+    wantContains: ["step 6 of 7", "41s", "12.5 MiB written so far"]
+    wantAbsent: ["about", "✓ 6."]
   - key: running-counted-step
-    wantContains: ["step 5 of 7", "13902/20616", sessions, estimate, "3m5s"]
-    wantAbsent: ["write-ahead log grew"]
+    wantContains: ["step 5 of 7", "13,902 / 20,616", "sessions · 3m 5s so far · about "]
+    wantAbsent: ["written so far"]
   - key: done
-    wantContains: ["finished 7 step(s) in 28s", "schema 69 → 76", "✓"]
-    wantAbsent: ["ctrl+c rolls back", "stopped by user"]
+    wantContains: ["✓ upgraded your local store · 7 steps in 28s", "✓ 7.  repair the search triggers"]
+    wantAbsent: ["ctrl+c", "stopped"]
   - key: stopped-by-user
-    wantContains: ["stopped by user", "running step rolled back", "step 6 of 7", "✗"]
-    wantAbsent: ["ctrl+c rolls back", "failed:"]
+    wantContains: ["✗ the upgrade stopped · step 6 of 7", "the running step was undone. 5 steps finished and are kept."]
+    wantAbsent: ["ctrl+c", "failed"]
   - key: refused-low-disk
-    wantContains: ["refused: not enough free disk", "nothing was changed", "step 1 of 7"]
-    wantAbsent: ["ctrl+c rolls back", "finished 7 step(s)"]
+    wantContains: ["✗ the upgrade did not start", "there is not enough free disk space. nothing was changed."]
+    wantAbsent: ["ctrl+c", "finished"]
   - key: failed-step
-    wantContains: ["failed: the running step rolled back", "step 6 of 7", "✗"]
-    wantAbsent: ["ctrl+c rolls back", "stopped by user"]
+    wantContains: ["✗ the upgrade failed · step 6 of 7", "the running step was undone. 5 steps finished and are kept."]
+    wantAbsent: ["ctrl+c", "stopped"]
   - key: failed-before-start
-    wantContains: ["failed before any step ran", "nothing was changed", "step 1 of 7"]
-    wantAbsent: ["rolled back", "ctrl+c rolls back"]
+    wantContains: ["✗ the upgrade failed", "nothing was changed."]
+    wantAbsent: ["undone", "ctrl+c"]
   - key: stopped-before-start
-    wantContains: ["stopped before any step ran", "nothing was changed", "step 1 of 7"]
-    wantAbsent: ["rolled back", "ctrl+c rolls back"]
+    wantContains: ["✗ the upgrade stopped", "you stopped it. nothing was changed."]
+    wantAbsent: ["undone", "ctrl+c"]
   - key: stopped-between-steps
-    wantContains: ["stopped before the next step", "5 step(s) finished and are kept", "step 6 of 7"]
-    wantAbsent: ["rolled back", "nothing was changed"]
+    wantContains: ["✗ the upgrade stopped", "5 steps finished and are kept."]
+    wantAbsent: ["undone", "nothing was changed"]
   - key: failed-between-steps
-    wantContains: ["failed before the next step", "1 step(s) finished and are kept", "step 2 of 7"]
-    wantAbsent: ["rolled back", "nothing was changed"]
+    wantContains: ["✗ the upgrade failed", "1 step finished and is kept."]
+    wantAbsent: ["undone", "nothing was changed"]
   - key: failed-after-all-steps
-    wantContains: ["all 7 step(s) committed", "the store is at schema 76", "the command then failed", "opaque", "identifier data migration"]
-    wantAbsent: ["rolled back", "nothing was changed"]
+    wantContains: ["7 steps finished and are kept. the store is at schema 76.", "then the command failed", "opaque", "identifier data migration"]
+    wantAbsent: ["undone", "nothing was changed"]
 
 upgradeProgressCaptures:
   - {name: upgrade-progress-plan-quick-only-dark-80x24, state: plan-quick-only, theme: dark, width: 80, height: 24}

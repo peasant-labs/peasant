@@ -1030,7 +1030,7 @@ Prerequisites: `pnpm dlx playwright install` (or equivalent). No `web/e2e/` dire
 
 ```bash
 # Start server
-./peasant web start --port 9999 --foreground --no-browser &
+./peasant web start --port 9999 --no-browser &
 sleep 2
 
 # Run Playwright tests (assumes web/e2e/ test directory)

@@ -50,20 +50,13 @@ func TestDocgenUsesPortableConfigDefault(t *testing.T) {
 	}
 }
 
-// TestRootConfigHelpShowsOneDefault pins the --config line of the production
-// root help: Cobra prints the flag's default itself, so the usage text must not
+// TestRootConfigReferenceShowsOneDefault pins the --config line of the complete
+// reference: Cobra prints the flag's default itself, so the usage text must not
 // carry a second one.
-func TestRootConfigHelpShowsOneDefault(t *testing.T) {
+func TestRootConfigReferenceShowsOneDefault(t *testing.T) {
 	t.Parallel()
-	root := buildRootCommand()
-	var out strings.Builder
-	root.SetOut(&out)
-	root.SetErr(&out)
-	root.SetArgs([]string{"--help"})
-	if err := root.Execute(); err != nil {
-		t.Fatalf("root --help: %v", err)
-	}
-	for _, line := range strings.Split(out.String(), "\n") {
+	usage := buildRootCommand().UsageString()
+	for _, line := range strings.Split(usage, "\n") {
 		if !strings.Contains(line, "--config string") {
 			continue
 		}
@@ -72,5 +65,5 @@ func TestRootConfigHelpShowsOneDefault(t *testing.T) {
 		}
 		return
 	}
-	t.Fatalf("root help has no --config line:\n%s", out.String())
+	t.Fatalf("the root reference has no --config line:\n%s", usage)
 }
