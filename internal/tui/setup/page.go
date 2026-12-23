@@ -173,6 +173,12 @@ type railStep struct {
 func (l look) rail(steps []railStep, width int) [2]string {
 	var rules, names strings.Builder
 	columns := railColumns(steps, width)
+	// The tick follows the name, or takes the number's place on every step when
+	// one has no room for both.
+	room := true
+	for i, step := range steps {
+		room = room && lipgloss.Width(step.title)+5 <= columns[i]
+	}
 	for i, step := range steps {
 		if i > 0 {
 			rules.WriteString(kit.Indent(1))
@@ -185,7 +191,7 @@ func (l look) rail(steps []railStep, width int) [2]string {
 			glyph, style, nameStyle = "━", l.amber, l.strong
 		case railDone:
 			style, nameStyle = l.done, l.done
-			if lipgloss.Width(name)+2 <= columns[i] {
+			if room {
 				name += " ✓"
 			} else {
 				name = "✓ " + step.title

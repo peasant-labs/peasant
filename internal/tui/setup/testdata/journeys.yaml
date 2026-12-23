@@ -25,6 +25,7 @@ requiredNames:
   - a-file-changed-meanwhile-is-not-overwritten
   - looking-for-sessions
   - skipping-while-still-looking
+  - finished-steps-are-ticked-on-one-side
   - sessions-found
   - a-saved-choice-comes-first
   - importing-the-saved-choice-again
@@ -196,6 +197,10 @@ cases:
     scan: waits
     press: [down, enter, enter, down, down, enter, enter, enter]
     wantShown: ["you're set up", no sessions are imported yet.]
+  - name: finished-steps-are-ticked-on-one-side
+    sizes: [60x20]
+    press: [down, enter, enter, down, down, enter, enter]
+    wantShown: ["✓ how you'll use  ✓ import & privacy  ✓ review & save"]
   - name: sessions-found
     press: [down, enter, enter, down, down, enter, enter]
     wantShown:
