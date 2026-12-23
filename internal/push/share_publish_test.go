@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -53,8 +54,10 @@ type shareStepsCase struct {
 		Remove []string `yaml:"remove"`
 	} `yaml:"request"`
 	// StopAt is the step the user stops the session in, or empty.
-	StopAt  schema.SyncJobStep `yaml:"stopAt"`
-	Village struct {
+	StopAt schema.SyncJobStep `yaml:"stopAt"`
+	// Annotates is whether the session's annotations may follow the publish.
+	Annotates *bool `yaml:"annotates"`
+	Village   struct {
 		Unreachable          bool `yaml:"unreachable"`
 		RequiresNewerPeasant bool `yaml:"requiresNewerPeasant"`
 		FailPublish          bool `yaml:"failPublish"`
@@ -204,7 +207,13 @@ func runShareStepsCase(t *testing.T, fixture shareStepsFixture, c shareStepsCase
 		case schema.SyncJobStepWaiting:
 			stop()
 		case schema.SyncJobStepPreparing:
-			redacts = &stoppingRedactor{TextRedactor: redactor, stop: sync.OnceFunc(stop)}
+			stopping := &stoppingRedactor{TextRedactor: redactor, stop: sync.OnceFunc(stop)}
+			defer func() {
+				if passes := stopping.passes.Load(); passes != 0 {
+					t.Errorf("%d redaction passes ran after the stop", passes)
+				}
+			}()
+			redacts = stopping
 		case schema.SyncJobStepConfirming:
 			remote.OnPublish(func(schema.SessionID) { stop() })
 		case schema.SyncJobStepSharing:
@@ -248,6 +257,11 @@ func runShareStepsCase(t *testing.T, fixture shareStepsFixture, c shareStepsCase
 	published, err := publish(push.CollectiveChanges{Add: ids(c.Request.Add), Remove: ids(c.Request.Remove)}, c.StopAt)
 	if err != nil {
 		t.Fatalf("publish: %v", err)
+	}
+	if c.Annotates != nil {
+		if got := published.Annotations().SessionIDs[sessionID]; got != *c.Annotates {
+			t.Errorf("the session's annotations follow the publish: %t, want %t", got, *c.Annotates)
+		}
 	}
 	response := published.Response
 	assertShareResponseDecodes(t, response)
@@ -359,6 +373,13 @@ func runShareStepsCase(t *testing.T, fixture shareStepsFixture, c shareStepsCase
 type stoppingRedactor struct {
 	ingest.TextRedactor
 	stop func()
+	// passes counts the redaction passes asked for after the stop.
+	passes atomic.Int32
+}
+
+func (r *stoppingRedactor) RedactJSON(value any) any {
+	r.passes.Add(1)
+	return r.TextRedactor.RedactJSON(value)
 }
 
 func (r *stoppingRedactor) RedactMetadata(meta *ingest.UnifiedMetadata) *ingest.UnifiedMetadata {

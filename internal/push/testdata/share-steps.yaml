@@ -61,6 +61,7 @@ requiredNames:
   - stopped-while-confirming-is-published
   - stopped-while-confirming-shares-nothing
   - stopped-while-confirming-and-village-failed
+  - stopped-while-an-update-is-confirmed-and-village-failed
   - stopped-while-sharing-keeps-what-was-shared
   - stopped-while-waiting-takes-nothing-back
 
@@ -72,6 +73,7 @@ collectives:
 
 cases:
   - name: publish-only
+    annotates: true
     session: ready
     request: {}
     village: {waitingPullRequest: true}
@@ -283,7 +285,8 @@ cases:
       publishes: 0
       audience: {platform: approved}
 
-  # The content update fails, so Village keeps the transcript it had. Taking
+  # The content update fails with a server error, so this computer cannot tell
+  # which content Village holds. Taking
   # a collective back does not wait on that failure; sharing does.
   - name: removal-runs-after-a-failed-content-update
     session: ready
@@ -301,7 +304,7 @@ cases:
       errorContains:
         - "stopped at sending the content"
         - "Peasant online kept the transcript at https://village.example/transcripts/"
-        - "with the content it had before; applied"
+        - ", and it may already have the new content; applied"
         - "applied: take back from 11111111-1111-4111-8111-111111111111"
         - "not attempted: share with 33333333-3333-4333-8333-333333333333"
       publishes: 1
@@ -417,6 +420,8 @@ cases:
       audience: {}
 
   - name: stopped-while-confirming-is-published
+    # The stop keeps the notes on this session back too.
+    annotates: false
     session: ready
     stopAt: confirming
     request: {}
@@ -464,6 +469,24 @@ cases:
       failedAttempt: true
       audience: {}
 
+  - name: stopped-while-an-update-is-confirmed-and-village-failed
+    session: ready
+    before: [platform]
+    changeContent: true
+    stopAt: confirming
+    request: {}
+    village: {failPublish: true}
+    expect:
+      status: error
+      counts: {errors: 1}
+      steps:
+        - {step: content, outcome: failed, reason: true}
+      errorContains: ["and it may already have the new content"]
+      errorOmits: [with the content it had before, nothing new is online]
+      publishes: 1
+      failedAttempt: true
+      audience: {platform: approved}
+
   - name: stopped-while-sharing-keeps-what-was-shared
     session: ready
     stopAt: sharing
@@ -492,7 +515,7 @@ cases:
       steps:
         - {step: content, outcome: failed, reason: true}
         - {step: remove_collective, collective: platform, outcome: not_attempted}
-      errorContains: [stopped on this computer before it was published, "not attempted: take back from"]
+      errorContains: [stopped on this computer before it was published, "with the content it had before and the same readers", "not attempted: take back from"]
       publishes: 0
       failedAttempt: false
       audience: {platform: approved}

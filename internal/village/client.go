@@ -276,17 +276,59 @@ func (c *VillageClient) PublishAuthoritative(ctx context.Context, request schema
 	if err != nil {
 		return schema.AuthoritativePublishResponse{}, 0, fmt.Errorf("authoritative publish: read transcript: %w", err)
 	}
+	var asked publishAsk
 	if len(metadataJSON)+len(transcript) >= partsFromBytes && !c.wholeOnly.Load() {
-		receipt, status, err := c.publishInParts(ctx, metadataJSON, transcript)
+		receipt, status, err := c.publishInParts(ctx, metadataJSON, transcript, &asked)
 		if !errors.Is(err, errPartsUnavailable) {
-			return receipt, status, err
+			return receipt, status, asked.failure(err)
 		}
 	}
-	return c.publishWhole(ctx, metadataJSON, transcript, filename)
+	receipt, status, err := c.publishWhole(ctx, metadataJSON, transcript, filename, &asked)
+	return receipt, status, asked.failure(err)
+}
+
+// publishAsk follows, over all tries of one publish, whether Village may have
+// published without this computer learning of it.
+type publishAsk struct {
+	// sent is that the current try let go of what makes Village publish. The
+	// transport reads the body on its own goroutine.
+	sent atomic.Bool
+	// unsettled is that such a try ended without an answer that settles it.
+	unsettled bool
+}
+
+// try runs one try. A 4xx says that Village did not publish; a lost answer, a 5xx
+// and an answer that cannot be read leave it open.
+func (a *publishAsk) try(send func() (schema.AuthoritativePublishResponse, int, attemptOutcome, error)) (schema.AuthoritativePublishResponse, int, attemptOutcome, error) {
+	a.sent.Store(false)
+	receipt, status, outcome, err := send()
+	if err != nil && a.sent.Load() && (status < 400 || status >= 500) {
+		a.unsettled = true
+	}
+	return receipt, status, outcome, err
+}
+
+func (a *publishAsk) failure(err error) error {
+	if err == nil || !a.unsettled {
+		return err
+	}
+	return &unsettledPublishError{err}
+}
+
+// unsettledPublishError is a failed publish that Village may have done anyway.
+type unsettledPublishError struct{ error }
+
+func (e *unsettledPublishError) Unwrap() error { return e.error }
+
+// PublishUnsettled reports whether Village may hold the content of a publish that
+// failed with err, because a try sent all of it and got no answer that settles it.
+func PublishUnsettled(err error) bool {
+	var unsettled *unsettledPublishError
+	return errors.As(err, &unsettled)
 }
 
 // publishWhole sends the publish as one multipart request.
-func (c *VillageClient) publishWhole(ctx context.Context, metadataJSON, transcript []byte, filename string) (schema.AuthoritativePublishResponse, int, error) {
+func (c *VillageClient) publishWhole(ctx context.Context, metadataJSON, transcript []byte, filename string, asked *publishAsk) (schema.AuthoritativePublishResponse, int, error) {
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	metaWriter, err := mw.CreateFormField("metadata")
@@ -307,17 +349,20 @@ func (c *VillageClient) publishWhole(ctx context.Context, metadataJSON, transcri
 		return schema.AuthoritativePublishResponse{}, 0, fmt.Errorf("authoritative publish: finalize multipart request: %w", err)
 	}
 	payload, contentType := body.Bytes(), mw.FormDataContentType()
-	return sendWithRetries(ctx, c, 0, func() (schema.AuthoritativePublishResponse, int, attemptOutcome, error) {
+	send := func() (schema.AuthoritativePublishResponse, int, attemptOutcome, error) {
 		req, err := http.NewRequestWithContext(traceContext(ctx), http.MethodPost, c.baseURL+publishEndpoint, nil)
 		if err != nil {
 			return schema.AuthoritativePublishResponse{}, 0, attemptOutcome{}, fmt.Errorf("authoritative publish: create HTTP request: %w", err)
 		}
 		req.Header.Set("Content-Type", contentType)
-		upload, err := followWhole(req, payload)
+		upload, err := followWhole(req, payload, &asked.sent)
 		if err != nil {
 			return schema.AuthoritativePublishResponse{}, 0, attemptOutcome{}, err
 		}
 		return c.sendForReceipt(req, upload)
+	}
+	return sendWithRetries(ctx, c, 0, func() (schema.AuthoritativePublishResponse, int, attemptOutcome, error) {
+		return asked.try(send)
 	})
 }
 

@@ -21,12 +21,13 @@ import (
 var uploadProgressYAML []byte
 
 type uploadProgressCase struct {
-	Name     string `yaml:"name"`
-	Refuse   string `yaml:"refuse"`
-	Failures int64  `yaml:"failures"`
-	Whole    int64  `yaml:"whole"`
-	Tries    int    `yaml:"tries"`
-	Error    string `yaml:"error"`
+	Name      string `yaml:"name"`
+	Refuse    string `yaml:"refuse"`
+	Failures  int64  `yaml:"failures"`
+	Whole     int64  `yaml:"whole"`
+	Tries     int    `yaml:"tries"`
+	Error     string `yaml:"error"`
+	Unsettled bool   `yaml:"unsettled"`
 }
 
 const (
@@ -136,6 +137,9 @@ func TestPublishReportsItsProgressAndCanBeEnded(t *testing.T) {
 			}
 			if got != c.Error {
 				t.Errorf("the publish ended with %q (%v), want %q", got, err, c.Error)
+			}
+			if got := village.PublishUnsettled(err); got != c.Unsettled {
+				t.Errorf("%v leaves open whether Village published: %t, want %t", err, got, c.Unsettled)
 			}
 			server.Close() // waits for the handlers, so the count is final
 			if whole.Load() != c.Whole || progress.tries != c.Tries {

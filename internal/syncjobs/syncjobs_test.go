@@ -45,6 +45,7 @@ type jobsOp struct {
 	Total   int64     `yaml:"total"`
 	Part    int64     `yaml:"part"`
 	Kept    int64     `yaml:"kept"`
+	Failed  bool      `yaml:"failed"`
 	Error   string    `yaml:"error"`
 	Answers string    `yaml:"answers"`
 	Cancels *bool     `yaml:"cancels"`
@@ -138,7 +139,7 @@ func TestRegistry(t *testing.T) {
 				case callPublish:
 					err = job.UploadPublishes()
 				case callSettle:
-					job.Settle()
+					job.Settle(!op.Failed)
 				case callShare:
 					err = job.Share()
 				case callNext:
@@ -213,7 +214,7 @@ func TestNilJobAllowsEverything(t *testing.T) {
 			t.Errorf("a run without jobs was refused: %v", err)
 		}
 	}
-	job.Settle()
+	job.Settle(true)
 	job.End()
 	push.End()
 	if job.Stopped() || job.Arrived() {

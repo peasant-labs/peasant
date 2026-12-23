@@ -1004,18 +1004,25 @@ func (p *Pipeline) pushFollowedSession(
 	emit schema.PushContractVersion,
 	support RemoteCapabilitySupport,
 	parentSpanID string,
-) SessionPushResult {
+) (result SessionPushResult) {
 	job := p.jobs.Session(sess.SessionID)
 	if job == nil {
 		return p.pushSession(ctx, sess, visibility, license, emit, support, parentSpanID)
 	}
-	defer job.Settle()
+	defer func() {
+		switch result.Status {
+		case PushStatusNew, PushStatusUpdated, PushStatusSkipped:
+			job.Settle(true)
+		default:
+			job.Settle(false)
+		}
+	}()
 	ctx, release := job.Bind(ctx)
 	defer release()
 	if job.Prepare() != nil {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: errStoppedBeforePublished}
 	}
-	result := p.pushSession(village.ContextWithUploadProgress(ctx, job), sess, visibility, license, emit, support, parentSpanID)
+	result = p.pushSession(village.ContextWithUploadProgress(ctx, job), sess, visibility, license, emit, support, parentSpanID)
 	if result.Status == PushStatusError && stoppedBeforePublished(job) {
 		result.Error = errStoppedBeforePublished
 	}
@@ -1056,6 +1063,15 @@ func (p *Pipeline) pushSession(
 
 	stage := startProfileStage(rec, sessionSpan.ID(), subjectAttrs, perf.StagePushSessionLoad)
 	defer func() { stage.finish(sr.Error) }()
+	// mayBeOnline is that Village may hold what this call sent.
+	mayBeOnline := false
+	defer func() { sr.MayBeOnline = mayBeOnline && sr.Status == PushStatusError }()
+	// A pass over a large session takes a while and cannot be interrupted, so an
+	// ended run or a stopped session is noticed between the passes.
+	ended := func() bool { return ctx.Err() != nil }
+	endedResult := func() SessionPushResult {
+		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("prepare the session for publication: %w; nothing was sent", ctx.Err())}
+	}
 	input, detail, err := p.readPublicationInput(ctx, sess)
 	rec.Count(perf.CounterPushDBReads, 1, perf.UnitCount, nil)
 	if err == nil {
@@ -1089,6 +1105,9 @@ func (p *Pipeline) pushSession(
 	redacted := p.redactor.RedactMetadata(&meta)
 	rec.RecordPhase(perf.PhaseRedact, time.Since(redactStart))
 	meta = *redacted
+	if ended() {
+		return endedResult()
+	}
 
 	stage.next(perf.StagePushSessionLoad)
 
@@ -1142,6 +1161,9 @@ func (p *Pipeline) pushSession(
 			Error:     entriesErr,
 		}
 	}
+	if ended() {
+		return endedResult()
+	}
 
 	stage.next(perf.StagePushPayloadBuild)
 
@@ -1150,6 +1172,9 @@ func (p *Pipeline) pushSession(
 	content, err := BuildPublishTranscriptContent(detail, &meta, entries, emit, p.cfg.Push.Fields, input.SessionOrigin)
 	if err != nil {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("build structured content: %w: %w", ErrInvalidPublishBody, err)}
+	}
+	if ended() {
+		return endedResult()
 	}
 
 	// 4c. An update sends no license unless the caller asked for one. Village
@@ -1205,6 +1230,9 @@ func (p *Pipeline) pushSession(
 			Error:     fmt.Errorf("map metadata: %w", err),
 		}
 	}
+	if ended() {
+		return endedResult()
+	}
 
 	// 4b. Client-side schema pre-flight. Validate the mapped
 	// PublishRequest body against the SAME generated publish-request schema the
@@ -1231,9 +1259,15 @@ func (p *Pipeline) pushSession(
 	if err != nil {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("session %s: %w: %w", sess.SessionID, ErrInvalidPublishBody, err)}
 	}
+	if ended() {
+		return endedResult()
+	}
 	transcriptBytes, err := marshalBuiltTranscriptContent(content, p.redactor)
 	if err != nil {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("build structured content: %w", err)}
+	}
+	if ended() {
+		return endedResult()
 	}
 	request, err := buildAuthoritativeRequest(publishJSON, transcriptBytes)
 	if err != nil {
@@ -1387,6 +1421,7 @@ func (p *Pipeline) pushSession(
 	} else {
 		stage.next(perf.StagePushPublish)
 		receipt, statusCode, err = client.PublishAuthoritative(uploadCtx, request, bytes.NewReader(transcriptBytes), transcriptFilename)
+		mayBeOnline = err == nil || village.PublishUnsettled(err)
 		if trace != nil {
 			rec.RecordUpload(trace.Sample(sess.SessionID))
 		}

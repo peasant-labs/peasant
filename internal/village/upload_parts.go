@@ -36,11 +36,11 @@ var (
 // An upload that turns out to be gone is started over once. That is safe also
 // when it is gone because Village published it: publishing the same operation
 // again is answered with the receipt Village holds.
-func (c *VillageClient) publishInParts(ctx context.Context, metadata, transcript []byte) (schema.AuthoritativePublishResponse, int, error) {
+func (c *VillageClient) publishInParts(ctx context.Context, metadata, transcript []byte, asked *publishAsk) (schema.AuthoritativePublishResponse, int, error) {
 	documents := append(metadata[:len(metadata):len(metadata)], transcript...)
-	receipt, status, err := c.publishUpload(ctx, documents, len(metadata))
+	receipt, status, err := c.publishUpload(ctx, documents, len(metadata), asked)
 	if errors.Is(err, errUploadGone) {
-		receipt, status, err = c.publishUpload(ctx, documents, len(metadata))
+		receipt, status, err = c.publishUpload(ctx, documents, len(metadata), asked)
 	}
 	return receipt, status, err
 }
@@ -48,7 +48,7 @@ func (c *VillageClient) publishInParts(ctx context.Context, metadata, transcript
 // publishUpload starts one upload, sends its parts and completes it. An upload it
 // does not finish is dropped, so Village does not keep the parts until they
 // expire.
-func (c *VillageClient) publishUpload(ctx context.Context, documents []byte, metadataBytes int) (receipt schema.AuthoritativePublishResponse, status int, err error) {
+func (c *VillageClient) publishUpload(ctx context.Context, documents []byte, metadataBytes int, asked *publishAsk) (receipt schema.AuthoritativePublishResponse, status int, err error) {
 	upload, status, err := c.startUpload(ctx, schema.VillageTranscriptUploadRequest{MetadataBytes: int64(metadataBytes), TranscriptBytes: int64(len(documents) - metadataBytes)})
 	if err != nil {
 		return receipt, status, err
@@ -70,7 +70,7 @@ func (c *VillageClient) publishUpload(ctx context.Context, documents []byte, met
 			return receipt, status, uploadError(status, err)
 		}
 	}
-	receipt, status, err = c.completeUpload(ctx, upload.UploadID, total)
+	receipt, status, err = c.completeUpload(ctx, upload.UploadID, total, asked)
 	return receipt, status, uploadError(status, err)
 }
 
@@ -136,12 +136,12 @@ func (c *VillageClient) putPart(ctx context.Context, id schema.VillageUUID, numb
 	return status, err
 }
 
-func (c *VillageClient) completeUpload(ctx context.Context, id schema.VillageUUID, total int64) (schema.AuthoritativePublishResponse, int, error) {
+func (c *VillageClient) completeUpload(ctx context.Context, id schema.VillageUUID, total int64, asked *publishAsk) (schema.AuthoritativePublishResponse, int, error) {
 	path, err := schemaroute.VillageCompleteTranscriptUploadPath(string(id))
 	if err != nil {
 		return schema.AuthoritativePublishResponse{}, 0, fmt.Errorf("authoritative publish: %w", err)
 	}
-	return sendWithRetries(ctx, c, total, func() (schema.AuthoritativePublishResponse, int, attemptOutcome, error) {
+	send := func() (schema.AuthoritativePublishResponse, int, attemptOutcome, error) {
 		if err := uploadProgressFrom(ctx).UploadPublishes(); err != nil {
 			return schema.AuthoritativePublishResponse{}, 0, attemptOutcome{}, err
 		}
@@ -149,7 +149,11 @@ func (c *VillageClient) completeUpload(ctx context.Context, id schema.VillageUUI
 		if err != nil {
 			return schema.AuthoritativePublishResponse{}, 0, attemptOutcome{}, fmt.Errorf("authoritative publish: create HTTP request: %w", err)
 		}
+		asked.sent.Store(true)
 		return c.sendForReceipt(req, nil)
+	}
+	return sendWithRetries(ctx, c, total, func() (schema.AuthoritativePublishResponse, int, attemptOutcome, error) {
+		return asked.try(send)
 	})
 }
 

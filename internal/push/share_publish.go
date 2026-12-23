@@ -117,6 +117,18 @@ type SharePublishResult struct {
 	// Pushed is the pipeline's own result, which the annotation push is scoped
 	// by. It is nil when the pipeline returned none.
 	Pushed *PushResult
+	// stopped names the sessions the user stopped.
+	stopped map[string]bool
+}
+
+// Annotations selects the annotations that may follow this publish: the ones on a
+// session it left on Village, except a session the user stopped.
+func (r SharePublishResult) Annotations() AnnotationSelection {
+	selection := AnnotationSelection{}.WithinPublishedSessions(r.Pushed)
+	for id := range r.stopped {
+		delete(selection.SessionIDs, id)
+	}
+	return selection
 }
 
 // Run publishes the named sessions and then changes who can read each one.
@@ -150,6 +162,7 @@ func (s SharePublish) Run(ctx context.Context, sessionIDs []string, changes Coll
 	}
 	requests := s.waitingPromptRequests(ctx, rows)
 
+	stopped := map[string]bool{}
 	response := schema.SyncPushResponse{Sessions: make([]schema.SyncPushSessionResult, 0, len(sessionIDs))}
 	for _, id := range sessionIDs {
 		job := s.Pipeline.jobs.Session(id)
@@ -160,6 +173,9 @@ func (s SharePublish) Run(ctx context.Context, sessionIDs []string, changes Coll
 		}
 		result := runSessionSteps(ctx, s.Pipeline.CollectiveSharer(s.Village), contents[id], changes, "Publish again to retry.", job)
 		job.End()
+		if job.Stopped() {
+			stopped[id] = true
+		}
 		if row, ok := rows[id]; ok && row.CanonicalRemote != nil {
 			result.WaitingPullRequests = village.WaitingPromptRequestsFor(requests, village.GitHubRepositoryFullName(*row.CanonicalRemote))
 		}
@@ -178,7 +194,7 @@ func (s SharePublish) Run(ctx context.Context, sessionIDs []string, changes Coll
 	if err := response.Validate(); err != nil {
 		return SharePublishResult{Pushed: pushed}, fmt.Errorf("the publish ran, but its result breaks the Local API contract, so it is not reported as success: %w; open the transcripts on peasant online to see what they hold", err)
 	}
-	return SharePublishResult{Response: response, Pushed: pushed}, nil
+	return SharePublishResult{Response: response, Pushed: pushed, stopped: stopped}, nil
 }
 
 // RuleShareStore is the local store surface sharing under an auto-publish rule
@@ -296,6 +312,9 @@ type contentOutcome struct {
 	// runStopped says the run stopped before it sent this session, so no
 	// collective step can run either.
 	runStopped bool
+	// mayBeOnline is that Village may hold the new content although sending it
+	// failed.
+	mayBeOnline bool
 }
 
 func contentOutcomes(ctx context.Context, sessions SharePublishStore, creds *auth.Credentials, sessionIDs []string, pushed *PushResult, runErr error) (map[string]contentOutcome, map[string]store.SessionRow, error) {
@@ -335,6 +354,7 @@ func contentOutcomes(ctx context.Context, sessions SharePublishStore, creds *aut
 		switch {
 		case considered:
 			outcome.title = result.Title
+			outcome.mayBeOnline = result.MayBeOnline
 			switch result.Status {
 			case PushStatusNew, PushStatusUpdated:
 				outcome.status = schema.SyncPushSessionNew
@@ -622,9 +642,13 @@ func stoppedMessage(stopped schema.SyncPushStepResult, outcome contentOutcome, s
 	} else {
 		fmt.Fprintf(&b, ". Peasant online kept the transcript at %s", outcome.transcript.Receipt.TranscriptURL)
 		if stopped.Step == schema.SyncPushStepContent {
-			b.WriteString(" with the content it had before")
-			if len(applied) == 0 {
-				b.WriteString(" and the same readers")
+			if outcome.mayBeOnline {
+				b.WriteString(", and it may already have the new content")
+			} else {
+				b.WriteString(" with the content it had before")
+				if len(applied) == 0 {
+					b.WriteString(" and the same readers")
+				}
 			}
 		}
 	}

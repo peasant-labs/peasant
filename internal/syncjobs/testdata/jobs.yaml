@@ -2,7 +2,7 @@
 #
 #   push      starts a publish of ids; add names the collectives it asks for
 #   check     starts a privacy check of id
-#   prepare, upload (total, part), send (done), publish, rest (kept), settle, share,
+#   prepare, upload (total, part), send (done), publish, rest (kept), settle (failed), share,
 #             next, end: the calls the publish makes as it goes. publish is the
 #             moment before Village is asked to publish.
 #   cover     (done, total) a check's progress
@@ -33,6 +33,7 @@ requiredNames:
   - stop-ends-a-check
   - one-row-for-a-publish-and-a-check
   - stop-with-nothing-running
+  - failed-content-is-not-listed-as-online
   - parts-that-arrived-still-count-after-a-failure
   - an-upload-that-starts-over-counts-from-zero
   - stop-with-every-part-sent-publishes-nothing
@@ -209,3 +210,11 @@ cases:
       - {do: upload, id: a, total: 100, part: 40}
       - {do: rest, id: a, kept: 40}
       - {do: stop, id: a, answers: ended, cancels: true, lists: []}
+  - name: failed-content-is-not-listed-as-online
+    # Its collective steps still have their turn, after the other sessions.
+    ops:
+      - {do: push, ids: [a, b], add: [acme]}
+      - {do: prepare, id: a}
+      - {do: prepare, id: b}
+      - {do: settle, id: a, failed: true, lists: [a waiting +acme, b preparing +acme]}
+      - {do: stop, id: a, answers: ended, lists: [b preparing +acme]}

@@ -40,6 +40,7 @@ type uploadPartsCase struct {
 	Cancel    string              `yaml:"cancel"`
 	Requests  []string            `yaml:"requests"`
 	Error     string              `yaml:"error"`
+	Unsettled bool                `yaml:"unsettled"`
 }
 
 const (
@@ -223,6 +224,9 @@ func TestPublishSendsLargeTranscriptsInParts(t *testing.T) {
 				}
 			case c.Error != "" && c.Error != uploadErrorRefused && (err == nil || !strings.Contains(err.Error(), c.Error)):
 				t.Fatalf("the publish ended with %v, want %q", err, c.Error)
+			}
+			if got := village.PublishUnsettled(err); got != c.Unsettled {
+				t.Errorf("%v leaves open whether Village published: %t, want %t", err, got, c.Unsettled)
 			}
 			server.Close()
 			if !slices.Equal(fake.requests, c.Requests) {

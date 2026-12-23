@@ -8,6 +8,7 @@
 #   tries       how many tries started, each counted from zero.
 #   error       refused when the caller gets the refusal itself, village when it
 #               gets the failure Village answered with, and empty for a receipt.
+#   unsettled   Village may have published although the caller got an error.
 requiredNames:
   - counts-every-byte
   - counts-again-on-a-retry
@@ -18,5 +19,5 @@ cases:
   - {name: counts-every-byte, whole: 1, tries: 1}
   - {name: counts-again-on-a-retry, failures: 1, whole: 2, tries: 2}
   - {name: withholds-the-last-bytes, refuse: publish, whole: 0, tries: 1, error: refused}
-  - {name: ends-between-two-tries, refuse: rests, failures: 1, whole: 1, tries: 1, error: village}
-  - {name: ends-before-the-second-try, refuse: starts, failures: 1, whole: 1, tries: 1, error: refused}
+  - {name: ends-between-two-tries, refuse: rests, failures: 1, whole: 1, tries: 1, error: village, unsettled: true}
+  - {name: ends-before-the-second-try, refuse: starts, failures: 1, whole: 1, tries: 1, error: refused, unsettled: true}

@@ -345,9 +345,10 @@ func (j *Job) UploadRests(kept int64) error {
 	})
 }
 
-// Settle says the session's content is dealt with, sent or not. A publish that
-// changes no collective ends here.
-func (j *Job) Settle() {
+// Settle says the session's content is dealt with, and whether Village holds it. A
+// publish that changes no collective ends here. When the content did not get
+// there, the collective steps still have their turn, so the job waits for it.
+func (j *Job) Settle(online bool) {
 	if j == nil {
 		return
 	}
@@ -357,7 +358,10 @@ func (j *Job) Settle() {
 		j.end()
 		return
 	}
-	j.step, j.bytes = schema.SyncJobStepSharing, nil
+	j.step, j.bytes = schema.SyncJobStepWaiting, nil
+	if online {
+		j.step = schema.SyncJobStepSharing
+	}
 }
 
 // Share says the collective steps start.

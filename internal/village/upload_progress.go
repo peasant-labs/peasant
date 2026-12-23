@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 )
 
 // UploadProgress follows one publish while its bytes leave this computer, and
@@ -111,15 +112,20 @@ func (b *followedBody) Read(p []byte) (int, error) {
 
 func (b *followedBody) Close() error { return nil }
 
-// followWhole gives the request a body that is a whole publish.
-func followWhole(req *http.Request, payload []byte) (*uploadFollower, error) {
+// followWhole gives the request a body that is a whole publish. asked is set when
+// its last bytes are let go.
+func followWhole(req *http.Request, payload []byte, asked *atomic.Bool) (*uploadFollower, error) {
 	progress, total := uploadProgressFrom(req.Context()), int64(len(payload))
 	return follow(req, &uploadFollower{
 		payload: payload,
 		starts:  func() error { return progress.UploadStarts(total, 0) },
 		sends: func(sent int64) error {
 			if sent == total {
-				return progress.UploadPublishes()
+				if err := progress.UploadPublishes(); err != nil {
+					return err
+				}
+				asked.Store(true)
+				return nil
 			}
 			return progress.UploadSends(sent)
 		},

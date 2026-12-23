@@ -13,6 +13,7 @@
 #   error       refused when the caller gets its own refusal, canceled when it gets
 #               the end of its context, or a substring of the error; empty for a
 #               receipt
+#   unsettled   Village may have published although the caller got an error
 requiredNames:
   - sends-every-part-then-publishes
   - small-publish-goes-whole
@@ -27,6 +28,7 @@ requiredNames:
   - gives-up-on-a-part-and-drops-the-upload
   - a-refused-publish-drops-the-upload
   - a-lost-answer-starts-over
+  - a-publish-nobody-answers-is-unsettled
   - an-expired-upload-starts-over
   - a-second-expired-upload-is-an-error
   - missing-parts-start-over
@@ -78,6 +80,11 @@ cases:
     # again is safe: Village answers with the receipt it holds.
     answers: [{to: complete, with: drop}, {to: complete, with: "404"}]
     requests: [start, part 1, part 2, part 3, complete, complete, start, part 1, part 2, part 3, complete]
+  - name: a-publish-nobody-answers-is-unsettled
+    answers: [{to: complete, with: drop}, {to: complete, with: drop}, {to: complete, with: drop}, {to: complete, with: drop}]
+    requests: [start, part 1, part 2, part 3, complete, complete, complete, complete, cancel]
+    error: gave up after 4 attempts
+    unsettled: true
   - name: an-expired-upload-starts-over
     answers: [{to: part 2, with: "404"}]
     requests: [start, part 1, part 2, start, part 1, part 2, part 3, complete]
