@@ -6,20 +6,23 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"testing"
+
+	"github.com/peasant-labs/peasant/internal/testkit/executable"
 )
 
 const (
 	typedServerChildEnv   = "PEASANT_TEST_TYPED_SERVER_CHILD"
-	typedServerChildValue = "hold-until-stdin-closes"
+	typedServerChildValue = "echo-until-stdin-closes"
 )
 
-// The child stands in for a running server: it holds its command line until the
-// parent closes its input, before TestMain or flag parsing can reject it.
+// The child stands in for a running server: it echoes its input until the parent
+// closes it, before TestMain or flag parsing can reject its command line.
 func init() {
 	if os.Getenv(typedServerChildEnv) == typedServerChildValue {
-		_, _ = io.Copy(io.Discard, os.Stdin)
+		_, _ = io.Copy(os.Stdout, os.Stdin)
 		os.Exit(0)
 	}
 }
@@ -35,14 +38,22 @@ func TestServerTypedByNameIsRecognized(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := exec.LookPath("cat")
+	other := filepath.Join(t.TempDir(), "peasant")
+	program, err := os.ReadFile(self)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := executable.Write(other, program, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	argv := []string{"peasant", "web", "start", "--port", strconv.Itoa(port)}
-	start := func(path string, args []string) int {
-		cmd := &exec.Cmd{Path: path, Args: args, Env: append(os.Environ(), typedServerChildEnv+"="+typedServerChildValue)}
+	start := func(path string) int {
+		cmd := &exec.Cmd{Path: path, Args: argv, Env: append(os.Environ(), typedServerChildEnv+"="+typedServerChildValue)}
 		input, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		output, err := cmd.StdoutPipe()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,14 +61,21 @@ func TestServerTypedByNameIsRecognized(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = input.Close(); _ = cmd.Wait() })
+		// Start returns while the exec is still under way, and Linux shows an
+		// empty command line until it is done. An echo proves the child runs.
+		if _, err := input.Write([]byte{'.'}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadFull(output, make([]byte, 1)); err != nil {
+			t.Fatal(err)
+		}
 		return cmd.Process.Pid
 	}
 
-	if ok, err := isPeasantWebServer(start(self, argv), port); err != nil || !ok {
+	if ok, err := isPeasantWebServer(start(self), port); err != nil || !ok {
 		t.Errorf("server typed by name = (%v, %v), want recognized", ok, err)
 	}
-	// cat waits on its input under any name, as long as it gets no arguments.
-	if ok, err := isPeasantWebServer(start(other, []string{"peasant"}), port); err != nil || ok {
+	if ok, err := isPeasantWebServer(start(other), port); err != nil || ok {
 		t.Errorf("another program named peasant = (%v, %v), want refused", ok, err)
 	}
 }
