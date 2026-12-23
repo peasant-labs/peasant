@@ -6,6 +6,7 @@ requiredNames:
   - the-browser-opens
   - a-server-that-was-running-is-not-stopped
   - the-browser-does-not-open
+  - the-server-is-stopped-elsewhere
   - set-up-here-instead
   - the-first-step
   - online-when-already-logged-in
@@ -76,6 +77,10 @@ cases:
     browser: fails
     press: [enter]
     wantShown: ["couldn't open setup in your browser: port 8690 is taken by another program", set up here in the terminal]
+  - name: the-server-is-stopped-elsewhere
+    browser: stops
+    press: [enter]
+    wantShown: ["peasant was stopped, so the page in your browser no longer answers.", "› set up in your browser"]
   - name: set-up-here-instead
     press: [enter, enter]
     wantShown: ["1. how you'll use", "› local"]

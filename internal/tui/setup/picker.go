@@ -235,8 +235,8 @@ func (p *picker) Blur()          { p.focused = false }
 func (p *picker) Focused() bool  { return p.focused }
 
 func (p *picker) SetSize(width, height int) {
-	p.width, p.height = width, height
-	p.search.SetSize(max(width-16, 10), 1)
+	p.width, p.height = min(width, listWidth), height
+	p.search.SetSize(max(p.width-16, 10), 1)
 }
 
 // HighlightedID is the row whose preview is shown.

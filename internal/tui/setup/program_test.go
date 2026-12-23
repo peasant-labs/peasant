@@ -160,6 +160,10 @@ func newWorld(t *testing.T, test journey) (*world, Source) {
 			switch test.Browser {
 			case "fails":
 				return Page{}, errors.New("port 8690 is taken by another program")
+			case "stops":
+				ended := make(chan struct{})
+				close(ended)
+				return Page{URL: "http://localhost:8690/kickstart", Ours: true, Ended: ended}, nil
 			case "running":
 				return Page{URL: "http://localhost:8690/kickstart"}, nil
 			}

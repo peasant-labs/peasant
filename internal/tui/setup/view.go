@@ -23,7 +23,7 @@ import (
 const (
 	// commandColumn is where the last page's commands start.
 	commandColumn = 30
-	// listWidth is the list's share of the widest page. The preview has the rest.
+	// listWidth is the widest the list gets. A preview has the rest.
 	listWidth = 72
 	// previewFrom is the narrowest page with room for a preview beside the list.
 	previewFrom = 100
@@ -128,7 +128,7 @@ func (p *Program) said(b *body) {
 	switch {
 	case p.saving:
 		b.gap()
-		b.add(kit.Indent(indent) + p.spinner.CurrentFrame() + p.look.ink3.Render(" saving"))
+		b.add(kit.Indent(indent) + p.spinner.CurrentFrame() + p.look.ink3.Render("saving"))
 	case p.problem != "":
 		b.gap()
 		b.text(p.look.danger, indent, p.problem)
@@ -144,7 +144,7 @@ func (p *Program) welcomePage(out *page) {
 	b.text(p.look.ink3, 0, "setup takes 3 short steps. where do you want to do it?")
 	b.wideGap()
 	if p.starting {
-		b.add(p.spinner.CurrentFrame() + p.look.ink3.Render(" opening setup in your browser"))
+		b.add(p.spinner.CurrentFrame() + p.look.ink3.Render("opening setup in your browser"))
 		return
 	}
 	p.choices(b, p.options(), nil)
@@ -188,7 +188,7 @@ func (p *Program) usePage(out *page, g geometry) {
 			text = p.look.amberStrong.Render("› " + choice.Label)
 			switch {
 			case p.login:
-				text += kit.Indent(3) + p.spinner.CurrentFrame() + p.look.amber.Render(" logging in")
+				text += kit.Indent(3) + p.spinner.CurrentFrame() + p.look.amber.Render("logging in")
 			default:
 				text += kit.Indent(11-indent-lipgloss.Width(choice.Label)) + p.look.ink4.Render(p.key(keymap.ActionConfirm))
 			}
@@ -387,7 +387,7 @@ func (p *Program) sessionsPage(out *page) {
 	b := &out.body
 	switch {
 	case p.scan == onboarding.ScanRunning || p.opening:
-		b.add(p.spinner.CurrentFrame() + p.look.strong.Render(" looking for sessions on this computer"))
+		b.add(p.spinner.CurrentFrame() + p.look.strong.Render("looking for sessions on this computer"))
 		if done, total := p.scanned.counts(); total > 0 {
 			b.text(p.look.ink3, indent, fmt.Sprintf("%d of %d checked.", done, total))
 		}
@@ -509,12 +509,13 @@ func (p *Program) sizePicker() {
 	}
 	g := p.geometry()
 	if p.previews() {
-		p.split = p.split.WithRatio(float64(listWidth) / float64(g.content))
+		// Two columns more than the list takes, so it stays clear of the divider.
+		p.split = p.split.WithRatio(float64(listWidth+2) / float64(g.content))
 		p.split.SetSize(g.content, p.listHeight())
 		return
 	}
 	p.split.SetSize(g.content, p.listHeight())
-	p.picker.SetSize(min(g.content, listWidth), p.listHeight())
+	p.picker.SetSize(g.content, p.listHeight())
 }
 
 func (p *Program) pickerPage(out *page, _ geometry) {
@@ -552,7 +553,7 @@ func (p *Program) pickerPage(out *page, _ geometry) {
 func (p *Program) pickerSaid() string {
 	switch {
 	case p.saving:
-		return p.spinner.CurrentFrame() + p.look.ink3.Render(" saving")
+		return p.spinner.CurrentFrame() + p.look.ink3.Render("saving")
 	case p.problem != "":
 		return p.look.danger.Render(ansi.Truncate(p.problem, p.geometry().content, "…"))
 	}
@@ -563,9 +564,9 @@ func (p *Program) importPage(out *page) {
 	out.rail = p.steps()
 	out.left, out.right = []hint{{action: keymap.ActionStop, label: "stop"}}, nil
 	b := &out.body
-	title := fmt.Sprintf(" importing %d %s", p.importCount, defaults.SessionWord(p.importCount))
+	title := fmt.Sprintf("importing %d %s", p.importCount, defaults.SessionWord(p.importCount))
 	if p.stopping {
-		title = " stopping"
+		title = "stopping"
 		out.left = []hint{{action: keymap.ActionStop, label: "leave now"}}
 	}
 	b.add(p.spinner.CurrentFrame() + p.look.strong.Render(title))

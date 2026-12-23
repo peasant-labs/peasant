@@ -31,6 +31,9 @@ type Page struct {
 	// Ours is false when a peasant server was already running. Leaving setup
 	// stops only a server setup started.
 	Ours bool
+	// Ended is closed when a server setup started stops by itself, such as
+	// after peasant web stop.
+	Ended <-chan struct{}
 }
 
 // Deps are the boundaries the command supplies.
@@ -113,7 +116,8 @@ type (
 		page Page
 		err  error
 	}
-	loginURLMsg struct {
+	pageEndedMsg struct{}
+	loginURLMsg  struct {
 		epoch int
 		url   string
 	}
@@ -284,6 +288,16 @@ func (p *Program) update(msg tea.Msg) tea.Cmd {
 		}
 		p.page = m.page
 		p.show(screenBrowser)
+		if ended := m.page.Ended; ended != nil {
+			return func() tea.Msg { <-ended; return pageEndedMsg{} }
+		}
+		return nil
+	case pageEndedMsg:
+		p.page = Page{}
+		if p.screen == screenBrowser {
+			p.show(screenWelcome)
+			p.problem = "peasant was stopped, so the page in your browser no longer answers."
+		}
 		return nil
 	case loginURLMsg:
 		if m.epoch == p.loginEpoch && p.login {
