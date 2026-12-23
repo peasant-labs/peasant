@@ -35,9 +35,8 @@ interface Case {
     readonly environmentLacks?: string[];
   };
 }
-const fixture = YAML.parse(
-  readFileSync(resolve(process.cwd(), 'src/lib/feedback/testdata/issue_url_cases.yaml'), 'utf8'),
-) as { requiredNames: string[]; cases: Case[] };
+const CASES_PATH = 'src/lib/feedback/testdata/issue_url_cases.yaml';
+const fixture = YAML.parse(readFileSync(resolve(process.cwd(), CASES_PATH), 'utf8')) as { requiredNames: string[]; cases: Case[] };
 
 function draft({ input }: Case): IssueDraftInput {
   const kind = ALL_FEEDBACK_KINDS.find((candidate) => candidate.wire === input.kind);
