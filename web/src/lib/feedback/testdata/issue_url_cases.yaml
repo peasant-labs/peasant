@@ -196,7 +196,7 @@ cases:
       environmentMatchesBodySection: true
       environmentStartsWith: "```text\npeasant version: 0.14.0\n"
       environmentContains:
-        - "route: /sessions/42"
+        - "route: /sessions/[hidden]"
         - "viewport: 1280x800"
         - "theme: dark"
         - "browser: TestBrowser/2.0"
@@ -396,10 +396,30 @@ cases:
       template: "in-app-problem.yml"
       truncated: false
       environmentContains:
-        - "route: /sessions/abc"
+        - "route: /sessions/[hidden]"
       environmentExcludes:
         - "secret=token"
         - "#frag"
+
+  - name: names-in-the-route-stay-out
+    input:
+      kind: problem
+      title: "Branch page is empty"
+      elements: []
+      imageCount: 0
+      context:
+        route: "/map/a1b2c3d4e5f60718293a4b5c/feature-secret-plan/src/secret-file.ts"
+        viewport: { width: 1024, height: 768 }
+        theme: dark
+        appVersion: "1.0.0"
+        userAgent: "UA"
+    expect:
+      template: "in-app-problem.yml"
+      truncated: false
+      environmentContains:
+        - "route: /map/a1b2c3d4e5f60718293a4b5c/[hidden]/[hidden]/[hidden]"
+      environmentExcludes:
+        - "secret"
 
   - name: omits-all-elements-when-single-element-exceeds-cap
     maxLength: 400

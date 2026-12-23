@@ -1,0 +1,22 @@
+# Two sessions that differ only in their hidden texts. Each pair has the same number of
+# characters, so the place of the title must have the same pixels in a feedback
+# screenshot of either. `sameLayout` says that the whole pictures are equal too. They are
+# not when a box or a column shrinks to its text: its size still follows the real width.
+# Every text is made up.
+projectHash: a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90
+requiredNames:
+  - narrow-and-wide-letters
+  - words-in-other-places
+  - long-enough-to-wrap
+cases:
+  - name: narrow-and-wide-letters
+    sameLayout: false
+    titles: [illicit little list, WWWWWWW MMMMMM WWWW]
+  - name: words-in-other-places
+    sameLayout: true
+    titles: [fix the ledger bug, reconcile accounts]
+  - name: long-enough-to-wrap
+    sameLayout: true
+    titles:
+      - move the orchard ledger to the new rounding rules and check every old invoice against them before the harvest report
+      - acknowledgement correspondence infrastructure reconfiguration notwithstanding organizational misunderstandings, okay

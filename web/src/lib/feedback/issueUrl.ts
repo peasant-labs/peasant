@@ -55,12 +55,24 @@ export function templateForKind(kind: FeedbackKind): string {
   return kind.template;
 }
 
+const OPAQUE_ID = /^[0-9a-f][0-9a-f-]{15,}$/i;
+const HIDDEN_PART = '[hidden]';
+
+/**
+ * A page's address for a public issue: which page it is, without query and hash. After
+ * the page, only ids stay: any other part can be a project, branch or file name.
+ */
+export function publicRoute(route: string): string {
+  const [path] = route.split(/[?#]/, 1);
+  const [root, page, ...rest] = path.split('/');
+  if (page === undefined) return path;
+  return [root, page, ...rest.map((part) => (part === '' || OPAQUE_ID.test(part) ? part : HIDDEN_PART))].join('/');
+}
+
 export function formatEnvironmentBlock(ctx: FeedbackContextInfo): string {
-  // Defensively strip query/hash in case a caller passed a full location path.
-  const route = (ctx.route.split('?')[0] ?? '').split('#')[0] ?? '';
   return [
     `peasant version: ${ctx.appVersion}`,
-    `route: ${route}`,
+    `route: ${publicRoute(ctx.route)}`,
     `viewport: ${ctx.viewport.width}x${ctx.viewport.height}`,
     `theme: ${ctx.theme}`,
     `browser: ${ctx.userAgent}`,

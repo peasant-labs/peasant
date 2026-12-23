@@ -307,8 +307,9 @@ describe('domTarget', () => {
 
     const adapter = createBrowserPickerAdapter(() => c.masked);
     expect(adapter.describe(el!)).toEqual(info);
-    expect(adapter.labelFor(el!)).toBe(c.label);
-    expect(adapter.sectionOf(el!)).toBe(c.section);
+    // The name beside the pointer is only on this screen, so it may hold more than the link does.
+    expect(adapter.labelFor(el!)).toBe(feedbackLabelFor(el!));
+    expect(adapter.sectionOf(el!)).toBe(feedbackSectionOf(el!));
     expect(adapter.isIgnoredElement(el!)).toBe(false);
   });
 

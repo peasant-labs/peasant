@@ -15,6 +15,7 @@ import {
   FEEDBACK_MASK_TARGETS,
   feedbackMaskProps,
   isInsideMaskedElement,
+  replaceMaskedContent,
   selectorsForMaskMode,
 } from './masking';
 import { ALL_MASK_CATEGORIES, ALL_MASK_MODES, MaskCategory, MaskMode } from './types';
@@ -65,6 +66,14 @@ interface MatchCase {
   expectedMasked: boolean;
 }
 
+interface ReplaceCase {
+  name: string;
+  html: string;
+  pick: string;
+  mode: string;
+  expected: string;
+}
+
 interface CssCase {
   name: string;
   mode: string;
@@ -90,7 +99,7 @@ function loadFixture() {
     parseStrictYAML(readFileSync(resolve(process.cwd(), FIXTURE_PATH), 'utf8'), 'masking_cases'),
     'masking_cases',
   );
-  requireExactRequiredFields(root, ['matchCases', 'cssCases', 'propsCases', 'conditionalPropsCases'], 'masking_cases');
+  requireExactRequiredFields(root, ['matchCases', 'replaceCases', 'cssCases', 'propsCases', 'conditionalPropsCases'], 'masking_cases');
 
   const matchCases = loadInventory(root, 'matchCases').map((row, index) => {
     requireExactRequiredFields(row, ['name', 'html', 'target', 'mode', 'expectedMasked'], `matchCases[${index}]`);
@@ -98,6 +107,14 @@ function loadFixture() {
       throw new Error(`matchCases[${index}].mode is invalid`);
     }
     return row as unknown as MatchCase;
+  });
+
+  const replaceCases = loadInventory(root, 'replaceCases').map((row, index) => {
+    requireExactRequiredFields(row, ['name', 'html', 'pick', 'mode', 'expected'], `replaceCases[${index}]`);
+    if (typeof row.mode !== 'string' || !(row.mode in MODE_BY_WIRE)) {
+      throw new Error(`replaceCases[${index}].mode is invalid`);
+    }
+    return row as unknown as ReplaceCase;
   });
 
   const cssCases = loadInventory(root, 'cssCases').map((row, index) => {
@@ -133,7 +150,7 @@ function loadFixture() {
     return row as unknown as ConditionalPropsCase;
   });
 
-  return { matchCases, cssCases, propsCases, conditionalPropsCases };
+  return { matchCases, replaceCases, cssCases, propsCases, conditionalPropsCases };
 }
 
 const fixture = loadFixture();
@@ -172,6 +189,13 @@ describe('masking', () => {
     expect(isInsideMaskedElement(el!, MODE_BY_WIRE[c.mode])).toBe(c.expectedMasked);
   });
 
+  it.each(fixture.replaceCases)('replace: $name', (c) => {
+    document.body.innerHTML = c.html;
+    const el = document.body.querySelector(c.pick)!;
+    replaceMaskedContent(el, (part) => isInsideMaskedElement(part, MODE_BY_WIRE[c.mode]));
+    expect(document.body.innerHTML).toBe(c.expected);
+  });
+
   it.each(fixture.cssCases)('css: $name', (c) => {
     const css = buildMaskStyleCss(MODE_BY_WIRE[c.mode]);
     for (const snippet of c.mustContain) {
@@ -185,7 +209,7 @@ describe('masking', () => {
   it('transcript mask obscures only text and non-SVG media while sensitive inputs keep solid background blocks', () => {
     const maskedCss = buildMaskStyleCss(MaskMode.Masked);
     const [transcriptSection, sensitiveSection] = maskedCss.split('[data-feedback-mask="sensitive-inputs"],');
-    expect(transcriptSection).toContain('text-shadow: 0 0 7px var(--ink-3) !important;');
+    expect(transcriptSection).toContain('text-shadow: none !important;');
     expect(transcriptSection).not.toContain('background:');
     expect(transcriptSection).toContain('[data-feedback-mask="transcript-content"] svg {\n  color: var(--ink-2) !important;\n}');
     expect(transcriptSection).toContain('[data-feedback-mask="transcript-content"] img');
