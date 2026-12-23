@@ -85,13 +85,15 @@ func TestPipeline_DryRunScansThroughTheBoundedWorkerPool(t *testing.T) {
 
 	hold := func(_ context.Context, sessionID string) string {
 		enter()
-		defer leave(sessionID)
 		if sessionID == ids[0] {
+			defer leave(sessionID)
 			close(firstOn)
 			wait(sessionID, allOthersDone)
 			return ""
 		}
+		// Deferred calls run in reverse: record this finish, then let the first scan go.
 		defer othersDone.Done()
+		defer leave(sessionID)
 		wait(sessionID, firstOn)
 		if sessionID == ids[len(ids)-1] {
 			return heldReason
