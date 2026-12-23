@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { fetchSyncIngestStatus } from '@/lib/kickstart/client';
-import type { SyncIngestProgress } from '@/lib/kickstart/model';
+import type { SyncIngestProgress, SyncIngestStatus } from '@/lib/kickstart/model';
 
 /** How often a running import is asked how far it is. */
 export const IMPORT_PROGRESS_MS = 1000;
@@ -15,10 +15,12 @@ export interface ImportProgress extends SyncIngestProgress {
 /**
  * How far a running import has read. The live topic says that an import started
  * and how it ended; the counts in between are only on the status route, so the
- * route is asked while `running` holds and at no other time. A read that fails
- * keeps the last count: the topic still says how the import ends.
+ * route is asked while `running` holds and at no other time. Each answer goes to
+ * `onStatus` too, because the topic says nothing about the end of an import that
+ * this page joined or that a stopped server took with it. A read that fails keeps
+ * the last count.
  */
-export function useImportProgress(running: boolean): ImportProgress | null {
+export function useImportProgress(running: boolean, onStatus: (status: SyncIngestStatus) => void): ImportProgress | null {
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   useEffect(() => {
     if (!running) return undefined;
@@ -28,6 +30,7 @@ export function useImportProgress(running: boolean): ImportProgress | null {
     const ask = async () => {
       try {
         const status = await fetchSyncIngestStatus();
+        if (current) onStatus(status);
         if (current && status.progress !== null) {
           const { done, total } = status.progress;
           first ??= { done, at: Date.now() };
@@ -43,7 +46,7 @@ export function useImportProgress(running: boolean): ImportProgress | null {
       current = false;
       clearTimeout(timer);
     };
-  }, [running]);
+  }, [running, onStatus]);
   return progress;
 }
 

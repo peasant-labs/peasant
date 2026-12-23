@@ -206,7 +206,7 @@ statuses:
     - a-failed-import-ends-with-its-reason
     - a-failed-import-without-a-reason-says-so
     - a-running-import-has-no-end-yet
-    - an-import-that-never-ran-has-no-end
+    - a-server-that-ran-no-import-was-started-after-it-stopped
     - a-finished-import-without-counts-is-refused
     - a-negative-count-is-refused
     - an-unknown-status-is-refused
@@ -238,9 +238,9 @@ statuses:
     - name: a-running-import-has-no-end-yet
       body: {status: running}
       end: null
-    - name: an-import-that-never-ran-has-no-end
+    - name: a-server-that-ran-no-import-was-started-after-it-stopped
       body: {status: idle}
-      end: null
+      end: {state: failed, new: 0, updated: 0, error: peasant was stopped before the import was done. what came in is saved. import again for the rest.}
     - name: a-finished-import-without-counts-is-refused
       body: {status: done}
       refuses: [reports no counts, breaks the Local API contract, GET /api/v1/sync/ingest/status]

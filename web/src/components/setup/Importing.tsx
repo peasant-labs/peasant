@@ -2,7 +2,7 @@
 
 import { Check } from 'lucide-react';
 import { Button } from '@/lib/ft-ui';
-import type { KickstartIngest } from '@/lib/kickstart/model';
+import type { KickstartIngest, SyncIngestStatus } from '@/lib/kickstart/model';
 import { KickstartIngestState } from '@/lib/kickstart/values';
 import { SETUP_COPY } from '@/lib/setup/copy';
 import { formatCount, formatElapsed, formatTimeLeft } from '@/lib/setup/format';
@@ -21,6 +21,7 @@ export function Importing({
   notes,
   error,
   importAgain,
+  onStatus,
   onExit,
   onFinish,
 }: {
@@ -29,12 +30,14 @@ export function Importing({
   notes: readonly string[];
   error: Error | null;
   importAgain: () => void;
+  /** Told how the import stands, each time the page asks. */
+  onStatus: (status: SyncIngestStatus) => void;
   onExit: () => void;
   onFinish: () => void;
 }) {
   const running = ingest.state === KickstartIngestState.Running;
   const done = ingest.state === KickstartIngestState.Idle;
-  const progress = useImportProgress(running);
+  const progress = useImportProgress(running, onStatus);
   const seconds = useElapsedSeconds(running);
   const imported = ingest.new + ingest.updated;
   const percent = done ? 100 : progress === null ? 0 : Math.round((progress.done / progress.total) * 100);
@@ -47,11 +50,12 @@ export function Importing({
 
   let title: string = SETUP_COPY.importing;
   if (done) title = imported === 0 ? SETUP_COPY.importedNothing : SETUP_COPY.imported;
+  else if (ingest.state === KickstartIngestState.Failed) title = SETUP_COPY.importStopped;
   const left = running && progress !== null ? formatTimeLeft({ ...progress.pace, left: progress.total - progress.done }) : null;
 
   return (
     <SetupShell
-      title={SETUP_COPY.importing}
+      title={title}
       rail={rail}
       onExit={onExit}
       footStart={

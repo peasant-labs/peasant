@@ -38,6 +38,7 @@ function makeApi(overrides: Partial<KickstartSessionApi> = {}): KickstartSession
     commit: vi.fn(async () => {}),
     rescan: vi.fn(async () => {}),
     reloadTree: vi.fn(async () => {}),
+    followImport: () => undefined,
     importNow: vi.fn(async () => {}),
     reopen: vi.fn(async () => {}),
     dismissOverwritten: vi.fn(),

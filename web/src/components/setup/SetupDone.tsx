@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { ExternalLink } from 'lucide-react';
 import { Button } from '@/lib/ft-ui';
 import { SELECTION_ROUTE } from '@/lib/kickstart/entry';
+import type { KickstartIngest } from '@/lib/kickstart/model';
+import { KickstartIngestState } from '@/lib/kickstart/values';
 import { SETUP_COPY } from '@/lib/setup/copy';
 import { formatCount } from '@/lib/setup/format';
 import { onlineCollectivesHref } from '@/lib/village/links';
@@ -24,19 +26,31 @@ const HOME: Next = { title: 'open your sessions', detail: 'everything you import
 
 /**
  * The end of setup: what came in, and where to go next. None of it publishes
- * anything by itself. `chosen` is how many sessions this computer's saved choice
- * holds, which is not none for a person who runs setup again and skips.
+ * anything by itself. `ingest` is null when no import was started. `chosen` is
+ * how many sessions this computer's saved choice holds, which is not none for a
+ * person who runs setup again and skips.
  */
-export function SetupDone({ rail, imported, chosen, onExit, onFinish }: { rail: SetupRail; imported: number; chosen: number; onExit: () => void; onFinish: () => void }) {
+export function SetupDone({ rail, ingest, chosen, onExit, onFinish }: { rail: SetupRail; ingest: KickstartIngest | null; chosen: number; onExit: () => void; onFinish: () => void }) {
   const collectives: Next = { title: 'find collectives', detail: 'when you want to share with others.', action: 'browse collectives', href: onlineCollectivesHref(), external: true };
+  const imported = ingest === null ? 0 : ingest.new + ingest.updated;
+  const unfinished = ingest?.state === KickstartIngestState.Failed;
+  let lede: string = chosen > 0 ? SETUP_COPY.nothingNew : SETUP_COPY.nothingImported;
+  // With an earlier choice, what its import brought in is not known here, so nothing is said about it.
+  if (ingest === null && chosen > 0) lede = SETUP_COPY.importSkipped;
+  else if (imported > 0) lede = `${formatCount(imported)} ${imported === 1 ? 'session' : 'sessions'} imported.`;
+  else if (unfinished) lede = SETUP_COPY.importUnfinished;
+  else if (ingest?.state === KickstartIngestState.Busy) lede = `${ingest.state.label}.`;
   // With nothing chosen there is nothing to publish or open yet, so the first way on is to choose.
-  const next = imported > 0 || chosen > 0 ? [PUBLISH, HOME, collectives] : [CHOOSE, collectives];
+  // An unfinished import is chosen again to bring in its rest, and what came in is on home.
+  let next = [CHOOSE, collectives];
+  if (unfinished) next = [CHOOSE, HOME, collectives];
+  else if (imported > 0 || chosen > 0) next = [PUBLISH, HOME, collectives];
   return (
     <SetupShell title={SETUP_COPY.finished} rail={rail} onExit={onExit} primary={{ label: 'finish', run: onFinish }}>
       <div className="setup-done-head">
         <div>
           <h2 className="setup-h-hero">{SETUP_COPY.finished}</h2>
-          <p className="setup-lede">{imported > 0 ? `${formatCount(imported)} ${imported === 1 ? 'session' : 'sessions'} imported.` : chosen > 0 ? SETUP_COPY.nothingNew : SETUP_COPY.nothingImported}</p>
+          <p className="setup-lede">{lede}</p>
         </div>
         <SetupPicture picture="done" />
       </div>

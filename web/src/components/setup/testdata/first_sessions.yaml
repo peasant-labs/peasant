@@ -21,6 +21,9 @@ requiredNames:
   - an-import-says-about-how-long-is-left
   - an-import-with-nothing-new-says-so
   - an-import-that-fails-can-be-tried-again
+  - an-import-that-a-stopped-server-took-with-it-is-over
+  - a-page-opened-during-an-import-shows-it-to-its-end
+  - a-late-answer-from-before-the-import-does-not-end-it
   - back-returns-to-the-saved-steps
   - two-quick-ticks-keep-both
   - a-refused-tick-gives-way-to-the-saved-choice
@@ -125,9 +128,9 @@ cases:
       "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
       "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
       "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: running, new: 0, updated: 0}, nextSteps: [config]}}
-      "GET /api/v1/sync/ingest/status": {body: {status: running, progress: {EXTRACT+WRITE: {total: 40, done: 12, ended: false}}}}
     steps:
       - expectText: [2 chosen]
+      - script: {route: "GET /api/v1/sync/ingest/status", answers: {body: {status: running, progress: {EXTRACT+WRITE: {total: 40, done: 12, ended: false}}}}}
       - click: import 2
       - expectText: [importing your sessions, 12 of 40 sessions, setup saved]
       - expectControl: {role: progressbar, name: sessions imported, valueNow: 12}
@@ -146,8 +149,9 @@ cases:
       "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
       "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
       "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: running, new: 0, updated: 0}, nextSteps: [config]}}
-      "GET /api/v1/sync/ingest/status": {body: {status: running}}
     steps:
+      - expectText: [2 chosen]
+      - script: {route: "GET /api/v1/sync/ingest/status", answers: {body: {status: running}}}
       - click: import 2
       - expectText: [finding your sessions]
       - expectNoText: [" of "]
@@ -158,8 +162,9 @@ cases:
       "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
       "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
       "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: running, new: 0, updated: 0}, nextSteps: [config]}}
-      "GET /api/v1/sync/ingest/status": {body: {status: running, progress: {EXTRACT+WRITE: {total: 20, done: 5, ended: false}}}}
     steps:
+      - expectText: [2 chosen]
+      - script: {route: "GET /api/v1/sync/ingest/status", answers: {body: {status: running, progress: {EXTRACT+WRITE: {total: 20, done: 5, ended: false}}}}}
       - click: import 2
       - expectText: [5 of 20 sessions]
       # Five were done at the first look. How fast they went is not known.
@@ -195,6 +200,57 @@ cases:
       - expectText: [the store is locked]
       - click: try again
       - expectCalls: {route: "POST /api/v1/sync/ingest", count: 1}
+
+  # A server that was started after the import stopped has run none, and says so.
+  - name: an-import-that-a-stopped-server-took-with-it-is-over
+    fakeTimers: clock
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: running, new: 0, updated: 0}, nextSteps: [config]}}
+      "POST /api/v1/sync/ingest": {body: {status: started}}
+    steps:
+      - expectText: [2 chosen]
+      - script: {route: "GET /api/v1/sync/ingest/status", answers: {body: {status: running, progress: {EXTRACT+WRITE: {total: 40, done: 12, ended: false}}}}}
+      - click: import 2
+      - expectText: [importing your sessions, 12 of 40 sessions]
+      - script: {route: "GET /api/v1/sync/ingest/status", answers: {body: {status: idle}}}
+      - advance: 1000
+      - expectText: [the import stopped, 12 of 40 sessions, peasant was stopped before the import was done. what came in is saved.]
+      - expectNoText: [importing your sessions, so far]
+      - click: finish
+      - expectText: [peasant is set up, the import stopped before it was done.]
+      - expectNoText: [no new sessions imported.]
+      - expectLink: {name: choose sessions, href: /selection}
+      - expectLink: {name: open home, href: /}
+
+  - name: a-page-opened-during-an-import-shows-it-to-its-end
+    fakeTimers: clock
+    server:
+      "GET /api/v1/sync/ingest/status": {body: {status: running, progress: {EXTRACT+WRITE: {total: 40, done: 12, ended: false}}}}
+    steps:
+      - expectText: [importing your sessions, 12 of 40 sessions]
+      - expectControl: {role: button, name: skip for now, present: false}
+      - script: {route: "GET /api/v1/sync/ingest/status", answers: {body: {status: done, result: {new: 28, updated: 0}}}}
+      - advance: 1000
+      - expectText: [your sessions are in, 28 sessions imported]
+      - expectNoCalls: /commit
+
+  # The page asked when it opened, and the answer came after the import began.
+  - name: a-late-answer-from-before-the-import-does-not-end-it
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: running, new: 0, updated: 0}, nextSteps: [config]}}
+      "GET /api/v1/sync/ingest/status": [{held: true, body: {status: idle}}, {body: {status: running, progress: {EXTRACT+WRITE: {total: 40, done: 12, ended: false}}}}]
+    steps:
+      - expectText: [2 chosen]
+      - click: import 2
+      - expectText: [importing your sessions, 12 of 40 sessions]
+      - release: "GET /api/v1/sync/ingest/status"
+      - settle: true
+      - expectText: [importing your sessions, 12 of 40 sessions]
+      - expectNoText: [the import stopped]
 
   - name: back-returns-to-the-saved-steps
     server:
@@ -244,6 +300,8 @@ cases:
       "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
       "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: running, new: 0, updated: 0}, nextSteps: [config]}}
     steps:
+      - expectText: [2 chosen]
+      - script: {route: "GET /api/v1/sync/ingest/status", answers: {body: {status: running}}}
       - click: import 2
       - expectText: [importing your sessions]
       - click: review & save
@@ -269,7 +327,8 @@ cases:
     steps:
       - expectText: [2 chosen]
       - click: skip for now
-      - expectText: [no new sessions imported.]
+      - expectText: [you skipped importing for now.]
+      - expectNoText: [no new sessions imported.]
       - expectLink: {name: open home, href: /}
 
   - name: another-tabs-choice-that-was-replaced-is-named
