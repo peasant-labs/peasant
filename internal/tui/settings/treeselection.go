@@ -841,6 +841,27 @@ func reconcileTouchedSelection(
 	return next, true, nil
 }
 
+// reconcileListedSelection applies one touched edit and then records what the
+// forest shows as left out, through the rule the setup page saves with. A row
+// that is not chosen would otherwise be taken for a new branch and imported.
+func reconcileListedSelection(
+	roots []*kit.TreeNode,
+	current TreeSelection,
+	unmatched UnmatchedBaseline,
+	scopes []selectionScope,
+	autoIngestNewBranches bool,
+) (TreeSelection, bool, error) {
+	forest := selectionForest(roots)
+	open := onboarding.WithoutListedExclusions(forest, current.ToSelectionConfig(autoIngestNewBranches))
+	next, _, err := reconcileTouchedSelection(TreeSelection{Mode: open.Mode, Harnesses: open.Harnesses}, unmatched, scopes, autoIngestNewBranches)
+	if err != nil {
+		return current, false, err
+	}
+	settled := onboarding.ExcludeLeftOut(forest, next.ToSelectionConfig(autoIngestNewBranches))
+	result := TreeSelection{Mode: settled.Mode, Harnesses: settled.Harnesses}
+	return result, !reflect.DeepEqual(result, current), nil
+}
+
 // groupTouchedProjectSelections retains the established select-all shape when
 // every path in a same-remote, same-policy group was explicitly touched. A
 // single-path action cannot pull an unrelated sibling into this grouping.
@@ -1076,9 +1097,8 @@ func reconcileSelectionScope(next *TreeSelection, scope selectionScope, autoInge
 	}
 
 	if len(configured.Projects) == 0 && len(configured.Sessions) == 0 && !wasUnrestricted {
-		if len(configured.Exclusions.Branches) > 0 || len(configured.Exclusions.Sessions) > 0 {
-			return fmt.Errorf("clearing the final positive choice for harness %q would leave unrelated exclusions without a positive selection", scope.harness)
-		}
+		// Exclusions alone would mean "everything except these", so they go with
+		// the last choice they narrowed.
 		delete(next.Harnesses, scope.harness)
 	} else {
 		next.Harnesses[scope.harness] = configured

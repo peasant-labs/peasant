@@ -105,6 +105,8 @@ cases:
         claude-code:
           projects:
             - {gitRemote: "git@github.com:acme/tool.git", clonePaths: [/fixtures/team-a/tool], branches: [main]}
+          exclusions:
+            branches: [{clonePath: /fixtures/team-a/tool, branches: [feature]}]
 
   - name: new-branch-follows-enabled-policy
     listings:
@@ -207,6 +209,8 @@ cases:
         claude-code:
           projects:
             - {gitRemote: "git@github.com:acme/tool.git", clonePaths: [/fixtures/team-a/tool], branches: [gone, main]}
+          exclusions:
+            branches: [{clonePath: /fixtures/team-a/tool, branches: [release]}]
 
   - name: clearing-available-project-does-not-recreate-it-for-an-unavailable-branch
     listings:
@@ -288,6 +292,8 @@ cases:
           projects:
             - {name: app, clonePaths: [/fixtures/team-a/app], branches: [main, release]}
             - {name: app, clonePaths: [/fixtures/team-b/app], branches: [release, unavailable]}
+          exclusions:
+            branches: [{clonePath: /fixtures/team-b/app, branches: [main]}]
 
   - name: ambiguous-pathless-name-selects-nothing
     listings:
@@ -622,6 +628,8 @@ cases:
         claude-code:
           projects:
             - {gitRemote: "git@github.com:acme/tool.git", clonePaths: [/fixtures/team-a/tool], branches: [main]}
+          exclusions:
+            branches: [{clonePath: /fixtures/team-a/tool, branches: [feature]}]
 
   # Antigravity CLI sessions preserve selected-branch tracking and restore across reloads.
   - name: restore-antigravity-cli-selected-branch
@@ -647,3 +655,5 @@ cases:
         antigravity-cli:
           projects:
             - {gitRemote: "git@github.com:acme/cliapp.git", clonePaths: [/fixtures/team-a/cliapp], branches: [main]}
+          exclusions:
+            branches: [{clonePath: /fixtures/team-a/cliapp, branches: [feature]}]
