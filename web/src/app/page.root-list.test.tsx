@@ -99,6 +99,7 @@ interface FilterCase {
   expectedRows: string[];
   expectedPages?: number[];
   expectedLabels?: Record<string, string>;
+  expectedNotes?: string[];
   expectedGroups?: string[];
   steps?: { expand?: string; children: string[]; groups?: string[]; refresh?: boolean; filter?: string }[];
   childLabels?: Record<string, string>;
@@ -140,7 +141,7 @@ function loadFilterCases(): FilterCase[] {
   requireUniqueNames(cases, 'root publish filters fixture.cases');
   cases.forEach((testCase, index) => {
     const where = `root publish filters fixture.cases[${index}]`;
-    requireExactFields(testCase, ['name', 'readState', 'expectedSessions', 'sessions', 'filter', 'expectedCounts', 'expectedRows', 'expectedPages', 'expectedLabels', 'expectedGroups', 'steps', 'childLabels', 'searchChild'], where);
+    requireExactFields(testCase, ['name', 'readState', 'expectedSessions', 'sessions', 'filter', 'expectedCounts', 'expectedRows', 'expectedPages', 'expectedLabels', 'expectedNotes', 'expectedGroups', 'steps', 'childLabels', 'searchChild'], where);
     if (testCase.readState !== undefined && (!['pending', 'error'].includes(String(testCase.readState)) || testCase.expectedSessions !== null)) {
       throw new Error(`${where}: an unavailable root read must name pending or error and expect null sessions`);
     }
@@ -552,6 +553,11 @@ describe('root page publish filters', () => {
 
       for (const [id, label] of Object.entries(testCase.expectedLabels ?? {})) {
         await waitFor(() => expect(stateLabel(list, id)).toBe(label));
+      }
+      if (testCase.expectedNotes) {
+        const notes = [...list.querySelectorAll('.libt-group-head')].map((head) =>
+          `${head.querySelector('.libt-group-label')?.textContent}: ${head.querySelector('.libt-group-note')?.textContent?.trim()}`);
+        expect(notes).toEqual(testCase.expectedNotes);
       }
 
        // Filter membership stays server-owned; totals are intentionally omitted.

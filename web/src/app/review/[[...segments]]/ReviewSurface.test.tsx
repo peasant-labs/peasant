@@ -90,7 +90,7 @@ vi.mock('@peasant-labs/fairtrade/graph', async (importOriginal) => {
             share evidence conversations
           </button>
           <button type="button" onClick={() => p.onOpenSession?.('sess-a')}>
-            open evidence session
+            {OPEN_SESSION}
           </button>
           {diffResult?.error && <p data-testid="diff-error">{diffResult.error}</p>}
         </>
@@ -99,6 +99,7 @@ vi.mock('@peasant-labs/fairtrade/graph', async (importOriginal) => {
   };
 });
 
+const OPEN_SESSION = 'open evidence session';
 const REVIEW_OK = { repoFound: true, defaultBranch: 'main', changes: [], recentCommits: [], sessions: [] };
 const DETAIL_OK = {
   branch: 'feat/x', baseRef: 'abc', defaultBranch: 'main', files: [],
@@ -409,7 +410,7 @@ describe('ReviewSurface — fetch states', () => {
     expect(routerPush).toHaveBeenCalledWith('/share?sessions=sess-b,sess-a');
 
     // A session opens on its own page, and its way back is this change.
-    fireEvent.click(screen.getByRole('button', { name: /open evidence session/i }));
+    fireEvent.click(screen.getByRole('button', { name: OPEN_SESSION }));
     const [opened] = routerPush.mock.lastCall as [string];
     const url = new URL(opened, 'http://peasant.local');
     expect(url.pathname).toBe(`/projects/${PROJECT_HASH}/sess-a`);

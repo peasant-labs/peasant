@@ -151,7 +151,7 @@ cases:
     push: published
     steps: []
     expect:
-      bar: { state: auto-publish, text: 'auto-publish on, Acme Platform', action: publish }
+      bar: { state: auto-publish, text: 'automatic publishing on, Acme Platform', action: publish }
       popup: null
 
   - name: unpublished-outside-ingestion-selection
