@@ -45,6 +45,7 @@ type uploadPartsCase struct {
 
 const (
 	answerDrop    = "drop"
+	answerSucceed = "ok"
 	errorCanceled = "canceled"
 	refusePublish = "publish"
 	fakePartBytes = 4 << 20
@@ -96,6 +97,10 @@ func (v *scriptedVillage) routes() http.Handler {
 			}
 			with := v.answers[at].With
 			v.answers = slices.Delete(v.answers, at, at+1)
+			if with == answerSucceed {
+				succeed(w, r, body)
+				return
+			}
 			if with == answerDrop {
 				resetConnection(v.t, w)
 				return

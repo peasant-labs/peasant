@@ -4,7 +4,8 @@
 #   publishes   how many times the same client publishes (1 when absent)
 #   answers     what Village does with a request the first time it would succeed,
 #               in order: an HTTP status, or drop for a connection that ends
-#               without an answer. Every other request succeeds.
+#               without an answer. ok lets one succeed, to script a later one.
+#               Every other request succeeds.
 #   refuse      where the caller refuses to go on: "part 2", or publish for the
 #               moment before the request that makes Village publish
 #   cancel      the request during which the caller cancels its context, which is
@@ -28,6 +29,7 @@ requiredNames:
   - gives-up-on-a-part-and-drops-the-upload
   - a-refused-publish-drops-the-upload
   - a-lost-answer-starts-over
+  - a-lost-answer-nobody-can-settle-is-unsettled
   - a-publish-nobody-answers-is-unsettled
   - an-expired-upload-starts-over
   - a-second-expired-upload-is-an-error
@@ -76,10 +78,18 @@ cases:
     requests: [start, part 1, part 2, part 3, complete, cancel]
     error: peasant online returned 422
   - name: a-lost-answer-starts-over
-    # Village published and the answer was lost, so the upload is gone. Publishing
-    # again is safe: Village answers with the receipt it holds.
+    # Village published and the answer was lost, so the upload is gone. Sending the
+    # same operation again asks whether it is there: Village knows it by its
+    # fingerprint, writes nothing and answers with the receipt it holds.
     answers: [{to: complete, with: drop}, {to: complete, with: "404"}]
     requests: [start, part 1, part 2, part 3, complete, complete, start, part 1, part 2, part 3, complete]
+  - name: a-lost-answer-nobody-can-settle-is-unsettled
+    # The upload is gone, which may mean published, and asking again does not get
+    # through. The caller has to hear that it is not known.
+    answers: [{to: complete, with: drop}, {to: complete, with: "404"}, {to: start, with: ok}, {to: start, with: "503"}, {to: start, with: "503"}, {to: start, with: "503"}, {to: start, with: "503"}]
+    requests: [start, part 1, part 2, part 3, complete, complete, start, start, start, start]
+    error: gave up after 4 attempts
+    unsettled: true
   - name: a-publish-nobody-answers-is-unsettled
     answers: [{to: complete, with: drop}, {to: complete, with: drop}, {to: complete, with: drop}, {to: complete, with: drop}]
     requests: [start, part 1, part 2, part 3, complete, complete, complete, complete, cancel]

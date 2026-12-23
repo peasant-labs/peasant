@@ -33,9 +33,11 @@ var (
 // part. The upload is the metadata document followed by the transcript, cut into
 // the part size Village chose, and nothing is published before the last request.
 //
-// An upload that turns out to be gone is started over once. That is safe also
-// when it is gone because Village published it: publishing the same operation
-// again is answered with the receipt Village holds.
+// An upload that turns out to be gone is started over once. When it is gone
+// because Village published it, that is the question whether the transcript is
+// there with this content: Village knows the operation by its fingerprint, writes
+// nothing and answers with the receipt it holds. No read serves that receipt.
+// When the question gets no answer either, the publish ends unsettled.
 func (c *VillageClient) publishInParts(ctx context.Context, metadata, transcript []byte, asked *publishAsk) (schema.AuthoritativePublishResponse, int, error) {
 	documents := append(metadata[:len(metadata):len(metadata)], transcript...)
 	receipt, status, err := c.publishUpload(ctx, documents, len(metadata), asked)
