@@ -929,7 +929,9 @@ export interface SessionGroupDisclosureProps {
   onToggle: () => void;
   rowsID: string;
   bare?: boolean;
+  /** @deprecated Ignored since fairtrade 0.9.1: the disclosure has one compact form. */
   indent?: boolean;
+  /** @deprecated Ignored since fairtrade 0.9.1: the disclosure shows no action hint. */
   showActionHint?: boolean;
   children?: ReactNode;
 }

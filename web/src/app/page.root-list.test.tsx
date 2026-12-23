@@ -442,7 +442,9 @@ describe('root page publish filters', () => {
         expect(parent!.nextElementSibling).toBe(group);
         expect(parent!.contains(group)).toBe(false);
         expect(group.querySelector('[data-session-id]')).toBeNull();
-        expect(group.querySelector('.sgd')).toHaveClass('sgd-bare', 'sgd-indent');
+        expect(group.querySelector('.sgd')).toHaveClass('sgd-bare');
+        expect(group.querySelector('.sgd')).not.toHaveClass('sgd-indent');
+        expect(group.querySelector('.sgd-show')).toBeNull();
       };
 
       for (const key of Object.keys(FILTER_LABELS) as CountKey[]) {
