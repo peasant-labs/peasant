@@ -36,20 +36,29 @@ const (
 	callStop    jobsCall = "stop"
 )
 
+// stopAnswer is what a stop has said by the end of a step.
+type stopAnswer string
+
+const (
+	stopUnasked stopAnswer = ""
+	stopEnded   stopAnswer = "ended"
+	stopWaits   stopAnswer = "waits"
+)
+
 type jobsOp struct {
-	Do      jobsCall  `yaml:"do"`
-	ID      string    `yaml:"id"`
-	IDs     []string  `yaml:"ids"`
-	Add     []string  `yaml:"add"`
-	Done    int64     `yaml:"done"`
-	Total   int64     `yaml:"total"`
-	Part    int64     `yaml:"part"`
-	Kept    int64     `yaml:"kept"`
-	Failed  bool      `yaml:"failed"`
-	Error   string    `yaml:"error"`
-	Answers string    `yaml:"answers"`
-	Cancels *bool     `yaml:"cancels"`
-	Lists   *[]string `yaml:"lists"`
+	Do      jobsCall   `yaml:"do"`
+	ID      string     `yaml:"id"`
+	IDs     []string   `yaml:"ids"`
+	Add     []string   `yaml:"add"`
+	Done    int64      `yaml:"done"`
+	Total   int64      `yaml:"total"`
+	Part    int64      `yaml:"part"`
+	Kept    int64      `yaml:"kept"`
+	Failed  bool       `yaml:"failed"`
+	Error   string     `yaml:"error"`
+	Answers stopAnswer `yaml:"answers"`
+	Cancels *bool      `yaml:"cancels"`
+	Lists   *[]string  `yaml:"lists"`
 }
 
 type jobsFixture struct {
@@ -161,8 +170,8 @@ func TestRegistry(t *testing.T) {
 					t.Fatalf("%s answered %v, want %v", where, err, want)
 				}
 				switch op.Answers {
-				case "":
-				case "ended":
+				case stopUnasked:
+				case stopEnded:
 					select {
 					case err := <-stopping:
 						if err != nil {
@@ -171,7 +180,7 @@ func TestRegistry(t *testing.T) {
 					case <-time.After(5 * time.Second):
 						t.Fatalf("%s: the stop did not answer", where)
 					}
-				case "waits":
+				case stopWaits:
 					select {
 					case err := <-stopping:
 						t.Fatalf("%s: the stop answered (%v) before the work ended", where, err)
@@ -181,7 +190,7 @@ func TestRegistry(t *testing.T) {
 					t.Fatalf("%s: unknown answer %q", where, op.Answers)
 				}
 				if op.Cancels != nil {
-					if op.Answers == "waits" && *op.Cancels {
+					if op.Answers == stopWaits && *op.Cancels {
 						<-contexts[op.ID].Done()
 					}
 					canceled := contexts[op.ID].Err() != nil
