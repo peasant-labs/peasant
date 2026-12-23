@@ -66,7 +66,9 @@ func TestMigrateConsentAfterUpgradeMounted(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := ansi.Strip(output.String())
-	if !strings.Contains(text, "upgrading your local store") || !strings.Contains(text, "phase ") || strings.Contains(text, "aborted") {
+	// The line that stays on screen: a quick upgrade can end before the first
+	// "upgrading" frame is drawn.
+	if !strings.Contains(text, "upgraded your local store") || !strings.Contains(text, "phase ") || strings.Contains(text, "aborted") {
 		t.Fatalf("upgrade-to-conversion handoff failed:\n%s", text)
 	}
 }

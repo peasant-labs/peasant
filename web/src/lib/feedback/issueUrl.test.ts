@@ -43,6 +43,7 @@ const REQUIRED_CASES = [
   'drops-trailing-elements-when-elements-exceed-cap',
   'shortens-element-snippet-when-single-element-exceeds-cap',
   'strips-query-and-hash-from-route',
+  'names-in-the-route-stay-out',
   'omits-all-elements-when-single-element-exceeds-cap',
   'drops-details-block-when-omission-note-exceeds-cap',
   'shrinks-title-when-without-details-exceeds-cap',

@@ -199,14 +199,19 @@ describe:
   requiredNames:
     - describe-picked-element-captures-box
     - browser-picker-adapter-delegates
+    - an-id-made-from-a-name-stays-out
+    - a-parent-id-made-from-a-name-stays-out
+    - a-section-label-made-from-a-name-stays-out
+    - a-hidden-section-heading-stays-out
+    - hidden-text-inside-a-picked-row-stays-out
   cases:
     - name: describe-picked-element-captures-box
       html: '<section aria-label="Transcript"><div data-turn="1"><p id="p1">secret prompt</p></div><button id="btn">action</button></section>'
       pick: '#btn'
       masked: false
-      selector: '#btn'
-      label: 'button#btn'
-      section: 'Transcript'
+      selector: 'section > button'
+      label: 'button'
+      section: ''
       textSnippet: 'action'
       box:
         top: 10
@@ -217,15 +222,60 @@ describe:
       html: '<section aria-label="Transcript"><div data-turn="1"><p id="p1">secret prompt</p></div></section>'
       pick: '#p1'
       masked: true
-      selector: '#p1'
-      label: 'p#p1'
-      section: 'Transcript'
+      selector: 'section > div > p'
+      label: 'p'
+      section: ''
       textSnippet: '[masked transcript content]'
       box:
         top: 4
         left: 8
         width: 200
         height: 24
+    - name: an-id-made-from-a-name-stays-out
+      html: '<div class="row"><span id="coverage-secret-project" class="note">all</span></div>'
+      pick: '.note'
+      masked: false
+      selector: 'div.row > span.note'
+      label: 'span.note'
+      section: ''
+      textSnippet: 'all'
+      box: {top: 0, left: 0, width: 10, height: 10}
+    - name: a-parent-id-made-from-a-name-stays-out
+      html: '<div id="file-secret-plan" class="row"><span class="note">all</span></div>'
+      pick: '.note'
+      masked: false
+      selector: 'div.row > span.note'
+      label: 'span.note'
+      section: ''
+      textSnippet: 'all'
+      box: {top: 0, left: 0, width: 10, height: 10}
+    - name: a-section-label-made-from-a-name-stays-out
+      html: '<section aria-label="branch secret-feature" id="branch-secret-feature"><h2>sessions</h2><button>choose</button></section>'
+      pick: 'button'
+      masked: false
+      selector: 'section > button'
+      label: 'button'
+      section: 'sessions'
+      textSnippet: 'choose'
+      box: {top: 0, left: 0, width: 10, height: 10}
+    - name: a-hidden-section-heading-stays-out
+      html: '<section><h2><b data-feedback-mask="transcript-content">secret title</b></h2><button>choose</button></section>'
+      pick: 'button'
+      masked: false
+      selector: 'section > button'
+      label: 'button'
+      section: ''
+      textSnippet: 'choose'
+      box: {top: 0, left: 0, width: 10, height: 10}
+    - name: hidden-text-inside-a-picked-row-stays-out
+      html: '<a href="/x"><b data-feedback-mask="transcript-content">secret prompt</b> 41 turns</a>'
+      pick: 'a'
+      masked: false
+      selector: 'a'
+      label: 'a'
+      section: ''
+      textSnippet: '41 turns'
+      box: {top: 0, left: 0, width: 10, height: 10}
 
 pageRoots:
   requiredNames:

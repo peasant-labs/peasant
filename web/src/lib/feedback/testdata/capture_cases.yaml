@@ -1,3 +1,56 @@
+# A close-up and the page are asked for in each case. `pictures` says how many are made.
+hiddenTextCases:
+  requiredNames:
+    - hidden-text-is-replaced
+    - a-picked-part-of-a-hidden-region-is-replaced
+    - a-part-moved-out-of-its-hidden-region-is-replaced
+    - nothing-to-hide-is-drawn
+    - a-copy-with-no-sources-gives-no-picture
+    - hidden-text-left-in-the-copy-gives-no-picture
+    - an-empty-copy-gives-no-picture
+    - no-copy-gives-no-picture
+  cases:
+    - name: hidden-text-is-replaced
+      html: '<div><p data-feedback-mask="transcript-content">secret plan</p></div>'
+      pick: div
+      engineHandsOver: a whole copy
+      pictures: 2
+    - name: a-picked-part-of-a-hidden-region-is-replaced
+      html: '<div data-feedback-mask="transcript-content"><i>secret plan</i></div>'
+      pick: i
+      engineHandsOver: a whole copy
+      pictures: 2
+    - name: a-part-moved-out-of-its-hidden-region-is-replaced
+      html: '<div><div data-feedback-mask="transcript-content"><p class="bar">secret plan</p></div></div>'
+      pick: div
+      engineHandsOver: a copy with a part moved to the top
+      pictures: 2
+    - name: nothing-to-hide-is-drawn
+      html: '<div><p>41 turns</p></div>'
+      pick: div
+      engineHandsOver: a copy with the wrong sources
+      pictures: 2
+    - name: a-copy-with-no-sources-gives-no-picture
+      html: '<div><p data-feedback-mask="transcript-content">secret plan</p></div>'
+      pick: div
+      engineHandsOver: a copy with no sources
+      pictures: 0
+    - name: hidden-text-left-in-the-copy-gives-no-picture
+      html: '<div><p data-feedback-mask="transcript-content">secret plan</p></div>'
+      pick: div
+      engineHandsOver: a copy with the wrong sources
+      pictures: 0
+    - name: an-empty-copy-gives-no-picture
+      html: '<div><p data-feedback-mask="transcript-content">secret plan</p></div>'
+      pick: div
+      engineHandsOver: an empty copy
+      pictures: 0
+    - name: no-copy-gives-no-picture
+      html: '<div><p data-feedback-mask="transcript-content">secret plan</p></div>'
+      pick: div
+      engineHandsOver: nothing
+      pictures: 0
+
 backgroundCases:
   requiredNames:
     - body-opaque-background-wins
