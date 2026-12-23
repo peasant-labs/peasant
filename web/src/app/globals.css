@@ -679,25 +679,6 @@ textarea::placeholder {
   background: hsl(var(--diff-del));
   color: hsl(var(--diff-del-text));
 }
-/* Native indeterminate state needs a visible shape because aria alone does not
-   communicate partial project selection. The dash remains visible without colour. */
-.check .check-box:indeterminate,
-.check .check-box[data-indeterminate='true'] {
-  background: var(--amber);
-  border-color: var(--amber-dim);
-}
-.check .check-box:indeterminate::after,
-.check .check-box[data-indeterminate='true']::after {
-  width: 10px;
-  height: 2px;
-  border: 0;
-  background: var(--on-amber);
-  transform: none;
-  opacity: 1;
-}
-.share-hierarchy-check {
-  position: relative;
-}
 /* On a phone or a touch screen every checkbox in the share chooser takes a
    comfortable tap without moving the box: an invisible
    square the size of the comfortable target, centred on the box, belongs to
@@ -717,15 +698,6 @@ textarea::placeholder {
     height: var(--target-comfortable);
     transform: translate(-50%, -50%);
   }
-}
-.share-hierarchy-check__mixed {
-  position: absolute;
-  left: 4px;
-  top: 8px;
-  width: 10px;
-  height: 2px;
-  background: var(--on-amber);
-  pointer-events: none;
 }
 
 .share-rows h2,
@@ -789,7 +761,7 @@ textarea::placeholder {
 @media (max-width: 64rem) {
   .share-session { flex-wrap: wrap; align-items: flex-start; }
   .share-session-name { flex-basis: calc(100% - 3rem); }
-  .share-session-facts { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); padding-left: calc(var(--sp-3) + 1.125rem); }
+  .share-session-facts { display: flex; flex: 1 1 100%; flex-wrap: wrap; min-width: 0; gap: var(--sp-1) var(--sp-4); padding-left: calc(var(--sp-3) + var(--ic-lg)); }
   .share-choose-tally { width: 100%; margin-left: 0; justify-content: space-between; }
 }
 
@@ -829,6 +801,7 @@ label.share-send-row { cursor: pointer; }
 .share-send-state[data-state="done"] { color: var(--success); }
 .share-send-state[data-state="error"] { color: var(--danger); }
 .share-send-state a { display: inline-flex; padding: var(--sp-1); color: var(--ink-2); }
+.share-send-fact > .lucide { margin-top: calc((var(--fs-body) * var(--lh-body) - var(--ic-md)) / 2); }
 .share-send-fact { display: flex; align-items: flex-start; gap: var(--sp-3); padding-top: var(--sp-4); font-size: var(--fs-body); color: var(--ink-2); }
 .share-send-login { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); padding-top: var(--sp-4); }
 @media (max-width: 64rem) { .share-send { grid-template-columns: minmax(0, 1fr); } }

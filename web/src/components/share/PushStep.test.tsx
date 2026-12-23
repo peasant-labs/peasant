@@ -160,11 +160,12 @@ describe('the publish step', () => {
       return;
     }
     expect(await screen.findByRole('heading', { name: entry.headline })).toBeInTheDocument();
-    const rows = within(screen.getByRole('region', { name: 'what leaves this computer' })).getAllByRole('listitem');
+    const rows = within(screen.getByRole('region', { name: 'your sessions' })).getAllByRole('listitem');
     expect(rows.map((row) => row.querySelector('.share-send-state')!.textContent)).toEqual(entry.rows);
     expect(rows.flatMap((row) => [...row.querySelectorAll('.share-send-note')].map((note) => note.textContent))).toEqual(entry.notes ?? []);
     if (entry.links) expect(within(rows[0]).getByRole('link')).toHaveAttribute('href', entry.links[0]);
-    // The push is over, so there is nothing left to confirm.
+    // The push is over: no collective can be ticked, and there is nothing left to confirm.
+    expect(screen.queryAllByRole('checkbox')).toEqual([]);
     expect(within(screen.getByRole('contentinfo')).queryByRole('button')).toBeNull();
   });
 

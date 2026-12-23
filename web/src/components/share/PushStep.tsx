@@ -196,7 +196,7 @@ export function PushStep({
       )}
 
       <section className="share-send-what" aria-labelledby="share-send-what">
-        <h2 id="share-send-what">what leaves this computer</h2>
+        <h2 id="share-send-what">{results ? 'your sessions' : 'what leaves this computer'}</h2>
         <ul>
           {selected.map((session) => {
             const scan = cache?.get(redactionCacheKey(redactionLevel, session.id));
@@ -204,8 +204,10 @@ export function PushStep({
             return <SentRow key={session.id} session={session} hidden={hidden} result={results ? pushRowResult(results.get(session.id), names) : null} />;
           })}
         </ul>
+        {!results && <>
         <p className="share-send-fact"><ShieldCheck aria-hidden="true" /><span>redacted here first, at the {redactionLevel} level, which hides what its patterns match. the originals stay on this computer.</span></p>
         <p className="share-send-fact"><ExternalLink aria-hidden="true" /><span>annotations and commit links go with each session, to <a href={url} target="_blank" rel="noopener noreferrer">peasant online</a>.</span></p>
+        </>}
       </section>
 
       <section className="share-send-who" aria-labelledby="share-send-who">
@@ -226,15 +228,15 @@ export function PushStep({
             <Button size="sm" variant="secondary" icon={RotateCcw} onClick={retry}>try again</Button>
           </div>
         )}
-        {collectives.length > 0 && (
+        {(results ? add.length : collectives.length) > 0 && (
           <ul>
-            {collectives.map((collective) => {
+            {(results ? collectives.filter((collective) => ticked.has(collective.group.id)) : collectives).map((collective) => {
               const { id, name, member_count: members } = collective.group;
               const note = collectiveNote(collective);
               return (
                 <li key={id}>
                   <label className="share-send-row">
-                    <Checkbox checked={ticked.has(id)} disabled={!editable} onChange={(on) => tick(id, on)} aria-label={name} />
+                    {!results && <Checkbox checked={ticked.has(id)} disabled={!editable} onChange={(on) => tick(id, on)} aria-label={name} />}
                     <span className="share-send-name">
                       <span className="share-send-title" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{name}</span>
                       {note && <span className="share-send-note">{note}</span>}
@@ -246,10 +248,10 @@ export function PushStep({
             })}
           </ul>
         )}
-        {(read.status === 'ready' || read.status === 'error') && editable && (
+        {(read.status === 'ready' || read.status === 'error') && (!results || add.length === 0) && (
           <p className="share-send-fact">
             <LockKeyhole aria-hidden="true" />
-            <span>{audienceLine({ total: selected.length, updates, ticked: add.length, listed: collectives.length })}</span>
+            <span>{audienceLine({ total: selected.length, updates, ticked: add.length, listed: results ? 0 : collectives.length })}</span>
           </p>
         )}
       </section>

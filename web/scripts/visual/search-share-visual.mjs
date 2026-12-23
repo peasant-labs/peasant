@@ -28,7 +28,7 @@ const FEATURE_BYTES = Object.freeze({
   // `share-helper-tree-scroll` is the marker the nested-helper-disclosure fix
   // introduces; an export that predates that fix carries the other share bytes
   // but not this one, so a stale build can no longer satisfy provenance.
-  share: ['share-hierarchy-check__mixed', 'select repository location', 'select branch', 'omitted projectHash', 'session-groups/', 'share-helper-tree-scroll'],
+  share: ['share-project-toggle', 'select repository location', 'select branch', 'omitted projectHash', 'session-groups/', 'share-helper-tree-scroll'],
   discoveryRoute: '/api/v1/web/discovery',
 })
 const THEMES = ['dark', 'light']
@@ -106,9 +106,11 @@ function groupedSearchEnvelope(search) {
       },
       helperGroups: [],
     })),
+    nextItems: [],
     page: 1,
-    limit: 20,
-    totalItems: results.length,
+    perPage: 25,
+    revision: 'visual-fixture',
+    total: results.length,
     ordinarySessionTotal: results.length,
     helperThreadTotal: 0,
   }
@@ -151,7 +153,7 @@ function helperMembersPayload(fixture, scope) {
     },
     helperGroups: (row.helperGroups || []).map((group) => ({ ...group, purpose: 'helper_review' })),
   }))
-  return { members, page: 1, limit: 20, total: members.length }
+  return { members, page: 1, perPage: 25, revision: 'visual-fixture', nextItems: [], total: members.length }
 }
 function installMocks(page, fixture, diagnostics) {
   page.on('request', (request) => {
@@ -272,6 +274,11 @@ async function runSurface(page, fixture, theme, viewport, kind, gate) {
     await page.$eval('[aria-label="select session sess-visual-share-003"]', (input) => input.click())
     await page.waitForFunction(() => document.querySelector('[aria-label="select session sess-visual-share-003"]')?.checked === true, { timeout: 10000 }).catch(() => fail('share: selecting session sess-visual-share-003 never registered'))
     await page.focus('[aria-label="select branch feat/retry-observability"]')
+    // The mixed mark is drawn after the click's render, so wait for it to paint.
+    await page.waitForFunction(() => {
+      const box = document.querySelector('[aria-label="select project engine"]')
+      return box?.indeterminate && getComputedStyle(box, '::after').opacity === '1'
+    }, { timeout: 5000 }).catch(() => fail('share: the project checkbox never drew its mixed mark'))
     const probe = await page.evaluate(() => {
       const chooser = document.querySelector('[aria-label="choose sessions to publish"]')
       const labels = [...chooser.querySelectorAll('[aria-label^="project "]')].map((e) => e.getAttribute('aria-label'))
@@ -284,11 +291,11 @@ async function runSurface(page, fixture, theme, viewport, kind, gate) {
       const selected = boxes.filter((box) => box.checked).length
       const toolbar = document.querySelector('.share-choose-tally button')
       const focusStyle = focusedBox ? getComputedStyle(focusedBox) : null
-      const glyphs = [...chooser.querySelectorAll('.share-hierarchy-check__mixed')]
+      const glyphs = hierarchyBoxes.filter((box) => box.dataset.indeterminate === 'true')
       const glyph = glyphs[0]
-      const glyphStyle = glyph ? getComputedStyle(glyph) : null
+      const glyphStyle = glyph ? getComputedStyle(glyph, '::after') : null
 
-      return { labels, locations, branches, checkboxes: boxes.length, hierarchyMixed: hierarchyBoxes.filter((box) => box.indeterminate && box.getAttribute('aria-checked') === 'mixed').length, disabled, selected, toolbar: toolbar?.textContent?.trim(), overflow: chooser.scrollWidth > chooser.clientWidth, focused: document.activeElement === focusedBox, focus: focusStyle?.outlineStyle, focusWidth: focusStyle?.outlineWidth, focusColor: focusStyle?.outlineColor, glyphs: glyphs.length, glyph: { opacity: glyphStyle?.opacity, width: glyphStyle?.width, height: glyphStyle?.height, background: glyphStyle?.backgroundColor } }
+      return { labels, locations, branches, checkboxes: boxes.length, hierarchyMixed: hierarchyBoxes.filter((box) => box.indeterminate && box.getAttribute('aria-checked') === 'mixed').length, disabled, selected, toolbar: toolbar?.textContent?.trim(), overflow: chooser.scrollWidth > chooser.clientWidth, focused: document.activeElement === focusedBox, focus: focusStyle?.outlineStyle, focusWidth: focusStyle?.outlineWidth, focusColor: focusStyle?.outlineColor, glyphs: glyphs.length, glyph: { opacity: glyphStyle?.opacity, width: glyphStyle?.width, height: glyphStyle?.height, background: glyphStyle?.borderBottomColor } }
     })
     if (probe.labels.length !== 1 || probe.locations.length !== 3 || probe.branches.length !== 3 || probe.checkboxes !== 11 || probe.selected !== 1 || probe.hierarchyMixed !== 3 || probe.glyphs !== 3 || probe.toolbar !== 'select all' || probe.overflow || !probe.focused || probe.focusWidth === '0px' || probe.focusColor === 'rgba(0, 0, 0, 0)' || probe.glyph.opacity !== '1' || probe.glyph.width === '0px' || probe.glyph.height === '0px' || probe.glyph.background === 'rgba(0, 0, 0, 0)') fail(`${theme}/${viewport.id}/share: hierarchy/state/focus/mixed-glyph probe ${JSON.stringify(probe)}`)
 

@@ -60,7 +60,7 @@ const FILTERS = [
   { id: 'all', label: 'all' },
   { id: 'not-published', label: 'not published' },
   { id: 'published', label: 'published' },
-  { id: 'auto', label: 'auto-publish on' },
+  { id: 'auto', label: 'automatic publishing on' },
 ]
 const FIXTURE = YAML.parse(readFileSync(join(HERE, 'testdata/root-page.yaml'), 'utf8'))
 const SHELL_MANIFEST = loadShellChromeManifest()
@@ -71,7 +71,7 @@ const FEATURE_GROUPS = [
   { label: 'root page', signatures: ['data-root-session-list', 'data-home-bounded'] },
   { label: 'recursive session family', signatures: ['data-session-group-child', 'session-group-rows:', 'var(--sp-5) + var(--sp-4)'] },
   { label: 'parent-attached session disclosure', signatures: ['data-session-family'] },
-  { label: 'automatic publishing reminder', signatures: ['dismiss auto-publish tip', FIXTURE.autoPublishTipCopy] },
+  { label: 'automatic publishing reminder', signatures: ['dismiss automatic publishing tip', FIXTURE.autoPublishTipCopy] },
   { label: 'fairtrade publish state', signatures: ['pub-state-text'] },
 ]
 // Copy only the removed saved-selection browsing states carried. The public
@@ -625,7 +625,7 @@ async function runPopulated(browser, gate, theme, viewport, answers) {
     if (process.env.PEASANT_HOME_VISUAL_MUTATION === 'font') await page.evaluate(() => { document.body.style.fontFamily = 'Arial' })
     if (process.env.PEASANT_HOME_VISUAL_MUTATION === 'navigation') await page.locator('.asb a.asb-brand').evaluate(node => node.remove())
     const tip = await page.evaluate(() => {
-      const aside = document.querySelector('aside[aria-label="auto-publish tip"]')
+      const aside = document.querySelector('aside[aria-label="automatic publishing tip"]')
       const text = aside?.querySelector('p')
       if (!aside || !text) return null
       const box = aside.getBoundingClientRect()
@@ -641,7 +641,7 @@ async function runPopulated(browser, gate, theme, viewport, answers) {
         range.selectNodeContents(nodes.currentNode)
         lines.push(...range.getClientRects())
       }
-      return { copy: text.textContent, docs: aside.querySelector('a[data-docs-topic="autoPublish"][target="_blank"]')?.getAttribute('href') ?? null, dismiss: !!aside.querySelector('button[aria-label="dismiss auto-publish tip"]'), font: getComputedStyle(text).fontFamily, size: getComputedStyle(text).fontSize, left: box.left, right: box.right, width: innerWidth, textRight: Math.max(...lines.map((line) => line.right)), textLeft: Math.min(...lines.map((line) => line.left)) }
+      return { copy: text.textContent, docs: aside.querySelector('a[data-docs-topic="autoPublish"][target="_blank"]')?.getAttribute('href') ?? null, dismiss: !!aside.querySelector('button[aria-label="dismiss automatic publishing tip"]'), font: getComputedStyle(text).fontFamily, size: getComputedStyle(text).fontSize, left: box.left, right: box.right, width: innerWidth, textRight: Math.max(...lines.map((line) => line.right)), textLeft: Math.min(...lines.map((line) => line.left)) }
     })
     if (!tip || !tip.copy.includes(FIXTURE.autoPublishTipCopy) || !tip.docs || tip.copy.includes('/peasant auto') || !tip.dismiss) fail(`${where}: the actual automatic publishing tip, its docs link or its exit is missing`)
     if (tip.left < 0 || tip.right > tip.width + 1 || tip.textRight > tip.right + 1 || tip.textLeft < tip.left - 1) fail(`${where}: the mounted tip overflows its phone or desktop bounds ${JSON.stringify(tip)}`)
@@ -696,14 +696,14 @@ async function runPopulated(browser, gate, theme, viewport, answers) {
       const cells = [...node.closest('tr').querySelectorAll('td')]
       return {
         count: cells.length,
-        project: cells[1]?.textContent ?? '',
-        turns: cells[2]?.textContent?.trim() ?? '',
-        duration: cells[3]?.textContent?.trim() ?? '',
-        when: cells[4]?.textContent?.trim() ?? '',
-        state: cells[5]?.querySelector('.pub-state-text')?.textContent?.trim() ?? '',
+        turns: cells[1]?.textContent?.trim() ?? '',
+        duration: cells[2]?.textContent?.trim() ?? '',
+        when: cells[3]?.textContent?.trim() ?? '',
+        state: cells[4]?.querySelector('.pub-state-text')?.textContent?.trim() ?? '',
       }
     })
-    // The child's own row must show the child's own served values, not its
+    // The list is grouped by project, so the group's row names the project and
+    // no row repeats it. The child's own row must show the child's own served values, not its
     // parent's: turns, duration and when are recomputed from `childSync` the
     // way the row's own formatters render them.
     const childTurns = childSync.turnCount.toLocaleString('en-US')
@@ -716,10 +716,10 @@ async function runPopulated(browser, gate, theme, viewport, answers) {
     const pageNow = await page.evaluate(() => Date.now())
     const childElapsed = Math.floor(Math.max(0, pageNow - Date.parse(childSync.startTime)) / 60_000)
     const childWhen = childElapsed < 1 ? 'just now' : childElapsed < 60 ? `${childElapsed}m ago` : childElapsed < 1440 ? `${Math.floor(childElapsed / 60)}h ago` : `${Math.floor(childElapsed / 1440)}d ago`
-    if (childCells.count !== 6 || !childCells.project.includes(childSync.projectName)
+    if (childCells.count !== 5
       || childCells.turns !== childTurns || childCells.duration !== childDuration
       || childCells.when !== childWhen || !childCells.state) {
-      fail(`${where}: the expanded child row does not carry its own column values; expected turns ${childTurns}, duration ${childDuration}, when ${childWhen}, a project containing ${childSync.projectName} and a publish state, got ${JSON.stringify(childCells)}`)
+      fail(`${where}: the expanded child row does not carry its own column values; expected turns ${childTurns}, duration ${childDuration}, when ${childWhen} and a publish state, got ${JSON.stringify(childCells)}`)
     }
     if (await listedRows(page) !== expectedCounts.all) fail(`${where}: expanding a family changed the top-level count`)
     await assertMissingParentOmitted(page, `${where}/expanded-group`)
