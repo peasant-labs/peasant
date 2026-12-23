@@ -54,6 +54,7 @@ shared:
   SetupWelcomeLocal: welcomeLocal
   SetupNoSessionsTitle: noSessionsTitle
   SetupNoSessionsBody: noSessionsBody
+  SetupLeftOut: leftOut
 addresses:
   - {raw: first-sessions, opens: true}
   - {raw: First-Sessions, opens: false}

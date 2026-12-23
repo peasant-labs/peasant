@@ -6,6 +6,7 @@ import { Checkbox, Select, SelectionNodeKind, SelectionTree, Skeleton, Switch } 
 import PreviewSlot, { PreviewSlotContent } from '@/components/kickstart/PreviewSlot';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
+import { SETUP_COPY } from '@/lib/setup/copy';
 import { harnessesOf, selectableIds, sessionRows, viewForest, type ForestNode } from '@/lib/setup/forest';
 import { formatCount } from '@/lib/setup/format';
 import { harnessName } from '@/lib/setup/harnesses';
@@ -121,6 +122,7 @@ export function FirstSessionsList({
           </div>
         )}
       </div>
+      <p className="setup-sub">{SETUP_COPY.leftOut}</p>
     </>
   );
 }

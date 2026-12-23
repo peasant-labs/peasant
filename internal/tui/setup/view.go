@@ -25,6 +25,9 @@ const (
 	commandColumn = 30
 	// listWidth is the widest the list gets. A preview has the rest.
 	listWidth = 72
+	// roomyHeight is the shortest window with a row to spare above the line under
+	// the list.
+	roomyHeight = 24
 	// previewFrom is the narrowest page with room for a preview beside the list.
 	previewFrom = 100
 )
@@ -517,9 +520,19 @@ func flow(l look, keys keymap.Keymap, hints []hint, width int) [][]hint {
 	return append(rows, row)
 }
 
-// listHeight is the rows the list has.
+// listHeight is the rows the list has, above what is said under it.
 func (p *Program) listHeight() int {
-	return p.geometry().bodyHeight(len(p.pickerKeys()))
+	return p.geometry().bodyHeight(len(p.pickerKeys())) - len(p.underList())
+}
+
+// underList says what happens to the sessions left out, after an empty row where
+// the window has one to give.
+func (p *Program) underList() []string {
+	words := strings.Split(p.look.ink3.Render(ansi.Wrap(onboarding.SetupLeftOut, p.geometry().content, "")), "\n")
+	if p.height < roomyHeight {
+		return words
+	}
+	return append([]string{""}, words...)
 }
 
 func (p *Program) sizePicker() {
@@ -552,6 +565,7 @@ func (p *Program) pickerPage(out *page, _ geometry) {
 		view = p.split.View()
 	}
 	rows := strings.Split(view, "\n")
+	under := p.underList()
 	if said := p.pickerSaid(); said != "" {
 		// The list has its own last row for the import, so what it has to say
 		// goes where the gap above that row was.
@@ -561,10 +575,10 @@ func (p *Program) pickerPage(out *page, _ geometry) {
 		} else {
 			out.left = nil
 			out.keys = nil
-			rows = append(rows, "", said)
+			under = append(under, "", said)
 		}
 	}
-	for _, row := range rows {
+	for _, row := range append(rows, under...) {
 		out.body.add(row)
 	}
 }

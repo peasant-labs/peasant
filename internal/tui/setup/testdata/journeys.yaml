@@ -327,7 +327,7 @@ cases:
     wantHidden: [publish a session]
   - name: choosing-opens-the-list
     press: [down, enter, enter, down, down, enter, enter, down, enter]
-    wantShown: [search sessions, "all 12", "▾ github.com:acme/billing-api", import 12 sessions, "/ search", f filter by harness, esc back]
+    wantShown: [search sessions, "all 12", "▾ github.com:acme/billing-api", import 12 sessions, what you leave out stays out. choose it any time in settings., "/ search", f filter by harness, esc back]
   - name: searching-the-list
     press: [down, enter, enter, down, down, enter, enter, down, enter, "/", retry]
     wantShown: ["› retry", 3 matches, enter keep these results, esc clear search]

@@ -3,8 +3,8 @@
  * machine, the import and the finish. What the server serves (step titles, field
  * labels, options, refusals) is drawn as served and is not here.
  *
- * The first five are the terminal's words too. They are declared in
- * internal/onboarding/setup.go, and copy.test.ts fails when the two differ.
+ * The first six are the terminal's words too. They are declared in
+ * internal/onboarding/setup.go, and setup.test.ts fails when the two differ.
  */
 export const SETUP_COPY = Object.freeze({
   welcomeTitle: 'welcome to peasant',
@@ -12,6 +12,7 @@ export const SETUP_COPY = Object.freeze({
   welcomeLocal: 'this is entirely local, and nothing gets sent over the network unless you opt in to it.',
   noSessionsTitle: "didn't find any sessions",
   noSessionsBody: "scan again once you've used any of these harnesses.",
+  leftOut: 'what you leave out stays out. choose it any time in settings.',
   logInUnfinished: "log in didn't finish:",
   stillLoggedIn: 'you stay logged in. log out from settings.',
   ownPatterns: 'your own patterns',
