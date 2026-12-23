@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,6 +32,7 @@ type loginFailureCase struct {
 	Name        string `yaml:"name"`
 	Query       string `yaml:"query"`
 	OpenerFails bool   `yaml:"openerFails"`
+	WaitsOut    bool   `yaml:"waitsOut"`
 	Exchange    struct {
 		Status int    `yaml:"status"`
 		Body   string `yaml:"body"`
@@ -123,12 +125,16 @@ func runLoginFailure(t *testing.T, tc loginFailureCase) {
 		if tc.OpenerFails {
 			return fmt.Errorf("no launcher for %q", loginURL)
 		}
+		if tc.WaitsOut {
+			_, err := get(address)
+			return err
+		}
 		if tc.Query != "" {
 			go func() { _, _ = get(address) }()
 		}
 		return nil
 	}}
-	if tc.Query == "" {
+	if tc.Query == "" || tc.WaitsOut {
 		run.wait = testLoginWait
 	}
 	configHome, stateHome := t.TempDir(), t.TempDir()
@@ -218,6 +224,65 @@ func TestLoginEndsWhenTheTabIsReloaded(t *testing.T) {
 	}
 	if len(pages) != cap(pages) {
 		t.Errorf("%d of %d callbacks were answered", len(pages), cap(pages))
+	}
+}
+
+// TestLoginSurvivesAReloadDuringTheExchange reloads the tab while the code is
+// being exchanged, over a stand-in that takes a code once. An answer for
+// another login arrives first and changes nothing.
+func TestLoginSurvivesAReloadDuringTheExchange(t *testing.T) {
+	t.Parallel()
+	var exchanges atomic.Int32
+	reloaded := make(chan struct{})
+	online := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if exchanges.Add(1) > 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		<-reloaded
+		// Long enough for the reload to reach the callback server.
+		time.Sleep(100 * time.Millisecond)
+		_, _ = io.WriteString(w, `{"api_key":"key-77aa","key_id":"k1","user_id":"u1","username":"sam"}`)
+	}))
+	defer online.Close()
+
+	pages := make(chan int, 2)
+	run := browserLoginRun{wait: testLoginAnswer, open: func(loginURL string) error {
+		stranger, _, err := callbackAddress(loginURL, "code=code-5f1c&state=someone-elses")
+		if err != nil {
+			return err
+		}
+		if status, err := get(stranger); err != nil || status != http.StatusBadRequest {
+			return fmt.Errorf("another login's answer = (%d, %v), want 400", status, err)
+		}
+		address, _, err := callbackAddress(loginURL, "code=code-5f1c&state={state}")
+		if err != nil {
+			return err
+		}
+		visit := func() { status, _ := get(address); pages <- status }
+		go visit()
+		go func() {
+			for exchanges.Load() == 0 {
+				time.Sleep(time.Millisecond)
+			}
+			go visit()
+			close(reloaded)
+		}()
+		return nil
+	}}
+	credentials, err := loginFromWith(context.Background(), LoginOptions{
+		VillageURL: online.URL, ConfigHome: t.TempDir(), StateHome: t.TempDir(), OnURL: func(string) {},
+	}, run.login, time.Now)
+	if err != nil || credentials == nil || credentials.Username != "sam" {
+		t.Fatalf("login = (%v, %v), want sam logged in", credentials, err)
+	}
+	for range cap(pages) {
+		if status := <-pages; status != http.StatusOK {
+			t.Errorf("a page answered %d, want both to say the login worked", status)
+		}
+	}
+	if got := exchanges.Load(); got != 1 {
+		t.Errorf("the code was exchanged %d times, want once", got)
 	}
 }
 

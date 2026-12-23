@@ -6,6 +6,7 @@ import (
 	"bytes"
 	_ "embed"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,6 +30,7 @@ type webStartModeCase struct {
 	Name        string   `yaml:"name"`
 	Args        []string `yaml:"args"`
 	OpenerFails bool     `yaml:"openerFails"`
+	Spare       bool     `yaml:"spareConnection"`
 	Held        bool     `yaml:"held"`
 	Stop        string   `yaml:"stop"`
 	Opens       bool     `yaml:"opens"`
@@ -161,9 +163,17 @@ func runWebStartMode(t *testing.T, bin string, tc webStartModeCase) {
 		eventually(t, "the browser opener", func() bool { _, err := os.Stat(opened); return err == nil })
 	}
 
+	if tc.Spare {
+		spare, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer spare.Close()
+	}
+
 	switch tc.Stop {
-	case "interrupt", "terminate":
-		signal := map[string]os.Signal{"interrupt": os.Interrupt, "terminate": syscall.SIGTERM}[tc.Stop]
+	case "interrupt", "terminate", "hangup":
+		signal := map[string]os.Signal{"interrupt": os.Interrupt, "terminate": syscall.SIGTERM, "hangup": syscall.SIGHUP}[tc.Stop]
 		if err := cmd.Process.Signal(signal); err != nil {
 			t.Fatal(err)
 		}

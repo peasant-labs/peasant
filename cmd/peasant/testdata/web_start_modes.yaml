@@ -6,12 +6,15 @@
 # stop: how the server is ended.
 #   interrupt - ctrl+c in its terminal
 #   terminate - a termination signal
+#   hangup    - its terminal window closes
 #   command   - `peasant web stop` from another terminal
 # opens: the browser opener was asked for the server's address, once.
 requiredNames:
   - default
   - default-stopped-by-command
   - default-terminated
+  - default-window-closed
+  - default-with-spare-connection
   - older-foreground-flag
   - no-browser
   - opener-fails
@@ -33,6 +36,20 @@ cases:
     args: []
     held: true
     stop: terminate
+    opens: true
+    want: [peasant stopped]
+  - name: default-window-closed
+    args: []
+    held: true
+    stop: hangup
+    opens: true
+    want: [peasant stopped]
+  # A browser opens a connection ahead of time and sends nothing on it.
+  - name: default-with-spare-connection
+    args: []
+    spareConnection: true
+    held: true
+    stop: interrupt
     opens: true
     want: [peasant stopped]
   - name: older-foreground-flag

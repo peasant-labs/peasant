@@ -46,7 +46,12 @@ func (s webStartScreen) started(url string) {
 // signal, or `peasant web stop`. The PID file it writes is what `web stop`
 // finds a server by when its shutdown route does not answer.
 func runWebStart(cmd *cobra.Command, opts webServeOptions, screen webStartScreen) error {
-	ctx, stopSignals := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	stops := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	// Closing the terminal window is a stop too, unless nohup asked otherwise.
+	if !signal.Ignored(syscall.SIGHUP) {
+		stops = append(stops, syscall.SIGHUP)
+	}
+	ctx, stopSignals := signal.NotifyContext(cmd.Context(), stops...)
 	defer stopSignals()
 	// The first ctrl+c stops the server and waits for its work to end. Letting
 	// go of the signals then means a second one ends the process at once.

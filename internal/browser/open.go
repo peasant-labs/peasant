@@ -52,10 +52,16 @@ var defaultOpener = &opener{
 	getenv:   os.Getenv,
 	lookPath: exec.LookPath,
 	start: func(name string, args ...string) error {
-		// Fire-and-forget: the browser process is detached from peasant.
+		// Fire-and-forget: the browser outlives peasant. In a session of its own
+		// it also outlives the ctrl+c that stops a peasant in this terminal.
 		cmd := exec.Command(name, args...)
 		proc.HideConsoleWindow(cmd)
-		return cmd.Start()
+		proc.OwnSession(cmd)
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		go func() { _ = cmd.Wait() }()
+		return nil
 	},
 }
 

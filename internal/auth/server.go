@@ -33,16 +33,35 @@ type callbackServer struct {
 	villageURL string
 	resultCh   chan<- LoginResult
 
-	// The first callback decides the login. A later one, such as a reloaded
-	// tab, still gets its page, and never waits for a reader that has gone.
-	once sync.Once
-	mu   sync.Mutex
-	code string
+	// turn is held while a callback with this login's state is answered. The
+	// first one decides the login. A later one, such as a reloaded tab, waits
+	// for it and gets the same page: the code works once, so asking again would
+	// turn a login that worked into a refusal.
+	turn    sync.Mutex
+	settled *callbackPage
+
+	mu        sync.Mutex
+	code      string
+	strangers int
 }
 
-// deliver reports the first outcome and drops the rest.
-func (s *callbackServer) deliver(result LoginResult) {
-	s.once.Do(func() { s.resultCh <- result })
+// callbackPage is what the browser is shown.
+type callbackPage struct {
+	status int
+	body   []byte
+}
+
+func (p callbackPage) write(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(p.status)
+	_, _ = w.Write(p.body)
+}
+
+// strangerAnswers counts the callbacks that were not for this login.
+func (s *callbackServer) strangerAnswers() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.strangers
 }
 
 // receivedCode is the login code the browser brought back, for the log to hide.
@@ -93,19 +112,37 @@ func (s *callbackServer) shutdown() {
 
 // handleCallback receives the OAuth redirect from the village with code+state,
 // then calls the exchange endpoint to obtain credentials.
+//
+// Any page in the browser can request this address, and so can a tab left over
+// from an earlier login. A callback without this login's state gets a page and
+// decides nothing.
 func (s *callbackServer) handleCallback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	fail := func(status int, heading, detail string, failure *LoginError) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(status)
-		_, _ = w.Write(renderErrorPage(heading, detail))
-		s.deliver(LoginResult{Err: failure})
+	if q.Get("state") != s.state {
+		s.mu.Lock()
+		s.strangers++
+		s.mu.Unlock()
+		callbackPage{http.StatusBadRequest, renderErrorPage("the login could not be verified",
+			"the login state that came back does not match the one this computer sent.")}.write(w)
+		return
 	}
 
-	if q.Get("state") != s.state {
-		fail(http.StatusBadRequest, "the login could not be verified", "the login state that came back does not match the one this computer sent.",
-			loginFailure(LoginFailureState, errors.New("the state that came back is not the one this login sent")))
+	s.turn.Lock()
+	defer s.turn.Unlock()
+	if s.settled != nil {
+		s.settled.write(w)
 		return
+	}
+	page, result := s.answer(q)
+	s.settled = &page
+	page.write(w)
+	s.resultCh <- result
+}
+
+// answer turns this login's callback into the page to show and the outcome.
+func (s *callbackServer) answer(q url.Values) (callbackPage, LoginResult) {
+	fail := func(status int, heading, detail string, failure *LoginError) (callbackPage, LoginResult) {
+		return callbackPage{status, renderErrorPage(heading, detail)}, LoginResult{Err: failure}
 	}
 
 	// peasant online names a login it could not finish with the OAuth error
@@ -113,20 +150,17 @@ func (s *callbackServer) handleCallback(w http.ResponseWriter, r *http.Request) 
 	switch reason := q.Get("error"); reason {
 	case "":
 	case oauthErrorAccessDenied:
-		fail(http.StatusOK, "the login was refused", "github was told not to share your account with peasant online.",
+		return fail(http.StatusOK, "the login was refused", "github was told not to share your account with peasant online.",
 			loginFailure(LoginFailureDenied, nil))
-		return
 	default:
-		fail(http.StatusBadGateway, "the login could not finish", "peasant online could not finish the login.",
+		return fail(http.StatusBadGateway, "the login could not finish", "peasant online could not finish the login.",
 			loginFailure(LoginFailureProvider, nil))
-		return
 	}
 
 	code := q.Get("code")
 	if code == "" {
-		fail(http.StatusBadRequest, "the login came back incomplete", "peasant online sent this computer no login code.",
+		return fail(http.StatusBadRequest, "the login came back incomplete", "peasant online sent this computer no login code.",
 			loginFailure(LoginFailureNoCode, errors.New("the answer has no code parameter")))
-		return
 	}
 	s.mu.Lock()
 	s.code = code
@@ -134,14 +168,9 @@ func (s *callbackServer) handleCallback(w http.ResponseWriter, r *http.Request) 
 
 	creds, failure := exchangeCode(s.villageURL, code, s.state)
 	if failure != nil {
-		fail(http.StatusBadGateway, "the login could not finish", "peasant online did not accept the login code from this computer.", failure)
-		return
+		return fail(http.StatusBadGateway, "the login could not finish", "peasant online did not accept the login code from this computer.", failure)
 	}
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(renderSuccessPage(creds.Username, s.villageURL))
-	s.deliver(LoginResult{Credentials: creds})
+	return callbackPage{http.StatusOK, renderSuccessPage(creds.Username, s.villageURL)}, LoginResult{Credentials: creds}
 }
 
 // oauthErrorAccessDenied is the OAuth 2.0 error code (RFC 6749, 4.1.2.1) for a

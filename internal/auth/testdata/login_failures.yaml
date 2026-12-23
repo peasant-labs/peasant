@@ -3,6 +3,7 @@
 # address; {state} is the state the address carried.
 #
 # query:    the callback request the browser makes. Absent means it makes none.
+# waitsOut: the request does not end the login, so it runs to its wait.
 # exchange: the stand-in's answer to the code exchange (0 closes the connection).
 # want:     the failure, the one-line cause and what the log must say.
 #
@@ -32,9 +33,11 @@ cases:
   - name: unknown-provider-error-text
     query: 'error=<b>x</b>&state={state}'
     want: {failure: online-failed, cause: peasant online could not finish the login, absent: ['<b>x</b>']}
+  # Any page can request the address, so this login keeps waiting for its own.
   - name: another-login
     query: 'code=code-5f1c&state=someone-elses'
-    want: {failure: other-attempt, cause: the answer belongs to another login, absent: [someone-elses]}
+    waitsOut: true
+    want: {failure: other-attempt, cause: the answer belongs to another login, absent: [someone-elses], log: ['answers that were not for this login: 1']}
   - name: no-code
     query: 'state={state}'
     want: {failure: no-login-code, cause: peasant online sent no login code}

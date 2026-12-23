@@ -154,6 +154,9 @@ func (r browserLoginRun) login(ctx context.Context, attempt *loginAttempt, onURL
 		return result.Credentials, result.Err
 
 	case <-timeout.C:
+		if others := srv.strangerAnswers(); others > 0 {
+			return nil, loginFailure(LoginFailureState, fmt.Errorf("answers that were not for this login: %d", others))
+		}
 		return nil, loginFailure(LoginFailureTimedOut, fmt.Errorf("no answer reached port %d within %s", attempt.port, r.wait))
 
 	case <-ctx.Done():

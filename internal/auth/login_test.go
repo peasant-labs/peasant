@@ -178,6 +178,7 @@ func TestCallbackServer_Success(t *testing.T) {
 	}
 }
 
+// A callback for another login gets its page and decides nothing.
 func TestCallbackServer_InvalidState(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -208,9 +209,8 @@ func TestCallbackServer_InvalidState(t *testing.T) {
 	}
 	assertLoginPage(t, resp, "the login could not be verified", "not logged in")
 
-	result := <-resultCh
-	if result.Err == nil {
-		t.Fatal("expected error for invalid state")
+	if len(resultCh) != 0 {
+		t.Fatalf("a callback for another login decided this one: %v", <-resultCh)
 	}
 }
 
