@@ -678,6 +678,27 @@ describe('auto-publish rules', () => {
     expect(saves[0].body).toEqual({ kind: 'folder', match: '~/work/acme/**', events: ['pre-push'], collectives: ['3f9c1a2b-0000-4000-8000-000000000001'] });
   });
 
+  it('saves a rule with no collective and says only the owner can read what it publishes', async () => {
+    mountServer({ settings: withRules([]), auth: { authenticated: true, username: 'alice-dev' } });
+    serve('PUT', '/api/v1/settings/auto-publish/*', (body, path) => answer(200, {
+      id: decodeURIComponent(path.split('/').at(-1)!),
+      ...(body as object),
+      repositories: [{ path: '/home/alice/work/acme/api', label: 'github.com:acme/api', hooks: [{ event: 'pre-push', status: 'absent' }] }],
+    }));
+    await mountPage('automatic-publishing');
+    const group = document.querySelector<HTMLElement>('[data-group="auto-publish"]')!;
+    fireEvent.click(within(group).getByRole('button', { name: 'add a folder or repository' }));
+    fireEvent.change(within(group).getByLabelText('folder'), { target: { value: '~/work/acme/**' } });
+    await within(group).findByRole('checkbox', { name: 'Acme Platform' });
+    expect(group).toHaveTextContent('with none, only you can read it.');
+    fireEvent.click(within(group).getByRole('button', { name: 'save rule' }));
+    await within(group).findByRole('button', { name: 'install in 1 repository' });
+    expect(mutations().map(({ body }) => body)).toEqual([{ kind: 'folder', match: '~/work/acme/**', events: ['pre-push'], collectives: [] }]);
+    const item = document.querySelector<HTMLElement>('[data-rule-id]')!;
+    expect(item).toHaveTextContent('publishes on git push, only you can read it');
+    expect(item).not.toHaveTextContent('collective');
+  });
+
   it('removes a rule and explains that retained hooks require another active binding', async () => {
     mountServer({ settings: withRules([rule]) });
     serve('DELETE', '/api/v1/settings/auto-publish/acme-work', () => answer(200, { id: 'acme-work', repositories: rule.repositories }));

@@ -33,20 +33,22 @@ func BuildVillageAutoCommand() *cobra.Command {
 
 auto reads the collectives you published to last from peasant online: the
 collectives that can read, or wait to read, the transcript this computer
-published last for your account. It saves an auto-publish rule for this
-repository in hooks.yaml in the config directory: a rule for its origin remote,
-or for exactly its folder when it has none. Then it installs the rule's hooks,
-the managed pre-push hook at first, in this repository. In a linked worktree,
-the rule and the hook are its main repository's, which covers every worktree.
-Peasant installs a hook only in a repository it has recorded sessions in, so
-run it in a repository you have opened a session of.
+published last for your account. When that transcript is shared with none, the
+rule names none, and only you can read what it publishes. It saves an
+auto-publish rule for this repository in hooks.yaml in the config directory: a
+rule for its origin remote, or for exactly its folder when it has none. Then it
+installs the rule's hooks, the managed pre-push hook at first, in this
+repository. In a linked worktree, the rule and the hook are its main
+repository's, which covers every worktree. Peasant installs a hook only in a
+repository it has recorded sessions in, so run it in a repository you have
+opened a session of.
 
 From then on, every git push runs the upload for this repository. Its
 sessions are published redacted and private, with no license, and each
-transcript the push sends is shared with the rule's collectives. A transcript
-that is already public is not updated by a rule. Nothing is held back for
-review: running this command is the consent. The hook always exits
-successfully, so a failed upload never blocks the push.
+transcript the push sends is shared with the rule's collectives, if it names
+any. A transcript that is already public is not updated by a rule. Nothing is
+held back for review: running this command is the consent. The hook always
+exits successfully, so a failed upload never blocks the push.
 
 Running it again updates the rule to the collectives you published to last.
 Nothing is installed in any other repository. To pause the rule, set its
@@ -71,8 +73,8 @@ within one segment, '**' spans depth, and '~' means home. A symlink in the
 literal prefix is resolved. Remote patterns ignore case and '*' stays within
 one segment; name subgroup depth explicitly, as host/group/*/*.
 
-It prints one line naming the collectives the repository now publishes to,
-from every rule that covers it. A hook file Peasant did not write is never
+It prints one line naming who can read what the repository now publishes, from
+every rule that covers it. A hook file Peasant did not write is never
 changed: the rule is saved, the reason and the section to add by hand are
 printed, and the command fails.`,
 		Args: cobra.NoArgs,
@@ -167,8 +169,12 @@ func runVillageAuto(cmd *cobra.Command, dir string) error {
 	renderInstallEnvironmentNotices(cmd, report)
 
 	decision := autopublish.Decide(rules, repo)
-	fmt.Fprintf(cmd.OutOrStdout(), "peasant: this repo now publishes automatically on %s, to %s · change it in settings\n",
-		describeEvents(decision.Events), strings.Join(collectiveNames(ctx, client, decision.Collectives, names), ", "))
+	readers := "only you can read it"
+	if len(decision.Collectives) > 0 {
+		readers = "to " + strings.Join(collectiveNames(ctx, client, decision.Collectives, names), ", ")
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "peasant: this repo now publishes automatically on %s, %s · change it in settings\n",
+		describeEvents(decision.Events), readers)
 	return nil
 }
 
@@ -210,14 +216,15 @@ func collectiveNames(ctx context.Context, client *village.VillageClient, ids []s
 
 // lastPublishedCollectives reads, from the village, the collectives that can
 // read or wait to read the transcript this computer published last for the
-// signed-in account, by name.
+// signed-in account, by name. None is an answer, not a failure: that
+// transcript is private to its owner, and the rule publishes the same way.
 func lastPublishedCollectives(ctx context.Context, db *store.Store, client *village.VillageClient, creds *auth.Credentials) ([]village.TranscriptShare, error) {
 	latest, err := db.LatestPublication(ctx, creds.VillageURL, creds.UserID)
 	if err != nil {
 		return nil, fmt.Errorf("village auto: %w; nothing was changed", err)
 	}
 	if latest == nil {
-		return nil, fmt.Errorf("village auto: you have not published a session to a collective from this computer yet, so there are no collectives to publish to; nothing was changed; publish a session and share it with a collective on peasant online, then retry")
+		return nil, fmt.Errorf("village auto: you have not published a session from this computer yet, so there is no choice of readers to repeat; nothing was changed; publish one session, with or without a collective, then retry")
 	}
 	shares, err := client.TranscriptShares(ctx, latest.Receipt.TranscriptID)
 	if err != nil {
@@ -233,9 +240,6 @@ func lastPublishedCollectives(ctx context.Context, db *store.Store, client *vill
 	slices.SortFunc(collectives, func(a, b village.TranscriptShare) int {
 		return strings.Compare(a.Name, b.Name)
 	})
-	if len(collectives) == 0 {
-		return nil, fmt.Errorf("village auto: the transcript you published last (%s) is shared with no collective, so there are no collectives to publish to; nothing was changed; share it with a collective on peasant online, then retry", latest.Receipt.TranscriptURL)
-	}
 	return collectives, nil
 }
 

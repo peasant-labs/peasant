@@ -112,6 +112,8 @@ requiredNames:
   - paused-rule-names-its-reason
   - public-transcript-is-not-updated-under-a-rule
   - public-hold-is-released-when-made-private
+  - rule-without-a-collective-publishes-private
+  - rule-without-a-collective-never-updates-a-public-transcript
   - visibility-flag-is-refused-under-a-rule
   - license-flag-is-refused-under-a-rule
   - unreadable-rules-refuse-the-push
@@ -126,7 +128,7 @@ requiredNames:
   - village-auto-accepts-a-hand-added-section
   - village-auto-warns-of-a-committable-hook
   - village-auto-needs-a-publication
-  - village-auto-needs-a-collective
+  - village-auto-without-a-collective-publishes-private
   - village-auto-needs-a-recorded-repository
   - village-auto-needs-a-sign-in
   - village-auto-keeps-a-foreign-hook
@@ -628,6 +630,33 @@ cases:
     again: [--force]
     expect: {visibilityIntent: private, public: false, publishes: 2, license: "", audience: {platform: approved}}
 
+  # A rule may name no collective: its sessions publish for their owner only.
+  - name: rule-without-a-collective-publishes-private
+    driver: push
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: []}
+    config: {visibility: public, license: CC-BY-4.0}
+    flags: [--verbose]
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 1
+      license: ""
+      ownerUpdates: 0
+      audience: {}
+      outputContains: ["rule acme binds 1 session(s)", they publish private and only you can read them]
+      outputOmits: [collectives]
+
+  - name: rule-without-a-collective-never-updates-a-public-transcript
+    driver: push
+    before: true
+    villagePublic: true
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: []}
+    config: {visibility: private}
+    flags: [--force, --verbose]
+    expect: {visibilityIntent: private, public: true, publishes: 1, audience: {}, outputContains: [is public on peasant online, never publicly, make the transcript private on peasant online]}
+
   - name: visibility-flag-is-refused-under-a-rule
     driver: push
     rules:
@@ -784,13 +813,16 @@ cases:
 
   - name: village-auto-needs-a-publication
     driver: village-auto
-    expect: {errorContains: [not published a session to a collective, nothing was changed], installed: []}
+    expect: {errorContains: [not published a session from this computer, nothing was changed], installed: []}
 
-  - name: village-auto-needs-a-collective
+  - name: village-auto-without-a-collective-publishes-private
     driver: village-auto
     publications:
       - shared: {}
-    expect: {errorContains: [shared with no collective, nothing was changed], installed: []}
+    expect:
+      output: "peasant: this repo now publishes automatically on git push, only you can read it · change it in settings\n"
+      rule: {kind: remote, match: "{remote}", events: [pre-push], collectives: []}
+      installed: [recorded]
 
   - name: village-auto-needs-a-recorded-repository
     driver: village-auto

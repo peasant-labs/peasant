@@ -41,6 +41,8 @@ type shareStepsCase struct {
 	Name    string   `yaml:"name"`
 	Session string   `yaml:"session"`
 	Before  []string `yaml:"before"`
+	// Published ran a first publish that named no collective before the case.
+	Published bool `yaml:"published"`
 	// ChangeContent changes the session's content after the earlier publish,
 	// so the case sends it again.
 	ChangeContent bool `yaml:"changeContent"`
@@ -187,7 +189,7 @@ func runShareStepsCase(t *testing.T, fixture shareStepsFixture, c shareStepsCase
 		return out
 	}
 
-	if len(c.Before) > 0 {
+	if len(c.Before) > 0 || c.Published {
 		before, err := publish(push.CollectiveChanges{Add: ids(c.Before)})
 		if err != nil || before.Response.New != 1 || before.Response.Errors != 0 {
 			t.Fatalf("the earlier publish that shares with %v: %+v, %v", c.Before, before.Response, err)
@@ -263,6 +265,9 @@ func runShareStepsCase(t *testing.T, fixture shareStepsFixture, c shareStepsCase
 	for i, request := range remote.Publishes() {
 		if request.License != "" {
 			t.Errorf("publish %d carried license %q; a publish from the local web sends none", i, request.License)
+		}
+		if request.VisibilityIntent != schema.VisibilityIntentPrivate {
+			t.Errorf("publish %d asked for visibility %q; a publish from the local web is private, with or without a collective", i, request.VisibilityIntent)
 		}
 	}
 	if updates := remote.OwnerUpdates(); updates != 0 {

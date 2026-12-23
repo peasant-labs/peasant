@@ -8,20 +8,22 @@ Turn on auto-publish for one repository, in one step.
 
 auto reads the collectives you published to last from peasant online: the
 collectives that can read, or wait to read, the transcript this computer
-published last for your account. It saves an auto-publish rule for this
-repository in hooks.yaml in the config directory: a rule for its origin remote,
-or for exactly its folder when it has none. Then it installs the rule's hooks,
-the managed pre-push hook at first, in this repository. In a linked worktree,
-the rule and the hook are its main repository's, which covers every worktree.
-Peasant installs a hook only in a repository it has recorded sessions in, so
-run it in a repository you have opened a session of.
+published last for your account. When that transcript is shared with none, the
+rule names none, and only you can read what it publishes. It saves an
+auto-publish rule for this repository in hooks.yaml in the config directory: a
+rule for its origin remote, or for exactly its folder when it has none. Then it
+installs the rule's hooks, the managed pre-push hook at first, in this
+repository. In a linked worktree, the rule and the hook are its main
+repository's, which covers every worktree. Peasant installs a hook only in a
+repository it has recorded sessions in, so run it in a repository you have
+opened a session of.
 
 From then on, every git push runs the upload for this repository. Its
 sessions are published redacted and private, with no license, and each
-transcript the push sends is shared with the rule's collectives. A transcript
-that is already public is not updated by a rule. Nothing is held back for
-review: running this command is the consent. The hook always exits
-successfully, so a failed upload never blocks the push.
+transcript the push sends is shared with the rule's collectives, if it names
+any. A transcript that is already public is not updated by a rule. Nothing is
+held back for review: running this command is the consent. The hook always
+exits successfully, so a failed upload never blocks the push.
 
 Running it again updates the rule to the collectives you published to last.
 Nothing is installed in any other repository. To pause the rule, set its
@@ -46,8 +48,8 @@ within one segment, '**' spans depth, and '~' means home. A symlink in the
 literal prefix is resolved. Remote patterns ignore case and '*' stays within
 one segment; name subgroup depth explicitly, as host/group/*/*.
 
-It prints one line naming the collectives the repository now publishes to,
-from every rule that covers it. A hook file Peasant did not write is never
+It prints one line naming who can read what the repository now publishes, from
+every rule that covers it. A hook file Peasant did not write is never
 changed: the rule is saved, the reason and the section to add by hand are
 printed, and the command fails.
 
