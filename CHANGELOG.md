@@ -6,6 +6,11 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.34.0] - 2026-12-23
+
+- re-pin fairtrade 0.9.1 and align home families to the compact disclosure (#1401)
+- give feedback from a panel beside the page (#1411)
+
 ## [0.33.1] - 2026-12-23
 
 - hide transcript text in screenshots for good, and keep names out of the issue link (#1417)
