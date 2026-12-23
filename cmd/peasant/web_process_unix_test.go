@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"github.com/peasant-labs/peasant/internal/testkit/executable"
 )
 
 const (
@@ -41,7 +43,7 @@ func TestServerTypedByNameIsRecognized(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(other, program, 0o700); err != nil {
+	if err := executable.Write(other, program, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	argv := []string{"peasant", "web", "start", "--port", strconv.Itoa(port)}
