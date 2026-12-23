@@ -106,7 +106,7 @@ export function FirstSessions({
     const ingest = api.ingest ?? committed?.ingest ?? null;
     return (
       <SetupDone
-        rail={{ ...rail(ALL_IDS), completed: ALL_IDS }}
+        rail={{ ...rail(finished ? ALL_IDS : SAVED_IDS), current: null }}
         imported={ingest === null ? 0 : ingest.new + ingest.updated}
         onExit={onExit}
         onFinish={onFinish}

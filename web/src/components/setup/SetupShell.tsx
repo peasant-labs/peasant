@@ -4,6 +4,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { ArrowLeft, X } from 'lucide-react';
 import { Button, StepIndicator, type WizardStep } from '@/lib/ft-ui';
 import { useEnterAction } from '@/lib/setup/useSetupKeys';
+import '@/components/kickstart/kickstart.css';
 import './setup.css';
 
 /** The one primary action of a page. Enter runs it, and its button says so. */
@@ -16,7 +17,8 @@ export interface SetupAction {
 
 export interface SetupRail {
   readonly steps: readonly WizardStep[];
-  readonly current: string;
+  /** The step the page is on, or null once setup is over and no step is. */
+  readonly current: string | null;
   readonly completed: ReadonlySet<string>;
   readonly reachable: ReadonlySet<string>;
   readonly onJump: (id: string) => void;
@@ -25,7 +27,6 @@ export interface SetupRail {
 export interface SetupShellProps {
   /** The page's name for a screen reader. Focus lands here when the page changes. */
   readonly title: string;
-  /** Draw no visible title of its own: the body has one. */
   readonly rail?: SetupRail;
   readonly onExit: () => void;
   readonly onBack?: () => void;
@@ -77,7 +78,7 @@ export function SetupShell({ title, rail, onExit, onBack, primary, footNote, foo
         <div className="setup-rail">
           <StepIndicator
             steps={rail.steps}
-            current={rail.current}
+            current={rail.current ?? ''}
             completed={rail.completed}
             reachable={rail.reachable}
             onJump={rail.onJump}

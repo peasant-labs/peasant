@@ -16,6 +16,7 @@ export const SETUP_COPY = Object.freeze({
   stillLoggedIn: 'you stay logged in. log out from settings.',
   ownPatterns: 'your own patterns',
   importing: 'importing your sessions',
+  imported: 'your sessions are in',
   finding: 'finding your sessions',
   finished: 'peasant is set up',
   nothingImported: 'no sessions imported yet.',

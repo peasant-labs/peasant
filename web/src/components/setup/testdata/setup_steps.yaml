@@ -250,6 +250,9 @@ cases:
       - click: start setup
       - click: exit setup
       - expectText: [your answers are not saved yet]
+      # Enter belongs to the dialog now, not to the page behind it.
+      - press: Enter
+      - expectNoCalls: PATCH
       - click: stay here
       - expectNoText: [your answers are not saved yet]
       - expectNoRedirect: true

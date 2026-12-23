@@ -57,7 +57,7 @@ export function Importing({
     >
       <div className="setup-import">
         <div className="setup-import-top">
-          <h2 className="setup-h-step">{SETUP_COPY.importing}</h2>
+          <h2 className="setup-h-step">{done ? SETUP_COPY.imported : SETUP_COPY.importing}</h2>
           {notes.length > 0 && (
             <ul className="setup-notes" aria-label="notes from the save">
               {notes.map((note, index) => (

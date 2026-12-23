@@ -65,7 +65,7 @@
 .setup-foot {
   position: sticky;
   bottom: 0;
-  z-index: 1;
+  z-index: 2;
   border-top: var(--bd);
   background: var(--canvas);
 }
@@ -108,6 +108,10 @@
   width: var(--ic-md);
   height: var(--ic-md);
 }
+.setup .setup-btn,
+.setup .ks-diff-toggle {
+  white-space: nowrap;
+}
 .setup .btn-primary .kbd {
   border-color: currentColor;
   color: inherit;
@@ -115,6 +119,11 @@
 }
 .setup .btn-primary:disabled .kbd {
   border-color: var(--rule);
+}
+
+/* The foot covers the last rows of a long page: what takes focus stops above it. */
+:root:has(.setup-foot) {
+  scroll-padding-bottom: calc(var(--target-comfortable) + 2 * var(--sp-5));
 }
 
 /* Words. */
@@ -140,6 +149,7 @@
   font-family: var(--font-body);
   font-size: var(--fs-body);
   line-height: var(--lh-body);
+  word-spacing: var(--word-spacing-prose);
   color: var(--ink-3);
 }
 .setup-lede {
@@ -192,7 +202,8 @@
   margin-top: var(--sp-4);
 }
 /* The pictures are white dots on near-black. Lighten drops their ground on the
-   dark canvas; on the light one they are inverted first and darken drops it. */
+   dark canvas; on the light one they are inverted, their ground is lifted past the
+   canvas, and darken drops it. */
 .setup-picture {
   background-repeat: no-repeat;
   background-position: center;
@@ -200,7 +211,7 @@
   mix-blend-mode: lighten;
 }
 :root[data-theme='light'] .setup-picture {
-  filter: invert(1) hue-rotate(180deg);
+  filter: invert(1) hue-rotate(180deg) brightness(1.08);
   mix-blend-mode: darken;
 }
 .setup-picture[data-picture='welcome'] {
@@ -219,8 +230,9 @@
   background-image: url('./pictures/done.webp');
 }
 .setup-harnesses {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  justify-content: start;
   gap: var(--sp-3) var(--sp-5);
   margin: var(--sp-3) 0 0;
   padding: 0;
@@ -487,6 +499,7 @@
 }
 .setup-preview {
   position: relative;
+  isolation: isolate;
   min-width: 0;
 }
 .setup-preview-close {
@@ -622,6 +635,9 @@
   .setup-hero > .setup-picture {
     max-width: 60vw;
   }
+  .setup-harnesses {
+    grid-template-columns: repeat(2, auto);
+  }
   .setup-done-head > .setup-picture {
     display: none;
   }
@@ -634,11 +650,31 @@
   .setup-opt-act {
     padding-bottom: var(--sp-4);
   }
-  .setup-row,
+  .setup-row:not(:has(.select)) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .setup-row:has(.select),
   .setup-next-row {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--sp-4);
     padding-block: var(--sp-5);
+  }
+  /* There is no room for a key hint here, and mostly no key. The count is on
+     the import button. */
+  .setup .kbd,
+  .setup-foot-end .setup-foot-note {
+    display: none;
+  }
+  /* The preview covers the list it was opened from, above the foot, so it is on
+     screen wherever the row was. */
+  .setup-preview {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 3;
+    max-height: 75dvh;
+    overflow: auto;
+    border-top: var(--bd-strong);
+    background: var(--canvas);
   }
   .setup-next-n {
     display: none;

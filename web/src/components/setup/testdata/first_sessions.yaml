@@ -126,7 +126,7 @@ cases:
       - expectControl: {role: progressbar, name: sessions imported, valueNow: 12}
       - expectControl: {role: button, name: finish, disabled: true}
       - push: {kind: ingest, sessionId: ses-selection, revision: 5, ingest: {state: idle, new: 2, updated: 0}}
-      - expectText: [2 sessions imported]
+      - expectText: [your sessions are in, 2 sessions imported]
       - expectControl: {role: button, name: finish, disabled: false}
       - click: finish
       - expectText: [peasant is set up, 2 sessions imported., only you can read it until you add a collective.]

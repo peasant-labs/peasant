@@ -20,7 +20,8 @@ export function useEnterAction(action: (() => void) | null): void {
       if (event.key !== 'Enter' || event.repeat || event.defaultPrevented || event.isComposing) return;
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (event.target instanceof Element && event.target.closest(OWNS_ENTER) !== null) return;
-      if (latest.current === null) return;
+      // A dialog over the page has actions of its own.
+      if (latest.current === null || document.querySelector('[aria-modal="true"]') !== null) return;
       event.preventDefault();
       latest.current();
     };
