@@ -111,13 +111,12 @@ interface SessionChildrenGroupProps {
   childIds: readonly string[];
   expanded: boolean;
   onToggle: () => void;
-  indent?: boolean;
   count?: number;
   pendingTarget?: boolean;
 }
 
 /** The family disclosure. Its rows are the flattened child rows that follow the parent row. */
-function SessionChildrenGroup({ parentId, childIds, expanded, onToggle, indent = false, count, pendingTarget }: SessionChildrenGroupProps) {
+function SessionChildrenGroup({ parentId, childIds, expanded, onToggle, count, pendingTarget }: SessionChildrenGroupProps) {
   const label = <>subagents <span className="tabular-nums">{(count ?? childIds.length).toLocaleString('en-US')}</span></>;
   // rowsID is an IDREF list: the rendered child rows are the revealed content.
   const rowsID = pendingTarget ? `home-children-${parentId}` : childIds.map((id) => `session-group-rows:${id}`).join(' ');
@@ -129,9 +128,7 @@ function SessionChildrenGroup({ parentId, childIds, expanded, onToggle, indent =
         expanded={expanded}
         onToggle={onToggle}
         rowsID={rowsID}
-        showActionHint={false}
         bare
-        indent={indent}
       />
     </div>
   );
@@ -257,7 +254,7 @@ export function RootSessionList({
         const childCount = childCounts.get(row.id) ?? 0;
         const group = childCount ? (
           <>
-            <SessionChildrenGroup parentId={row.id} childIds={(children ?? []).map(child => child.sync.id)} count={childCount} pendingTarget expanded={expandedGroups.has(row.id)} onToggle={() => home.toggle(row.id)} indent />
+            <SessionChildrenGroup parentId={row.id} childIds={(children ?? []).map(child => child.sync.id)} count={childCount} pendingTarget expanded={expandedGroups.has(row.id)} onToggle={() => home.toggle(row.id)} />
             <div id={`home-children-${row.id}`} aria-owns={expandedGroups.has(row.id) ? (children ?? []).map(child => `session-group-rows:${child.sync.id}`).join(' ') || undefined : undefined}>
               {expandedGroups.has(row.id) && <div className="flex items-center gap-2" role="status">
                 {home.children.get(row.id)?.loading && 'loading subagents…'}
@@ -302,7 +299,8 @@ export function RootSessionList({
         );
         if (row.kind === 'child') {
           return (
-            <div className="home-session-cell" style={{ paddingLeft: `calc(${row.depth} * (var(--sp-5) + var(--sp-4)))` }}>
+            // One level is the compact disclosure's inline padding, so a child glyph sits under its owning chevron.
+            <div className="home-session-cell" style={{ paddingLeft: `calc(${row.depth} * var(--sp-4))` }}>
               <span id={`session-group-rows:${row.id}`} data-session-group-child={row.id} className="home-session">
                 {link}
                 {teammate}

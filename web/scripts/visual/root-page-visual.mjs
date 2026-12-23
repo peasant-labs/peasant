@@ -69,7 +69,7 @@ const SHIPPED_SHELL_ITEMS = shippedItems(SHELL_MANIFEST)
 // name live in the app chunk, the strip and publish-state classes in fairtrade's.
 const FEATURE_GROUPS = [
   { label: 'root page', signatures: ['data-root-session-list', 'data-home-bounded'] },
-  { label: 'recursive session family', signatures: ['data-session-group-child', 'session-group-rows:', 'var(--sp-5) + var(--sp-4)'] },
+  { label: 'recursive session family', signatures: ['data-session-group-child', 'session-group-rows:', ' * var(--sp-4))'] },
   { label: 'parent-attached session disclosure', signatures: ['data-session-family'] },
   { label: 'automatic publishing reminder', signatures: ['dismiss auto-publish tip', FIXTURE.autoPublishTipCopy] },
   { label: 'fairtrade publish state', signatures: ['pub-state-text'] },
@@ -477,7 +477,6 @@ async function probeGroupAttachment(page, where) {
     const buttonBox = control.getBoundingClientRect()
     const iconBox = icon.getBoundingClientRect()
     // These are the published disclosure's resolved tokens, not new spacing targets.
-    const indent = px(style.getPropertyValue('--sp-5'))
     const padY = px(style.getPropertyValue('--sp-3'))
     const padX = px(style.getPropertyValue('--sp-4'))
     const target = px(style.getPropertyValue('--target-comfortable'))
@@ -508,9 +507,9 @@ async function probeGroupAttachment(page, where) {
           const sessions = row.querySelectorAll('[data-session-id]').length
           return sessions > 1 || (sessions === 0 && !row.querySelector('[data-session-group-child]'))
         }),
-      bare: disclosure.classList.contains('sgd-bare'), indented: disclosure.classList.contains('sgd-indent'),
+      bare: disclosure.classList.contains('sgd-bare'), indented: disclosure.classList.contains('sgd-indent'), actionHint: !!disclosure.querySelector('.sgd-show'),
       bareBorder: px(style.borderTopWidth) + px(style.borderRightWidth) + px(style.borderBottomWidth) + px(style.borderLeftWidth),
-      indent, padY, padX, target, rules,
+      padY, padX, target, rules,
       paddingLeft: px(style.paddingLeft), paddingTop: px(buttonStyle.paddingTop), paddingBottom: px(buttonStyle.paddingBottom),
       paddingX: px(buttonStyle.paddingLeft), minHeight: px(buttonStyle.minHeight), height: buttonBox.height,
       controlIndent: buttonBox.left - parentBox.left, iconIndent: iconBox.left - parentBox.left,
@@ -528,15 +527,15 @@ async function probeGroupAttachment(page, where) {
     }
   }, CONTEXT.parentId)
   const near = (actual, expected) => Number.isFinite(actual) && Number.isFinite(expected) && Math.abs(actual - expected) <= probe.epsilon
-  if (!probe || !probe.sameCell || !probe.order || probe.rootLeak || probe.extraRows || !probe.bare || !probe.indented
-    || probe.bareBorder !== 0 || !(probe.indent > 0 && probe.padY > 0 && probe.padX > 0 && probe.target > 0)
-    || !near(probe.paddingLeft, probe.indent) || !near(probe.controlIndent, probe.indent)
-    || !near(probe.iconIndent, probe.indent + probe.padX)
+  if (!probe || !probe.sameCell || !probe.order || probe.rootLeak || probe.extraRows || !probe.bare || probe.indented || probe.actionHint
+    || probe.bareBorder !== 0 || !(probe.padY > 0 && probe.padX > 0 && probe.target > 0)
+    || !near(probe.paddingLeft, 0) || !near(probe.controlIndent, 0)
+    || !near(probe.iconIndent, probe.padX)
     || !near(probe.paddingTop, probe.padY) || !near(probe.paddingBottom, probe.padY) || !near(probe.paddingX, probe.padX)
     || !near(probe.minHeight, probe.target) || probe.height < probe.target
     || probe.layoutGap !== 0 || probe.boundarySpace !== 0 || !near(probe.gap, probe.layoutGap)
     || !near(probe.contentGap, probe.layoutGap + probe.canonicalContentGap) || probe.rules.length || !(probe.rowSeparator > 0)) {
-    fail(`root-page-visual.mjs ${where}: parent-attached disclosure geometry/boundary ${JSON.stringify(probe)}; the group is detached, unindented, separated by a rule, or its canonical hit target changed; reuse the same primary cell and published bare/indent spacing, rebuild this worktree, then rerun visual:root-page`)
+    fail(`root-page-visual.mjs ${where}: parent-attached disclosure geometry/boundary ${JSON.stringify(probe)}; the group is detached, indented or hinted (the published compact form has neither), separated by a rule, or its canonical hit target changed; reuse the same primary cell and the published compact bare spacing, rebuild this worktree, then rerun visual:root-page`)
   }
   console.log(`group attachment ${where} ${JSON.stringify(probe)}`)
 }
