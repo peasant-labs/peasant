@@ -382,12 +382,13 @@ function scriptServer(entry: FixtureCase): KickstartServer {
 
 /**
  * Fake the timers a case asks for: `true` fakes timeouts only, and `clock` fakes
- * the date with them, for a case about a limit measured in time.
+ * the date and intervals with them, for a case about time that passes. Real time is
+ * added to the fake clock, so such a case never names an exact second.
  */
 function fakeTimersOf(entry: FixtureCase): void {
   if (entry.fakeTimers === undefined) return;
   if (entry.fakeTimers !== true && entry.fakeTimers !== 'clock') throw new Error(`case ${entry.name} has fakeTimers ${JSON.stringify(entry.fakeTimers)}; it is true or clock`);
-  vi.useFakeTimers({ toFake: entry.fakeTimers === 'clock' ? ['setTimeout', 'clearTimeout', 'Date'] : ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+  vi.useFakeTimers({ toFake: entry.fakeTimers === 'clock' ? ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] : ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
 }
 
 /** The steps of a case, which must exist: a case with none mounts a page and asserts nothing. */

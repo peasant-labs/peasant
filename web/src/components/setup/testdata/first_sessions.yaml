@@ -164,7 +164,7 @@ cases:
       - expectText: [5 of 20 sessions]
       # Five were done at the first look. How fast they went is not known.
       - advance: 8000
-      - expectText: [8 s so far]
+      - expectText: [s so far]
       - expectNoText: [left]
       - script: {route: "GET /api/v1/sync/ingest/status", answers: {body: {status: running, progress: {EXTRACT+WRITE: {total: 20, done: 17, ended: false}}}}}
       - advance: 2000
