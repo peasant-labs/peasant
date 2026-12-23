@@ -178,7 +178,7 @@ async function runStep(page, step) {
   if (step === 'retry') return click('[role="dialog"] .pub-foot .btn-primary:not([disabled])', 'retry')
   if (step === 'rescan') return click('[role="dialog"] .pub-rescan:not([disabled]):not([aria-disabled="true"])', 'an enabled re-scan button')
   const [verb, ...rest] = step.split(' ')
-  return click(`[role="dialog"] button[aria-label="${verb} ${rest.join(' ')}"]`, `the ${verb} button`)
+  return click(`[role="dialog"] .pub-choice:has(input[aria-label="${rest.join(' ')}"]${verb === 'add' ? ':not(:checked)' : ':checked'})`, `the checkbox to ${verb}`)
 }
 
 /** Wait until the page shows what the case expects, or fail naming the difference. */
@@ -279,12 +279,12 @@ async function shoot(browser, gate, fixture, entry, theme, viewport, turns, evid
     await page.evaluate(async () => { await document.fonts.ready })
     for (const step of entry.steps) await runStep(page, step)
     if (automatic) {
-      const checkbox = await page.waitForSelector('[role="dialog"] .pub-auto input[type="checkbox"]', { visible: true, timeout: 20000 })
-      if (entry.automatic.action === 'toggle') await checkbox.click()
+      const offer = await page.waitForSelector('[role="dialog"] .pub-auto [role="switch"]', { visible: true, timeout: 20000 })
+      if (entry.automatic.action === 'toggle') await offer.click()
       if (automatic.mutations.length || world.pushRequests.length) throw fail('checking explicit consent', 'opening or selecting the offer wrote a rule or published')
       if (AUTOMATIC_STAGE === 'review') {
-        const checked = await checkbox.evaluate((input) => input.checked)
-        if (checked !== (entry.automatic.action === 'toggle' ? entry.automatic.intent !== true : entry.automatic.intent === true)) throw fail('checking consent preference', 'the actual checkbox differs from the fixture')
+        const checked = await offer.evaluate((control) => control.getAttribute('aria-checked') === 'true')
+        if (checked !== (entry.automatic.action === 'toggle' ? entry.automatic.intent !== true : entry.automatic.intent === true)) throw fail('checking consent preference', 'the actual switch differs from the fixture')
       } else await runStep(page, 'publish')
     }
     try {
@@ -345,7 +345,7 @@ function automaticVisualCase(automatic) {
     const automaticExpect = 'automatic'
     const isAutomatic = automatic.expect === automaticExpect
     entry.expect.request = structuredClone(published.expect.request)
-    entry.expect.bar = isAutomatic ? { state: 'auto-publish', text: `auto-publish on · ${published.expect.request.add.join(', ')}`, action: 'manage' } : structuredClone(published.expect.bar)
+    entry.expect.bar = isAutomatic ? { state: 'auto-publish', text: `auto-publish on, ${published.expect.request.add.join(', ')}`, action: 'publish' } : structuredClone(published.expect.bar)
     entry.expect.popup = isAutomatic ? structuredClone(published.expect.popup) : { heading: base.expect.popup.heading, texts: ['the transcript was published', automatic.expect], primary: null }
   }
   return entry

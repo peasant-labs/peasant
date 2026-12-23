@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import YAML from 'yaml';
 import { zLocalPublicationsResponse, zSyncJobsResponse, type LocalPublication, type SyncJob } from '@peasant-labs/schema';
 import source from './testdata/publish_jobs.yaml?raw';
-import { endedView, runningView } from './publishJobs';
+import { endedView, publishSteps, runningView } from './publishJobs';
 
 interface Publication { published?: string; failed?: string; message?: string }
 interface Fixture {
-  requiredNames: { running: string[]; ended: string[] };
+  requiredNames: { running: string[]; steps: string[]; ended: string[] };
   running: { name: string; job: object; line: string; progress?: { done: number; total: number } }[];
+  steps: { name: string; job?: object; answered?: boolean; hidden?: number; adds?: string[]; removes?: string[]; automatic?: boolean; left?: string; refused?: string; rows: [string, string][]; active?: { aside?: string; start?: string; end?: string; progress?: object } }[];
   ended: { name: string; step: string; collectives?: boolean; cancelled?: boolean; before: Publication | null; after: Publication | null; state: string; line: string }[];
 }
 const fixture = YAML.parse(source) as Fixture;
@@ -27,12 +28,20 @@ function publicationOf(entry: Publication | null): LocalPublication | null {
 
 describe('what the list says of a publish', () => {
   it('names its fixture cases', () => {
-    expect({ running: fixture.running.map(({ name }) => name), ended: fixture.ended.map(({ name }) => name) }).toEqual(fixture.requiredNames);
+    expect({ running: fixture.running.map(({ name }) => name), steps: fixture.steps.map(({ name }) => name), ended: fixture.ended.map(({ name }) => name) }).toEqual(fixture.requiredNames);
   });
 
   it.each(fixture.running)('running: $name', ({ job, line, progress }) => {
     const view = runningView(jobOf(job));
     expect({ state: view.state.wire, line: view.line, progress: view.progress }).toEqual({ state: 'active', line, progress });
+  });
+
+  it.each(fixture.steps)('steps: $name', ({ job, answered, hidden, adds, removes, automatic, left, refused, rows, active }) => {
+    const steps = publishSteps({ job: job && jobOf(job), answered: answered === true, hidden, adds: adds ?? [], removes: removes ?? [], automatic: automatic === true, left, refused });
+    const wire = (state: unknown) => (state as { wire: string }).wire;
+    expect(steps.map((step) => [wire(step.state), step.label])).toEqual(rows);
+    const { aside, facts, progress } = steps.find((step) => wire(step.state) === 'active')!;
+    expect({ aside, start: facts?.start, end: facts?.end, progress }).toEqual({ aside: active?.aside, start: active?.start, end: active?.end, progress: active?.progress });
   });
 
   it.each(fixture.ended)('ended: $name', ({ step, collectives, before, after, cancelled, state, line }) => {

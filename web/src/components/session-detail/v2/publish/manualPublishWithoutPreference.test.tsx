@@ -13,8 +13,8 @@ import { createPublishWorld, loadPublishStates } from '@/app/share/testdata/publ
 /**
  * The manual publish path must not depend on the optional automatic-setup
  * preference. A malformed `hooks.yaml` makes the server answer the settings
- * read with `500 settings_auto_publish_unreadable`; that must leave only the
- * automatic-setup offer unavailable, while a manual publish keeps its own
+ * read with `500 settings_auto_publish_unreadable`; that must only start the
+ * automatic publishing switch off, while a manual publish keeps its own
  * sign-in, audience and scan gates and creates no rule or hook.
  *
  * Mounted on the real transcript route (`ProjectsRouter` -> `SessionDetailV2`
@@ -203,7 +203,7 @@ afterEach(() => {
 });
 
 describe('manual publish with an unreadable automatic-publishing preference', () => {
-  it('keeps publish available, shows the offer unavailable with its reason, and creates no rule', async () => {
+  it('keeps publish available, starts automatic publishing off and says why, and creates no rule', async () => {
     const { world, ruleMutations } = createUnreadablePreferenceWorld();
     installWorld(world);
     const user = userEvent.setup();
@@ -214,16 +214,8 @@ describe('manual publish with an unreadable automatic-publishing preference', ()
     await user.click(action);
     await screen.findByRole('dialog', {}, WAIT);
 
-    // The automatic-setup offer is unchecked and unavailable, and its reason is
-    // discoverable in the popup alongside a retry.
-    await waitFor(() => {
-      const alert = within(dialog()).getByRole('alert');
-      expect(alert).toHaveTextContent('automatic publishing is unavailable');
-      expect(alert).toHaveTextContent('the auto-publish rules could not be read');
-      expect(within(dialog()).getByRole('button', { name: 'retry' })).toBeInTheDocument();
-    }, WAIT);
-    const offer = within(dialog()).getByRole('checkbox', { name: 'publish this repo automatically on git push' }) as HTMLInputElement;
-    expect(offer.checked).toBe(false);
+    await waitFor(() => expect(dialog()).toHaveTextContent('your setting could not be read, so this starts off.'), WAIT);
+    expect(within(dialog()).getByRole('switch', { name: 'automatic publishing' })).not.toBeChecked();
     expect(ruleMutations).toEqual([]);
 
     // The manual action keeps its own gates and stays available.
@@ -242,26 +234,5 @@ describe('manual publish with an unreadable automatic-publishing preference', ()
     expect(ruleMutations).toEqual([]);
     await waitFor(() => expect(bar().querySelector('.pub-state')).toHaveAttribute('data-state', 'published'), WAIT);
     expect(ruleMutations).toEqual([]);
-  }, 15000);
-
-  it('retries the preference read without blocking the manual action', async () => {
-    const { world } = createUnreadablePreferenceWorld();
-    installWorld(world);
-    const user = userEvent.setup();
-
-    render(<Page />);
-    await screen.findByRole('group', { name: 'publish' }, WAIT);
-    const action = await waitFor(() => within(bar()).getByRole('button', { name: /^(publish|update|manage)$/ }), WAIT);
-    await user.click(action);
-    await screen.findByRole('dialog', {}, WAIT);
-
-    await waitFor(() => expect(within(dialog()).getByRole('alert')).toHaveTextContent('automatic publishing is unavailable'), WAIT);
-    await user.click(within(dialog()).getByRole('button', { name: 'retry' }));
-    // The refusal is persistent, so the offer stays unavailable and the manual
-    // action stays enabled.
-    await waitFor(() => expect(within(dialog()).getByRole('alert')).toHaveTextContent('automatic publishing is unavailable'), WAIT);
-    const primary = primaryButton();
-    expect(primary).not.toBeNull();
-    expect(primary).toBeEnabled();
   }, 15000);
 });

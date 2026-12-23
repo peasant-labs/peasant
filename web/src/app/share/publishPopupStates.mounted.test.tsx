@@ -8,10 +8,11 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkingStage } from '@/lib/share/checkingStage';
 import { LocalRoute } from '@peasant-labs/schema/local-api';
-import { parseSessionDetailPayloadValue, type SessionDetailPayload, type SessionDetailReadPayload } from '@peasant-labs/schema';
+import { parseSessionDetailPayloadValue, SyncJobErrorCode, type SessionDetailPayload, type SessionDetailReadPayload } from '@peasant-labs/schema';
 import { ProjectsRouter } from '@/app/projects/[[...segments]]/ProjectsRouter';
 import { SharePageClient } from '@/app/share/SharePageClient';
 import { PublishProvider, usePublishState } from '@/contexts/PublishContext';
+import { PublishJobsProvider } from '@/contexts/PublishJobsContext';
 import * as reviewAdapter from '@/lib/share/reviewMatches';
 import { REINDEX_DID_NOT_REPAIR, ReindexActionLabels, ReindexFailureCode, ScanFailureCode } from '@/lib/share/scanFailure';
 import { clientFailures, reindexFailures, SCAN_REFUSAL_CASES, SERVER_REFUSALS_PATH, serverRefusals } from '@/test/fixtures/scan-refusals';
@@ -39,7 +40,7 @@ import {
 const FIXTURE_PATH = 'src/app/share/testdata/publish-popup-states.yaml';
 const fixtureSource = readFileSync(resolve(process.cwd(), FIXTURE_PATH), 'utf8');
 const fixture = loadPublishStates(fixtureSource);
-const readyScanSummary = fixture.cases.find((entry) => entry.name === 'ready-to-publish')?.expect.popup?.texts.find((text) => text.includes('matches, all redacted'));
+const readyScanSummary = fixture.cases.find((entry) => entry.name === 'ready-to-publish')?.expect.popup?.texts.find((text) => text.includes('matches hidden'));
 if (!readyScanSummary) throw new Error('ready-to-publish must pin the scan occurrence summary');
 
 function serverRefusal(name: string) {
@@ -242,7 +243,7 @@ describe('stale local index', () => {
     // Ten seconds on one step: it says what is slow and that publish waits.
     const realNow = Date.now.bind(Date);
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 12_000);
-    await waitFor(() => expect(latestDialogProps.checking?.note).toMatch(/^1[23]s so far\. peasant is reading this session again, on this computer\. publish waits for it\.$/), WAIT);
+    await waitFor(() => expect(latestDialogProps.checking).toEqual({ stage: 'updating this session’s index', time: expect.stringMatching(/^1[23]s so far$/), note: 'peasant is reading this session again, on this computer. publish waits for it.' }), WAIT);
     expect(dialog()).toHaveTextContent('publish waits for it.');
     clock.mockRestore();
     release();
@@ -551,7 +552,7 @@ type World = ReturnType<typeof createPublishWorld>;
 
 interface WorldOptions {
   /** Answers a route the world does not serve; any other route fails the test. */
-  extra?: (url: string) => Response | null;
+  extra?: (url: string) => Response | Promise<Response> | null;
   /** Holds a request until the returned promise settles. */
   hold?: (url: string) => Promise<void> | undefined;
 }
@@ -618,7 +619,7 @@ function primaryButton(): HTMLButtonElement | null {
   return buttons[buttons.length - 1] ?? null;
 }
 
-async function runStep(step: string, user: ReturnType<typeof userEvent.setup>, keepRemoval = false) {
+async function runStep(step: string, user: ReturnType<typeof userEvent.setup>) {
   if (step === 'arrive') return;
   if (step === 'open') {
     const action = await waitFor(() => within(bar()).getByRole('button', { name: /^(publish|update|manage)$/ }), WAIT);
@@ -653,16 +654,15 @@ async function runStep(step: string, user: ReturnType<typeof userEvent.setup>, k
     return;
   }
   const [verb, ...rest] = step.split(' ');
-  const button = await within(dialog()).findByRole('button', { name: `${verb} ${rest.join(' ')}` }, WAIT);
-  const connectedBeforeClick = button.isConnected;
-  await user.click(button);
-  if (verb === 'remove') {
-    await waitFor(() => {
-      const evidence = JSON.stringify({ step, keepRemoval, connectedBeforeClick, connectedAfterClick: button.isConnected, popup: dialog().textContent });
-      if (!keepRemoval) expect(within(dialog()).queryByRole('button', { name: `remove ${rest.join(' ')}` }), evidence).not.toBeInTheDocument();
-      else expect(within(dialog()).queryByRole('button', { name: `keep ${rest.join(' ')}` }), evidence).toBeInTheDocument();
-    }, WAIT);
-  }
+  const ticks = verb === 'add';
+  const reader = await within(dialog()).findByRole('checkbox', { name: rest.join(' ') }, WAIT);
+  if (ticks) expect(reader).not.toBeChecked();
+  else expect(reader).toBeChecked();
+  await user.click(reader);
+  await waitFor(() => {
+    if (ticks) expect(reader).toBeChecked();
+    else expect(reader).not.toBeChecked();
+  }, WAIT);
 }
 
 beforeEach(() => {
@@ -709,7 +709,7 @@ describe.each(fixture.cases)('publish state $name on /projects/[name]/[id]', (en
     else await waitFor(() => expect(bar().querySelector('.pub-state')).not.toBeNull(), WAIT);
     const actionSnapshots: { step: string; text: string }[] = [];
     for (const step of entry.steps) {
-      await runStep(step, user, entry.expect.request?.remove.includes(step.replace(/^remove /, '')) ?? false);
+      await runStep(step, user);
       actionSnapshots.push({ step, text: screen.queryByRole('dialog')?.textContent ?? '' });
     }
 
@@ -800,7 +800,7 @@ describe('the app-level scan cache under the transcript page', () => {
     const view = render(<Page />);
     await runStep('open', user);
     expect(await within(dialog()).findByText(checkingStage('scanning', { turns: 12, elapsedMs: 0 }).stage, {}, WAIT)).toBeInTheDocument();
-    await user.click(within(dialog()).getByRole('button', { name: 'cancel' }));
+    await user.click(within(dialog()).getByRole('button', { name: 'close' }));
 
     // Leave the transcript (the provider stays, as the app shell does) and come back.
     view.rerender(<Page><p>another page</p></Page>);
@@ -849,12 +849,12 @@ describe('the app-level scan cache under the transcript page', () => {
     render(<Page />);
     await runStep('open', user);
     expect(await within(dialog()).findByText(checkingStage('scanning', { turns: 12, elapsedMs: 0 }).stage, {}, WAIT)).toBeInTheDocument();
-    await user.click(within(dialog()).getByRole('button', { name: 'cancel' }));
+    await user.click(within(dialog()).getByRole('button', { name: 'close' }));
 
     const realNow = Date.now.bind(Date);
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 252_000);
     await runStep('open', user);
-    await waitFor(() => expect(dialog()).toHaveTextContent('4 min so far. a long session takes a few minutes.'), WAIT);
+    await waitFor(() => expect(dialog()).toHaveTextContent(/4 min so far.*a long session takes a few minutes\./), WAIT);
     clock.mockRestore();
     expect(world.scanRequests).toBe(1);
     const scanCall = fetchMock.mock.calls.find(([input]) => String(input).includes('/sync/redactions'));
@@ -864,6 +864,139 @@ describe('the app-level scan cache under the transcript page', () => {
     await waitFor(() => expect(dialog().textContent).toContain(readyScanSummary), WAIT);
     expect(world.scanRequests).toBe(1);
   });
+});
+
+describe('a running publish, in the popup', () => {
+  const JOBS = LocalRoute.ListSyncJobs.path();
+  const ready = () => fixture.cases.find((entry) => entry.name === 'ready-to-publish')!;
+  const json = (status: number, body?: unknown) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const UNSENT = 'stopped on this computer before all of it was sent, so peasant online stored nothing new';
+
+  /** A server that lists what `jobs` holds, and answers a push only when told to. */
+  function runningServer(options: { stop?: () => Response } = {}) {
+    const world = createPublishWorld(fixture, ready(), { sessionId: SESSION_ID, turns: detail.turns ?? [] });
+    const server = { world, jobs: [] as object[], stops: 0, ruleWrites: 0, answer: (_: { status: number; json: unknown }) => {} };
+    const respond = world.respond;
+    const answered = new Promise<{ status: number; json: unknown }>((done) => { server.answer = done; });
+    world.respond = (request) => {
+      const path = new URL(request.url, 'http://peasant.local').pathname;
+      if (path === JOBS) return { status: 200, json: { jobs: server.jobs } };
+      if (path.startsWith(`${JOBS}/`)) { server.stops += 1; return null; }
+      if (path.startsWith('/api/v1/settings/auto-publish/')) { server.ruleWrites += 1; return null; }
+      if (path === LocalRoute.PushSyncSessions.path()) { world.pushRequests.push(request.body); return null; }
+      return respond(request);
+    };
+    installWorld(world, {
+      extra: (url) => {
+        if (url.includes(`${JOBS}/`)) return (options.stop ?? (() => json(204)))();
+        if (url.includes(LocalRoute.PushSyncSessions.path())) return answered.then(({ status, json: body }) => json(status, body));
+        if (url.includes('/session-summaries')) return json(200, { sessions: [] });
+        return null;
+      },
+    });
+    return server;
+  }
+
+  const job = (step: string, extra: object = {}) => ({ sessionId: SESSION_ID, step, ...extra });
+  const stoppedBeforeSent = { new: 0, updated: 0, skipped: 0, errors: 1, sessions: [{ sessionId: SESSION_ID, status: 'error', error: UNSENT, steps: [{ step: 'content', outcome: 'failed', reason: UNSENT }] }] };
+  const App = ({ children }: { children?: ReactNode }) => <PublishJobsProvider><Page>{children}</Page></PublishJobsProvider>;
+
+  async function publishing(server: ReturnType<typeof runningServer>) {
+    const user = userEvent.setup();
+    render(<App />);
+    await runStep('open', user);
+    await runStep('publish', user);
+    await waitFor(() => expect(server.world.pushRequests).toHaveLength(1), WAIT);
+    return { user };
+  }
+
+  it('shows the measured upload, and closes without stopping it', async () => {
+    const server = runningServer();
+    const { user } = await publishing(server);
+    server.jobs = [job('uploading', { bytes: { done: 37748736, total: 75497472, part: 16777216 } })];
+    await waitFor(() => expect(dialog()).toHaveTextContent(/uploading in parts.*part 3 of 5.*36 of 72 MiB/), WAIT);
+    expect(within(dialog()).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '37748736');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument(), WAIT);
+    expect(server.stops).toBe(0);
+    expect(bar().querySelector('.pub-state')).toHaveAttribute('data-state', 'publishing');
+  }, 15000);
+
+  it('says after a cancel that nothing was sent, and sets up no automatic publishing', async () => {
+    const server = runningServer();
+    const user = userEvent.setup();
+    render(<App />);
+    await runStep('open', user);
+    await user.click(await within(dialog()).findByRole('switch', { name: 'automatic publishing' }, WAIT));
+    await runStep('publish', user);
+    server.jobs = [job('preparing')];
+    await waitFor(() => expect(dialog()).toHaveTextContent('redacting on this computer'), WAIT);
+    await user.click(within(dialog()).getByRole('button', { name: 'cancel publish' }));
+    await waitFor(() => expect(within(dialog()).getByRole('button', { name: 'cancelling' })).toHaveAttribute('aria-disabled', 'true'), WAIT);
+    server.jobs = [];
+    server.answer({ status: 200, json: stoppedBeforeSent });
+    await waitFor(() => expect(within(dialog()).getByRole('alert')).toHaveTextContent(`stopped while sending the content: ${UNSENT}`), WAIT);
+    expect({ stops: server.stops, rules: server.ruleWrites }).toEqual({ stops: 1, rules: 0 });
+  }, 15000);
+
+  it('keeps asking to stop a publish that is sent and not listed yet', async () => {
+    let known = false;
+    const server = runningServer({ stop: () => {
+      if (known) return json(204);
+      known = true;
+      return json(404, { error: 'nothing is running for this session', code: SyncJobErrorCode.NotFound });
+    } });
+    const { user } = await publishing(server);
+    await user.click(within(dialog()).getByRole('button', { name: 'cancel publish' }));
+    await waitFor(() => expect(server.stops).toBe(2), WAIT);
+    server.answer({ status: 200, json: stoppedBeforeSent });
+    await waitFor(() => expect(within(dialog()).getByRole('alert')).toHaveTextContent(UNSENT), WAIT);
+  }, 15000);
+
+  it('says why a cancel did not work, and can cancel again', async () => {
+    const server = runningServer({ stop: () => json(500, { error: 'the publish did not stop' }) });
+    const { user } = await publishing(server);
+    server.jobs = [job('confirming')];
+    await user.click(within(dialog()).getByRole('button', { name: 'cancel publish' }));
+    await waitFor(() => expect(dialog()).toHaveTextContent(/it was not cancelled\. .*the publish did not stop/), WAIT);
+    expect(within(dialog()).getByRole('button', { name: 'cancel publish' })).not.toHaveAttribute('aria-disabled');
+  }, 15000);
+
+  it('shows a publish another page sent, and reads the publication again when it ends', async () => {
+    const server = runningServer();
+    server.jobs = [job('confirming')];
+    render(<App />);
+    await waitFor(() => expect(bar().querySelector('.pub-state')).toHaveAttribute('data-state', 'publishing'), WAIT);
+    // What that page published.
+    const published = createPublishWorld(fixture, fixture.cases.find((entry) => entry.name === 'up-to-date')!, { sessionId: SESSION_ID, turns: detail.turns ?? [] });
+    const respond = server.world.respond;
+    server.world.respond = (request) => (request.url.includes(LocalRoute.ListPublications.path()) ? published.respond(request) : respond(request));
+    server.jobs = [];
+    await waitFor(() => expect(bar().querySelector('.pub-state')).toHaveAttribute('data-state', 'published'), WAIT);
+    expect(server.world.pushRequests).toEqual([]);
+  }, 15000);
+
+  it('follows the running publish when the server refuses a second one', async () => {
+    const server = runningServer();
+    await publishing(server);
+    server.jobs = [job('confirming', { collectives: { add: [fixture.collectives[0].id] } })];
+    server.answer({ status: 409, json: { error: 'a session of this push is already being published', code: SyncJobErrorCode.PushRunning } });
+    await waitFor(() => expect(dialog()).toHaveTextContent(/publishing to 1 collective.*sent, waiting for peasant online.*share with Acme Platform/), WAIT);
+    expect(within(dialog()).queryByRole('alert')).not.toBeInTheDocument();
+  }, 15000);
+
+  it('shows how far a long check is', async () => {
+    const server = runningServer();
+    const respond = server.world.respond;
+    server.world.respond = (request) => (request.url.includes(LocalRoute.GetSyncRedactions.path()) ? { pending: true } : respond(request));
+    server.jobs = [job('checking', { bytes: { done: 60817408, total: 75497472 } })];
+    const user = userEvent.setup();
+    render(<App />);
+    await runStep('open', user);
+    await waitFor(() => expect(dialog()).toHaveTextContent('58 of 72 MiB'), WAIT);
+    // A check publishes nothing.
+    expect(bar().querySelector('.pub-state')).toHaveAttribute('data-state', 'not-published');
+  }, 15000);
 });
 
 describe('/share?sessionId opens the publish popup on that transcript', () => {
@@ -915,7 +1048,7 @@ interface AudienceReadinessCase {
   base: string;
   delayedRoute: string;
   readinessSelector: string;
-  removeButton: string;
+  reader: string;
 }
 function audienceReadinessCases(): AudienceReadinessCase[] {
   const source = readFileSync(resolve(process.cwd(), 'src/app/share/testdata/publish-popup-readiness.yaml'), 'utf8');
@@ -925,10 +1058,10 @@ function audienceReadinessCases(): AudienceReadinessCase[] {
   const required = ['an-audience-removal-survives-collective-readiness'];
   if (!root || Object.keys(root).sort().join() !== 'cases,requiredNames' || JSON.stringify(root.requiredNames) !== JSON.stringify(required) || !Array.isArray(root.cases)) throw new Error('audience readiness fixture requires its named case');
   for (const row of root.cases) {
-    if (!row || Object.keys(row).sort().join() !== 'base,delayedRoute,name,readinessSelector,removeButton'
+    if (!row || Object.keys(row).sort().join() !== 'base,delayedRoute,name,reader,readinessSelector'
       || Object.values(row).some((value) => typeof value !== 'string' || !value)
       || !fixture.cases.some((entry) => entry.name === row.base)
-      || !row.delayedRoute.startsWith('/api/v1/') || !row.readinessSelector || !row.removeButton.startsWith('remove ')) throw new Error('invalid audience readiness fixture case');
+      || !row.delayedRoute.startsWith('/api/v1/') || !row.readinessSelector || !row.reader) throw new Error('invalid audience readiness fixture case');
   }
   if (JSON.stringify(root.cases.map((row: AudienceReadinessCase) => row.name)) !== JSON.stringify(required)) throw new Error('audience readiness case names differ');
   return root.cases;
@@ -946,13 +1079,13 @@ for (const row of audienceReadinessCases()) {
     try {
       render(<Page />);
       await runStep('open', user);
-      await within(dialog()).findByRole('button', { name: row.removeButton }, WAIT);
+      await within(dialog()).findByRole('checkbox', { name: row.reader }, WAIT);
       observer = new MutationObserver(() => {
         const ready = document.querySelector(row.readinessSelector);
         if (clicked || !ready) return;
-        const remove = within(dialog()).getByRole('button', { name: row.removeButton });
+        const reader = within(dialog()).getByRole('checkbox', { name: row.reader });
         clicked = true;
-        remove.click();
+        reader.click();
       });
       observer.observe(document.body, { childList: true, subtree: true });
       release();
@@ -985,25 +1118,23 @@ describe.each(automaticFixture.cases)('automatic publishing consent: $name', (en
     const view = render(<Page />);
     await runStep('open', user);
     if (entry.intent === 'error') {
-      await waitFor(() => expect(within(dialog()).getByRole('alert')).toHaveTextContent('settings read unavailable'), WAIT);
-      expect(world.pushRequests).toEqual([]);
-      expect(mutations).toEqual([]);
-      await runStep('retry', user);
+      await waitFor(() => expect(dialog()).toHaveTextContent('your setting could not be read, so this starts off.'), WAIT);
     }
     if (entry.expect === 'existing') {
       await waitFor(() => expect(primaryButton()).toBeEnabled(), WAIT);
-      expect(within(dialog()).queryByRole('checkbox')).not.toBeInTheDocument();
+      expect(within(dialog()).queryByRole('switch')).not.toBeInTheDocument();
       await user.click(within(dialog()).getByRole('button', { name: 'cancel' }));
       await user.click(screen.getByRole('button', { name: 'more' }));
       await user.click(screen.getByRole('menuitem', { name: 'automatic publishing settings' }));
-      expect(pushed).toEqual(['/settings']);
+      expect(pushed).toEqual(['/settings?section=automatic-publishing']);
       expect(mutations).toEqual([]);
       expect(world.pushRequests).toEqual([]);
       return;
     }
-    const checkbox = await within(dialog()).findByRole('checkbox', { name: 'publish this repo automatically on git push' }, WAIT);
-    expect((checkbox as HTMLInputElement).checked).toBe(entry.intent === true);
-    if (entry.action === 'toggle') await user.click(checkbox);
+    const offer = await within(dialog()).findByRole('switch', { name: 'automatic publishing' }, WAIT);
+    if (entry.intent === true) expect(offer).toBeChecked();
+    else expect(offer).not.toBeChecked();
+    if (entry.action === 'toggle') await user.click(offer);
     for (const name of entry.add ?? []) await runStep(`add ${name}`, user);
     expect(mutations).toEqual([]);
     expect(world.pushRequests).toEqual([]);
@@ -1036,7 +1167,7 @@ describe.each(automaticFixture.cases)('automatic publishing consent: $name', (en
       await user.click(within(dialog()).getByRole('button', { name: 'cancel' }));
       await user.click(screen.getByRole('button', { name: 'more' }));
       await user.click(screen.getByRole('menuitem', { name: 'automatic publishing settings' }));
-      expect(pushed).toEqual(['/settings']);
+      expect(pushed).toEqual(['/settings?section=automatic-publishing']);
     }
     expect(world.pushRequests).toHaveLength(1);
     if (entry.expect === 'manual') expect(mutations).toEqual([]);

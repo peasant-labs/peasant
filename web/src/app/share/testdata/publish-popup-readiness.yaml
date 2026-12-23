@@ -4,5 +4,5 @@ cases:
   - name: an-audience-removal-survives-collective-readiness
     base: update-removes-collective
     delayedRoute: /api/v1/village/collectives
-    readinessSelector: '[role="dialog"] .pub-picker'
-    removeButton: remove Acme Platform
+    readinessSelector: '[role="dialog"] input[aria-label="ML Reading Group"]'
+    reader: Acme Platform

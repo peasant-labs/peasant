@@ -177,6 +177,8 @@ import { RedactionDiffView } from '@/components/session-detail/RedactionDiffView
 import { RedactionStep } from '@/components/share/RedactionStep';
 import { SessionPicker } from '@/components/share/SessionPicker';
 import { PushStep } from '@/components/share/PushStep';
+import { PublishJobsDock } from '@/components/share/PublishJobsDock';
+import { PublishJobsProvider } from '@/contexts/PublishJobsContext';
 import * as publishing from '@/lib/share/publishing';
 import { HelperGroupTree } from '@/components/share/HelperGroupTree';
 import { INITIAL_LIST_GENERATION, nextListGeneration } from '@/lib/sessions/listGeneration';
@@ -1043,6 +1045,16 @@ const RENDERERS: Record<string, MountRenderer> = {
         onFooterActionsChange={() => {}}
       />,
     );
+    return screen.findByText(c.expectedText);
+  },
+
+  'share-publish-jobs-dock': async (c) => {
+    const session = { id: 'sess-1', harness: 'claude-code', startTime: '2026-02-24T09:00:00Z', durationMins: 1, totalTokens: 1, turnCount: 1, toolCallCount: 0, preview: c.expectedText };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => Response.json(String(input).includes(LocalRoute.ListSyncJobs.path())
+      ? { jobs: [{ sessionId: session.id, step: 'preparing' }] }
+      : String(input).includes(LocalRoute.ListPublications.path()) ? { publications: [] } : { sessions: [session] }));
+    render(<PublishJobsProvider><PublishJobsDock /></PublishJobsProvider>);
+    await userEvent.setup().click(await screen.findByRole('button', { expanded: false }));
     return screen.findByText(c.expectedText);
   },
 

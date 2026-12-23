@@ -26,9 +26,11 @@ export interface PublishState {
   updateRedactionCache: RedactionCacheUpdate;
   /** Sessions whose publish is running, with how many collectives it publishes to. */
   publishing: ReadonlyMap<string, number>;
+  /** Sessions whose last publish was answered, while `publishing` can still run its follow-up. */
+  answered: ReadonlySet<string>;
   /** How many publishes of each session have finished, success or not. */
   settled: ReadonlyMap<string, number>;
-  /** Publish one session. The promise settles with the server's answer. */
+  /** Publish one session. The promise settles with the server's answer. A cancelled publish skips `afterPublish`. */
   publish: (sessionId: string, body: SyncPushRequest, collectives: number, afterPublish?: (response: SyncPushResponse) => Promise<void>) => Promise<SyncPushResponse>;
 }
 
@@ -47,17 +49,21 @@ function usePublishStateStore(): PublishState {
   const [redactionCache, setRedactionCache] = useState<RedactionCache>(() => new Map());
   const [publishing, setPublishing] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [settled, setSettled] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(() => new Set());
   const running = useRef(new Map<string, Promise<SyncPushResponse>>());
-  const { watch } = usePublishJobs();
+  const { watch, begin, wasCancelled } = usePublishJobs();
 
   const publish = useCallback((sessionId: string, body: SyncPushRequest, collectives: number, afterPublish?: (response: SyncPushResponse) => Promise<void>) => {
     const existing = running.current.get(sessionId);
     if (existing) return existing;
     setPublishing((prev) => new Map(prev).set(sessionId, collectives));
+    setAnswered((prev) => { const next = new Set(prev); next.delete(sessionId); return next; });
+    begin(sessionId);
     const push = publishSessions(body);
     watch(push);
     const run = push.then(async (response) => {
-      await afterPublish?.(response);
+      setAnswered((prev) => new Set(prev).add(sessionId));
+      if (!wasCancelled(sessionId)) await afterPublish?.(response);
       return response;
     }).finally(() => {
       running.current.delete(sessionId);
@@ -70,11 +76,11 @@ function usePublishStateStore(): PublishState {
     });
     running.current.set(sessionId, run);
     return run;
-  }, [watch]);
+  }, [begin, wasCancelled, watch]);
 
   return useMemo(
-    () => ({ redactionCache, updateRedactionCache: setRedactionCache, publishing, settled, publish }),
-    [redactionCache, publishing, settled, publish],
+    () => ({ redactionCache, updateRedactionCache: setRedactionCache, publishing, answered, settled, publish }),
+    [redactionCache, publishing, answered, settled, publish],
   );
 }
 

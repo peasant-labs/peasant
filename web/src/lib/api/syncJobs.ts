@@ -24,9 +24,11 @@ function refusalCode(answer: LocalAnswer): SyncJobErrorCode | null {
   return isSyncJobErrorCode(code) ? code : null;
 }
 
-/** Stop a session's publish. One that has just ended is not an error: there is nothing left to stop. */
-export async function stopSyncJob(sessionId: string): Promise<void> {
+/** Stop a session's publish, once it has ended. False when nothing ran for the session. */
+export async function stopSyncJob(sessionId: string): Promise<boolean> {
   const path = LocalRoute.CancelSyncJob.path({ sessionId });
   const answer = await readLocalAnswer(path, { method: LocalRoute.CancelSyncJob.method });
-  if (!answer.ok && refusalCode(answer) !== SyncJobErrorCode.NotFound) throw localRefusal(path, answer);
+  if (answer.ok) return true;
+  if (refusalCode(answer) === SyncJobErrorCode.NotFound) return false;
+  throw localRefusal(path, answer);
 }

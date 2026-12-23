@@ -15,6 +15,9 @@ import { shortSessionId } from '@/lib/share/sessionLabel';
 export const JOBS_POLL_MS = 1_000;
 /** How long to wait after a read that failed. */
 export const JOBS_RETRY_MS = 5_000;
+/** How long a cancel looks for a publish that was sent and is not listed yet. */
+const CANCEL_TRIES = 8;
+const CANCEL_RETRY_MS = 250;
 
 export interface PublishJob extends PublishJobView {
   id: string;
@@ -27,16 +30,24 @@ export interface PublishJob extends PublishJobView {
 export interface PublishJobs {
   /** The running publishes, and those this page saw end, oldest first. */
   jobs: readonly PublishJob[];
-  /** Stop one. The job stays listed and then says what was already sent. */
-  cancel: (sessionId: string) => void;
+  /** What the server ran when it was last read, by session, privacy checks included. */
+  running: ReadonlyMap<string, SyncJob>;
+  /** Stop one. The job stays listed and then says what was already sent. Resolves to why it was refused, if it was. */
+  cancel: (sessionId: string) => Promise<string | undefined>;
+  /** Whether the session's current or last publish was cancelled here. */
+  wasCancelled: (sessionId: string) => boolean;
+  /** A new publish of the session starts: forget how its last one ended. */
+  begin: (sessionId: string) => void;
   /** Take an ended publish off the list. */
   dismiss: (sessionId: string) => void;
   /** Read the list for as long as a push this page sent has no answer. */
   watch: (push: Promise<unknown>) => void;
+  /** Read the list until the returned function is called. */
+  follow: () => () => void;
 }
 
 /** Outside the provider nothing is listed. A publish runs the same without its list. */
-const NOTHING_LISTED: PublishJobs = Object.freeze({ jobs: [], cancel: () => {}, dismiss: () => {}, watch: () => {} });
+const NOTHING_LISTED: PublishJobs = Object.freeze({ jobs: [], running: new Map(), cancel: async () => undefined, wasCancelled: () => false, begin: () => {}, dismiss: () => {}, watch: () => {}, follow: () => () => {} });
 
 const PublishJobsContext = createContext<PublishJobs>(NOTHING_LISTED);
 
@@ -74,6 +85,8 @@ async function readNames(ids: readonly string[]): Promise<Map<string, { title: s
 
 function usePublishJobsStore(): PublishJobs {
   const [tracked, setTracked] = useState<ReadonlyMap<string, Tracked>>(() => new Map());
+  const [running, setRunning] = useState<ReadonlyMap<string, SyncJob>>(() => new Map());
+  const cancelled = useRef(new Set<string>());
   const latest = useRef(tracked);
   const waiting = useRef(0);
   const timer = useRef<number | undefined>(undefined);
@@ -107,8 +120,10 @@ function usePublishJobsStore(): PublishJobs {
     window.clearTimeout(timer.current);
     let wait = JOBS_POLL_MS;
     try {
+      const listed = await fetchSyncJobs();
+      if (live.current) setRunning(new Map(listed.map((job) => [job.sessionId, job])));
       // A privacy check publishes nothing and ends with the page that shows it.
-      const running = (await fetchSyncJobs()).filter((job) => job.step !== SyncJobStep.Checking);
+      const running = listed.filter((job) => job.step !== SyncJobStep.Checking);
       const now = new Map(running.map((job) => [job.sessionId, job]));
       const previous = latest.current;
       const added = running.filter((job) => !previous.has(job.sessionId) || previous.get(job.sessionId)!.ended);
@@ -118,7 +133,7 @@ function usePublishJobsStore(): PublishJobs {
           const entry = next.get(job.sessionId);
           if (entry && !entry.ended) { next.set(job.sessionId, { ...entry, job }); continue; }
           next.delete(job.sessionId);
-          next.set(job.sessionId, { job, title: entry?.title ?? shortSessionId(job.sessionId), href: entry?.href, before: readPublication(job.sessionId), cancelled: false });
+          next.set(job.sessionId, { job, title: entry?.title ?? shortSessionId(job.sessionId), href: entry?.href, before: readPublication(job.sessionId), cancelled: cancelled.current.has(job.sessionId) });
         }
         return next;
       });
@@ -152,25 +167,54 @@ function usePublishJobsStore(): PublishJobs {
     };
   }, [read]);
 
-  const watch = useCallback((push: Promise<unknown>) => {
+  const follow = useCallback(() => {
     waiting.current += 1;
     void read();
-    const done = () => { waiting.current -= 1; void read(); };
-    push.then(done, done);
+    let following = true;
+    return () => {
+      if (!following) return;
+      following = false;
+      waiting.current -= 1;
+      void read();
+    };
   }, [read]);
+  const watch = useCallback((push: Promise<unknown>) => {
+    const done = follow();
+    push.then(done, done);
+  }, [follow]);
 
-  const cancel = useCallback((id: string) => {
+  const cancel = useCallback(async (id: string) => {
+    cancelled.current.add(id);
     edit(id, { cancelled: true, refused: undefined });
-    stopSyncJob(id).then(read, (error: unknown) => {
-      edit(id, { cancelled: false, refused: error instanceof Error ? error.message : String(error) });
-    });
+    try {
+      // A push this page has just sent may not be listed yet. Without this a
+      // cancel in that moment would stop nothing and say it did.
+      for (let left = CANCEL_TRIES; !(await stopSyncJob(id)) && waiting.current > 0 && left > 0; left -= 1) {
+        await new Promise((next) => window.setTimeout(next, CANCEL_RETRY_MS));
+      }
+      void read();
+      return undefined;
+    } catch (error) {
+      const refused = error instanceof Error ? error.message : String(error);
+      cancelled.current.delete(id);
+      edit(id, { cancelled: false, refused });
+      return refused;
+    }
   }, [edit, read]);
+  const wasCancelled = useCallback((id: string) => cancelled.current.has(id), []);
 
   const dismiss = useCallback((id: string) => change((previous) => {
+    if (!previous.get(id)?.ended) return previous;
+    cancelled.current.delete(id);
     const next = new Map(previous);
-    if (next.get(id)?.ended) next.delete(id);
+    next.delete(id);
     return next;
   }), [change]);
+
+  const begin = useCallback((id: string) => {
+    cancelled.current.delete(id);
+    dismiss(id);
+  }, [dismiss]);
 
   const jobs = useMemo(() => [...tracked].map(([id, entry]): PublishJob => ({
     id,
@@ -181,7 +225,7 @@ function usePublishJobsStore(): PublishJobs {
     ...(entry.refused && !entry.ended ? { line: `it was not cancelled. ${entry.refused}` } : {}),
   })), [tracked]);
 
-  return useMemo(() => ({ jobs, cancel, dismiss, watch }), [jobs, cancel, dismiss, watch]);
+  return useMemo(() => ({ jobs, running, cancel, wasCancelled, begin, dismiss, watch, follow }), [jobs, running, cancel, wasCancelled, begin, dismiss, watch, follow]);
 }
 
 /** Mounted once in the app shell, above every page. */
