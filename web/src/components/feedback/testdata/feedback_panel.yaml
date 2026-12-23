@@ -199,6 +199,7 @@ cases:
       - type: {"what happened?": it broke}
       - click: review
       - text: "/peasant version: 0.14.2/"
+      - noText: ["```"]
   - name: a-long-text-can-be-copied-whole
     steps:
       - open: true

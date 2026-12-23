@@ -330,7 +330,7 @@ function Review({ state, issue, dispatch, onFinish }: ViewProps) {
       {issue !== null && (
         <details className="fbp-field fbp-added">
           <summary><span className="label">{COPY.addedByPeasant}</span> <span className="fbp-link">{COPY.addedMore}</span></summary>
-          <pre className="fbp-environment" tabIndex={0}>{issue.environment}</pre>
+          <pre className="fbp-environment" tabIndex={0}>{issue.added}</pre>
         </details>
       )}
       {issue?.truncated && <TooLong text={issue.details} />}

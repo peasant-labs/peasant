@@ -20,6 +20,8 @@ export interface IssueUrlResult {
   readonly details: string;
   /** What peasant adds about the page and the version, exactly as the link carries it. */
   readonly environment: string;
+  /** The same as `environment`, to read in the panel: without the Markdown fences. */
+  readonly added: string;
   /** Whether the end of `details` was left out of the link. */
   readonly truncated: boolean;
 }
@@ -70,7 +72,7 @@ export function formatElementBlock(target: PickedElementInfo, imageNumber: numbe
     `screenshot ${imageNumber}: ${target.name}`,
     ...(route === null ? [] : [`route: ${publicRoute(route)}`]),
     `element: ${target.label}`,
-    `section: ${target.section}`,
+    ...(target.section === '' ? [] : [`section: ${target.section}`]),
     `selector: ${target.selector}`,
     `box: ${Math.round(target.box.width)}x${Math.round(target.box.height)} at (${Math.round(target.box.left)}, ${Math.round(target.box.top)})`,
   ];
@@ -97,17 +99,20 @@ export function formatDetails(input: Pick<IssueDraftInput, 'stamp' | 'descriptio
   return `${description}\n\n## Screenshots\n\n${rows.join('\n')}`;
 }
 
-/** The environment field: the page and version, then the first `kept` picked elements. */
-function formatEnvironment(input: IssueDraftInput, kept: number): string {
+/** What peasant adds: the page and version, then the first `kept` picked elements. */
+function describeAdded(input: IssueDraftInput, kept: number): Pick<IssueUrlResult, 'environment' | 'added'> {
   const blocks = input.attachments.flatMap((item, index) =>
     item.element === null ? [] : [
-      fenceTextBlock(formatElementBlock(item.element, index + 1, item.route === input.context.route ? null : item.route)),
+      formatElementBlock(item.element, index + 1, item.route === input.context.route ? null : item.route),
     ],
   );
-  const parts = [fenceTextBlock(formatEnvironmentBlock(input.context)), ...blocks.slice(0, kept)];
+  const parts = [formatEnvironmentBlock(input.context), ...blocks.slice(0, kept)];
   const omitted = blocks.length - Math.min(kept, blocks.length);
-  if (omitted > 0) parts.push(`${omitted} more ${omitted === 1 ? 'element' : 'elements'} left out`);
-  return parts.join('\n\n');
+  const leftOut = omitted > 0 ? [`${omitted} more ${omitted === 1 ? 'element' : 'elements'} left out`] : [];
+  return {
+    environment: [...parts.map(fenceTextBlock), ...leftOut].join('\n\n'),
+    added: [...parts, ...leftOut].join('\n\n'),
+  };
 }
 
 function sliceCodeUnitSafe(text: string, maxUnits: number): string {
@@ -147,12 +152,13 @@ export function buildGitHubIssueUrl(
 
   const elements = input.attachments.filter((item) => item.element !== null).length;
   for (let kept = elements; kept >= 0; kept -= 1) {
-    const environment = formatEnvironment(input, kept);
-    const url = link(details, environment);
-    if (url.length <= maxLength) return { url, details, environment, truncated: false };
+    const added = describeAdded(input, kept);
+    const url = link(details, added.environment);
+    if (url.length <= maxLength) return { url, details, ...added, truncated: false };
   }
 
-  const environment = formatEnvironment(input, 0);
+  const added = describeAdded(input, 0);
+  const { environment } = added;
   let low = 0;
   let high = details.length;
   while (low < high) {
@@ -164,5 +170,5 @@ export function buildGitHubIssueUrl(
   const url = link(`${sliceCodeUnitSafe(details, low)}${TRUNCATION_SUFFIX}`, environment);
   // A page address or browser name long enough to fill the link by itself: open an empty form.
   const fallback = `${baseUrl}?${new URLSearchParams({ template: input.kind.template }).toString()}`;
-  return { url: url.length <= maxLength ? url : fallback, details, environment, truncated: true };
+  return { url: url.length <= maxLength ? url : fallback, details, ...added, truncated: true };
 }

@@ -11,6 +11,7 @@ interface AttachmentRow {
   readonly route?: string;
   readonly note?: string;
   readonly snippet?: string;
+  readonly section?: string;
 }
 interface Case {
   readonly name: string;
@@ -30,6 +31,7 @@ interface Case {
     readonly title?: string;
     readonly details?: string | null;
     readonly environment?: string | null;
+    readonly added?: string;
     readonly has?: string[];
     readonly lacks?: string[];
     readonly environmentHas?: string[];
@@ -58,7 +60,7 @@ function draft({ input }: Case): IssueDraftInput {
               name: row.element,
               label: 'div',
               selector: '#target',
-              section: '',
+              section: row.section ?? '',
               textSnippet: row.snippet ?? '',
               box: { top: 10, left: 20, width: 100, height: 40 },
             },
@@ -99,6 +101,7 @@ describe('feedback issue link', () => {
     if (want.title !== undefined) expect(link.searchParams.get('title')).toBe(want.title);
     if (want.details !== undefined) expect(details).toBe(want.details);
     if (want.environment !== undefined) expect(environment).toBe(want.environment);
+    if (want.added !== undefined) expect(result.added).toBe(want.added);
     for (const part of want.has ?? []) expect(details).toContain(part);
     for (const part of want.lacks ?? []) expect(details).not.toContain(part);
     for (const part of want.environmentHas ?? []) expect(environment).toContain(part);

@@ -1,11 +1,12 @@
 # The link that opens a filled-in issue. `details` and `environment` are the text
-# the link must carry in those fields; `has` and `lacks` are parts of the details,
+# the link must carry in those fields; `added` is what the panel shows of the environment; `has` and `lacks` are parts of the details,
 # `environmentHas` and `environmentLacks` parts of the environment.
 requiredNames:
   - a-problem-with-only-text
   - an-idea-uses-its-own-form
   - notes-come-in-the-order-of-the-screenshots
   - a-picked-element-is-described-in-the-environment
+  - the-section-of-a-picked-element-is-named
   - the-route-leaves-out-query-and-hash
   - backticks-in-the-page-text-cannot-end-the-fence
   - element-details-go-before-the-persons-words
@@ -57,6 +58,21 @@ cases:
     expect:
       truncated: false
       environmentHas: ["screenshot 2: button: save", "selector: #target", "box: 100x40 at (20, 10)"]
+      environmentLacks: ["section:"]
+      added: |-
+        peasant version: 0.14.2
+        route: /projects
+        viewport: 1440x900
+        theme: dark
+        browser: test browser
+
+        screenshot 2: button: save
+        element: div
+        selector: #target
+        box: 100x40 at (20, 10)
+  - name: the-section-of-a-picked-element-is-named
+    input: {kind: problem, title: it broke, description: it broke., attachments: [{element: row, section: filters}]}
+    expect: {truncated: false, environmentHas: ["section: filters\n"]}
   - name: the-route-leaves-out-query-and-hash
     input: {kind: problem, title: it broke, description: it broke., route: "/projects?q=secret#x"}
     expect: {truncated: false, environmentHas: ["route: /projects\n"], environmentLacks: [secret]}
