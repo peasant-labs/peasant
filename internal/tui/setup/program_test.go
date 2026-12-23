@@ -207,6 +207,8 @@ func newWorld(t *testing.T, test journey) (*world, Source) {
 					return nil, w.park(ctx)
 				case "fails":
 					return nil, errors.New("the disk is full")
+				case "more":
+					return &ftue.IngestResult{New: len(listings) + 2}, nil
 				case "partly":
 					return &ftue.IngestResult{New: 10, Errors: 2, Diagnostics: []ingest.DiagnosticEntry{{}}}, nil
 				}

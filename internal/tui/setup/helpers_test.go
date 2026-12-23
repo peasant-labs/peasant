@@ -11,7 +11,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/testutil"
 )
 
-// sessionsData is the one invented computer every test and capture lists.
+// sessionsData is the invented computer every test here lists.
 //
 //go:embed testdata/sessions.yaml
 var sessionsData []byte

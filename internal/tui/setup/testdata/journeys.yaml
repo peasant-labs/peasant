@@ -38,6 +38,7 @@ requiredNames:
   - importing
   - stopping-an-import
   - an-import-that-works
+  - an-import-that-brings-more-than-was-chosen
   - an-import-that-fails
   - trying-an-import-again
   - an-import-with-problems
@@ -273,6 +274,11 @@ cases:
       - "publish a session  peasant village push"
       - "log in to peasant online  peasant village login"
       - finish
+  - name: an-import-that-brings-more-than-was-chosen
+    import: more
+    press: [down, enter, enter, down, down, enter, enter, enter]
+    wantImports: 1
+    wantShown: ["14 sessions imported, counting the ones your sessions started. nothing is published."]
   - name: an-import-that-fails
     import: fails
     press: [down, enter, enter, down, down, enter, enter, enter]

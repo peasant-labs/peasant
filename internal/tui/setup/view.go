@@ -128,7 +128,7 @@ func (p *Program) said(b *body) {
 	switch {
 	case p.saving:
 		b.gap()
-		b.add(kit.Indent(indent) + p.spinner.CurrentFrame() + p.look.ink3.Render("saving"))
+		b.add(kit.Indent(indent) + p.working() + p.look.ink3.Render("saving"))
 	case p.problem != "":
 		b.gap()
 		b.text(p.look.danger, indent, p.problem)
@@ -144,7 +144,7 @@ func (p *Program) welcomePage(out *page) {
 	b.text(p.look.ink3, 0, "setup takes 3 short steps. where do you want to do it?")
 	b.wideGap()
 	if p.starting {
-		b.add(p.spinner.CurrentFrame() + p.look.ink3.Render("opening setup in your browser"))
+		b.add(p.working() + p.look.ink3.Render("opening setup in your browser"))
 		return
 	}
 	p.choices(b, p.options(), nil)
@@ -188,7 +188,7 @@ func (p *Program) usePage(out *page, g geometry) {
 			text = p.look.amberStrong.Render("› " + choice.Label)
 			switch {
 			case p.login:
-				text += kit.Indent(3) + p.spinner.CurrentFrame() + p.look.amber.Render("logging in")
+				text += kit.Indent(3) + p.working() + p.look.amber.Render("logging in")
 			default:
 				text += kit.Indent(11-indent-lipgloss.Width(choice.Label)) + p.look.ink4.Render(p.key(keymap.ActionConfirm))
 			}
@@ -387,7 +387,7 @@ func (p *Program) sessionsPage(out *page) {
 	b := &out.body
 	switch {
 	case p.scan == onboarding.ScanRunning || p.opening:
-		b.add(p.spinner.CurrentFrame() + p.look.strong.Render("looking for sessions on this computer"))
+		b.add(p.working() + p.look.strong.Render("looking for sessions on this computer"))
 		if done, total := p.scanned.counts(); total > 0 {
 			b.text(p.look.ink3, indent, fmt.Sprintf("%d of %d checked.", done, total))
 		}
@@ -553,7 +553,7 @@ func (p *Program) pickerPage(out *page, _ geometry) {
 func (p *Program) pickerSaid() string {
 	switch {
 	case p.saving:
-		return p.spinner.CurrentFrame() + p.look.ink3.Render("saving")
+		return p.working() + p.look.ink3.Render("saving")
 	case p.problem != "":
 		return p.look.danger.Render(ansi.Truncate(p.problem, p.geometry().content, "…"))
 	}
@@ -569,7 +569,7 @@ func (p *Program) importPage(out *page) {
 		title = "stopping"
 		out.left = []hint{{action: keymap.ActionStop, label: "leave now"}}
 	}
-	b.add(p.spinner.CurrentFrame() + p.look.strong.Render(title))
+	b.add(p.working() + p.look.strong.Render(title))
 	b.gap()
 	rows := p.phaseRows()
 	const totals = 2
@@ -628,7 +628,7 @@ func (p *Program) phaseRow(phase ingestprogress.Phase, nameWidth, countWidth int
 	case now.Ended:
 		style, mark = p.look.done, "✓"
 	case now.Started:
-		style, mark = p.look.amber, ansi.Strip(p.spinner.CurrentFrame())
+		style, mark = p.look.amber, p.workingFrame()
 	}
 	filled, empty := kit.ProgressTrack(now.Done, now.Total, now.Ended)
 	count := ""
@@ -718,6 +718,12 @@ func (p *Program) nextRow(row option, at bool, width int) string {
 	return label
 }
 
+// workingFrame is the spinner's present frame, and working is that in amber.
+// The kit draws its own frame like a selected row, on a filled ground.
+func (p *Program) workingFrame() string { return ansi.Strip(p.spinner.CurrentFrame()) }
+
+func (p *Program) working() string { return p.look.amber.Render(p.workingFrame()) }
+
 // imported says what a finished import did, or that none ran.
 func (p *Program) imported() string {
 	if p.result == nil {
@@ -727,7 +733,13 @@ func (p *Program) imported() string {
 	if count == 0 && p.result.Unchanged > 0 {
 		return "your sessions were already imported. nothing is published."
 	}
-	return fmt.Sprintf("%d %s imported. nothing is published.", count, defaults.SessionWord(count))
+	more := ""
+	if count > p.importCount {
+		// The list shows only sessions a person started. The import brings the
+		// ones those started too, and counts them.
+		more = ", counting the ones your sessions started"
+	}
+	return fmt.Sprintf("%d %s imported%s. nothing is published.", count, defaults.SessionWord(count), more)
 }
 
 func (p *Program) leavingPage(out *page) {

@@ -35,6 +35,10 @@ const (
 	// the plan, running steps, and their terminal outcomes in both themes at
 	// both terminal sizes.
 	sheetUpgradeProgress sheetName = "upgrade-progress"
+	// The two setup sheets are the terminal setup peasant kickstart opens, one
+	// for each theme.
+	sheetSetupDark  sheetName = "setup-dark"
+	sheetSetupLight sheetName = "setup-light"
 )
 
 type sheetKind string
@@ -48,6 +52,7 @@ const (
 	sheetKindDiscovery       sheetKind = "discovery-progress"
 	sheetKindPullProgress    sheetKind = "pull-progress"
 	sheetKindUpgradeProgress sheetKind = "upgrade-progress"
+	sheetKindSetup           sheetKind = "setup"
 )
 
 type captureTheme string
@@ -505,6 +510,7 @@ type selectionTurnFixture struct {
 }
 
 type captureDocument struct {
+	Setup      setupFixture      `yaml:"setup"`
 	Completion completionFixture `yaml:"completion"`
 	// RequiredPushSessionNames is a deletion-protection manifest: every
 	// listed session id must be present in Push.Sessions. It does not bound
@@ -574,6 +580,9 @@ func decodeCaptureDocument(data []byte) (captureDocument, error) {
 		return document, err
 	}
 	if err := validateUpgradeProgressMatrix(document.UpgradeProgressStates, document.UpgradeProgressCaptures); err != nil {
+		return document, err
+	}
+	if err := validateSetupFixture(document.Setup); err != nil {
 		return document, err
 	}
 	if err := validateCompletionMatrix(document.Completion); err != nil {
@@ -924,6 +933,8 @@ func validateSheets(sheets []sheetFixture) error {
 		sheetDiscovery:       {kind: sheetKindDiscovery, theme: captureThemeDark, width: 1800, height: 3600},
 		sheetPullProgress:    {kind: sheetKindPullProgress, theme: captureThemeDark, width: 1800, height: 3600},
 		sheetUpgradeProgress: {kind: sheetKindUpgradeProgress, theme: captureThemeDark, width: 1800, height: 15000},
+		sheetSetupDark:       {kind: sheetKindSetup, theme: captureThemeDark, width: 1800, height: 9000},
+		sheetSetupLight:      {kind: sheetKindSetup, theme: captureThemeLight, width: 1800, height: 9000},
 	}
 	seen := make(map[sheetName]bool, len(sheets))
 	for _, sheet := range sheets {

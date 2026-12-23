@@ -443,7 +443,6 @@ func (p *picker) columns() columns {
 }
 
 func (p *picker) View() string {
-	out := []string{p.searchLine(), p.look.rule.Render(strings.Repeat("─", max(p.width, 0))), p.harnessLine(), ""}
 	rows := p.rows()
 	height := p.listHeight()
 	at := len(rows)
@@ -461,11 +460,24 @@ func (p *picker) View() string {
 	if len(rows) == 0 {
 		list = append(list, p.look.ink3.Render("no session matches."))
 	}
+	out := []string{
+		p.searchLine(), p.look.rule.Render(strings.Repeat("─", max(p.width, 0))), p.harnessLine(),
+		p.beyond(p.offset, "above"),
+	}
 	out = append(out, list...)
 	// The import row follows the list, and stays on the last row once the list
 	// fills the page.
-	out = append(out, "", p.importLine())
+	out = append(out, p.beyond(len(rows)-p.offset-height, "below"), p.importLine())
 	return strings.Join(out, "\n")
+}
+
+// beyond says how many rows are out of view on one side of the list. It is an
+// empty row when there are none.
+func (p *picker) beyond(rows int, side string) string {
+	if rows <= 0 {
+		return ""
+	}
+	return kit.Indent(2) + p.look.ink4.Render(fmt.Sprintf("%d more %s", rows, side))
 }
 
 func (p *picker) searchLine() string {
