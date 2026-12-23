@@ -21,8 +21,9 @@ const FIXTURE = YAML.parse(readFileSync(join(HERE, 'testdata/search-share.yaml')
 const THEMES = ['dark', 'light']
 const VIEWPORTS = [
   { id: 'desktop', width: 1440, height: 1000 },
-  { id: 'narrow-390', width: 390, height: 844 },
-  { id: 'narrow-320', width: 320, height: 844 },
+  // A phone scrolls the page; a wider screen scrolls the wizard's body under a fixed footer.
+  { id: 'narrow-390', width: 390, height: 844, pageScrolls: true },
+  { id: 'narrow-320', width: 320, height: 844, pageScrolls: true },
 ]
 const pause = (ms) => new Promise((resolvePause) => setTimeout(resolvePause, ms))
 const fail = (message, exit = false) => {
@@ -55,13 +56,13 @@ async function waitFor(page, selector, label) {
   return element
 }
 
-async function probeChoose(page, label) {
+async function probeChoose(page, label, pageScrolls) {
   await waitFor(page, '.share-wizard', label)
   await waitFor(page, '.swz-body', label)
   await waitFor(page, '.swz-foot', label)
   await waitFor(page, '[aria-label="choose sessions to publish"]', label)
   await page.evaluate(() => { const body = document.querySelector('.swz-body'); body.scrollTop = 0 })
-  const top = await page.evaluate(() => {
+  const top = await page.evaluate((pageScrolls) => {
     const rect = (element) => { const box = element.getBoundingClientRect(); return { top: box.top, bottom: box.bottom, left: box.left, right: box.right, width: box.width, height: box.height } }
     const body = document.querySelector('.swz-body')
     const foot = document.querySelector('.swz-foot')
@@ -77,8 +78,9 @@ async function probeChoose(page, label) {
       return { tag: element.tagName, className: element.className?.baseVal ?? element.className, text: element.textContent?.trim().slice(0, 80), right: box.right, chooserRight: chooserBox.right, scroll: element.scrollWidth, client: element.clientWidth }
     })
     const scrolling = [...document.querySelectorAll('.share-page *')].filter((element) => {
+      // A box that only may scroll, such as a closed menu, takes no scroll from the body.
       const style = getComputedStyle(element)
-      return ['auto', 'scroll'].includes(style.overflowY)
+      return ['auto', 'scroll'].includes(style.overflowY) && ((element === body && !pageScrolls) || element.scrollHeight > element.clientHeight + 1)
     })
     return {
       pageWidth: { scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth },
@@ -94,15 +96,16 @@ async function probeChoose(page, label) {
       scrollOwners: scrolling.map((element) => element.className),
       bodyOverflowY: getComputedStyle(body).overflowY,
     }
-  })
+  }, Boolean(pageScrolls))
   if (!top.rowCount || !top.firstRow.width || !top.lastRow.width) fail(`${label}: first/last session rows are missing or blank: ${JSON.stringify(top)}`)
   if (top.pageWidth.scroll !== top.pageWidth.client) fail(`${label}: page-level horizontal overflow at Choose: ${JSON.stringify(top.pageWidth)}`)
   if (top.chooserWidth.scroll !== top.chooserWidth.client) fail(`${label}: Choose hierarchy has horizontal overflow: ${JSON.stringify({ chooserWidth: top.chooserWidth, overflowers: top.overflowers })}`)
   if (top.footPosition !== 'static' || top.body.bottom > top.foot.top + 1) fail(`${label}: footer is not normal-flow below the scroll body: ${JSON.stringify(top)}`)
   if (top.toolbar.bottom > top.firstRow.top + 1) fail(`${label}: Choose toolbar overlaps the first session row: ${JSON.stringify(top)}`)
-  if (top.scrollOwners.length !== 1 || !String(top.scrollOwners[0]).includes('swz-body') || top.bodyOverflowY !== 'auto') fail(`${label}: .swz-body is not the sole vertical scroll owner: ${JSON.stringify(top.scrollOwners)}`)
+  if (pageScrolls && top.scrollOwners.length > 0) fail(`${label}: a box scrolls inside the page: ${JSON.stringify(top.scrollOwners)}`)
+  if (!pageScrolls && (top.scrollOwners.length !== 1 || !String(top.scrollOwners[0]).includes('swz-body') || top.bodyOverflowY !== 'auto')) fail(`${label}: .swz-body is not the sole vertical scroll owner: ${JSON.stringify(top.scrollOwners)}`)
 
-  await page.evaluate(() => { const body = document.querySelector('.swz-body'); body.scrollTop = body.scrollHeight })
+  await page.evaluate(() => { const body = document.querySelector('.swz-body'); body.scrollTop = body.scrollHeight; window.scrollTo(0, document.documentElement.scrollHeight) })
   await pause(50)
   const bottom = await page.evaluate(() => {
     const body = document.querySelector('.swz-body').getBoundingClientRect()
@@ -111,7 +114,7 @@ async function probeChoose(page, label) {
     const last = (rows.at(-1).closest('.px-4') || rows.at(-1).parentElement).getBoundingClientRect()
     return { bodyBottom: body.bottom, footTop: foot.top, lastTop: last.top, lastBottom: last.bottom }
   })
-  if (bottom.lastTop < 0 || bottom.lastBottom > bottom.bodyBottom + 1 || bottom.lastBottom > bottom.footTop + 1) fail(`${label}: last Choose row is not reachable above the footer: ${JSON.stringify(bottom)}`)
+  if ((!pageScrolls && bottom.lastTop < 0) || bottom.lastBottom > bottom.bodyBottom + 1 || bottom.lastBottom > bottom.footTop + 1) fail(`${label}: last Choose row is not reachable above the footer: ${JSON.stringify(bottom)}`)
 }
 
 function jsonResponse(body) {
@@ -190,7 +193,7 @@ try {
       const response = await page.goto(`${ORIGIN}/share/`, { waitUntil: 'networkidle0' })
       if (response?.status() !== 200) fail(`${label}: /share returned HTTP ${response?.status()}`)
       if (theme === 'light') await page.evaluate(() => { document.documentElement.setAttribute('data-theme', 'light'); document.documentElement.setAttribute('data-tb-theme', 'light') })
-      await probeChoose(page, label)
+      await probeChoose(page, label, viewport.pageScrolls)
       const redaction = await reachRedaction(page, label)
       const directory = join(OUT, theme)
       mkdirSync(directory, { recursive: true })
