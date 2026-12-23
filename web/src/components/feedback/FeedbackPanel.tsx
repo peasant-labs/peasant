@@ -5,7 +5,7 @@ import { AlertTriangle, ArrowLeft, ArrowRight, Copy, Crosshair, Download, Extern
 import { Button, Input, Segmented, Spinner, Textarea } from '@/lib/ft-ui';
 import { copyPngToClipboard, downloadPngBlob } from '@/lib/feedback/capture';
 import { FEEDBACK_COPY as COPY, screenshotLabel } from '@/lib/feedback/copy';
-import { FEEDBACK_REPOSITORY, screenshotFilename, type IssueUrlResult } from '@/lib/feedback/issueUrl';
+import { FEEDBACK_REPOSITORY, reportStamp, screenshotFilename, type IssueUrlResult } from '@/lib/feedback/issueUrl';
 import { canPickElement, feedbackTitle, pageAttachment } from '@/lib/feedback/stateMachine';
 import {
   ALL_FEEDBACK_KINDS,
@@ -51,31 +51,52 @@ function Screenshot({ item, imageNumber }: { item: FeedbackAttachment; imageNumb
 }
 
 function nameOf(item: FeedbackAttachment): string {
-  return item.element === null ? COPY.thisPage : item.element.name;
+  return item.element === null ? COPY.wholePage : item.element.name;
+}
+
+/** An address short enough to read: its long ids keep only their start. */
+function shortRoute(route: string): string {
+  return route.replace(/[0-9a-f][0-9a-f-]{15,}/gi, (id) => `${id.slice(0, 8)}…`);
 }
 
 /** One screenshot: what it shows, whether transcripts are in it, and a note. */
-function Attachment({ item, imageNumber, busy, focusNote, dispatch, route }: {
+function Attachment({ item, imageNumber, busy, focusNote, dispatch, route, onRemoved }: {
   item: FeedbackAttachment;
   imageNumber: number;
   busy: boolean;
   focusNote: boolean;
   dispatch: Dispatch<FeedbackEvent>;
   route: () => string;
+  onRemoved: () => void;
 }) {
   const [asking, setAsking] = useState(false);
   const note = useRef<HTMLTextAreaElement | null>(null);
   useEffect(() => {
     if (focusNote) note.current?.focus();
   }, [focusNote]);
+  // A control that goes away or is switched off takes the focus with it, so each hands it on.
+  const name = useRef<HTMLElement>(null);
+  const showButton = useRef<HTMLButtonElement>(null);
+  const question = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (asking) question.current?.querySelector('button')?.focus();
+  }, [asking]);
+  const keepHidden = () => {
+    setAsking(false);
+    showButton.current?.focus();
+  };
   const { id, element, image } = item;
   const hidden = image.maskMode === MaskMode.Masked;
   const setMask = (maskMode: MaskMode) => {
     setAsking(false);
+    name.current?.focus();
     dispatch({ type: FeedbackEventType.SetMaskMode, id, maskMode, route: route() });
   };
   const again = element === null
-    ? { label: COPY.retake, icon: RotateCcw, run: () => dispatch({ type: FeedbackEventType.CapturePage, route: route() }) }
+    ? { label: COPY.retake, icon: RotateCcw, run: () => {
+      name.current?.focus();
+      dispatch({ type: FeedbackEventType.CapturePage, route: route() });
+    } }
     : { label: COPY.pickAgain, icon: Crosshair, run: () => dispatch({ type: FeedbackEventType.StartPicking, replacingId: id }) };
   const about = `${screenshotLabel(imageNumber)}, ${nameOf(item)}`;
   return (
@@ -83,14 +104,16 @@ function Attachment({ item, imageNumber, busy, focusNote, dispatch, route }: {
       <div className="fbp-item-body">
         <Screenshot item={item} imageNumber={imageNumber} />
         <div className="fbp-item-text">
-          <strong className="fbp-item-name">{nameOf(item)}</strong>
+          <strong ref={name} tabIndex={-1} className="fbp-item-name">{nameOf(item)}</strong>
           <span className="fbp-quiet">
-            {element !== null ? COPY.closeUp : item.onOpen ? COPY.takenOnOpen : item.route}
+            {element !== null ? COPY.closeUp : shortRoute(item.route)}
           </span>
+          {item.onOpen && <span className="fbp-quiet">{COPY.takenOnOpen}</span>}
           <span className="fbp-mask">
             {hidden ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
             <span>{hidden ? COPY.hidden : COPY.shown}</span>
             <button
+              ref={showButton}
               type="button"
               className="fbp-link"
               disabled={busy}
@@ -104,19 +127,28 @@ function Attachment({ item, imageNumber, busy, focusNote, dispatch, route }: {
             <Button variant="ghost" size="sm" icon={again.icon} disabled={busy} onClick={again.run} aria-label={`${again.label}: ${about}`}>
               {again.label}
             </Button>
-            <Button variant="ghost" size="sm" icon={Trash2} disabled={busy} onClick={() => dispatch({ type: FeedbackEventType.RemoveAttachment, id })} aria-label={`${COPY.remove}: ${about}`}>
+            <Button variant="ghost" size="sm" icon={Trash2} disabled={busy} onClick={() => { dispatch({ type: FeedbackEventType.RemoveAttachment, id }); onRemoved(); }} aria-label={`${COPY.remove}: ${about}`}>
               {COPY.remove}
             </Button>
           </span>
         </div>
       </div>
       {asking && hidden && (
-        <div className="fbp-notice" role="alert">
+        <div
+          className="fbp-notice"
+          role="alert"
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') return;
+            // Answers this question only: the panel stays.
+            event.stopPropagation();
+            keepHidden();
+          }}
+        >
           <AlertTriangle aria-hidden="true" />
           <div>
             <p>{COPY.showWarning}</p>
-            <span className="fbp-actions">
-              <Button variant="secondary" size="sm" onClick={() => setAsking(false)}>{COPY.keepHidden}</Button>
+            <span ref={question} className="fbp-actions">
+              <Button variant="secondary" size="sm" onClick={keepHidden}>{COPY.keepHidden}</Button>
               <Button variant="ghost" size="sm" onClick={() => setMask(MaskMode.Unmasked)}>{COPY.confirmShow}</Button>
             </span>
           </div>
@@ -158,6 +190,8 @@ function Description({ state, dispatch, autoFocus = false }: { state: FeedbackSt
 function Compose({ state, dispatch, route, onDiscard }: ViewProps) {
   const busy = state.pending !== null;
   const { attachments } = state;
+  // Only as the panel opens: removing the last screenshot must not move someone to the text.
+  const [startsEmpty] = useState(attachments.length === 0);
   // A screenshot of an element just picked: its note is what comes next.
   const known = useRef(attachments);
   const added = attachments.length > known.current.length ? attachments[attachments.length - 1] : undefined;
@@ -165,12 +199,14 @@ function Compose({ state, dispatch, route, onDiscard }: ViewProps) {
     known.current = attachments;
   }, [attachments]);
   const pickable = canPickElement(state);
+  const list = useRef<HTMLSpanElement>(null);
+  const toList = () => list.current?.focus();
   const picked = attachments.filter((item) => item.element !== null).length;
   return (
     <Frame
       start={<Button variant="ghost" onClick={onDiscard}>{COPY.cancel}</Button>}
       end={
-        <Button variant="primary" iconRight={ArrowRight} disabled={busy} onClick={() => dispatch({ type: FeedbackEventType.Review })}>
+        <Button variant="primary" iconRight={ArrowRight} disabled={busy} onClick={() => dispatch({ type: FeedbackEventType.Review, stamp: reportStamp() })}>
           {COPY.review}
         </Button>
       }
@@ -187,9 +223,9 @@ function Compose({ state, dispatch, route, onDiscard }: ViewProps) {
           }}
         />
       </div>
-      <Description state={state} dispatch={dispatch} autoFocus={attachments.length === 0} />
+      <Description state={state} dispatch={dispatch} autoFocus={startsEmpty} />
       <div className="fbp-field">
-        <span className="label">{COPY.attached} <span className="tnum">{attachments.length}</span></span>
+        <span ref={list} tabIndex={-1} className="label">{COPY.attached} <span className="tnum">{attachments.length}</span></span>
         {state.captureError !== null && (
           <div className="fbp-notice is-err" role="alert"><AlertTriangle aria-hidden="true" /><p>{state.captureError}</p></div>
         )}
@@ -203,12 +239,13 @@ function Compose({ state, dispatch, route, onDiscard }: ViewProps) {
               focusNote={item === added && item.element !== null}
               dispatch={dispatch}
               route={route}
+              onRemoved={toList}
             />
           ))}
         </ul>
         {busy && <p className="fbp-taking"><Spinner /> {COPY.taking}</p>}
         {!busy && pageAttachment(state) === undefined && (
-          <Button variant="secondary" className="fbp-wide" onClick={() => dispatch({ type: FeedbackEventType.CapturePage, route: route() })}>
+          <Button variant="secondary" className="fbp-wide" onClick={() => { toList(); dispatch({ type: FeedbackEventType.CapturePage, route: route() }); }}>
             {COPY.attachPage}
           </Button>
         )}
@@ -228,18 +265,24 @@ function Compose({ state, dispatch, route, onDiscard }: ViewProps) {
 }
 
 function CopyText({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
+  // What was last tried, and with which text: an edit after a copy is not copied.
+  const [last, setLast] = useState<{ readonly text: string; readonly copied: boolean } | null>(null);
+  const done = last?.text === text ? last : null;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setLast({ text, copied: true });
+    } catch {
+      setLast({ text, copied: false });
+    }
+  };
   return (
-    <Button
-      variant="secondary"
-      size="sm"
-      icon={Copy}
-      onClick={() => {
-        void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => setCopied(false));
-      }}
-    >
-      {copied ? COPY.copiedText : COPY.copyText}
-    </Button>
+    <>
+      <Button variant="secondary" size="sm" icon={Copy} onClick={() => void copy()}>
+        {done?.copied ? COPY.copiedText : COPY.copyText}
+      </Button>
+      <p className="fbp-quiet" role="status">{done !== null && !done.copied ? COPY.copyFailed : ''}</p>
+    </>
   );
 }
 
@@ -300,12 +343,12 @@ function Finish({ state, issue, dispatch, onDiscard }: ViewProps) {
   if (finish === null) return null;
   return (
     <Frame
-      start={<Button variant="ghost" icon={ArrowLeft} onClick={() => dispatch({ type: FeedbackEventType.BackToReview })}>{COPY.backToReview}</Button>}
+      start={<Button variant="ghost" icon={ArrowLeft} onClick={() => dispatch({ type: FeedbackEventType.BackToReview, stamp: reportStamp() })}>{COPY.backToReview}</Button>}
       end={<Button variant="primary" onClick={onDiscard}>{COPY.done}</Button>}
     >
       <p className="fbp-prose">{COPY.finishBody}</p>
       <Button as="a" variant="secondary" className="fbp-wide" icon={ExternalLink} href={finish.url} target="_blank" rel="noopener noreferrer">
-        {COPY.openAgain}
+        {COPY.finishMissing}
       </Button>
       {finish.truncated && issue !== null && <TooLong text={issue.details} />}
       {state.attachments.length > 0 && (
@@ -313,7 +356,7 @@ function Finish({ state, issue, dispatch, onDiscard }: ViewProps) {
           <p className="fbp-prose">{COPY.finishDrop}</p>
           <ul className="fbp-review-items">
             {state.attachments.map((item, index) => {
-              const file = screenshotFilename(state.kind, index + 1);
+              const file = screenshotFilename(state.stamp, index + 1);
               return (
                 <li key={item.id}>
                   <Screenshot item={item} imageNumber={index + 1} />

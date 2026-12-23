@@ -116,7 +116,8 @@ describe('in-app issue forms', () => {
 
         if (block.id === IssueFormFieldId.Details.wire) {
           expect(attrs.value).toContain('## Problem Statement');
-          expect(attrs.value).toContain('<!-- paste image -->');
+          // GitHub puts a linked value back over an image pasted here, so nothing asks for one.
+          expect(`${attrs.description} ${attrs.value}`).not.toMatch(/image|screenshot/i);
           expect(attrs.value).toContain(`${expected.problemPrompt}\n${expected.problemExample}`);
           expect(attrs.value).toContain('## User Requirements and Expectations');
           expect(attrs.value).toContain(`${expected.expectationsPrompt}\n${expected.expectationsExample}`);

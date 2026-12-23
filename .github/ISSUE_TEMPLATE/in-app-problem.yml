@@ -13,11 +13,9 @@ body:
     id: details
     attributes:
       label: Details
-      description: Paste your copied screenshot(s), describe what happened, and list expected behaviour.
+      description: Describe what happened, and list expected behaviour.
       value: |
         ## Problem Statement
-
-        <!-- paste image -->
 
         <!-- what happened -->
         <!-- example:

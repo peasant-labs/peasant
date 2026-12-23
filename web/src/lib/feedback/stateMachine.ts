@@ -1,5 +1,6 @@
 /** Pure state machine for the in-app feedback panel. */
 
+import { FEEDBACK_COPY } from './copy';
 import {
   FeedbackEventType,
   FeedbackKind,
@@ -20,6 +21,7 @@ export function createInitialFeedbackState(): FeedbackState {
     kind: FeedbackKind.Problem,
     description: '',
     descriptionMissing: false,
+    stamp: '',
     title: null,
     attachments: [],
     nextId: 1,
@@ -112,6 +114,8 @@ function whileComposing(state: FeedbackState, event: FeedbackEvent): FeedbackSta
     case FeedbackEventType.SetMaskMode: {
       const target = state.attachments.find((item) => item.id === event.id);
       if (!idle || target === undefined || target.image.maskMode === event.maskMode) return state;
+      // It takes the page again, and another page is not the one the person is talking about.
+      if (target.element === null && target.route !== event.route) return { ...state, captureError: FEEDBACK_COPY.otherPage };
       const shared = { route: event.route, maskMode: event.maskMode };
       return {
         ...state,
@@ -125,7 +129,7 @@ function whileComposing(state: FeedbackState, event: FeedbackEvent): FeedbackSta
     case FeedbackEventType.Review:
       if (!idle) return state;
       if (state.description.trim() === '') return { ...state, descriptionMissing: true };
-      return { ...state, step: FeedbackStep.Review };
+      return { ...state, step: FeedbackStep.Review, stamp: event.stamp };
     default:
       return state;
   }
@@ -134,13 +138,14 @@ function whileComposing(state: FeedbackState, event: FeedbackEvent): FeedbackSta
 export function feedbackReducer(state: FeedbackState, event: FeedbackEvent): FeedbackState {
   if (event.type === FeedbackEventType.Discard) return createInitialFeedbackState();
   if (event.type === FeedbackEventType.Close) {
-    // What was written stays for the next time, until it was handed to GitHub or thrown away.
-    if (state.step === FeedbackStep.Finish) return createInitialFeedbackState();
+    // What was written stays for the next time, until the person says they are done with it:
+    // peasant cannot see whether the issue was posted.
     return { ...state, step: FeedbackStep.Closed, pending: null, replacingId: null };
   }
   switch (state.step) {
     case FeedbackStep.Closed: {
       if (event.type !== FeedbackEventType.Open) return state;
+      if (state.finish !== null) return { ...state, step: FeedbackStep.Finish };
       const kept = state.attachments.length > 0 || state.description !== '';
       return {
         ...state,
@@ -187,7 +192,7 @@ export function feedbackReducer(state: FeedbackState, event: FeedbackEvent): Fee
       }
     case FeedbackStep.Finish:
       return event.type === FeedbackEventType.BackToReview
-        ? { ...state, step: FeedbackStep.Review, finish: null }
+        ? { ...state, step: FeedbackStep.Review, stamp: event.stamp, finish: null }
         : state;
     default: {
       const unhandled: never = state.step;

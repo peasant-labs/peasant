@@ -253,6 +253,8 @@ export interface FeedbackAttachment {
 
 export interface IssueDraftInput {
   readonly kind: FeedbackKind;
+  /** Names this report's screenshots (`reportStamp`). */
+  readonly stamp: string;
   readonly title: string;
   readonly description: string;
   readonly attachments: readonly Pick<FeedbackAttachment, 'element' | 'route' | 'note'>[];
@@ -274,6 +276,8 @@ export interface FeedbackState {
   readonly description: string;
   /** Set once the person tried to review with nothing written, until they write. */
   readonly descriptionMissing: boolean;
+  /** Names the screenshots of the report under review. A new one each time it is put together. */
+  readonly stamp: string;
   /** The title the person typed, or null while it follows the description. */
   readonly title: string | null;
   readonly attachments: readonly FeedbackAttachment[];
@@ -301,10 +305,10 @@ export type FeedbackEvent =
   | { readonly type: typeof FeedbackEventType.CaptureFailed; readonly error: string }
   | { readonly type: typeof FeedbackEventType.RemoveAttachment; readonly id: number }
   | { readonly type: typeof FeedbackEventType.SetMaskMode; readonly id: number; readonly maskMode: MaskMode; readonly route: string }
-  | { readonly type: typeof FeedbackEventType.Review }
+  | { readonly type: typeof FeedbackEventType.Review; readonly stamp: string }
   | { readonly type: typeof FeedbackEventType.BackToCompose }
   | { readonly type: typeof FeedbackEventType.Finished; readonly finish: FeedbackFinish }
-  | { readonly type: typeof FeedbackEventType.BackToReview };
+  | { readonly type: typeof FeedbackEventType.BackToReview; readonly stamp: string };
 
 // -- Ports -------------------------------------------------------------------
 

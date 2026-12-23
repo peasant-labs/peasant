@@ -57,8 +57,8 @@ export function isTooLargeRect(rect: ViewportSize, viewport: ViewportSize): bool
  * chain with up to {@link CLASS_LIMIT} classes per step and an `:nth-of-type`
  * disambiguator when siblings share a tag.
  */
-export function feedbackSelectorFor(el: Element): string {
-  if (el.id) return '#' + el.id;
+export function feedbackSelectorFor(el: Element, useIds = true): string {
+  if (useIds && el.id) return '#' + el.id;
   const parts: string[] = [];
   let node: Element | null = el;
   let depth = 0;
@@ -75,7 +75,7 @@ export function feedbackSelectorFor(el: Element): string {
       if (sameTag.length > 1) part += `:nth-of-type(${sameTag.indexOf(current) + 1})`;
     }
     parts.unshift(part);
-    if (current.id) {
+    if (useIds && current.id) {
       parts[0] = '#' + current.id;
       break;
     }
@@ -88,9 +88,9 @@ export function feedbackSelectorFor(el: Element): string {
  * A cheap label for the hover tag and payload fallback: tag, id, and the first
  * {@link CLASS_LIMIT} classes. Never touches `textContent` so pointer-move stays layout-free.
  */
-export function feedbackLabelFor(el: Element): string {
+export function feedbackLabelFor(el: Element, useIds = true): string {
   const classes = Array.from(el.classList).slice(0, CLASS_LIMIT);
-  return el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (classes.length ? '.' + classes.join('.') : '');
+  return el.tagName.toLowerCase() + (useIds && el.id ? '#' + el.id : '') + (classes.length ? '.' + classes.join('.') : '');
 }
 
 /**
@@ -192,6 +192,18 @@ export function feedbackSectionOf(el: Element): string {
   return '';
 }
 
+/**
+ * The heading of the section an element is in, for a public issue: only words the
+ * screen shows. A section's `aria-label` and its id can hold a project or branch name
+ * that the screenshot hides, so neither is read.
+ */
+function publicSectionOf(el: Element): string {
+  const section = el.closest('section');
+  const heading =
+    section?.querySelector(':scope > h1, :scope > h2, :scope > h3, :scope > h4') ?? section?.querySelector('h1, h2, h3, h4');
+  return heading == null ? '' : unmaskedTextOf(heading);
+}
+
 /** Builds the legacy dev-annotate element description. */
 export function feedbackTargetFrom(el: Element): LegacyDomTarget {
   return {
@@ -218,14 +230,17 @@ export function safeTextSnippetFor(
   return collapsed.length <= maxChars ? collapsed : collapsed.slice(0, maxChars);
 }
 
-/** Builds the sanitized picked-element summary for the in-app feedback widget. */
+/**
+ * Builds the sanitized picked-element summary for the in-app feedback panel. It goes
+ * into a public issue, so ids stay out of it: some are made from a file or project name.
+ */
 export function describePickedElement(el: Element, masked: boolean): PickedElementDraft {
   const rect = el.getBoundingClientRect();
   return {
-    selector: feedbackSelectorFor(el),
-    label: feedbackLabelFor(el),
+    selector: feedbackSelectorFor(el, false),
+    label: feedbackLabelFor(el, false),
     name: feedbackNameFor(el),
-    section: feedbackSectionOf(el),
+    section: publicSectionOf(el),
     textSnippet: safeTextSnippetFor(el, masked),
     box: {
       top: rect.top,

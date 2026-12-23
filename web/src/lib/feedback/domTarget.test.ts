@@ -310,7 +310,7 @@ describe('domTarget', () => {
     const adapter = createBrowserPickerAdapter(() => c.masked);
     expect(adapter.describe(el!)).toEqual(info);
     expect(adapter.nameFor(el!)).toBe(c.displayName);
-    expect(adapter.sectionOf(el!)).toBe(c.section);
+    expect(adapter.sectionOf(el!)).toBe(feedbackSectionOf(el!));
     expect(adapter.isIgnoredElement(el!)).toBe(false);
   });
 

@@ -19,7 +19,8 @@ requiredNames:
   - the-title-follows-the-description-until-it-is-typed
   - a-long-first-line-is-cut-for-the-title
   - finishing-and-going-back-keeps-the-report
-  - closing-after-the-finish-starts-over
+  - closing-after-the-finish-keeps-the-way-back
+  - a-page-is-shown-only-from-itself
 cases:
   - name: opening-takes-a-screenshot-with-transcripts-hidden
     events: [open]
@@ -72,6 +73,9 @@ cases:
   - name: finishing-and-going-back-keeps-the-report
     events: [open, page, {describe: it broke}, review, {title: the panel broke}, finish, back]
     expect: {step: review, title: the panel broke, description: it broke, shots: [1 page masked]}
-  - name: closing-after-the-finish-starts-over
-    events: [open, page, {describe: it broke}, review, finish, close]
-    expect: {step: closed, description: "", shots: []}
+  - name: closing-after-the-finish-keeps-the-way-back
+    events: [open, page, {describe: it broke}, review, finish, close, open]
+    expect: {step: finish, description: it broke, shots: [1 page masked]}
+  - name: a-page-is-shown-only-from-itself
+    events: [open, page, {showElsewhere: 1}]
+    expect: {pending: null, shots: [1 page masked], captureError: that screenshot is of another page. go back to it first.}

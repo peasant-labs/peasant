@@ -4,6 +4,8 @@ import { ALL_MASK_CATEGORIES, MaskCategory, MaskMode } from './types';
 export const FEEDBACK_EXCLUDE_SELECTORS: readonly string[] = Object.freeze([
   '[data-feedback-widget]',
   '[data-fb]',
+  // The shade behind fairtrade's sidebar on a phone, where the sidebar opens the panel.
+  '.asb-scrim',
 ]);
 
 export const FEEDBACK_MASK_ATTRIBUTE = 'data-feedback-mask' as const;
@@ -33,7 +35,11 @@ function maskAttributeSelector(category: MaskCategory): string {
 
 const EXTRA_SELECTORS_BY_CATEGORY: Readonly<Record<MaskCategory['wire'], readonly string[]>> = Object.freeze({
   [MaskCategory.TranscriptContent.wire]: Object.freeze([]),
-  [MaskCategory.SensitiveInputs.wire]: Object.freeze(['input[type="password"]']),
+  [MaskCategory.SensitiveInputs.wire]: Object.freeze([
+    'input[type="password"]',
+    // The signed-in name in fairtrade's sidebar, which takes no attribute of ours.
+    '.asb-account',
+  ]),
 });
 
 /**
@@ -128,7 +134,11 @@ function buildCategoryMaskRules(category: MaskCategory): string {
         // A solid bar for each line. Never a blur: it keeps the shape of the letters,
         // and these images go into a public issue.
         '  text-shadow: none !important;',
-        `  text-decoration: line-through 1em ${MASK_BAR_COLOR} !important;`,
+        // Longhands: Safari drops a shorthand that has a thickness.
+        '  text-decoration-line: line-through !important;',
+        '  text-decoration-style: solid !important;',
+        `  text-decoration-color: ${MASK_BAR_COLOR} !important;`,
+        '  text-decoration-thickness: 1em !important;',
         '  caret-color: transparent !important;',
         '}',
         `${iconTargets} {`,

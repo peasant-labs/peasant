@@ -49,6 +49,12 @@ export function useFeedbackControl(): FeedbackControl | null {
 /** Says on the document that the panel has a column of its own, so the page makes room (feedback-panel.css). */
 const DOCKED_ATTRIBUTE = 'data-feedback-docked';
 
+/** Where the panel covers the whole page (feedback-panel.css), so nothing behind it can be reached. */
+const COVERS_PAGE = '(width < 768px)';
+const PAGE_SELECTOR = '.asb-layout';
+/** Opens fairtrade's sidebar on a phone. The feedback item inside it is hidden again once it was used. */
+const PHONE_MENU_SELECTOR = '.asb-menu';
+
 /** The path only: a query can hold a search, which is the person's own words. */
 function currentRoute(): string {
   return window.location.pathname;
@@ -81,6 +87,8 @@ export function FeedbackProvider({ children }: { children: ReactNode }): ReactEl
   const { serverVersion } = useConnectionState();
   /** The live elements behind the picked ones, for taking their screenshots again. */
   const elements = useRef(new Map<number, Element>());
+  /** The element just picked. It counts only once its screenshot is taken: until then an earlier one stays. */
+  const candidate = useRef<Element | null>(null);
   const opener = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -100,11 +108,24 @@ export function FeedbackProvider({ children }: { children: ReactNode }): ReactEl
   }, [docked]);
 
   useEffect(() => {
+    const page = document.querySelector(PAGE_SELECTOR);
+    if (!visible || page === null) return;
+    const query = window.matchMedia?.(COVERS_PAGE);
+    const sync = () => page.toggleAttribute('inert', query?.matches ?? false);
+    sync();
+    query?.addEventListener('change', sync);
+    return () => {
+      query?.removeEventListener('change', sync);
+      page.removeAttribute('inert');
+    };
+  }, [visible]);
+
+  useEffect(() => {
     if (pending === null) return;
     let cancelled = false;
     const targets: CaptureElementTarget[] = [];
     if (pending.kind === PendingCaptureKind.Element) {
-      const el = elements.current.get(pending.element.id);
+      const el = candidate.current ?? elements.current.get(pending.element.id);
       if (el === undefined || !el.isConnected) {
         dispatch({ type: FeedbackEventType.CaptureFailed, error: FEEDBACK_COPY.gone });
         return;
@@ -120,6 +141,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }): ReactEl
         if (cancelled) return;
         const image = captures[0];
         if (image === undefined) throw new Error(errors.join('; '));
+        for (const { id, el } of targets) elements.current.set(id, el);
         dispatch({ type: FeedbackEventType.CaptureSucceeded, image });
       })
       .catch((failure: unknown) => {
@@ -132,19 +154,24 @@ export function FeedbackProvider({ children }: { children: ReactNode }): ReactEl
       });
     return () => {
       cancelled = true;
+      candidate.current = null;
     };
   }, [pending]);
 
-  const close = useCallback(() => {
-    dispatch({ type: FeedbackEventType.Close });
-    opener.current?.focus();
-  }, []);
+  const close = useCallback(() => dispatch({ type: FeedbackEventType.Close }), []);
   const discard = useCallback(() => {
     elements.current.clear();
     dispatch({ type: FeedbackEventType.Discard });
-    opener.current?.focus();
   }, []);
   const isOpen = step !== FeedbackStep.Closed;
+  // Closed: focus goes back to what opened the panel, once the page can take it.
+  useEffect(() => {
+    if (!isOpen) return;
+    return () => {
+      opener.current?.focus();
+      if (document.activeElement !== opener.current) document.querySelector<HTMLElement>(PHONE_MENU_SELECTOR)?.focus();
+    };
+  }, [isOpen]);
   const toggle = useCallback(() => {
     if (isOpen) {
       close();
@@ -154,14 +181,10 @@ export function FeedbackProvider({ children }: { children: ReactNode }): ReactEl
     dispatch({ type: FeedbackEventType.Open, route: currentRoute() });
   }, [close, isOpen]);
 
-  const pickedId = state.replacingId ?? state.nextId;
-  const confirmPick = useCallback(
-    (el: Element, element: PickedElementDraft) => {
-      elements.current.set(pickedId, el);
-      dispatch({ type: FeedbackEventType.PickConfirmed, element, route: currentRoute() });
-    },
-    [pickedId],
-  );
+  const confirmPick = useCallback((el: Element, element: PickedElementDraft) => {
+    candidate.current = el;
+    dispatch({ type: FeedbackEventType.PickConfirmed, element, route: currentRoute() });
+  }, []);
   const cancelPick = useCallback(() => dispatch({ type: FeedbackEventType.PickCancelled }), []);
 
   // The issue, built only where it is read: the review and the finish.
@@ -170,6 +193,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }): ReactEl
     const route = pageAttachment(state)?.route ?? state.attachments[0]?.route ?? currentRoute();
     return buildGitHubIssueUrl({
       kind: state.kind,
+      stamp: state.stamp,
       title: feedbackTitle(state),
       description: state.description,
       attachments: state.attachments,
@@ -183,7 +207,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }): ReactEl
     if (state.description.trim() !== '') {
       state.attachments.forEach((item, index) => {
         try {
-          downloadPngBlob(item.image.blob, screenshotFilename(state.kind, index + 1));
+          downloadPngBlob(item.image.blob, screenshotFilename(state.stamp, index + 1));
         } catch {
           unsavedIds.push(item.id);
         }
@@ -195,7 +219,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }): ReactEl
       type: FeedbackEventType.Finished,
       finish: { url: issue.url, truncated: issue.truncated, unsavedIds },
     });
-  }, [issue, state.attachments, state.description, state.kind]);
+  }, [issue, state.attachments, state.description, state.stamp]);
 
   const control = useMemo<FeedbackControl | null>(
     () => (enabled ? { open: isOpen, toggle } : null),

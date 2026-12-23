@@ -13,11 +13,9 @@ body:
     id: details
     attributes:
       label: Details
-      description: Paste your copied screenshot(s), describe the problem or need, and list what peasant should do instead.
+      description: Describe the problem or need, and list what peasant should do instead.
       value: |
         ## Problem Statement
-
-        <!-- paste image -->
 
         <!-- what is the problem or need? -->
         <!-- example: in a long session, I lose my place every time I open a tool call. -->
