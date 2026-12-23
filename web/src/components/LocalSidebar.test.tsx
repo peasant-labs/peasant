@@ -11,6 +11,7 @@ import { ROUTE_ONLY_SECTIONS } from '@/lib/nav/sections';
 import { SETTINGS_SECTIONS } from '@/lib/settings/catalog';
 import { SHELL_CHROME_CASES } from '@/test/fixtures/shellChromeCases';
 import { OPEN_COMMAND_PALETTE_EVENT } from '@/components/command/CommandPalette';
+import { FEEDBACK_COPY } from '@/lib/feedback/copy';
 import { LocalSidebar } from './LocalSidebar';
 
 let currentPathname = '/';
@@ -203,9 +204,9 @@ describe('LocalSidebar — the local shell chrome manifest', () => {
     feedback = { open: false, toggle };
     await mount();
     const labels = (name: string) => within(screen.getByRole('navigation', { name })).getAllByRole('listitem').map((item) => item.querySelector('.asb-label')?.textContent);
-    expect(labels('shortcuts')).toEqual(['search', 'feedback', 'docs', 'collectives']);
-    expect(labels('sections')).not.toContain('feedback');
-    fireEvent.click(screen.getByRole('button', { name: 'feedback' }));
+    expect(labels('shortcuts')).toEqual(['search', FEEDBACK_COPY.panel, 'docs', 'collectives']);
+    expect(labels('sections')).not.toContain(FEEDBACK_COPY.panel);
+    fireEvent.click(screen.getByRole('button', { name: FEEDBACK_COPY.panel }));
     expect(toggle).toHaveBeenCalledTimes(1);
   });
 
