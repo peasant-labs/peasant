@@ -44,7 +44,7 @@ stops:
       - key: redaction-level
         kind: choice
         label: redaction
-        description: hides keys and passwords, emails and names, file paths, and project names.
+        description: hides keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay.
         path: [redaction, level]
         options:
           - {value: standard, label: standard}
@@ -55,6 +55,34 @@ stops:
     title: review & save
     fields:
       - {key: review-notice, kind: notice, label: review & save, description: nothing is saved until you save here.}
+# What the redaction sentence promises, run through the real redactor at the level
+# setup saves. `phrase` is the part of the sentence, `secret` what must be gone from
+# the sample, or stay in it. A rule change that breaks a promise fails here.
+claims:
+  requiredNames:
+    - a-key-is-hidden
+    - a-password-is-hidden
+    - an-email-is-hidden
+    - a-phone-number-is-hidden
+    - the-username-in-a-mac-path-is-hidden
+    - the-username-in-a-linux-path-is-hidden
+    - the-username-in-a-windows-path-is-hidden
+    - a-persons-name-stays
+    - a-project-name-stays
+    - an-https-git-link-stays
+    - an-ssh-git-link-stays
+  cases:
+    - {name: a-key-is-hidden, phrase: hides keys, sample: token ghp_abcdefghijklmnopqrstuvwxyz0123456789, secret: ghp_abcdefghijklmnopqrstuvwxyz0123456789, stays: false}
+    - {name: a-password-is-hidden, phrase: and passwords, sample: password=hunter2secret, secret: hunter2secret, stays: false}
+    - {name: an-email-is-hidden, phrase: emails, sample: write to wren@example.com, secret: wren@example.com, stays: false}
+    - {name: a-phone-number-is-hidden, phrase: and phone numbers, sample: call +1 415 555 0132 today, secret: 415 555 0132, stays: false}
+    - {name: the-username-in-a-mac-path-is-hidden, phrase: your username in file paths, sample: /Users/wren/orchard/plan.md, secret: wren, stays: false}
+    - {name: the-username-in-a-linux-path-is-hidden, phrase: your username in file paths, sample: /home/wren/orchard/plan.md, secret: wren, stays: false}
+    - {name: the-username-in-a-windows-path-is-hidden, phrase: your username in file paths, sample: 'C:\Users\wren\orchard\plan.md', secret: wren, stays: false}
+    - {name: a-persons-name-stays, phrase: people's names, sample: Wren Hollis wrote this, secret: Wren Hollis, stays: true}
+    - {name: a-project-name-stays, phrase: project names, sample: the orchard-ledger project, secret: orchard-ledger, stays: true}
+    - {name: an-https-git-link-stays, phrase: git links stay, sample: 'https://github.com/wren/orchard.git', secret: 'github.com/wren/orchard.git', stays: true}
+    - {name: an-ssh-git-link-stays, phrase: git links stay, sample: 'git@github.com:wren/orchard.git', secret: 'git@github.com:wren/orchard.git', stays: true}
 # Words of the older flow, and labels a new user cannot read. None may appear.
 forbidden: [agent, recorded, ingest, never expire, keep forever, collective, INTERNAL, village, license]
 cases:

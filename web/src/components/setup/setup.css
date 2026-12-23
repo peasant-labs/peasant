@@ -531,13 +531,11 @@
   }
 }
 
-/* Importing: the total sits at the bottom, and nothing above it moves it. */
+/* Importing: the total under the title. */
 .setup-import {
-  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: var(--sp-6);
+  gap: var(--sp-8);
 }
 .setup-import-top {
   display: flex;
@@ -547,9 +545,10 @@
 }
 .setup-total-line {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--sp-4);
+  gap: var(--sp-1) var(--sp-4);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }

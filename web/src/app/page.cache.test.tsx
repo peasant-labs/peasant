@@ -56,7 +56,7 @@ const required = [
 expect([...fixture.requiredNames].sort()).toEqual([...required].sort());
 expect(fixture.cases.map(row => row.name).sort()).toEqual([...required].sort());
 /** What Home says when there is nothing to list. */
-const NOTHING_YET = 'no ai work recorded yet';
+const NOTHING_YET = 'no sessions indexed yet';
 const projects = zLocalSyncProjectOptions.parse({ projects: fixture.projects }).projects;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
