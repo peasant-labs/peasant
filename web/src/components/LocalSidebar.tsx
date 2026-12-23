@@ -56,8 +56,8 @@ function NextLink({ href, ...rest }: { href: string } & React.AnchorHTMLAttribut
  * settings page keeps this same nav, settings current: its sections are the
  * in-page section bar of the settings page itself. The sidebar owns its own
  * order, the same in every app: the app's pages, then shortcuts near the
- * footer (search, the command palette on ⌘K; the docs; then the collectives
- * link, which opens online), then the account, settings gear and theme toggle.
+ * footer (search, the command palette on ⌘K; feedback; the docs; then the
+ * collectives link, which opens online), then the account, settings gear and theme toggle.
  * Fairtrade turns the registry's settings entry into that gear. `feedback` opens
  * the panel beside the page (components/feedback), wherever there is one.
  */
@@ -77,9 +77,6 @@ export function LocalSidebar() {
       items: [
         // No description tooltips: an item is named by its label alone.
         ...nav.map((entry) => ({ id: entry.id, label: entry.label, href: entry.href, icon: entry.icon })),
-        // Opens a panel beside the page, so it is never the current item. It belongs with
-        // the shortcuts, which take no in-app action in the fairtrade version pinned here.
-        ...(feedback === null ? [] : [{ id: 'feedback', label: FEEDBACK_COPY.panel, icon: MessageSquare, onSelect: feedback.toggle }]),
         // Leaves this app: fairtrade lists it with the shortcuts, not the pages.
         { id: 'collectives', label: 'collectives', href: onlineCollectivesHref(), icon: Users, external: true, target: '_blank', rel: 'noreferrer' },
       ],
@@ -94,6 +91,8 @@ export function LocalSidebar() {
       apps={switcherApps()}
       groups={groups}
       currentId={currentId}
+      // Opens a panel beside the page, so it is never the current item.
+      shortcuts={feedback === null ? [] : [{ id: 'feedback', label: FEEDBACK_COPY.panel, icon: MessageSquare, onSelect: feedback.toggle }]}
       search={{ onOpen: () => window.dispatchEvent(new Event(OPEN_COMMAND_PALETTE_EVENT)), shortcut: '⌘K', keyShortcuts: 'Meta+K Control+K' }}
       theme={theme}
       onThemeChange={setTheme}

@@ -31,6 +31,10 @@ vi.mock('@/contexts/ServerCapabilitiesContext', () => ({
   useServerCapabilities: () => ({ status: 'ready', capabilities: new Set(['code_map_navigation_v1']) }),
 }));
 
+// The panel itself is not under test here: the sidebar only needs its switch.
+let feedback: { open: boolean; toggle: () => void } | null = null;
+vi.mock('@/components/feedback/FeedbackProvider', () => ({ useFeedbackControl: () => feedback }));
+
 const manifest = loadShellChromeManifest();
 const shipped = shippedItems(manifest);
 let signIn: unknown = { authenticated: false };
@@ -50,6 +54,7 @@ afterEach(() => {
   currentSearch = '';
   theme = 'light';
   signIn = { authenticated: false };
+  feedback = null;
   setTheme.mockClear();
 });
 
@@ -191,6 +196,17 @@ describe('LocalSidebar — the local shell chrome manifest', () => {
     // search and the docs, then the link that leaves for online
     expect(within(apps).getAllByRole('listitem').map((item) => item.querySelector('.asb-label')?.textContent)).toEqual(['search', 'docs', 'collectives']);
     expect(within(apps).queryByText('community')).toBeNull();
+  });
+
+  it('offers feedback with the shortcuts, after search, and never among the pages', async () => {
+    const toggle = vi.fn();
+    feedback = { open: false, toggle };
+    await mount();
+    const labels = (name: string) => within(screen.getByRole('navigation', { name })).getAllByRole('listitem').map((item) => item.querySelector('.asb-label')?.textContent);
+    expect(labels('shortcuts')).toEqual(['search', 'feedback', 'docs', 'collectives']);
+    expect(labels('sections')).not.toContain('feedback');
+    fireEvent.click(screen.getByRole('button', { name: 'feedback' }));
+    expect(toggle).toHaveBeenCalledTimes(1);
   });
 
   it('shows the account row only for a signed-in computer', async () => {

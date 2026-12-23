@@ -1044,6 +1044,8 @@ export interface AppSidebarProps {
   app: string;
   apps?: readonly AppSidebarApp[];
   groups: readonly AppSidebarGroup[];
+  /** Things to do inside the app, listed after search and before the docs. */
+  shortcuts?: readonly AppSidebarItem[];
   currentId?: string;
   homeHref?: string;
   brand?: string;
