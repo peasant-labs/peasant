@@ -1,0 +1,17 @@
+# Setup's import on the real pipeline, stopped with ctrl+c once the named stage
+# has reached the named state. sessions is more than one worker per CPU takes, so
+# a stop after the first one always leaves some out.
+requiredNames:
+  - stopped-with-sessions-left
+  - stopped-after-the-last-session
+sessions: 60
+cases:
+  - name: stopped-with-sessions-left
+    stage: EXTRACT+WRITE
+    when: first-done
+    wantStopped: true
+  # Every session is in, so there is nothing left to import: it finished.
+  - name: stopped-after-the-last-session
+    stage: CLEANUP
+    when: started
+    wantStopped: false

@@ -58,9 +58,8 @@ const (
 	// importInterrupted is a stopped import that fails in its own words, as a
 	// database read does.
 	importInterrupted outcome = "interrupted"
-	// importStops is a stopped import that ends without an error, as the
-	// pipeline does: what the stop cut short is counted as failed.
-	importStops outcome = "stops-quietly"
+	// importFinishes is an import whose last session was in when it was stopped.
+	importFinishes outcome = "finishes"
 )
 
 // journey is one way through setup. Its outside world is a few words: what the
@@ -92,10 +91,8 @@ type journey struct {
 	WantSaved    *bool    `yaml:"wantSaved"`
 	WantLeft     bool     `yaml:"wantLeft"`
 	WantNext     string   `yaml:"wantNext"`
-	// WantNothingToReport is an import whose warnings are not printed later.
-	WantNothingToReport bool `yaml:"wantNothingToReport"`
-	WantScans           int  `yaml:"wantScans"`
-	WantImports         int  `yaml:"wantImports"`
+	WantScans    int      `yaml:"wantScans"`
+	WantImports  int      `yaml:"wantImports"`
 }
 
 // world is a program and what it did outside itself.
@@ -218,15 +215,14 @@ func newWorld(t *testing.T, test journey) (*world, Source) {
 				w.imports++
 				switch test.Import {
 				case callWaits:
-					return nil, w.Park(ctx)
+					return nil, fmt.Errorf("import stopped before every session was in: %w", w.Park(ctx))
+				case importFinishes:
+					_ = w.Park(ctx)
 				case callFails:
 					return nil, errors.New("the disk is full")
 				case importInterrupted:
 					_ = w.Park(ctx)
 					return nil, errors.New("read the stored sessions: interrupted (9)")
-				case importStops:
-					_ = w.Park(ctx)
-					return &ftue.IngestResult{Unchanged: 3, Errors: 2, Diagnostics: []ingest.DiagnosticEntry{{}, {}}}, nil
 				case importMore:
 					return &ftue.IngestResult{New: len(listings) + 2}, nil
 				case importPartly:
@@ -340,9 +336,6 @@ func (w *world) check(test journey, source Source, width, height int) {
 	}
 	if got := string(w.p.Outcome().Next); got != test.WantNext {
 		t.Errorf("next command = %q, want %q", got, test.WantNext)
-	}
-	if test.WantNothingToReport && w.p.Outcome().Result != nil {
-		t.Errorf("an import's result is left to report: %+v", w.p.Outcome().Result)
 	}
 	if test.WantScans != 0 && w.scans != test.WantScans {
 		t.Errorf("scans = %d, want %d", w.scans, test.WantScans)

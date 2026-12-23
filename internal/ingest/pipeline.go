@@ -90,7 +90,14 @@ type PipelineResult struct {
 	Summary  PipelineSummary
 	Sessions []SessionResult
 	Duration time.Duration
-	IndexLog []IndexLogEntry // per-session indexing outcomes (populated during INDEX stage)
+	// Interrupted is true when the run's context ended before the last step
+	// that handles sessions. Such a run still returns what it has, but its
+	// counts are not what it stored: a session cut short counts as failed, or
+	// as new without being in the store. A context that ends later, while the
+	// run only cleans up and reports, leaves no session out and is not an
+	// interruption.
+	Interrupted bool            `json:"-"`
+	IndexLog    []IndexLogEntry // per-session indexing outcomes (populated during INDEX stage)
 	// IndexCoverage splits the failed index attempts into sessions with no
 	// stored entries and sessions that kept their previous entries. Nil
 	// means unavailable, never zero: the store could not answer, or a
@@ -5366,6 +5373,9 @@ func (p *Pipeline) indexComputeAndFinalize(
 	emitProgress(prog, ProgressEvent{Kind: KindEnd, Stage: StageAnnotate, Done: annotateDoneTotal, Total: annotateDoneTotal})
 	p.config.IndexProfiler.RecordStage(StageAnnotate, streamedAnnotateDuration+time.Since(annotateProfileStart), annotateDoneTotal, annotateDoneTotal)
 
+	// Every session has been handled here, so a later cancel cuts none short.
+	interrupted := ctx.Err() != nil
+
 	// CLEANUP orphan .tmp-* directories.
 	cleanupProfileStart := time.Now()
 	emitProgress(prog, ProgressEvent{Kind: KindStart, Stage: StageCleanup})
@@ -5386,6 +5396,7 @@ func (p *Pipeline) indexComputeAndFinalize(
 	pipelineResult := &PipelineResult{
 		Sessions:             sessionResults,
 		Duration:             time.Since(start),
+		Interrupted:          interrupted,
 		IndexLog:             indexLogEntries,
 		DiscoveryDiagnostics: p.discoveryDiagnostics,
 		ScopeReport:          p.scopeReport,
