@@ -372,8 +372,8 @@ describe('HomePage — the changes-first picker', () => {
     render(<HomePage />);
     // The empty state names what is missing and links to the docs that teach recording.
     await openView(PROJECTS_VIEW);
-    expect(await screen.findByText('no ai work recorded yet')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /^how to record sessions/ })).toHaveAttribute('href', DOCS.record);
+    expect(await screen.findByText('no sessions indexed yet')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^how indexing works/ })).toHaveAttribute('href', DOCS.record);
     expect(screen.queryByText('peasant ingest')).not.toBeInTheDocument();
     // No ledger line without sessions.
     expect(screen.queryByText(/on this machine/)).not.toBeInTheDocument();

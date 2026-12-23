@@ -167,6 +167,8 @@ import { ConfigDiff } from '@/components/kickstart/ConfigDiff';
 import { RedactionDiffView } from '@/components/session-detail/RedactionDiffView';
 import { RedactionStep } from '@/components/share/RedactionStep';
 import { SessionPicker } from '@/components/share/SessionPicker';
+import { PushStep } from '@/components/share/PushStep';
+import * as publishing from '@/lib/share/publishing';
 import { HelperGroupTree } from '@/components/share/HelperGroupTree';
 import { INITIAL_LIST_GENERATION, nextListGeneration } from '@/lib/sessions/listGeneration';
 import { GroupedItemCell } from '@/components/sessions/GroupedSessionRows';
@@ -654,6 +656,23 @@ const RENDERERS: Record<string, MountRenderer> = {
             repositoryLocationId: 'loc-1',
             branch: '',
           },
+          {
+            id: 'share-sess-loc-1-elsewhere',
+            provider: Harness.ClaudeCode,
+            projectName: 'alpha-project',
+            projectHash: ALPHA_HASH,
+            hostSlug: 'local',
+            startTime: '2026-08-12T00:00:00Z',
+            durationMins: 5,
+            totalTokens: 1200,
+            conversationTurns: 3,
+            model: 'claude',
+            shareStatus: 'new',
+            preview: 'Session preview',
+            locationLabel: 'elsewhere',
+            repositoryLocationId: 'loc-2',
+            branch: '',
+          },
         ]}
         selectedIds={new Set()}
         onSelectionChange={() => {}}
@@ -723,6 +742,23 @@ const RENDERERS: Record<string, MountRenderer> = {
             repositoryLocationId: 'loc-1',
             branch: c.expectedText,
           },
+          {
+            id: 'share-sess-br-1-elsewhere',
+            provider: Harness.ClaudeCode,
+            projectName: 'alpha-project',
+            projectHash: ALPHA_HASH,
+            hostSlug: 'local',
+            startTime: '2026-08-12T00:00:00Z',
+            durationMins: 5,
+            totalTokens: 1200,
+            conversationTurns: 3,
+            model: 'claude',
+            shareStatus: 'new',
+            preview: 'Session preview',
+            locationLabel: 'elsewhere',
+            repositoryLocationId: 'loc-2',
+            branch: '',
+          },
         ]}
         selectedIds={new Set()}
         onSelectionChange={() => {}}
@@ -734,6 +770,57 @@ const RENDERERS: Record<string, MountRenderer> = {
     expect(branchHeading).not.toBeNull();
     expect(isInsideMaskedElement(branchHeading, MaskMode.Masked)).toBe(false);
     return screen.getByText(c.expectedText);
+  },
+
+  'share-push-step-title': async (c) => {
+    render(
+      <PushStep
+        sessions={[{
+          id: 'push-sess-1',
+          provider: Harness.ClaudeCode,
+          projectName: 'alpha-project',
+          projectHash: ALPHA_HASH,
+          hostSlug: 'local',
+          startTime: '2026-08-12T00:00:00Z',
+          durationMins: 5,
+          totalTokens: 1200,
+          conversationTurns: 3,
+          model: 'claude',
+          shareStatus: 'new',
+          preview: c.expectedText,
+        }]}
+        selectedIds={new Set(['push-sess-1'])}
+        onFooterActionsChange={() => {}}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'share-push-step-collective': async (c) => {
+    vi.spyOn(publishing, 'fetchVillageCollectives').mockResolvedValueOnce([{
+      group: { id: '33333333-3333-4333-8333-333333333333', name: c.expectedText, member_count: 2, acceptance_mode: 'open' },
+    } as unknown as Awaited<ReturnType<typeof publishing.fetchVillageCollectives>>[number]]);
+    render(
+      <PushStep
+        sessions={[{
+          id: 'push-sess-1',
+          provider: Harness.ClaudeCode,
+          projectName: 'alpha-project',
+          projectHash: ALPHA_HASH,
+          hostSlug: 'local',
+          startTime: '2026-08-12T00:00:00Z',
+          durationMins: 5,
+          totalTokens: 1200,
+          conversationTurns: 3,
+          model: 'claude',
+          shareStatus: 'new',
+          preview: 'Session preview',
+        }]}
+        selectedIds={new Set(['push-sess-1'])}
+        onFooterActionsChange={() => {}}
+      />,
+    );
+    return screen.findByText(c.expectedText);
   },
 
   'share-helper-group-tree': async (c) => {
@@ -1298,6 +1385,91 @@ const RENDERERS: Record<string, MountRenderer> = {
       />,
     );
     expect(isInsideMaskedElement(container.querySelectorAll('thead th')[1]!, MaskMode.Masked)).toBe(false);
+    return screen.getByText(c.expectedText);
+  },
+
+  'home-root-session-child-project': async (c) => {
+    const childTitle = 'Child session';
+    render(
+      <RootSessionList
+        rows={[
+          {
+            sync: {
+              id: 'root-proj-1',
+              harness: Harness.ClaudeCode,
+              hostSlug: '',
+              model: '',
+              previouslyPushed: false,
+              projectName: '/Users/alice/work/alpha-project',
+              projectHash: ALPHA_HASH,
+              startTime: '2026-08-12T14:20:00.000Z',
+              durationMs: BigInt(60_000),
+              totalTokens: 1000,
+              turnCount: 2,
+              syncStatus: SyncStatus.New,
+            },
+            publication: { state: LocalPublicationState.Unpublished, autoPublish: false, outsideSelection: false, sessionId: 'root-proj-1' },
+          },
+        ]}
+        childGroups={new Map([['root-proj-1', [
+          {
+            sync: {
+              id: 'root-child-1',
+              harness: Harness.ClaudeCode,
+              hostSlug: '',
+              model: '',
+              previouslyPushed: false,
+              projectName: `/Users/alice/work/${c.expectedText}`,
+              projectHash: 'b'.repeat(64) as ProjectHash,
+              startTime: '2026-08-12T14:20:00.000Z',
+              durationMs: BigInt(60_000),
+              totalTokens: 1000,
+              turnCount: 2,
+              syncStatus: SyncStatus.New,
+              parentSessionId: 'root-proj-1',
+            },
+            publication: { state: LocalPublicationState.Unpublished, autoPublish: false, outsideSelection: false, sessionId: 'root-child-1' },
+          },
+        ]]])}
+        titles={new Map([['root-proj-1', 'Parent session'], ['root-child-1', childTitle]])}
+        previews={new Map()}
+        home={{
+          rootPage: null,
+          previousPage: null,
+          children: new Map(),
+          expanded: new Set(['root-proj-1']),
+          projects: [],
+          projectsLoading: false,
+          projectError: null,
+          projectFault: null,
+          loading: false,
+          refreshing: false,
+          error: null,
+          fault: null,
+          total: 1,
+          revision: '0',
+          loadProjects: vi.fn(async () => {}),
+          refresh: vi.fn(async () => {}),
+          retry: vi.fn(),
+          toggle: vi.fn(),
+          more: vi.fn(),
+          retryChild: vi.fn(),
+        }}
+        filter={LocalSyncPublicationFilter.All}
+        page={1}
+        pageSize={PageSize.P25}
+        viewState={{
+          groupBy: HomeGroupBy.Project,
+          visibleColumns: [HomeColumn.Session, HomeColumn.Project],
+          collapsed: [],
+        }}
+        total={1}
+        onViewStateChange={() => {}}
+        onPageChange={() => {}}
+        onPageSizeChange={() => {}}
+      />,
+    );
+    expect(isInsideMaskedElement(screen.getByText(childTitle), MaskMode.Masked)).toBe(true);
     return screen.getByText(c.expectedText);
   },
 
@@ -3677,10 +3849,9 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
     const dataRow = container.querySelector('[data-row-kind="row"]') as HTMLElement;
     expect(dataRow).not.toBeNull();
     const cells = dataRow.querySelectorAll('td');
-    expect(cells[2]?.textContent).toBe('2');
-    expect(isInsideMaskedElement(cells[2]!, MaskMode.Masked)).toBe(false);
+    expect(cells[1]?.textContent).toBe('2');
+    expect(isInsideMaskedElement(cells[1]!, MaskMode.Masked)).toBe(false);
     assertMaskedWithCategory(within(dataRow).getByText(sessionTitle), MaskCategory.TranscriptContent);
-    assertMaskedWithCategory(within(dataRow).getByText(projectName), MaskCategory.TranscriptContent);
     assertMaskedWithCategory(container.querySelector('[data-row-kind="group"]')!, MaskCategory.TranscriptContent);
   },
 };

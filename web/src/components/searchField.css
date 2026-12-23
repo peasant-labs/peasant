@@ -1,0 +1,54 @@
+/* SearchField: the search box above a session list, with its shortcut in a key
+   box. Fairtrade tokens only, radius 0. */
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: 1 1 20rem;
+  max-width: 35rem;
+  min-width: 0;
+  box-sizing: border-box;
+  height: var(--control-h);
+  padding: 0 var(--sp-1) 0 var(--sp-3);
+  border: var(--bd-strong);
+  background: var(--canvas);
+  color: var(--ink-3);
+}
+.search-field:focus-within { outline: 3px solid var(--amber); outline-offset: 2px; }
+.search-field-icon { width: var(--ic-sm); height: var(--ic-sm); flex: none; }
+.search-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: var(--fs-body);
+}
+.search-field input::placeholder { color: var(--ink-3); }
+.search-field input::-webkit-search-cancel-button { display: none; }
+.search-field-clear { flex: none; }
+.search-field-key {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-width: 1.5rem;
+  height: 1.5rem;
+  margin-right: var(--sp-1);
+  border: var(--bd-strong);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  line-height: 1;
+  color: var(--ink-3);
+}
+/* a finger has no key to press */
+@media (pointer: coarse) { .search-field-key { display: none; } }
+@media (pointer: coarse) {
+  .search-field { height: var(--target-comfortable); }
+  .search-field-clear { min-width: var(--target-comfortable); min-height: var(--target-comfortable); }
+}
+@media (max-width: 47.99rem) {
+  .search-field { flex-basis: 100%; max-width: none; }
+}

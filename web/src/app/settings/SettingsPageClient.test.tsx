@@ -657,7 +657,8 @@ describe('auto-publish rules', () => {
     expect((mutations()[0].body as { events: string[] }).events).toEqual(['pre-push']);
   });
 
-  it('adds a rule with one save, installs nothing, then offers the repositories it covers', async () => {
+  /** The form for a new rule on a folder, with the server that accepts it. */
+  async function newRuleForm() {
     mountServer({ settings: withRules([]), auth: { authenticated: true, username: 'alice-dev' } });
     serve('PUT', '/api/v1/settings/auto-publish/*', (body, path) => answer(200, {
       id: decodeURIComponent(path.split('/').at(-1)!),
@@ -668,14 +669,36 @@ describe('auto-publish rules', () => {
     const group = document.querySelector<HTMLElement>('[data-group="auto-publish"]')!;
     fireEvent.click(within(group).getByRole('button', { name: 'add a folder or repository' }));
     fireEvent.change(within(group).getByLabelText('folder'), { target: { value: '~/work/acme/**' } });
-    fireEvent.click(await within(group).findByRole('checkbox', { name: 'Acme Platform' }));
-    fireEvent.click(within(group).getByRole('button', { name: 'save rule' }));
-    await within(group).findByRole('button', { name: 'install in 1 repository' });
+    return {
+      group,
+      collective: await within(group).findByRole('checkbox', { name: 'Acme Platform' }),
+      save: async () => {
+        fireEvent.click(within(group).getByRole('button', { name: 'save rule' }));
+        await within(group).findByRole('button', { name: 'install in 1 repository' });
+      },
+    };
+  }
+
+  it('adds a rule with one save, installs nothing, then offers the repositories it covers', async () => {
+    const { group, collective, save } = await newRuleForm();
+    fireEvent.click(collective);
+    await save();
     const saves = mutations();
     expect(saves).toHaveLength(1);
     expect(saves[0].method).toBe('PUT');
     expect(saves[0].path).toMatch(/^\/api\/v1\/settings\/auto-publish\/rule-[0-9a-f]{12}$/);
     expect(saves[0].body).toEqual({ kind: 'folder', match: '~/work/acme/**', events: ['pre-push'], collectives: ['3f9c1a2b-0000-4000-8000-000000000001'] });
+  });
+
+  it('saves a rule with no collective and says only the owner can read what it publishes', async () => {
+    const { group, collective, save } = await newRuleForm();
+    expect(collective).not.toBeChecked();
+    expect(group).toHaveTextContent('with none, only you can read it.');
+    await save();
+    expect(mutations().map(({ body }) => body)).toEqual([{ kind: 'folder', match: '~/work/acme/**', events: ['pre-push'], collectives: [] }]);
+    const item = document.querySelector<HTMLElement>('[data-rule-id]')!;
+    expect(item).toHaveTextContent('publishes on git push, only you can read it');
+    expect(item).not.toHaveTextContent('collective');
   });
 
   it('removes a rule and explains that retained hooks require another active binding', async () => {

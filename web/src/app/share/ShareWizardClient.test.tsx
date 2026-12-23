@@ -98,7 +98,7 @@ describe('ShareWizardClient', () => {
           startTime: '2026-02-24T09:00:00Z',
           durationMins: 30,
           totalTokens: 10000,
-          turnCount: 10,
+          conversationTurns: 10,
           model: 'claude-sonnet-4-6',
           shareStatus: 'new' as const,          preview: 'Test preview message',
         },
@@ -233,7 +233,7 @@ describe('ShareWizardClient', () => {
     await waitFor(() => {
       expect(screen.getByText('Network error')).toBeInTheDocument();
     });
-    expect(screen.getByText('retry')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'try again' })).toBeInTheDocument();
     expect(fetchMockSessionsSpy).not.toHaveBeenCalled();
   });
 
@@ -280,7 +280,7 @@ describe('ShareWizardClient', () => {
     });
 
     const user = userEvent.setup();
-    await user.click(screen.getByText('retry'));
+    await user.click(screen.getByRole('button', { name: 'try again' }));
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { level: 1, name: 'publish' })).toBeInTheDocument();
@@ -313,7 +313,7 @@ describe('ShareWizardClient', () => {
           startTime: '2026-02-23T09:00:00Z',
           durationMins: 20,
           totalTokens: 5000,
-          turnCount: 5,
+          conversationTurns: 5,
           model: 'claude-sonnet-4-6',
           shareStatus: 'new' as const,          preview: 'Test preview message',
         },
@@ -326,7 +326,7 @@ describe('ShareWizardClient', () => {
           startTime: '2026-02-24T09:00:00Z',
           durationMins: 30,
           totalTokens: 10000,
-          turnCount: 10,
+          conversationTurns: 10,
           model: 'claude-sonnet-4-6',
           shareStatus: 'new' as const,          preview: 'Test preview message',
         },
@@ -366,7 +366,7 @@ describe('ShareWizardClient', () => {
           startTime: '2026-02-24T09:00:00Z',
           durationMins: 30,
           totalTokens: 10000,
-          turnCount: 10,
+          conversationTurns: 10,
           model: 'claude-sonnet-4-6',
           shareStatus: 'new' as const,          preview: 'Test preview message',
         },
@@ -379,7 +379,7 @@ describe('ShareWizardClient', () => {
           startTime: '2026-02-23T09:00:00Z',
           durationMins: 20,
           totalTokens: 4000,
-          turnCount: 6,
+          conversationTurns: 6,
           model: 'claude-sonnet-4-6',
           shareStatus: 'new' as const,          preview: 'Test preview message',
         },
@@ -425,7 +425,7 @@ describe('ShareWizardClient', () => {
           startTime: '2026-02-24T09:00:00Z',
           durationMins: 30,
           totalTokens: 10000,
-          turnCount: 10,
+          conversationTurns: 10,
           model: 'claude-sonnet-4-6',
           shareStatus: 'new' as const,          preview: 'Test preview message',
         },
@@ -438,7 +438,7 @@ describe('ShareWizardClient', () => {
           startTime: '2026-02-23T09:00:00Z',
           durationMins: 20,
           totalTokens: 4000,
-          turnCount: 6,
+          conversationTurns: 6,
           model: 'claude-sonnet-4-6',
           shareStatus: 'new' as const,          preview: 'Test preview message',
         },
@@ -465,7 +465,7 @@ describe('ShareWizardClient', () => {
     expect(selectAll).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('filters the Choose list to the ?sessions= evidence set WITHOUT preselecting, and "Select these N sessions" selects them in one click', async () => {
+  it('filters the Choose list to the ?sessions= evidence set WITHOUT preselecting, and "select both" selects them in one click', async () => {
     // Evidence-set entry: arriving from "Contribute sessions →" in
     // Review. Filtered, not preselected — the one click is the opt-in.
     setSearchParams({ sessions: 'ev-1,ev-2' });
@@ -488,7 +488,7 @@ describe('ShareWizardClient', () => {
           startTime: '2026-02-24T09:00:00Z',
           durationMins: 30,
           totalTokens: 10000,
-          turnCount: 10,
+          conversationTurns: 10,
           model: 'claude-sonnet-4-6',
           shareStatus: 'new' as const,          preview: 'Test preview message',
         },
@@ -501,7 +501,7 @@ describe('ShareWizardClient', () => {
           startTime: '2026-02-23T09:00:00Z',
           durationMins: 20,
           totalTokens: 4000,
-          turnCount: 6,
+          conversationTurns: 6,
           model: 'claude-sonnet-4-6',
           shareStatus: 'new' as const,          preview: 'Test preview message',
         },
@@ -515,7 +515,7 @@ describe('ShareWizardClient', () => {
           startTime: '2026-02-22T09:00:00Z',
           durationMins: 10,
           totalTokens: 2000,
-          turnCount: 4,
+          conversationTurns: 4,
           model: 'claude-sonnet-4-6',
           shareStatus: 'new' as const,          preview: 'Test preview message',
         },
@@ -536,7 +536,7 @@ describe('ShareWizardClient', () => {
     // One click selects the whole evidence set.
     const user = userEvent.setup();
     await user.click(
-      screen.getByRole('button', { name: 'Select these 2 sessions' }),
+      screen.getByRole('button', { name: 'select both' }),
     );
     expect(gmsTally()).toContain('2 selected');
   });
@@ -560,7 +560,7 @@ describe('ShareWizardClient', () => {
           startTime: '2026-02-24T09:00:00Z',
           durationMins: 30,
           totalTokens: 10000,
-          turnCount: 10,
+          conversationTurns: 10,
           model: 'claude-sonnet-4-6',
           shareStatus: 'new' as const,          preview: 'Test preview message',
         },
@@ -573,7 +573,7 @@ describe('ShareWizardClient', () => {
     expect(await screen.findByText('alpha-project')).toBeInTheDocument();
     expect(gmsTally()).toContain('0 selected');
     expect(
-      screen.queryByRole('button', { name: /Select these \d+ sessions/ }),
+      screen.queryByRole('button', { name: /^select (it|both|all \d+)$/ }),
     ).not.toBeInTheDocument();
   });
 
@@ -596,7 +596,7 @@ describe('ShareWizardClient', () => {
           startTime: '2026-02-24T09:00:00Z',
           durationMins: 30,
           totalTokens: 10000,
-          turnCount: 10,
+          conversationTurns: 10,
           model: 'claude-sonnet-4-6',
           shareStatus: 'new' as const,          preview: 'Test preview message',
         },
@@ -635,7 +635,7 @@ describe('ShareWizardClient', () => {
           startTime: '2026-02-24T09:00:00Z',
           durationMins: 30,
           totalTokens: 10000,
-          turnCount: 10,
+          conversationTurns: 10,
           model: 'claude-sonnet-4-6',
           shareStatus: 'new' as const,
           preview: 'Test preview message',

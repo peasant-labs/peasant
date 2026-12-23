@@ -28,7 +28,7 @@ cases:
     retryable: true
   - name: unrecorded-session
     code: session_not_recorded
-    line: the re-index did not finish. this session is not recorded on this computer yet.
+    line: the re-index did not finish. this session is not indexed on this computer yet.
     retryable: false
   - name: app-stopped-answering
     code: unreachable

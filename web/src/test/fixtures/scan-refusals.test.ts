@@ -13,7 +13,7 @@ describe('client failure fixture loader', () => {
   });
 
   it('refuses a case that names two ways the failure arrives', () => {
-    const twoWays = clientFailuresSource.replace('    unreachable: true\n', '    unreachable: true\n    timedOutMs: 1000\n');
+    const twoWays = clientFailuresSource.replace('    unreachable: true\n', '    unreachable: true\n    thrown: refused\n');
     expect(twoWays).not.toBe(clientFailuresSource);
     expect(() => loadClientFailures(twoWays)).toThrow(/app-stopped-answering names 2 ways/);
   });

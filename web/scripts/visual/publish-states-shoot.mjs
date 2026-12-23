@@ -37,7 +37,7 @@ import { LocalRoute } from '@peasant-labs/schema/local-api'
 import { SurfaceGate } from './surface-gate.mjs'
 import { applyDeterminism } from './determinism.mjs'
 import { SHELL_DEFAULT_SESSION, SMOKE_MOCKS, SMOKE_THEMES } from './smoke-surfaces.mjs'
-import { createPublishWorld, expectedPushBody, loadPublishStates, SCAN_LIMIT_MS, STALLED_SCANS } from '../../src/app/share/testdata/publish-popup-states.mjs'
+import { createPublishWorld, expectedPushBody, loadPublishStates } from '../../src/app/share/testdata/publish-popup-states.mjs'
 import { createAutomaticConsentWorld, loadAutomaticConsent } from '../../src/app/share/testdata/publish-automatic-consent.mjs'
 import { ownedServerSandbox } from './lib/owned-server-sandbox.mjs'
 import { startOwnedServer } from './lib/owned-server-start.mjs'
@@ -265,21 +265,6 @@ async function shoot(browser, gate, fixture, entry, theme, viewport, turns, evid
     await applyDeterminism(page)
     await page.setViewport(viewport)
     await page.evaluateOnNewDocument((value) => { try { localStorage.setItem('peasant-theme', value) } catch { /* storage disabled */ } }, theme)
-    // A stalled scan is given up on after a moment instead of the popup's real
-    // limit; the abort and the failure line run as they do in the app. The
-    // timer is found by its delay, so the page counts the timers it shortened
-    // and the shot requires exactly the scan's one.
-    const stalled = STALLED_SCANS.includes(entry.scan)
-    if (stalled) {
-      await page.evaluateOnNewDocument((limit) => {
-        const realSetTimeout = window.setTimeout
-        window.__shortenedScanTimers = 0
-        window.setTimeout = (handler, delay, ...rest) => {
-          if (delay === limit) window.__shortenedScanTimers += 1
-          return realSetTimeout(handler, delay === limit ? 1500 : delay, ...rest)
-        }
-      }, SCAN_LIMIT_MS)
-    }
     const automatic = entry.automatic ? createAutomaticConsentWorld(fixture, automaticFixture, entry.automatic, { sessionId: SESSION, turns }) : null
     const world = automatic?.world ?? createPublishWorld(fixture, entry, { sessionId: SESSION, turns })
     const requests = []
@@ -304,10 +289,6 @@ async function shoot(browser, gate, fixture, entry, theme, viewport, turns, evid
     }
     try {
       await assertExpected(page, entry)
-      if (stalled) {
-        const shortened = await page.evaluate(() => window.__shortenedScanTimers)
-        if (shortened !== 1) throw fail(`asserting ${entry.name}`, `${shortened} timers of the scan's length were shortened, want the scan's one`)
-      }
       const expected = expectedPushBody(fixture, entry, SESSION)
       const actual = world.pushRequests.at(-1) ?? null
       if (JSON.stringify(expected) !== JSON.stringify(actual)) throw fail(`checking ${entry.name}`, 'the mounted push request differs from the fixture')

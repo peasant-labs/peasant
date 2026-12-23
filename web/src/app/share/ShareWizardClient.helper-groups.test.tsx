@@ -168,9 +168,9 @@ function sessionCheckbox(id: string): HTMLInputElement {
 
 async function goToSubmit(user: ReturnType<typeof userEvent.setup>) {
   const footer = document.querySelector('.swz-foot') as HTMLElement;
-  await user.click(within(footer).getByRole('button', { name: 'Continue' }));
+  await user.click(within(footer).getByRole('button', { name: 'next: redact' }));
   const continueRedaction = await waitFor(() => {
-    const action = within(footer).getByRole('button', { name: 'Continue' });
+    const action = within(footer).getByRole('button', { name: 'next: publish' });
     expect(action).toBeEnabled();
     return action;
   });

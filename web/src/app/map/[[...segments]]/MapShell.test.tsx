@@ -574,10 +574,9 @@ describe('MapShell — one map without lenses', () => {
     expect(screen.getAllByText("files re-edited")[0]).toBeInTheDocument();
     expect(screen.getAllByText('$4.10')[0]).toBeInTheDocument();
 
-    // Contribute these sessions → /share?sessions=<distinct ids>.
-    const contribute = screen.getAllByRole('link', {
-      name: /Contribute the 2 sessions behind this node/,
-    })[0];
+    // The node panel's one main action: publish its distinct sessions.
+    const contribute = screen.getAllByRole('link', { name: 'publish these 2 sessions' })[0];
+    expect(contribute).toHaveClass('btn-primary');
     expect(contribute).toHaveAttribute('href', '/share?sessions=sess-new,sess-old');
 
     // Clearing the selection returns to the project panel.
@@ -681,7 +680,7 @@ describe('MapShell — one map without lenses', () => {
 
     await user.click(screen.getByTestId('canvas-select-node'));
     expect(
-      (await screen.findAllByText('no recorded conversations touch this code.'))[0],
+      (await screen.findAllByText('no indexed conversations touch this code.'))[0],
     ).toBeInTheDocument();
   });
 

@@ -54,7 +54,8 @@ export function redactionCacheKey(level: RedactionLevel, sessionId: string): str
  * failure is kept whatever the version, so only an explicit re-scan retries it.
  */
 export type RedactionCacheEntry =
-  | { status: 'scanning'; version?: string }
+  /** `startedAt` lets a popup that is closed and reopened say the whole time the scan has run. */
+  | { status: 'scanning'; startedAt: number; version?: string }
   | { status: 'success'; redactions: Redaction[]; matchCount?: number; version?: string }
   | { status: 'failure'; failure: ScanFailure; version?: string };
 
@@ -89,6 +90,8 @@ export interface RedactionPipeline {
   phase: 'scanning' | 'ready';
   scanProgress: number;
   scannedCount: number;
+  /** When the running scan started, by this browser's clock; null when none runs. */
+  scanStartedAt: number | null;
   failureCount: number;
   /** Successful results for the current level, by session id. */
   sessionRedactions: Map<string, Redaction[]>;
@@ -127,9 +130,11 @@ export function useRedactionPipeline(
       const entry = cache.get(redactionCacheKey(redactionLevel, target.id));
       return entry != null && entry.status !== 'scanning' && entryIsCurrent(entry, target);
     });
-  const hasInFlight = targets.some(
-    (target) => cache.get(redactionCacheKey(redactionLevel, target.id))?.status === 'scanning',
-  );
+  const scanStartedAt = targets.reduce<number | null>((earliest, target) => {
+    const entry = cache.get(redactionCacheKey(redactionLevel, target.id));
+    return entry?.status === 'scanning' ? Math.min(entry.startedAt, earliest ?? entry.startedAt) : earliest;
+  }, null);
+  const hasInFlight = scanStartedAt !== null;
   const scannedCount = targets.filter(
     (target) => cache.get(redactionCacheKey(redactionLevel, target.id))?.status === 'success',
   ).length;
@@ -187,10 +192,11 @@ export function useRedactionPipeline(
         return;
       }
 
+      const startedAt = Date.now();
       onCacheChange((prev) => {
         const next = new Map(prev);
         for (const target of pending) {
-          next.set(redactionCacheKey(redactionLevel, target.id), { status: 'scanning', version: target.version });
+          next.set(redactionCacheKey(redactionLevel, target.id), { status: 'scanning', startedAt, version: target.version });
         }
         return next;
       });
@@ -240,6 +246,7 @@ export function useRedactionPipeline(
     phase: allSettled ? 'ready' : 'scanning',
     scanProgress,
     scannedCount,
+    scanStartedAt,
     failureCount,
     sessionRedactions,
     sessionMatchCounts,

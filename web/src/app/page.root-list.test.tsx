@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AutoPublishTipLabels } from '@/components/home/AutoPublishTip';
 import { DOCS } from '@/lib/docs';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
@@ -56,7 +57,7 @@ const FILTER_LABELS = {
   all: 'all',
   notPublished: 'not published',
   published: 'published',
-  auto: 'auto-publish on',
+  auto: 'automatic publishing on',
 } as const;
 type CountKey = keyof typeof FILTER_LABELS;
 const FILTER_KEYS: Record<string, CountKey> = {
@@ -509,14 +510,16 @@ describe('root page publish filters', () => {
           // every column showing the child's own served values.
           const row = child.closest('tr')!;
           const cells = [...row.querySelectorAll('td')];
-          expect(cells).toHaveLength(6);
+          expect(cells).toHaveLength(5);
           const served = syncRow(spec, specs.indexOf(spec));
-          expect(cells[1].textContent).toContain(PROJECTS[spec.project].name);
-          expect(cells[1].querySelector('a')).toBeNull();
-          expect(cells[2].textContent?.trim()).toBe(served.turnCount.toLocaleString('en-US'));
-          expect(cells[3].textContent?.trim()).toBe(formatMinutes(served.durationMs / 60_000));
+          // The header names the group's project; a row says its own only when it differs.
+          const group = [...list.querySelectorAll('tr')].slice(0, [...list.querySelectorAll('tr')].indexOf(row)).reverse().find((entry) => entry.matches('[data-row-kind="group"]'))!;
+          const own = PROJECTS[spec.project].name;
+          expect(child.querySelector('.home-session-project')?.textContent ?? null).toBe(group.textContent!.includes(own) ? null : own);
+          expect(cells[1].textContent?.trim()).toBe(served.turnCount.toLocaleString('en-US'));
+          expect(cells[2].textContent?.trim()).toBe(formatMinutes(served.durationMs / 60_000));
           const started = Date.parse(served.startTime);
-          expect(cells[4].textContent?.trim()).toBe(Number.isNaN(started) ? '—' : formatRelative(started));
+          expect(cells[3].textContent?.trim()).toBe(Number.isNaN(started) ? '—' : formatRelative(started));
           expect(child.id).toBe(`session-group-rows:${spec.id}`);
           const parentRow = list.querySelector(`[data-session-id="${spec.parentSessionId}"], [data-session-group-child="${spec.parentSessionId}"]`)!.closest('tr');
           if (row.previousElementSibling !== parentRow) {
@@ -577,7 +580,7 @@ describe('root page list reads', () => {
     { id: 's-pub', project: 'beta', syncStatus: 'synced', state: 'published', audience: 2 },
   ];
 
-  it('links each row to its transcript only; the project is plain text', async () => {
+  it('links each row to its transcript only; the group header names the project, not the row', async () => {
     serve(SPECS);
     render(<HomePage />);
     const list = await screen.findByRole('region', { name: 'sessions' });
@@ -585,7 +588,8 @@ describe('root page list reads', () => {
     const row = list.querySelector('[data-session-id="s-pub"]')!.closest('tr')!;
     expect(within(row).getByRole('link', { name: 's-pub' })).toHaveAttribute('href', `/projects/${BETA_HASH}/s-pub`);
     expect(within(row).getAllByRole('link')).toHaveLength(1);
-    expect(within(row).getByText('beta-project')).toBeInTheDocument();
+    expect(within(row).queryByText('beta-project')).toBeNull();
+    expect(within(list).getByRole('button', { name: /beta-project/ })).toBeInTheDocument();
   });
 
   it('starts publishing several sessions from the header, outside the sidebar', async () => {
@@ -732,6 +736,23 @@ describe('root page list reads', () => {
   });
 });
 
+it('puts the search box one key away, and leaves the key alone while typing', async () => {
+  serve([{ id: 's-key', project: 'alpha', syncStatus: 'new', state: 'unpublished' } as SessionSpec]);
+  render(<HomePage />);
+  const search = await screen.findByRole('searchbox', { name: 'search your sessions' });
+  const hint = search.closest('label')!.querySelector('kbd');
+  expect(hint).toHaveTextContent('/');
+  expect(search).toHaveAttribute('aria-keyshortcuts', '/');
+  expect(fireEvent.keyDown(document.body, { key: '/', metaKey: true })).toBe(true);
+  expect(search).not.toHaveFocus();
+  // The key itself must not land in the box it opens.
+  expect(fireEvent.keyDown(document.body, { key: '/' })).toBe(false);
+  expect(search).toHaveFocus();
+  expect(fireEvent.keyDown(search, { key: '/' })).toBe(true);
+  fireEvent.change(search, { target: { value: 'ledger' } });
+  expect(search.closest('label')!.querySelector('kbd')).toBeNull();
+});
+
 const tipRoot = requireRecord(parseStrictYAML(readFileSync(resolve(process.cwd(), 'src/app/testdata/root-auto-publish-tip.yaml'), 'utf8'), 'root automatic publishing tip'), 'root automatic publishing tip');
 requireExactRequiredFields(tipRoot, ['requiredNames', 'cases'], 'root automatic publishing tip');
 const requiredTipNames = ['home-guidance-can-be-dismissed-without-changing-the-transcript-exit'];
@@ -746,7 +767,7 @@ for (const row of tipCases) {
     const requests = serve([spec]);
     render(<HomePage />);
     const list = await screen.findByRole('region', { name: 'sessions' });
-    const tip = screen.getByRole('complementary', { name: 'auto-publish tip' });
+    const tip = screen.getByRole('complementary', { name: AutoPublishTipLabels.Tip });
     expect(tip.textContent?.replace(/\s+/g, ' ').trim()).toBe(row.copy);
     // How to set it up lives in the docs: the tip links there and teaches no command.
     const docs = within(tip).getByRole('link', { name: new RegExp(`^${String(row.docs)}`) });
@@ -756,7 +777,7 @@ for (const row of tipCases) {
     const exit = await within(list).findByRole('link', { name: spec.id });
     expect(exit).toHaveAttribute('href', `/projects/${PROJECTS[spec.project].hash}/${spec.id}`);
     fireEvent.click(within(tip).getByRole('button', { name: String(row.dismiss) }));
-    expect(screen.queryByRole('complementary', { name: 'auto-publish tip' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: AutoPublishTipLabels.Tip })).not.toBeInTheDocument();
     expect(exit).toHaveAttribute('href', `/projects/${PROJECTS[spec.project].hash}/${spec.id}`);
     expect(requests.every((url) => !url.pathname.startsWith('/api/v1/settings'))).toBe(true);
   });

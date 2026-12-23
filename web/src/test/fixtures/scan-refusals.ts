@@ -34,7 +34,6 @@ export interface AnsweredServerRefusal {
 export interface ClientFailureCase {
   readonly name: string;
   readonly refused?: { readonly body: string };
-  readonly timedOutMs?: number;
   readonly unreachable?: true;
   readonly thrown?: string;
   readonly code: string;
@@ -49,7 +48,7 @@ const SERVER_CASE_FIELDS = [
   'status', 'code', 'message', 'messageContains', 'line', 'lineSaysAll', 'plan',
 ] as const;
 /** The ways a client failure arrives; a case names exactly one. */
-const CLIENT_ARRIVALS = ['refused', 'timedOutMs', 'unreachable', 'thrown'] as const satisfies readonly (keyof ClientFailureCase)[];
+const CLIENT_ARRIVALS = ['refused', 'unreachable', 'thrown'] as const satisfies readonly (keyof ClientFailureCase)[];
 const CLIENT_CASE_FIELDS = ['name', ...CLIENT_ARRIVALS, 'code', 'line', 'message', 'lineSaysAll'] as const;
 
 function readSource(path: string): string {
@@ -128,13 +127,11 @@ function parseClientCase(row: Record<string, unknown>, path: string): ClientFail
     requireExactFields(answer, ['body'], `${at} refused`);
     refused = { body: requireString(answer.body, `${at} refused.body`) };
   }
-  if (row.timedOutMs !== undefined && (typeof row.timedOutMs !== 'number' || !Number.isInteger(row.timedOutMs))) throw new Error(`${at} timedOutMs must be a whole number of milliseconds`);
   if (row.unreachable !== undefined && row.unreachable !== true) throw new Error(`${at} unreachable must be true when present`);
   if (typeof row.lineSaysAll !== 'boolean') throw new Error(`${at} lineSaysAll must be a boolean`);
   return {
     name: requireString(row.name, `${at} name`),
     ...(refused === undefined ? {} : { refused }),
-    ...(row.timedOutMs === undefined ? {} : { timedOutMs: row.timedOutMs }),
     ...(row.unreachable === undefined ? {} : { unreachable: true as const }),
     ...(row.thrown === undefined ? {} : { thrown: requireString(row.thrown, `${at} thrown`) }),
     code: requireString(row.code, `${at} code`),
