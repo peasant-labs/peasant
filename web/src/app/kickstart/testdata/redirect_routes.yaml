@@ -19,6 +19,7 @@ requiredNames:
   - failed-status-fetch-redirects-nothing
   - configured-true-never-redirects
   - unconfigured-status-is-read-again-after-setup-is-saved
+  - leaving-setup-opens-every-page-but-the-selection
   - settings-rerun-link-prefills
 cases:
   - name: every-derived-top-level-route-redirects-when-unconfigured
@@ -82,6 +83,19 @@ cases:
       pages: [/settings]
       redirects: false
       decision: open
+  - name: leaving-setup-opens-every-page-but-the-selection
+    # The person chose "exit setup" in this tab, so no page sends them back. The
+    # selection page edits a saved setup, and there is none.
+    exited: true
+    status: {configured: false}
+    pages: ["/", /settings, /projects]
+    redirects: false
+    decision: open
+    then:
+      status: {configured: false}
+      pages: [/selection]
+      redirects: true
+      decision: redirecting
   - name: settings-rerun-link-prefills
     # The settings page links to the setup page with its origin, and the setup
     # page opened that way draws the saved choices the server served.
@@ -89,13 +103,11 @@ cases:
     selectionLink: {name: choose sessions, href: /selection}
     origin: settings
     server:
-      "POST /api/v1/kickstart/sessions": {body: {$model: second-tab-answer}}
-      "GET /api/v1/kickstart/sessions/ses-full/tree": {body: {$tree: forest}}
-      # The village question is answered no; the page keeps the view it drew.
-      "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 3, stale: false}}
+      "POST /api/v1/kickstart/sessions": {body: {$model: setup-edited}}
+      "GET /api/v1/kickstart/status": {body: {configured: true}}
     steps:
-      - expectLink: {name: settings, href: /settings}
-      - click: "no"
-      - click: continue
-      - expectControl: {role: radio, name: plan to publish later, checked: true}
-      - expectControl: {role: radio, name: "keep local, do not publish", checked: false}
+      # From settings there is no welcome page: it opens at the first step.
+      - expectNoText: [welcome to peasant]
+      - expectControl: {role: radio, name: local, checked: true}
+      - click: next
+      - expectControl: {role: switch, name: new Git branches, checked: true}

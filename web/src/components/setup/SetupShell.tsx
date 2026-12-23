@@ -1,0 +1,115 @@
+'use client';
+
+import { useEffect, useRef, type ReactNode } from 'react';
+import { ArrowLeft, X } from 'lucide-react';
+import { Button, StepIndicator, type WizardStep } from '@/lib/ft-ui';
+import { useEnterAction } from '@/lib/setup/useSetupKeys';
+import './setup.css';
+
+/** The one primary action of a page. Enter runs it, and its button says so. */
+export interface SetupAction {
+  readonly label: string;
+  readonly run: () => void;
+  readonly disabled?: boolean;
+  readonly busy?: boolean;
+}
+
+export interface SetupRail {
+  readonly steps: readonly WizardStep[];
+  readonly current: string;
+  readonly completed: ReadonlySet<string>;
+  readonly reachable: ReadonlySet<string>;
+  readonly onJump: (id: string) => void;
+}
+
+export interface SetupShellProps {
+  /** The page's name for a screen reader. Focus lands here when the page changes. */
+  readonly title: string;
+  /** Draw no visible title of its own: the body has one. */
+  readonly rail?: SetupRail;
+  readonly onExit: () => void;
+  readonly onBack?: () => void;
+  readonly primary?: SetupAction;
+  /** What sits in the foot before the primary action, or in place of `back`. */
+  readonly footNote?: ReactNode;
+  readonly footStart?: ReactNode;
+  readonly footEnd?: ReactNode;
+  readonly children: ReactNode;
+}
+
+/** The primary action as a button, with its key. */
+export function PrimaryAction({ action }: { action: SetupAction }) {
+  return (
+    <Button variant="primary" className="setup-btn" onClick={action.run} disabled={action.disabled || action.busy} loading={action.busy}>
+      {action.label} <kbd className="kbd" aria-hidden="true">enter</kbd>
+    </Button>
+  );
+}
+
+/**
+ * Every page of setup: the mark and the way out, the rail, one column of body,
+ * and the foot. There is no sidebar, because nothing it links to can be used
+ * before setup is saved.
+ *
+ * The body is one height from page to page, and the foot stays where it is, so
+ * the primary action never moves under the pointer.
+ */
+export function SetupShell({ title, rail, onExit, onBack, primary, footNote, footStart, footEnd, children }: SetupShellProps) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const shown = useRef(title);
+  useEffect(() => {
+    if (shown.current === title) return;
+    shown.current = title;
+    heading.current?.focus();
+  }, [title]);
+  useEnterAction(primary === undefined || primary.disabled || primary.busy ? null : primary.run);
+
+  const hasFoot = rail !== undefined;
+  return (
+    <div className="setup" data-setup-page={title}>
+      <header className="setup-head">
+        <span className="setup-mark">peasant</span>
+        <button type="button" className="setup-exit" onClick={onExit}>
+          exit setup <X aria-hidden="true" />
+        </button>
+      </header>
+      {rail !== undefined && (
+        <div className="setup-rail">
+          <StepIndicator
+            steps={rail.steps}
+            current={rail.current}
+            completed={rail.completed}
+            reachable={rail.reachable}
+            onJump={rail.onJump}
+            aria-label="setup steps"
+          />
+        </div>
+      )}
+      <div className="setup-body">
+        <h1 className="sr-only" tabIndex={-1} ref={heading}>
+          {title}
+        </h1>
+        {children}
+      </div>
+      {hasFoot && (
+        <footer className="setup-foot">
+          <div className="setup-foot-in">
+            <div className="setup-foot-start">
+              {onBack !== undefined && (
+                <Button variant="secondary" className="setup-btn" icon={ArrowLeft} onClick={onBack}>
+                  back
+                </Button>
+              )}
+              {footStart}
+            </div>
+            <div className="setup-foot-end">
+              {footNote}
+              {footEnd}
+              {primary !== undefined && <PrimaryAction action={primary} />}
+            </div>
+          </div>
+        </footer>
+      )}
+    </div>
+  );
+}

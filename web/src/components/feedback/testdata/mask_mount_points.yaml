@@ -17,6 +17,10 @@ requiredNames:
   - kickstart-selection-preview
   - kickstart-selection-dropped-labels
   - kickstart-finish-config-path
+  - setup-redaction-example
+  - setup-session-search
+  - setup-session-tree
+  - setup-session-preview
   - kickstart-config-diff
   - redaction-diff-view-context
   - redaction-diff-view-summary
@@ -137,6 +141,26 @@ cases:
     file: src/components/kickstart/SelectionStep.tsx
     category: sensitive-inputs
     expectedText: secret-dropped-repo
+  - name: setup-redaction-example
+    component: ImportPrivacyStep (.setup-example)
+    file: src/components/setup/ImportPrivacyStep.tsx
+    category: transcript-content
+    expectedText: wren@example.com
+  - name: setup-session-search
+    component: FirstSessionsList (search box)
+    file: src/components/setup/FirstSessionsList.tsx
+    category: sensitive-inputs
+    expectedText: search sessions
+  - name: setup-session-tree
+    component: FirstSessionsList (SelectionTree)
+    file: src/components/setup/FirstSessionsList.tsx
+    category: transcript-content
+    expectedText: Debug auth token leak
+  - name: setup-session-preview
+    component: FirstSessionsList (.setup-preview)
+    file: src/components/setup/FirstSessionsList.tsx
+    category: transcript-content
+    expectedText: close preview
   - name: kickstart-finish-config-path
     component: FinishPanel (committed.configPath)
     file: src/components/kickstart/FinishPanel.tsx

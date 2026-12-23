@@ -156,6 +156,8 @@ describe('the import status', () => {
         return;
       }
       const end = ingestEndOf(parseSyncIngestStatus(entry.body, where));
+      const { progress } = parseSyncIngestStatus(entry.body, where);
+      expect(progress).toEqual(entry.progress ?? null);
       if (entry.end === null) {
         expect(end).toBeNull();
         return;

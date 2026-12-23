@@ -160,6 +160,8 @@ vi.mock('@/lib/share/publishing', async (importOriginal) => ({
 
 import { ExampleLines } from '@/components/kickstart/PrivacyStep';
 import PreviewSlot, { PreviewSlotContent } from '@/components/kickstart/PreviewSlot';
+import { ImportPrivacyStep } from '@/components/setup/ImportPrivacyStep';
+import { FirstSessionsList } from '@/components/setup/FirstSessionsList';
 import { SelectionStep } from '@/components/kickstart/SelectionStep';
 import SessionPreview from '@/components/kickstart/SessionPreview';
 import { FinishPanel } from '@/components/kickstart/FinishPanel';
@@ -304,6 +306,18 @@ function assertMaskedWithCategory(el: Element, category: MaskCategory): void {
   expect(wrapper).not.toBeNull();
   expect(isInsideMaskedElement(el, MaskMode.Masked)).toBe(true);
   expect(isInsideMaskedElement(el, MaskMode.Unmasked)).toBe(category === MaskCategory.SensitiveInputs);
+}
+
+function renderPicker(label: string): void {
+  render(
+    <FirstSessionsList
+      nodes={[{ id: 's-one', kind: 'session', state: 'none', label }]}
+      chosen={[]}
+      onSelectionChange={vi.fn()}
+      sessionId="ses-selection"
+      scanGeneration={0}
+    />,
+  );
 }
 
 type MountRenderer = (c: MountPointCase) => Promise<Element>;
@@ -487,6 +501,54 @@ const RENDERERS: Record<string, MountRenderer> = {
     expect(status).not.toBeNull();
     expect(isInsideMaskedElement(status, MaskMode.Masked)).toBe(false);
     return screen.getByText(c.expectedText);
+  },
+
+  'setup-redaction-example': async (c) => {
+    render(
+      <ImportPrivacyStep
+        stop={{
+          key: 'import-privacy',
+          kind: KickstartStopKind.Config,
+          title: 'import & privacy',
+          visible: true,
+          intro: null,
+          hints: [],
+          fields: [{
+            key: 'redaction-level',
+            kind: KickstartFieldKind.Choice,
+            label: 'redaction',
+            description: null,
+            value: 'standard',
+            options: [{ value: 'standard', label: 'standard', description: null }],
+            example: [
+              { kind: KickstartLineKind.Before, text: c.expectedText },
+              { kind: KickstartLineKind.After, text: '<EMAIL>' },
+            ],
+            refusal: null,
+          }],
+          summary: null,
+          diff: null,
+        }}
+        answer={vi.fn()}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'setup-session-search': async (c) => {
+    renderPicker('any session');
+    return screen.getByRole('searchbox', { name: c.expectedText });
+  },
+
+  'setup-session-tree': async (c) => {
+    renderPicker(c.expectedText);
+    return screen.getByText(c.expectedText);
+  },
+
+  'setup-session-preview': async (c) => {
+    renderPicker('any session');
+    fireEvent.click(screen.getByRole('button', { name: 'preview any session' }));
+    return screen.getByRole('button', { name: c.expectedText });
   },
 
   'kickstart-finish-config-path': async (c) => {

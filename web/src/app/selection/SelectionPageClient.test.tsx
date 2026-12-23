@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import SettingsPageClient from '@/app/settings/SettingsPageClient';
-import { WizardClient } from '@/app/kickstart/WizardClient';
+import { FullFlow } from '@/test/FullFlow';
 import { FirstRunProvider, firstRunRoutes, isFirstRunRoute } from '@/hooks/useFirstRun';
 import { kickstartCopy } from '@/lib/kickstart/copy';
 import { ALL_KICKSTART_SCOPES, KickstartScope } from '@/lib/kickstart/values';
@@ -70,7 +70,7 @@ function kindOf(entry: FixtureCase): CaseKind {
 }
 
 const PAGES = {
-  wizard: <WizardClient />,
+  wizard: <FullFlow />,
   selection: <Shell><SelectionPage /></Shell>,
   first: <Shell><SelectionPage /></Shell>,
   second: <Shell><SelectionPage /></Shell>,
@@ -115,7 +115,7 @@ describe('/selection', () => {
           const values = sides[side];
           const played = fill(entry, { session: values.session, model: values.model, answered: values.answered });
           const steps = [...values.before, ...(played.steps as unknown[])];
-          const mounted = await playCase(onSavedSetup({ ...played, steps }), side === 'wizard' ? <WizardClient /> : <Shell><SelectionPage /></Shell>, ['kind', 'rows', 'selectedIds', 'wizard', 'selection']);
+          const mounted = await playCase(onSavedSetup({ ...played, steps }), side === 'wizard' ? <FullFlow /> : <Shell><SelectionPage /></Shell>, ['kind', 'rows', 'selectedIds', 'wizard', 'selection']);
           seen[side] = {
             rows: [...mounted.container.querySelectorAll('[data-node-id]')].map((row) => row.getAttribute('data-node-id')),
             selected: mounted.server

@@ -1,6 +1,7 @@
 import { cleanup, render, act, type RenderResult } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { firstRunRoutes, isFirstRunRoute, useFirstRunDecision, type FirstRunDecision } from './useFirstRun';
+import { rememberSetupExit } from '@/lib/setup/exit';
 import { LOCAL_SECTIONS } from '@/lib/nav/sections';
 import { loadCases } from '@/test/fixtures/kickstart';
 import { KickstartServer, teardown } from '@/test/kickstartHarness';
@@ -76,6 +77,7 @@ async function play(server: KickstartServer, step: RedirectStep): Promise<void> 
 }
 
 beforeEach(() => {
+  window.sessionStorage.clear();
   nav.replace.mockReset();
 });
 afterEach(() => {
@@ -91,6 +93,7 @@ describe('the first-run redirect', () => {
     if (entry.name === 'settings-rerun-link-prefills') continue;
     it(entry.name, async () => {
       const step = entry as unknown as RedirectStep;
+      if (entry.exited === true) rememberSetupExit();
       const server = new KickstartServer();
       server.install();
       await play(server, step);

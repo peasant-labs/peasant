@@ -311,7 +311,7 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
             />
           ) : projectMode ? <SettingKeyRow key="project-mode" setting={projectMode} onSaved={onSaved} /> : null,
         ],
-        notes: <p className="stg-note">this only filters lists and search; recorded sessions stay. <DocsLink topic="prune" variant="inline">remove recorded sessions</DocsLink></p>,
+        notes: <p className="stg-note">this only filters lists and search; indexed sessions stay. <DocsLink topic="prune" variant="inline">remove indexed sessions</DocsLink></p>,
       };
     },
     sources: () => {

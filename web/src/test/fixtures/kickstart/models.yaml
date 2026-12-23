@@ -27,6 +27,15 @@ requiredNames:
   - selected-two-licensed
   - selection-scope-two-selected
   - connected-selected-two
+  - setup
+  - setup-connected
+  - setup-answered-local
+  - setup-answered-online
+  - setup-edited
+  - setup-no-claude-code
+  - setup-conflicted
+  - selection-scope-none-selected
+  - selection-scope-scanning
 cases:
   - name: fresh
     session:
@@ -471,3 +480,144 @@ cases:
     set:
       revision: 4
       stops[selection].fields[transcripts].value: [s-one, s-two]
+
+  # Setup's three steps, as BuildSetupModel serves them (internal/onboarding/
+  # setup.go). There is no selection stop: the sessions are chosen after the save.
+  - name: setup
+    session:
+      id: ses-full
+      scope: full
+      revision: 1
+      openedAt: "2026-11-10T09:00:00Z"
+      conflicts: []
+      connect: {offered: false}
+      scan: {state: done, done: 4, total: 4}
+      village: {connected: false}
+      stops:
+        - key: village
+          kind: connection
+          title: how you'll use
+          visible: true
+          guide: {}
+          fields:
+            - key: village-connect
+              kind: action
+              label: how you'll use peasant
+              value: null
+              options:
+                - {value: skip, label: local, description: everything stays on this computer.}
+                - {value: accept, label: online, description: log in to peasant online to share your sessions with others.}
+        - key: import-privacy
+          kind: config
+          title: import & privacy
+          visible: true
+          guide: {}
+          fields:
+            - key: auto-ingest-new-branches
+              kind: toggle
+              label: new Git branches
+              description: sessions on a new Git branch come in without asking.
+              value: false
+              options:
+                - {value: "true", label: import automatically}
+                - {value: "false", label: leave out}
+            - key: claude-retention-days
+              kind: choice
+              label: claude code sessions
+              description: claude code deletes them after 30 days by default.
+              value: 30
+              options:
+                - {value: "30", label: 30 days}
+                - {value: "90", label: 90 days}
+                - {value: "365", label: 1 year}
+                - {value: "99999", label: "don't delete"}
+            - key: redaction-level
+              kind: choice
+              label: redaction
+              description: "hides keys and passwords, emails and names, file paths, and project names."
+              value: standard
+              options:
+                - {value: standard, label: standard}
+              example:
+                - {kind: before, text: wren@example.com}
+                - {kind: after, text: "<EMAIL>"}
+        - key: review
+          kind: review
+          title: review & save
+          visible: true
+          guide: {}
+          fields:
+            - key: review-notice
+              kind: notice
+              label: review & save
+              description: nothing is saved until you save here.
+              value: null
+          summary:
+            values: []
+            effects: []
+          diff:
+            file: config.yaml
+            truncated: false
+            hunks:
+              - header: "@@ -1,1 +1,2 @@"
+                lines:
+                  - {type: ctx, oldNo: 1, newNo: 1, text: "version: 1"}
+                  - {type: add, newNo: 2, text: "  level: standard"}
+
+  - name: setup-connected
+    extends: setup
+    set:
+      village: {connected: true}
+
+  - name: setup-answered-local
+    extends: setup
+    set:
+      revision: 2
+      stops[village].fields[village-connect].value: skip
+
+  - name: setup-answered-online
+    extends: setup
+    set:
+      revision: 2
+      village: {connected: true}
+      stops[village].fields[village-connect].value: accept
+
+  - name: setup-edited
+    extends: setup-answered-local
+    set:
+      revision: 3
+      stops[import-privacy].fields[auto-ingest-new-branches].value: true
+      stops[import-privacy].fields[claude-retention-days].value: 99999
+
+  # A scan that found no claude code: the server leaves the retention row out.
+  - name: setup-no-claude-code
+    extends: setup-answered-local
+    set:
+      revision: 3
+      stops[import-privacy].fields:
+        - key: redaction-level
+          kind: choice
+          label: redaction
+          description: "hides keys and passwords, emails and names, file paths, and project names."
+          value: standard
+          options:
+            - {value: standard, label: standard}
+
+  # Another program changed the file after this session read it.
+  - name: setup-conflicted
+    extends: setup-answered-local
+    set:
+      revision: 4
+      conflicts:
+        - {field: auto-ingest-new-branches, stop: import-privacy, label: new Git branches, mine: true, theirs: false}
+
+  - name: selection-scope-none-selected
+    extends: selection-scope
+    set:
+      revision: 5
+      stops[selection].fields[transcripts].value: []
+
+  - name: selection-scope-scanning
+    extends: selection-scope
+    set:
+      scan: {state: running, phase: reading projects, done: 1, total: 4}

@@ -1,0 +1,48 @@
+# The rules the setup page keeps for itself: which rows of the served forest it
+# draws, and how it writes a number. Rows are written `id<parent:state`, as drawn.
+forest:
+  requiredNames:
+    - untouched-is-the-same-array
+    - no-branches-puts-sessions-under-the-project
+    - a-harness-restates-the-groups-above-it
+    - a-harness-named-on-the-project-covers-its-sessions
+    - a-search-with-no-match-draws-nothing
+  cases:
+    - name: untouched-is-the-same-array
+      tree: two-harnesses
+      view: {query: "  ", harness: null, byBranch: true}
+      same: true
+    - name: no-branches-puts-sessions-under-the-project
+      tree: two-harnesses
+      view: {query: "", harness: null, byBranch: false}
+      rows: ["p-ledger:none", "s-one<p-ledger:none", "s-two<p-ledger:none", "p-orchard:none", "s-three<p-orchard:none"]
+    # The project was "some" for both sessions. With one drawn, it says that one.
+    - name: a-harness-restates-the-groups-above-it
+      tree: forest
+      view: {query: rounding, harness: null, byBranch: true}
+      rows: ["p-ledger:all", "g-main<p-ledger:all", "s-one<g-main:all"]
+    - name: a-harness-named-on-the-project-covers-its-sessions
+      tree: forest
+      view: {query: "", harness: claude, byBranch: true}
+      rows: ["p-ledger:some", "g-main<p-ledger:some", "s-one<g-main:all", "s-two<g-main:none"]
+    - name: a-search-with-no-match-draws-nothing
+      tree: forest
+      view: {query: zebra, harness: null, byBranch: true}
+      rows: []
+elapsed:
+  - {seconds: 0, says: 0 s}
+  - {seconds: 59, says: 59 s}
+  - {seconds: 60, says: 1 min}
+  - {seconds: 125, says: 2 min 5 s}
+# The sentences the terminal says too, by the Go constant that declares each.
+shared:
+  SetupWelcomeTitle: welcomeTitle
+  SetupWelcomeLead: welcomeLead
+  SetupWelcomeLocal: welcomeLocal
+  SetupNoSessionsTitle: noSessionsTitle
+  SetupNoSessionsBody: noSessionsBody
+entries:
+  - {raw: first-sessions, entry: first-sessions}
+  - {raw: sessions, entry: sessions}
+  - {raw: First-Sessions, entry: null}
+  - {raw: "", entry: null}

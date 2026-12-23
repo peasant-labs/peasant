@@ -1,0 +1,107 @@
+'use client';
+
+import { Check } from 'lucide-react';
+import { Button } from '@/lib/ft-ui';
+import type { KickstartIngest } from '@/lib/kickstart/model';
+import { KickstartIngestState } from '@/lib/kickstart/values';
+import { SETUP_COPY } from '@/lib/setup/copy';
+import { formatCount, formatElapsed } from '@/lib/setup/format';
+import { useElapsedSeconds, useImportProgress } from '@/lib/setup/useImportProgress';
+import { SetupShell, type SetupRail } from './SetupShell';
+
+/**
+ * The import, with its total at the bottom of the page. Every number is the
+ * server's: how many sessions the run will read is known only once it has found
+ * them, so until then the page says it is looking and shows no count.
+ */
+export function Importing({
+  rail,
+  ingest,
+  notes,
+  error,
+  importAgain,
+  onExit,
+  onFinish,
+}: {
+  rail: SetupRail;
+  ingest: KickstartIngest;
+  notes: readonly string[];
+  error: Error | null;
+  importAgain: () => void;
+  onExit: () => void;
+  onFinish: () => void;
+}) {
+  const running = ingest.state === KickstartIngestState.Running;
+  const done = ingest.state === KickstartIngestState.Idle;
+  const progress = useImportProgress(running);
+  const seconds = useElapsedSeconds(running);
+  const imported = ingest.new + ingest.updated;
+  const percent = done ? 100 : progress === null ? 0 : Math.round((progress.done / progress.total) * 100);
+
+  let count: string = SETUP_COPY.finding;
+  if (done) count = `${formatCount(imported)} ${imported === 1 ? 'session' : 'sessions'} imported`;
+  else if (progress !== null) count = `${formatCount(progress.done)} of ${formatCount(progress.total)} ${progress.total === 1 ? 'session' : 'sessions'}`;
+  else if (!running) count = ingest.state.label;
+
+  return (
+    <SetupShell
+      title={SETUP_COPY.importing}
+      rail={rail}
+      onExit={onExit}
+      footStart={
+        <span className="setup-foot-note">
+          <Check className="setup-ok" aria-hidden="true" /> setup saved
+        </span>
+      }
+      primary={{ label: 'finish', run: onFinish, disabled: running }}
+    >
+      <div className="setup-import">
+        <div className="setup-import-top">
+          <h2 className="setup-h-step">{SETUP_COPY.importing}</h2>
+          {notes.length > 0 && (
+            <ul className="setup-notes" aria-label="notes from the save">
+              {notes.map((note, index) => (
+                <li key={`${index}:${note}`}>{note}</li>
+              ))}
+            </ul>
+          )}
+          {ingest.note !== null && <p className="setup-sub">{ingest.note}</p>}
+          {ingest.error !== null && (
+            <p className="ks-refusal" role="alert">
+              {ingest.error}
+            </p>
+          )}
+          {error !== null && (
+            <p className="ks-refusal" role="alert">
+              {error.message}
+            </p>
+          )}
+          {!running && !done && (
+            <Button variant="secondary" className="setup-btn" onClick={importAgain}>
+              try again
+            </Button>
+          )}
+        </div>
+        <div className="setup-total">
+          <div className="setup-total-line">
+            <span className="setup-total-n" role="status">
+              {count}
+            </span>
+            {seconds > 0 && <span className="setup-total-t">{formatElapsed(seconds)}{running ? ' so far' : ''}</span>}
+          </div>
+          <div
+            className="setup-bar"
+            role="progressbar"
+            aria-label="sessions imported"
+            aria-valuemin={0}
+            aria-valuemax={progress?.total ?? 100}
+            aria-valuenow={done ? (progress?.total ?? 100) : progress?.done}
+            data-looking={running && progress === null ? true : undefined}
+          >
+            <span style={{ transform: `scaleX(${percent / 100})` }} />
+          </div>
+        </div>
+      </div>
+    </SetupShell>
+  );
+}

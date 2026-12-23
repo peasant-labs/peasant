@@ -1,0 +1,22 @@
+/**
+ * The words setup says that no served field carries: the welcome page, the empty
+ * machine, the import and the finish. What the server serves (step titles, field
+ * labels, options, refusals) is drawn as served and is not here.
+ *
+ * The first five are the terminal's words too. They are declared in
+ * internal/onboarding/setup.go, and copy.test.ts fails when the two differ.
+ */
+export const SETUP_COPY = Object.freeze({
+  welcomeTitle: 'welcome to peasant',
+  welcomeLead: 'set up peasant in three short steps.',
+  welcomeLocal: 'this is entirely local, and nothing gets sent over the network unless you opt in to it.',
+  noSessionsTitle: "didn't find any sessions",
+  noSessionsBody: "scan again once you've used any of these harnesses.",
+  logInUnfinished: "log in didn't finish:",
+  stillLoggedIn: 'you stay logged in. log out from settings.',
+  ownPatterns: 'your own patterns',
+  importing: 'importing your sessions',
+  finding: 'finding your sessions',
+  finished: 'peasant is set up',
+  nothingImported: 'no sessions imported yet.',
+});

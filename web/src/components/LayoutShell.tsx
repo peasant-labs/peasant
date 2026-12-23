@@ -16,6 +16,7 @@ import { DevAnnotateOverlay } from '@/components/dev/DevAnnotateOverlay';
 import { playEnter } from '@/lib/motion/enter';
 import { parseTranscriptRoute } from '@/lib/navigation/projectRoutes';
 import { FirstRunProvider } from '@/hooks/useFirstRun';
+import { KICKSTART_ROUTE } from '@/lib/kickstart/entry';
 
 /** The transcript holds dialogs that position against the screen, so it only fades in. */
 const FADE_ONLY = ['/projects'];
@@ -69,6 +70,8 @@ export function LayoutShell({ children }: { children: ReactNode }) {
   useEffect(() => setHydrated(true), []);
   const route = parseTranscriptRoute(pathname);
   const viewport = hydrated && (route.kind === ProjectRouteKind.Canonical || route.kind === ProjectRouteKind.Legacy);
+  // Setup owns the whole screen: nothing the sidebar links to works before it is saved.
+  const setup = pathname.replace(/\/+$/, '') === KICKSTART_ROUTE;
   return (
     <WebSocketProvider>
       <ServerCapabilitiesProvider>
@@ -76,13 +79,20 @@ export function LayoutShell({ children }: { children: ReactNode }) {
           {/* Sends the person to setup from any top-level page until setup has been saved,
               and holds a page that starts something on mount until that is decided. */}
           <FirstRunProvider>
-            <AppSidebarLayout sidebar={<LocalSidebar />} viewport={viewport} notice={<PageNotices />} mainAs="main">
-              {children}
-            </AppSidebarLayout>
+            {setup ? (
+              <>
+                <PageNotices />
+                <main>{children}</main>
+              </>
+            ) : (
+              <AppSidebarLayout sidebar={<LocalSidebar />} viewport={viewport} notice={<PageNotices />} mainAs="main">
+                {children}
+              </AppSidebarLayout>
+            )}
           </FirstRunProvider>
           <PageEnter />
           <CommandPalette />
-          <FeedbackWidget />
+          {!setup && <FeedbackWidget />}
           {process.env.NODE_ENV === 'development' && <DevAnnotateOverlay />}
         </PublishProvider>
       </ServerCapabilitiesProvider>

@@ -83,7 +83,7 @@ export function useVillageSignIn(
       setWaiting(false);
       return true;
     }
-    if (outcome === 'timed-out') setFailure('the sign-in did not finish in the browser within three minutes. try again.');
+    if (outcome === 'timed-out') setFailure('no answer from your browser after 3 minutes.');
     setWaiting(false);
     return false;
   }, [pollMs, timeoutMs]);

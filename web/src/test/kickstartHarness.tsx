@@ -41,10 +41,20 @@ export interface Step {
    */
   malformed?: true;
   click?: string;
+  /** Click the button with this name inside the dialog with this title. */
+  clickIn?: { region: string; name: string };
   /** Move keyboard focus to the checkbox with this name (a forest row, to read its preview). */
   focus?: string;
   choose?: string;
   check?: string;
+  /** Turn the switch with this name. */
+  toggle?: string;
+  /** Choose an option of the select with this name, by its value. */
+  select?: { name: string; value: string };
+  /** Type into the search box with this name. */
+  type?: { name: string; text: string };
+  /** Press a key on whatever has focus, or on the page when nothing has. */
+  press?: string;
   /** Answer the next calls of a route differently from here on. */
   script?: { route: string; answers: RouteAnswer | RouteAnswer[] };
   /** Send the answers a route has been holding (`held: true`), and let its later calls through at once. */
@@ -124,9 +134,14 @@ const STEP_KEYS = Object.freeze({
   frame: true,
   malformed: true,
   click: true,
+  clickIn: true,
   focus: true,
   choose: true,
   check: true,
+  toggle: true,
+  select: true,
+  type: true,
+  press: true,
   script: true,
   release: true,
   expectRedirect: true,
@@ -365,6 +380,16 @@ function scriptServer(entry: FixtureCase): KickstartServer {
   return server;
 }
 
+/**
+ * Fake the timers a case asks for: `true` fakes timeouts only, and `clock` fakes
+ * the date with them, for a case about a limit measured in time.
+ */
+function fakeTimersOf(entry: FixtureCase): void {
+  if (entry.fakeTimers === undefined) return;
+  if (entry.fakeTimers !== true && entry.fakeTimers !== 'clock') throw new Error(`case ${entry.name} has fakeTimers ${JSON.stringify(entry.fakeTimers)}; it is true or clock`);
+  vi.useFakeTimers({ toFake: entry.fakeTimers === 'clock' ? ['setTimeout', 'clearTimeout', 'Date'] : ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+}
+
 /** The steps of a case, which must exist: a case with none mounts a page and asserts nothing. */
 function stepsOf(entry: FixtureCase): Step[] {
   if (!Array.isArray(entry.steps) || entry.steps.length === 0) {
@@ -388,7 +413,7 @@ export async function playCase(
   const steps = stepsOf(entry);
   // Only timeouts are faked, and the clock still moves with real time, so
   // Testing Library's own polling keeps working while a case controls timers.
-  if (entry.fakeTimers === true) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+  fakeTimersOf(entry);
   const server = scriptServer(entry);
   const mounted = { ...(await mountKickstart(element, server)), redirect: options.redirect };
   await runSteps(steps, mounted);
@@ -411,7 +436,7 @@ export async function playTabs(entry: FixtureCase, pages: Readonly<Record<string
   if (!Array.isArray(order) || order.some((name) => typeof name !== 'string' || pages[name] === undefined)) {
     throw new Error(`case ${entry.name}: tabs must name pages from ${Object.keys(pages).join(', ')}, in mount order`);
   }
-  if (entry.fakeTimers === true) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+  fakeTimersOf(entry);
   const server = scriptServer(entry);
   const mounted = await mountKickstartTabs((order as string[]).map((name) => ({ name, element: pages[name] })), server);
   for (const [position, raw] of (steps as TabStep[]).entries()) {
@@ -503,6 +528,12 @@ export async function runSteps(steps: readonly Step[], mounted: Mounted, where?:
         fireEvent.click(control(q, 'button', step.click!));
       });
     }
+    if (step.clickIn) {
+      const { region: title, name } = step.clickIn;
+      await act(async () => {
+        fireEvent.click(control(within(control(q, 'dialog', title)), 'button', name));
+      });
+    }
     if (step.focusButton) {
       await act(async () => {
         control(q, 'button', step.focusButton!).focus();
@@ -521,6 +552,26 @@ export async function runSteps(steps: readonly Step[], mounted: Mounted, where?:
     if (step.check) {
       await act(async () => {
         fireEvent.click(control(q, 'checkbox', step.check!));
+      });
+    }
+    if (step.toggle) {
+      await act(async () => {
+        fireEvent.click(control(q, 'switch', step.toggle!));
+      });
+    }
+    if (step.select) {
+      await act(async () => {
+        fireEvent.change(control(q, 'combobox', step.select!.name), { target: { value: step.select!.value } });
+      });
+    }
+    if (step.type) {
+      await act(async () => {
+        fireEvent.change(control(q, 'searchbox', step.type!.name), { target: { value: step.type!.text } });
+      });
+    }
+    if (step.press) {
+      await act(async () => {
+        fireEvent.keyDown(document.activeElement ?? document.body, { key: step.press! });
       });
     }
     if (step.socket === 'close') {
@@ -677,7 +728,7 @@ export async function runSteps(steps: readonly Step[], mounted: Mounted, where?:
     if (step.expectFocus !== undefined) {
       await waitFor(() => {
         const active = document.activeElement;
-        expect(active?.tagName === 'BUTTON' ? nameOf(active) : `${active?.tagName.toLowerCase() ?? 'nothing'}`, `${at}: the focused control`).toBe(step.expectFocus);
+        expect(active?.tagName === 'BUTTON' || active?.tagName === 'INPUT' ? nameOf(active) : `${active?.tagName.toLowerCase() ?? 'nothing'}`, `${at}: the focused control`).toBe(step.expectFocus);
       });
     }
     if (step.expectRedirect !== undefined) {

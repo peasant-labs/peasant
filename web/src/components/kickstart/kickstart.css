@@ -388,6 +388,18 @@
   outline: var(--focus-ring-width) solid var(--focus-ring);
   outline-offset: var(--focus-ring-offset-inset);
 }
+.ks-diff-toggle {
+  margin-inline-start: auto;
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-underline-offset: 5px;
+}
+.ks-diff-toggle::before {
+  content: 'show changes';
+}
+.ks-diff[open] .ks-diff-toggle::before {
+  content: 'hide changes';
+}
 .ks-diff[open] > summary {
   border-bottom: var(--bd);
 }

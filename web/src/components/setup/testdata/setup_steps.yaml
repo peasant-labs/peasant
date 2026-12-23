@@ -1,0 +1,302 @@
+# Setup in the browser, played on the mounted /kickstart page: the welcome page,
+# the three steps, the save, and what the page does next. The answers are the
+# server's; the cases assert what the page sends and where it goes.
+defaultServer:
+  "POST /api/v1/kickstart/sessions": {body: {$model: setup}}
+  "GET /api/v1/kickstart/status": {body: {configured: false}}
+  "GET /api/v1/sync/auth": {body: {authenticated: false}}
+requiredNames:
+  - welcome-then-three-steps-and-an-optional-one
+  - local-is-sent-when-the-first-step-is-left
+  - online-needs-a-log-in-before-next
+  - a-log-in-that-fails-goes-back-to-local-and-says-why
+  - a-log-in-that-times-out-says-so-and-can-be-tried-again
+  - stopping-the-wait-goes-back-to-local
+  - choosing-local-while-logged-in-says-the-log-in-stays
+  - a-refused-answer-keeps-the-first-step
+  - the-second-step-sends-each-answer
+  - no-claude-code-no-retention-row
+  - review-lists-every-answer-and-edit-goes-back
+  - review-names-the-account-for-online
+  - a-conflict-is-settled-before-the-save
+  - saving-the-first-setup-opens-an-empty-choice
+  - saving-again-keeps-the-saved-choice
+  - a-refused-save-stays-on-the-review
+  - exit-asks-and-stay-here-stays
+  - exit-goes-home
+  - exit-from-settings-goes-back-to-settings
+  - enter-runs-the-primary-action
+  - an-expired-session-offers-a-new-one
+  - a-session-that-does-not-open-can-be-tried-again
+cases:
+  - name: welcome-then-three-steps-and-an-optional-one
+    steps:
+      - expectText: [welcome to peasant, set up peasant in three short steps., "this is entirely local, and nothing gets sent over the network unless you opt in to it."]
+      - expectNoText: [review & save]
+      - click: start setup
+      - expectText: [how you'll use, import & privacy, review & save, first sessions (optional)]
+      - expectControl: {role: radio, name: local, checked: true}
+      - expectText: [everything stays on this computer., log in to peasant online to share your sessions with others.]
+      - expectNoText: [agent, recorded, village, collective]
+      - click: back
+      - expectText: [welcome to peasant]
+
+  - name: local-is-sent-when-the-first-step-is-left
+    server:
+      "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 2, stale: false, view: {$model: setup-answered-local}}}
+    steps:
+      - click: start setup
+      - expectNoCalls: "PATCH"
+      - click: next
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", subset: {revision: 1, values: {village-connect: skip}}}
+      - expectNoCalls: "/sync/login"
+      - expectControl: {role: switch, name: new Git branches}
+      # Going back and on again sends nothing twice.
+      - click: back
+      - click: next
+      - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-full", count: 1}
+
+  - name: online-needs-a-log-in-before-next
+    fakeTimers: true
+    server:
+      "POST /api/v1/sync/login": {body: {status: pending}}
+      "GET /api/v1/sync/auth": [{body: {authenticated: false}}, {body: {authenticated: true, username: ada}}]
+      "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 2, stale: false, view: {$model: setup-answered-online}}}
+    steps:
+      - click: start setup
+      - expectControl: {role: button, name: log in with github, present: false}
+      - choose: online
+      - expectControl: {role: button, name: next, disabled: true}
+      - click: log in with github
+      - expectText: [finish logging in on the page that opened in your browser.]
+      - expectNoCalls: "PATCH"
+      - advance: 2100
+      - expectControl: {role: button, name: next, disabled: false}
+      - expectControl: {role: button, name: log in with github, present: false}
+      - click: next
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", subset: {values: {village-connect: accept}}}
+
+  - name: a-log-in-that-fails-goes-back-to-local-and-says-why
+    server:
+      "POST /api/v1/sync/login": {status: 500, body: {error: could not open the browser to sign in}}
+    steps:
+      - click: start setup
+      - choose: online
+      - click: log in with github
+      - expectText: ["log in didn't finish:", could not open the browser to sign in]
+      - expectControl: {role: radio, name: local, checked: true}
+      - expectControl: {role: button, name: try again}
+      - expectControl: {role: button, name: next, disabled: false}
+
+  - name: a-log-in-that-times-out-says-so-and-can-be-tried-again
+    fakeTimers: clock
+    server:
+      "POST /api/v1/sync/login": {body: {status: pending}}
+    steps:
+      - click: start setup
+      - choose: online
+      - click: log in with github
+      - advance: 190000
+      - expectText: ["log in didn't finish:", no answer from your browser after 3 minutes.]
+      - expectControl: {role: radio, name: local, checked: true}
+      - click: try again
+      - expectCalls: {route: "POST /api/v1/sync/login", count: 2}
+      - expectControl: {role: radio, name: online, checked: true}
+
+  - name: stopping-the-wait-goes-back-to-local
+    server:
+      "POST /api/v1/sync/login": {body: {status: pending}}
+    steps:
+      - click: start setup
+      - choose: online
+      - click: log in with github
+      - click: stop waiting
+      - expectControl: {role: radio, name: local, checked: true}
+      - expectNoText: ["log in didn't finish:"]
+
+  - name: choosing-local-while-logged-in-says-the-log-in-stays
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: setup-connected}}
+    steps:
+      - click: start setup
+      # A computer that is logged in starts from online, and asks for no log in.
+      - expectControl: {role: radio, name: online, checked: true}
+      - expectControl: {role: button, name: log in with github, present: false}
+      - choose: local
+      - expectText: [you stay logged in. log out from settings.]
+
+  - name: a-refused-answer-keeps-the-first-step
+    server:
+      "PATCH /api/v1/kickstart/sessions/ses-full": {status: 500, body: {code: kickstart_failed, error: the answer could not be kept}}
+    steps:
+      - click: start setup
+      - click: next
+      - expectText: [the answer could not be kept]
+      - expectControl: {role: radio, name: local, checked: true}
+
+  - name: the-second-step-sends-each-answer
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: setup-answered-local}}
+      "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 3, stale: false, view: {$model: setup-edited}}}
+    steps:
+      - click: start setup
+      - click: next
+      - toggle: new Git branches
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", subset: {values: {auto-ingest-new-branches: true}}}
+      - expectControl: {role: switch, name: new Git branches, checked: true}
+      - select: {name: claude code sessions, value: "99999"}
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", subset: {values: {claude-retention-days: "99999"}}}
+      - expectText: ["hides keys and passwords, emails and names, file paths, and project names.", wren@example.com, <EMAIL>, your own patterns, soon]
+      # Redaction has one level, so it is stated and not asked.
+      - expectControl: {role: combobox, name: redaction, present: false}
+
+  - name: no-claude-code-no-retention-row
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: setup-no-claude-code}}
+    steps:
+      - click: start setup
+      - click: next
+      - expectText: [redaction]
+      - expectNoText: [claude code sessions]
+
+  - name: review-lists-every-answer-and-edit-goes-back
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: setup-edited}}
+    steps:
+      - click: start setup
+      - click: next
+      - click: next
+      - expectText: [how you'll use peasant, new Git branches, import automatically, "don't delete", standard]
+      - expectDetails: {summary: changes to config.yaml, open: false}
+      - expectControl: {role: button, name: edit redaction, present: false}
+      - click: edit new Git branches
+      - expectControl: {role: switch, name: new Git branches, checked: true}
+
+  - name: review-names-the-account-for-online
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: setup-answered-online}}
+      "GET /api/v1/sync/auth": {body: {authenticated: true, username: ada}}
+    steps:
+      - click: start setup
+      - click: next
+      - click: next
+      - expectText: [online, ada]
+
+  - name: a-conflict-is-settled-before-the-save
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: setup-conflicted}}
+      "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 5, stale: false, view: {$model: setup-edited}}}
+    steps:
+      - click: start setup
+      - click: next
+      - click: next
+      - click: keep mine for new Git branches
+      - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-full", count: 1}
+
+  - name: saving-the-first-setup-opens-an-empty-choice
+    server:
+      "POST /api/v1/kickstart/sessions": [{body: {$model: setup-edited}}, {body: {$model: selection-scope-two-selected}}]
+      "POST /api/v1/kickstart/sessions/ses-full/commit":
+        body:
+          saved: true
+          configPath: config.yaml
+          ingest: {state: idle, new: 0, updated: 0}
+          nextSteps: [config]
+          diagnostics: ["config saved, retention not applied: permission denied"]
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+      "PATCH /api/v1/kickstart/sessions/ses-selection": {body: {revision: 5, stale: false, view: {$model: selection-scope-none-selected}}}
+    steps:
+      - click: start setup
+      - click: next
+      - click: next
+      - click: save
+      - expectRedirect: "/kickstart?step=first-sessions"
+      # What the save had to say is not lost with the page that saved.
+      - expectText: ["config saved, retention not applied: permission denied"]
+      # The server starts from everything. The first choice starts from nothing.
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", subset: {selectedIds: []}}
+      - expectControl: {role: button, name: import, disabled: true}
+
+  - name: saving-again-keeps-the-saved-choice
+    server:
+      "GET /api/v1/kickstart/status": {body: {configured: true}}
+      "POST /api/v1/kickstart/sessions": [{body: {$model: setup-edited}}, {body: {$model: selection-scope-two-selected}}]
+      "POST /api/v1/kickstart/sessions/ses-full/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: idle, new: 0, updated: 0}, nextSteps: [config]}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+    steps:
+      - click: start setup
+      - click: next
+      - click: next
+      - click: save
+      - expectRedirect: "/kickstart?step=sessions"
+      - expectText: [2 chosen]
+      - expectNoCalls: "PATCH /api/v1/kickstart/sessions/ses-selection"
+
+  - name: a-refused-save-stays-on-the-review
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: setup-edited}}
+      "POST /api/v1/kickstart/sessions/ses-full/commit": {status: 500, body: {code: kickstart_failed, error: "config.yaml could not be written: disk full"}}
+    steps:
+      - click: start setup
+      - click: next
+      - click: next
+      - click: save
+      - expectText: ["config.yaml could not be written: disk full"]
+      - expectNoRedirect: true
+      - expectControl: {role: button, name: save, disabled: false}
+
+  - name: exit-asks-and-stay-here-stays
+    steps:
+      - click: start setup
+      - click: exit setup
+      - expectText: [your answers are not saved yet]
+      - click: stay here
+      - expectNoText: [your answers are not saved yet]
+      - expectNoRedirect: true
+
+  - name: exit-goes-home
+    exited: true
+    steps:
+      - click: start setup
+      - click: exit setup
+      - clickIn: {region: exit setup?, name: exit setup}
+      - expectRedirect: /
+
+  - name: exit-from-settings-goes-back-to-settings
+    search: from=settings
+    exited: true
+    steps:
+      - click: exit setup
+      - clickIn: {region: exit setup?, name: exit setup}
+      - expectRedirect: /settings
+
+  - name: enter-runs-the-primary-action
+    server:
+      "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 2, stale: false, view: {$model: setup-answered-local}}}
+    steps:
+      - press: Enter
+      - expectControl: {role: radio, name: local, checked: true}
+      - press: Enter
+      - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-full", count: 1}
+      - expectControl: {role: switch, name: new Git branches}
+      # A control that has its own use for Enter keeps it.
+      - focusButton: back
+      - press: Enter
+      - expectControl: {role: switch, name: new Git branches}
+
+  - name: an-expired-session-offers-a-new-one
+    steps:
+      - click: start setup
+      - push: {kind: closed, sessionId: ses-full, revision: 2, reason: expired}
+      - expectControl: {role: button, name: open a new setup}
+      - click: open a new setup
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 2}
+
+  - name: a-session-that-does-not-open-can-be-tried-again
+    server:
+      "POST /api/v1/kickstart/sessions": [{status: 500, body: {code: kickstart_failed, error: the settings file could not be read}}, {body: {$model: setup}}]
+    steps:
+      - click: start setup
+      - expectText: [the settings file could not be read]
+      - click: try again
+      - expectControl: {role: radio, name: local, checked: true}

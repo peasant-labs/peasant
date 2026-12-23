@@ -1,0 +1,171 @@
+# The optional step after setup is saved, opened by its own address: the choice of
+# first sessions, the import and the finish. Saving this session is what starts
+# the import.
+defaultServer:
+  "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-none-selected}}
+  "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: two-harnesses}}
+  "GET /api/v1/sync/ingest/status": {body: {status: idle}}
+requiredNames:
+  - nothing-is-chosen-and-skip-imports-nothing
+  - search-draws-the-rows-that-match
+  - slash-moves-to-the-search
+  - a-harness-narrows-the-list
+  - grouping-by-git-branch-can-be-turned-off
+  - select-all-adds-only-what-is-drawn
+  - the-list-waits-for-the-scan
+  - an-empty-computer-names-the-harnesses
+  - a-failed-scan-offers-another
+  - a-preview-has-a-close-only-while-it-is-open
+  - import-shows-the-servers-count-and-ends-on-the-finish
+  - no-count-until-the-server-has-one
+  - an-import-that-fails-can-be-tried-again
+  - back-returns-to-the-saved-steps
+cases:
+  - name: nothing-is-chosen-and-skip-imports-nothing
+    steps:
+      - expectText: [ledger, orchard, 3 sessions]
+      - expectNoText: [chosen, last active]
+      - expectControl: {role: button, name: import, disabled: true}
+      - click: skip for now
+      - expectText: [peasant is set up, no sessions imported yet.]
+      - expectNoCalls: "/commit"
+      - expectLink: {name: choose sessions, href: /selection}
+      - click: finish
+      - expectRedirect: /
+
+  - name: search-draws-the-rows-that-match
+    steps:
+      - expectText: [3 sessions]
+      - type: {name: search sessions, text: csv}
+      - expectRows: [p-ledger, g-export, s-two]
+      - expectText: [1 session]
+      # A project's name finds its sessions.
+      - type: {name: search sessions, text: orchard}
+      - expectRows: [p-orchard, g-orchard, s-three]
+      - type: {name: search sessions, text: nothing like this}
+      - expectText: [no session matches.]
+
+  - name: slash-moves-to-the-search
+    steps:
+      - expectText: [3 sessions]
+      - press: /
+      - expectFocus: search sessions
+
+  - name: a-harness-narrows-the-list
+    steps:
+      - expectText: [3 sessions]
+      - select: {name: harness, value: claude-code}
+      - expectRows: [p-ledger, g-main, s-one]
+
+  - name: grouping-by-git-branch-can-be-turned-off
+    steps:
+      - expectRows: [p-ledger, g-main, s-one, g-export, s-two, p-orchard, g-orchard, s-three]
+      - toggle: group by Git branch
+      - expectRows: [p-ledger, s-one, s-two, p-orchard, s-three]
+
+  - name: select-all-adds-only-what-is-drawn
+    server:
+      "PATCH /api/v1/kickstart/sessions/ses-selection": {body: {revision: 6, stale: false}}
+    steps:
+      - expectText: [3 sessions]
+      - select: {name: harness, value: codex}
+      - check: select all 2 sessions
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", subset: {selectedIds: [s-two, s-three]}}
+
+  - name: the-list-waits-for-the-scan
+    search: step=first-sessions
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-scanning}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": [{body: {$tree: empty}}, {body: {$tree: two-harnesses}}]
+    steps:
+      - expectText: [reading projects]
+      - expectNoText: ["didn't find any sessions"]
+      - expectControl: {role: button, name: skip for now}
+      - push: {kind: scan, sessionId: ses-selection, revision: 2, scan: {state: done, done: 4, total: 4}}
+      - expectText: [3 sessions]
+
+  - name: an-empty-computer-names-the-harnesses
+    server:
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: empty}}
+      "POST /api/v1/kickstart/sessions/ses-selection/scan": {body: {state: running, done: 0, total: 0}}
+    steps:
+      - expectText: ["didn't find any sessions", "scan again once you've used any of these harnesses.", claude code, codex, cursor, opencode]
+      - expectControl: {role: button, name: skip for now, count: 1}
+      - click: scan again
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions/ses-selection/scan", count: 1}
+
+  - name: a-failed-scan-offers-another
+    server:
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: empty}}
+    steps:
+      - push: {kind: scan, sessionId: ses-selection, revision: 6, scan: {state: error, done: 1, total: 4, error: the projects folder could not be read}}
+      - expectText: [the projects folder could not be read]
+      - expectNoText: ["didn't find any sessions"]
+
+  - name: a-preview-has-a-close-only-while-it-is-open
+    server:
+      "GET /api/v1/kickstart/sessions/ses-selection/tree/s-one/preview": {body: {lines: [{kind: text, text: the first lines of this session}]}}
+    steps:
+      - expectText: [3 sessions]
+      - expectControl: {role: button, name: close preview, present: false}
+      - click: preview fix the ledger rounding
+      - click: close preview
+      - expectControl: {role: button, name: close preview, present: false}
+
+  - name: import-shows-the-servers-count-and-ends-on-the-finish
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: running, new: 0, updated: 0}, nextSteps: [config]}}
+      "GET /api/v1/sync/ingest/status": {body: {status: running, progress: {EXTRACT+WRITE: {total: 40, done: 12, ended: false}}}}
+    search: step=sessions
+    steps:
+      - expectText: [2 chosen]
+      - click: import 2
+      - expectText: [importing your sessions, 12 of 40 sessions, setup saved]
+      - expectControl: {role: progressbar, name: sessions imported, valueNow: 12}
+      - expectControl: {role: button, name: finish, disabled: true}
+      - push: {kind: ingest, sessionId: ses-selection, revision: 5, ingest: {state: idle, new: 2, updated: 0}}
+      - expectText: [2 sessions imported]
+      - expectControl: {role: button, name: finish, disabled: false}
+      - click: finish
+      - expectText: [peasant is set up, 2 sessions imported., only you can read it until you add a collective.]
+      - expectLink: {name: choose a session, href: /share}
+      - expectLink: {name: open home, href: /}
+      - expectControl: {role: link, name: browse collectives}
+
+  - name: no-count-until-the-server-has-one
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: running, new: 0, updated: 0}, nextSteps: [config]}}
+      "GET /api/v1/sync/ingest/status": {body: {status: running}}
+    search: step=sessions
+    steps:
+      - click: import 2
+      - expectText: [finding your sessions]
+      - expectNoText: [" of "]
+
+  - name: an-import-that-fails-can-be-tried-again
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: failed, new: 0, updated: 0, error: the store is locked}, nextSteps: [config]}}
+      "POST /api/v1/sync/ingest": {body: {status: started}}
+    search: step=sessions
+    steps:
+      - click: import 2
+      - expectText: [the store is locked]
+      - click: try again
+      - expectCalls: {route: "POST /api/v1/sync/ingest", count: 1}
+
+  - name: back-returns-to-the-saved-steps
+    server:
+      "POST /api/v1/kickstart/sessions": [{body: {$model: selection-scope-none-selected}}, {body: {$model: setup-edited}}]
+      "GET /api/v1/kickstart/status": {body: {configured: true}}
+      "GET /api/v1/sync/auth": {body: {authenticated: false}}
+    steps:
+      - expectText: [3 sessions]
+      - click: back
+      - expectRedirect: /kickstart
+      - expectControl: {role: button, name: save}

@@ -42,8 +42,11 @@ import {
   DiffView,
   Progress,
   SelectionNodeKind,
+  SelectionNodeState,
   SelectionTree,
   Spinner,
+  Switch,
+  providerDisplayName,
   HelperGroup as FtHelperGroup,
   HelperGroupListItem as FtHelperGroupListItem,
   HelperThreadRow as FtHelperThreadRow,
@@ -198,6 +201,8 @@ export interface CheckboxProps
   defaultChecked?: boolean;
   onChange?: (checked: boolean, event: ChangeEvent<HTMLInputElement>) => void;
   disabled?: boolean;
+  /** Some of what the box stands for is checked. */
+  indeterminate?: boolean;
   children?: ReactNode;
 }
 export const Checkbox = FtCheckbox as unknown as ComponentType<CheckboxProps>;
@@ -254,7 +259,7 @@ export { GroupedMultiSelect, RedactionReview, WhereDoesThisGo };
 // frame's accessible name is a hyphenated JSX attribute, `aria-label`, which TypeScript does not
 // check against a props type). SelectionNodeKind is the forest's own closed set of row kinds; a
 // host that needs to name one takes it from here.
-export { DiffView, Progress, SelectionNodeKind, SelectionTree, Spinner, StepWizardFrame };
+export { DiffView, Progress, SelectionNodeKind, SelectionNodeState, SelectionTree, Spinner, StepWizardFrame, Switch, providerDisplayName };
 
 // The settings page parts. Their declared props cover these call-sites; a row's
 // `data-*` attributes pass through to its element at runtime.
