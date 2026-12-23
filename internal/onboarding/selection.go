@@ -188,13 +188,10 @@ func excludeLeftOut(selection config.SelectionConfig, projects []availProject) {
 			at := branchOf(session.candidate)
 			configured := selection.Harnesses[at.harness]
 			exclusions := configured.Exclusions
-			branch := config.SelectionExclusions{Branches: []config.BranchExclusion{{ClonePath: at.clone, Branches: []string{at.branch}}}}
-			single := config.SelectionExclusions{Sessions: []string{session.candidate.SessionID.String()}}
-			switch {
-			case !chosen[at] && canExclude(at.harness, branch):
+			if !chosen[at] && canExcludeBranch(at) {
 				exclusions.Branches = excludeBranch(exclusions.Branches, at.clone, at.branch)
-			case canExclude(at.harness, single):
-				exclusions.Sessions = appendUnique(exclusions.Sessions, single.Sessions[0])
+			} else {
+				exclusions.Sessions = appendUnique(exclusions.Sessions, session.candidate.SessionID.String())
 			}
 			configured.Exclusions = exclusions
 			selection.Harnesses[at.harness] = configured
@@ -202,12 +199,15 @@ func excludeLeftOut(selection config.SelectionConfig, projects []availProject) {
 	}
 }
 
-// canExclude reports whether the configuration accepts these exclusions. A
-// harness can record a branch or an id that the file refuses.
-func canExclude(harness string, exclusions config.SelectionExclusions) bool {
+// canExcludeBranch reports whether the configuration accepts an exclusion of
+// this branch. A session can have no branch or no clone path, and a harness can
+// record a branch name that Git refuses. Those are excluded by session id.
+func canExcludeBranch(at checkoutBranch) bool {
 	return config.ValidateSelection(config.SelectionConfig{
-		Mode:      config.SelectionModeSelected,
-		Harnesses: map[string]config.SelectionHarnessConfig{harness: {Exclusions: exclusions}},
+		Mode: config.SelectionModeSelected,
+		Harnesses: map[string]config.SelectionHarnessConfig{at.harness: {
+			Exclusions: config.SelectionExclusions{Branches: excludeBranch(nil, at.clone, at.branch)},
+		}},
 	}) == nil
 }
 

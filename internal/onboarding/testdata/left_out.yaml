@@ -13,7 +13,7 @@ requiredNames:
   - left-out-branch-stays-out-when-the-setting-is-turned-on-later
   - session-without-a-branch-left-out
   - project-left-out
-  - harness-left-out-keeps-an-exclusion-for-an-absent-session
+  - harness-left-out-drops-an-exclusion-for-an-absent-session
   - choosing-a-left-out-session-again-brings-it-back
   - choosing-a-left-out-branch-again-brings-it-back
   - an-exclusion-for-an-absent-branch-is-kept
@@ -70,7 +70,7 @@ cases:
     later: [notes/feature/ses_c]
     wantImported: [ses_a]
     wantPublishable: [ses_a]
-  - name: harness-left-out-keeps-an-exclusion-for-an-absent-session
+  - name: harness-left-out-drops-an-exclusion-for-an-absent-session
     autoIngest: true
     saved:
       mode: selected
