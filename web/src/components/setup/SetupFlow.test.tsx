@@ -26,9 +26,11 @@ beforeEach(() => {
 });
 afterEach(teardown);
 
+const STEPS_PATH = 'src/components/setup/testdata/setup_steps.yaml';
+const SESSIONS_PATH = 'src/components/setup/testdata/first_sessions.yaml';
 const FILES = {
-  'the three steps': { path: 'src/components/setup/testdata/setup_steps.yaml', search: '' },
-  'the first sessions': { path: 'src/components/setup/testdata/first_sessions.yaml', search: 'step=first-sessions' },
+  'the three steps': { path: STEPS_PATH, search: '' },
+  'the first sessions': { path: SESSIONS_PATH, search: 'step=first-sessions' },
 } as const;
 
 for (const [title, file] of Object.entries(FILES)) {
