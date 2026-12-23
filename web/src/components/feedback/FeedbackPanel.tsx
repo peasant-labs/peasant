@@ -54,8 +54,9 @@ function nameOf(item: FeedbackAttachment): string {
   return item.element === null ? COPY.wholePage : item.element.name;
 }
 
-/** An address short enough to read: its long ids keep only their start. */
+/** A page's address, short enough to read: its long ids keep only their start. */
 function shortRoute(route: string): string {
+  if (route === '/') return COPY.home;
   return route.replace(/[0-9a-f][0-9a-f-]{15,}/gi, (id) => `${id.slice(0, 8)}…`);
 }
 
