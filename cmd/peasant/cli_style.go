@@ -4,7 +4,7 @@ import (
 	"io"
 	"os"
 
-	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/term"
 )
 
@@ -24,24 +24,25 @@ func newCLIStyle(out io.Writer) cliStyle {
 	return cliStyle{enabled: true}
 }
 
-func (s cliStyle) render(style lipgloss.Style, text string) string {
+func (s cliStyle) render(style ansi.Style, text string) string {
 	if !s.enabled {
 		return text
 	}
-	return style.Render(text)
+	return style.Styled(text)
 }
 
 // done is the colour of a finished step.
 func (s cliStyle) done(text string) string {
-	return s.render(lipgloss.NewStyle().Foreground(lipgloss.Green), text)
+	return s.render(ansi.NewStyle().ForegroundColor(ansi.Green), text)
 }
 
-// link underlines an address.
+// link underlines an address in one run. A style that splits it into letters
+// stops a terminal from offering it as a link.
 func (s cliStyle) link(text string) string {
-	return s.render(lipgloss.NewStyle().Underline(true), text)
+	return s.render(ansi.NewStyle().Underline(true), text)
 }
 
 // strong is for the one key or command a line is about.
 func (s cliStyle) strong(text string) string {
-	return s.render(lipgloss.NewStyle().Bold(true), text)
+	return s.render(ansi.NewStyle().Bold(), text)
 }

@@ -85,7 +85,8 @@ commands:
         flags:
           - { name: port, type: int, default: "8690" }
           - { name: dev, type: bool, default: "false" }
-          - { name: foreground, type: bool, default: "false" }
+          - { name: background, type: bool, default: "false" }
+          - { name: foreground, type: bool, default: "false", hidden: true }
           - { name: no-browser, type: bool, default: "false" }
           - { name: verbose, type: bool, default: "false" }
           - { name: experimental, type: bool, default: "false" }

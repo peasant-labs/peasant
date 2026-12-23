@@ -64,6 +64,8 @@ func BuildLoginCommand() *cobra.Command {
 				OnURL: loginURLPrinter(cmd.OutOrStdout()),
 			})
 			if err != nil {
+				// The reason stands apart from the address above it.
+				fmt.Fprintln(cmd.OutOrStdout())
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s logged in as %s\n", newCLIStyle(cmd.OutOrStdout()).done("✓"), creds.Username)
