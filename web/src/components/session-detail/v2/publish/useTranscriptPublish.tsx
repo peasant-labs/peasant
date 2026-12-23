@@ -623,15 +623,16 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   // the flow before the push (a failed read, a sign-in) comes next; then the
   // scan, so a re-scan that fails or runs after a stop turns publish and retry
   // off; and a stopped push last.
+  const stoppedPush = outcome?.kind === 'stopped' ? outcome : null;
   const dialogState: PublishDialogState = (() => {
     if (publishingTo !== undefined || submitting) return 'publishing';
-    if (outcome && outcome.kind !== 'stopped') return outcome.kind;
+    if (outcome && !stoppedPush) return outcome.kind;
     if (blocked) return 'stopped';
     if (signIn === 'waiting') return 'waiting-github';
     if (signIn === 'signed-out') return 'connect';
     if (signIn === 'unknown' || read.status === 'loading' || scan.phase === 'scanning' || healing) return 'checking';
     if (failure != null) return 'scan-failed';
-    if (outcome?.kind === 'stopped') return 'stopped';
+    if (stoppedPush) return 'stopped';
     // A first publish starts with the suggested collectives ticked, so it waits for
     // them: without this the button would look ready and take no click.
     if (publishedNow === 'publish' && draft === null && accessFailure === undefined) return 'checking';
@@ -701,7 +702,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   useEffect(() => { if (endedHere) dismiss(sessionId); }, [dismiss, endedHere, sessionId]);
 
   const stopped = dialogState === 'stopped'
-    ? (blocked ?? (outcome?.kind === 'stopped' ? { stoppedAt: outcome.stoppedAt, detail: outcome.detail, retry: /push --force/.test(outcome.stoppedAt) ? undefined : () => { void runPublish(); } } : null))
+    ? (blocked ?? (stoppedPush ? { ...stoppedPush, retry: /push --force/.test(stoppedPush.stoppedAt) ? undefined : () => { void runPublish(); } } : null))
     : null;
 
   const menuItems = publication?.autoPublish || automaticFailure

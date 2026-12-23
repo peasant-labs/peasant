@@ -118,7 +118,7 @@ rules:
     web/src/components/session-detail/v2/publish/publishModel.test.ts: 3
     web/src/components/session-detail/v2/publish/publishModel.ts: 1
     web/src/components/session-detail/v2/publish/segmentConsent.test.ts: 3
-    web/src/components/session-detail/v2/publish/useTranscriptPublish.tsx: 41
+    web/src/components/session-detail/v2/publish/useTranscriptPublish.tsx: 40
     web/src/components/sessions/GroupedSessionsSection.tsx: 3
     web/src/components/settings/AutoPublishRules.tsx: 1
     web/src/components/settings/CustomPatterns.tsx: 5
