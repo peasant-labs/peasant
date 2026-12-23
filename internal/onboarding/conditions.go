@@ -93,7 +93,8 @@ func (c Condition) holds(w WriteContext) bool {
 	case CondClaudeSessions:
 		return w.ClaudeSessions
 	case CondClaudeSessionsPossible:
-		return w.ClaudeSessions || (w.ClaudeInstalled && w.ScanState != ScanDone && w.ScanState != ScanError)
+		unscanned := w.ScanState != ScanDone && w.ScanState != ScanError
+		return w.ClaudeSessions || (w.ClaudeInstalled && unscanned)
 	case CondAnswer:
 		return answerToken(w, c.Field) == c.Value
 	default:

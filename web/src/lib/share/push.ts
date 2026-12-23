@@ -43,8 +43,10 @@ export function pushRequestBody(
 }
 
 /**
- * Publish the given sessions at the given redaction level with no change of
- * audience (the multi-session wizard). Throws with the server's error message
+ * Publish the given sessions at the given redaction level (the multi-session
+ * wizard). Every session is shared with the collectives the change adds; with
+ * no change a first publication is private to its author and an update keeps
+ * its readers. Throws with the server's error message
  * (for example the "run 'peasant village login' first" 401).
  */
 export function runPush(
@@ -53,6 +55,7 @@ export function runPush(
   // other two, so accepting them here only moved the refusal to a point where the
   // user has already committed to publishing.
   redactionLevel: SelectableRedactionLevel,
+  change?: CollectiveChange,
 ): Promise<SyncPushResponse> {
-  return publishSessions(pushRequestBody(sessionIds, redactionLevel));
+  return publishSessions(pushRequestBody(sessionIds, redactionLevel, change));
 }

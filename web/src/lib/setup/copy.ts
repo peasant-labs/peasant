@@ -17,6 +17,7 @@ export const SETUP_COPY = Object.freeze({
   ownPatterns: 'your own patterns',
   importing: 'importing your sessions',
   imported: 'your sessions are in',
+  importedNothing: 'the import is done',
   finding: 'finding your sessions',
   finished: 'peasant is set up',
   nothingImported: 'no sessions imported yet.',

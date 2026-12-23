@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import './choiceMenu.css';
 
 /** One pickable row: a radio item inside its group. */
 export interface ChoiceItem {

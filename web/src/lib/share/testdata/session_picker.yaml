@@ -5,7 +5,6 @@ largeHistory:
   sessionsPerBranch: 15
   unavailableEvery: 10
   expectedSessions: 270
-  expectedInitialRailMeasurements: 301
 interactions:
   leaf:
     sessionId: session-0-0-0-1
@@ -16,3 +15,31 @@ interactions:
     branchLabel: select branch branch-0
   disabled:
     sessionId: session-0-0-0-0
+# The chooser's one list: what the search and the status filter show, how a
+# project closes, and what "select all" reaches while rows are hidden.
+chooser:
+  requiredNames:
+    - search-matches-a-title
+    - search-matches-a-project
+    - search-matches-a-harness
+    - status-not-published
+    - status-needs-update
+    - status-published
+    - nothing-matches
+  sessions:
+    - {id: s-round, project: ledger, provider: claude-code, status: new, turns: 4, preview: Fix the ledger rounding when a discount applies after tax.}
+    - {id: s-export, project: ledger, provider: codex, status: updated, turns: 1, preview: Add a CSV export for the monthly totals.}
+    - {id: s-footer, project: marketing-site, provider: opencode, status: shared, turns: 6, preview: Try a darker footer on the pricing page.}
+    - {id: s-hero, project: marketing-site, provider: claude-code, status: new, turns: 9, preview: Tighten the hero copy on the pricing page.}
+  labels:
+    s-round: {turns: 4 turns, status: not published}
+    s-export: {turns: 1 turn, status: needs update}
+    s-footer: {turns: 6 turns, status: published}
+  cases:
+    - {name: search-matches-a-title, search: hero copy, listed: [s-hero]}
+    - {name: search-matches-a-project, search: ledger, listed: [s-round, s-export]}
+    - {name: search-matches-a-harness, search: codex, listed: [s-export]}
+    - {name: status-not-published, status: not published, listed: [s-round, s-hero]}
+    - {name: status-needs-update, status: needs update, listed: [s-export]}
+    - {name: status-published, status: published, listed: [s-footer]}
+    - {name: nothing-matches, search: no such session, listed: []}

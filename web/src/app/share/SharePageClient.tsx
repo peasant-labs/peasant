@@ -44,7 +44,7 @@ async function resolveProjectHash(sessionId: string): Promise<ProjectHash> {
   const summary = parsed.success ? parsed.data.sessions?.find((session) => session.id === sessionId) : undefined;
   const projectHash = parseProjectHash(summary?.projectHash);
   if (!projectHash) {
-    throw new Error(`Session ${sessionId} is not recorded on this computer, so there is no transcript to publish. Open the session from its project, or record it with /peasant, then publish it from its page.`);
+    throw new Error(`Session ${sessionId} is not indexed on this computer, so there is no transcript to publish. Open the session from its project, or index it with /peasant, then publish it from its page.`);
   }
   return projectHash;
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { CircleCheck, MoreHorizontal, Plus, TriangleAlert } from 'lucide-react';
 import {
   AutoPublishEvent,
@@ -119,14 +119,20 @@ function RepositoryName({ repository, shared }: { repository: { path: string; la
 }
 
 function collectiveWords(ids: readonly string[], names: CollectiveNames): string {
-  if (ids.length === 0) return 'no collective';
   if (!names) return `${ids.length} ${ids.length === 1 ? 'collective' : 'collectives'}`;
   return ids.map((id) => names.get(id) ?? `a collective you cannot see (${id.slice(0, 8)})`).join(', ');
 }
 
+/** What a rule publishes and who can read it: its collectives, or nobody but the owner. */
+function RuleReaders({ ids, when, children }: { ids: readonly string[]; when?: string; children: ReactNode }) {
+  const on = when ? ` ${when}` : '';
+  if (ids.length === 0) return <>publishes{on}, only you can read it</>;
+  return <>publishes to {children}{on}</>;
+}
+
 function hookSummary(rule: AutoPublishRule): string {
   const total = rule.repositories.length;
-  if (total === 0) return 'no recorded repository matches yet';
+  if (total === 0) return 'no indexed repository matches yet';
   const installed = rule.repositories.filter((repository) => repository.hooks.length > 0 && repository.hooks.every((hook) => hook.status === AutoPublishHookStatus.Installed)).length;
   const blocked = rule.repositories.filter((repository) => repository.hooks.some((hook) => hook.status === AutoPublishHookStatus.Blocked)).length;
   const parts = [`hook in ${installed} of ${total} ${total === 1 ? 'repository' : 'repositories'}`];
@@ -220,7 +226,7 @@ function InstallPreview({ operations, rules, collectives }: {
       <ul className="stg-install-steps">
         {[...steps.entries()].map(([key, step]) => (
           <li key={key} className="stg-install-step">
-            {eventWords(step.event)}, publishes to <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{collectiveWords(step.to, collectives)}</span>, private
+            {eventWords(step.event)}, <RuleReaders ids={step.to}><span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{collectiveWords(step.to, collectives)}</span></RuleReaders>{step.to.length > 0 && ', private'}
           </li>
         ))}
       </ul>
@@ -461,7 +467,7 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
   return (
     <div className="stg-autopublish">
       {rules.length === 0 ? (
-        <p className="stg-empty">no folder or repository publishes on its own. add one below, or tick auto-publish the next time you publish.</p>
+        <p className="stg-empty">no folder or repository publishes on its own. add one below, or turn on automatic publishing the next time you publish.</p>
       ) : (
         <div className="stg-rules">
           {rules.map((rule) => {
@@ -471,7 +477,7 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
               <div key={rule.id} className="stg-rule" data-rule-id={rule.id}>
                 <SettingRow
                   label={<span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{rule.match}</span>}
-                  help={<>{kindWords(rule.kind)}, {rule.events.length === 0 ? 'paused, publishes nothing' : <>publishes to <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{collectiveWords(rule.collectives, collectives)}</span> {rule.events.map(eventWords).join(' and ')}</>}</>}
+                  help={<>{kindWords(rule.kind)}, {rule.events.length === 0 ? 'paused, publishes nothing' : <RuleReaders ids={rule.collectives} when={rule.events.map(eventWords).join(' and ')}><span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{collectiveWords(rule.collectives, collectives)}</span></RuleReaders>}</>}
                   control="switch"
                   value={rule.events.length > 0}
                   disabled={busy}
@@ -517,7 +523,7 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
         <section className="stg-install" aria-labelledby="stg-install-title">
           <h3 id="stg-install-title" className="stg-install-title">
             {pending.length > 0
-              ? <><span className="tnum">{pendingRepos}</span> recorded {pendingRepos === 1 ? 'repository matches' : 'repositories match'} a rule and {pendingRepos === 1 ? 'has' : 'have'} no hook yet</>
+              ? <><span className="tnum">{pendingRepos}</span> indexed {pendingRepos === 1 ? 'repository matches' : 'repositories match'} a rule and {pendingRepos === 1 ? 'has' : 'have'} no hook yet</>
               : `installed in ${installedCount(outcomes)} of ${resultRepos} ${resultRepos === 1 ? 'repository' : 'repositories'}`}
           </h3>
           {pending.length > 0 && (
@@ -624,7 +630,7 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
             ) : collectives === null ? (
               <p className="stg-note">reading your collectives from peasant online.</p>
             ) : collectiveChoices.length === 0 ? (
-              <p className="stg-note">this account is in no collective yet. join or create one online first.</p>
+              <p className="stg-note">this account is in no collective. only you can read what this rule publishes.</p>
             ) : collectiveChoices.map(([id, name]) => (
               <Checkbox
                 key={id}
@@ -635,9 +641,9 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
               </Checkbox>
             ))}
           </fieldset>
-          <p className="stg-note">sessions recorded where this rule matches publish redacted to these collectives, with no review. saving installs no hook.</p>
+          <p className="stg-note">sessions indexed where this rule matches publish redacted to these collectives, with no review. with none, only you can read it. saving installs no hook.</p>
           <div className="stg-form-actions">
-            <Button type="submit" variant="primary" size="sm" disabled={busy || draft.match.trim() === '' || draft.collectives.length === 0}>save rule</Button>
+            <Button type="submit" variant="primary" size="sm" disabled={busy || draft.match.trim() === ''}>save rule</Button>
             <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => { setDraft(null); setFormStatus({ state: 'idle' }); }}>cancel</Button>
           </div>
           <StatusLine status={formStatus} settledWord="saved" />

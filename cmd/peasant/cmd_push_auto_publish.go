@@ -44,7 +44,8 @@ type autoPublishPlan struct {
 	// hooks.yaml holds no rule.
 	pinned map[string]bool
 	// collectives are the collectives each session a rule publishes is shared
-	// with, by session.
+	// with, by session. Every bound session has an entry; an empty one means
+	// the rule names no collective, so only the owner can read it.
 	collectives map[string][]schema.VillageUUID
 	// rules are the identifiers of the rules that publish in this push.
 	rules []string
@@ -66,6 +67,16 @@ func (p autoPublishPlan) heldPublic(id string) bool {
 	}
 	_, ok := p.publicHeld.Load(id)
 	return ok
+}
+
+// shares reports whether any bound session is shared with a collective.
+func (p autoPublishPlan) shares() bool {
+	for _, collectives := range p.collectives {
+		if len(collectives) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // bound reports whether a rule binds any session of this push.
@@ -147,9 +158,11 @@ func planAutoPublish(ctx context.Context, cmd *cobra.Command, db *store.Store, c
 
 // updateHold asks Village at the point the pipeline will send an update. An
 // unchanged session is skipped before this read, and a first upload needs none.
+// A rule that names no collective is asked too: nobody reviews its updates, so
+// it must not send new content to a transcript the public can read.
 func (p autoPublishPlan) updateHold(db *store.Store, creds *auth.Credentials, client *village.VillageClient) func(context.Context, string) string {
 	return func(ctx context.Context, id string) string {
-		if len(p.collectives[id]) == 0 {
+		if _, bound := p.collectives[id]; !bound {
 			return ""
 		}
 		receipts, err := db.SessionPublications(ctx, creds.VillageURL, creds.UserID, []string{id})
@@ -162,13 +175,13 @@ func (p autoPublishPlan) updateHold(db *store.Store, creds *auth.Credentials, cl
 		}
 		visibility, err := client.TranscriptVisibility(ctx, record.Receipt.TranscriptID)
 		if err != nil {
-			return fmt.Sprintf("who can read its transcript %s could not be read from peasant online (%v), and an auto-publish rule publishes only to collectives, so it was not updated; retry when peasant online answers", record.Receipt.TranscriptURL, err)
+			return fmt.Sprintf("who can read its transcript %s could not be read from peasant online (%v), and an auto-publish rule never publishes publicly, so it was not updated; retry when peasant online answers", record.Receipt.TranscriptURL, err)
 		}
 		if visibility == schema.VillageTranscriptVisibilityPublic {
 			if p.publicHeld != nil {
 				p.publicHeld.Store(id, true)
 			}
-			return fmt.Sprintf("its transcript %s is public on peasant online, and an auto-publish rule publishes only to collectives, never publicly; make the transcript private on peasant online, and the next push updates it and shares it with the rule's collectives", record.Receipt.TranscriptURL)
+			return fmt.Sprintf("its transcript %s is public on peasant online, and an auto-publish rule publishes privately, never publicly; make the transcript private on peasant online, and the next push updates it as the rule says", record.Receipt.TranscriptURL)
 		}
 		return ""
 	}
@@ -194,8 +207,12 @@ func refuseAudienceFlagsUnderRules(cmd *cobra.Command) error {
 // not published, and the reasons are the fix.
 func reportAutoPublishPlan(w io.Writer, quiet bool, plan autoPublishPlan) {
 	if !quiet && len(plan.rules) > 0 {
-		fmt.Fprintf(w, "auto-publish: rule %s binds %d session(s) of this push; they publish private and are shared with their rule's collectives\n",
-			strings.Join(plan.rules, ", "), len(plan.collectives))
+		readers := "and are shared with their rule's collectives"
+		if !plan.shares() {
+			readers = "and only you can read them"
+		}
+		fmt.Fprintf(w, "auto-publish: rule %s binds %d session(s) of this push; they publish private %s\n",
+			strings.Join(plan.rules, ", "), len(plan.collectives), readers)
 	}
 	if !quiet && plan.unbound > 0 {
 		fmt.Fprintf(w, "auto-publish: %d other session(s) of this push are bound by no rule; because the push publishes bound sessions, they publish private and are shared with no one, and they keep that audience; push them apart with --repository to publish them as configured\n", plan.unbound)

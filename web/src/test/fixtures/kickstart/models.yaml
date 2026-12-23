@@ -534,7 +534,7 @@ cases:
             - key: redaction-level
               kind: choice
               label: redaction
-              description: "hides keys and passwords, emails and names, file paths, and project names."
+              description: "hides keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay."
               value: standard
               options:
                 - {value: standard, label: standard}
@@ -598,7 +598,7 @@ cases:
         - key: redaction-level
           kind: choice
           label: redaction
-          description: "hides keys and passwords, emails and names, file paths, and project names."
+          description: "hides keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay."
           value: standard
           options:
             - {value: standard, label: standard}

@@ -94,8 +94,10 @@ cases:
       - click: start setup
       - choose: online
       - click: log in with github
-      - advance: 190000
-      - expectText: ["log in didn't finish:", no answer from your browser after 3 minutes.]
+      - advance: 299000
+      - expectNoText: ["log in didn't finish:"]
+      - advance: 3000
+      - expectText: ["log in didn't finish:", no answer from your browser after 5 minutes.]
       - expectControl: {role: radio, name: local, checked: true}
       - click: try again
       - expectCalls: {route: "POST /api/v1/sync/login", count: 2}
@@ -144,7 +146,7 @@ cases:
       - expectControl: {role: switch, name: new Git branches, checked: true}
       - select: {name: claude code sessions, value: "99999"}
       - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", subset: {values: {claude-retention-days: "99999"}}}
-      - expectText: ["hides keys and passwords, emails and names, file paths, and project names.", wren@example.com, <EMAIL>, your own patterns, soon]
+      - expectText: ["hides keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay.", wren@example.com, <EMAIL>, your own patterns, soon]
       # Redaction has one level, so it is stated and not asked.
       - expectControl: {role: combobox, name: redaction, present: false}
 

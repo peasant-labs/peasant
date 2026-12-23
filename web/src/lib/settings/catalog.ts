@@ -163,7 +163,7 @@ export const KEY_COPY: Readonly<Record<string, KeyCopy>> = {
     help: 'hides secrets, pii, paths and project details. applies to every publish, by hand or automatic.',
   },
   'selection.mode': {
-    label: 'record sessions from',
+    label: 'index sessions from',
     options: { all: 'all projects', selected: 'selected projects' },
   },
   'selection.autoIngestNewBranches': {

@@ -415,12 +415,12 @@ export function MapShell({
       {!sessionsFault && !connected && sessionsData && <StatusNote>{CONNECTION.staleNote}</StatusNote>}
       {graph && !graph.repoFound && (
         <StatusNote>
-          this folder isn&rsquo;t a git repository, so the map shows recorded work only.
+          this folder isn&rsquo;t a git repository, so the map shows indexed sessions only.
         </StatusNote>
       )}
       {graph && graph.repoFound && graph.parsedLanguages.length === 0 && (
         <StatusNote>
-          peasant can&rsquo;t read this project&rsquo;s languages yet, so the map shows recorded
+          peasant can&rsquo;t read this project&rsquo;s languages yet, so the map shows indexed
           work only.
         </StatusNote>
       )}

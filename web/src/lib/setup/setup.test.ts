@@ -6,12 +6,13 @@ import type { KickstartTree } from '@/lib/kickstart/model';
 import { loadCases, loadModels, loadTrees } from '@/test/fixtures/kickstart';
 import { SETUP_COPY } from './copy';
 import { viewForest, type ForestView } from './forest';
-import { formatElapsed } from './format';
+import { formatElapsed, formatTimeLeft } from './format';
 import { opensFirstSessions, SAVED_STEPS } from './steps';
 
 const PATH = 'src/lib/setup/testdata/setup.yaml';
 const fixture = YAML.parse(readFileSync(resolve(process.cwd(), PATH), 'utf8')) as {
   elapsed: { seconds: number; says: string }[];
+  timeLeft: { read: number; seconds: number; left: number; says: string | null }[];
   shared: Record<string, keyof typeof SETUP_COPY>;
   addresses: { raw: string; opens: boolean }[];
 };
@@ -49,6 +50,10 @@ it('names the saved steps as the server does', () => {
 
 it.each(fixture.elapsed)('$seconds seconds is $says', ({ seconds, says }) => {
   expect(formatElapsed(seconds)).toBe(says);
+});
+
+it.each(fixture.timeLeft)('$read read in $seconds s with $left left: $says', ({ says, ...pace }) => {
+  expect(formatTimeLeft(pace)).toBe(says);
 });
 
 it.each(fixture.addresses)('the address step=$raw opens the first sessions: $opens', ({ raw, opens }) => {
