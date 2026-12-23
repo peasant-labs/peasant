@@ -6,6 +6,7 @@ export const FEEDBACK_COPY = Object.freeze({
   descriptionMissing: 'say what happened first.',
   attached: 'attached',
   wholePage: 'the page',
+  home: 'home',
   takenOnOpen: 'taken as you opened feedback',
   closeUp: 'close-up of one element',
   hidden: 'transcripts hidden',
