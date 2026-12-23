@@ -540,7 +540,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $port = 8791
-          & .\zip\peasant.exe web start --no-browser --port $port
+          & .\zip\peasant.exe web start --background --no-browser --port $port
           if ($LASTEXITCODE -ne 0) { throw "web start exited $LASTEXITCODE" }
           try {
             $deadline = (Get-Date).AddSeconds(90)

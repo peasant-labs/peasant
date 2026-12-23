@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -42,6 +41,7 @@ func BuildWebCommand() *cobra.Command {
 		webPort         int
 		webDev          bool
 		webFg           bool
+		webBackground   bool
 		webNoBrowser    bool
 		webVerbose      bool
 		webExperimental bool
@@ -50,35 +50,52 @@ func BuildWebCommand() *cobra.Command {
 
 	webStartCmd := &cobra.Command{
 		Use:   "start",
-		Short: "Start the web dashboard server",
+		Short: "Open peasant in your browser",
+		Long: `Open peasant in your browser.
+
+The server runs in this terminal until you press ctrl+c. With --background it
+keeps running after the command returns, and "peasant web stop" stops it.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Flags are parsed; an error from here on is a runtime error, and
 			// its message is the actionable output, not the usage text.
 			cmd.SilenceUsage = true
 			if webVerbose {
 				configureVerboseLogging()
+			} else {
+				// The server runs in the person's terminal, where one line per
+				// request would bury the address and the way to stop it.
+				slog.SetLogLoggerLevel(slog.LevelWarn)
 			}
-			if webFg || webDev {
-				cfgPath := resolveConfigPath(cmd)
-				return runWebForeground(cmd, cfgPath, webPort, webDev, mockDataStore, webExperimental)
+			cfgPath := resolveConfigPath(cmd)
+			// Both modes ask about the port first. In the background the
+			// readiness probe accepts any answer on the port, so an earlier
+			// server that still holds it would be reported as the new one.
+			if addr, served := api.ServedLoopbackAddr(webPort); served {
+				return fmt.Errorf("web start: port %d already answers at %s, so no server was started. %s", webPort, addr, api.PortServedHint(webPort))
+			}
+			// The command a person runs upgrades a behind store, because its
+			// terminal can show the upgrade. The server it then becomes, or
+			// forks, never upgrades. A refusal ends the start here.
+			if err := prepareStoreForWebStart(cmd, webStartStoreTarget(cmd, cfgPath), cmd.ErrOrStderr()); err != nil {
+				return err
+			}
+			if !webBackground {
+				return runWebStart(cmd, webServeOptions{
+					configPath:    cfgPath,
+					port:          webPort,
+					dev:           webDev,
+					mockDataStore: mockDataStore,
+					experimental:  webExperimental,
+				}, webStartScreen{
+					out:         cmd.OutOrStdout(),
+					openBrowser: browser.Open,
+					noBrowser:   webNoBrowser,
+				})
 			}
 			spawn := webServerSpawnFor(cmd, webPort)
 			spawn.verbose = webVerbose
 			spawn.mockDataStore = mockDataStore
 			spawn.experimental = webExperimental
-			// The readiness probe accepts any answer on the port, so check the
-			// port first. Otherwise an earlier server that still holds it would
-			// answer the probe and be reported as the new one.
-			if addr, served := api.ServedLoopbackAddr(spawn.port); served {
-				return fmt.Errorf("web start: port %d already answers at %s, so no server was started. %s", spawn.port, addr, api.PortServedHint(spawn.port))
-			}
-			// The parent upgrades a behind store before it forks: the
-			// server child has no terminal and never upgrades. A refusal
-			// ends the start here, before a server that could not open its
-			// store is forked.
-			if err := prepareStoreForWebStart(cmd, webStartStoreTarget(cmd, resolveConfigPath(cmd)), cmd.ErrOrStderr()); err != nil {
-				return err
-			}
 			// A cancelled start is not a usage error: the readiness probe stops
 			// on the signal context, prints what it already knows, and exits
 			// non-zero with the cancellation.
@@ -91,16 +108,23 @@ func BuildWebCommand() *cobra.Command {
 		},
 	}
 	portFlagVar(webStartCmd.Flags(), &webPort, defaults.DefaultPort, "Port to listen on (1-65535)")
-	webStartCmd.Flags().BoolVar(&webDev, "dev", false, "Dev mode: proxy to Next.js dev server (implies --foreground)")
-	webStartCmd.Flags().BoolVar(&webFg, "foreground", false, "Run in foreground (no background fork)")
-	webStartCmd.Flags().BoolVar(&webNoBrowser, "no-browser", false, "Don't auto-open browser")
+	webStartCmd.Flags().BoolVar(&webDev, "dev", false, "Dev mode: proxy to the Next.js dev server")
+	webStartCmd.Flags().BoolVar(&webBackground, "background", false, "Keep the server running after this command returns; stop it with 'peasant web stop'")
+	// The server has run in the foreground by default since --background
+	// exists. The older flag stays accepted, for the scripts that pass it, and
+	// it is the marker the detached server's command line carries.
+	webStartCmd.Flags().BoolVar(&webFg, "foreground", false, "Run in this terminal (the default)")
+	_ = webStartCmd.Flags().MarkHidden("foreground")
+	webStartCmd.MarkFlagsMutuallyExclusive("background", "foreground")
+	webStartCmd.MarkFlagsMutuallyExclusive("background", "dev")
+	webStartCmd.Flags().BoolVar(&webNoBrowser, "no-browser", false, "Do not open the browser")
 	webStartCmd.Flags().BoolVar(&webVerbose, "verbose", false, "Enable verbose logging (debug level)")
 	webStartCmd.Flags().BoolVar(&webExperimental, "experimental", false, "Advertise the code-map navigation capability; the local app currently keeps the code map reachable by URL only, so the header and palette do not change")
 	webStartCmd.Flags().StringVar(&mockDataStore, "mock-data-store", "", "Use mock data store (comma-separated: web,tui,api or dashboard,sessions,trends,metrics,qualitySessions)")
 
 	webStopCmd := &cobra.Command{
 		Use:   "stop",
-		Short: "Stop the web dashboard server",
+		Short: "Stop the web server",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// A failed stop is never a usage mistake; the usage block
 			// would bury the reason.
@@ -134,11 +158,25 @@ func toMockConfigResponse(cfg *config.MockConfig) *api.MockConfigResponse {
 	}
 }
 
-// runWebForeground runs the server in the current process.
-func runWebForeground(cmd *cobra.Command, cfgPath string, port int, devMode bool, mockDataStore string, experimental bool) error {
-	ctx, cancel := context.WithCancel(cmd.Context())
+// webServeOptions is one web server run in this process.
+type webServeOptions struct {
+	configPath    string
+	port          int
+	dev           bool
+	mockDataStore string
+	experimental  bool
+	// listening is called once, when the server holds its port and before it
+	// answers the first request. A connection made from then on is served.
+	listening func()
+}
+
+// runWebForeground runs the server in this process until ctx ends or a client
+// asks it to shut down.
+func runWebForeground(ctx context.Context, cmd *cobra.Command, opts webServeOptions) error {
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	cfgPath := opts.configPath
 	// Load config
 	// Browsing remains independent of the ingestion selector. Apply only the
 	// runtime path override after the browsing loader validates other settings.
@@ -150,26 +188,13 @@ func runWebForeground(cmd *cobra.Command, cfgPath string, port int, devMode bool
 	visibility := sessionvisibility.New(cfg.Selection)
 
 	// Apply CLI overrides for mock data store
-	if mockDataStore != "" {
-		opts, err := ParseMockDataStore(mockDataStore)
+	if opts.mockDataStore != "" {
+		sections, err := ParseMockDataStore(opts.mockDataStore)
 		if err != nil {
 			return fmt.Errorf("invalid --mock-data-store: %w", err)
 		}
-		cfg.ApplyMockOverrides(opts, defaults.MockComponents.Web)
+		cfg.ApplyMockOverrides(sections, defaults.MockComponents.Web)
 	}
-
-	// Handle signals for graceful shutdown
-	sigCh := make(chan os.Signal, defaults.SignalBufferSize)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(sigCh)
-	go func() {
-		select {
-		case <-sigCh:
-			log.Println("Shutting down...")
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
 
 	// Open real analytics store
 	var realProvider api.DataProvider
@@ -180,10 +205,9 @@ func runWebForeground(cmd *cobra.Command, cfgPath string, port int, devMode bool
 	if target.optionsErr != nil {
 		fmt.Fprintf(os.Stderr, "warning: cannot configure managed generation reads: %v\n", target.optionsErr)
 	}
-	// A server process never upgrades the store: no terminal would show
-	// it. `peasant web start` upgrades in its parent before it forks this
-	// process; a server started any other way refuses a behind store with
-	// the command that upgrades it.
+	// The server never upgrades the store. `peasant web start` upgrades it
+	// before it calls this; a server started any other way refuses a behind
+	// store with the command that upgrades it.
 	if err := ensureStoreCurrent(cmd, dbPath, storeEntryServer); err != nil {
 		return err
 	}
@@ -205,13 +229,13 @@ func runWebForeground(cmd *cobra.Command, cfgPath string, port int, devMode bool
 	hub := api.NewHub(provider)
 
 	devProxy := ""
-	if devMode {
+	if opts.dev {
 		devProxy = defaults.DevProxy
 	}
 
 	// Sub-directory the embedded FS to strip the "web/out" prefix
 	var webFS fs.FS
-	if !devMode {
+	if !opts.dev {
 		var err error
 		webFS, err = fs.Sub(peasant.WebAssets, defaults.WebAssetsSubdir)
 		if err != nil {
@@ -228,7 +252,7 @@ func runWebForeground(cmd *cobra.Command, cfgPath string, port int, devMode bool
 		outputDir = filepath.Join(dataDir, "peasant-sync")
 	}
 
-	serverCfg := webServerConfig(cmd, cfg, cfgPath, port, devMode, devProxy, experimental, outputDir, provider, hub, webFS, analyticsStore)
+	serverCfg := webServerConfig(cmd, cfg, cfgPath, opts.port, opts.dev, devProxy, opts.experimental, outputDir, provider, hub, webFS, analyticsStore)
 	// A mocked sessions section serves mock session headers, so every
 	// transcript read must serve those sessions' turns rather than the
 	// analytics store's. They are written into a throwaway store that this
@@ -244,7 +268,13 @@ func runWebForeground(cmd *cobra.Command, cfgPath string, port int, devMode bool
 	}()
 	srv := api.NewServer(serverCfg)
 
-	return srv.ListenAndServe(ctx)
+	if err := srv.Listen(ctx); err != nil {
+		return err
+	}
+	if opts.listening != nil {
+		opts.listening()
+	}
+	return srv.Serve(ctx)
 }
 
 // webServerConfig is the whole production server configuration, including the
@@ -258,8 +288,7 @@ func webServerConfig(cmd *cobra.Command, cfg *config.Config, cfgPath string, por
 	}
 }
 
-// webServerSpawn is everything the detached `web start --foreground` child
-// needs to serve the same configuration and data as the command that forked it.
+// webServerSpawn is everything the detached `web start` child needs to serve the same configuration and data as the command that forked it.
 type webServerSpawn struct {
 	port          int
 	configPath    string
@@ -283,8 +312,11 @@ func webServerSpawnFor(cmd *cobra.Command, port int) webServerSpawn {
 	}
 }
 
+// args is the detached server's command line. It opens no browser: the command
+// that forked it does. --foreground stays first after the command, because the
+// `web stop` of an older build recognises its server by it.
 func (s webServerSpawn) args() []string {
-	args := []string{"web", "start", "--foreground", "--port", strconv.Itoa(s.port), "--config", s.configPath}
+	args := []string{"web", "start", "--foreground", "--port", strconv.Itoa(s.port), "--no-browser", "--config", s.configPath}
 	for _, override := range []struct{ flag, value string }{
 		{"--data-dir", s.dataDir},
 		{"--config-dir", s.configDir},
@@ -330,13 +362,8 @@ func spawnWebServer(spawn webServerSpawn) (pid int, pidFile string, err error) {
 
 	pid = cmd.Process.Pid
 
-	// Write PID file
-	pidFile = pidFilePath(spawn.port)
-	if err := os.MkdirAll(filepath.Dir(pidFile), defaults.PublicDirPerm); err != nil {
-		return pid, "", fmt.Errorf("failed to create state dir: %w", err)
-	}
-	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(pid)), defaults.PublicFilePerm); err != nil {
-		return pid, "", fmt.Errorf("failed to write PID file: %w", err)
+	if pidFile, err = writeWebPIDFile(spawn.port, pid); err != nil {
+		return pid, "", err
 	}
 
 	// Detach: parent exits, child continues
@@ -409,10 +436,10 @@ func runWebBackground(ctx context.Context, deps webStartDependencies, spawn webS
 		fmt.Fprintf(os.Stderr, "Warning: server may not be ready (health check timed out)\n")
 	}
 
-	fmt.Printf("Peasant web dashboard running at %s\n", serverURL)
-	fmt.Printf("To stop the server, run:\n")
-	fmt.Printf("  peasant web stop\n")
-	fmt.Printf("\nIf the server becomes unresponsive, the process ID (%d)\n", pid)
+	fmt.Printf("peasant is running at %s\n", serverURL)
+	fmt.Printf("it keeps running in the background. stop it with:\n")
+	fmt.Printf("  %s\n", webStopCommand(spawn.port))
+	fmt.Printf("\nif it stops answering, its process ID (%d)\n", pid)
 	fmt.Printf("is saved at %s\n", pidFile)
 
 	// A cancelled start stops the probe and leaves the server it forked

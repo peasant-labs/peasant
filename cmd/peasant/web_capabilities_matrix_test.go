@@ -178,7 +178,7 @@ func TestWebCapabilitiesMatrix(t *testing.T) {
 			_ = stop.Run()
 		})
 
-		cmd := exec.Command(bin, "web", "start", "--no-browser", "--port", strconv.Itoa(port))
+		cmd := exec.Command(bin, "web", "start", "--background", "--no-browser", "--port", strconv.Itoa(port))
 		cmd.Env = env
 		out, err := cmd.CombinedOutput()
 		if err == nil {
@@ -324,14 +324,14 @@ func runForegroundCase(t *testing.T, bin string, env []string, port int, experim
 	})
 }
 
-// runBackgroundCase starts `peasant web start` in background mode, which forks a
+// runBackgroundCase starts `peasant web start --background`, which forks a
 // detached foreground child and returns once the child is ready. The child
 // survives the parent, so it is shut down through the CLI's own stop path on
 // cleanup.
 func runBackgroundCase(t *testing.T, bin string, env []string, port int, experimental bool) {
 	t.Helper()
 
-	args := []string{"web", "start", "--no-browser", "--port", strconv.Itoa(port)}
+	args := []string{"web", "start", "--background", "--no-browser", "--port", strconv.Itoa(port)}
 	if experimental {
 		args = append(args, "--experimental")
 	}

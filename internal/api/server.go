@@ -402,7 +402,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	}
 
 	port := s.lns[0].Addr().(*net.TCPAddr).Port
-	log.Printf("Peasant web dashboard listening on http://localhost:%d", port)
+	slog.Info("http: listening", "port", port)
 
 	errCh := make(chan error, len(s.lns))
 	for _, ln := range s.lns {

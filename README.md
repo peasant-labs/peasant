@@ -88,7 +88,7 @@ privacy boundaries, and recovery behavior.
 | `peasant sessions list` | List ingested sessions |
 | `peasant sessions tag` | Manage session tags (add/remove/list) |
 | `peasant metrics compute` | Compute session metrics from stored transcripts |
-| `peasant web start` | Start the web dashboard server (default port 8690) |
+| `peasant web start` | Open peasant in your browser (default port 8690) |
 | `peasant web stop` | Stop the web dashboard server |
 | `peasant open --session <id>` | Record one session with its commits and open its transcript in the web dashboard (see [output](#peasant-open-output)) |
 | `peasant tui` | Launch the terminal UI (deprecated; use `peasant web` and `peasant annotate`) |
@@ -260,10 +260,14 @@ peasant service uninstall
 | Flag | Description |
 |------|-------------|
 | `--port <n>` | Port to listen on, 1-65535 (default 8690) |
-| `--foreground` | Run in foreground instead of forking to background |
-| `--no-browser` | Do not auto-open browser |
-| `--dev` | Proxy to Next.js dev server on localhost:3000 (implies --foreground) |
+| `--background` | Keep the server running after the command returns. `peasant web stop` stops it |
+| `--no-browser` | Do not open the browser |
+| `--dev` | Proxy to Next.js dev server on localhost:3000 |
 | `--mock-data-store <sections>` | Use mock data for specific sections (replaces config, not additive) |
+
+The server runs in the terminal that started it and opens the browser. Press `ctrl+c` to stop it.
+A script that must not wait passes `--background`. The older `--foreground` is still accepted and
+changes nothing.
 
 The server listens on the loopback interface only: `127.0.0.1`, and `::1` when the host has an
 IPv6 loopback. Other machines cannot reach it. `peasant web start` exits with an error while
@@ -719,7 +723,7 @@ Topic-specific fields:
 peasant web start
 
 # Backend proxies to Next.js dev server (hot reload)
-peasant web start --dev              # implies --foreground
+peasant web start --dev --no-browser
 
 # In another terminal:
 cd web && pnpm dev                # Next.js dev server on :3000
@@ -789,7 +793,7 @@ Start the server in one process and probe it from another:
 
 ```bash
 # Terminal 1: start server in foreground on a test port
-./peasant web start --port 9999 --foreground --no-browser
+./peasant web start --port 9999 --no-browser
 
 # Terminal 2: verify endpoints
 # Health check
@@ -811,10 +815,10 @@ Compare mock vs real data by running two servers:
 
 ```bash
 # Server A: real data
-./peasant web start --port 9990 --foreground --no-browser &
+./peasant web start --port 9990 --no-browser &
 
 # Server B: mock data for quality
-./peasant web start --port 9991 --foreground --no-browser --mock-data-store=web,qualitySessions &
+./peasant web start --port 9991 --no-browser --mock-data-store=web,qualitySessions &
 
 # Compare session counts
 REAL=$(curl -s http://localhost:9990/api/v1/sessions | jq '.sessions | length')

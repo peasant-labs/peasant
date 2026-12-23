@@ -383,8 +383,9 @@ sequenceDiagram
 
 ### Open a session in the local web app
 
-`peasant web start` forks a `--foreground` child that runs the server, waits for
-`/api/v1/health`, and opens the browser. `--no-browser` skips step 2.
+`peasant web start` runs the server in the terminal and opens the browser. `--no-browser`
+skips step 2. `--background` forks a child that runs the server, waits for `/api/v1/health`,
+and returns.
 
 ```mermaid
 sequenceDiagram
@@ -531,8 +532,8 @@ sequenceDiagram
   participant st as store
   participant srv as api.Server
   participant br as browser
-  dev->>parent: peasant web start
-  parent->>child: runWebBackground: fork --foreground
+  dev->>parent: peasant web start --background
+  parent->>child: runWebBackground: fork the server
   child->>child: runWebForeground: config.Load
   child->>st: store.Open
   child->>child: NewStoreDataProvider, NewProgressiveProvider, NewHub
