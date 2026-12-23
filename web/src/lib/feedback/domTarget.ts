@@ -1,3 +1,4 @@
+import { isInsideMaskedElement } from './masking';
 import {
   PickerDirection,
   type ElementPickerAdapter,
@@ -56,8 +57,8 @@ export function isTooLargeRect(rect: ViewportSize, viewport: ViewportSize): bool
  * chain with up to {@link CLASS_LIMIT} classes per step and an `:nth-of-type`
  * disambiguator when siblings share a tag.
  */
-export function feedbackSelectorFor(el: Element): string {
-  if (el.id) return '#' + el.id;
+export function feedbackSelectorFor(el: Element, useIds = true): string {
+  if (useIds && el.id) return '#' + el.id;
   const parts: string[] = [];
   let node: Element | null = el;
   let depth = 0;
@@ -74,7 +75,7 @@ export function feedbackSelectorFor(el: Element): string {
       if (sameTag.length > 1) part += `:nth-of-type(${sameTag.indexOf(current) + 1})`;
     }
     parts.unshift(part);
-    if (current.id) {
+    if (useIds && current.id) {
       parts[0] = '#' + current.id;
       break;
     }
@@ -87,9 +88,9 @@ export function feedbackSelectorFor(el: Element): string {
  * A cheap label for the hover tag and payload fallback: tag, id, and the first
  * {@link CLASS_LIMIT} classes. Never touches `textContent` so pointer-move stays layout-free.
  */
-export function feedbackLabelFor(el: Element): string {
+export function feedbackLabelFor(el: Element, useIds = true): string {
   const classes = Array.from(el.classList).slice(0, CLASS_LIMIT);
-  return el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (classes.length ? '.' + classes.join('.') : '');
+  return el.tagName.toLowerCase() + (useIds && el.id ? '#' + el.id : '') + (classes.length ? '.' + classes.join('.') : '');
 }
 
 /**
@@ -114,6 +115,29 @@ export function feedbackSectionOf(el: Element): string {
   return '';
 }
 
+/**
+ * The text of an element without what a screenshot of it hides: a row is not hidden
+ * itself, but the session title inside it is.
+ */
+function unmaskedTextOf(el: Element): string {
+  const texts = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let shown = '';
+  while (texts.nextNode()) {
+    const parent = texts.currentNode.parentElement;
+    if (parent !== null && !isInsideMaskedElement(parent)) shown += texts.currentNode.nodeValue ?? '';
+  }
+  return shown;
+}
+
+/**
+ * The heading of the section an element is in, for a public issue. The section's
+ * `aria-label` and id are not read: they can hold a project or branch name.
+ */
+function publicSectionOf(el: Element): string {
+  const heading = el.closest('section')?.querySelector('h1, h2, h3, h4');
+  return heading ? unmaskedTextOf(heading).replace(/\s+/g, ' ').trim() : '';
+}
+
 /** Builds the legacy dev-annotate element description. */
 export function feedbackTargetFrom(el: Element): LegacyDomTarget {
   return {
@@ -125,8 +149,9 @@ export function feedbackTargetFrom(el: Element): LegacyDomTarget {
 }
 
 /**
- * Collapses whitespace in `textContent` and caps at `maxChars` (default 120).
- * Returns a fixed placeholder when the element is inside a masked region.
+ * Collapses whitespace in the text an element shows and caps it at `maxChars` (default
+ * 120). Text a screenshot hides is left out, and an element inside a masked region gives
+ * a fixed placeholder.
  */
 export function safeTextSnippetFor(
   el: Element,
@@ -135,17 +160,20 @@ export function safeTextSnippetFor(
 ): string {
   if (masked) return MASKED_TEXT_SNIPPET;
   if (maxChars <= 0) return '';
-  const collapsed = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const collapsed = unmaskedTextOf(el).replace(/\s+/g, ' ').trim();
   return collapsed.length <= maxChars ? collapsed : collapsed.slice(0, maxChars);
 }
 
-/** Builds the sanitized picked-element summary for the in-app feedback widget. */
+/**
+ * Builds the sanitized picked-element summary for the in-app feedback widget. It goes
+ * into a public issue, so ids stay out of it: some are made from a file or project name.
+ */
 export function describePickedElement(el: Element, masked: boolean): PickedElementDraft {
   const rect = el.getBoundingClientRect();
   return {
-    selector: feedbackSelectorFor(el),
-    label: feedbackLabelFor(el),
-    section: feedbackSectionOf(el),
+    selector: feedbackSelectorFor(el, false),
+    label: feedbackLabelFor(el, false),
+    section: publicSectionOf(el),
     textSnippet: safeTextSnippetFor(el, masked),
     box: {
       top: rect.top,

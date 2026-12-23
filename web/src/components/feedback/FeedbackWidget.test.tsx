@@ -163,7 +163,7 @@ describe('FeedbackWidget', () => {
     expect(parsed.searchParams.has('screenshot')).toBe(false);
     expect(parsed.searchParams.get('title')).toBe('Sidebar button clipped');
     expect(parsed.searchParams.get('environment')?.startsWith('```text\npeasant version: 0.12.3\n')).toBe(true);
-    expect(parsed.searchParams.get('environment')).toContain('route: /sessions/test-123');
+    expect(parsed.searchParams.get('environment')).toContain('route: /sessions/[hidden]');
 
     // Still transitions to Submitted even when window.open returns null (popup blocked).
     expect(screen.getByRole('dialog', { name: ComposeFeedbackLabels.SubmittedTitle })).toBeInTheDocument();
@@ -346,10 +346,10 @@ describe('FeedbackWidget', () => {
     });
     fireEvent.click(removeFirstBtn);
     const templatePreview = screen.getByLabelText(ComposeFeedbackLabels.TemplatePreview);
-    expect(templatePreview.textContent).not.toContain('button#first-btn');
+    expect(templatePreview.textContent).not.toContain('element 2 (');
     expect(templatePreview.textContent).toContain('<!-- paste image 1 -->\n<!-- paste image 2 -->');
     expect(templatePreview.textContent).toContain('<details><summary>picked elements</summary>');
-    expect(templatePreview.textContent).toContain('element 1 (image 2): button#second-btn');
+    expect(templatePreview.textContent).toContain('element 1 (image 2): button');
     expect(
       screen.getByRole('img', { name: captureImageAlt(1, CaptureKind.Page.label, MaskMode.Unmasked.label) }),
     ).toBeInTheDocument();

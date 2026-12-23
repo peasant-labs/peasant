@@ -68,6 +68,14 @@ interface BackgroundCase {
   expectedBackground: string;
 }
 
+interface HiddenTextCase {
+  name: string;
+  html: string;
+  pick: string;
+  engineHandsOver: string;
+  pictures: number;
+}
+
 interface ClipboardCase {
   name: string;
   isSecureContext: boolean;
@@ -79,12 +87,20 @@ interface ClipboardCase {
   expectedOutcome: ClipboardOutcome;
 }
 
-function loadFixture(): { backgroundCases: BackgroundCase[]; clipboardCases: ClipboardCase[] } {
+function loadFixture(): { hiddenTextCases: HiddenTextCase[]; backgroundCases: BackgroundCase[]; clipboardCases: ClipboardCase[] } {
   const root = requireRecord(
     parseStrictYAML(readFileSync(resolve(process.cwd(), FIXTURE_PATH), 'utf8'), 'capture_cases'),
     'capture_cases',
   );
-  requireExactRequiredFields(root, ['backgroundCases', 'clipboardCases'], 'capture_cases');
+  requireExactRequiredFields(root, ['hiddenTextCases', 'backgroundCases', 'clipboardCases'], 'capture_cases');
+
+  const hiddenTextCases = loadInventory(root, 'hiddenTextCases').map((row, index) => {
+    requireExactRequiredFields(row, ['name', 'html', 'pick', 'engineHandsOver', 'pictures'], `hiddenTextCases[${index}]`);
+    if (typeof row.engineHandsOver !== 'string' || !(row.engineHandsOver in ENGINE_COPIES)) {
+      throw new Error(`hiddenTextCases[${index}].engineHandsOver is invalid`);
+    }
+    return row as unknown as HiddenTextCase;
+  });
 
   const backgroundCases = loadInventory(root, 'backgroundCases').map((row, index): BackgroundCase => {
     requireExactRequiredFields(
@@ -152,10 +168,8 @@ function loadFixture(): { backgroundCases: BackgroundCase[]; clipboardCases: Cli
     };
   });
 
-  return { backgroundCases, clipboardCases };
+  return { hiddenTextCases, backgroundCases, clipboardCases };
 }
-
-const FIXTURE = loadFixture();
 
 function makeBox(width: number, height: number): DOMRect {
   return {
@@ -170,6 +184,44 @@ function makeBox(width: number, height: number): DOMRect {
     toJSON: () => ({ width, height }),
   } as DOMRect;
 }
+
+/** What the capture engine does before it draws: it copies the element and knows where each part came from. */
+function copyOf(el: Element): { clone: Element; nodeMap: Map<Node, Node> } {
+  const clone = el.cloneNode(true) as Element;
+  const sources = [el, ...el.querySelectorAll('*')];
+  return { clone, nodeMap: new Map([clone, ...clone.querySelectorAll('*')].map((part, index) => [part, sources[index]])) };
+}
+
+type EngineCopy = Parameters<NonNullable<SnapdomCaptureOptions['plugins']>[number]['afterClone']>[0];
+
+function handOver(options: SnapdomCaptureOptions | undefined, copy: EngineCopy): void {
+  for (const plugin of options?.plugins ?? []) plugin.afterClone(copy);
+}
+
+/** What a capture engine hands over before it draws, by what goes wrong with it. `null` is nothing at all. */
+const ENGINE_COPIES: Readonly<Record<string, (el: Element) => EngineCopy | null>> = {
+  'a whole copy': copyOf,
+  'a copy with a part moved to the top': (el) => {
+    const copy = copyOf(el);
+    const moved = copy.clone.querySelector('.bar');
+    if (moved) copy.clone.append(moved);
+    return copy;
+  },
+  'a copy with no sources': (el) => ({ clone: copyOf(el).clone }),
+  'a copy with the wrong sources': (el) => {
+    const { clone, nodeMap } = copyOf(el);
+    return { clone, nodeMap: new Map([...nodeMap.keys()].map((part) => [part, document.body])) };
+  },
+  'an empty copy': () => ({ clone: null, nodeMap: new Map() }),
+  'nothing': () => null,
+};
+
+/** The copy a picture was drawn from. */
+function copyFor(el: Element, options: SnapdomCaptureOptions | undefined): void {
+  handOver(options, copyOf(el));
+}
+
+const FIXTURE = loadFixture();
 
 describe('capture', () => {
   const originalCreateObjectURL = URL.createObjectURL;
@@ -219,7 +271,8 @@ describe('capture', () => {
 
     const blob = new Blob(['el-png'], { type: 'image/png' });
     let stylePresentAtSnapdom = false;
-    const snapdomMock: SnapdomFn = vi.fn(async () => {
+    const snapdomMock: SnapdomFn = vi.fn(async (el, options) => {
+      copyFor(el, options);
       stylePresentAtSnapdom = document.querySelector('style[data-feedback-widget="mask-style"]') !== null;
       return {
         meta: { w0: 100, h0: 40, targetW: 100, targetH: 40 },
@@ -261,10 +314,13 @@ describe('capture', () => {
     target.getBoundingClientRect = () => makeBox(80, 30);
     document.body.appendChild(target);
 
-    const snapdomMock: SnapdomFn = vi.fn(async () => ({
-      meta: { w0: 80, h0: 30, targetW: 80, targetH: 30 },
-      toBlob: async () => new Blob(['el-png'], { type: 'image/png' }),
-    }));
+    const snapdomMock: SnapdomFn = vi.fn(async (el, options) => {
+      copyFor(el, options);
+      return {
+        meta: { w0: 80, h0: 30, targetW: 80, targetH: 30 },
+        toBlob: async () => new Blob(['el-png'], { type: 'image/png' }),
+      };
+    });
 
     const result = await captureFeedbackArtifacts(
       { elements: [{ id: 1, el: target }], capturePage: false, maskMode: MaskMode.Masked },
@@ -291,6 +347,7 @@ describe('capture', () => {
     const calls: Array<{ el: Element; options: SnapdomCaptureOptions | undefined; stylePresent: boolean; styleText: string }> = [];
 
     const snapdomMock: SnapdomFn = vi.fn(async (el, options) => {
+      copyFor(el, options);
       const styleEl = document.querySelector('style[data-feedback-widget="mask-style"]');
       calls.push({
         el,
@@ -351,6 +408,32 @@ describe('capture', () => {
     expect(calls[2].stylePresent).toBe(true);
     expect(calls[2].options?.exclude).toEqual([...FEEDBACK_EXCLUDE_SELECTORS]);
     expect(calls[2].options?.clip).toBe('viewport');
+  });
+
+  it.each(FIXTURE.hiddenTextCases)('hidden or no picture: $name', async (c) => {
+    document.body.innerHTML = c.html;
+    const target = document.body.querySelector(c.pick)!;
+    const drawn: string[] = [];
+    const toBlob = vi.fn(async () => new Blob(['png'], { type: 'image/png' }));
+    const snapdomMock: SnapdomFn = async (el, options) => {
+      const copy = ENGINE_COPIES[c.engineHandsOver](el);
+      if (copy !== null) handOver(options, copy);
+      drawn.push(copy?.clone?.textContent ?? '');
+      return { toBlob };
+    };
+
+    const result = await captureFeedbackArtifacts(
+      { elements: [{ id: 1, el: target }], capturePage: true, maskMode: MaskMode.Masked },
+      { loadSnapdom: async () => snapdomMock, waitForPaint: async () => {} },
+    );
+
+    expect(result.captures).toHaveLength(c.pictures);
+    expect(result.errors).toHaveLength(2 - c.pictures);
+    for (const error of result.errors) expect(error).toContain('could not hide the transcript text');
+    expect(toBlob).toHaveBeenCalledTimes(c.pictures);
+    if (c.pictures > 0) expect(drawn.join(' ')).not.toContain('secret');
+    // The page itself keeps its text: only the copy changes.
+    expect(document.body.innerHTML).toBe(c.html);
   });
 
   it.each(FIXTURE.backgroundCases)('background: $name', async (c) => {
@@ -414,10 +497,11 @@ describe('capture', () => {
     document.body.appendChild(target);
     const pageBlob = new Blob(['page-png'], { type: 'image/png' });
 
-    const snapdomMock: SnapdomFn = vi.fn(async (el) => {
+    const snapdomMock: SnapdomFn = vi.fn(async (el, options) => {
       if (el === target) {
         throw new Error('element tainted');
       }
+      copyFor(el, options);
       return {
         meta: { w0: 1024, h0: 768, targetW: 1024, targetH: 768 },
         toBlob: async () => pageBlob,

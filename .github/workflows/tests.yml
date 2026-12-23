@@ -1104,6 +1104,13 @@ jobs:
           mkdir -p /tmp/opencode
           PLAYWRIGHT_MODULE=@playwright/test node web/scripts/visual/home-pages-visual.mjs
 
+      # The saved pixels of a feedback screenshot, in Chromium's and in Safari's engine.
+      - name: Gate hidden text in feedback screenshots
+        run: |
+          set -euo pipefail
+          PLAYWRIGHT_MODULE=@playwright/test FEEDBACK_MASK_BROWSERS=chromium,webkit \
+            node web/scripts/visual/feedback-mask-visual.mjs
+
   windows:
     name: windows-latest
     needs: changes
