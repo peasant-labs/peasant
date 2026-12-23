@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseStrictYAML, requireExactFields, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 import { createPublishWorld, loadPublishStates } from '@/app/share/testdata/publish-popup-states.mjs';
-import { useRedactionPipeline, type RedactionCache, type RedactionCacheEntry } from './redactionScan';
+import { everyScanPassed, useRedactionPipeline, type RedactionCache, type RedactionCacheEntry } from './redactionScan';
 import { otherScanFailure } from './scanFailure';
 import { boundaryDomain, boundaryResponse, REDACTION_REVIEW_BOUNDARIES } from '@/test/fixtures/redaction-review-boundaries';
 import * as mockData from '@/lib/share/mock-data';
@@ -62,6 +62,34 @@ describe('untrusted scan success', () => {
     act(() => hook.result.current.runScan(true));
     await waitFor(() => expect(hook.result.current.scanError).toBeNull());
     expect(hook.result.current.isReviewReady()).toBe(true);
+  });
+});
+
+describe('several sessions', () => {
+  it('scans the rest when a session whose scan never answers is no longer a target', async () => {
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      const id = new URL(url, 'http://scan.test').searchParams.get('session_id')!;
+      asked.push(id);
+      return id === 'stuck' ? new Promise<Response>(() => {}) : Promise.resolve(Response.json(boundaryResponse()));
+    }));
+    const hook = renderHook(({ ids }: { ids: string[] }) => {
+      const [cache, setCache] = useState<RedactionCache>(() => new Map());
+      const targets = useMemo(() => ids.map((id) => ({ id })), [ids]);
+      return { ...useRedactionPipeline(targets, 'standard', false, cache, setCache), cache };
+    }, { initialProps: { ids: ['stuck', 'next'] } });
+    await waitFor(() => expect(asked).toEqual(['stuck']));
+    // A session that waits for its turn is not scanning yet, and not passed.
+    expect(hook.result.current.cache.has('standard:next')).toBe(false);
+    expect(hook.result.current.phase).toBe('scanning');
+    expect(everyScanPassed(hook.result.current.cache, 'standard', [{ id: 'stuck' }, { id: 'next' }])).toBe(false);
+    hook.rerender({ ids: ['next'] });
+    await waitFor(() => expect(hook.result.current.phase).toBe('ready'));
+    expect(asked).toEqual(['stuck', 'next']);
+    expect(hook.result.current.isReviewReady()).toBe(true);
+    expect(everyScanPassed(hook.result.current.cache, 'standard', [{ id: 'next' }])).toBe(true);
+    // A scan of other content, such as one the transcript page made, is not a pass.
+    expect(everyScanPassed(hook.result.current.cache, 'standard', [{ id: 'next', version: 'grown' }])).toBe(false);
   });
 });
 

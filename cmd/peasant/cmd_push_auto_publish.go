@@ -28,6 +28,10 @@ func autoPublishRulesPath(cmd *cobra.Command) string {
 	return autopublish.Path(defaults.ResolveConfigDirPathWith(configDirOverride(cmd)))
 }
 
+// autoPublishPrivate says who can read what a rule without a collective
+// publishes.
+const autoPublishPrivate = "a new transcript is private to you, and an update keeps its readers"
+
 // autoPublishPlan is what the auto-publish rules decide for one push.
 //
 // The rules are matched per session, against the repository the session was
@@ -45,7 +49,8 @@ type autoPublishPlan struct {
 	pinned map[string]bool
 	// collectives are the collectives each session a rule publishes is shared
 	// with, by session. Every bound session has an entry; an empty one means
-	// the rule names no collective, so only the owner can read it.
+	// the rule names no collective, so a new transcript is private and an
+	// update keeps its readers.
 	collectives map[string][]schema.VillageUUID
 	// rules are the identifiers of the rules that publish in this push.
 	rules []string
@@ -207,11 +212,11 @@ func refuseAudienceFlagsUnderRules(cmd *cobra.Command) error {
 // not published, and the reasons are the fix.
 func reportAutoPublishPlan(w io.Writer, quiet bool, plan autoPublishPlan) {
 	if !quiet && len(plan.rules) > 0 {
-		readers := "and are shared with their rule's collectives"
+		readers := "they publish private and are shared with their rule's collectives"
 		if !plan.shares() {
-			readers = "and only you can read them"
+			readers = autoPublishPrivate
 		}
-		fmt.Fprintf(w, "auto-publish: rule %s binds %d session(s) of this push; they publish private %s\n",
+		fmt.Fprintf(w, "auto-publish: rule %s binds %d session(s) of this push; %s\n",
 			strings.Join(plan.rules, ", "), len(plan.collectives), readers)
 	}
 	if !quiet && plan.unbound > 0 {

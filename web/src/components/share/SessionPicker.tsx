@@ -79,6 +79,7 @@ export function sessionCheckboxLabel(sessionId: string): string {
 
 /** The words the chooser's own controls and levels carry. */
 export const SessionPickerLabels = Object.freeze({
+  Chooser: 'choose sessions to publish',
   Search: 'search sessions to publish',
   Filters: 'filters',
   SelectAll: 'select all',
@@ -314,7 +315,7 @@ export function SessionPicker({
           </Button>
         </div>
       </div>
-      <div className="share-choose-list" aria-label="choose sessions to publish">
+      <div className="share-choose-list" aria-label={SessionPickerLabels.Chooser}>
         {groups.length === 0 && filtering && <p className="share-choose-empty">{SessionPickerLabels.NoMatch}</p>}
         <div className="share-rows">
         {groups.map((project) => {

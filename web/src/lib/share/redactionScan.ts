@@ -86,6 +86,18 @@ function validatedEntry(entry: RedactionCacheEntry): RedactionCacheEntry {
   }
 }
 
+/** Whether every target has a finished, readable scan of its current content. Nothing is published without one. */
+export function everyScanPassed(cache: RedactionCache, level: RedactionLevel, targets: readonly RedactionScanTarget[]): boolean {
+  return targets.every((target) => {
+    const entry = cache.get(redactionCacheKey(level, target.id));
+    return scanPassed(entry) && entryIsCurrent(entry, target);
+  });
+}
+
+function scanPassed(entry: RedactionCacheEntry | undefined): boolean {
+  return entry !== undefined && validatedEntry(entry).status === 'success';
+}
+
 export interface RedactionPipeline {
   phase: 'scanning' | 'ready';
   scanProgress: number;
@@ -173,6 +185,11 @@ export function useRedactionPipeline(
   const cacheRef = useRef(cache);
   cacheRef.current = cache;
   const activeScanRef = useRef<string | null>(null);
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const runScan = useCallback(
     (force = false) => {
@@ -192,18 +209,15 @@ export function useRedactionPipeline(
         return;
       }
 
-      const startedAt = Date.now();
-      onCacheChange((prev) => {
-        const next = new Map(prev);
-        for (const target of pending) {
-          next.set(redactionCacheKey(redactionLevel, target.id), { status: 'scanning', startedAt, version: target.version });
-        }
-        return next;
-      });
-
+      // A session counts as scanning only while its own request runs, so one
+      // that never answers holds back nothing once it is no longer a target.
       (async () => {
         for (const target of pending) {
+          if (!mountedRef.current || activeScanRef.current !== contextKey) return;
           const key = redactionCacheKey(redactionLevel, target.id);
+          const scanning: RedactionCacheEntry = { status: 'scanning', startedAt: Date.now(), version: target.version };
+          cacheRef.current = new Map(cacheRef.current).set(key, scanning);
+          onCacheChange((prev) => new Map(prev).set(key, scanning));
           try {
             let result;
             if (useMock) {
@@ -254,7 +268,7 @@ export function useRedactionPipeline(
     runScan,
     isReviewReady: () => activeScanRef.current === null && targets.length > 0 && targets.every((target) => {
       const entry = cacheRef.current.get(redactionCacheKey(redactionLevel, target.id));
-      return entry?.status === 'success' && entryIsCurrent(entry, target) && validatedEntry(entry).status === 'success';
+      return entryIsCurrent(entry, target) && scanPassed(entry);
     }),
   };
 }
