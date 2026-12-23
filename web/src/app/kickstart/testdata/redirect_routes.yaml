@@ -104,7 +104,6 @@ cases:
     origin: settings
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: setup-edited}}
-      "GET /api/v1/kickstart/status": {body: {configured: true}}
     steps:
       # From settings there is no welcome page: it opens at the first step.
       - expectNoText: [welcome to peasant]

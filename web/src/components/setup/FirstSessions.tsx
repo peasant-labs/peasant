@@ -1,18 +1,20 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Button, FeedbackPanel, ProviderIcon, Skeleton } from '@/lib/ft-ui';
 import { ConflictPane } from '@/components/kickstart/ConflictPane';
+import { StaleNotice } from '@/components/kickstart/StaleNotice';
 import { ScanNotice, ScanProgress, useFinishedScans } from '@/components/kickstart/SelectionStep';
 import { formatCount } from '@/lib/setup/format';
 import { SETUP_COPY } from '@/lib/setup/copy';
-import { selectableIds, sessionRows, type ForestNode } from '@/lib/setup/forest';
+import { sessionRows, type ForestNode } from '@/lib/setup/forest';
 import { harnessName, SETUP_HARNESSES } from '@/lib/setup/harnesses';
 import { FIRST_SESSIONS_STEP, SAVED_STEPS } from '@/lib/setup/steps';
 import { kickstartCopy } from '@/lib/kickstart/copy';
 import type { KickstartField } from '@/lib/kickstart/model';
 import { useKickstartSession } from '@/lib/kickstart/useKickstartSession';
-import { KickstartCloseReason, KickstartIngestState, KickstartScanState, KickstartScope } from '@/lib/kickstart/values';
+import { useSelectedIds } from '@/lib/kickstart/useSelectedIds';
+import { KickstartCloseReason, KickstartScanState, KickstartScope } from '@/lib/kickstart/values';
 import { selectedIds, treeField } from '@/lib/kickstart/view';
 import { Importing } from './Importing';
 import { SetupDone } from './SetupDone';
@@ -45,14 +47,11 @@ function chosenOf(field: KickstartField | undefined): { ids: readonly string[]; 
  * what starts the import.
  */
 export function FirstSessions({
-  startEmpty,
   notes,
   onBack,
   onExit,
   onFinish,
 }: {
-  /** The first save on this computer: nothing is chosen until the person chooses. */
-  startEmpty: boolean;
   /** What the save of the three steps had to say, if anything. */
   notes: readonly string[];
   onBack: () => void;
@@ -68,30 +67,10 @@ export function FirstSessions({
 
   const nodes: readonly ForestNode[] = tree === null ? NO_ROWS : tree.nodes;
   const field = useMemo(() => session?.stops.map(treeField).find((found) => found !== undefined), [session]);
-  const { ids: chosen, error: chosenError } = useMemo(() => chosenOf(field), [field]);
+  const { ids: served, error: chosenError } = useMemo(() => chosenOf(field), [field]);
+  const { ids: chosen, select } = useSelectedIds(served, api.selectIds);
   const total = useMemo(() => sessionRows(nodes).length, [nodes]);
   const scanned = scan !== null && scan.state === KickstartScanState.Done;
-
-  // With no saved choice the server starts from every session. On a first setup
-  // that default is cleared once, before the list is drawn, so what is imported
-  // is what the person ticked. A choice already made in this session is kept.
-  const [cleared, setCleared] = useState(!startEmpty);
-  const clearing = useRef(false);
-  const { selectIds } = api;
-  useEffect(() => {
-    if (cleared || clearing.current || !scanned || tree === null || field === undefined) return;
-    const every = selectableIds(tree.nodes);
-    const held = new Set(chosen);
-    if (every.length === 0 || !every.every((id) => held.has(id))) {
-      setCleared(true);
-      return;
-    }
-    clearing.current = true;
-    // A refusal is shown by the page; the list is drawn either way.
-    void selectIds([]).then(() => setCleared(true));
-  }, [chosen, cleared, field, scanned, selectIds, tree]);
-
-  const onSelectionChange = useCallback((ids: readonly string[]) => void selectIds(ids), [selectIds]);
 
   const committed = ending?.committed ?? null;
   const rail = (completed: ReadonlySet<string>): SetupRail => ({
@@ -99,7 +78,8 @@ export function FirstSessions({
     current: FIRST_SESSIONS_STEP,
     completed,
     reachable: committed === null && !skipped ? SAVED_IDS : new Set(),
-    onJump: onBack,
+    // Setup is over once an import was started or skipped: the steps are not reopened from here.
+    onJump: committed === null && !skipped ? onBack : () => {},
   });
 
   if (skipped || finished) {
@@ -108,6 +88,7 @@ export function FirstSessions({
       <SetupDone
         rail={{ ...rail(finished ? ALL_IDS : SAVED_IDS), current: null }}
         imported={ingest === null ? 0 : ingest.new + ingest.updated}
+        chosen={chosen.length}
         onExit={onExit}
         onFinish={onFinish}
       />
@@ -130,8 +111,9 @@ export function FirstSessions({
   const skip = () => setSkipped(true);
   const expired = ending !== null && ending.reason === KickstartCloseReason.Expired;
   const failure = expired || api.openError !== null;
-  const empty = !failure && scanned && tree !== null && total === 0;
-  const listing = !failure && !empty && tree !== null && cleared && total > 0;
+  // The forest is read again when a scan ends: until it is here, nothing is known to be missing.
+  const empty = !failure && scanned && tree !== null && !api.treeLoading && total === 0;
+  const listing = !failure && !empty && tree !== null && total > 0;
   const primary: SetupAction = listing
     ? { label: chosen.length > 0 ? `import ${formatCount(chosen.length)}` : 'import', run: () => void api.commit(), disabled: chosen.length === 0 || api.pending > 0, busy: api.committing }
     : { label: 'skip for now', run: skip };
@@ -181,6 +163,7 @@ export function FirstSessions({
           {session !== null && conflicts.length > 0 && (
             <ConflictPane copy={copy} session={session} rows={conflicts} resolve={(key, resolution) => void api.resolve(key, resolution)} />
           )}
+          {session !== null && <StaleNotice session={session} overwritten={api.overwritten} dismiss={api.dismissOverwritten} />}
           <ScanProgress api={api} />
           <ScanNotice scan={scan} />
           {api.treeError !== null && (
@@ -198,7 +181,7 @@ export function FirstSessions({
           )}
           {!listing && api.treeError === null && scan?.state !== KickstartScanState.Error && <Skeleton label="listing your sessions" lines={4} />}
           {listing && (
-            <FirstSessionsList nodes={nodes} chosen={chosen} onSelectionChange={onSelectionChange} sessionId={session?.id ?? null} scanGeneration={finishedScans} />
+            <FirstSessionsList nodes={nodes} chosen={chosen} onSelectionChange={select} sessionId={session?.id ?? null} scanGeneration={finishedScans} />
           )}
         </>
       )}

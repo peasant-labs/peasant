@@ -40,11 +40,13 @@ type setupStopFixture struct {
 }
 
 type setupCase struct {
-	Name           string   `yaml:"name"`
-	Connected      bool     `yaml:"connected"`
-	ClaudeSessions bool     `yaml:"claudeSessions"`
-	Scan           string   `yaml:"scan"`
-	Fields         []string `yaml:"fields"`
+	Name           string `yaml:"name"`
+	Connected      bool   `yaml:"connected"`
+	ClaudeSessions bool   `yaml:"claudeSessions"`
+	// ClaudeInstalled is a computer with a Claude Code folder.
+	ClaudeInstalled bool     `yaml:"claudeInstalled"`
+	Scan            string   `yaml:"scan"`
+	Fields          []string `yaml:"fields"`
 }
 
 type setupDocument struct {
@@ -151,7 +153,8 @@ func TestSetupModelVisibleFields(t *testing.T) {
 			}
 			context := onboarding.WriteContext{
 				Config: config.BaseConfig(), VillageConnected: row.Connected,
-				LoginAvailable: true, ClaudeSessions: row.ClaudeSessions, ScanState: scan,
+				LoginAvailable: true, ClaudeSessions: row.ClaudeSessions,
+				ClaudeInstalled: row.ClaudeInstalled, ScanState: scan,
 			}
 			var got []string
 			for _, field := range model.Fields() {

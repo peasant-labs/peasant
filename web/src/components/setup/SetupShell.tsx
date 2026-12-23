@@ -38,6 +38,9 @@ export interface SetupShellProps {
   readonly children: ReactNode;
 }
 
+/** Whether a page of setup was drawn since the app loaded: from then on, a new page is announced. */
+let shownBefore = false;
+
 /** The primary action as a button, with its key. */
 export function PrimaryAction({ action }: { action: SetupAction }) {
   return (
@@ -57,11 +60,10 @@ export function PrimaryAction({ action }: { action: SetupAction }) {
  */
 export function SetupShell({ title, rail, onExit, onBack, primary, footNote, footStart, footEnd, children }: SetupShellProps) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const shown = useRef(title);
   useEffect(() => {
-    if (shown.current === title) return;
-    shown.current = title;
-    heading.current?.focus();
+    // The first page of a visit leaves focus where the browser put it.
+    if (shownBefore) heading.current?.focus();
+    shownBefore = true;
   }, [title]);
   useEnterAction(primary === undefined || primary.disabled || primary.busy ? null : primary.run);
 

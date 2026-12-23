@@ -41,8 +41,7 @@ shared:
   SetupWelcomeLocal: welcomeLocal
   SetupNoSessionsTitle: noSessionsTitle
   SetupNoSessionsBody: noSessionsBody
-entries:
-  - {raw: first-sessions, entry: first-sessions}
-  - {raw: sessions, entry: sessions}
-  - {raw: First-Sessions, entry: null}
-  - {raw: "", entry: null}
+addresses:
+  - {raw: first-sessions, opens: true}
+  - {raw: First-Sessions, opens: false}
+  - {raw: "", opens: false}

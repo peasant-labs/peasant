@@ -101,6 +101,8 @@ type kickstartSpec struct {
 	// RetentionDays is the cleanup period Claude Code already has, which the
 	// retention stop shows and the review explains. Empty keeps 90.
 	RetentionDays int `yaml:"retentionDays"`
+	// NoClaude is a computer without a Claude Code folder.
+	NoClaude bool `yaml:"noClaude"`
 	// BehindStore leaves the local store behind the schema this build needs (a
 	// schema-75 store with stale search results), which a server-triggered
 	// import refuses: a server never upgrades the store. The case fails if the
@@ -350,6 +352,7 @@ type kickstartWorld struct {
 	idle        []time.Duration
 	idleMu      sync.Mutex
 	saving      kickstartCommitWorld
+	noClaude    bool
 	// sections serves the whole section list for the full scope.
 	sections bool
 }
@@ -367,6 +370,7 @@ func newKickstartWorld(t *testing.T, c kickstartCase, sets kickstartListingSets)
 		vars: map[string]any{}, clients: map[string]*kickstartWSClient{},
 		dir: t.TempDir(),
 	}
+	w.noClaude = c.World.NoClaude
 	switch c.World.Model {
 	case "":
 	case "sections":
@@ -464,6 +468,7 @@ func (w *kickstartWorld) tune(env *kickstartEnv) {
 	env.paths = identityPaths{}
 	env.repositories = nil
 	env.retentionSeed = func() int { return w.retention }
+	env.claudeInstalled = func() bool { return !w.noClaude }
 	env.village = func() kickstartFacts {
 		if w.connected.Load() {
 			return kickstartFacts{villageConnected: true, villageURL: "https://village.example.test", villageUserID: "user-1"}

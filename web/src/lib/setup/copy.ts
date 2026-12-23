@@ -20,4 +20,5 @@ export const SETUP_COPY = Object.freeze({
   finding: 'finding your sessions',
   finished: 'peasant is set up',
   nothingImported: 'no sessions imported yet.',
+  nothingNew: 'no new sessions imported.',
 });

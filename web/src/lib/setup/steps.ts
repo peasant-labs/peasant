@@ -1,5 +1,7 @@
-import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { KICKSTART_ROUTE } from '@/lib/kickstart/entry';
+
+/** The id of the optional step on the rail and in the address. The server's steps use their own keys. */
+export const FIRST_SESSIONS_STEP = 'first-sessions';
 
 /**
  * Where in setup a page address opens. The three steps have no address of their
@@ -7,33 +9,13 @@ import { KICKSTART_ROUTE } from '@/lib/kickstart/entry';
  * from the start. The choice of first sessions has one, because by then setup is
  * saved and a reload must not ask the three steps again.
  */
-export const SETUP_ENTRY_PARAM = 'step';
+export const SETUP_STEP_PARAM = 'step';
+export const FIRST_SESSIONS_HREF = `${KICKSTART_ROUTE}?${SETUP_STEP_PARAM}=${FIRST_SESSIONS_STEP}`;
 
-export const SetupEntry = Object.freeze({
-  /** After the first save on this computer: nothing is chosen until the person chooses. */
-  FirstSessions: closed('first-sessions', 'first sessions'),
-  /** After a later save: the saved choice is the starting point. */
-  Sessions: closed('sessions', 'sessions'),
-} as const);
-export type SetupEntry = (typeof SetupEntry)[keyof typeof SetupEntry];
-export const ALL_SETUP_ENTRIES = Object.freeze([SetupEntry.FirstSessions, SetupEntry.Sessions] as const);
-type MissingSetupEntry = Exclude<SetupEntry, (typeof ALL_SETUP_ENTRIES)[number]>;
-const _allSetupEntries: MissingSetupEntry extends never ? true : never = true;
-void _allSetupEntries;
-
-const ENTRY_BY_WIRE = new Map<string, SetupEntry>(ALL_SETUP_ENTRIES.map((entry) => [entry.wire, entry]));
-
-/** The entry an address names. A missing or unknown one opens setup from the start. */
-export function parseSetupEntry(raw: string | null | undefined): SetupEntry | null {
-  return raw === null || raw === undefined ? null : ENTRY_BY_WIRE.get(raw) ?? null;
+/** Whether an address opens the first sessions. Any other value opens setup from the start. */
+export function opensFirstSessions(raw: string | null | undefined): boolean {
+  return raw === FIRST_SESSIONS_STEP;
 }
-
-export function setupEntryHref(entry: SetupEntry): string {
-  return `${KICKSTART_ROUTE}?${SETUP_ENTRY_PARAM}=${entry.wire}`;
-}
-
-/** The id of the optional step on the rail. The server's steps use their own keys. */
-export const FIRST_SESSIONS_STEP = 'first-sessions';
 
 /** The rail while the server's steps are not in hand: after the save, on a reload. */
 export const SAVED_STEPS = Object.freeze([

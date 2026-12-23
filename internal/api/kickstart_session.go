@@ -136,6 +136,9 @@ type kickstartEnv struct {
 	village func() kickstartFacts
 	// retentionSeed is the Claude retention value the retention stop starts on.
 	retentionSeed func() int
+	// claudeInstalled reports whether Claude Code has a folder here. It is read
+	// once, when a session opens.
+	claudeInstalled func() bool
 	// stored reads the sessions the local store already holds.
 	stored func(ctx context.Context) ([]store.IngestedSessionRow, error)
 	// scan runs discovery. known may be nil.
@@ -191,6 +194,9 @@ func (e kickstartEnv) withDefaults() kickstartEnv {
 	}
 	if e.village == nil {
 		e.village = func() kickstartFacts { return kickstartFacts{} }
+	}
+	if e.claudeInstalled == nil {
+		e.claudeInstalled = func() bool { return false }
 	}
 	if e.retentionSeed == nil {
 		e.retentionSeed = func() int { return onboarding.RecommendedRetentionDays }
@@ -282,6 +288,7 @@ type kickstartSession struct {
 	// the working copy starts from and the tree is restored from.
 	preparedSelection config.SelectionConfig
 	retentionSeed     int
+	claudeInstalled   bool
 
 	// answers holds every answer by field. A tree answer is {"ids": [...]}, the
 	// session ids it selects.
@@ -558,6 +565,7 @@ func (st *kickstartSessions) createLocked(scope onboarding.ModelScope, loaded *c
 		loaded:            loaded,
 		preparedSelection: loaded.Selection,
 		retentionSeed:     st.env.retentionSeed(),
+		claudeInstalled:   st.env.claudeInstalled(),
 		answers:           onboarding.Answers{},
 		resolutions:       onboarding.Resolutions{},
 		conflicts:         []schema.LocalKickstartConflict{},
@@ -652,6 +660,7 @@ func (s *kickstartSession) writeContext(cfg *config.Config, answers onboarding.A
 		LoginAvailable:   true,
 		ConnectAnswer:    s.connect,
 		ClaudeSessions:   s.claudeSessions,
+		ClaudeInstalled:  s.claudeInstalled,
 		ScanState:        s.scan.state,
 		ScanErr:          scanErr,
 		LockedNodes:      s.scan.locked,
@@ -1419,6 +1428,7 @@ func (s *Server) kickstartEnv(ctx context.Context) kickstartEnv {
 			}
 			return kickstartFacts{villageConnected: true, villageURL: creds.VillageURL, villageUserID: creds.UserID}
 		},
+		claudeInstalled: claudesettings.Installed,
 		retentionSeed: func() int {
 			// The retention stop starts on the value Claude Code already has in
 			// force, or the recommended keep-forever when it has none.

@@ -3,7 +3,6 @@
 # server's; the cases assert what the page sends and where it goes.
 defaultServer:
   "POST /api/v1/kickstart/sessions": {body: {$model: setup}}
-  "GET /api/v1/kickstart/status": {body: {configured: false}}
   "GET /api/v1/sync/auth": {body: {authenticated: false}}
 requiredNames:
   - welcome-then-three-steps-and-an-optional-one
@@ -19,8 +18,7 @@ requiredNames:
   - review-lists-every-answer-and-edit-goes-back
   - review-names-the-account-for-online
   - a-conflict-is-settled-before-the-save
-  - saving-the-first-setup-opens-an-empty-choice
-  - saving-again-keeps-the-saved-choice
+  - saving-opens-the-first-sessions-with-what-the-save-said
   - a-refused-save-stays-on-the-review
   - exit-asks-and-stay-here-stays
   - exit-goes-home
@@ -193,7 +191,7 @@ cases:
       - click: keep mine for new Git branches
       - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-full", count: 1}
 
-  - name: saving-the-first-setup-opens-an-empty-choice
+  - name: saving-opens-the-first-sessions-with-what-the-save-said
     server:
       "POST /api/v1/kickstart/sessions": [{body: {$model: setup-edited}}, {body: {$model: selection-scope-two-selected}}]
       "POST /api/v1/kickstart/sessions/ses-full/commit":
@@ -204,7 +202,6 @@ cases:
           nextSteps: [config]
           diagnostics: ["config saved, retention not applied: permission denied"]
       "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
-      "PATCH /api/v1/kickstart/sessions/ses-selection": {body: {revision: 5, stale: false, view: {$model: selection-scope-none-selected}}}
     steps:
       - click: start setup
       - click: next
@@ -213,22 +210,7 @@ cases:
       - expectRedirect: "/kickstart?step=first-sessions"
       # What the save had to say is not lost with the page that saved.
       - expectText: ["config saved, retention not applied: permission denied"]
-      # The server starts from everything. The first choice starts from nothing.
-      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", subset: {selectedIds: []}}
-      - expectControl: {role: button, name: import, disabled: true}
-
-  - name: saving-again-keeps-the-saved-choice
-    server:
-      "GET /api/v1/kickstart/status": {body: {configured: true}}
-      "POST /api/v1/kickstart/sessions": [{body: {$model: setup-edited}}, {body: {$model: selection-scope-two-selected}}]
-      "POST /api/v1/kickstart/sessions/ses-full/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: idle, new: 0, updated: 0}, nextSteps: [config]}}
-      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
-    steps:
-      - click: start setup
-      - click: next
-      - click: next
-      - click: save
-      - expectRedirect: "/kickstart?step=sessions"
+      # The choice starts from the server's: what this computer already holds.
       - expectText: [2 chosen]
       - expectNoCalls: "PATCH /api/v1/kickstart/sessions/ses-selection"
 

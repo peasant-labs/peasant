@@ -6,6 +6,7 @@ requiredNames:
   - connected-keeps-the-first-step
   - retention-hidden-once-a-scan-found-no-claude-code
   - retention-shown-while-the-scan-runs
+  - retention-hidden-while-the-scan-runs-without-claude-code
   - retention-hidden-when-a-scan-failed-without-claude-code
 stops:
   - key: village
@@ -69,7 +70,11 @@ cases:
   - name: retention-hidden-once-a-scan-found-no-claude-code
     scan: done
     fields: [village-connect, auto-ingest-new-branches, redaction-level, review-notice]
+  - name: retention-hidden-while-the-scan-runs-without-claude-code
+    scan: running
+    fields: [village-connect, auto-ingest-new-branches, redaction-level, review-notice]
   - name: retention-shown-while-the-scan-runs
+    claudeInstalled: true
     scan: running
     fields: [village-connect, auto-ingest-new-branches, claude-retention-days, redaction-level, review-notice]
   - name: retention-hidden-when-a-scan-failed-without-claude-code

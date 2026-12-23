@@ -6,7 +6,7 @@ import { Button, Dialog } from '@/lib/ft-ui';
 import { KICKSTART_ORIGIN_PARAM, KICKSTART_ROUTE, KickstartOrigin, parseKickstartOrigin } from '@/lib/kickstart/entry';
 import type { KickstartCommitted } from '@/lib/kickstart/model';
 import { rememberSetupExit } from '@/lib/setup/exit';
-import { parseSetupEntry, SETUP_ENTRY_PARAM, SetupEntry, setupEntryHref } from '@/lib/setup/steps';
+import { FIRST_SESSIONS_HREF, opensFirstSessions, SETUP_STEP_PARAM } from '@/lib/setup/steps';
 import { FirstSessions } from './FirstSessions';
 import { SetupSteps } from './SetupSteps';
 
@@ -20,30 +20,28 @@ export function SetupFlow() {
   const params = useSearchParams();
   const router = useRouter();
   const fromSettings = parseKickstartOrigin(params?.get(KICKSTART_ORIGIN_PARAM)) === KickstartOrigin.Settings;
-  const [entry, setEntry] = useState<SetupEntry | null>(() => parseSetupEntry(params?.get(SETUP_ENTRY_PARAM)));
+  const [saved, setSaved] = useState(() => opensFirstSessions(params?.get(SETUP_STEP_PARAM)));
   const [notes, setNotes] = useState<readonly string[]>([]);
   const [returned, setReturned] = useState(false);
   const [leaving, setLeaving] = useState(false);
 
   const onSaved = useCallback(
-    (committed: KickstartCommitted, first: boolean) => {
-      const next = first ? SetupEntry.FirstSessions : SetupEntry.Sessions;
+    (committed: KickstartCommitted) => {
       setNotes(committed.diagnostics);
-      setEntry(next);
+      setSaved(true);
       // The address follows, so a reload opens the sessions and not the steps.
-      router.replace(setupEntryHref(next));
+      router.replace(FIRST_SESSIONS_HREF);
     },
     [router],
   );
 
-  if (entry !== null) {
+  if (saved) {
     return (
       <FirstSessions
-        startEmpty={entry === SetupEntry.FirstSessions}
         notes={notes}
         onBack={() => {
           setReturned(true);
-          setEntry(null);
+          setSaved(false);
           router.replace(KICKSTART_ROUTE);
         }}
         onExit={() => router.push('/')}

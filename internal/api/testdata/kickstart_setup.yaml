@@ -5,6 +5,7 @@
 requiredNames:
   - setup-has-three-steps-and-no-tree
   - retention-leaves-when-the-scan-finds-no-claude-code
+  - a-computer-without-claude-code-is-never-asked-or-written
   - first-step-stays-when-connected
   - fields-of-the-older-flow-are-out-of-scope
   - save-writes-the-three-steps-and-imports-nothing
@@ -47,6 +48,22 @@ cases:
       - call: GET /api/v1/kickstart/sessions/{full}
         json: {stops.1.fields.1.key: redaction-level}
         len: {stops.1.fields: 2}
+
+  # Saved before the scan ends, on a computer that has no Claude Code: nothing
+  # may create its settings file.
+  - name: a-computer-without-claude-code-is-never-asked-or-written
+    world: {gate: true, noClaude: true}
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: full}
+        save: {full: id}
+        json: {scan.state: running, stops.1.fields.1.key: redaction-level}
+        len: {stops.1.fields: 2}
+      - call: PATCH /api/v1/kickstart/sessions/{full}
+        body: {revision: 1, values: {village-connect: skip}}
+      - call: POST /api/v1/kickstart/sessions/{full}/commit
+        json: {saved: true, ingest.state: idle}
+      - retention: {calls: []}
 
   - name: first-step-stays-when-connected
     world: {village: connected, listings: two-projects, gate: true}

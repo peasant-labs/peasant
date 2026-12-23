@@ -128,10 +128,11 @@ the whole screen, without the sidebar.
 Saving comes before choosing sessions, so leaving after the third step loses nothing. The save imports
 nothing by itself.
 
-- **First sessions (optional).** After the save you can choose sessions and import them, or skip. On a
-  first setup nothing is chosen until you choose it. Search, a harness filter and grouping by Git
-  branch change which rows are listed, and never what is chosen. Skipping saves no selection, so a
-  later `peasant harvest` still imports every session; `/selection` narrows it whenever you want.
+- **First sessions (optional).** After the save you can choose sessions and import them, or skip. Only
+  sessions that peasant already holds, or that you saved before, start chosen. Search, a harness
+  filter and grouping by Git branch change which rows are listed, and never what is chosen. Skipping
+  saves no selection, so a later `peasant harvest` still imports every session; `/selection` narrows
+  it whenever you want.
 - **What setup does not ask.** Publishing preferences, the default license, the default visibility and
   automatic publishing are in settings. A save of setup leaves their saved values as they are.
 - **Leaving.** `exit setup` asks first, because the answers are not saved yet. After you leave, the

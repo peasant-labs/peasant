@@ -302,11 +302,14 @@ type WriteContext struct {
 	LoginAvailable   bool
 	ConnectAnswer    ConnectAnswer
 	ClaudeSessions   bool
-	ScanState        ScanState
-	ScanErr          error
-	LockedNodes      int
-	DiscoveredRoots  int
-	SelectedRoots    int
+	// ClaudeInstalled reports that Claude Code keeps a folder on this computer,
+	// known before any scan. It decides only while a scan has no answer yet.
+	ClaudeInstalled bool
+	ScanState       ScanState
+	ScanErr         error
+	LockedNodes     int
+	DiscoveredRoots int
+	SelectedRoots   int
 }
 
 // Field is one authored setting. Visibility is data on Conditions, not a method

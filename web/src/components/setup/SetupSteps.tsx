@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { StaleNotice } from '@/components/kickstart/StaleNotice';
 import { fetchVillageAuth } from '@/lib/share/publishing';
 import { Button, FeedbackPanel, Skeleton } from '@/lib/ft-ui';
-import { fetchKickstartStatus } from '@/lib/kickstart/client';
 import { kickstartCopy } from '@/lib/kickstart/copy';
 import type { KickstartCommitted, KickstartStop } from '@/lib/kickstart/model';
 import { useKickstartSession } from '@/lib/kickstart/useKickstartSession';
@@ -60,8 +59,8 @@ export function SetupSteps({
   startAtReview: boolean;
   /** Show the welcome page first. */
   welcome: boolean;
-  /** Called once with the saved setup, and whether it was this computer's first. */
-  onSaved: (committed: KickstartCommitted, first: boolean) => void;
+  /** Called once with the saved setup. */
+  onSaved: (committed: KickstartCommitted) => void;
   onExit: () => void;
 }) {
   const api = useKickstartSession(KickstartScope.Full);
@@ -75,22 +74,12 @@ export function SetupSteps({
   const connected = loggedIn || session?.village.connected === true;
   const username = useUsername(connected);
 
-  // Whether setup was ever saved here, read before this visit can save it.
-  const first = useRef<Promise<boolean> | null>(null);
-  useEffect(() => {
-    first.current ??= fetchKickstartStatus().then(
-      (status) => !status.configured,
-      // Unknown: keep whatever is saved rather than clear it.
-      () => false,
-    );
-  }, []);
-
   const committed = ending?.committed ?? null;
   const told = useRef(false);
   useEffect(() => {
     if (committed === null || told.current) return;
     told.current = true;
-    void (first.current ?? Promise.resolve(false)).then((wasFirst) => onSaved(committed, wasFirst));
+    onSaved(committed);
   }, [committed, onSaved]);
 
   const go = useCallback((stop: KickstartStop | undefined) => {

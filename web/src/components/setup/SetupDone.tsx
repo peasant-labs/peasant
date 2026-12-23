@@ -22,17 +22,21 @@ const PUBLISH: Next = { title: 'publish a session', detail: 'only you can read i
 const CHOOSE: Next = { title: 'choose your sessions', detail: 'pick the ones to import, whenever you want.', action: 'choose sessions', href: SELECTION_ROUTE };
 const HOME: Next = { title: 'open your sessions', detail: 'everything you imported, on home.', action: 'open home', href: '/' };
 
-/** The end of setup: what came in, and three places to go. None of them publishes anything by itself. */
-export function SetupDone({ rail, imported, onExit, onFinish }: { rail: SetupRail; imported: number; onExit: () => void; onFinish: () => void }) {
+/**
+ * The end of setup: what came in, and where to go next. None of it publishes
+ * anything by itself. `chosen` is how many sessions this computer's saved choice
+ * holds, which is not none for a person who runs setup again and skips.
+ */
+export function SetupDone({ rail, imported, chosen, onExit, onFinish }: { rail: SetupRail; imported: number; chosen: number; onExit: () => void; onFinish: () => void }) {
   const collectives: Next = { title: 'find collectives', detail: 'when you want to share with others.', action: 'browse collectives', href: onlineCollectivesHref(), external: true };
-  // With nothing imported there is nothing to publish or open yet, so the first way on is to choose.
-  const next = imported > 0 ? [PUBLISH, HOME, collectives] : [CHOOSE, collectives];
+  // With nothing chosen there is nothing to publish or open yet, so the first way on is to choose.
+  const next = imported > 0 || chosen > 0 ? [PUBLISH, HOME, collectives] : [CHOOSE, collectives];
   return (
     <SetupShell title={SETUP_COPY.finished} rail={rail} onExit={onExit} primary={{ label: 'finish', run: onFinish }}>
       <div className="setup-done-head">
         <div>
           <h2 className="setup-h-hero">{SETUP_COPY.finished}</h2>
-          <p className="setup-lede">{imported > 0 ? `${formatCount(imported)} ${imported === 1 ? 'session' : 'sessions'} imported.` : SETUP_COPY.nothingImported}</p>
+          <p className="setup-lede">{imported > 0 ? `${formatCount(imported)} ${imported === 1 ? 'session' : 'sessions'} imported.` : chosen > 0 ? SETUP_COPY.nothingNew : SETUP_COPY.nothingImported}</p>
         </div>
         <SetupPicture picture="done" />
       </div>

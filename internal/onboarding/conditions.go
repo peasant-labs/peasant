@@ -15,8 +15,10 @@ const (
 	CondVillageDisconnected ConditionKind = "village-disconnected"
 	CondLoginAvailable      ConditionKind = "login-available"
 	CondClaudeSessions      ConditionKind = "claude-sessions-present"
-	// CondClaudeSessionsPossible holds while a scan has not ruled Claude Code
-	// out: it found Claude Code sessions, or it has not finished yet.
+	// CondClaudeSessionsPossible holds when the scan found Claude Code sessions,
+	// and while a scan has not finished on a computer that has Claude Code. A
+	// computer without it never shows the field, so a save there cannot create
+	// Claude Code's settings.
 	CondClaudeSessionsPossible ConditionKind = "claude-sessions-possible"
 	CondAnswer                 ConditionKind = "answer-equals"
 )
@@ -91,7 +93,7 @@ func (c Condition) holds(w WriteContext) bool {
 	case CondClaudeSessions:
 		return w.ClaudeSessions
 	case CondClaudeSessionsPossible:
-		return w.ClaudeSessions || (w.ScanState != ScanDone && w.ScanState != ScanError)
+		return w.ClaudeSessions || (w.ClaudeInstalled && w.ScanState != ScanDone && w.ScanState != ScanError)
 	case CondAnswer:
 		return answerToken(w, c.Field) == c.Value
 	default:

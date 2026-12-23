@@ -7,13 +7,13 @@ import { loadCases, loadModels, loadTrees } from '@/test/fixtures/kickstart';
 import { SETUP_COPY } from './copy';
 import { viewForest, type ForestView } from './forest';
 import { formatElapsed } from './format';
-import { parseSetupEntry, SAVED_STEPS } from './steps';
+import { opensFirstSessions, SAVED_STEPS } from './steps';
 
 const PATH = 'src/lib/setup/testdata/setup.yaml';
 const fixture = YAML.parse(readFileSync(resolve(process.cwd(), PATH), 'utf8')) as {
   elapsed: { seconds: number; says: string }[];
   shared: Record<string, keyof typeof SETUP_COPY>;
-  entries: { raw: string; entry: string | null }[];
+  addresses: { raw: string; opens: boolean }[];
 };
 const trees = loadTrees() as unknown as Record<string, KickstartTree>;
 
@@ -51,6 +51,6 @@ it.each(fixture.elapsed)('$seconds seconds is $says', ({ seconds, says }) => {
   expect(formatElapsed(seconds)).toBe(says);
 });
 
-it.each(fixture.entries)('the address step=$raw opens $entry', ({ raw, entry }) => {
-  expect(parseSetupEntry(raw)?.wire ?? null).toBe(entry);
+it.each(fixture.addresses)('the address step=$raw opens the first sessions: $opens', ({ raw, opens }) => {
+  expect(opensFirstSessions(raw)).toBe(opens);
 });

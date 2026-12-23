@@ -2,8 +2,8 @@
 
 import { useEffect, useRef } from 'react';
 
-/** Controls that already do something with Enter, or that a person types into. */
-const OWNS_ENTER = 'a[href], button, select, textarea, summary, [contenteditable="true"], [role="switch"], [role="dialog"] *, input:not([type="radio"]):not([type="checkbox"])';
+/** Controls a person may press Enter on for themselves: to act, to tick or to type. */
+const OWNS_ENTER = 'a[href], button, select, textarea, summary, [contenteditable="true"], [role="switch"], [role="dialog"] *, input:not([type="radio"])';
 const TAKES_TEXT = 'input:not([type="radio"]):not([type="checkbox"]), textarea, select, [contenteditable="true"]';
 
 /**

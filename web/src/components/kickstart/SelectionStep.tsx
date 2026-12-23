@@ -1,6 +1,6 @@
 'use client';
 
-import { lazy, Suspense, useCallback, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { Button, FeedbackPanel, Progress, SelectionNodeKind, SelectionTree, Skeleton } from '@/lib/ft-ui';
 import type { KickstartField, KickstartScan } from '@/lib/kickstart/model';
 import type { KickstartSessionApi } from '@/lib/kickstart/useKickstartSession';
@@ -11,6 +11,7 @@ import { ExampleLines } from './PrivacyStep';
 import PreviewSlot, { PreviewSlotContent } from './PreviewSlot';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
+import { useSelectedIds } from '@/lib/kickstart/useSelectedIds';
 import { SETUP_COPY } from '@/lib/setup/copy';
 
 // The transcript viewer is large; it loads the first time a session row is previewed.
@@ -29,6 +30,7 @@ const countFormat = new Intl.NumberFormat('en-US');
 
 /** The rows of a forest that has not been read: one array, so the tree is not handed a new list each render. */
 const NO_ROWS: readonly never[] = [];
+const NO_IDS: readonly string[] = [];
 
 export function ScanProgress({ api }: { api: KickstartSessionApi }) {
   const scan = api.scan;
@@ -115,7 +117,7 @@ export function SelectionStep({ field, api }: { field: KickstartField; api: Kick
     }
   }, [field]);
 
-  const onSelectionChange = useCallback((ids: readonly string[]) => void api.selectIds(ids), [api]);
+  const { ids: chosen, select } = useSelectedIds(selection.ids ?? NO_IDS, api.selectIds);
   const sessions = rows.filter((node) => node.kind === SelectionNodeKind.Session.wire).length;
 
   return (
@@ -158,7 +160,7 @@ export function SelectionStep({ field, api }: { field: KickstartField; api: Kick
             </FeedbackPanel>
           ) : (
             <div className="ks-tree" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
-              <SelectionTree nodes={rows} value={selection.ids} onSelectionChange={onSelectionChange} onPreview={setHighlighted} previewId={highlighted} ariaLabel="sessions to import" />
+              <SelectionTree nodes={rows} value={chosen} onSelectionChange={select} onPreview={setHighlighted} previewId={highlighted} ariaLabel="sessions to import" />
             </div>
           )}
           <div className="ks-preview" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
