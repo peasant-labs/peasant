@@ -145,7 +145,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   const router = useRouter();
   const { sessionId, title, turns, revision, turnCount, coverage, loaded, moreItems, openOnArrival, onArrivalHandled, onReindexed } = options;
   const { redactionCache, updateRedactionCache, publishing, answered, settled, publish } = usePublishState();
-  const { jobs, running, cancel, dismiss, follow } = usePublishJobs();
+  const { jobs, running, cancel, wasCancelled, dismiss, follow } = usePublishJobs();
 
   // ── the publication state ────────────────────────────────────────────────
   const settledCount = settled.get(sessionId) ?? 0;
@@ -574,7 +574,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
           ruleId = crypto.randomUUID();
           automaticRuleIds.current.set(sessionId, ruleId);
         }
-        await enableAutomaticPublishing(ruleId, sessionId, selectedCollectives);
+        await enableAutomaticPublishing(ruleId, sessionId, selectedCollectives, () => wasCancelled(sessionId));
       } : undefined);
       // Who can read it now comes from the same read the bar uses.
       let audienceAfter: readonly LocalPublicationAudienceMember[] | undefined;
@@ -617,7 +617,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
     } finally {
       setSubmitting(false);
     }
-  }, [activeDraft, automaticChecked, canPublish, choices, listed, names, publication, publish, publishGeneration, readerCount, readers, reread, sessionId, publishingTo, submitting]);
+  }, [activeDraft, automaticChecked, canPublish, choices, listed, names, publication, publish, publishGeneration, readerCount, readers, reread, sessionId, publishingTo, submitting, wasCancelled]);
 
   // The order matters: a finished publish shows its link; anything that stops
   // the flow before the push (a failed read, a sign-in) comes next; then the

@@ -1,7 +1,7 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { SyncJobStep, zSessionsPayload, type LocalPublication, type SyncJob } from '@peasant-labs/schema';
+import { SyncJobStep, zSessionsPayload, type LocalPublication, type SyncJob, type SyncPushResponse, type SyncPushSessionResult } from '@peasant-labs/schema';
 import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { summarizePrompt } from '@peasant-labs/fairtrade/ui';
 import { fetchPublications } from '@/lib/api/publications';
@@ -18,6 +18,21 @@ export const JOBS_RETRY_MS = 5_000;
 /** How long a cancel looks for a publish that was sent and is not listed yet. */
 const CANCEL_TRIES = 8;
 const CANCEL_RETRY_MS = 250;
+/** Where the pages of this browser tell each other what was cancelled. */
+export const CANCELS_CHANNEL = 'peasant-publish-cancels';
+const NEVER_LISTED = 'peasant does not list this publish yet. try again.';
+
+/** Sent between pages: the press of a cancel, and its withdrawal when the server refused it. */
+export interface CancelNotice {
+  sessionId: string;
+  cancelled: boolean;
+}
+
+function isCancelNotice(value: unknown): value is CancelNotice {
+  return typeof value === 'object' && value !== null
+    && 'sessionId' in value && typeof value.sessionId === 'string'
+    && 'cancelled' in value && typeof value.cancelled === 'boolean';
+}
 
 export interface PublishJob extends PublishJobView {
   id: string;
@@ -34,20 +49,21 @@ export interface PublishJobs {
   running: ReadonlyMap<string, SyncJob>;
   /** Stop one. The job stays listed and then says what was already sent. Resolves to why it was refused, if it was. */
   cancel: (sessionId: string) => Promise<string | undefined>;
-  /** Whether the session's current or last publish was cancelled here. */
+  /** Whether the session's current or last publish was cancelled, on this page or another one. */
   wasCancelled: (sessionId: string) => boolean;
-  /** A new publish of the session starts: forget how its last one ended. */
-  begin: (sessionId: string) => void;
   /** Take an ended publish off the list. */
   dismiss: (sessionId: string) => void;
-  /** Read the list for as long as a push this page sent has no answer. */
-  watch: (push: Promise<unknown>) => void;
+  /**
+   * This page sent a push of these sessions: forget how their last publish
+   * ended, read the list until the answer, and let it say how each one ended.
+   */
+  watch: (sessionIds: readonly string[], push: Promise<SyncPushResponse>) => void;
   /** Read the list until the returned function is called. */
   follow: () => () => void;
 }
 
 /** Outside the provider nothing is listed. A publish runs the same without its list. */
-const NOTHING_LISTED: PublishJobs = Object.freeze({ jobs: [], running: new Map(), cancel: async () => undefined, wasCancelled: () => false, begin: () => {}, dismiss: () => {}, watch: () => {}, follow: () => () => {} });
+const NOTHING_LISTED: PublishJobs = Object.freeze({ jobs: [], running: new Map(), cancel: async () => undefined, wasCancelled: () => false, dismiss: () => {}, watch: () => {}, follow: () => () => {} });
 
 const PublishJobsContext = createContext<PublishJobs>(NOTHING_LISTED);
 
@@ -87,6 +103,11 @@ function usePublishJobsStore(): PublishJobs {
   const [tracked, setTracked] = useState<ReadonlyMap<string, Tracked>>(() => new Map());
   const [running, setRunning] = useState<ReadonlyMap<string, SyncJob>>(() => new Map());
   const cancelled = useRef(new Set<string>());
+  // What this page's own pushes say of each session, until it was used.
+  const answers = useRef(new Map<string, Promise<SyncPushSessionResult | undefined>>());
+  /** The sessions of this page's pushes that have no answer yet. */
+  const unanswered = useRef(new Set<string>());
+  const channel = useRef<BroadcastChannel | null>(null);
   const latest = useRef(tracked);
   const waiting = useRef(0);
   const timer = useRef<number | undefined>(undefined);
@@ -109,9 +130,12 @@ function usePublishJobsStore(): PublishJobs {
   const settle = useCallback(async (id: string, entry: Tracked) => {
     if (settling.current.has(entry.job)) return;
     settling.current.add(entry.job);
+    const own = answers.current.get(id);
+    const answer = await own;
+    if (answers.current.get(id) === own) answers.current.delete(id);
     const [before, after] = await Promise.all([entry.before, readPublication(id)]);
     const cancelled = latest.current.get(id)?.cancelled ?? entry.cancelled;
-    edit(id, { ended: endedView({ job: entry.job, before, after, cancelled }) }, entry.job);
+    edit(id, { ended: endedView({ job: entry.job, before, after, cancelled, answer }) }, entry.job);
   }, [edit]);
 
   const read = useCallback(async () => {
@@ -132,6 +156,9 @@ function usePublishJobsStore(): PublishJobs {
         for (const job of running) {
           const entry = next.get(job.sessionId);
           if (entry && !entry.ended) { next.set(job.sessionId, { ...entry, job }); continue; }
+          // A publish that replaces an ended one was sent by another page: the
+          // cancel belonged to the one before.
+          if (entry?.ended) cancelled.current.delete(job.sessionId);
           next.delete(job.sessionId);
           next.set(job.sessionId, { job, title: entry?.title ?? shortSessionId(job.sessionId), href: entry?.href, before: readPublication(job.sessionId), cancelled: cancelled.current.has(job.sessionId) });
         }
@@ -154,18 +181,34 @@ function usePublishJobsStore(): PublishJobs {
     }
   }, [change, edit, settle]);
 
+  const mark = useCallback((notice: CancelNotice) => {
+    if (notice.cancelled) cancelled.current.add(notice.sessionId); else cancelled.current.delete(notice.sessionId);
+    edit(notice.sessionId, { cancelled: notice.cancelled });
+  }, [edit]);
+
   // A reload, or a tab that comes back, finds what the server still runs.
   useEffect(() => {
     live.current = true;
     void read();
     const onVisible = () => { if (!document.hidden) void read(); };
     document.addEventListener('visibilitychange', onVisible);
+    const cancels = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(CANCELS_CHANNEL);
+    channel.current = cancels;
+    if (cancels) cancels.onmessage = ({ data }: MessageEvent<unknown>) => {
+      if (!isCancelNotice(data)) return;
+      // Only for a publish this page follows: the mark of any other would wait
+      // here for the session's next publish.
+      const entry = latest.current.get(data.sessionId);
+      if (unanswered.current.has(data.sessionId) || (entry && !entry.ended)) mark(data);
+    };
     return () => {
       live.current = false;
+      cancels?.close();
+      channel.current = null;
       window.clearTimeout(timer.current);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [read]);
+  }, [mark, read]);
 
   const follow = useCallback(() => {
     waiting.current += 1;
@@ -178,29 +221,31 @@ function usePublishJobsStore(): PublishJobs {
       void read();
     };
   }, [read]);
-  const watch = useCallback((push: Promise<unknown>) => {
-    const done = follow();
-    push.then(done, done);
-  }, [follow]);
 
   const cancel = useCallback(async (id: string) => {
-    cancelled.current.add(id);
-    edit(id, { cancelled: true, refused: undefined });
+    const tell = (pressed: boolean) => {
+      const notice: CancelNotice = { sessionId: id, cancelled: pressed };
+      mark(notice);
+      channel.current?.postMessage(notice);
+    };
+    edit(id, { refused: undefined });
+    tell(true);
     try {
       // A push this page has just sent may not be listed yet. Without this a
       // cancel in that moment would stop nothing and say it did.
-      for (let left = CANCEL_TRIES; !(await stopSyncJob(id)) && waiting.current > 0 && left > 0; left -= 1) {
+      for (let left = CANCEL_TRIES; !(await stopSyncJob(id)) && unanswered.current.has(id); left -= 1) {
+        if (left === 0) throw new Error(NEVER_LISTED);
         await new Promise((next) => window.setTimeout(next, CANCEL_RETRY_MS));
       }
       void read();
       return undefined;
     } catch (error) {
       const refused = error instanceof Error ? error.message : String(error);
-      cancelled.current.delete(id);
-      edit(id, { cancelled: false, refused });
+      tell(false);
+      edit(id, { refused });
       return refused;
     }
-  }, [edit, read]);
+  }, [edit, mark, read]);
   const wasCancelled = useCallback((id: string) => cancelled.current.has(id), []);
 
   const dismiss = useCallback((id: string) => change((previous) => {
@@ -211,10 +256,22 @@ function usePublishJobsStore(): PublishJobs {
     return next;
   }), [change]);
 
-  const begin = useCallback((id: string) => {
-    cancelled.current.delete(id);
-    dismiss(id);
-  }, [dismiss]);
+  const watch = useCallback((ids: readonly string[], push: Promise<SyncPushResponse>) => {
+    const done = follow();
+    void push.then(done, done);
+    for (const id of ids) {
+      cancelled.current.delete(id);
+      dismiss(id);
+      const answer = push.then(({ sessions }) => sessions.find((session) => session.sessionId === id), () => undefined);
+      answers.current.set(id, answer);
+      unanswered.current.add(id);
+      void answer.then(() => {
+        unanswered.current.delete(id);
+        // Nobody settles a publish that ended before the list showed it.
+        if (!latest.current.has(id) && answers.current.get(id) === answer) answers.current.delete(id);
+      });
+    }
+  }, [dismiss, follow]);
 
   const jobs = useMemo(() => [...tracked].map(([id, entry]): PublishJob => ({
     id,
@@ -225,7 +282,7 @@ function usePublishJobsStore(): PublishJobs {
     ...(entry.refused && !entry.ended ? { line: `it was not cancelled. ${entry.refused}` } : {}),
   })), [tracked]);
 
-  return useMemo(() => ({ jobs, running, cancel, wasCancelled, begin, dismiss, watch, follow }), [jobs, running, cancel, wasCancelled, begin, dismiss, watch, follow]);
+  return useMemo(() => ({ jobs, running, cancel, wasCancelled, dismiss, watch, follow }), [jobs, running, cancel, wasCancelled, dismiss, watch, follow]);
 }
 
 /** Mounted once in the app shell, above every page. */

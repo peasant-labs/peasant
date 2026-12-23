@@ -74,7 +74,7 @@ function usePush(sessionIds: string[], redactionLevel: SelectableRedactionLevel)
     setPush((previous) => ({ phase: 'pushing', startedAt: Date.now(), before: lastAnswer(previous) }));
     try {
       const push = runPush(sessionIds, redactionLevel, { add, remove: [] });
-      watch(push);
+      watch(sessionIds, push);
       const response = await push;
       setPush({ phase: 'done', response });
     } catch (error: unknown) {

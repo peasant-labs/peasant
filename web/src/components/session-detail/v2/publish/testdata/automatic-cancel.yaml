@@ -1,0 +1,12 @@
+# A cancel while automatic publishing is set up, after the transcript was published.
+#
+#   after      the request the cancel comes after: none when empty.
+#   remove     how peasant answers the removal of the rule.
+#   requests   what the page asked of peasant, in order.
+#   error      what the setup stops with; none when it finished.
+requiredNames: [not-cancelled, cancelled-after-the-rule-was-saved, cancelled-while-the-hook-was-installed, cancelled-and-the-rule-stays]
+cases:
+  - {name: not-cancelled, requests: [save, install]}
+  - {name: cancelled-after-the-rule-was-saved, after: save, remove: 200, requests: [save, remove], error: 'setting up automatic publishing: the publish was cancelled'}
+  - {name: cancelled-while-the-hook-was-installed, after: install, remove: 200, requests: [save, install, remove], error: 'setting up automatic publishing: the publish was cancelled'}
+  - {name: cancelled-and-the-rule-stays, after: save, remove: 500, requests: [save, remove], error: the rule was saved; remove it in settings}

@@ -1,7 +1,8 @@
 # What the corner list says of a publish: `running` while the server lists it,
 # and `ended` once it is gone, read from the publication state before and after.
 # In `ended`, published and failed are the times peasant online accepted it and
-# a try failed; null is a publication that could not be read.
+# a try failed; null is a publication that could not be read. answer is what this
+# page's own push said of the session: its status and how each step ended.
 # `steps` is the step list of the popup: each row is [state, label], then what
 # the active step says beside its label (aside), under it (start, end) and in
 # its bar (progress).
@@ -25,7 +26,24 @@ requiredNames:
   ended:
     - published
     - updated
-    - already-current
+    - ended-without-a-change
+    - ended-without-an-earlier-read
+    - ended-after-it-was-sent
+    - first-publish-ended-after-it-was-sent
+    - shared-by-another-page
+    - failed-with-transport-text
+    - failed-with-nothing-to-say
+    - answered-published
+    - answered-updated
+    - answered-already-current
+    - answered-held
+    - answered-content-failed
+    - answered-share-failed
+    - answered-share-failed-on-an-update
+    - answered-cancelled-too-late
+    - answered-cancelled-between-its-steps
+    - answered-cancelled-before-it-was-sent
+    - answered-cancelled-after-it-was-sent
     - failed
     - failed-update
     - an-old-failure-is-not-this-one
@@ -34,6 +52,7 @@ requiredNames:
     - stopped-elsewhere
     - cancelled-before-anything-was-sent
     - cancelled-an-update
+    - cancelled-without-an-earlier-read
     - cancelled-too-late
     - cancelled-while-sharing
     - cancelled-after-it-was-sent
@@ -76,7 +95,24 @@ steps:
 ended:
   - {name: published, step: confirming, before: {}, after: {published: '10:00'}, state: done, line: published}
   - {name: updated, step: confirming, before: {published: '09:00'}, after: {published: '10:00'}, state: done, line: published}
-  - {name: already-current, step: preparing, before: {published: '09:00'}, after: {published: '09:00'}, state: done, line: published}
+  - {name: ended-without-a-change, step: preparing, before: {published: '09:00'}, after: {published: '09:00'}, state: stopped, line: it ended. what is online did not change.}
+  - {name: ended-without-an-earlier-read, step: preparing, before: null, after: {published: '09:00'}, state: stopped, line: it ended. open it to see what is online.}
+  - {name: ended-after-it-was-sent, step: confirming, before: {published: '09:00'}, after: {published: '09:00'}, state: stopped, line: it ended after it was sent. it may be online.}
+  - {name: first-publish-ended-after-it-was-sent, step: confirming, before: {}, after: {}, state: stopped, line: it ended after it was sent. it may be online.}
+  - {name: shared-by-another-page, step: sharing, collectives: true, before: {}, after: {published: '10:00'}, state: done, line: it is online. check who can read it.}
+  - {name: failed-with-transport-text, step: uploading, before: {}, after: {failed: '10:00', message: 'upload failed: Post "https://online.example.test/api/v1/transcripts/publish": EOF'}, state: failed, line: upload failed}
+  - {name: failed-with-nothing-to-say, step: uploading, before: {}, after: {failed: '10:00', message: '{"error":"boom"}'}, state: failed, line: it was not published.}
+  - {name: answered-published, step: confirming, answer: {status: new, content: succeeded}, before: {}, after: {published: '10:00'}, state: done, line: published}
+  - {name: answered-updated, step: confirming, answer: {status: updated, content: succeeded}, before: null, after: null, state: done, line: published}
+  - {name: answered-already-current, step: preparing, answer: {status: skipped, content: skipped}, before: {published: '09:00'}, after: {published: '09:00'}, state: done, line: already up to date}
+  - {name: answered-held, step: preparing, answer: {status: held, content: skipped}, before: {}, after: {}, state: stopped, line: 'not sent, still indexing'}
+  - {name: answered-content-failed, step: confirming, answer: {status: error, content: failed, reason: 'sending the content failed: https://online.example.test answered 500'}, before: {published: '09:00'}, after: {published: '09:00', failed: '10:00', message: refused}, state: failed, line: sending the content failed}
+  - {name: answered-share-failed, step: sharing, collectives: true, answer: {status: error, content: succeeded, share: failed}, before: {}, after: {published: '10:00'}, state: failed, line: it is online. changing who can read it failed.}
+  - {name: answered-share-failed-on-an-update, step: sharing, collectives: true, answer: {status: error, content: skipped, share: failed}, before: {published: '09:00'}, after: {published: '09:00'}, state: failed, line: it is online. changing who can read it failed.}
+  - {name: answered-cancelled-too-late, step: confirming, cancelled: true, answer: {status: updated, content: succeeded}, before: {published: '09:00'}, after: null, state: done, line: it was online before the cancel.}
+  - {name: answered-cancelled-between-its-steps, step: confirming, collectives: true, cancelled: true, answer: {status: error, content: succeeded, share: not_attempted}, before: {}, after: {published: '10:00'}, state: done, line: it was online before the cancel. check who can read it.}
+  - {name: answered-cancelled-before-it-was-sent, step: uploading, cancelled: true, answer: {status: error, content: failed, reason: stopped on this computer}, before: {published: '09:00'}, after: {published: '09:00'}, state: stopped, line: cancelled. what is online did not change.}
+  - {name: answered-cancelled-after-it-was-sent, step: confirming, cancelled: true, answer: {status: error, content: failed, reason: no answer}, before: {}, after: {failed: '10:00', message: no answer}, state: stopped, line: cancelled after it was sent. it may be online.}
   - {name: failed, step: uploading, before: {}, after: {failed: '10:00', message: the upload was refused; sign in again}, state: failed, line: the upload was refused; sign in again}
   - {name: failed-update, step: uploading, before: {published: '09:00'}, after: {published: '09:00', failed: '10:00', message: no space left}, state: failed, line: no space left}
   - {name: an-old-failure-is-not-this-one, step: confirming, before: {failed: '08:00', message: no space left}, after: {published: '10:00', failed: '08:00', message: no space left}, state: done, line: published}
@@ -85,6 +121,7 @@ ended:
   - {name: stopped-elsewhere, step: uploading, before: {}, after: {}, state: stopped, line: it stopped. it is not online.}
   - {name: cancelled-before-anything-was-sent, step: preparing, cancelled: true, before: {}, after: {}, state: stopped, line: cancelled. it is not online.}
   - {name: cancelled-an-update, step: uploading, cancelled: true, before: {published: '09:00'}, after: {published: '09:00'}, state: stopped, line: cancelled. what is online did not change.}
+  - {name: cancelled-without-an-earlier-read, step: uploading, cancelled: true, before: null, after: {published: '09:00'}, state: stopped, line: cancelled. open it to see what is online.}
   - {name: cancelled-too-late, step: confirming, cancelled: true, before: {}, after: {published: '10:00'}, state: done, line: it was online before the cancel.}
   - {name: cancelled-while-sharing, step: sharing, collectives: true, cancelled: true, before: {published: '10:00'}, after: {published: '10:00'}, state: done, line: it was online before the cancel. check who can read it.}
   - {name: cancelled-after-it-was-sent, step: confirming, cancelled: true, before: {}, after: {failed: '10:00', message: stopped on this computer}, state: stopped, line: cancelled after it was sent. it may be online.}

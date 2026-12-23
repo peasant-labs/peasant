@@ -1,17 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import YAML from 'yaml';
-import { zLocalPublicationsResponse, zSyncJobsResponse, type LocalPublication, type SyncJob } from '@peasant-labs/schema';
+import { SyncPushSessionStatus, SyncPushStepOutcome, zLocalPublicationsResponse, zSyncJobsResponse, zSyncPushResponse, type LocalPublication, type SyncJob, type SyncPushSessionResult } from '@peasant-labs/schema';
 import { PublishStepState } from '@peasant-labs/fairtrade/ui';
 import { PublishJobState } from '@/lib/ft-ui';
 import source from './testdata/publish_jobs.yaml?raw';
 import { endedView, publishSteps, runningView } from './publishJobs';
 
 interface Publication { published?: string; failed?: string; message?: string }
+interface Answer { status: string; content: string; reason?: string; share?: string }
 interface Fixture {
   requiredNames: { running: string[]; steps: string[]; ended: string[] };
   running: { name: string; job: object; line: string; progress?: { done: number; total: number } }[];
   steps: { name: string; job?: object; answered?: boolean; hidden?: number; adds?: string[]; removes?: string[]; automatic?: boolean; left?: string; refused?: string; rows: [string, string][]; active?: { aside?: string; start?: string; end?: string; progress?: object } }[];
-  ended: { name: string; step: string; collectives?: boolean; cancelled?: boolean; before: Publication | null; after: Publication | null; state: string; line: string }[];
+  ended: { name: string; step: string; collectives?: boolean; cancelled?: boolean; answer?: Answer; before: Publication | null; after: Publication | null; state: string; line: string }[];
 }
 const fixture = YAML.parse(source) as Fixture;
 
@@ -26,6 +27,22 @@ function publicationOf(entry: Publication | null): LocalPublication | null {
     ...(entry.published ? { publishedAt: at(entry.published), transcriptId: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000001', transcriptUrl: 'https://online.example.test/t1' } : {}),
     ...(entry.failed ? { lastAttempt: { attemptedAt: at(entry.failed), message: entry.message } } : {}),
   }] }).publications[0];
+}
+
+const COLLECTIVE = '11111111-1111-4111-8111-111111111111';
+function answerOf({ status, content, reason, share }: Answer): SyncPushSessionResult {
+  const failed = status === SyncPushSessionStatus.Error;
+  return zSyncPushResponse.parse({
+    new: 0, updated: 0, skipped: 0, errors: 0,
+    [failed ? 'errors' : status]: status === SyncPushSessionStatus.Held ? undefined : 1,
+    sessions: [{
+      sessionId: 'sess-1', status, ...(failed ? { error: 'it stopped' } : {}),
+      steps: [
+        { step: 'content', outcome: content, ...(content === SyncPushStepOutcome.Succeeded ? {} : { reason: reason ?? 'nothing was sent' }) },
+        ...(share ? [{ step: 'add_collective', collectiveId: COLLECTIVE, outcome: share, ...(share === SyncPushStepOutcome.Failed ? { reason: 'peasant online refused it' } : {}) }] : []),
+      ],
+    }],
+  }).sessions[0];
 }
 
 describe('what the list says of a publish', () => {
@@ -46,9 +63,9 @@ describe('what the list says of a publish', () => {
     expect({ aside, start: facts?.start, end: facts?.end, progress }).toEqual({ aside: active?.aside, start: active?.start, end: active?.end, progress: active?.progress });
   });
 
-  it.each(fixture.ended)('ended: $name', ({ step, collectives, before, after, cancelled, state, line }) => {
-    const job = jobOf({ step, ...(collectives ? { collectives: { add: ['11111111-1111-4111-8111-111111111111'] } } : {}) });
-    const view = endedView({ job, before: publicationOf(before), after: publicationOf(after), cancelled: cancelled === true });
+  it.each(fixture.ended)('ended: $name', ({ step, collectives, before, after, cancelled, answer, state, line }) => {
+    const job = jobOf({ step, ...(collectives ? { collectives: { add: [COLLECTIVE] } } : {}) });
+    const view = endedView({ job, before: publicationOf(before), after: publicationOf(after), cancelled: cancelled === true, answer: answer && answerOf(answer) });
     expect({ state: view.state.wire, line: view.line }).toEqual({ state, line });
   });
 });

@@ -34,6 +34,13 @@ export interface PublishState {
   publish: (sessionId: string, body: SyncPushRequest, collectives: number, afterPublish?: (response: SyncPushResponse) => Promise<void>) => Promise<SyncPushResponse>;
 }
 
+/**
+ * How many publishes one page keeps open. Each holds a connection until its
+ * answer, and a browser opens six to one server, so more would leave none for
+ * the pages themselves.
+ */
+export const MAX_OPEN_PUBLISHES = 4;
+
 const PublishContext = createContext<PublishState | null>(null);
 
 /** What a consumer outside the provider is told, naming the missing provider and its fix. */
@@ -51,16 +58,18 @@ function usePublishStateStore(): PublishState {
   const [settled, setSettled] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [answered, setAnswered] = useState<ReadonlySet<string>>(() => new Set());
   const running = useRef(new Map<string, Promise<SyncPushResponse>>());
-  const { watch, begin, wasCancelled } = usePublishJobs();
+  const { watch, wasCancelled } = usePublishJobs();
 
   const publish = useCallback((sessionId: string, body: SyncPushRequest, collectives: number, afterPublish?: (response: SyncPushResponse) => Promise<void>) => {
     const existing = running.current.get(sessionId);
     if (existing) return existing;
+    if (running.current.size >= MAX_OPEN_PUBLISHES) {
+      return Promise.reject(new Error(`${MAX_OPEN_PUBLISHES} publishes are still running. publish this one when one of them is done`));
+    }
     setPublishing((prev) => new Map(prev).set(sessionId, collectives));
     setAnswered((prev) => { const next = new Set(prev); next.delete(sessionId); return next; });
-    begin(sessionId);
     const push = publishSessions(body);
-    watch(push);
+    watch([sessionId], push);
     const run = push.then(async (response) => {
       setAnswered((prev) => new Set(prev).add(sessionId));
       if (!wasCancelled(sessionId)) await afterPublish?.(response);
@@ -76,7 +85,7 @@ function usePublishStateStore(): PublishState {
     });
     running.current.set(sessionId, run);
     return run;
-  }, [begin, wasCancelled, watch]);
+  }, [wasCancelled, watch]);
 
   return useMemo(
     () => ({ redactionCache, updateRedactionCache: setRedactionCache, publishing, answered, settled, publish }),

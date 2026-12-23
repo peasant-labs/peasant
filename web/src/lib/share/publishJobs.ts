@@ -1,12 +1,18 @@
 import {
   LocalPublicationState,
   SyncJobStep,
+  SyncPushSessionStatus,
+  SyncPushStep,
+  SyncPushStepOutcome,
   type LocalPublication,
   type SyncJob,
   type SyncJobBytes,
+  type SyncPushSessionResult,
 } from '@peasant-labs/schema';
 import { PublishStepState } from '@peasant-labs/fairtrade/ui';
 import { PublishJobState, type PublishStep } from '@/lib/ft-ui';
+import { plainReason } from './publishFailure';
+import { PushRowState } from './pushSummary';
 
 /** What the list of running publishes says about one of them. */
 export interface PublishJobView {
@@ -113,30 +119,65 @@ export interface EndedJob {
   before: LocalPublication | null;
   /** The same read once the publish was gone. */
   after: LocalPublication | null;
-  /** Cancel was pressed on this page. */
+  /** Cancel was pressed, on this page or on another one of this browser. */
   cancelled: boolean;
+  /** What this page's own push said of the session, when this page sent it. */
+  answer?: SyncPushSessionResult;
+}
+
+const done = (line: string): PublishJobView => ({ state: PublishJobState.Done, line });
+const stopped = (line: string): PublishJobView => ({ state: PublishJobState.Stopped, line });
+const failure = (reason: string | undefined): PublishJobView => ({ state: PublishJobState.Failed, line: plainReason(reason) ?? 'it was not published.' });
+
+const onlineBeforeTheCancel = (job: SyncJob) => done(job.collectives ? 'it was online before the cancel. check who can read it.' : 'it was online before the cancel.');
+const readersUnchanged = (): PublishJobView => ({ state: PublishJobState.Failed, line: 'it is online. changing who can read it failed.' });
+
+/** How it ended by the push's own answer. A cancelled one that did not get its content online is left to the publication state. */
+function answeredView(answer: SyncPushSessionResult, { job, cancelled }: EndedJob): PublishJobView | undefined {
+  const content = answer.steps?.find((step) => step.step === SyncPushStep.Content);
+  switch (answer.status) {
+    case SyncPushSessionStatus.New:
+    case SyncPushSessionStatus.Updated:
+      return cancelled ? onlineBeforeTheCancel(job) : done('published');
+    case SyncPushSessionStatus.Skipped:
+      return cancelled ? onlineBeforeTheCancel(job) : done(PushRowState.Unchanged.label);
+    case SyncPushSessionStatus.Held:
+      return stopped(PushRowState.Held.label);
+    case SyncPushSessionStatus.Error:
+      if (content?.outcome === SyncPushStepOutcome.Succeeded || content?.outcome === SyncPushStepOutcome.Skipped) return cancelled ? onlineBeforeTheCancel(job) : readersUnchanged();
+      return cancelled ? undefined : failure(content?.reason ?? answer.error);
+    default:
+      return undefined;
+  }
 }
 
 /**
- * How a publish that is no longer running ended, from the publication state
- * alone: the page that asked for it may be gone, and a cancel can come after
- * the transcript is already online.
+ * How a publish that is no longer running ended. The page that sent it has the
+ * answer. Any other page has only the publication state, which names no
+ * outcome, so it says no more than what changed there.
  */
-export function endedView({ job, before, after, cancelled }: EndedJob): PublishJobView {
+export function endedView(ended: EndedJob): PublishJobView {
+  const { job, before, after, cancelled, answer } = ended;
+  const answered = answer && answeredView(answer, ended);
+  if (answered) return answered;
   if (!after) return { state: PublishJobState.Failed, line: 'peasant did not say how it ended. open it to see.' };
   const online = after.state === LocalPublicationState.Published;
   // A publish that reached its audience change had its transcript online already.
-  const accepted = online && (job.step === SyncJobStep.Sharing || after.publishedAt !== before?.publishedAt);
+  const accepted = online && (job.step === SyncJobStep.Sharing || (before !== null && after.publishedAt !== before.publishedAt));
   const attempt = after.lastAttempt;
   const failed = attempt !== undefined && (before
     ? attempt.attemptedAt !== before.lastAttempt?.attemptedAt
     : !after.publishedAt || Date.parse(attempt.attemptedAt) > Date.parse(after.publishedAt));
+  const unknown = online && before === null;
   if (cancelled) {
-    if (accepted) return { state: PublishJobState.Done, line: job.collectives ? 'it was online before the cancel. check who can read it.' : 'it was online before the cancel.' };
-    if (failed) return { state: PublishJobState.Stopped, line: 'cancelled after it was sent. it may be online.' };
-    return { state: PublishJobState.Stopped, line: online ? 'cancelled. what is online did not change.' : 'cancelled. it is not online.' };
+    if (accepted) return onlineBeforeTheCancel(job);
+    if (failed) return stopped('cancelled after it was sent. it may be online.');
+    if (unknown) return stopped('cancelled. open it to see what is online.');
+    return stopped(online ? 'cancelled. what is online did not change.' : 'cancelled. it is not online.');
   }
-  if (failed) return { state: PublishJobState.Failed, line: attempt.message };
-  if (online) return { state: PublishJobState.Done, line: 'published' };
-  return { state: PublishJobState.Stopped, line: 'it stopped. it is not online.' };
+  if (failed) return accepted ? readersUnchanged() : failure(attempt.message);
+  if (accepted) return done(job.collectives ? 'it is online. check who can read it.' : 'published');
+  if (job.step === SyncJobStep.Confirming) return stopped('it ended after it was sent. it may be online.');
+  if (unknown) return stopped('it ended. open it to see what is online.');
+  return stopped(online ? 'it ended. what is online did not change.' : 'it stopped. it is not online.');
 }
