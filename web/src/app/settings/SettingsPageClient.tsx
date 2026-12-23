@@ -274,7 +274,7 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
             <ReadOnlyRow
               key="selection"
               keys={['selection.mode', ...(harnesses ? ['selection.harnesses'] : [])]}
-              label="record sessions from"
+              label="index sessions from"
               value={optionLabel('selection.mode', String(shownValue(mode)))}
               help={selectionSummary(mode, harnesses).trim()}
               action={(
@@ -386,7 +386,7 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
           <ReadOnlyRow
             key="hooks"
             keys={[]}
-            label="auto-publish rules"
+            label="automatic publishing rules"
             value={<code className="stg-code">hooks.yaml</code>}
             help="in the same config folder. this page writes it."
           />,

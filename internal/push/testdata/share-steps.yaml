@@ -13,6 +13,8 @@
 # Each case names:
 #   session   ready, or missing-model: a capture the consent scan refuses.
 #   before    collectives a first publish added before the case ran (optional).
+#   published a first publish that named no collective ran before the case
+#             (optional; before is the one that shared it).
 #   changeContent  the session changes after that publish, so the case sends
 #             its content again (optional).
 #   request   the collectives the case adds and removes, by alias.
@@ -32,6 +34,7 @@
 #             as alias: status.
 requiredNames:
   - publish-only
+  - private-update-stays-private
   - publish-and-add-two
   - curated-waits-for-approval
   - remove-revokes
@@ -67,6 +70,22 @@ cases:
         - {step: content, outcome: succeeded}
       transcriptUrl: true
       waitingPullRequests: 1
+      publishes: 1
+      audience: {}
+
+  - name: private-update-stays-private
+    # The first publish named no collective either, so nobody else ever reads it.
+    session: ready
+    published: true
+    changeContent: true
+    request: {}
+    village: {}
+    expect:
+      status: updated
+      counts: {new: 0, updated: 1, skipped: 0, errors: 0}
+      steps:
+        - {step: content, outcome: succeeded}
+      transcriptUrl: true
       publishes: 1
       audience: {}
 

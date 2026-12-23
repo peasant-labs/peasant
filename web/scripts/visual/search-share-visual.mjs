@@ -28,7 +28,7 @@ const FEATURE_BYTES = Object.freeze({
   // `share-helper-tree-scroll` is the marker the nested-helper-disclosure fix
   // introduces; an export that predates that fix carries the other share bytes
   // but not this one, so a stale build can no longer satisfy provenance.
-  share: ['share-hierarchy-check__mixed', 'select repository location', 'select branch', 'omitted projectHash', 'session-groups/', 'share-helper-tree-scroll'],
+  share: ['share-project-toggle', 'select repository location', 'select branch', 'omitted projectHash', 'session-groups/', 'share-helper-tree-scroll'],
   discoveryRoute: '/api/v1/web/discovery',
 })
 const THEMES = ['dark', 'light']
@@ -38,132 +38,6 @@ const fail = (message, exit = false) => {
   const detail = `Search/share visual harness failed: ${message}`
   if (exit) { console.error(`ERROR [search-share-visual] ${detail}`); process.exit(2) }
   throw new Error(detail)
-}
-
-// Parse an absolute M/L path into its ordered vertices. Returns an error string
-// if the path uses anything other than a single subpath of straight segments.
-function parseRailPath(d) {
-  const tokens = d.trim().split(/[\s,]+/).filter(Boolean)
-  const pts = []
-  let moveCount = 0
-  for (let i = 0; i < tokens.length;) {
-    const cmd = tokens[i++]
-    if (cmd === 'M') moveCount++
-    else if (cmd !== 'L') return { error: `unexpected path command ${JSON.stringify(cmd)}` }
-    const x = Number(tokens[i++]); const y = Number(tokens[i++])
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return { error: `non-numeric coordinate near token ${i}` }
-    pts.push({ x, y })
-  }
-  return { pts, moveCount }
-}
-
-// Assert the connector is ONE continuous Railway-style line: a single measured
-// SVG path that threads every ordered row anchor, stepping one column in/out per
-// depth change, with exactly one vertical at any y and no legacy rail elements.
-function assertSingleRail(probe, label) {
-  const EPS = 1.25      // axis-alignment, column snap, anchor/vertex match
-  const CAP_MIN = 2, CAP_MAX = 12  // start/end cap length window (drawn 6px)
-  const bad = (m) => fail(`${label}: single-rail geometry — ${m}`)
-
-  if (!probe.hasSvg) bad('no <svg class="share-rail"> connector layer mounted')
-  if (probe.pathCount !== 1) bad(`expected exactly one connector <path>, saw ${probe.pathCount}`)
-  if (probe.legacy !== 0) bad(`legacy multi-rail elements still present (count ${probe.legacy}); the .share-tree*/.share-hierarchy-* model must be gone`)
-  if (!probe.d) bad('connector path has no geometry (empty d)')
-
-  const parsed = parseRailPath(probe.d)
-  if (parsed.error) bad(`path parse: ${parsed.error}`)
-  const pts = parsed.pts
-  if (parsed.moveCount !== 1) bad(`path must be one connected subpath (single M), saw ${parsed.moveCount} M commands`)
-  if (pts.length < 3) bad(`path too short to trace the hierarchy (${pts.length} vertices)`)
-  // Every segment is axis-aligned (square steps only).
-  for (let i = 1; i < pts.length; i++) {
-    const dx = Math.abs(pts[i].x - pts[i - 1].x), dy = Math.abs(pts[i].y - pts[i - 1].y)
-    if (dx > EPS && dy > EPS) bad(`segment ${i} is diagonal (dx ${dx.toFixed(2)}, dy ${dy.toFixed(2)}) — only vertical/horizontal steps allowed`)
-  }
-
-  const anchors = probe.anchors
-  if (anchors.length !== 11) bad(`expected 11 ordered row anchors (1 project + 3 locations + 3 branches + 4 sessions), saw ${anchors.length}`)
-  // Anchors appear in document order top-to-bottom (monotonic y).
-  for (let i = 1; i < anchors.length; i++) {
-    if (anchors[i].y <= anchors[i - 1].y + EPS) bad(`anchor ${i} y ${anchors[i].y} is not below anchor ${i - 1} y ${anchors[i - 1].y}`)
-  }
-  // One column per depth; every anchor of a depth shares that column x.
-  const byDepth = new Map()
-  for (const a of anchors) { const l = byDepth.get(a.depth) ?? []; l.push(a.x); byDepth.set(a.depth, l) }
-  const column = new Map()
-  for (const [depth, xs] of byDepth) {
-    const sorted = xs.slice().sort((p, q) => p - q)
-    const col = sorted[Math.floor(sorted.length / 2)]
-    if (xs.some((x) => Math.abs(x - col) > EPS)) bad(`depth ${depth} anchors are not one column: ${JSON.stringify(xs)}`)
-    column.set(depth, col)
-  }
-  // Depth columns increase with depth by one constant step (the staircase read).
-  const depths = [...column.keys()].sort((a, b) => a - b)
-  const steps = depths.slice(1).map((d, i) => column.get(d) - column.get(depths[i]))
-  if (steps.length && (Math.min(...steps) < 8 || Math.max(...steps) - Math.min(...steps) > EPS)) bad(`depth columns are not one constant indent step: ${JSON.stringify(steps)}`)
-
-  // Each anchor coincides with a path vertex at (column[depth], anchorY), and
-  // those anchor-vertices occur in the path in document order.
-  const anchorVertexIndex = []
-  for (const [ai, a] of anchors.entries()) {
-    const cx = column.get(a.depth)
-    const idx = pts.findIndex((p, i) => (anchorVertexIndex.length === 0 || i > anchorVertexIndex[anchorVertexIndex.length - 1]) && Math.abs(p.x - cx) <= EPS && Math.abs(p.y - a.y) <= EPS)
-    if (idx < 0) bad(`anchor ${ai} (depth ${a.depth}, x ${cx.toFixed(1)}, y ${a.y.toFixed(1)}) has no matching path vertex in order`)
-    anchorVertexIndex.push(idx)
-  }
-
-  // Start/end caps: the path opens just above the first anchor and closes just
-  // below the last, collinear with the adjacent vertical (no extra branch).
-  const firstA = anchors[0], lastA = anchors[anchors.length - 1]
-  const head = pts[0], tail = pts[pts.length - 1]
-  if (Math.abs(head.x - column.get(firstA.depth)) > EPS) bad(`start cap x ${head.x} off the first depth column ${column.get(firstA.depth)}`)
-  const headGap = firstA.y - head.y
-  if (headGap < CAP_MIN || headGap > CAP_MAX) bad(`start cap must sit ${CAP_MIN}-${CAP_MAX}px above the first anchor, gap ${headGap.toFixed(1)}`)
-  if (Math.abs(tail.x - column.get(lastA.depth)) > EPS) bad(`end cap x ${tail.x} off the last depth column ${column.get(lastA.depth)}`)
-  const tailGap = tail.y - lastA.y
-  if (tailGap < CAP_MIN || tailGap > CAP_MAX) bad(`end cap must sit ${CAP_MIN}-${CAP_MAX}px below the last anchor, gap ${tailGap.toFixed(1)}`)
-
-  // Exactly one horizontal transition between adjacent rows iff the depth changes.
-  const isHorizontal = (i) => Math.abs(pts[i].y - pts[i - 1].y) <= EPS && Math.abs(pts[i].x - pts[i - 1].x) > EPS
-  for (let a = 1; a < anchors.length; a++) {
-    const from = anchorVertexIndex[a - 1], to = anchorVertexIndex[a]
-    let horizontals = 0
-    for (let i = from + 1; i <= to; i++) if (isHorizontal(i)) horizontals++
-    const depthChanged = anchors[a].depth !== anchors[a - 1].depth
-    if (horizontals !== (depthChanged ? 1 : 0)) bad(`between rows ${a - 1} and ${a} (depthChanged=${depthChanged}) expected ${depthChanged ? 1 : 0} horizontal step, saw ${horizontals}`)
-  }
-
-  // No parallel rails: densely sample y across the whole trace (every ~4px, and
-  // every adjacent-anchor midpoint), skipping the junction bands, and require
-  // exactly one vertical segment crossing each — proving a single spine with no
-  // per-list spine or ancestor rail running alongside its descendants.
-  const verticals = []
-  const junctions = []
-  for (let i = 1; i < pts.length; i++) {
-    const dx = Math.abs(pts[i].x - pts[i - 1].x), dy = Math.abs(pts[i].y - pts[i - 1].y)
-    if (dx <= EPS && dy > EPS) verticals.push({ x: pts[i].x, y0: Math.min(pts[i].y, pts[i - 1].y), y1: Math.max(pts[i].y, pts[i - 1].y) })
-    if (dy <= EPS && dx > EPS) junctions.push(pts[i].y) // horizontal step y
-  }
-  for (const p of pts) junctions.push(p.y)
-  const nearJunction = (y) => junctions.some((jy) => Math.abs(y - jy) <= 1.5)
-  const samples = new Set()
-  for (let y = head.y + 1; y < tail.y; y += 4) samples.add(+y.toFixed(2))
-  for (let a = 1; a < anchors.length; a++) samples.add(+((anchors[a - 1].y + anchors[a].y) / 2).toFixed(2))
-  samples.add(+((head.y + firstA.y) / 2).toFixed(2))
-  samples.add(+((tail.y + lastA.y) / 2).toFixed(2))
-  let checked = 0
-  for (const y of samples) {
-    if (nearJunction(y)) continue
-    const crossing = verticals.filter((v) => y > v.y0 + 0.5 && y < v.y1 - 0.5).length
-    if (crossing !== 1) bad(`at y ${y.toFixed(1)} the path crosses ${crossing} vertical segments (expected exactly one — no parallel rails)`)
-    checked++
-  }
-  if (checked < anchors.length) bad(`no-parallel-rails sampling too sparse (${checked} usable samples)`)
-
-  // Exactly one connector layer, and no row element draws a pseudo-element
-  // connector border (guards against reintroducing either legacy rail model).
-  if (probe.svgCount !== 1) bad(`expected exactly one <svg class="share-rail">, saw ${probe.svgCount}`)
-  if (probe.pseudoConnectors !== 0) bad(`${probe.pseudoConnectors} hierarchy row element(s) still draw a ::before/::after connector border — no pseudo-element rails allowed`)
 }
 
 function filesBelow(directory) {
@@ -232,9 +106,11 @@ function groupedSearchEnvelope(search) {
       },
       helperGroups: [],
     })),
+    nextItems: [],
     page: 1,
-    limit: 20,
-    totalItems: results.length,
+    perPage: 25,
+    revision: 'visual-fixture',
+    total: results.length,
     ordinarySessionTotal: results.length,
     helperThreadTotal: 0,
   }
@@ -277,7 +153,7 @@ function helperMembersPayload(fixture, scope) {
     },
     helperGroups: (row.helperGroups || []).map((group) => ({ ...group, purpose: 'helper_review' })),
   }))
-  return { members, page: 1, limit: 20, total: members.length }
+  return { members, page: 1, perPage: 25, revision: 'visual-fixture', nextItems: [], total: members.length }
 }
 function installMocks(page, fixture, diagnostics) {
   page.on('request', (request) => {
@@ -388,7 +264,7 @@ async function runSurface(page, fixture, theme, viewport, kind, gate) {
     if (!probe.annotationGeometry.every((annotation) => annotation.visible && annotation.unclipped && annotation.text) || !probe.annotationGeometry.some((annotation) => annotation.text.includes('worktrees/engine-main') && annotation.text.includes('selected')) || !probe.annotationGeometry.some((annotation) => annotation.text.includes('worktrees/engine-feature') && annotation.text.includes('unselected')) || !probe.descriptions.some((description) => description.visible && description.text.includes('feat/retry-observability') && description.text.includes('unselected')) || probe.active !== 1 || !probe.focused || probe.focusStyle.outlineStyle === 'none' || probe.focusStyle.outlineWidth === '0px' || probe.focusStyle.outlineColor === 'rgba(0, 0, 0, 0)' || probe.rowOverflow) fail(`${theme}/${viewport.id}/search: annotation/focus probe ${JSON.stringify(probe)}`)
     await capture(page, gate, join(OUT, theme, viewport.id, 'search.png'), '[role="dialog"][aria-label="Command palette"]', `${theme}/${viewport.id}/search`)
   } else {
-    await wait(page, '[aria-label="choose sessions to contribute"]', 'share chooser')
+    await wait(page, '[aria-label="choose sessions to publish"]', 'share chooser')
     // Toggle the target session through its real checkbox so the production
     // onChange path (selection Set + tri-state cascade) runs, then wait for it to
     // commit before probing. On the narrow viewport this row sits below the fold
@@ -398,30 +274,13 @@ async function runSurface(page, fixture, theme, viewport, kind, gate) {
     await page.$eval('[aria-label="select session sess-visual-share-003"]', (input) => input.click())
     await page.waitForFunction(() => document.querySelector('[aria-label="select session sess-visual-share-003"]')?.checked === true, { timeout: 10000 }).catch(() => fail('share: selecting session sess-visual-share-003 never registered'))
     await page.focus('[aria-label="select branch feat/retry-observability"]')
-    // Wait for the measured connector path to reflect the settled layout: the
-    // React effect recomputes the path from live anchors on a rAF/ResizeObserver
-    // tick, so on a wrapping viewport the DOM path can momentarily lag the final
-    // row positions. Probe only once every anchor coincides with a path vertex.
+    // The mixed mark is drawn after the click's render, so wait for it to paint.
     await page.waitForFunction(() => {
-      const chooser = document.querySelector('[aria-label="choose sessions to contribute"]')
-      const svg = chooser?.querySelector('svg.share-rail')
-      const path = chooser?.querySelector('.share-rail__path')
-      const d = path?.getAttribute('d') || ''
-      if (!svg || !d) return false
-      const svgRect = svg.getBoundingClientRect()
-      const nums = d.trim().split(/[\s,]+/).filter(Boolean)
-      const verts = []
-      for (let i = 0; i < nums.length;) { const c = nums[i++]; if (c === 'M' || c === 'L') verts.push([parseFloat(nums[i++]), parseFloat(nums[i++])]) }
-      const depthOf = (l) => l.startsWith('select project') ? 0 : l.startsWith('select repository location') ? 1 : l.startsWith('select branch') ? 2 : l.startsWith('select session') ? 3 : -1
-      const inputs = [...chooser.querySelectorAll('input[type="checkbox"]')].filter((i) => depthOf(i.getAttribute('aria-label') || '') >= 0)
-      return inputs.length > 0 && inputs.every((input) => {
-        const r = input.getBoundingClientRect()
-        const x = r.left + r.width / 2 - svgRect.left, y = r.top + r.height / 2 - svgRect.top
-        return verts.some((v) => Math.abs(v[0] - x) <= 2 && Math.abs(v[1] - y) <= 2)
-      })
-    }, { timeout: 10000 }).catch(() => fail('share: connector path never settled to the mounted row anchors'))
+      const box = document.querySelector('[aria-label="select project engine"]')
+      return box?.indeterminate && getComputedStyle(box, '::after').opacity === '1'
+    }, { timeout: 5000 }).catch(() => fail('share: the project checkbox never drew its mixed mark'))
     const probe = await page.evaluate(() => {
-      const chooser = document.querySelector('[aria-label="choose sessions to contribute"]')
+      const chooser = document.querySelector('[aria-label="choose sessions to publish"]')
       const labels = [...chooser.querySelectorAll('[aria-label^="project "]')].map((e) => e.getAttribute('aria-label'))
       const locations = [...chooser.querySelectorAll('[aria-label^="repository location "]')].map((e) => e.getAttribute('aria-label'))
       const branches = [...chooser.querySelectorAll('[aria-label^="branch "]')].map((e) => e.getAttribute('aria-label'))
@@ -430,64 +289,32 @@ async function runSurface(page, fixture, theme, viewport, kind, gate) {
       const focusedBox = chooser.querySelector('[aria-label="select branch feat/retry-observability"]')
       const disabled = boxes.filter((box) => box.disabled).length
       const selected = boxes.filter((box) => box.checked).length
-      const toolbar = chooser.querySelector('button')
+      const toolbar = document.querySelector('.share-choose-tally button')
       const focusStyle = focusedBox ? getComputedStyle(focusedBox) : null
-      const glyphs = [...chooser.querySelectorAll('.share-hierarchy-check__mixed')]
+      const glyphs = hierarchyBoxes.filter((box) => box.dataset.indeterminate === 'true')
       const glyph = glyphs[0]
-      const glyphStyle = glyph ? getComputedStyle(glyph) : null
+      const glyphStyle = glyph ? getComputedStyle(glyph, '::after') : null
 
-      // --- Single-line Railway-style connector ---------------------------------
-      // The whole hierarchy is traced by ONE measured SVG <path>. Capture that
-      // path's geometry plus the ordered row anchors (each real checkbox centre
-      // and its typed depth, in document order, measured against the SVG's own
-      // box so the coordinates share the path's space, wrapped rows included),
-      // and assert the legacy multi-rail model left nothing behind.
-      const svg = chooser.querySelector('svg.share-rail')
-      const pathEls = [...chooser.querySelectorAll('.share-rail__path')]
-      const svgCount = chooser.querySelectorAll('svg.share-rail').length
-      const legacy = chooser.querySelectorAll('.share-tree, .share-tree__node, .share-tree__row, .share-tree__leaf, .share-hierarchy-rail, .share-hierarchy-children, .share-hierarchy-child-row').length
-      // No structural row element may draw a ::before/::after connector BORDER
-      // (either legacy rail model did). Scope excludes the checkbox controls
-      // (.check) whose own checkmark/mixed pseudo-elements legitimately use
-      // borders; element/real borders (e.g. the project section divider) are not
-      // pseudo-elements and are not counted here.
-      const rowsRoot = chooser.querySelector('.share-rail-rows')
-      const drawsPseudoBorder = (el, which) => {
-        const s = getComputedStyle(el, which)
-        if (s.content === 'none') return false
-        return [['borderLeftStyle', 'borderLeftWidth'], ['borderTopStyle', 'borderTopWidth'], ['borderRightStyle', 'borderRightWidth'], ['borderBottomStyle', 'borderBottomWidth']]
-          .some(([style, width]) => s[style] !== 'none' && parseFloat(s[width]) > 0)
-      }
-      const pseudoConnectors = rowsRoot ? [...rowsRoot.querySelectorAll('*')].filter((el) => !el.closest('.check') && (drawsPseudoBorder(el, '::before') || drawsPseudoBorder(el, '::after'))).length : -1
-      const svgRect = svg ? svg.getBoundingClientRect() : { left: 0, top: 0 }
-      const depthOf = (label) => label.startsWith('select project') ? 0 : label.startsWith('select repository location') ? 1 : label.startsWith('select branch') ? 2 : label.startsWith('select session') ? 3 : -1
-      const anchors = boxes
-        .map((box) => ({ box, depth: depthOf(box.getAttribute('aria-label') || '') }))
-        .filter((entry) => entry.depth >= 0)
-        .map(({ box, depth }) => { const r = box.getBoundingClientRect(); return { depth, x: r.left + r.width / 2 - svgRect.left, y: r.top + r.height / 2 - svgRect.top } })
-
-      return { labels, locations, branches, checkboxes: boxes.length, hierarchyMixed: hierarchyBoxes.filter((box) => box.indeterminate && box.getAttribute('aria-checked') === 'mixed').length, disabled, selected, toolbar: toolbar?.textContent?.trim(), overflow: chooser.scrollWidth > chooser.clientWidth, focused: document.activeElement === focusedBox, focus: focusStyle?.outlineStyle, focusWidth: focusStyle?.outlineWidth, focusColor: focusStyle?.outlineColor, glyphs: glyphs.length, glyph: { opacity: glyphStyle?.opacity, width: glyphStyle?.width, height: glyphStyle?.height, background: glyphStyle?.backgroundColor }, hasSvg: !!svg, svgCount, pathCount: pathEls.length, legacy, pseudoConnectors, d: pathEls[0]?.getAttribute('d') || '', anchors }
+      return { labels, locations, branches, checkboxes: boxes.length, hierarchyMixed: hierarchyBoxes.filter((box) => box.indeterminate && box.getAttribute('aria-checked') === 'mixed').length, disabled, selected, toolbar: toolbar?.textContent?.trim(), overflow: chooser.scrollWidth > chooser.clientWidth, focused: document.activeElement === focusedBox, focus: focusStyle?.outlineStyle, focusWidth: focusStyle?.outlineWidth, focusColor: focusStyle?.outlineColor, glyphs: glyphs.length, glyph: { opacity: glyphStyle?.opacity, width: glyphStyle?.width, height: glyphStyle?.height, background: glyphStyle?.borderBottomColor } }
     })
     if (probe.labels.length !== 1 || probe.locations.length !== 3 || probe.branches.length !== 3 || probe.checkboxes !== 11 || probe.selected !== 1 || probe.hierarchyMixed !== 3 || probe.glyphs !== 3 || probe.toolbar !== 'select all' || probe.overflow || !probe.focused || probe.focusWidth === '0px' || probe.focusColor === 'rgba(0, 0, 0, 0)' || probe.glyph.opacity !== '1' || probe.glyph.width === '0px' || probe.glyph.height === '0px' || probe.glyph.background === 'rgba(0, 0, 0, 0)') fail(`${theme}/${viewport.id}/share: hierarchy/state/focus/mixed-glyph probe ${JSON.stringify(probe)}`)
-    assertSingleRail(probe, `${theme}/${viewport.id}/share`)
 
     // Live-DOM footer containment: the wizard body owns the Choose-list scroll,
     // so the normal-flow action footer must sit BELOW that scroll region and the last
-    // row must be reachable, fully visible, above the footer — no row, checkbox,
-    // text, or rail segment ever renders under the footer in the mounted page.
+    // row must be reachable, fully visible, above the footer — no row, checkbox
+    // or text ever renders under the footer in the mounted page.
     const footing = await page.evaluate(() => {
       const rect = (el) => { const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right } }
       const body = document.querySelector('.swz-body')
       const foot = document.querySelector('.swz-foot')
-      const svg = document.querySelector('svg.share-rail')
-      const chooser = document.querySelector('[aria-label="choose sessions to contribute"]')
-      if (!body || !foot || !svg || !chooser) return { ok: false, why: 'missing body/foot/svg/chooser' }
+      const chooser = document.querySelector('[aria-label="choose sessions to publish"]')
+      if (!body || !foot || !chooser) return { ok: false, why: 'missing body/foot/chooser' }
       const lastInput = [...chooser.querySelectorAll('[aria-label^="select session "]')].pop()
       const lastRow = lastInput.closest('h2, h3, h4, .px-4') || lastInput.parentElement
       const measureAt = (scrollTop) => {
         body.scrollTop = scrollTop
         const b = rect(body), f = rect(foot)
-        // a row/svg counts as "under the footer" only if its VISIBLE part (clipped
+        // a row counts as "under the footer" only if its VISIBLE part (clipped
         // to the scroll viewport) intersects the footer band
         const visibleIntersectsFoot = (el) => {
           const r = el.getBoundingClientRect()
@@ -499,7 +326,6 @@ async function runSurface(page, fixture, theme, viewport, kind, gate) {
           bodyBottom: +b.bottom.toFixed(1), footTop: +f.top.toFixed(1),
           scrollRegionAboveFoot: b.bottom <= f.top + 1,
           rowsUnderFoot: rows.filter(visibleIntersectsFoot).length,
-          svgUnderFoot: visibleIntersectsFoot(svg),
         }
       }
       const top = measureAt(0)
@@ -521,7 +347,6 @@ async function runSurface(page, fixture, theme, viewport, kind, gate) {
     for (const [where, m] of [['top', footing.top], ['bottom', footing.bottom]]) {
       if (!m.scrollRegionAboveFoot) fail(`${theme}/${viewport.id}/share: scroll region bottom ${m.bodyBottom} overlaps the normal-flow footer top ${m.footTop} (scroll=${where})`)
       if (m.rowsUnderFoot !== 0) fail(`${theme}/${viewport.id}/share: ${m.rowsUnderFoot} hierarchy row(s) render under the footer (scroll=${where})`)
-      if (m.svgUnderFoot) fail(`${theme}/${viewport.id}/share: the rail svg renders under the footer (scroll=${where})`)
     }
     if (!footing.lastRowVisibleAboveFoot) fail(`${theme}/${viewport.id}/share: the last row is not fully visible above the footer when scrolled to the bottom`)
     if (footing.sessionRowsIntersectingFooter !== 0) fail(`${theme}/${viewport.id}/share: ${footing.sessionRowsIntersectingFooter} session row(s) intersect the footer bounding box`)
@@ -557,7 +382,7 @@ async function runSurface(page, fixture, theme, viewport, kind, gate) {
     // tree may scroll horizontally in its own column, but it must never widen
     // the chooser or push the member control out of the left edge.
     const nestedFit = await page.evaluate(() => {
-      const chooser = document.querySelector('[aria-label="choose sessions to contribute"]')
+      const chooser = document.querySelector('[aria-label="choose sessions to publish"]')
       const row = document.querySelector('[data-thread-id="sess-visual-helper-003"]')
       const control = row?.querySelector('input[type="checkbox"]')
       const scroller = row?.closest('.share-helper-tree-scroll')

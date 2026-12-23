@@ -134,9 +134,9 @@ describe('SessionsRouter', () => {
     });
     render(<SessionsRouter />);
 
-    expect(await screen.findByText('no sessions recorded for this project yet')).toBeInTheDocument();
+    expect(await screen.findByText('no sessions indexed for this project yet')).toBeInTheDocument();
     // How to record lives in the docs; the empty state links there and teaches no command.
-    expect(screen.getByRole('link', { name: /^how to record sessions/ })).toHaveAttribute('href', DOCS.record);
+    expect(screen.getByRole('link', { name: /^how indexing works/ })).toHaveAttribute('href', DOCS.record);
     expect(screen.queryByText('peasant ingest')).not.toBeInTheDocument();
   });
 

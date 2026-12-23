@@ -12,7 +12,7 @@
 
 import type { Redaction, RedactionCategory } from '@/types/messages';
 import { getApiBaseUrl } from '@/lib/api/base';
-import { RedactionScanError, refusedScanFailure, timedOutScanFailure, unreachableScanFailure } from '@/lib/share/scanFailure';
+import { RedactionScanError, refusedScanFailure, unreachableScanFailure } from '@/lib/share/scanFailure';
 import { parseRedactionCategoryLabel, redactionCategoryFromLabel, zSyncRedactionsResponse, type SyncRedactionsResponse } from '@peasant-labs/schema';
 
 /**
@@ -118,30 +118,21 @@ export interface RedactionPreview {
 }
 
 /**
- * A scan that has not answered by then is stopped: the browser drops the
- * request, and the server stops the scan after the pass it is in. A long
- * session can take minutes on a slow computer, so the popup says the scan ran
- * past its limit, that nothing was sent, and that re-scan tries again, instead
- * of waiting on a server that went away.
+ * The scan has no time limit here. A long session takes minutes, and stopping
+ * one threw its work away: a re-scan starts from the beginning and would run
+ * past the same limit again. The popup shows how long it has run instead, and
+ * a server that went away ends the request as unreachable.
  */
-export const REDACTION_SCAN_TIMEOUT_MS = 180_000;
-
 export async function fetchRedactionScan(
   sessionId: string,
   level: RedactionLevel,
 ): Promise<RedactionPreview> {
   const params = new URLSearchParams({ session_id: sessionId, level });
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REDACTION_SCAN_TIMEOUT_MS);
   let resp: Response;
   try {
-    resp = await fetch(`${getApiBaseUrl()}/api/v1/sync/redactions?${params.toString()}`, { signal: controller.signal });
+    resp = await fetch(`${getApiBaseUrl()}/api/v1/sync/redactions?${params.toString()}`);
   } catch {
-    throw new RedactionScanError(controller.signal.aborted
-      ? timedOutScanFailure(REDACTION_SCAN_TIMEOUT_MS)
-      : unreachableScanFailure());
-  } finally {
-    clearTimeout(timer);
+    throw new RedactionScanError(unreachableScanFailure());
   }
   if (!resp.ok) {
     const body = await resp.text().catch(() => '');

@@ -11,7 +11,7 @@ import {
   type SelectableRedactionLevel,
 } from '@/lib/share/redactions';
 import * as redactionsApi from '@/lib/share/redactions';
-import { RedactionScanError, refusedScanFailure, timedOutScanFailure } from '@/lib/share/scanFailure';
+import { RedactionScanError, refusedScanFailure, unreachableScanFailure } from '@/lib/share/scanFailure';
 import {
   REDACTION_STEP_FAILURE_EXPECTATIONS,
   REDACTION_STEP_MATCH,
@@ -139,7 +139,7 @@ describe('RedactionStep → RedactionReview', () => {
           expect(count).toBeNull();
           expect(screen.queryByRole('progressbar')).toBeNull();
         } else expect(count).toHaveTextContent(REDACTION_STEP_FAILURE_EXPECTATIONS.allFailure.progressText);
-        expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'next: publish' })).toBeDisabled();
         actions!.primary!.onClick();
         expect(onNext).not.toHaveBeenCalled();
         if (entry.source === 'cache') expect(fetchPreview).not.toHaveBeenCalled();
@@ -148,13 +148,13 @@ describe('RedactionStep → RedactionReview', () => {
         mock.mockReturnValue(boundaryDomain('none').map((item) => ({ ...item, minimumLevel: 'standard' })));
         await userEvent.click(await screen.findByRole('button', { name: 'Re-scan' }));
       }
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
+      await waitFor(() => expect(screen.getByRole('button', { name: 'next: publish' })).toBeEnabled());
       for (const item of boundaryDomain('none')) expect(screen.getByText(item.originalText)).toBeInTheDocument();
       const staleContinue = actions!.primary!.onClick;
       const rescan = actions!.secondary!.onClick;
       // The last enabled handler cannot advance even before the scan re-renders.
       await act(async () => { rescan(); staleContinue(); });
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
+      await waitFor(() => expect(screen.getByRole('button', { name: 'next: publish' })).toBeEnabled());
       expect(onNext).not.toHaveBeenCalled();
     });
   }
@@ -304,7 +304,7 @@ describe('RedactionStep → RedactionReview', () => {
     expect(
       screen.queryByText(REDACTION_STEP_FAILURE_EXPECTATIONS.forbiddenSafeCopy),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'next: publish' })).toBeDisabled();
   });
 
   it('replaces the current cache entry with exact Re-scan content', async () => {
@@ -360,7 +360,7 @@ describe('RedactionStep → RedactionReview', () => {
     expect(
       screen.queryByText(REDACTION_STEP_FAILURE_EXPECTATIONS.forbiddenSafeCopy),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'next: publish' })).toBeDisabled();
     expect(fetchPreview).toHaveBeenCalledTimes(1);
 
     await userEvent.click(screen.getByRole('button', { name: 'toggle redaction step' }));
@@ -385,7 +385,7 @@ describe('RedactionStep → RedactionReview', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'redaction preview category "LOCATION" is not recognized',
     );
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'next: publish' })).toBeDisabled();
     expect(fetchPreview).toHaveBeenCalledTimes(1);
 
     await userEvent.click(screen.getByRole('button', { name: 'toggle redaction step' }));
@@ -394,7 +394,7 @@ describe('RedactionStep → RedactionReview', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'the preview cannot safely classify this finding, so sharing remains blocked',
     );
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'next: publish' })).toBeDisabled();
     expect(fetchPreview).toHaveBeenCalledTimes(1);
   });
 
@@ -412,7 +412,7 @@ describe('RedactionStep → RedactionReview', () => {
     expect(
       screen.queryByText(REDACTION_STEP_FAILURE_EXPECTATIONS.forbiddenSafeCopy),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'next: publish' })).toBeDisabled();
 
     fetchPreview.mockResolvedValueOnce([REDACTION_STEP_STANDARD_MATCH]);
     await userEvent.click(await screen.findByRole('button', { name: recovery.recoveryLevel }));
@@ -453,7 +453,7 @@ describe('RedactionStep → RedactionReview', () => {
     expect(
       within(review).queryByText(REDACTION_STEP_FAILURE_EXPECTATIONS.forbiddenSafeCopy),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'next: publish' })).toBeDisabled();
     expect(fetchPreview).toHaveBeenCalledTimes(2);
 
     await userEvent.click(screen.getByRole('button', { name: 'toggle redaction step' }));
@@ -509,12 +509,12 @@ describe('RedactionStep → RedactionReview', () => {
       expect(container.querySelector('details p')?.textContent).toBe(refused.message);
     });
 
-    it('says a scan that ran past its limit can be run again', async () => {
-      const failure = timedOutScanFailure(redactionsApi.REDACTION_SCAN_TIMEOUT_MS);
+    it('says how to run a check again when the app stopped answering', async () => {
+      const failure = unreachableScanFailure();
       fetchPreview.mockRejectedValue(new RedactionScanError(failure));
       render(<Harness />);
       expect(await screen.findByRole('alert')).toHaveTextContent(`${failure.line}`);
-      expect(failure.line).toContain('re-scan to try again.');
+      expect(failure.line).toContain('make sure peasant web is running, then re-scan.');
     });
   });
 });

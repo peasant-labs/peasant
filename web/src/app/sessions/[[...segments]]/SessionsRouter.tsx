@@ -156,7 +156,7 @@ export function SessionsRouter() {
           invalidationKey={data}
           heading="sessions"
           onScopeUnavailable={handleScopeUnavailable}
-          emptyState={<IngestTeach headline="no sessions recorded for this project yet" />}
+          emptyState={<IngestTeach headline="no sessions indexed for this project yet" />}
         />
       )}
 
@@ -170,7 +170,7 @@ export function SessionsRouter() {
             title="sessions"
           />
         ) : (
-          <IngestTeach headline="no sessions recorded for this project yet" />
+          <IngestTeach headline="no sessions indexed for this project yet" />
         )
       )}
     </div>

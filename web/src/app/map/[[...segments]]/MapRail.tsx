@@ -3,7 +3,7 @@
 import { displayedTurnCount } from '@/lib/sessions/displayedTurnCount';
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, FileCode, FolderOpen, RotateCw, X } from 'lucide-react';
+import { FileCode, FolderOpen, RotateCw, Upload, X } from 'lucide-react';
 import { TranscriptOutcomeChip as OutcomeChip, cleanSessionTitle, formatRelative, summarizePrompt } from '@peasant-labs/fairtrade/ui';
 import { ProviderName, RailSection, Skeleton } from '@/lib/ft-ui';
 import { Skeleton as SkeletonBox } from '@/lib/skeleton';
@@ -115,7 +115,7 @@ function TaskRow({
           {cleanSessionTitle(task.title ?? '') || `turn ${task.entryIndex}`}
         </span>
         {task.retryLoop && (
-          <RotateCw size={12} aria-label="Retry loop recorded" className="shrink-0 text-ink-3" />
+          <RotateCw size={12} aria-label="Retry loop" className="shrink-0 text-ink-3" />
         )}
       </span>
       <span className="mt-0.5 flex min-w-0 items-baseline justify-between gap-2">
@@ -215,7 +215,7 @@ export function ProjectRail({
         ) : (
           // Loaded, but no structure to measure (e.g. no git repo / unparsed
           // languages); say so plainly instead of a dash that could mean either.
-          <p className="text-[length:var(--fs-label)] text-ink-4">no structure recorded yet.</p>
+          <p className="text-[length:var(--fs-label)] text-ink-4">no structure indexed yet.</p>
         )}
       </RailSection>
 
@@ -229,7 +229,7 @@ export function ProjectRail({
           // Loading: explicit shimmer lines, never a dash that also means "none".
           <Skeleton avatar={false} lines={3} label="Loading recent work" />
         ) : recentTasks.length === 0 ? (
-          <p className="text-[length:var(--fs-label)] text-ink-4">no recorded tasks yet.</p>
+          <p className="text-[length:var(--fs-label)] text-ink-4">no requests indexed yet.</p>
         ) : (
           <ul className="flex flex-col">
             {recentTasks.slice(0, RECENT_TASKS_LIMIT).map((t) => (
@@ -293,7 +293,7 @@ function AllConversations({
   return (
     <RailSection title="All conversations">
       {sessions.length === 0 ? (
-        <p className="text-[length:var(--fs-label)] text-ink-4">no conversations recorded for this project.</p>
+        <p className="text-[length:var(--fs-label)] text-ink-4">no conversations indexed for this project.</p>
       ) : (
         <>
           {sessions.length > FILTER_THRESHOLD && (
@@ -546,7 +546,7 @@ export function NodeRail({
 
           <RailSection title="AI-built files">
             {detail.sessionCount === 0 ? (
-              <p className="text-[length:var(--fs-label)] text-ink-3">no recorded conversations touch this code.</p>
+              <p className="text-[length:var(--fs-label)] text-ink-3">no indexed conversations touch this code.</p>
             ) : (
               <>
                 <p className="text-[length:var(--fs-label)] text-ink-2">
@@ -570,7 +570,7 @@ export function NodeRail({
           <RailSection title="Conversations that built this">
             {hasShapedOutcome && <OutcomeHeuristicHelp className="mb-2" />}
             {shapedRows.length === 0 ? (
-              <p className="text-[length:var(--fs-label)] text-ink-4">no recorded conversations or updates.</p>
+              <p className="text-[length:var(--fs-label)] text-ink-4">no indexed conversations or updates.</p>
             ) : (
               <ul className="flex flex-col">
                 {shapedRows.map((row) => (
@@ -633,6 +633,7 @@ export function NodeRail({
                                     {session && (
                                       <ProviderName
                                         harness={session.harness}
+                                        accent
                                         className="shrink-0"
                                         style={{ fontSize: 'var(--fs-label)' }}
                                       />
@@ -655,6 +656,12 @@ export function NodeRail({
                   </li>
                 ))}
               </ul>
+            )}
+            {contributeIds.length > 0 && (
+              <Link href={contributeSessionsHref(contributeIds)} className="btn btn-primary btn-sm mt-3 w-full">
+                <Upload aria-hidden="true" />
+                publish {contributeIds.length === 1 ? 'this session' : `these ${contributeIds.length} sessions`}
+              </Link>
             )}
           </RailSection>
         </>
@@ -694,7 +701,7 @@ export function NodeRail({
         <>
           <RailSection title="Effort totals">
             <p className="mb-2 text-[length:var(--fs-label)] leading-snug text-ink-3">
-              Across every recorded conversation that touched this area.
+              Across every indexed conversation that touched this area.
             </p>
             <div className="flex flex-col gap-1">
               <FootnoteRow label="times the AI retried" value={String(detail.retryLoops)} />
@@ -706,18 +713,6 @@ export function NodeRail({
             </div>
           </RailSection>
 
-          {contributeIds.length > 0 && (
-            <RailSection>
-              <Link
-                href={contributeSessionsHref(contributeIds)}
-                aria-label={`Contribute the ${contributeIds.length} sessions behind this node`}
-                className="inline-flex items-center gap-1.5 text-[length:var(--fs-label)] text-ink underline underline-offset-2 hover:text-ink-2 transition-colors focus-mono cursor-pointer"
-              >
-                Contribute these sessions
-                <ArrowRight size={12} aria-hidden />
-              </Link>
-            </RailSection>
-          )}
         </>
       )}
     </>
