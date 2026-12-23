@@ -6,6 +6,13 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.33.0] - 2026-12-23
+
+- publish without a collective, and one list to choose from (#1409)
+- run the web server in the foreground and end a failed login at once (#1408)
+- say who can read an updated transcript, and publish only after every scan passed (#1414)
+- set up peasant in three steps, then choose first sessions (#1410)
+
 ## [0.32.1] - 2026-12-15
 
 - re-pin fairtrade 0.9.0 and follow its one horizontal transcript timeline (#1392)
