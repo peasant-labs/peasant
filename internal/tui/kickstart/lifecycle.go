@@ -97,6 +97,13 @@ func canonicalNextStep(step onboarding.NextStep) (nextStepDetails, bool) {
 	}
 }
 
+// NextStepCommand is the command a completion action names, or "" for a step
+// the terminal does not offer.
+func NextStepCommand(step onboarding.NextStep) string {
+	details, _ := canonicalNextStep(step)
+	return details.command
+}
+
 func validateNextSteps(steps []onboarding.NextStep) error {
 	if len(steps) == 0 {
 		return nextStepsActionableError("the completion provider returned no actions")

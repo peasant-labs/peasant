@@ -35,7 +35,7 @@ requiredNames:
 cases:
   - name: nothing-is-chosen-and-skip-imports-nothing
     steps:
-      - expectText: [ledger, orchard, 3 sessions]
+      - expectText: [ledger, orchard, 3 sessions, what you leave out stays out. choose it any time in settings.]
       - expectNoText: [chosen, last active]
       - expectControl: {role: button, name: import, disabled: true}
       - click: skip for now
@@ -101,6 +101,7 @@ cases:
       "POST /api/v1/kickstart/sessions/ses-selection/scan": {body: {state: running, done: 0, total: 0}}
     steps:
       - expectText: ["didn't find any sessions", "scan again once you've used any of these harnesses.", claude code, codex, cursor, opencode]
+      - expectNoText: [what you leave out stays out]
       - expectControl: {role: button, name: skip for now, count: 1}
       - click: scan again
       - expectCalls: {route: "POST /api/v1/kickstart/sessions/ses-selection/scan", count: 1}

@@ -1,6 +1,6 @@
 ## peasant kickstart
 
-Run the first-time setup wizard
+Set peasant up, then import your first sessions
 
 ```
 peasant kickstart [flags]
@@ -9,9 +9,10 @@ peasant kickstart [flags]
 ### Options
 
 ```
-      --confirm   With --reset: skip the confirmation prompt (for scripts/CI)
-  -h, --help      help for kickstart
-      --reset     Remove config, credentials, database, ingested data, and state (full reset); asks for confirmation
+      --confirm    With --reset: skip the confirmation prompt (for scripts/CI)
+  -h, --help       help for kickstart
+      --port int   Port for the setup page in your browser (1-65535) (default 8690)
+      --reset      Remove config, credentials, database, ingested data, and state (full reset); asks for confirmation
 ```
 
 ### Options inherited from parent commands

@@ -148,6 +148,7 @@ export function FirstSessions({
       onExit={onExit}
       onBack={onBack}
       primary={primary}
+      footLine={listing ? SETUP_COPY.leftOut : undefined}
       footNote={listing && chosen.length > 0 ? <span className="setup-foot-note" role="status">{formatCount(chosen.length)} chosen</span> : undefined}
       footEnd={
         listing ? (

@@ -133,7 +133,7 @@ resolves to **on** (peasant sends the value by default); an *explicit* `true` or
 `false` is kept exactly as written. This means a fresh `config.yaml` with no
 `push.fields` block at all still sends the repository label and the git remote URL —
 see `config.ProjectIdentitySentence` for the exact user-facing wording, shared
-verbatim by the push wizard's consent screen and the kickstart privacy guide.
+verbatim by the push wizard's consent screen and `internal/onboarding`.
 
 `projectName` and `gitRemote` gate the SAME decision, not two independent ones: a
 recognizable git remote (`host:owner/repo`) is only rendered as the repository

@@ -143,6 +143,15 @@ const (
 	// remains available while a kept query is active, so users always have a
 	// visible way back to the unfiltered forest.
 	ActionClearFilter
+
+	// ActionStop ends work in progress: a wait, an import, a server. It is
+	// separate from ActionQuit because a screen that edits text receives "q" as
+	// text and must still be possible to leave.
+	ActionStop
+	// ActionGroupBranches turns grouping a session list by Git branch on or off.
+	ActionGroupBranches
+	// ActionCopy copies the address on the screen to the clipboard.
+	ActionCopy
 )
 
 // AllActions returns the full closed set of real (non-ActionUnknown)
@@ -185,6 +194,9 @@ func AllActions() []ActionID {
 		ActionDeleteFilter,
 		ActionKeepFilter,
 		ActionClearFilter,
+		ActionStop,
+		ActionGroupBranches,
+		ActionCopy,
 	}
 }
 
@@ -199,7 +211,8 @@ func (a ActionID) IsValid() bool {
 		ActionNextField, ActionPrevField, ActionToggle, ActionSelectAll, ActionSelectUnderProject,
 		ActionExpand, ActionCollapse, ActionExpandLevel, ActionCollapseLevel, ActionExpandAll, ActionCollapseAll,
 		ActionSave, ActionHelp, ActionFilter,
-		ActionDeleteFilter, ActionKeepFilter, ActionClearFilter:
+		ActionDeleteFilter, ActionKeepFilter, ActionClearFilter,
+		ActionStop, ActionGroupBranches, ActionCopy:
 		return true
 	default:
 		return false
@@ -297,6 +310,12 @@ func (a ActionID) String() string {
 		return "keep-filter"
 	case ActionClearFilter:
 		return "clear-filter"
+	case ActionStop:
+		return "stop"
+	case ActionGroupBranches:
+		return "group-branches"
+	case ActionCopy:
+		return "copy"
 	default:
 		return "unknown"
 	}
@@ -480,6 +499,18 @@ func Default() Keymap {
 		ActionClearFilter: key.NewBinding(
 			key.WithKeys("esc"),
 			key.WithHelp("esc", "clear filter"),
+		),
+		ActionStop: key.NewBinding(
+			key.WithKeys("ctrl+c"),
+			key.WithHelp("ctrl+c", "stop"),
+		),
+		ActionGroupBranches: key.NewBinding(
+			key.WithKeys("shift+b", "B"),
+			key.WithHelp("shift+b", "group by Git branch"),
+		),
+		ActionCopy: key.NewBinding(
+			key.WithKeys("c"),
+			key.WithHelp("c", "copy the address"),
 		),
 	}
 }

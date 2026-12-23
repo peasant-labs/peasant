@@ -353,6 +353,47 @@ func (m Model) View() string {
 	return strings.Join(window, "\n")
 }
 
+// Phase is one stage of a run, for a screen that draws its own rows.
+type Phase struct {
+	Stage    ingest.Stage
+	Progress ingest.StageProgress
+	// Elapsed is how long the stage has run, or ran. It is zero before the
+	// stage starts.
+	Elapsed time.Duration
+}
+
+// Phases returns every stage in run order, started or not.
+func (m Model) Phases() []Phase {
+	phases := make([]Phase, 0, len(ingest.StageOrder))
+	for _, stage := range ingest.StageOrder {
+		phase := Phase{Stage: stage}
+		if o, ok := m.observations[stage]; ok && o.progress.Started {
+			end := m.now
+			if o.progress.Ended && o.lastAt.Before(end) {
+				end = o.lastAt
+			}
+			phase.Progress, phase.Elapsed = o.progress, max(end.Sub(o.startedAt), 0)
+		}
+		phases = append(phases, phase)
+	}
+	return phases
+}
+
+// Elapsed is how long the whole run has taken.
+func (m Model) Elapsed() time.Duration { return max(m.now.Sub(m.startedAt), 0) }
+
+// Remaining is the estimate for the stage now running, when there is one.
+func (m Model) Remaining() (time.Duration, bool) {
+	estimate := m.currentEstimate()
+	if m.retaining {
+		estimate = m.retainedEstimate
+	}
+	return estimate.value, estimate.ok
+}
+
+// Waiting is why the run has not started, or empty.
+func (m Model) Waiting() string { return m.waiting }
+
 func displayDuration(d time.Duration) string {
 	if d < 0 {
 		d = 0

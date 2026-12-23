@@ -1,0 +1,58 @@
+# What the three steps show for a configuration, and what saving them writes.
+requiredNames:
+  - first-run-saves-what-was-shown
+  - a-changed-answer-is-written
+  - the-last-choice-goes-round-to-the-first
+  - a-period-setup-does-not-offer-is-kept
+  - a-period-setup-does-not-offer-can-be-chosen-again
+  - no-claude-code-means-no-period
+  - a-finished-scan-without-claude-code-hides-the-period
+  - a-setting-changed-elsewhere-is-refused-once
+  - a-period-that-cannot-be-written-is-said
+cases:
+  - name: first-run-saves-what-was-shown
+    claudeInstalled: true
+    show: {new Git branches: import automatically, claude code sessions: "don't delete", redaction: standard}
+    fixed: [redaction]
+    want: {fileContains: ["autoIngestNewBranches: true"], retention: 99999}
+  - name: a-changed-answer-is-written
+    claudeInstalled: true
+    claudeDays: 30
+    change: [auto-ingest-new-branches, claude-retention-days, claude-retention-days]
+    show: {new Git branches: leave out, claude code sessions: 1 year, redaction: standard}
+    want: {fileContains: ["autoIngestNewBranches: false"], retention: 365}
+  - name: the-last-choice-goes-round-to-the-first
+    claudeInstalled: true
+    change: [claude-retention-days]
+    show: {new Git branches: import automatically, claude code sessions: 30 days, redaction: standard}
+    want: {retention: 30}
+  - name: a-period-setup-does-not-offer-is-kept
+    claudeInstalled: true
+    claudeDays: 45
+    show: {new Git branches: import automatically, claude code sessions: 45 days, redaction: standard}
+    want: {retention: 45}
+  - name: a-period-setup-does-not-offer-can-be-chosen-again
+    claudeInstalled: true
+    claudeDays: 45
+    change: [claude-retention-days, claude-retention-days, claude-retention-days, claude-retention-days, claude-retention-days]
+    show: {new Git branches: import automatically, claude code sessions: 45 days, redaction: standard}
+    want: {retention: 45}
+  - name: no-claude-code-means-no-period
+    show: {new Git branches: import automatically, redaction: standard}
+    want: {retention: 0}
+  - name: a-finished-scan-without-claude-code-hides-the-period
+    claudeInstalled: true
+    scanDone: true
+    show: {new Git branches: import automatically, redaction: standard}
+    want: {retention: 0}
+  - name: a-setting-changed-elsewhere-is-refused-once
+    config: "version: 1\nselection:\n  mode: all\n  autoIngestNewBranches: true\n"
+    change: [auto-ingest-new-branches, auto-ingest-new-branches]
+    show: {new Git branches: import automatically, redaction: standard}
+    meanwhile: "version: 1\nselection:\n  mode: all\n  autoIngestNewBranches: false\n"
+    want: {refusedFirst: true, fileContains: ["autoIngestNewBranches: true"]}
+  - name: a-period-that-cannot-be-written-is-said
+    claudeInstalled: true
+    retentionFails: true
+    show: {new Git branches: import automatically, claude code sessions: "don't delete", redaction: standard}
+    want: {fileContains: ["autoIngestNewBranches: true"], noteContains: retention period was not applied}

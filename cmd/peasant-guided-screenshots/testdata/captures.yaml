@@ -51,6 +51,92 @@ sheets:
     theme: dark
     viewport: {width: 1800, height: 15000}
 
+  - name: setup-dark
+    kind: setup
+    title: "terminal setup: first page, three steps, sessions, list, import and last page, dark theme"
+    theme: dark
+    viewport: {width: 1800, height: 9000}
+  - name: setup-light
+    kind: setup
+    title: "terminal setup: first page, three steps, sessions, list, import and last page, light theme"
+    theme: light
+    viewport: {width: 1800, height: 9000}
+
+# Every state is captured in both themes and at 80x24 and 120x40.
+setup:
+  requiredStates:
+    - welcome
+    - browser
+    - how-youll-use
+    - logging-in
+    - login-refused
+    - import-and-privacy
+    - review
+    - leaving
+    - looking
+    - sessions-found
+    - none-found
+    - list
+    - list-session
+    - importing
+    - import-failed
+    - done
+  states:
+    - key: welcome
+      wantContains: ["welcome to peasant", "› set up in your browser", "set up here in the terminal"]
+    - key: browser
+      press: [enter]
+      wantContains: ["setup is open in your browser", "http://localhost:8690/kickstart", "› set up here instead", "ctrl+c stop"]
+    - key: how-youll-use
+      press: [down, enter]
+      wantContains: ["1. how you'll use", "› local", "everything stays on this computer."]
+    - key: logging-in
+      login: waits
+      press: [down, enter, down, enter]
+      wantContains: ["› online", "logging in", "https://api.village.example.org", "stops waiting after 5 minutes.", "c copy the address"]
+    - key: login-refused
+      login: fails
+      press: [down, enter, down, enter]
+      wantContains: ["log in didn't finish", "choose online to try again."]
+    - key: import-and-privacy
+      press: [down, enter, enter]
+      wantContains: ["› new Git branches", "don't delete", "redaction", "your own patterns", "continue"]
+    - key: review
+      press: [down, enter, enter, down, down, enter]
+      wantContains: ["› save", "peasant config"]
+    - key: leaving
+      press: [down, enter, enter, q]
+      wantContains: ["leave setup without saving?", "› stay here"]
+    - key: looking
+      scan: waits
+      press: [down, enter, enter, down, down, enter, enter]
+      wantContains: ["looking for sessions on this computer", "3 of 9 checked."]
+    - key: sessions-found
+      press: [down, enter, enter, down, down, enter, enter]
+      wantContains: ["sessions found on this computer", "› import all", "choose which ones"]
+    - key: none-found
+      scan: empty
+      press: [down, enter, enter, down, down, enter, enter]
+      wantContains: ["didn't find any sessions", "scan again"]
+    - key: list
+      press: [down, enter, enter, down, down, enter, enter, down, enter]
+      wantContains: ["search sessions", "f filter by harness", "▾ "]
+    - key: list-session
+      press: [down, enter, enter, down, down, enter, enter, down, enter, /, parent, enter, down, down]
+      wantContains: ["› parent session"]
+    - key: importing
+      import: waits
+      press: [down, enter, enter, down, down, enter, enter, enter]
+      wantContains: ["importing", "✓ discover", "5/9", "ctrl+c stop"]
+      wantAbsent: ["q quit"]
+    - key: import-failed
+      import: fails
+      press: [down, enter, enter, down, down, enter, enter, enter]
+      wantContains: ["the import didn't finish", "the disk is full", "› try again"]
+    - key: done
+      press: [down, enter, enter, down, down, enter, enter, enter]
+      wantContains: ["you're set up", "counting the ones your sessions started", "› open your sessions", "finish"]
+
 completion:
   new: 2
   updated: 1

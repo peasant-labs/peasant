@@ -31,6 +31,8 @@ export interface SetupShellProps {
   readonly onExit: () => void;
   readonly onBack?: () => void;
   readonly primary?: SetupAction;
+  /** One line above the foot's buttons, on screen however long the page is. */
+  readonly footLine?: string;
   /** What sits in the foot before the primary action, or in place of `back`. */
   readonly footNote?: ReactNode;
   readonly footStart?: ReactNode;
@@ -58,7 +60,7 @@ export function PrimaryAction({ action }: { action: SetupAction }) {
  * The body is one height from page to page, and the foot stays where it is, so
  * the primary action never moves under the pointer.
  */
-export function SetupShell({ title, rail, onExit, onBack, primary, footNote, footStart, footEnd, children }: SetupShellProps) {
+export function SetupShell({ title, rail, onExit, onBack, primary, footLine, footNote, footStart, footEnd, children }: SetupShellProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     // The first page of a visit leaves focus where the browser put it.
@@ -97,6 +99,7 @@ export function SetupShell({ title, rail, onExit, onBack, primary, footNote, foo
       {hasFoot && (
         <footer className="setup-foot">
           <div className="setup-foot-in">
+            {footLine !== undefined && <p className="setup-sub setup-foot-line">{footLine}</p>}
             <div className="setup-foot-start">
               {onBack !== undefined && (
                 <Button variant="secondary" className="setup-btn" icon={ArrowLeft} onClick={onBack}>

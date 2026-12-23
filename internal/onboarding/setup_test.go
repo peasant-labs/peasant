@@ -168,7 +168,7 @@ func TestSetupModelUsesNoForbiddenWord(t *testing.T) {
 	document := loadSetupDocument(t)
 	words := []string{
 		onboarding.SetupWelcomeTitle, onboarding.SetupWelcomeLead, onboarding.SetupWelcomeLocal,
-		onboarding.SetupNoSessionsTitle, onboarding.SetupNoSessionsBody,
+		onboarding.SetupNoSessionsTitle, onboarding.SetupNoSessionsBody, onboarding.SetupLeftOut,
 	}
 	for _, stop := range onboarding.BuildSetupModel().Stops {
 		words = append(words, stop.Title, stop.Guide.Intro)

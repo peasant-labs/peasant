@@ -203,6 +203,8 @@ func renderSheets(document captureDocument) ([]renderedSheet, error) {
 			content, rows, err = composeUpgradeProgressSheet(sheet, document.UpgradeProgressStates, document.UpgradeProgressCaptures, upgradeProgressCaptures)
 		case sheetKindCompletion:
 			content, rows, err = renderCompletionSheet(workingDirectory, sheet, document.Completion)
+		case sheetKindSetup:
+			content, rows, err = renderSetupSheet(workingDirectory, sheet, document.Setup, document.Selection)
 		default:
 			err = fmt.Errorf("compose unknown screenshot sheet kind %q", sheet.Kind)
 		}

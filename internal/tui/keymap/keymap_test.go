@@ -173,7 +173,7 @@ func TestDefault_Bindings(t *testing.T) {
 var matchDispatchFixtureData []byte
 
 const (
-	requiredMatchDispatchCaseCount       = 42
+	requiredMatchDispatchCaseCount       = 45
 	requiredRemovedPrevScopeCaseName     = "removed-prev-scope-key-does-not-dispatch"
 	requiredRemovedNextScopeCaseName     = "removed-next-scope-key-does-not-dispatch"
 	requiredGlobalSearchDispatchCaseName = "dispatches-search"
@@ -223,7 +223,7 @@ func loadMatchDispatchFixture(data []byte) (matchDispatchDocument, error) {
 
 func TestMatchDispatchFixtureRejectsCoordinatedRemovedScopeRowRemoval(t *testing.T) {
 	mutated := mutateFixtureFragment(t, "testdata/match_dispatch.yaml", matchDispatchFixtureData,
-		[]byte("expectedCaseCount: 42"), []byte("expectedCaseCount: 41"))
+		[]byte("expectedCaseCount: 45"), []byte("expectedCaseCount: 44"))
 	mutated = mutateFixtureFragment(t, "testdata/match_dispatch.yaml", mutated,
 		[]byte("  - name: removed-prev-scope-key-does-not-dispatch\n    available: [search]\n    pressedKey: \"[\"\n    wantOK: false\n    wantAction: \"\"\n"), nil)
 	if _, err := loadMatchDispatchFixture(mutated); err == nil {
