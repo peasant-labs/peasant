@@ -147,6 +147,10 @@ commands:
     exit_cases:
       - args: ["--help"]
         expect_error: false
+        output_contains: ["village push", "--collective", "--help --verbose"]
+      # Every flag stays one step away.
+      - args: ["--help", "--verbose"]
+        expect_error: false
         output_contains: ["push", "--force"]
 
   - name: Metrics

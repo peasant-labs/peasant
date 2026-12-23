@@ -1504,7 +1504,7 @@ push:
 // TestPushCmd_Help verifies that peasant push --help shows usage information.
 func TestPushCmd_Help(t *testing.T) {
 	t.Parallel()
-	output, err := executePushCmd(t, t.TempDir(), []string{"--help"})
+	output, err := executePushCmd(t, t.TempDir(), []string{"--help", "--verbose"})
 	if err != nil {
 		t.Fatalf("push --help: unexpected error: %v\noutput: %s", err, output)
 	}

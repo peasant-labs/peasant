@@ -34,8 +34,7 @@ func (s webStartScreen) started(url string) {
 		fmt.Fprintln(s.out, "  not opened (--no-browser). open the link above in your browser.")
 	default:
 		if err := s.openBrowser(url); err != nil {
-			fmt.Fprintf(s.out, "  the browser did not open: %s\n", firstErrorLine(err))
-			fmt.Fprintln(s.out, "  open the link above in your browser.")
+			fmt.Fprintln(s.out, "  the browser did not open. open the link above in your browser.")
 		} else {
 			fmt.Fprintln(s.out, "  opened it in your browser")
 		}

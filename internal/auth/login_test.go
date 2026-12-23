@@ -318,7 +318,7 @@ func TestStartListener_Loopback(t *testing.T) {
 	}
 }
 
-func TestLoginFromChecksOnlySelectedCredentialStore(t *testing.T) {
+func TestLoginChecksOnlySelectedCredentialStore(t *testing.T) {
 	for _, row := range loadLoginConfigDirDocument(t).Rows {
 		row := row
 		t.Run(row.Name, func(t *testing.T) {
@@ -341,7 +341,7 @@ func TestLoginFromChecksOnlySelectedCredentialStore(t *testing.T) {
 
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			_, loginErr := LoginFrom(ctx, "https://village.example.test", false, customHome, nil)
+			_, loginErr := LoginWith(ctx, LoginOptions{VillageURL: "https://village.example.test", ConfigHome: customHome, StateHome: t.TempDir()})
 			if loginErr == nil {
 				t.Fatal("LoginFrom unexpectedly succeeded with a cancelled test context")
 			}
@@ -360,7 +360,7 @@ func TestLoginFromChecksOnlySelectedCredentialStore(t *testing.T) {
 	}
 }
 
-func TestLoginFromSavesSuccessfulCallbackIntoSelectedStore(t *testing.T) {
+func TestLoginSavesSuccessfulCallbackIntoSelectedStore(t *testing.T) {
 	defaultHome := t.TempDir()
 	customHome := t.TempDir()
 	t.Setenv(defaults.EnvXDGConfigHome.String(), defaultHome)
@@ -375,14 +375,16 @@ func TestLoginFromSavesSuccessfulCallbackIntoSelectedStore(t *testing.T) {
 	var reportedURL string
 	got, err := loginFromWith(
 		context.Background(),
-		"https://village.example.test",
-		false,
-		customHome,
-		func(url string) { reportedURL = url },
-		func(_ context.Context, villageURL string, onURL func(string)) (*Credentials, error) {
+		LoginOptions{
+			VillageURL: "https://village.example.test",
+			ConfigHome: customHome,
+			StateHome:  t.TempDir(),
+			OnURL:      func(url string) { reportedURL = url },
+		},
+		func(_ context.Context, attempt *loginAttempt, onURL func(string)) (*Credentials, error) {
 			callbackCalls++
 			if onURL != nil {
-				onURL(villageURL + "/reported")
+				onURL(attempt.villageURL + "/reported")
 			}
 			return &Credentials{
 				APIKey: "custom-key", KeyID: "custom-key-id", UserID: "custom-user-id", Username: "custom-user",

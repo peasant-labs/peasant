@@ -64,13 +64,15 @@ var defaultOpener = &opener{
 //   - linux / *bsd / other (the default arm, which also covers WSL): the
 //     freedesktop $BROWSER entries (if any) first, then xdg-open, then wslview.
 //   - darwin: open
-//   - windows: cmd /c start
+//   - windows: rundll32 url.dll,FileProtocolHandler. `cmd /c start` is not an
+//     option: cmd reads "&" as the end of a command, so an address with more
+//     than one query parameter arrives cut at the first one.
 func (o *opener) candidates(url string) []launcher {
 	switch o.goos {
 	case "darwin":
 		return []launcher{{label: "open", bin: "open", args: []string{url}}}
 	case "windows":
-		return []launcher{{label: "cmd /c start", bin: "cmd", args: []string{"/c", "start", url}}}
+		return []launcher{{label: "rundll32 url.dll", bin: "rundll32", args: []string{"url.dll,FileProtocolHandler", url}}}
 	default:
 		cands := browserEnvLaunchers(o.getenv("BROWSER"), url)
 		cands = append(cands,

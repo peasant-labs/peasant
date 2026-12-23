@@ -53,7 +53,7 @@ cases:
     held: true
     stop: interrupt
     opens: false
-    want: ['peasant is running at {url}', 'the browser did not open:', 'open the link above in your browser.']
+    want: ['peasant is running at {url}', 'the browser did not open. open the link above in your browser.']
   - name: background
     args: [--background]
     held: false

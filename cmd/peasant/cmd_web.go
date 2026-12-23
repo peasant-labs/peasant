@@ -33,7 +33,7 @@ import (
 func BuildWebCommand() *cobra.Command {
 	webCmd := &cobra.Command{
 		Use:   "web",
-		Short: "Launch the web dashboard",
+		Short: "Open peasant in your browser, or stop it",
 		// No RunE — bare `peasant web` prints help via Cobra default
 	}
 

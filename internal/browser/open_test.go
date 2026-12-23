@@ -95,10 +95,10 @@ func TestOpen_PlatformChains(t *testing.T) {
 			wantStart: &startRecord{name: "/usr/bin/open", args: []string{"https://x.test"}},
 		},
 		{
-			name:      "windows uses cmd start",
+			name:      "windows uses the url handler",
 			goos:      "windows",
-			present:   map[string]string{"cmd": `C:\Windows\System32\cmd.exe`},
-			wantStart: &startRecord{name: `C:\Windows\System32\cmd.exe`, args: []string{"/c", "start", "https://x.test"}},
+			present:   map[string]string{"cmd": `C:\Windows\System32\cmd.exe`, "rundll32": `C:\Windows\System32\rundll32.exe`},
+			wantStart: &startRecord{name: `C:\Windows\System32\rundll32.exe`, args: []string{"url.dll,FileProtocolHandler", "https://x.test"}},
 		},
 		{
 			name:      "linux all launchers missing returns actionable error",
@@ -198,5 +198,25 @@ func TestPackageOpen_Wiring(t *testing.T) {
 	}
 	if defaultOpener.getenv == nil || defaultOpener.lookPath == nil || defaultOpener.start == nil {
 		t.Error("defaultOpener must wire getenv, lookPath, and start to real OS functions")
+	}
+}
+
+// TestOpen_AddressReachesTheBrowserWhole keeps every launcher away from a shell.
+// The Windows chain once ran `cmd /c start <address>`, cmd took "&" as the end
+// of the command, and the login page opened without its state: no one on
+// Windows could log in.
+func TestOpen_AddressReachesTheBrowserWhole(t *testing.T) {
+	const address = "https://x.test/login?port=17249&state=00ff"
+	shells := map[string]bool{"cmd": true, "powershell": true, "pwsh": true, "sh": true}
+	for _, goos := range []string{"darwin", "linux", "windows"} {
+		o, _ := newProbe(goos, "", nil, nil)
+		for _, candidate := range o.candidates(address) {
+			if shells[candidate.bin] {
+				t.Errorf("%s: %s hands the address to a shell", goos, candidate.label)
+			}
+			if last := candidate.args[len(candidate.args)-1]; last != address {
+				t.Errorf("%s: %s passes %q, want the address as one argument", goos, candidate.label, last)
+			}
+		}
 	}
 }

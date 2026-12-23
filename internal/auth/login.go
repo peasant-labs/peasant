@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -19,90 +20,117 @@ import (
 // When forceReauth is true, the village is asked to force GitHub account
 // selection (useful when switching accounts).
 func Login(ctx context.Context, villageURL string, forceReauth bool) (*Credentials, error) {
-	return LoginFrom(ctx, villageURL, forceReauth, "", nil)
+	return LoginWith(ctx, LoginOptions{VillageURL: villageURL, ForceReauth: forceReauth})
 }
 
-// LoginFrom performs Login with every credential-store operation pinned to the
-// same XDG config-home override. The pre-check and successful callback save can
-// therefore never collide with a different default profile.
-//
-// onURL, when non-nil, receives the exact login URL the runner is about to open
-// (or ask the user to open) BEFORE it blocks waiting for the OAuth callback.
-// This is the progress boundary a caller uses to surface the URL somewhere the
-// browser-open failure message on stderr would not reach (e.g. a TUI alt-screen).
-func LoginFrom(ctx context.Context, villageURL string, forceReauth bool, xdgConfigHomeOverride string, onURL func(string)) (*Credentials, error) {
-	return loginFromWith(ctx, villageURL, forceReauth, xdgConfigHomeOverride, onURL, browserLogin, time.Now)
+// LoginOptions is one browser login.
+type LoginOptions struct {
+	VillageURL string
+	// ForceReauth skips the check for a login that is already saved.
+	ForceReauth bool
+	// ConfigHome and StateHome override the XDG roots the login is saved under
+	// and its error log is written under. Empty means the resolved defaults.
+	// The check for a saved login and the save read the same ConfigHome, so a
+	// login never collides with another profile.
+	ConfigHome string
+	StateHome  string
+	// OnURL receives the address of this login before the browser opens and
+	// before the wait for its answer. The address works on this computer only:
+	// the answer comes back to a port here. A caller that sets it shows the
+	// address itself, so nothing is written to stderr.
+	OnURL func(string)
 }
 
-type browserLoginFunc func(context.Context, string, func(string)) (*Credentials, error)
+// LoginWith logs in through the browser. A login that did not finish returns a
+// *LoginError and leaves a log file; one the caller cancelled leaves none.
+func LoginWith(ctx context.Context, opts LoginOptions) (*Credentials, error) {
+	return loginFromWith(ctx, opts, browserLoginRun{open: browser.Open, wait: defaults.LoginTimeout}.login, time.Now)
+}
 
-func loginFromWith(
-	ctx context.Context,
-	villageURL string,
-	forceReauth bool,
-	xdgConfigHomeOverride string,
-	onURL func(string),
-	login browserLoginFunc,
-	now func() time.Time,
-) (*Credentials, error) {
-	if !forceReauth {
-		existing, err := LoadCredentialsFrom(xdgConfigHomeOverride)
-		if err != nil {
-			return nil, fmt.Errorf("check existing credentials: %w", err)
-		}
-		if existing != nil && existing.IsValid() {
-			return nil, fmt.Errorf("already logged in as %s (use 'peasant logout' first)", existing.Username)
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("login cancelled: %w", err)
-	}
+type browserLoginFunc func(context.Context, *loginAttempt, func(string)) (*Credentials, error)
+
+func loginFromWith(ctx context.Context, opts LoginOptions, login browserLoginFunc, now func() time.Time) (*Credentials, error) {
 	if login == nil {
 		return nil, fmt.Errorf("perform browser login: callback boundary is nil")
 	}
 	if now == nil {
 		return nil, fmt.Errorf("perform browser login: clock boundary is nil")
 	}
-	credentials, err := login(ctx, villageURL, onURL)
+	attempt := &loginAttempt{villageURL: opts.VillageURL, started: now()}
+	// fail records why the login did not finish. The log is a help, so a log
+	// that cannot be written never hides the login's own error.
+	fail := func(failure *LoginError) error {
+		if path, err := writeLoginLog(opts.StateHome, attempt, failure, now()); err == nil {
+			failure.LogPath = path
+		}
+		return failure
+	}
+	if !opts.ForceReauth {
+		existing, err := LoadCredentialsFrom(opts.ConfigHome)
+		if err != nil {
+			return nil, fail(loginFailure(LoginFailureStore, fmt.Errorf("check existing credentials: %w", err)))
+		}
+		if existing != nil && existing.IsValid() {
+			return nil, fmt.Errorf("already logged in as %s (use 'peasant village logout' first)", existing.Username)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("login cancelled: %w", err)
+	}
+	credentials, err := login(ctx, attempt, opts.OnURL)
 	if err != nil {
-		return nil, err
+		if errors.Is(err, context.Canceled) {
+			return nil, err
+		}
+		failure, ok := AsLoginError(err)
+		if !ok {
+			failure = loginFailure(LoginFailureInternal, err)
+		}
+		return nil, fail(failure)
 	}
 	if credentials == nil {
-		return nil, fmt.Errorf("perform browser login: callback returned no credentials; no local credential file was changed; retry the peasant online login")
+		return nil, fail(loginFailure(LoginFailureInternal, errors.New("the callback returned no credentials; no local credential file was changed")))
 	}
-	credentials.VillageURL = villageURL
+	attempt.hide(credentials.APIKey, credentials.KeyID)
+	credentials.VillageURL = opts.VillageURL
 	credentials.LinkedAt = now()
-	if err := SaveCredentialsFrom(credentials, xdgConfigHomeOverride); err != nil {
-		return nil, fmt.Errorf("save credentials: %w", err)
+	if err := SaveCredentialsFrom(credentials, opts.ConfigHome); err != nil {
+		return nil, fail(loginFailure(LoginFailureStore, fmt.Errorf("save credentials: %w", err)))
 	}
 	return credentials, nil
 }
 
-// browserLogin performs the browser/callback exchange and returns the received
+// browserLoginRun is the browser and the wait of a login.
+type browserLoginRun struct {
+	open func(string) error
+	wait time.Duration
+}
+
+// login performs the browser/callback exchange and returns the received
 // credentials without choosing a local store. loginFromWith exclusively owns
 // the path-aware pre-check and save on either side of this network boundary.
-func browserLogin(ctx context.Context, villageURL string, onURL func(string)) (*Credentials, error) {
+func (r browserLoginRun) login(ctx context.Context, attempt *loginAttempt, onURL func(string)) (*Credentials, error) {
 	state, err := generateRandomState()
 	if err != nil {
-		return nil, fmt.Errorf("generate state: %w", err)
+		return nil, loginFailure(LoginFailureInternal, fmt.Errorf("generate state: %w", err))
 	}
+	attempt.hide(state)
 
 	listener, err := startListener()
 	if err != nil {
-		return nil, err
+		return nil, loginFailure(LoginFailureListen, err)
 	}
-
-	port := listener.Addr().(*net.TCPAddr).Port
+	attempt.port = listener.Addr().(*net.TCPAddr).Port
 
 	resultCh := make(chan LoginResult, 1)
-	srv := newCallbackServer(listener, state, villageURL, resultCh)
+	srv := newCallbackServer(listener, state, attempt.villageURL, resultCh)
 	defer srv.shutdown()
 
 	go func() {
 		_ = srv.serve()
 	}()
 
-	loginURL := fmt.Sprintf("%s/api/v1/auth/cli/login?port=%d&state=%s", villageURL, port, state)
+	loginURL := fmt.Sprintf("%s/api/v1/auth/cli/login?port=%d&state=%s", attempt.villageURL, attempt.port, state)
 	// Report the URL to the caller BEFORE opening the browser or blocking on the
 	// callback below, so a caller that cannot rely on stderr (e.g. a TUI
 	// alt-screen) can still surface it up front.
@@ -111,23 +139,27 @@ func browserLogin(ctx context.Context, villageURL string, onURL func(string)) (*
 	}
 	// Opening the browser is best-effort, but a failure MUST be surfaced — the
 	// login blocks on the OAuth callback, so the user has to know to open the
-	// URL themselves if no browser appeared.
-	if err := browser.Open(loginURL); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: could not open browser automatically: %v\n", err)
+	// URL themselves if no browser appeared. A caller that took the URL already
+	// shows it, and may own the whole screen.
+	if attempt.browserErr = r.open(loginURL); attempt.browserErr != nil && onURL == nil {
+		fmt.Fprintf(os.Stderr, "Warning: could not open browser automatically: %v\n", attempt.browserErr)
 		fmt.Fprintf(os.Stderr, "Open this URL to continue login: %s\n", loginURL)
 	}
 
+	timeout := time.NewTimer(r.wait)
+	defer timeout.Stop()
 	select {
 	case result := <-resultCh:
-		if result.Err != nil {
-			return nil, fmt.Errorf("login callback: %w", result.Err)
-		}
-		return result.Credentials, nil
+		attempt.hide(srv.receivedCode())
+		return result.Credentials, result.Err
 
-	case <-time.After(defaults.LoginTimeout):
-		return nil, fmt.Errorf("login timed out (waited %s)", defaults.LoginTimeout)
+	case <-timeout.C:
+		return nil, loginFailure(LoginFailureTimedOut, fmt.Errorf("no answer reached port %d within %s", attempt.port, r.wait))
 
 	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, loginFailure(LoginFailureTimedOut, ctx.Err())
+		}
 		return nil, fmt.Errorf("login cancelled: %w", ctx.Err())
 	}
 }

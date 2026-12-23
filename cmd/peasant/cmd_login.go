@@ -15,14 +15,17 @@ import (
 )
 
 // loginURLPrinter builds the onURL callback BuildLoginCommand hands to
-// auth.LoginFrom: it prints the exact login URL to out BEFORE the login blocks
+// auth.LoginWith: it prints the exact login URL to out BEFORE the login blocks
 // on the OAuth callback, on every run — not only when browser.Open fails — so a
 // user whose browser opened to the wrong profile (or didn't open at all) can
 // still find the link immediately. Kept as a standalone function so it is
 // testable without driving the real network/browser login.
 func loginURLPrinter(out io.Writer) func(string) {
 	return func(loginURL string) {
-		fmt.Fprintf(out, "Log in to peasant online at:\n  %s\n", loginURL)
+		style := newCLIStyle(out)
+		fmt.Fprintf(out, "log in to peasant online in your browser:\n\n%s\n\n", style.link(loginURL))
+		fmt.Fprintf(out, "open it on this computer. it stops waiting after %s. %s stops it now.\n",
+			auth.LoginWaitWords(), style.strong("ctrl+c"))
 	}
 }
 
@@ -56,11 +59,14 @@ func BuildLoginCommand() *cobra.Command {
 				}
 			}
 
-			creds, err := auth.LoginFrom(cmd.Context(), villageURL, false, configDir, loginURLPrinter(cmd.OutOrStdout()))
+			creds, err := auth.LoginWith(cmd.Context(), auth.LoginOptions{
+				VillageURL: villageURL, ConfigHome: configDir, StateHome: stateDirOverride(cmd),
+				OnURL: loginURLPrinter(cmd.OutOrStdout()),
+			})
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Logged in as %s\n", creds.Username)
+			fmt.Fprintf(cmd.OutOrStdout(), "%s logged in as %s\n", newCLIStyle(cmd.OutOrStdout()).done("✓"), creds.Username)
 			// The ownership question belongs to the standalone sign-in path. A
 			// claim failure never fails a completed login: the decision is not
 			// recorded, so `peasant user claim` can retry. The prompt key carries

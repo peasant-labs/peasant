@@ -497,7 +497,6 @@ rules:
     cmd/peasant/time_filter.go: 2
     cmd/peasant/upgrade_replace_windows_test.go: 4
     cmd/peasant/village_user_filter_test.go: 1
-    cmd/peasant/web_process.go: 1
     cmd/peasant/web_stop_pid_owner_unix_test.go: 1
     cmd/testgate/main.go: 3
     internal/api/attachment_route_test.go: 1

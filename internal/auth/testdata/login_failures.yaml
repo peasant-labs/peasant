@@ -1,0 +1,62 @@
+# One login per case, over a real local callback server and a stand-in for
+# peasant online. `browser` is what the person's browser does with the login
+# address; {state} is the state the address carried.
+#
+# query:    the callback request the browser makes. Absent means it makes none.
+# exchange: the stand-in's answer to the code exchange (0 closes the connection).
+# want:     the failure, the one-line cause and what the log must say.
+#
+# Every case also checks what no case may opt out of: the login ends well
+# before its wait (or at it, for no-answer), the log is private to the user, and
+# neither the log nor the error holds the code, the state or the key.
+requiredNames:
+  - refused-on-github
+  - provider-error
+  - unknown-provider-error-text
+  - another-login
+  - no-code
+  - exchange-refused
+  - exchange-unreachable
+  - exchange-unreadable
+  - exchange-incomplete
+  - no-answer
+  - browser-did-not-open
+cases:
+  - name: refused-on-github
+    query: 'error=access_denied&state={state}'
+    want: {failure: refused-on-provider, cause: the login was refused on github}
+  - name: provider-error
+    query: 'error=server_error&state={state}'
+    want: {failure: online-failed, cause: peasant online could not finish the login}
+  # The parameter comes from outside, so its text is never repeated.
+  - name: unknown-provider-error-text
+    query: 'error=<b>x</b>&state={state}'
+    want: {failure: online-failed, cause: peasant online could not finish the login, absent: ['<b>x</b>']}
+  - name: another-login
+    query: 'code=code-5f1c&state=someone-elses'
+    want: {failure: other-attempt, cause: the answer belongs to another login, absent: [someone-elses]}
+  - name: no-code
+    query: 'state={state}'
+    want: {failure: no-login-code, cause: peasant online sent no login code}
+  - name: exchange-refused
+    query: 'code=code-5f1c&state={state}'
+    exchange: {status: 401, body: '{"error":"Invalid code code-5f1c"}'}
+    want: {failure: online-refused, cause: peasant online answered with an error (status 401), log: [exchange endpoint returned status 401]}
+  - name: exchange-unreachable
+    query: 'code=code-5f1c&state={state}'
+    exchange: {status: 0}
+    want: {failure: online-unreachable, cause: this computer could not reach peasant online, log: [post to exchange endpoint]}
+  - name: exchange-unreadable
+    query: 'code=code-5f1c&state={state}'
+    exchange: {status: 200, body: '<html>key-77aa</html>'}
+    want: {failure: unreadable-answer, cause: peasant online sent an answer peasant could not read, log: [decode exchange response]}
+  - name: exchange-incomplete
+    query: 'code=code-5f1c&state={state}'
+    exchange: {status: 200, body: '{"api_key":"key-77aa"}'}
+    want: {failure: unreadable-answer, cause: peasant online sent an answer peasant could not read, log: [missing required fields]}
+  - name: no-answer
+    want: {failure: no-answer, cause: nothing came back within 5 minutes, log: [no answer reached port]}
+  # The opener's error quotes the address, and the address holds the state.
+  - name: browser-did-not-open
+    openerFails: true
+    want: {failure: no-answer, cause: nothing came back within 5 minutes, log: ['not opened: no launcher for', 'state=[hidden]']}

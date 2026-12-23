@@ -109,6 +109,7 @@ func newRootCommand() *cobra.Command {
 		cmd.SilenceUsage = true
 		return &versionRequestedError{}
 	}
+	setHelpScreen(rootCmd, rootHelp, nil)
 	return rootCmd
 }
 

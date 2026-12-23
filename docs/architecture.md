@@ -528,7 +528,7 @@ Entry: `cmd/peasant/cmd_web.go`. Server: `internal/api/server.go`.
 sequenceDiagram
   actor dev as developer
   participant parent as CLI parent
-  participant child as CLI --foreground
+  participant child as server process
   participant st as store
   participant srv as api.Server
   participant br as browser
@@ -625,7 +625,7 @@ sequenceDiagram
   participant br as browser
   participant vapi as Village API
   dev->>cmd: peasant village login
-  cmd->>auth: LoginFrom(village URL)
+  cmd->>auth: LoginWith(village URL, config and state roots)
   auth->>auth: startListener on 127.0.0.1:17249, new state
   auth->>br: open /api/v1/auth/cli/login?port and state
   br->>vapi: GET login, GitHub OAuth in the browser
@@ -635,7 +635,7 @@ sequenceDiagram
   auth->>vapi: exchangeCode: POST /api/v1/auth/cli/exchange
   vapi-->>auth: api key, key id, username
   auth->>auth: SaveCredentialsFrom: credentials.json (0600)
-  cmd-->>dev: logged in
+  cmd-->>dev: logged in, or the cause and the path of logs/login--error--<time>.log
 ```
 
 ### Git hook upload
