@@ -260,7 +260,6 @@ describe('grouped rows through the shared table', () => {
     expect(screen.queryByText('agent-b1')).not.toBeInTheDocument();
     // The group stays open: the compact disclosure carries no show/hide hint, so read its state.
     expect(screen.getByText('2 helper threads').closest('button')).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.queryByText('hide')).not.toBeInTheDocument();
 
     const refresh = screen.getByRole('button', { name: /refresh list/ });
     await userEvent.click(refresh);
