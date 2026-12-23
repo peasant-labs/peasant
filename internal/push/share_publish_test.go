@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/store/storetest"
+	"github.com/peasant-labs/peasant/internal/syncjobs"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/peasant/internal/village"
 	"github.com/peasant-labs/redact"
@@ -50,6 +52,8 @@ type shareStepsCase struct {
 		Add    []string `yaml:"add"`
 		Remove []string `yaml:"remove"`
 	} `yaml:"request"`
+	// StopAt is the step the user stops the session in, or empty.
+	StopAt  schema.SyncJobStep `yaml:"stopAt"`
 	Village struct {
 		Unreachable          bool `yaml:"unreachable"`
 		RequiresNewerPeasant bool `yaml:"requiresNewerPeasant"`
@@ -76,12 +80,15 @@ type shareStepsCase struct {
 			Outcome    schema.SyncPushStepOutcome `yaml:"outcome"`
 			Reason     bool                       `yaml:"reason"`
 		} `yaml:"steps"`
-		ErrorContains       []string                             `yaml:"errorContains"`
-		ErrorOmits          []string                             `yaml:"errorOmits"`
-		TranscriptURL       bool                                 `yaml:"transcriptUrl"`
-		WaitingPullRequests int                                  `yaml:"waitingPullRequests"`
-		Publishes           *int                                 `yaml:"publishes"`
-		Audience            map[string]schema.VillageShareStatus `yaml:"audience"`
+		ErrorContains       []string `yaml:"errorContains"`
+		ErrorOmits          []string `yaml:"errorOmits"`
+		TranscriptURL       bool     `yaml:"transcriptUrl"`
+		WaitingPullRequests int      `yaml:"waitingPullRequests"`
+		Publishes           *int     `yaml:"publishes"`
+		// FailedAttempt is that this computer recorded a failed attempt. A case
+		// that stops the session states it.
+		FailedAttempt *bool                                `yaml:"failedAttempt"`
+		Audience      map[string]schema.VillageShareStatus `yaml:"audience"`
 	} `yaml:"expect"`
 }
 
@@ -106,6 +113,9 @@ func loadShareStepsFixture(t *testing.T) shareStepsFixture {
 		}
 		if (c.Expect.Status == schema.SyncPushSessionError) != (len(c.Expect.ErrorContains) > 0) {
 			t.Fatalf("case %q must name what its error says exactly when its status is error", c.Name)
+		}
+		if (c.StopAt != "") != (c.Expect.FailedAttempt != nil) {
+			t.Fatalf("case %q must state failedAttempt exactly when it stops the session", c.Name)
 		}
 		aliases := append(append(append([]string{}, c.Before...), c.Request.Add...), c.Request.Remove...)
 		aliases = append(append(aliases, c.Village.FailShare...), c.Village.ConflictShare...)
@@ -173,9 +183,37 @@ func runShareStepsCase(t *testing.T, fixture shareStepsFixture, c shareStepsCase
 	if err != nil {
 		t.Fatal(err)
 	}
-	publish := func(changes push.CollectiveChanges) (push.SharePublishResult, error) {
+	jobs := syncjobs.NewRegistry()
+	stopped := make(chan error, 1)
+	publish := func(changes push.CollectiveChanges, stopAt schema.SyncJobStep) (push.SharePublishResult, error) {
 		client := village.NewVillageClient(creds.VillageURL, creds.APIKey, nil)
-		pipeline, err := push.NewSharePipeline(db, client, creds, cfg, redactor, []string{sessionID})
+		running, err := jobs.StartPush([]string{sessionID}, &schema.SyncPushCollectives{Add: changes.Add, Remove: changes.Remove})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer running.End()
+		stop := func() {
+			go func() { stopped <- jobs.Stop(ctx, sessionID) }()
+			for !running.Session(sessionID).Stopped() {
+				time.Sleep(time.Millisecond)
+			}
+		}
+		var redacts ingest.TextRedactor = redactor
+		switch stopAt {
+		case "":
+		case schema.SyncJobStepWaiting:
+			stop()
+		case schema.SyncJobStepPreparing:
+			redacts = &stoppingRedactor{TextRedactor: redactor, stop: sync.OnceFunc(stop)}
+		case schema.SyncJobStepConfirming:
+			remote.OnPublish(func(schema.SessionID) { stop() })
+		case schema.SyncJobStepSharing:
+			once := sync.OnceFunc(stop)
+			remote.OnShare(func(schema.TranscriptID) { once() })
+		default:
+			t.Fatalf("case %q cannot stop at %q", c.Name, stopAt)
+		}
+		pipeline, err := push.NewSharePipeline(db, client, creds, cfg, redacts, []string{sessionID}, push.WithJobs(running))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -190,7 +228,7 @@ func runShareStepsCase(t *testing.T, fixture shareStepsFixture, c shareStepsCase
 	}
 
 	if len(c.Before) > 0 || c.Published {
-		before, err := publish(push.CollectiveChanges{Add: ids(c.Before)})
+		before, err := publish(push.CollectiveChanges{Add: ids(c.Before)}, "")
 		if err != nil || before.Response.New != 1 || before.Response.Errors != 0 {
 			t.Fatalf("the earlier publish that shares with %v: %+v, %v", c.Before, before.Response, err)
 		}
@@ -207,12 +245,27 @@ func runShareStepsCase(t *testing.T, fixture shareStepsFixture, c shareStepsCase
 		remote.DeleteTranscript(testutil.TestSessionUUID)
 	}
 	publishesBefore := len(remote.Publishes())
-	published, err := publish(push.CollectiveChanges{Add: ids(c.Request.Add), Remove: ids(c.Request.Remove)})
+	published, err := publish(push.CollectiveChanges{Add: ids(c.Request.Add), Remove: ids(c.Request.Remove)}, c.StopAt)
 	if err != nil {
 		t.Fatalf("publish: %v", err)
 	}
 	response := published.Response
 	assertShareResponseDecodes(t, response)
+	if running := jobs.List().Jobs; len(running) != 0 {
+		t.Errorf("the publish answered and left %+v running", running)
+	}
+	if c.StopAt != "" {
+		if err := <-stopped; err != nil {
+			t.Errorf("the stop answered %v", err)
+		}
+		attempt, err := db.LatestSessionPublicationAttempt(ctx, creds.VillageURL, creds.UserID, sessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (attempt != nil) != *c.Expect.FailedAttempt {
+			t.Errorf("failed attempt = %+v, want one recorded: %t", attempt, *c.Expect.FailedAttempt)
+		}
+	}
 
 	if got := [4]int{response.New, response.Updated, response.Skipped, response.Errors}; got != [4]int{c.Expect.Counts.New, c.Expect.Counts.Updated, c.Expect.Counts.Skipped, c.Expect.Counts.Errors} {
 		t.Errorf("counts new/updated/skipped/errors = %v, want %+v", got, c.Expect.Counts)
@@ -300,6 +353,17 @@ func runShareStepsCase(t *testing.T, fixture shareStepsFixture, c shareStepsCase
 			t.Error("the capture this case publishes passes the scan's check, so the case does not show a scan failure blocking the publish")
 		}
 	}
+}
+
+// stoppingRedactor stops the session while the pipeline prepares it.
+type stoppingRedactor struct {
+	ingest.TextRedactor
+	stop func()
+}
+
+func (r *stoppingRedactor) RedactMetadata(meta *ingest.UnifiedMetadata) *ingest.UnifiedMetadata {
+	r.stop()
+	return r.TextRedactor.RedactMetadata(meta)
 }
 
 // assertShareResponseDecodes decodes the response the way a client does: with

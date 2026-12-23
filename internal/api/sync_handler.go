@@ -27,6 +27,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/selectionfilter"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/syncjobs"
 	"github.com/peasant-labs/peasant/internal/village"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
@@ -53,6 +54,12 @@ type syncHandler struct {
 	// predicate.
 	groupedReads groupedListReader
 	home         *homeHandler
+	// jobs lists what this handler publishes and checks. Nil follows nothing:
+	// a publish then ends with its request.
+	jobs *syncjobs.Registry
+	// working keeps the server from closing the store under a publish whose
+	// page has gone. It returns what ends the work. Nil keeps nothing.
+	working func() (done func())
 	// detectReview allows the scan's detector dependency to be supplied without
 	// changing the offered redaction policy. Nil uses the configured engine.
 	detectReview func(string) []redact.Match
@@ -342,10 +349,14 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 		redactPasses = h.redactReview
 	}
 	// The scan runs in passes on the request's context. When the client
-	// leaves (the popup gave up, or the page closed), the pass in progress
-	// runs to its end and no later pass starts.
-	ctx := r.Context()
-	document, err := h.readReviewDocument(ctx, sessionID, redactPasses)
+	// leaves (the popup gave up, or the page closed) or the scan is stopped
+	// from the list of jobs, the pass in progress runs to its end and no later
+	// pass starts.
+	job := h.jobs.StartCheck(sessionID)
+	defer job.End()
+	ctx, release := job.Bind(r.Context())
+	defer release()
+	document, err := h.readReviewDocument(ctx, sessionID, redactPasses, job)
 	if err != nil {
 		refuseScan(w, scanRefusalFor(ctx, err))
 		return
@@ -566,7 +577,7 @@ func (h *syncHandler) readTranscriptContent(ctx context.Context, sessionIDStr st
 }
 
 func (h *syncHandler) readReviewContent(ctx context.Context, sessionIDStr string, redactor redact.JSONRedactor) (string, error) {
-	document, err := h.readReviewDocument(ctx, sessionIDStr, redactor)
+	document, err := h.readReviewDocument(ctx, sessionIDStr, redactor, nil)
 	return document.text, err
 }
 
@@ -603,7 +614,10 @@ func (d reviewDocument) locate(offset int) (entryIndex int, toolCallID string, o
 // a client already gone is stopped by the load or by the check before the
 // entries pass, and the check as the entries pass returns only spares the
 // builds that run before the check ahead of the document pass.
-func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr string, redactor redact.JSONRedactor) (reviewDocument, error) {
+//
+// job is told how much the finished passes covered. The size of the later
+// passes is known only when the transcript is built, after the entries pass.
+func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr string, redactor redact.JSONRedactor, job *syncjobs.Job) (reviewDocument, error) {
 	input, detail, err := push.LoadPublicationInput(ctx, h.store, sessionIDStr)
 	if err != nil {
 		return reviewDocument{}, err
@@ -647,15 +661,33 @@ func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr strin
 	if err := ctx.Err(); err != nil {
 		return reviewDocument{}, err
 	}
+	entriesBytes, contentBytes := jsonSize(job, input.Entries), jsonSize(job, content)
+	// The entries, the transcript, and the detection that runs over it.
+	total := entriesBytes + 2*contentBytes
+	job.Cover(entriesBytes, total)
 	data, err := push.PublicationReviewText(content, redactor)
 	if err != nil {
 		return reviewDocument{}, err
 	}
+	job.Cover(entriesBytes+contentBytes, total)
 	spans, err := push.PublicationReviewSpans(content)
 	if err != nil {
 		return reviewDocument{}, err
 	}
 	return reviewDocument{text: string(metadata) + "\n" + data, transcriptStart: len(metadata) + 1, spans: spans}, nil
+}
+
+// jsonSize is how many bytes a pass over value reads. It is 0 when nobody
+// follows the scan.
+func jsonSize(job *syncjobs.Job, value any) int64 {
+	if job == nil {
+		return 0
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return 0
+	}
+	return int64(len(encoded))
 }
 
 // redactReviewEntries redacts the session's entries as publication does, under
@@ -920,16 +952,34 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	pushCfg := *cfg
 	pushCfg.Output.BasePath = string(resolvedOutput)
 
+	// The work belongs to this server from here: it goes on when the page that
+	// asked for it goes, and the list of jobs shows it until it ends.
+	jobs, err := h.jobs.StartPush(req.SessionIDs, req.Collectives)
+	if errors.Is(err, syncjobs.ErrPushRunning) {
+		refuseSyncJob(w, schema.SyncJobErrorPushRunning, err.Error()+"; nothing was sent for any session of this push; wait until it ends, or stop it, and publish again")
+		return
+	}
+	if err != nil {
+		writeAPIError(w, http.StatusServiceUnavailable, err.Error()+"; nothing was sent", "")
+		return
+	}
+	defer jobs.End()
+	if h.working != nil {
+		defer h.working()()
+	}
+	ctx, release := h.jobs.Detach(r.Context())
+	defer release()
+
 	// A publish from the local web is for collectives: a first publication
 	// opens private with no license, and the collective steps decide who can
 	// read it. An update keeps the audience and license it has.
 	observations := collectiveobservations.New(collectiveobservations.Dependencies{Store: h.store, ConfigHome: h.configHome, NewIdentityReader: func(auth.Credentials) collectiveobservations.IdentityReader { return client }})
-	pipeline, err := push.NewSharePipeline(h.store, client, creds, &pushCfg, redactor, req.SessionIDs, push.WithObservations(observations, time.Now))
+	pipeline, err := push.NewSharePipeline(h.store, client, creds, &pushCfg, redactor, req.SessionIDs, push.WithObservations(observations, time.Now), push.WithJobs(jobs))
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "create push pipeline: "+err.Error())
 		return
 	}
-	published, err := push.SharePublish{Pipeline: pipeline, Store: h.store, Village: client, Creds: creds}.Run(r.Context(), req.SessionIDs, changes)
+	published, err := push.SharePublish{Pipeline: pipeline, Store: h.store, Village: client, Creds: creds}.Run(ctx, req.SessionIDs, changes)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "push failed: "+err.Error())
 		return
@@ -939,7 +989,7 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	// session this request published. The user chose those sessions; an
 	// annotation on any other session, or on no session at all, is outside what
 	// they chose to share.
-	_, _ = push.PushAnnotationsSelected(r.Context(), client, h.store, push.AnnotationSelection{}.WithinPublishedSessions(published.Pushed), false, push.DefaultConcurrency)
+	_, _ = push.PushAnnotationsSelected(ctx, client, h.store, push.AnnotationSelection{}.WithinPublishedSessions(published.Pushed), false, push.DefaultConcurrency)
 
 	_ = json.NewEncoder(w).Encode(published.Response)
 }

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/config"
@@ -53,6 +54,8 @@ type publishingWorld struct {
 	db      *store.Store
 	village *testutil.CollectiveVillage
 	baseURL string
+	// stop shuts the server down and returns what Serve returned.
+	stop func() error
 }
 
 // newPublishingWorld seeds the two sessions, signs this computer in to the
@@ -104,13 +107,16 @@ func newPublishingWorld(t *testing.T) *publishingWorld {
 	}
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(ctx) }()
-	t.Cleanup(func() {
+	stop := sync.OnceValue(func() error {
 		cancel()
-		if err := <-done; err != nil {
+		return <-done
+	})
+	t.Cleanup(func() {
+		if err := stop(); err != nil {
 			t.Error(err)
 		}
 	})
-	return &publishingWorld{hs: hs, db: db, village: remote, baseURL: "http://" + server.Addr().String()}
+	return &publishingWorld{hs: hs, db: db, village: remote, baseURL: "http://" + server.Addr().String(), stop: stop}
 }
 
 func seedPublishingSession(t *testing.T, db *store.Store, sessionID string, project schema.ProjectHash, remote string) {

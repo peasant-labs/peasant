@@ -68,6 +68,8 @@ type CollectiveVillage struct {
 	ownerUpdates         int
 	ownerVisibilities    []schema.TranscriptUpdateVisibility
 	failPublish          bool
+	onPublish            func(schema.SessionID)
+	onShare              func(schema.TranscriptID)
 	refusePublish        map[schema.SessionID]bool
 	failShare            map[schema.VillageUUID]bool
 	refuseShare          map[schema.TranscriptID]bool
@@ -207,6 +209,21 @@ func (v *CollectiveVillage) RefusePublish(sessionID schema.SessionID) {
 		v.refusePublish = map[schema.SessionID]bool{}
 	}
 	v.refusePublish[sessionID] = true
+}
+
+// OnPublish calls hook with each publish that arrived whole, before it is
+// stored or answered.
+func (v *CollectiveVillage) OnPublish(hook func(schema.SessionID)) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.onPublish = hook
+}
+
+// OnShare calls hook with each share request, before it is applied or answered.
+func (v *CollectiveVillage) OnShare(hook func(schema.TranscriptID)) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.onShare = hook
 }
 
 // FailPublish makes every publish answer 500, so Village keeps the content
@@ -747,6 +764,12 @@ func (v *CollectiveVillage) publish(w http.ResponseWriter, r *http.Request) {
 	}
 	transcript := schema.TranscriptID(request.Identity.SessionID)
 	v.mu.Lock()
+	onPublish := v.onPublish
+	v.mu.Unlock()
+	if onPublish != nil {
+		onPublish(request.Identity.SessionID)
+	}
+	v.mu.Lock()
 	defer v.mu.Unlock()
 	// A refused upload is not stored, so it is not among the publishes.
 	if v.refusePublish[request.Identity.SessionID] {
@@ -792,8 +815,11 @@ func (v *CollectiveVillage) share(w http.ResponseWriter, r *http.Request, transc
 		return
 	}
 	v.mu.Lock()
-	stall := v.shareStall
+	stall, onShare := v.shareStall, v.onShare
 	v.mu.Unlock()
+	if onShare != nil {
+		onShare(transcript)
+	}
 	if stall > 0 {
 		// The body is read, so the server notices the client giving up.
 		select {

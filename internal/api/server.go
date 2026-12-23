@@ -30,6 +30,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/observationinventory"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/syncjobs"
 	schema "github.com/peasant-labs/schema"
 	schemaroute "github.com/peasant-labs/schema/route"
 )
@@ -136,6 +137,9 @@ type Server struct {
 	// are mounted. Production leaves it nil.
 	syncTune func(*syncHandler)
 
+	// syncJobs is the publishes and privacy checks that run now.
+	syncJobs *syncjobs.Registry
+
 	// bg tracks background tasks spawned by request handlers (WebSocket
 	// broadcasts after a mutation). Shutdown drains it so no task can touch
 	// the store after the owner closes it.
@@ -178,6 +182,7 @@ func NewServer(cfg ServerConfig) *Server {
 		groupedGathers:  newGroupedGatherCache(groupedGatherTTL, groupedGatherMaxEntries),
 		live:            newLiveConfig(cfg.Config),
 		shutdownDone:    make(chan struct{}),
+		syncJobs:        syncjobs.NewRegistry(),
 	}
 	if provider, ok := cfg.Provider.(groupedCandidateProvider); ok {
 		s.groupedRevision = provider.GroupedScopeRevision()
@@ -281,7 +286,13 @@ func (s *Server) Listen(ctx context.Context) error {
 		configPath:   s.cfg.ConfigPath,
 		dataHome:     s.cfg.DataHome,
 		stateHome:    s.cfg.StateHome,
+		jobs:         s.syncJobs,
+		working: func() func() {
+			s.bg.Add(1)
+			return s.bg.Done
+		},
 	}
+	(&syncJobsHandler{jobs: s.syncJobs}).register(mux)
 	// The import reports its state to every saved setup session that is kept.
 	kickstartFeed := newKickstartImportFeed()
 	sh.kickstartFeed = kickstartFeed
@@ -441,6 +452,9 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 // background task so the caller can safely close the store afterwards.
 func (s *Server) Shutdown(ctx context.Context) error {
 	defer s.shutdownOnce.Do(func() { close(s.shutdownDone) })
+	// A publish that has not sent everything stops now. One that waits for
+	// Village's answer has the rest of ctx to save it.
+	s.syncJobs.Close()
 	var err error
 	if s.server != nil {
 		err = s.server.Shutdown(ctx)
@@ -450,6 +464,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 			err = s.server.Close()
 		}
 	}
+	s.syncJobs.Abandon()
 	if s.kickstart != nil {
 		s.kickstart.shutdown()
 	}

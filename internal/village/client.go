@@ -295,6 +295,11 @@ func (c *VillageClient) PublishAuthoritative(ctx context.Context, request schema
 		if !ok {
 			return receipt, status, retriedError(err, attempt)
 		}
+		// A publish that was ended keeps the failure of the try that ran: it says
+		// what is known about what Village holds.
+		if uploadProgressFrom(ctx).UploadRests() != nil {
+			return receipt, status, retriedError(err, attempt)
+		}
 		perf.RecorderFromContext(ctx).Count(perf.CounterPushHTTPRetries, 1, perf.UnitRequests, perf.Attributes{perf.AttrOperation: string(operationPublish)})
 		if sleepErr := policy.Sleep(ctx, wait); sleepErr != nil {
 			return receipt, status, retriedError(err, attempt)
@@ -312,13 +317,20 @@ func retriedError(err error, attempts int) error {
 // publishAuthoritativeOnce sends one publish attempt from the held request
 // bytes and classifies its failure for the retry loop.
 func (c *VillageClient) publishAuthoritativeOnce(ctx context.Context, payload []byte, contentType string) (schema.AuthoritativePublishResponse, int, attemptOutcome, error) {
-	httpReq, err := http.NewRequestWithContext(traceContext(ctx), http.MethodPost, c.baseURL+publishEndpoint, bytes.NewReader(payload))
+	httpReq, err := http.NewRequestWithContext(traceContext(ctx), http.MethodPost, c.baseURL+publishEndpoint, nil)
 	if err != nil {
 		return schema.AuthoritativePublishResponse{}, 0, attemptOutcome{}, fmt.Errorf("authoritative publish: create HTTP request: %w", err)
+	}
+	upload, err := followBody(httpReq, payload)
+	if err != nil {
+		return schema.AuthoritativePublishResponse{}, 0, attemptOutcome{}, err
 	}
 	httpReq.Header.Set("Content-Type", contentType)
 	httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
 	resp, err := c.do(httpReq, operationPublish)
+	if refusal := upload.refused(); err != nil && refusal != nil {
+		return schema.AuthoritativePublishResponse{}, 0, attemptOutcome{}, refusal
+	}
 	if err != nil {
 		return schema.AuthoritativePublishResponse{}, 0, attemptOutcome{retryable: retryableTransportError(err)}, fmt.Errorf("authoritative publish: execute HTTP request: %w", err)
 	}

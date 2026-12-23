@@ -150,4 +150,4 @@ cases:
     canceled: true
     status: 499
     code: scan_canceled
-    message: the scan stopped because its client left; nothing was sent
+    message: the scan was stopped; nothing was sent

@@ -44,8 +44,9 @@ func refusedScan(code schema.SyncRedactionsErrorCode, message string) scanRefusa
 	return scanRefusal{status: code.HTTPStatus(), code: code.String(), message: message}
 }
 
-// canceledScan is the refusal of a scan whose client left.
-var canceledScan = scanRefusal{status: statusClientClosedRequest, code: scanCanceledCode, message: "the scan stopped because its client left; nothing was sent"}
+// canceledScan is the refusal of a scan whose client left, or that was stopped
+// from the list of jobs.
+var canceledScan = scanRefusal{status: statusClientClosedRequest, code: scanCanceledCode, message: "the scan was stopped; nothing was sent"}
 
 // refuseScan answers a scan that did not finish. The code reaches the client
 // in the error envelope and the request log through writeAPIError.
