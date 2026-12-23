@@ -51,6 +51,7 @@ const required = [
   'page-size-resets-to-one',
   'omitted-view-serves-home-page',
   'empty-store-page-one-total-zero',
+  'an-empty-page-is-not-kept-for-the-next-visit',
 ];
 expect([...fixture.requiredNames].sort()).toEqual([...required].sort());
 expect(fixture.cases.map(row => row.name).sort()).toEqual([...required].sort());
@@ -309,6 +310,18 @@ describe('mounted Home offset pages', () => {
       expect(screen.queryByRole('button', { name: 'next page' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'page 1' })).not.toBeInTheDocument();
       await idle();
+      return;
+    }
+    if (testCase.name === 'an-empty-page-is-not-kept-for-the-next-visit') {
+      await screen.findByText('no ai work recorded yet');
+      cleanup();
+      fresh = true;
+      render(<PublishProvider><HomePage /></PublishProvider>);
+      await waitFor(() => expect(releases).toHaveLength(1));
+      // Sessions came in since. Until the answer is here, nothing says there are none.
+      expect(screen.queryByText('no ai work recorded yet')).not.toBeInTheDocument();
+      await act(async () => { releases[0](); });
+      await screen.findByRole('link', { name: 'fresh-root-one' });
       return;
     }
     throw new Error(`No mounted steps for ${testCase.name}`);

@@ -129,6 +129,9 @@ export function useHomeSessions(options: HomeSessionsOptions, publicationRevisio
   }), []);
 
   const writeCache = useCallback((page: LocalSyncSessionPage) => {
+    // An empty page is not kept: drawn on the next visit it would say there are
+    // no sessions, right after setup imported some, until the read is back.
+    if (page.items.length === 0) return;
     cache.current.write(homeCacheKey(cacheScope(page.page), account.current ?? ''), page);
   }, [cacheScope]);
 

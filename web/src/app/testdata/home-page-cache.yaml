@@ -14,6 +14,7 @@ requiredNames:
   - page-size-resets-to-one
   - omitted-view-serves-home-page
   - empty-store-page-one-total-zero
+  - an-empty-page-is-not-kept-for-the-next-visit
 projects:
   - { projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, projectName: alpha }
   - { projectHash: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, projectName: beta }
@@ -104,3 +105,9 @@ cases:
   - name: empty-store-page-one-total-zero
     pages:
       '1': { ids: [], nextIds: [], total: 0 }
+
+  - name: an-empty-page-is-not-kept-for-the-next-visit
+    pages:
+      '1': { ids: [], nextIds: [], total: 0, revision: '1' }
+    refreshed:
+      '1': { ids: [fresh-root-one], nextIds: [], total: 1, revision: '2', deferred: true }
