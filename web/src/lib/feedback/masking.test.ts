@@ -173,6 +173,7 @@ describe('masking', () => {
       `[${FEEDBACK_MASK_ATTRIBUTE}="${MaskCategory.SensitiveInputs.wire}"]`,
       'input[type="password"]',
       '.asb-account',
+      '.srow-error',
     ]);
     expect(selectorsForMaskMode(MaskMode.Masked)).toEqual([
       ...FEEDBACK_MASK_TARGETS[MaskCategory.TranscriptContent.wire],

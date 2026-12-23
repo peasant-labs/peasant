@@ -6,6 +6,7 @@ import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { Button, FeedbackPanel } from '@/lib/ft-ui';
 import { claimLocalArtifacts, declineLocalOwnerPrompt } from '@/lib/api/localOwner';
 import { useLocalOwnerStatus } from '@/hooks/useLocalOwnerStatus';
+import { ServerText } from '@/components/ServerText';
 
 /** The primary action's copy, shared by the prompt and the settings row: it
  * claims what is still unclaimed, not what other accounts already own. */
@@ -124,7 +125,7 @@ export function LocalClaimPrompt({ offline }: { offline: boolean }) {
           {LOCAL_CLAIM_DECLINE_LABEL}
         </Button>
       </div>
-      {error && <p role="alert" className="local-claim-error">{error}</p>}
+      {error && <p role="alert" className="local-claim-error"><ServerText>{error}</ServerText></p>}
     </div>
   );
 }

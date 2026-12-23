@@ -3,6 +3,7 @@
 import type { KickstartField } from '@/lib/kickstart/model';
 import type { VillageSignIn } from '@/lib/kickstart/useVillageSignIn';
 import { answerGroupLabelId } from '@/lib/kickstart/view';
+import { ServerText } from '@/components/ServerText';
 
 /**
  * The village stop at the start of the wizard: its question, its help, and
@@ -36,7 +37,7 @@ export function SignInState({ signIn }: { signIn: VillageSignIn }) {
       )}
       {signIn.failure !== null && (
         <p className="ks-refusal" role="alert">
-          {signIn.failure}
+          <ServerText>{signIn.failure}</ServerText>
         </p>
       )}
     </>

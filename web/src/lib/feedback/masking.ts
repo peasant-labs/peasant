@@ -39,6 +39,8 @@ const EXTRA_SELECTORS_BY_CATEGORY: Readonly<Record<MaskCategory['wire'], readonl
     'input[type="password"]',
     // The signed-in name in fairtrade's sidebar, which takes no attribute of ours.
     '.asb-account',
+    // The reason fairtrade's settings row shows when a change was refused.
+    '.srow-error',
   ]),
 });
 

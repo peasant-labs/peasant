@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { FolderX } from 'lucide-react';
 import { EmptyState } from '@/lib/ft-ui';
 import type { ProjectIdentityState } from '@/lib/navigation/useProjectIdentity';
+import { ServerText } from '@/components/ServerText';
 
 type Problem = Extract<ProjectIdentityState, { phase: 'missing' | 'error' }>;
 
@@ -38,7 +39,7 @@ export function ProjectIdentityProblem({ state, onRetry }: { state: Problem; onR
       {!missing && state.message && (
         <details className="project-problem-details">
           <summary>details</summary>
-          <p>{state.message}</p>
+          <p><ServerText>{state.message}</ServerText></p>
         </details>
       )}
     </div>

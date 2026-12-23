@@ -7,7 +7,7 @@ import HomePage from './page';
 vi.mock('@/contexts/PublishContext', () => ({ usePublishState: () => ({ settled: stableSettled }) }));
 const stableSettled = new Map();
 vi.mock('@/lib/api/home', () => ({ fetchHomeSessions: () => new Promise(() => {}) }));
-import { newProjectHash, type ProjectSummary } from '@peasant-labs/schema';
+import { ChannelTopic, newProjectHash, type ProjectSummary } from '@peasant-labs/schema';
 import type { DecodedProjectSummariesPayload } from '@/lib/api/map';
 import type { SessionsPayload } from '@/types/messages';
 import {
@@ -15,6 +15,7 @@ import {
   BETA_HASH,
   makeSession,
 } from '@/app/review/[[...segments]]/test-fixtures';
+import { FaultOperation, WebFault } from '@/lib/faults';
 import { DiscoveryRequestError } from '@/lib/api/errors';
 import {
   parseStrictYAML,
@@ -45,7 +46,7 @@ vi.mock('@/contexts/WebSocketContext', () => ({
     return {
       data: topic === 'sessions' ? channelData : undefined,
       connected: channelConnected,
-      channelFault: topic === 'sessions' && channelError ? { message: channelError.message } : null,
+      channelFault: topic === 'sessions' && channelError ? WebFault.topicError(FaultOperation.SessionsRead, ChannelTopic.Sessions, channelError.message) : null,
       errorCode: topic === 'sessions' ? channelErrorCode : undefined,
     };
   },

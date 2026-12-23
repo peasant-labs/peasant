@@ -16,6 +16,7 @@ import { ImportPrivacyStep } from './ImportPrivacyStep';
 import { ReviewSaveStep } from './ReviewSaveStep';
 import { SetupShell, type SetupAction } from './SetupShell';
 import { Welcome } from './Welcome';
+import { ServerText } from '@/components/ServerText';
 
 const NONE: ReadonlySet<string> = new Set();
 
@@ -93,7 +94,7 @@ export function SetupSteps({
     return (
       <SetupShell title={expired ? copy.expired.title : copy.openFailed} onExit={onExit}>
         <FeedbackPanel variant={expired ? 'empty' : 'error'} title={expired ? copy.expired.title : copy.openFailed}>
-          <span>{expired ? copy.expired.body : api.openError?.message}</span>
+          <span>{expired ? copy.expired.body : <ServerText>{api.openError?.message}</ServerText>}</span>
           <Button variant="primary" size="sm" onClick={() => void api.reopen()}>
             {expired ? copy.expired.reopen : 'try again'}
           </Button>
@@ -161,7 +162,7 @@ export function SetupSteps({
         (problem) =>
           problem !== null && (
             <p key={problem.message} className="ks-refusal" role="alert">
-              {problem.message}
+              <ServerText>{problem.message}</ServerText>
             </p>
           ),
       )}

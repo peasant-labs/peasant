@@ -2,6 +2,7 @@
 
 import { FeedbackPanel } from '@/lib/ft-ui';
 import { useConnectionState } from '@/contexts/WebSocketContext';
+import { FaultText } from '@/components/ServerText';
 
 /**
  * The one app-level note for a provider-wide socket or frame failure.
@@ -19,7 +20,7 @@ export function ConnectionFaultNotice() {
   if (!connected || !connectionFault) return null;
   return (
     <div role="status" data-testid="connection-fault-notice" data-connection-fault={connectionFault.cause.wire}>
-      <FeedbackPanel variant="error">{connectionFault.message}</FeedbackPanel>
+      <FeedbackPanel variant="error"><FaultText fault={connectionFault} /></FeedbackPanel>
     </div>
   );
 }

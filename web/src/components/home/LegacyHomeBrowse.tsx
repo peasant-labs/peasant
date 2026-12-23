@@ -13,8 +13,7 @@ import { isRetryableConnectionFault } from '@/lib/faults';
 import { FolderOpen, MessageSquare, Sparkles, GitBranch } from 'lucide-react';
 import { AllSessions } from '@/components/sessions/AllSessions';
 import { GroupedSessionsSection } from '@/components/sessions/GroupedSessionsSection';
-import { feedbackMaskProps } from '@/lib/feedback/masking';
-import { MaskCategory } from '@/lib/feedback/types';
+import { FaultText, ServerText } from '@/components/ServerText';
 
 const CHANNELS: ['sessions'] = ['sessions'];
 
@@ -67,11 +66,11 @@ export default function LegacyHomeBrowse({ view }: { view: 'projects' | 'grouped
   ];
   return <div className="flex flex-col gap-4" data-browse-view={view}>
     {channelFault && <div className="flex flex-col items-start gap-3">
-      <FeedbackPanel variant="error"><span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{channelFault.message}</span></FeedbackPanel>
+      <FeedbackPanel variant="error"><FaultText fault={channelFault} /></FeedbackPanel>
       <Button variant="secondary" size="sm" onClick={refresh}>try again</Button>
     </div>}
     {failure != null && <div className="flex flex-col items-start gap-3">
-      <FeedbackPanel variant="error"><span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{discoveryErrorMessage(failure)}</span></FeedbackPanel>
+      <FeedbackPanel variant="error"><ServerText>{discoveryErrorMessage(failure)}</ServerText></FeedbackPanel>
       <Button variant="secondary" size="sm" onClick={() => setRevision(value => value + 1)}>retry project discovery</Button>
     </div>}
     {!fatal && data === undefined && isRetryableConnectionFault(connectionFault) && (

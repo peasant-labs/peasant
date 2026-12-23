@@ -15,6 +15,7 @@ import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import type { SearchResult } from '@peasant-labs/schema';
+import { ServerText } from '@/components/ServerText';
 
 /**
  * Cmd/Ctrl-K command palette: search recorded transcripts, jump to a nav
@@ -317,7 +318,7 @@ export function CommandPalette() {
         <ul id={listId} role="listbox" className="max-h-[50vh] overflow-y-auto py-1">
            {searchError !== null && (
              <li role="alert" className="px-3 py-3 text-base leading-relaxed text-danger">
-               <p>{discoveryErrorMessage(searchError)}</p>
+               <p><ServerText>{discoveryErrorMessage(searchError)}</ServerText></p>
                <button
                 type="button"
                 className="mt-3 border border-rule px-3 py-2 font-mono text-sm text-ink focus-mono"

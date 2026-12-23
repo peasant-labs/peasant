@@ -18,6 +18,7 @@ import {
 import type { SetShareFooterActions } from '@/components/share/footer-actions';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
+import { ServerText } from '@/components/ServerText';
 
 // ---------------------------------------------------------------------------
 // Redaction pipeline — the shared local scan (lib/share/redactionScan). Its
@@ -132,10 +133,12 @@ export function RedactionStep({
   // change, such as a session over the size limit, offers no re-scan.
   const failure = scanError ?? adaptation.failure;
   const reviewError = failure?.line ?? null;
+  // A line that says the whole reason holds the server's own words.
+  const quotesServer = failure != null && failure.lineSaysAll && failure.message !== failure.line;
   const failureDetails = failure != null && !failure.lineSaysAll ? (
     <details className="project-problem-details mt-2">
       <summary>details</summary>
-      <p>{failure.message}</p>
+      <p><ServerText>{failure.message}</ServerText></p>
     </details>
   ) : null;
   const canRescan = failure == null || failure.code.retryable;
@@ -204,7 +207,7 @@ export function RedactionStep({
           <div className="flex items-start gap-3 border border-rule-strong bg-surface-raised p-4" role="alert">
             <div>
               <p className="text-sm font-medium text-ink">redaction scan incomplete</p>
-              <p className="mt-1 text-sm text-ink-2">{reviewError}</p>
+              <p className="mt-1 text-sm text-ink-2">{quotesServer ? <ServerText>{reviewError}</ServerText> : reviewError}</p>
               {failureDetails}
             </div>
           </div>

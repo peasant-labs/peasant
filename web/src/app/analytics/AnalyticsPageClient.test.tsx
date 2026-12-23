@@ -1,10 +1,12 @@
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ChannelTopic } from '@peasant-labs/schema';
 import type { AnalyticsOverviewPayload } from '@peasant-labs/fairtrade/analytics';
 import {
   QualityFixtureSetName,
   qualityFixtureSet,
 } from '@/test/fixtures/quality';
+import { FaultOperation, WebFault } from '@/lib/faults';
 import { AnalyticsPageClient } from './AnalyticsPageClient';
 
 /** The host-facing props this page exercises on the design-system dashboard. */
@@ -24,7 +26,7 @@ vi.mock('@/contexts/WebSocketContext', () => ({
   useChannel: () => ({
     data: channelData,
     connected: channelConnected,
-    channelFault: channelError ? { message: channelError } : null,
+    channelFault: channelError ? WebFault.topicError(FaultOperation.SessionsRead, ChannelTopic.Sessions, channelError) : null,
     connectionFault: null,
     refresh: () => undefined,
   }),

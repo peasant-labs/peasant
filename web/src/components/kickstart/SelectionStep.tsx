@@ -13,6 +13,7 @@ import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { useSelectedIds } from '@/lib/kickstart/useSelectedIds';
 import { SETUP_COPY } from '@/lib/setup/copy';
+import { ServerText } from '@/components/ServerText';
 
 // The transcript viewer is large; it loads the first time a session row is previewed.
 const SessionPreview = lazy(() => import('./SessionPreview'));
@@ -38,7 +39,7 @@ export function ScanProgress({ api }: { api: KickstartSessionApi }) {
   if (scan.state === KickstartScanState.Error) {
     return (
       <FeedbackPanel variant="error" title="the scan did not finish">
-        <span>{scan.error ?? 'peasant gave no reason. scan again; if it repeats, check the peasant log.'}</span>
+        <span>{scan.error === null ? 'peasant gave no reason. scan again; if it repeats, check the peasant log.' : <ServerText>{scan.error}</ServerText>}</span>
         <Button variant="secondary" size="sm" onClick={() => void api.rescan()}>
           scan again
         </Button>
@@ -75,7 +76,7 @@ export function ScanNotice({ scan }: { scan: KickstartScan | null }) {
   if (scan === null || scan.state !== KickstartScanState.Done || scan.notice === null) return null;
   return (
     <p className="ks-help" role="status">
-      <span className="ks-field-label">note from the scan:</span> {scan.notice}
+      <span className="ks-field-label">note from the scan:</span> <ServerText>{scan.notice}</ServerText>
     </p>
   );
 }
@@ -140,7 +141,7 @@ export function SelectionStep({ field, api }: { field: KickstartField; api: Kick
       )}
       {api.treeError !== null && (
         <FeedbackPanel variant="error" title="the sessions could not be listed">
-          <span>{api.treeError.message}</span>
+          <ServerText>{api.treeError.message}</ServerText>
           <Button variant="secondary" size="sm" onClick={() => void api.reloadTree()}>
             try again
           </Button>
@@ -148,7 +149,7 @@ export function SelectionStep({ field, api }: { field: KickstartField; api: Kick
       )}
       {selection.error !== null && (
         <FeedbackPanel variant="error" title="the selection cannot be shown">
-          <span>{selection.error}</span>
+          <ServerText>{selection.error}</ServerText>
         </FeedbackPanel>
       )}
       {tree === null && api.treeError === null && <Skeleton label="listing your sessions" lines={3} />}
@@ -202,7 +203,7 @@ export function SelectionStep({ field, api }: { field: KickstartField; api: Kick
       )}
       {field.refusal !== null && (
         <p className="ks-refusal" role="alert">
-          {field.refusal.error}
+          <ServerText>{field.refusal.error}</ServerText>
         </p>
       )}
     </div>

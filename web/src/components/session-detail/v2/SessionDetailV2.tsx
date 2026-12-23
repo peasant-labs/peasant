@@ -73,6 +73,7 @@ import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { ArtifactIdentityRole, formatAdapterVersion, formatArtifactIdentity } from '@/lib/identity/artifactIdentity';
+import { FaultText, ServerText } from '@/components/ServerText';
 
 /**
  * The heading shown for a session that has no generated title yet. The hero
@@ -328,7 +329,7 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery,
       })
       .catch((error: unknown) => {
         if (!mountedRef.current || downloadEpochRef.current !== epochToken) return;
-        toast.err(error instanceof Error ? error.message : 'could not download session json');
+        toast.err(error instanceof Error ? <ServerText>{error.message}</ServerText> : 'could not download session json');
       })
       .finally(() => {
         if (downloadControllerRef.current === controller) {
@@ -780,7 +781,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     return (
       <div className="asb-page">
         <FeedbackPanel variant="error" title="transcript unavailable">
-          {detailFault.message}
+          <FaultText fault={detailFault} />
         </FeedbackPanel>
         <div className="mt-3">
           <Button variant="secondary" size="sm" onClick={refreshDetail}>try again</Button>
@@ -1222,7 +1223,7 @@ function SessionDetailViewerBody({
         {detailFault && (
           <div>
             <FeedbackPanel variant="error" title="transcript update unavailable">
-              {detailFault.message}
+              <FaultText fault={detailFault} />
               {' '}
               <Button variant="secondary" size="sm" onClick={refreshDetail}>try again</Button>
             </FeedbackPanel>

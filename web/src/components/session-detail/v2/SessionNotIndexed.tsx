@@ -7,6 +7,7 @@ import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { reindexSession, SessionReindexError } from '@/lib/api/ingest';
 import { ReindexFailureCode, reindexReason, reindexRetryable } from '@/lib/share/scanFailure';
 import type { CrumbItem } from './lib/scopeTurns';
+import { ServerText } from '@/components/ServerText';
 
 type Run =
   | { status: 'idle' }
@@ -88,7 +89,7 @@ export function SessionNotIndexed({
       {run.status === 'failed' && (
         <details className="project-problem-details">
           <summary>details</summary>
-          <p>{run.message}</p>
+          <p><ServerText>{run.message}</ServerText></p>
         </details>
       )}
     </div>
