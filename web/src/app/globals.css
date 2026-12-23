@@ -1027,9 +1027,6 @@ label.share-send-row { cursor: pointer; }
 @media (max-width: 47.99rem) {
   .page-title { font-size: var(--fs-xl); }
 }
-/* analytics: the frame holds only the title; the overview's own head follows
-   on the same left edge */
-.analytics-head { padding-bottom: 0; }
 
 /* The project picker (map, changes): a wide screen reads each project as a
    row under column heads; a phone stacks the counts under the name, each with

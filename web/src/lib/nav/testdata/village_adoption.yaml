@@ -6,8 +6,8 @@
 navRoutes:
   - [home, /]
   - [settings, /settings]
+  - [analytics, /analytics]
 routeOnly:
   - [village, online, /village]
-  - [analytics, analytics, /analytics]
   - [changes, changes, /review]
   - [map, code map, /map]

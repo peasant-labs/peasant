@@ -5,11 +5,9 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { Harness } from '@peasant-labs/schema';
 import type { SessionSummary } from '@/types/messages';
-import type { QualitySession } from '@/lib/quality/types';
 import type { LocalSessionListPayload } from '@/lib/api/grouped';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
-import { QualityFixtureName, qualityFixture } from '@/test/fixtures/quality';
-import { adaptAnalytics } from '@/lib/adapters/analytics';
+import { metricsSessions } from '@/lib/adapters/metrics';
 import { AllSessions } from '@/components/sessions/AllSessions';
 import { GroupedSessionsSection } from '@/components/sessions/GroupedSessionsSection';
 import { ProjectRail } from '@/app/map/[[...segments]]/MapRail';
@@ -150,9 +148,8 @@ describe('the turn count a session list prints', () => {
       if (row.notPrinted != null) expect(facts).not.toContain(turnsLabel(row.turnCount));
     });
 
-    it('feeds it to the analytics record', () => {
-      const session = { ...qualityFixture(QualityFixtureName.ResolvedTypical), conversationTurnCount: undefined, ...counts(row) } as QualitySession;
-      expect(adaptAnalytics([session])[0]?.turnCount).toBe(row.want);
+    it('feeds it to the metrics page', () => {
+      expect(metricsSessions([summary(row)], [])[0]?.turnCount).toBe(row.want);
     });
   });
 });

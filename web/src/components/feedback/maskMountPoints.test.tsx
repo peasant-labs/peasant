@@ -2883,26 +2883,21 @@ const RENDERERS: Record<string, MountRenderer> = {
   },
 
   'analytics-project-key': async (c) => {
-    envState.wsChannel = (sub) => {
-      const topic = (sub as { topic?: string })?.topic;
-      if (topic === ChannelTopic.Quality) {
-        return {
-          sessions: [
-            {
-              id: 'analytics-sess-1',
-              date: '2026-08-12T10:00:00Z',
-              project: c.expectedText,
-              durationMinutes: 15,
-              totalTokens: 1200,
-              turnCount: 4,
-              toolCalls: 2,
-              outcome: 'resolved',
-            },
-          ],
-        };
-      }
-      return { sessions: [] };
-    };
+    envState.wsChannel = () => ({
+      sessions: [
+        {
+          id: 'analytics-sess-1',
+          harness: 'claude-code',
+          startTime: new Date().toISOString(),
+          project: c.expectedText,
+          durationMins: 15,
+          totalTokens: 1200,
+          outputTokens: 300,
+          turnCount: 4,
+          toolCallCount: 2,
+        },
+      ],
+    });
     render(<AnalyticsPageClient />);
     return screen.findByText(c.expectedText);
   },
@@ -3863,6 +3858,7 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
       return toggle;
     });
     await user.click(graphToggle);
+    await user.click(screen.getByRole('tab', { name: 'flow' }));
     const expectedTitle = strikeMountedWebFixture.sessionDetail.turns![0]!.content;
     const graphRoot = await waitFor(() => {
       const root = view.container.querySelector('.tb-graph');

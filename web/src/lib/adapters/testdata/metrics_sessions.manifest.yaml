@@ -1,0 +1,4 @@
+requiredNames:
+  - the quality list adds the tokens written
+  - a session the quality list does not hold has no written count
+  - a session without a project hash is keyed by its project

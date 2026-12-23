@@ -34,7 +34,7 @@ const SESSION_ID = 'sess_readingPosition';
 const REVISION = '3';
 const TURN_COUNT = 6;
 const SCROLLED_TO = 432;
-const Labels = Object.freeze({ Loading: 'Loading transcript', Graph: 'graph', List: 'list' });
+const Labels = Object.freeze({ Loading: 'Loading transcript', Graph: 'graphs', List: 'list' });
 
 let channelData: unknown;
 let releaseSegments: (() => void) | null = null;

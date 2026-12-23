@@ -32,6 +32,10 @@ show:
     selector: '.asb-panel a.asb-item[href="/"]'
     text: home
     icon: true
+  metrics:
+    selector: '.asb-panel a.asb-item[href="/analytics"], .asb-panel a.asb-item[href="/analytics/"]'
+    text: metrics
+    icon: true
   search:
     # fairtrade's own search item, below the pages near the footer; its key
     # hint is a kbd.
@@ -87,8 +91,6 @@ hide:
 routes:
   /village:
     mount: .village-page
-  /analytics:
-    mount: .gan-root
   /review:
     mount: .gmp-changes-root
     project: true

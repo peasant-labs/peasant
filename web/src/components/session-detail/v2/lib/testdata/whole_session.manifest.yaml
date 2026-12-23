@@ -1,0 +1,7 @@
+requiredNames:
+  - nothing is read until the viewer asks
+  - the stored turns are read once
+  - a read before the directory answers is kept
+  - turns that do not line up with the directory are refused
+  - a server error is a failed read
+  - another version of the session drops the answer

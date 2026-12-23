@@ -1,0 +1,11 @@
+# What /analytics shows for each state of its two channels. The page is titled in every one of them.
+# sessions and quality are how many rows each channel has sent; null means it has not answered.
+cases:
+  - {name: before the session list arrives, sessions: null, quality: null, connected: true, shows: [], busy: true}
+  - {name: before the quality list arrives, sessions: 2, quality: null, connected: true, shows: [], busy: true}
+  - {name: the app stopped before anything arrived, sessions: null, quality: null, connected: false, shows: [waiting for the peasant app], busy: false}
+  - {name: the session list failed, sessions: null, quality: null, connected: true, fault: The session list could not be read., shows: [The session list could not be read., try again], busy: false}
+  - {name: the quality list failed, sessions: 2, quality: null, connected: true, qualityFault: The quality list could not be read., shows: [by harness, by project, Claude Code], absent: [tokens written], busy: false}
+  - {name: both lists arrived, sessions: 2, quality: 2, connected: true, shows: [by harness, by project, Claude Code, tokens written, demo-app], busy: false}
+  - {name: the app stopped after the lists arrived, sessions: 2, quality: 2, connected: false, shows: [connection lost, by harness], busy: false}
+  - {name: nothing is indexed, sessions: 0, quality: 0, connected: true, shows: [no sessions indexed yet], absent: [by harness], busy: false}

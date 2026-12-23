@@ -52,7 +52,7 @@ function NextLink({ href, ...rest }: { href: string } & React.AnchorHTMLAttribut
 /**
  * The local app's sidebar: fairtrade's AppSidebar, with the nav derived from
  * the section registry (lib/nav/sections.ts). Route-only sections (online,
- * analytics, changes, the code map) and `/share` are not linked from it. A
+ * changes, the code map) and `/share` are not linked from it. A
  * settings page keeps this same nav, settings current: its sections are the
  * in-page section bar of the settings page itself. The sidebar owns its own
  * order, the same in every app: the app's pages, then shortcuts near the

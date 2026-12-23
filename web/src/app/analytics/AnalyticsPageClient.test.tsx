@@ -1,140 +1,68 @@
 import { render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ChannelTopic } from '@peasant-labs/schema';
-import type { AnalyticsOverviewPayload } from '@peasant-labs/fairtrade/analytics';
-import {
-  QualityFixtureSetName,
-  qualityFixtureSet,
-} from '@/test/fixtures/quality';
+import { describe, expect, it, vi } from 'vitest';
+import { Harness } from '@peasant-labs/schema';
+import { ChannelTopic, type SessionSummary } from '@/types/messages';
+import { sessionsHref, type ProjectHash } from '@/lib/navigation/projectRoutes';
+import { loadNamedCases } from '@/test/namedCases';
 import { FaultOperation, WebFault } from '@/lib/faults';
 import { AnalyticsPageClient } from './AnalyticsPageClient';
 
-/** The host-facing props this page exercises on the design-system dashboard. */
-interface OverviewProps {
-  payload: AnalyticsOverviewPayload;
-  title?: string;
-  contributorLimit?: number;
-  sections?: unknown;
+interface PageCase {
+  name: string;
+  sessions: number | null;
+  quality: number | null;
+  connected: boolean;
+  fault?: string;
+  qualityFault?: string;
+  shows: string[];
+  absent?: string[];
+  busy: boolean;
 }
 
-let channelData: unknown = undefined;
-let channelConnected = true;
-let channelError: string | null = null;
-const overviewProps = vi.hoisted(() => vi.fn());
+const CASES = loadNamedCases<PageCase>('src/app/analytics/testdata/metrics_page.yaml');
+const PROJECT_HASH = 'a'.repeat(64) as ProjectHash;
+let row: PageCase = CASES[0];
+
+const session = (index: number): SessionSummary => ({
+  id: `metrics-${index}`,
+  harness: Harness.ClaudeCode,
+  startTime: new Date().toISOString(),
+  durationMins: 10,
+  totalTokens: 1000,
+  turnCount: 8,
+  toolCallCount: 4,
+  project: 'demo-app',
+  projectHash: PROJECT_HASH,
+} as SessionSummary);
+const rows = (count: number | null) => (count === null ? undefined : { sessions: Array.from({ length: count }, (_, index) => ({ ...session(index), outputTokens: 50 })) });
 
 vi.mock('@/contexts/WebSocketContext', () => ({
-  useChannel: () => ({
-    data: channelData,
-    connected: channelConnected,
-    channelFault: channelError ? WebFault.topicError(FaultOperation.SessionsRead, ChannelTopic.Sessions, channelError) : null,
-    connectionFault: null,
-    refresh: () => undefined,
-  }),
-}));
-
-vi.mock('@peasant-labs/fairtrade/analytics', () => ({
-  ProjectOverview: (props: OverviewProps) => {
-    overviewProps(props);
-    return <div data-testid="project-overview" />;
+  useChannel: ({ topic }: { topic: string }) => {
+    const quality = topic === ChannelTopic.Quality;
+    const fault = quality ? row.qualityFault : row.fault;
+    return {
+      data: rows(quality ? row.quality : row.sessions),
+      connected: row.connected,
+      channelFault: fault ? WebFault.topicError(FaultOperation.SessionsRead, quality ? ChannelTopic.Quality : ChannelTopic.Sessions, fault) : null,
+      connectionFault: null,
+      refresh: () => undefined,
+    };
   },
 }));
 
-describe('AnalyticsPageClient', () => {
-  beforeEach(() => {
-    overviewProps.mockReset();
-    channelData = undefined;
-    channelConnected = true;
-    channelError = null;
-  });
-
-  it('passes adapted quality sessions to the full ProjectOverview via the payload prop', () => {
-    const qualitySessions = qualityFixtureSet(QualityFixtureSetName.ProjectMix);
-    channelData = { sessions: qualitySessions };
-
-    render(<AnalyticsPageClient />);
-
-    expect(screen.getByTestId('project-overview')).toBeInTheDocument();
-    expect(overviewProps).toHaveBeenCalledTimes(1);
-    const props = overviewProps.mock.calls[0][0] as OverviewProps;
-    expect(props.sections).toBeUndefined();
-    // The page frame carries the one page title; the overview draws none.
-    expect(screen.getByRole('heading', { level: 1, name: 'analytics' })).toBeInTheDocument();
-    expect(props.title).toBeUndefined();
-    expect(props.payload.sessions).toHaveLength(qualitySessions.length);
-    expect(props.payload.sessions).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: expect.any(String),
-          startTime: expect.any(String),
-          projectKey: expect.any(String),
-          contributorId: expect.any(String),
-          durationMins: expect.any(Number),
-          totalTokens: expect.any(Number),
-          turnCount: expect.any(Number),
-          toolCallCount: expect.any(Number),
-        }),
-      ]),
-    );
-  });
-
-  it('shows the nothing-recorded state instead of empty charts when no session is recorded', () => {
-    channelData = { sessions: [] };
-
-    render(<AnalyticsPageClient />);
-
-    expect(screen.getByRole('heading', { level: 1, name: 'analytics' })).toBeInTheDocument();
-    expect(screen.getByText('no sessions indexed yet')).toBeInTheDocument();
-    expect(screen.queryByTestId('project-overview')).not.toBeInTheDocument();
-  });
-
-  it('shows the shared loading skeleton before the quality feed arrives', () => {
-    channelData = undefined;
-
+describe('the metrics page', () => {
+  it.each(CASES.map((one) => [one.name, one] as const))('%s', (_name, one) => {
+    row = one;
     const { container } = render(<AnalyticsPageClient />);
-
-    expect(container.querySelector('[aria-busy="true"]')).toBeInTheDocument();
-    expect(overviewProps).not.toHaveBeenCalled();
+    expect(screen.getByRole('heading', { level: 1, name: 'metrics' })).toBeInTheDocument();
+    for (const text of one.shows) expect(screen.getAllByText(text).length, text).toBeGreaterThan(0);
+    for (const text of one.absent ?? []) expect(screen.queryByText(text), text).toBeNull();
+    expect(container.querySelector('[aria-busy="true"]') !== null).toBe(one.busy);
   });
 
-  // The route used to drop the quality-channel connection state entirely,
-  // so a dropped/failed connection before any data arrived left the loading
-  // skeleton spinning forever with no way to tell "still loading" from
-  // "never going to load".
-  it('renders an explicit disconnected state instead of an endless skeleton when the channel is not connected and no data has arrived', () => {
-    channelData = undefined;
-    channelConnected = false;
-
+  it("opens a project's own page from its row", () => {
+    row = CASES.find((one) => one.quality === 2 && one.connected)!;
     render(<AnalyticsPageClient />);
-
-    expect(screen.getByText('waiting for the peasant app')).toBeInTheDocument();
-    expect(overviewProps).not.toHaveBeenCalled();
-  });
-
-  it('renders the channel fault with a retry while the socket is connected', () => {
-    channelData = undefined;
-    channelConnected = true;
-    channelError = 'Lost the connection to the Peasant app on this computer.';
-
-    render(<AnalyticsPageClient />);
-
-    // A channel topic error is local; it is not the offline state.
-    expect(screen.getByText('Lost the connection to the Peasant app on this computer.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'try again' })).toBeInTheDocument();
-    expect(screen.queryByText('waiting for the peasant app')).not.toBeInTheDocument();
-    expect(overviewProps).not.toHaveBeenCalled();
-  });
-
-  it('keeps the dashboard visible with a stale-connection note when the connection drops after data has already loaded', () => {
-    const qualitySessions = qualityFixtureSet(QualityFixtureSetName.ProjectMix);
-    channelData = { sessions: qualitySessions };
-    channelConnected = false;
-
-    render(<AnalyticsPageClient />);
-
-    // Connection lost after data loaded is a quiet strip, not a full
-    // teardown of the dashboard — "connection ≠ content" (matches Home/Map/Review).
-    expect(screen.getByText('connection lost')).toBeInTheDocument();
-    expect(screen.getByTestId('project-overview')).toBeInTheDocument();
-    expect(overviewProps).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('link', { name: /demo-app/ })).toHaveAttribute('href', sessionsHref(PROJECT_HASH));
   });
 });

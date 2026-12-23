@@ -28,9 +28,11 @@ import {
   type SubagentChildDetailVM,
   type ToolCallVM,
   type TranscriptInitialPosition,
+  type TranscriptNotes,
   type TranscriptScrollHandle,
   type TranscriptTab,
   type TranscriptViewModel,
+  type WholeDocument,
 } from '@peasant-labs/fairtrade/ui';
 import type { TurnOutlineSubagentStub, UnverifiedPullRequestSource } from '@peasant-labs/schema';
 import { useTheme } from '@/hooks/useTheme';
@@ -49,6 +51,8 @@ import { detectPhases } from '@/lib/insights';
 import { displayProject } from '@/lib/quality/utils';
 import { sessionsHref, transcriptHref, EarlierHistoryParam, PublishParam, TranscriptScope, type ProjectHash, type TranscriptRouteQuery } from '@/lib/navigation/projectRoutes';
 import { useEntryLabels } from './lib/useEntryLabels';
+import { useSessionNotes } from './lib/useSessionNotes';
+import { useWholeSession } from './lib/useWholeSession';
 import { relationshipLinkHref } from './lib/relationshipLink';
 import { useTranscriptReadingState } from './lib/useTranscriptReadingState';
 import { toTranscriptGitContext } from './lib/transcriptGit';
@@ -150,6 +154,43 @@ function segmentList(
   return Object.values(segments);
 }
 
+interface SessionCookInput {
+  detail: SessionDetailWire;
+  turns: TurnDetail[];
+  medians: ScorecardMedians | undefined;
+  commits: SharedSessionState['sessionCommits'];
+  title: string | undefined;
+}
+
+/** Cooks a stored session with its turns into the model the viewer reads. */
+function cookSession({ detail, turns, medians, commits, title }: SessionCookInput): TranscriptViewModel {
+  const analytics = computeAnalytics(turns, {
+    scorecard: detail.scorecard ?? undefined,
+    medians,
+  });
+  const {
+    relationshipNavigation,
+    teammate: _teammate,
+    owner: _owner,
+    adapterVersion: _adapterVersion,
+    title: _title,
+    medians: _medians,
+    revision: _revision,
+    ...durableDetail
+  } = detail;
+  const adapterOptions: AdaptTranscriptOptions = { relationshipNavigation };
+  const adapted = adaptTranscript(
+    { ...durableDetail, turns, gitContext: toTranscriptGitContext(commits) },
+    undefined,
+    analytics,
+    adapterOptions,
+  );
+  return {
+    ...adapted,
+    session: { ...adapted.session, title: title ?? UNTITLED_SESSION_TITLE },
+  };
+}
+
 const attachmentUrl = (ref: string) => `/api/v1/attachments/${encodeURIComponent(ref)}`;
 const LazyTrajectoryGraph = lazy(() => import('./LazyTrajectoryGraph'));
 
@@ -195,6 +236,7 @@ interface SharedSessionState {
   entryTypes: ReturnType<typeof useEntryLabels>['entryTypes'];
   labelsByEntry: ReturnType<typeof useEntryLabels>['labelsByEntry'];
   addLabel: ReturnType<typeof useEntryLabels>['addLabel'];
+  notes: TranscriptNotes;
   medians: ScorecardMedians | undefined;
   sessionTitle: string | undefined;
   breadcrumb: CrumbItem[];
@@ -244,7 +286,8 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery,
   const { theme } = useTheme();
   const [activeTab, setActiveTab] = useState<TranscriptTab>('trace');
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const { entryTypes, labelsByEntry, addLabel } = useEntryLabels(sessionId);
+  const { entryTypes, labelsByEntry, addLabel, annotations, reloadAnnotations } = useEntryLabels(sessionId);
+  const notes = useSessionNotes({ sessionId, projectHash, annotations, reload: reloadAnnotations });
   const requestedTurn = routeQuery.turn;
 
   const {
@@ -387,6 +430,7 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery,
     entryTypes,
     labelsByEntry,
     addLabel,
+    notes,
     medians,
     sessionTitle,
     breadcrumb,
@@ -632,6 +676,18 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     void navigator.clipboard.writeText(md).then(() => toast.ok('copied as markdown')).catch(() => undefined);
   }, [toast, loadedWireTurns]);
 
+  const { medians } = props;
+  const cookWhole = useCallback(
+    (whole: SessionDetailWire, wholeTurns: TurnDetail[]) => cookSession({ detail: whole, turns: wholeTurns, medians, commits: sessionCommits, title: sessionTitle }),
+    [medians, sessionCommits, sessionTitle],
+  );
+  const { wholeDocument, whole } = useWholeSession({
+    sessionId,
+    representation: positioned.viewerProps.directory?.revision ?? detail?.revision ?? '',
+    totalTurns: positioned.viewerProps.directory?.totalTurns,
+    cook: cookWhole,
+  });
+
   const publishCoverage = useMemo(() => ({
     loadedSegments: loadedSegmentCount,
     totalSegments: positioned.viewerProps.directory?.totalSegments ?? 0,
@@ -868,12 +924,13 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     ? { kind: 'tool-call', ...sourcePosition }
     : positioned.viewerProps.initialPosition ?? undefined;
 
+  // the flow graph draws the stored session once it is read, and the loaded part until then
+  const graphTurns = whole?.turns ?? loadedWireTurns;
+  const graphRows = whole?.viewModel.turns ?? loadedSegments.flatMap((seg) => seg.turns);
   const computeGraphData = () => ({
-    phases: detectPhases(loadedWireTurns),
-    annotations: annotateTranscript(loadedWireTurns),
-    toolVMsByTurn: new Map<number, ToolCallVM[]>(
-      loadedSegments.flatMap((seg) => seg.turns.map((t) => [t.index, t.toolCalls ?? []] as [number, ToolCallVM[]])),
-    ),
+    phases: detectPhases(graphTurns),
+    annotations: annotateTranscript(graphTurns),
+    toolVMsByTurn: new Map<number, ToolCallVM[]>(graphRows.map((t) => [t.index, t.toolCalls ?? []])),
   });
 
   return (
@@ -890,7 +947,8 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
       publish={publish}
       copyMarkdown={copyMarkdown}
       selectSource={selectSource}
-      graphTurns={loadedWireTurns}
+      graphTurns={graphTurns}
+      wholeDocument={wholeDocument}
       computeGraphData={computeGraphData}
       provider={detail?.harness ?? vm.session?.harness}
       childDetailsBySessionId={sessionChildren.childDetailsBySessionId}
@@ -1017,34 +1075,10 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
   const phases = useMemo(() => detectPhases(displayTurns ?? turns), [displayTurns, turns]);
   const annotations = useMemo(() => annotateTranscript(displayTurns ?? turns), [displayTurns, turns]);
 
-  const vm = useMemo(() => {
-    const visibleTurns = displayTurns ?? turns;
-    const analytics = computeAnalytics(visibleTurns, {
-      scorecard: detail.scorecard ?? undefined,
-      medians,
-    });
-    const {
-      relationshipNavigation,
-      teammate: _teammate,
-      owner: _owner,
-      adapterVersion: _adapterVersion,
-      title: _title,
-      medians: _medians,
-      revision: _revision,
-      ...durableDetail
-    } = detail;
-    const adapterOptions: AdaptTranscriptOptions = { relationshipNavigation };
-    const adapted = adaptTranscript(
-      { ...durableDetail, turns: visibleTurns, gitContext: toTranscriptGitContext(sessionCommits) },
-      undefined,
-      analytics,
-      adapterOptions,
-    );
-    return {
-      ...adapted,
-      session: { ...adapted.session, title: sessionTitle ?? UNTITLED_SESSION_TITLE },
-    };
-  }, [detail, displayTurns, medians, turns, sessionTitle, sessionCommits]);
+  const vm = useMemo(
+    () => cookSession({ detail, turns: displayTurns ?? turns, medians, commits: sessionCommits, title: sessionTitle }),
+    [detail, displayTurns, medians, turns, sessionTitle, sessionCommits],
+  );
 
   const toolVMsByTurn = useMemo(
     () => new Map(vm.turns.map((turn) => [turn.index, turn.toolCalls])),
@@ -1138,6 +1172,8 @@ interface SessionDetailViewerBodyProps extends SharedSessionState {
   copyMarkdown: () => void;
   selectSource: (source: UnverifiedPullRequestSource) => void;
   graphTurns: TurnDetail[];
+  /** The read of the whole session; absent when the page already holds all of it. */
+  wholeDocument?: WholeDocument;
   computeGraphData: () => {
     toolVMsByTurn: Map<number, ToolCallVM[]>;
     phases: ReturnType<typeof detectPhases>;
@@ -1166,6 +1202,7 @@ function SessionDetailViewerBody({
   entryTypes,
   labelsByEntry,
   addLabel,
+  notes,
   breadcrumb,
   navigateToRelationship,
   copyLink,
@@ -1186,6 +1223,7 @@ function SessionDetailViewerBody({
   copyMarkdown,
   selectSource,
   graphTurns,
+  wholeDocument,
   computeGraphData,
   provider,
   childDetailsBySessionId,
@@ -1280,6 +1318,10 @@ function SessionDetailViewerBody({
             showTail={false}
             showOutcome={false}
             showSearchTrigger
+            showOverview
+            showGraphs
+            wholeDocument={wholeDocument}
+            notes={notes}
             footer={{ hints: true, progress: true }}
             graphSlot={() => {
               const { toolVMsByTurn, phases, annotations } = computeGraphData();
@@ -1297,9 +1339,13 @@ function SessionDetailViewerBody({
                 </Suspense>
               );
             }}
-            renderTurnActions={(turn) => (
+            renderTurnActions={(turn) => {
+              // a label is stored on the turn's recorded index; a positioned row's own index is its place in this read
+              const recorded = turn.position === undefined ? turn.index : turn.recordedIndex;
+              const saved = recorded === undefined ? undefined : labelsByEntry.get(recorded);
+              return (
               <span className="inline-flex items-center gap-1.5">
-                {(labelsByEntry.get(turn.index) ?? []).map((label) => {
+                {(saved ?? []).map((label) => {
                   const authorText = formatArtifactIdentity(ArtifactIdentityRole.Author, label.author);
                   const ownerText = formatArtifactIdentity(ArtifactIdentityRole.Owner, label.owner);
                   return (
@@ -1314,17 +1360,18 @@ function SessionDetailViewerBody({
                     </span>
                   );
                 })}
-                {entryTypes.length > 0 && (
+                {entryTypes.length > 0 && recorded !== undefined && (
                   <TurnLabelPopover
                     sessionId={sessionId}
-                    entryIndex={turn.index}
+                    entryIndex={recorded}
                     types={entryTypes}
-                    savedLabels={labelsByEntry.get(turn.index)}
+                    savedLabels={saved}
                     onSaved={addLabel}
                   />
                 )}
               </span>
-            )}
+              );
+            }}
           />
         </div>
       </div>

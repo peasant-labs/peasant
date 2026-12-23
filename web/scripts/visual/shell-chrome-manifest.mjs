@@ -18,9 +18,9 @@ export const SHELL_CHROME_FIXTURE = join(HERE, 'testdata', 'shell-chrome.yaml')
 
 /** The names the manifest must carry. A row deleted from the fixture fails the loader. */
 export const REQUIRED_NAMES = Object.freeze({
-  show: Object.freeze(['brand', 'home', 'search', 'docs', 'collectives', 'theme', 'settings']),
+  show: Object.freeze(['brand', 'home', 'metrics', 'search', 'docs', 'collectives', 'theme', 'settings']),
   hide: Object.freeze(['community', 'connection-pill', 'share-button', 'section-nav', 'header-row', 'feedback-launcher', 'online-switcher']),
-  routes: Object.freeze(['/village', '/analytics', '/review', '/map']),
+  routes: Object.freeze(['/village', '/review', '/map']),
   paletteForbid: Object.freeze(['proj-changes:', 'proj-map:']),
   paletteRequire: Object.freeze(['nav:/', 'action:theme']),
 })

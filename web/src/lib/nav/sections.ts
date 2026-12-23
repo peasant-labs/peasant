@@ -1,4 +1,4 @@
-import { Globe, House, Settings, type LucideIcon } from 'lucide-react';
+import { ChartColumn, Globe, House, Settings, type LucideIcon } from 'lucide-react';
 import { LOCAL_APP_SECTIONS } from '@peasant-labs/fairtrade/graph';
 import { UI_CAPABILITY, type UICapabilityToken } from '@/lib/capabilities/tokens';
 
@@ -10,8 +10,9 @@ import { UI_CAPABILITY, type UICapabilityToken } from '@/lib/capabilities/tokens
  *
  * WHICH sections exist, their order, their labels, and whether each one is
  * listed in the navigation come from @peasant-labs/fairtrade/graph's
- * LOCAL_APP_SECTIONS: `home` and `settings` are nav sections; `village` (labelled
- * `online`), `analytics`, `changes` and `code map` are reached by route only.
+ * LOCAL_APP_SECTIONS: `home`, `analytics` (labelled `metrics`) and `settings` are
+ * nav sections; `village` (labelled `online`), `changes` and `code map` are
+ * reached by route only.
  * This module adds only
  * the local route each id owns. `/share` is not a section: it stays outside
  * this registry.
@@ -63,7 +64,7 @@ const ROUTES: Record<LocalSectionId, SectionRoute | null> = {
   },
   analytics: {
     href: '/analytics',
-    title: 'Read project-level session volume, outcomes, duration, and contributor signals.',
+    title: 'When you work, in which harness and on which project.',
   },
   changes: {
     href: '/review',
@@ -83,6 +84,7 @@ const ROUTES: Record<LocalSectionId, SectionRoute | null> = {
  */
 const ICONS: Partial<Record<LocalSectionId, LucideIcon>> = {
   home: House,
+  analytics: ChartColumn,
   village: Globe,
   settings: Settings,
 };

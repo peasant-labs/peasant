@@ -14,7 +14,7 @@
      2. the command palette, opened the way the sidebar's search item opens it, offers none of the
         forbidden commands (per-project changes/map jumps) and every required one, and no "go to"
         command for a route-only section;
-     3. every route-only section still resolves by URL: /village, /analytics, and /review and /map under a mock
+     3. every route-only section still resolves by URL: /village, and /review and /map under a mock
         project, each mounting its body non-blank beside the SAME sidebar;
      4. the responsive widths in src/test/testdata/shell_responsive.yaml: the same chrome and
         geometry checks at every width, down to the 320px reflow width, the drawer opened below
@@ -384,7 +384,7 @@ const assertKeyboardFromClick = async (browser) => {
 
   await page.setViewport({ width: 1440, height: 800, deviceScaleFactor: 1 })
   await goto(page, '/analytics/')
-  await assertBodyReady(page, manifest.routes['/analytics'].mount, '/analytics/')
+  await assertBodyReady(page, '.gan-m', '/analytics/')
   const scrolled = await page.evaluate(() => { window.scrollTo({ top: 500, behavior: 'instant' }); return window.scrollY })
   if (scrolled < 200) throw new Error(`/analytics/ at 1440×800 does not scroll (reached ${scrolled}px), so the Tab-after-click check cannot run`)
   const text = await plainPoint(page, null)
