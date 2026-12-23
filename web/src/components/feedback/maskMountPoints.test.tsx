@@ -213,6 +213,7 @@ import { useTranscriptPublish } from '@/components/session-detail/v2/publish/use
 // -- Fixture loading -----------------------------------------------------------
 
 const FIXTURE_PATH = 'src/components/feedback/testdata/mask_mount_points.yaml';
+const OBSERVATIONS_PATH = 'src/lib/village/testdata/observations.yaml';
 const SKIP_DIR_NAMES = new Set([basename(dirname(FIXTURE_PATH)), 'node_modules']);
 
 const CATEGORY_BY_WIRE: Readonly<Record<string, MaskCategory>> = Object.fromEntries(
@@ -344,7 +345,7 @@ const SETUP_SESSION: KickstartSession = {
 
 /** Mounts the online page with one saved collective of this name. */
 async function renderVillage(collective: string): Promise<HTMLElement> {
-  const { catalog } = parse(readFileSync(resolve(process.cwd(), 'src/lib/village/testdata/observations.yaml'), 'utf8'), { merge: true }) as {
+  const { catalog } = parse(readFileSync(resolve(process.cwd(), OBSERVATIONS_PATH), 'utf8'), { merge: true }) as {
     catalog: { collectives: { name: string }[] };
   };
   catalog.collectives[0].name = collective;
@@ -424,9 +425,9 @@ const RENDERERS: Record<string, MountRenderer> = {
       vi.fn(async (input: RequestInfo | URL) =>
         String(input).includes('/config/mock') ? jsonResponse({ enabled: false }) : jsonResponse({ error: c.expectedText }, 500)),
     );
-    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
+    const { container } = render(<PublishProvider><ShareWizardClient /></PublishProvider>);
     const details = await screen.findByText((text) => text.includes(c.expectedText));
-    expect(isInsideMaskedElement(screen.getByText('technical details'), MaskMode.Masked)).toBe(false);
+    expect(isInsideMaskedElement(container.querySelector('summary')!, MaskMode.Masked)).toBe(false);
     return details;
   },
 
@@ -438,9 +439,14 @@ const RENDERERS: Record<string, MountRenderer> = {
 
   'village-history-collective-filter': async (c) => {
     const user = userEvent.setup();
-    await renderVillage('any collective');
-    await user.click(screen.getByRole('tab', { name: /history/i }));
-    const input = await screen.findByLabelText(/^collective id/);
+    const container = await renderVillage('any collective');
+    const [, history] = screen.getAllByRole('tab');
+    await user.click(history);
+    const input = await waitFor(() => {
+      const field = container.querySelector('#history-collective');
+      expect(field).not.toBeNull();
+      return field!;
+    });
     await user.type(input, c.expectedText);
     expect(input).toHaveValue(c.expectedText);
     return input;
