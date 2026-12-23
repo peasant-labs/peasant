@@ -478,6 +478,9 @@ type Pipeline struct {
 	diagnosticsMu      sync.Mutex
 	diagnostics        []DiagnosticEntry
 	diagnosticSessions map[sessionDiagnostic]struct{}
+	// unrecoveredContent holds what stored-content recovery could not complete
+	// until the index stage has had its turn. See reportUnrecoveredContent.
+	unrecoveredContent []sessionDiagnostic
 	// refreshReasons names why a maintenance pass queued a session. Guarded by
 	// diagnosticsMu and reset with the diagnostics at the start of each run.
 	refreshReasons map[SessionID]OutcomeReason
@@ -5212,6 +5215,7 @@ func (p *Pipeline) indexComputeAndFinalize(
 		}
 	}
 	emitProgress(prog, ProgressEvent{Kind: KindEnd, Stage: StageIndex, Done: indexed, Total: len(priorIndexed) + len(indexSessions)})
+	p.reportUnrecoveredContent(ctx)
 
 	// Persist index_log entries (best-effort).
 	indexLogProfileStart := time.Now()

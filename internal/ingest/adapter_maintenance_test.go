@@ -176,16 +176,13 @@ func TestPipelineRetainedAdapterMaintenance(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				// The retained transcript cannot backfill an absent projection.
-				// Report that failure, then let ordinary indexing establish it.
-				recoveryReported := false
+				// The retained transcript cannot backfill an absent projection,
+				// but ordinary indexing establishes it in the same run, so there
+				// is nothing to report.
 				for _, diagnostic := range baselineResult.Diagnostics {
 					if diagnostic.ErrorType == "content_recovery_unavailable" {
-						recoveryReported = true
+						t.Fatalf("a session the run indexed is reported: %+v", diagnostic)
 					}
-				}
-				if !recoveryReported {
-					t.Fatal("retained content recovery failure was not reported")
 				}
 				state, err := database.ReadIndexState(t.Context(), sid)
 				if err != nil || state == nil || state.IndexedInputHash == nil || state.IndexerVersion != ingest.HarvesterVersionRegistry[metadata.ModelHarness].IndexerVersion {

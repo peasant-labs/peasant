@@ -68,8 +68,9 @@ func TestConcreteParserFailurePreservesOtherSessions(t *testing.T) {
 				t.Fatalf("malformed session blocked its healthy sibling or hid its failure: %+v, diagnostics=%+v logs=%+v", result.Summary, result.Diagnostics, result.IndexLog)
 			}
 			assertCompletionDiagnostics(t, "first run", result.Diagnostics, map[schema.SessionID][]completionDiagnosticCode{
-				badID:  {diagnosticIndexRefused, diagnosticContentRecoveryUnavailable},
-				goodID: {diagnosticContentRecoveryUnavailable},
+				badID: {diagnosticIndexRefused, diagnosticContentRecoveryUnavailable},
+				// The same run indexed it, so there is nothing to report.
+				goodID: nil,
 			})
 			afterEntries, err := database.ListEntries(t.Context(), badID)
 			if err != nil || !reflect.DeepEqual(beforeEntries, afterEntries) {
