@@ -8,8 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -23,7 +23,7 @@ import (
 // must bring in exactly the rest.
 func TestStoppedImportIsCompletedByTheNextServer(t *testing.T) {
 	t.Parallel()
-	const total = 60
+	const total, stopAt = 60, 10
 	root := t.TempDir()
 	source, output := filepath.Join(root, "recordings"), filepath.Join(root, "managed")
 	project, cwd := filepath.Join(source, "-workspace"), filepath.Join(root, "cwd")
@@ -40,19 +40,23 @@ func TestStoppedImportIsCompletedByTheNextServer(t *testing.T) {
 	cfg := webIngestConfig(t, source, output, ingestSelectionCase{Mode: "all"}, "", "")
 	hs := newTestXDGHomes(t)
 
-	progress := ingest.NewProgressState()
-	built, err := hs.handler(nil, cfg).newIngestPipeline(progress, nil)
+	built, err := hs.handler(nil, cfg).newIngestPipeline(ingest.NewProgressState(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
-	go func() {
-		for ctx.Err() == nil && progress.Snapshot()[ingest.StageIndex].Done == 0 {
-			time.Sleep(100 * time.Microsecond)
+	// The import asks for an identity as it readies each session's transcript.
+	// Stopping it from inside that call stops it at the same session on any
+	// computer; a second goroutine watching the progress may never get a turn.
+	var readied atomic.Int32
+	ingest.WithGenerationID(func(ingest.DiscoveredSession) string {
+		n := readied.Add(1)
+		if n == stopAt {
+			stop()
 		}
-		stop()
-	}()
+		return fmt.Sprintf("stopped-import-%d", n)
+	})(built.pipeline)
 	_, runErr := built.pipeline.Run(ctx)
 	built.release()
 	stored := storedWithEntries(t, hs, output, ids)
