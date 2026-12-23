@@ -95,6 +95,17 @@ func (c *choice) sessions() []onboarding.Node {
 	return rows
 }
 
+// chosen are the sessions the saved choice takes in, in list order.
+func (c *choice) chosen() []string {
+	var ids []string
+	for _, node := range c.sessions() {
+		if node.State == onboarding.NodeStateAll {
+			ids = append(ids, node.ID)
+		}
+	}
+	return ids
+}
+
 // sessionIDs lists every session row of a forest.
 func sessionIDs(forest onboarding.Forest) []string {
 	var ids []string

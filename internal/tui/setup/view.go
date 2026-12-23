@@ -376,10 +376,15 @@ func (p *Program) sessionOptions() []option {
 	case 1:
 		return []option{{id: chooseAll, label: "import it"}, skip}
 	}
-	return []option{
+	rows := []option{
 		{id: chooseAll, label: fmt.Sprintf("import all %d", count)},
 		{id: chooseSome, label: "choose which ones"}, skip,
 	}
+	if chosen := len(p.choice.chosen()); chosen > 0 && chosen < count {
+		// Enter on the first row must not undo a choice made before.
+		rows = append([]option{{id: chooseSaved, label: fmt.Sprintf("import the %d you chose before", chosen)}}, rows...)
+	}
+	return rows
 }
 
 func (p *Program) sessionsPage(out *page) {

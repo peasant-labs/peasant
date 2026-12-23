@@ -83,6 +83,7 @@ const (
 	chooseSetting
 	chooseContinue
 	chooseSave
+	chooseSaved
 	chooseAll
 	chooseSome
 	chooseSkip
@@ -564,6 +565,8 @@ func (p *Program) choose() tea.Cmd {
 		p.show(screenReview)
 	case chooseSave:
 		return p.save()
+	case chooseSaved:
+		return p.saveChoice(p.choice.chosen())
 	case chooseAll:
 		return p.saveChoice(unlocked(p.choice.sessions()))
 	case chooseSome:

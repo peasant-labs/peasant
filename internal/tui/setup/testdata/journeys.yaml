@@ -26,6 +26,8 @@ requiredNames:
   - looking-for-sessions
   - skipping-while-still-looking
   - sessions-found
+  - a-saved-choice-comes-first
+  - importing-the-saved-choice-again
   - one-session-found
   - no-sessions-found
   - scanning-again
@@ -204,6 +206,16 @@ cases:
       - skip for now
     wantSaved: true
     wantScans: 1
+  - name: a-saved-choice-comes-first
+    config: "version: 1\nselection:\n  mode: selected\n  autoIngestNewBranches: false\n  harnesses:\n    codex: {sessions: [ledger-notes, notes-index]}\n"
+    press: [down, enter, enter, down, down, enter, enter]
+    wantShown: [12 sessions found on this computer, "› import the 2 you chose before", import all 12, choose which ones]
+  - name: importing-the-saved-choice-again
+    config: "version: 1\nselection:\n  mode: selected\n  autoIngestNewBranches: false\n  harnesses:\n    codex: {sessions: [ledger-notes, notes-index]}\n"
+    press: [down, enter, enter, down, down, enter, enter, enter]
+    wantAdmitted: [ledger-notes, notes-index]
+    wantImports: 1
+    wantShown: ["you're set up"]
   - name: one-session-found
     scan: one
     press: [down, enter, enter, down, down, enter, enter]
