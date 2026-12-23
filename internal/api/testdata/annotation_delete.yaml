@@ -1,0 +1,45 @@
+# DELETE /api/v1/annotations/{id} and the list of one user type across sessions.
+# type_id/target say what is seeded; an empty type_id seeds nothing and asks for
+# an id no annotation has.
+delete:
+  - name: a note on a turn
+    type_id: user.custom_label
+    annotator: human-web
+    value: this one produced the figure
+    entry: true
+    want_status: 204
+    want_left: 0
+  - name: a note with a reply on it takes the reply too
+    type_id: user.custom_label
+    annotator: human-web
+    value: keep this
+    entry: true
+    with_reply: true
+    want_status: 204
+    want_left: 0
+  - name: a derived label stays
+    type_id: quality.session_outcome
+    annotator: outcome-classifier
+    value: resolved
+    want_status: 409
+    want_left: 1
+  - name: a label the user chose from a system type stays
+    type_id: quality.frustration_signal
+    annotator: human-web
+    value: detected
+    entry: true
+    want_status: 409
+    want_left: 1
+  - name: an id nobody has
+    want_status: 404
+    want_left: 0
+by_type:
+  - name: notes of every session
+    type_id: user.custom_label
+    want_values: [first session, second session]
+  - name: a type peasant derives is refused
+    type_id: quality.session_outcome
+    want_refused: true
+  - name: a type that does not exist is refused
+    type_id: user.nothing
+    want_refused: true

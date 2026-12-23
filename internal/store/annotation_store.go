@@ -85,7 +85,9 @@ type AnnotatorRow struct {
 type AnnotationRow struct {
 	ID string
 
-	// Target (exactly one arm set, derived from TPT child tables via VIEW)
+	// Target (exactly one arm set, derived from TPT child tables via VIEW).
+	// TargetKind names the arm: an entry target also names its session, which
+	// schema.AnnotationSummary requires of it.
 	TargetSessionID     *string
 	TargetEntryIndex    *int
 	TargetEntryEndIndex *int    // V16: half-open [start, end)
@@ -436,6 +438,30 @@ WHERE v.target_entry_session_id = ?
   AND v.superseded_by IS NULL
   AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
 ORDER BY v.created_at DESC`
+
+	// sqlGetUserAnnotationsByType returns every non-superseded annotation of one
+	// type the user writes, across all sessions. Types with system origin are left
+	// out here, so a caller cannot read every derived label in the store at once.
+	sqlGetUserAnnotationsByType = `SELECT ` + sqlAnnotationViewCols + `
+FROM annotations_with_target v
+LEFT JOIN annotations owner_a ON owner_a.id = v.id
+JOIN annotation_types t ON t.type_id = v.type_id
+JOIN type_origins o ON o.id = t.origin_id
+WHERE v.type_id = ?
+  AND o.name = 'user'
+  AND v.superseded_by IS NULL
+  AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
+ORDER BY v.created_at DESC`
+
+	// sqlGetAnnotationOrigin reads what a delete needs to decide: the origin of
+	// the annotation's type and the session it targets, if any.
+	sqlGetAnnotationOrigin = `SELECT o.name, COALESCE(s.session_id, e.session_id, '')
+FROM annotations a
+JOIN annotation_types t ON t.id = a.annotation_type_id
+JOIN type_origins o ON o.id = t.origin_id
+LEFT JOIN annotation_target_sessions s ON s.annotation_id = a.id
+LEFT JOIN annotation_target_entries e ON e.annotation_id = a.id
+WHERE a.id = ?`
 
 	sqlGetAnnotationsForEntry = `SELECT ` + sqlAnnotationViewCols + `
 FROM annotations_with_target v
@@ -2292,6 +2318,84 @@ func (s *Store) DeleteAnnotationsByAnnotator(ctx context.Context, annotatorName 
 	return int64(len(annIDs)), nil
 }
 
+// ErrAnnotationNotFound reports that no annotation has the requested id.
+var ErrAnnotationNotFound = errors.New("store: annotation not found")
+
+// ErrAnnotationNotUserType reports an annotation whose type Peasant derives.
+var ErrAnnotationNotUserType = errors.New("store: annotation type is not one the user writes")
+
+// DeleteUserAnnotation removes one annotation of a user-origin type and every
+// annotation that targets it, directly or through another annotation. It
+// returns the session the annotation was on, or "" for another target. The
+// origin check and the delete share one transaction.
+func (s *Store) DeleteUserAnnotation(ctx context.Context, id string) (sessionID string, err error) {
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return "", fmt.Errorf("store: DeleteUserAnnotation %s: take connection: %w", id, err)
+	}
+	defer s.pool.Put(conn)
+
+	endFn, err := beginWrite(conn, "delete annotation "+id)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if err != nil {
+			sessionID = ""
+		}
+	}()
+	defer endFn(&err)
+
+	origin := ""
+	if err = sqlitex.ExecuteTransient(conn, sqlGetAnnotationOrigin, &sqlitex.ExecOptions{
+		Args: []any{id},
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			origin, sessionID = stmt.ColumnText(0), stmt.ColumnText(1)
+			return nil
+		},
+	}); err != nil {
+		return "", fmt.Errorf("store: DeleteUserAnnotation %s: read its type: %w", id, err)
+	}
+	switch schema.TypeOrigin(origin) {
+	case "":
+		return "", ErrAnnotationNotFound
+	case schema.OriginUser:
+	default:
+		return "", ErrAnnotationNotUserType
+	}
+	if err = deleteAnnotationClosure(conn, []string{id}); err != nil {
+		return "", fmt.Errorf("store: DeleteUserAnnotation %s: %w", id, err)
+	}
+	return sessionID, nil
+}
+
+// GetUserAnnotationsByType returns every non-superseded annotation of one
+// user-origin type across all sessions, newest first. A type with another
+// origin returns none.
+func (s *Store) GetUserAnnotationsByType(ctx context.Context, typeID string) ([]AnnotationRow, error) {
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store: take connection: %w", err)
+	}
+	defer s.pool.Put(conn)
+
+	var rows []AnnotationRow
+	if err := sqlitex.ExecuteTransient(conn, sqlGetUserAnnotationsByType, &sqlitex.ExecOptions{
+		Args: []any{typeID},
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			row, err := scanAnnotationRow(stmt)
+			if err != nil {
+				return err
+			}
+			rows = append(rows, row)
+			return nil
+		},
+	}); err != nil {
+		return nil, fmt.Errorf("store: GetUserAnnotationsByType %s: %w", typeID, err)
+	}
+	return rows, nil
+}
+
 // UpdateContentHash sets the content_hash on an annotation.
 func (s *Store) UpdateContentHash(ctx context.Context, annotationID, contentHash string) error {
 	conn, err := s.pool.Take(ctx)
@@ -2831,6 +2935,7 @@ func scanAnnotationRow(stmt *sqlite.Stmt) (AnnotationRow, error) {
 	}
 	// target_entry_session_id + target_entry_index (cols 3-5)
 	if entrySID := stmt.ColumnText(3); entrySID != "" {
+		row.TargetSessionID = &entrySID
 		idx := stmt.ColumnInt(4)
 		row.TargetEntryIndex = &idx
 		endIdx := stmt.ColumnInt(5)

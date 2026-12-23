@@ -574,20 +574,28 @@ func (p *StoreDataProvider) QualitySessions(ctx context.Context, f QualityFilter
 // resolved through the durable local ledger so REST and WebSocket consumers see
 // the same complete annotation surface.
 func (p *StoreDataProvider) AnnotationsForSession(ctx context.Context, sessionID string) ([]schema.AnnotationSummary, error) {
-	rows, err := p.store.GetAnnotationsForSession(ctx, sessionID)
+	rows, err := sessionAnnotationRows(ctx, p.store, sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("store adapter: annotations for session: %w", err)
+		return nil, fmt.Errorf("store adapter: %w", err)
 	}
-	entryRows, err := p.store.GetEntryAnnotationsForSession(ctx, sessionID)
+	return annotationRowsToSummaries(rows), nil
+}
+
+// UserAnnotationsByType returns the user's own annotations of one type across
+// every session. It refuses a type Peasant derives: that list holds a label for
+// most turns in the store, and no page shows it.
+func (p *StoreDataProvider) UserAnnotationsByType(ctx context.Context, typeID string) ([]schema.AnnotationSummary, error) {
+	annotationType, err := p.store.GetAnnotationTypeByTypeID(ctx, typeID)
 	if err != nil {
-		return nil, fmt.Errorf("store adapter: entry annotations for session: %w", err)
+		return nil, fmt.Errorf("store adapter: annotations of type %q: %w", typeID, err)
 	}
-	associationRows, err := p.store.GetAssociationAnnotationsForSession(ctx, sessionID)
+	if annotationType == nil || annotationType.Origin != schema.OriginUser {
+		return nil, fmt.Errorf("store adapter: annotations of type %q: only a type you write yourself is listed across sessions; subscribe to one session for its derived labels", typeID)
+	}
+	rows, err := p.store.GetUserAnnotationsByType(ctx, typeID)
 	if err != nil {
-		return nil, fmt.Errorf("store adapter: association annotations for session: %w", err)
+		return nil, fmt.Errorf("store adapter: annotations of type %q: %w", typeID, err)
 	}
-	rows = append(rows, entryRows...)
-	rows = append(rows, associationRows...)
 	return annotationRowsToSummaries(rows), nil
 }
 

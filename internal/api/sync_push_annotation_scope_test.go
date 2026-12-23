@@ -1,7 +1,9 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -27,8 +29,9 @@ import (
 func TestHandleSyncPush_PublishesOnlyTheAnnotationsOfThePublishedSessions(t *testing.T) {
 	t.Parallel()
 	const (
-		publishedID = "aaaa1111-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-		otherID     = "bbbb2222-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+		publishedID     = "aaaa1111-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+		otherID         = "bbbb2222-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+		privateNoteText = "a private note nobody else reads"
 	)
 	hs := newTestXDGHomes(t)
 	base := filepath.Join(hs.Data, "peasant-sync")
@@ -69,12 +72,42 @@ func TestHandleSyncPush_PublishesOnlyTheAnnotationsOfThePublishedSessions(t *tes
 		}
 	}
 
+	// A note the user wrote on the published session itself, on the turn and on
+	// the whole session. It stays on this computer: the publish must not carry it.
+	noteAnnotator, err := db.GetAnnotatorIDByName(t.Context(), "human-web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	noteType, err := db.GetAnnotationTypeID(t.Context(), "user.custom_label")
+	if err != nil {
+		t.Fatal(err)
+	}
+	noteID, err := db.CreateAnnotation(t.Context(), store.CreateAnnotationParams{
+		EntryTarget: &store.EntryTarget{SessionID: published, EntryIndex: 1, EndIndex: 2},
+		AnnotatorID: noteAnnotator, AnnotationTypeID: noteType, Value: privateNoteText,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.GetEntryAnnotationsForSession(t.Context(), publishedID)
+	if err != nil || len(rows) != 1 || rows[0].ID != noteID {
+		t.Fatalf("the note is not stored on the session being published: rows=%+v err=%v", rows, err)
+	}
+
 	var (
 		mu       sync.Mutex
 		received []schema.AnnotationPushItem
 	)
 	village := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read %s: %v", r.URL.Path, err)
+		}
+		if bytes.Contains(body, []byte(privateNoteText)) {
+			t.Errorf("%s %s carried the text of a note only its writer may read", r.Method, r.URL.Path)
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
 		switch {
 		case r.URL.Path == "/api/v1/auth/me":
 			_ = json.NewEncoder(w).Encode(schema.VillageUser{ID: testutil.VillageFixtureAccountID})

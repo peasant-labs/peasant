@@ -101,3 +101,17 @@ cases:
       - { index: 3, content: same text }
     want_state: superseded
     want_no_target: true
+  - name: unresolved-private-note-does-not-stop-a-push
+    annotator: human-web
+    type_id: user.custom_label
+    old_entries:
+      - { index: 0, content: alpha }
+      - { index: 1, content: same text }
+    target: { start: 1, end: 2 }
+    new_entries:
+      - { index: 0, content: alpha }
+      - { index: 2, content: same text }
+      - { index: 3, content: same text }
+    want_state: unresolved
+    want_no_target: true
+    want_stays_local: true
