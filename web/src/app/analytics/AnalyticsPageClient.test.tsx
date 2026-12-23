@@ -81,7 +81,7 @@ describe('AnalyticsPageClient', () => {
     render(<AnalyticsPageClient />);
 
     expect(screen.getByRole('heading', { level: 1, name: 'analytics' })).toBeInTheDocument();
-    expect(screen.getByText('no ai work recorded yet')).toBeInTheDocument();
+    expect(screen.getByText('no sessions indexed yet')).toBeInTheDocument();
     expect(screen.queryByTestId('project-overview')).not.toBeInTheDocument();
   });
 

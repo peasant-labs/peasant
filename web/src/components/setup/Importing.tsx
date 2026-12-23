@@ -5,12 +5,12 @@ import { Button } from '@/lib/ft-ui';
 import type { KickstartIngest } from '@/lib/kickstart/model';
 import { KickstartIngestState } from '@/lib/kickstart/values';
 import { SETUP_COPY } from '@/lib/setup/copy';
-import { formatCount, formatElapsed } from '@/lib/setup/format';
+import { formatCount, formatElapsed, formatTimeLeft } from '@/lib/setup/format';
 import { useElapsedSeconds, useImportProgress } from '@/lib/setup/useImportProgress';
 import { SetupShell, type SetupRail } from './SetupShell';
 
 /**
- * The import, with its total at the bottom of the page. Every number is the
+ * The import, with its total under the title. Every number is the
  * server's: how many sessions the run will read is known only once it has found
  * them, so until then the page says it is looking and shows no count.
  */
@@ -39,9 +39,14 @@ export function Importing({
   const percent = done ? 100 : progress === null ? 0 : Math.round((progress.done / progress.total) * 100);
 
   let count: string = SETUP_COPY.finding;
-  if (done) count = `${formatCount(imported)} ${imported === 1 ? 'session' : 'sessions'} imported`;
+  if (done && imported === 0) count = SETUP_COPY.nothingNew;
+  else if (done) count = `${formatCount(imported)} ${imported === 1 ? 'session' : 'sessions'} imported`;
   else if (progress !== null) count = `${formatCount(progress.done)} of ${formatCount(progress.total)} ${progress.total === 1 ? 'session' : 'sessions'}`;
   else if (!running) count = ingest.state.label;
+
+  let title: string = SETUP_COPY.importing;
+  if (done) title = imported === 0 ? SETUP_COPY.importedNothing : SETUP_COPY.imported;
+  const left = running && progress !== null ? formatTimeLeft({ ...progress.pace, left: progress.total - progress.done }) : null;
 
   return (
     <SetupShell
@@ -57,7 +62,7 @@ export function Importing({
     >
       <div className="setup-import">
         <div className="setup-import-top">
-          <h2 className="setup-h-step">{done ? SETUP_COPY.imported : SETUP_COPY.importing}</h2>
+          <h2 className="setup-h-step">{title}</h2>
           {notes.length > 0 && (
             <ul className="setup-notes" aria-label="notes from the save">
               {notes.map((note, index) => (
@@ -87,7 +92,7 @@ export function Importing({
             <span className="setup-total-n" role="status">
               {count}
             </span>
-            {seconds > 0 && <span className="setup-total-t">{formatElapsed(seconds)}{running ? ' so far' : ''}</span>}
+            {seconds > 0 && <span className="setup-total-t">{formatElapsed(seconds)}{running ? ' so far' : ''}{left !== null && ` · ${left}`}</span>}
           </div>
           <div
             className="setup-bar"

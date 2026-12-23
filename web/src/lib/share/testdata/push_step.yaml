@@ -1,0 +1,120 @@
+# The publish wizard's last step: what it asks for with each audience, and what
+# it says once the push answers. Every push goes through the real request
+# builder and the real response decoder.
+requiredNames:
+  - none-ticked-is-private
+  - one-ticked
+  - two-ticked
+  - updates-keep-their-readers
+  - curated-collective-waits
+  - a-collective-that-does-not-take-it
+  - failure-names-its-reason
+  - held-session-was-not-sent
+  - nothing-new
+  - refused-request
+  - lost-connection
+collectives:
+  - {id: 11111111-1111-4111-8111-111111111111, name: Acme Platform, members: 12, mode: open, linked: 'github.com:acme/ingest-api', note: linked to acme/ingest-api}
+  - {id: 22222222-2222-4222-8222-222222222222, name: ML Reading Group, members: 1, mode: curated, note: an owner approves first}
+cases:
+  - name: none-ticked-is-private
+    statuses: [new]
+    tick: []
+    audience: with none ticked, only you can read it.
+    button: publish
+    expectedAdd: []
+    response: {new: 1, sessions: [{status: new, transcriptUrl: 'https://online.example.test/t1'}]}
+    headline: 1 published
+    rows: [published]
+    links: ['https://online.example.test/t1']
+  - name: one-ticked
+    statuses: [new]
+    tick: [Acme Platform]
+    audience: you and the collectives you ticked can read it.
+    button: publish to 1 collective
+    expectedAdd: [Acme Platform]
+    response: {new: 1, sessions: [{status: new, steps: [{collective: Acme Platform, outcome: succeeded}]}]}
+    headline: 1 published
+    rows: [published]
+  - name: two-ticked
+    statuses: [new, new]
+    tick: [Acme Platform, ML Reading Group]
+    audience: you and the collectives you ticked can read them.
+    button: publish to 2 collectives
+    expectedAdd: [Acme Platform, ML Reading Group]
+    response: {new: 2, sessions: [{status: new}, {status: new}]}
+    headline: 2 published
+    rows: [published, published]
+  - name: updates-keep-their-readers
+    statuses: [new, updated]
+    tick: []
+    audience: with none ticked, only you can read the new ones. an update keeps its readers.
+    button: publish
+    expectedAdd: []
+    response: {new: 1, updated: 1, sessions: [{status: new}, {status: updated}]}
+    headline: 2 published
+    rows: [published, updated]
+  - name: curated-collective-waits
+    statuses: [new]
+    tick: [ML Reading Group]
+    audience: you and the collectives you ticked can read it.
+    button: publish to 1 collective
+    expectedAdd: [ML Reading Group]
+    response: {new: 1, sessions: [{status: new, steps: [{collective: ML Reading Group, outcome: pending_approval}]}]}
+    headline: 1 published
+    rows: [published]
+    notes: [an owner of ML Reading Group approves it first.]
+  - name: a-collective-that-does-not-take-it
+    statuses: [new]
+    tick: [Acme Platform]
+    audience: you and the collectives you ticked can read it.
+    button: publish to 1 collective
+    expectedAdd: [Acme Platform]
+    response: {new: 1, sessions: [{status: new, steps: [{collective: Acme Platform, outcome: skipped, reason: it takes no contributions from you}]}]}
+    headline: 1 published
+    rows: [published]
+    notes: ['Acme Platform: it takes no contributions from you.']
+  - name: failure-names-its-reason
+    statuses: [new, new]
+    tick: []
+    audience: with none ticked, only you can read them.
+    button: publish
+    expectedAdd: []
+    response: {new: 1, errors: 1, sessions: [{status: new}, {status: error, error: the upload was refused; sign in again}]}
+    headline: 1 published, 1 failed
+    rows: [published, failed]
+    notes: [the upload was refused; sign in again.]
+  - name: held-session-was-not-sent
+    statuses: [new]
+    tick: []
+    audience: with none ticked, only you can read it.
+    button: publish
+    expectedAdd: []
+    response: {sessions: [{status: held}]}
+    headline: 1 still indexing
+    rows: ['not sent, still indexing']
+  - name: nothing-new
+    statuses: [updated]
+    tick: []
+    audience: who can read it now stays the same.
+    button: publish
+    expectedAdd: []
+    response: {skipped: 1, sessions: [{status: skipped}]}
+    headline: 1 already up to date
+    rows: [already up to date]
+  - name: refused-request
+    statuses: [new]
+    tick: []
+    audience: with none ticked, only you can read it.
+    button: publish
+    expectedAdd: []
+    refusal: {status: 401, error: "not authenticated, run 'peasant village login' first"}
+    failure: nothing was sent.
+  - name: lost-connection
+    statuses: [new]
+    tick: []
+    audience: with none ticked, only you can read it.
+    button: publish
+    expectedAdd: []
+    refusal: {status: 502, error: the connection closed}
+    failure: publishing stopped before peasant said what was sent.

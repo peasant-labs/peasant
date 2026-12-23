@@ -56,7 +56,7 @@ const required = [
 expect([...fixture.requiredNames].sort()).toEqual([...required].sort());
 expect(fixture.cases.map(row => row.name).sort()).toEqual([...required].sort());
 /** What Home says when there is nothing to list. */
-const NOTHING_YET = 'no ai work recorded yet';
+const NOTHING_YET = 'no sessions indexed yet';
 const projects = zLocalSyncProjectOptions.parse({ projects: fixture.projects }).projects;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -240,7 +240,7 @@ describe('mounted Home offset pages', () => {
       await screen.findByRole('link', { name: 'root-one' });
       await waitFor(() => expect(releases).toHaveLength(1));
       options = [projects[1]];
-      await chooseStatus('auto-publish on');
+      await chooseStatus('automatic publishing on');
       await waitFor(() => expect(projectChoice('beta')).not.toBeNull());
       await act(async () => { releases[0](); });
       expect(optionSignals[0].aborted).toBe(true);
@@ -307,8 +307,8 @@ describe('mounted Home offset pages', () => {
       return;
     }
     if (testCase.name === 'empty-store-page-one-total-zero') {
-      await screen.findByText('no ai work recorded yet');
-      expect(screen.getByRole('link', { name: /^how to record sessions/ })).toBeInTheDocument();
+      await screen.findByText('no sessions indexed yet');
+      expect(screen.getByRole('link', { name: /^how indexing works/ })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'next page' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'page 1' })).not.toBeInTheDocument();
       await idle();

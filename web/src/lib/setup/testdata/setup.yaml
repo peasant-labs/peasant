@@ -34,6 +34,19 @@ elapsed:
   - {seconds: 59, says: 59 s}
   - {seconds: 60, says: 1 min}
   - {seconds: 125, says: 2 min 5 s}
+# About how long the rest of an import takes: `read` sessions finished in `seconds`.
+timeLeft:
+  - {read: 13, seconds: 38, left: 7, says: about 25 s left}
+  - {read: 1, seconds: 5, left: 3, says: about 15 s left}
+  # Too early, or nothing read yet: no guess.
+  - {read: 1, seconds: 4.9, left: 3, says: null}
+  - {read: 0, seconds: 30, left: 3, says: null}
+  # Nearly done never reads as nothing left, and done has nothing to say.
+  - {read: 1000, seconds: 10, left: 1, says: about 5 s left}
+  - {read: 20, seconds: 38, left: 0, says: null}
+  - {read: 1, seconds: 10, left: 5, says: about 50 s left}
+  - {read: 1, seconds: 10, left: 6, says: about 1 min left}
+  - {read: 1, seconds: 10, left: 7, says: about 2 min left}
 # The sentences the terminal says too, by the Go constant that declares each.
 shared:
   SetupWelcomeTitle: welcomeTitle

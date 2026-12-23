@@ -22,6 +22,7 @@ import {
 import { cleanSessionTitle } from '@peasant-labs/fairtrade/ui';
 import type { PageSize } from '@peasant-labs/schema';
 import {
+  ALL_HOME_COLUMNS,
   ALL_HOME_GROUP_BYS,
   HomeColumn,
   HomeGroupBy,
@@ -268,11 +269,13 @@ export function RootSessionList({
           </>
         ) : null;
         const meta = (
-          // The agent's mark leads the line, so a child row's mark sits under its parent's chevron.
+          // The harness's mark leads the line, so a child row's mark sits under its parent's chevron.
           <span className="home-session-meta">
-            <ProviderName harness={row.sync.harness} className="home-session-agent" />,{' '}
+            <ProviderName harness={row.sync.harness} accent className="home-session-agent" />,{' '}
             <span className="tabular-nums">{tokenFormat.format(row.sync.totalTokens).toLowerCase()}</span> tokens
             {title.untitled ? ', untitled' : ''}
+            {/* A subagent may run in another project than the group it is listed under. */}
+            {grouped && projectKeyOf(row) !== row.groupKey && <>, in <span className="home-session-project" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{displayProject(row.sync.projectName)}</span></>}
           </span>
         );
         const link = hash ? (
@@ -365,7 +368,21 @@ export function RootSessionList({
       align: ColumnAlign.Start,
       render: (row) => stateOf(row),
     },
-  ], [titles, previews, audience, childGroups, expandedGroups, home, childCounts]);
+  ], [titles, previews, audience, childGroups, expandedGroups, home, childCounts, grouped]);
+
+  // The group header already names the project, so its column shows only when
+  // nothing groups the rows. Hiding it is not the reader's column choice, so a
+  // view reported meanwhile keeps the column they saved.
+  const shownColumns = useMemo(
+    () => grouped ? columns.filter((column) => column.id !== HomeColumn.Project) : columns,
+    [columns, grouped],
+  );
+  const reportView = (next: SavedView<HomeGroupBy, HomeColumn>) => {
+    const keepsProject = grouped && viewState.visibleColumns.includes(HomeColumn.Project);
+    onViewStateChange(keepsProject
+      ? { ...next, visibleColumns: ALL_HOME_COLUMNS.filter((column) => column === HomeColumn.Project || next.visibleColumns.includes(column)) }
+      : next);
+  };
 
   const groupKeys = (row: SessionListRow) => grouped ? [row.groupKey] : [];
   const nextGroupKeys = grouped && home.rootPage
@@ -378,7 +395,7 @@ export function RootSessionList({
   return (
     <section ref={top} aria-label="sessions" aria-busy={reading || undefined} className="home-list" data-root-session-list="true">
       {loading && visible.length === 0 ? <SkeletonList rows={6} label="Loading your sessions" /> : visible.length === 0 && filter === SchemaLocalSyncPublicationFilter.All && total === 0 ? (
-        // Nothing recorded at all: say so, and link to the docs that teach recording.
+        // Nothing indexed at all: say so, and link to the docs that explain indexing.
         <IngestTeach />
       ) : visible.length === 0 ? (
         <p className="home-empty">{current > 1 ? 'no sessions on this page.' : EMPTY_FILTER_COPY[filter]}</p>
@@ -387,7 +404,7 @@ export function RootSessionList({
           caption="sessions on this computer"
           rows={renderRows}
           rowKey={(row) => row.id}
-          columns={columns}
+          columns={shownColumns}
           groupBy={viewState.groupBy}
           groupByOptions={ALL_HOME_GROUP_BYS}
           groupKeys={groupKeys}
@@ -401,7 +418,7 @@ export function RootSessionList({
           continuedGroupKeys={continuedGroupKeys}
           page={{ index: home.rootPage?.page ?? current, size: home.rootPage?.perPage ?? pageSize, total: home.rootPage?.total ?? total }}
           viewState={viewState}
-          onViewStateChange={onViewStateChange}
+          onViewStateChange={reportView}
           onPageChange={onPageChange}
           onPageSizeChange={onPageSizeChange}
         />

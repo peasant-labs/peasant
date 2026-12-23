@@ -18,6 +18,8 @@ requiredNames:
   - a-preview-has-a-close-only-while-it-is-open
   - import-shows-the-servers-count-and-ends-on-the-finish
   - no-count-until-the-server-has-one
+  - an-import-says-about-how-long-is-left
+  - an-import-with-nothing-new-says-so
   - an-import-that-fails-can-be-tried-again
   - back-returns-to-the-saved-steps
   - two-quick-ticks-keep-both
@@ -149,6 +151,38 @@ cases:
       - click: import 2
       - expectText: [finding your sessions]
       - expectNoText: [" of "]
+
+  - name: an-import-says-about-how-long-is-left
+    fakeTimers: clock
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: running, new: 0, updated: 0}, nextSteps: [config]}}
+      "GET /api/v1/sync/ingest/status": {body: {status: running, progress: {EXTRACT+WRITE: {total: 20, done: 5, ended: false}}}}
+    steps:
+      - click: import 2
+      - expectText: [5 of 20 sessions]
+      # Five were done at the first look. How fast they went is not known.
+      - advance: 8000
+      - expectText: [8 s so far]
+      - expectNoText: [left]
+      - script: {route: "GET /api/v1/sync/ingest/status", answers: {body: {status: running, progress: {EXTRACT+WRITE: {total: 20, done: 17, ended: false}}}}}
+      - advance: 2000
+      - expectText: [17 of 20 sessions, s so far · about 5 s left]
+      - push: {kind: ingest, sessionId: ses-selection, revision: 5, ingest: {state: idle, new: 2, updated: 0}}
+      - expectNoText: [left, so far]
+
+  - name: an-import-with-nothing-new-says-so
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: idle, new: 0, updated: 0}, nextSteps: [config]}}
+    steps:
+      - click: import 2
+      - expectText: [the import is done, no new sessions imported.]
+      - expectNoText: [your sessions are in, 0 sessions]
+      - click: finish
+      - expectText: [no new sessions imported.]
 
   - name: an-import-that-fails-can-be-tried-again
     server:

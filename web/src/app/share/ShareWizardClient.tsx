@@ -5,6 +5,7 @@ import { displayedTurnCount } from '@/lib/sessions/displayedTurnCount';
 import { useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import { CircleAlert, GitBranch, RotateCcw } from 'lucide-react';
 import type {
   HelperGroupSummary,
   LocalSessionListItem,
@@ -400,9 +401,9 @@ export function ShareWizardClient() {
   const deepLinkStep = resolveDeepLinkStep(searchParams?.get('step') ?? null);
 
   // Evidence-set entry: /share?sessions=<id,id,…> arrives from
-  // "Contribute sessions →" in Review or from a Map node. The Choose
-  // list is FILTERED to those sessions, with a one-click "Select these N
-  // sessions" affordance — filtered, NOT preselected, so the opt-in posture
+  // the publish action in Review or on a Map node. The Choose
+  // list is FILTERED to those sessions, with a one-click "select both"
+  // affordance — filtered, NOT preselected, so the opt-in posture
   // holds. Cold entry (no param) is unchanged: everything listed, nothing
   // selected.
   const evidenceParam = searchParams?.get('sessions') ?? null;
@@ -661,20 +662,22 @@ export function ShareWizardClient() {
       <div className="asb-page share-page wizard-page">
         <Breadcrumbs items={[{ label: 'home', href: '/' }, { label: 'publish' }]} />
         <h1 className="iu-page-title page-title">publish</h1>
-        <div className="flex flex-col items-center justify-center py-20 gap-4">
-          <p className="text-[13px] text-danger px-3 py-2 border border-danger/30 bg-danger-soft">
-            {fetchError}
-          </p>
-          <button
-            type="button"
+        <div className="share-load-failed" role="alert">
+          <h2 className="share-load-failed-title"><CircleAlert aria-hidden="true" />couldn’t list your sessions</h2>
+          <p>nothing was sent, and your sessions are safe. try again, and if it repeats, the details below say what stopped it.</p>
+          <Button
+            icon={RotateCcw}
             onClick={() => {
               setFetchError(null);
               setRetryCount((c) => c + 1);
             }}
-            className="text-sm underline text-ink-3 hover:text-ink transition-colors focus-mono cursor-pointer"
           >
-            retry
-          </button>
+            try again
+          </Button>
+          <details className="share-load-failed-details">
+            <summary>technical details</summary>
+            <p>{fetchError}</p>
+          </details>
         </div>
       </div>
     );
@@ -715,51 +718,35 @@ export function ShareWizardClient() {
           />
         </div>
 
-        {/* Per-step body. The kicker names the active step in mono chrome above the
-            content; the content components own their own internal layout. */}
+        {/* Per-step body. The rail above names the step; the content components
+            own their own internal layout. */}
         <div className="swz-body">
-          <span className="swz-body-kicker">
-            step {stepIndex + 1}: {WIZARD_STEPS[stepIndex]?.label}
-          </span>
-
           {/* Evidence-set strip — only when ?sessions= filtered the Choose list.
               One click selects the whole set; nothing is preselected. */}
           {step === 'select' && evidenceSessions && (
-            <div className="border border-rule bg-surface px-4 py-3 flex flex-wrap items-center justify-between gap-3 mb-4">
-              <p className="text-[13px] text-ink-3">
-                {evidenceSessions.length > 0 ? (
-                  <>
-                    Showing only the{' '}
-                    <span className="font-mono tabular-nums">{evidenceSessions.length}</span>{' '}
-                    session{evidenceSessions.length !== 1 ? 's' : ''} behind this change.{' '}
-                  </>
-                ) : (
-                  <>None of the linked sessions were found on this machine. </>
-                )}
-                <Link
-                  href="/share"
-                  className="underline underline-offset-2 hover:text-ink transition-colors focus-mono"
-                >
-                  Show all sessions
-                </Link>
+            <div className="share-evidence">
+              <GitBranch className="share-evidence-icon" aria-hidden="true" />
+              <p className="share-evidence-text">
+                {evidenceSessions.length > 0
+                  ? <>only the <strong className="tabular-nums">{evidenceSessions.length} {evidenceSessions.length === 1 ? 'session' : 'sessions'}</strong> behind this change</>
+                  : <>none of the linked sessions are indexed on this computer.</>}
               </p>
+              <Link href="/share" className="share-evidence-all focus-mono">show all sessions</Link>
               {evidenceSessions.length > 0 && (
                 <Button
                   size="sm"
                   variant="secondary"
                   onClick={() => setSelectedIds(new Set(evidenceSessions.map((s) => s.id).filter((id) => selectableIds.has(id))))}
                 >
-                  {evidenceSessions.length === 1
-                    ? 'Select this session'
-                    : `Select these ${evidenceSessions.length} sessions`}
+                  {evidenceSessions.length === 1 ? 'select it' : evidenceSessions.length === 2 ? 'select both' : `select all ${evidenceSessions.length}`}
                 </Button>
               )}
             </div>
           )}
 
           {/* Step 1 — Choose (projects). Starts empty + select-all. */}
-          {/* Nothing recorded yet: the shared empty state, which links how to record. */}
-          {step === 'select' && !evidenceSessions && disc.sessions.length === 0 && !disc.helperContexts?.length && <IngestTeach />}
+          {/* Nothing indexed yet: the shared empty state, which links how indexing works. */}
+          {step === 'select' && !evidenceSessions && disc.sessions.length === 0 && !disc.helperContexts?.length && <IngestTeach headline="nothing to publish yet" />}
           {step === 'select' && (evidenceSessions || disc.sessions.length > 0 || !!disc.helperContexts?.length) && (
             <SessionPicker
               sessions={chooseSessions}
@@ -798,6 +785,7 @@ export function ShareWizardClient() {
               sessions={allSessions}
               selectedIds={selectedIds}
               redactionLevel={redactionLevel}
+              cache={redactionCache}
               useMock={useMock}
               onFooterActionsChange={setFooterActions}
             />

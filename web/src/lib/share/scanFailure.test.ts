@@ -17,7 +17,6 @@ import {
   SERVER_REINDEX_FAILURE_CODES,
   SERVER_SCAN_FAILURE_CODES,
   ScanFailureCode,
-  timedOutScanFailure,
   unreachableScanFailure,
   type ScanFailure,
 } from './scanFailure';
@@ -30,7 +29,6 @@ function unsayable(text: string): string | undefined {
 /** The failure a client case arrives as, through the same constructors the scan uses. The loader holds each case to exactly one way. */
 function arrive(row: ClientFailureCase): ScanFailure {
   if (row.refused) return refusedScanFailure(row.refused.body);
-  if (row.timedOutMs !== undefined) return timedOutScanFailure(row.timedOutMs);
   if (row.unreachable) return unreachableScanFailure();
   return scanFailureOf(new Error(row.thrown));
 }

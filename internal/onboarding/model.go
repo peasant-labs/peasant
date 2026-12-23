@@ -296,8 +296,8 @@ type Section struct{}
 type Phase struct{}
 
 // Stop is one step. Key is its only identity. Section is set when Key is a
-// configuration section and Phase when it is a phase; import & privacy is neither. Fields on a phase are action
-// or notice fields. Visible is the stop's show/hide data.
+// configuration section and Phase when it is a phase; import & privacy is
+// neither. Fields on a phase are action or notice fields. Visible is the stop's show/hide data.
 type Stop struct {
 	Key     FlowKey
 	Title   string

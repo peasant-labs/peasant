@@ -8,6 +8,7 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/onboarding"
+	"github.com/peasant-labs/redact"
 )
 
 //go:embed testdata/setup_model.yaml
@@ -53,7 +54,20 @@ type setupDocument struct {
 	RequiredNames []string           `yaml:"requiredNames"`
 	Stops         []setupStopFixture `yaml:"stops"`
 	Forbidden     []string           `yaml:"forbidden"`
-	Cases         []setupCase        `yaml:"cases"`
+	Claims        struct {
+		RequiredNames []string         `yaml:"requiredNames"`
+		Cases         []redactionClaim `yaml:"cases"`
+	} `yaml:"claims"`
+	Cases []setupCase `yaml:"cases"`
+}
+
+// redactionClaim is one promise of the redaction sentence, on one made-up sample.
+type redactionClaim struct {
+	Name   string `yaml:"name"`
+	Phrase string `yaml:"phrase"`
+	Sample string `yaml:"sample"`
+	Secret string `yaml:"secret"`
+	Stays  bool   `yaml:"stays"`
 }
 
 func loadSetupDocument(t *testing.T) setupDocument {
@@ -111,6 +125,41 @@ func TestSetupModelStopsAndWords(t *testing.T) {
 	}
 	if err := yamlEqual(got, document.Stops); err != nil {
 		t.Error(err)
+	}
+}
+
+// The sentence is a promise about privacy, so the real redactor has to keep it.
+func TestSetupRedactionSentenceIsTrue(t *testing.T) {
+	t.Parallel()
+	claims := loadSetupDocument(t).Claims
+	names := make([]string, len(claims.Cases))
+	for i, claim := range claims.Cases {
+		names[i] = claim.Name
+	}
+	requireNames(t, claims.RequiredNames, names)
+	var sentence string
+	for _, field := range onboarding.BuildSetupModel().Fields() {
+		if field.Key() == onboarding.FieldPrivacy {
+			sentence = field.Description()
+		}
+	}
+	redactor, err := redact.NewRedactor(redact.Standard, nil, redact.XDGPaths{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, claim := range claims.Cases {
+		t.Run(claim.Name, func(t *testing.T) {
+			if !strings.Contains(sentence, claim.Phrase) {
+				t.Errorf("the sentence %q no longer says %q", sentence, claim.Phrase)
+			}
+			if !strings.Contains(claim.Sample, claim.Secret) {
+				t.Fatalf("the sample %q does not hold %q", claim.Sample, claim.Secret)
+			}
+			after := redactor.RedactText(claim.Sample)
+			if stays := strings.Contains(after, claim.Secret); stays != claim.Stays {
+				t.Errorf("%q became %q; %q stays = %t, want %t", claim.Sample, after, claim.Secret, stays, claim.Stays)
+			}
+		})
 	}
 }
 

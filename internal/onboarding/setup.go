@@ -99,7 +99,7 @@ func setupRedactionField() Field {
 	for _, level := range config.OfferedRedactionLevels {
 		options = append(options, EnumOption[redact.RedactionLevel]{Label: level.String(), Value: level})
 	}
-	field := newChoice(FieldPrivacy, "redaction", "hides keys and passwords, emails and names, file paths, and project names.", redactionLens(), options)
+	field := newChoice(FieldPrivacy, "redaction", "hides keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay.", redactionLens(), options)
 	field.example = setupRedactionExample
 	return field
 }
