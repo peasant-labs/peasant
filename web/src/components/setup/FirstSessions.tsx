@@ -1,10 +1,11 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button, FeedbackPanel, ProviderIcon, Skeleton } from '@/lib/ft-ui';
 import { ConflictPane } from '@/components/kickstart/ConflictPane';
 import { StaleNotice } from '@/components/kickstart/StaleNotice';
 import { ScanNotice, ScanProgress, useFinishedScans } from '@/components/kickstart/SelectionStep';
+import { fetchSyncIngestStatus } from '@/lib/kickstart/client';
 import { formatCount } from '@/lib/setup/format';
 import { SETUP_COPY } from '@/lib/setup/copy';
 import { sessionRows, type ForestNode } from '@/lib/setup/forest';
@@ -14,7 +15,7 @@ import { kickstartCopy } from '@/lib/kickstart/copy';
 import type { KickstartField } from '@/lib/kickstart/model';
 import { useKickstartSession } from '@/lib/kickstart/useKickstartSession';
 import { useSelectedIds } from '@/lib/kickstart/useSelectedIds';
-import { KickstartCloseReason, KickstartScanState, KickstartScope } from '@/lib/kickstart/values';
+import { KickstartCloseReason, KickstartScanState, KickstartScope, SyncIngestStatusState } from '@/lib/kickstart/values';
 import { selectedIds, treeField } from '@/lib/kickstart/view';
 import { Importing } from './Importing';
 import { SetupDone } from './SetupDone';
@@ -45,7 +46,7 @@ function chosenOf(field: KickstartField | undefined): { ids: readonly string[]; 
  * The optional step after setup is saved: choose the first sessions, watch them
  * come in, and the finish. It is a session of its own on the server, the one the
  * selection page edits, so a reload or a second tab joins it, and saving it is
- * what starts the import.
+ * what starts the import. A page opened while an import runs shows that import.
  */
 export function FirstSessions({
   notes,
@@ -60,7 +61,7 @@ export function FirstSessions({
   onFinish: () => void;
 }) {
   const api = useKickstartSession(KickstartScope.Selection);
-  const { session, tree, scan, ending } = api;
+  const { session, tree, scan, ending, followImport } = api;
   const copy = kickstartCopy(KickstartScope.Selection);
   const [skipped, setSkipped] = useState(false);
   const [finished, setFinished] = useState(false);
@@ -73,36 +74,54 @@ export function FirstSessions({
   const total = useMemo(() => sessionRows(nodes).length, [nodes]);
   const scanned = scan !== null && scan.state === KickstartScanState.Done;
 
+  useEffect(() => {
+    let current = true;
+    fetchSyncIngestStatus().then(
+      (status) => {
+        // Only to join one: an end read here is about an import from before this page.
+        if (current && status.state === SyncIngestStatusState.Running) followImport(status);
+      },
+      () => {
+        // Unknown: the list is shown, and an import that runs is named when one is started.
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [followImport]);
+
   const committed = ending?.committed ?? null;
+  const ingest = api.ingest ?? committed?.ingest ?? null;
+  const choosing = ingest === null && !skipped;
   const rail = (completed: ReadonlySet<string>): SetupRail => ({
     steps: RAIL_STEPS,
     current: FIRST_SESSIONS_STEP,
     completed,
-    reachable: committed === null && !skipped ? SAVED_IDS : new Set(),
+    reachable: choosing ? SAVED_IDS : new Set(),
     // Setup is over once an import was started or skipped: the steps are not reopened from here.
-    onJump: committed === null && !skipped ? onBack : () => {},
+    onJump: choosing ? onBack : () => {},
   });
 
   if (skipped || finished) {
-    const ingest = api.ingest ?? committed?.ingest ?? null;
     return (
       <SetupDone
         rail={{ ...rail(finished ? ALL_IDS : SAVED_IDS), current: null }}
-        imported={ingest === null ? 0 : ingest.new + ingest.updated}
+        ingest={ingest}
         chosen={chosen.length}
         onExit={onExit}
         onFinish={onFinish}
       />
     );
   }
-  if (committed !== null) {
+  if (ingest !== null) {
     return (
       <Importing
         rail={rail(SAVED_IDS)}
-        ingest={api.ingest ?? committed.ingest}
-        notes={committed.diagnostics}
+        ingest={ingest}
+        notes={committed?.diagnostics ?? NO_IDS}
         error={api.importError}
         importAgain={() => void api.importNow()}
+        onStatus={followImport}
         onExit={onExit}
         onFinish={() => setFinished(true)}
       />

@@ -336,8 +336,8 @@ export function parseSyncIngestStatus(raw: unknown, where: string): SyncIngestSt
 
 /**
  * The end of an import as the panel shows it, from the status route; null while
- * the status says no end has happened (running, or none ran), so the panel keeps
- * what it was told.
+ * the import runs. `idle` is an end too: a page asks only about an import it was
+ * told is running, so a server that ran none was started after that one stopped.
  */
 export function ingestEndOf(status: SyncIngestStatus): KickstartIngest | null {
   switch (status.state) {
@@ -345,6 +345,8 @@ export function ingestEndOf(status: SyncIngestStatus): KickstartIngest | null {
       return { state: KickstartIngestState.Idle, note: null, error: null, new: status.new, updated: status.updated };
     case SyncIngestStatusState.Error:
       return { state: KickstartIngestState.Failed, note: null, error: status.error ?? 'the import ended without a reason', new: 0, updated: 0 };
+    case SyncIngestStatusState.Idle:
+      return { state: KickstartIngestState.Failed, note: null, error: 'peasant was stopped before the import was done. what was already imported stays. import again for the rest.', new: 0, updated: 0 };
     default:
       return null;
   }

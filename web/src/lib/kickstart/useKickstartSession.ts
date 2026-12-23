@@ -60,6 +60,7 @@ import {
   type KickstartSnapshotEvent,
   type KickstartTree,
   type LocalSettingValue,
+  type SyncIngestStatus,
   ingestEndOf,
 } from './model';
 import { treeField } from './view';
@@ -121,9 +122,16 @@ export interface KickstartSessionApi {
   rescan(): Promise<void>;
   reloadTree(): Promise<void>;
   importNow(): Promise<void>;
+  /**
+   * Take what the status route says about the import: one that runs is joined, and
+   * the end of the one on screen is shown. Anything else is about another import.
+   */
+  followImport(status: SyncIngestStatus): void;
   reopen(): Promise<void>;
   dismissOverwritten(): void;
 }
+
+const RUNNING: KickstartIngest = { state: KickstartIngestState.Running, note: null, error: null, new: 0, updated: 0 };
 
 function asError(failure: unknown): Error {
   return failure instanceof Error ? failure : new Error(String(failure));
@@ -262,6 +270,15 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
     if (pushed) ingestPushes.current += 1;
     setIngest(next);
   }, []);
+
+  const followImport = useCallback((status: SyncIngestStatus): void => {
+    const end = ingestEndOf(status);
+    if (end === null) {
+      if (ingestShown.current === null) takeIngest(RUNNING);
+    } else if (ingestShown.current?.state === KickstartIngestState.Running) {
+      takeIngest(end);
+    }
+  }, [takeIngest]);
 
   const finish = useCallback((reason: KickstartCloseReason, committed: KickstartCommitted | null): void => {
     ended.current = true;
@@ -512,7 +529,7 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
     }
     // Started now. The topic pushes its end; one read of the status shows an end
     // that was pushed before the page could be told it began.
-    takeIngest({ state: KickstartIngestState.Running, note: null, error: null, new: 0, updated: 0 });
+    takeIngest(RUNNING);
     await readIngestEnd();
   }, [readIngestEnd, takeIngest]);
 
@@ -543,6 +560,7 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
     rescan,
     reloadTree: loadTree,
     importNow,
+    followImport,
     reopen: open,
     dismissOverwritten,
   };

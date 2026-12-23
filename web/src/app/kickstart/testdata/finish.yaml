@@ -20,6 +20,7 @@ requiredNames:
   - import-now-reads-a-failed-end
   - a-push-that-arrives-while-the-status-is-read-wins
   - reconnect-while-importing-reads-the-status-once
+  - reconnect-to-a-restarted-peasant-says-the-import-stopped
   - reconnect-after-the-import-ended-reads-nothing
   - import-now-while-another-import-runs-says-so
   - import-now-whose-status-cannot-be-read-says-so
@@ -430,6 +431,38 @@ cases:
       - expectNoText: [reading your selected sessions]
       - advance: 120000
       - expectCalls: {route: "GET /api/v1/sync/ingest/status", count: 1}
+
+  # Peasant was stopped with the import and started again: the new server has run none.
+  - name: reconnect-to-a-restarted-peasant-says-the-import-stopped
+    fakeTimers: true
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: second-tab-answer}}
+      # The village question is answered no; the page keeps the view it drew.
+      "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 3, stale: false}}
+      "POST /api/v1/kickstart/sessions/ses-full/commit":
+        body:
+          saved: true
+          configPath: config.yaml
+          ingest: {state: running, new: 0, updated: 0}
+          nextSteps: [config]
+      "GET /api/v1/sync/ingest/status":
+        body: {status: idle}
+    steps:
+      - click: "no"
+      - click: continue
+      - click: continue
+      - click: continue
+      - click: continue
+      - click: continue
+      - click: save and import
+      - expectText: [importing]
+      - expectNoCalls: "GET /api/v1/sync/ingest"
+      - socket: close
+      - expectNoCalls: "GET /api/v1/sync/ingest"
+      - socket: open
+      - expectCalls: {route: "GET /api/v1/sync/ingest/status", count: 1}
+      - expectText: [import failed, peasant was stopped before the import was done. what was already imported stays. import again for the rest.]
+      - expectNoText: [reading your selected sessions]
 
   - name: reconnect-after-the-import-ended-reads-nothing
     fakeTimers: true
