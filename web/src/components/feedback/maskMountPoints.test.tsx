@@ -546,8 +546,9 @@ const RENDERERS: Record<string, MountRenderer> = {
   },
 
   'setup-session-preview': async (c) => {
-    renderPicker('any session');
-    fireEvent.click(screen.getByRole('button', { name: 'preview any session' }));
+    const label = 'any session';
+    renderPicker(label);
+    fireEvent.click(screen.getByRole('button', { name: `preview ${label}` }));
     return screen.getByRole('button', { name: c.expectedText });
   },
 

@@ -51,9 +51,12 @@ const required = [
   'page-size-resets-to-one',
   'omitted-view-serves-home-page',
   'empty-store-page-one-total-zero',
+  'an-empty-page-is-not-kept-for-the-next-visit',
 ];
 expect([...fixture.requiredNames].sort()).toEqual([...required].sort());
 expect(fixture.cases.map(row => row.name).sort()).toEqual([...required].sort());
+/** What Home says when there is nothing to list. */
+const NOTHING_YET = 'no ai work recorded yet';
 const projects = zLocalSyncProjectOptions.parse({ projects: fixture.projects }).projects;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -309,6 +312,18 @@ describe('mounted Home offset pages', () => {
       expect(screen.queryByRole('button', { name: 'next page' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'page 1' })).not.toBeInTheDocument();
       await idle();
+      return;
+    }
+    if (testCase.name === 'an-empty-page-is-not-kept-for-the-next-visit') {
+      await screen.findByText(NOTHING_YET);
+      cleanup();
+      fresh = true;
+      render(<PublishProvider><HomePage /></PublishProvider>);
+      await waitFor(() => expect(releases).toHaveLength(1));
+      // Sessions came in since. Until the answer is here, nothing says there are none.
+      expect(screen.queryByText(NOTHING_YET)).not.toBeInTheDocument();
+      await act(async () => { releases[0](); });
+      await screen.findByRole('link', { name: testCase.refreshed!['1'].ids![0] });
       return;
     }
     throw new Error(`No mounted steps for ${testCase.name}`);
