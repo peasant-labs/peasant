@@ -1,0 +1,229 @@
+name: Harness drift
+
+# Scheduled daily release watch for the supported harnesses. Stage one runs on
+# a GitHub-hosted runner with contents: read and no secret. Stage two runs one
+# Podman lane per changed harness. Stage four files at most one issue per
+# harness per class, or opens one bump pull request on a clean release; it
+# never merges, approves, or writes the default branch.
+on:
+  schedule:
+    # Daily at 06:23 UTC.
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+    inputs:
+      force_all:
+        description: "Run every supported harness regardless of version"
+        type: boolean
+        default: false
+
+# Only one scheduled run at a time; a newer run supersedes a queued one.
+concurrency:
+  group: harness-drift
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    name: stage one - resolve releases
+    # The whole scheduled check stays idle until the canary credential and
+    # spend ownership decision is recorded in HARNESS_DRIFT_CANARY_READY.
+    # A manual workflow_dispatch is an explicit operator action and runs.
+    if: vars.HARNESS_DRIFT_CANARY_READY == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      has_changes: ${{ steps.plan.outputs.has_changes }}
+      run_id: ${{ steps.plan.outputs.run_id }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+
+      - name: Build harness-test
+        run: go build -trimpath -o "${RUNNER_TEMP}/harness-test" ./cmd/harness-test
+
+      - name: Resolve newest releases
+        id: plan
+        env:
+          FORCE_ALL: ${{ inputs.force_all == true && '--force-all' || '' }}
+        run: |
+          set -euo pipefail
+          "${RUNNER_TEMP}/harness-test" watch ${FORCE_ALL} > watch.json
+          cat watch.json
+          run_id=$(jq -r '.run_id' watch.json)
+          matrix=$(jq -c '{include: [.changed[] | {harness: .harness, version: .to, control: .from}]}' watch.json)
+          count=$(jq '.changed | length' watch.json)
+          echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
+          echo "run_id=${run_id}" >> "$GITHUB_OUTPUT"
+          if [ "${count}" -gt 0 ]; then echo "has_changes=true" >> "$GITHUB_OUTPUT"; else echo "has_changes=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Upload watch record
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: watch-record
+          path: watch.json
+
+  lane:
+    name: stage two - lane ${{ matrix.harness }} ${{ matrix.version }}
+    needs: watch
+    # The scheduled canary lane stays disabled until the canary credential and
+    # spend ownership decision is recorded by setting the repository variable
+    # HARNESS_DRIFT_CANARY_READY to true. A manual dispatch runs it directly.
+    if: >-
+      needs.watch.outputs.has_changes == 'true' &&
+      (vars.HARNESS_DRIFT_CANARY_READY == 'true' || github.event_name == 'workflow_dispatch')
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.watch.outputs.matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Verify and pin podman version (local<->CI parity)
+        env:
+          EXPECTED_PODMAN_MAJOR_MINOR: "5.8"
+        run: |
+          set -euo pipefail
+          podman --version
+          actual="$(podman version --format '{{.Client.Version}}')"
+          case "$actual" in
+            "${EXPECTED_PODMAN_MAJOR_MINOR}".*)
+              echo "podman $actual matches the pinned ${EXPECTED_PODMAN_MAJOR_MINOR}.x parity floor" ;;
+            *)
+              echo "::error::podman $actual does not match the pinned ${EXPECTED_PODMAN_MAJOR_MINOR}.x parity floor; update .github/workflows/harness-drift.yml in lockstep"
+              exit 1 ;;
+          esac
+
+      - name: Build lane image
+        run: |
+          set -euo pipefail
+          podman build -t peasant-harness-test:lane -f cmd/harness-test/Containerfile .
+          digest=$(podman image inspect --format '{{.Digest}}' peasant-harness-test:lane)
+          echo "HARNESS_IMAGE_DIGEST=${digest}" >> "$GITHUB_ENV"
+
+      - name: Run lane (corpus once, canary pair)
+        id: lane
+        env:
+          HARNESS: ${{ matrix.harness }}
+          VERSION: ${{ matrix.version }}
+          CONTROL: ${{ matrix.control }}
+          RUN_ID: ${{ needs.watch.outputs.run_id }}
+          # Canary credentials are an open ownership decision; an absent secret
+          # leaves a canary job no_result and files nothing (infrastructure).
+          # Each lane leg receives only its own provider's credential.
+          ANTHROPIC_API_KEY: ${{ matrix.harness == 'claude-code' && secrets.HARNESS_CANARY_ANTHROPIC_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ matrix.harness == 'codex' && secrets.HARNESS_CANARY_OPENAI_API_KEY || '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          env_args=()
+          if [ "${HARNESS}" = "claude-code" ]; then
+            env_args+=(-e ANTHROPIC_API_KEY)
+          else
+            env_args+=(-e OPENAI_API_KEY)
+          fi
+          set +e
+          podman run --rm \
+            -v "$PWD/internal/harnesscheck:/harness:ro" \
+            -v "$PWD/out:/out" \
+            "${env_args[@]}" \
+            peasant-harness-test:lane lane-run \
+              --harness "${HARNESS}" \
+              --control-version "${CONTROL}" \
+              --version "${VERSION}" \
+              --corpus-fs /harness \
+              --work-root /out \
+              --image-digest "${HARNESS_IMAGE_DIGEST}" \
+              --run-id "${RUN_ID}" \
+              > "out/verdict-${HARNESS}.json"
+          code=$?
+          set -e
+          echo "lane exit ${code}"
+          case "${code}" in
+            0|2|3|4) ;;
+            *) exit "${code}" ;;
+          esac
+
+      - name: Upload verdict
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verdict-${{ matrix.harness }}
+          path: out/verdict-${{ matrix.harness }}.json
+
+  report:
+    name: stage four - reporter
+    needs: [watch, lane]
+    # Report whenever the lane produced any verdict, even when one matrix lane
+    # failed; a failed lane must not hide the other harness's findings.
+    if: >-
+      always() && needs.watch.outputs.has_changes == 'true' &&
+      (needs.lane.result == 'success' || needs.lane.result == 'failure')
+    runs-on: ubuntu-latest
+    # Every required workflow stays read-only on the default token. The reporter
+    # authenticates with HARNESS_DRIFT_TOKEN, a fine-grained token scoped to this
+    # repository's issues, pull requests and contents; it never merges, approves
+    # or writes the default branch.
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+
+      - name: Build harness-test
+        run: go build -trimpath -o "${RUNNER_TEMP}/harness-test" ./cmd/harness-test
+
+      - name: Download watch record
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: watch-record
+          path: artifacts
+
+      - name: Download verdicts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: verdict-*
+          path: artifacts
+
+      - name: File issues or open bump pull requests
+        env:
+          GITHUB_TOKEN: ${{ secrets.HARNESS_DRIFT_TOKEN }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          args=()
+          for verdict in artifacts/verdict-*/verdict-*.json; do
+            [ -f "${verdict}" ] || continue
+            args+=(--verdict "${verdict}")
+          done
+          if [ "${#args[@]}" -eq 0 ]; then
+            echo "no verdict artifacts to report"
+            exit 0
+          fi
+          while IFS=$'\t' read -r harness summary; do
+            [ -n "${harness}" ] || continue
+            args+=(--upstream "${harness}=${summary}")
+          done < <(jq -r '.changed[] | [.harness, (.upstream_summary // "")] | @tsv' artifacts/watch.json)
+          "${RUNNER_TEMP}/harness-test" report "${args[@]}" --repo "${GITHUB_REPOSITORY}" --run-url "${RUN_URL}"

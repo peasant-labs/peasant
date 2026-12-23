@@ -1,0 +1,12 @@
+requiredNames:
+  - stale-control
+  - downgrade
+cases:
+  - name: stale-control
+    control: "2.0.0"
+    under_test: "2.2.0"
+    expected_error: stale verdict
+  - name: downgrade
+    control: "2.1.47"
+    under_test: "2.0.0"
+    expected_error: refusing to lower

@@ -548,6 +548,7 @@ func replayCodexHistory(ctx context.Context, source CodexReadOnlySource, authori
 	decoded = append(decoded, current)
 
 	state := newCodexReplayState(registry)
+	state.observer = kindObserverFromContext(ctx)
 	for _, segment := range decoded {
 		if err := state.replaySegment(authority.StableThreadID, segment, mode); err != nil {
 			return CodexCapturedHistory{}, err
@@ -613,6 +614,7 @@ func replayCodexHistory(ctx context.Context, source CodexReadOnlySource, authori
 		Controls:         state.controls,
 		RawBytes:         currentData,
 		Diagnostics:      state.diagnostics,
+		kindObserver:     state.observer,
 	}
 	history.Segments = buildCodexSegments(decoded, state)
 	history.CapturedSegments = buildCodexCapturedSegments(decoded)
@@ -825,6 +827,7 @@ func codexRefsForOwnership(nodes []CodexCapturedNode, ownership CodexOwnership) 
 // codexReplayState accumulates the captured graph across segments.
 type codexReplayState struct {
 	registry       *CodexRefRegistry
+	observer       KindObserver
 	nodes          []CodexCapturedNode
 	controls       []CodexCapturedControl
 	correlations   []CodexCapturedCorrelation
@@ -997,7 +1000,15 @@ func codexSegmentOwnership(segment codexDecodedSegment, ordinal int64) CodexOwne
 }
 
 // replayRecord dispatches one valid decoded record.
+func (state *codexReplayState) observeNative(namespace, kind string) {
+	if state.observer == nil || kind == "" {
+		return
+	}
+	state.observer.ObserveKind(KindObservation{Harness: HarnessCodex, Context: RecordKindNative, Namespace: namespace, Kind: kind})
+}
+
 func (state *codexReplayState) replayRecord(threadID string, segment codexDecodedSegment, record codexHistoryRecord, ownership CodexOwnership, mode CodexHistoryMode) (resultErr error) {
+	state.observeNative("envelope", record.EnvelopeType)
 	prepared, err := prepareCodexRecordParsed(record.RawJSON, codexNativeUnknownPosition(threadID, segment, record), true)
 	if err != nil {
 		if refusal := codexItemPreparationRefusal(record); refusal != nil {
@@ -1053,8 +1064,10 @@ func (state *codexReplayState) replayRecord(threadID string, segment codexDecode
 		state.replayTurnContext(threadID, segment, record)
 		return nil
 	case codexTypeResponse:
+		state.observeNative("response_item", payload.Type)
 		return state.replayResponseItem(threadID, segment, record, payload, ownership, mode)
 	case codexTypeEventMsg:
+		state.observeNative("event", payload.Type)
 		return state.replayEventMessage(threadID, segment, record, payload, ownership, mode)
 	case "compacted":
 		return state.replayCompaction(threadID, segment, record, payload, ownership)
@@ -1376,6 +1389,7 @@ func (state *codexReplayState) replayItemCompleted(threadID string, segment code
 		itemID = body.ID
 	}
 	if hasBody && !bodyMalformed {
+		state.observeNative("item_body", body.Type)
 		nativeType, role, recognized := codexItemNativeType(body)
 		if recognized && itemID != "" {
 			return state.applyItemBody(threadID, segment, record, payload, body, nativeType, role, ownership, mode)

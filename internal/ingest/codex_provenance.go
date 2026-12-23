@@ -540,12 +540,17 @@ func codexMediaDisplayContent(contentType string) string {
 // Controls are applied at native coordinates, so replaced items use the
 // governing turn_context at their final source position, not their old slot.
 func ClassifyCodexBlocks(stableThreadID string, nodes []CodexCapturedNode, controls []CodexCapturedControl, thread CodexThreadEvidence, correlations []CodexCapturedCorrelation) ([]ClassifiedBlock, []schema.EarlierHistoryState, error) {
+	return classifyCodexBlocksWithObserver(stableThreadID, nodes, controls, thread, correlations, nil)
+}
+
+func classifyCodexBlocksWithObserver(stableThreadID string, nodes []CodexCapturedNode, controls []CodexCapturedControl, thread CodexThreadEvidence, correlations []CodexCapturedCorrelation, observer KindObserver) ([]ClassifiedBlock, []schema.EarlierHistoryState, error) {
 	registry := codexContentKindRegistry()
 	classifier := codexBlockClassifier{
 		stableThreadID: stableThreadID,
 		thread:         thread,
 		registry:       registry,
 		correlated:     codexCorrelatedItems(correlations),
+		observer:       observer,
 	}
 	for _, node := range nodes {
 		classifier.thinkingLevel = thinkingLevelMapping{}
@@ -584,6 +589,7 @@ func codexCorrelatedItems(correlations []CodexCapturedCorrelation) map[string]bo
 
 // codexBlockClassifier holds the per-capture classification state.
 type codexBlockClassifier struct {
+	observer       KindObserver
 	stableThreadID string
 	thread         CodexThreadEvidence
 	registry       map[string]codexKindAttribution
@@ -622,6 +628,13 @@ type codexBlockClassifier struct {
 // instead: it keeps its content, native key and provenance, is attached to the
 // captured segment it came from, and never enters a main or earlier
 // conversational partition.
+func (c *codexBlockClassifier) observe(namespace, kind string) {
+	if c.observer == nil || kind == "" {
+		return
+	}
+	c.observer.ObserveKind(KindObservation{Harness: HarnessCodex, Context: RecordKindNative, Namespace: namespace, Kind: kind})
+}
+
 func (c *codexBlockClassifier) emit(block ClassifiedBlock) {
 	if block.TimestampMs == nil && c.nodeTimestampMs != nil {
 		ms := *c.nodeTimestampMs
@@ -902,6 +915,12 @@ func (c *codexBlockClassifier) submissionKey(node CodexCapturedNode, payload cod
 // kind, envelope metadata, thread delivery evidence, and media association.
 func (c *codexBlockClassifier) classifyContentBlock(node CodexCapturedNode, payload codexItemPayload, metadata codexEnvelopeMetadata, ownership schema.ContentOwnership, index int) {
 	block := payload.Content[index]
+	if block.ContentType != "" && block.ContentType != codexOpaqueBlock {
+		c.observe("message_block", block.ContentType)
+	}
+	if block.HasKind && block.Kind != "" {
+		c.observe("content_kind", block.Kind)
+	}
 	nativeKey := fmt.Sprintf("%s/b%d", node.NativeKey, index)
 	section := sectionOf(ownership)
 	uncertain := ownership == schema.ContentOwnershipUncertain
@@ -1194,6 +1213,11 @@ func (c *codexBlockClassifier) classifyEmptyMessage(node CodexCapturedNode, payl
 // event correlation, or a user-thread admission before delivery is claimed.
 func (c *codexBlockClassifier) classifyCanonicalUserMessage(node CodexCapturedNode, payload codexItemPayload, metadata codexEnvelopeMetadata) {
 	ownership := ownershipOf(node, metadata)
+	for _, element := range payload.Content {
+		if element.ContentType != "" && element.ContentType != codexOpaqueBlock {
+			c.observe("message_block", element.ContentType)
+		}
+	}
 	if ownership == schema.ContentOwnershipUncertain {
 		c.emitUncertainBlock(node, codexMessageBlock{ContentType: "input_text", Text: codexJoinBlockTexts(payload.Content)}, 0)
 		return
@@ -1272,6 +1296,11 @@ func (c *codexBlockClassifier) itemSubmissionKey(node CodexCapturedNode, payload
 // delivery never seeds own counts or titles.
 func (c *codexBlockClassifier) classifyAgentMessage(node CodexCapturedNode, payload codexItemPayload, metadata codexEnvelopeMetadata) {
 	ownership := ownershipOf(node, metadata)
+	for _, element := range payload.Content {
+		if element.ContentType != "" && element.ContentType != codexOpaqueBlock {
+			c.observe("message_block", element.ContentType)
+		}
+	}
 	actor := schema.ActorOriginUnknown
 	if payload.Author != "" {
 		actor = schema.ActorOriginAgentDelegate
@@ -1306,6 +1335,16 @@ func (c *codexBlockClassifier) classifyAgentMessage(node CodexCapturedNode, payl
 // text: thinking siblings stay visible side by side.
 func (c *codexBlockClassifier) classifyReasoning(node CodexCapturedNode, payload codexItemPayload, metadata codexEnvelopeMetadata) {
 	ownership := ownershipOf(node, metadata)
+	for _, element := range payload.Summary {
+		if element.ContentType != "" && element.ContentType != codexOpaqueBlock {
+			c.observe("reasoning_summary", element.ContentType)
+		}
+	}
+	for _, element := range payload.Content {
+		if element.ContentType != "" && element.ContentType != codexOpaqueBlock {
+			c.observe("reasoning_content", element.ContentType)
+		}
+	}
 	elements := append(append([]codexMessageBlock{}, payload.Summary...), payload.Content...)
 	if len(elements) == 0 {
 		elements = append(elements, codexMessageBlock{})

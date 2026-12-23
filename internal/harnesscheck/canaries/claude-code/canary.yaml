@@ -1,0 +1,26 @@
+# Canary for claude-code: one image, one adapter, only the installed release
+# differs. required_features is the whole completion predicate: a script that
+# exits zero without producing every declared feature is a no_result job.
+harness: claude-code
+script: canary.sh
+required_features:
+  - subagent-spawn
+  - subagent-completion
+  - tool-use-round-trip
+  - thinking-block
+feature_evidence:
+  subagent-spawn:
+    path_glob: ".claude/projects/**/subagents/agent-*.jsonl"
+  subagent-completion:
+    path_glob: ".claude/projects/**/subagents/agent-*.jsonl"
+    contains: '"type":"assistant"'
+  tool-use-round-trip:
+    path_glob: ".claude/projects/**/*.jsonl"
+    contains: '"type":"tool_use"'
+  thinking-block:
+    path_glob: ".claude/projects/**/*.jsonl"
+    contains: '"type":"thinking"'
+model_call_type: assistant
+budget:
+  max_wall_seconds: 600
+  max_model_calls: 12

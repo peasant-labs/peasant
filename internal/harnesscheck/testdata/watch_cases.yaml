@@ -1,0 +1,54 @@
+requiredNames:
+  - unchanged-produces-no-item
+  - newer-release-routes-work
+  - unresolvable-release-produces-no-item
+  - force-all-runs-every-harness
+  - mixed-results
+cases:
+  - name: unchanged-produces-no-item
+    harnesses:
+      claude-code: {validated_through: "2.1.47", resolved: "2.1.47"}
+      codex: {validated_through: "0.99.0", resolved: "0.99.0"}
+    expect:
+      changed: []
+      unchanged: [claude-code, codex]
+      unresolved: []
+  - name: newer-release-routes-work
+    harnesses:
+      claude-code: {validated_through: "2.1.47", resolved: "2.2.0", resolved_from: npm, upstream_signal: changelog, upstream_summary: "new release"}
+      codex: {validated_through: "0.99.0", resolved: "0.99.0"}
+    expect:
+      changed:
+        - {harness: claude-code, from: "2.1.47", to: "2.2.0", forced: false, upstream_summary: "new release"}
+      unchanged: [codex]
+      unresolved: []
+  - name: unresolvable-release-produces-no-item
+    harnesses:
+      claude-code: {validated_through: "2.1.47", error: "registry unavailable"}
+      codex: {validated_through: "0.99.0", resolved: "0.99.0"}
+    expect:
+      changed: []
+      unchanged: [codex]
+      unresolved:
+        - {harness: claude-code, error_contains: "registry unavailable"}
+  - name: force-all-runs-every-harness
+    force_all: true
+    harnesses:
+      claude-code: {validated_through: "2.1.47", resolved: "2.1.47"}
+      codex: {validated_through: "0.99.0", resolved: "1.0.0", resolved_from: github-release, upstream_signal: source-tags, upstream_summary: "tag v1.0.0"}
+    expect:
+      changed:
+        - {harness: claude-code, from: "2.1.47", to: "2.1.47", forced: true}
+        - {harness: codex, from: "0.99.0", to: "1.0.0", forced: false, upstream_summary: "tag v1.0.0"}
+      unchanged: []
+      unresolved: []
+  - name: mixed-results
+    harnesses:
+      claude-code: {validated_through: "2.1.47", error: "npm timeout"}
+      codex: {validated_through: "0.99.0", resolved: "1.2.0", resolved_from: github-release, upstream_signal: none}
+    expect:
+      changed:
+        - {harness: codex, from: "0.99.0", to: "1.2.0", forced: false}
+      unchanged: []
+      unresolved:
+        - {harness: claude-code, error_contains: "npm timeout"}

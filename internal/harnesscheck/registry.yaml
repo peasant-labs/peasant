@@ -1,0 +1,30 @@
+version: 1
+harnesses:
+  claude-code:
+    minimum_supported: 2.0.0
+    validated_through: 2.1.47
+    release_source:
+      kind: npm
+      identifier: '@anthropic-ai/claude-code'
+      upstream_signal: changelog
+    evidence:
+      source: seed
+      verdict_at: "2026-11-09T04:12:00Z"
+      corpus_digest: sha256:8e9ea2371efe4bec01da1a3f6989444c019fc08c65707e7d1f24459dfedbb8a9
+      adapter_version: 6
+      indexer_version: 31
+      redaction_version: 3.2.1
+  codex:
+    minimum_supported: 0.50.0
+    validated_through: 0.99.0
+    release_source:
+      kind: github-release
+      identifier: openai/codex
+      upstream_signal: source-tags
+    evidence:
+      source: seed
+      verdict_at: "2026-11-09T04:12:00Z"
+      corpus_digest: sha256:372ed5dabd9d4099c13b1fc0e9ee594377f1e08bbf29619ec90ab1298f3fca13
+      adapter_version: 4
+      indexer_version: 23
+      redaction_version: 3.2.1

@@ -1,0 +1,40 @@
+requiredNames:
+  - bad-schema
+  - unknown-field
+  - bad-outcome
+  - duplicate-assertions
+  - wrong-job-set
+  - drift-corpus-primary
+  - outcome-mismatch
+  - empty-reason
+  - passed-without-passing-assertions
+  - drift-assertion-passes
+  - unsafe-version
+  - no-result-job-with-result
+  - full-jobs-without-canary-assertions
+  - trailing-data
+  - unknown-job
+  - missing-corpus-job
+  - full-jobs-missing-one-job
+  - not-run-for-complete-job
+  - assertions-reordered
+cases:
+  - {name: bad-schema, mutation: bad-schema, expected_error: "schema"}
+  - {name: unknown-field, mutation: unknown-field, expected_error: "unknown field"}
+  - {name: bad-outcome, mutation: bad-outcome, expected_error: "outcome"}
+  - {name: duplicate-assertions, mutation: duplicate-assertions, expected_error: "appears more than once"}
+  - {name: wrong-job-set, mutation: wrong-job-set, expected_error: "unexpected job"}
+  - {name: drift-corpus-primary, mutation: drift-corpus-primary, expected_error: "not a canary assertion"}
+  - {name: outcome-mismatch, mutation: outcome-mismatch, expected_error: "outcome drift requires a drift issue"}
+  - {name: empty-reason, mutation: empty-reason, expected_error: "empty reason"}
+  - {name: passed-without-passing-assertions, mutation: passed-without-passing-assertions, expected_error: "do not match the projection"}
+  - {name: drift-assertion-passes, mutation: drift-assertion-passes, expected_error: "do not match the projection"}
+  - {name: unsafe-version, mutation: unsafe-version, expected_error: "contains characters outside"}
+  - {name: no-result-job-with-result, mutation: no-result-job-with-result, expected_error: "does not match job completion"}
+  - {name: full-jobs-without-canary-assertions, mutation: full-jobs-without-canary-assertions, expected_error: "full job set and canary assertion pair"}
+  - {name: trailing-data, mutation: trailing-data, expected_error: "trailing data"}
+  - {name: unknown-job, mutation: unknown-job, expected_error: "unknown job"}
+  - {name: missing-corpus-job, mutation: missing-corpus-job, expected_error: "corpus job result is missing"}
+  - {name: full-jobs-missing-one-job, mutation: full-jobs-missing-one-job, expected_error: "job B is missing from a full run"}
+  - {name: not-run-for-complete-job, mutation: not-run-for-complete-job, expected_error: "is not_run while the job is complete"}
+  - {name: assertions-reordered, mutation: assertions-reordered, expected_error: "canonical order"}

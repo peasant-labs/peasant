@@ -1,0 +1,178 @@
+requiredNames:
+  - valid-seed
+  - valid-verdict
+  - duplicate-harness
+  - missing-evidence
+  - missing-release-source
+  - unknown-harness
+  - bad-release-kind
+  - missing-upstream-signal
+  - verdict-missing-image-digest
+  - verdict-missing-run-url
+  - seed-missing-corpus-digest
+  - zero-adapter-version
+  - missing-validated-through
+  - missing-minimum-supported
+  - unknown-field
+  - unsafe-version
+cases:
+  - name: valid-seed
+    yaml: |
+      version: 1
+      harnesses:
+        claude-code:
+          minimum_supported: "2.0.0"
+          validated_through: "2.1.47"
+          release_source: {kind: npm, identifier: "@anthropic-ai/claude-code", upstream_signal: changelog}
+          evidence: {source: seed, verdict_at: "2026-11-09T04:12:00Z", corpus_digest: "sha256:abc", adapter_version: 6, indexer_version: 31, redaction_version: "3.2.1"}
+  - name: valid-verdict
+    yaml: |
+      version: 1
+      harnesses:
+        codex:
+          minimum_supported: "0.50.0"
+          validated_through: "0.99.0"
+          release_source: {kind: github-release, identifier: "openai/codex", upstream_signal: source-tags}
+          evidence: {source: verdict, verdict_at: "2026-12-20T00:00:00Z", corpus_digest: "sha256:abc", adapter_version: 4, indexer_version: 23, redaction_version: "3.2.1", image_digest: "sha256:img", run_url: "https://example.test/run/1", pull_request: 7}
+  - name: duplicate-harness
+    yaml: |
+      version: 1
+      harnesses:
+        codex:
+          minimum_supported: "0.50.0"
+          validated_through: "0.99.0"
+          release_source: {kind: github-release, identifier: "openai/codex", upstream_signal: source-tags}
+          evidence: {source: seed, verdict_at: "2026-11-09T04:12:00Z", corpus_digest: "sha256:abc", adapter_version: 4, indexer_version: 23, redaction_version: "3.2.1"}
+        codex:
+          minimum_supported: "0.50.0"
+          validated_through: "0.99.0"
+          release_source: {kind: github-release, identifier: "openai/codex", upstream_signal: source-tags}
+          evidence: {source: seed, verdict_at: "2026-11-09T04:12:00Z", corpus_digest: "sha256:abc", adapter_version: 4, indexer_version: 23, redaction_version: "3.2.1"}
+    error: duplicate harness record
+  - name: missing-evidence
+    yaml: |
+      version: 1
+      harnesses:
+        codex:
+          minimum_supported: "0.50.0"
+          validated_through: "0.99.0"
+          release_source: {kind: github-release, identifier: "openai/codex", upstream_signal: source-tags}
+    error: evidence
+  - name: missing-release-source
+    yaml: |
+      version: 1
+      harnesses:
+        codex:
+          minimum_supported: "0.50.0"
+          validated_through: "0.99.0"
+          evidence: {source: seed, verdict_at: "2026-11-09T04:12:00Z", corpus_digest: "sha256:abc", adapter_version: 4, indexer_version: 23, redaction_version: "3.2.1"}
+    error: release_source.kind
+  - name: unknown-harness
+    yaml: |
+      version: 1
+      harnesses:
+        not-a-harness:
+          minimum_supported: "0.50.0"
+          validated_through: "0.99.0"
+          release_source: {kind: github-release, identifier: "openai/codex", upstream_signal: source-tags}
+          evidence: {source: seed, verdict_at: "2026-11-09T04:12:00Z", corpus_digest: "sha256:abc", adapter_version: 4, indexer_version: 23, redaction_version: "3.2.1"}
+    error: is not a harness this check supports
+  - name: bad-release-kind
+    yaml: |
+      version: 1
+      harnesses:
+        codex:
+          minimum_supported: "0.50.0"
+          validated_through: "0.99.0"
+          release_source: {kind: tarball, identifier: "openai/codex", upstream_signal: source-tags}
+          evidence: {source: seed, verdict_at: "2026-11-09T04:12:00Z", corpus_digest: "sha256:abc", adapter_version: 4, indexer_version: 23, redaction_version: "3.2.1"}
+    error: not npm or github-release
+  - name: missing-upstream-signal
+    yaml: |
+      version: 1
+      harnesses:
+        codex:
+          minimum_supported: "0.50.0"
+          validated_through: "0.99.0"
+          release_source: {kind: github-release, identifier: "openai/codex"}
+          evidence: {source: seed, verdict_at: "2026-11-09T04:12:00Z", corpus_digest: "sha256:abc", adapter_version: 4, indexer_version: 23, redaction_version: "3.2.1"}
+    error: upstream_signal is required
+  - name: verdict-missing-image-digest
+    yaml: |
+      version: 1
+      harnesses:
+        codex:
+          minimum_supported: "0.50.0"
+          validated_through: "0.99.0"
+          release_source: {kind: github-release, identifier: "openai/codex", upstream_signal: source-tags}
+          evidence: {source: verdict, verdict_at: "2026-12-20T00:00:00Z", corpus_digest: "sha256:abc", adapter_version: 4, indexer_version: 23, redaction_version: "3.2.1", run_url: "https://example.test/run/1", pull_request: 7}
+    error: image_digest is required for a verdict
+  - name: verdict-missing-run-url
+    yaml: |
+      version: 1
+      harnesses:
+        codex:
+          minimum_supported: "0.50.0"
+          validated_through: "0.99.0"
+          release_source: {kind: github-release, identifier: "openai/codex", upstream_signal: source-tags}
+          evidence: {source: verdict, verdict_at: "2026-12-20T00:00:00Z", corpus_digest: "sha256:abc", adapter_version: 4, indexer_version: 23, redaction_version: "3.2.1", image_digest: "sha256:img", pull_request: 7}
+    error: run_url is required for a verdict
+  - name: seed-missing-corpus-digest
+    yaml: |
+      version: 1
+      harnesses:
+        codex:
+          minimum_supported: "0.50.0"
+          validated_through: "0.99.0"
+          release_source: {kind: github-release, identifier: "openai/codex", upstream_signal: source-tags}
+          evidence: {source: seed, verdict_at: "2026-11-09T04:12:00Z", adapter_version: 4, indexer_version: 23, redaction_version: "3.2.1"}
+    error: corpus_digest is required
+  - name: zero-adapter-version
+    yaml: |
+      version: 1
+      harnesses:
+        codex:
+          minimum_supported: "0.50.0"
+          validated_through: "0.99.0"
+          release_source: {kind: github-release, identifier: "openai/codex", upstream_signal: source-tags}
+          evidence: {source: seed, verdict_at: "2026-11-09T04:12:00Z", corpus_digest: "sha256:abc", adapter_version: 0, indexer_version: 23, redaction_version: "3.2.1"}
+    error: adapter_version and indexer_version
+  - name: missing-validated-through
+    yaml: |
+      version: 1
+      harnesses:
+        codex:
+          minimum_supported: "0.50.0"
+          release_source: {kind: github-release, identifier: "openai/codex", upstream_signal: source-tags}
+          evidence: {source: seed, verdict_at: "2026-11-09T04:12:00Z", corpus_digest: "sha256:abc", adapter_version: 4, indexer_version: 23, redaction_version: "3.2.1"}
+    error: no validated_through
+  - name: missing-minimum-supported
+    yaml: |
+      version: 1
+      harnesses:
+        codex:
+          validated_through: "0.99.0"
+          release_source: {kind: github-release, identifier: "openai/codex", upstream_signal: source-tags}
+          evidence: {source: seed, verdict_at: "2026-11-09T04:12:00Z", corpus_digest: "sha256:abc", adapter_version: 4, indexer_version: 23, redaction_version: "3.2.1"}
+    error: no minimum_supported
+  - name: unsafe-version
+    yaml: |
+      version: 1
+      harnesses:
+        codex:
+          minimum_supported: "0.50.0"
+          validated_through: "0.99.0$(id)"
+          release_source: {kind: github-release, identifier: "openai/codex", upstream_signal: source-tags}
+          evidence: {source: seed, verdict_at: "2026-11-09T04:12:00Z", corpus_digest: "sha256:abc", adapter_version: 4, indexer_version: 23, redaction_version: "3.2.1"}
+    error: contains characters outside
+  - name: unknown-field
+    yaml: |
+      version: 1
+      harnesses:
+        codex:
+          minimum_supported: "0.50.0"
+          validated_through: "0.99.0"
+          release_source: {kind: github-release, identifier: "openai/codex", upstream_signal: source-tags}
+          evidence: {source: seed, verdict_at: "2026-11-09T04:12:00Z", corpus_digest: "sha256:abc", adapter_version: 4, indexer_version: 23, redaction_version: "3.2.1"}
+          surprise: true
+    error: field surprise not found

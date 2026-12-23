@@ -206,6 +206,7 @@ func (idx *ClaudeIndexer) claudeCandidateMetadata(ctx context.Context, in Genera
 // authority: a Claude candidate is proven from the captured pair, and the prior
 // only supplies the reusable alias state a refresh must retain.
 func (idx *ClaudeIndexer) buildClaudeGeneration(ctx context.Context, in GenerationBuildInput) (GenerationCandidate, error) {
+	ctx = withKindRecordContext(ctx, RecordKindNative)
 	if in.GenerationID == "" {
 		return GenerationCandidate{}, fmt.Errorf("ingest.ClaudeIndexer.BuildGeneration: no generation identity was supplied for session %s; activation owns generation addressing and the projection invents none; wire the generation identity before requesting a candidate", in.Session.SessionID)
 	}
@@ -271,7 +272,7 @@ func (idx *ClaudeIndexer) buildClaudeGeneration(ctx context.Context, in Generati
 func validateClaudeProducerRecords(ctx context.Context, session DiscoveredSession, data []byte) ([]IgnoredSourceRecord, error) {
 	relaxed := session
 	relaxed.ContentOmitted = false
-	return validateRetainingJSONL(ctx, relaxed, data, claudeCaptureRecordValidator)
+	return validateRetainingJSONL(ctx, relaxed, data, claudeCaptureRecordValidatorWith(ctx, kindRecordContextFrom(ctx)))
 }
 
 // claudeNativeKeyPrefix is the fixed provider prefix of every Claude record and

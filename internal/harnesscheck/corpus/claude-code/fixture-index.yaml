@@ -1,0 +1,14 @@
+fixtures:
+  - id: claude-code/synthetic-full
+    harness: claude-code
+    capture_version: "2.1.47"
+    source: history
+    privacy_pass:
+      reviewed_by: "synthetic-corpus"
+      reviewed_at: "2026-12-20"
+      substitutions:
+        - {category: paths, detail: "synthetic home and work directories"}
+        - {category: project, detail: "synthetic git remote URLs and hostnames"}
+        - {category: secrets, detail: "synthetic credentials and environment values"}
+        - {category: names, detail: "covered by the declared name list that ran"}
+      redaction_version: "3.2.1"
