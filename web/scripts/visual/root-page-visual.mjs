@@ -919,7 +919,7 @@ async function runEmpty(browser, gate, theme, viewport) {
   const page = await openPage(browser, EMPTY_ORIGIN, theme, viewport, { diagnostics })
   try {
     await browseBy(page, 'project')
-    await page.waitForFunction(() => document.body.textContent.includes('no ai work recorded yet'), undefined, { timeout: 20000 }).catch(() => fail(`${where}: the empty install never showed its teaching state`))
+    await page.waitForFunction(() => document.body.textContent.includes('no sessions indexed yet'), undefined, { timeout: 20000 }).catch(() => fail(`${where}: the empty install never showed its teaching state`))
     // The empty state is short: keep the full shell capture and hold the
     // pixel gate to the mounted state, not the blank page below it.
     await shoot(page, gate, join(OUT, theme, viewport.id, 'empty.png'), `${where}/empty`, { contentSelector: '.home-page' })

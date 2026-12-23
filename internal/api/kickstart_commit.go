@@ -21,8 +21,9 @@ import (
 //	freeze the session            kickstartSessions.beginCommit
 //	lock, read, compare, swap,
 //	retention, live publish       onboarding.Draft.Commit (releases the lock)
-//	claim the import              syncHandler.reserveIngest, and launch it once
-//	                              the session's closed event is out
+//	claim the import              syncHandler.reserveIngest, only for a model that
+//	                              imports on save, and launch it once the
+//	                              session's closed event is out
 //	end the session               kickstartSessions.closeCommitted
 //	push the import's progress    kickstartImportFeed, after the closed event
 //
@@ -110,7 +111,7 @@ func (c *kickstartCommitter) serve(w http.ResponseWriter, r *http.Request, id st
 		c.refuse(w, id, result.Conflicts)
 		return
 	}
-	c.finish(w, id, result, steps)
+	c.finish(w, id, result, steps, draft.Model.ImportsOnSave())
 }
 
 // refuse answers 409 with the rows and publishes them to every tab, then lets the
@@ -129,7 +130,7 @@ func (c *kickstartCommitter) refuse(w http.ResponseWriter, id string, rows []sch
 }
 
 // finish runs the steps that follow a swap. None of them can undo the save.
-func (c *kickstartCommitter) finish(w http.ResponseWriter, id string, result onboarding.CommitResult, steps []schema.LocalKickstartNextStep) {
+func (c *kickstartCommitter) finish(w http.ResponseWriter, id string, result onboarding.CommitResult, steps []schema.LocalKickstartNextStep, imports bool) {
 	if result.ReleaseErr != nil {
 		// The save stands. The next writer waits for the lock until this process
 		// exits, so the operator needs to know.
@@ -138,13 +139,19 @@ func (c *kickstartCommitter) finish(w http.ResponseWriter, id string, result onb
 	// The import is claimed after Commit returned, so after the lock was released
 	// and after the live configuration was published. It does not run until the
 	// session's closed event is out, so a tab never hears an import state for a
-	// session it has not been told is saved.
-	start, launch, startErr := c.ingest.reserveIngest(true)
+	// session it has not been told is saved. A save of setup's three steps starts
+	// none: the person chooses sessions next, and that save starts it.
+	ingestState := schema.LocalKickstartIngest{State: schema.LocalKickstartIngestIdle}
+	var launch func(observe func(schema.LocalKickstartIngest))
+	if imports {
+		start, claimed, startErr := c.ingest.reserveIngest(true)
+		ingestState, launch = ingestResponse(start, startErr), claimed
+	}
 
 	body := schema.LocalKickstartCommitted{
 		Saved:      true,
 		ConfigPath: result.ConfigPath,
-		Ingest:     ingestResponse(start, startErr),
+		Ingest:     ingestState,
 		NextSteps:  steps,
 	}
 	// A retention failure is about the save, not about reading the sessions. The

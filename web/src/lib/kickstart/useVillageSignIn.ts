@@ -12,8 +12,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { startVillageSignIn } from '@/lib/share/publishing';
 import { SIGN_IN_POLL_MS, watchVillageSignIn } from '@/lib/share/villageSignIn';
 
-/** How long the sign-in is given. The server waits three minutes. */
-export const SIGN_IN_TIMEOUT_MS = 180_000;
+const SIGN_IN_MINUTES = 5;
+/** How long the sign-in is given: never less than the server waits (`defaults.LoginTimeout`). */
+export const SIGN_IN_TIMEOUT_MS = SIGN_IN_MINUTES * 60_000;
 
 export interface VillageSignIn {
   /** A sign-in is open in the browser and not yet finished. */
@@ -83,7 +84,7 @@ export function useVillageSignIn(
       setWaiting(false);
       return true;
     }
-    if (outcome === 'timed-out') setFailure('the sign-in did not finish in the browser within three minutes. try again.');
+    if (outcome === 'timed-out') setFailure(`no answer from your browser after ${SIGN_IN_MINUTES} minutes.`);
     setWaiting(false);
     return false;
   }, [pollMs, timeoutMs]);

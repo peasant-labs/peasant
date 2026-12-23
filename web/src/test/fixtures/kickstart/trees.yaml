@@ -7,6 +7,7 @@ requiredNames:
   - empty
   - unknown-kind-and-state
   - forest-two-selected
+  - two-harnesses
 cases:
   - name: forest
     tree:
@@ -38,3 +39,16 @@ cases:
         - {id: s-one, parentId: g-main, kind: session, state: all, label: fix the ledger rounding, sessionId: s-one}
         - {id: s-two, parentId: g-main, kind: session, state: all, label: add a CSV export, sessionId: s-two}
         - {id: p-locked, kind: project, state: none, label: ambiguous-rule, locked: true}
+  # Two projects, two harnesses, nothing selected: what the first-sessions step
+  # searches, filters and regroups.
+  - name: two-harnesses
+    tree:
+      nodes:
+        - {id: p-ledger, kind: project, state: none, label: ledger, childCount: 2}
+        - {id: g-main, parentId: p-ledger, kind: branch, state: none, label: main, childCount: 1}
+        - {id: s-one, parentId: g-main, kind: session, state: none, label: fix the ledger rounding, harness: claude-code, sessionId: s-one}
+        - {id: g-export, parentId: p-ledger, kind: branch, state: none, label: export, childCount: 1}
+        - {id: s-two, parentId: g-export, kind: session, state: none, label: add a CSV export, harness: codex, sessionId: s-two}
+        - {id: p-orchard, kind: project, state: none, label: orchard, childCount: 1}
+        - {id: g-orchard, parentId: p-orchard, kind: branch, state: none, label: main, childCount: 1}
+        - {id: s-three, parentId: g-orchard, kind: session, state: none, label: prune the old rows, harness: codex, sessionId: s-three}

@@ -71,6 +71,10 @@ func newLockHarness(t *testing.T) *lockHarness {
 			h.touched <- struct{}{}
 			return func() bool { return true }
 		},
+		// The section list, whose stops this suite answers and hides.
+		model: func(scope onboarding.ModelScope) onboarding.Model {
+			return onboarding.BuildModel(onboarding.Options{Scope: scope})
+		},
 		emit: func(event schema.LocalKickstartEvent) {
 			h.mu.Lock()
 			defer h.mu.Unlock()

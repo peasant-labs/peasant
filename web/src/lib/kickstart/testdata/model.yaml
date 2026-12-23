@@ -210,8 +210,22 @@ statuses:
     - a-finished-import-without-counts-is-refused
     - a-negative-count-is-refused
     - an-unknown-status-is-refused
+    - a-running-import-says-how-far-it-is
+    - a-stage-with-no-total-yet-has-no-progress
+    - progress-never-passes-its-total
     - a-body-that-is-not-an-object-is-refused
   cases:
+    - name: a-running-import-says-how-far-it-is
+      body: {status: running, progress: {DISCOVER: {total: 9, done: 9, ended: true}, EXTRACT+WRITE: {total: 40, done: 12, ended: false}}}
+      end: null
+      progress: {done: 12, total: 40}
+    - name: a-stage-with-no-total-yet-has-no-progress
+      body: {status: running, progress: {EXTRACT+WRITE: {total: 0, done: 0, ended: false}}}
+      end: null
+    - name: progress-never-passes-its-total
+      body: {status: running, progress: {EXTRACT+WRITE: {total: 4, done: 5, ended: false}}}
+      end: null
+      progress: {done: 4, total: 4}
     - name: a-finished-import-ends-with-its-counts
       body: {status: done, result: {new: 4, updated: 2, unchanged: 325, errors: 0, indexed: 0, computed: 0, duration: 1s}}
       end: {state: idle, new: 4, updated: 2, error: null}

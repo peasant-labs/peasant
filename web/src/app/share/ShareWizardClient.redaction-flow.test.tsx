@@ -2,7 +2,7 @@ import { act, useCallback, useEffect, type ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ShareWizardClient } from '@/app/share/ShareWizardClient';
+import { ShareWizardClient, WizardRailLabels } from '@/app/share/ShareWizardClient';
 import { PublishProvider, usePublishState } from '@/contexts/PublishContext';
 import type { RedactionStep } from '@/components/share/RedactionStep';
 import type { ShareFooterActions } from '@/components/share/footer-actions';
@@ -228,8 +228,10 @@ describe('ShareWizardClient redaction flow', () => {
       ).toBeInTheDocument();
 
       const rail = screen.getByRole('navigation', { name: 'publish progress' });
-      await user.click(within(rail).getByRole('button', { name: /publish/i }));
+      // Nothing is published before its scan passed, from the rail either.
+      expect(within(rail).getByRole('button', { name: WizardRailLabels.Publish })).toBeDisabled();
       await user.click(screen.getByRole('button', { name: /back/i }));
+      await user.click(within(rail).getByRole('button', { name: WizardRailLabels.Redact }));
 
       expect(
         await screen.findByText('Scanning your work for sensitive content'),
@@ -247,7 +249,7 @@ describe('ShareWizardClient redaction flow', () => {
         within(review).getByText(REDACTION_STEP_MATCH.redactedReplacement),
       ).toBeInTheDocument();
 
-      await user.click(within(rail).getByRole('button', { name: /publish/i }));
+      await user.click(within(rail).getByRole('button', { name: WizardRailLabels.Publish }));
       await user.click(screen.getByRole('button', { name: /back/i }));
 
       review = await screen.findByRole('region', { name: 'redaction review' });
@@ -283,8 +285,10 @@ describe('ShareWizardClient redaction flow', () => {
     expect(screen.getAllByRole('button', { name: 'next: publish' })).toHaveLength(1);
 
     const rail = screen.getByRole('navigation', { name: 'publish progress' });
-    await user.click(within(rail).getByRole('button', { name: /publish/i }));
+    // Nothing is published before its scan passed, from the rail either.
+    expect(within(rail).getByRole('button', { name: WizardRailLabels.Publish })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: /back/i }));
+    await user.click(within(rail).getByRole('button', { name: WizardRailLabels.Redact }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(REDACTION_STEP_SCAN_FAILURE);
     expect(

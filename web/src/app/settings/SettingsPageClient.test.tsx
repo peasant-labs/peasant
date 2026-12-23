@@ -693,11 +693,11 @@ describe('auto-publish rules', () => {
   it('saves a rule with no collective and says only the owner can read what it publishes', async () => {
     const { group, collective, save } = await newRuleForm();
     expect(collective).not.toBeChecked();
-    expect(group).toHaveTextContent('with none, only you can read it.');
+    expect(group).toHaveTextContent('with none, a new one is private to you, and an update keeps its readers.');
     await save();
     expect(mutations().map(({ body }) => body)).toEqual([{ kind: 'folder', match: '~/work/acme/**', events: ['pre-push'], collectives: [] }]);
     const item = document.querySelector<HTMLElement>('[data-rule-id]')!;
-    expect(item).toHaveTextContent('publishes on git push, only you can read it');
+    expect(item).toHaveTextContent('publishes on git push, new ones private to you');
     expect(item).not.toHaveTextContent('collective');
   });
 

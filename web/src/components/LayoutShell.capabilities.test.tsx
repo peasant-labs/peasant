@@ -72,6 +72,7 @@ beforeEach(() => {
 const hydration = YAML.parse(readFileSync(resolve(process.cwd(), 'src/components/testdata/shell_hydration.yaml'), 'utf8')) as {
   requiredNames: string[];
   cases: { name: string; pathname: string; bounded: boolean }[];
+  chrome: { pathname: string; sidebar: boolean }[];
 };
 
 describe('static shell hydration', () => {
@@ -115,6 +116,20 @@ function mockHttp(row: CapabilityCase): void {
     throw new Error(`unexpected test request ${url.pathname}`);
   });
 }
+
+describe('LayoutShell — setup owns the whole screen', () => {
+  it.each(hydration.chrome)('$pathname has a sidebar: $sidebar', async ({ pathname, sidebar }) => {
+    mockHttp(UI_CAPABILITY_CASES[0]);
+    route.pathname = pathname;
+    const { container } = render(<LayoutShell>body</LayoutShell>);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(container.querySelector('.asb-layout') !== null).toBe(sidebar);
+    expect(screen.queryByRole('button', { name: FeedbackLauncherLabels.Trigger }) !== null).toBe(sidebar);
+    expect(screen.getByRole('main')).toHaveTextContent('body');
+  });
+});
 
 describe('LayoutShell — the code map stays route-only whatever the server advertises', () => {
   it.each(UI_CAPABILITY_CASES.map((row) => [row.name, row] as const))(

@@ -33,10 +33,13 @@ export function ConfigDiff({ diff }: { diff: KickstartDiff }) {
   return (
     <details className="ks-diff">
       <summary>
-        <span>exact changes to {diff.file}</span>
-        <span className="ks-num">
-          <span className="ks-churn-add">+{added}</span> <span className="ks-churn-del">−{removed}</span>
+        <span>
+          changes to {diff.file}{' '}
+          <span className="ks-num">
+            <span className="ks-churn-add">+{added}</span> <span className="ks-churn-del">−{removed}</span>
+          </span>
         </span>
+        <span className="ks-diff-toggle" aria-hidden="true" />
       </summary>
       <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
         <DiffView file={diff.file} hunks={hunks} />

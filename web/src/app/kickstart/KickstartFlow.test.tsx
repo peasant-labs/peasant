@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WizardClient } from './WizardClient';
+import { FullFlow } from '@/test/FullFlow';
 import { settingsSection } from '@/lib/settings/catalog';
 import { loadCases } from '@/test/fixtures/kickstart';
 import { playCase, teardown } from '@/test/kickstartHarness';
@@ -37,7 +37,7 @@ for (const [title, path] of Object.entries(FILES)) {
   describe(title, () => {
     for (const entry of loadCases(path)) {
       it(entry.name, async () => {
-        await playCase(entry, <WizardClient />, ['section']);
+        await playCase(entry, <FullFlow />, ['section']);
         if (typeof entry.section === 'string') {
           // The link lands on a section the settings page really has, not on
           // the default it falls back to for a name it does not know.

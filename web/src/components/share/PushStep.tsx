@@ -6,8 +6,9 @@ import type { SyncPushResponse } from '@peasant-labs/schema';
 import { Button, Checkbox, ProviderIcon } from '@/lib/ft-ui';
 import { runPush } from '@/lib/share/push';
 import { PublishingRequestError } from '@/lib/share/publishing';
-import { pushHeadline, pushRowResult, type PushRowResult } from '@/lib/share/pushSummary';
+import { pushHeadline, pushRowResult, readerLine, type PushRowResult } from '@/lib/share/pushSummary';
 import { redactionCacheKey, type RedactionCache } from '@/lib/share/redactionScan';
+import { ChooserStatus, chooserPublishState } from '@/lib/share/chooserFilter';
 import { sessionPreviewTitle } from '@/lib/share/sessionLabel';
 import { SLOW_AFTER_MS, timeSoFar } from '@/lib/share/checkingStage';
 import type { ShareSession } from '@/lib/share/types';
@@ -15,6 +16,7 @@ import { DEFAULT_REDACTION_LEVEL, type SelectableRedactionLevel } from '@/lib/sh
 import { useVillageSignIn } from '@/lib/kickstart/useVillageSignIn';
 import { collectiveNames, collectiveNote } from '@/components/session-detail/v2/publish/publishModel';
 import type { SetShareFooterActions } from '@/components/share/footer-actions';
+import { useReaders, type ReadersRead } from '@/components/share/useReaders';
 import { useWizardCollectives } from '@/components/share/useWizardCollectives';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
@@ -29,17 +31,28 @@ function onlineUrl(): string {
 export const PushStepLabels = Object.freeze({
   Publish: 'publish',
   TryAgain: 'try again',
+  ReadAgain: 'read again',
   LogIn: 'log in',
   OpenOnline: 'open peasant online',
   Sessions: 'your sessions',
+  /** Who can read what is sent, before and after the push. */
+  Readers: /^who can read/,
+  Slow: /keep this page open/,
 } as const);
 
 type Push =
   | { phase: 'idle' }
-  | { phase: 'pushing'; startedAt: number }
+  /** `before`: the answer of the push that this one tries again. */
+  | { phase: 'pushing'; startedAt: number; before: SyncPushResponse | null }
   | { phase: 'done'; response: SyncPushResponse }
   /** `refused`: the server turned the request away, so nothing was sent. */
-  | { phase: 'error'; message: string; refused: boolean };
+  | { phase: 'error'; message: string; refused: boolean; before: SyncPushResponse | null };
+
+/** The last answer peasant gave, also while a retry runs or after it failed. */
+function lastAnswer(push: Push): SyncPushResponse | null {
+  if ('response' in push) return push.response;
+  return 'before' in push ? push.before : null;
+}
 
 const NO_COLLECTIVES: ReadonlySet<string> = new Set();
 
@@ -55,16 +68,17 @@ function usePush(sessionIds: string[], redactionLevel: SelectableRedactionLevel)
   const start = useCallback(async (add: readonly string[]) => {
     if (running.current) return;
     running.current = true;
-    setPush({ phase: 'pushing', startedAt: Date.now() });
+    setPush((previous) => ({ phase: 'pushing', startedAt: Date.now(), before: lastAnswer(previous) }));
     try {
       const response = await runPush(sessionIds, redactionLevel, { add, remove: [] });
       setPush({ phase: 'done', response });
     } catch (error: unknown) {
-      setPush({
+      setPush((previous) => ({
         phase: 'error',
+        before: lastAnswer(previous),
         message: error instanceof Error ? error.message : String(error),
         refused: error instanceof PublishingRequestError && error.status >= 400 && error.status < 500,
-      });
+      }));
     } finally {
       running.current = false;
     }
@@ -143,6 +157,7 @@ export function PushStep({
   const { push, start } = usePush(sessionIds, redactionLevel);
   const startedAt = push.phase === 'pushing' ? push.startedAt : null;
   const answer = push.phase === 'done' ? push.response : null;
+  const answered = lastAnswer(push);
   const stopped = push.phase === 'error' ? push : null;
   const elapsedMs = useElapsed(startedAt);
   const { read, retry } = useWizardCollectives(sessionIds[0], !useMock);
@@ -181,16 +196,19 @@ export function PushStep({
   }, [add, editable, onFooterActionsChange, reading, retryable, signedOut, start, useMock]);
 
   const results = useMemo(
-    () => answer && new Map(answer.sessions.map((session) => [session.sessionId, session])),
-    [answer],
+    () => answered && new Map(answered.sessions.map((session) => [session.sessionId, session])),
+    [answered],
   );
+  const readersRead = useReaders(sessionIds, answered);
+  const members = useMemo(() => new Map(collectives.map(({ group }) => [group.id, group.member_count])), [collectives]);
   const url = onlineUrl();
 
   return (
     <div className="share-send">
       {startedAt !== null && (
-        <div className="share-send-status" role="status">
-          <p><LoaderCircle className="animate-spin" aria-hidden="true" />publishing {plural(selected.length, 'session')}…</p>
+        <div className="share-send-status">
+          {/* The time is outside the live region, which would speak every second. */}
+          <p role="status"><LoaderCircle className="animate-spin" aria-hidden="true" />publishing {plural(selected.length, 'session')}…</p>
           {elapsedMs >= SLOW_AFTER_MS && <p className="share-send-note"><span className="tabular-nums">{timeSoFar(elapsedMs)}.</span> long sessions take longer to send. keep this page open.</p>}
         </div>
       )}
@@ -204,7 +222,7 @@ export function PushStep({
         <ErrorCard>
           {/* No answer is not proof that nothing left: a push that lost its
               connection may have sent some sessions already. */}
-          <p className="share-send-title">{stopped.refused ? 'nothing was sent.' : 'publishing stopped before peasant said what was sent.'}</p>
+          <p className="share-send-title">{stopped.refused ? (stopped.before ? 'nothing more was sent.' : 'nothing was sent.') : 'publishing stopped before peasant said what was sent.'}</p>
           <p className="share-send-note">{stopped.message}</p>
           {!stopped.refused && <p className="share-send-note">some sessions may be online already. trying again updates those and sends the rest.</p>}
         </ErrorCard>
@@ -225,7 +243,8 @@ export function PushStep({
         </>}
       </section>
 
-      <section className="share-send-who" aria-labelledby="share-send-who">
+      {answered && <ReadersNow read={readersRead} total={selected.length} firstOnly={selected.every((session) => chooserPublishState(session.shareStatus) === ChooserStatus.NotPublished.lists)} members={members} />}
+      {!answered && <section className="share-send-who" aria-labelledby="share-send-who">
         <h2 id="share-send-who">who can read {selected.length === 1 ? 'it' : 'them'}</h2>
         {useMock && <p className="share-send-fact">these are example sessions, so nothing can be published.</p>}
         {reading && <p className="share-send-fact" role="status"><LoaderCircle className="animate-spin" aria-hidden="true" />reading your collectives…</p>}
@@ -243,19 +262,16 @@ export function PushStep({
             <Button size="sm" variant="secondary" icon={RotateCcw} onClick={retry}>{PushStepLabels.TryAgain}</Button>
           </div>
         )}
-        {(results ? add.length : collectives.length) > 0 && (
+        {collectives.length > 0 && (
           <ul>
-            {(results ? collectives.filter((collective) => ticked.has(collective.group.id)) : collectives).map((collective) => {
+            {collectives.map((collective) => {
               const { id, name, member_count: members } = collective.group;
               const note = collectiveNote(collective);
               return (
                 <li key={id}>
                   <label className="share-send-row">
-                    {!results && <Checkbox checked={ticked.has(id)} disabled={!editable} onChange={(on) => tick(id, on)} aria-label={name} />}
-                    <span className="share-send-name">
-                      <span className="share-send-title" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{name}</span>
-                      {note && <span className="share-send-note">{note}</span>}
-                    </span>
+                    <Checkbox checked={ticked.has(id)} disabled={!editable} onChange={(on) => tick(id, on)} aria-label={name} />
+                    <CollectiveName name={name} note={note} />
                     <span className="share-send-state tabular-nums">{plural(members, 'member')}</span>
                   </label>
                 </li>
@@ -263,14 +279,69 @@ export function PushStep({
             })}
           </ul>
         )}
-        {(read.status === 'ready' || read.status === 'error') && (!results || add.length === 0) && (
+        {(read.status === 'ready' || read.status === 'error') && (
           <p className="share-send-fact">
             <LockKeyhole aria-hidden="true" />
-            <span>{audienceLine({ total: selected.length, updates, ticked: add.length, listed: results ? 0 : collectives.length })}</span>
+            <span>{audienceLine({ total: selected.length, updates, ticked: add.length, listed: collectives.length })}</span>
           </p>
         )}
-      </section>
+      </section>}
     </div>
+  );
+}
+
+function CollectiveName({ name, note }: { name: string; note?: string | null }) {
+  return (
+    <span className="share-send-name">
+      <span className="share-send-title" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{name}</span>
+      {note && <span className="share-send-note">{note}</span>}
+    </span>
+  );
+}
+
+/** Who can read the sessions once a push answered. With none of them online, there is nothing to read. */
+function ReadersNow({ read: { readers, error, retry }, total, firstOnly, members }: {
+  read: ReadersRead;
+  total: number;
+  /** None of the sessions was online before. */
+  firstOnly: boolean;
+  /** How many members each of the account's collectives has. */
+  members: ReadonlyMap<string, number>;
+}) {
+  if (readers?.published === 0) return null;
+  const them = total === 1 ? 'it' : 'them';
+  return (
+    <section className="share-send-who" aria-labelledby="share-send-who">
+      <h2 id="share-send-who">who can read {them}</h2>
+      {error !== null && (
+        <div className="share-send-login" role="alert">
+          <p>couldn’t read who can read {them}. open peasant online to see.</p>
+          <p className="share-send-note">{error}</p>
+          <Button size="sm" variant="secondary" icon={RotateCcw} onClick={retry}>{PushStepLabels.ReadAgain}</Button>
+        </div>
+      )}
+      {readers === null && error === null && <p className="share-send-fact" role="status"><LoaderCircle className="animate-spin" aria-hidden="true" />asking peasant online…</p>}
+      {readers !== null && readers.collectives.length > 0 && (
+        <ul>
+          {readers.collectives.map((reader) => {
+            const count = members.get(reader.id);
+            return (
+              <li key={reader.id} className="share-send-row">
+                <CollectiveName name={reader.name} note={readerLine(reader, readers.published)} />
+                {count !== undefined && <span className="share-send-state tabular-nums">{plural(count, 'member')}</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {readers !== null && readers.collectives.length === 0 && (
+        <p className="share-send-fact">
+          <LockKeyhole aria-hidden="true" />
+          {/* An update can be public, which the collectives do not say. */}
+          <span>{firstOnly ? `only you can read ${them} until you add a collective.` : `no collective can read ${them}.`}</span>
+        </p>
+      )}
+    </section>
   );
 }
 

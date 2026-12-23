@@ -38,6 +38,7 @@ requiredNames:
 cases:
   - name: saved-true-with-running
     world:
+      model: sections
       listings: two-projects
       gate: true
       config: &licenseConfig |
@@ -75,6 +76,7 @@ cases:
 
   - name: saved-true-with-busy
     world:
+      model: sections
       listings: two-projects
       gate: true
       holdIngest: true
@@ -106,6 +108,7 @@ cases:
 
   - name: saved-true-with-failed
     world:
+      model: sections
       listings: two-projects
       gate: true
       # a redaction level this version cannot apply: the import refuses to start
@@ -144,6 +147,7 @@ cases:
   # case fails if it changes.
   - name: kickstart-save-with-a-behind-store-reports-the-upgrade
     world:
+      model: sections
       listings: two-projects
       gate: true
       behindStore: true
@@ -190,6 +194,7 @@ cases:
 
   - name: busy-offers-import-now
     world:
+      model: sections
       listings: two-projects
       gate: true
       holdIngest: true
@@ -234,6 +239,7 @@ cases:
   # that is not pushed.
   - name: import-now-after-a-finished-import-pushes-its-end
     world:
+      model: sections
       listings: two-projects
       gate: true
       holdIngest: true
@@ -283,6 +289,7 @@ cases:
   # then end.
   - name: a-later-import-reports-to-every-kept-saved-session
     world:
+      model: sections
       listings: two-projects
       gate: true
       holdIngest: true
@@ -332,6 +339,7 @@ cases:
 
   - name: second-commit-refused
     world:
+      model: sections
       listings: two-projects
       gate: true
       config: *licenseConfig
@@ -369,6 +377,7 @@ cases:
 
   - name: closed-committed-before-ingest-events
     world:
+      model: sections
       listings: two-projects
       gate: true
       holdIngest: true
@@ -396,6 +405,7 @@ cases:
 
   - name: ingest-imports-exactly-the-selected-set
     world:
+      model: sections
       listings: two-projects
       gate: true
       recordings: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
@@ -431,6 +441,7 @@ cases:
 
   - name: ingest-survives-a-closed-page
     world:
+      model: sections
       listings: two-projects
       gate: true
       holdIngest: true
@@ -475,6 +486,7 @@ cases:
 
   - name: live-snapshot-published-before-ingest
     world:
+      model: sections
       listings: two-projects
       gate: true
       holdIngest: true
@@ -502,6 +514,7 @@ cases:
 
   - name: next-steps-web-has-five
     world:
+      model: sections
       listings: two-projects
       gate: true
       config: *licenseConfig
@@ -528,6 +541,7 @@ cases:
 
   - name: auto-publish-next-step-targets-the-real-section
     world:
+      model: sections
       listings: two-projects
       gate: true
       config: *licenseConfig
@@ -550,6 +564,7 @@ cases:
 
   - name: other-scope-commit-creates-mine-theirs-rows-on-next-diff
     world:
+      model: sections
       listings: two-projects
       gate: true
       config: |
@@ -614,6 +629,7 @@ cases:
 
   - name: no-reset-in-any-response
     world:
+      model: sections
       listings: two-projects
       gate: true
       config: *licenseConfig
@@ -652,6 +668,7 @@ cases:
   # are still there and the next save can go through.
   - name: failed-save-keeps-the-session
     world:
+      model: sections
       listings: two-projects
       gate: true
       config: *licenseConfig
@@ -689,6 +706,7 @@ cases:
   # period that was shown, answered or not, as the terminal's finish step does.
   - name: retention-shown-unanswered-writes-the-shown-value
     world:
+      model: sections
       listings: two-projects
       gate: true
       config: *licenseConfig
@@ -715,6 +733,7 @@ cases:
   # expire" in the words of the retention stop, and never prints the number.
   - name: summary-names-never-expire-for-the-sentinel
     world:
+      model: sections
       listings: two-projects
       gate: true
       config: *licenseConfig
@@ -738,6 +757,7 @@ cases:
   # body's notes, in words that say the setup was saved and which part was not.
   - name: retention-failure-is-told-as-a-note-about-the-save
     world:
+      model: sections
       listings: two-projects
       gate: true
       config: *licenseConfig
@@ -766,6 +786,7 @@ cases:
   # user gave up and not the file as it was when the session opened.
   - name: take-theirs-summary-shows-the-file-value
     world:
+      model: sections
       listings: two-projects
       gate: true
       config: *licenseConfig
@@ -803,6 +824,7 @@ cases:
   # shows a row for it and the save is refused until the user chooses.
   - name: coupled-field-change-yields-a-row
     world:
+      model: sections
       listings: two-projects
       gate: true
       config: |
@@ -906,6 +928,7 @@ cases:
   # exactly as they were.
   - name: finish-step-outside-the-contract-is-refused-before-any-write
     world:
+      model: sections
       listings: two-projects
       gate: true
       config: *licenseConfig
@@ -933,6 +956,7 @@ cases:
   # stands. A step listed twice passes the closed set and fails the contract.
   - name: finish-body-breach-after-a-save-is-withheld-like-a-refusal
     world:
+      model: sections
       listings: two-projects
       gate: true
       config: *licenseConfig

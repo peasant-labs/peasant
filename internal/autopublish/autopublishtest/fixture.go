@@ -60,7 +60,7 @@ var fieldsOf = map[Driver][]string{
 	DriverRuleBody:    {"method", "body", "rulesFile", "unavailable", "status", "code"},
 	DriverPush:        {"rules", "rulesFile", "config", "flags", "unscoped", "noRemote", "sessions", "before", "villagePublic", "failShare", "stallShare", "failTranscriptRead", "failShareRead", "selected", "historical", "deleteRule", "reads", "outputOmits", "villageDecides", "privateBeforeAgain", "again", "errorContains", "outputContains", "publishes", "visibilityIntent", "public", "license", "audience", "others", "ownerUpdates", "ownerVisibilities", "attemptContains"},
 	DriverHook:        {"uploadExits"},
-	DriverVillageAuto: {"failTranscriptRead", "rules", "foreignHook", "handAdded", "forkUpstream", "hooksPath", "publications", "unrecorded", "signedOut", "errorContains", "outputContains", "output", "rule", "ruleIds", "installed", "binding"},
+	DriverVillageAuto: {"failTranscriptRead", "rules", "foreignHook", "handAdded", "forkUpstream", "hooksPath", "publications", "unrecorded", "signedOut", "errorContains", "outputContains", "output", "rule", "ruleIds", "installed", "binding", "statusContains"},
 }
 
 // SessionRole identifies one recorded session arrangement in the fixture.
@@ -227,6 +227,8 @@ type Expect struct {
 	ErrorContains  []string `yaml:"errorContains"`
 	OutputContains []string `yaml:"outputContains"`
 	OutputOmits    []string `yaml:"outputOmits"`
+	// StatusContains is what `village hooks status` then says of the repository.
+	StatusContains []string `yaml:"statusContains"`
 	Reads          *int     `yaml:"reads"`
 	// Publishes counts the uploads Village received; License is the license
 	// every upload after Before carried; Audience the collectives that can

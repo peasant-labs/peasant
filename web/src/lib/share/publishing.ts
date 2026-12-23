@@ -107,7 +107,7 @@ export function fetchVillageAuth(): Promise<SyncAuthResponse> {
 
 /**
  * Start the village sign-in. The server opens GitHub in the browser and waits
- * up to three minutes for it; the caller polls {@link fetchVillageAuth}.
+ * a few minutes for it; the caller polls {@link fetchVillageAuth}.
  */
 export function startVillageSignIn(): Promise<SyncLoginResponse> {
   return request('POST', '/api/v1/sync/login', zSyncLoginResponse);

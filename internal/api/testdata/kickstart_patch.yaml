@@ -12,7 +12,7 @@ requiredNames:
   - hidden-field-answer-refused
 cases:
   - name: one-answer-per-field
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -49,7 +49,7 @@ cases:
         json: {revision: "{saved}", stale: false}
 
   - name: unknown-field-key-refused
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -102,7 +102,7 @@ cases:
       - events: []
 
   - name: tree-ids-are-the-only-tree-answer
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -145,7 +145,7 @@ cases:
           "view.stops[key=review].summary.values.0": "selection: nothing chosen"
 
   - name: connect-accept-requires-connected
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -178,6 +178,7 @@ cases:
 
   - name: connect-skip-records-session-only
     world:
+      model: sections
       listings: two-projects
       gate: true
       config: |
@@ -222,6 +223,7 @@ cases:
   # is judged against the file as it is then.
   - name: resolutions-echo
     world:
+      model: sections
       listings: two-projects
       gate: true
       village: connected
@@ -290,7 +292,7 @@ cases:
       - configHas: ["license: CC0-1.0", "visibility: group"]
 
   - name: stale-tree-answer-names-the-array-it-replaced
-    world: {listings: two-projects}
+    world: {model: sections, listings: two-projects}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -314,7 +316,7 @@ cases:
   # A field the setup does not show takes no answer. The refusal names the field
   # and the condition that hides it, changes nothing, and publishes nothing.
   - name: hidden-field-answer-refused
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}

@@ -1,0 +1,213 @@
+'use client';
+
+import { useMemo, useState } from 'react';
+import { Button, FeedbackPanel, ProviderIcon, Skeleton } from '@/lib/ft-ui';
+import { ConflictPane } from '@/components/kickstart/ConflictPane';
+import { StaleNotice } from '@/components/kickstart/StaleNotice';
+import { ScanNotice, ScanProgress, useFinishedScans } from '@/components/kickstart/SelectionStep';
+import { formatCount } from '@/lib/setup/format';
+import { SETUP_COPY } from '@/lib/setup/copy';
+import { sessionRows, type ForestNode } from '@/lib/setup/forest';
+import { harnessName, SETUP_HARNESSES } from '@/lib/setup/harnesses';
+import { FIRST_SESSIONS_STEP, SAVED_STEPS } from '@/lib/setup/steps';
+import { kickstartCopy } from '@/lib/kickstart/copy';
+import type { KickstartField } from '@/lib/kickstart/model';
+import { useKickstartSession } from '@/lib/kickstart/useKickstartSession';
+import { useSelectedIds } from '@/lib/kickstart/useSelectedIds';
+import { KickstartCloseReason, KickstartScanState, KickstartScope } from '@/lib/kickstart/values';
+import { selectedIds, treeField } from '@/lib/kickstart/view';
+import { Importing } from './Importing';
+import { SetupDone } from './SetupDone';
+import { FirstSessionsList } from './FirstSessionsList';
+import { SetupPicture } from './SetupPicture';
+import { SetupShell, type SetupAction, type SetupRail } from './SetupShell';
+
+const NO_ROWS: readonly ForestNode[] = [];
+const NO_IDS: readonly string[] = [];
+const TITLE = 'first sessions';
+
+const SAVED_IDS: ReadonlySet<string> = new Set(SAVED_STEPS.map((step) => step.id));
+const ALL_IDS: ReadonlySet<string> = new Set([...SAVED_IDS, FIRST_SESSIONS_STEP]);
+const RAIL_STEPS = [...SAVED_STEPS, { id: FIRST_SESSIONS_STEP, label: 'first sessions (optional)' }];
+
+/** The selected ids of the served answer, or none while there is no answer to read. */
+function chosenOf(field: KickstartField | undefined): { ids: readonly string[]; error: string | null } {
+  if (field === undefined) return { ids: NO_IDS, error: null };
+  try {
+    return { ids: selectedIds(field), error: null };
+  } catch (failure) {
+    return { ids: NO_IDS, error: failure instanceof Error ? failure.message : String(failure) };
+  }
+}
+
+/**
+ * The optional step after setup is saved: choose the first sessions, watch them
+ * come in, and the finish. It is a session of its own on the server, the one the
+ * selection page edits, so a reload or a second tab joins it, and saving it is
+ * what starts the import.
+ */
+export function FirstSessions({
+  notes,
+  onBack,
+  onExit,
+  onFinish,
+}: {
+  /** What the save of the three steps had to say, if anything. */
+  notes: readonly string[];
+  onBack: () => void;
+  onExit: () => void;
+  onFinish: () => void;
+}) {
+  const api = useKickstartSession(KickstartScope.Selection);
+  const { session, tree, scan, ending } = api;
+  const copy = kickstartCopy(KickstartScope.Selection);
+  const [skipped, setSkipped] = useState(false);
+  const [finished, setFinished] = useState(false);
+  const finishedScans = useFinishedScans(scan);
+
+  const nodes: readonly ForestNode[] = tree === null ? NO_ROWS : tree.nodes;
+  const field = useMemo(() => session?.stops.map(treeField).find((found) => found !== undefined), [session]);
+  const { ids: served, error: chosenError } = useMemo(() => chosenOf(field), [field]);
+  const { ids: chosen, select } = useSelectedIds(served, api.selectIds);
+  const total = useMemo(() => sessionRows(nodes).length, [nodes]);
+  const scanned = scan !== null && scan.state === KickstartScanState.Done;
+
+  const committed = ending?.committed ?? null;
+  const rail = (completed: ReadonlySet<string>): SetupRail => ({
+    steps: RAIL_STEPS,
+    current: FIRST_SESSIONS_STEP,
+    completed,
+    reachable: committed === null && !skipped ? SAVED_IDS : new Set(),
+    // Setup is over once an import was started or skipped: the steps are not reopened from here.
+    onJump: committed === null && !skipped ? onBack : () => {},
+  });
+
+  if (skipped || finished) {
+    const ingest = api.ingest ?? committed?.ingest ?? null;
+    return (
+      <SetupDone
+        rail={{ ...rail(finished ? ALL_IDS : SAVED_IDS), current: null }}
+        imported={ingest === null ? 0 : ingest.new + ingest.updated}
+        chosen={chosen.length}
+        onExit={onExit}
+        onFinish={onFinish}
+      />
+    );
+  }
+  if (committed !== null) {
+    return (
+      <Importing
+        rail={rail(SAVED_IDS)}
+        ingest={api.ingest ?? committed.ingest}
+        notes={committed.diagnostics}
+        error={api.importError}
+        importAgain={() => void api.importNow()}
+        onExit={onExit}
+        onFinish={() => setFinished(true)}
+      />
+    );
+  }
+
+  const skip = () => setSkipped(true);
+  const expired = ending !== null && ending.reason === KickstartCloseReason.Expired;
+  const failure = expired || api.openError !== null;
+  // The forest is read again when a scan ends: until it is here, nothing is known to be missing.
+  const empty = !failure && scanned && tree !== null && !api.treeLoading && total === 0;
+  const listing = !failure && !empty && tree !== null && total > 0;
+  const primary: SetupAction = listing
+    ? { label: chosen.length > 0 ? `import ${formatCount(chosen.length)}` : 'import', run: () => void api.commit(), disabled: chosen.length === 0 || api.pending > 0, busy: api.committing }
+    : { label: 'skip for now', run: skip };
+
+  const conflicts = session === null ? [] : session.conflicts.length > 0 ? session.conflicts : api.refusal;
+  const problems = [api.commitError, api.answerError].filter((problem): problem is Error => problem !== null);
+
+  return (
+    <SetupShell
+      title={TITLE}
+      rail={rail(SAVED_IDS)}
+      onExit={onExit}
+      onBack={onBack}
+      primary={primary}
+      footNote={listing && chosen.length > 0 ? <span className="setup-foot-note" role="status">{formatCount(chosen.length)} chosen</span> : undefined}
+      footEnd={
+        listing ? (
+          <Button variant="secondary" className="setup-btn" onClick={skip}>
+            skip for now
+          </Button>
+        ) : undefined
+      }
+    >
+      {notes.length > 0 && (
+        <ul className="setup-notes" aria-label="notes from the save">
+          {notes.map((note, index) => (
+            <li key={`${index}:${note}`}>{note}</li>
+          ))}
+        </ul>
+      )}
+      {problems.map((problem) => (
+        <p key={problem.message} className="ks-refusal" role="alert">
+          {problem.message}
+        </p>
+      ))}
+      {failure ? (
+        <FeedbackPanel variant={expired ? 'empty' : 'error'} title={expired ? copy.expired.title : copy.openFailed}>
+          <span>{expired ? copy.expired.body : api.openError?.message}</span>
+          <Button variant="secondary" size="sm" onClick={() => void api.reopen()}>
+            {expired ? copy.expired.reopen : 'try again'}
+          </Button>
+        </FeedbackPanel>
+      ) : empty ? (
+        <NothingFound rescan={() => void api.rescan()} />
+      ) : (
+        <>
+          {session !== null && conflicts.length > 0 && (
+            <ConflictPane copy={copy} session={session} rows={conflicts} resolve={(key, resolution) => void api.resolve(key, resolution)} />
+          )}
+          {session !== null && <StaleNotice session={session} overwritten={api.overwritten} dismiss={api.dismissOverwritten} />}
+          <ScanProgress api={api} />
+          <ScanNotice scan={scan} />
+          {api.treeError !== null && (
+            <FeedbackPanel variant="error" title="the sessions could not be listed">
+              <span>{api.treeError.message}</span>
+              <Button variant="secondary" size="sm" onClick={() => void api.reloadTree()}>
+                try again
+              </Button>
+            </FeedbackPanel>
+          )}
+          {chosenError !== null && (
+            <FeedbackPanel variant="error" title="the selection cannot be shown">
+              <span>{chosenError}</span>
+            </FeedbackPanel>
+          )}
+          {!listing && api.treeError === null && scan?.state !== KickstartScanState.Error && <Skeleton label="listing your sessions" lines={4} />}
+          {listing && (
+            <FirstSessionsList nodes={nodes} chosen={chosen} onSelectionChange={select} sessionId={session?.id ?? null} scanGeneration={finishedScans} />
+          )}
+        </>
+      )}
+    </SetupShell>
+  );
+}
+
+/** A finished scan that found nothing: what would change that, and the way to look again. */
+function NothingFound({ rescan }: { rescan: () => void }) {
+  return (
+    <div className="setup-hero">
+      <div className="setup-hero-text">
+        <h2 className="setup-h-step">{SETUP_COPY.noSessionsTitle}</h2>
+        <p className="setup-lede">{SETUP_COPY.noSessionsBody}</p>
+        <ul className="setup-harnesses">
+          {SETUP_HARNESSES.map((harness) => (
+            <li key={harness}>
+              <ProviderIcon harness={harness} accent /> {harnessName(harness)}
+            </li>
+          ))}
+        </ul>
+        <Button variant="secondary" className="setup-btn" onClick={rescan}>
+          scan again
+        </Button>
+      </div>
+      <SetupPicture picture="empty" />
+    </div>
+  );
+}

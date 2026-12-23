@@ -228,9 +228,11 @@ type Option struct {
 }
 
 // ActionOption is one labeled action on an action field. Token is the wire value.
+// Description is the line under the label, for a question drawn as a list.
 type ActionOption struct {
-	Token string
-	Label string
+	Token       string
+	Label       string
+	Description string
 }
 
 // ExampleLineKind is the semantic role of one privacy-example row.
@@ -300,11 +302,14 @@ type WriteContext struct {
 	LoginAvailable   bool
 	ConnectAnswer    ConnectAnswer
 	ClaudeSessions   bool
-	ScanState        ScanState
-	ScanErr          error
-	LockedNodes      int
-	DiscoveredRoots  int
-	SelectedRoots    int
+	// ClaudeInstalled reports that Claude Code keeps a folder on this computer,
+	// known before any scan. It decides only while a scan has no answer yet.
+	ClaudeInstalled bool
+	ScanState       ScanState
+	ScanErr         error
+	LockedNodes     int
+	DiscoveredRoots int
+	SelectedRoots   int
 }
 
 // Field is one authored setting. Visibility is data on Conditions, not a method
@@ -548,7 +553,7 @@ func IntChoice(key FieldKey, label, desc string, l Lens[int], opts []EnumOption[
 func Action(key FieldKey, label, desc string, opts ...ActionOption) Field {
 	options := make([]Option, len(opts))
 	for i, opt := range opts {
-		options[i] = Option{Value: opt.Token, Label: opt.Label}
+		options[i] = Option{Value: opt.Token, Label: opt.Label, Description: opt.Description}
 	}
 	return &field{
 		key:         key,
@@ -785,23 +790,9 @@ func renderPrivacyExample(level redact.RedactionLevel) ([]ExampleLine, error) {
 				"the validated category resolved to an empty public label",
 				"restore the canonical category mapping")
 		}
-		matches := redactor.Detect(sample.before)
-		found := false
-		for _, match := range matches {
-			found = found || match.Category == sample.category
-		}
-		if !found {
-			return nil, privacyExampleError(
-				fmt.Sprintf("the synthetic %s sample did not trigger its claimed category", sample.category),
-				"the real redactor detection result contains no matching category",
-				"update the safe sample if its rule shape changed, or repair the missing redaction rule")
-		}
-		after := redactor.RedactText(sample.before)
-		if after == sample.before {
-			return nil, privacyExampleError(
-				fmt.Sprintf("the synthetic %s sample remained unchanged at the %s level", sample.category, level),
-				"detection claimed the category but the real redaction output did not change",
-				"repair the redactor replacement behavior instead of hard-coding example output")
+		after, err := redactSample(redactor, level, sample.before, sample.category)
+		if err != nil {
+			return nil, err
 		}
 		heading := strings.ToLower(label.String())
 		if sample.category == redact.CategoryPII {
@@ -814,6 +805,46 @@ func renderPrivacyExample(level redact.RedactionLevel) ([]ExampleLine, error) {
 		)
 	}
 	return lines, nil
+}
+
+// redactionSampleLines is one safe sample before and after the real redactor at
+// level. It fails rather than show a result the redactor did not produce.
+func redactionSampleLines(level redact.RedactionLevel, before string, category redact.Category) ([]ExampleLine, error) {
+	redactor, err := redact.NewRedactor(level, nil, redact.XDGPaths{})
+	if err != nil {
+		return nil, privacyExampleError(
+			fmt.Sprintf("the %s privacy example redactor could not be constructed", level),
+			err.Error(),
+			"repair the redactor configuration or constructor before showing privacy claims")
+	}
+	after, err := redactSample(redactor, level, before, category)
+	if err != nil {
+		return nil, err
+	}
+	return []ExampleLine{{Kind: ExampleLineBefore, Text: before}, {Kind: ExampleLineAfter, Text: after}}, nil
+}
+
+// redactSample redacts one sample and proves the redactor both detected its
+// category and changed it.
+func redactSample(redactor redact.Redactor, level redact.RedactionLevel, before string, category redact.Category) (string, error) {
+	found := false
+	for _, match := range redactor.Detect(before) {
+		found = found || match.Category == category
+	}
+	if !found {
+		return "", privacyExampleError(
+			fmt.Sprintf("the synthetic %s sample did not trigger its claimed category", category),
+			"the real redactor detection result contains no matching category",
+			"update the safe sample if its rule shape changed, or repair the missing redaction rule")
+	}
+	after := redactor.RedactText(before)
+	if after == before {
+		return "", privacyExampleError(
+			fmt.Sprintf("the synthetic %s sample remained unchanged at the %s level", category, level),
+			"detection claimed the category but the real redaction output did not change",
+			"repair the redactor replacement behavior instead of hard-coding example output")
+	}
+	return after, nil
 }
 
 func privacyExampleError(what, why, fix string) error {

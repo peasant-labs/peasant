@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WizardClient } from './WizardClient';
+import { FullFlow } from '@/test/FullFlow';
 import { loadCases } from '@/test/fixtures/kickstart';
 import { playCase, teardown } from '@/test/kickstartHarness';
 
@@ -12,7 +12,7 @@ vi.mock('next/navigation', () => ({
 }));
 
 /**
- * The mounted /kickstart route on the real WebSocket provider, with the HTTP
+  * The flow on the real WebSocket provider, with the HTTP
  * and WebSocket boundary played from fixtures. The page must draw what the
  * server served and decide nothing on top of it.
  */
@@ -21,10 +21,10 @@ afterEach(teardown);
 
 const PATH = 'src/app/kickstart/testdata/wizard_render.yaml';
 
-describe('/kickstart renders the served model', () => {
+describe('the flow renders the served model', () => {
   for (const entry of loadCases(PATH)) {
     it(entry.name, async () => {
-      await playCase(entry, <WizardClient />);
+      await playCase(entry, <FullFlow />);
     });
   }
 });

@@ -89,7 +89,7 @@ cases:
   # No body is not an empty object: it is its own refusal, on both routes that
   # take one.
   - name: open-without-a-body-is-refused
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         status: 400
@@ -102,7 +102,7 @@ cases:
         json: {code: kickstart_body_missing}
 
   - name: body-that-is-not-one-object-is-refused
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       # an array, a field the contract does not declare, and a scope that is
       # not full or selection are bodies the declared shape does not accept
@@ -140,7 +140,7 @@ cases:
         absent: [activeSessionId]
 
   - name: answer-with-nothing-to-do-is-refused
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}
@@ -168,7 +168,7 @@ cases:
   # A server started without a configuration file has nowhere to keep a setup,
   # and says so on every kickstart route.
   - name: server-without-a-configuration-file-is-unavailable-on-every-route
-    world: {listings: two-projects, gate: true, unconfigured: true}
+    world: {model: sections, listings: two-projects, gate: true, unconfigured: true}
     steps:
       - call: GET /api/v1/kickstart/status
         status: 503
@@ -201,6 +201,7 @@ cases:
   # holds it, writes nothing, and leaves the session to try again.
   - name: save-while-another-change-holds-the-file-is-busy
     world:
+      model: sections
       listings: two-projects
       gate: true
       lockWait: 50ms
@@ -230,7 +231,7 @@ cases:
   # The host guard answers before any handler: a request whose Host does not name
   # a loopback address is refused on every route, reads and writes alike.
   - name: foreign-host-is-refused-on-every-route
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: GET /api/v1/kickstart/status
         host: site.example
@@ -290,7 +291,7 @@ cases:
   # so a token outside it never reaches the plan: it is an invalid body, and
   # kickstart_connect_unknown has no request that raises it.
   - name: unknown-connect-token-is-an-invalid-body
-    world: {listings: two-projects, gate: true}
+    world: {model: sections, listings: two-projects, gate: true}
     steps:
       - call: POST /api/v1/kickstart/sessions
         body: {scope: full}

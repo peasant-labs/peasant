@@ -121,12 +121,12 @@ cases:
           - your choices
           - what this does
           - nothing is published when setup finishes.
-          - exact changes to config.yaml
+          - changes to config.yaml
       - expectOrder:
           - saved values that changed while you set up
           - your choices
-          - exact changes to config.yaml
-      - expectDetails: {summary: exact changes to config.yaml, open: false}
+          - changes to config.yaml
+      - expectDetails: {summary: changes to config.yaml, open: false}
 
   - name: opening-stop-draws-its-controls
     server:
