@@ -719,7 +719,7 @@ func (p *Program) donePage(out *page) {
 		b.text(p.look.strong, 0, "you're set up")
 		b.text(p.look.ink3, 0, p.imported())
 	}
-	if p.result != nil {
+	if p.result != nil && !p.stopped {
 		if p.result.Errors > 0 {
 			b.text(p.look.danger, 0, fmt.Sprintf("%d %s couldn't be imported.", p.result.Errors, defaults.SessionWord(p.result.Errors)))
 		}

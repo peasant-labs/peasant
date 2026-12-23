@@ -885,6 +885,7 @@ func (p *Program) startImport(count int) tea.Cmd {
 	p.importEpoch++
 	p.importing, p.importCount, p.importCancel, p.source = true, count, cancel, source
 	p.stopping, p.stopped, p.result, p.importErr, p.frame = false, false, nil, nil, 0
+	p.outcome.Result = nil
 	now := p.deps.Clock.Now()
 	p.frameAt = now
 	p.progress = ingestprogress.New(ingestprogress.Options{Theme: p.deps.Theme, StartedAt: now})
@@ -923,12 +924,14 @@ func (p *Program) importDone(m importDoneMsg) tea.Cmd {
 	}
 	p.importing = false
 	p.importCancel()
-	// A stopped read or write fails in its own words, not always as cancelled.
-	p.stopped = p.stopping && m.err != nil
+	// How a stopped import ends says nothing: it can fail in its own words, or
+	// end without an error and count what the stop cut short as failed. So a
+	// stop is a stop, as it is for `peasant harvest`, and nothing is reported.
+	p.stopped = p.stopping
+	p.result = m.result
 	if !p.stopped {
-		p.importErr = m.err
+		p.importErr, p.outcome.Result = m.err, m.result
 	}
-	p.result, p.outcome.Result = m.result, m.result
 	p.show(screenDone)
 	return nil
 }
