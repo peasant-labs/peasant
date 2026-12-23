@@ -15,7 +15,10 @@ const (
 	CondVillageDisconnected ConditionKind = "village-disconnected"
 	CondLoginAvailable      ConditionKind = "login-available"
 	CondClaudeSessions      ConditionKind = "claude-sessions-present"
-	CondAnswer              ConditionKind = "answer-equals"
+	// CondClaudeSessionsPossible holds while a scan has not ruled Claude Code
+	// out: it found Claude Code sessions, or it has not finished yet.
+	CondClaudeSessionsPossible ConditionKind = "claude-sessions-possible"
+	CondAnswer                 ConditionKind = "answer-equals"
 )
 
 // AllConditionKinds is the closed set.
@@ -25,6 +28,7 @@ var AllConditionKinds = []ConditionKind{
 	CondVillageDisconnected,
 	CondLoginAvailable,
 	CondClaudeSessions,
+	CondClaudeSessionsPossible,
 	CondAnswer,
 }
 
@@ -86,6 +90,8 @@ func (c Condition) holds(w WriteContext) bool {
 		return w.LoginAvailable
 	case CondClaudeSessions:
 		return w.ClaudeSessions
+	case CondClaudeSessionsPossible:
+		return w.ClaudeSessions || (w.ScanState != ScanDone && w.ScanState != ScanError)
 	case CondAnswer:
 		return answerToken(w, c.Field) == c.Value
 	default:

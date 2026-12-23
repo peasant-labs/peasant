@@ -1,0 +1,77 @@
+# The setup flow in three steps: which stops it has, the fields each one asks,
+# the words it says, and when a field shows. The words are the review's: the
+# terminal and the browser read them from here, so a change is a change of both.
+requiredNames:
+  - disconnected-with-claude-code
+  - connected-keeps-the-first-step
+  - retention-hidden-once-a-scan-found-no-claude-code
+  - retention-shown-while-the-scan-runs
+  - retention-hidden-when-a-scan-failed-without-claude-code
+stops:
+  - key: village
+    kind: connection
+    title: how you'll use
+    fields:
+      - key: village-connect
+        kind: action
+        label: how you'll use peasant
+        description: ""
+        options:
+          - {value: skip, label: local, description: everything stays on this computer.}
+          - {value: accept, label: online, description: log in to peasant online to share your sessions with others.}
+  - key: import-privacy
+    kind: config
+    title: import & privacy
+    fields:
+      - key: auto-ingest-new-branches
+        kind: toggle
+        label: new Git branches
+        description: sessions on a new Git branch come in without asking.
+        path: [selection, autoIngestNewBranches]
+        options:
+          - {value: "true", label: import automatically}
+          - {value: "false", label: leave out}
+      - key: claude-retention-days
+        kind: choice
+        label: claude code sessions
+        description: claude code deletes them after 30 days by default.
+        options:
+          - {value: "30", label: 30 days}
+          - {value: "90", label: 90 days}
+          - {value: "365", label: 1 year}
+          - {value: "99999", label: don't delete}
+      - key: redaction-level
+        kind: choice
+        label: redaction
+        description: hides keys and passwords, emails and names, file paths, and project names.
+        path: [redaction, level]
+        options:
+          - {value: standard, label: standard}
+        # one line before and one after, from the redactor itself
+        example: {before: wren@example.com, after: <EMAIL>}
+  - key: review
+    kind: review
+    title: review & save
+    fields:
+      - {key: review-notice, kind: notice, label: review & save, description: nothing is saved until you save here.}
+# Words of the older flow, and labels a new user cannot read. None may appear.
+forbidden: [agent, recorded, ingest, never expire, keep forever, collective, INTERNAL, village, license]
+cases:
+  - name: disconnected-with-claude-code
+    claudeSessions: true
+    scan: done
+    fields: [village-connect, auto-ingest-new-branches, claude-retention-days, redaction-level, review-notice]
+  - name: connected-keeps-the-first-step
+    connected: true
+    claudeSessions: true
+    scan: done
+    fields: [village-connect, auto-ingest-new-branches, claude-retention-days, redaction-level, review-notice]
+  - name: retention-hidden-once-a-scan-found-no-claude-code
+    scan: done
+    fields: [village-connect, auto-ingest-new-branches, redaction-level, review-notice]
+  - name: retention-shown-while-the-scan-runs
+    scan: running
+    fields: [village-connect, auto-ingest-new-branches, claude-retention-days, redaction-level, review-notice]
+  - name: retention-hidden-when-a-scan-failed-without-claude-code
+    scan: error
+    fields: [village-connect, auto-ingest-new-branches, redaction-level, review-notice]

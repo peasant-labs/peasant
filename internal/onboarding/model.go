@@ -8,8 +8,9 @@ import (
 	"slices"
 )
 
-// FlowKey is one stop in the setup flow. The eight configuration sections and
-// the three phases share this set so a stop has one identity.
+// FlowKey is one stop in the setup flow. The eight configuration sections, the
+// three phases and the combined import & privacy step share this set so a stop
+// has one identity.
 type FlowKey string
 
 const (
@@ -24,6 +25,10 @@ const (
 	FlowVillage     FlowKey = "village"
 	FlowReview      FlowKey = "review"
 	FlowIngest      FlowKey = "ingest"
+	// FlowImportPrivacy is the setup step that asks for new Git branches, Claude
+	// Code's retention and redaction together. It is not a settings section: the
+	// fields it holds each have their own.
+	FlowImportPrivacy FlowKey = "import-privacy"
 )
 
 // AllFlowKeys is the closed set, sections first in flow order, then phases
@@ -41,16 +46,18 @@ var AllFlowKeys = []FlowKey{
 	FlowVillage,
 	FlowReview,
 	FlowIngest,
+	FlowImportPrivacy,
 }
 
-// NewFlowKey accepts exactly the eight sections and three phases.
+// NewFlowKey accepts exactly the eight sections, the three phases and the
+// import & privacy step.
 func NewFlowKey(s string) (FlowKey, error) {
 	key := FlowKey(s)
 	if !key.IsValid() {
 		return "", fmt.Errorf(
 			"read setup stop %q.\n"+
 				"what: %q is not a setup stop.\n"+
-				"why: the closed set is the eight configuration sections plus village, review, and ingest.\n"+
+				"why: the closed set is the eight configuration sections plus village, review, ingest, and import-privacy.\n"+
 				"where: onboarding.NewFlowKey.\n"+
 				"when: a caller named a stop before the model was built.\n"+
 				"means: no stop was selected.\n"+
@@ -60,7 +67,7 @@ func NewFlowKey(s string) (FlowKey, error) {
 	return key, nil
 }
 
-// IsValid reports whether k is one of the eleven stops.
+// IsValid reports whether k is a stop of the closed set.
 func (k FlowKey) IsValid() bool { return slices.Contains(AllFlowKeys, k) }
 
 // String returns the stable token, or "unknown".
@@ -98,6 +105,8 @@ func (k FlowKey) Kind() StopKind {
 		return StopReview
 	case FlowIngest:
 		return StopIngest
+	case FlowImportPrivacy:
+		return StopConfig
 	default:
 		if _, ok := k.Section(); ok {
 			return StopConfig
@@ -287,7 +296,7 @@ type Section struct{}
 type Phase struct{}
 
 // Stop is one step. Key is its only identity. Section is set when Key is a
-// configuration section; Phase is set otherwise. Fields on a phase are action
+// configuration section and Phase when it is a phase; import & privacy is neither. Fields on a phase are action
 // or notice fields. Visible is the stop's show/hide data.
 type Stop struct {
 	Key     FlowKey
@@ -433,6 +442,13 @@ func (m Model) SectionStops() []Stop {
 		}
 	}
 	return out
+}
+
+// ImportsOnSave reports whether saving this model starts an import: it does when
+// the model has the ingest stop, which is where the import is shown.
+func (m Model) ImportsOnSave() bool {
+	_, ok := m.StopByKey(FlowIngest)
+	return ok
 }
 
 func joinKeys[T interface{ String() string }](keys []T) string {

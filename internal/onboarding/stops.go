@@ -63,13 +63,7 @@ func fullStops() []Stop {
 			Fields: []Field{
 				Toggle(FieldAutoIngest, "auto-ingest new branches in fully-selected projects",
 					"turn this on to import new branches of a fully-selected project without asking again.",
-					Lens[bool]{
-						Accessor: Accessor[bool]{
-							Get: func(cfg *config.Config) bool { return cfg.Selection.AutoIngestNewBranches },
-							Set: func(cfg *config.Config, v bool) { cfg.Selection.AutoIngestNewBranches = v },
-						},
-						Path: []string{"selection", "autoIngestNewBranches"},
-					}),
+					autoIngestLens()),
 			},
 		},
 		{
@@ -205,16 +199,42 @@ func fullStops() []Stop {
 	}
 }
 
+// The three lenses the section list and the setup steps both bind, so one saved
+// value has one reader and one writer whichever flow asks for it.
+
+func autoIngestLens() Lens[bool] {
+	return Lens[bool]{
+		Accessor: Accessor[bool]{
+			Get: func(cfg *config.Config) bool { return cfg.Selection.AutoIngestNewBranches },
+			Set: func(cfg *config.Config, v bool) { cfg.Selection.AutoIngestNewBranches = v },
+		},
+		Path: []string{"selection", "autoIngestNewBranches"},
+	}
+}
+
+func redactionLens() Lens[redact.RedactionLevel] {
+	return Lens[redact.RedactionLevel]{
+		Accessor: Accessor[redact.RedactionLevel]{
+			Get: func(cfg *config.Config) redact.RedactionLevel { return cfg.Redaction.Level },
+			Set: func(cfg *config.Config, v redact.RedactionLevel) { cfg.Redaction.Level = v },
+		},
+		Path: []string{"redaction", "level"},
+	}
+}
+
+func retentionLens() Lens[int] {
+	return Lens[int]{
+		Accessor: Accessor[int]{
+			Get: func(cfg *config.Config) int { return cfg.ClaudeRetentionDays },
+			Set: func(cfg *config.Config, v int) { cfg.ClaudeRetentionDays = v },
+		},
+	}
+}
+
 func privacyStop() Stop {
 	field := newChoice(FieldPrivacy, "redaction level",
 		"choose how much sensitive data peasant removes before a later explicit publication; this does not rewrite local imports.",
-		Lens[redact.RedactionLevel]{
-			Accessor: Accessor[redact.RedactionLevel]{
-				Get: func(cfg *config.Config) redact.RedactionLevel { return cfg.Redaction.Level },
-				Set: func(cfg *config.Config, v redact.RedactionLevel) { cfg.Redaction.Level = v },
-			},
-			Path: []string{"redaction", "level"},
-		},
+		redactionLens(),
 		privacyOptions())
 	field.example = privacyExample
 	return Stop{
@@ -331,12 +351,7 @@ func visibilityDescription(visibility schema.Visibility) string {
 func retentionField() Field {
 	field := IntChoice(FieldRetention, "how long claude code keeps its transcripts",
 		"choose when claude code deletes its own transcript files.",
-		Lens[int]{
-			Accessor: Accessor[int]{
-				Get: func(cfg *config.Config) int { return cfg.ClaudeRetentionDays },
-				Set: func(cfg *config.Config, v int) { cfg.ClaudeRetentionDays = v },
-			},
-		},
+		retentionLens(),
 		[]EnumOption[int]{
 			{Label: "30 days", Value: 30, Description: "removes claude transcripts after 30 days. this is the claude code default."},
 			{Label: "90 days", Value: 90, Description: "removes claude transcripts after 90 days."},
