@@ -245,6 +245,13 @@ the branches you chose replaces it. The review step shows that change. A rule wi
 imports a session that has no branch, such as one recorded in a detached checkout, even when
 `autoIngestNewBranches` is `true`; kickstart saves those sessions by session id.
 
+A session or branch that the list showed and you did not choose stays out, whatever
+`autoIngestNewBranches` says. Kickstart saves it as an exact exclusion: the whole branch when you
+chose nothing on it, or the single session when you chose others on the same branch. A branch that
+appears later still follows `autoIngestNewBranches`. A selection saved by an earlier version can lack
+these exclusions. While `autoIngestNewBranches` is `true`, a branch you left out then shows as chosen
+the next time you open the list. Clear it and save once more.
+
 An exact branch exclusion still wins when `autoIngestNewBranches` is `true`. Clearing one available
 branch records a denial for that physical clone and branch. It does not disable automatic discovery
 for another branch or a sibling clone.

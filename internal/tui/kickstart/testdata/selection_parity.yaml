@@ -65,6 +65,8 @@ cases:
       autoIngestNewBranches: false
       projects:
         - {harness: claude-code, gitRemote: "git@github.com:acme/tool.git", pathKeys: [clone-a], branches: [main]}
+      branchExclusions:
+        - {harness: claude-code, pathKey: clone-a, branches: [release]}
 
   - name: every-branch-row-of-a-multi-branch-project
     inventory: two-branches

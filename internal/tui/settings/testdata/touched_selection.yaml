@@ -1527,6 +1527,8 @@ derivationCases:
           projects:
             - {gitRemote: "git@github.com:acme/tool.git", clonePaths: [/fixtures/a], branches: [main]}
           sessions: [22222222-2222-4222-8222-222222222222]
+          exclusions:
+            branches: [{clonePath: /fixtures/a, branches: [release]}]
 
   - name: unchecked-unknown-group-contributes-no-branch
     harness: claude-code
@@ -1548,6 +1550,8 @@ derivationCases:
         claude-code:
           projects:
             - {gitRemote: "git@github.com:acme/tool.git", clonePaths: [/fixtures/a], branches: [main]}
+          exclusions:
+            sessions: [22222222-2222-4222-8222-222222222222]
 
   - name: harness-first-placeholder-worktree-becomes-explicit-sessions
     providerID: claude-code
@@ -1573,6 +1577,8 @@ derivationCases:
           projects:
             - {gitRemote: "git@github.com:acme/tool.git", branches: [develop]}
           sessions: [22222222-2222-4222-8222-222222222222]
+          exclusions:
+            sessions: [33333333-3333-4333-8333-333333333333]
 
   - name: flat-fully-checked-project-stays-branchless
     harness: claude-code

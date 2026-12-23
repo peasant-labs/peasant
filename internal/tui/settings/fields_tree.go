@@ -533,7 +533,7 @@ func (f *treeField) handleMessage(d *Draft, msg tea.Msg, allowFacet bool) tea.Cm
 			}
 			return cmd
 		}
-		next, changed, err := reconcileTouchedSelection(current, f.unmatched, scopes, d.Working().Selection.AutoIngestNewBranches)
+		next, changed, err := reconcileListedSelection(f.selectionRoots(), current, f.unmatched, scopes, d.Working().Selection.AutoIngestNewBranches)
 		if err != nil {
 			f.restoreSelectableState(before)
 			f.reconcileErr = f.actionableReconcileError(intent, err)

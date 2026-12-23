@@ -435,11 +435,14 @@ func normalizeSelection(selection config.SelectionConfig) config.SelectionConfig
 	return selection
 }
 
+// withoutClonePaths drops what is bound to a clone. The old wizard recorded no
+// clone paths, so its captures hold neither those nor branch exclusions.
 func withoutClonePaths(selection config.SelectionConfig) config.SelectionConfig {
 	for harness, configured := range selection.Harnesses {
 		for index := range configured.Projects {
 			configured.Projects[index].ClonePaths = nil
 		}
+		configured.Exclusions.Branches = nil
 		selection.Harnesses[harness] = configured
 	}
 	return selection

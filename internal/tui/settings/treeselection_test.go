@@ -31,8 +31,9 @@ type tsExpectProject struct {
 }
 
 type tsExpectHarness struct {
-	Projects []tsExpectProject `yaml:"projects"`
-	Sessions []string          `yaml:"sessions"`
+	Projects         []tsExpectProject `yaml:"projects"`
+	Sessions         []string          `yaml:"sessions"`
+	ExcludedSessions []string          `yaml:"excludedSessions"`
 }
 
 type tsCase struct {
@@ -105,7 +106,10 @@ func expectedSelection(c tsCase) TreeSelection {
 	}
 	ts.Harnesses = map[string]config.SelectionHarnessConfig{}
 	for h, eh := range c.ExpectHarnesses {
-		hc := config.SelectionHarnessConfig{Sessions: eh.Sessions}
+		hc := config.SelectionHarnessConfig{
+			Sessions:   eh.Sessions,
+			Exclusions: config.SelectionExclusions{Sessions: eh.ExcludedSessions},
+		}
 		for _, p := range eh.Projects {
 			hc.Projects = append(hc.Projects, config.ProjectSelection{
 				GitRemote: p.GitRemote, Name: p.Name, Branches: p.Branches,
