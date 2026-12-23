@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -72,7 +73,7 @@ func runKickstartSetupWith(cmd *cobra.Command, configPath string, port int, deps
 	previews := &setupPreviews{cmd: cmd, theme: th, configPath: configPath}
 	defer previews.close()
 	server := &setupServer{cmd: cmd, configPath: configPath, port: port, openBrowser: deps.openBrowser}
-	defer server.stop()
+	defer func() { cancel(); server.stop() }()
 
 	program := setup.New(setup.Deps{
 		Theme: th, Context: ctx, Source: kickstartSetupSource(cmd, configPath),
@@ -183,20 +184,27 @@ func (p *setupPreviews) close() {
 }
 
 // setupServer serves the browser's setup from this process for as long as the
-// terminal's setup is open.
+// terminal's setup is open. `peasant web stop` ends it through the server's own
+// route. It writes no PID file: that names a `peasant web start` process, and
+// ending this process by it would close the setup too.
 type setupServer struct {
 	cmd         *cobra.Command
 	configPath  string
 	port        int
 	openBrowser func(url string) error
-	cancel      context.CancelFunc
-	ended       chan struct{}
+	// mu is held for all of open, which runs beside the program: a person can
+	// leave setup while the server is still starting.
+	mu     sync.Mutex
+	cancel context.CancelFunc
+	ended  chan struct{}
 }
 
 // open starts the server, or finds the one already running, and opens the setup
 // page. A browser that does not open is no failure: the page's address is on
 // the screen.
 func (s *setupServer) open(ctx context.Context) (setup.Page, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	page := setup.Page{URL: dashboardBaseURL(s.port) + setupPagePath}
 	if addr, served := api.ServedLoopbackAddr(s.port); served {
 		if !servesSetup(ctx, addr) {
@@ -233,8 +241,11 @@ func (s *setupServer) open(ctx context.Context) (setup.Page, error) {
 	return page, nil
 }
 
-// stop ends the server this process started and waits for it.
+// stop ends the server this process started and waits for it. End the context
+// open was given first, so that one still starting ends too.
 func (s *setupServer) stop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.cancel == nil {
 		return
 	}
@@ -279,8 +290,10 @@ func nextCommandArgs(cmd *cobra.Command, next onboarding.NextStep, port int) []s
 	if next == onboarding.NextStepWebStart && port != defaults.DefaultPort {
 		args = append(args, "--port", strconv.Itoa(port))
 	}
-	cmd.InheritedFlags().Visit(func(flag *pflag.Flag) {
-		args = append(args, "--"+flag.Name+"="+flag.Value.String())
+	cmd.InheritedFlags().VisitAll(func(flag *pflag.Flag) {
+		if flag.Changed {
+			args = append(args, "--"+flag.Name+"="+flag.Value.String())
+		}
 	})
 	return args
 }

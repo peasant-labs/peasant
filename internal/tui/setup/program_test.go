@@ -20,6 +20,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/onboarding"
+	"github.com/peasant-labs/peasant/internal/testkit/teadrive"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/peasant/internal/tui/ftue"
 	"github.com/peasant-labs/peasant/internal/tui/kickstart"
@@ -55,78 +56,19 @@ type journey struct {
 	WantImports  int      `yaml:"wantImports"`
 }
 
-// world runs a program's commands. One that waits for something outside parks
-// until its context ends, so a test never sleeps.
+// world is a program and what it did outside itself.
 type world struct {
+	*teadrive.Driver
 	t       *testing.T
 	p       *Program
-	results chan tea.Msg
-	parked  chan context.Context
-	waiting []context.Context
-	left    bool
 	scans   int
 	imports int
 }
 
-func (w *world) park(ctx context.Context) error {
-	w.parked <- ctx
-	<-ctx.Done()
-	return ctx.Err()
-}
-
 func (w *world) send(msg tea.Msg) {
-	_, cmd := w.p.Update(msg)
-	w.run(cmd)
-}
-
-func (w *world) run(cmds ...tea.Cmd) {
-	pending := 0
-	start := func(cmd tea.Cmd) {
-		if cmd != nil {
-			pending++
-			go func() { w.results <- cmd() }()
-		}
-	}
-	for _, cmd := range cmds {
-		start(cmd)
-	}
-	for {
-		var still []context.Context
-		for _, ctx := range w.waiting {
-			if ctx.Err() != nil {
-				pending++
-				continue
-			}
-			still = append(still, ctx)
-		}
-		w.waiting = still
-		if pending == 0 {
-			return
-		}
-		select {
-		case ctx := <-w.parked:
-			pending--
-			w.waiting = append(w.waiting, ctx)
-		case msg := <-w.results:
-			pending--
-			switch m := msg.(type) {
-			case tea.BatchMsg:
-				for _, cmd := range m {
-					start(cmd)
-				}
-			case tea.QuitMsg:
-				w.left = true
-			default:
-				// A blinking cursor asks for a new timer for ever.
-				if m == nil || strings.HasPrefix(fmt.Sprintf("%T", m), "cursor.") {
-					continue
-				}
-				_, cmd := w.p.Update(m)
-				start(cmd)
-			}
-		case <-time.After(10 * time.Second):
-			w.t.Fatal("setup is waiting for a command that never ends")
-		}
+	w.t.Helper()
+	if err := w.Send(msg); err != nil {
+		w.t.Fatal(err)
 	}
 }
 
@@ -147,7 +89,7 @@ func newWorld(t *testing.T, test journey) (*world, Source) {
 	t.Helper()
 	source, _ := testSource(t, test.Config)
 	source.ClaudeInstalled = func() bool { return true }
-	w := &world{t: t, results: make(chan tea.Msg, 64), parked: make(chan context.Context, 64)}
+	w := &world{t: t}
 	now := time.Date(2026, 12, 23, 14, 0, 0, 0, time.UTC)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -173,7 +115,7 @@ func newWorld(t *testing.T, test journey) (*world, Source) {
 			onURL(testLoginURL)
 			switch test.Login {
 			case "waits":
-				return "", w.park(ctx)
+				return "", w.Park(ctx)
 			case "refused":
 				return "", &auth.LoginError{Failure: auth.LoginFailureDenied, LogPath: "/state/peasant/logs/login--error--2026-12-23T14-00-00.log"}
 			}
@@ -189,7 +131,7 @@ func newWorld(t *testing.T, test journey) (*world, Source) {
 			switch test.Scan {
 			case "waits":
 				progress.SetProgress(3, 12)
-				return Found{}, w.park(ctx)
+				return Found{}, w.Park(ctx)
 			case "empty":
 				found.Listings = nil
 			case "one":
@@ -204,7 +146,7 @@ func newWorld(t *testing.T, test journey) (*world, Source) {
 				w.imports++
 				switch test.Import {
 				case "waits":
-					return nil, w.park(ctx)
+					return nil, w.Park(ctx)
 				case "fails":
 					return nil, errors.New("the disk is full")
 				case "more":
@@ -218,6 +160,7 @@ func newWorld(t *testing.T, test journey) (*world, Source) {
 	})
 	// The spinner's ticks are timers. Nothing here needs them.
 	w.p.spinning = true
+	w.Driver = teadrive.New(w.p)
 	return w, source
 }
 
@@ -305,8 +248,8 @@ func (w *world) check(test journey, source Source, width, height int) {
 			t.Errorf("sessions the saved choice takes in = %v, want %v", got, test.WantAdmitted)
 		}
 	}
-	if w.left != test.WantLeft {
-		t.Errorf("left = %v, want %v\n%s", w.left, test.WantLeft, view)
+	if w.Left != test.WantLeft {
+		t.Errorf("left = %v, want %v\n%s", w.Left, test.WantLeft, view)
 	}
 	if got := string(w.p.Outcome().Next); got != test.WantNext {
 		t.Errorf("next command = %q, want %q", got, test.WantNext)

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/peasant-labs/peasant/internal/animation"
@@ -21,6 +20,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/onboarding"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/testkit/teadrive"
 	"github.com/peasant-labs/peasant/internal/tui/ftue"
 	"github.com/peasant-labs/peasant/internal/tui/kickstart"
 	"github.com/peasant-labs/peasant/internal/tui/kit"
@@ -110,7 +110,7 @@ func renderSetupCapture(directory string, index int, state setupStateFixture, mo
 	if err != nil {
 		return "", err
 	}
-	driver := &setupDriver{results: make(chan tea.Msg), parked: make(chan struct{}), ctx: ctx}
+	var driver *teadrive.Driver
 	th := captureThemeValue(mode)
 	configPath := filepath.Join(directory, "config.yaml")
 	now := timeDateForCapture()
@@ -146,7 +146,7 @@ func renderSetupCapture(directory string, index int, state setupStateFixture, mo
 			onURL("https://api.village.example.org/api/v1/auth/cli/login?port=17249&state=demo-state-0000-0000-0000-0000")
 			switch state.Login {
 			case setupWaits:
-				return "", driver.park()
+				return "", driver.Park(ctx)
 			case setupFails:
 				return "", &auth.LoginError{Failure: auth.LoginFailureDenied, LogPath: "/home/wren/.local/state/peasant/logs/login--error--2026-01-01T00-00-00.log"}
 			}
@@ -163,7 +163,7 @@ func renderSetupCapture(directory string, index int, state setupStateFixture, mo
 			switch state.Scan {
 			case setupWaits:
 				progress.SetProgress(3, 9)
-				return setup.Found{}, driver.park()
+				return setup.Found{}, driver.Park(ctx)
 			case setupFails:
 				return setup.Found{}, errors.New("the index of codex can't be read")
 			case setupEmpty:
@@ -180,7 +180,7 @@ func renderSetupCapture(directory string, index int, state setupStateFixture, mo
 			return func(context.Context) (*ftue.IngestResult, error) {
 				switch state.Import {
 				case setupWaits:
-					return nil, driver.park()
+					return nil, driver.Park(ctx)
 				case setupFails:
 					return nil, errors.New("the disk is full")
 				}
@@ -189,11 +189,15 @@ func renderSetupCapture(directory string, index int, state setupStateFixture, mo
 			}, setupImportHalfway
 		},
 	})
-	driver.program = program
-	driver.send(tea.WindowSizeMsg{Width: size.Width, Height: size.Height})
+	driver = teadrive.New(program)
+	if err := driver.Send(tea.WindowSizeMsg{Width: size.Width, Height: size.Height}); err != nil {
+		return "", err
+	}
 	for _, entry := range state.Press {
 		for _, press := range setupPresses(entry) {
-			driver.send(press)
+			if err := driver.Send(press); err != nil {
+				return "", err
+			}
 		}
 	}
 	return program.View().Content, nil
@@ -225,63 +229,4 @@ var setupImportHalfway = setupImportProgress{
 	ingest.StageDiff:     {Started: true, Ended: true, Done: 9, Total: 9},
 	ingest.StageFilter:   {Started: true, Ended: true, Done: 9, Total: 9},
 	ingest.StageExtract:  {Started: true, Done: 5, Total: 9, BytesDone: 41 << 20, BytesTotal: 70 << 20},
-}
-
-// setupDriver runs the program's commands until each has answered or is
-// waiting for something outside, so a capture never sleeps.
-type setupDriver struct {
-	program *setup.Program
-	results chan tea.Msg
-	parked  chan struct{}
-	ctx     context.Context
-}
-
-// park is a call that has not ended when the capture is taken.
-func (d *setupDriver) park() error {
-	d.parked <- struct{}{}
-	<-d.ctx.Done()
-	return d.ctx.Err()
-}
-
-func (d *setupDriver) send(message tea.Msg) {
-	pending := 0
-	start := func(command tea.Cmd) {
-		if command == nil {
-			return
-		}
-		pending++
-		go func() {
-			result := command()
-			select {
-			case d.results <- result:
-			case <-d.ctx.Done():
-			}
-		}()
-	}
-	update := func(message tea.Msg) {
-		_, command := d.program.Update(message)
-		start(command)
-	}
-	update(message)
-	for pending > 0 {
-		select {
-		case <-d.parked:
-			pending--
-		case result := <-d.results:
-			pending--
-			switch m := result.(type) {
-			case nil, spinner.TickMsg:
-				// The spinner asks for its next frame for ever.
-			case tea.BatchMsg:
-				for _, command := range m {
-					start(command)
-				}
-			default:
-				// So does a blinking cursor.
-				if !strings.HasPrefix(fmt.Sprintf("%T", m), "cursor.") {
-					update(m)
-				}
-			}
-		}
-	}
 }
