@@ -1,6 +1,6 @@
 import { useEffect, type RefObject } from 'react';
 
-const TYPING = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
+const TYPING = 'input:not([type="checkbox"], [type="radio"], [type="button"]), textarea, select, [contenteditable=""], [contenteditable="true"]';
 
 /**
  * `/` moves focus to a search box. The key is left alone while the reader is

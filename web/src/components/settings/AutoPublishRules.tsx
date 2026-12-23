@@ -123,10 +123,10 @@ function collectiveWords(ids: readonly string[], names: CollectiveNames): string
   return ids.map((id) => names.get(id) ?? `a collective you cannot see (${id.slice(0, 8)})`).join(', ');
 }
 
-/** What a rule publishes and who can read it: its collectives, or nobody but the owner. */
+/** What a rule publishes and who can read it: its collectives, or, for a new transcript, nobody but the owner. */
 function RuleReaders({ ids, when, children }: { ids: readonly string[]; when?: string; children: ReactNode }) {
   const on = when ? ` ${when}` : '';
-  if (ids.length === 0) return <>publishes{on}, only you can read it</>;
+  if (ids.length === 0) return <>publishes{on}, new ones private to you</>;
   return <>publishes to {children}{on}</>;
 }
 
@@ -630,7 +630,7 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
             ) : collectives === null ? (
               <p className="stg-note">reading your collectives from peasant online.</p>
             ) : collectiveChoices.length === 0 ? (
-              <p className="stg-note">this account is in no collective. only you can read what this rule publishes.</p>
+              <p className="stg-note">this account is in no collective. a new transcript is private to you, and an update keeps its readers.</p>
             ) : collectiveChoices.map(([id, name]) => (
               <Checkbox
                 key={id}
@@ -641,7 +641,7 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
               </Checkbox>
             ))}
           </fieldset>
-          <p className="stg-note">sessions indexed where this rule matches publish redacted to these collectives, with no review. with none, only you can read it. saving installs no hook.</p>
+          <p className="stg-note">sessions indexed where this rule matches publish redacted to these collectives, with no review. with none, a new one is private to you, and an update keeps its readers. saving installs no hook.</p>
           <div className="stg-form-actions">
             <Button type="submit" variant="primary" size="sm" disabled={busy || draft.match.trim() === ''}>save rule</Button>
             <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => { setDraft(null); setFormStatus({ state: 'idle' }); }}>cancel</Button>

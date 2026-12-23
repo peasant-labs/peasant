@@ -59,15 +59,15 @@ async function probeChoose(page, label) {
   await waitFor(page, '.share-wizard', label)
   await waitFor(page, '.swz-body', label)
   await waitFor(page, '.swz-foot', label)
-  await waitFor(page, '[aria-label="choose sessions to contribute"]', label)
+  await waitFor(page, '[aria-label="choose sessions to publish"]', label)
   await page.evaluate(() => { const body = document.querySelector('.swz-body'); body.scrollTop = 0 })
   const top = await page.evaluate(() => {
     const rect = (element) => { const box = element.getBoundingClientRect(); return { top: box.top, bottom: box.bottom, left: box.left, right: box.right, width: box.width, height: box.height } }
     const body = document.querySelector('.swz-body')
     const foot = document.querySelector('.swz-foot')
-    const chooser = document.querySelector('[aria-label="choose sessions to contribute"]')
+    const chooser = document.querySelector('[aria-label="choose sessions to publish"]')
     const rows = [...chooser.querySelectorAll('[aria-label^="select session "]')].map((input) => input.closest('.px-4') || input.parentElement)
-    const toolbar = chooser.firstElementChild
+    const toolbar = document.querySelector('.share-choose-toolbar')
     const chooserBox = chooser.getBoundingClientRect()
     const overflowers = [...chooser.querySelectorAll('*')].filter((element) => {
       const box = element.getBoundingClientRect()
@@ -107,7 +107,7 @@ async function probeChoose(page, label) {
   const bottom = await page.evaluate(() => {
     const body = document.querySelector('.swz-body').getBoundingClientRect()
     const foot = document.querySelector('.swz-foot').getBoundingClientRect()
-    const rows = [...document.querySelectorAll('[aria-label="choose sessions to contribute"] [aria-label^="select session "]')]
+    const rows = [...document.querySelectorAll('[aria-label="choose sessions to publish"] [aria-label^="select session "]')]
     const last = (rows.at(-1).closest('.px-4') || rows.at(-1).parentElement).getBoundingClientRect()
     return { bodyBottom: body.bottom, footTop: foot.top, lastTop: last.top, lastBottom: last.bottom }
   })
@@ -136,13 +136,11 @@ async function installMocks(page) {
 }
 
 async function reachRedaction(page, label) {
-  await page.$eval('[aria-label="choose sessions to contribute"] button', (button) => button.click())
-  await page.$eval('.swz-foot button:last-child', (button) => button.click())
-  await page.waitForFunction(() => [...document.querySelectorAll('.swz-foot button')].some((button) => ['Skip', 'Continue'].includes(button.textContent.trim()) && !button.disabled), { timeout: 15000 }).catch(() => fail(`${label}: real Labels footer action did not become ready`))
+  await page.$eval('.share-choose-tally button', (button) => button.click())
   await page.$eval('.swz-foot button:last-child', (button) => button.click())
   await page.waitForFunction(() => {
     const labels = [...document.querySelectorAll('.swz-foot button')].map((button) => button.textContent.trim())
-    return labels.includes('Re-scan') && labels.includes('Continue')
+    return labels.includes('Re-scan') && labels.includes('next: publish')
   }, { timeout: 15000 }).catch(() => fail(`${label}: real Redaction footer actions did not register`))
   const probe = await page.evaluate(() => {
     const foot = document.querySelector('.swz-foot')

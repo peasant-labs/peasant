@@ -190,7 +190,7 @@ rules:
     web/src/app/share/ShareWizardClient.helper-groups.test.tsx: 19
     web/src/app/share/ShareWizardClient.linked-sessions.test.tsx: 1
     web/src/app/share/ShareWizardClient.mounted.test.tsx: 27
-    web/src/app/share/ShareWizardClient.redaction-flow.test.tsx: 29
+    web/src/app/share/ShareWizardClient.redaction-flow.test.tsx: 26
     web/src/app/share/ShareWizardClient.test.tsx: 22
     web/src/app/share/ShareWizardClient.wire-decode.test.tsx: 3
     web/src/app/share/publishPopupStates.mounted.test.tsx: 31

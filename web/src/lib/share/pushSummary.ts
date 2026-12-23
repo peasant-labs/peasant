@@ -59,6 +59,40 @@ export function pushRowResult(result: SyncPushSessionResult | undefined, names: 
   return { state: ROW_STATES[result.status], notes, url: webUrl(result.transcriptUrl) };
 }
 
+/** How many of the push's sessions peasant online holds now. */
+export function sessionsOnline(response: SyncPushResponse): number {
+  const held: ReadonlySet<SyncPushSessionResult['status']> = new Set([SyncPushSessionStatus.New, SyncPushSessionStatus.Updated, SyncPushSessionStatus.Skipped]);
+  return response.sessions.filter((session) => held.has(session.status) || Boolean(session.transcriptUrl)).length;
+}
+
+/** What one collective did with the sessions of a finished push. */
+export interface CollectiveOutcome {
+  /** Sessions it can read now. */
+  shared: number;
+  /** Sessions an owner of it has to approve first. */
+  waiting: number;
+}
+
+/** The collectives that took a session, by id. One that took none is left out; the session's row says why. */
+export function collectiveOutcomes(response: SyncPushResponse): Map<string, CollectiveOutcome> {
+  const outcomes = new Map<string, CollectiveOutcome>();
+  for (const step of response.sessions.flatMap((session) => session.steps ?? [])) {
+    if (step.step !== SyncPushStep.AddCollective || !step.collectiveId) continue;
+    const shared = step.outcome === SyncPushStepOutcome.Succeeded;
+    if (!shared && step.outcome !== SyncPushStepOutcome.PendingApproval) continue;
+    const before = outcomes.get(step.collectiveId) ?? { shared: 0, waiting: 0 };
+    outcomes.set(step.collectiveId, shared ? { ...before, shared: before.shared + 1 } : { ...before, waiting: before.waiting + 1 });
+  }
+  return outcomes;
+}
+
+/** How a collective's row reads: whole answers in words, and a count only when the sessions differ. */
+export function collectiveOutcomeLine({ shared, waiting }: CollectiveOutcome, sent: number): string {
+  if (waiting === 0) return shared === sent ? 'can read' : `can read ${shared} of ${sent}`;
+  if (shared === 0) return waiting === sent ? 'waits for approval' : `${waiting} of ${sent} wait for approval`;
+  return `can read ${shared}, ${waiting} ${waiting === 1 ? 'waits' : 'wait'} for approval`;
+}
+
 /** The headline of a finished push. */
 export function pushHeadline(response: SyncPushResponse, requested: number): string {
   const sent = response.new + response.updated;

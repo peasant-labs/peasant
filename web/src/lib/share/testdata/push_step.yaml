@@ -1,6 +1,10 @@
 # The publish wizard's last step: what it asks for with each audience, and what
 # it says once the push answers. Every push goes through the real request
 # builder and the real response decoder.
+#
+# took is what "who can read it" lists after the answer, as "collective: line",
+# and afterwards is its one line when it lists none. nobody: true says the part
+# is gone because nothing is online. retry is the refusal the second try gets.
 requiredNames:
   - none-ticked-is-private
   - one-ticked
@@ -8,6 +12,9 @@ requiredNames:
   - updates-keep-their-readers
   - curated-collective-waits
   - a-collective-that-does-not-take-it
+  - collectives-differ-between-sessions
+  - a-share-that-failed-after-another-worked
+  - retry-refused-keeps-the-first-answer
   - failure-names-its-reason
   - held-session-was-not-sent
   - nothing-new
@@ -24,6 +31,7 @@ cases:
     button: publish
     expectedAdd: []
     response: {new: 1, sessions: [{status: new, transcriptUrl: 'https://online.example.test/t1'}]}
+    afterwards: only you can read it until you add a collective.
     headline: 1 published
     rows: [published]
     links: ['https://online.example.test/t1']
@@ -34,6 +42,7 @@ cases:
     button: publish to 1 collective
     expectedAdd: [Acme Platform]
     response: {new: 1, sessions: [{status: new, steps: [{collective: Acme Platform, outcome: succeeded}]}]}
+    took: ['Acme Platform: can read']
     headline: 1 published
     rows: [published]
   - name: two-ticked
@@ -42,7 +51,13 @@ cases:
     audience: you and the collectives you ticked can read them.
     button: publish to 2 collectives
     expectedAdd: [Acme Platform, ML Reading Group]
-    response: {new: 2, sessions: [{status: new}, {status: new}]}
+    response:
+      new: 2
+      sessions:
+        - {status: new, steps: [{collective: Acme Platform, outcome: succeeded}, {collective: ML Reading Group, outcome: pending_approval}]}
+        - {status: new, steps: [{collective: Acme Platform, outcome: succeeded}, {collective: ML Reading Group, outcome: pending_approval}]}
+    took: ['Acme Platform: can read', 'ML Reading Group: waits for approval']
+    notes: [an owner of ML Reading Group approves it first., an owner of ML Reading Group approves it first.]
     headline: 2 published
     rows: [published, published]
   - name: updates-keep-their-readers
@@ -61,6 +76,7 @@ cases:
     button: publish to 1 collective
     expectedAdd: [ML Reading Group]
     response: {new: 1, sessions: [{status: new, steps: [{collective: ML Reading Group, outcome: pending_approval}]}]}
+    took: ['ML Reading Group: waits for approval']
     headline: 1 published
     rows: [published]
     notes: [an owner of ML Reading Group approves it first.]
@@ -74,6 +90,48 @@ cases:
     headline: 1 published
     rows: [published]
     notes: ['Acme Platform: it takes no contributions from you.']
+    afterwards: no collective you ticked took it. the sessions above say why.
+  - name: collectives-differ-between-sessions
+    statuses: [new, new]
+    tick: [Acme Platform, ML Reading Group]
+    audience: you and the collectives you ticked can read them.
+    button: publish to 2 collectives
+    expectedAdd: [Acme Platform, ML Reading Group]
+    response:
+      new: 2
+      sessions:
+        - {status: new, steps: [{collective: Acme Platform, outcome: succeeded}, {collective: ML Reading Group, outcome: skipped, reason: it takes no contributions from you}]}
+        - {status: new, steps: [{collective: Acme Platform, outcome: skipped, reason: it takes no contributions from you}, {collective: ML Reading Group, outcome: skipped, reason: it takes no contributions from you}]}
+    headline: 2 published
+    rows: [published, published]
+    notes: ['ML Reading Group: it takes no contributions from you.', 'Acme Platform: it takes no contributions from you.', 'ML Reading Group: it takes no contributions from you.']
+    took: ['Acme Platform: can read 1 of 2']
+  - name: a-share-that-failed-after-another-worked
+    statuses: [new]
+    tick: [Acme Platform, ML Reading Group]
+    audience: you and the collectives you ticked can read it.
+    button: publish to 2 collectives
+    expectedAdd: [Acme Platform, ML Reading Group]
+    response:
+      errors: 1
+      sessions:
+        - {status: error, transcriptUrl: 'https://online.example.test/t1', error: sharing stopped, steps: [{collective: Acme Platform, outcome: succeeded}, {collective: ML Reading Group, outcome: failed, reason: it did not answer}]}
+    headline: 1 failed
+    rows: [failed]
+    notes: [sharing stopped.]
+    took: ['Acme Platform: can read']
+  - name: retry-refused-keeps-the-first-answer
+    statuses: [new, new]
+    tick: []
+    audience: with none ticked, only you can read them.
+    button: publish
+    expectedAdd: []
+    response: {new: 1, errors: 1, sessions: [{status: new}, {status: error, error: the upload was refused}]}
+    headline: 1 published, 1 failed
+    rows: [published, failed]
+    notes: [the upload was refused.]
+    retry: {status: 401, error: "not authenticated, run 'peasant village login' first"}
+    failure: nothing more was sent.
   - name: failure-names-its-reason
     statuses: [new, new]
     tick: []
@@ -91,6 +149,7 @@ cases:
     button: publish
     expectedAdd: []
     response: {sessions: [{status: held}]}
+    nobody: true
     headline: 1 still indexing
     rows: ['not sent, still indexing']
   - name: nothing-new

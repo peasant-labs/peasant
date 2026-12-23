@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import YAML from 'yaml';
 import pushStepCases from '@/lib/share/testdata/push_step.yaml?raw';
 import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { PushStep, PushStepLabels } from '@/components/share/PushStep';
 import type { ShareFooterActions } from '@/components/share/footer-actions';
+import { SLOW_AFTER_MS } from '@/lib/share/checkingStage';
 import type { RedactionCache } from '@/lib/share/redactionScan';
 import type { ShareSession, ShareStatus } from '@/lib/share/types';
 
@@ -25,7 +26,11 @@ interface Case {
   rows?: string[];
   notes?: string[];
   links?: string[];
+  took?: string[];
+  afterwards?: string;
+  nobody?: boolean;
   refusal?: { status: number; error: string };
+  retry?: { status: number; error: string };
   failure?: string;
 }
 interface Fixture {
@@ -115,9 +120,12 @@ describe('the publish step', () => {
 
   it.each(fixture.cases)('$name', async (entry) => {
     const user = userEvent.setup();
+    let answers = 0;
     const fetchMock = mount({
       statuses: entry.statuses,
       push: () => {
+        answers += 1;
+        if (entry.retry && answers > 1) return Response.json({ error: entry.retry.error }, { status: entry.retry.status });
         if (entry.refusal) return Response.json({ error: entry.refusal.error }, { status: entry.refusal.status });
         const answer = entry.response!;
         return Response.json({
@@ -152,16 +160,24 @@ describe('the publish step', () => {
       redactionLevel: 'standard',
       ...(entry.expectedAdd.length ? { collectives: { add: entry.expectedAdd.map(idOf) } } : {}),
     }));
-    if (entry.failure) {
+    if (entry.refusal) {
       const alert = await screen.findByRole('alert');
-      expect(within(alert).getByText(entry.failure)).toBeInTheDocument();
-      expect(within(alert).getByText(entry.refusal!.error)).toBeInTheDocument();
+      expect(within(alert).getByText(entry.failure!)).toBeInTheDocument();
+      expect(within(alert).getByText(entry.refusal.error)).toBeInTheDocument();
       expect(publish()).toHaveTextContent('try again');
       return;
     }
     expect(await screen.findByRole('heading', { name: entry.headline })).toBeInTheDocument();
-    const rows = within(screen.getByRole('region', { name: PushStepLabels.Sessions })).getAllByRole('listitem');
+    const rowsShown = () => within(screen.getByRole('region', { name: PushStepLabels.Sessions })).getAllByRole('listitem');
+    const rows = rowsShown();
     expect(rows.map((row) => row.querySelector('.share-send-state')!.textContent)).toEqual(entry.rows);
+    // Who can read it is what the collectives did, not what was asked of them.
+    const who = screen.queryByRole('region', { name: PushStepLabels.Readers });
+    if (entry.nobody) expect(who).toBeNull();
+    else {
+      expect(within(who!).queryAllByRole('listitem').map((row) => `${row.querySelector('.share-send-title')!.textContent}: ${row.querySelector('.share-send-note')!.textContent}`)).toEqual(entry.took ?? []);
+      if (entry.afterwards) expect(within(who!).getByText(entry.afterwards)).toBeInTheDocument();
+    }
     expect(rows.flatMap((row) => [...row.querySelectorAll('.share-send-note')].map((note) => note.textContent))).toEqual(entry.notes ?? []);
     if (entry.links) expect(within(rows[0]).getByRole('link')).toHaveAttribute('href', entry.links[0]);
     // The push is over: no collective can be ticked, and only a failed session leaves anything to do.
@@ -175,6 +191,22 @@ describe('the publish step', () => {
     await waitFor(() => expect(pushBodies(fetchMock)).toHaveLength(2));
     const [first, second] = pushBodies(fetchMock);
     expect(second).toEqual(first);
+    if (!entry.retry) return;
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText(entry.failure!)).toBeInTheDocument();
+    expect(rowsShown().map((row) => row.querySelector('.share-send-state')!.textContent)).toEqual(entry.rows);
+  });
+
+  it('keeps the running time out of what a screen reader is told', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mount({ push: () => new Promise(() => {}) });
+      await waitFor(() => expect(screen.getAllByRole('checkbox')).not.toHaveLength(0));
+      fireEvent.click(publish());
+      await act(async () => { await vi.advanceTimersByTimeAsync(SLOW_AFTER_MS + 2_000); });
+      expect(screen.getByText(PushStepLabels.Slow)).toBeInTheDocument();
+      for (const status of screen.getAllByRole('status')) expect(status).not.toHaveTextContent(/\d+s\b/);
+    } finally { vi.useRealTimers(); }
   });
 
   it('says how much each session has hidden, and where it goes', async () => {

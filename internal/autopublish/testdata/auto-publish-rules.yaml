@@ -644,7 +644,7 @@ cases:
       license: ""
       ownerUpdates: 0
       audience: {}
-      outputContains: ["rule acme binds 1 session(s)", they publish private and only you can read them]
+      outputContains: ["rule acme binds 1 session(s)", "a new transcript is private to you, and an update keeps its readers"]
       outputOmits: [collectives]
 
   - name: rule-without-a-collective-never-updates-a-public-transcript
@@ -820,8 +820,9 @@ cases:
     publications:
       - shared: {}
     expect:
-      output: "peasant: this repo now publishes automatically on git push, only you can read it · change it in settings\n"
+      output: "peasant: this repo now publishes automatically on git push, a new transcript is private to you, and an update keeps its readers · change it in settings\n"
       rule: {kind: remote, match: "{remote}", events: [pre-push], collectives: []}
+      statusContains: ["cover this repository; a new transcript is private to you, and an update keeps its readers\n"]
       installed: [recorded]
 
   - name: village-auto-needs-a-recorded-repository
