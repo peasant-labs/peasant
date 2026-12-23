@@ -214,6 +214,7 @@ scripts:
     - scripts/visual/publish-states-shoot.mjs
     - scripts/visual/share-geometry.mjs
     - scripts/visual/grouped-list-visual.mjs
+    - scripts/visual/feedback-mask-visual.mjs
     - scripts/visual/home-pages-visual.mjs
     - scripts/visual/root-page-visual.mjs
     - scripts/visual/settings-shoot.mjs

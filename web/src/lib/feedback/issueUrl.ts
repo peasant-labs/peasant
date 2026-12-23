@@ -40,16 +40,18 @@ export function screenshotFilename(stamp: string, imageNumber: number): string {
   return `peasant-feedback-${stamp}-${imageNumber}.png`;
 }
 
-/** Pages whose address holds a project or a session. */
-const NAMED_PAGES: ReadonlySet<string> = new Set(['projects', 'sessions', 'review', 'map']);
 const OPAQUE_ID = /^[0-9a-f][0-9a-f-]{15,}$/i;
+const HIDDEN_PART = '[hidden]';
 
-/** A page's address without query and hash. A part that is a name, not an id, is left out. */
+/**
+ * A page's address for a public issue: which page it is, without query and hash. After
+ * the page, only ids stay: any other part can be a project, branch or file name.
+ */
 export function publicRoute(route: string): string {
   const [path] = route.split(/[?#]/, 1);
   const [root, page, ...rest] = path.split('/');
-  if (!NAMED_PAGES.has(page)) return path;
-  return [root, page, ...rest.map((part) => (part === '' || OPAQUE_ID.test(part) ? part : '[hidden]'))].join('/');
+  if (page === undefined) return path;
+  return [root, page, ...rest.map((part) => (part === '' || OPAQUE_ID.test(part) ? part : HIDDEN_PART))].join('/');
 }
 
 export function formatEnvironmentBlock(ctx: FeedbackContextInfo): string {

@@ -129,6 +129,8 @@ function buildCategoryMaskRules(category: MaskCategory): string {
         .join(',\n');
       return [
         `${textTargets} {`,
+        // A colour that is still fading would be drawn as it was.
+        '  transition: none !important;',
         '  color: transparent !important;',
         '  -webkit-text-fill-color: transparent !important;',
         // A solid bar for each line. Never a blur: it keeps the shape of the letters,
@@ -165,6 +167,8 @@ function buildCategoryMaskRules(category: MaskCategory): string {
         .join(',\n');
       return [
         `${blockTargets} {`,
+        // A colour that is still fading would be drawn as it was.
+        '  transition: none !important;',
         '  color: transparent !important;',
         '  -webkit-text-fill-color: transparent !important;',
         '  text-shadow: none !important;',
@@ -194,4 +198,67 @@ export function buildMaskStyleCss(mode: MaskMode): string {
       : ALL_MASK_CATEGORIES.filter(staysMaskedWhenUnmasked);
   if (activeCategories.length === 0) return '';
   return activeCategories.map(buildCategoryMaskRules).join('\n');
+}
+
+/** What stands in for hidden text. The spaces let a long line wrap. */
+const FILLER = 'xxxxx ';
+const LINE_BREAK = '\n';
+const MASKED_FIELDS = 'input, textarea';
+const MASKED_MEDIA = 'img, canvas, video, iframe';
+/** Their text is code, not something the page shows. */
+const CODE_ELEMENTS = 'style, script';
+
+/** As many characters as `text`, and nothing else of it. */
+function fillerFor(text: string): string {
+  if (text.trim() === '') return text;
+  let index = 0;
+  return Array.from(text, (char) => (char === LINE_BREAK ? char : FILLER[index++ % FILLER.length])).join('');
+}
+
+function withDescendants(root: Element, selector: string): Element[] {
+  const inside = Array.from(root.querySelectorAll(selector));
+  return root.matches(selector) ? [root, ...inside] : inside;
+}
+
+/** The text nodes under `root`, without the text of a style or a script. */
+function textsUnder(root: Element): Text[] {
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const texts: Text[] = [];
+  while (walker.nextNode()) {
+    if (!walker.currentNode.parentElement?.closest(CODE_ELEMENTS)) texts.push(walker.currentNode as Text);
+  }
+  return texts;
+}
+
+/**
+ * Replaces every text, field and picture under `copy` that `isHidden` names, so an image
+ * drawn from it has nothing of them. Only for the copy a screenshot is drawn from: it
+ * changes the elements it is given.
+ */
+export function replaceMaskedContent(copy: Element, isHidden: (el: Element) => boolean): void {
+  for (const text of textsUnder(copy)) {
+    if (text.parentElement !== null && isHidden(text.parentElement)) text.data = fillerFor(text.data);
+  }
+  for (const field of withDescendants(copy, MASKED_FIELDS).filter(isHidden) as (HTMLInputElement | HTMLTextAreaElement)[]) {
+    field.value = fillerFor(field.value);
+    field.setAttribute('value', fillerFor(field.getAttribute('value') ?? ''));
+    field.placeholder = fillerFor(field.placeholder);
+  }
+  for (const media of withDescendants(copy, MASKED_MEDIA).filter(isHidden) as HTMLElement[]) {
+    media.style.setProperty('visibility', 'hidden', 'important');
+  }
+}
+
+/** True when `copy` still holds a text that `root` hides and shows nowhere else. */
+export function holdsMaskedText(copy: Element, root: Element, mode: MaskMode): boolean {
+  const hidden = new Set<string>();
+  const shown = new Set<string>();
+  for (const text of textsUnder(root)) {
+    const holder = text.parentElement;
+    (holder !== null && isInsideMaskedElement(holder, mode) ? hidden : shown).add(text.data.trim());
+  }
+  return textsUnder(copy).some(({ data }) => {
+    const text = data.trim();
+    return hidden.has(text) && !shown.has(text) && data !== fillerFor(data);
+  });
 }

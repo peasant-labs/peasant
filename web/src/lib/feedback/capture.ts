@@ -1,4 +1,10 @@
-import { buildMaskStyleCss, FEEDBACK_EXCLUDE_SELECTORS } from './masking';
+import {
+  buildMaskStyleCss,
+  FEEDBACK_EXCLUDE_SELECTORS,
+  holdsMaskedText,
+  isInsideMaskedElement,
+  replaceMaskedContent,
+} from './masking';
 import {
   CaptureKind,
   ClipboardOutcome,
@@ -6,6 +12,7 @@ import {
   type CaptureBatchResult,
   type CaptureRequest,
   type FeedbackTheme,
+  type MaskMode,
 } from './types';
 
 const MASK_STYLE_ATTR = 'data-feedback-widget';
@@ -29,7 +36,15 @@ const CssColorKeyword = Object.freeze({
   None: 'none',
 } as const);
 
+/** Runs on the copy of the page that the image is drawn from, before it is drawn. */
+export interface SnapdomPlugin {
+  readonly name: string;
+  /** `nodeMap` leads from a part of the copy to the part of the page it stands for. */
+  afterClone(context: { readonly clone?: Element | null; readonly nodeMap?: unknown }): void;
+}
+
 export interface SnapdomCaptureOptions {
+  plugins?: SnapdomPlugin[];
   backgroundColor?: string | null;
   exclude?: string | ((el: Element) => boolean) | Array<string | ((el: Element) => boolean)>;
   excludeMode?: 'hide' | 'remove';
@@ -173,6 +188,49 @@ export function resolveOpaqueBackgroundColor(doc: Document, win?: Window): strin
   return (domTheme !== undefined ? DEFAULT_BACKGROUND_LOOKUP.get(domTheme) : undefined) ?? DEFAULT_DARK_BACKGROUND;
 }
 
+const MASK_PLUGIN_NAME = 'peasant-replace-masked-content';
+const MASK_NOT_APPLIED = 'peasant could not hide the transcript text, so it took no screenshot';
+
+/**
+ * Whether a part of the copy stands for something the page hides. It is asked of the
+ * page, not of the copy: the engine moves some parts of the copy, such as a bar that
+ * scrolls, away from the ancestor that says they are hidden. A part with no known source
+ * counts as hidden.
+ */
+function hiddenInPage(copy: Element, sources: ReadonlyMap<Node, Node>, mode: MaskMode): boolean {
+  for (let node: Element | null = copy; node !== null; node = node.parentElement) {
+    const source = sources.get(node);
+    if (source instanceof Element) return isInsideMaskedElement(source, mode);
+  }
+  return true;
+}
+
+/**
+ * Takes one picture with the hidden text replaced in the copy it is drawn from. There
+ * is no picture when that did not happen, or when the copy still holds a hidden text.
+ */
+async function snapMasked(
+  snapdomFn: SnapdomFn,
+  root: Element,
+  mode: MaskMode,
+  options: SnapdomCaptureOptions,
+): Promise<{ result: SnapdomCaptureResult; blob: Blob }> {
+  let hidden = false;
+  const result = await snapdomFn(root, {
+    ...options,
+    plugins: [{
+      name: MASK_PLUGIN_NAME,
+      afterClone: ({ clone, nodeMap }) => {
+        if (!clone || !(nodeMap instanceof Map)) return;
+        replaceMaskedContent(clone, (copy) => hiddenInPage(copy, nodeMap, mode));
+        hidden = !holdsMaskedText(clone, root, mode);
+      },
+    }],
+  });
+  if (!hidden) throw new Error(MASK_NOT_APPLIED);
+  return { result, blob: await result.toBlob({ format: 'png' }) };
+}
+
 /**
  * Lazily loads `@zumer/snapdom` and captures the requested element and/or visible
  * viewport under a temporary privacy-masking `<style>` element that is always
@@ -223,14 +281,13 @@ export async function captureFeedbackArtifacts(
 
     for (const target of request.elements) {
       try {
-        const result = await snapdomFn(target.el, {
+        const { result, blob } = await snapMasked(snapdomFn, target.el, request.maskMode, {
           backgroundColor,
           dpr: elementCaptureDpr,
           exclude,
           excludeMode: 'remove',
           format: 'png',
         });
-        const blob = await result.toBlob({ format: 'png' });
         const rect = target.el.getBoundingClientRect();
         captures.push({
           id: nextId++,
@@ -252,16 +309,15 @@ export async function captureFeedbackArtifacts(
         errors.push('Page capture failed: document root element is unavailable');
       } else {
         try {
-          const result = await snapdomFn(pageRoot, {
+          const fallbackWidth = win?.innerWidth ?? pageRoot.clientWidth;
+          const fallbackHeight = win?.innerHeight ?? pageRoot.clientHeight;
+          const { result, blob } = await snapMasked(snapdomFn, pageRoot, request.maskMode, {
             backgroundColor,
             exclude,
             excludeMode: 'remove',
             clip: 'viewport',
             format: 'png',
           });
-          const blob = await result.toBlob({ format: 'png' });
-          const fallbackWidth = win?.innerWidth ?? pageRoot.clientWidth;
-          const fallbackHeight = win?.innerHeight ?? pageRoot.clientHeight;
           captures.push({
             id: nextId++,
             kind: CaptureKind.Page,

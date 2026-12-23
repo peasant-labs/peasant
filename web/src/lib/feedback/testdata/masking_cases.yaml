@@ -62,6 +62,53 @@ matchCases:
       mode: masked
       expectedMasked: false
 
+# What the copy that a screenshot is drawn from holds afterwards.
+replaceCases:
+  requiredNames:
+    - text-keeps-its-length-only
+    - text-of-the-same-length-gives-the-same-copy
+    - code-keeps-its-line-breaks
+    - nested-text-is-replaced-and-the-rest-stays
+    - a-field-value-and-its-hint-are-replaced
+    - a-picture-is-hidden
+    - shown-on-request-still-hides-a-password
+  cases:
+    - name: text-keeps-its-length-only
+      html: '<p data-feedback-mask="transcript-content">secret plan</p>'
+      pick: p
+      mode: masked
+      expected: '<p data-feedback-mask="transcript-content">xxxxx xxxxx</p>'
+    - name: text-of-the-same-length-gives-the-same-copy
+      html: '<p data-feedback-mask="transcript-content">a wide word</p>'
+      pick: p
+      mode: masked
+      expected: '<p data-feedback-mask="transcript-content">xxxxx xxxxx</p>'
+    - name: code-keeps-its-line-breaks
+      html: "<pre data-feedback-mask=\"transcript-content\">key\nabcdefgh</pre>"
+      pick: pre
+      mode: masked
+      expected: "<pre data-feedback-mask=\"transcript-content\">xxx\nxx xxxxx</pre>"
+    - name: nested-text-is-replaced-and-the-rest-stays
+      html: '<div><b data-feedback-mask="transcript-content">my <i>plan</i></b> 41 turns</div>'
+      pick: div
+      mode: masked
+      expected: '<div><b data-feedback-mask="transcript-content">xxx<i>xxxx</i></b> 41 turns</div>'
+    - name: a-field-value-and-its-hint-are-replaced
+      html: '<input data-feedback-mask="sensitive-inputs" value="tok" placeholder="hint">'
+      pick: input
+      mode: masked
+      expected: '<input data-feedback-mask="sensitive-inputs" value="xxx" placeholder="xxxx">'
+    - name: a-picture-is-hidden
+      html: '<p data-feedback-mask="transcript-content"><img alt=""></p>'
+      pick: p
+      mode: masked
+      expected: '<p data-feedback-mask="transcript-content"><img alt="" style="visibility: hidden;"></p>'
+    - name: shown-on-request-still-hides-a-password
+      html: '<div><p data-feedback-mask="transcript-content">plan</p><input type="password" value="abc"></div>'
+      pick: div
+      mode: unmasked
+      expected: '<div><p data-feedback-mask="transcript-content">plan</p><input type="password" value="xxx" placeholder=""></div>'
+
 cssCases:
   requiredNames:
     - mask-css-contains-important-override
@@ -75,12 +122,15 @@ cssCases:
         - 'color: transparent !important;'
         - '-webkit-text-fill-color: transparent !important;'
         - 'text-decoration-color: var(--ink-3) !important;'
+        - 'text-decoration-line: line-through !important;'
+        - 'text-decoration-thickness: 1em !important;'
         - 'text-shadow: none !important;'
         - 'background: var(--surface-2) !important;'
         - '[data-feedback-mask="transcript-content"]'
         - '[data-feedback-mask="sensitive-inputs"]'
         - 'input[type="password"]'
       mustNotContain:
+        - 'px var('
         - '[data-turn]'
         - '.txn-title'
         - '.txn-body'
