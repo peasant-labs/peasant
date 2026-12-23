@@ -37,6 +37,7 @@ requiredNames:
   - home-root-session-teammate
   - home-root-session-owner
   - home-root-session-project
+  - home-root-session-child-project
   - home-root-session-group-header
   - home-search-snippet
   - home-choice-menu-name
@@ -242,6 +243,11 @@ cases:
     file: src/components/home/RootSessionList.tsx
     category: transcript-content
     expectedText: secret-root-project
+  - name: home-root-session-child-project
+    component: RootSessionList (child row from another project)
+    file: src/components/home/RootSessionList.tsx
+    category: transcript-content
+    expectedText: secret-child-project
   - name: home-root-session-group-header
     component: RootSessionList (project group header)
     file: src/components/home/RootSessionList.tsx

@@ -3,12 +3,13 @@
 import { LocalPublicationState as SchemaLocalPublicationState, LocalSyncPublicationFilter as SchemaLocalSyncPublicationFilter } from '@peasant-labs/schema';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Layers, Search, SlidersHorizontal, X } from 'lucide-react';
+import { Layers, SlidersHorizontal } from 'lucide-react';
 import { Button, FeedbackPanel, PublishStateLabel } from '@/lib/ft-ui';
 import { SkeletonList } from '@/lib/skeleton';
 import { RootSessionList } from '@/components/home/RootSessionList';
 import { NotFoundState } from '@/components/NotFoundState';
 import { AutoPublishTip } from '@/components/home/AutoPublishTip';
+import { SearchField } from '@/components/SearchField';
 import { ChoiceMenu, type ChoiceGroup, type ChoiceItem } from '@/components/ChoiceMenu';
 import { GroupedSessionsSection } from '@/components/sessions/GroupedSessionsSection';
 import { useHomeSessions } from '@/hooks/useHomeSessions';
@@ -293,11 +294,7 @@ function HomeView() {
     </div>}
     <div className="home-board">
       <div className="home-toolbar" data-home-toolbar="true">
-        {sessionsView && <label className="home-search">
-          <Search className="home-search-icon" aria-hidden="true" />
-          <input type="search" aria-label="search your sessions" placeholder="search titles, prompts, tool output" value={queryInput} onChange={event => setQueryInput(event.target.value)} />
-          {queryInput && <button type="button" className="btn btn-ghost btn-sm btn-icon home-search-clear" aria-label="clear search" onClick={() => { setQueryInput(''); commit({ query: '' }, 'replace'); }}><X aria-hidden="true" /></button>}
-        </label>}
+        {sessionsView && <SearchField label="search your sessions" placeholder="search titles, prompts, tool output" value={queryInput} onChange={setQueryInput} onClear={() => { setQueryInput(''); commit({ query: '' }, 'replace'); }} />}
         <div className="home-toolbar-menus">
           {sessionsView && !searching && <ChoiceMenu
             ariaLabel="filters"
@@ -305,7 +302,7 @@ function HomeView() {
             align="end"
             closeOnChoose={false}
             onOpen={() => { if (home.projectError == null) void home.loadProjects(); }}
-            trigger={<><SlidersHorizontal aria-hidden="true" />filters{filterCount > 0 && <><span className="home-filter-count" aria-hidden="true">{filterCount}</span><span className="sr-only">, {filterCount} set</span></>}</>}
+            trigger={<><SlidersHorizontal aria-hidden="true" />filters{filterCount > 0 && <><span className="choice-menu-count" aria-hidden="true">{filterCount}</span><span className="sr-only">, {filterCount} set</span></>}</>}
             groups={filterGroups}
             actions={[{ label: 'clear filters', disabled: filterCount === 0, onSelect: () => commit({ publication: 'all', project: null }) }]}
           />}

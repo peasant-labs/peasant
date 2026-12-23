@@ -1,0 +1,37 @@
+/* ChoiceMenu: fairtrade's menu classes plus the radio rows' check and the
+   count a filters trigger carries. Fairtrade tokens only, radius 0. */
+.choice-menu-trigger { gap: var(--sp-2); }
+.choice-menu-trigger .lucide { width: var(--ic-sm); height: var(--ic-sm); flex: none; }
+.choice-menu-pop { min-width: 17.5rem; max-height: min(70vh, 32rem); overflow-y: auto; }
+.choice-menu-check { display: inline-flex; width: var(--ic-sm); flex: none; color: var(--amber); }
+.choice-menu-check .lucide { color: var(--amber); }
+.choice-menu-item[aria-checked='true'] { color: var(--ink-strong); background: var(--surface-2); }
+.choice-menu-own-case { text-transform: none; overflow-wrap: anywhere; }
+.choice-menu-project { display: flex; flex-direction: column; min-width: 0; }
+.choice-menu-path {
+  max-width: 22rem;
+  overflow: hidden;
+  font-size: var(--fs-label);
+  color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.choice-menu-note { margin: 0; }
+
+.choice-menu-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.375rem;
+  height: 1.375rem;
+  padding: 0 var(--sp-1);
+  background: var(--ink-strong);
+  color: var(--canvas);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+@media (pointer: coarse) {
+  .choice-menu-trigger { min-height: var(--target-comfortable); }
+}

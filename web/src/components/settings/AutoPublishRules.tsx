@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { CircleCheck, MoreHorizontal, Plus, TriangleAlert } from 'lucide-react';
 import {
   AutoPublishEvent,
@@ -124,10 +124,10 @@ function collectiveWords(ids: readonly string[], names: CollectiveNames): string
 }
 
 /** What a rule publishes and who can read it: its collectives, or nobody but the owner. */
-function RuleReaders({ ids, names, when }: { ids: readonly string[]; names: CollectiveNames; when?: string }) {
+function RuleReaders({ ids, when, children }: { ids: readonly string[]; when?: string; children: ReactNode }) {
   const on = when ? ` ${when}` : '';
   if (ids.length === 0) return <>publishes{on}, only you can read it</>;
-  return <>publishes to <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{collectiveWords(ids, names)}</span>{on}</>;
+  return <>publishes to {children}{on}</>;
 }
 
 function hookSummary(rule: AutoPublishRule): string {
@@ -226,7 +226,7 @@ function InstallPreview({ operations, rules, collectives }: {
       <ul className="stg-install-steps">
         {[...steps.entries()].map(([key, step]) => (
           <li key={key} className="stg-install-step">
-            {eventWords(step.event)}, <RuleReaders ids={step.to} names={collectives} />{step.to.length > 0 && ', private'}
+            {eventWords(step.event)}, <RuleReaders ids={step.to}><span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{collectiveWords(step.to, collectives)}</span></RuleReaders>{step.to.length > 0 && ', private'}
           </li>
         ))}
       </ul>
@@ -467,7 +467,7 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
   return (
     <div className="stg-autopublish">
       {rules.length === 0 ? (
-        <p className="stg-empty">no folder or repository publishes on its own. add one below, or tick auto-publish the next time you publish.</p>
+        <p className="stg-empty">no folder or repository publishes on its own. add one below, or turn on automatic publishing the next time you publish.</p>
       ) : (
         <div className="stg-rules">
           {rules.map((rule) => {
@@ -477,7 +477,7 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
               <div key={rule.id} className="stg-rule" data-rule-id={rule.id}>
                 <SettingRow
                   label={<span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{rule.match}</span>}
-                  help={<>{kindWords(rule.kind)}, {rule.events.length === 0 ? 'paused, publishes nothing' : <RuleReaders ids={rule.collectives} names={collectives} when={rule.events.map(eventWords).join(' and ')} />}</>}
+                  help={<>{kindWords(rule.kind)}, {rule.events.length === 0 ? 'paused, publishes nothing' : <RuleReaders ids={rule.collectives} when={rule.events.map(eventWords).join(' and ')}><span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{collectiveWords(rule.collectives, collectives)}</span></RuleReaders>}</>}
                   control="switch"
                   value={rule.events.length > 0}
                   disabled={busy}

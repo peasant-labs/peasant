@@ -13,13 +13,13 @@ export function AutoPublishTip() {
   const [dismissed, setDismissed] = useState(false);
   if (dismissed) return null;
   return (
-    <aside aria-label="auto-publish tip" className="home-tip">
+    <aside aria-label="automatic publishing tip" className="home-tip">
       <Zap className="home-tip-icon" aria-hidden="true" />
       <p className="home-tip-copy">
-        publish sessions automatically, with secrets hidden.{' '}
+        automatic publishing sends new sessions when you git push, with secrets hidden.{' '}
         <DocsLink topic="autoPublish" variant="inline">set up</DocsLink>
       </p>
-      <button type="button" className="btn btn-ghost btn-sm btn-icon home-tip-dismiss" aria-label="dismiss auto-publish tip" onClick={() => setDismissed(true)}>
+      <button type="button" className="btn btn-ghost btn-sm btn-icon home-tip-dismiss" aria-label="dismiss automatic publishing tip" onClick={() => setDismissed(true)}>
         <X aria-hidden="true" />
       </button>
     </aside>

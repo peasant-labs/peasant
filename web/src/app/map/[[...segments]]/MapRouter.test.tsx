@@ -88,7 +88,7 @@ describe('MapRouter project discovery', () => {
     fetchProjectSummaries.mockResolvedValue(fixture.summary);
     render(<MapRouter />);
 
-    expect(await screen.findByRole('link', { name: /^how to record sessions/ })).toHaveAttribute('href', DOCS.record);
+    expect(await screen.findByRole('link', { name: /^how indexing works/ })).toHaveAttribute('href', DOCS.record);
     expect(screen.queryByText('peasant ingest')).not.toBeInTheDocument();
     expect(screen.queryByText(/hidden by a saved selection/)).not.toBeInTheDocument();
   });

@@ -23,7 +23,7 @@ export const PUBLISH_FILTER_LABELS: Readonly<Record<PublishFilter, string>> = {
   all: 'all',
   'not-published': 'not published',
   published: 'published',
-  auto: 'auto-publish on',
+  auto: 'automatic publishing on',
 };
 
 export function isPublishFilter(value: string): value is PublishFilter {

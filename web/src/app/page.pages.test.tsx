@@ -254,7 +254,7 @@ describe('mounted bounded Home', () => {
         await waitFor(() => expect(pageRequests().at(-1)?.searchParams.get('publication')).toBe('published'));
         fireEvent.change(screen.getByRole('searchbox', { name: 'search your sessions' }), { target: { value: '' } });
         // Filter controls stay available during a first-page load.
-        await chooseStatus('auto-publish on');
+        await chooseStatus('automatic publishing on');
         await screen.findByRole('link', { name: 'title root-0' });
         await act(async () => { delayed?.resolve(json({ items: [row('stale')], nextItems: [], page: 1, perPage: 25, total: 1, revision: '0' })); });
         expect(screen.queryByRole('link', { name: 'title stale' })).not.toBeInTheDocument();
@@ -524,11 +524,18 @@ describe('mounted bounded Home', () => {
         const table = document.querySelector('[data-root-session-list] table') as HTMLElement;
         // The shared table keeps the first declared column (the row identity)
         // even when the stored set omits it, so the session column still shows.
-        expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent?.trim())).toEqual(['session', 'project', 'status']);
+        // The group header names the project, so its column waits for no grouping.
+        expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent?.trim())).toEqual(['session', 'status']);
         const group = document.querySelector('[data-row-kind="group"]');
         expect(group).not.toBeNull();
         expect(group).toHaveTextContent('fixture-project');
         expect(screen.getAllByText('fixture-project').length).toBeGreaterThan(0);
+        // Ungrouped, the stored project column is back: hiding it was never saved.
+        fireEvent.click(screen.getByRole('button', { name: 'group by: project' }));
+        fireEvent.click(screen.getByRole('radio', { name: 'none' }));
+        await waitFor(() => expect(within(document.querySelector('[data-root-session-list] table') as HTMLElement)
+          .getAllByRole('columnheader').map(cell => cell.textContent?.trim())).toEqual(['session', 'project', 'status']));
+        expect(JSON.parse(window.localStorage.getItem('peasant.home') ?? '{}').visibleColumns).toEqual(['session', 'project', 'state']);
         return;
       }
     });
