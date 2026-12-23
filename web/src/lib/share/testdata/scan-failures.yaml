@@ -15,7 +15,6 @@
 # Each case names exactly one way the failure arrives (the loader refuses a
 # case that names none or more than one):
 #   refused     the server answered with this body
-#   timedOutMs  the browser stopped waiting after this many milliseconds
 #   unreachable the request never got an answer
 #   thrown      this app refused the scan's answer with this message
 # and what the popup makes of it: the member (code), the line, the whole
@@ -25,13 +24,12 @@
 # notCodes are values a refusal's code may hold that name no member: each
 # parses as other, never as a known member. A refusal with no code at all is
 # the error-without-a-code case.
-clientMembers: [scan_timed_out, app_unreachable, other]
+clientMembers: [app_unreachable, other]
 # notRetryable is exactly the members no re-scan can change, for which the
 # popup offers no re-scan.
 notRetryable: [too_large_to_publish]
 notCodes: [null, '', 42, toString, __proto__, TOO_LARGE_TO_PUBLISH, ' too_large_to_publish']
 requiredNames:
-  - ran-past-the-limit
   - app-stopped-answering
   - unknown-server-code
   - client-member-from-the-server
@@ -43,17 +41,11 @@ requiredNames:
   - refused-scan-answer
   - empty-answer
 cases:
-  - name: ran-past-the-limit
-    timedOutMs: 180000
-    code: scan_timed_out
-    line: the scan ran past its 3-minute limit and was stopped. nothing left this computer. re-scan to try again.
-    message: the scan ran past its 3-minute limit and was stopped
-    lineSaysAll: true
   - name: app-stopped-answering
     unreachable: true
     code: app_unreachable
-    line: the peasant app on this computer stopped answering during the scan. re-scan to try again.
-    message: the peasant app on this computer stopped answering during the scan
+    line: the peasant app on this computer stopped answering during the check. nothing was sent. make sure peasant web is running, then re-scan.
+    message: the peasant app on this computer stopped answering during the check
     lineSaysAll: true
   - name: unknown-server-code
     # A code this build does not know is never read as a known member.
@@ -63,8 +55,8 @@ cases:
     message: another scan of this session is running; retry when it finishes
     lineSaysAll: true
   - name: client-member-from-the-server
-    # Only the browser can say it stopped waiting; the server cannot name it.
-    refused: { body: '{"error":"the scan stopped","code":"scan_timed_out"}' }
+    # Only the browser can say the app stopped answering; the server cannot name it.
+    refused: { body: '{"error":"the scan stopped","code":"app_unreachable"}' }
     code: other
     line: the scan failed. the scan stopped.
     message: the scan stopped

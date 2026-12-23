@@ -59,10 +59,8 @@ const tooLargeLine: LineOf = (message) => {
     : { line: reason, saysAll: true };
 };
 
-/** The browser's own failures say the whole reason and how to retry. */
-const timedOutLine: LineOf = (message) => ({ line: `${message}. nothing left this computer. re-scan to try again.`, saysAll: true });
-
-const unreachableLine: LineOf = (message) => ({ line: `${message}. re-scan to try again.`, saysAll: true });
+/** The browser's own failure says the whole reason, that nothing left, and the fix. */
+const unreachableLine: LineOf = (message) => ({ line: `${message}. nothing was sent. make sure peasant web is running, then re-scan.`, saysAll: true });
 
 /**
  * Each member carries how it words its line, and whether scanning the same
@@ -88,8 +86,6 @@ export const ScanFailureCode = Object.freeze({
   }),
   /** The server could not prepare the review for another reason; its message names it. */
   ScanFailed: closed(SyncRedactionsErrorCode.ScanFailed, 'scan failed', { line: failedLine, retryable: true }),
-  /** The browser stopped waiting: the scan ran past its limit. */
-  TimedOut: closed('scan_timed_out', 'ran past its limit', { line: timedOutLine, retryable: true }),
   /** The peasant app on this computer stopped answering during the scan. */
   Unreachable: closed('app_unreachable', 'app stopped answering', { line: unreachableLine, retryable: true }),
   /** Anything else: an unknown server code, or a scan answer this app refused. */
@@ -105,7 +101,6 @@ export const ALL_SCAN_FAILURE_CODES = Object.freeze([
   ScanFailureCode.NeedsReindex,
   ScanFailureCode.NoModelReply,
   ScanFailureCode.ScanFailed,
-  ScanFailureCode.TimedOut,
   ScanFailureCode.Unreachable,
   ScanFailureCode.Other,
 ] as const);
@@ -200,14 +195,9 @@ export function refusedScanFailure(body: string): ScanFailure {
   return ScanFailure.of(parseScanFailureCode(envelopeField(envelope, 'code')), envelopeField(envelope, 'error')?.trim() ?? '');
 }
 
-/** A scan the browser stopped waiting for. */
-export function timedOutScanFailure(limitMs: number): ScanFailure {
-  return ScanFailure.of(ScanFailureCode.TimedOut, `the scan ran past its ${Math.round(limitMs / 60_000)}-minute limit and was stopped`);
-}
-
 /** A scan whose request the peasant app on this computer stopped answering. */
 export function unreachableScanFailure(): ScanFailure {
-  return ScanFailure.of(ScanFailureCode.Unreachable, 'the peasant app on this computer stopped answering during the scan');
+  return ScanFailure.of(ScanFailureCode.Unreachable, 'the peasant app on this computer stopped answering during the check');
 }
 
 /** A failure this app raised itself, such as a scan answer it refused; its message keeps the what, why and fix. */

@@ -23,8 +23,6 @@ import {
   FAILED_SCANS,
   FIXTURE_TOO_LARGE_REFUSAL,
   loadPublishStates,
-  SCAN_LIMIT_MS,
-  STALLED_SCANS,
 } from './testdata/publish-popup-states.mjs';
 
 /**
@@ -233,22 +231,22 @@ describe('stale local index', () => {
     expect(reindexRequests).toEqual([]);
     await user.click(within(dialog()).getByRole('button', { name: ReindexActionLabels.Reindex }));
     await waitFor(() => expect(reindexRequests).toEqual([`POST ${SESSION_ID}`]), WAIT);
-    // While it runs, the popup names the step and publish reads scanning….
-    await waitFor(() => expect(latestDialogProps.checking).toEqual({ stage: 'updating this session’s index…' }), WAIT);
+    // While it runs, the popup names the step and publish reads checking.
+    await waitFor(() => expect(latestDialogProps.checking).toEqual({ stage: 'updating this session’s index' }), WAIT);
     expect(latestDialogProps.state).toBe('checking');
-    expect(dialog()).toHaveTextContent('updating this session’s index…');
-    expect(primaryButton()).toHaveTextContent('scanning…');
+    expect(dialog()).toHaveTextContent('updating this session’s index');
+    expect(primaryButton()).toHaveTextContent('checking');
     expect(primaryButton()).toBeDisabled();
     // Ten seconds on one step: it says what is slow and that publish waits.
     const realNow = Date.now.bind(Date);
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 12_000);
-    await waitFor(() => expect(latestDialogProps.checking?.note).toMatch(/^taking longer than usual \(1[23]s\): peasant is reading this session’s recording again, on this computer\. publish waits for it\.$/), WAIT);
+    await waitFor(() => expect(latestDialogProps.checking?.note).toMatch(/^1[23]s so far\. peasant is reading this session again, on this computer\. publish waits for it\.$/), WAIT);
     expect(dialog()).toHaveTextContent('publish waits for it.');
     clock.mockRestore();
     release();
     await waitFor(() => expect(primaryButton()).toBeEnabled(), { timeout: 6000 });
     expect(latestDialogProps.checking).toBeUndefined();
-    expect(primaryButton()).not.toHaveTextContent('scanning…');
+    expect(primaryButton()).not.toHaveTextContent('checking');
     expect(dialog().textContent).not.toContain('retain unknown source evidence');
     expect(dialog().textContent).not.toContain('{"error"');
     await runStep('publish', user);
@@ -434,7 +432,7 @@ describe('every scan refusal, in the popup', () => {
     await expectFailedScan((request) => (request.url.includes('/sync/redactions') ? { status: row.status, text: row.body } : undefined), row);
   }, 15000);
 
-  it('says the app stopped answering when the scan request fails before its limit', async () => {
+  it('says the app stopped answering when the scan request fails', async () => {
     const unreachable = clientFailures.cases.find((row) => row.code === ScanFailureCode.Unreachable.wire);
     if (unreachable == null) throw new Error('the scan failure fixture names app_unreachable');
     await expectFailedScan((request) => {
@@ -548,24 +546,6 @@ describe('prerequisite recovery through the actual popup action', () => {
 });
 
 type World = ReturnType<typeof createPublishWorld>;
-
-/**
- * Make the popup give up on a scan after a moment instead of after its real
- * limit. The scan's timer is found by its delay, so the returned count says
- * how many timers were shortened: a test expects one per scan, which fails if
- * another timer of the same length is ever armed beside it. The request, its
- * abort and the failure line run as they do in the app. afterEach restores
- * the timer.
- */
-function shortenScanLimit(): { shortened: number } {
-  const realSetTimeout = globalThis.setTimeout;
-  const count = { shortened: 0 };
-  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: TimerHandler, delay?: number, ...rest: unknown[]) => {
-    if (delay === SCAN_LIMIT_MS) count.shortened += 1;
-    return realSetTimeout(handler, delay === SCAN_LIMIT_MS ? 150 : delay, ...rest);
-  }) as typeof setTimeout);
-  return count;
-}
 
 interface WorldOptions {
   /** Answers a route the world does not serve; any other route fails the test. */
@@ -714,8 +694,7 @@ describe('publish states fixture', () => {
 describe.each(fixture.cases)('publish state $name on /projects/[name]/[id]', (entry) => {
   it('mounts the bar and the popup the case expects', async () => {
     const world = createPublishWorld(fixture, entry, { sessionId: SESSION_ID, turns: detail.turns ?? [] });
-    const fetchMock = installWorld(world);
-    const scanLimit = STALLED_SCANS.includes(entry.scan) ? shortenScanLimit() : null;
+    installWorld(world);
     const user = userEvent.setup();
     if (entry.steps.includes('arrive')) search = 'publish=open';
     render(<Page />);
@@ -773,12 +752,6 @@ describe.each(fixture.cases)('publish state $name on /projects/[name]/[id]', (en
       const shown = dialog().textContent?.toLowerCase() ?? '';
       expect(serverRefusals.neverInALine.filter((fragment) => shown.includes(fragment.toLowerCase()))).toEqual([]);
     }
-    if (STALLED_SCANS.includes(entry.scan)) {
-      // The popup gave up: it dropped the request, so the server stops the scan.
-      const scanCall = fetchMock.mock.calls.find(([input]) => String(input).includes('/sync/redactions'));
-      expect(scanCall?.[1]?.signal?.aborted).toBe(true);
-      expect(scanLimit?.shortened).toBe(1);
-    }
     const pushBody = expectedPushBody(fixture, entry, SESSION_ID);
     if (pushBody === null) expect(world.pushRequests).toEqual([]);
     else expect(world.pushRequests.at(-1)).toEqual(pushBody);
@@ -791,10 +764,6 @@ describe('the server refusals the popup world answers with', () => {
     expect(FIXTURE_TOO_LARGE_REFUSAL).toEqual({ status: tooLarge.status, error: tooLarge.message, code: tooLarge.code });
     const shown = fixture.cases.find((row) => row.scan === 'too-large')?.expect.popup?.texts[0];
     expect(shown).toBe(tooLarge.line);
-  });
-
-  it('gives up on a stalled scan after the same wait the popup uses', () => {
-    expect(SCAN_LIMIT_MS).toBe(scans.REDACTION_SCAN_TIMEOUT_MS);
   });
 });
 
@@ -828,7 +797,7 @@ describe('the app-level scan cache under the transcript page', () => {
 
     const view = render(<Page />);
     await runStep('open', user);
-    expect(await within(dialog()).findByText('scanning 12 turns…', {}, WAIT)).toBeInTheDocument();
+    expect(await within(dialog()).findByText('checking 12 turns for secrets and personal details', {}, WAIT)).toBeInTheDocument();
     await user.click(within(dialog()).getByRole('button', { name: 'cancel' }));
 
     // Leave the transcript (the provider stays, as the app shell does) and come back.
@@ -836,7 +805,7 @@ describe('the app-level scan cache under the transcript page', () => {
     expect(screen.queryByRole('group', { name: 'publish' })).not.toBeInTheDocument();
     view.rerender(<Page />);
     await runStep('open', user);
-    expect(await within(dialog()).findByText('scanning 12 turns…', {}, WAIT)).toBeInTheDocument();
+    expect(await within(dialog()).findByText('checking 12 turns for secrets and personal details', {}, WAIT)).toBeInTheDocument();
     expect(world.scanRequests).toBe(1);
 
     await act(async () => { releaseScan(); });
@@ -869,24 +838,29 @@ describe('the app-level scan cache under the transcript page', () => {
     expect(primaryButton()).toBeDisabled();
   });
 
-  it('drops the request of every scan it gives up on, so the server stops each one', async () => {
-    const world = createPublishWorld(fixture, caseNamed('scan-timed-out'), { sessionId: SESSION_ID, turns: detail.turns ?? [] });
-    const fetchMock = installWorld(world);
-    const scanLimit = shortenScanLimit();
+  it('keeps a check running past the old three-minute stop, and says its whole time after the popup is reopened', async () => {
+    const world = createPublishWorld(fixture, caseNamed('ready-to-publish'), { sessionId: SESSION_ID, turns: detail.turns ?? [] });
+    let releaseScan!: () => void;
+    const scanGate = new Promise<void>((resolveGate) => { releaseScan = resolveGate; });
+    const fetchMock = installWorld(world, { hold: (url) => (url.includes('/api/v1/sync/redactions') ? scanGate : undefined) });
     const user = userEvent.setup();
     render(<Page />);
     await runStep('open', user);
-    const line = caseNamed('scan-timed-out').expect.popup?.texts[0] ?? '';
-    await waitFor(() => expect(dialog().textContent).toContain(line), WAIT);
-    // A re-scan starts a fresh request with a fresh limit, and drops it the same way.
-    await runStep('rescan', user);
-    await waitFor(() => expect(world.scanRequests).toBe(2), WAIT);
-    await waitFor(() => expect(dialog().textContent).toContain(line), WAIT);
-    const scanSignals = fetchMock.mock.calls.filter(([input]) => String(input).includes('/sync/redactions')).map(([, init]) => init?.signal);
-    expect(scanSignals).toHaveLength(2);
-    expect(new Set(scanSignals).size).toBe(2);
-    expect(scanSignals.every((signal) => signal?.aborted === true)).toBe(true);
-    expect(scanLimit.shortened).toBe(2);
+    expect(await within(dialog()).findByText('checking 12 turns for secrets and personal details', {}, WAIT)).toBeInTheDocument();
+    await user.click(within(dialog()).getByRole('button', { name: 'cancel' }));
+
+    const realNow = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 252_000);
+    await runStep('open', user);
+    await waitFor(() => expect(dialog()).toHaveTextContent('4 min so far. a long session takes a few minutes.'), WAIT);
+    clock.mockRestore();
+    expect(world.scanRequests).toBe(1);
+    const scanCall = fetchMock.mock.calls.find(([input]) => String(input).includes('/sync/redactions'));
+    expect(scanCall?.[1]?.signal?.aborted ?? false).toBe(false);
+
+    await act(async () => { releaseScan(); });
+    await waitFor(() => expect(dialog().textContent).toContain(readyScanSummary), WAIT);
+    expect(world.scanRequests).toBe(1);
   });
 });
 

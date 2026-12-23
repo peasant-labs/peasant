@@ -18,7 +18,7 @@ const SIGN_IN = ['signed-in', 'signed-out', 'waits', 'login-failed', 'already-au
 /** Scans that never fail, and scans whose popup shows a failure line. A new
     scan mode is one or the other. */
 const PASSING_SCANS = ['matches', 'pending']
-const FAILING_SCANS = ['failure', 'too-large', 'stalled', 'matches-then-failure']
+const FAILING_SCANS = ['failure', 'too-large', 'matches-then-failure']
 const SCAN = [...PASSING_SCANS, ...FAILING_SCANS]
 const PUSH = /^(published|pending|approval|unauthorized|held|content-failed|(stopped|stopped-once|skipped):.+)$/
 const STEP = /^(arrive|open|connect|publish|retry|rescan|add .+|remove .+)$/
@@ -42,15 +42,8 @@ export const FIXTURE_TOO_LARGE_REFUSAL = Object.freeze({
   error: 'this session is too big to publish: 80.1 MiB, and the limit is 64 MiB. nothing left this computer.',
   code: 'too_large_to_publish',
 })
-/** Scans a case's popup gives up on: they never answer, and the drivers
-    shorten the popup's wait for them so the give-up happens during the test. */
-export const STALLED_SCANS = Object.freeze(['stalled'])
 /** Scans whose popup shows a failure line. */
 export const FAILED_SCANS = Object.freeze([...FAILING_SCANS])
-/** How long the popup waits for a scan: REDACTION_SCAN_TIMEOUT_MS in
-    src/lib/share/redactions.ts, which the visual harness cannot import from
-    the built app. The mounted test checks the two agree. */
-export const SCAN_LIMIT_MS = 180_000
 
 function fail(where, reason) {
   throw new Error(`publish-popup-states.yaml is invalid at ${where}: ${reason}; fix the fixture, then rerun the publish state tests`)
@@ -454,7 +447,7 @@ export function createPublishWorld(fixture, entry, { sessionId, turns }) {
       case 'GET /api/v1/sync/redactions':
         if (query.get('session_id') !== sessionId || query.get('level') !== 'standard') return refuse(400, 'the redaction preview names no session or a level this version does not offer')
         world.scanRequests += 1
-        if (entry.scan === 'pending' || entry.scan === 'stalled') return { pending: true }
+        if (entry.scan === 'pending') return { pending: true }
         if (entry.scan === 'too-large') return refuse(FIXTURE_TOO_LARGE_REFUSAL.status, FIXTURE_TOO_LARGE_REFUSAL.error, FIXTURE_TOO_LARGE_REFUSAL.code)
         if (entry.scan === 'failure' || (entry.scan === 'matches-then-failure' && world.scanRequests > 1)) {
           return refuse(500, 'the local scan could not read this session: open the Peasant log for the cause', 'scan_failed')

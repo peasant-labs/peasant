@@ -1,5 +1,6 @@
 # What the publish popup says while it checks a session on this computer: the
-# step running now, and after ten seconds on one step, what is slow. The lines
+# step running now, how long it has run, and after ten seconds what is slow. The
+# check has no time limit, so no line counts down or promises an end. The lines
 # say the check runs here and that publish waits for it. requiredNames pins the
 # cases.
 requiredNames:
@@ -10,48 +11,69 @@ requiredNames:
   - scanning-one-turn
   - scanning-without-turns
   - scanning-slow
+  - scanning-past-a-minute
+  - scanning-past-the-old-limit
+  - scanning-past-an-hour
   - reading-slow
 cases:
   - name: preparing
     step: preparing
     turns: 468
     elapsedMs: 0
-    stage: checking for secrets and personal details before anything leaves your computer…
+    stage: checking for secrets and personal details before anything leaves your computer
   - name: reindexing
     step: reindexing
     turns: 468
     elapsedMs: 9999
-    stage: updating this session’s index…
+    stage: updating this session’s index
   - name: reindexing-slow
     step: reindexing
     turns: 468
     elapsedMs: 12400
-    stage: updating this session’s index…
-    note: 'taking longer than usual (12s): peasant is reading this session’s recording again, on this computer. publish waits for it.'
+    stage: updating this session’s index
+    note: '12s so far. peasant is reading this session again, on this computer. publish waits for it.'
   - name: scanning-a-long-session
     step: scanning
     turns: 468
     elapsedMs: 3000
-    stage: scanning 468 turns…
+    stage: checking 468 turns for secrets and personal details
   - name: scanning-one-turn
     step: scanning
     turns: 1
     elapsedMs: 0
-    stage: scanning 1 turn…
+    stage: checking 1 turn for secrets and personal details
   - name: scanning-without-turns
     step: scanning
     turns: 0
     elapsedMs: 0
-    stage: scanning this session…
+    stage: checking for secrets and personal details
   - name: scanning-slow
     step: scanning
     turns: 468
     elapsedMs: 10000
-    stage: scanning 468 turns…
-    note: 'taking longer than usual (10s): every turn is checked for secrets and personal details on this computer before anything is sent. publish waits for it.'
+    stage: checking 468 turns for secrets and personal details
+    note: '10s so far. a long session takes a few minutes. you can close this, the check keeps going while this tab is open.'
+  - name: scanning-past-a-minute
+    step: scanning
+    turns: 468
+    elapsedMs: 119999
+    stage: checking 468 turns for secrets and personal details
+    note: '1 min so far. a long session takes a few minutes. you can close this, the check keeps going while this tab is open.'
+  - name: scanning-past-the-old-limit
+    step: scanning
+    turns: 468
+    elapsedMs: 252000
+    stage: checking 468 turns for secrets and personal details
+    note: '4 min so far. a long session takes a few minutes. you can close this, the check keeps going while this tab is open.'
+  - name: scanning-past-an-hour
+    step: scanning
+    turns: 0
+    elapsedMs: 3900000
+    stage: checking for secrets and personal details
+    note: '1h 5m so far. a long session takes a few minutes. you can close this, the check keeps going while this tab is open.'
   - name: reading-slow
     step: reading
     turns: 468
     elapsedMs: 31000
-    stage: reading who can read it online…
-    note: 'taking longer than usual (31s): peasant online is slow to answer.'
+    stage: reading who can read it online
+    note: '31s so far. peasant online is slow to answer.'

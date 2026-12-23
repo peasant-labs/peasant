@@ -614,11 +614,13 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   const [stepClock, setStepClock] = useState<{ step: CheckingStep | null; startedAt: number; now: number }>({ step: null, startedAt: 0, now: 0 });
   useEffect(() => {
     if (checkingStep === null) return;
-    const startedAt = Date.now();
-    setStepClock({ step: checkingStep, startedAt, now: startedAt });
+    // The scan outlives this popup, so its time counts from its own start.
+    const now = Date.now();
+    const startedAt = checkingStep === 'scanning' ? scan.scanStartedAt ?? now : now;
+    setStepClock({ step: checkingStep, startedAt, now });
     const timer = window.setInterval(() => setStepClock((clock) => ({ ...clock, now: Date.now() })), 1000);
     return () => window.clearInterval(timer);
-  }, [checkingStep]);
+  }, [checkingStep, scan.scanStartedAt]);
   // A step's first render, before its clock starts, has run for no time yet.
   const stepElapsedMs = stepClock.step === checkingStep ? stepClock.now - stepClock.startedAt : 0;
   const stage = checkingStep === null ? undefined : checkingStage(checkingStep, { turns: comparison.comparable ? turns.length : 0, elapsedMs: stepElapsedMs });
@@ -686,7 +688,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       state={dialogState}
       scan={scanProp}
       checking={checking}
-      primaryLabel={checkingStep !== null && checkingStep !== 'reading' ? 'scanning…' : undefined}
+      primaryLabel={checkingStep !== null && checkingStep !== 'reading' ? 'checking' : undefined}
       onRescan={retryHelps ? rescan : undefined}
       changes={mode === 'update' ? { summary: comparison.comparable ? changesSummary(comparison.newTurns) : comparison.reason } : undefined}
       access={access}

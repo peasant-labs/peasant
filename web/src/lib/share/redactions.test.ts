@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  REDACTION_SCAN_TIMEOUT_MS,
   SELECTABLE_REDACTION_LEVELS,
   fetchRedactionPreview,
   fetchRedactionScan,
@@ -104,19 +103,28 @@ describe('fetchRedactionScan transport boundary', () => {
     return thrown.failure;
   }
 
-  it('says the app stopped answering when the request fails before the limit', async () => {
+  it('says the app stopped answering when the request fails', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
     const failure = await failureOf(fetchRedactionScan('transport-session', DEFAULT_REDACTION_LEVEL));
     expect(failure.code).toBe(ScanFailureCode.Unreachable);
   });
 
-  it('says the scan ran past its limit when the browser stops waiting for it', async () => {
+  it('waits for a scan that takes an hour, and never drops its request', async () => {
     vi.useFakeTimers();
-    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_, reject) => {
-      init?.signal?.addEventListener('abort', () => reject(new DOMException('the request was aborted', 'AbortError')), { once: true });
-    })));
-    const failure = failureOf(fetchRedactionScan('transport-session', DEFAULT_REDACTION_LEVEL));
-    await vi.advanceTimersByTimeAsync(REDACTION_SCAN_TIMEOUT_MS);
-    expect((await failure).code).toBe(ScanFailureCode.TimedOut);
+    let answer!: (response: Response) => void;
+    const signals: (AbortSignal | null | undefined)[] = [];
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => {
+      signals.push(init?.signal);
+      return new Promise<Response>((done, reject) => {
+        answer = done;
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('the request was aborted', 'AbortError')), { once: true });
+      });
+    }));
+    const scan = fetchRedactionScan('transport-session', DEFAULT_REDACTION_LEVEL);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    answer(new Response(JSON.stringify({ total: 0, categories: [] }), { status: 200 }));
+    expect(await scan).toEqual({ redactions: [], matchCount: 0 });
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted ?? false).toBe(false);
   });
 });

@@ -11,7 +11,7 @@ import {
   type SelectableRedactionLevel,
 } from '@/lib/share/redactions';
 import * as redactionsApi from '@/lib/share/redactions';
-import { RedactionScanError, refusedScanFailure, timedOutScanFailure } from '@/lib/share/scanFailure';
+import { RedactionScanError, refusedScanFailure, unreachableScanFailure } from '@/lib/share/scanFailure';
 import {
   REDACTION_STEP_FAILURE_EXPECTATIONS,
   REDACTION_STEP_MATCH,
@@ -509,12 +509,12 @@ describe('RedactionStep → RedactionReview', () => {
       expect(container.querySelector('details p')?.textContent).toBe(refused.message);
     });
 
-    it('says a scan that ran past its limit can be run again', async () => {
-      const failure = timedOutScanFailure(redactionsApi.REDACTION_SCAN_TIMEOUT_MS);
+    it('says how to run a check again when the app stopped answering', async () => {
+      const failure = unreachableScanFailure();
       fetchPreview.mockRejectedValue(new RedactionScanError(failure));
       render(<Harness />);
       expect(await screen.findByRole('alert')).toHaveTextContent(`${failure.line}`);
-      expect(failure.line).toContain('re-scan to try again.');
+      expect(failure.line).toContain('make sure peasant web is running, then re-scan.');
     });
   });
 });
