@@ -30,6 +30,8 @@ export async function readLocalAnswer(path: string, init?: RequestInit): Promise
     throw new LocalRequestError(path, 0,
       `peasant did not answer ${path}. check that the local peasant server is running, then retry.`);
   }
+  // 204 is a success with no body to read.
+  if (response.status === 204) return { status: response.status, ok: true, body: undefined };
   let body: unknown;
   try {
     body = await response.json();

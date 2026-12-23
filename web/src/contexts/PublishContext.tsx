@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SyncPushRequest, SyncPushResponse } from '@peasant-labs/schema';
 import type { RedactionCache, RedactionCacheUpdate } from '@/lib/share/redactionScan';
+import { usePublishJobs } from '@/contexts/PublishJobsContext';
 import { publishSessions } from '@/lib/share/publishing';
 
 /**
@@ -47,12 +48,15 @@ function usePublishStateStore(): PublishState {
   const [publishing, setPublishing] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [settled, setSettled] = useState<ReadonlyMap<string, number>>(() => new Map());
   const running = useRef(new Map<string, Promise<SyncPushResponse>>());
+  const { watch } = usePublishJobs();
 
   const publish = useCallback((sessionId: string, body: SyncPushRequest, collectives: number, afterPublish?: (response: SyncPushResponse) => Promise<void>) => {
     const existing = running.current.get(sessionId);
     if (existing) return existing;
     setPublishing((prev) => new Map(prev).set(sessionId, collectives));
-    const run = publishSessions(body).then(async (response) => {
+    const push = publishSessions(body);
+    watch(push);
+    const run = push.then(async (response) => {
       await afterPublish?.(response);
       return response;
     }).finally(() => {
@@ -66,7 +70,7 @@ function usePublishStateStore(): PublishState {
     });
     running.current.set(sessionId, run);
     return run;
-  }, []);
+  }, [watch]);
 
   return useMemo(
     () => ({ redactionCache, updateRedactionCache: setRedactionCache, publishing, settled, publish }),

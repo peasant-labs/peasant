@@ -1,0 +1,11 @@
+/* The corner belongs to this button; the feedback panel, when docked, moves it in. */
+.publish-jobs-dock {
+  position: fixed;
+  inset-block-end: var(--sp-4);
+  inset-inline-end: calc(var(--sp-4) + var(--feedback-dock-width, 0px));
+  z-index: var(--z-sticky);
+}
+@media (width < 768px) {
+  /* A phone scrolls the page under the button, so the page's end stays reachable. */
+  body:has(.publish-jobs-dock) main { padding-block-end: calc(var(--target-comfortable) + 2 * var(--sp-4)); }
+}
