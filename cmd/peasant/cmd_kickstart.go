@@ -590,11 +590,7 @@ func buildFTUEIngestRunnerWithProgress(cmd *cobra.Command, configPath string) (f
 		defer db.Close()
 		pipelineCfg.Validator = db
 
-		pipelineOpts := []ingest.PipelineOption{
-			ingest.WithStore(db),
-			ingest.WithMetricsStore(db),
-		}
-		pipelineOpts = append(pipelineOpts,
+		pipelineOpts := append(db.PipelineOptions(),
 			ingest.WithIndexers(ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{})),
 			ingest.WithAnalyzer(metrics.NewEngineWithModels(db, db)),
 			ingest.WithClassifier(metrics.NewClassifierAnnotator(db, db)),

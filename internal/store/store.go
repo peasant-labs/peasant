@@ -347,6 +347,19 @@ func (s *Store) InstallationSalt() salt.Salt {
 	return s.salt
 }
 
+// PipelineOptions connects an ingest pipeline to this store: the store it
+// writes, the metrics it keeps, and the salt its project ids derive from.
+// Every run that imports into a store starts from these, because a run that
+// leaves out the salt gives each project another id, and the next run then
+// processes every session again.
+func (s *Store) PipelineOptions() []ingest.PipelineOption {
+	return []ingest.PipelineOption{
+		ingest.WithStore(s),
+		ingest.WithMetricsStore(s),
+		ingest.WithSalt(s.InstallationSalt()),
+	}
+}
+
 // pragmas are per-connection SQLite settings applied via PrepareConn.
 var pragmas = []string{
 	"PRAGMA journal_mode = WAL",
