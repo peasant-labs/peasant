@@ -240,7 +240,7 @@ statuses:
       end: null
     - name: a-server-that-ran-no-import-was-started-after-it-stopped
       body: {status: idle}
-      end: {state: failed, new: 0, updated: 0, error: peasant was stopped before the import was done. what came in is saved. import again for the rest.}
+      end: {state: failed, new: 0, updated: 0, error: peasant was stopped before the import was done. what was already imported stays. import again for the rest.}
     - name: a-finished-import-without-counts-is-refused
       body: {status: done}
       refuses: [reports no counts, breaks the Local API contract, GET /api/v1/sync/ingest/status]

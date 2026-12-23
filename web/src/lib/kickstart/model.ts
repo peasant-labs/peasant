@@ -346,7 +346,7 @@ export function ingestEndOf(status: SyncIngestStatus): KickstartIngest | null {
     case SyncIngestStatusState.Error:
       return { state: KickstartIngestState.Failed, note: null, error: status.error ?? 'the import ended without a reason', new: 0, updated: 0 };
     case SyncIngestStatusState.Idle:
-      return { state: KickstartIngestState.Failed, note: null, error: 'peasant was stopped before the import was done. what came in is saved. import again for the rest.', new: 0, updated: 0 };
+      return { state: KickstartIngestState.Failed, note: null, error: 'peasant was stopped before the import was done. what was already imported stays. import again for the rest.', new: 0, updated: 0 };
     default:
       return null;
   }

@@ -19,7 +19,7 @@ export const SETUP_COPY = Object.freeze({
   importing: 'importing your sessions',
   imported: 'your sessions are in',
   importedNothing: 'the import is done',
-  importStopped: 'the import stopped',
+  importStopped: 'import stopped',
   importUnfinished: 'the import stopped before it was done.',
   finding: 'finding your sessions',
   finished: 'peasant is set up',

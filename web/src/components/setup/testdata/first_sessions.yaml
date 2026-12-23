@@ -217,7 +217,7 @@ cases:
       - expectText: [importing your sessions, 12 of 40 sessions]
       - script: {route: "GET /api/v1/sync/ingest/status", answers: {body: {status: idle}}}
       - advance: 1000
-      - expectText: [the import stopped, 12 of 40 sessions, peasant was stopped before the import was done. what came in is saved.]
+      - expectText: [import stopped, 12 of 40 sessions, peasant was stopped before the import was done. what was already imported stays.]
       - expectNoText: [importing your sessions, so far]
       - click: finish
       - expectText: [peasant is set up, the import stopped before it was done.]
@@ -251,7 +251,7 @@ cases:
       - release: "GET /api/v1/sync/ingest/status"
       - settle: true
       - expectText: [importing your sessions, 12 of 40 sessions]
-      - expectNoText: [the import stopped]
+      - expectNoText: [import stopped]
 
   - name: back-returns-to-the-saved-steps
     server:

@@ -461,7 +461,7 @@ cases:
       - expectNoCalls: "GET /api/v1/sync/ingest"
       - socket: open
       - expectCalls: {route: "GET /api/v1/sync/ingest/status", count: 1}
-      - expectText: [import failed, peasant was stopped before the import was done. what came in is saved. import again for the rest.]
+      - expectText: [import failed, peasant was stopped before the import was done. what was already imported stays. import again for the rest.]
       - expectNoText: [reading your selected sessions]
 
   - name: reconnect-after-the-import-ended-reads-nothing
