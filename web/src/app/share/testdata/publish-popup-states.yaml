@@ -648,7 +648,7 @@ cases:
       bar: { state: published, text: published, action: publish }
       popup:
         heading: updated
-        texts: [no collective can read it., village.peasantlabs.org/transcripts/]
+        texts: ["it is in no collective. who else can read it isn't known here.", village.peasantlabs.org/transcripts/]
         primary: { label: done, enabled: true }
       request: { add: [], remove: [Acme Platform] }
 

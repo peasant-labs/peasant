@@ -29,7 +29,7 @@ type ChangeDetailProps = {
     insights?: unknown;
   };
   getDiff?: (file: { path: string }) => { error?: string } | null | undefined;
-  onShare?: () => void;
+  onShare?: (sessionIds: string[]) => void;
   onOpenSession?: (sessionId: string) => void;
 };
 type ChangesProps = Parameters<typeof Changes>[0];
@@ -86,7 +86,7 @@ vi.mock('@peasant-labs/fairtrade/graph', async (importOriginal) => {
       const diffResult = requestDiffInMock ? p.getDiff?.({ path: DIFF_TEST_FILE }) : null;
       return (
         <>
-          <button type="button" onClick={() => p.onShare?.()}>
+          <button type="button" onClick={() => p.onShare?.(['sess-b'])}>
             share evidence conversations
           </button>
           <button type="button" onClick={() => p.onOpenSession?.('sess-a')}>
@@ -406,8 +406,9 @@ describe('ReviewSurface — fetch states', () => {
       'sess-b',
     ]);
 
+    // The page names the sessions it proved; the possible one is not published.
     fireEvent.click(share);
-    expect(routerPush).toHaveBeenCalledWith('/share?sessions=sess-b,sess-a');
+    expect(routerPush).toHaveBeenCalledWith('/share?sessions=sess-b');
 
     // A session opens on its own page, and its way back is this change.
     fireEvent.click(screen.getByRole('button', { name: OPEN_SESSION }));

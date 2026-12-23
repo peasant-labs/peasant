@@ -216,7 +216,7 @@ describe('the list of running publishes', () => {
     open();
     await tick(0);
     await act(async () => { for (let i = 0; i < MAX_OPEN_PUBLISHES; i += 1) void send(`sess-open-${i}`); });
-    await expect(send(SESSION)).rejects.toThrow(/publishes are still running/);
+    await expect(send(SESSION)).rejects.toThrow('4 are already publishing. try again when one is done');
   });
 
   it('leaves a privacy check to the page that shows it', async () => {

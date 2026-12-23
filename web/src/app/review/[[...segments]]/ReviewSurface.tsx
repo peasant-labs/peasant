@@ -11,7 +11,7 @@ import {
   adaptChangeDiff,
   adaptChanges,
 } from '@/lib/adapters/changes';
-import type { ReviewListPayload } from '@peasant-labs/schema';
+import { ChangeBinding, type ReviewListPayload } from '@peasant-labs/schema';
 import { mapHref, reviewHref, transcriptHref, returnLocation as makeReturnLocation, type ProjectHash, type ReturnLocation } from '@/lib/navigation/projectRoutes';
 import { ProjectIdentityPhase, useProjectIdentity } from '@/lib/navigation/useProjectIdentity';
 import { ProjectIdentityProblem } from '@/components/ProjectIdentityProblem';
@@ -182,7 +182,8 @@ export function ReviewSurface({
         : undefined;
     const filesChanged = summary?.filesChanged ?? detail.files.length;
     const payload = adaptChangeDetail(detail, filesChanged);
-    const shareSessionIds = [...new Set(payload.work.map((ws) => ws.sessionId))];
+    // The sessions proven to be behind this change. A possible one is listed, never counted as its own.
+    const provenSessions = new Set(payload.work.filter((ws) => ws.binding === ChangeBinding.Bound).map((ws) => ws.sessionId));
     return (
       <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
         <ChangeDetail
@@ -216,9 +217,9 @@ export function ReviewSurface({
           onCopyRecap={() => {
             // copy a concise text recap to the clipboard (best-effort; no-op if the
             // clipboard API is unavailable, e.g. a non-secure context).
-            void navigator.clipboard?.writeText(buildRecap(detail, filesChanged, shareSessionIds.length));
+            void navigator.clipboard?.writeText(buildRecap(detail, filesChanged, provenSessions.size));
           }}
-          onShare={() => router.push(`/share?sessions=${shareSessionIds.map(encodeURIComponent).join(',')}`)}
+          onShare={(sessionIds) => router.push(`/share?sessions=${sessionIds.map(encodeURIComponent).join(',')}`)}
           onOpenSession={(sessionId) => {
             if (!effectiveHash) return;
             const back = makeReturnLocation(reviewHref(effectiveHash, { branch: branch ?? undefined }));

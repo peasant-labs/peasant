@@ -8,7 +8,7 @@ import type { LocalPublication, LocalPublicationAudienceMember, LocalVillageColl
 import { Menu, PublishBar, PublishDialog, PublishJobState, type MenuItem, type PublishDialogState } from '@/lib/ft-ui';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
-import { usePublishState } from '@/contexts/PublishContext';
+import { TooManyPublishesError, usePublishState } from '@/contexts/PublishContext';
 import {
   fetchPublicationState,
   fetchVillageAuth,
@@ -611,6 +611,8 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       } else if (error instanceof PublishingRequestError && isSyncJobErrorCode(error.code) && error.code === SyncJobErrorCode.PushRunning) {
         // Another page publishes this session: the list of running publishes has it now.
         setOutcome(null);
+      } else if (error instanceof TooManyPublishesError) {
+        setOutcome({ kind: 'stopped', stoppedAt: stepWithReason('starting it', error.message), detail: error.message });
       } else {
         setOutcome({ kind: 'stopped', stoppedAt: stepWithReason('sending it to peasant online', messageOf(error)), detail: messageOf(error) });
       }

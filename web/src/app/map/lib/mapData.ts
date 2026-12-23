@@ -211,7 +211,7 @@ export function commitAtOrBefore(
 }
 
 // ---------------------------------------------------------------------------
-// Coverage: "N of M files recorded"
+// Coverage: "N of M files from sessions"
 // ---------------------------------------------------------------------------
 
 export interface Coverage {

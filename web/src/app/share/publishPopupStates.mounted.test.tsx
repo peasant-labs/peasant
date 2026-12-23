@@ -11,7 +11,7 @@ import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { parseSessionDetailPayloadValue, SyncJobErrorCode, type SessionDetailPayload, type SessionDetailReadPayload } from '@peasant-labs/schema';
 import { ProjectsRouter } from '@/app/projects/[[...segments]]/ProjectsRouter';
 import { SharePageClient } from '@/app/share/SharePageClient';
-import { PublishProvider, usePublishState } from '@/contexts/PublishContext';
+import { MAX_OPEN_PUBLISHES, PublishProvider, usePublishState } from '@/contexts/PublishContext';
 import { PublishJobsProvider } from '@/contexts/PublishJobsContext';
 import * as reviewAdapter from '@/lib/share/reviewMatches';
 import { REINDEX_DID_NOT_REPAIR, ReindexActionLabels, ReindexFailureCode, ScanFailureCode } from '@/lib/share/scanFailure';
@@ -985,6 +985,23 @@ describe('a running publish, in the popup', () => {
     server.answer({ status: 409, json: { error: 'a session of this push is already being published', code: SyncJobErrorCode.PushRunning } });
     await waitFor(() => expect(dialog()).toHaveTextContent(/publishing to 1 collective.*sent, waiting for peasant online.*share with Acme Platform/), WAIT);
     expect(within(dialog()).queryByRole('alert')).not.toBeInTheDocument();
+  }, 15000);
+
+  it('says why a fifth publish waits, sends nothing, and keeps what was chosen', async () => {
+    const server = runningServer();
+    let send!: ReturnType<typeof usePublishState>['publish'];
+    const Others = () => { send = usePublishState().publish; return <ProjectsRouter />; };
+    const user = userEvent.setup();
+    render(<App><Others /></App>);
+    await runStep('open', user);
+    await user.click(await within(dialog()).findByRole('checkbox', { name: new RegExp(fixture.collectives[1].name) }, WAIT));
+    await act(async () => { for (let i = 0; i < MAX_OPEN_PUBLISHES; i += 1) void send(`sess-open-${i}`, { sessionIds: [`sess-open-${i}`] } as never, 0); });
+    const chosen = () => within(dialog()).getAllByRole<HTMLInputElement>('checkbox').map((box) => box.checked);
+    const before = chosen();
+    await runStep('publish', user);
+    await waitFor(() => expect(within(dialog()).getByRole('alert')).toHaveTextContent('stopped while starting it: 4 are already publishing. try again when one is done'), WAIT);
+    expect(chosen()).toEqual(before);
+    expect(server.world.pushRequests).toHaveLength(MAX_OPEN_PUBLISHES);
   }, 15000);
 
   it('shows how far a long check is', async () => {

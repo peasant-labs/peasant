@@ -93,7 +93,7 @@ export function mapNodeAriaLabel(node: MapNodeDatum, state: MapNodeAriaState = {
   const { selected, expanded, delta, containedViolations, highlighted } = state;
   let label = `${node.name} · ${KIND_LABEL[node.kind]} · ${node.recordedFiles} of ${
     node.totalFiles
-  } files recorded`;
+  } files from sessions`;
   if (delta === 'new') label += ' · new';
   else if (delta === 'removed') label += ' · removed';
   if (containedViolations && containedViolations > 0) {

@@ -41,6 +41,14 @@ export interface PublishState {
  */
 export const MAX_OPEN_PUBLISHES = 4;
 
+/** The page already keeps as many publishes open as it can. Nothing was sent. */
+export class TooManyPublishesError extends Error {
+  constructor() {
+    super(`${MAX_OPEN_PUBLISHES} are already publishing. try again when one is done`);
+    this.name = 'TooManyPublishesError';
+  }
+}
+
 const PublishContext = createContext<PublishState | null>(null);
 
 /** What a consumer outside the provider is told, naming the missing provider and its fix. */
@@ -64,7 +72,7 @@ function usePublishStateStore(): PublishState {
     const existing = running.current.get(sessionId);
     if (existing) return existing;
     if (running.current.size >= MAX_OPEN_PUBLISHES) {
-      return Promise.reject(new Error(`${MAX_OPEN_PUBLISHES} publishes are still running. publish this one when one of them is done`));
+      return Promise.reject(new TooManyPublishesError());
     }
     setPublishing((prev) => new Map(prev).set(sessionId, collectives));
     setAnswered((prev) => { const next = new Set(prev); next.delete(sessionId); return next; });

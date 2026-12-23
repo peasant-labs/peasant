@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, CircleAlert, Clock, ExternalLink, LoaderCircle, LockKeyhole, Minus, RotateCcw, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, CircleAlert, Clock, ExternalLink, LoaderCircle, CircleHelp, LockKeyhole, Minus, RotateCcw, ShieldCheck } from 'lucide-react';
 import type { SyncPushResponse } from '@peasant-labs/schema';
 import { Button, Checkbox, ProviderIcon } from '@/lib/ft-ui';
 import { runPush } from '@/lib/share/push';
@@ -341,9 +341,9 @@ function ReadersNow({ read: { readers, error, retry }, total, firstOnly, members
       )}
       {readers !== null && readers.collectives.length === 0 && (
         <p className="share-send-fact">
-          <LockKeyhole aria-hidden="true" />
           {/* An update can be public, which the collectives do not say. */}
-          <span>{firstOnly ? `only you can read ${them} until you add a collective.` : `no collective can read ${them}.`}</span>
+          {firstOnly ? <LockKeyhole aria-hidden="true" /> : <CircleHelp aria-hidden="true" />}
+          <span>{firstOnly ? `only you can read ${them} until you add a collective.` : `${them === 'it' ? 'it is' : 'they are'} in no collective. who else can read ${them} isn't known here.`}</span>
         </p>
       )}
     </section>
