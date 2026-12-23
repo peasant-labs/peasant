@@ -1,0 +1,774 @@
+package setup
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/peasant-labs/peasant/internal/auth"
+	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/discovery"
+	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/onboarding"
+	"github.com/peasant-labs/peasant/internal/tui/ingestprogress"
+	"github.com/peasant-labs/peasant/internal/tui/keymap"
+	"github.com/peasant-labs/peasant/internal/tui/kickstart"
+	"github.com/peasant-labs/peasant/internal/tui/kit"
+)
+
+const (
+	// commandColumn is where the last page's commands start.
+	commandColumn = 30
+	// listWidth is the list's share of the widest page. The preview has the rest.
+	listWidth = 72
+	// previewFrom is the narrowest page with room for a preview beside the list.
+	previewFrom = 100
+)
+
+func (p *Program) View() tea.View {
+	view := tea.NewView("")
+	view.AltScreen = true
+	if p.width > 0 && p.height > 0 {
+		view.SetContent(p.render())
+	}
+	return view
+}
+
+func (p *Program) geometry() geometry { return layout(p.width, p.height) }
+
+func (p *Program) render() string {
+	g := p.geometry()
+	if p.tooSmall() {
+		return p.look.render(p.deps.Theme, p.keys, g, p.small(g))
+	}
+	out := page{body: body{width: g.content}, right: []hint{{action: keymap.ActionQuit, label: "quit"}}}
+	if p.leaving {
+		p.leavingPage(&out)
+		return p.look.render(p.deps.Theme, p.keys, g, out)
+	}
+	switch p.screen {
+	case screenWelcome:
+		p.welcomePage(&out)
+	case screenBrowser:
+		p.browserPage(&out)
+	case screenUse:
+		p.usePage(&out, g)
+	case screenPrivacy:
+		p.privacyPage(&out)
+	case screenReview:
+		p.reviewPage(&out)
+	case screenSessions:
+		p.sessionsPage(&out)
+	case screenPicker:
+		p.pickerPage(&out, g)
+	case screenImport:
+		p.importPage(&out)
+	case screenDone:
+		p.donePage(&out)
+	}
+	return p.look.render(p.deps.Theme, p.keys, g, out)
+}
+
+func (p *Program) steps() []railStep {
+	at := map[screen]int{screenUse: 0, screenPrivacy: 1, screenReview: 2}
+	now, inSteps := at[p.screen]
+	if p.screen == screenWelcome || p.screen == screenBrowser {
+		return nil
+	}
+	if p.answers == nil {
+		return nil
+	}
+	var steps []railStep
+	for i, stop := range p.answers.model.Stops {
+		state := railDone
+		if inSteps && i == now {
+			state = railActive
+		} else if inSteps && i > now {
+			state = railTodo
+		}
+		steps = append(steps, railStep{title: stop.Title, state: state})
+	}
+	return steps
+}
+
+var backHint = []hint{{action: keymap.ActionBack, label: "back"}}
+
+// choices draws the screen's rows. The cursor's row is amber and says enter.
+func (p *Program) choices(b *body, rows []option, after func(option)) {
+	widest := 0
+	for _, row := range rows {
+		widest = max(widest, lipgloss.Width(row.label))
+	}
+	for i, row := range rows {
+		if i > 0 {
+			b.gap()
+		}
+		text := kit.Indent(indent) + p.look.ink.Render(row.label)
+		if i == p.cursor {
+			text = p.look.amberStrong.Render("› " + row.label)
+			if !p.saving && !p.login {
+				text += kit.Indent(widest-lipgloss.Width(row.label)+3) + p.look.ink4.Render(p.key(keymap.ActionConfirm))
+			}
+		}
+		b.lines = append(b.lines, line{text: text, focus: i == p.cursor})
+		if after != nil {
+			after(row)
+		}
+	}
+}
+
+func (p *Program) key(action keymap.ActionID) string { return p.keys[action].Help().Key }
+
+// said adds what the last action had to say, or that a save is under way.
+func (p *Program) said(b *body) {
+	switch {
+	case p.saving:
+		b.gap()
+		b.add(kit.Indent(indent) + p.spinner.CurrentFrame() + p.look.ink3.Render(" saving"))
+	case p.problem != "":
+		b.gap()
+		b.text(p.look.danger, indent, p.problem)
+	}
+}
+
+func (p *Program) welcomePage(out *page) {
+	b := &out.body
+	b.text(p.look.strong, 0, onboarding.SetupWelcomeTitle)
+	b.gap()
+	b.text(p.look.ink, 0, onboarding.SetupWelcomeLocal)
+	b.gap()
+	b.text(p.look.ink3, 0, "setup takes 3 short steps. where do you want to do it?")
+	b.wideGap()
+	if p.starting {
+		b.add(p.spinner.CurrentFrame() + p.look.ink3.Render(" opening setup in your browser"))
+		return
+	}
+	p.choices(b, p.options(), nil)
+	p.said(b)
+}
+
+func (p *Program) browserPage(out *page) {
+	b := &out.body
+	b.text(p.look.strong, 0, "setup is open in your browser")
+	b.gap()
+	b.add(p.look.ink3.Render("didn't open? go to ") + p.look.link.Hyperlink(p.page.URL).Render(p.page.URL))
+	b.wideGap()
+	if p.page.Ours {
+		b.add(p.look.ink.Render("peasant is running in this window. press ") +
+			p.look.strong.Render(p.key(keymap.ActionStop)) + p.look.ink.Render(" to stop it."))
+	} else {
+		b.text(p.look.ink, 0, "peasant was already running, so it stays on when you leave this window.")
+	}
+	b.wideGap()
+	p.choices(b, p.options(), nil)
+	p.said(b)
+	label := "stop"
+	if !p.page.Ours {
+		label = "leave"
+	}
+	out.left, out.right = []hint{{action: keymap.ActionStop, label: label}}, nil
+}
+
+func (p *Program) usePage(out *page, g geometry) {
+	out.rail, out.left = p.steps(), backHint
+	b := &out.body
+	field, _ := p.answers.model.Field(onboarding.FieldVillage)
+	rows := p.options()
+	for i, choice := range field.Options() {
+		if i > 0 {
+			b.wideGap()
+		}
+		at := i == p.cursor
+		text := kit.Indent(indent) + p.look.ink.Render(choice.Label)
+		if at {
+			text = p.look.amberStrong.Render("› " + choice.Label)
+			switch {
+			case p.login:
+				text += kit.Indent(3) + p.spinner.CurrentFrame() + p.look.amber.Render(" logging in")
+			default:
+				text += kit.Indent(11-indent-lipgloss.Width(choice.Label)) + p.look.ink4.Render(p.key(keymap.ActionConfirm))
+			}
+		}
+		b.lines = append(b.lines, line{text: text, focus: at})
+		description := choice.Description
+		if rows[i].id == chooseOnline && p.connected {
+			description = "you're logged in to peasant online on this computer."
+		}
+		b.text(p.look.ink3, indent, description)
+	}
+	switch {
+	case p.login:
+		p.loginWait(b, g)
+		out.left = []hint{{action: keymap.ActionBack, label: "stop waiting"}}
+		if p.loginURL != "" {
+			out.left = append(out.left, hint{action: keymap.ActionCopy, label: "copy the address"})
+		}
+		out.right = nil
+	case p.loginErr != nil:
+		p.loginFailed(b)
+	default:
+		p.said(b)
+	}
+}
+
+func (p *Program) loginWait(b *body, g geometry) {
+	b.wideGap()
+	b.text(p.look.ink, indent, "finish logging in on your browser.")
+	if p.loginURL != "" {
+		b.gap()
+		b.text(p.look.ink3, indent, "didn't open? open this address on this computer:")
+		p.address(b, g, p.loginURL)
+	}
+	b.gap()
+	wait := "stops waiting after " + p.deps.LoginWait + "."
+	if p.copied {
+		wait = "copied, if your terminal lets programs copy. " + wait
+	}
+	b.text(p.look.ink4, indent, wait)
+}
+
+// address draws a link that can be selected whole. When it is wider than the
+// page its rows run from edge to edge of the window, so a selection across them
+// picks up no spaces.
+func (p *Program) address(b *body, g geometry, url string) {
+	link := p.look.link.Hyperlink(url)
+	if len(url) <= g.content-indent {
+		b.add(kit.Indent(indent) + link.Render(url))
+		return
+	}
+	for start := 0; start < len(url); start += g.width {
+		b.lines = append(b.lines, line{text: link.Render(url[start:min(start+g.width, len(url))]), bleed: true})
+	}
+}
+
+func (p *Program) loginFailed(b *body) {
+	b.wideGap()
+	cause := firstLine(p.loginErr)
+	failure, known := auth.AsLoginError(p.loginErr)
+	if known {
+		cause = failure.Cause()
+	}
+	b.text(p.look.danger, indent, "log in didn't finish: "+cause+".")
+	if known && failure.LogPath != "" {
+		b.gap()
+		b.text(p.look.ink3, indent, "details are in "+discovery.ShortenPath(failure.LogPath))
+	}
+	b.gap()
+	b.text(p.look.ink3, indent, "choose online to try again.")
+}
+
+func (p *Program) privacyPage(out *page) {
+	out.rail, out.left = p.steps(), backHint
+	b := &out.body
+	rows := p.options()
+	at := rows[min(p.cursor, len(rows)-1)]
+	for _, field := range p.answers.fields(onboarding.FlowImportPrivacy) {
+		p.settingRow(out, field, at.setting != nil && at.setting.Key() == field.Key())
+	}
+	b.add(valueRow(p.look.ink4, "your own patterns", p.look.ink4, "soon"))
+	b.wideGap()
+	p.rowIn(b, at.id == chooseContinue, "continue")
+	p.said(b)
+}
+
+// settingRow draws a setting, its value, and what it does. The one at the
+// cursor shows every choice, with the one in force underlined.
+func (p *Program) settingRow(out *page, field onboarding.Field, at bool) {
+	b := &out.body
+	now, err := p.answers.setting(field)
+	if err != nil {
+		b.text(p.look.danger, indent, firstLine(err))
+		b.wideGap()
+		return
+	}
+	switch {
+	case at:
+		choices := make([]string, len(now.options))
+		for i, choice := range now.options {
+			style := p.look.ink4
+			if i == now.current {
+				style = p.look.current
+			}
+			choices[i] = style.Render(choice.Label)
+		}
+		strip := strings.Join(choices, kit.Indent(3))
+		text := p.look.amberStrong.Render("› " + field.Label())
+		text += kit.Indent(max(valueColumn-lipgloss.Width(text), 1))
+		const change = "enter to change"
+		switch {
+		case lipgloss.Width(text)+lipgloss.Width(strip)+3+len(change) <= b.width:
+			text += strip + kit.Indent(3) + p.look.ink4.Render(change)
+			b.lines = append(b.lines, line{text: text, focus: true})
+		case lipgloss.Width(text)+lipgloss.Width(strip) <= b.width:
+			b.lines = append(b.lines, line{text: text + strip, focus: true})
+			out.left = append([]hint{{action: keymap.ActionConfirm, label: "to change"}}, backHint...)
+		default:
+			b.lines = append(b.lines, line{text: strings.TrimRight(text, " "), focus: true})
+			b.add(kit.Indent(indent) + strip)
+			out.left = append([]hint{{action: keymap.ActionConfirm, label: "to change"}}, backHint...)
+		}
+	case now.changeable():
+		b.add(valueRow(p.look.ink, field.Label(), p.look.ink, now.value()))
+	default:
+		b.add(valueRow(p.look.ink3, field.Label(), p.look.ink3, now.value()))
+	}
+	b.text(p.look.ink3, indent, field.Description())
+	b.wideGap()
+}
+
+func valueRow(labelStyle lipgloss.Style, label string, valueStyle lipgloss.Style, value string) string {
+	return kit.Indent(indent) + labelStyle.Render(kit.FitCell(label, valueColumn-indent)) + valueStyle.Render(value)
+}
+
+func (p *Program) rowIn(b *body, at bool, label string) {
+	if !at {
+		b.add(kit.Indent(indent) + p.look.ink.Render(label))
+		return
+	}
+	text := p.look.amberStrong.Render("› " + label)
+	if !p.saving {
+		text += kit.Indent(3) + p.look.ink4.Render(p.key(keymap.ActionConfirm))
+	}
+	b.lines = append(b.lines, line{text: text, focus: true})
+}
+
+func (p *Program) reviewPage(out *page) {
+	out.rail, out.left = p.steps(), backHint
+	b := &out.body
+	use := "local"
+	if p.use == onboarding.SetupActionOnline {
+		use = "online"
+	}
+	stop, _ := p.answers.model.StopByKey(onboarding.FlowVillage)
+	b.add(valueRow(p.look.ink3, stop.Title, p.look.ink, use))
+	for _, field := range p.answers.fields(onboarding.FlowImportPrivacy) {
+		value := ""
+		if now, err := p.answers.setting(field); err == nil {
+			value = now.value()
+		}
+		b.gap()
+		b.add(valueRow(p.look.ink3, field.Label(), p.look.ink, value))
+	}
+	b.wideGap()
+	p.rowIn(b, true, "save")
+	p.said(b)
+	b.wideGap()
+	b.add(kit.Indent(indent) + p.look.ink4.Render("change any of this later with ") + p.look.ink2.Render("peasant config"))
+}
+
+func (p *Program) sessionOptions() []option {
+	skip := option{id: chooseSkip, label: "skip for now"}
+	again := option{id: chooseScanAgain, label: "scan again"}
+	if p.scan == onboarding.ScanRunning || p.opening {
+		return []option{skip}
+	}
+	if p.choice == nil {
+		return []option{again, skip}
+	}
+	count := len(p.choice.sessions())
+	switch count {
+	case 0:
+		return []option{skip, again}
+	case 1:
+		return []option{{id: chooseAll, label: "import it"}, skip}
+	}
+	return []option{
+		{id: chooseAll, label: fmt.Sprintf("import all %d", count)},
+		{id: chooseSome, label: "choose which ones"}, skip,
+	}
+}
+
+func (p *Program) sessionsPage(out *page) {
+	out.rail, out.left = p.steps(), backHint
+	b := &out.body
+	switch {
+	case p.scan == onboarding.ScanRunning || p.opening:
+		b.add(p.spinner.CurrentFrame() + p.look.strong.Render(" looking for sessions on this computer"))
+		if done, total := p.scanned.counts(); total > 0 {
+			b.text(p.look.ink3, indent, fmt.Sprintf("%d of %d checked.", done, total))
+		}
+	case p.choice == nil:
+		b.text(p.look.strong, 0, "couldn't look for sessions")
+		if p.scanErr != nil {
+			b.text(p.look.danger, 0, firstLine(p.scanErr))
+		}
+	case len(p.choice.sessions()) == 0:
+		b.text(p.look.strong, 0, onboarding.SetupNoSessionsTitle)
+		if looked := p.looked(); looked != "" {
+			b.text(p.look.ink3, 0, looked)
+		}
+		b.text(p.look.ink3, 0, onboarding.SetupNoSessionsBody)
+	default:
+		count := len(p.choice.sessions())
+		b.text(p.look.strong, 0, fmt.Sprintf("%d %s found on this computer", count, defaults.SessionWord(count)))
+		b.text(p.look.ink3, 0, p.foundIn())
+	}
+	if p.notice != "" {
+		b.gap()
+		b.text(p.look.ink3, 0, p.notice)
+	}
+	b.wideGap()
+	p.choices(b, p.options(), nil)
+	p.said(b)
+}
+
+// foundIn names the harnesses and counts the projects of the sessions found.
+func (p *Program) foundIn() string {
+	seen := map[defaults.Harness]bool{}
+	for _, node := range p.choice.sessions() {
+		seen[node.Harness] = true
+	}
+	var names []string
+	for _, harness := range defaults.AllHarnesses {
+		if seen[harness] {
+			names = append(names, discovery.HarnessLabel(harness.String()))
+		}
+	}
+	projects := p.choice.projects()
+	word := "projects"
+	if projects == 1 {
+		word = "project"
+	}
+	return fmt.Sprintf("from %s, in %d %s.", list(names), projects, word)
+}
+
+// looked says where a scan that found nothing looked, and what it couldn't read.
+func (p *Program) looked() string {
+	var read, unread []string
+	for _, harness := range defaults.AllHarnesses {
+		found, configured := p.found.Inventory[harness]
+		switch {
+		case !configured:
+		case found.State.IsOperational():
+			read = append(read, discovery.HarnessLabel(harness.String()))
+		case found.State == discovery.DiscoveryFailed:
+			unread = append(unread, discovery.HarnessLabel(harness.String()))
+		}
+	}
+	var said []string
+	if len(read) > 0 {
+		said = append(said, "looked in "+list(read)+".")
+	}
+	if len(unread) > 0 {
+		said = append(said, "couldn't read "+list(unread)+".")
+	}
+	return strings.Join(said, " ")
+}
+
+func list(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+func (p *Program) previews() bool {
+	return p.geometry().content >= previewFrom && p.found.Preview != nil
+}
+
+func (p *Program) pickerKeys() [][]hint {
+	state := "off"
+	if p.picker.branches {
+		state = "on"
+	}
+	rows := flow(p.look, p.keys, []hint{
+		{action: keymap.ActionSearch, label: "search"}, {action: keymap.ActionFilter, label: "filter by harness"},
+		{action: keymap.ActionGroupBranches, label: "group by Git branch", state: state}, {action: keymap.ActionSelectAll, label: "all or none"},
+		{action: keymap.ActionCollapseAll, label: "collapse all"}, {action: keymap.ActionExpandAll, label: "expand all"},
+		{action: keymap.ActionTop, label: "top of list"}, {action: keymap.ActionBottom, label: "bottom of list"},
+	}, p.geometry().content)
+	// The first keys matter most. The rest still work in a narrow window.
+	return rows[:min(len(rows), 2)]
+}
+
+// flow breaks hints into rows no wider than width.
+func flow(l look, keys keymap.Keymap, hints []hint, width int) [][]hint {
+	var rows [][]hint
+	var row []hint
+	for _, next := range hints {
+		if len(row) > 0 && lipgloss.Width(l.hints(keys, append(row[:len(row):len(row)], next))) > width {
+			rows, row = append(rows, row), nil
+		}
+		row = append(row, next)
+	}
+	return append(rows, row)
+}
+
+// listHeight is the rows the list has.
+func (p *Program) listHeight() int {
+	return p.geometry().bodyHeight(len(p.pickerKeys()))
+}
+
+func (p *Program) sizePicker() {
+	if p.picker == nil || p.tooSmall() {
+		return
+	}
+	g := p.geometry()
+	if p.previews() {
+		p.split = p.split.WithRatio(float64(listWidth) / float64(g.content))
+		p.split.SetSize(g.content, p.listHeight())
+		return
+	}
+	p.split.SetSize(g.content, p.listHeight())
+	p.picker.SetSize(min(g.content, listWidth), p.listHeight())
+}
+
+func (p *Program) pickerPage(out *page, _ geometry) {
+	out.rail, out.left = p.steps(), backHint
+	out.keys = p.pickerKeys()
+	switch {
+	case p.picker.searching():
+		out.left = []hint{{action: keymap.ActionKeepFilter, label: "keep these results"}, {action: keymap.ActionClearFilter, label: "clear search"}}
+		out.right = nil
+	case p.picker.filtered():
+		out.left = []hint{{action: keymap.ActionClearFilter, label: "clear search"}}
+	}
+	view := p.picker.View()
+	if p.previews() {
+		view = p.split.View()
+	}
+	rows := strings.Split(view, "\n")
+	if said := p.pickerSaid(); said != "" {
+		// The list has its own last row for the import, so what it has to say
+		// goes where the gap above that row was.
+		at := max(len(rows)-2, 0)
+		if !p.previews() {
+			rows[at] = said
+		} else {
+			out.left = nil
+			out.keys = nil
+			rows = append(rows, "", said)
+		}
+	}
+	for _, row := range rows {
+		out.body.add(row)
+	}
+}
+
+func (p *Program) pickerSaid() string {
+	switch {
+	case p.saving:
+		return p.spinner.CurrentFrame() + p.look.ink3.Render(" saving")
+	case p.problem != "":
+		return p.look.danger.Render(ansi.Truncate(p.problem, p.geometry().content, "…"))
+	}
+	return ""
+}
+
+func (p *Program) importPage(out *page) {
+	out.rail = p.steps()
+	out.left, out.right = []hint{{action: keymap.ActionStop, label: "stop"}}, nil
+	b := &out.body
+	title := fmt.Sprintf(" importing %d %s", p.importCount, defaults.SessionWord(p.importCount))
+	if p.stopping {
+		title = " stopping"
+		out.left = []hint{{action: keymap.ActionStop, label: "leave now"}}
+	}
+	b.add(p.spinner.CurrentFrame() + p.look.strong.Render(title))
+	b.gap()
+	rows := p.phaseRows()
+	const totals = 2
+	if art := p.deps.Animation; art != nil && len(art.Frames) > 0 {
+		frame := art.Frames[p.frame%len(art.Frames)]
+		// The picture goes first when the window has no room for it.
+		if p.geometry().bodyHeight(0) >= len(rows)+len(frame)+totals+4 {
+			for _, row := range frame {
+				b.add(p.look.ink4.Render(ansi.Truncate(row, b.width, "")))
+			}
+			b.wideGap()
+		}
+	}
+	b.lines = append(b.lines, rows...)
+	b.gap()
+	b.add(kit.Indent(3) + p.look.ink4.Render("total elapsed ") + p.look.ink.Render(seconds(p.progress.Elapsed())))
+	left := "working it out"
+	if remaining, ok := p.progress.Remaining(); ok {
+		left = "about " + seconds(remaining) + " left"
+	}
+	if waiting := p.progress.Waiting(); waiting != "" {
+		left = waiting
+	}
+	b.add(kit.Indent(3) + p.look.ink4.Render("estimate"+kit.Indent(6)) + p.look.ink.Render(ansi.Truncate(left, max(b.width-17, 1), "…")))
+}
+
+func seconds(d time.Duration) string { return d.Round(time.Second).String() }
+
+// phaseRows is one row for each phase of the import, with only what the
+// pipeline reports about it.
+func (p *Program) phaseRows() []line {
+	const nameWidth, countWidth = 13, 11
+	focus, focused := p.progress.FocusedStage()
+	var rows []line
+	for _, phase := range p.progress.Phases() {
+		if !phase.Progress.Started && startsOnlyWhenNeeded(phase.Stage) {
+			continue
+		}
+		rows = append(rows, line{text: p.phaseRow(phase, nameWidth, countWidth), focus: focused && phase.Stage == focus})
+	}
+	return rows
+}
+
+// startsOnlyWhenNeeded names the stages most imports never run. A row for one
+// that will not start would read as work still to come.
+func startsOnlyWhenNeeded(stage ingest.Stage) bool {
+	return stage == ingest.StageRecover || stage == ingest.StageReconcile
+}
+
+func (p *Program) phaseRow(phase ingestprogress.Phase, nameWidth, countWidth int) string {
+	now := phase.Progress
+	style, mark := p.look.ink4, " "
+	switch {
+	case now.HasErr:
+		style, mark = p.look.danger, "✗"
+	case now.Ended:
+		style, mark = p.look.done, "✓"
+	case now.Started:
+		style, mark = p.look.amber, ansi.Strip(p.spinner.CurrentFrame())
+	}
+	filled, empty := kit.ProgressTrack(now.Done, now.Total, now.Ended)
+	count := ""
+	if now.Total > 0 {
+		count = fmt.Sprintf("%d/%d", now.Done, now.Total)
+	}
+	text := kit.Indent(1) + style.Render(ansi.Truncate(mark, 1, "")) + kit.Indent(1) +
+		style.Render(kit.FitCell(strings.ToLower(phase.Stage.String()), nameWidth)) + kit.Indent(1) +
+		p.look.strong.UnsetBold().Render(filled) + p.look.rule.Render(empty) + kit.Indent(2) + style.Render(kit.FitCell(count, countWidth))
+	if now.Started {
+		text += p.look.ink4.Render(seconds(phase.Elapsed))
+	}
+	if now.BytesTotal > 0 {
+		text += p.look.ink4.Render(kit.Indent(3) + defaults.HumanByteSize(now.BytesDone) + "/" + defaults.HumanByteSize(now.BytesTotal))
+	}
+	return ansi.Truncate(text, p.geometry().content, "")
+}
+
+func (p *Program) doneOptions() []option {
+	var rows []option
+	if p.stopped {
+		rows = append(rows, option{id: chooseImportAgain, label: "import the rest"})
+	} else if p.importErr != nil {
+		rows = append(rows, option{id: chooseImportAgain, label: "try again"})
+	}
+	rows = append(rows,
+		option{id: chooseNext, label: "open your sessions", next: onboarding.NextStepWebStart},
+		option{id: chooseNext, label: "publish a session", next: onboarding.NextStepVillagePush})
+	if !p.connected {
+		rows = append(rows, option{id: chooseNext, label: "log in to peasant online", next: onboarding.NextStepVillageLogin})
+	}
+	return append(rows, option{id: chooseFinish, label: "finish"})
+}
+
+func (p *Program) donePage(out *page) {
+	out.rail = p.steps()
+	b := &out.body
+	switch {
+	case p.stopped:
+		b.text(p.look.strong, 0, "import stopped")
+		b.text(p.look.ink3, 0, "what was already imported stays. nothing is published.")
+	case p.importErr != nil:
+		b.text(p.look.strong, 0, "the import didn't finish")
+		b.text(p.look.danger, 0, firstLine(p.importErr))
+		b.text(p.look.ink3, 0, "your settings are saved. nothing is published.")
+	default:
+		b.text(p.look.strong, 0, "you're set up")
+		b.text(p.look.ink3, 0, p.imported())
+	}
+	if p.result != nil {
+		if p.result.Errors > 0 {
+			b.text(p.look.danger, 0, fmt.Sprintf("%d %s couldn't be imported.", p.result.Errors, defaults.SessionWord(p.result.Errors)))
+		}
+		if notes := len(p.result.Diagnostics); notes > 0 {
+			word := "warnings"
+			if notes == 1 {
+				word = "warning"
+			}
+			b.text(p.look.ink3, 0, fmt.Sprintf("the import had %d %s. they are printed when you leave.", notes, word))
+		}
+	}
+	b.wideGap()
+	b.text(p.look.ink3, 0, "what next?")
+	b.gap()
+	for i, row := range p.options() {
+		if i > 0 {
+			b.gap()
+		}
+		b.lines = append(b.lines, line{text: p.nextRow(row, i == p.cursor, b.width), focus: i == p.cursor})
+	}
+}
+
+func (p *Program) nextRow(row option, at bool, width int) string {
+	command := kickstart.NextStepCommand(row.next)
+	label, commandStyle := kit.Indent(indent)+p.look.ink.Render(row.label), p.look.ink3
+	if at {
+		label, commandStyle = p.look.amberStrong.Render("› "+row.label), p.look.amber
+	}
+	hint := p.key(keymap.ActionConfirm)
+	if command != "" {
+		hint += " to run"
+		label += kit.Indent(max(commandColumn-lipgloss.Width(label), 1)) + commandStyle.Render(command)
+	}
+	if at && lipgloss.Width(label)+3+len(hint) <= width {
+		label += kit.Indent(3) + p.look.ink4.Render(hint)
+	}
+	return label
+}
+
+// imported says what a finished import did, or that none ran.
+func (p *Program) imported() string {
+	if p.result == nil {
+		return "no sessions are imported yet. run peasant kickstart when you want some."
+	}
+	count := p.result.New + p.result.Updated
+	if count == 0 && p.result.Unchanged > 0 {
+		return "your sessions were already imported. nothing is published."
+	}
+	return fmt.Sprintf("%d %s imported. nothing is published.", count, defaults.SessionWord(count))
+}
+
+func (p *Program) leavingPage(out *page) {
+	out.rail, out.left, out.right = p.steps(), backHint, nil
+	b := &out.body
+	b.text(p.look.strong, 0, "leave setup without saving?")
+	b.add(p.look.ink3.Render("run ") + p.look.ink.Render("peasant kickstart") + p.look.ink3.Render(" to start again."))
+	b.wideGap()
+	p.choices(b, p.options(), nil)
+}
+
+// small is the page of a window setup does not fit in.
+func (p *Program) small(g geometry) page {
+	out := page{body: body{width: g.content}, right: []hint{{action: keymap.ActionQuit, label: "quit"}}}
+	b := &out.body
+	b.text(p.look.strong, 0, "make this window a little bigger")
+	b.gap()
+	b.text(p.look.ink3, 0, fmt.Sprintf("setup needs at least %d × %d. now it is %d × %d.", MinWidth, MinHeight, p.width, p.height))
+	for i, step := range p.steps() {
+		if step.state == railActive {
+			b.gap()
+			b.text(p.look.ink3, 0, fmt.Sprintf("your place is kept: step %d of %d, %s", i+1, len(p.steps()), step.title))
+		}
+	}
+	return out
+}
+
+// firstLine is the one sentence of an error a page has room for. A full report
+// gives its reason on a "why:" line; anything else says it first.
+func firstLine(err error) string {
+	if err == nil {
+		return ""
+	}
+	first := ""
+	for line := range strings.Lines(err.Error()) {
+		line = strings.TrimSpace(line)
+		if why, ok := strings.CutPrefix(line, "why: "); ok {
+			return why
+		}
+		if first == "" {
+			first = line
+		}
+	}
+	return first
+}

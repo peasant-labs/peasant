@@ -117,6 +117,13 @@ func renderProgressBar(label string, done, total int, ended, hasErr bool, elapse
 	return row, elapsed
 }
 
+// ProgressTrack returns a bar's filled and empty parts, for a caller that
+// paints them apart. The cells are the ones ProgressBar draws.
+func ProgressTrack(done, total int, ended bool) (filled, empty string) {
+	cells := currentProgressFilledCells(done, total, ended)
+	return strings.Repeat(string(progressBarFill), cells), strings.Repeat(string(progressBarEmpty), progressBarWidth-cells)
+}
+
 func currentProgressFilledCells(done, total int, ended bool) int {
 	if total <= 0 {
 		if ended {
