@@ -30,6 +30,7 @@ type ChangeDetailProps = {
   };
   getDiff?: (file: { path: string }) => { error?: string } | null | undefined;
   onShare?: () => void;
+  onOpenSession?: (sessionId: string) => void;
 };
 type ChangesProps = Parameters<typeof Changes>[0];
 
@@ -87,6 +88,9 @@ vi.mock('@peasant-labs/fairtrade/graph', async (importOriginal) => {
         <>
           <button type="button" onClick={() => p.onShare?.()}>
             share evidence conversations
+          </button>
+          <button type="button" onClick={() => p.onOpenSession?.('sess-a')}>
+            open evidence session
           </button>
           {diffResult?.error && <p data-testid="diff-error">{diffResult.error}</p>}
         </>
@@ -403,5 +407,12 @@ describe('ReviewSurface — fetch states', () => {
 
     fireEvent.click(share);
     expect(routerPush).toHaveBeenCalledWith('/share?sessions=sess-b,sess-a');
+
+    // A session opens on its own page, and its way back is this change.
+    fireEvent.click(screen.getByRole('button', { name: /open evidence session/i }));
+    const [opened] = routerPush.mock.lastCall as [string];
+    const url = new URL(opened, 'http://peasant.local');
+    expect(url.pathname).toBe(`/projects/${PROJECT_HASH}/sess-a`);
+    expect(url.searchParams.get('returnTo')).toBe(`v1./review/${PROJECT_HASH}?branch=feat%2Fx`);
   });
 });

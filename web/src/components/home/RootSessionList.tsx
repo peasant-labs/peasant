@@ -7,6 +7,7 @@ import type { useHomeSessions } from '@/hooks/useHomeSessions';
 import { SkeletonList } from '@/lib/skeleton';
 import { IngestTeach } from '@/components/IngestTeach';
 import Link from 'next/link';
+import { Zap } from 'lucide-react';
 import {
   Button,
   ColumnAlign,
@@ -30,7 +31,9 @@ import {
 } from './homeColumns';
 import { usePublicationAudience } from '@/hooks/usePublicationAudience';
 import {
+  automaticGroups,
   rowPublishState,
+  PUBLISH_FILTER_LABELS,
   type PublishFilter,
   type RootSessionRow,
 } from '@/lib/home/publishState';
@@ -230,12 +233,17 @@ export function RootSessionList({
     return labels;
   }, [visible, home.rootPage, home.previousPage]);
 
+  const automatic = useMemo(
+    () => (grouped ? automaticGroups(renderRows, (row) => qualifiedGroupId(HomeGroupBy.Project, row.groupKey)) : new Set<string>()),
+    [grouped, renderRows],
+  );
+
   const whenOf = (row: SessionListRow) => {
     const started = Date.parse(row.sync.startTime);
     return Number.isNaN(started) ? null : formatRelative(started);
   };
   const stateOf = (row: SessionListRow) => {
-    const state = rowPublishState(row);
+    const state = rowPublishState(row, automatic.has(qualifiedGroupId(HomeGroupBy.Project, row.groupKey)));
     const published = state === 'published' || state === 'new-turns';
     // No approved collective is not an audience to count: "published, 0
     // collectives" read as hidden. The label then names the state alone, as
@@ -412,6 +420,7 @@ export function RootSessionList({
               ? feedbackMaskProps(MaskCategory.TranscriptContent)
               : NO_DATA_ATTRIBUTES
           }
+          groupNote={(groupId) => (automatic.has(groupId) ? <><Zap aria-hidden="true" /> {PUBLISH_FILTER_LABELS.auto}</> : null)}
           nextGroupKeys={nextGroupKeys}
           continuedGroupKeys={continuedGroupKeys}
           page={{ index: home.rootPage?.page ?? current, size: home.rootPage?.perPage ?? pageSize, total: home.rootPage?.total ?? total }}

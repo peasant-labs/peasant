@@ -12,7 +12,7 @@ import {
   adaptChanges,
 } from '@/lib/adapters/changes';
 import type { ReviewListPayload } from '@peasant-labs/schema';
-import { mapHref, returnLocation as makeReturnLocation, type ProjectHash, type ReturnLocation } from '@/lib/navigation/projectRoutes';
+import { mapHref, reviewHref, transcriptHref, returnLocation as makeReturnLocation, type ProjectHash, type ReturnLocation } from '@/lib/navigation/projectRoutes';
 import { ProjectIdentityPhase, useProjectIdentity } from '@/lib/navigation/useProjectIdentity';
 import { ProjectIdentityProblem } from '@/components/ProjectIdentityProblem';
 import { discoveryErrorMessage } from '@/lib/selectionGuidance';
@@ -216,14 +216,13 @@ export function ReviewSurface({
           onCopyRecap={() => {
             // copy a concise text recap to the clipboard (best-effort; no-op if the
             // clipboard API is unavailable, e.g. a non-secure context).
-            void navigator.clipboard?.writeText(buildRecap(detail, filesChanged));
+            void navigator.clipboard?.writeText(buildRecap(detail, filesChanged, shareSessionIds.length));
           }}
-          onShare={() => {
-            router.push(
-              shareSessionIds.length > 0
-                ? `/share?sessions=${shareSessionIds.map(encodeURIComponent).join(',')}`
-                : '/share',
-            );
+          onShare={() => router.push(`/share?sessions=${shareSessionIds.map(encodeURIComponent).join(',')}`)}
+          onOpenSession={(sessionId) => {
+            if (!effectiveHash) return;
+            const back = makeReturnLocation(reviewHref(effectiveHash, { branch: branch ?? undefined }));
+            router.push(transcriptHref(effectiveHash, sessionId, back ? { returnLocation: back } : {}));
           }}
         />
       </div>
@@ -271,9 +270,10 @@ export function ReviewSurface({
 function buildRecap(
   detail: Awaited<ReturnType<typeof fetchChangeDetail>>,
   filesChanged: number,
+  sessions: number,
 ): string {
   return (
-    `${detail.branch}: ${filesChanged} files across ${detail.work.length} conversations · ` +
+    `${detail.branch}: ${filesChanged} files across ${sessions} ${sessions === 1 ? 'session' : 'sessions'}, ` +
     `git diff ${detail.defaultBranch}...${detail.branch}`
   );
 }
