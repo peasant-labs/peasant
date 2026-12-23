@@ -279,7 +279,7 @@ These are requirements, not flavor. Apply per surface.
   **Evidence-set deep link:** arriving with
   `?sessions=<id,id,…>` — the `Contribute sessions →` exits from a Review
   change or a Map node — opens Choose **filtered** to those sessions, with a
-  one-click **"Select these N sessions"** affordance. Filtered, **not
+  one-click **"select all N"** affordance. Filtered, **not
   preselected**: the opt-in posture survives; one click keeps it fast. The
   single-session `?sessionId=` behavior is the degenerate case. Cold entry
   (no query param) is unchanged: empty, unfiltered.

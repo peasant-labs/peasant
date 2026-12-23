@@ -719,6 +719,17 @@ func TestVillageAuto(t *testing.T) {
 					t.Errorf("%s repository holds a managed pre-push hook = %v", name, got)
 				}
 			}
+			if len(c.Expect.StatusContains) > 0 {
+				status, stderr, err := w.run(t, BuildVillageCommand(), "hooks", "status", "--dir", target)
+				if err != nil {
+					t.Fatalf("hooks status: %v\n%s", err, stderr)
+				}
+				for _, part := range c.Expect.StatusContains {
+					if !strings.Contains(status, part) {
+						t.Errorf("hooks status does not say %q:\n%s", part, status)
+					}
+				}
+			}
 			if c.Expect.Binding {
 				embedded := githooks.EmbeddedCommand(w.managedPrePush(t, w.repo))
 				if want := githooks.RepositoryCommand(w.repo, w.binding()); embedded != want {

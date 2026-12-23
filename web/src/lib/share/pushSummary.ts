@@ -1,8 +1,11 @@
 import { closed } from '@peasant-labs/fairtrade/closed-value';
 import {
+  LocalPublicationState,
   SyncPushSessionStatus,
   SyncPushStep,
   SyncPushStepOutcome,
+  VillageShareStatus,
+  type LocalPublication,
   type SyncPushResponse,
   type SyncPushSessionResult,
 } from '@peasant-labs/schema';
@@ -57,6 +60,49 @@ export function pushRowResult(result: SyncPushSessionResult | undefined, names: 
     if (step.outcome === SyncPushStepOutcome.Skipped && step.reason && result.status !== SyncPushSessionStatus.Held) notes.push(`${name}: ${sentence(step.reason)}`);
   }
   return { state: ROW_STATES[result.status], notes, url: webUrl(result.transcriptUrl) };
+}
+
+/** One collective and what it can do with the published sessions. */
+export interface Reader {
+  id: string;
+  name: string;
+  /** Sessions its members can read. */
+  shared: number;
+  /** Sessions one of its owners has to approve first. */
+  waiting: number;
+}
+
+/** Who can read a set of sessions, as peasant online says it. */
+export interface Readers {
+  /** How many of the sessions are online. */
+  published: number;
+  collectives: Reader[];
+}
+
+/**
+ * The readers from the publications read with its audience. The push answer
+ * cannot say this: a collective that had a transcript before, and a share whose
+ * receipt was not recorded, are not a success there.
+ */
+export function readersOf(publications: readonly LocalPublication[]): Readers {
+  const byId = new Map<string, Reader>();
+  for (const member of publications.flatMap((publication) => publication.audience ?? [])) {
+    const reader = byId.get(member.collectiveId) ?? { id: member.collectiveId, name: member.name, shared: 0, waiting: 0 };
+    if (member.status === VillageShareStatus.Approved) reader.shared += 1;
+    else reader.waiting += 1;
+    byId.set(reader.id, reader);
+  }
+  return {
+    published: publications.filter((publication) => publication.state === LocalPublicationState.Published).length,
+    collectives: [...byId.values()].sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+/** How a collective's row reads: whole answers in words, and a count only when the sessions differ. */
+export function readerLine({ shared, waiting }: Reader, published: number): string {
+  if (waiting === 0) return shared === published ? 'can read' : `can read ${shared} of ${published}`;
+  if (shared === 0) return waiting === published ? 'waits for approval' : `${waiting} of ${published} ${waiting === 1 ? 'waits' : 'wait'} for approval`;
+  return `can read ${shared}, ${waiting} ${waiting === 1 ? 'waits' : 'wait'} for approval`;
 }
 
 /** The headline of a finished push. */

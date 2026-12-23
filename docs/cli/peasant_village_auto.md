@@ -9,7 +9,8 @@ Turn on auto-publish for one repository, in one step.
 auto reads the collectives you published to last from peasant online: the
 collectives that can read, or wait to read, the transcript this computer
 published last for your account. When that transcript is shared with none, the
-rule names none, and only you can read what it publishes. It saves an
+rule names none: a new transcript is private to you, and an update keeps its
+readers. It saves an
 auto-publish rule for this repository in hooks.yaml in the config directory: a
 rule for its origin remote, or for exactly its folder when it has none. Then it
 installs the rule's hooks, the managed pre-push hook at first, in this
