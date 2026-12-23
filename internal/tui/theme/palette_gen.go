@@ -57,6 +57,8 @@ type Palette struct {
 	Ink4 ColorPair
 	// Ink5 is the fairtrade "ink-5" token.
 	Ink5 ColorPair
+	// InkDisabled is the fairtrade "ink-disabled" token.
+	InkDisabled ColorPair
 	// InkStrong is the fairtrade "ink-strong" token.
 	InkStrong ColorPair
 	// Mauve is the fairtrade "mauve" token.
@@ -112,6 +114,7 @@ var GeneratedPalette = Palette{
 	Ink3:           ColorPair{Dark: lipgloss.Color("#b3ad9f"), Light: lipgloss.Color("#4f4a41")},
 	Ink4:           ColorPair{Dark: lipgloss.Color("#a19b8e"), Light: lipgloss.Color("#625c51")},
 	Ink5:           ColorPair{Dark: lipgloss.Color("#615b50"), Light: lipgloss.Color("#837d72")},
+	InkDisabled:    ColorPair{Dark: lipgloss.Color("#898377"), Light: lipgloss.Color("#716b60")},
 	InkStrong:      ColorPair{Dark: lipgloss.Color("#fbf8f1"), Light: lipgloss.Color("#0d0c09")},
 	Mauve:          ColorPair{Dark: lipgloss.Color("#ab9ec0"), Light: lipgloss.Color("#594e72")},
 	Olive:          ColorPair{Dark: lipgloss.Color("#a9b688"), Light: lipgloss.Color("#586a3c")},
