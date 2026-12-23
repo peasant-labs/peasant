@@ -37,6 +37,7 @@ requiredNames:
   - share-session-picker-branch
   - share-push-step-title
   - share-push-step-collective
+  - share-publish-jobs-dock
   - share-helper-group-tree
   - grouped-sessions-helper-row
   - grouped-sessions-project-cell
@@ -232,6 +233,11 @@ cases:
     file: src/components/share/PushStep.tsx
     category: transcript-content
     expectedText: Secret Collective Gamma
+  - name: share-publish-jobs-dock
+    component: PublishJobsDock
+    file: src/components/share/PublishJobsDock.tsx
+    category: transcript-content
+    expectedText: Rotate the private signing keys
   - name: share-helper-group-tree
     component: HelperGroupTree (HelperGroup + HelperThreadRow)
     file: src/components/share/HelperGroupTree.tsx

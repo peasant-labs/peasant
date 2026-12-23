@@ -42,6 +42,8 @@ import {
   GroupedMultiSelect,
   DiffView,
   Progress,
+  PublishJobs,
+  PublishJobState,
   SelectionNodeKind,
   SelectionNodeState,
   SelectionTree,
@@ -270,7 +272,7 @@ export { GroupedMultiSelect, RedactionReview, WhereDoesThisGo };
 // frame's accessible name is a hyphenated JSX attribute, `aria-label`, which TypeScript does not
 // check against a props type). SelectionNodeKind is the forest's own closed set of row kinds; a
 // host that needs to name one takes it from here.
-export { DiffView, Progress, SelectionNodeKind, SelectionNodeState, SelectionTree, Spinner, StepWizardFrame, Switch, providerDisplayName };
+export { DiffView, Progress, PublishJobs, PublishJobState, SelectionNodeKind, SelectionNodeState, SelectionTree, Spinner, StepWizardFrame, Switch, providerDisplayName };
 
 // The settings page parts. Their declared props cover these call-sites; a row's
 // `data-*` attributes pass through to its element at runtime.
@@ -978,21 +980,14 @@ export type MenuItem = NonNullable<MenuProps['items']>[number];
 export const Menu = FtMenu;
 
 export type PublishBarProps = ComponentProps<typeof FtPublishBar> & HTMLAttributes<HTMLDivElement>;
-/**
- * The auto-publish offer's `hint` is a plain sentence while the offer is
- * available, and an inline reason plus retry while its preference cannot be
- * read. The shipped declaration types it as `string`; the component renders
- * whatever node it is handed.
- */
-export type PublishDialogProps = Omit<ComponentProps<typeof FtPublishDialog>, 'autoPublish'> & {
-  autoPublish?: { checked: boolean; onChange: (checked: boolean) => void; hint?: ReactNode };
-};
+export type PublishDialogProps = ComponentProps<typeof FtPublishDialog>;
 export type PublishDialogState = PublishDialogProps['state'];
-export type PublishAccessItem = NonNullable<PublishDialogProps['access']>[number];
+export type PublishCollectiveChoice = NonNullable<PublishDialogProps['collectives']>[number];
+export type PublishStep = NonNullable<PublishDialogProps['steps']>[number];
 export const PUBLISH_STATES = FT_PUBLISH_STATES;
 export const PUBLISH_DIALOG_STATES = FT_PUBLISH_DIALOG_STATES;
 export const PublishBar = FtPublishBar;
-export const PublishDialog = FtPublishDialog as unknown as ComponentType<PublishDialogProps>;
+export const PublishDialog = FtPublishDialog;
 
 // ---------------------------------------------------------------------------
 // The shared app sidebar, and the layout that places it beside the page.

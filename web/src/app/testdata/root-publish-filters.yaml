@@ -77,7 +77,8 @@ cases:
       s-new: not published
       s-pub: published to 2 collectives
       s-turns: needs update
-      s-auto: auto-publish on
+      s-auto: automatic publishing on
+    expectedNotes: []
 
   - name: not-published-counts
     sessions:
@@ -109,7 +110,9 @@ cases:
     expectedCounts: { all: 3, notPublished: 2, published: 1, auto: 2 }
     expectedRows: [s-a, s-c]
     expectedLabels:
-      s-a: auto-publish on
+      s-a: not published
+    # Every listed session publishes on its own, so each header says it once.
+    expectedNotes: ['alpha-project: automatic publishing on', 'beta-project: automatic publishing on']
 
   - name: outside-selection-still-browsable
     sessions:

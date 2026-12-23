@@ -61,7 +61,7 @@ export async function startVillageFixture(exported, contract, control) {
       }));
       if (path === `/api/v1/collectives/${f.CollectiveID}`) return send(validated('zVillageCollectiveDetailResponse', {
         group: record(), can_read: true, your_role: 'member', members: [], contributors: [], models: [], transcripts: [],
-        stats: { contributor_count: 0, pull_request_count: 0, total_duration_ms: 0, total_tokens: 0, total_transcripts: 0, total_turns: 0 },
+        stats: { contributor_count: 0, pull_request_count: 0, total_duration_ms: 0, total_root_transcripts: 0, total_tokens: 0, total_transcripts: 0, total_turns: 0, weekly_transcripts: [] },
       }));
       if (path === `/api/v1/users/me/collectives/${f.CollectiveID}/submissions`) return send([
         validated('zVillageCollectiveSubmission', { transcript_id: f.TranscriptID, group_id: f.CollectiveID, title: 'Other-device contribution', event_num: 5, status: 'pending', recorded_at: '2026-10-14T10:00:00Z' }),

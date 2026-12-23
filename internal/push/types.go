@@ -226,6 +226,9 @@ type SessionPushResult struct {
 	Error error
 	// HeldReason says why a session with Status PushStatusHeld was held back.
 	HeldReason string
+	// MayBeOnline is that Village may hold the content, or holds it, although
+	// Status is PushStatusError.
+	MayBeOnline bool
 	// RequiredCapabilities is the exact receiver capability inventory the
 	// session's durable payload requires, derived locally by the offline scan.
 	// It is populated on every path that reaches the scan — a dry-run forecast,

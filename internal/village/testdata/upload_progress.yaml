@@ -1,0 +1,23 @@
+# A publish that reports its progress and can be ended.
+#
+#   refuse      where progress refuses: publish (the bytes that would complete the
+#               try), starts (the second try), rests (between two tries), or
+#               nothing when empty.
+#   failures    how many tries Village answers with 503.
+#   whole       how many complete requests Village received.
+#   tries       how many tries started, each counted from zero.
+#   error       refused when the caller gets the refusal itself, village when it
+#               gets the failure Village answered with, and empty for a receipt.
+#   unsettled   Village may have published although the caller got an error.
+requiredNames:
+  - counts-every-byte
+  - counts-again-on-a-retry
+  - withholds-the-last-bytes
+  - ends-between-two-tries
+  - ends-before-the-second-try
+cases:
+  - {name: counts-every-byte, whole: 1, tries: 1}
+  - {name: counts-again-on-a-retry, failures: 1, whole: 2, tries: 2}
+  - {name: withholds-the-last-bytes, refuse: publish, whole: 0, tries: 1, error: refused}
+  - {name: ends-between-two-tries, refuse: rests, failures: 1, whole: 1, tries: 1, error: village, unsettled: true}
+  - {name: ends-before-the-second-try, refuse: starts, failures: 1, whole: 1, tries: 1, error: refused, unsettled: true}

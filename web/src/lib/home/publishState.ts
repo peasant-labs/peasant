@@ -66,11 +66,26 @@ export function publishFilterCounts(rows: readonly RootSessionRow[]): Record<Pub
 /**
  * The state a row's label shows. A published session says so first, because
  * who can read it is the fact that matters; a session that is not published
- * yet but will be on the next push says auto-publish is on.
+ * yet but will be on the next push says automatic publishing is on, unless the
+ * header of its group already says it for every session in it.
  */
-export function rowPublishState(row: RootSessionRow): RowPublishState {
+export function rowPublishState(row: RootSessionRow, groupSaysAutomatic = false): RowPublishState {
   if (row.publication.state === SchemaLocalPublicationState.Published) {
     return row.sync.syncStatus === SchemaSyncStatus.Updated ? 'new-turns' : 'published';
   }
-  return row.publication.autoPublish ? 'auto-publish' : 'not-published';
+  return row.publication.autoPublish && !groupSaysAutomatic ? 'auto-publish' : 'not-published';
+}
+
+/**
+ * The groups whose every session publishes on its own. The header says so once
+ * and its rows stop repeating it. A group where only some sessions do gets no
+ * note, and those rows say it themselves.
+ */
+export function automaticGroups<Row extends RootSessionRow>(rows: readonly Row[], groupKeyOf: (row: Row) => string): ReadonlySet<string> {
+  const automatic = new Map<string, boolean>();
+  for (const row of rows) {
+    const key = groupKeyOf(row);
+    automatic.set(key, row.publication.autoPublish && automatic.get(key) !== false);
+  }
+  return new Set([...automatic].filter(([, every]) => every).map(([key]) => key));
 }

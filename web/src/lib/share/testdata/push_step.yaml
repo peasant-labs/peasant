@@ -195,7 +195,7 @@ cases:
     headline: 1 already up to date
     rows: [already up to date]
     online: [{}]
-    afterwards: no collective can read it.
+    afterwards: it is in no collective. who else can read it isn't known here.
   - name: refused-request
     statuses: [new]
     tick: []

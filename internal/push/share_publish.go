@@ -13,6 +13,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/syncjobs"
 	"github.com/peasant-labs/peasant/internal/village"
 	"github.com/peasant-labs/schema"
 )
@@ -116,6 +117,18 @@ type SharePublishResult struct {
 	// Pushed is the pipeline's own result, which the annotation push is scoped
 	// by. It is nil when the pipeline returned none.
 	Pushed *PushResult
+	// stopped names the sessions the user stopped.
+	stopped map[string]bool
+}
+
+// Annotations selects the annotations that may follow this publish: the ones on a
+// session it left on Village, except a session the user stopped.
+func (r SharePublishResult) Annotations() AnnotationSelection {
+	selection := AnnotationSelection{}.WithinPublishedSessions(r.Pushed)
+	for id := range r.stopped {
+		delete(selection.SessionIDs, id)
+	}
+	return selection
 }
 
 // Run publishes the named sessions and then changes who can read each one.
@@ -149,9 +162,20 @@ func (s SharePublish) Run(ctx context.Context, sessionIDs []string, changes Coll
 	}
 	requests := s.waitingPromptRequests(ctx, rows)
 
+	stopped := map[string]bool{}
 	response := schema.SyncPushResponse{Sessions: make([]schema.SyncPushSessionResult, 0, len(sessionIDs))}
 	for _, id := range sessionIDs {
-		result := runSessionSteps(ctx, s.Pipeline.CollectiveSharer(s.Village), contents[id], changes, "Publish again to retry.")
+		job := s.Pipeline.jobs.Session(id)
+		if !changes.empty() {
+			// A refusal is asked for again before each step, which is then
+			// reported as not attempted.
+			_ = job.Share()
+		}
+		result := runSessionSteps(ctx, s.Pipeline.CollectiveSharer(s.Village), contents[id], changes, "Publish again to retry.", job)
+		job.End()
+		if job.Stopped() {
+			stopped[id] = true
+		}
 		if row, ok := rows[id]; ok && row.CanonicalRemote != nil {
 			result.WaitingPullRequests = village.WaitingPromptRequestsFor(requests, village.GitHubRepositoryFullName(*row.CanonicalRemote))
 		}
@@ -170,7 +194,7 @@ func (s SharePublish) Run(ctx context.Context, sessionIDs []string, changes Coll
 	if err := response.Validate(); err != nil {
 		return SharePublishResult{Pushed: pushed}, fmt.Errorf("the publish ran, but its result breaks the Local API contract, so it is not reported as success: %w; open the transcripts on peasant online to see what they hold", err)
 	}
-	return SharePublishResult{Response: response, Pushed: pushed}, nil
+	return SharePublishResult{Response: response, Pushed: pushed, stopped: stopped}, nil
 }
 
 // RuleShareStore is the local store surface sharing under an auto-publish rule
@@ -245,7 +269,7 @@ func (s RuleShare) Run(ctx context.Context, pushed *PushResult, collectives map[
 		}
 		// The next push does not send an unchanged session again, so it does
 		// not retry the share either: the reason names the command that does.
-		result := runSessionSteps(ctx, s.Village, outcome, CollectiveChanges{Add: add}, "Retry with: "+s.Retry)
+		result := runSessionSteps(ctx, s.Village, outcome, CollectiveChanges{Add: add}, "Retry with: "+s.Retry, nil)
 		result.Steps = append(result.Steps, decided...)
 		results = append(results, s.recorded(ctx, outcome, result))
 	}
@@ -288,6 +312,9 @@ type contentOutcome struct {
 	// runStopped says the run stopped before it sent this session, so no
 	// collective step can run either.
 	runStopped bool
+	// mayBeOnline is that Village may hold the new content although sending it
+	// failed.
+	mayBeOnline bool
 }
 
 func contentOutcomes(ctx context.Context, sessions SharePublishStore, creds *auth.Credentials, sessionIDs []string, pushed *PushResult, runErr error) (map[string]contentOutcome, map[string]store.SessionRow, error) {
@@ -327,6 +354,7 @@ func contentOutcomes(ctx context.Context, sessions SharePublishStore, creds *aut
 		switch {
 		case considered:
 			outcome.title = result.Title
+			outcome.mayBeOnline = result.MayBeOnline
 			switch result.Status {
 			case PushStatusNew, PushStatusUpdated:
 				outcome.status = schema.SyncPushSessionNew
@@ -407,8 +435,9 @@ func (s SharePublish) waitingPromptRequests(ctx context.Context, rows map[string
 }
 
 // runSessionSteps runs the collective steps of one session after its content
-// step and assembles its result.
-func runSessionSteps(ctx context.Context, sharer CollectiveSharer, outcome contentOutcome, changes CollectiveChanges, retry string) schema.SyncPushSessionResult {
+// step and assembles its result. It asks job before each request it would send,
+// so a session stopped by the user starts no further step.
+func runSessionSteps(ctx context.Context, sharer CollectiveSharer, outcome contentOutcome, changes CollectiveChanges, retry string, job *syncjobs.Job) schema.SyncPushSessionResult {
 	result := schema.SyncPushSessionResult{SessionID: outcome.sessionID, Status: outcome.status, Title: outcome.title}
 	if outcome.content == nil {
 		result.Error = "no session with this ID is recorded on this computer; nothing was published; open the session from the local list and publish it again"
@@ -421,6 +450,8 @@ func runSessionSteps(ctx context.Context, sharer CollectiveSharer, outcome conte
 	steps := []schema.SyncPushStepResult{content}
 	// stopped is the index of the first failed step, or -1 while none failed.
 	stopped := -1
+	// halted is that a step did not run because the user stopped the session.
+	halted := false
 	mutationMissingTranscript := false
 	if content.Outcome == schema.SyncPushStepFailed {
 		stopped = 0
@@ -436,6 +467,9 @@ func runSessionSteps(ctx context.Context, sharer CollectiveSharer, outcome conte
 		case outcome.transcript == nil:
 			step.Outcome = schema.SyncPushStepSkipped
 			step.Reason = "Peasant online holds no transcript of this session, so no collective can read it"
+		case job.Next() != nil:
+			halted = true
+			step.Outcome = schema.SyncPushStepNotAttempted
 		default:
 			var refusal *village.StatusError
 			var observation *confirmedWithdrawalObservationError
@@ -462,7 +496,7 @@ func runSessionSteps(ctx context.Context, sharer CollectiveSharer, outcome conte
 
 	batch, useBatch := sharer.(collectiveActionBatch)
 	contentAllowsShare := !outcome.runStopped && outcome.status != schema.SyncPushSessionHeld && outcome.transcript != nil
-	if useBatch && stopped < 0 && contentAllowsShare {
+	if useBatch && stopped < 0 && contentAllowsShare && job.Next() == nil {
 		batchSteps, missingTranscript := batch.shareCollectives(ctx, outcome.transcript.Receipt.TranscriptID, changes.Add)
 		mutationMissingTranscript = mutationMissingTranscript || missingTranscript
 		for _, step := range batchSteps {
@@ -485,6 +519,9 @@ func runSessionSteps(ctx context.Context, sharer CollectiveSharer, outcome conte
 			case outcome.transcript == nil:
 				step.Outcome = schema.SyncPushStepSkipped
 				step.Reason = "Peasant online holds no transcript of this session, so there is nothing to share"
+			case job.Next() != nil:
+				halted = true
+				step.Outcome = schema.SyncPushStepNotAttempted
 			default:
 				step, missingTranscript = shareWithCollective(ctx, sharer, outcome.transcript.Receipt.TranscriptID, step)
 			}
@@ -500,6 +537,9 @@ func runSessionSteps(ctx context.Context, sharer CollectiveSharer, outcome conte
 	if stopped >= 0 {
 		result.Status = schema.SyncPushSessionError
 		result.Error = stoppedMessage(steps[stopped], outcome, steps, retry, mutationMissingTranscript)
+	} else if halted {
+		result.Status = schema.SyncPushSessionError
+		result.Error = haltedMessage(outcome, steps)
 	}
 	return result
 }
@@ -594,18 +634,7 @@ func stoppedMessage(stopped schema.SyncPushStepResult, outcome contentOutcome, s
 		b.WriteString(".")
 		return b.String()
 	}
-	var applied, skippedLater []string
-	for _, step := range steps {
-		if step.CollectiveID == nil {
-			continue
-		}
-		switch step.Outcome {
-		case schema.SyncPushStepSucceeded, schema.SyncPushStepPendingApproval:
-			applied = append(applied, describeStep(step))
-		case schema.SyncPushStepNotAttempted:
-			skippedLater = append(skippedLater, describeStep(step))
-		}
-	}
+	applied, skippedLater := describeSteps(steps)
 	// What Village kept is said from this computer's receipt. Without one,
 	// Village may still hold content it accepted just before the stop.
 	if outcome.transcript == nil {
@@ -613,9 +642,13 @@ func stoppedMessage(stopped schema.SyncPushStepResult, outcome contentOutcome, s
 	} else {
 		fmt.Fprintf(&b, ". Peasant online kept the transcript at %s", outcome.transcript.Receipt.TranscriptURL)
 		if stopped.Step == schema.SyncPushStepContent {
-			b.WriteString(" with the content it had before")
-			if len(applied) == 0 {
-				b.WriteString(" and the same readers")
+			if outcome.mayBeOnline {
+				b.WriteString(", and it may already have the new content")
+			} else {
+				b.WriteString(" with the content it had before")
+				if len(applied) == 0 {
+					b.WriteString(" and the same readers")
+				}
 			}
 		}
 	}
@@ -627,6 +660,34 @@ func stoppedMessage(stopped schema.SyncPushStepResult, outcome contentOutcome, s
 	}
 	b.WriteString(". " + retry)
 	return b.String()
+}
+
+// haltedMessage says what a session stopped by the user between its steps left
+// on Village.
+func haltedMessage(outcome contentOutcome, steps []schema.SyncPushStepResult) string {
+	applied, notAttempted := describeSteps(steps)
+	message := fmt.Sprintf("%s. Peasant online holds the transcript at %s", syncjobs.ErrStopped, outcome.transcript.Receipt.TranscriptURL)
+	if len(applied) > 0 {
+		message += "; applied: " + strings.Join(applied, ", ")
+	}
+	return message + "; not attempted: " + strings.Join(notAttempted, ", ") + ". Publish again to go on"
+}
+
+// describeSteps names the collective changes that Village applied and those
+// that did not run.
+func describeSteps(steps []schema.SyncPushStepResult) (applied, notAttempted []string) {
+	for _, step := range steps {
+		if step.CollectiveID == nil {
+			continue
+		}
+		switch step.Outcome {
+		case schema.SyncPushStepSucceeded, schema.SyncPushStepPendingApproval:
+			applied = append(applied, describeStep(step))
+		case schema.SyncPushStepNotAttempted:
+			notAttempted = append(notAttempted, describeStep(step))
+		}
+	}
+	return applied, notAttempted
 }
 
 func describeStep(step schema.SyncPushStepResult) string {

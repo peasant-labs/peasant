@@ -1,0 +1,19 @@
+/* The corner belongs to this button; the feedback panel, when docked, moves it in. */
+.publish-jobs-dock {
+  position: fixed;
+  inset-block-end: var(--sp-4);
+  inset-inline-end: calc(var(--sp-4) + var(--feedback-dock-width, 0px));
+  z-index: var(--z-sticky);
+  /* The button has no ground of its own, and page text would show through it. */
+  background: var(--canvas);
+}
+@media (width >= 768px) {
+  /* A transcript keeps its tabs and search on the bottom edge. The button stands on them, under the zen switch. */
+  body:has(.txn-footer) .publish-jobs-dock { inset-block-end: calc(var(--target-comfortable) + var(--sp-4)); }
+}
+@media (width < 768px) {
+  /* A phone scrolls the page under the button, so the page's end stays reachable. */
+  /* The feedback panel covers a phone's whole page, and this button with it. */
+  [data-feedback-open] .publish-jobs-dock { display: none; }
+  body:has(.publish-jobs-dock) main { padding-block-end: calc(var(--target-comfortable) + 2 * var(--sp-4)); }
+}

@@ -3,11 +3,11 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseStrictYAML, requireExactFields, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 import type { LocalPublicationAudienceMember, SyncPushSessionResult } from '@peasant-labs/schema';
-import { addToDraft, removeFromDraft, restoreInDraft, publishOutcome, pushRequest, type AccessDraft } from './publishModel';
+import { addToDraft, removeFromDraft, publishOutcome, pushRequest, type AccessDraft } from './publishModel';
 
 interface Case {
   name: string;
-  operation?: 'add' | 'remove' | 'restore' | 'request';
+  operation?: 'add' | 'remove' | 'request';
   draft?: AccessDraft;
   readers?: string[];
   listed?: string[];
@@ -38,8 +38,7 @@ describe('publication draft and outcomes', () => {
     }
     if (entry.operation && entry.draft && entry.id) {
       const changed = entry.operation === 'add' ? addToDraft(entry.draft, entry.id)
-        : entry.operation === 'remove' ? removeFromDraft(entry.draft, entry.id, entry.readers ?? [])
-          : restoreInDraft(entry.draft, entry.id);
+        : removeFromDraft(entry.draft, entry.id, entry.readers ?? []);
       expect(changed).toEqual(entry.expectedDraft);
       return;
     }

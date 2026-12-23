@@ -59,7 +59,7 @@ const ONLY = (process.env.PEASANT_PUBLISH_STATES_ONLY || '').split(',').map((nam
 const PROJECT = 'fortuna'
 const SESSION = SHELL_DEFAULT_SESSION
 /** Bytes only this change introduces, located in the binary and the served chunk. */
-const FEATURE_BYTES = ['your collectives can’t load', 'redaction review could not classify the scan while preparing publication', 'confirming automatic publishing consent', 'the scan ran past its', 'scan_timed_out', 'the scan failed. re-scan to try again.']
+const FEATURE_BYTES = ['your collectives can’t load', 'redaction review could not classify the scan while preparing publication', 'confirming automatic publishing consent', 'are already publishing. try again when one is done', 'the scan failed. re-scan to try again.']
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const DESKTOP = { width: 1440, height: 1080, deviceScaleFactor: 1 }
 const MOBILE = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
@@ -178,7 +178,9 @@ async function runStep(page, step) {
   if (step === 'retry') return click('[role="dialog"] .pub-foot .btn-primary:not([disabled])', 'retry')
   if (step === 'rescan') return click('[role="dialog"] .pub-rescan:not([disabled]):not([aria-disabled="true"])', 'an enabled re-scan button')
   const [verb, ...rest] = step.split(' ')
-  return click(`[role="dialog"] button[aria-label="${verb} ${rest.join(' ')}"]`, `the ${verb} button`)
+  const before = { add: ':not(:checked)', remove: ':checked' }[verb]
+  if (!before) throw fail('running the case', `${verb} is not a step`)
+  return click(`[role="dialog"] .pub-choice:has(input[aria-label="${rest.join(' ')}"]${before})`, `the checkbox to ${verb}`)
 }
 
 /** Wait until the page shows what the case expects, or fail naming the difference. */
@@ -279,12 +281,12 @@ async function shoot(browser, gate, fixture, entry, theme, viewport, turns, evid
     await page.evaluate(async () => { await document.fonts.ready })
     for (const step of entry.steps) await runStep(page, step)
     if (automatic) {
-      const checkbox = await page.waitForSelector('[role="dialog"] .pub-auto input[type="checkbox"]', { visible: true, timeout: 20000 })
-      if (entry.automatic.action === 'toggle') await checkbox.click()
+      const offer = await page.waitForSelector('[role="dialog"] .pub-auto [role="switch"]', { visible: true, timeout: 20000 })
+      if (entry.automatic.action === 'toggle') await offer.click()
       if (automatic.mutations.length || world.pushRequests.length) throw fail('checking explicit consent', 'opening or selecting the offer wrote a rule or published')
       if (AUTOMATIC_STAGE === 'review') {
-        const checked = await checkbox.evaluate((input) => input.checked)
-        if (checked !== (entry.automatic.action === 'toggle' ? entry.automatic.intent !== true : entry.automatic.intent === true)) throw fail('checking consent preference', 'the actual checkbox differs from the fixture')
+        const checked = await offer.evaluate((control) => control.getAttribute('aria-checked') === 'true')
+        if (checked !== (entry.automatic.action === 'toggle' ? entry.automatic.intent !== true : entry.automatic.intent === true)) throw fail('checking consent preference', 'the actual switch differs from the fixture')
       } else await runStep(page, 'publish')
     }
     try {
@@ -345,7 +347,7 @@ function automaticVisualCase(automatic) {
     const automaticExpect = 'automatic'
     const isAutomatic = automatic.expect === automaticExpect
     entry.expect.request = structuredClone(published.expect.request)
-    entry.expect.bar = isAutomatic ? { state: 'auto-publish', text: `auto-publish on · ${published.expect.request.add.join(', ')}`, action: 'manage' } : structuredClone(published.expect.bar)
+    entry.expect.bar = isAutomatic ? { state: 'auto-publish', text: `auto-publish on, ${published.expect.request.add.join(', ')}`, action: 'publish' } : structuredClone(published.expect.bar)
     entry.expect.popup = isAutomatic ? structuredClone(published.expect.popup) : { heading: base.expect.popup.heading, texts: ['the transcript was published', automatic.expect], primary: null }
   }
   return entry

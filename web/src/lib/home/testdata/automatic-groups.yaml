@@ -1,0 +1,24 @@
+# Which grouped lists say "automatic publishing on" once in their header, and what their rows still say.
+# `sessions` lists each session as [group, publishes on its own, published]; `labels` is each row's state in order.
+requiredNames:
+  - every session publishes on its own
+  - only some sessions publish on their own
+  - a published session keeps its own state
+  - no session publishes on its own
+cases:
+  - name: every session publishes on its own
+    sessions: [[ledger, true, false], [ledger, true, false]]
+    groups: [ledger]
+    labels: [not-published, not-published]
+  - name: only some sessions publish on their own
+    sessions: [[ledger, true, false], [ledger, false, false], [ledger, true, false]]
+    groups: []
+    labels: [auto-publish, not-published, auto-publish]
+  - name: a published session keeps its own state
+    sessions: [[ledger, true, true], [notes, false, false], [ledger, true, false]]
+    groups: [ledger]
+    labels: [published, not-published, not-published]
+  - name: no session publishes on its own
+    sessions: [[ledger, false, false]]
+    groups: []
+    labels: [not-published]

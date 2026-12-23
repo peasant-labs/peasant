@@ -39,7 +39,7 @@ describe('MapSquareNode', () => {
   it('renders the name and font-mono tabular counts with an aria-label', () => {
     renderNode(ingest);
     const button = screen.getByRole('button', {
-      name: 'ingest · package · 6 of 7 files recorded',
+      name: 'ingest · package · 6 of 7 files from sessions',
     });
     expect(button).toBeInTheDocument();
     expect(screen.getByText('ingest')).toBeInTheDocument();
@@ -130,7 +130,7 @@ describe('MapSquareNode', () => {
     renderNode(ingest, { selected: true });
     expect(
       screen.getByRole('button', {
-        name: 'ingest · package · 6 of 7 files recorded · selected',
+        name: 'ingest · package · 6 of 7 files from sessions · selected',
       }),
     ).toBeInTheDocument();
   });
@@ -144,7 +144,7 @@ describe('MapSquareNode', () => {
     expect(badge.querySelector('svg')).not.toBeNull(); // Lucide glyph, no emoji
     expect(
       screen.getByRole('button', {
-        name: 'ingest · package · 6 of 7 files recorded · contains 2 violations',
+        name: 'ingest · package · 6 of 7 files from sessions · contains 2 violations',
       }),
     ).toBeInTheDocument();
     unmount();
@@ -152,7 +152,7 @@ describe('MapSquareNode', () => {
     renderNode(ingest, { containedViolations: 1 });
     expect(
       screen.getByRole('button', {
-        name: 'ingest · package · 6 of 7 files recorded · contains 1 violation',
+        name: 'ingest · package · 6 of 7 files from sessions · contains 1 violation',
       }),
     ).toBeInTheDocument();
   });
@@ -165,7 +165,7 @@ describe('MapSquareNode', () => {
   it('highlights via rule-strong border + ink marker without touching the fill', () => {
     renderNode(ingest, { highlighted: true }); // 6/7 → level 3
     const button = screen.getByRole('button', {
-      name: 'ingest · package · 6 of 7 files recorded · highlighted',
+      name: 'ingest · package · 6 of 7 files from sessions · highlighted',
     });
     const buttonClasses = button.className.split(/\s+/);
     expect(buttonClasses).toContain('border-rule-strong');
@@ -189,7 +189,7 @@ describe('mapNodeDomId', () => {
 describe('mapNodeAriaLabel', () => {
   it('appends delta, contained violations, and selection/expansion in order', () => {
     const node = FIXTURE_NODES.find((n) => n.id === 'internal/ingest')!;
-    expect(mapNodeAriaLabel(node)).toBe('ingest · package · 6 of 7 files recorded');
+    expect(mapNodeAriaLabel(node)).toBe('ingest · package · 6 of 7 files from sessions');
     expect(
       mapNodeAriaLabel(node, {
         delta: 'new',
@@ -198,7 +198,7 @@ describe('mapNodeAriaLabel', () => {
         expanded: true,
       }),
     ).toBe(
-      'ingest · package · 6 of 7 files recorded · new · contains 1 violation · selected · expanded',
+      'ingest · package · 6 of 7 files from sessions · new · contains 1 violation · selected · expanded',
     );
   });
 });

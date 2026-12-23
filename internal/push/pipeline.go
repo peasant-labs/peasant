@@ -27,7 +27,9 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/perf"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/syncjobs"
 	"github.com/peasant-labs/peasant/internal/title"
+	"github.com/peasant-labs/peasant/internal/village"
 	"github.com/peasant-labs/schema"
 )
 
@@ -105,6 +107,8 @@ type Pipeline struct {
 	stderr       io.Writer           // destination for non-fatal warnings and notices
 	titles       title.Pipeline
 	observations *actionObservations
+	// jobs is nil when nobody follows the run, such as a push from the terminal.
+	jobs *syncjobs.Push
 }
 
 // Publisher is the authoritative Village publication surface required by the
@@ -377,7 +381,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 			if rec.Enabled() {
 				tracker.Enter()
 			}
-			sr := p.pushSession(gctx, sess, visibility, license, emit, support, perf.ParentSpanFromContext(gctx))
+			sr := p.pushFollowedSession(gctx, sess, visibility, license, emit, support, perf.ParentSpanFromContext(gctx))
 			if rec.Enabled() {
 				tracker.Exit()
 			}
@@ -985,6 +989,48 @@ func (p *Pipeline) noticeWithheld(withheld []ingest.PushSessionRow) {
 	}
 }
 
+// errStoppedBeforePublished is the failure of a session stopped before Village was
+// asked to publish it. Parts that already arrived are not a transcript.
+var errStoppedBeforePublished = fmt.Errorf("%w before it was published, so nothing new is online", syncjobs.ErrStopped)
+
+// pushFollowedSession is pushSession under the session's job. A stop that comes
+// before everything was sent is the session's own failure, whatever error the
+// step it interrupted returned.
+func (p *Pipeline) pushFollowedSession(
+	ctx context.Context,
+	sess ingest.PushSessionRow,
+	visibility schema.Visibility,
+	license schema.License,
+	emit schema.PushContractVersion,
+	support RemoteCapabilitySupport,
+	parentSpanID string,
+) (result SessionPushResult) {
+	job := p.jobs.Session(sess.SessionID)
+	if job == nil {
+		return p.pushSession(ctx, sess, visibility, license, emit, support, parentSpanID)
+	}
+	defer func() {
+		switch result.Status {
+		case PushStatusNew, PushStatusUpdated, PushStatusSkipped:
+			job.Settle(true)
+		default:
+			job.Settle(false)
+		}
+	}()
+	ctx, release := job.Bind(ctx)
+	defer release()
+	if job.Prepare() != nil {
+		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: errStoppedBeforePublished}
+	}
+	result = p.pushSession(village.ContextWithUploadProgress(ctx, job), sess, visibility, license, emit, support, parentSpanID)
+	if result.Status == PushStatusError && stoppedBeforePublished(job) {
+		result.Error = errStoppedBeforePublished
+	}
+	return result
+}
+
+func stoppedBeforePublished(job *syncjobs.Job) bool { return job.Stopped() && !job.Arrived() }
+
 // pushSession publishes one coherent database capture without source file access.
 func (p *Pipeline) pushSession(
 	ctx context.Context,
@@ -1017,6 +1063,15 @@ func (p *Pipeline) pushSession(
 
 	stage := startProfileStage(rec, sessionSpan.ID(), subjectAttrs, perf.StagePushSessionLoad)
 	defer func() { stage.finish(sr.Error) }()
+	// mayBeOnline is that Village may hold what this call sent.
+	mayBeOnline := false
+	defer func() { sr.MayBeOnline = mayBeOnline && sr.Status == PushStatusError }()
+	// A pass over a large session takes a while and cannot be interrupted, so an
+	// ended run or a stopped session is noticed between the passes.
+	ended := func() bool { return ctx.Err() != nil }
+	endedResult := func() SessionPushResult {
+		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("prepare the session for publication: %w; nothing was sent", ctx.Err())}
+	}
 	input, detail, err := p.readPublicationInput(ctx, sess)
 	rec.Count(perf.CounterPushDBReads, 1, perf.UnitCount, nil)
 	if err == nil {
@@ -1050,6 +1105,9 @@ func (p *Pipeline) pushSession(
 	redacted := p.redactor.RedactMetadata(&meta)
 	rec.RecordPhase(perf.PhaseRedact, time.Since(redactStart))
 	meta = *redacted
+	if ended() {
+		return endedResult()
+	}
 
 	stage.next(perf.StagePushSessionLoad)
 
@@ -1103,6 +1161,9 @@ func (p *Pipeline) pushSession(
 			Error:     entriesErr,
 		}
 	}
+	if ended() {
+		return endedResult()
+	}
 
 	stage.next(perf.StagePushPayloadBuild)
 
@@ -1111,6 +1172,9 @@ func (p *Pipeline) pushSession(
 	content, err := BuildPublishTranscriptContent(detail, &meta, entries, emit, p.cfg.Push.Fields, input.SessionOrigin)
 	if err != nil {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("build structured content: %w: %w", ErrInvalidPublishBody, err)}
+	}
+	if ended() {
+		return endedResult()
 	}
 
 	// 4c. An update sends no license unless the caller asked for one. Village
@@ -1166,6 +1230,9 @@ func (p *Pipeline) pushSession(
 			Error:     fmt.Errorf("map metadata: %w", err),
 		}
 	}
+	if ended() {
+		return endedResult()
+	}
 
 	// 4b. Client-side schema pre-flight. Validate the mapped
 	// PublishRequest body against the SAME generated publish-request schema the
@@ -1192,9 +1259,15 @@ func (p *Pipeline) pushSession(
 	if err != nil {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("session %s: %w: %w", sess.SessionID, ErrInvalidPublishBody, err)}
 	}
+	if ended() {
+		return endedResult()
+	}
 	transcriptBytes, err := marshalBuiltTranscriptContent(content, p.redactor)
 	if err != nil {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("build structured content: %w", err)}
+	}
+	if ended() {
+		return endedResult()
 	}
 	request, err := buildAuthoritativeRequest(publishJSON, transcriptBytes)
 	if err != nil {
@@ -1348,8 +1421,14 @@ func (p *Pipeline) pushSession(
 	} else {
 		stage.next(perf.StagePushPublish)
 		receipt, statusCode, err = client.PublishAuthoritative(uploadCtx, request, bytes.NewReader(transcriptBytes), transcriptFilename)
+		mayBeOnline = err == nil || village.PublishUnsettled(err)
 		if trace != nil {
 			rec.RecordUpload(trace.Sample(sess.SessionID))
+		}
+		if err != nil && stoppedBeforePublished(p.jobs.Session(sess.SessionID)) {
+			// Nothing was asked of Village, so there is no failed attempt to
+			// record.
+			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: errStoppedBeforePublished}
 		}
 		if err != nil {
 			diagnosticCtx, cancelDiagnostic := persistenceContext(ctx)

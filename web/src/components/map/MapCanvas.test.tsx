@@ -136,12 +136,12 @@ describe('MapCanvas a11y wiring', () => {
     expect(live).toHaveTextContent('');
 
     fireEvent.keyDown(app, { key: 'ArrowDown' });
-    expect(live).toHaveTextContent('cmd · module · 2 of 2 files recorded');
+    expect(live).toHaveTextContent('cmd · module · 2 of 2 files from sessions');
 
     fireEvent.keyDown(app, { key: 'Enter' }); // select the focused node
-    expect(live).toHaveTextContent('cmd · module · 2 of 2 files recorded · selected');
+    expect(live).toHaveTextContent('cmd · module · 2 of 2 files from sessions · selected');
     expect(
-      screen.getByRole('button', { name: 'cmd · module · 2 of 2 files recorded · selected' }),
+      screen.getByRole('button', { name: 'cmd · module · 2 of 2 files from sessions · selected' }),
     ).toHaveAttribute('aria-pressed', 'true');
   });
 
@@ -225,10 +225,10 @@ describe('MapCanvas highlightedIds', () => {
       />,
     );
     const cmd = screen.getByRole('button', {
-      name: 'cmd · module · 2 of 2 files recorded · highlighted',
+      name: 'cmd · module · 2 of 2 files from sessions · highlighted',
     });
     const internal = screen.getByRole('button', {
-      name: 'internal · module · 14 of 16 files recorded · highlighted',
+      name: 'internal · module · 14 of 16 files from sessions · highlighted',
     });
     for (const button of [cmd, internal]) {
       expect(button.className.split(/\s+/)).toContain('border-rule-strong');
@@ -250,7 +250,7 @@ describe('MapCanvas contained violations', () => {
     render(<MapCanvas nodes={FIXTURE_NODES} violations={FIXTURE_VIOLATIONS} />);
     // The store↔ingest cycle collapses inside `internal` at project zoom.
     const internal = screen.getByRole('button', {
-      name: 'internal · module · 14 of 16 files recorded · contains 1 violation',
+      name: 'internal · module · 14 of 16 files from sessions · contains 1 violation',
     });
     expect(internal.querySelector('[data-testid="violation-badge"]')).not.toBeNull();
     // Lifted violations still render as danger edges.

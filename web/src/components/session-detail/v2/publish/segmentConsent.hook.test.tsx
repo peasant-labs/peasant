@@ -5,7 +5,7 @@ import { useTranscriptPublish } from './useTranscriptPublish';
 const recorded = vi.hoisted(() => vi.fn());
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('@/contexts/PublishContext', () => ({
-  usePublishState: () => ({ redactionCache: new Map(), updateRedactionCache: vi.fn(), publishing: new Map(), settled: new Map(), publish: vi.fn() }),
+  usePublishState: () => ({ redactionCache: new Map(), updateRedactionCache: vi.fn(), publishing: new Map(), answered: new Set(), settled: new Map(), publish: vi.fn() }),
 }));
 vi.mock('@/lib/share/redactionScan', () => ({
   useRedactionPipeline: (...args: unknown[]) => {

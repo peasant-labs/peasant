@@ -1358,7 +1358,7 @@ File:   LICENSE
    limitations under the License.
 
 ================================================================================
-Module: github.com/peasant-labs/schema@v0.71.1
+Module: github.com/peasant-labs/schema@v0.73.0
 File:   LICENSE
 ================================================================================
 
@@ -4955,7 +4955,7 @@ is the identifier declared in its package.json.
 ================================================================================
 
 ================================================================================
-Package: @peasant-labs/fairtrade@0.9.1
+Package: @peasant-labs/fairtrade@0.11.0
 File:    LICENSE
 ================================================================================
 
@@ -5162,7 +5162,7 @@ File:    LICENSE
    limitations under the License.
 
 ================================================================================
-Package: @peasant-labs/fairtrade@0.9.1 — bundled THIRD_PARTY_NOTICES.md
+Package: @peasant-labs/fairtrade@0.11.0 — bundled THIRD_PARTY_NOTICES.md
 ================================================================================
 # Third-party notices
 
@@ -5266,7 +5266,7 @@ family ships beside the files, as `OFL-AtkinsonHyperlegible.txt` and
 `OFL-AtkinsonHyperlegibleMono.txt`, and at https://openfontlicense.org.
 
 ================================================================================
-Package: @peasant-labs/schema@0.71.2
+Package: @peasant-labs/schema@0.71.2,0.73.0
 File:    LICENSE
 ================================================================================
 Copyright 2026 Peasant Labs

@@ -17,6 +17,11 @@
 #             (optional; before is the one that shared it).
 #   changeContent  the session changes after that publish, so the case sends
 #             its content again (optional).
+#   stopAt    the step in which the user stops the session (optional). waiting
+#             stops it before its turn, preparing during redaction, confirming
+#             when Village has the whole request and has not answered, and
+#             sharing during the first share. failedAttempt under expect then
+#             says whether this computer recorded a failed attempt.
 #   request   the collectives the case adds and removes, by alias.
 #   village   faults: unreachable, requiresNewerPeasant (Village's accepted
 #             contract window starts above this build's), failPublish,
@@ -51,6 +56,14 @@ requiredNames:
   - already-pending-is-skipped
   - share-to-a-deleted-transcript-names-the-recovery
   - removal-from-a-deleted-transcript-names-the-recovery
+  - stopped-while-waiting-sends-nothing
+  - stopped-while-preparing-sends-nothing
+  - stopped-while-confirming-is-published
+  - stopped-while-confirming-shares-nothing
+  - stopped-while-confirming-and-village-failed
+  - stopped-while-an-update-is-confirmed-and-village-failed
+  - stopped-while-sharing-keeps-what-was-shared
+  - stopped-while-waiting-takes-nothing-back
 
 collectives:
   platform: {id: 11111111-1111-4111-8111-111111111111, acceptance: open, member: true}
@@ -60,6 +73,7 @@ collectives:
 
 cases:
   - name: publish-only
+    annotates: true
     session: ready
     request: {}
     village: {waitingPullRequest: true}
@@ -271,7 +285,8 @@ cases:
       publishes: 0
       audience: {platform: approved}
 
-  # The content update fails, so Village keeps the transcript it had. Taking
+  # The content update fails with a server error, so this computer cannot tell
+  # which content Village holds. Taking
   # a collective back does not wait on that failure; sharing does.
   - name: removal-runs-after-a-failed-content-update
     session: ready
@@ -289,7 +304,7 @@ cases:
       errorContains:
         - "stopped at sending the content"
         - "Peasant online kept the transcript at https://village.example/transcripts/"
-        - "with the content it had before; applied"
+        - ", and it may already have the new content; applied"
         - "applied: take back from 11111111-1111-4111-8111-111111111111"
         - "not attempted: share with 33333333-3333-4333-8333-333333333333"
       publishes: 1
@@ -374,3 +389,133 @@ cases:
       transcriptUrl: true
       publishes: 0
       audience: {}
+
+  - name: stopped-while-waiting-sends-nothing
+    session: ready
+    stopAt: waiting
+    request: {add: [platform]}
+    expect:
+      status: error
+      counts: {errors: 1}
+      steps:
+        - {step: content, outcome: failed, reason: true}
+        - {step: add_collective, collective: platform, outcome: not_attempted}
+      errorContains: ["stopped on this computer before it was published, so nothing new is online"]
+      publishes: 0
+      failedAttempt: false
+      audience: {}
+
+  - name: stopped-while-preparing-sends-nothing
+    session: ready
+    stopAt: preparing
+    request: {}
+    expect:
+      status: error
+      counts: {errors: 1}
+      steps:
+        - {step: content, outcome: failed, reason: true}
+      errorContains: ["stopped on this computer before it was published, so nothing new is online"]
+      publishes: 0
+      failedAttempt: false
+      audience: {}
+
+  - name: stopped-while-confirming-is-published
+    # The stop keeps the notes on this session back too.
+    annotates: false
+    session: ready
+    stopAt: confirming
+    request: {}
+    expect:
+      status: new
+      counts: {new: 1}
+      steps:
+        - {step: content, outcome: succeeded}
+      transcriptUrl: true
+      publishes: 1
+      failedAttempt: false
+      audience: {}
+
+  - name: stopped-while-confirming-shares-nothing
+    session: ready
+    stopAt: confirming
+    request: {add: [platform, research]}
+    expect:
+      status: error
+      counts: {errors: 1}
+      steps:
+        - {step: content, outcome: succeeded}
+        - {step: add_collective, collective: platform, outcome: not_attempted}
+        - {step: add_collective, collective: research, outcome: not_attempted}
+      errorContains: ["stopped on this computer. Peasant online holds the transcript at", "not attempted: share with"]
+      transcriptUrl: true
+      publishes: 1
+      failedAttempt: false
+      audience: {}
+
+  - name: stopped-while-confirming-and-village-failed
+    session: ready
+    stopAt: confirming
+    request: {add: [platform]}
+    village: {failPublish: true}
+    expect:
+      status: error
+      counts: {errors: 1}
+      steps:
+        - {step: content, outcome: failed, reason: true}
+        - {step: add_collective, collective: platform, outcome: not_attempted}
+      errorContains: ["peasant online returned 500"]
+      errorOmits: [nothing new is online]
+      publishes: 1
+      failedAttempt: true
+      audience: {}
+
+  - name: stopped-while-an-update-is-confirmed-and-village-failed
+    session: ready
+    before: [platform]
+    changeContent: true
+    stopAt: confirming
+    request: {}
+    village: {failPublish: true}
+    expect:
+      status: error
+      counts: {errors: 1}
+      steps:
+        - {step: content, outcome: failed, reason: true}
+      errorContains: ["and it may already have the new content"]
+      errorOmits: [with the content it had before, nothing new is online]
+      publishes: 1
+      failedAttempt: true
+      audience: {platform: approved}
+
+  - name: stopped-while-sharing-keeps-what-was-shared
+    session: ready
+    stopAt: sharing
+    request: {add: [platform, research]}
+    expect:
+      status: error
+      counts: {errors: 1}
+      steps:
+        - {step: content, outcome: succeeded}
+        - {step: add_collective, collective: platform, outcome: succeeded}
+        - {step: add_collective, collective: research, outcome: not_attempted}
+      errorContains: ["applied: share with", "not attempted: share with"]
+      transcriptUrl: true
+      publishes: 1
+      failedAttempt: false
+      audience: {platform: approved}
+
+  - name: stopped-while-waiting-takes-nothing-back
+    session: ready
+    before: [platform]
+    stopAt: waiting
+    request: {remove: [platform]}
+    expect:
+      status: error
+      counts: {errors: 1}
+      steps:
+        - {step: content, outcome: failed, reason: true}
+        - {step: remove_collective, collective: platform, outcome: not_attempted}
+      errorContains: [stopped on this computer before it was published, "with the content it had before and the same readers", "not attempted: take back from"]
+      publishes: 0
+      failedAttempt: false
+      audience: {platform: approved}

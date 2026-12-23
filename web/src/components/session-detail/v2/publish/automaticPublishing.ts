@@ -1,6 +1,6 @@
 import { AutoPublishEvent as SchemaAutoPublishEvent, AutoPublishHookStatus as SchemaAutoPublishHookStatus, AutoPublishRuleKind as SchemaAutoPublishRuleKind } from '@peasant-labs/schema';
 import type { AutoPublishRuleRequest } from '@peasant-labs/schema';
-import { installAutoPublishRule, saveAutoPublishRule } from '@/lib/api/settings';
+import { installAutoPublishRule, removeAutoPublishRule, saveAutoPublishRule } from '@/lib/api/settings';
 
 /**
  * A local setup failure after the requested transcript publication completed:
@@ -17,12 +17,22 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+async function takeRuleBack(ruleId: string): Promise<never> {
+  try {
+    await removeAutoPublishRule(ruleId);
+  } catch (error) {
+    throw new AutomaticPublishingError('taking the automatic publishing rule back after the cancel', messageOf(error), 'the transcript was published and the rule was saved; remove it in settings');
+  }
+  throw new AutomaticPublishingError('setting up automatic publishing', 'the publish was cancelled', 'the transcript was published before that; automatic publishing is off');
+}
+
 /**
  * Explicit repository consent uses the stored session target. The server owns
  * resolution and matching; installation uses only its confirmed repository.
  * The same rule id is retained for a retry of a partially completed setup.
+ * A cancel during the setup takes the consent back, so the saved rule goes too.
  */
-export async function enableAutomaticPublishing(ruleId: string, sessionId: string, collectives: readonly string[]): Promise<void> {
+export async function enableAutomaticPublishing(ruleId: string, sessionId: string, collectives: readonly string[], wasCancelled: () => boolean): Promise<void> {
   const request: AutoPublishRuleRequest = { sessionId, events: ['pre-push'], collectives: [...collectives] };
   let rule;
   try {
@@ -40,6 +50,7 @@ export async function enableAutomaticPublishing(ruleId: string, sessionId: strin
   if (rule.kind !== SchemaAutoPublishRuleKind.Folder || rule.repositories.length !== 1) {
     throw new AutomaticPublishingError('confirming the repository', 'the rule was saved, but peasant did not confirm exactly one repository for this stored session', 'the transcript was published; review the rule in settings');
   }
+  if (wasCancelled()) await takeRuleBack(rule.id);
   let repository;
   try {
     repository = await installAutoPublishRule(rule.id, rule.repositories[0].path);
@@ -51,4 +62,6 @@ export async function enableAutomaticPublishing(ruleId: string, sessionId: strin
     const remedy = hook?.remedy?.message;
     throw new AutomaticPublishingError('installing the automatic publishing hook', remedy ?? 'peasant did not confirm an installed pre-push hook', 'the transcript was published and the rule was saved; review its hook in settings');
   }
+  // The hook publishes for a rule, so without one it does nothing.
+  if (wasCancelled()) await takeRuleBack(rule.id);
 }

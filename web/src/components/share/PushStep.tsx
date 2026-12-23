@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, CircleAlert, Clock, ExternalLink, LoaderCircle, LockKeyhole, Minus, RotateCcw, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, CircleAlert, Clock, ExternalLink, LoaderCircle, CircleHelp, LockKeyhole, Minus, RotateCcw, ShieldCheck } from 'lucide-react';
 import type { SyncPushResponse } from '@peasant-labs/schema';
 import { Button, Checkbox, ProviderIcon } from '@/lib/ft-ui';
 import { runPush } from '@/lib/share/push';
@@ -18,6 +18,7 @@ import { collectiveNames, collectiveNote } from '@/components/session-detail/v2/
 import type { SetShareFooterActions } from '@/components/share/footer-actions';
 import { useReaders, type ReadersRead } from '@/components/share/useReaders';
 import { useWizardCollectives } from '@/components/share/useWizardCollectives';
+import { usePublishJobs } from '@/contexts/PublishJobsContext';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import ErrorCard from '@/components/ErrorCard';
@@ -38,7 +39,7 @@ export const PushStepLabels = Object.freeze({
   Sessions: 'your sessions',
   /** Who can read what is sent, before and after the push. */
   Readers: /^who can read/,
-  Slow: /keep this page open/,
+  Slow: /you can leave this page/,
 } as const);
 
 type Push =
@@ -62,6 +63,7 @@ const plural = (count: number, one: string) => `${count.toLocaleString('en-US')}
 function usePush(sessionIds: string[], redactionLevel: SelectableRedactionLevel) {
   const [push, setPush] = useState<Push>({ phase: 'idle' });
   const running = useRef(false);
+  const { watch } = usePublishJobs();
 
   // A new selection is a new push.
   useEffect(() => { setPush({ phase: 'idle' }); }, [sessionIds]);
@@ -71,7 +73,9 @@ function usePush(sessionIds: string[], redactionLevel: SelectableRedactionLevel)
     running.current = true;
     setPush((previous) => ({ phase: 'pushing', startedAt: Date.now(), before: lastAnswer(previous) }));
     try {
-      const response = await runPush(sessionIds, redactionLevel, { add, remove: [] });
+      const push = runPush(sessionIds, redactionLevel, { add, remove: [] });
+      watch(sessionIds, push);
+      const response = await push;
       setPush({ phase: 'done', response });
     } catch (error: unknown) {
       setPush((previous) => ({
@@ -83,7 +87,7 @@ function usePush(sessionIds: string[], redactionLevel: SelectableRedactionLevel)
     } finally {
       running.current = false;
     }
-  }, [sessionIds, redactionLevel]);
+  }, [sessionIds, redactionLevel, watch]);
 
   return { push, start };
 }
@@ -210,7 +214,7 @@ export function PushStep({
         <div className="share-send-status">
           {/* The time is outside the live region, which would speak every second. */}
           <p role="status"><LoaderCircle className="animate-spin" aria-hidden="true" />publishing {plural(selected.length, 'session')}…</p>
-          {elapsedMs >= SLOW_AFTER_MS && <p className="share-send-note"><span className="tabular-nums">{timeSoFar(elapsedMs)}.</span> long sessions take longer to send. keep this page open.</p>}
+          {elapsedMs >= SLOW_AFTER_MS && <p className="share-send-note"><span className="tabular-nums">{timeSoFar(elapsedMs)}.</span> long sessions take longer to send. you can leave this page, it keeps going.</p>}
         </div>
       )}
       {answer && (
@@ -337,9 +341,9 @@ function ReadersNow({ read: { readers, error, retry }, total, firstOnly, members
       )}
       {readers !== null && readers.collectives.length === 0 && (
         <p className="share-send-fact">
-          <LockKeyhole aria-hidden="true" />
           {/* An update can be public, which the collectives do not say. */}
-          <span>{firstOnly ? `only you can read ${them} until you add a collective.` : `no collective can read ${them}.`}</span>
+          {firstOnly ? <LockKeyhole aria-hidden="true" /> : <CircleHelp aria-hidden="true" />}
+          <span>{firstOnly ? `only you can read ${them} until you add a collective.` : `${them === 'it' ? 'it is' : 'they are'} in no collective. who else can read ${them} isn't known here.`}</span>
         </p>
       )}
     </section>

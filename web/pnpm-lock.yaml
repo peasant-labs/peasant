@@ -14,11 +14,11 @@ importers:
   .:
     dependencies:
       '@peasant-labs/fairtrade':
-        specifier: 0.9.1
-        version: 0.9.1(@types/react@19.2.17)(@xyflow/react@12.11.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(immer@11.1.8)(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-is@18.3.1)(react@19.2.7)(redux@5.0.1)(supports-color@7.2.0)
+        specifier: 0.11.0
+        version: 0.11.0(@types/react@19.2.17)(@xyflow/react@12.11.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(immer@11.1.8)(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-is@18.3.1)(react@19.2.7)(redux@5.0.1)(supports-color@7.2.0)
       '@peasant-labs/schema':
-        specifier: 0.71.2
-        version: 0.71.2
+        specifier: 0.73.0
+        version: 0.73.0
       '@xyflow/react':
         specifier: ^12.10.1
         version: 12.11.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(immer@11.1.8)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
@@ -736,8 +736,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@peasant-labs/fairtrade@0.9.1':
-    resolution: {integrity: sha512-4bYbnt46v/8iFmozeSZuSPIDDAZs8sImraJFE171MZVTBJ9bQpoD4YUspDIGRKY8yT4E/awTynQAV62ie2Od8Q==}
+  '@peasant-labs/fairtrade@0.11.0':
+    resolution: {integrity: sha512-6hPx0h1XZ8F1sWdCldt8xmzbSjPcNvsDI8qymVX/u8JNrAh7D5XYbQ8u8b1j7PuV3p483XluAEr7KRdy59AXcw==}
     engines: {node: '>=26'}
     peerDependencies:
       '@xyflow/react': ^12.0.0
@@ -749,6 +749,10 @@ packages:
 
   '@peasant-labs/schema@0.71.2':
     resolution: {integrity: sha512-AfeuTBX6HKGdnQneGpBLlMN5STguKeBbJPFddIj0B/g6aCNKluV0nlBxpeC9WhWchNkr7zNReX1ZLQOuPmm7Cw==}
+    engines: {node: '>=26'}
+
+  '@peasant-labs/schema@0.73.0':
+    resolution: {integrity: sha512-hqkQEdfPllQ3bOrEBkfRe/xVRqOPEEcI3IpVGV6yHpUibw8b0kUXbViVQPzdRD+Cc+SsR37pQ19Kch05JK1zbg==}
     engines: {node: '>=26'}
 
   '@playwright/test@1.63.0':
@@ -3568,7 +3572,7 @@ snapshots:
   '@next/swc-win32-x64-msvc@15.5.29':
     optional: true
 
-  '@peasant-labs/fairtrade@0.9.1(@types/react@19.2.17)(@xyflow/react@12.11.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(immer@11.1.8)(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-is@18.3.1)(react@19.2.7)(redux@5.0.1)(supports-color@7.2.0)':
+  '@peasant-labs/fairtrade@0.11.0(@types/react@19.2.17)(@xyflow/react@12.11.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(immer@11.1.8)(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-is@18.3.1)(react@19.2.7)(redux@5.0.1)(supports-color@7.2.0)':
     dependencies:
       '@peasant-labs/schema': 0.71.2
       '@shikijs/core': 4.6.0
@@ -3592,6 +3596,11 @@ snapshots:
       - supports-color
 
   '@peasant-labs/schema@0.71.2':
+    dependencies:
+      yaml: 2.9.0
+      zod: 4.6.7
+
+  '@peasant-labs/schema@0.73.0':
     dependencies:
       yaml: 2.9.0
       zod: 4.6.7

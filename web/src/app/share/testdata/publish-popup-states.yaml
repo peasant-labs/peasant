@@ -16,8 +16,7 @@ mobileCases: [not-published, ready-to-publish, update-with-new-turns, unpublishe
 # rendered copy and exact request body before the non-empty image gate runs.
 visualEquivalentCases:
   - [ready-to-publish, connect-completes, already-authenticated]
-  - [published-done, update-adds-collective]
-  - [update-removes-collective, manage-removes-collective, partial-publish-removes-reader]
+  - [update-removes-collective, manage-removes-collective]
   - [connect-to-village, signed-out-on-push]
   - [not-published, unpublished-outside-ingestion-selection]
 requiredNames:
@@ -152,7 +151,7 @@ cases:
     push: published
     steps: []
     expect:
-      bar: { state: auto-publish, text: 'auto-publish on, Acme Platform', action: publish }
+      bar: { state: auto-publish, text: 'automatic publishing on, Acme Platform', action: publish }
       popup: null
 
   - name: unpublished-outside-ingestion-selection
@@ -258,9 +257,8 @@ cases:
       bar: { state: not-published, text: not published, action: publish }
       popup:
         heading: publish “{title}”
-        texts: [you are not in a collective yet., create or join one on peasant online]
-        link: { text: create or join one on peasant online, href: 'https://village.peasantlabs.org/collectives' }
-        primary: { label: publish, enabled: false }
+        texts: [only you can read it until you add a collective.]
+        primary: { label: publish, enabled: true }
       request: null
 
   - name: ready-to-publish
@@ -274,7 +272,7 @@ cases:
       bar: { state: not-published, text: not published, action: publish }
       popup:
         heading: publish “{title}”
-        texts: ['10 matches, all redacted', show 4 examples, Acme Platform, suggested · repo acme/ingest-api is linked, Acme Company, suggested · github org acme, add a collective, nothing leaves your machine until you publish.]
+        texts: ['10 matches hidden', show 4 examples, Acme Platform, linked to acme/ingest-api, Acme Company, github org acme, ML Reading Group, an owner approves first, automatic publishing, nothing leaves your machine until you publish.]
         link: { text: privacy notice, href: 'https://village.peasantlabs.org/privacy' }
         primary: { label: publish to 2 collectives, enabled: true }
       request: null
@@ -289,9 +287,9 @@ cases:
     expect:
       bar: { state: publishing, text: publishing to 2 collectives, action: publish }
       popup:
-        heading: publish “{title}”
-        texts: [publishing to 2 collectives]
-        primary: { label: publish to 2 collectives, enabled: false }
+        heading: publishing to 2 collectives
+        texts: ['privacy check, 10 matches hidden', sending to peasant online, share with Acme Platform and Acme Company, you can close this., cancel publish]
+        primary: { label: keep going in the background, enabled: true }
       request: { add: [Acme Platform, Acme Company], remove: [] }
 
   - name: published-done
@@ -304,8 +302,8 @@ cases:
     expect:
       bar: { state: published, text: 'published to 2 collectives', action: publish }
       popup:
-        heading: published to Acme Platform and Acme Company
-        texts: [village.peasantlabs.org/transcripts/, 'pull request #42 is open for acme/ingest-api. comment /peasant attach on it to link this transcript.']
+        heading: published
+        texts: [village.peasantlabs.org/transcripts/, Acme Platform and Acme Company can read it., 'link it to pull request #42 in acme/ingest-api', /peasant attach]
         primary: { label: done, enabled: true }
       request: { add: [Acme Platform, Acme Company], remove: [] }
 
@@ -319,8 +317,8 @@ cases:
     expect:
       bar: { state: published, text: 'published to 2 collectives', action: publish }
       popup:
-        heading: published to Acme Platform and Acme Company
-        texts: [ML Reading Group shows it once its owner approves.]
+        heading: published
+        texts: [Acme Platform and Acme Company can read it., ML Reading Group shows it once its owner approves.]
         primary: { label: done, enabled: true }
       request: { add: [Acme Platform, Acme Company, ML Reading Group], remove: [] }
 
@@ -350,7 +348,7 @@ cases:
       bar: { state: new-turns, text: needs update, action: publish }
       popup:
         heading: update “{title}”
-        texts: [what changed, 3 new turns since you published, ML Reading Group, 'adding, waits for approval', removing a collective takes the transcript back from it., adds ML Reading Group · removes nothing, nothing leaves your machine until you update.]
+        texts: [what changed, 3 new turns since you published, ML Reading Group, an owner approves first, removing a collective takes the transcript back from it., adds ML Reading Group · removes nothing, nothing leaves your machine until you update.]
         primary: { label: update and add 1 collective, enabled: true }
       request: null
 
@@ -364,8 +362,8 @@ cases:
     expect:
       bar: { state: published, text: 'published to 1 collective', action: publish }
       popup:
-        heading: published to Acme Platform
-        texts: [village.peasantlabs.org/transcripts/]
+        heading: updated
+        texts: [Acme Platform can read it., village.peasantlabs.org/transcripts/]
         primary: { label: done, enabled: true }
       request: { add: [], remove: [] }
 
@@ -380,7 +378,7 @@ cases:
       bar: { state: not-published, text: not published, action: publish }
       popup:
         heading: publish “{title}”
-        texts: ['10 matches, all redacted', Acme Platform, Acme Company]
+        texts: ['10 matches hidden', Acme Platform, Acme Company]
         primary: { label: publish to 2 collectives, enabled: true }
       request: null
 
@@ -395,7 +393,7 @@ cases:
       bar: { state: new-turns, text: needs update, action: publish }
       popup:
         heading: update “{title}”
-        texts: [3 new turns since you published, Acme Platform, leave access as it is]
+        texts: [3 new turns since you published, Acme Platform]
         primary: { label: update, enabled: true }
       request: null
 
@@ -424,8 +422,8 @@ cases:
     expect:
       bar: { state: published, text: 'published to 2 collectives', action: publish }
       popup:
-        heading: published to Acme Platform and Acme Company
-        texts: [village.peasantlabs.org/transcripts/]
+        heading: updated
+        texts: [Acme Platform and Acme Company can read it., village.peasantlabs.org/transcripts/]
         primary: { label: done, enabled: true }
       request: { add: [Acme Company], remove: [] }
 
@@ -439,8 +437,8 @@ cases:
     expect:
       bar: { state: published, text: 'published to 1 collective', action: publish }
       popup:
-        heading: published to Acme Company
-        texts: [village.peasantlabs.org/transcripts/]
+        heading: updated
+        texts: [Acme Company can read it., village.peasantlabs.org/transcripts/]
         primary: { label: done, enabled: true }
       request: { add: [], remove: [Acme Platform] }
 
@@ -454,8 +452,8 @@ cases:
     expect:
       bar: { state: published, text: 'published to 1 collective', action: publish }
       popup:
-        heading: published to Acme Company
-        texts: [village.peasantlabs.org/transcripts/]
+        heading: updated
+        texts: [Acme Company can read it., village.peasantlabs.org/transcripts/]
         primary: { label: done, enabled: true }
       request: { add: [], remove: [Acme Platform] }
 
@@ -469,8 +467,8 @@ cases:
     expect:
       bar: { state: published, text: 'published to 1 collective', action: publish }
       popup:
-        heading: published to Acme Company
-        texts: [village.peasantlabs.org/transcripts/]
+        heading: published
+        texts: [Acme Company can read it., village.peasantlabs.org/transcripts/]
         primary: { label: done, enabled: true }
       request: { add: [Acme Company], remove: [Acme Platform] }
 
@@ -605,7 +603,7 @@ cases:
       bar: { state: not-published, text: not published, action: publish }
       popup:
         heading: publish “{title}”
-        texts: ['10 matches, all redacted', Acme Platform]
+        texts: ['10 matches hidden', Acme Platform]
         primary: { label: publish to 2 collectives, enabled: true }
       request: null
 
@@ -649,8 +647,8 @@ cases:
     expect:
       bar: { state: published, text: published, action: publish }
       popup:
-        heading: updated, no collective can read it
-        texts: [village.peasantlabs.org/transcripts/]
+        heading: updated
+        texts: ["it is in no collective. who else can read it isn't known here.", village.peasantlabs.org/transcripts/]
         primary: { label: done, enabled: true }
       request: { add: [], remove: [Acme Platform] }
 
@@ -664,7 +662,7 @@ cases:
     expect:
       bar: { state: published, text: published, action: publish }
       popup:
-        heading: submitted to ML Reading Group
-        texts: [ML Reading Group shows it once its owner approves.]
+        heading: published
+        texts: [only you can read it., ML Reading Group shows it once its owner approves.]
         primary: { label: done, enabled: true }
       request: { add: [ML Reading Group], remove: [] }

@@ -4,7 +4,6 @@ requiredNames:
   - adding-new-reader
   - removing-existing-reader-after-partial-publish
   - dropping-unsent-add
-  - restoring-reader
   - adding-restores-reader
   - held-content
   - missing-session-result
@@ -34,12 +33,6 @@ cases:
     readers: [a]
     operation: remove
     id: b
-    expectedDraft: { add: [], remove: [] }
-  - name: restoring-reader
-    draft: { add: [], remove: [a] }
-    readers: [a]
-    operation: restore
-    id: a
     expectedDraft: { add: [], remove: [] }
   - name: adding-restores-reader
     draft: { add: [], remove: [a] }

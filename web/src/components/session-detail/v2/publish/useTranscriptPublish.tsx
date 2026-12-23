@@ -1,14 +1,14 @@
 'use client';
-import { LocalPublicationState as SchemaLocalPublicationState, SyncLoginStatus as SchemaSyncLoginStatus, SyncPushSessionStatus as SchemaSyncPushSessionStatus, SyncPushStep as SchemaSyncPushStep, SyncPushStepOutcome as SchemaSyncPushStepOutcome } from '@peasant-labs/schema';
+import { isSyncJobErrorCode, SyncJobErrorCode, SyncJobStep, LocalPublicationState as SchemaLocalPublicationState, SyncLoginStatus as SchemaSyncLoginStatus, SyncPushSessionStatus as SchemaSyncPushSessionStatus, SyncPushStep as SchemaSyncPushStep, SyncPushStepOutcome as SchemaSyncPushStepOutcome } from '@peasant-labs/schema';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MoreHorizontal, RotateCw } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import type { LocalPublication, LocalPublicationAudienceMember, LocalVillageCollective } from '@peasant-labs/schema';
-import { Menu, PublishBar, PublishDialog, type MenuItem, type PublishDialogState } from '@/lib/ft-ui';
+import type { LocalPublication, LocalPublicationAudienceMember, LocalVillageCollective, SyncJob } from '@peasant-labs/schema';
+import { Menu, PublishBar, PublishDialog, PublishJobState, type MenuItem, type PublishDialogState } from '@/lib/ft-ui';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
-import { usePublishState } from '@/contexts/PublishContext';
+import { TooManyPublishesError, usePublishState } from '@/contexts/PublishContext';
 import {
   fetchPublicationState,
   fetchVillageAuth,
@@ -23,30 +23,29 @@ import { useRedactionPipeline, type RedactionScanTarget } from '@/lib/share/reda
 import { DEFAULT_REDACTION_LEVEL } from '@/lib/share/redactions';
 import { guardReviewMatches } from '@/lib/share/reviewMatches';
 import { REINDEX_DID_NOT_REPAIR, ReindexActionLabels, ReindexFailureCode, reindexFailureLine, reindexRetryable, ScanFailureCode } from '@/lib/share/scanFailure';
-import { checkingStage, type CheckingStep } from '@/lib/share/checkingStage';
+import { checkingStage, timeLeft, type CheckingStep } from '@/lib/share/checkingStage';
 import { stepWithReason, unreadableNote } from '@/lib/share/publishFailure';
 import { reindexSession, SessionReindexError, unreadableAfterReindex, type UnreadableLine } from '@/lib/api/ingest';
 import { fetchSettings } from '@/lib/api/settings';
+import { usePublishJobs } from '@/contexts/PublishJobsContext';
+import { publishSteps, sizeSoFar } from '@/lib/share/publishJobs';
 import { AutomaticPublishingError, enableAutomaticPublishing } from './automaticPublishing';
-import { onlineCollectivesHref, privacyNoticeHref } from '@/lib/village/links';
+import { privacyNoticeHref } from '@/lib/village/links';
 import {
-  accessItems,
   accessSummary,
   addToDraft,
   barModel,
   changesSummary,
+  collectiveChoices,
   collectiveNames,
   compareLoadedTurns,
   scanVersion,
   currentReaderIds,
   initialDraft,
-  NO_ACCESS_CHANGE,
   oneLine,
-  pickerSuggestions,
   publishOutcome,
   pushRequest,
   removeFromDraft,
-  restoreInDraft,
   reviewMatches,
   type AccessDraft,
   type PublishOutcome,
@@ -80,7 +79,9 @@ type CollectivesRead =
 type Blocked = { stoppedAt: string; detail?: string; retry?: () => void };
 /** The one-session re-index that heals a stale local index. */
 type Reindex = { status: 'idle' | 'running' } | { status: 'done'; notes: string[]; unreadable: UnreadableLine[] } | { status: 'failed'; code: ReindexFailureCode; message: string };
-type AutomaticPreference = { status: 'loading' } | { status: 'ready'; offer: boolean } | { status: 'error'; message: string };
+type AutomaticPreference = { status: 'loading' | 'ready' | 'error' };
+
+const AUTOMATIC_SETTINGS = '/settings?section=automatic-publishing';
 
 export interface TranscriptPublishOptions {
   sessionId: string;
@@ -115,6 +116,25 @@ export interface TranscriptPublish {
   dialog: ReactNode;
 }
 
+/** The time left for the job's bytes, measured since this page first saw its step. */
+function useTimeLeft(job: SyncJob | undefined): string | undefined {
+  const [measured, setMeasured] = useState<{ step: SyncJobStep; at: number; from: number; left?: string } | null>(null);
+  useEffect(() => {
+    if (!job?.bytes) {
+      setMeasured(null);
+      return;
+    }
+    const { step } = job;
+    const done = Number(job.bytes.done);
+    const total = Number(job.bytes.total);
+    const now = Date.now();
+    setMeasured((since) => (since?.step === step && done >= since.from
+      ? { ...since, left: timeLeft({ from: since.from, done, total, elapsedMs: now - since.at }) }
+      : { step, at: now, from: done }));
+  }, [job]);
+  return measured?.left;
+}
+
 /**
  * The transcript page's publish flow: the bar in the header and the one popup
  * for publish, update and manage. The page owns the state and hands fairtrade's
@@ -124,7 +144,8 @@ export interface TranscriptPublish {
 export function useTranscriptPublish(options: TranscriptPublishOptions): TranscriptPublish {
   const router = useRouter();
   const { sessionId, title, turns, revision, turnCount, coverage, loaded, moreItems, openOnArrival, onArrivalHandled, onReindexed } = options;
-  const { redactionCache, updateRedactionCache, publishing, settled, publish } = usePublishState();
+  const { redactionCache, updateRedactionCache, publishing, answered, settled, publish } = usePublishState();
+  const { jobs, running, cancel, wasCancelled, dismiss, follow } = usePublishJobs();
 
   // ── the publication state ────────────────────────────────────────────────
   const settledCount = settled.get(sessionId) ?? 0;
@@ -161,8 +182,22 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
     [coverage, publication?.publishedAt, turns],
   );
   const newTurns = comparison.comparable ? comparison.newTurns : undefined;
-  const publishingTo = publishing.get(sessionId);
   const readers = useMemo(() => currentReaderIds(publication), [publication]);
+  // A publish belongs to the server: one that another tab sent, or this page
+  // before a reload, is publishing here too.
+  const job = running.get(sessionId);
+  const checkJob = job?.step === SyncJobStep.Checking ? job : undefined;
+  const pushJob = checkJob ? undefined : job;
+  const sentHere = publishing.get(sessionId);
+  const publishingTo = sentHere ?? (pushJob
+    ? new Set([...readers, ...(pushJob.collectives?.add ?? [])].filter((id) => !pushJob.collectives?.remove?.includes(id))).size
+    : undefined);
+  const sentElsewhere = pushJob !== undefined && sentHere === undefined;
+  const sawElsewhere = useRef(false);
+  useEffect(() => {
+    if (!sentElsewhere && sawElsewhere.current) setReadNonce((nonce) => nonce + 1);
+    sawElsewhere.current = sentElsewhere;
+  }, [sentElsewhere]);
 
   // ── the popup ────────────────────────────────────────────────────────────
   const [open, setOpen] = useState(false);
@@ -181,11 +216,9 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   // started. Who can read it always follows what village holds now.
   const [openedAs, setOpenedAs] = useState<'publish' | 'update' | null>(null);
   const mode = openedAs ?? publishedNow;
-  const [query, setQuery] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [outcome, setOutcome] = useState<PublishOutcome | null>(null);
   const [automaticPreference, setAutomaticPreference] = useState<AutomaticPreference>({ status: 'loading' });
-  const [automaticNonce, setAutomaticNonce] = useState(0);
   const [automaticChecked, setAutomaticChecked] = useState(false);
   const [automaticFailure, setAutomaticFailure] = useState<Blocked | null>(null);
   const automaticRuleIds = useRef(new Map<string, string>());
@@ -200,11 +233,9 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
     setCollectivesNonce((nonce) => nonce + 1);
     setDraft(null);
     setOpenedAs(null);
-    setQuery('');
     setAutomaticPreference({ status: 'loading' });
     setAutomaticChecked(false);
     setAutomaticFailure(null);
-    setAutomaticNonce((nonce) => nonce + 1);
     // Read the audience again: who can read it may have changed on village.
     reread();
     setOpen(true);
@@ -230,8 +261,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   // This is the server-effective setup preference, including keep-local
   // precedence. It only selects the optional automatic-setup offer; a checkbox
   // and publish confirmation are still required before any rule is saved or
-  // hook installed. A failed read never blocks the manual publish: it leaves
-  // only the offer unavailable, with its reason and a retry.
+  // hook installed. A failed read never blocks the manual publish.
   useEffect(() => {
     if (!open) return;
     let live = true;
@@ -240,14 +270,14 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       const preference = settings.settings.find((setting) => setting.key === 'push.autoPublishIntent');
       if (!preference || typeof preference.effective !== 'boolean') throw new Error('peasant did not return its effective automatic publishing preference');
       if (live) {
-        setAutomaticPreference({ status: 'ready', offer: preference.effective });
+        setAutomaticPreference({ status: 'ready' });
         setAutomaticChecked(preference.effective);
       }
-    }).catch((error: unknown) => {
-      if (live) setAutomaticPreference({ status: 'error', message: messageOf(error) });
+    }).catch(() => {
+      if (live) setAutomaticPreference({ status: 'error' });
     });
     return () => { live = false; };
-  }, [automaticNonce, open]);
+  }, [open]);
 
   // Whether this computer is signed in to village, asked each time it opens.
   useEffect(() => {
@@ -453,15 +483,16 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       : undefined;
 
   // ── who can read it ──────────────────────────────────────────────────────
-  const activeDraft = draft ?? NO_ACCESS_CHANGE;
-  const access = useMemo(
-    () => accessItems({ publication, collectives, draft: activeDraft }),
+  const activeDraft = useMemo<AccessDraft>(() => (sentElsewhere
+    ? { add: pushJob?.collectives?.add ?? [], remove: pushJob?.collectives?.remove ?? [] }
+    : draft ?? initialDraft(publishedNow, collectives)), [collectives, draft, publishedNow, pushJob, sentElsewhere]);
+  const choices = useMemo(
+    () => collectiveChoices({ publication, collectives, draft: activeDraft }),
     [activeDraft, collectives, publication],
   );
   const names = useMemo(() => collectiveNames(collectives, publication), [collectives, publication]);
-  const suggestions = useMemo(() => pickerSuggestions(collectives, access, query), [access, collectives, query]);
-  const readerCount = access.filter((item) => item.pending !== 'removal').length;
-  const listed = useMemo(() => access.map((item) => item.id), [access]);
+  const readerCount = choices.filter((choice) => choice.checked).length;
+  const listed = useMemo(() => choices.map((choice) => choice.id), [choices]);
 
   // A step before the push that stopped, and how to retry it. The publication
   // and its audience must be known before anything is offered: a popup that
@@ -528,10 +559,11 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
     const request = pushRequest(sessionId, DEFAULT_REDACTION_LEVEL, activeDraft, { listed, readers });
     const audienceBefore = publication?.audience ?? [];
     setOutcome(null);
+    setCancelling(null);
     setSubmitting(true);
     try {
-      const enableAutomatic = automaticPreference.status === 'ready' && automaticChecked && publication?.autoPublish !== true;
-      const selectedCollectives = access.filter((item) => item.pending !== 'removal').map((item) => item.id);
+      const enableAutomatic = automaticChecked && publication?.autoPublish !== true;
+      const selectedCollectives = choices.filter((choice) => choice.checked).map((choice) => choice.id);
       const response = await publish(sessionId, request, readerCount, enableAutomatic ? async (response) => {
         const result = response.sessions.find((item) => item.sessionId === sessionId);
         if (!result || result.status === SchemaSyncPushSessionStatus.Error || result.status === SchemaSyncPushSessionStatus.Held) return;
@@ -542,7 +574,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
           ruleId = crypto.randomUUID();
           automaticRuleIds.current.set(sessionId, ruleId);
         }
-        await enableAutomaticPublishing(ruleId, sessionId, selectedCollectives);
+        await enableAutomaticPublishing(ruleId, sessionId, selectedCollectives, () => wasCancelled(sessionId));
       } : undefined);
       // Who can read it now comes from the same read the bar uses.
       let audienceAfter: readonly LocalPublicationAudienceMember[] | undefined;
@@ -576,28 +608,36 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
         reread();
       } else if (error instanceof PublishingRequestError && error.status === 401) {
         setSignIn('signed-out');
+      } else if (error instanceof PublishingRequestError && isSyncJobErrorCode(error.code) && error.code === SyncJobErrorCode.PushRunning) {
+        // Another page publishes this session: the list of running publishes has it now.
+        setOutcome(null);
+      } else if (error instanceof TooManyPublishesError) {
+        setOutcome({ kind: 'stopped', stoppedAt: stepWithReason('starting it', error.message), detail: error.message });
       } else {
         setOutcome({ kind: 'stopped', stoppedAt: stepWithReason('sending it to peasant online', messageOf(error)), detail: messageOf(error) });
       }
     } finally {
       setSubmitting(false);
     }
-  }, [access, activeDraft, automaticChecked, automaticPreference, canPublish, listed, names, publication, publish, publishGeneration, readerCount, readers, reread, sessionId, publishingTo, submitting]);
+  }, [activeDraft, automaticChecked, canPublish, choices, listed, names, publication, publish, publishGeneration, readerCount, readers, reread, sessionId, publishingTo, submitting, wasCancelled]);
 
   // The order matters: a finished publish shows its link; anything that stops
   // the flow before the push (a failed read, a sign-in) comes next; then the
   // scan, so a re-scan that fails or runs after a stop turns publish and retry
   // off; and a stopped push last.
+  const stoppedPush = outcome?.kind === 'stopped' ? outcome : null;
   const dialogState: PublishDialogState = (() => {
     if (publishingTo !== undefined || submitting) return 'publishing';
-    if (outcome && outcome.kind !== 'stopped') return outcome.kind;
+    if (outcome && !stoppedPush) return outcome.kind;
     if (blocked) return 'stopped';
     if (signIn === 'waiting') return 'waiting-github';
     if (signIn === 'signed-out') return 'connect';
     if (signIn === 'unknown' || read.status === 'loading' || scan.phase === 'scanning' || healing) return 'checking';
     if (failure != null) return 'scan-failed';
-    if (outcome?.kind === 'stopped') return 'stopped';
-    if (collectivesRead.status === 'ready' && collectivesRead.collectives.length === 0 && access.length === 0) return 'no-collective';
+    if (stoppedPush) return 'stopped';
+    // A first publish starts with the suggested collectives ticked, so it waits for
+    // them: without this the button would look ready and take no click.
+    if (publishedNow === 'publish' && draft === null && accessFailure === undefined) return 'checking';
     return 'ready';
   })();
   // While the check runs, the popup names the step and, after a while, what
@@ -623,15 +663,52 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   }, [checkingStep, scan.scanStartedAt]);
   // A step's first render, before its clock starts, has run for no time yet.
   const stepElapsedMs = stepClock.step === checkingStep ? stepClock.now - stepClock.startedAt : 0;
-  const stage = checkingStep === null ? undefined : checkingStage(checkingStep, { turns: comparison.comparable ? turns.length : 0, elapsedMs: stepElapsedMs });
-  const checking = stage && checkingStep === 'scanning' && unreadable && !stage.note ? { ...stage, note: unreadable.line } : stage;
+  const scanning = checkingStep === 'scanning';
+  useEffect(() => (scanning ? follow() : undefined), [follow, scanning]);
+  const left = useTimeLeft(scanning ? checkJob : pushJob);
+  const stage = checkingStep === null ? undefined : checkingStage(checkingStep, { turns: comparison.comparable ? turns.length : 0, elapsedMs: stepElapsedMs, left: scanning ? left : undefined });
+  const checkedBytes = scanning ? checkJob?.bytes : undefined;
+  const checkedSize = checkedBytes && sizeSoFar(checkedBytes);
+  const checking = stage && {
+    ...stage,
+    ...(scanning && unreadable && !stage.note ? { note: unreadable.line } : {}),
+    ...(checkedBytes && checkedSize ? { progress: { done: Number(checkedBytes.done), total: Number(checkedBytes.total), label: checkedSize } } : {}),
+  };
+
+  // ── while it publishes ───────────────────────────────────────────────────
+  // Closing the popup changes nothing: the publish runs in the peasant server.
+  const [cancelling, setCancelling] = useState<{ refused?: string } | null>(null);
+  const isPublishing = dialogState === 'publishing';
+  useEffect(() => { if (!isPublishing) setCancelling(null); }, [isPublishing]);
+  const cancelPublish = useCallback(() => {
+    setCancelling({});
+    void cancel(sessionId).then((refused) => { if (refused) setCancelling({ refused }); });
+  }, [cancel, sessionId]);
+  const listedJob = jobs.find((entry) => entry.id === sessionId);
+  const isAnswered = answered.has(sessionId) && pushJob === undefined;
+  const nameOf = (id: string) => names.get(id) ?? 'a collective';
+  const steps = isPublishing
+    ? publishSteps({
+      job: pushJob,
+      answered: isAnswered,
+      hidden: scanResult && (scan.sessionMatchCounts.get(sessionId) ?? scanResult.length),
+      adds: activeDraft.add.filter((id) => !readers.includes(id)).map(nameOf),
+      removes: activeDraft.remove.map(nameOf),
+      automatic: sentHere !== undefined && publication?.autoPublish !== true && (automaticChecked || isAnswered),
+      left,
+      refused: cancelling?.refused,
+    })
+    : undefined;
+  // The popup already says how it ended, so the corner list does not repeat it.
+  const endedHere = open && outcome !== null && listedJob?.state !== undefined && listedJob.state !== PublishJobState.Active;
+  useEffect(() => { if (endedHere) dismiss(sessionId); }, [dismiss, endedHere, sessionId]);
 
   const stopped = dialogState === 'stopped'
-    ? (blocked ?? (outcome?.kind === 'stopped' ? { stoppedAt: outcome.stoppedAt, detail: outcome.detail, retry: /push --force/.test(outcome.stoppedAt) ? undefined : () => { void runPublish(); } } : null))
+    ? (blocked ?? (stoppedPush ? { ...stoppedPush, retry: /push --force/.test(stoppedPush.stoppedAt) ? undefined : () => { void runPublish(); } } : null))
     : null;
 
   const menuItems = publication?.autoPublish || automaticFailure
-    ? [...moreItems, { label: 'automatic publishing settings', onSelect: () => router.push('/settings') }]
+    ? [...moreItems, { label: 'automatic publishing settings', onSelect: () => router.push(AUTOMATIC_SETTINGS) }]
     : moreItems;
   const bar = read.status === 'ready' && read.publication
     ? (
@@ -655,29 +732,17 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       </span>
     );
 
-  // The optional automatic-setup offer. While the preference is still being
-  // read it is not offered; when the read failed it stays unchecked and inert
-  // (never inferred true), carrying its reason and a retry, so the manual
-  // publish keeps only its own sign-in, audience and scan gates.
-  const automaticOffer = publication?.autoPublish === true || automaticFailure !== null
+  // The switch is offered once the setting was read. When it could not be, the
+  // switch starts off (never inferred on) and says so; turning it on is the
+  // developer's own consent, so it works the same.
+  const automaticOffer = publication?.autoPublish === true || automaticFailure !== null || automaticPreference.status === 'loading'
     ? undefined
-    : automaticPreference.status === 'ready'
-      ? {
-        checked: automaticChecked,
-        onChange: setAutomaticChecked,
-      }
-      : automaticPreference.status === 'error'
-        ? {
-          checked: false,
-          onChange: () => {},
-          hint: (
-            <>
-              <span role="alert" title={automaticPreference.message}>{stepWithReason('automatic publishing is unavailable', automaticPreference.message)}</span>{' '}
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAutomaticNonce((nonce) => nonce + 1)}>retry</button>
-            </>
-          ),
-        }
-        : undefined;
+    : {
+      checked: automaticChecked,
+      onChange: setAutomaticChecked,
+      settingsHref: AUTOMATIC_SETTINGS,
+      hint: automaticPreference.status === 'error' ? 'your setting could not be read, so this starts off.' : undefined,
+    };
 
   const dialog = (
     <PublishDialog
@@ -691,26 +756,18 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       primaryLabel={checkingStep !== null && checkingStep !== 'reading' ? 'checking' : undefined}
       onRescan={retryHelps ? rescan : undefined}
       changes={mode === 'update' ? { summary: comparison.comparable ? changesSummary(comparison.newTurns) : comparison.reason } : undefined}
-      access={access}
-      onRemove={(id) => setDraft((current) => removeFromDraft(current ?? NO_ACCESS_CHANGE, id, readers))}
-      onRestore={(id) => setDraft((current) => restoreInDraft(current ?? NO_ACCESS_CHANGE, id))}
-      picker={collectivesRead.status === 'ready'
-        ? {
-          suggestions,
-          query,
-          onQueryChange: setQuery,
-          onAdd: (id: string) => {
-            setDraft((current) => addToDraft(current ?? NO_ACCESS_CHANGE, id));
-            setQuery('');
-          },
-        }
-        : undefined}
+      collectives={choices}
+      onToggleCollective={(id, checked) => setDraft((current) => (checked
+        ? addToDraft(current ?? activeDraft, id)
+        : removeFromDraft(current ?? activeDraft, id, readers)))}
       autoPublish={automaticOffer}
       accessSummary={mode === 'update' ? accessSummary(activeDraft, names) : undefined}
       onPublish={() => { void runPublish(); }}
       onConnect={connect}
-      joinHref={onlineCollectivesHref()}
       noticeHref={privacyNoticeHref()}
+      steps={steps}
+      onCancelPublish={cancelPublish}
+      cancelling={(cancelling !== null && cancelling.refused === undefined) || listedJob?.cancelling === true}
       stoppedAt={stopped?.stoppedAt}
       stoppedDetail={stopped?.detail}
       accessFailure={accessFailure}

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/peasant-labs/peasant/internal/auth"
 	"github.com/peasant-labs/peasant/internal/collectiveobservations"
+	"github.com/peasant-labs/peasant/internal/syncjobs"
 	"github.com/peasant-labs/peasant/internal/village"
 	"github.com/peasant-labs/schema"
 )
@@ -26,6 +27,12 @@ func WithObservations(service *collectiveobservations.Service, now func() time.T
 		}
 		p.observations = &actionObservations{service: service, now: now}
 	}
+}
+
+// WithJobs makes a run report how far each session is, and lets each one be
+// stopped on its own.
+func WithJobs(jobs *syncjobs.Push) PipelineOption {
+	return func(p *Pipeline) { p.jobs = jobs }
 }
 
 type actionObservations struct {

@@ -7,6 +7,8 @@ import { usePathname } from 'next/navigation';
 import { WebSocketProvider } from '@/contexts/WebSocketContext';
 import { ServerCapabilitiesProvider } from '@/contexts/ServerCapabilitiesContext';
 import { PublishProvider } from '@/contexts/PublishContext';
+import { PublishJobsProvider } from '@/contexts/PublishJobsContext';
+import { PublishJobsDock } from '@/components/share/PublishJobsDock';
 import { AppSidebarLayout } from '@/lib/ft-ui';
 import { LocalSidebar } from '@/components/LocalSidebar';
 import { PageNotices } from '@/components/PageNotices';
@@ -58,8 +60,8 @@ function PageEnter() {
  *
  * The first-run tour (components/tour) is not mounted. Its provider, steps and
  * the `data-tour` anchors stay in the tree so it can come back.
- * The publish scan cache and in-flight publishes also live here,
- * so they outlive the pages that use them.
+ * The publish scan cache, in-flight publishes and the list of publishes the
+ * server runs also live here, so they outlive the pages that use them.
  */
 export function LayoutShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? '/';
@@ -75,6 +77,7 @@ export function LayoutShell({ children }: { children: ReactNode }) {
   return (
     <WebSocketProvider>
       <ServerCapabilitiesProvider>
+        <PublishJobsProvider>
         <PublishProvider>
           {/* Sends the person to setup from any top-level page until setup has been saved,
               and holds a page that starts something on mount until that is decided. */}
@@ -94,8 +97,10 @@ export function LayoutShell({ children }: { children: ReactNode }) {
           </FirstRunProvider>
           <PageEnter />
           <CommandPalette />
+          {!setup && <PublishJobsDock />}
           {process.env.NODE_ENV === 'development' && <DevAnnotateOverlay />}
         </PublishProvider>
+        </PublishJobsProvider>
       </ServerCapabilitiesProvider>
     </WebSocketProvider>
   );

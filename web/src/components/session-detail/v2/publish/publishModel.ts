@@ -17,22 +17,12 @@ import type {
   SyncPushResponse,
   SyncPushStepResult,
 } from '@peasant-labs/schema';
-import type { PublishAccessItem as AccessItem, PublishState } from '@/lib/ft-ui';
+import type { PublishCollectiveChoice, PublishState } from '@/lib/ft-ui';
 import { pushRequestBody } from '@/lib/share/push';
 import { stepWithReason } from '@/lib/share/publishFailure';
 import type { SelectableRedactionLevel } from '@/lib/share/redactions';
 export { reviewMatches } from '@/lib/share/reviewMatches';
 export type { ReviewMatch } from '@/lib/share/reviewMatches';
-
-export type { AccessItem };
-
-/** One suggestion in the collective picker. */
-export interface PickerSuggestion {
-  id: string;
-  name: string;
-  members?: number;
-  note?: string;
-}
 
 // ---------------------------------------------------------------------------
 // The bar
@@ -157,16 +147,6 @@ export function initialDraft(mode: 'publish' | 'update', collectives: readonly L
   return { add: collectives.filter((collective) => collective.suggestion).map((collective) => collective.group.id), remove: [] };
 }
 
-/** The server's suggestion reason, in words. The server compared the remotes. */
-export function suggestionNote(collective: LocalVillageCollective): string | undefined {
-  const suggestion = collective.suggestion;
-  if (!suggestion) return undefined;
-  if (suggestion.reason === SchemaLocalCollectiveSuggestionReason.LinkedRepository) {
-    return `suggested · repo ${suggestion.match.replace(/^github\.com:/, '')} is linked`;
-  }
-  return `suggested · github org ${suggestion.match}`;
-}
-
 /**
  * Village holds every share with a curated collective for its owner's
  * approval. This restates its acceptance mode as copy and decides nothing: the
@@ -185,48 +165,52 @@ export function currentReaderIds(publication: LocalPublication | null): string[]
 }
 
 /**
- * The rows of "who can read it" after this publish. They follow what village
- * holds now, whatever the popup's heading says: once the transcript is
- * published (an update, or a first publish that stopped after village took it)
- * its readers are listed, so removing one takes it back.
+ * The checkboxes of "who can read it": the collectives that read the transcript
+ * now or wait for approval, then the suggested ones, then the rest. The order
+ * does not follow the ticks, so a row stays where it was clicked. The rows
+ * follow what village holds now, whatever the popup's heading says: once the
+ * transcript is published, unticking a reader takes it back.
  */
-export function accessItems(options: {
+export function collectiveChoices(options: {
   publication: LocalPublication | null;
   collectives: readonly LocalVillageCollective[];
   draft: AccessDraft;
-}): AccessItem[] {
+}): PublishCollectiveChoice[] {
   const { publication, collectives, draft } = options;
   const published = publication?.state === SchemaLocalPublicationState.Published;
   const byId = new Map(collectives.map((collective) => [collective.group.id, collective]));
-  const items: AccessItem[] = [];
-  if (published) {
-    for (const member of publication?.audience ?? []) {
-      if (member.status !== SchemaVillageShareStatus.Approved && member.status !== SchemaVillageShareStatus.Pending) continue;
-      const collective = byId.get(member.collectiveId);
-      items.push({
+  const held = published
+    ? (publication?.audience ?? []).filter((member) => member.status === SchemaVillageShareStatus.Approved || member.status === SchemaVillageShareStatus.Pending)
+    : [];
+  const holds = new Set(held.map((member) => member.collectiveId));
+  const offered = collectives.filter((collective) => !holds.has(collective.group.id));
+  return [
+    ...held.map((member): PublishCollectiveChoice => {
+      const removed = draft.remove.includes(member.collectiveId);
+      return {
         id: member.collectiveId,
         name: member.name,
-        members: collective?.group.member_count,
-        pending: draft.remove.includes(member.collectiveId) ? 'removal' : member.status === SchemaVillageShareStatus.Pending ? 'approval' : undefined,
-      });
-    }
-  }
-  for (const id of draft.add) {
-    if (items.some((item) => item.id === id)) continue;
-    const collective = byId.get(id);
-    if (!collective) continue;
-    items.push({
-      id,
-      name: collective.group.name,
-      members: collective.group.member_count,
-      note: suggestionNote(collective),
-      pending: waitsForApproval(collective) ? 'approval' : published ? 'adding' : undefined,
-    });
-  }
-  return items;
+        checked: !removed,
+        members: byId.get(member.collectiveId)?.group.member_count,
+        note: member.status === SchemaVillageShareStatus.Pending ? 'waits for an owner’s approval' : undefined,
+        pending: removed ? 'removal' : undefined,
+      };
+    }),
+    ...[...offered.filter((collective) => collective.suggestion), ...offered.filter((collective) => !collective.suggestion)].map((collective): PublishCollectiveChoice => {
+      const checked = draft.add.includes(collective.group.id);
+      return {
+        id: collective.group.id,
+        name: collective.group.name,
+        checked,
+        members: collective.group.member_count,
+        note: collectiveNote(collective),
+        pending: checked && published ? 'adding' : undefined,
+      };
+    }),
+  ];
 }
 
-/** Add a collective to the draft; re-adding one pending removal keeps it instead. */
+/** Tick a collective; ticking one pending removal keeps it instead. */
 export function addToDraft(draft: AccessDraft, id: string): AccessDraft {
   if (draft.remove.includes(id)) return { ...draft, remove: draft.remove.filter((entry) => entry !== id) };
   if (draft.add.includes(id)) return draft;
@@ -234,7 +218,7 @@ export function addToDraft(draft: AccessDraft, id: string): AccessDraft {
 }
 
 /**
- * Remove a collective from the draft. One that can read the transcript now is
+ * Untick a collective. One that can read the transcript now is
  * marked for removal, so the push takes the transcript back from it, even when
  * the draft also asked to add it; one this publish would only add is dropped.
  */
@@ -242,27 +226,6 @@ export function removeFromDraft(draft: AccessDraft, id: string, readers: readonl
   const add = draft.add.filter((entry) => entry !== id);
   if (!readers.includes(id)) return { ...draft, add };
   return { add, remove: draft.remove.includes(id) ? draft.remove : [...draft.remove, id] };
-}
-
-/** Keep a collective pending removal. */
-export function restoreInDraft(draft: AccessDraft, id: string): AccessDraft {
-  return { ...draft, remove: draft.remove.filter((entry) => entry !== id) };
-}
-
-/** The picker's rows: the collectives not already listed, matching the query. */
-export function pickerSuggestions(collectives: readonly LocalVillageCollective[], listed: readonly AccessItem[], query: string): PickerSuggestion[] {
-  const needle = query.trim().toLowerCase();
-  return collectives
-    .filter((collective) => !listed.some((item) => item.id === collective.group.id))
-    .filter((collective) => !needle
-      || collective.group.name.toLowerCase().includes(needle)
-      || (collective.group.linked_github_org ?? '').toLowerCase().includes(needle))
-    .map((collective) => ({
-      id: collective.group.id,
-      name: collective.group.name,
-      members: collective.group.member_count,
-      note: suggestionNote(collective) ?? (waitsForApproval(collective) ? 'curated · waits for the owner’s approval' : undefined),
-    }));
 }
 
 /** Why a collective is offered, and whether an owner approves first, as one quiet line. */
@@ -277,11 +240,11 @@ export function collectiveNote(collective: LocalVillageCollective): string | und
   return parts.length > 0 ? parts.join(', ') : undefined;
 }
 
-/** An update's access change in words, as the popup's delta line. */
-export function accessSummary(draft: AccessDraft, names: ReadonlyMap<string, string>): string {
+/** An update's access change in words, as the popup's delta line. An update without one keeps its readers and says nothing. */
+export function accessSummary(draft: AccessDraft, names: ReadonlyMap<string, string>): string | undefined {
   const adds = draft.add.map((id) => names.get(id)).filter((name): name is string => Boolean(name));
   const removes = draft.remove.map((id) => names.get(id)).filter((name): name is string => Boolean(name));
-  if (!adds.length && !removes.length) return 'leave access as it is and update just sends the new turns.';
+  if (!adds.length && !removes.length) return undefined;
   return `${adds.length ? `adds ${adds.join(', ')}` : 'adds nothing'} · ${removes.length ? `removes ${removes.join(', ')}` : 'removes nothing'}`;
 }
 
@@ -344,7 +307,7 @@ export type PublishOutcome =
       url: string;
       collectives: string[];
       pending: string[];
-      pullRequest?: { number: number; branch: string; href: string };
+      pullRequest?: { number: number; repository: string; href: string };
     };
   };
 
@@ -433,10 +396,8 @@ export function publishOutcome(options: {
   // with several, "comment /peasant attach on it" could point at the wrong one.
   const requests = result.waitingPullRequests ?? [];
   const request = requests.length === 1 ? requests[0] : undefined;
-  // fairtrade names the place a pull request is open as its `branch`; the push
-  // reports the repository, not the branch, so the repository is named.
   const pullRequest = request
-    ? { number: request.number, branch: `${request.owner}/${request.name}`, href: `https://github.com/${request.owner}/${request.name}/pull/${request.number}` }
+    ? { number: request.number, repository: `${request.owner}/${request.name}`, href: `https://github.com/${request.owner}/${request.name}/pull/${request.number}` }
     : undefined;
   const readerNames = readers.map((member) => member.name);
   const pendingNames = pending.map((member) => member.name);

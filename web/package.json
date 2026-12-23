@@ -50,8 +50,8 @@
     "test:opacity-disabled-guard": "node scripts/test-no-opacity-disabled.mjs"
   },
   "dependencies": {
-    "@peasant-labs/fairtrade": "0.9.1",
-    "@peasant-labs/schema": "0.71.2",
+    "@peasant-labs/fairtrade": "0.11.0",
+    "@peasant-labs/schema": "0.73.0",
     "@xyflow/react": "^12.10.1",
     "@zumer/snapdom": "3.8.3",
     "clsx": "^2.1.1",

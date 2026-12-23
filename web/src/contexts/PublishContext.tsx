@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SyncPushRequest, SyncPushResponse } from '@peasant-labs/schema';
 import type { RedactionCache, RedactionCacheUpdate } from '@/lib/share/redactionScan';
+import { usePublishJobs } from '@/contexts/PublishJobsContext';
 import { publishSessions } from '@/lib/share/publishing';
 
 /**
@@ -25,10 +26,27 @@ export interface PublishState {
   updateRedactionCache: RedactionCacheUpdate;
   /** Sessions whose publish is running, with how many collectives it publishes to. */
   publishing: ReadonlyMap<string, number>;
+  /** Sessions whose last publish was answered, while `publishing` can still run its follow-up. */
+  answered: ReadonlySet<string>;
   /** How many publishes of each session have finished, success or not. */
   settled: ReadonlyMap<string, number>;
-  /** Publish one session. The promise settles with the server's answer. */
+  /** Publish one session. The promise settles with the server's answer. A cancelled publish skips `afterPublish`. */
   publish: (sessionId: string, body: SyncPushRequest, collectives: number, afterPublish?: (response: SyncPushResponse) => Promise<void>) => Promise<SyncPushResponse>;
+}
+
+/**
+ * How many publishes one page keeps open. Each holds a connection until its
+ * answer, and a browser opens six to one server, so more would leave none for
+ * the pages themselves.
+ */
+export const MAX_OPEN_PUBLISHES = 4;
+
+/** The page already keeps as many publishes open as it can. Nothing was sent. */
+export class TooManyPublishesError extends Error {
+  constructor() {
+    super(`${MAX_OPEN_PUBLISHES} are already publishing. try again when one is done`);
+    this.name = 'TooManyPublishesError';
+  }
 }
 
 const PublishContext = createContext<PublishState | null>(null);
@@ -46,14 +64,23 @@ function usePublishStateStore(): PublishState {
   const [redactionCache, setRedactionCache] = useState<RedactionCache>(() => new Map());
   const [publishing, setPublishing] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [settled, setSettled] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(() => new Set());
   const running = useRef(new Map<string, Promise<SyncPushResponse>>());
+  const { watch, wasCancelled } = usePublishJobs();
 
   const publish = useCallback((sessionId: string, body: SyncPushRequest, collectives: number, afterPublish?: (response: SyncPushResponse) => Promise<void>) => {
     const existing = running.current.get(sessionId);
     if (existing) return existing;
+    if (running.current.size >= MAX_OPEN_PUBLISHES) {
+      return Promise.reject(new TooManyPublishesError());
+    }
     setPublishing((prev) => new Map(prev).set(sessionId, collectives));
-    const run = publishSessions(body).then(async (response) => {
-      await afterPublish?.(response);
+    setAnswered((prev) => { const next = new Set(prev); next.delete(sessionId); return next; });
+    const push = publishSessions(body);
+    watch([sessionId], push);
+    const run = push.then(async (response) => {
+      setAnswered((prev) => new Set(prev).add(sessionId));
+      if (!wasCancelled(sessionId)) await afterPublish?.(response);
       return response;
     }).finally(() => {
       running.current.delete(sessionId);
@@ -66,11 +93,11 @@ function usePublishStateStore(): PublishState {
     });
     running.current.set(sessionId, run);
     return run;
-  }, []);
+  }, [wasCancelled, watch]);
 
   return useMemo(
-    () => ({ redactionCache, updateRedactionCache: setRedactionCache, publishing, settled, publish }),
-    [redactionCache, publishing, settled, publish],
+    () => ({ redactionCache, updateRedactionCache: setRedactionCache, publishing, answered, settled, publish }),
+    [redactionCache, publishing, answered, settled, publish],
   );
 }
 
