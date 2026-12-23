@@ -694,27 +694,33 @@ sequenceDiagram
 
 ### Kickstart
 
-`cmd/peasant/cmd_kickstart.go` and `internal/tui/kickstart`. The single `Draft.Commit` is the
-only write of `config.SelectionConfig`. Kickstart never publishes.
+`cmd/peasant/cmd_kickstart_setup.go` and `internal/tui/setup`. The steps, their words and both saves
+belong to `internal/onboarding`, which the browser's setup uses too. Kickstart never publishes.
 
 ```mermaid
 sequenceDiagram
   actor dev as developer
   participant cmd as cmd kickstart
-  participant ad as adapters
-  participant prog as kickstart.Program
-  participant draft as settings.Draft
+  participant prog as setup.Program
+  participant web as local web server
+  participant draft as onboarding.Draft
   participant pipe as ingest.Pipeline
   dev->>cmd: peasant kickstart
-  cmd->>ad: ftueDiscover: Discover() for each harness
-  ad-->>cmd: inventory and session listings
-  cmd->>prog: runKickstartFlow: NewProgram
-  dev->>prog: PhaseOAuth: connect or stay local
-  dev->>prog: PhaseFlow: selection, publication, license, retention
-  prog->>draft: Draft.Commit: config.SaveAtomic (SelectionConfig)
-  prog->>pipe: PhaseIngest: local harvest with progress
-  prog-->>dev: PhaseDone: next steps, no publish
+  cmd->>prog: runKickstartSetup: New
+  opt set up in your browser
+    prog->>web: serve /kickstart until setup ends
+  end
+  prog->>cmd: scan, beside the steps
+  dev->>prog: three steps: use, import & privacy, review
+  prog->>draft: Commit: config.yaml, then Claude Code retention
+  dev->>prog: import all, choose, or skip
+  prog->>draft: Commit: config.SelectionConfig
+  prog->>pipe: local import with progress
+  prog-->>cmd: the next command to run, no publish
 ```
+
+The older guided flow, `runKickstartFlow` and `internal/tui/kickstart.Program`, is kept as a
+candidate to remove. No command opens it.
 
 ## Package map
 

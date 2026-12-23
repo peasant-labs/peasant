@@ -4,7 +4,7 @@
 # against BOTH len(AllActions()) and len(actions) here - so adding a new
 # ActionID to the enum without adding its row here fails this test, rather
 # than shipping an action with no fixture coverage at all.
-expectedActionCount: 33
+expectedActionCount: 36
 actions:
   - name: quit
   - name: confirm
@@ -39,3 +39,6 @@ actions:
   - name: delete-filter
   - name: keep-filter
   - name: clear-filter
+  - name: stop
+  - name: group-branches
+  - name: copy

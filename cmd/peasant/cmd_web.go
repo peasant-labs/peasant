@@ -203,7 +203,7 @@ func runWebForeground(ctx context.Context, cmd *cobra.Command, opts webServeOpti
 	target := resolveWebStoreTarget(cmd, cfg)
 	dataDir, dbPath := target.dataDir, target.dbPath
 	if target.optionsErr != nil {
-		fmt.Fprintf(os.Stderr, "warning: cannot configure managed generation reads: %v\n", target.optionsErr)
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: cannot configure managed generation reads: %v\n", target.optionsErr)
 	}
 	// The server never upgrades the store. `peasant web start` upgrades it
 	// before it calls this; a server started any other way refuses a behind
@@ -212,7 +212,7 @@ func runWebForeground(ctx context.Context, cmd *cobra.Command, opts webServeOpti
 		return err
 	}
 	if db, err := openWebStore(target); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: cannot open analytics store %s: %v\n", dbPath, err)
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: cannot open analytics store %s: %v\n", dbPath, err)
 	} else {
 		dbCloser = db.Close
 		analyticsStore = db
@@ -263,7 +263,7 @@ func runWebForeground(ctx context.Context, cmd *cobra.Command, opts webServeOpti
 	}
 	defer func() {
 		if err := closeTranscripts(); err != nil {
-			fmt.Fprintf(os.Stderr, "warning: mock transcript store: %v\n", err)
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: mock transcript store: %v\n", err)
 		}
 	}()
 	srv := api.NewServer(serverCfg)

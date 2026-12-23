@@ -229,6 +229,9 @@ commands:
     use: kickstart
     aliases: ["ftue"]
     flags:
+      - name: port
+        type: int
+        default: "8690"
       - name: reset
         type: bool
         default: "false"

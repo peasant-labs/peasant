@@ -181,6 +181,10 @@ func exitCodeFor(err error) defaults.ExitCode {
 	if errors.As(err, &nothingAttempted) {
 		return defaults.ExitNothingAttempted
 	}
+	var next *nextCommandError
+	if errors.As(err, &next) && next.code > defaults.ExitOK {
+		return next.code
+	}
 	var findings *sessionsReviewFindingsError
 	if errors.As(err, &findings) {
 		return defaults.ExitFindings

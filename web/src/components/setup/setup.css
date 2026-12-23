@@ -77,6 +77,10 @@
   flex-wrap: wrap;
   padding-block: var(--sp-4);
 }
+.setup-foot-line {
+  flex: 1 0 100%;
+  max-width: none;
+}
 .setup-foot-start,
 .setup-foot-end {
   display: flex;
@@ -124,6 +128,9 @@
 /* The foot covers the last rows of a long page: what takes focus stops above it. */
 :root:has(.setup-foot) {
   scroll-padding-bottom: calc(var(--target-comfortable) + 2 * var(--sp-5));
+}
+:root:has(.setup-foot-line) {
+  scroll-padding-bottom: calc(var(--target-comfortable) + 2 * var(--sp-5) + 3 * var(--fs-body) * var(--lh-body));
 }
 
 /* Words. */

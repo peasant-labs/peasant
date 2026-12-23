@@ -10,7 +10,7 @@
 # added to the enum without a Default() binding AND without a row here fails
 # in two independent places (this fixture's count guard, and
 # TestDefault_Bindings' per-action lookup).
-expectedBindingCount: 33
+expectedBindingCount: 36
 bindings:
   - action: quit
     keys: ["q", "ctrl+c"]
@@ -144,3 +144,15 @@ bindings:
     keys: ["esc"]
     helpKey: "esc"
     helpDesc: "clear filter"
+  - action: stop
+    keys: ["ctrl+c"]
+    helpKey: "ctrl+c"
+    helpDesc: "stop"
+  - action: group-branches
+    keys: ["shift+b", "B"]
+    helpKey: "shift+b"
+    helpDesc: "group by Git branch"
+  - action: copy
+    keys: ["c"]
+    helpKey: "c"
+    helpDesc: "copy the address"

@@ -1,0 +1,163 @@
+package setup
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/peasant-labs/peasant/internal/config"
+	"github.com/peasant-labs/peasant/internal/discovery"
+	"github.com/peasant-labs/peasant/internal/onboarding"
+	"github.com/peasant-labs/peasant/internal/tui/kickstart"
+	"github.com/peasant-labs/peasant/internal/tui/kit"
+)
+
+// Found is a finished scan of this computer.
+type Found struct {
+	Inventory discovery.ProviderInventory
+	Listings  []onboarding.SessionListing
+	Subagents discovery.SubagentRelation
+	// Preview reads what a row of the list stands for. contexts answers for a
+	// project or a Git branch. It may be nil.
+	Preview func(contexts kickstart.ListingPreviewContextSource) kit.BodySource
+}
+
+// ScanFunc looks for sessions on this computer.
+type ScanFunc func(ctx context.Context, progress discovery.ScanProgress) (Found, error)
+
+// choice is the first sessions question: the sessions found, which of them the
+// saved configuration already takes in, and the save of what the person picks.
+type choice struct {
+	source    Source
+	loaded    *config.Config
+	selection config.SelectionConfig
+	forest    onboarding.Forest
+	residual  onboarding.Residual
+	found     Found
+	// stored is how many sessions the local store already holds.
+	stored   int
+	contexts map[string]discovery.PreviewContext
+
+	resolutions onboarding.Resolutions
+}
+
+var _ kickstart.ListingPreviewContextSource = (*choice)(nil)
+
+// openChoice reads the configuration the three steps saved and lays the found
+// sessions out under it.
+func openChoice(ctx context.Context, source Source, found Found) (*choice, error) {
+	loaded, err := source.Load()
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", source.ConfigPath, err)
+	}
+	stored, err := source.Stored(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the sessions already imported: %w", err)
+	}
+	imported := make(map[string]bool, len(stored))
+	for _, row := range stored {
+		imported[row.SessionID] = true
+	}
+	prepared := discovery.PrepareSessionListingsWith(ctx, found.Listings, source.Paths, source.Repositories)
+	forest := discovery.BuildForest(prepared, imported, found.Subagents)
+	baseline, err := onboarding.PrepareBaseline(loaded, found.Listings, stored, source.Paths)
+	if err != nil {
+		return nil, fmt.Errorf("read the saved choice of sessions: %w", err)
+	}
+	restored, residual, err := onboarding.RestoreSelection(forest, baseline.Selection)
+	if err != nil {
+		return nil, fmt.Errorf("show the saved choice of sessions: %w", err)
+	}
+	if loaded.Selection.Mode == config.SelectionModeAll && len(stored) == 0 {
+		// Nothing was chosen or imported before. The list starts with every
+		// session in, and the person leaves out what they don't want.
+		restored = onboarding.ApplyTreeAnswer(restored, sessionIDs(restored)).Forest
+	}
+	return &choice{
+		source: source, loaded: loaded, selection: baseline.Selection,
+		forest: restored, residual: residual, found: found, stored: len(stored),
+		contexts: discovery.PreviewContexts(restored), resolutions: onboarding.Resolutions{},
+	}, nil
+}
+
+// ListingPreviewContext answers for a project or a Git branch row.
+func (c *choice) ListingPreviewContext(id string) (kickstart.ListingPreviewContext, bool) {
+	found, ok := c.contexts[id]
+	return found, ok
+}
+
+// sessions are the rows that can be imported, in list order.
+func (c *choice) sessions() []onboarding.Node {
+	var rows []onboarding.Node
+	for _, node := range c.forest.Nodes {
+		if node.Kind == onboarding.NodeKindSession && !node.Locked {
+			rows = append(rows, node)
+		}
+	}
+	return rows
+}
+
+// contradicts reports whether two saved choices disagree about some of the
+// sessions found. Nothing can be saved over them until the file is corrected.
+func (c *choice) contradicts() bool { return onboarding.LockedRows(c.forest) > 0 }
+
+// chosen are the sessions the saved choice takes in, in list order.
+func (c *choice) chosen() []string {
+	var ids []string
+	for _, node := range c.sessions() {
+		if node.State == onboarding.NodeStateAll {
+			ids = append(ids, node.ID)
+		}
+	}
+	return ids
+}
+
+// sessionIDs lists every session row of a forest.
+func sessionIDs(forest onboarding.Forest) []string {
+	var ids []string
+	for _, node := range forest.Nodes {
+		if node.Kind == onboarding.NodeKindSession {
+			ids = append(ids, node.ID)
+		}
+	}
+	return ids
+}
+
+// projects counts the projects that hold them.
+func (c *choice) projects() int {
+	count := 0
+	for _, node := range c.forest.Nodes {
+		if node.Kind == onboarding.NodeKindProject {
+			count++
+		}
+	}
+	return count
+}
+
+// save writes the chosen sessions as the selection every import follows.
+func (c *choice) save(ctx context.Context, ids []string) (savedNote, error) {
+	draft, err := onboarding.OpenDraft(c.source.ConfigPath, c.loaded)
+	if err != nil {
+		return "", err
+	}
+	draft.Working().Selection = c.selection
+	value, err := onboarding.SelectionIDsValue(ids)
+	if err != nil {
+		return "", err
+	}
+	given := onboarding.Answers{onboarding.FieldSelection: value}
+	result, err := draft.Commit(ctx, onboarding.CommitInput{
+		Model:   onboarding.BuildModel(onboarding.Options{Scope: onboarding.ScopeSelection}),
+		Answers: given, Resolutions: c.resolutions,
+		Context: onboarding.WriteContext{
+			Config: draft.Working(), Answers: given, Forest: c.forest, Residual: c.residual,
+			ScanState: onboarding.ScanDone, LockedNodes: onboarding.LockedRows(c.forest),
+		},
+		LockDeadline: time.Now().Add(commitLockWait),
+		Hooks:        onboarding.CommitHooks{Publish: func(*config.Config) {}},
+	})
+	if err != nil {
+		return "", err
+	}
+	return committed(result, c.resolutions)
+}

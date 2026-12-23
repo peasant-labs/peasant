@@ -2,7 +2,7 @@
 
 > **`peasant tui` is deprecated.** Use `peasant web` for the dashboard, sessions,
 > and trends, and `peasant annotate` for annotations. The standalone config
-> screen and kickstart wizard remain available.
+> screen and the setup in `peasant kickstart` remain available.
 
 Peasant's kit-based TUI screens derive dispatch, footer hints, and help from one
 typed action catalog in `internal/tui/keymap`, built on
@@ -13,9 +13,8 @@ this file.
 ## Config screen
 
 Run `peasant config` to open the dense settings editor. `peasant settings` is an
-alias for the same command and mounts the same screen. The editor uses the same
-settings registry as kickstart, but presents it as a section list rather than a
-guided sequence.
+alias for the same command and mounts the same screen. It lists every setting by
+section; setup asks only a few of them.
 
 Edits stay in a buffered draft until an explicit save. The section list and each
 edited field show a modified marker. Only currently visible fields contribute to
@@ -60,51 +59,31 @@ kit.
 
 ## Kickstart session selection
 
-The guided kickstart selection step uses a project → branch → session tree with
-one search bar above it. Search checks project, branch, and session labels at the
-same time. A matching project keeps its full subtree, a matching branch keeps
-that branch, and a matching session keeps the shallow project and branch context
-needed to identify it.
-
-Rows keep the durable state close to the item it describes: `tracked` marks a
-row included by the previous saved selection, `already imported` marks data in
-the local store, and the checkbox is the current buffered choice for this run.
-Long trees show `↑`, `↓`, or `↕` in the row margin when more rows exist above,
-below, or in both directions.
+`choose which ones` in `peasant kickstart` opens a list of projects, their Git
+branches and sessions, with search and a harness filter above it. A session row
+names its harness and says `import` or `leave out`; a project or branch row counts
+how many of its sessions are in. The row that starts the import follows the list.
+When rows are out of view, the list says how many more are above and below.
 
 | Action | Keys | Description |
 |--------|------|-------------|
 | Move | `↑` `k` `↓` `j` | Move through visible rows |
 | Page | `PgUp` `Ctrl+u` `PgDn` `Ctrl+d` | Move one visible page |
 | First / last row | `g` `Shift+g` | Jump to the start or end |
-| Search | `/` | Start one case-insensitive hierarchy search |
-| Type filter | any printable key | Append text while search is editing |
-| Delete search text | `backspace` | Remove the previous character |
-| Keep filter | `enter` | Leave search editing while keeping the filter |
-| Clear filter | `esc` | Restore the complete tree |
-| Harness view | `f` | Cycle all harnesses, each harness, and hidden gutter |
-| Select row | `space` | Toggle the visible row and its visible descendants |
-| Select visible tree | `a` | Select or clear the current projected tree |
-| Select current project | `Shift+a` | Select visible sessions under the current project |
-| Collapse / expand | `←` `h` / `→` `l` | Change tree expansion |
-| Focus tree / preview | `Ctrl+h` / `Ctrl+l` | Move input across the preview divider |
-| Help | `?` | Show actions available for the current focus |
+| Put in or leave out | `enter` or `space` | Change the row, or all sessions of a group |
+| All or none | `a` | Change every session now shown |
+| Search | `/` | Match projects, Git branches and session titles |
+| Keep results | `enter` | Leave the search field and keep the results |
+| Clear search | `esc` | Show the whole list again |
+| Harness | `f` | Show one harness at a time, then all |
+| Group by Git branch | `Shift+b` | Show or hide the branch level |
+| Fold / unfold | `←` `h` / `→` `l` | Change one group |
+| Fold / unfold all | `Ctrl+o` / `Ctrl+p` | Change every group |
+| List / preview | `Ctrl+h` / `Ctrl+l` | Move the keys across the divider |
 
-Search keeps ancestor rows for context and shares selectable descendants with
-the full forest, so selecting a filtered row changes the real buffered choice
-exactly once. Clearing restores the complete forest, expansion state, and the
-same canonical cursor row when it still exists. Footer and help entries describe
-only actions that can run in the current state: a leaf does not advertise expand
-or collapse, edge navigation is omitted when it cannot move, search is absent
-from footer/help while the preview owns input, and the harness key appears only
-after its values load while the tree pane has focus.
-
-The harness control is view-only: rows found only under an excluded harness are
-hidden, mixed-harness projects remain through included data, and hidden
-selections remain selected. Changing the harness view does not
-rewrite saved selection intent. A highlighted canonical row keeps its viewport
-anchor when it remains in the projected view; returning to the complete view
-restores that anchor even if an intermediate harness view hid it.
+Search, the harness filter and branch grouping change what is listed, never what
+is chosen. `a` changes only what is listed. In a window too narrow for both, the
+list has the whole width and the preview is not shown.
 
 ## Legacy wizard keymap architecture
 

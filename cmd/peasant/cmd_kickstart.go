@@ -55,6 +55,9 @@ type kickstartCommandDeps struct {
 	// ensureStore upgrades a behind store before discovery reads it. A nil
 	// value selects the production check, so no dependency set can skip it.
 	ensureStore func(*cobra.Command, string) error
+	// runSetup is the setup `peasant kickstart` opens. The guided flow behind
+	// runFlow is retained as a deprecation candidate and runs only without it.
+	runSetup func(cmd *cobra.Command, configPath string, port int) error
 }
 
 func defaultKickstartCommandDeps() kickstartCommandDeps {
@@ -100,16 +103,19 @@ func ensureKickstartStore(cmd *cobra.Command, dbPath string) error {
 }
 
 func BuildKickstartCommand() *cobra.Command {
-	return buildKickstartCommand(defaultKickstartCommandDeps())
+	deps := defaultKickstartCommandDeps()
+	deps.runSetup = runKickstartSetup
+	return buildKickstartCommand(deps)
 }
 
 func buildKickstartCommand(deps kickstartCommandDeps) *cobra.Command {
 	var reset, confirmReset bool
+	var port int
 
 	cmd := &cobra.Command{
 		Use:     "kickstart",
 		Aliases: []string{"ftue"},
-		Short:   "Run the first-time setup wizard",
+		Short:   "Set peasant up, then import your first sessions",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			configPath := resolveConfigPath(cmd)
@@ -176,6 +182,10 @@ func buildKickstartCommand(deps kickstartCommandDeps) *cobra.Command {
 				cmd.SilenceUsage = true
 				return err
 			}
+			if deps.runSetup != nil {
+				cmd.SilenceUsage = true
+				return deps.runSetup(cmd, configPath, port)
+			}
 			spinner := newDiscoverySpinner(os.Stderr)
 			inventory, sessions, subagents := deps.discover(ctx, configPath, dbPath, spinner)
 			spinner.Stop()
@@ -201,6 +211,7 @@ func buildKickstartCommand(deps kickstartCommandDeps) *cobra.Command {
 
 	withCleanTerminalError(cmd)
 	cmd.Flags().BoolVar(&reset, "reset", false, "Remove config, credentials, database, ingested data, and state (full reset); asks for confirmation")
+	portFlagVar(cmd.Flags(), &port, defaults.DefaultPort, "Port for the setup page in your browser (1-65535)")
 	cmd.Flags().BoolVar(&confirmReset, "confirm", false, "With --reset: skip the confirmation prompt (for scripts/CI)")
 	return cmd
 }
@@ -368,9 +379,19 @@ func removeAllIfExists(path string) error {
 // dbPath names the local analytics database. Compatible stored sessions and
 // evidence are reused; a missing or unusable database resolves everything.
 func ftueDiscover(ctx context.Context, configPath, dbPath string, spinner *discoverySpinner) (ftue.ProviderInventory, []ftue.SessionListing, kickstart.SubagentRelation) {
-	cfg, err := loadConfig(configPath)
+	inventory, sessions, subagents, err := discoverSessions(ctx, configPath, dbPath, spinner)
 	if err != nil {
 		return ftue.ProviderInventory{}, nil, nil
+	}
+	return inventory, sessions, subagents
+}
+
+// discoverSessions is the same scan for a caller that shows why it could not
+// start, with any display of its progress.
+func discoverSessions(ctx context.Context, configPath, dbPath string, progress discovery.ScanProgress) (ftue.ProviderInventory, []ftue.SessionListing, kickstart.SubagentRelation, error) {
+	cfg, err := loadConfig(configPath)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	// One open store answers both questions a scan asks of it: what it already
 	// resolved from git, and what discovery already mined from the transcripts.
@@ -386,8 +407,9 @@ func ftueDiscover(ctx context.Context, configPath, dbPath string, spinner *disco
 		}
 		cache = evidence
 	}
-	return ftueDiscoverWith(ctx, cfg, &ingest.OSFileSystem{}, &ingest.ExecGitResolver{},
-		known, cache, spinner)
+	inventory, sessions, subagents := discovery.Scan(ctx, cfg, &ingest.OSFileSystem{}, &ingest.ExecGitResolver{},
+		known, cache, progress)
+	return inventory, sessions, subagents, ctx.Err()
 }
 
 // ftueDiscoverWith is the discovery core, with the filesystem, the git resolver,

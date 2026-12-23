@@ -1,0 +1,51 @@
+# peasant kickstart from its real command: the real scan, configuration, store
+# and import, on a made-up home folder. Only the terminal, the browser and the
+# command run afterwards are stand-ins.
+requiredNames:
+  - import-everything-then-open-the-sessions
+  - skip-the-first-sessions
+  - quit-on-the-first-page
+  - set-up-here-instead-stops-the-server-on-leaving
+sessions:
+  - {id: 11111111-1111-4111-8111-111111111111, branch: main, title: Add retry backoff}
+  - {id: 22222222-2222-4222-8222-222222222222, branch: feat/refunds, title: Draft the refunds endpoint}
+cases:
+  - name: import-everything-then-open-the-sessions
+    press: [down, enter, enter, down, down, enter, enter, enter, enter]
+    wantBeforeLast: ["you're set up", "2 sessions imported. nothing is published."]
+    wantStored: 2
+    wantSaved: true
+    wantNext: [web, start]
+  - name: skip-the-first-sessions
+    press: [down, enter, enter, down, down, enter, enter, down, down, enter]
+    wantBeforeLast: ["2 sessions found on this computer", "from claude code, in 1 project."]
+    wantStored: 0
+    wantSaved: true
+  - name: quit-on-the-first-page
+    press: [q]
+    wantBeforeLast: ["welcome to peasant"]
+    wantStored: 0
+    wantSaved: false
+  - name: set-up-here-instead-stops-the-server-on-leaving
+    press: [enter, enter]
+    wantBeforeLast: ["setup is open in your browser", "peasant is running in this window."]
+    wantOpened: true
+    wantStored: 0
+    wantSaved: false
+# A port something else already serves. A peasant is used and left running, and
+# the page of any other program is not opened.
+takenPort:
+  requiredNames: [a-running-peasant, a-running-peasant-and-another-folder, another-program]
+  cases:
+    - {name: a-running-peasant, answer: '{"configured":true}', wantUsed: true}
+    # It answers for the folders it was started with, and does not say which.
+    - {name: a-running-peasant-and-another-folder, answer: '{"configured":true}', flags: [--data-dir=/tmp/other], wantUsed: false}
+    - {name: another-program, answer: "<html>something else</html>", wantUsed: false}
+# The command line of each next step. A folder or port chosen for setup goes on.
+nextArgs:
+  requiredNames: [open-the-sessions, open-them-on-another-port, publish, log-in-with-another-folder]
+  cases:
+    - {name: open-the-sessions, next: web-start, port: 8690, want: [web, start]}
+    - {name: open-them-on-another-port, next: web-start, port: 9001, want: [web, start, --port, "9001"]}
+    - {name: publish, next: village-push, port: 9001, want: [village, push]}
+    - {name: log-in-with-another-folder, next: village-login, port: 8690, flags: [--config-dir=/tmp/other], want: [village, login, --config-dir=/tmp/other]}

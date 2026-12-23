@@ -43,7 +43,7 @@ nix develop
 # go build ./cmd/peasant builds the CLI without rebuilding the dashboard.
 make build          # outputs peasant
 
-# Run the first-time setup wizard
+# Set peasant up, then import your first sessions
 peasant kickstart
 
 # Harvest sessions from all configured harnesses
@@ -58,18 +58,13 @@ peasant web stop
 
 ## First-run onboarding
 
-`peasant kickstart` discovers recordings from the configured harnesses and groups
-them by [canonical project identity](internal/ingest/README.md#repository-identity-during-discovery).
-The project-first wizard lets you choose projects,
-narrow them by branch or individual session, and apply one global harness filter
-without widening that scope. You can keep the selected work local or authenticate and
-publish it to Village, privately by default, after reviewing Standard redaction and a
-schema-owned Creative Commons content license.
+`peasant kickstart` asks whether to set up in your browser or in the terminal. Both ask three short
+steps: how you'll use peasant (on this computer only, or online too), what to import and what
+redaction hides, and a review that saves. Then you can import the sessions found on this computer, all
+of them or the ones you choose, or skip that.
 
-Final confirmation runs configuration save, ingest, and any requested publication as
-one ordered journey. Durable successes remain applied, failures identify their exact
-retry targets, and stored Village receipts are authoritative for the resulting URLs and
-visibility. Changing future tracking never deletes local recordings or unpublishes
+Setup publishes nothing. An import that stops or fails keeps what it already brought in, and your
+saved settings. Changing the choice of sessions later never deletes local recordings or unpublishes
 Village copies. See [the kickstart guide](docs/KICKSTART.md) for the complete flow,
 privacy boundaries, and recovery behavior.
 
@@ -92,7 +87,7 @@ privacy boundaries, and recovery behavior.
 | `peasant web stop` | Stop the web dashboard server |
 | `peasant open --session <id>` | Record one session with its commits and open its transcript in the web dashboard (see [output](#peasant-open-output)) |
 | `peasant tui` | Launch the terminal UI (deprecated; use `peasant web` and `peasant annotate`) |
-| `peasant kickstart` | Run the first-time setup wizard |
+| `peasant kickstart` | Set peasant up, then import your first sessions |
 | `peasant export sessions` | Export session transcripts as JSON |
 | `peasant export annotations` | Export annotations as JSONL |
 | `peasant export friction` | Export friction episode annotations |
@@ -102,7 +97,7 @@ privacy boundaries, and recovery behavior.
 | `peasant memory` | Agent-memory commands — **experimental** (`-tags=experimental`); see [Experimental features](#experimental-features) |
 | `peasant version` | Print the version |
 
-See [docs/KICKSTART.md](docs/KICKSTART.md) for the kickstart wizard flow and [docs/TUI.md](docs/TUI.md) for keyboard shortcuts.
+See [docs/KICKSTART.md](docs/KICKSTART.md) for setup and [docs/TUI.md](docs/TUI.md) for keyboard shortcuts.
 
 For Village authentication (`peasant village login`, push, and pull), see
 [docs/auth.md](docs/auth.md).
@@ -616,7 +611,7 @@ the keys. On the page, a key that `peasant config` cannot change is tagged "not 
 
 ### Selection index
 
-The kickstart wizard saves the selection index in `config.yaml`. This example shows its persisted
+Kickstart saves the selection index in `config.yaml`. This example shows its persisted
 shape.
 
 <!-- verified-example: selection-config -->

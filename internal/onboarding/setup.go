@@ -18,6 +18,9 @@ const (
 	// found nothing to import.
 	SetupNoSessionsTitle = "didn't find any sessions"
 	SetupNoSessionsBody  = "scan again once you've used any of these harnesses."
+	// SetupLeftOut stands under the list of first sessions. A save excludes what
+	// was listed and not chosen, and the settings open the same list again.
+	SetupLeftOut = "what you leave out stays out. choose it any time in settings."
 )
 
 // SetupActionLocal and SetupActionOnline are the two answers of the first step.
