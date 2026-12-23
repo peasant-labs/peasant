@@ -57,7 +57,7 @@ cases:
     output_contains: [--source-harness]
     output_excludes: [--source-provider]
   - name: push-help-uses-harness
-    args: [village, push, --help]
+    args: [village, push, --help, --verbose]
     output_contains: [--source-harness]
     output_excludes: [--source-provider]
   - name: index-help-uses-harness

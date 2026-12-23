@@ -402,7 +402,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	}
 
 	port := s.lns[0].Addr().(*net.TCPAddr).Port
-	log.Printf("Peasant web dashboard listening on http://localhost:%d", port)
+	slog.Info("http: listening", "port", port)
 
 	errCh := make(chan error, len(s.lns))
 	for _, ln := range s.lns {
@@ -444,6 +444,11 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	var err error
 	if s.server != nil {
 		err = s.server.Shutdown(ctx)
+		if errors.Is(err, context.DeadlineExceeded) {
+			// A browser opens spare connections it sends nothing on, and a page
+			// can be mid-request. Neither may keep a stopped server alive.
+			err = s.server.Close()
+		}
 	}
 	if s.kickstart != nil {
 		s.kickstart.shutdown()

@@ -39,7 +39,7 @@ peasant [flags]
 * [peasant user](peasant_user.md)	 - Inspect the local owner and claim local sessions
 * [peasant version](peasant_version.md)	 - Print the version
 * [peasant village](peasant_village.md)	 - Interact with peasant online
-* [peasant web](peasant_web.md)	 - Launch the web dashboard
+* [peasant web](peasant_web.md)	 - Open peasant in your browser, or stop it
 
 
 ### Scripts and agents

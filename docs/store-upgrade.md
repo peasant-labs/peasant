@@ -29,7 +29,7 @@ store. The helper classes the entry point and applies this policy.
 | a command at a terminal | names the steps and runs them | shows the plan, the store size and the free disk, and asks first |
 | the same command with no terminal (a pipe, a script, CI) | runs, one line per step on standard error | refuses, changes nothing, exits 1 |
 | a generated git hook (`village push --non-interactive`) | runs | skips with the nothing-attempted status; the hook script exits 0, so git is not blocked |
-| `peasant web start` | the parent upgrades before it starts the server | the same, and asks first at a terminal |
+| `peasant web start` | upgrades before it starts the server | the same, and asks first at a terminal |
 | a server process (the web server, an import started from the web, the import the web setup starts when it is saved) | never upgrades; refuses a behind store before it claims the import | the same |
 | `peasant migrate` | the explicit upgrade | the explicit upgrade; `--confirm` skips the prompt |
 

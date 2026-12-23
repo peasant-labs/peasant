@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -36,7 +37,15 @@ func isPeasantWebServer(pid, port int) (bool, error) {
 	// args repeats argv[0] and the arguments; the server's own arguments
 	// contain no spaces.
 	executable := strings.TrimSpace(string(comm))
-	if !sameExecutablePath(executable) {
+	path := executable
+	if !filepath.IsAbs(path) {
+		// ps gives the name as it was typed, so `peasant web start` in a
+		// terminal reads "peasant". lsof names the file itself.
+		if path, err = processExecutable(pid); err != nil {
+			return false, err
+		}
+	}
+	if !sameExecutablePath(path) {
 		return false, nil
 	}
 	line := strings.TrimSpace(string(args))
@@ -45,6 +54,22 @@ func isPeasantWebServer(pid, port int) (bool, error) {
 	}
 	argv := append([]string{executable}, strings.Fields(strings.TrimPrefix(line, executable+" "))...)
 	return isWebServerCommandLine(argv, port), nil
+}
+
+// processExecutable asks lsof which file pid runs. The first "txt" file is the
+// program; the libraries follow it. An empty answer is a process that is gone.
+func processExecutable(pid int) (string, error) {
+	out, err := exec.Command("lsof", "-n", "-P", "-a", "-p", strconv.Itoa(pid), "-d", "txt", "-Fn").Output()
+	for line := range strings.Lines(string(out)) {
+		if name, ok := strings.CutPrefix(strings.TrimSpace(line), "n"); ok {
+			return name, nil
+		}
+	}
+	var exitErr *exec.ExitError
+	if err != nil && !errors.As(err, &exitErr) {
+		return "", fmt.Errorf("%w %d: %v", errProcessProbe, pid, err)
+	}
+	return "", nil
 }
 
 // processGone reports whether the PID no longer names a live process. EPERM

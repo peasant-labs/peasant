@@ -1,0 +1,178 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/spf13/cobra"
+)
+
+// helpRow is one line of a help screen: what to type and what it does.
+type helpRow struct{ term, meaning string }
+
+// helpGroup is the rows one heading covers.
+type helpGroup struct {
+	title string
+	rows  []helpRow
+}
+
+// helpScreen is a help page grouped by what a person wants to do.
+type helpScreen struct {
+	intro  []string
+	groups []helpGroup
+	// closing lines print after the groups.
+	closing []string
+}
+
+// helpMeaningColumn is where a meaning starts, on every help screen.
+const helpMeaningColumn = 28
+
+func (h helpScreen) write(out io.Writer) {
+	style := newCLIStyle(out)
+	for _, line := range h.intro {
+		fmt.Fprintln(out, line)
+	}
+	for _, group := range h.groups {
+		fmt.Fprintf(out, "\n%s\n", style.strong(group.title))
+		for _, row := range group.rows {
+			fmt.Fprintf(out, "  %-*s%s\n", helpMeaningColumn-2, row.term, row.meaning)
+		}
+	}
+	if len(h.closing) > 0 {
+		fmt.Fprintln(out)
+	}
+	for _, line := range h.closing {
+		fmt.Fprintln(out, line)
+	}
+}
+
+// rootHelpCommands lists every command a person can run. Each term starts with
+// the command's path; what follows it is an example of its flags.
+var rootHelpCommands = []helpGroup{
+	{"start here", []helpRow{
+		{"kickstart", "set up peasant, step by step"},
+		{"web start", "open peasant in your browser"},
+	}},
+	{"your sessions", []helpRow{
+		{"open --session <id>", "open one session in your browser"},
+		{"harvest", "import new sessions now"},
+		{"sessions", "list, find and tag sessions"},
+		{"annotate", "add notes to your sessions"},
+		{"export", "export sessions and notes"},
+		{"prune", "remove sessions from this computer"},
+		{"redact", "hide secrets in saved sessions"},
+		{"metrics", "session metrics"},
+	}},
+	{"peasant online", []helpRow{
+		{"village login", "log in"},
+		{"village push", "publish sessions"},
+	}},
+	{"this computer", []helpRow{
+		{"config", "change settings"},
+		{"upgrade", "update peasant"},
+		{"version", "show the version"},
+		{"help", "help for any command"},
+	}},
+	{"maintenance", []helpRow{
+		{"migrate", "upgrade the local store"},
+		{"reclaim", "free space from old copies"},
+		{"service", "import on a schedule, linux only"},
+		{"layout", "map tools peasant does not read yet"},
+		{"models", "model reference data"},
+		{"user", "who owns local sessions"},
+		{"completion", "shell completion script"},
+	}},
+}
+
+func rootHelp() helpScreen {
+	return helpScreen{
+		intro: []string{
+			"peasant keeps your coding sessions on this computer. you choose what to publish.",
+			"",
+			"usage  peasant <command> [flags]",
+		},
+		groups: append(append([]helpGroup(nil), rootHelpCommands...), helpGroup{"flags", []helpRow{
+			{"--config <file>", "use another config file"},
+			{"--config-dir <dir>", "where config lives"},
+			{"--data-dir <dir>", "where sessions are stored"},
+			{"--state-dir <dir>", "where logs live"},
+			{"-h, --help", "this help"},
+			{"-v, --version", "show the version"},
+		}}),
+		closing: []string{
+			"one command in detail  peasant <command> --help",
+			"docs                   https://peasantlabs.org/docs",
+		},
+	}
+}
+
+func villagePushHelp() helpScreen {
+	return helpScreen{
+		intro: []string{
+			"publish sessions to peasant online. only you can read them until you add a",
+			"collective or make them public.",
+			"it shows what will leave this computer and asks before it sends anything.",
+			"",
+			"usage",
+			"  peasant village push                 pick sessions step by step",
+			"  peasant village push --session <id>  publish one",
+			"  peasant village push --session <id> --collective <name>",
+			"                                       publish one and share it",
+		},
+		groups: []helpGroup{
+			{"pick sessions", []helpRow{
+				{"--session <id>", "this session (repeat for more)"},
+				{"--sessions-from <file>", "session ids from a file, or - for stdin"},
+				{"--repository <path>", "only sessions from this repository"},
+				{"--without-subagents", "leave out the sessions another session started"},
+			}},
+			{"choose who reads them", []helpRow{
+				{"--collective <name>", "share with this collective (repeat for more)"},
+				{"--visibility <who>", "private or public"},
+			}},
+			{"check first", []helpRow{
+				{"--dry-run", "show what would be published; send nothing"},
+				{"--json", "output for scripts"},
+			}},
+			{"scripts and git hooks", []helpRow{
+				{"-y, --yes", "no questions"},
+				{"--timeout <duration>", "give up after this long, e.g. 30s"},
+				{"--quiet", "print only errors and the result"},
+			}},
+			{"exit status", []helpRow{
+				{"0", "done"},
+				{"1", "stopped after sending began, some may be published"},
+				{"3", "nothing was sent"},
+			}},
+		},
+		closing: []string{"every flag and how it works  peasant village push --help --verbose"},
+	}
+}
+
+// setHelpScreen gives cmd a grouped help screen. Its subcommands keep Cobra's
+// own help. When full reports true, cmd prints Cobra's complete reference too:
+// its description and every flag.
+func setHelpScreen(cmd *cobra.Command, screen func() helpScreen, full func() bool) {
+	standard := cmd.HelpFunc()
+	cmd.SetHelpFunc(func(asked *cobra.Command, args []string) {
+		if asked != cmd || (full != nil && full()) {
+			standard(asked, args)
+			return
+		}
+		screen().write(asked.OutOrStdout())
+	})
+}
+
+// helpCommandPath is the command a help row names: its words up to the first
+// flag.
+func helpCommandPath(term string) []string {
+	var path []string
+	for _, word := range strings.Fields(term) {
+		if strings.HasPrefix(word, "-") {
+			break
+		}
+		path = append(path, word)
+	}
+	return path
+}

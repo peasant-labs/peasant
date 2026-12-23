@@ -154,7 +154,7 @@ func TestRunUpgradeWithProgressMountedRendering(t *testing.T) {
 		t.Run(c.Name, func(t *testing.T) {
 			master, terminal := openTestTerminal(t)
 			setTestTerminalSize(t, terminal, 24, 80)
-			header := newSignalWriter("upgrading the local store")
+			header := newSignalWriter("upgrading your local store")
 			notice := newSignalWriter(c.Notice)
 			copied := make(chan error, 1)
 			go func() {
@@ -271,7 +271,7 @@ func TestRunUpgradeWithProgressRendererExitDoesNotBlockNotices(t *testing.T) {
 	needsMigrationConsent = func(string) (bool, error) { return false, nil }
 	master, terminal := openTestTerminal(t)
 	setTestTerminalSize(t, terminal, 24, 80)
-	output := newSignalWriter("upgrading the local store")
+	output := newSignalWriter("upgrading your local store")
 	copied := make(chan error, 1)
 	go func() {
 		_, err := io.Copy(output, master)
@@ -374,7 +374,7 @@ func TestRunUpgradeWithProgressConsentPendingUsesPlainLines(t *testing.T) {
 		t.Fatalf("read consent notice: %v", err)
 	}
 	text := output.String()
-	if !strings.Contains(text, "synthetic consent notice") || strings.Contains(text, "upgrading the local store") || strings.Contains(text, "\x1b[") {
+	if !strings.Contains(text, "synthetic consent notice") || strings.Contains(text, "upgrading your local store") || strings.Contains(text, "\x1b[") {
 		t.Fatalf("pending consent must retain plain terminal output without mounting progress:\n%q", text)
 	}
 }

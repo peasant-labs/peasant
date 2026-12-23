@@ -51,6 +51,21 @@ func main() {
 // command registry used by main. Tests may resolve commands from this exact
 // tree without executing external command dependencies.
 func buildRootCommand() *cobra.Command {
+	rootCmd := newRootCommand()
+	for _, build := range commands {
+		rootCmd.AddCommand(build())
+	}
+	// Cobra only reaches PersistentPreRunE for a RUNNABLE command; a command
+	// that merely groups subcommands short-circuits with flag.ErrHelp first
+	// inside execute(). Those groups get a help-printing RunE below, so the
+	// version alias reaches `peasant web`, `peasant metrics`, and every other
+	// parent exactly like it reaches a leaf command.
+	makeGroupCommandsRunnable(rootCmd)
+	return rootCmd
+}
+
+// newRootCommand is the root with its persistent flags and no subcommands.
+func newRootCommand() *cobra.Command {
 	rootCmd := &cobra.Command{
 		Use:   "peasant",
 		Short: "Developer observability for AI coding agent sessions",
@@ -94,16 +109,7 @@ func buildRootCommand() *cobra.Command {
 		cmd.SilenceUsage = true
 		return &versionRequestedError{}
 	}
-
-	for _, build := range commands {
-		rootCmd.AddCommand(build())
-	}
-	// Cobra only reaches PersistentPreRunE for a RUNNABLE command; a command
-	// that merely groups subcommands short-circuits with flag.ErrHelp first
-	// inside execute(). Those groups get a help-printing RunE below, so the
-	// version alias reaches `peasant web`, `peasant metrics`, and every other
-	// parent exactly like it reaches a leaf command.
-	makeGroupCommandsRunnable(rootCmd)
+	setHelpScreen(rootCmd, rootHelp, nil)
 	return rootCmd
 }
 

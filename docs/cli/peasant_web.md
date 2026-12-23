@@ -1,6 +1,6 @@
 ## peasant web
 
-Launch the web dashboard
+Open peasant in your browser, or stop it
 
 ```
 peasant web [flags]
@@ -25,6 +25,6 @@ peasant web [flags]
 ### SEE ALSO
 
 * [peasant](peasant.md)	 - Developer observability for AI coding agent sessions
-* [peasant web start](peasant_web_start.md)	 - Start the web dashboard server
-* [peasant web stop](peasant_web_stop.md)	 - Stop the web dashboard server
+* [peasant web start](peasant_web_start.md)	 - Open peasant in your browser
+* [peasant web stop](peasant_web_stop.md)	 - Stop the web server
 

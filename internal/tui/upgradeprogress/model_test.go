@@ -271,7 +271,7 @@ func TestLongPlanKeepsTheActiveStep(t *testing.T) {
 	if !strings.Contains(plain, "step 31 of 60") {
 		t.Fatalf("the running step is not visible:\n%s", plain)
 	}
-	if !strings.Contains(plain, "earlier step(s)") {
+	if !strings.Contains(plain, "steps before these") {
 		t.Fatalf("the hidden step rows are not named:\n%s", plain)
 	}
 	assertViewFits(t, "long-plan", view, 80, 24)

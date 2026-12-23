@@ -1,6 +1,6 @@
 ## peasant web stop
 
-Stop the web dashboard server
+Stop the web server
 
 ```
 peasant web stop [flags]
@@ -25,5 +25,5 @@ peasant web stop [flags]
 
 ### SEE ALSO
 
-* [peasant web](peasant_web.md)	 - Launch the web dashboard
+* [peasant web](peasant_web.md)	 - Open peasant in your browser, or stop it
 

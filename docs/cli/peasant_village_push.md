@@ -88,7 +88,7 @@ peasant village push [flags]
       --source-harness string         Filter to a specific harness (claude-code, codex, opencode, cursor, strike, pi, antigravity-cli)
       --timeout duration              Overall time budget for the whole upload (e.g. 5s). The per-request client timeout does not bound a push, which issues several requests in sequence, so a peasant online server that accepts a connection and never answers can stall for minutes. On expiry the push gives up and reports what did and did not reach peasant online. Default: no budget. Git hooks always pass one.
       --timing                        Measure and report per-phase push timing (connection setup/server split, redaction, annotation batches) to stderr, plus a per-upload JSONL log under the state dir. Off by default.
-      --verbose                       Show per-session detail
+      --verbose                       Show per-session detail. With --help, show every flag
       --visibility string             Override visibility for this run (private, public). Also changes every already-published session the run selects, including ones shared with collectives on peasant online, which otherwise keep the visibility they have there
       --without-subagents             Leave out the subagent sessions of the named main sessions, the whole tree; the plan counts them under subagentsOmitted
   -y, --yes                           (alias for --non-interactive)

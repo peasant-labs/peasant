@@ -254,7 +254,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: dashboard start failed: failed to start background server: fork/exec peasant: permission denied; fix: run `{peasant} web start --foreground --port {port}` to see why, or pass --port with a free port'
+        - 'peasant: dashboard start failed: failed to start background server: fork/exec peasant: permission denied; fix: run `{peasant} web start --port {port}` to see why, or pass --port with a free port'
       commits: true
 
   - name: server-never-ready
@@ -268,7 +268,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: dashboard start failed: no Peasant server answered http://localhost:{port}/api/v1/health within 1s of the start, and another program may hold port {port}; fix: run `{peasant} web start --foreground --port {port}` to see why, or pass --port with a free port'
+        - 'peasant: dashboard start failed: no Peasant server answered http://localhost:{port}/api/v1/health within 1s of the start, and another program may hold port {port}; fix: run `{peasant} web start --port {port}` to see why, or pass --port with a free port'
       commits: true
       started: true
       stopped: true
@@ -285,7 +285,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: dashboard start failed: no Peasant server answered http://localhost:{port}/api/v1/health within 1s of the start, and another program may hold port {port}; the started server (PID 4242) could not be stopped (operation not permitted), so its PID file was kept; fix: run `{peasant} web start --foreground --port {port}` to see why, or pass --port with a free port'
+        - 'peasant: dashboard start failed: no Peasant server answered http://localhost:{port}/api/v1/health within 1s of the start, and another program may hold port {port}; the started server (PID 4242) could not be stopped (operation not permitted), so its PID file was kept; fix: run `{peasant} web start --port {port}` to see why, or pass --port with a free port'
       commits: true
       started: true
       stopped: true
