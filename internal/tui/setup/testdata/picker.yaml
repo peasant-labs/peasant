@@ -1,0 +1,117 @@
+# The list of sessions: what is on it, and what each key does.
+requiredNames:
+  - opens-on-the-first-project-with-everything-in
+  - enter-leaves-one-session-out
+  - enter-twice-puts-it-back
+  - enter-on-a-project-flips-all-of-it
+  - enter-on-a-partly-chosen-project-takes-all-of-it
+  - enter-on-a-branch-flips-that-branch
+  - a-all-or-none
+  - filter-by-harness-narrows-the-list
+  - all-or-none-changes-only-what-is-shown
+  - without-branches-sessions-sit-under-the-project
+  - turning-branches-off-on-a-branch-moves-to-its-project
+  - collapse-all-shows-projects-only
+  - left-folds-the-group-around-a-session
+  - search-narrows-while-typing
+  - search-finds-a-git-branch
+  - letters-are-text-while-searching
+  - escape-clears-the-search
+  - enter-keeps-the-search
+  - a-search-without-a-match-says-so
+  - import-row-starts-the-import
+  - the-list-scrolls-to-the-cursor-in-a-short-window
+  - a-saved-choice-shows-what-is-out
+cases:
+  - name: opens-on-the-first-project-with-everything-in
+    wantCursor: "github.com:acme/billing-api"
+    wantChosen: 12
+    wantShown: ["harness   all 12", "claude code 6", "codex 3", "▾ github.com:acme/billing-api", "8 of 8", "import 12 sessions"]
+    wantHidden: ["leave out"]
+  - name: enter-leaves-one-session-out
+    press: [/, retry backoff, enter, down, down, enter]
+    wantCursor: Add retry backoff to webhook sender
+    wantChosen: 11
+    wantLeftOut: [ledger-retry]
+    wantShown: ["leave out"]
+  - name: enter-twice-puts-it-back
+    press: [/, retry backoff, enter, down, down, enter, enter]
+    wantChosen: 12
+  - name: enter-on-a-project-flips-all-of-it
+    press: [enter]
+    wantChosen: 4
+    wantShown: ["0 of 8"]
+  - name: enter-on-a-partly-chosen-project-takes-all-of-it
+    saved: "version: 1\nselection:\n  mode: selected\n  harnesses:\n    codex: {sessions: [ledger-notes]}\n"
+    press: [enter]
+    wantChosen: 8
+    wantShown: ["8 of 8"]
+  - name: enter-on-a-branch-flips-that-branch
+    press: [/, feat/refunds, enter, down, enter]
+    wantCursor: feat/refunds
+    wantLeftOut: [refunds-draft, refunds-retry]
+    wantChosen: 10
+  - name: a-all-or-none
+    press: [a]
+    wantChosen: 0
+    wantShown: ["import 0 sessions"]
+  - name: filter-by-harness-narrows-the-list
+    press: [f]
+    wantShown: ["claude code 6", "Draft the refunds endpoint"]
+    wantHidden: ["Explain the ledger migration", "▾ notes"]
+  - name: all-or-none-changes-only-what-is-shown
+    press: [f, a]
+    wantChosen: 6
+  - name: without-branches-sessions-sit-under-the-project
+    press: [shift+b]
+    wantShown: ["Fix flaky invoice rounding test"]
+    wantHidden: ["fix/rounding", "feat/refunds"]
+  - name: turning-branches-off-on-a-branch-moves-to-its-project
+    press: [down, shift+b]
+    wantCursor: "github.com:acme/billing-api"
+  - name: collapse-all-shows-projects-only
+    press: [ctrl+o]
+    wantShown: ["▸ github.com:acme/billing-api", "▸ notes"]
+    wantHidden: ["fix/rounding", "Load the charts on demand"]
+  - name: left-folds-the-group-around-a-session
+    press: [shift+b, down, down, left]
+    wantCursor: "github.com:acme/billing-api"
+    wantShown: ["▸ github.com:acme/billing-api"]
+    wantHidden: ["Draft the refunds endpoint"]
+  - name: search-narrows-while-typing
+    press: [/, retry]
+    wantShown: ["› retry", "3 matches", "Add retry backoff to webhook sender", "Add a retry flag to upload"]
+    wantHidden: ["Bump the payments SDK"]
+  - name: search-finds-a-git-branch
+    press: [/, rounding]
+    wantShown: ["Rename currency helpers", "2 matches"]
+  - name: letters-are-text-while-searching
+    press: [/, fla]
+    wantChosen: 12
+    wantShown: ["Fix flaky invoice rounding test", "harness   all 2"]
+  - name: escape-clears-the-search
+    press: [/, retry, esc]
+    wantShown: ["search sessions", "Bump the payments SDK"]
+    wantHidden: ["matches"]
+  - name: enter-keeps-the-search
+    press: [/, retry, enter]
+    wantShown: ["› retry", "3 matches"]
+    wantHidden: ["Bump the payments SDK"]
+  - name: a-search-without-a-match-says-so
+    press: [/, zzz]
+    wantChosen: 12
+    wantShown: ["0 matches", "no session matches."]
+  - name: import-row-starts-the-import
+    press: [shift+g, down, enter]
+    wantCursor: import
+    wantStart: true
+  - name: the-list-scrolls-to-the-cursor-in-a-short-window
+    height: 12
+    press: [shift+g]
+    wantCursor: Load the charts on demand
+    wantShown: ["Load the charts on demand", "import 12 sessions"]
+    wantHidden: ["▾ github.com:acme/billing-api"]
+  - name: a-saved-choice-shows-what-is-out
+    saved: "version: 1\nselection:\n  mode: selected\n  harnesses:\n    codex: {sessions: [notes-index]}\n"
+    wantChosen: 1
+    wantShown: ["0 of 8", "1 of 1", "import 1 session"]
