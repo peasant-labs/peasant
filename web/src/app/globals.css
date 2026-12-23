@@ -764,6 +764,10 @@ textarea::placeholder {
   .share-session-facts { display: flex; flex: 1 1 100%; flex-wrap: wrap; min-width: 0; gap: var(--sp-1) var(--sp-4); padding-left: calc(var(--sp-3) + var(--ic-lg)); }
   .share-choose-tally { width: 100%; margin-left: 0; justify-content: space-between; }
 }
+@media (max-width: 22.5rem) {
+  /* The narrowest phone has no room to line the facts up under the title. */
+  .share-session-facts { padding-left: 0; }
+}
 
 /* /share opened from a change or a code area: which sessions are listed, and why. */
 .share-evidence { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-4); margin-bottom: var(--sp-4); }
@@ -836,10 +840,13 @@ label.share-send-row { cursor: pointer; }
    wrapper above scroll, so a twice-nested disclosure keeps readable rows
    instead of collapsing long facts into character columns. */
 @media (max-width: 40rem) {
+  .share-helper-tree-scroll { container-type: inline-size; }
   .share-helper-tree-scroll > .helper-tree {
     width: max-content;
     min-width: 100%;
   }
+  /* The session itself wraps to what is visible, like the rows without helpers. */
+  .share-helper-tree-scroll .share-session { width: 100cqi; }
 }
 
 /* A wizard page owns the viewport below the chrome (and the offline notice
