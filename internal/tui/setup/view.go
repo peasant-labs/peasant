@@ -352,6 +352,9 @@ func (p *Program) reviewPage(out *page) {
 		}
 		b.gap()
 		b.add(valueRow(p.look.ink3, field.Label(), p.look.ink, value))
+		if field.Key() == onboarding.FieldRetention && p.answers.changesClaude() {
+			b.text(p.look.ink3, valueColumn, "save also changes this in claude code's own settings.")
+		}
 	}
 	b.wideGap()
 	p.rowIn(b, true, "save")
@@ -363,8 +366,15 @@ func (p *Program) reviewPage(out *page) {
 func (p *Program) sessionOptions() []option {
 	skip := option{id: chooseSkip, label: "skip for now"}
 	again := option{id: chooseScanAgain, label: "scan again"}
+	if p.opening && !p.waited {
+		// The list is a moment away, and its first row is another one.
+		return nil
+	}
 	if p.scan == onboarding.ScanRunning || p.opening {
 		return []option{skip}
+	}
+	if p.choice != nil && p.choice.contradicts() {
+		return []option{skip, again}
 	}
 	if p.choice == nil {
 		return []option{again, skip}
@@ -401,6 +411,10 @@ func (p *Program) sessionsPage(out *page) {
 		if p.scanErr != nil {
 			b.text(p.look.danger, 0, firstLine(p.scanErr))
 		}
+	case p.choice.contradicts():
+		b.text(p.look.strong, 0, "can't tell which sessions to import")
+		b.text(p.look.ink3, 0, "choices saved for the same project contradict each other. correct them under selection in "+
+			discovery.ShortenPath(p.deps.Source.ConfigPath)+", then scan again.")
 	case len(p.choice.sessions()) == 0:
 		b.text(p.look.strong, 0, onboarding.SetupNoSessionsTitle)
 		if looked := p.looked(); looked != "" {
@@ -659,13 +673,21 @@ func (p *Program) doneOptions() []option {
 	} else if p.importErr != nil {
 		rows = append(rows, option{id: chooseImportAgain, label: "try again"})
 	}
-	rows = append(rows,
-		option{id: chooseNext, label: "open your sessions", next: onboarding.NextStepWebStart},
-		option{id: chooseNext, label: "publish a session", next: onboarding.NextStepVillagePush})
+	rows = append(rows, option{id: chooseNext, label: "open your sessions", next: onboarding.NextStepWebStart})
+	if p.connected && p.holdsSessions() {
+		// Without a login, or with nothing imported, the command only fails.
+		rows = append(rows, option{id: chooseNext, label: "publish a session", next: onboarding.NextStepVillagePush})
+	}
 	if !p.connected {
 		rows = append(rows, option{id: chooseNext, label: "log in to peasant online", next: onboarding.NextStepVillageLogin})
 	}
 	return append(rows, option{id: chooseFinish, label: "finish"})
+}
+
+// holdsSessions reports whether the local store has any session now.
+func (p *Program) holdsSessions() bool {
+	imported := p.result != nil && p.result.New+p.result.Updated+p.result.Unchanged > 0
+	return imported || p.choice != nil && p.choice.stored > 0
 }
 
 func (p *Program) donePage(out *page) {
@@ -759,6 +781,9 @@ func (p *Program) leavingPage(out *page) {
 // small is the page of a window setup does not fit in.
 func (p *Program) small(g geometry) page {
 	out := page{body: body{width: g.content}, right: []hint{{action: keymap.ActionQuit, label: "quit"}}}
+	if p.importing || p.saving {
+		out.right = []hint{{action: keymap.ActionStop, label: "stop"}}
+	}
 	b := &out.body
 	b.text(p.look.strong, 0, "make this window a little bigger")
 	b.gap()

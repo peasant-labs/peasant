@@ -35,9 +35,11 @@ cases:
 # A port something else already serves. A peasant is used and left running, and
 # the page of any other program is not opened.
 takenPort:
-  requiredNames: [a-running-peasant, another-program]
+  requiredNames: [a-running-peasant, a-running-peasant-and-another-folder, another-program]
   cases:
     - {name: a-running-peasant, answer: '{"configured":true}', wantUsed: true}
+    # It answers for the folders it was started with, and does not say which.
+    - {name: a-running-peasant-and-another-folder, answer: '{"configured":true}', flags: [--data-dir=/tmp/other], wantUsed: false}
     - {name: another-program, answer: "<html>something else</html>", wantUsed: false}
 # The command line of each next step. A folder or port chosen for setup goes on.
 nextArgs:

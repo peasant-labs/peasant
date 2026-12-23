@@ -60,9 +60,10 @@ type kickstartSetupDocument struct {
 	TakenPort     struct {
 		RequiredNames []string `yaml:"requiredNames"`
 		Cases         []struct {
-			Name     string `yaml:"name"`
-			Answer   string `yaml:"answer"`
-			WantUsed bool   `yaml:"wantUsed"`
+			Name     string   `yaml:"name"`
+			Answer   string   `yaml:"answer"`
+			Flags    []string `yaml:"flags"`
+			WantUsed bool     `yaml:"wantUsed"`
 		} `yaml:"cases"`
 	} `yaml:"takenPort"`
 	NextArgs struct {
@@ -311,11 +312,22 @@ func TestSetupServerLeavesOthersAlone(t *testing.T) {
 				t.Fatal(err)
 			}
 			opened := 0
-			server := &setupServer{port: port, openBrowser: func(string) error { opened++; return nil }}
+			server := &setupServer{cmd: kickstartWithFlags(t, test.Flags), port: port, openBrowser: func(string) error { opened++; return nil }}
 			page, err := server.open(t.Context())
 			server.stop()
 			if used := err == nil && opened == 1; used != test.WantUsed {
 				t.Errorf("used = %v (opened %d, error %v), want %v", used, opened, err, test.WantUsed)
+			}
+			opened = 0
+			ran := false
+			if err := runNextStep(server.cmd, onboarding.NextStepWebStart, server, kickstartSetupDeps{
+				openBrowser: server.openBrowser,
+				runNext:     func(*cobra.Command, []string) error { ran = true; return nil },
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if (opened == 1) != test.WantUsed || ran == test.WantUsed {
+				t.Errorf("open your sessions: opened %d pages, started a server = %v; want the running one used = %v", opened, ran, test.WantUsed)
 			}
 			if page.Ours {
 				t.Error("setup says it started a server that was already there")
@@ -328,5 +340,46 @@ func TestSetupServerLeavesOthersAlone(t *testing.T) {
 	manifest := testutil.RequiredNamesManifest{RequiredNames: document.TakenPort.RequiredNames}
 	if err := testutil.ValidateRequiredNames(manifest, names, "taken port"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// kickstartWithFlags is the kickstart command after its flags were read.
+func kickstartWithFlags(t *testing.T, flags []string) *cobra.Command {
+	t.Helper()
+	root := newTestRoot()
+	cmd := BuildKickstartCommand()
+	root.AddCommand(cmd)
+	cmd.SetContext(t.Context())
+	if err := cmd.ParseFlags(flags); err != nil {
+		t.Fatal(err)
+	}
+	return cmd
+}
+
+// TestHeldOutputWaitsForTheScreen writes while the page is up and after it.
+func TestHeldOutputWaitsForTheScreen(t *testing.T) {
+	var terminal strings.Builder
+	held := &heldOutput{to: &terminal}
+	fmt.Fprint(held, "a warning. ")
+	if terminal.Len() != 0 {
+		t.Errorf("written over the page: %q", terminal.String())
+	}
+	held.release()
+	fmt.Fprint(held, "after.")
+	if got := terminal.String(); got != "a warning. after." {
+		t.Errorf("after setup = %q", got)
+	}
+}
+
+// TestTheNextCommandKeepsItsExitCode runs this test binary as the next command.
+func TestTheNextCommandKeepsItsExitCode(t *testing.T) {
+	const asChild = "PEASANT_TEST_EXIT_NOTHING_ATTEMPTED"
+	if os.Getenv(asChild) != "" {
+		os.Exit(defaults.ExitNothingAttempted.Int())
+	}
+	t.Setenv(asChild, "1")
+	err := runPeasant(&cobra.Command{}, []string{"-test.run=^" + t.Name() + "$"})
+	if got := exitCodeFor(err); got != defaults.ExitNothingAttempted {
+		t.Errorf("exit code = %d (%v), want %d", got, err, defaults.ExitNothingAttempted)
 	}
 }

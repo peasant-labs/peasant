@@ -60,16 +60,25 @@ type picker struct {
 
 var _ kit.LeftPane = (*picker)(nil)
 
+// plain is a label on one row and without escape codes. A harness writes its
+// titles, and they can hold anything.
+func plain(label string) string {
+	return strings.Join(strings.Fields(ansi.Strip(label)), " ")
+}
+
 func newPicker(t theme.Theme, forest onboarding.Forest) *picker {
 	p := &picker{
-		theme: t, look: newLook(t), keys: keymap.Default(), nodes: forest.Nodes,
+		theme: t, look: newLook(t), keys: keymap.Default(),
 		byID: map[string]onboarding.Node{}, children: map[string][]string{},
 		chosen: map[string]bool{}, folded: map[string]bool{}, branches: true,
 		search: kit.NewTextField(t, "search sessions"),
 	}
 	p.search.SetPrompt("› ")
 	seen := map[defaults.Harness]bool{}
-	for _, node := range forest.Nodes {
+	p.nodes = make([]onboarding.Node, len(forest.Nodes))
+	for i, node := range forest.Nodes {
+		node.Label = plain(node.Label)
+		p.nodes[i] = node
 		p.byID[node.ID] = node
 		if node.ParentID == "" {
 			p.roots = append(p.roots, node.ID)
@@ -231,8 +240,15 @@ func (p *picker) toggle(ids []string) {
 }
 
 func (p *picker) Focus() tea.Cmd { p.focused = true; return nil }
-func (p *picker) Blur()          { p.focused = false }
-func (p *picker) Focused() bool  { return p.focused }
+
+// Blur also ends typing in the search, and keeps its results. Keys go to the
+// preview from here on.
+func (p *picker) Blur() {
+	p.focused = false
+	p.search.Blur()
+}
+
+func (p *picker) Focused() bool { return p.focused }
 
 func (p *picker) SetSize(width, height int) {
 	p.width, p.height = min(width, listWidth), height

@@ -45,7 +45,11 @@ with the first step, so it has usually ended by then.
   before. `enter` puts a session, a Git branch or a whole project in or out. A wide window shows what
   the highlighted row holds beside the list.
 - **import the ones you chose before** comes first when a saved choice takes in only some of them.
-- **skip for now** saves no choice, so a later `peasant harvest` still imports every session.
+- **skip for now** saves no choice. A later `peasant harvest` then follows the choice already in
+  `config.yaml`, or imports every session when there is none.
+
+When two saved choices for the same project contradict each other, setup can't tell which sessions to
+take. It says so, names the file to correct, and imports nothing.
 
 The preview reads an imported session from the local store, and any other from the transcript its
 harness wrote. It copies no transcript and writes nothing.
@@ -68,8 +72,9 @@ keeps your place.
 
 ### What a save does
 
-The save writes `config.yaml` in one step and refuses to overwrite a change made meanwhile. If you
-chose how long Claude Code keeps its sessions, that is written next, to Claude Code's own settings.
+The save writes `config.yaml` in one step and refuses to overwrite a change made meanwhile. If the
+review showed how long Claude Code keeps its sessions, that period is written next, to Claude Code's
+own settings, whether you changed it or not. The review says so when it is a change.
 Publishing preferences, the default license, the default visibility and automatic publishing are not
 asked. They are in `peasant config`, and a save of setup leaves their saved values as they are.
 
@@ -153,7 +158,8 @@ See [TUI keyboard shortcuts](TUI.md#config-screen) for its controls.
 | Move | `arrow keys` or `j` / `k` |
 | Choose the highlighted row, or change it | `enter` |
 | Go back | `esc` |
-| Leave setup | `q`, or `ctrl+c`; asks first when something is not saved |
+| Leave setup | `q` or `ctrl+c`; asks first when something is not saved |
+| Stop an import | `ctrl+c`; `q` does nothing while one runs |
 | Copy the log in address | `c` |
 
 The list of sessions has more keys, shown under it. See
@@ -180,12 +186,11 @@ values. Kickstart does not rebuild the file from defaults or silently write a di
 ## Restore saved choices
 
 On a later run, kickstart restores each available saved project, branch, and explicit session choice.
-It applies these saved choices after the first successful project-tree load. If the tree refreshes
-during the same run, it keeps edits that you already made on the screen.
+It applies them when the scan has ended.
 
-A project that Peasant finds for the first time starts clear. This is also true after you used
-**Select all projects** on an earlier run. That action saves only the projects on the current screen.
-It does not select projects that Peasant finds later. On the first run, with nothing saved or
+A project that Peasant finds for the first time starts clear. This is also true after you imported
+all sessions on an earlier run. That saves only the projects found then. It does not select projects
+that Peasant finds later. On the first run, with nothing saved or
 imported yet, every project starts in.
 
 A new branch in a selected project follows the saved `autoIngestNewBranches` value:

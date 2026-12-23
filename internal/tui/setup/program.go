@@ -6,7 +6,6 @@ package setup
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
@@ -41,8 +40,9 @@ type Deps struct {
 	Theme   theme.Theme
 	Context context.Context
 	Source  Source
-	// Connected reports whether this computer is logged in to peasant online.
-	Connected bool
+	// Connected reports whether this computer is logged in to peasant online
+	// now. The browser's setup or another command can log in meanwhile.
+	Connected func() bool
 	Login     kickstart.LoginFunc
 	// LoginWait is how long a login waits for the browser, in words.
 	LoginWait string
@@ -102,6 +102,16 @@ type option struct {
 	// setting is set for chooseSetting, next for chooseNext.
 	setting onboarding.Field
 	next    onboarding.NextStep
+}
+
+func (o option) same(other option) bool {
+	if o.id != other.id || o.next != other.next {
+		return false
+	}
+	if o.setting == nil || other.setting == nil {
+		return o.setting == other.setting
+	}
+	return o.setting.Key() == other.setting.Key()
 }
 
 // Outcome is what the command does after the program closes.
@@ -199,8 +209,13 @@ type Program struct {
 	found      Found
 	choice     *choice
 	opening    bool
+	// waited is set when the sessions page opened before the scan had ended.
+	waited bool
 
+	// picker is the list, kept with its ticks for as long as listed, the choice
+	// it shows, is the one on the page.
 	picker *picker
+	listed *choice
 	split  kit.PreviewSplit
 
 	importing    bool
@@ -229,12 +244,15 @@ func New(deps Deps) *Program {
 	if deps.Clock == nil {
 		deps.Clock = kickstart.ClockFunc(time.Now)
 	}
+	if deps.Connected == nil {
+		deps.Connected = func() bool { return false }
+	}
 	if deps.Tick == nil {
 		deps.Tick = tea.Tick
 	}
 	return &Program{
 		deps: deps, look: newLook(deps.Theme), keys: keymap.Default(),
-		spinner: kit.NewSpinner(deps.Theme, ""), connected: deps.Connected,
+		spinner: kit.NewSpinner(deps.Theme, ""), connected: deps.Connected(),
 		scan: onboarding.ScanIdle,
 	}
 }
@@ -309,14 +327,17 @@ func (p *Program) update(msg tea.Msg) tea.Cmd {
 	case loginDoneMsg:
 		return p.loginDone(m)
 	case scanDoneMsg:
-		return p.scanDone(m)
+		var cmd tea.Cmd
+		p.keepRow(func() { cmd = p.scanDone(m) })
+		return cmd
 	case choiceMsg:
 		if m.epoch != p.scanEpoch {
 			return nil
 		}
-		p.opening = false
-		p.choice, p.scanErr = m.choice, m.err
-		p.cursor = 0
+		p.keepRow(func() {
+			p.opening = false
+			p.choice, p.scanErr = m.choice, m.err
+		})
 		return nil
 	case savedMsg:
 		return p.saveDone(m)
@@ -351,7 +372,28 @@ func (p *Program) forward(msg tea.Msg) tea.Cmd {
 
 // show moves to a screen and forgets what the last one had to say.
 func (p *Program) show(next screen) {
-	p.screen, p.cursor, p.problem, p.notice, p.copied = next, 0, "", "", false
+	p.screen, p.cursor, p.kept, p.problem, p.notice, p.copied = next, 0, 0, "", "", false
+	// Results that were on their way when a screen opens may still arrive. A
+	// person who is waiting for them can skip.
+	p.waited = next == screenSessions && p.scan == onboarding.ScanRunning
+}
+
+// keepRow runs a change that nobody pressed a key for, such as a scan that
+// ended, and leaves the cursor on the row it was on. Enter must not come to mean
+// something else under a person's finger.
+func (p *Program) keepRow(change func()) {
+	before := p.options()
+	change()
+	after := p.options()
+	if p.cursor < len(before) {
+		for i, row := range after {
+			if row.same(before[p.cursor]) {
+				p.cursor = i
+				return
+			}
+		}
+	}
+	p.cursor = max(min(p.cursor, len(after)-1), 0)
 }
 
 func (p *Program) tooSmall() bool { return p.width < MinWidth || p.height < MinHeight }
@@ -369,19 +411,30 @@ type actions []keymap.ActionID
 func (a actions) AvailableActions() []keymap.ActionID { return a }
 
 func (p *Program) press(press tea.KeyPressMsg) tea.Cmd {
-	listed := p.screen == screenPicker && !p.leaving && !p.tooSmall()
+	small := p.tooSmall()
+	listed := p.screen == screenPicker && !p.leaving && !small
+	if listed && p.saving {
+		// The choice is on its way to the file. Only leaving is still open.
+		listed = false
+	}
 	if listed && p.picker.searching() {
 		if action, ok := keymap.Match(p.keys, press, actions{keymap.ActionStop}); ok && action == keymap.ActionStop {
 			return p.quit()
 		}
 		return p.forward(press)
 	}
-	available := actions{keymap.ActionStop, keymap.ActionQuit, keymap.ActionBack}
+	available := actions{keymap.ActionStop, keymap.ActionQuit}
+	if !small {
+		available = append(available, keymap.ActionBack)
+	}
 	if p.login && p.loginURL != "" {
 		available = append(available, keymap.ActionCopy)
 	}
-	if !listed && !p.tooSmall() {
-		available = append(available, keymap.ActionUp, keymap.ActionDown, keymap.ActionConfirm)
+	if !listed && !small {
+		available = append(available, keymap.ActionConfirm)
+		if !p.login || p.leaving {
+			available = append(available, keymap.ActionUp, keymap.ActionDown)
+		}
 	}
 	action, ok := keymap.Match(p.keys, press, available)
 	if !ok {
@@ -538,10 +591,20 @@ func (p *Program) options() []option {
 
 func (p *Program) choose() tea.Cmd {
 	rows := p.options()
-	if p.cursor >= len(rows) || p.saving || p.login {
+	if p.cursor >= len(rows) {
 		return nil
 	}
 	row := rows[p.cursor]
+	switch row.id {
+	case chooseLeave:
+		return p.leave()
+	case chooseStay:
+		p.leaving, p.cursor = false, p.kept
+		return nil
+	}
+	if p.saving || p.login {
+		return nil
+	}
 	p.problem = ""
 	switch row.id {
 	case chooseBrowser:
@@ -556,6 +619,7 @@ func (p *Program) choose() tea.Cmd {
 	case chooseLocal:
 		p.answerUse(onboarding.SetupActionLocal)
 	case chooseOnline:
+		p.readLogin()
 		if !p.connected {
 			return p.startLogin()
 		}
@@ -585,10 +649,8 @@ func (p *Program) choose() tea.Cmd {
 	case chooseNext:
 		p.outcome.Next = row.next
 		return p.leave()
-	case chooseFinish, chooseLeave:
+	case chooseFinish:
 		return p.leave()
-	case chooseStay:
-		p.leaving, p.cursor = false, p.kept
 	}
 	return nil
 }
@@ -602,14 +664,20 @@ func (p *Program) begin() tea.Cmd {
 			p.problem = firstLine(err)
 			return nil
 		}
-		opened.connected = p.connected
 		p.answers = opened
 	}
+	p.readLogin()
 	p.show(screenUse)
 	if p.scan == onboarding.ScanIdle {
 		return p.startScan()
 	}
 	return nil
+}
+
+// readLogin asks again whether this computer is logged in.
+func (p *Program) readLogin() {
+	p.connected = p.deps.Connected()
+	p.answers.connected = p.connected
 }
 
 func (p *Program) answerUse(token string) {
@@ -650,7 +718,8 @@ func (p *Program) loginDone(m loginDoneMsg) tea.Cmd {
 	}
 	p.login, p.loginURL = false, ""
 	p.loginCancel()
-	if m.err != nil {
+	p.readLogin()
+	if m.err != nil && !p.connected {
 		p.loginErr = m.err
 		return nil
 	}
@@ -661,15 +730,17 @@ func (p *Program) loginDone(m loginDoneMsg) tea.Cmd {
 
 func (p *Program) save() tea.Cmd {
 	p.saving = true
-	ctx, answers := p.deps.Context, p.answers
+	// The context is taken now: what a scan finds later must not change what the
+	// review showed.
+	ctx, answers, shown := p.deps.Context, p.answers, p.answers.context()
 	return func() tea.Msg {
-		note, err := answers.save(ctx)
+		note, err := answers.save(ctx, shown)
 		return savedMsg{note: note, err: err}
 	}
 }
 
 func (p *Program) saveChoice(ids []string) tea.Cmd {
-	if len(ids) == 0 {
+	if len(ids) == 0 || p.saving {
 		return nil
 	}
 	p.saving = true
@@ -682,6 +753,9 @@ func (p *Program) saveChoice(ids []string) tea.Cmd {
 
 func (p *Program) saveDone(m savedMsg) tea.Cmd {
 	p.saving = false
+	if m.err == nil {
+		p.leaving = false
+	}
 	if m.err != nil {
 		p.problem = firstLine(m.err)
 		return nil
@@ -783,12 +857,14 @@ func unlocked(nodes []onboarding.Node) []string {
 }
 
 func (p *Program) openPicker() tea.Cmd {
-	p.picker = newPicker(p.deps.Theme, p.choice.forest)
-	var bodies kit.BodySource
-	if p.found.Preview != nil {
-		bodies = p.found.Preview(p.choice)
+	if p.picker == nil || p.listed != p.choice {
+		p.picker, p.listed = newPicker(p.deps.Theme, p.choice.forest), p.choice
+		var bodies kit.BodySource
+		if p.found.Preview != nil {
+			bodies = p.found.Preview(p.choice)
+		}
+		p.split = kit.NewPreviewSplitWithBodies(p.deps.Theme, p.picker, bodies)
 	}
-	p.split = kit.NewPreviewSplitWithBodies(p.deps.Theme, p.picker, bodies)
 	p.show(screenPicker)
 	p.sizePicker()
 	focus := p.split.Focus()
@@ -847,7 +923,8 @@ func (p *Program) importDone(m importDoneMsg) tea.Cmd {
 	}
 	p.importing = false
 	p.importCancel()
-	p.stopped = p.stopping && errors.Is(m.err, context.Canceled)
+	// A stopped read or write fails in its own words, not always as cancelled.
+	p.stopped = p.stopping && m.err != nil
 	if !p.stopped {
 		p.importErr = m.err
 	}

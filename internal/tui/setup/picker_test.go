@@ -10,6 +10,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/onboarding"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
 )
@@ -19,7 +21,7 @@ var pickerData []byte
 
 // keyNames are the keys a fixture can press by name. Any other entry is typed.
 var keyNames = map[string]tea.KeyPressMsg{
-	"enter": {Code: tea.KeyEnter}, "esc": {Code: tea.KeyEscape}, "backspace": {Code: tea.KeyBackspace},
+	"enter": {Code: tea.KeyEnter}, "tab": {Code: tea.KeyTab}, "esc": {Code: tea.KeyEscape}, "backspace": {Code: tea.KeyBackspace},
 	"up": {Code: tea.KeyUp}, "down": {Code: tea.KeyDown}, "left": {Code: tea.KeyLeft}, "right": {Code: tea.KeyRight},
 	"shift+b": {Code: 'b', ShiftedCode: 'B', Text: "B", Mod: tea.ModShift},
 	"shift+g": {Code: 'g', ShiftedCode: 'G', Text: "G", Mod: tea.ModShift},
@@ -120,5 +122,20 @@ func TestPicker(t *testing.T) {
 				t.Errorf("start = %v, want %v", p.start, test.WantStart)
 			}
 		})
+	}
+}
+
+// TestATitleStaysOnItsRow lists a session whose title breaks its line and
+// carries an escape code. Harnesses write titles; setup only shows them.
+func TestATitleStaysOnItsRow(t *testing.T) {
+	p := newPicker(theme.New(theme.ModeDark), onboarding.Forest{Nodes: []onboarding.Node{
+		{ID: "a", Kind: onboarding.NodeKindSession, Harness: defaults.HarnessOpenCode, Label: "Fix the\nbuild\x1b[2J now"},
+	}})
+	p.SetSize(72, 20)
+	if view := ansi.Strip(p.View()); !strings.Contains(view, "Fix the build now") {
+		t.Errorf("the title is not on one row:\n%s", view)
+	}
+	if strings.Contains(p.View(), "\x1b[2J") {
+		t.Error("a title's escape code reaches the terminal")
 	}
 }

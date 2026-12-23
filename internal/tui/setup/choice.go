@@ -34,7 +34,9 @@ type choice struct {
 	forest    onboarding.Forest
 	residual  onboarding.Residual
 	found     Found
-	contexts  map[string]discovery.PreviewContext
+	// stored is how many sessions the local store already holds.
+	stored   int
+	contexts map[string]discovery.PreviewContext
 
 	resolutions onboarding.Resolutions
 }
@@ -73,7 +75,7 @@ func openChoice(ctx context.Context, source Source, found Found) (*choice, error
 	}
 	return &choice{
 		source: source, loaded: loaded, selection: baseline.Selection,
-		forest: restored, residual: residual, found: found,
+		forest: restored, residual: residual, found: found, stored: len(stored),
 		contexts: discovery.PreviewContexts(restored), resolutions: onboarding.Resolutions{},
 	}, nil
 }
@@ -94,6 +96,10 @@ func (c *choice) sessions() []onboarding.Node {
 	}
 	return rows
 }
+
+// contradicts reports whether two saved choices disagree about some of the
+// sessions found. Nothing can be saved over them until the file is corrected.
+func (c *choice) contradicts() bool { return onboarding.LockedRows(c.forest) > 0 }
 
 // chosen are the sessions the saved choice takes in, in list order.
 func (c *choice) chosen() []string {

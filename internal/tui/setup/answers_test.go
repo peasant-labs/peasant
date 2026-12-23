@@ -120,7 +120,7 @@ func TestAnswers(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			note, err := given.save(context.Background())
+			note, err := given.save(context.Background(), given.context())
 			if test.Want.RefusedFirst {
 				if !errors.Is(err, errConfigMoved) {
 					t.Fatalf("first save = %v, want %v", err, errConfigMoved)
@@ -128,7 +128,7 @@ func TestAnswers(t *testing.T) {
 				if data, _ := os.ReadFile(source.ConfigPath); string(data) != test.Meanwhile {
 					t.Fatalf("a refused save wrote the file:\n%s", data)
 				}
-				note, err = given.save(context.Background())
+				note, err = given.save(context.Background(), given.context())
 			}
 			if err != nil {
 				t.Fatal(err)

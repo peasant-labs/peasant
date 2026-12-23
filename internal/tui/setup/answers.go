@@ -201,6 +201,19 @@ func (a *answers) change(key onboarding.FieldKey) error {
 	return nil
 }
 
+// changesClaude reports whether a save sets Claude Code's own period to another
+// one than it has now.
+func (a *answers) changesClaude() bool {
+	value, answered := a.given[onboarding.FieldRetention]
+	if !answered {
+		now, ok := a.source.RetentionNow()
+		return !ok || now <= 0
+	}
+	days, err := onboarding.IntToken(value)
+	now, ok := a.source.RetentionNow()
+	return err == nil && (!ok || now != days)
+}
+
 // savedNote is what a save has to say besides that it worked.
 type savedNote string
 
@@ -209,10 +222,11 @@ type savedNote string
 var errConfigMoved = fmt.Errorf("config.yaml changed while setup was open, so nothing was saved. save again to keep what you chose here")
 
 // save writes the answers. Settings the person did not touch are not written,
-// except Claude Code's period: it was on the screen, so saving accepts it.
-func (a *answers) save(ctx context.Context) (savedNote, error) {
+// except Claude Code's period: it was on the screen, so saving accepts it. shown
+// is the context the review was drawn from.
+func (a *answers) save(ctx context.Context, shown onboarding.WriteContext) (savedNote, error) {
 	result, err := a.draft.Commit(ctx, onboarding.CommitInput{
-		Model: a.model, Answers: a.given, Resolutions: a.resolutions, Context: a.context(),
+		Model: a.model, Answers: a.given, Resolutions: a.resolutions, Context: shown,
 		LockDeadline: time.Now().Add(commitLockWait),
 		Hooks:        onboarding.CommitHooks{Retention: a.source.Retention, Publish: func(*config.Config) {}},
 	})

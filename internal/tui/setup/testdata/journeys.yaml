@@ -8,39 +8,53 @@ requiredNames:
   - the-browser-does-not-open
   - the-server-is-stopped-elsewhere
   - set-up-here-instead
+  - logged-in-on-the-browser-page
   - the-first-step
   - online-when-already-logged-in
   - waiting-for-the-login
+  - waiting-for-the-login-keeps-the-cursor
   - the-address-can-be-copied
   - waiting-for-the-login-can-stop
   - a-login-that-is-refused
   - a-login-that-works
+  - a-login-that-was-already-saved
   - import-and-privacy
   - changing-how-long-sessions-are-kept
   - back-keeps-what-was-chosen
   - review-names-every-answer
   - leaving-unsaved-steps-asks-first
   - staying-returns-to-the-step
+  - staying-while-logging-in
+  - leaving-while-logging-in
   - control-c-twice-leaves
   - a-file-changed-meanwhile-is-not-overwritten
   - looking-for-sessions
   - skipping-while-still-looking
+  - results-keep-the-cursor-on-skip
+  - a-new-setting-keeps-the-cursor-on-continue
+  - a-setting-that-goes-leaves-continue-working
   - finished-steps-are-ticked-on-one-side
   - sessions-found
   - a-saved-choice-comes-first
   - importing-the-saved-choice-again
+  - a-saved-choice-that-contradicts-itself
   - one-session-found
   - no-sessions-found
   - scanning-again
   - a-scan-that-fails
   - skip-for-now
+  - nothing-to-publish-after-skipping
   - choosing-opens-the-list
   - searching-the-list
+  - switching-panes-ends-the-search
+  - going-back-keeps-what-was-ticked
   - importing-a-choice
   - nothing-chosen-imports-nothing
   - importing
   - stopping-an-import
+  - an-interrupted-read-is-a-stopped-import
   - an-import-that-works
+  - publishing-is-offered-when-logged-in
   - an-import-that-brings-more-than-was-chosen
   - an-import-that-fails
   - trying-an-import-again
@@ -50,6 +64,8 @@ requiredNames:
   - finish
   - a-window-too-small
   - a-window-too-small-keeps-the-place
+  - a-small-window-does-not-move-the-step
+  - a-small-window-can-stop-an-import
 cases:
   - name: welcome-offers-the-browser-first
     wantShown:
@@ -88,6 +104,11 @@ cases:
   - name: set-up-here-instead
     press: [enter, enter]
     wantShown: ["1. how you'll use", "› local"]
+  - name: logged-in-on-the-browser-page
+    login: refused
+    connectsAfter: 1
+    press: [enter, enter, down, enter]
+    wantShown: ["› new Git branches"]
   - name: the-first-step
     press: [down, enter]
     wantShown:
@@ -117,6 +138,10 @@ cases:
       - stops waiting after 5 minutes.
       - esc stop waiting
       - c copy the address
+  - name: waiting-for-the-login-keeps-the-cursor
+    login: waits
+    press: [down, enter, down, enter, up]
+    wantShown: ["› online", logging in]
   - name: the-address-can-be-copied
     login: waits
     press: [down, enter, down, enter, c]
@@ -137,6 +162,11 @@ cases:
   - name: a-login-that-works
     press: [down, enter, down, enter, down, down, enter]
     wantShown: ["how you'll use  online", "› save"]
+  - name: a-login-that-was-already-saved
+    login: already
+    press: [down, enter, down, enter]
+    wantShown: ["› new Git branches"]
+    wantHidden: [didn't finish]
   - name: import-and-privacy
     press: [down, enter, enter]
     wantShown:
@@ -167,6 +197,7 @@ cases:
       - "how you'll use  local"
       - "new Git branches  import automatically"
       - "claude code sessions  don't delete"
+      - save also changes this in claude code's own settings.
       - "redaction  standard"
       - "› save"
       - change any of this later with peasant config
@@ -178,6 +209,16 @@ cases:
   - name: staying-returns-to-the-step
     press: [down, enter, enter, down, q, enter]
     wantShown: ["› claude code sessions"]
+  - name: staying-while-logging-in
+    login: waits
+    press: [down, enter, enter, esc, down, enter, q, enter]
+    wantShown: [logging in]
+    wantHidden: ["leave setup without saving?"]
+  - name: leaving-while-logging-in
+    login: waits
+    press: [down, enter, enter, esc, down, enter, q, down, enter]
+    wantLeft: true
+    wantSaved: false
   - name: control-c-twice-leaves
     press: [down, enter, enter, ctrl+c, ctrl+c]
     wantLeft: true
@@ -197,6 +238,24 @@ cases:
     scan: waits
     press: [down, enter, enter, down, down, enter, enter, enter]
     wantShown: ["you're set up", no sessions are imported yet.]
+  - name: results-keep-the-cursor-on-skip
+    scan: waits
+    foundAfter: 7
+    press: [down, enter, enter, down, down, enter, enter]
+    wantShown: [import all 12, "› skip for now"]
+  - name: a-new-setting-keeps-the-cursor-on-continue
+    scan: waits
+    claudeAbsent: true
+    foundAfter: 4
+    press: [down, enter, enter, down]
+    wantShown: [claude code sessions, "› continue"]
+  - name: a-setting-that-goes-leaves-continue-working
+    scan: waits
+    finds: codex
+    foundAfter: 5
+    press: [down, enter, enter, down, down, enter]
+    wantShown: ["› save"]
+    wantHidden: [claude code sessions]
   - name: finished-steps-are-ticked-on-one-side
     sizes: [60x20]
     press: [down, enter, enter, down, down, enter, enter]
@@ -221,6 +280,20 @@ cases:
     wantAdmitted: [ledger-notes, notes-index]
     wantImports: 1
     wantShown: ["you're set up"]
+  - name: a-saved-choice-that-contradicts-itself
+    config: |
+      version: 1
+      selection:
+        mode: selected
+        autoIngestNewBranches: false
+        harnesses:
+          claude-code:
+            projects:
+              - {gitRemote: "https://github.com/acme/billing-api", name: billing-api, clonePaths: [/home/wren/code/billing-api], branches: [main]}
+              - {name: billing-api, clonePaths: [/home/wren/code/billing-api], branches: [feat/refunds]}
+    press: [down, enter, enter, down, down, enter, enter]
+    wantShown: [can't tell which sessions to import, choices saved for the same project contradict each other., under selection in, "› skip for now", scan again]
+    wantHidden: [import all, choose which ones]
   - name: one-session-found
     scan: one
     press: [down, enter, enter, down, down, enter, enter]
@@ -247,12 +320,25 @@ cases:
   - name: skip-for-now
     press: [down, enter, enter, down, down, enter, enter, down, down, enter]
     wantShown: ["you're set up", "no sessions are imported yet. run peasant kickstart when you want some.", "what next?"]
+  - name: nothing-to-publish-after-skipping
+    loggedIn: true
+    press: [down, enter, enter, down, down, enter, enter, down, down, enter]
+    wantShown: ["you're set up"]
+    wantHidden: [publish a session]
   - name: choosing-opens-the-list
     press: [down, enter, enter, down, down, enter, enter, down, enter]
     wantShown: [search sessions, "all 12", "▾ github.com:acme/billing-api", import 12 sessions, "/ search", f filter by harness, esc back]
   - name: searching-the-list
     press: [down, enter, enter, down, down, enter, enter, down, enter, "/", retry]
     wantShown: ["› retry", 3 matches, enter keep these results, esc clear search]
+  - name: switching-panes-ends-the-search
+    sizes: [120x40]
+    press: [down, enter, enter, down, down, enter, enter, down, enter, "/", notes, tab, q]
+    wantHidden: [enter keep these results]
+    wantLeft: true
+  - name: going-back-keeps-what-was-ticked
+    press: [down, enter, enter, down, down, enter, enter, down, enter, a, esc, down, enter]
+    wantShown: [import 0 sessions]
   - name: importing-a-choice
     press: [down, enter, enter, down, enter, down, enter, enter, down, enter, a, "/", notes, enter, a, shift+g, down, enter]
     wantAdmitted: [ledger-notes, notes-index]
@@ -281,6 +367,12 @@ cases:
     press: [down, enter, enter, down, down, enter, enter, enter, ctrl+c]
     wantImports: 1
     wantShown: [import stopped, "what was already imported stays. nothing is published.", "› import the rest"]
+  - name: an-interrupted-read-is-a-stopped-import
+    import: interrupted
+    press: [down, enter, enter, down, down, enter, enter, enter, ctrl+c]
+    wantImports: 1
+    wantShown: [import stopped]
+    wantHidden: ["the import didn't finish"]
   - name: an-import-that-works
     press: [down, enter, enter, down, down, enter, enter, enter]
     wantImports: 1
@@ -288,9 +380,14 @@ cases:
       - "you're set up"
       - 12 sessions imported. nothing is published.
       - "› open your sessions  peasant web start"
-      - "publish a session  peasant village push"
       - "log in to peasant online  peasant village login"
       - finish
+    wantHidden: [publish a session]
+  - name: publishing-is-offered-when-logged-in
+    loggedIn: true
+    press: [down, enter, enter, down, down, enter, enter, enter]
+    wantImports: 1
+    wantShown: ["publish a session  peasant village push"]
   - name: an-import-that-brings-more-than-was-chosen
     import: more
     press: [down, enter, enter, down, down, enter, enter, enter]
@@ -316,7 +413,7 @@ cases:
     wantLeft: true
     wantNext: web-start
   - name: logging-in-later
-    press: [down, enter, enter, down, down, enter, enter, enter, down, down, enter]
+    press: [down, enter, enter, down, down, enter, enter, enter, down, enter]
     wantImports: 1
     wantLeft: true
     wantNext: village-login
@@ -333,3 +430,14 @@ cases:
   - name: a-window-too-small-keeps-the-place
     sizes: [52x16]
     wantShown: [make this window a little bigger]
+  - name: a-small-window-does-not-move-the-step
+    shrinkAfter: 3
+    press: [down, enter, enter, esc]
+    wantShown: ["your place is kept: step 2 of 3, import & privacy"]
+  - name: a-small-window-can-stop-an-import
+    import: waits
+    shrinkAfter: 8
+    press: [down, enter, enter, down, down, enter, enter, enter]
+    wantImports: 1
+    wantShown: [make this window a little bigger, ctrl+c stop]
+    wantHidden: [q quit]

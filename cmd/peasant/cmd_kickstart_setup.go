@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -68,6 +69,11 @@ func runKickstartSetupWith(cmd *cobra.Command, configPath string, port int, deps
 	if err != nil {
 		return fmt.Errorf("setup can't start: %w", err)
 	}
+	// The setup has the whole window. Anything else written to the terminal
+	// would tear the page, so it is kept until setup closes.
+	held := &heldOutput{to: cmd.ErrOrStderr()}
+	cmd.SetErr(held)
+	defer held.release()
 	th := theme.New(themeModeFor(loaded))
 	ctx, cancel := context.WithCancel(cmd.Context())
 	defer cancel()
@@ -78,7 +84,7 @@ func runKickstartSetupWith(cmd *cobra.Command, configPath string, port int, deps
 
 	program := setup.New(setup.Deps{
 		Theme: th, Context: ctx, Source: kickstartSetupSource(cmd, configPath),
-		Connected: villageAlreadyConnected(configDirOverride(cmd)),
+		Connected: func() bool { return villageAlreadyConnected(configDirOverride(cmd)) },
 		Login:     kickstartLoginFunc(cmd, configPath), LoginWait: auth.LoginWaitWords(),
 		Browser: server.open,
 		Scan: func(ctx context.Context, progress discovery.ScanProgress) (setup.Found, error) {
@@ -100,14 +106,13 @@ func runKickstartSetupWith(cmd *cobra.Command, configPath string, port int, deps
 		Animation: animation.IngestAnimation(),
 	})
 
-	// The setup has the whole window. A log line written into it would tear
-	// the page, so the loggers are quiet until it closes.
 	restore := muteDefaultLoggers()
 	err = deps.runModel(program)
 	cancel()
 	server.stop()
 	previews.close()
 	restore()
+	held.release()
 	if err != nil {
 		return fmt.Errorf("setup: %w", err)
 	}
@@ -115,10 +120,46 @@ func runKickstartSetupWith(cmd *cobra.Command, configPath string, port int, deps
 	if outcome.Result != nil && len(outcome.Result.Diagnostics) > 0 {
 		fmt.Fprintln(cmd.ErrOrStderr(), ftue.IngestDiagnosticsText(outcome.Result.Diagnostics))
 	}
-	if outcome.Next == "" {
+	return runNextStep(cmd, outcome.Next, server, deps)
+}
+
+// runNextStep does what the person chose on setup's last page.
+func runNextStep(cmd *cobra.Command, next onboarding.NextStep, server *setupServer, deps kickstartSetupDeps) error {
+	if next == "" {
 		return nil
 	}
-	return deps.runNext(cmd, nextCommandArgs(cmd, outcome.Next, port))
+	if next == onboarding.NextStepWebStart && server.answers(cmd.Context()) {
+		// `peasant web start` refuses a port that is served. The sessions are
+		// already there to open.
+		address := dashboardBaseURL(server.port)
+		fmt.Fprintf(cmd.OutOrStdout(), "peasant is already running at %s\n", address)
+		return deps.openBrowser(address)
+	}
+	return deps.runNext(cmd, nextCommandArgs(cmd, next, server.port))
+}
+
+// heldOutput keeps what is written to it until release, and passes on the rest.
+type heldOutput struct {
+	mu       sync.Mutex
+	to       io.Writer
+	kept     bytes.Buffer
+	released bool
+}
+
+func (h *heldOutput) Write(data []byte) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.released {
+		return h.to.Write(data)
+	}
+	return h.kept.Write(data)
+}
+
+func (h *heldOutput) release() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.released = true
+	_, _ = h.kept.WriteTo(h.to)
 }
 
 // kickstartSetupSource binds setup to this computer's configuration, Claude
@@ -163,25 +204,26 @@ type setupPreviews struct {
 	cmd        *cobra.Command
 	theme      theme.Theme
 	configPath string
-	closers    []func()
+	db         *store.Store
+	closeStore func()
 }
 
 func (p *setupPreviews) source(listings []onboarding.SessionListing, inventory discovery.ProviderInventory, contexts kickstart.ListingPreviewContextSource) kit.BodySource {
-	// Without a store the preview reads the transcript the harness wrote.
-	db, closeStore, err := openSetupStore(p.cmd, p.configPath)
-	if err != nil {
-		db, closeStore = nil, func() {}
+	if p.db == nil {
+		// Without a store the preview reads the transcript the harness wrote.
+		if db, closeStore, err := openSetupStore(p.cmd, p.configPath); err == nil && db != nil {
+			p.db, p.closeStore = db, closeStore
+		}
 	}
-	p.closers = append(p.closers, closeStore)
-	return kickstartPreview(p.cmd, db, p.theme, listings,
+	return kickstartPreview(p.cmd, p.db, p.theme, listings,
 		kickstart.WithListingPreviewContextSource(contexts), kickstart.WithDiscoveryInventory(inventory))
 }
 
 func (p *setupPreviews) close() {
-	for _, closeStore := range p.closers {
-		closeStore()
+	if p.db != nil {
+		p.closeStore()
+		p.db = nil
 	}
-	p.closers = nil
 }
 
 // setupServer serves the browser's setup from this process for as long as the
@@ -210,6 +252,9 @@ func (s *setupServer) open(ctx context.Context) (setup.Page, error) {
 	if addr, served := api.ServedLoopbackAddr(s.port); served {
 		if !servesSetup(ctx, addr) {
 			return setup.Page{}, fmt.Errorf("port %d is taken by another program, or by an older peasant. choose another port with peasant kickstart --port", s.port)
+		}
+		if s.choosesFolders() {
+			return setup.Page{}, fmt.Errorf("a peasant that may use other folders is running on port %d. choose another port with peasant kickstart --port", s.port)
 		}
 		_ = s.openBrowser(page.URL)
 		return page, nil
@@ -240,6 +285,24 @@ func (s *setupServer) open(ctx context.Context) (setup.Page, error) {
 	page.Ours, page.Ended = true, ended
 	_ = s.openBrowser(page.URL)
 	return page, nil
+}
+
+// choosesFolders reports whether this command was given its configuration or
+// data. A running server does not say which it uses, so it can't stand in then.
+func (s *setupServer) choosesFolders() bool {
+	for _, name := range []string{"config", "config-dir", "data-dir"} {
+		if flag := commandFlag(s.cmd, name); flag != nil && flag.Changed {
+			return true
+		}
+	}
+	return false
+}
+
+// answers reports whether a peasant that can stand in for this one's server is
+// already running.
+func (s *setupServer) answers(ctx context.Context) bool {
+	addr, served := api.ServedLoopbackAddr(s.port)
+	return served && !s.choosesFolders() && servesSetup(ctx, addr)
 }
 
 // stop ends the server this process started and waits for it. End the context
@@ -299,6 +362,16 @@ func nextCommandArgs(cmd *cobra.Command, next onboarding.NextStep, port int) []s
 	return args
 }
 
+// nextCommandError is a next command that ran and failed. peasant exits with the
+// status the command chose.
+type nextCommandError struct {
+	code defaults.ExitCode
+	err  error
+}
+
+func (e *nextCommandError) Error() string { return e.err.Error() }
+func (e *nextCommandError) Unwrap() error { return e.err }
+
 // runPeasant runs this executable in the same terminal and waits for it.
 func runPeasant(cmd *cobra.Command, args []string) error {
 	self, err := os.Executable()
@@ -317,6 +390,7 @@ func runPeasant(cmd *cobra.Command, args []string) error {
 		if errors.As(err, &exit) {
 			// The command said why it failed.
 			cmd.SilenceErrors = true
+			return &nextCommandError{code: defaults.ExitCode(exit.ExitCode()), err: err}
 		}
 		return err
 	}
