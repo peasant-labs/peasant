@@ -18,6 +18,13 @@
   color: var(--ink);
 }
 
+/* For what floats at the right edge of the page: how much of it the panel takes. */
+@media (width >= 768px) {
+  [data-feedback-open] {
+    --feedback-dock-width: var(--fbp-width);
+  }
+}
+
 /* Beside the page where both fit. Below that the panel lies over the page. */
 @media (width >= 1200px) {
   [data-feedback-docked] .asb-layout {

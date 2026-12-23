@@ -129,7 +129,10 @@ const PLAY: Record<string, (value: never) => void | Promise<unknown>> = {
   link: (name: string) => {
     expect(within(panel()!).getByRole('link', { name })).toHaveAttribute('href', (open.mock.calls as unknown[][])[0][0]);
   },
-  panel: (shown: boolean) => { expect(panel() !== null).toBe(shown); },
+  panel: (shown: boolean) => {
+    expect(panel() !== null).toBe(shown);
+    expect(document.documentElement.hasAttribute('data-feedback-open')).toBe(shown);
+  },
   docked: (docked: boolean) => waitFor(() => expect(document.documentElement.hasAttribute('data-feedback-docked')).toBe(docked)),
   captured: (wanted: string[]) => waitFor(() => expect(captured()).toEqual(wanted)),
   saved: (files: string[]) => { expect(capture.downloadPngBlob.mock.calls.map((call) => call[1])).toEqual(files); },
