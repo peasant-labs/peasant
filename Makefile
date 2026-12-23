@@ -276,13 +276,13 @@ dev:
 		exit 1; \
 	fi
 	@trap 'kill 0' EXIT; \
-		go run ./cmd/peasant web start --dev & \
+		go run ./cmd/peasant web start --dev --no-browser & \
 		(cd web && pnpm dev) & \
 		wait
 
 restart: build
 	-./peasant web stop
-	./peasant web start
+	./peasant web start --background
 
 docs: docs-cli
 	@echo "Docs generated (CLI reference; API specs now live in the schema module)"

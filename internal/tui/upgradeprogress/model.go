@@ -3,18 +3,19 @@
 //
 // The store's Upgrade reports one UpgradeEvent per step moment. This package
 // turns those events into the three answers the screen owes a person: that an
-// upgrade is running (the header and the current step), what remains (the
-// step list), and how much is done (a counted bar where the step reports a
-// count, or elapsed time and write-ahead-log growth where it cannot). It
-// renders no fraction for a step the store cannot count.
+// upgrade is running (the header), what remains (the numbered steps), and how
+// much is done (a count where the step reports one, or elapsed time and the
+// bytes written where it cannot). It renders no fraction for a step the store
+// cannot count.
 //
 // Every terminal row is composed from the layout primitives in
-// internal/tui/kit: ProgressMatrix owns the counted bar row, Panel owns the
-// fitted block, and FitCell owns the two-column step line.
+// internal/tui/kit: Panel owns the fitted block, and FitCell owns the columns
+// of a step line.
 package upgradeprogress
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -65,11 +66,6 @@ func (o Outcome) String() string {
 	default:
 		return "unknown"
 	}
-}
-
-// stopped reports whether a cancellation or failure can mark an active step.
-func (o Outcome) stopped() bool {
-	return o == OutcomeStoppedByUser || o == OutcomeFailedStep
 }
 
 // outcomesByName is the closed set indexed by its reader-facing names. It is
@@ -162,8 +158,7 @@ func (m *Model) SetSize(width, height int) {
 
 var _ kit.Sizeable = (*Model)(nil)
 
-// Init starts no animation: the spinner ticks only while a long uncounted
-// step is running.
+// Init starts no animation: the spinner ticks only while a step is running.
 func (m Model) Init() tea.Cmd { return nil }
 
 // Update applies one event, the final report, a resize, or a spinner frame.
@@ -180,9 +175,8 @@ func (m Model) Update(message tea.Msg) (Model, tea.Cmd) {
 	case spinner.TickMsg:
 		var cmd tea.Cmd
 		m.spinner, cmd = m.spinner.Update(msg)
-		if !m.runningLongUncounted() {
-			// The spinner animates only while a long uncounted step runs; a
-			// finished step must not keep the renderer awake.
+		if !m.running() {
+			// A finished step must not keep the renderer awake.
 			m.spinnerRequested = false
 			return m, nil
 		}
@@ -216,7 +210,7 @@ func (m Model) applyEvent(event store.UpgradeEvent) (Model, tea.Cmd) {
 			state.estimate, state.hasEstimate = estimate, true
 		}
 	}
-	if !m.runningLongUncounted() {
+	if !m.running() {
 		m.spinnerRequested = false
 		return m, nil
 	}
@@ -235,20 +229,9 @@ func (m *Model) applyFinal(msg FinalMsg) {
 	m.spinnerRequested = false
 }
 
-// runningLongUncounted reports whether a started, unfinished step is long and
-// reports no count, which is the one case that shows a spinner.
-func (m Model) runningLongUncounted() bool {
-	for index, state := range m.steps {
-		if !state.started || state.finished {
-			continue
-		}
-		step := m.plan.Steps[index-1]
-		if step.Cost.Long() && step.Counts == store.UpgradeUnitNone {
-			return true
-		}
-	}
-	return false
-}
+// running reports whether a step has started and not finished, which is when
+// the spinner turns.
+func (m Model) running() bool { return !m.final && m.stoppedStep() != 0 }
 
 // stoppedStep is the step that was running when a stop or failure ended the
 // upgrade. It is the last started step without a finished event.
@@ -292,27 +275,26 @@ func (m Model) totalElapsed() time.Duration {
 	return total
 }
 
-// View renders the header, the step list, and the footer through one kit
-// panel. It occupies only its content rows; the caller owns the surrounding
-// terminal.
+// View renders the header, the numbered steps, and what to know at the end. It
+// occupies only its content rows; the caller owns the surrounding terminal.
 func (m Model) View() string {
 	styles := m.theme.Styles()
-	header := styles.Header.Render(m.headerLine())
+	lines := m.headerLines()
+	lines = append(lines, "")
 	footer := m.footerLines()
-	allRows := m.stepRows()
-	reserved := 1 + len(footer)
-	windowRows := false
-	if m.height > 0 && len(allRows)+reserved > m.height {
+	if len(footer) > 0 {
+		footer = append([]string{""}, footer...)
+	}
+	all, active := m.stepRows()
+	reserved := len(lines) + len(footer)
+	if m.height > 0 && len(all)+reserved > m.height {
 		// Reserve the row the hidden-steps line needs before selecting rows,
 		// so a windowed plan never drops that line for lack of space.
 		reserved++
-		windowRows = true
 	}
-	rows, hidden := m.windowRows(allRows, reserved)
-	lines := make([]string, 0, 2+len(rows)+len(footer))
-	lines = append(lines, header)
-	if windowRows && hidden > 0 {
-		lines = append(lines, styles.Muted.Render(fmt.Sprintf("  … %d earlier step(s)", hidden)))
+	rows, hidden := m.windowRows(all, active, reserved)
+	if hidden > 0 {
+		lines = append(lines, styles.Muted.Render(fmt.Sprintf("  … %s before these", countSteps(hidden))))
 	}
 	lines = append(lines, rows...)
 	lines = append(lines, footer...)
@@ -324,181 +306,183 @@ func (m Model) View() string {
 	return panel.View()
 }
 
-func (m Model) headerLine() string {
-	var header string
-	switch {
-	case m.plan.From == m.plan.To && len(m.plan.Steps) > 0:
-		header = fmt.Sprintf("upgrading the local store · schema %d · %d owed step(s)", m.plan.From, len(m.plan.Steps))
-	case m.plan.From == m.plan.To:
-		header = fmt.Sprintf("upgrading the local store · schema %d", m.plan.From)
-	default:
-		header = fmt.Sprintf("upgrading the local store · schema %d → %d", m.plan.From, m.plan.To)
+// headerLines names the upgrade, where it is, and that it is safe to stop.
+func (m Model) headerLines() []string {
+	styles := m.theme.Styles()
+	total := displayDuration(m.totalElapsed())
+	if m.final {
+		title := map[Outcome]string{
+			OutcomeDone:           "upgraded your local store",
+			OutcomeStoppedByUser:  "the upgrade stopped",
+			OutcomeRefusedLowDisk: "the upgrade did not start",
+			OutcomeRefusedConsent: "the upgrade did not start",
+			OutcomeFailedStep:     "the upgrade failed",
+		}[m.outcome]
+		if m.outcome == OutcomeDone {
+			return []string{styles.Success.Render("✓ ") + styles.Header.Render(title) +
+				styles.Muted.Render(fmt.Sprintf(" · %s in %s", countSteps(len(m.report.Steps)), total))}
+		}
+		header := styles.Danger.Render("✗ ") + styles.Header.Render(title)
+		if index := m.stoppedStep(); index != 0 {
+			header += styles.Muted.Render(fmt.Sprintf(" · step %d of %d · %s", index, len(m.plan.Steps), total))
+		}
+		return []string{header}
 	}
-	if m.plan.StoreBytes > 0 {
-		header += " · " + formatBytes(m.plan.StoreBytes)
+	header := styles.Header.Render("upgrading your local store")
+	if len(m.plan.Steps) > 0 {
+		header += styles.Muted.Render(" · ") + styles.Base.Render(fmt.Sprintf("step %d of %d", m.activeStep(), len(m.plan.Steps))) +
+			styles.Muted.Render(" · ") + styles.Base.Render(total)
 	}
-	return header
+	return []string{header, styles.Muted.Render("ctrl+c stops safely. finished steps are kept.")}
 }
 
-// stepRows renders one line per planned step, plus the active step's detail
-// line when the step reports a count or is a running long uncounted step.
-func (m Model) stepRows() []string {
+// rowRange is the rows one step occupies.
+type rowRange struct{ start, end int }
+
+// stepRows renders one numbered line per planned step, and a second line under
+// a running step that has more to tell. It also returns the active step's rows.
+func (m Model) stepRows() ([]string, rowRange) {
 	if len(m.plan.Steps) == 0 {
-		return []string{m.theme.Styles().Muted.Render("  no steps to run")}
+		return []string{m.theme.Styles().Muted.Render("  no steps to run")}, rowRange{0, 1}
 	}
 	rows := make([]string, 0, len(m.plan.Steps))
+	active, focus := m.activeStep(), rowRange{0, 1}
 	for index := 1; index <= len(m.plan.Steps); index++ {
-		step := m.plan.Steps[index-1]
-		row, detail := m.stepLine(index, step, m.steps[index])
-		rows = append(rows, row)
-		if detail != "" {
-			rows = append(rows, detail)
+		start := len(rows)
+		rows = append(rows, m.stepLine(index))
+		if detail := m.runningDetail(index); detail != "" {
+			rows = append(rows, m.theme.Styles().Muted.Render(kit.FitCell("", m.titleColumn())+detail))
+		}
+		if index == active {
+			focus = rowRange{start, len(rows)}
 		}
 	}
-	return rows
+	return rows, focus
 }
 
-func (m Model) stepLine(index int, step store.UpgradeStep, state *stepState) (string, string) {
-	icon, iconStyle := m.stepIcon(index, state)
-	right := fmt.Sprintf("step %d of %d", index, len(m.plan.Steps))
-	detail := ""
-	if state != nil && (state.started || state.finished) {
-		right += "  " + displayDuration(state.last.Elapsed)
-		if !state.finished {
-			detail = m.runningDetail(step, state)
+// stepValueWidth holds the longest value a step line ends with: a pair of
+// grouped seven-digit counts.
+const stepValueWidth = len("1,000,000 / 1,000,000")
+
+// numberWidth is the width of the last step's number.
+func (m Model) numberWidth() int { return len(strconv.Itoa(len(m.plan.Steps))) }
+
+// titleColumn is where a step's title starts: icon, space, "N.", two spaces.
+func (m Model) titleColumn() int { return m.numberWidth() + 5 }
+
+// titleWidth is one title column for the whole plan, so the values line up
+// close to the titles on a wide terminal.
+func (m Model) titleWidth() int {
+	width := 0
+	for _, step := range m.plan.Steps {
+		width = max(width, lipgloss.Width(step.Title))
+	}
+	if m.width > 0 {
+		width = min(width, m.width-m.titleColumn()-2-stepValueWidth)
+	}
+	return max(width, 12)
+}
+
+func (m Model) stepLine(index int) string {
+	styles := m.theme.Styles()
+	step, state := m.plan.Steps[index-1], m.steps[index]
+	icon, title, value := " ", styles.Muted, ""
+	switch {
+	case state == nil || !state.started:
+		if step.Cost.Long() {
+			value = "slower"
 		}
-	} else if step.Cost.Long() && step.Counts == store.UpgradeUnitNone {
-		right += "  long"
+	case state.finished:
+		icon, title, value = "✓", styles.Success, displayDuration(state.last.Elapsed)
+	case m.final:
+		icon, title, value = "✗", styles.Danger, displayDuration(state.last.Elapsed)
+	default:
+		icon, title, value = ansi.Strip(m.spinner.CurrentFrame()), styles.Accent, displayDuration(state.last.Elapsed)
+		if step.Counts != store.UpgradeUnitNone && state.last.Of > 0 {
+			value = groupDigits(state.last.Done) + " / " + groupDigits(state.last.Of)
+		}
 	}
-	return m.fitRow(icon+" "+step.Title, iconStyle, right), detail
+	return title.Render(kit.FitCell(icon, 2)) +
+		styles.Muted.Render(fmt.Sprintf("%*d.  ", m.numberWidth(), index)) +
+		title.Render(kit.FitCell(step.Title, m.titleWidth())) +
+		styles.Muted.Render(fmt.Sprintf("  %*s", stepValueWidth, value))
 }
 
-// fitRow composes the step line from two fitted cells. right is ASCII, so its
-// byte length is its display width.
-func (m Model) fitRow(left string, leftStyle lipgloss.Style, right string) string {
-	styles := m.theme.Styles()
-	if m.width <= 0 {
-		return leftStyle.Render(left) + "  " + styles.Muted.Render(right)
+// runningDetail is what a running step knows beyond its own line: the time so
+// far and the time left where the step counts, and how much was written where
+// it cannot.
+func (m Model) runningDetail(index int) string {
+	step, state := m.plan.Steps[index-1], m.steps[index]
+	if state == nil || !state.started || state.finished || m.final {
+		return ""
 	}
-	rightWidth := len(right)
-	leftWidth := m.width - rightWidth - 2
-	if leftWidth < 12 {
-		leftWidth = 12
-	}
-	return leftStyle.Render(kit.FitCell(left, leftWidth)) + "  " + styles.Muted.Render(kit.FitCell(right, rightWidth))
-}
-
-func (m Model) stepIcon(index int, state *stepState) (string, lipgloss.Style) {
-	styles := m.theme.Styles()
-	if state == nil || !state.started {
-		return "○", styles.Muted
-	}
-	if state.finished {
-		return "✓", styles.Success
-	}
-	if m.final && m.outcome.stopped() && index == m.activeStep() {
-		return "✗", styles.Danger
-	}
-	return "●", styles.Accent
-}
-
-// runningDetail renders the active step's second line: a counted bar or the
-// spinner with elapsed time and write-ahead-log growth.
-func (m Model) runningDetail(step store.UpgradeStep, state *stepState) string {
-	styles := m.theme.Styles()
 	if step.Counts != store.UpgradeUnitNone && state.last.Of > 0 {
-		lines := kit.ProgressMatrix([]kit.ProgressRow{{
-			Label: strings.ToLower(step.Counts.String()), Done: int(state.last.Done), Total: int(state.last.Of),
-		}})
-		detail := styles.Base.Render("    " + lines[0].Bar)
-		if lines[0].Elapsed != "" {
-			detail += styles.Muted.Render("  " + lines[0].Elapsed)
-		}
-		estimate := "estimate pending"
+		detail := step.Counts.String() + " · " + displayDuration(state.last.Elapsed) + " so far"
 		if state.hasEstimate {
-			estimate = "estimate " + displayDuration(state.estimate)
+			detail += " · about " + displayDuration(state.estimate) + " left"
 		}
-		return detail + styles.Muted.Render("  "+estimate)
+		return detail
 	}
 	if step.Cost.Long() && step.Counts == store.UpgradeUnitNone {
-		frame := m.spinner.View()
-		return styles.Base.Render("    "+frame) + styles.Muted.Render(fmt.Sprintf(
-			"  %s elapsed · write-ahead log grew %s",
-			displayDuration(state.last.Elapsed), formatBytes(state.last.WALBytes)))
+		return formatBytes(state.last.WALBytes) + " written so far. this step cannot say how much is left."
 	}
 	return ""
 }
 
+// footerLines says what an upgrade that did not finish left behind.
 func (m Model) footerLines() []string {
 	styles := m.theme.Styles()
-	total := m.totalElapsed()
-	if m.final {
-		if m.err != nil && len(m.plan.Steps) > 0 && len(m.report.Steps) == len(m.plan.Steps) {
-			// The command returns the full error too. Bound the inline block
-			// so an arbitrarily long error cannot consume the terminal.
-			panel := kit.NewPanel(m.theme)
-			panel.SetSize(m.width, 0)
-			message := strings.Join(strings.Fields(mdrender.Sanitize(m.err.Error())), " ")
-			panel.Wrapped(styles.Danger, "  the command then failed: "+message)
-			errorLines := strings.Split(panel.View(), "\n")
-			if len(errorLines) > 4 {
-				errorLines = append(errorLines[:3], styles.Muted.Render("  … see the full error below"))
-			}
-			return append([]string{styles.Danger.Render(fmt.Sprintf(
-				"  all %d step(s) committed · the store is at schema %d", len(m.report.Steps), m.report.To))}, errorLines...)
+	if !m.final {
+		if len(m.plan.Steps) == 0 {
+			return []string{styles.Muted.Render("the store is already current")}
 		}
-		switch m.outcome {
-		case OutcomeDone:
-			return []string{styles.Muted.Render(fmt.Sprintf(
-				"  finished %d step(s) in %s · schema %d → %d", len(m.report.Steps), displayDuration(total), m.report.From, m.report.To))}
-		case OutcomeStoppedByUser:
-			if m.stoppedStep() == 0 {
-				if len(m.report.Steps) == 0 {
-					return []string{styles.Danger.Render("  stopped before any step ran · nothing was changed")}
-				}
-				return []string{styles.Danger.Render(fmt.Sprintf(
-					"  stopped before the next step · %d step(s) finished and are kept", len(m.report.Steps)))}
-			}
-			return []string{
-				styles.Danger.Render("  stopped by user · the running step rolled back; finished steps are kept"),
-				styles.Muted.Render(fmt.Sprintf("  %d step(s) finished before the stop · total elapsed %s", len(m.report.Steps), displayDuration(total))),
-			}
-		case OutcomeRefusedLowDisk:
-			return []string{styles.Danger.Render("  refused: not enough free disk · nothing was changed")}
-		case OutcomeRefusedConsent:
-			return []string{styles.Danger.Render("  consent was declined · nothing was changed")}
-		case OutcomeFailedStep:
-			if m.stoppedStep() == 0 {
-				if len(m.report.Steps) == 0 {
-					return []string{styles.Danger.Render("  failed before any step ran · nothing was changed")}
-				}
-				return []string{styles.Danger.Render(fmt.Sprintf(
-					"  failed before the next step · %d step(s) finished and are kept", len(m.report.Steps)))}
-			}
-			return []string{
-				styles.Danger.Render("  failed: the running step rolled back; the steps before it are kept"),
-				styles.Muted.Render(fmt.Sprintf("  %d step(s) finished before the failure · total elapsed %s", len(m.report.Steps), displayDuration(total))),
-			}
+		return nil
+	}
+	const unchanged = "nothing was changed."
+	finished := len(m.report.Steps)
+	kept := unchanged
+	switch {
+	case finished == 1:
+		kept = "1 step finished and is kept."
+	case finished > 1:
+		kept = countSteps(finished) + " finished and are kept."
+	}
+	if m.err != nil && len(m.plan.Steps) > 0 && finished == len(m.plan.Steps) {
+		// The command returns the full error too. Bound the inline block
+		// so an arbitrarily long error cannot consume the terminal.
+		panel := kit.NewPanel(m.theme)
+		panel.SetSize(m.width, 0)
+		message := strings.Join(strings.Fields(mdrender.Sanitize(m.err.Error())), " ")
+		panel.Wrapped(styles.Danger, "then the command failed: "+message)
+		errorLines := strings.Split(panel.View(), "\n")
+		if len(errorLines) > 4 {
+			errorLines = append(errorLines[:3], styles.Muted.Render("… see the full error below"))
 		}
+		return append([]string{styles.Base.Render(fmt.Sprintf(
+			"%s the store is at schema %d.", kept, m.report.To))}, errorLines...)
 	}
-	if len(m.plan.Steps) == 0 {
-		return []string{styles.Muted.Render("  the store is already current")}
+	if m.stoppedStep() != 0 {
+		kept = "the running step was undone. " + kept
 	}
-	lines := []string{
-		styles.Muted.Render(fmt.Sprintf("  total elapsed %s · %d step(s) planned", displayDuration(total), len(m.plan.Steps))),
-		styles.Muted.Render("  ctrl+c rolls back the current step; finished steps are kept"),
+	switch m.outcome {
+	case OutcomeStoppedByUser:
+		return []string{styles.Base.Render("you stopped it. " + kept)}
+	case OutcomeRefusedLowDisk:
+		return []string{styles.Base.Render("there is not enough free disk space. " + unchanged)}
+	case OutcomeRefusedConsent:
+		return []string{styles.Base.Render("you said no. " + unchanged)}
+	case OutcomeFailedStep:
+		return []string{styles.Base.Render(kept)}
+	default:
+		return nil
 	}
-	if m.plan.HasLongStep() {
-		lines = append(lines, styles.Muted.Render("  long steps read all stored rows or text; a precise fraction is not available"))
-	}
-	return lines
 }
 
 // windowRows keeps every row when they fit in the rows the header and footer
 // leave. Otherwise it keeps the active step's pair first, then the rows after
 // it (what remains), then rows before it as space allows. The returned hidden
 // count is how many rows before the active step were dropped.
-func (m Model) windowRows(rows []string, reserved int) ([]string, int) {
+func (m Model) windowRows(rows []string, active rowRange, reserved int) ([]string, int) {
 	if m.height <= 0 || len(rows)+reserved <= m.height {
 		return rows, 0
 	}
@@ -506,7 +490,7 @@ func (m Model) windowRows(rows []string, reserved int) ([]string, int) {
 	if available <= 0 {
 		return nil, len(rows)
 	}
-	start, end := m.activeRowBoundary(rows)
+	start, end := active.start, active.end
 	keep := make([]bool, len(rows))
 	used := 0
 	selectRow := func(i int) {
@@ -543,36 +527,27 @@ func (m Model) windowRows(rows []string, reserved int) ([]string, int) {
 	return window, hidden
 }
 
-// activeRowBoundary maps the active step to the row range it occupies: one
-// line, or two when its detail line is present.
-func (m Model) activeRowBoundary(rows []string) (start, end int) {
-	active := m.activeStep()
-	if active == 0 || len(rows) == 0 {
-		return 0, 1
-	}
-	position := fmt.Sprintf("step %d of %d", active, len(m.plan.Steps))
-	found := -1
-	for i, row := range rows {
-		if strings.Contains(ansi.Strip(row), position) {
-			found = i
-			break
-		}
-	}
-	if found < 0 {
-		return 0, 1
-	}
-	end = found + 1
-	if end < len(rows) && strings.HasPrefix(ansi.Strip(rows[end]), "    ") {
-		end++
-	}
-	return found, end
+// displayDuration renders whole seconds with a space between the units, as in
+// "5m 12s".
+func displayDuration(d time.Duration) string {
+	text := max(d, 0).Round(time.Second).String()
+	return strings.TrimSpace(strings.NewReplacer("h", "h ", "m", "m ").Replace(text))
 }
 
-func displayDuration(d time.Duration) string {
-	if d < 0 {
-		d = 0
+// groupDigits renders a count with thousands separators.
+func groupDigits(n int64) string {
+	digits := strconv.FormatInt(n, 10)
+	for i := len(digits) - 3; i > 0; i -= 3 {
+		digits = digits[:i] + "," + digits[i:]
 	}
-	return d.Round(time.Second).String()
+	return digits
+}
+
+func countSteps(n int) string {
+	if n == 1 {
+		return "1 step"
+	}
+	return strconv.Itoa(n) + " steps"
 }
 
 // formatBytes renders a byte count in human units.

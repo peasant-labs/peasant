@@ -1127,9 +1127,11 @@ func (h *syncHandler) handleSyncLogin(w http.ResponseWriter, _ *http.Request) {
 	// Launch the OAuth flow in a background goroutine. auth.Login opens the
 	// browser and waits for the callback, so we return immediately.
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		defer cancel()
-		if _, loginErr := auth.LoginFrom(ctx, villageURL, false, h.configHome, nil); loginErr != nil {
+		// The login carries its own wait, and its error log goes to this
+		// server's state directory.
+		if _, loginErr := auth.LoginWith(context.Background(), auth.LoginOptions{
+			VillageURL: villageURL, ConfigHome: h.configHome, StateHome: h.stateHome,
+		}); loginErr != nil {
 			slog.Error("village login failed", "err", loginErr)
 		}
 	}()

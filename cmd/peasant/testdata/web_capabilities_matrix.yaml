@@ -7,8 +7,8 @@
 # /projects routes must stay mounted (200 + HTML from the SPA handler) in every
 # case, since capabilities gate discoverability only, never routes.
 #
-# The background cases are the forwarding proof: `web start` without --foreground
-# forks a foreground child, so the advertised set is correct only if
+# The background cases are the forwarding proof: `web start --background`
+# forks a server process, so the advertised set is correct only if
 # --experimental is forwarded to that child. Deleting the forwarding line in
 # cmd_web.go makes exactly experimental-background go red (its advert collapses
 # to empty) while default-background stays green (guarding inverted forwarding).

@@ -85,7 +85,8 @@ commands:
         flags:
           - { name: port, type: int, default: "8690" }
           - { name: dev, type: bool, default: "false" }
-          - { name: foreground, type: bool, default: "false" }
+          - { name: background, type: bool, default: "false" }
+          - { name: foreground, type: bool, default: "false", hidden: true }
           - { name: no-browser, type: bool, default: "false" }
           - { name: verbose, type: bool, default: "false" }
           - { name: experimental, type: bool, default: "false" }
@@ -146,6 +147,10 @@ commands:
       - { name: without-subagents, type: bool, default: "false" }
     exit_cases:
       - args: ["--help"]
+        expect_error: false
+        output_contains: ["village push", "--collective", "--help --verbose"]
+      # Every flag stays one step away.
+      - args: ["--help", "--verbose"]
         expect_error: false
         output_contains: ["push", "--force"]
 

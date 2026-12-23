@@ -136,7 +136,7 @@ $ peasant web start --experimental
 The server advertises `code_map_navigation_v1`, and the dashboard reads it, but
 the header and the palette are the same as on a default server: the registry
 keeps the code map route-only. The flag is per-server-process, and the
-background fork (`peasant web start` without `--foreground`) forwards it.
+background fork (`peasant web start --background`) forwards it.
 
 ### Capability advertisement
 

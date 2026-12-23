@@ -28,16 +28,16 @@ mountedCases:
   - name: notice-is-inserted-above-the-live-block
     scenario: done
     notice: "synthetic warning: search index 100% needs rebuilding"
-    wantContains: ["upgrading the local store", "synthetic warning: search index 100% needs rebuilding", "finished 1 step(s)", "schema 69 → 70"]
-    wantAbsent: ["running step rolled back"]
+    wantContains: ["upgrading your local store", "synthetic warning: search index 100% needs rebuilding", "upgraded your local store", "1 step in"]
+    wantAbsent: ["the running step was undone"]
   - name: cancelled-while-waiting-for-the-lock
     scenario: stopped-before-start
-    wantContains: ["upgrading the local store", "stopped before any step ran", "nothing was changed"]
-    wantAbsent: ["running step rolled back"]
+    wantContains: ["upgrading your local store", "the upgrade stopped", "nothing was changed"]
+    wantAbsent: ["the running step was undone"]
   - name: post-step-failure-preserves-the-committed-schema
     scenario: failed-after-commit
-    wantContains: ["upgrading the local store", "all 1 step(s) committed", "the store is at schema 70", "the command then failed", "could not close the database"]
-    wantAbsent: ["running step rolled back", "nothing was changed"]
+    wantContains: ["upgrading your local store", "1 step finished and is kept", "the store is at schema 70", "then the command failed", "could not close the database"]
+    wantAbsent: ["the running step was undone", "nothing was changed"]
 
 themeCases:
   - name: light-config-uses-the-light-palette

@@ -5,17 +5,21 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
 	"strconv"
+	"sync"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/htmlpage"
 )
 
-// LoginResult holds the outcome of a login callback.
+// LoginResult holds the outcome of a login callback. Err is nil or a
+// *LoginError.
 type LoginResult struct {
 	Credentials *Credentials
 	Err         error
@@ -28,6 +32,43 @@ type callbackServer struct {
 	state      string
 	villageURL string
 	resultCh   chan<- LoginResult
+
+	// turn is held while a callback with this login's state is answered. The
+	// first one decides the login. A later one, such as a reloaded tab, waits
+	// for it and gets the same page: the code works once, so asking again would
+	// turn a login that worked into a refusal.
+	turn    sync.Mutex
+	settled *callbackPage
+
+	mu        sync.Mutex
+	code      string
+	strangers int
+}
+
+// callbackPage is what the browser is shown.
+type callbackPage struct {
+	status int
+	body   []byte
+}
+
+func (p callbackPage) write(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(p.status)
+	_, _ = w.Write(p.body)
+}
+
+// strangerAnswers counts the callbacks that were not for this login.
+func (s *callbackServer) strangerAnswers() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.strangers
+}
+
+// receivedCode is the login code the browser brought back, for the log to hide.
+func (s *callbackServer) receivedCode() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.code
 }
 
 // newCallbackServer creates a callback server that listens for the OAuth redirect.
@@ -55,47 +96,86 @@ func (s *callbackServer) serve() error {
 	return err
 }
 
-// shutdown gracefully shuts down the server.
+// callbackShutdownGrace is how long a finished login waits for the browser to
+// receive its page. A browser also opens spare connections it sends nothing on,
+// and an unbounded shutdown would wait for those.
+const callbackShutdownGrace = time.Second
+
+// shutdown lets the page in flight finish, then closes every connection.
 func (s *callbackServer) shutdown() {
-	_ = s.httpSrv.Shutdown(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), callbackShutdownGrace)
+	defer cancel()
+	if err := s.httpSrv.Shutdown(ctx); err != nil {
+		_ = s.httpSrv.Close()
+	}
 }
 
 // handleCallback receives the OAuth redirect from the village with code+state,
 // then calls the exchange endpoint to obtain credentials.
+//
+// Any page in the browser can request this address, and so can a tab left over
+// from an earlier login. A callback without this login's state gets a page and
+// decides nothing.
 func (s *callbackServer) handleCallback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-
 	if q.Get("state") != s.state {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusBadRequest)
-		w.Write(renderErrorPage("the login could not be verified", "the login state that came back does not match the one this computer sent."))
-		s.resultCh <- LoginResult{Err: fmt.Errorf("state mismatch")}
+		s.mu.Lock()
+		s.strangers++
+		s.mu.Unlock()
+		callbackPage{http.StatusBadRequest, renderErrorPage("the login could not be verified",
+			"the login state that came back does not match the one this computer sent.")}.write(w)
 		return
+	}
+
+	s.turn.Lock()
+	defer s.turn.Unlock()
+	if s.settled != nil {
+		s.settled.write(w)
+		return
+	}
+	page, result := s.answer(q)
+	s.settled = &page
+	page.write(w)
+	s.resultCh <- result
+}
+
+// answer turns this login's callback into the page to show and the outcome.
+func (s *callbackServer) answer(q url.Values) (callbackPage, LoginResult) {
+	fail := func(status int, heading, detail string, failure *LoginError) (callbackPage, LoginResult) {
+		return callbackPage{status, renderErrorPage(heading, detail)}, LoginResult{Err: failure}
+	}
+
+	// peasant online names a login it could not finish with the OAuth error
+	// parameter, so this computer stops waiting at once.
+	switch reason := q.Get("error"); reason {
+	case "":
+	case oauthErrorAccessDenied:
+		return fail(http.StatusOK, "the login was refused", "github was told not to share your account with peasant online.",
+			loginFailure(LoginFailureDenied, nil))
+	default:
+		return fail(http.StatusBadGateway, "the login could not finish", "peasant online could not finish the login.",
+			loginFailure(LoginFailureProvider, nil))
 	}
 
 	code := q.Get("code")
 	if code == "" {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusBadRequest)
-		w.Write(renderErrorPage("the login came back incomplete", "peasant online sent this computer no login code."))
-		s.resultCh <- LoginResult{Err: fmt.Errorf("missing code parameter")}
-		return
+		return fail(http.StatusBadRequest, "the login came back incomplete", "peasant online sent this computer no login code.",
+			loginFailure(LoginFailureNoCode, errors.New("the answer has no code parameter")))
 	}
+	s.mu.Lock()
+	s.code = code
+	s.mu.Unlock()
 
-	creds, err := exchangeCode(s.villageURL, code, s.state)
-	if err != nil {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusBadGateway)
-		w.Write(renderErrorPage("the login could not finish", "peasant online did not accept the login code from this computer."))
-		s.resultCh <- LoginResult{Err: fmt.Errorf("exchange code: %w", err)}
-		return
+	creds, failure := exchangeCode(s.villageURL, code, s.state)
+	if failure != nil {
+		return fail(http.StatusBadGateway, "the login could not finish", "peasant online did not accept the login code from this computer.", failure)
 	}
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	w.Write(renderSuccessPage(creds.Username, s.villageURL))
-	s.resultCh <- LoginResult{Credentials: creds}
+	return callbackPage{http.StatusOK, renderSuccessPage(creds.Username, s.villageURL)}, LoginResult{Credentials: creds}
 }
+
+// oauthErrorAccessDenied is the OAuth 2.0 error code (RFC 6749, 4.1.2.1) for a
+// login the person refused.
+const oauthErrorAccessDenied = "access_denied"
 
 // exchangeCodeRequest is the JSON body sent to the village exchange endpoint.
 type exchangeCodeRequest struct {
@@ -113,10 +193,10 @@ type exchangeCodeResponse struct {
 
 // exchangeCode posts {code, state} to the village exchange endpoint and
 // returns Credentials on success.
-func exchangeCode(villageURL, code, state string) (*Credentials, error) {
+func exchangeCode(villageURL, code, state string) (*Credentials, *LoginError) {
 	reqBody, err := json.Marshal(exchangeCodeRequest{Code: code, State: state})
 	if err != nil {
-		return nil, fmt.Errorf("marshal exchange request: %w", err)
+		return nil, loginFailure(LoginFailureInternal, fmt.Errorf("marshal exchange request: %w", err))
 	}
 
 	client := &http.Client{
@@ -139,21 +219,24 @@ func exchangeCode(villageURL, code, state string) (*Credentials, error) {
 		bytes.NewReader(reqBody),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("post to exchange endpoint: %w", err)
+		return nil, loginFailure(LoginFailureUnreachable, fmt.Errorf("post to exchange endpoint: %w", err))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("exchange endpoint returned status %d", resp.StatusCode)
+		return nil, &LoginError{
+			Failure: LoginFailureStatus, Status: resp.StatusCode,
+			Err: fmt.Errorf("exchange endpoint returned status %d", resp.StatusCode),
+		}
 	}
 
 	var exchResp exchangeCodeResponse
 	if err := json.NewDecoder(resp.Body).Decode(&exchResp); err != nil {
-		return nil, fmt.Errorf("decode exchange response: %w", err)
+		return nil, loginFailure(LoginFailureAnswer, fmt.Errorf("decode exchange response: %w", err))
 	}
 
 	if exchResp.APIKey == "" || exchResp.KeyID == "" || exchResp.UserID == "" || exchResp.Username == "" {
-		return nil, fmt.Errorf("exchange response missing required fields")
+		return nil, loginFailure(LoginFailureAnswer, errors.New("exchange response missing required fields"))
 	}
 
 	return &Credentials{

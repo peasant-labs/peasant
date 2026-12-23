@@ -15,6 +15,7 @@ import {
 } from './testdata/helper-groups-fixture';
 import { readWireDecodeFixture, type WireDecodeCase } from './testdata/grouped-wire-cases';
 import { ShareWizardClient } from './ShareWizardClient';
+import { SessionPickerLabels } from '@/components/share/SessionPicker';
 import { PublishProvider } from '@/contexts/PublishContext';
 import * as useMockConfig from '@/hooks/useMockConfig';
 
@@ -161,7 +162,7 @@ describe('mounted Share chooser wire decoding', () => {
     expect(await screen.findByText(/could not read the grouped sessions response/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'try again' })).toBeInTheDocument();
     // No guessed rows or counts: the chooser body never mounted.
-    expect(document.querySelector('[aria-label="choose sessions to contribute"]')).toBeNull();
+    expect(screen.queryByLabelText(SessionPickerLabels.Chooser)).toBeNull();
     expect(document.querySelector('.gms-tally')).toBeNull();
   });
 

@@ -559,7 +559,11 @@ func renderAutoPublishHookStatus(cmd *cobra.Command, report githooks.PlanReport)
 	decision := autopublish.Decide(rules, repo)
 	switch decision.Outcome() {
 	case autopublish.Bound:
-		fmt.Fprintf(cmd.OutOrStdout(), "\nauto-publish: rules %s publish private to collectives %s\n", strings.Join(decision.Rules, ", "), strings.Join(villageUUIDStrings(decision.Collectives), ", "))
+		readers := autoPublishPrivate
+		if len(decision.Collectives) > 0 {
+			readers = "they publish private to collectives " + strings.Join(villageUUIDStrings(decision.Collectives), ", ")
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "\nauto-publish: rules %s cover this repository; %s\n", strings.Join(decision.Rules, ", "), readers)
 	case autopublish.Paused:
 		fmt.Fprintf(cmd.OutOrStdout(), "\nauto-publish: rules %s are paused; the hook publishes no sessions from this repository\n", strings.Join(decision.Paused, ", "))
 	default:

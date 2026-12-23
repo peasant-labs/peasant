@@ -24,6 +24,7 @@ import { SessionPicker } from '@/components/share/SessionPicker';
 import { RedactionStep } from '@/components/share/RedactionStep';
 import { PushStep } from '@/components/share/PushStep';
 import { usePublishState } from '@/contexts/PublishContext';
+import { everyScanPassed } from '@/lib/share/redactionScan';
 import type { ShareDiscoveryResult, ShareSession, ShareHierarchySession, ShareHelperContext, ShareHelperGroup } from '@/lib/share/types';
 import { HelperScopeExpiredError, type HelperMembersPage } from '@/components/share/HelperGroupTree';
 import { sessionPreviewTitle } from '@/lib/share/sessionLabel';
@@ -359,6 +360,9 @@ type WizardStep = 'select' | 'redact' | 'submit';
 
 // Step descriptors for the fairtrade StepIndicator rail.
 // Title-case labels render lowercase in the browser via CSS (swz-label text-transform).
+/** The rail's step names, for the tests that press them. */
+export const WizardRailLabels = Object.freeze({ Redact: /redact/i, Publish: /publish/i } as const);
+
 const WIZARD_STEPS: FtWizardStep[] = [
   { id: 'select', label: 'choose' },
   { id: 'redact', label: 'redact' },
@@ -622,24 +626,25 @@ export function ShareWizardClient() {
   }, []);
 
   // Which steps the StepIndicator allows jumping to. Choose is always
-  // reachable; Redact and Submit need a non-empty selection. Redaction is
-  // safe-by-default, so Submit is not gated behind an approval.
+  // reachable, Redact needs a selection, and Submit needs a passed scan of
+  // every selected session.
+  const scansPassed = useMemo(() => everyScanPassed(redactionCache, redactionLevel, [...selectedIds].map((id) => ({ id }))), [redactionCache, redactionLevel, selectedIds]);
   const reachable = useMemo<Set<WizardStep>>(() => {
     const r = new Set<WizardStep>(['select']);
     if (selectedIds.size > 0) {
       r.add('redact');
-      r.add('submit');
+      if (scansPassed) r.add('submit');
     }
     return r;
-  }, [selectedIds]);
+  }, [scansPassed, selectedIds]);
 
-  // If the user lands on Submit with nothing selected (e.g. a stale
-  // deep-link), bounce them back to Choose. There is no redaction gate.
+  // Submit without a selection (e.g. a stale deep-link) goes back to Choose,
+  // and without a passed scan to Redact.
   useEffect(() => {
-    if (step === 'submit' && selectedIds.size === 0) {
-      setStep('select');
-    }
-  }, [step, selectedIds]);
+    if (step !== 'submit') return;
+    if (selectedIds.size === 0) setStep('select');
+    else if (!scansPassed) setStep('redact');
+  }, [scansPassed, step, selectedIds]);
 
   const stepIndex = STEP_ORDER.indexOf(step);
 
@@ -763,7 +768,7 @@ export function ShareWizardClient() {
           )}
 
           {/* Step 2 — Redact. Safe-by-default: everything flagged is redacted
-              unless the user opts an item out. No gate — onNext just advances. */}
+              unless the user opts an item out. */}
           {step === 'redact' && (
             <RedactionStep
               sessions={allSessions}
@@ -778,9 +783,9 @@ export function ShareWizardClient() {
             />
           )}
 
-          {/* Step 3 — Submit. Reachable once a selection exists; redaction is
-              safe-by-default so there is no approval gate. */}
-          {step === 'submit' && selectedIds.size > 0 && (
+          {/* Step 3 — Submit. Mounted only when every selected session has a
+              passed scan. */}
+          {step === 'submit' && selectedIds.size > 0 && scansPassed && (
             <PushStep
               sessions={allSessions}
               selectedIds={selectedIds}

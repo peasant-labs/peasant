@@ -1,0 +1,79 @@
+# How `peasant web start` runs, against the real binary. Each case starts it on
+# a free port with its own directories and a stand-in browser opener that
+# records the address it was asked to open.
+#
+# held: the command keeps running and is the server. The PID file names it.
+# stop: how the server is ended.
+#   interrupt - ctrl+c in its terminal
+#   terminate - a termination signal
+#   hangup    - its terminal window closes
+#   command   - `peasant web stop` from another terminal
+# opens: the browser opener was asked for the server's address, once.
+requiredNames:
+  - default
+  - default-stopped-by-command
+  - default-terminated
+  - default-window-closed
+  - default-with-spare-connection
+  - older-foreground-flag
+  - no-browser
+  - opener-fails
+  - background
+cases:
+  - name: default
+    args: []
+    held: true
+    stop: interrupt
+    opens: true
+    want: ['peasant is running at {url}', 'opened it in your browser', 'press ctrl+c to stop', peasant stopped]
+  - name: default-stopped-by-command
+    args: []
+    held: true
+    stop: command
+    opens: true
+    want: ['peasant is running at {url}', peasant stopped]
+  - name: default-terminated
+    args: []
+    held: true
+    stop: terminate
+    opens: true
+    want: [peasant stopped]
+  - name: default-window-closed
+    args: []
+    held: true
+    stop: hangup
+    opens: true
+    want: [peasant stopped]
+  # A browser opens a connection ahead of time and sends nothing on it.
+  - name: default-with-spare-connection
+    args: []
+    spareConnection: true
+    held: true
+    stop: interrupt
+    opens: true
+    want: [peasant stopped]
+  - name: older-foreground-flag
+    args: [--foreground]
+    held: true
+    stop: interrupt
+    opens: true
+    want: ['peasant is running at {url}', 'opened it in your browser']
+  - name: no-browser
+    args: [--no-browser]
+    held: true
+    stop: interrupt
+    opens: false
+    want: ['peasant is running at {url}', 'not opened (--no-browser). open the link above in your browser.', 'press ctrl+c to stop']
+  - name: opener-fails
+    args: []
+    openerFails: true
+    held: true
+    stop: interrupt
+    opens: false
+    want: ['peasant is running at {url}', 'the browser did not open. open the link above in your browser.']
+  - name: background
+    args: [--background]
+    held: false
+    stop: command
+    opens: true
+    want: ['peasant is running at {url}', 'it keeps running in the background. stop it with:', 'peasant web stop --port {port}']

@@ -7,7 +7,7 @@ const DefaultPort = 8690
 
 // Server timeouts and intervals.
 const (
-	ServerShutdownGrace   = 5 * time.Second
+	ServerShutdownGrace   = 2 * time.Second
 	ServerShutdownTimeout = 5 * time.Second
 	ServerBroadcastTick   = 5 * time.Second
 	ServerFlushDelay      = 100 * time.Millisecond

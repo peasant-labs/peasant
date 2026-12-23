@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/peasant-labs/peasant/internal/auth"
 )
 
 // TestLoginURLPrinterPrintsExactURLOnStart proves the callback BuildLoginCommand
-// wires as auth.LoginFrom's onURL argument prints the exact reported login URL
+// wires as auth.LoginWith's onURL argument prints the exact reported login URL
 // immediately, on every call — not conditionally, and not only on a
 // browser-open failure. It exercises the real function BuildLoginCommand uses
 // (loginURLPrinter), rather than the full RunE, so the assertion does not
@@ -27,6 +29,10 @@ func TestLoginURLPrinterPrintsExactURLOnStart(t *testing.T) {
 	}
 	if !strings.Contains(strings.ToLower(got), "log in") {
 		t.Fatalf("printed output = %q, want a prominent log-in prompt alongside the URL", got)
+	}
+	// The address works on this computer only, and the wait is the code's own.
+	if !strings.Contains(got, "open it on this computer. it stops waiting after "+auth.LoginWaitWords()) {
+		t.Errorf("printed output = %q, want where to open the address and how long it waits", got)
 	}
 }
 

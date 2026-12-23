@@ -679,7 +679,9 @@ func kickstartLoginFunc(cmd *cobra.Command, configPath string) kickstart.LoginFu
 		if villageURL == "" {
 			villageURL = defaults.DefaultVillageURL.String()
 		}
-		creds, err := auth.LoginFrom(ctx, villageURL, false, configDir, onURL)
+		creds, err := auth.LoginWith(ctx, auth.LoginOptions{
+			VillageURL: villageURL, ConfigHome: configDir, StateHome: stateDirOverride(cmd), OnURL: onURL,
+		})
 		if err != nil {
 			return "", err
 		}

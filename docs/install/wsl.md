@@ -59,7 +59,7 @@ has coarser modification-time semantics, so keep data WSL-side when you can.
 
 ### 4. Restarting after `wsl --shutdown`
 
-`wsl --shutdown` kills the detached `web start` server **without** removing its PID
+`wsl --shutdown` kills a `web start --background` server **without** removing its PID
 file. Before starting again on the same port, run `peasant web stop` (it cleans up the
 stale PID file), then `peasant web start`.
 
@@ -86,5 +86,5 @@ For a later setup run, read [kickstart rerun and reset behavior](../KICKSTART.md
 
 - All state stays inside the WSL distro (`~/.config|.local/share|.local/state/peasant`),
   reachable from Windows only via `\\wsl$\<distro>\…`.
-- No systemd required: `web start` daemonizes via fork + PID file and `web stop` falls
+- No systemd required: `web start --background` daemonizes via fork + PID file and `web stop` falls
   back to SIGTERM, so it works on both systemd and `systemd=false` distros.
