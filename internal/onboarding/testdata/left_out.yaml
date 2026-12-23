@@ -1,0 +1,140 @@
+# What a saved choice of sessions takes in afterwards. Each case leaves some of
+# the listed sessions out, saves, and asks the canonical matcher about the same
+# sessions and the later ones. wantImported is discovery's answer and
+# wantPublishable is push's, over sessions that are already stored.
+#
+# Every checkout is /fixtures/<project>, and "project/branch/id" is one session.
+# An empty branch is a session that recorded none.
+requiredNames:
+  - session-left-out-with-new-branches-on
+  - session-left-out-with-new-branches-off
+  - branch-left-out-with-new-branches-on
+  - branch-left-out-with-new-branches-off
+  - left-out-branch-stays-out-when-the-setting-is-turned-on-later
+  - session-without-a-branch-left-out
+  - project-left-out
+  - harness-left-out-drops-an-exclusion-for-an-absent-session
+  - choosing-a-left-out-session-again-brings-it-back
+  - choosing-a-left-out-branch-again-brings-it-back
+  - an-exclusion-for-an-absent-branch-is-kept
+  - saving-again-repairs-a-choice-saved-without-exclusions
+cases:
+  - name: session-left-out-with-new-branches-on
+    autoIngest: true
+    listed: [tool/main/ses_a, tool/main/ses_b, tool/dev/ses_c]
+    chosen: [ses_a, ses_c]
+    later: [tool/dev/ses_d, tool/feature/ses_e]
+    wantImported: [ses_a, ses_c, ses_d, ses_e]
+    wantPublishable: [ses_a, ses_c, ses_d]
+  - name: session-left-out-with-new-branches-off
+    autoIngest: false
+    listed: [tool/main/ses_a, tool/main/ses_b, tool/dev/ses_c]
+    chosen: [ses_a, ses_c]
+    later: [tool/dev/ses_d, tool/feature/ses_e]
+    wantImported: [ses_a, ses_c, ses_d]
+    wantPublishable: [ses_a, ses_c, ses_d]
+  - name: branch-left-out-with-new-branches-on
+    autoIngest: true
+    listed: [tool/main/ses_a, tool/dev/ses_b]
+    chosen: [ses_a]
+    # A later session on the branch that was left out stays out with it.
+    later: [tool/dev/ses_c, tool/feature/ses_d]
+    wantImported: [ses_a, ses_d]
+    wantPublishable: [ses_a]
+  - name: branch-left-out-with-new-branches-off
+    autoIngest: false
+    listed: [tool/main/ses_a, tool/dev/ses_b]
+    chosen: [ses_a]
+    later: [tool/dev/ses_c, tool/feature/ses_d]
+    wantImported: [ses_a]
+    wantPublishable: [ses_a]
+  - name: left-out-branch-stays-out-when-the-setting-is-turned-on-later
+    autoIngest: false
+    autoIngestLater: true
+    listed: [tool/main/ses_a, tool/dev/ses_b]
+    chosen: [ses_a]
+    later: [tool/feature/ses_c]
+    wantImported: [ses_a, ses_c]
+    wantPublishable: [ses_a]
+  - name: session-without-a-branch-left-out
+    autoIngest: true
+    listed: [tool/main/ses_a, tool//ses_b]
+    chosen: [ses_a]
+    wantImported: [ses_a]
+    wantPublishable: [ses_a]
+  - name: project-left-out
+    autoIngest: true
+    listed: [tool/main/ses_a, notes/main/ses_b]
+    chosen: [ses_a]
+    # Nothing of the project was chosen, so its new branches stay out too.
+    later: [notes/feature/ses_c]
+    wantImported: [ses_a]
+    wantPublishable: [ses_a]
+  - name: harness-left-out-drops-an-exclusion-for-an-absent-session
+    autoIngest: true
+    saved:
+      mode: selected
+      autoIngestNewBranches: true
+      harnesses:
+        claude-code:
+          projects: [{name: tool, clonePaths: [/fixtures/tool], branches: [main]}]
+          exclusions: {sessions: [ses_gone]}
+    listed: [tool/main/ses_a]
+    chosen: []
+    wantImported: []
+    wantPublishable: []
+  - name: choosing-a-left-out-session-again-brings-it-back
+    autoIngest: true
+    saved:
+      mode: selected
+      autoIngestNewBranches: true
+      harnesses:
+        claude-code:
+          projects: [{name: tool, clonePaths: [/fixtures/tool], branches: [main]}]
+          exclusions: {sessions: [ses_b]}
+    listed: [tool/main/ses_a, tool/main/ses_b]
+    chosen: [ses_a, ses_b]
+    wantImported: [ses_a, ses_b]
+    wantPublishable: [ses_a, ses_b]
+  - name: choosing-a-left-out-branch-again-brings-it-back
+    autoIngest: true
+    saved:
+      mode: selected
+      autoIngestNewBranches: true
+      harnesses:
+        claude-code:
+          projects: [{name: tool, clonePaths: [/fixtures/tool], branches: [main]}]
+          exclusions: {branches: [{clonePath: /fixtures/tool, branches: [dev]}]}
+    listed: [tool/main/ses_a, tool/dev/ses_b]
+    chosen: [ses_a, ses_b]
+    wantImported: [ses_a, ses_b]
+    wantPublishable: [ses_a, ses_b]
+  - name: an-exclusion-for-an-absent-branch-is-kept
+    autoIngest: true
+    saved:
+      mode: selected
+      autoIngestNewBranches: true
+      harnesses:
+        claude-code:
+          projects: [{name: tool, clonePaths: [/fixtures/tool], branches: [main]}]
+          exclusions: {branches: [{clonePath: /fixtures/tool, branches: [dev, old]}]}
+    listed: [tool/main/ses_a, tool/dev/ses_b]
+    chosen: [ses_a, ses_b]
+    later: [tool/old/ses_c]
+    wantImported: [ses_a, ses_b]
+    wantPublishable: [ses_a, ses_b]
+  - name: saving-again-repairs-a-choice-saved-without-exclusions
+    autoIngest: true
+    saved:
+      mode: selected
+      autoIngestNewBranches: true
+      harnesses:
+        claude-code:
+          projects: [{name: tool, clonePaths: [/fixtures/tool], branches: [main]}]
+    listed: [tool/main/ses_a, tool/dev/ses_b]
+    # The old file reads the left-out branch as a new one, so it opens chosen.
+    # The person has to leave it out once more.
+    wantOpened: [ses_a, ses_b]
+    chosen: [ses_a]
+    wantImported: [ses_a]
+    wantPublishable: [ses_a]

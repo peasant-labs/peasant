@@ -69,7 +69,158 @@ func deriveSelection(forest Forest, selected SelectedForest, autoIngest bool, re
 		derived = deriveHarnessFirst(roots)
 	}
 	derived.AutoIngestNewBranches = autoIngest
-	return MergeResidual(derived, residual), nil
+	merged := MergeResidual(derived, residual)
+	dropListedExclusions(merged, projects)
+	dropEmptiedHarnesses(merged, derived, projects)
+	excludeLeftOut(merged, projects)
+	return merged, nil
+}
+
+// WithoutListedExclusions returns the selection without the exclusions of the
+// sessions and branches this forest lists. An editor applies its change to that
+// and calls ExcludeLeftOut, so an exclusion never outlives the choice it records.
+func WithoutListedExclusions(forest Forest, selection config.SelectionConfig) config.SelectionConfig {
+	open := cloneSelection(selection)
+	dropListedExclusions(open, availableProjects(selectionTree(forest)))
+	return open
+}
+
+// ExcludeLeftOut returns the selection with an exclusion for every session of
+// this forest that is not chosen and that the selection would still take in.
+func ExcludeLeftOut(forest Forest, selection config.SelectionConfig) config.SelectionConfig {
+	settled := cloneSelection(selection)
+	excludeLeftOut(settled, availableProjects(selectionTree(forest)))
+	return settled
+}
+
+// checkoutBranch is one named branch of one clone, as one harness recorded it.
+type checkoutBranch struct {
+	harness string
+	clone   string
+	branch  string
+}
+
+func branchOf(candidate ingest.DiscoveryCandidate) checkoutBranch {
+	return checkoutBranch{
+		harness: candidate.Harness.String(), clone: candidate.ClonePath.String(),
+		branch: ingest.NamedBranch(candidate.Branch),
+	}
+}
+
+// dropListedExclusions keeps only the saved exclusions the forest cannot show.
+// The others are answered again: a session or branch that is chosen now must not
+// stay denied, and one that is left out is excluded afresh.
+func dropListedExclusions(selection config.SelectionConfig, projects []availProject) {
+	type listedSession struct{ harness, id string }
+	sessions, branches := map[listedSession]bool{}, map[checkoutBranch]bool{}
+	for _, project := range projects {
+		for _, session := range project.sessions {
+			at := branchOf(session.candidate)
+			sessions[listedSession{at.harness, session.candidate.SessionID.String()}] = true
+			branches[at] = true
+		}
+	}
+	for harness, configured := range selection.Harnesses {
+		var kept config.SelectionExclusions
+		for _, sessionID := range configured.Exclusions.Sessions {
+			if !sessions[listedSession{harness, sessionID}] {
+				kept.Sessions = append(kept.Sessions, sessionID)
+			}
+		}
+		for _, row := range configured.Exclusions.Branches {
+			for _, branch := range row.Branches {
+				if !branches[checkoutBranch{harness: harness, clone: row.ClonePath, branch: branch}] {
+					kept.Branches = excludeBranch(kept.Branches, row.ClonePath, branch)
+				}
+			}
+		}
+		configured.Exclusions = kept
+		selection.Harnesses[harness] = configured
+	}
+}
+
+// dropEmptiedHarnesses removes a harness whose every offered session was left
+// out and of which only exclusions remain. The matcher reads a harness with no
+// positive rule as "everything", which is the opposite of the choice.
+func dropEmptiedHarnesses(merged, derived config.SelectionConfig, projects []availProject) {
+	for _, project := range projects {
+		harness := project.harness.String()
+		if _, chosen := derived.Harnesses[harness]; chosen || len(project.sessions) == 0 {
+			continue
+		}
+		left, ok := merged.Harnesses[harness]
+		if ok && len(left.Projects) == 0 && len(left.Sessions) == 0 {
+			delete(merged.Harnesses, harness)
+		}
+	}
+}
+
+// excludeLeftOut denies the sessions that were on the list and not chosen,
+// wherever the positive rules would take them in. A branch with nothing chosen
+// is denied as a branch, so what is recorded on it later stays out too.
+//
+// Discovery is asked as if new branches come in, whatever the setting is now: to
+// the matcher a branch that was left out is an unlisted one, and the setting can
+// be turned on after this, in the same save or without opening the list again.
+func excludeLeftOut(selection config.SelectionConfig, projects []availProject) {
+	if selection.Mode != config.SelectionModeSelected {
+		return
+	}
+	chosen := map[checkoutBranch]bool{}
+	for _, project := range projects {
+		for _, session := range project.sessions {
+			if session.node.state != triNone {
+				chosen[branchOf(session.candidate)] = true
+			}
+		}
+	}
+	matcher := config.CompileSelectionMatcher(selection)
+	for _, project := range projects {
+		for _, session := range project.sessions {
+			if session.node.state != triNone {
+				continue
+			}
+			imported := matcher.MatchDiscoveryCandidate(session.candidate, true) == ingest.BranchMatchYes
+			published := matcher.MatchBranchCandidate(session.candidate) == ingest.BranchMatchYes
+			if !imported && !published {
+				continue
+			}
+			at := branchOf(session.candidate)
+			configured := selection.Harnesses[at.harness]
+			exclusions := configured.Exclusions
+			if !chosen[at] && canExcludeBranch(at) {
+				exclusions.Branches = excludeBranch(exclusions.Branches, at.clone, at.branch)
+			} else {
+				exclusions.Sessions = appendUnique(exclusions.Sessions, session.candidate.SessionID.String())
+			}
+			configured.Exclusions = exclusions
+			selection.Harnesses[at.harness] = configured
+		}
+	}
+}
+
+// canExcludeBranch reports whether the configuration accepts an exclusion of
+// this branch. A session can have no branch or no clone path, and a harness can
+// record a branch name that Git refuses. Those are excluded by session id.
+func canExcludeBranch(at checkoutBranch) bool {
+	return config.ValidateSelection(config.SelectionConfig{
+		Mode: config.SelectionModeSelected,
+		Harnesses: map[string]config.SelectionHarnessConfig{at.harness: {
+			Exclusions: config.SelectionExclusions{Branches: excludeBranch(nil, at.clone, at.branch)},
+		}},
+	}) == nil
+}
+
+// excludeBranch adds a branch to its clone's one row, sorted.
+func excludeBranch(rows []config.BranchExclusion, clone, branch string) []config.BranchExclusion {
+	for index := range rows {
+		if rows[index].ClonePath == clone {
+			rows[index].Branches = appendUnique(rows[index].Branches, branch)
+			sort.Strings(rows[index].Branches)
+			return rows
+		}
+	}
+	return append(rows, config.BranchExclusion{ClonePath: clone, Branches: []string{branch}})
 }
 
 // MergeResidual copies unavailable saved choices back onto a derived selection.
@@ -1424,10 +1575,9 @@ func mergeExclusions(current, residual config.SelectionExclusions) config.Select
 		merged.Sessions = appendUnique(merged.Sessions, sessionID)
 	}
 	for _, exclusion := range residual.Branches {
-		merged.Branches = append(merged.Branches, config.BranchExclusion{
-			ClonePath: exclusion.ClonePath,
-			Branches:  cloneStrings(exclusion.Branches),
-		})
+		for _, branch := range exclusion.Branches {
+			merged.Branches = excludeBranch(merged.Branches, exclusion.ClonePath, branch)
+		}
 	}
 	return merged
 }

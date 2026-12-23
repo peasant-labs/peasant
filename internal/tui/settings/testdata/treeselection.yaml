@@ -82,6 +82,8 @@ cases:
       claude:
         projects:
           - {gitRemote: "git@github.com:peasant-labs/peasant.git", branches: [develop]}
+        # The checkout has no known path to exclude a branch of, so the session it is.
+        excludedSessions: [ses_p3]
     roots:
       - id: claude
         label: claude
@@ -100,7 +102,7 @@ cases:
                 label: feature
                 meta: {kind: worktree, branch: feature}
                 children:
-                  - {id: sess-p3, label: three, state: unchecked, meta: {kind: session}}
+                  - {id: ses_p3, label: three, state: unchecked, meta: {kind: session}}
 
   # A single session checked inside a multi-session branch -> a loose session
   # pick (not a branch), because the branch is not wholly selected.
