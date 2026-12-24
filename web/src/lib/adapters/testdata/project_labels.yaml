@@ -1,0 +1,7 @@
+# The name each project gets on the metrics page. projects maps a project's key to the label the server sent.
+cases:
+  - {name: a remote is its repository name, projects: {a: 'github.com:acme/widget'}, want: {a: widget}}
+  - {name: a folder is its own name, projects: {a: /home/dev/projects/widget}, want: {a: widget}}
+  - {name: two owners of one name keep the owner, projects: {a: 'github.com:acme/widget', b: 'github.com:other/widget', c: 'github.com:acme/gadget'}, want: {a: acme/widget, b: other/widget, c: gadget}}
+  - {name: two hosts of one repository keep the host, projects: {a: 'github.com:acme/widget', b: 'gitlab.com:acme/widget'}, want: {a: 'github.com:acme/widget', b: 'gitlab.com:acme/widget'}}
+  - {name: a nested group keeps its path, projects: {a: 'gitlab.com:acme/tools/widget', b: 'github.com:acme/widget'}, want: {a: acme/tools/widget, b: acme/widget}}

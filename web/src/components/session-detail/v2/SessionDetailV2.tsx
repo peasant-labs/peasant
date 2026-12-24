@@ -37,6 +37,7 @@ import {
 import type { TurnOutlineSubagentStub, UnverifiedPullRequestSource } from '@peasant-labs/schema';
 import { useTheme } from '@/hooks/useTheme';
 import { useSessionExtras } from '@/hooks/useSessionExtras';
+import { useUsualComparison } from '@/hooks/useUsualComparison';
 import { Button, FeedbackPanel, Skeleton, type MenuItem } from '@/lib/ft-ui';
 import { useChannel } from '@/contexts/WebSocketContext';
 import { isRetryableConnectionFault } from '@/lib/faults';
@@ -1253,6 +1254,7 @@ function SessionDetailViewerBody({
 }: SessionDetailViewerBodyProps) {
   const searchParams = useSearchParams();
   const requestedTurn = routeQuery.turn;
+  const usual = useUsualComparison(detail?.id ?? sessionId, vm !== null);
 
   const viewerCallbacks = {
     onCopyLink: copyLink,
@@ -1342,6 +1344,7 @@ function SessionDetailViewerBody({
             showOutcome={false}
             showSearchTrigger
             showOverview
+            usual={usual}
             showGraphs
             wholeDocument={wholeDocument}
             notes={notes}

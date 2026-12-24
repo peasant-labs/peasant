@@ -130,7 +130,7 @@ function projectIdentity(decoded: string, where: string): ProjectRoute {
   return { kind: ProjectRouteKind.Legacy, projectLabel: decoded };
 }
 
-function routeSegments(pathname: string, prefix: '/map' | '/review' | '/projects'): string[] | ProjectRoute {
+function routeSegments(pathname: string, prefix: '/map' | '/review' | '/projects' | '/analytics'): string[] | ProjectRoute {
   if (pathname === prefix || pathname === `${prefix}/`) return [];
   if (!pathname.startsWith(`${prefix}/`)) return malformed('wrong_route_shape', prefix.slice(1), `the path does not start with ${prefix}/`);
   // next.config.ts sets trailingSlash: true (the static-export/SPA-serving
@@ -149,7 +149,7 @@ function routeSegments(pathname: string, prefix: '/map' | '/review' | '/projects
   return raw;
 }
 
-function parseSingleProjectRoute(pathname: string, prefix: '/map' | '/review'): ProjectRoute {
+function parseSingleProjectRoute(pathname: string, prefix: '/map' | '/review' | '/analytics'): ProjectRoute {
   const segments = routeSegments(pathname, prefix);
   if (!Array.isArray(segments)) return segments;
   if (segments.length === 0) return { kind: ProjectRouteKind.Missing };
@@ -164,6 +164,11 @@ export function parseMapRoute(pathname: string): ProjectRoute {
 
 export function parseReviewRoute(pathname: string): ProjectRoute {
   return parseSingleProjectRoute(pathname, '/review');
+}
+
+/** `/analytics` is every project's metrics and `/analytics/{projectHash}` one project's. */
+export function parseMetricsRoute(pathname: string): ProjectRoute {
+  return parseSingleProjectRoute(pathname, '/analytics');
 }
 
 /** Parse the retired `/projects/{project}` detail route for its map redirect. */
@@ -230,6 +235,11 @@ export function mapHref(projectHash: ProjectHash, state: MapRouteOptions = {}): 
  */
 export function sessionsHref(projectHash: ProjectHash): string {
   return `/sessions/${projectHash}`;
+}
+
+/** `/analytics/{projectHash}`: one project's metrics. */
+export function metricsHref(projectHash: ProjectHash): string {
+  return `/analytics/${projectHash}`;
 }
 
 export function reviewHref(projectHash: ProjectHash, options: { branch?: string; returnLocation?: ReturnLocation } = {}): string {

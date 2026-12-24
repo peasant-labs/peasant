@@ -31,6 +31,10 @@ requiredNames:
   - extra transcript segment
   - legacy project detail redirect identity
   - canonical project detail redirect identity
+  - every project's metrics
+  - one project's metrics
+  - a project name is no metrics address
+  - extra metrics segment
 cases:
   - {name: canonical map round trip, operation: map, pathname: '', search: '', projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, sessionId: '', branch: '', rawReturn: '', expected: '/map/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?node=internal%2Fingest&mode=navigator&grain=file'}
   - {name: review branch slash round trip, operation: review, pathname: '', search: '', projectHash: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, sessionId: '', branch: 'feat/identity-route', rawReturn: '', expected: '/review/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?branch=feat%2Fidentity-route'}
@@ -64,3 +68,7 @@ cases:
   - {name: canonical project detail redirect identity, operation: project-detail, pathname: '/projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', search: '', projectHash: '', sessionId: '', branch: '', rawReturn: '', expected: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
   - {name: canonical map trailing slash, operation: route-reject, pathname: '/map/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/', search: '', projectHash: '', sessionId: '', branch: '', rawReturn: '', expected: canonical}
   - {name: canonical transcript trailing slash, operation: route-reject, pathname: '/projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session-x/', search: '', projectHash: '', sessionId: '', branch: '', rawReturn: '', expected: canonical}
+  - {name: every project's metrics, operation: metrics, pathname: /analytics/, search: '', projectHash: '', sessionId: '', branch: '', rawReturn: '', expected: missing}
+  - {name: one project's metrics, operation: metrics, pathname: /analytics/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/, search: '', projectHash: '', sessionId: '', branch: '', rawReturn: '', expected: /analytics/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+  - {name: a project name is no metrics address, operation: metrics, pathname: /analytics/alpha-project, search: '', projectHash: '', sessionId: '', branch: '', rawReturn: '', expected: legacy}
+  - {name: extra metrics segment, operation: metrics, pathname: /analytics/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/extra, search: '', projectHash: '', sessionId: '', branch: '', rawReturn: '', expected: malformed}

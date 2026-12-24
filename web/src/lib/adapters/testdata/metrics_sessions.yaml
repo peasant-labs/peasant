@@ -12,3 +12,13 @@ cases:
     session: {id: s3, harness: codex, startTime: '2026-08-12T10:00:00Z', durationMins: 1, totalTokens: 10, turnCount: 3, toolCallCount: 0, project: demo-app}
     quality: []
     want: {id: s3, startTime: '2026-08-12T10:00:00Z', harness: codex, projectKey: demo-app, projectLabel: demo-app, durationMins: 1, totalTokens: 10, turnCount: 3, toolCallCount: 0}
+  - name: a project's own read says which sessions are linked to a commit
+    session: {id: s4, harness: codex, startTime: '2026-08-12T10:00:00Z', durationMins: 1, totalTokens: 10, turnCount: 3, toolCallCount: 0, project: 'github.com:acme/widget', projectHash: hash-1}
+    quality: []
+    committed: {s4: true}
+    want: {id: s4, startTime: '2026-08-12T10:00:00Z', harness: codex, projectKey: hash-1, projectLabel: widget, durationMins: 1, totalTokens: 10, turnCount: 3, toolCallCount: 0, commitCount: 1}
+  - name: a session that read does not name stays unknown
+    session: {id: s5, harness: codex, startTime: '2026-08-12T10:00:00Z', durationMins: 1, totalTokens: 10, turnCount: 3, toolCallCount: 0, project: demo-app, projectHash: hash-1}
+    quality: []
+    committed: {s4: true}
+    want: {id: s5, startTime: '2026-08-12T10:00:00Z', harness: codex, projectKey: hash-1, projectLabel: demo-app, durationMins: 1, totalTokens: 10, turnCount: 3, toolCallCount: 0}
