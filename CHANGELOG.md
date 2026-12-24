@@ -6,6 +6,16 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.36.0] - 2026-12-24
+
+- keep publishes running in the background, stop them truthfully, and send large sessions in parts (#1432)
+- say when the first import stopped, and rejoin one that runs (#1435)
+- warn only about sessions a run could not repair (#1437)
+- one project id in setup and harvest, and a full import count (#1438)
+- fold the first-sessions list, and use fairtrade 0.11.0 in the sidebar (#1441)
+- say a cancelled publish was stopped, not that it failed (#1444)
+- roll back a stopped import instead of crashing (#1447)
+
 ## [0.35.0] - 2026-12-23
 
 - set up peasant in three steps in the terminal (#1427)
