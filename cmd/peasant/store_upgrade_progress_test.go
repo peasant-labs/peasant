@@ -269,6 +269,12 @@ func TestRunUpgradeWithProgressMountedRendering(t *testing.T) {
 			if !strings.Contains(strings.Join(strings.Fields(text), ""), filepath.Base(logs[0])) {
 				t.Errorf("the log %s is not named on screen:\n%s", logs[0], text)
 			}
+			// The renderer clears from the start of its last row when it stops, so
+			// the row that names the log can't be that row.
+			_, after, _ := strings.Cut(header.String()[strings.LastIndex(header.String(), "upgrade--"):], ".log")
+			if cleared, _, _ := strings.Cut(after, ansi.EraseScreenBelow); !strings.Contains(cleared, "\n") {
+				t.Errorf("the row that names the log is cleared when the upgrade ends: %q", after)
+			}
 			for _, marker := range c.WantContains {
 				if !strings.Contains(text, marker) {
 					t.Errorf("mounted output does not contain %q:\n%s", marker, text)

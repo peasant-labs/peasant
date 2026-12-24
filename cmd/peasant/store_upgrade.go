@@ -673,7 +673,9 @@ func (m upgradeProgramModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	return m, command
 }
 
-func (m upgradeProgramModel) View() tea.View { return tea.NewView(m.child.View()) }
+// View ends in an empty row: when the program stops, Bubble Tea clears the last
+// row of an inline view and leaves the cursor on it.
+func (m upgradeProgramModel) View() tea.View { return tea.NewView(m.child.View() + "\n") }
 
 var _ tea.Model = upgradeProgramModel{}
 
