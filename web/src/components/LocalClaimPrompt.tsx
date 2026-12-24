@@ -63,7 +63,7 @@ export function LocalClaimPrompt({ offline }: { offline: boolean }) {
   }, []);
 
   const status = settled ?? readStatus;
-  const unowned = status === null ? '' : unownedSummary(status.ownership);
+  const unowned = status === null ? '' : ownershipSummary(status.ownership, 'unclaimed');
   // With nothing to claim there is nothing to ask. The server's question stays
   // open, so it is asked once something here has no owner.
   const asked = status?.prompt.state === LocalOwnerPromptState.Due && unowned !== '';
@@ -121,7 +121,7 @@ export function LocalClaimPrompt({ offline }: { offline: boolean }) {
     <div role="status" data-testid={LOCAL_CLAIM_PROMPT_TESTID} className="local-claim-strip" ref={ref}>
       <p className="local-claim-copy">
         <strong>claim {unowned}?</strong>{' '}
-        {status.ownership.sessions.unclaimed + status.ownership.annotations.unclaimed === 1 ? 'it is' : 'they are'} marked as yours and nothing is published.
+        {claimingLine(status.ownership)} nothing is published.
       </p>
       <div className="local-claim-actions">
         <Button variant="primary" size="sm" onClick={() => { void decide(Pending.Claim); }} disabled={pending !== Pending.None} loading={pending === Pending.Claim}>
@@ -136,8 +136,22 @@ export function LocalClaimPrompt({ offline }: { offline: boolean }) {
   );
 }
 
-/** What here has no owner, as a phrase: "2 sessions and 1 annotation". Empty when everything has one. */
-function unownedSummary({ sessions, annotations }: LocalOwnerStatus['ownership']): string {
-  const count = (total: number, noun: string) => (total > 0 ? [`${total.toLocaleString('en-US')} ${noun}${total === 1 ? '' : 's'}`] : []);
-  return [...count(sessions.unclaimed, 'session'), ...count(annotations.unclaimed, 'annotation')].join(' and ');
+type Ownership = LocalOwnerStatus['ownership'];
+
+/** "1 session" or "1,024 sessions". */
+export function countPhrase(total: number, noun: string): string {
+  return `${total.toLocaleString('en-US')} ${noun}${total === 1 ? '' : 's'}`;
+}
+
+/** One ownership count as a phrase: "2 sessions and 1 annotation". Empty when it is zero for both. */
+export function ownershipSummary({ sessions, annotations }: Ownership, count: 'unclaimed' | 'others'): string {
+  return [
+    ...(sessions[count] > 0 ? [countPhrase(sessions[count], 'session')] : []),
+    ...(annotations[count] > 0 ? [countPhrase(annotations[count], 'annotation')] : []),
+  ].join(' and ');
+}
+
+/** What claiming does to what has no owner. The strip and the settings row both say it. */
+export function claimingLine({ sessions, annotations }: Ownership): string {
+  return `claiming marks ${sessions.unclaimed + annotations.unclaimed === 1 ? 'it' : 'them'} as yours.`;
 }

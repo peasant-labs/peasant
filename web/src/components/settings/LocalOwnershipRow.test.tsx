@@ -14,6 +14,14 @@ import { LOCAL_CLAIM_DECLINE_LABEL, LOCAL_CLAIM_PRIMARY_LABEL } from '@/componen
 import { LOCAL_OWNER_CLAIM_PATH, LOCAL_OWNER_DECLINE_PATH } from '@/lib/api/localOwner';
 import { dueLocalOwnerStatus, notApplicableLocalOwnerStatus, settledLocalOwnerStatus } from '@/test/fixtures/localOwner';
 import type { LocalOwnerPromptState } from '@peasant-labs/schema';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { parseStrictYAML } from '@/test/strictYaml';
+
+interface RowCounts { total: number; unclaimed: number; others: number }
+interface RowCase { name: string; signedIn: boolean; sessions: RowCounts; annotations: RowCounts; text: string; hint?: boolean }
+const ROWS = 'src/components/settings/testdata/local_ownership_row.yaml';
+const rows = parseStrictYAML(readFileSync(resolve(process.cwd(), ROWS), 'utf8'), 'local ownership row fixture') as unknown as { requiredNames: string[]; cases: RowCase[] };
 
 type Counts = { total: number; unclaimed: number };
 
@@ -67,13 +75,25 @@ afterEach(() => {
 });
 
 describe('LocalOwnershipRow', () => {
+  it('keeps every required case', () => {
+    expect(new Set(rows.cases.map((entry) => entry.name))).toEqual(new Set(rows.requiredNames));
+  });
+
+  it.each(rows.cases)('says who owns what is here: $name', ({ signedIn, sessions, annotations, text, hint = false }) => {
+    const mine = (counts: RowCounts) => ({ ...counts, mine: counts.total - counts.unclaimed - counts.others });
+    current = { ...(signedIn ? due() : notApplicableLocalOwnerStatus()), ownership: { sessions: mine(sessions), annotations: mine(annotations) } };
+    mountRow();
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.queryAllByText(LOCAL_OWNERSHIP_SIGN_IN_HINT)).toHaveLength(hint ? 1 : 0);
+  });
+
   it('reads the counts while the prompt is due and offers claim, claim everything, and not now', async () => {
     current = due();
     mountRow();
 
     const row = await screen.findByText(LOCAL_OWNERSHIP_LABEL).then((node) => node.closest('[data-local-ownership]')!);
     expect(row).toHaveTextContent('3 sessions');
-    expect(row).toHaveTextContent('2 sessions and 1 annotation still name no owner');
+    expect(row).toHaveTextContent('2 sessions and 1 annotation have no owner yet');
     expect(screen.getByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: LOCAL_CLAIM_ALL_LABEL })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: LOCAL_CLAIM_DECLINE_LABEL })).toBeInTheDocument();
@@ -148,7 +168,7 @@ describe('LocalOwnershipRow', () => {
   });
 
   it('sends a signed-out reader to the sign-in row instead of the claim routes', () => {
-    current = notApplicableLocalOwnerStatus();
+    current = { ...notApplicableLocalOwnerStatus(), ownership: due().ownership };
     mountRow();
     expect(screen.getByText(LOCAL_OWNERSHIP_SIGN_IN_HINT)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL })).not.toBeInTheDocument();

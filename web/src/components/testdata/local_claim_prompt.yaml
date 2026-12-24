@@ -10,19 +10,19 @@ cases:
     sessions: { total: 3, unclaimed: 2 }
     annotations: { total: 1, unclaimed: 1 }
     question: claim 2 sessions and 1 annotation?
-    line: they are marked as yours and nothing is published.
+    line: claiming marks them as yours. nothing is published.
   - name: one-session-has-no-owner
     sessions: { total: 3, unclaimed: 1 }
     annotations: { total: 1, unclaimed: 0 }
     question: claim 1 session?
-    line: it is marked as yours and nothing is published.
+    line: claiming marks it as yours. nothing is published.
   - name: only-annotations-have-no-owner
     sessions: { total: 3, unclaimed: 0 }
     annotations: { total: 4, unclaimed: 4 }
     question: claim 4 annotations?
-    line: they are marked as yours and nothing is published.
+    line: claiming marks them as yours. nothing is published.
   - name: many-have-no-owner
     sessions: { total: 2100, unclaimed: 1024 }
     annotations: { total: 0, unclaimed: 0 }
     question: claim 1,024 sessions?
-    line: they are marked as yours and nothing is published.
+    line: claiming marks them as yours. nothing is published.

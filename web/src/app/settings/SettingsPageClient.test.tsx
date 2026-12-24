@@ -306,7 +306,7 @@ describe('settings page village and projects', () => {
 
     const row = document.querySelector<HTMLElement>('[data-local-ownership]')!;
     expect(row).not.toBeNull();
-    expect(row).toHaveTextContent('3 sessions indexed and 1 annotation saved here.');
+    expect(row).toHaveTextContent('3 sessions and 1 annotation have no owner yet. claiming marks them as yours.');
     // The claim control is the one action that writes, and it stays available.
     fireEvent.click(within(row).getByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL }));
     await waitFor(() => expect(mutations()).toEqual([{ method: 'POST', path: LOCAL_OWNER_CLAIM_PATH, body: { all: false } }]));
