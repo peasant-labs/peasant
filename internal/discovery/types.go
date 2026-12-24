@@ -22,6 +22,9 @@ type ProviderDiscovery struct {
 	Enabled      bool
 	State        DiscoveryState
 	Detail       string
+	// Absent reports that no folder or file this harness is read from exists on
+	// this computer. The scan of it is still a finished scan that found nothing.
+	Absent bool
 }
 
 // DiscoveryState distinguishes an honest empty scan from a harness that could

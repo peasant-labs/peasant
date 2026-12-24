@@ -501,13 +501,16 @@ func (p *Program) foundIn(sessions []onboarding.Node) string {
 	return fmt.Sprintf("from %s, in %d %s.", list(names), projects, word)
 }
 
-// looked says where a scan that found nothing looked, and what it couldn't read.
+// looked says where a scan that found nothing looked, what it couldn't read,
+// and which harnesses this computer doesn't have.
 func (p *Program) looked() string {
-	var read, unread []string
+	var read, unread, absent []string
 	for _, harness := range defaults.AllHarnesses {
 		found, configured := p.found.Inventory[harness]
 		switch {
 		case !configured:
+		case found.Absent:
+			absent = append(absent, discovery.HarnessLabel(harness.String()))
 		case found.State.IsOperational():
 			read = append(read, discovery.HarnessLabel(harness.String()))
 		case found.State == discovery.DiscoveryFailed:
@@ -520,6 +523,13 @@ func (p *Program) looked() string {
 	}
 	if len(unread) > 0 {
 		said = append(said, "couldn't read "+list(unread)+".")
+	}
+	if len(absent) > 0 {
+		verb := " aren't"
+		if len(absent) == 1 {
+			verb = " isn't"
+		}
+		said = append(said, list(absent)+verb+" installed.")
 	}
 	return strings.Join(said, " ")
 }
@@ -680,30 +690,49 @@ func (p *Program) importPage(out *page) {
 		title = "stopping"
 		out.left = []hint{{action: keymap.ActionStop, label: "leave now"}}
 	}
-	b.add(p.working() + p.look.strong.Render(title))
-	b.gap()
+	head := p.working() + p.look.strong.Render(title)
 	rows := p.phaseRows()
-	const totals = 2
-	if art := p.deps.Animation; art != nil && len(art.Frames) > 0 {
-		frame := art.Frames[p.frame%len(art.Frames)]
-		// The picture goes first when the window has no room for it.
-		if p.geometry().bodyHeight(0) >= len(rows)+len(frame)+totals+4 {
-			for _, row := range frame {
-				b.add(p.look.ink4.Render(ansi.Truncate(row, b.width, "")))
-			}
-			b.wideGap()
-		}
-	}
-	b.lines = append(b.lines, rows...)
-	b.gap()
-	b.add(kit.Indent(3) + p.look.ink4.Render("total elapsed ") + p.look.ink.Render(seconds(p.progress.Elapsed())))
-	left := "working it out"
+	elapsed, left := seconds(p.progress.Elapsed()), ""
 	if remaining, ok := p.progress.Remaining(); ok {
 		left = "about " + seconds(remaining) + " left"
 	}
 	if waiting := p.progress.Waiting(); waiting != "" {
 		left = waiting
 	}
+	var frame []string
+	if art := p.deps.Animation; art != nil && len(art.Frames) > 0 {
+		frame = art.Frames[p.frame%len(art.Frames)]
+	}
+	// The totals under the phases need two rows, and the picture, the phases and
+	// the totals each need an empty row above them. A window without those rows
+	// has the totals beside the title, and one too short for that has no picture.
+	const totals, gaps = 2, 3
+	room := p.geometry().bodyHeight(0) - 1 - len(rows) - len(frame)
+	beside := len(frame) > 0 && room >= 0 && room < totals+gaps
+	if beside {
+		time := " · " + elapsed + " so far"
+		if left != "" {
+			time += " · " + left
+		}
+		head += p.look.ink4.Render(ansi.Truncate(time, max(b.width-ansi.StringWidth(head), 0), "…"))
+	}
+	b.add(head)
+	b.gap()
+	if room >= 0 && len(frame) > 0 {
+		for _, row := range frame {
+			b.add(p.look.ink4.Render(ansi.Truncate(row, b.width, "")))
+		}
+		b.wideGap()
+	}
+	b.lines = append(b.lines, rows...)
+	if beside {
+		return
+	}
+	if left == "" {
+		left = "working it out"
+	}
+	b.gap()
+	b.add(kit.Indent(3) + p.look.ink4.Render("total elapsed ") + p.look.ink.Render(elapsed))
 	b.add(kit.Indent(3) + p.look.ink4.Render("estimate"+kit.Indent(6)) + p.look.ink.Render(ansi.Truncate(left, max(b.width-17, 1), "…")))
 }
 

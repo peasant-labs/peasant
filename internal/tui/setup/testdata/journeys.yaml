@@ -61,6 +61,8 @@ requiredNames:
   - importing-all-when-no-folder-is-left
   - choosing-one-without-a-folder
   - no-sessions-found
+  - no-sessions-and-two-harnesses-not-installed
+  - no-sessions-and-one-harness-not-installed
   - scanning-again
   - a-scan-that-fails
   - skip-for-now
@@ -77,6 +79,8 @@ requiredNames:
   - importing-a-choice
   - nothing-chosen-imports-nothing
   - importing
+  - importing-has-its-picture-in-an-ordinary-window
+  - importing-in-a-tall-window
   - stopping-an-import
   - an-interrupted-read-is-a-stopped-import
   - an-import-that-was-done-when-the-stop-landed-is-done
@@ -469,6 +473,18 @@ cases:
       - scan again once you've used any of these harnesses.
       - "› skip for now"
       - scan again
+  - name: no-sessions-and-two-harnesses-not-installed
+    scan: empty
+    absent: [opencode, pi]
+    press: [down, enter, enter, down, down, enter, enter]
+    wantShown:
+      - looked in claude code and codex. couldn't read cursor. opencode and pi aren't installed.
+  - name: no-sessions-and-one-harness-not-installed
+    scan: empty
+    absent: [codex]
+    press: [down, enter, enter, down, down, enter, enter]
+    wantShown:
+      - looked in claude code. couldn't read cursor. codex isn't installed.
   - name: scanning-again
     scan: empty
     press: [down, enter, enter, down, down, enter, enter, down, enter]
@@ -537,10 +553,24 @@ cases:
       - 12/12
       - extract+write
       - 7/12
-      - total elapsed 12s
-      - estimate
+      - 12s
       - ctrl+c stop
     wantHidden: [q quit, recover, reconcile]
+  # The time moves beside the title so the picture fits above every phase.
+  - name: importing-has-its-picture-in-an-ordinary-window
+    sizes: [80x24, 100x30]
+    import: waits
+    press: [down, enter, enter, down, down, enter, enter, enter]
+    wantImports: 1
+    wantShown: ["_|||_", "[=][=][=]", importing 12 sessions · 12s so far, "✓ discover", 7/12, report, ctrl+c stop]
+    wantHidden: [total elapsed, estimate]
+  - name: importing-in-a-tall-window
+    sizes: [100x34, 120x40]
+    import: waits
+    press: [down, enter, enter, down, down, enter, enter, enter]
+    wantImports: 1
+    wantShown: ["_|||_", report, total elapsed 12s, estimate, working it out]
+    wantHidden: [so far]
   - name: stopping-an-import
     import: waits
     press: [down, enter, enter, down, down, enter, enter, enter, ctrl+c]

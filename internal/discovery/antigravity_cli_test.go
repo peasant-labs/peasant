@@ -120,8 +120,8 @@ func runAntigravityCLIScanStatesCase(t *testing.T, ctx context.Context) {
 	}
 	inv, listings, subagents = discovery.Scan(ctx, missingCfg, &ingest.OSFileSystem{}, testutil.NoGitResolver(), nil, nil, nil)
 	gotMissing, ok := inv[defaults.HarnessAntigravityCLI]
-	if !ok || gotMissing.State != discovery.DiscoveryReady || gotMissing.SessionCount != 0 {
-		t.Fatalf("missing root inventory = %+v (ok=%v), want ready with 0 sessions", gotMissing, ok)
+	if !ok || gotMissing.State != discovery.DiscoveryReady || gotMissing.SessionCount != 0 || !gotMissing.Absent {
+		t.Fatalf("missing root inventory = %+v (ok=%v), want ready and absent with 0 sessions", gotMissing, ok)
 	}
 	if len(listings) != 0 || len(subagents) != 0 {
 		t.Fatalf("missing root returned listings=%d subagents=%d, want 0/0", len(listings), len(subagents))
