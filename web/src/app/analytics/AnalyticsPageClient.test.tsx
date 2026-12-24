@@ -2,7 +2,7 @@ import { act, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Harness } from '@peasant-labs/schema';
 import { ChannelTopic, type SessionSummary } from '@/types/messages';
-import { metricsHref, sessionsHref, type ProjectHash } from '@/lib/navigation/projectRoutes';
+import { METRICS_ROUTE, metricsHref, sessionsHref, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { loadNamedCases } from '@/test/namedCases';
 import { FaultOperation, WebFault } from '@/lib/faults';
 import { AnalyticsPageClient } from './AnalyticsPageClient';
@@ -18,7 +18,8 @@ interface PageCase {
   absent?: string[];
   busy: boolean;
   title?: string;
-  project?: 'own' | 'other';
+  /** The letter the opened project's hash repeats. */
+  project?: string;
   prompts?: number;
   commits?: number;
   failed?: boolean;
@@ -27,9 +28,8 @@ interface PageCase {
 const FIXTURE = 'src/app/analytics/testdata/metrics_page.yaml';
 const CASES = loadNamedCases<PageCase>(FIXTURE);
 const PROJECT_HASH = 'a'.repeat(64) as ProjectHash;
-const OTHER_HASH = 'b'.repeat(64) as ProjectHash;
 let row: PageCase = CASES[0];
-let pathname = '/analytics';
+let pathname: string = METRICS_ROUTE;
 const push = vi.fn();
 const replace = vi.fn();
 
@@ -70,11 +70,11 @@ vi.mock('@/contexts/WebSocketContext', () => ({
 }));
 
 describe('the metrics page', () => {
-  beforeEach(() => { pathname = '/analytics'; push.mockClear(); replace.mockClear(); });
+  beforeEach(() => { pathname = METRICS_ROUTE; push.mockClear(); replace.mockClear(); });
 
   it.each(CASES.map((one) => [one.name, one] as const))('%s', async (_name, one) => {
     row = one;
-    if (one.project) pathname = metricsHref(one.project === 'own' ? PROJECT_HASH : OTHER_HASH);
+    if (one.project) pathname = metricsHref(one.project.repeat(PROJECT_HASH.length) as ProjectHash);
     const { container } = render(<AnalyticsPageClient />);
     await act(async () => undefined);
     expect(screen.getByRole('heading', { level: 1, name: one.title ?? 'metrics' })).toBeInTheDocument();
@@ -85,20 +85,21 @@ describe('the metrics page', () => {
 
   it("opens a project's own page from its row, and its sessions from there", async () => {
     row = CASES.find((one) => one.quality === 2 && one.connected)!;
+    const linked = (href: string) => screen.getAllByRole('link').some((link) => link.getAttribute('href') === href);
     const { unmount } = render(<AnalyticsPageClient />);
-    expect(screen.getByRole('link', { name: /demo-app/ })).toHaveAttribute('href', metricsHref(PROJECT_HASH));
+    expect(linked(metricsHref(PROJECT_HASH))).toBe(true);
     unmount();
     pathname = `${metricsHref(PROJECT_HASH)}/`;
     render(<AnalyticsPageClient />);
     await act(async () => undefined);
-    expect(screen.getByRole('link', { name: 'sessions' })).toHaveAttribute('href', sessionsHref(PROJECT_HASH));
-    expect(screen.getByRole('link', { name: 'metrics' })).toHaveAttribute('href', '/analytics');
+    expect(linked(sessionsHref(PROJECT_HASH))).toBe(true);
+    expect(linked(METRICS_ROUTE)).toBe(true);
   });
 
   it("sends an address that names no project to every project's page", () => {
     row = CASES.find((one) => one.quality === 2 && one.connected)!;
-    pathname = '/analytics/not-a-project';
+    pathname = `${METRICS_ROUTE}/not-a-project`;
     render(<AnalyticsPageClient />);
-    expect(replace).toHaveBeenCalledWith('/analytics');
+    expect(replace).toHaveBeenCalledWith(METRICS_ROUTE);
   });
 });

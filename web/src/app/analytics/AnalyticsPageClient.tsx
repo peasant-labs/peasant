@@ -15,14 +15,12 @@ import { isRetryableConnectionFault } from '@/lib/faults';
 import { Button, FeedbackPanel } from '@/lib/ft-ui';
 import { metricsSessions } from '@/lib/adapters/metrics';
 import { SELECTION_ROUTE } from '@/lib/kickstart/entry';
-import { metricsHref, parseMetricsRoute, parseProjectHash, ProjectRouteKind, sessionsHref } from '@/lib/navigation/projectRoutes';
+import { METRICS_ROUTE, metricsHref, parseMetricsRoute, parseProjectHash, ProjectRouteKind, sessionsHref } from '@/lib/navigation/projectRoutes';
 import { SkeletonList } from '@/lib/skeleton';
 import { subscribe, type QualityPayload, type SessionsPayload } from '@/types/messages';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { FaultText } from '@/components/ServerText';
-
-const METRICS_ROUTE = '/analytics';
 
 /** A project's own metrics; a session without a project hash has none, so its row links home. */
 function projectHref(projectKey: string): string {

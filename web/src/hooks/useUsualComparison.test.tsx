@@ -13,7 +13,8 @@ interface UsualCase {
   want: string | null;
 }
 
-const CASES = loadNamedCases<UsualCase>('src/hooks/testdata/usual_comparison.yaml');
+const FIXTURE = 'src/hooks/testdata/usual_comparison.yaml';
+const CASES = loadNamedCases<UsualCase>(FIXTURE);
 const session = (id: string, durationMins: number) => ({
   id, durationMins, harness: 'claude-code', startTime: '2026-08-12T10:00:00Z', totalTokens: 100, turnCount: 3, toolCallCount: 2, project: 'demo-app',
 });

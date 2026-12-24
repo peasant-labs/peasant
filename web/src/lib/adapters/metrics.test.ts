@@ -27,7 +27,8 @@ interface LabelCase {
   want: Record<string, string>;
 }
 
-const LABELS = loadNamedCases<LabelCase>('src/lib/adapters/testdata/project_labels.yaml');
+const LABELS_FIXTURE = 'src/lib/adapters/testdata/project_labels.yaml';
+const LABELS = loadNamedCases<LabelCase>(LABELS_FIXTURE);
 
 describe('projectLabels', () => {
   it.each(LABELS.map((row) => [row.name, row] as const))('%s', (_name, row) => {

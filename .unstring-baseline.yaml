@@ -164,7 +164,6 @@ rules:
     web/scripts/journey/transcript-viewport.journey.mjs: 13
     web/scripts/visual/home-pages-visual.mjs: 15
     web/scripts/visual/root-page-visual.mjs: 6
-    web/src/app/analytics/AnalyticsPageClient.test.tsx: 2
     web/src/app/map/[[...segments]]/CodeMapComposition.test.tsx: 10
     web/src/app/map/[[...segments]]/MapRail.test.tsx: 2
     web/src/app/map/[[...segments]]/MapRouter.test.tsx: 10
