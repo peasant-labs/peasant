@@ -84,7 +84,7 @@ export function LocalOwnershipRow({ status, readError, onRetry, onChanged }: {
 
   const counts = status === null
     ? (readError ? LOCAL_OWNERSHIP_READ_FAILED_COPY : 'reading the local ownership of this computer.')
-    : `${countSummary(sessions, 'session')} and ${countSummary(annotations, 'annotation')} are recorded here.`;
+    : `${countSummary(sessions, 'session')} indexed and ${countSummary(annotations, 'annotation')} saved here.`;
   const help = status === null
     ? counts
     : [

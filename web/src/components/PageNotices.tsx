@@ -10,8 +10,8 @@ import { useLocalAppHealth } from '@/hooks/useLocalAppHealth';
  *
  * They never stack: a stopped app is the offline notice's story, and the
  * connection-fault banner stands down while the socket is down. Only one of the
- * two can be on screen at a time. The one-time local claim prompt is a decision
- * card, not a fault notice, and reads above them; it stands down while the app
+ * two can be on screen at a time. The local claim prompt is a question
+ * strip, not a fault notice, and reads above them; it stands down while the app
  * is offline.
  *
  * The local app's health is read once here and handed to both notices that

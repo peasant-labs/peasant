@@ -1,29 +1,28 @@
-# What the claim card says for each state of this computer's sessions and
-# annotations. `card` is the whole sentence under the question.
+# What the claim strip says for the sessions and annotations here that have no
+# owner. With none it is not shown at all.
 requiredNames:
   - some-have-no-owner
   - one-session-has-no-owner
   - only-annotations-have-no-owner
-  - everything-has-an-owner
-  - nothing-is-indexed
+  - many-have-no-owner
 cases:
   - name: some-have-no-owner
     sessions: { total: 3, unclaimed: 2 }
     annotations: { total: 1, unclaimed: 1 }
-    card: 2 sessions and 1 annotation here have no owner yet. claiming marks them as yours, for the account you’re signed in with. nothing is published.
+    question: claim 2 sessions and 1 annotation?
+    line: they are marked as yours and nothing is published.
   - name: one-session-has-no-owner
     sessions: { total: 3, unclaimed: 1 }
     annotations: { total: 1, unclaimed: 0 }
-    card: 1 session here has no owner yet. claiming marks it as yours, for the account you’re signed in with. nothing is published.
+    question: claim 1 session?
+    line: it is marked as yours and nothing is published.
   - name: only-annotations-have-no-owner
     sessions: { total: 3, unclaimed: 0 }
     annotations: { total: 4, unclaimed: 4 }
-    card: 4 annotations here have no owner yet. claiming marks them as yours, for the account you’re signed in with. nothing is published.
-  - name: everything-has-an-owner
-    sessions: { total: 3, unclaimed: 0 }
+    question: claim 4 annotations?
+    line: they are marked as yours and nothing is published.
+  - name: many-have-no-owner
+    sessions: { total: 2100, unclaimed: 1024 }
     annotations: { total: 0, unclaimed: 0 }
-    card: everything here already has an owner, so there is nothing to claim. either answer closes this question for good. nothing is published.
-  - name: nothing-is-indexed
-    sessions: { total: 0, unclaimed: 0 }
-    annotations: { total: 0, unclaimed: 0 }
-    card: no sessions are indexed here yet, so there is nothing to claim. either answer closes this question for good. nothing is published.
+    question: claim 1,024 sessions?
+    line: they are marked as yours and nothing is published.
