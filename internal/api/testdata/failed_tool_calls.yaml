@@ -1,0 +1,277 @@
+# Whether a session's API answer says which tool calls failed, driven from the
+# files each harness writes, through the real adapters and the managed store.
+#
+# `want` finds a call by text in its result, so a case also proves the mark landed
+# on the right call. A result whose text only reads like a failure is never
+# marked: the mark comes from a field the harness wrote.
+#
+# A case with `reimport` is also stored without its marks, as an earlier build
+# stored it, and then imported again. `reads_copy` says that an import
+# reads peasant's own saved copy when the source is gone; without it the session
+# keeps the entries it has, unmarked. `unmanaged` is a source layout that has no
+# managed form, so its versions are the base ones.
+required_names:
+  - claude-code
+  - codex-patch
+  - codex-mcp
+  - codex-completed-items
+  - codex-output-text-alone
+  - opencode-current
+  - opencode-current-shell
+  - opencode-legacy
+  - cursor
+  - pi
+  - strike
+  - antigravity-cli
+
+required_reimports:
+  - claude-code
+  - codex-patch
+  - opencode-current
+  - opencode-legacy
+
+schemas:
+  current: |
+    CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, directory TEXT, title TEXT, agent TEXT, tokens_input INTEGER, tokens_output INTEGER, tokens_reasoning INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER, cost REAL, version TEXT, slug TEXT, revert TEXT, project_id TEXT, fork_session_id TEXT, fork_boundary TEXT, model TEXT);
+    CREATE TABLE session_message (id TEXT NOT NULL, session_id TEXT NOT NULL, type TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (session_id, id));
+    CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+  legacy: |
+    CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, directory TEXT, title TEXT);
+    CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+    CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+  antigravity-cli: |
+    CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, workspace_uris text NOT NULL DEFAULT '[]', parent_conversation_id text NOT NULL DEFAULT '');
+
+cases:
+  - name: claude-code
+    harness: claude-code
+    reimport: true
+    reads_copy: true
+    session_id: 10000000-0000-4000-8000-000000000001
+    files:
+      -workspace/10000000-0000-4000-8000-000000000001.jsonl: |
+        {"type":"user","uuid":"u1","sessionId":"10000000-0000-4000-8000-000000000001","timestamp":"2026-01-01T00:00:00Z","cwd":"/synthetic/project","message":{"role":"user","content":"run the tests"}}
+        {"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-01T00:00:01Z","message":{"id":"m1","role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"make test"}}]}}
+        {"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","is_error":true,"content":"synthetic refusal"}]}}
+        {"type":"assistant","uuid":"a2","parentUuid":"r1","timestamp":"2026-01-01T00:00:03Z","message":{"id":"m2","role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"tool_use","id":"toolu_2","name":"Bash","input":{"command":"make lint"}}]}}
+        {"type":"user","uuid":"r2","parentUuid":"a2","timestamp":"2026-01-01T00:00:04Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_2","content":"error: this text is only output"}]}}
+        {"type":"assistant","uuid":"a3","parentUuid":"r2","timestamp":"2026-01-01T00:00:05Z","message":{"id":"m3","role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"done"}]}}
+    want:
+      - {result: synthetic refusal, failed: true}
+      - {result: this text is only output, failed: false}
+
+  # Codex names the call a patch belongs to, and whether it was applied, in its
+  # own event beside the call's output.
+  - name: codex-patch
+    harness: codex
+    reimport: true
+    reads_copy: true
+    session_id: 20000000-0000-4000-8000-000000000001
+    files:
+      2026/01/01/rollout-2026-01-01T00-00-00-20000000-0000-4000-8000-000000000001.jsonl: |
+        {"type":"session_meta","timestamp":"2026-01-01T00:00:00Z","payload":{"id":"20000000-0000-4000-8000-000000000001","timestamp":"2026-01-01T00:00:00Z","cli_version":"0.1.0","cwd":"/synthetic/project"}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:01Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"change the file"}]}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:02Z","payload":{"type":"custom_tool_call","call_id":"call_1","name":"apply_patch","input":"*** Begin Patch"}}
+        {"type":"event_msg","timestamp":"2026-01-01T00:00:03Z","payload":{"type":"patch_apply_end","call_id":"call_1","turn_id":"t1","stdout":"","stderr":"no match","success":false,"changes":{},"status":"failed"}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:03Z","payload":{"type":"custom_tool_call_output","call_id":"call_1","output":"first patch output"}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:04Z","payload":{"type":"custom_tool_call","call_id":"call_2","name":"apply_patch","input":"*** Begin Patch again"}}
+        {"type":"event_msg","timestamp":"2026-01-01T00:00:05Z","payload":{"type":"patch_apply_end","call_id":"call_2","turn_id":"t1","stdout":"ok","stderr":"","success":true,"changes":{},"status":"completed"}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:05Z","payload":{"type":"custom_tool_call_output","call_id":"call_2","output":"second patch output"}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:06Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}}
+    want:
+      - {result: first patch output, failed: true}
+      - {result: second patch output, failed: false}
+
+  # An MCP call can fail in two ways: the call itself (Err), or the tool, which
+  # answers with isError.
+  - name: codex-mcp
+    harness: codex
+    session_id: 20000000-0000-4000-8000-000000000002
+    files:
+      2026/01/01/rollout-2026-01-01T00-00-00-20000000-0000-4000-8000-000000000002.jsonl: |
+        {"type":"session_meta","timestamp":"2026-01-01T00:00:00Z","payload":{"id":"20000000-0000-4000-8000-000000000002","timestamp":"2026-01-01T00:00:00Z","cli_version":"0.1.0","cwd":"/synthetic/project"}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:01Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"look it up"}]}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:02Z","payload":{"type":"function_call","call_id":"call_1","name":"lookup","arguments":"{}"}}
+        {"type":"event_msg","timestamp":"2026-01-01T00:00:03Z","payload":{"type":"mcp_tool_call_end","call_id":"call_1","invocation":{"server":"synthetic","tool":"lookup"},"duration":{"secs":1,"nanos":0},"result":{"Err":"synthetic server went away"}}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:03Z","payload":{"type":"function_call_output","call_id":"call_1","output":"first lookup output"}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:04Z","payload":{"type":"function_call","call_id":"call_2","name":"lookup","arguments":"{}"}}
+        {"type":"event_msg","timestamp":"2026-01-01T00:00:05Z","payload":{"type":"mcp_tool_call_end","call_id":"call_2","invocation":{"server":"synthetic","tool":"lookup"},"duration":{"secs":1,"nanos":0},"result":{"Ok":{"content":[],"isError":true}}}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:05Z","payload":{"type":"function_call_output","call_id":"call_2","output":"second lookup output"}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:06Z","payload":{"type":"function_call","call_id":"call_3","name":"lookup","arguments":"{}"}}
+        {"type":"event_msg","timestamp":"2026-01-01T00:00:07Z","payload":{"type":"mcp_tool_call_end","call_id":"call_3","invocation":{"server":"synthetic","tool":"lookup"},"duration":{"secs":1,"nanos":0},"result":{"Ok":{"content":[]}}}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:07Z","payload":{"type":"function_call_output","call_id":"call_3","output":"third lookup output"}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:08Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}}
+    want:
+      - {result: first lookup output, failed: true}
+      - {result: second lookup output, failed: true}
+      - {result: third lookup output, failed: false}
+
+  # Newer Codex history writes one completed item per call. Its id is the call's
+  # id and its status says how the call ended.
+  - name: codex-completed-items
+    harness: codex
+    session_id: 20000000-0000-4000-8000-000000000003
+    files:
+      2026/01/01/rollout-2026-01-01T00-00-00-20000000-0000-4000-8000-000000000003.jsonl: |
+        {"type":"session_meta","timestamp":"2026-01-01T00:00:00Z","payload":{"id":"20000000-0000-4000-8000-000000000003","timestamp":"2026-01-01T00:00:00Z","cli_version":"0.1.0","cwd":"/synthetic/project","history_mode":"paginated"}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:01Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"run the tests"}]}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:02Z","payload":{"type":"function_call","call_id":"call_1","name":"exec_command","arguments":"{\"cmd\":\"make test\"}"}}
+        {"type":"event_msg","timestamp":"2026-01-01T00:00:03Z","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"CommandExecution","id":"call_1","command":["make","test"],"cwd":"/synthetic/project","parsed_cmd":[],"source":"agent","status":"failed","aggregated_output":"command item one","exit_code":2}}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:03Z","payload":{"type":"function_call_output","call_id":"call_1","output":"first command output"}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:04Z","payload":{"type":"function_call","call_id":"call_2","name":"exec_command","arguments":"{\"cmd\":\"make lint\"}"}}
+        {"type":"event_msg","timestamp":"2026-01-01T00:00:05Z","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"CommandExecution","id":"call_2","command":["make","lint"],"cwd":"/synthetic/project","parsed_cmd":[],"source":"agent","status":"completed","aggregated_output":"command item two","exit_code":0}}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:05Z","payload":{"type":"function_call_output","call_id":"call_2","output":"second command output"}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:06Z","payload":{"type":"function_call","call_id":"call_3","name":"exec_command","arguments":"{\"cmd\":\"make clean\"}"}}
+        {"type":"event_msg","timestamp":"2026-01-01T00:00:07Z","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"CommandExecution","id":"call_3","command":["make","clean"],"cwd":"/synthetic/project","parsed_cmd":[],"source":"agent","status":"declined"}}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:07Z","payload":{"type":"function_call_output","call_id":"call_3","output":"third command output"}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:08Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}}
+    want:
+      - {result: first command output, failed: true}
+      - {result: second command output, failed: false}
+      - {result: third command output, failed: true}
+
+  # Codex's older history keeps no outcome for a plain command: only the output,
+  # whose text can say anything. peasant does not guess from it.
+  - name: codex-output-text-alone
+    harness: codex
+    session_id: 20000000-0000-4000-8000-000000000004
+    files:
+      2026/01/01/rollout-2026-01-01T00-00-00-20000000-0000-4000-8000-000000000004.jsonl: |
+        {"type":"session_meta","timestamp":"2026-01-01T00:00:00Z","payload":{"id":"20000000-0000-4000-8000-000000000004","timestamp":"2026-01-01T00:00:00Z","cli_version":"0.1.0","cwd":"/synthetic/project"}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:01Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"run the tests"}]}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:02Z","payload":{"type":"function_call","call_id":"call_1","name":"shell","arguments":"{}"}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:03Z","payload":{"type":"function_call_output","call_id":"call_1","output":"Exit code: 1\nOutput:\nsynthetic failure text"}}
+        {"type":"response_item","timestamp":"2026-01-01T00:00:04Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}}
+    want:
+      - {result: synthetic failure text, failed: false}
+
+  # A command that returns an error is "completed" in OpenCode, and its metadata
+  # holds the exit code. A killed command was stopped by somebody, and the exit
+  # of any other tool can mean anything.
+  - name: opencode-current
+    harness: opencode
+    reimport: true
+    session_id: ses_failedcurrent01
+    database:
+      path: opencode.db
+      schema: current
+      statements:
+        - INSERT INTO session_v2 (id, time_created, time_updated, directory, title, agent, version, slug, project_id) VALUES ('ses_failedcurrent01', 1000, 1010, '/synthetic/project', 'current session', 'build', '1.0.0', 'current-session', 'synthetic-project')
+        - INSERT INTO session_message (id, session_id, type, time_created, time_updated, data, seq) VALUES ('msg_u1', 'ses_failedcurrent01', 'user', 1000, 1000, '{"text":"run the tests","time":{"created":1000}}', 0)
+        - INSERT INTO session_message (id, session_id, type, time_created, time_updated, data, seq) VALUES ('msg_a1', 'ses_failedcurrent01', 'assistant', 1001, 1001, '{"agent":"build","model":{"id":"synthetic-model","providerID":"synthetic-provider"},"content":[{"type":"text","text":"running them"},{"type":"tool","id":"call_1","name":"bash","state":{"status":"error","input":{"command":"make test"},"error":{"type":"unknown","message":"synthetic tool failure"}},"time":{"created":1001,"completed":1002}},{"type":"tool","id":"call_2","name":"bash","state":{"status":"completed","input":{"command":"make lint"},"content":[{"type":"text","text":"synthetic lint passed"}]},"time":{"created":1003,"completed":1004}},{"type":"tool","id":"call_3","name":"shell","state":{"status":"completed","input":{"command":"make docs"},"content":[{"type":"text","text":"synthetic docs output"}],"metadata":{"status":"exited","exit":2}},"time":{"created":1003,"completed":1004}},{"type":"tool","id":"call_4","name":"shell","state":{"status":"completed","input":{"command":"make watch"},"content":[{"type":"text","text":"synthetic watch output"}],"metadata":{"status":"killed","exit":137}},"time":{"created":1003,"completed":1004}},{"type":"tool","id":"call_5","name":"doors","state":{"status":"completed","input":{},"content":[{"type":"text","text":"synthetic door output"}],"metadata":{"exit":2}},"time":{"created":1003,"completed":1004}}],"finish":"stop","time":{"created":1001,"streamed":1004,"completed":1005}}', 1)
+    want:
+      - {result: synthetic tool failure, failed: true}
+      - {result: synthetic lint passed, failed: false}
+      - {result: synthetic docs output, failed: true}
+      - {result: synthetic watch output, failed: false}
+      - {result: synthetic door output, failed: false}
+
+  # A command the person ran in OpenCode keeps its exit code, and how it ended
+  # when it did not exit by itself.
+  - name: opencode-current-shell
+    harness: opencode
+    session_id: ses_failedshell0001
+    database:
+      path: opencode.db
+      schema: current
+      statements:
+        - INSERT INTO session_v2 (id, time_created, time_updated, directory, title, agent, version, slug, project_id) VALUES ('ses_failedshell0001', 1000, 1010, '/synthetic/project', 'shell session', 'build', '1.0.0', 'shell-session', 'synthetic-project')
+        - INSERT INTO session_message (id, session_id, type, time_created, time_updated, data, seq) VALUES ('msg_u1', 'ses_failedshell0001', 'user', 1000, 1000, '{"text":"look at this","time":{"created":1000}}', 0)
+        - INSERT INTO session_message (id, session_id, type, time_created, time_updated, data, seq) VALUES ('msg_s1', 'ses_failedshell0001', 'shell', 1001, 1001, '{"shellID":"shell_1","command":"make test","status":"exited","exit":2,"output":{"output":"first shell output","cursor":0,"size":18,"truncated":false},"time":{"created":1001,"completed":1002}}', 1)
+        - INSERT INTO session_message (id, session_id, type, time_created, time_updated, data, seq) VALUES ('msg_s2', 'ses_failedshell0001', 'shell', 1003, 1003, '{"shellID":"shell_2","command":"make lint","status":"exited","exit":0,"output":{"output":"second shell output","cursor":0,"size":19,"truncated":false},"time":{"created":1003,"completed":1004}}', 2)
+        - INSERT INTO session_message (id, session_id, type, time_created, time_updated, data, seq) VALUES ('msg_s3', 'ses_failedshell0001', 'shell', 1005, 1005, '{"shellID":"shell_3","command":"make watch","status":"timeout","output":{"output":"third shell output","cursor":0,"size":18,"truncated":false},"time":{"created":1005,"completed":1006}}', 3)
+        - INSERT INTO session_message (id, session_id, type, time_created, time_updated, data, seq) VALUES ('msg_a1', 'ses_failedshell0001', 'assistant', 1007, 1007, '{"agent":"build","model":{"id":"synthetic-model","providerID":"synthetic-provider"},"content":[{"type":"text","text":"done"}],"finish":"stop","time":{"created":1007,"streamed":1007,"completed":1007}}', 4)
+    want:
+      - {result: first shell output, failed: true}
+      - {result: second shell output, failed: false}
+      - {result: third shell output, failed: true}
+
+  - name: opencode-legacy
+    harness: opencode
+    reimport: true
+    reads_copy: true
+    unmanaged: true
+    session_id: ses_failedlegacy001
+    database:
+      path: opencode.db
+      schema: legacy
+      statements:
+        - INSERT INTO session (id, time_created, time_updated, directory, title) VALUES ('ses_failedlegacy001', 1000, 1010, '/synthetic/project', 'legacy session')
+        - INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES ('msg_u1', 'ses_failedlegacy001', 1000, 1000, '{"role":"user"}')
+        - INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES ('prt_u1', 'msg_u1', 'ses_failedlegacy001', 1000, 1000, '{"type":"text","text":"run the tests"}')
+        - INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES ('msg_a1', 'ses_failedlegacy001', 1001, 1001, '{"role":"assistant"}')
+        - INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES ('prt_a1', 'msg_a1', 'ses_failedlegacy001', 1001, 1001, '{"type":"text","text":"running them"}')
+        - INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES ('prt_a2', 'msg_a1', 'ses_failedlegacy001', 1002, 1002, '{"type":"tool","tool":"bash","callID":"call_1","state":{"status":"error","input":{"command":"make test"},"error":"synthetic tool failure","time":{"start":1002,"end":1003}}}')
+        - INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES ('prt_a3', 'msg_a1', 'ses_failedlegacy001', 1004, 1004, '{"type":"tool","tool":"bash","callID":"call_2","state":{"status":"completed","input":{"command":"make lint"},"output":"synthetic lint passed","title":"lint","metadata":{},"time":{"start":1004,"end":1005}}}')
+        - INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES ('prt_a4', 'msg_a1', 'ses_failedlegacy001', 1006, 1006, '{"type":"tool","tool":"bash","callID":"call_3","state":{"status":"completed","input":{"command":"make docs"},"output":"synthetic docs output","title":"docs","metadata":{"exit":2},"time":{"start":1006,"end":1007}}}')
+    want:
+      - {result: synthetic tool failure, failed: true}
+      - {result: synthetic lint passed, failed: false}
+      - {result: synthetic docs output, failed: true}
+
+  - name: cursor
+    harness: cursor
+    session_id: 30000000-0000-4000-8000-000000000001
+    files:
+      synthetic-project/agent-transcripts/30000000-0000-4000-8000-000000000001/30000000-0000-4000-8000-000000000001.jsonl: |
+        {"role":"user","timestamp":"2026-01-01T00:00:00Z","message":{"content":[{"type":"text","text":"run the tests"}]}}
+        {"role":"assistant","timestamp":"2026-01-01T00:00:01Z","message":{"content":[{"type":"text","text":"running them"},{"type":"tool_use","id":"call_1","name":"Shell","input":{"command":"make test"}},{"type":"tool_use","id":"call_2","name":"Shell","input":{"command":"make lint"}}]}}
+        {"role":"user","timestamp":"2026-01-01T00:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"call_1","is_error":true,"content":"synthetic refusal"},{"type":"tool_result","tool_use_id":"call_2","content":"synthetic lint passed"}]}}
+        {"role":"assistant","timestamp":"2026-01-01T00:00:03Z","message":{"content":[{"type":"text","text":"done"}]}}
+    want:
+      - {result: synthetic refusal, failed: true}
+      - {result: synthetic lint passed, failed: false}
+
+  - name: pi
+    harness: pi
+    session_id: 40000000-0000-4000-8000-000000000001
+    files:
+      --synthetic-project--/2026-01-01T00-00-00-000Z_40000000-0000-4000-8000-000000000001.jsonl: |
+        {"type":"session","version":3,"id":"40000000-0000-4000-8000-000000000001","cwd":"/synthetic/project","timestamp":"2026-01-01T00:00:00Z"}
+        {"type":"message","id":"e1","parentId":null,"timestamp":"2026-01-01T00:00:01Z","message":{"role":"user","content":"run the tests","timestamp":1767225601000}}
+        {"type":"message","id":"e2","parentId":"e1","timestamp":"2026-01-01T00:00:02Z","message":{"role":"assistant","provider":"synthetic","model":"synthetic-model","content":[{"type":"toolCall","id":"call_1","name":"bash","arguments":{"command":"make test"}},{"type":"toolCall","id":"call_2","name":"bash","arguments":{"command":"make lint"}}],"timestamp":1767225602000}}
+        {"type":"message","id":"e3","parentId":"e2","timestamp":"2026-01-01T00:00:03Z","message":{"role":"toolResult","toolCallId":"call_1","toolName":"bash","isError":true,"content":[{"type":"text","text":"synthetic refusal"}],"timestamp":1767225603000}}
+        {"type":"message","id":"e4","parentId":"e3","timestamp":"2026-01-01T00:00:04Z","message":{"role":"toolResult","toolCallId":"call_2","toolName":"bash","isError":false,"content":[{"type":"text","text":"synthetic lint passed"}],"timestamp":1767225604000}}
+        {"type":"message","id":"e5","parentId":"e4","timestamp":"2026-01-01T00:00:05Z","message":{"role":"bashExecution","command":"make clean","output":"synthetic clean output","exitCode":2,"cancelled":false,"truncated":false,"timestamp":1767225605000}}
+    want:
+      - {result: synthetic refusal, failed: true}
+      - {result: synthetic lint passed, failed: false}
+      - {result: synthetic clean output, failed: true}
+
+  - name: strike
+    harness: strike
+    session_id: 50000000-0000-4000-8000-000000000001
+    files:
+      50000000-0000-4000-8000-000000000001.meta.json: |
+        {"projectKey":"/synthetic/project","title":"synthetic session","createdAt":"2026-01-01T00:00:00Z"}
+      50000000-0000-4000-8000-000000000001.jsonl: |
+        {"type":"model.selected","time":"2026-01-01T00:00:00Z","data":{"provider":"synthetic","model":"synthetic-model"}}
+        {"type":"user.message","time":"2026-01-01T00:00:01Z","data":{"turnId":"t1","text":"run the tests"}}
+        {"type":"tool.begin","time":"2026-01-01T00:00:02Z","data":{"turnId":"t1","providerRequestId":"r1","callId":"call_1","name":"shell","args":{"command":"make test"}}}
+        {"type":"tool.end","time":"2026-01-01T00:00:03Z","data":{"turnId":"t1","providerRequestId":"r1","callId":"call_1","title":"make test","output":"synthetic refusal","isError":true}}
+        {"type":"tool.begin","time":"2026-01-01T00:00:04Z","data":{"turnId":"t1","providerRequestId":"r1","callId":"call_2","name":"shell","args":{"command":"make lint"}}}
+        {"type":"tool.end","time":"2026-01-01T00:00:05Z","data":{"turnId":"t1","providerRequestId":"r1","callId":"call_2","title":"make lint","output":"synthetic lint passed"}}
+        {"type":"text.delta","time":"2026-01-01T00:00:06Z","data":{"turnId":"t1","providerRequestId":"r2","text":"done"}}
+        {"type":"turn.completed","time":"2026-01-01T00:00:07Z","data":{"turnId":"t1","providerRequestId":"r2","stopReason":"end_turn"}}
+    want:
+      - {result: synthetic refusal, failed: true}
+      - {result: synthetic lint passed, failed: false}
+
+  - name: antigravity-cli
+    harness: antigravity-cli
+    session_id: 60000000-0000-4000-8000-000000000001
+    files:
+      brain/60000000-0000-4000-8000-000000000001/.system_generated/logs/transcript_full.jsonl: |
+        {"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","step_index":0,"created_at":"2026-01-01T00:00:00Z","content":"run the tests"}
+        {"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":1,"created_at":"2026-01-01T00:00:01Z","model":"synthetic-model","tool_calls":[{"id":"call_1","name":"run_command","args":{"CommandLine":"make test"}}]}
+        {"type":"GENERIC","source":"MODEL","status":"ERROR","step_index":2,"created_at":"2026-01-01T00:00:02Z","content":"synthetic refusal"}
+        {"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":3,"created_at":"2026-01-01T00:00:03Z","model":"synthetic-model","tool_calls":[{"id":"call_2","name":"run_command","args":{"CommandLine":"make lint"}}]}
+        {"type":"GENERIC","source":"MODEL","status":"DONE","step_index":4,"created_at":"2026-01-01T00:00:04Z","content":"synthetic lint passed"}
+    database:
+      path: conversation_summaries.db
+      schema: antigravity-cli
+      statements:
+        - INSERT INTO conversation_summaries VALUES ('60000000-0000-4000-8000-000000000001', '["file:///synthetic/project"]', '')
+    want:
+      - {result: synthetic refusal, failed: true}
+      - {result: synthetic lint passed, failed: false}

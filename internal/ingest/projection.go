@@ -120,6 +120,10 @@ type ClassifiedBlock struct {
 	TimestampMs *int64
 	PartType    *string
 	HasThinking bool
+	// IsError is the source's own mark that the tool call behind this block
+	// failed: a field the harness recorded, never a reading of the result's
+	// text. A proven mirror's mark survives on the block that is kept.
+	IsError bool
 	// Usage is the optional per-block token usage the classifier observed.
 	// Nil means the source recorded no usage; a present zero is measured none.
 	Usage *ClassifiedUsage
@@ -821,6 +825,7 @@ func collapseProvedMirrors(resolved []*resolvedBlock) {
 			rb.dropped = true
 			rb.dropTo = owner
 			rb.section = owner.section
+			owner.block.IsError = owner.block.IsError || rb.block.IsError
 		}
 	}
 }
@@ -973,6 +978,7 @@ func projectionEntry(capture ClassifiedCapture, rb *resolvedBlock) (schema.Sessi
 		TimestampMs:    block.TimestampMs,
 		PartType:       block.PartType,
 		HasThinking:    block.HasThinking,
+		IsError:        block.IsError,
 	}
 	if block.Usage != nil {
 		if block.Usage.TokensIn != nil {

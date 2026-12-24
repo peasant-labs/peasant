@@ -79,7 +79,7 @@ func loadHarvesterStaleFixtures(t *testing.T) harvesterStaleFixtures {
 			}
 		}
 	}
-	for _, name := range []string{"bump_only_opencode", "baseline_preserves_current", "explicit_claude_scope", "no_registered_indexers", "refuse_older_parser", "preserve_equal_parser", "advance_current_parser", "legacy_sorts_ahead_of_current_at_21", "legacy_behind_baseline_selected", "unknown_origin_settles_at_baseline", "current_at_managed_target_settles", "adapter_legacy_settles_at_baseline_5_current_needs_6", "adapter_legacy_behind_baseline_selected", "adapter_unknown_origin_settles_at_baseline"} {
+	for _, name := range []string{"bump_only_opencode", "baseline_preserves_current", "explicit_claude_scope", "no_registered_indexers", "refuse_older_parser", "preserve_equal_parser", "advance_current_parser", "legacy_sorts_ahead_of_current", "legacy_behind_baseline_selected", "unknown_origin_settles_at_baseline", "current_at_managed_target_settles", "adapter_legacy_settles_at_baseline_5_current_needs_6", "adapter_legacy_behind_baseline_selected", "adapter_unknown_origin_settles_at_baseline"} {
 		if !names[name] {
 			t.Fatalf("missing required harvester store fixture %q", name)
 		}

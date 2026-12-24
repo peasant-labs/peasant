@@ -1459,6 +1459,7 @@ func (c *codexBlockClassifier) classifyToolResult(node CodexCapturedNode, payloa
 		EntryType:   EntryTypeToolResult,
 		ToolCallKey: callKey,
 		ToolResult:  toolResult,
+		IsError:     node.CallFailed,
 		PartType:    &partType,
 		Provenance: &schema.ContentProvenance{
 			Origin:        schema.ContentOriginToolActivity,

@@ -62,6 +62,7 @@ type OpenCodeProvenanceAssistantPart struct {
 	ToolInput     string // full serialized arguments
 	ToolResult    string // full result bytes
 	ToolCompleted bool
+	ToolFailed    bool // OpenCode recorded that the call failed
 }
 
 // OpenCodeProvenanceMessage is one natively decoded OpenCode message plus the
@@ -111,6 +112,7 @@ type OpenCodeProvenanceMessage struct {
 	ShellCommand   string
 	ShellOutput    string
 	ShellCompleted bool
+	ShellFailed    bool // OpenCode recorded that the command failed
 	// HasShellID marks the V2 tool-form shell envelope. A tool-form shell is a
 	// tool invocation, not a native user action.
 	HasShellID bool
@@ -519,7 +521,7 @@ func classifyOpenCodeToolFormShell(msg OpenCodeProvenanceMessage, attr OpenCodeM
 			TimestampMs: nonEmptyTimestamp(msg.TimeCreated),
 		},
 	}
-	if msg.ShellCompleted || msg.ShellOutput != "" {
+	if msg.ShellCompleted || msg.ShellOutput != "" || msg.ShellFailed {
 		resultKey, err := openCodeNativeKey(msg.Shape, msg.MessageID, "result-"+callKey)
 		if err != nil {
 			return nil, err
@@ -533,6 +535,7 @@ func classifyOpenCodeToolFormShell(msg OpenCodeProvenanceMessage, attr OpenCodeM
 			Role:             schema.RoleTool,
 			EntryType:        schema.EntryTypeToolResult,
 			ToolResult:       msg.ShellOutput,
+			IsError:          msg.ShellFailed,
 			Provenance: &schema.ContentProvenance{
 				Origin:        schema.ContentOriginToolActivity,
 				Actor:         schema.ActorOriginUnknown,
@@ -715,6 +718,7 @@ func classifyOpenCodeAssistant(msg OpenCodeProvenanceMessage, attr OpenCodeMessa
 					Role:             schema.RoleTool,
 					EntryType:        schema.EntryTypeToolResult,
 					ToolResult:       part.ToolResult,
+					IsError:          part.ToolFailed,
 					Provenance:       toolActivity(),
 					TimestampMs:      nonEmptyTimestamp(msg.TimeCompleted),
 				})

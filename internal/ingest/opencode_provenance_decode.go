@@ -217,6 +217,7 @@ func decodeOpenCodeProvenanceShell(row OpenCodeProvenanceRow, msg OpenCodeProven
 		if err != nil {
 			return OpenCodeProvenanceMessage{}, false, fmt.Errorf("ingest.DecodeOpenCodeProvenanceRow: message %q tool-form shell state failed to decode: %v; verify the source row and retry", row.ID, err)
 		}
+		msg.ShellFailed = openCodeCommandFailed(state.Structured)
 		return msg, state.Status == "completed" || state.Status == "error", nil
 	}
 	if strings.TrimSpace(value.CallID) == "" {
@@ -277,6 +278,7 @@ func (c *openCodeAssistantPartCollector) add(id string, _ int64, part any) error
 		switch state.Status {
 		case "completed", "error":
 			part.ToolCompleted = true
+			part.ToolFailed = state.Status == openCodeToolStatusError || openCodeCommandTools[name] && openCodeCommandFailed(state.Structured)
 			if len(state.Result) != 0 {
 				part.ToolResult = string(state.Result)
 			} else if state.Error != nil {
@@ -508,6 +510,7 @@ func decodeOpenCodeSemanticPart(part openCodeSemanticPart) (OpenCodeProvenanceAs
 		switch status {
 		case "completed", "error":
 			out.ToolCompleted = true
+			out.ToolFailed = part.Data.toolFailed()
 		case "running", "pending":
 			return out, true
 		}

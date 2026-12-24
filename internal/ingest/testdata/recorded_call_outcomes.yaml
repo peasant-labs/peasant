@@ -1,0 +1,89 @@
+# What counts as a recorded failure. A field that is missing, has another type or
+# holds a value this build does not know proves nothing, and marks nothing.
+#
+# codex: `records` are raw history lines, `want` the outcome kept per call id
+# (true is failed).
+# opencode: one tool call's name, status and metadata.
+required_names:
+  - codex-patch-applied
+  - codex-patch-refused
+  - codex-patch-without-success
+  - codex-patch-success-of-another-type
+  - codex-mcp-error
+  - codex-mcp-tool-error
+  - codex-mcp-answer
+  - codex-mcp-without-result
+  - codex-item-still-running
+  - codex-item-status-unknown
+  - codex-item-without-id
+  - codex-later-outcome-replaces
+  - codex-event-name-in-output
+  - codex-malformed-line
+  - opencode-error
+  - opencode-error-without-metadata
+  - opencode-command-exit-zero
+  - opencode-command-exit-code
+  - opencode-command-timeout-status
+  - opencode-command-timeout-flag
+  - opencode-command-killed
+  - opencode-command-exit-null
+  - opencode-command-exit-text
+  - opencode-command-metadata-not-an-object
+  - opencode-other-tool-exit
+codex:
+  - name: codex-patch-applied
+    records: ['{"type":"event_msg","payload":{"type":"patch_apply_end","call_id":"c","success":true}}']
+    want: {c: false}
+  - name: codex-patch-refused
+    records: ['{"type":"event_msg","payload":{"type":"patch_apply_end","call_id":"c","success":false}}']
+    want: {c: true}
+  - name: codex-patch-without-success
+    records: ['{"type":"event_msg","payload":{"type":"patch_apply_end","call_id":"c","stderr":"error"}}']
+    want: {}
+  - name: codex-patch-success-of-another-type
+    records: ['{"type":"event_msg","payload":{"type":"patch_apply_end","call_id":"c","success":"no"}}']
+    want: {}
+  - name: codex-mcp-error
+    records: ['{"type":"event_msg","payload":{"type":"mcp_tool_call_end","call_id":"c","result":{"Err":"no server"}}}']
+    want: {c: true}
+  - name: codex-mcp-tool-error
+    records: ['{"type":"event_msg","payload":{"type":"mcp_tool_call_end","call_id":"c","result":{"Ok":{"content":[],"isError":true}}}}']
+    want: {c: true}
+  - name: codex-mcp-answer
+    records: ['{"type":"event_msg","payload":{"type":"mcp_tool_call_end","call_id":"c","result":{"Ok":{"content":[]}}}}']
+    want: {c: false}
+  - name: codex-mcp-without-result
+    records: ['{"type":"event_msg","payload":{"type":"mcp_tool_call_end","call_id":"c"}}']
+    want: {}
+  - name: codex-item-still-running
+    records: ['{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"c","status":"in_progress"}}}']
+    want: {}
+  - name: codex-item-status-unknown
+    records: ['{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"c","status":"paused"}}}']
+    want: {}
+  - name: codex-item-without-id
+    records: ['{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","status":"failed"}}}']
+    want: {}
+  - name: codex-later-outcome-replaces
+    records:
+      - '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"c","status":"failed"}}}'
+      - '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"c","status":"completed"}}}'
+    want: {c: false}
+  - name: codex-event-name-in-output
+    records: ['{"type":"response_item","payload":{"type":"patch_apply_end","call_id":"c","success":false}}']
+    want: {}
+  - name: codex-malformed-line
+    records: ['{"type":"event_msg","payload":{"type":"patch_apply_end","call_id":"c","success":fal']
+    want: {}
+opencode:
+  - {name: opencode-error, tool: webfetch, status: error, metadata: '{}', failed: true}
+  - {name: opencode-error-without-metadata, tool: bash, status: error, failed: true}
+  - {name: opencode-command-exit-zero, tool: bash, status: completed, metadata: '{"exit":0}', failed: false}
+  - {name: opencode-command-exit-code, tool: bash, status: completed, metadata: '{"exit":1}', failed: true}
+  - {name: opencode-command-timeout-status, tool: shell, status: completed, metadata: '{"status":"timeout"}', failed: true}
+  - {name: opencode-command-timeout-flag, tool: shell, status: completed, metadata: '{"status":"exited","timeout":true}', failed: true}
+  - {name: opencode-command-killed, tool: shell, status: completed, metadata: '{"status":"killed","exit":137}', failed: false}
+  - {name: opencode-command-exit-null, tool: bash, status: completed, metadata: '{"exit":null}', failed: false}
+  - {name: opencode-command-exit-text, tool: bash, status: completed, metadata: '{"exit":"1"}', failed: false}
+  - {name: opencode-command-metadata-not-an-object, tool: bash, status: completed, metadata: '[1]', failed: false}
+  - {name: opencode-other-tool-exit, tool: doors, status: completed, metadata: '{"exit":1}', failed: false}
