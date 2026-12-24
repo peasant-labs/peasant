@@ -1,9 +1,3 @@
-//go:build cgo
-
-// cgo-only: the shared fixture tree (fixtures_test.go) contains TypeScript
-// sources, whose import extraction needs the tree-sitter C bindings. The
-// build-mode availability gate that runs in BOTH legs is availability_test.go.
-
 package codegraph_test
 
 import (
