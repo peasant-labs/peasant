@@ -17,7 +17,7 @@ const (
 	envVillageURL                 defaults.EnvVar = "VILLAGE_URL"
 	envVillageBin                 defaults.EnvVar = "VILLAGE_BIN"
 	envSetupDemoBin               defaults.EnvVar = "SETUP_DEMO_BIN"
-	envVillageRepo                defaults.EnvVar = "VILLAGE_REPO"
+	envVillageRepo                                = defaults.EnvVillageRepo
 	envVillageBackendDir          defaults.EnvVar = "VILLAGE_BACKEND_DIR"
 	envReleaseE2EDist             defaults.EnvVar = "RELEASE_E2E_DIST"
 	envPodmanContainer            defaults.EnvVar = "PEASANT_PODMAN_CONTAINER"

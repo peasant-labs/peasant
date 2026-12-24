@@ -124,8 +124,9 @@ The refresh regression publishes into a non-empty harness-owned Postgres and
 RustFS stack, resets mutable application state, restarts Village, and publishes
 again. It proves refresh preserves migration-owned reference data such as the
 license and governance-event menus while clearing transcript rows and objects.
-An explicit table classification fails closed when a future migration adds an
-unclassified public table.
+`internal/e2e/villagetables` classifies every table, and the refresh fails closed on
+one it doesn't know. `make e2e-village-tables` checks the same list against the
+pinned Village's migrations on every pull request.
 
 ## Native Pi preservation (`TestPiRoundTripE2E`)
 
