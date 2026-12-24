@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 
 	tea "charm.land/bubbletea/v2"
@@ -187,12 +188,28 @@ func buildConfigCommand(deps configCommandDeps) *cobra.Command {
 			}
 			if model.retentionWritten {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "saved settings to %s and Claude retention to %s\n", configPath, retentionPath)
-				return nil
+			} else {
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "saved settings to %s\n", configPath)
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "saved settings to %s\n", configPath)
+			sayUnlisted(cmd.OutOrStdout(), discovery.source)
 			return nil
 		},
 	})
+}
+
+// sayUnlisted names the sessions the editor's list leaves off, so a list that
+// looks complete isn't taken for one.
+func sayUnlisted(w io.Writer, source kit.TreeSource) {
+	counter, ok := source.(interface{ Unlisted() int })
+	if !ok || counter.Unlisted() == 0 {
+		return
+	}
+	count, are := counter.Unlisted(), "are"
+	if count == 1 {
+		are = "is"
+	}
+	_, _ = fmt.Fprintf(w, "%d %s %s not in the settings list, because the project folder is no longer on this computer. choose with peasant kickstart\n",
+		count, defaults.SessionWord(count), are)
 }
 
 // configScreenModel adapts the concrete Screen update contract to tea.Model and

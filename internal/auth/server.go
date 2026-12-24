@@ -191,14 +191,13 @@ type exchangeCodeResponse struct {
 	Username string `json:"username"`
 }
 
-// exchangeCode posts {code, state} to the village exchange endpoint and
-// returns Credentials on success.
-func exchangeCode(villageURL, code, state string) (*Credentials, *LoginError) {
-	reqBody, err := json.Marshal(exchangeCodeRequest{Code: code, State: state})
-	if err != nil {
-		return nil, loginFailure(LoginFailureInternal, fmt.Errorf("marshal exchange request: %w", err))
-	}
+// onlineHealthPath answers without a login and changes nothing.
+const onlineHealthPath = "/health"
 
+// onlineClient is the HTTP client of a login. The check before the browser
+// opens and the code exchange share it, so a server the check cannot reach is
+// one the exchange could not have reached either.
+func onlineClient(villageURL string) *http.Client {
 	client := &http.Client{
 		Timeout: defaults.LoginHTTPTimeout,
 	}
@@ -212,8 +211,43 @@ func exchangeCode(villageURL, code, state string) (*Credentials, *LoginError) {
 			}
 		}
 	}
+	return client
+}
 
-	resp, err := client.Post(
+// checkOnline reports why peasant online cannot take a login now, or nil. Only
+// a server that does not answer, or answers that it is broken, stops the login:
+// any other answer comes from a server that is up.
+func checkOnline(ctx context.Context, villageURL string) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, villageURL+onlineHealthPath, nil)
+	if err != nil {
+		return loginFailure(LoginFailureUnreachable, fmt.Errorf("build the health request: %w", err))
+	}
+	resp, err := onlineClient(villageURL).Do(request)
+	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return fmt.Errorf("login cancelled: %w", ctx.Err())
+		}
+		return loginFailure(LoginFailureUnreachable, fmt.Errorf("ask peasant online if it is up: %w", err))
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= http.StatusInternalServerError {
+		return &LoginError{
+			Failure: LoginFailureStatus, Status: resp.StatusCode,
+			Err: fmt.Errorf("the health check returned status %d", resp.StatusCode),
+		}
+	}
+	return nil
+}
+
+// exchangeCode posts {code, state} to the village exchange endpoint and
+// returns Credentials on success.
+func exchangeCode(villageURL, code, state string) (*Credentials, *LoginError) {
+	reqBody, err := json.Marshal(exchangeCodeRequest{Code: code, State: state})
+	if err != nil {
+		return nil, loginFailure(LoginFailureInternal, fmt.Errorf("marshal exchange request: %w", err))
+	}
+
+	resp, err := onlineClient(villageURL).Post(
 		villageURL+"/api/v1/auth/cli/exchange",
 		"application/json",
 		bytes.NewReader(reqBody),

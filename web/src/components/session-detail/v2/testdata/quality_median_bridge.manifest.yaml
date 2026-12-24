@@ -24,6 +24,7 @@ mutations:
     expectedTestFile: src/components/session-detail/v2/SessionDetailV2.qualityMedianBridge.test.tsx
     expectedFailedTestNames:
       - the read payload medians reach the scorecard unchanged
+      - a new read revision carries the new medians
     expectedFailurePattern: 'expected undefined to deeply equal'
   - name: the hero heading cannot lose the stored read title
     target: /src/components/session-detail/v2/SessionDetailV2.tsx
@@ -32,6 +33,8 @@ mutations:
     expectedTestFile: src/components/session-detail/v2/SessionDetailV2.qualityMedianBridge.test.tsx
     expectedFailedTestNames:
       - the read payload medians reach the scorecard unchanged
+      - an absent medians baseline stays absent
+      - a new read revision carries the new medians
     expectedFailurePattern: 'refactor the ingest pipeline'
   - name: the durable push payload cannot absorb read-only metadata
     target: /src/components/session-detail/v2/SessionDetailV2.tsx
@@ -40,4 +43,6 @@ mutations:
     expectedTestFile: src/components/session-detail/v2/SessionDetailV2.qualityMedianBridge.test.tsx
     expectedFailedTestNames:
       - the read payload medians reach the scorecard unchanged
+      - an absent medians baseline stays absent
+      - a new read revision carries the new medians
     expectedFailurePattern: 'the durable payload must not carry title'

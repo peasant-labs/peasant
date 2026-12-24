@@ -140,7 +140,30 @@ func (f *Filter) Prepare(ctx context.Context, sessions []ingest.DiscoveredSessio
 			session:   sessionsByID[candidate.SessionID],
 		}
 	}
+	settled := make(map[ingest.SessionID]bool, len(sessions))
+	for _, session := range sessions {
+		f.settleSubagent(session.SessionID, settled)
+	}
 	return nil
+}
+
+// settleSubagent gives a session that another one started its decision, after
+// the session that started it has one. A session whose parent is not in the
+// cohort is decided on its own. settled also ends a cycle of parents.
+func (f *Filter) settleSubagent(id ingest.SessionID, settled map[ingest.SessionID]bool) {
+	child, ok := f.prepared[id]
+	if !ok || settled[id] {
+		return
+	}
+	settled[id] = true
+	if child.session.ParentUUID == nil {
+		return
+	}
+	f.settleSubagent(*child.session.ParentUUID, settled)
+	if parent, ok := f.prepared[*child.session.ParentUUID]; ok {
+		child.decision = f.matcher.SubagentDecision(child.candidate, child.decision, parent.decision)
+		f.prepared[id] = child
+	}
 }
 
 // Excludes reports the exact-denial result cached during complete-cohort

@@ -25,6 +25,7 @@ func TestChoice(t *testing.T) {
 			Name             string   `yaml:"name"`
 			Config           string   `yaml:"config"`
 			Meanwhile        string   `yaml:"meanwhile"`
+			Gone             []string `yaml:"gone"`
 			WantChosen       []string `yaml:"wantChosen"`
 			Choose           []string `yaml:"choose"`
 			WantAdmitted     []string `yaml:"wantAdmitted"`
@@ -52,6 +53,7 @@ func TestChoice(t *testing.T) {
 		t.Run(test.Name, func(t *testing.T) {
 			ctx := context.Background()
 			source, _ := testSource(t, test.Config)
+			source.Paths = plainPaths(test.Gone)
 			picked, err := openChoice(ctx, source, found)
 			if err != nil {
 				t.Fatal(err)

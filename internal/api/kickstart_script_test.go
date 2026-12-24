@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -358,10 +359,16 @@ type kickstartWorld struct {
 }
 
 // identityPaths resolves a working directory to itself. The fixture directories
-// do not exist, and the physical resolver would refuse them.
+// do not exist, and the physical resolver would refuse them. It does refuse the
+// ones under /gone, which stand for folders that were deleted.
 type identityPaths struct{}
 
-func (identityPaths) Resolve(dir string) (ingest.ClonePath, error) { return ingest.ClonePath(dir), nil }
+func (identityPaths) Resolve(dir string) (ingest.ClonePath, error) {
+	if strings.HasPrefix(dir, "/gone/") {
+		return "", fmt.Errorf("resolve %s: %w", dir, fs.ErrNotExist)
+	}
+	return ingest.ClonePath(dir), nil
+}
 
 func newKickstartWorld(t *testing.T, c kickstartCase, sets kickstartListingSets) *kickstartWorld {
 	t.Helper()

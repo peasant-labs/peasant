@@ -249,7 +249,7 @@ func buildDBCmd() *cobra.Command {
 		},
 	}
 	queryQualityCmd.Flags().StringVar(&qualityProject, "project", "", "Filter by project name")
-	queryQualityCmd.Flags().StringVar(&qualityOutcome, "outcome", "", "Filter by outcome (resolved, partial, failed)")
+	queryQualityCmd.Flags().StringVar(&qualityOutcome, "outcome", "", "Filter by outcome (resolved, partial, failed), an estimate from errors on messages; for most harnesses failed tool calls do not count")
 	queryQualityCmd.Flags().StringVar(&qualitySince, "since", "", "Filter sessions starting after date (YYYY-MM-DD)")
 	queryQualityCmd.Flags().StringVar(&qualityUntil, "until", "", "Filter sessions starting before date (YYYY-MM-DD)")
 	queryQualityCmd.Flags().IntVar(&qualityLimit, "limit", 50, "Maximum number of results")

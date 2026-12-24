@@ -187,7 +187,7 @@ func (p *picker) rows() []listRow {
 			return
 		}
 		below := depth
-		if node.Kind == onboarding.NodeKindProject || p.branches {
+		if node.Kind != onboarding.NodeKindBranch || p.branches {
 			group := listRow{node: node, depth: depth, of: len(sessions)}
 			for _, session := range sessions {
 				if p.chosen[session] {
@@ -576,7 +576,7 @@ func (p *picker) row(row listRow) string {
 		fold = "▸ "
 	}
 	name := p.look.strong
-	if row.node.Kind != onboarding.NodeKindProject {
+	if row.node.Kind == onboarding.NodeKindBranch {
 		name = p.look.ink2
 	}
 	if at {

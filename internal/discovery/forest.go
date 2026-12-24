@@ -22,6 +22,16 @@ import (
 // this one renders its sessions directly under the project row.
 const branchlessPlaceholder = "(no branch detected)"
 
+// The groups for sessions that no project can hold. A session is tied to a
+// project by its folder, so one without a folder is never put in a project by
+// its name or remote: that could be the wrong one.
+const (
+	folderGoneID     = "group:folder-gone"
+	folderGoneLabel  = "folder no longer on this computer"
+	folderNeverID    = "group:folder-not-recorded"
+	folderNeverLabel = "no project folder"
+)
+
 // PrepareSessionListings delegates to the shared cohort rule.
 func PrepareSessionListings(sessions []SessionListing, resolver ingest.PathIdentityResolver) []PreparedSessionListing {
 	return onboarding.PrepareSessionListings(sessions, resolver)
@@ -39,6 +49,9 @@ func PrepareSessionListingsWith(ctx context.Context, sessions []SessionListing, 
 // A child session is summarised on its parent and is not a row of its own. An
 // agent-driven top-level session is hidden. User and unknown origins stay
 // visible. A project whose only branch group is unresolved omits that level.
+//
+// Sessions whose project folder can't be resolved follow the projects, in a
+// group row of their own, so every session a person can choose is on the list.
 func BuildForest(cohort []PreparedSessionListing, ingested map[string]bool, relation SubagentRelation) onboarding.Forest {
 	childIDs := map[string]bool{}
 	for _, row := range cohort {
@@ -54,6 +67,7 @@ func BuildForest(cohort []PreparedSessionListing, ingested map[string]bool, rela
 	}
 	counts := subagentCountIndex(cohort, relation)
 
+	var folderGone, folderNever []PreparedSessionListing
 	projectOrder := []string{}
 	projects := map[string]*projectAgg{}
 	for _, row := range cohort {
@@ -61,13 +75,18 @@ func BuildForest(cohort []PreparedSessionListing, ingested map[string]bool, rela
 		if sess.SessionID == "" {
 			continue
 		}
-		if !row.ProjectIdentity.Available() || !RepositoryIdentityAvailable(row.RepositoryIdentity) {
-			continue
-		}
 		if childIDs[sess.SessionID] {
 			continue
 		}
 		if sess.Origin == sessionorigin.Agent {
+			continue
+		}
+		if !row.ProjectIdentity.Available() || !RepositoryIdentityAvailable(row.RepositoryIdentity) {
+			if sess.WorkingDir == "" {
+				folderNever = append(folderNever, row)
+			} else {
+				folderGone = append(folderGone, row)
+			}
 			continue
 		}
 		pKey := row.RepositoryIdentity.CohortKey.String()
@@ -148,7 +167,23 @@ func BuildForest(cohort []PreparedSessionListing, ingested map[string]bool, rela
 		nodes = append(nodes, projectNode)
 		nodes = append(nodes, branchNodes...)
 	}
+	nodes = append(nodes, folderlessGroup(folderGoneID, folderGoneLabel, folderGone, ingested, counts)...)
+	nodes = append(nodes, folderlessGroup(folderNeverID, folderNeverLabel, folderNever, ingested, counts)...)
 	return onboarding.Forest{Nodes: nodes, Total: len(nodes)}
+}
+
+// folderlessGroup is one group row and the sessions under it, or nothing when
+// there are none.
+func folderlessGroup(id, label string, rows []PreparedSessionListing, ingested map[string]bool, counts SubagentRelation) []onboarding.Node {
+	if len(rows) == 0 {
+		return nil
+	}
+	sortListings(rows)
+	nodes := []onboarding.Node{{ID: id, Kind: onboarding.NodeKindGroup, Label: label, ChildCount: len(rows), State: onboarding.NodeStateNone}}
+	for _, row := range groupByImportState(rows, ingested) {
+		nodes = append(nodes, sessionNode(row, counts, id))
+	}
+	return nodes
 }
 
 type branchAgg struct {

@@ -26,9 +26,11 @@ const (
 	LoginFailureState LoginFailure = "other-attempt"
 	// LoginFailureNoCode: the answer carried no login code.
 	LoginFailureNoCode LoginFailure = "no-login-code"
-	// LoginFailureUnreachable: the exchange request did not reach peasant online.
+	// LoginFailureUnreachable: the check before the login, or the exchange
+	// request, did not reach peasant online.
 	LoginFailureUnreachable LoginFailure = "online-unreachable"
-	// LoginFailureStatus: the exchange was answered with an error status.
+	// LoginFailureStatus: the check before the login, or the exchange, was
+	// answered with an error status.
 	LoginFailureStatus LoginFailure = "online-refused"
 	// LoginFailureAnswer: the exchange answer could not be read.
 	LoginFailureAnswer LoginFailure = "unreadable-answer"

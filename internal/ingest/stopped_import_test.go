@@ -46,6 +46,18 @@ func (s stoppingStore) ActivateStagedGenerationCandidates(ctx context.Context, c
 	return s.Store.ActivateStagedGenerationCandidates(ctx, candidates, staged)
 }
 
+// tidyingStore is the real store of an import that is stopped while the run
+// cleans up, after its last session is in.
+type tidyingStore struct {
+	*store.Store
+	stop context.CancelFunc
+}
+
+func (s tidyingStore) CleanupOrphanProjects(ctx context.Context, scope ingest.ProjectScope) error {
+	s.stop()
+	return s.Store.CleanupOrphanProjects(ctx, scope)
+}
+
 func TestImportAfterAStoppedOneReportsOnlyWhatStaysUnreadable(t *testing.T) {
 	t.Parallel()
 	var fixture struct {
@@ -84,14 +96,14 @@ func TestImportAfterAStoppedOneReportsOnlyWhatStaysUnreadable(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			run := func(ctx context.Context, metricsStore ingest.MetricsStore) *ingest.PipelineResult {
+			run := func(ctx context.Context, sessions ingest.SessionStore, metricsStore ingest.MetricsStore) *ingest.PipelineResult {
 				t.Helper()
 				fs := &ingest.OSFileSystem{}
 				pipeline, err := newTestPipeline(fs, testutil.DefaultGitResolver(), ingest.DefaultAdapterRegistry, ingest.PipelineConfig{
 					Sources:   map[ingest.Harness]ingest.SourceConfig{ingest.HarnessClaudeCode: {Enabled: true, Paths: []ingest.ResolvedPath{ingest.ResolvedPath(filepath.Join(bench.root, "source"))}}},
 					OutputDir: ingest.ResolvedPath(output),
 				},
-					ingest.WithStore(db), ingest.WithMetricsStore(metricsStore), ingest.WithLogger(db), ingest.WithIndexLogger(db),
+					ingest.WithStore(sessions), ingest.WithMetricsStore(metricsStore), ingest.WithLogger(db), ingest.WithIndexLogger(db),
 					ingest.WithIndexers(ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{})),
 					ingest.WithAnalyzer(metrics.NewEngineWithModels(db, db)), ingest.WithClassifier(metrics.NewClassifierAnnotator(db, db)))
 				if err != nil {
@@ -125,12 +137,14 @@ func TestImportAfterAStoppedOneReportsOnlyWhatStaysUnreadable(t *testing.T) {
 			ctx, stop := context.WithCancel(t.Context())
 			defer stop()
 			// A stopped run ends without an error, and counts what the stop cut
-			// short as failed. The import that setup's tests stand in for the
-			// real one ends like this too.
-			stopped := run(ctx, stoppingStore{Store: db, stop: stop})
+			// short as failed.
+			stopped := run(ctx, db, stoppingStore{Store: db, stop: stop})
 			halfDone := unindexed()
 			if ctx.Err() == nil || len(halfDone) == 0 {
 				t.Fatalf("the stop left no session half done: stopped=%v", ctx.Err() != nil)
+			}
+			if !stopped.CutShort {
+				t.Error("a run that was stopped before its sessions were indexed says it was complete")
 			}
 			if stopped.Summary.New != 0 || stopped.Summary.Errors == 0 || stopped.Summary.Indexed != 0 {
 				t.Fatalf("a stopped run counts new=%d failed=%d indexed=%d; want the sessions it cut short counted as failed", stopped.Summary.New, stopped.Summary.Errors, stopped.Summary.Indexed)
@@ -151,7 +165,13 @@ func TestImportAfterAStoppedOneReportsOnlyWhatStaysUnreadable(t *testing.T) {
 			}
 
 			warnings := []string{}
-			for _, diagnostic := range run(t.Context(), db).Diagnostics {
+			tidying, stopTidying := context.WithCancel(t.Context())
+			defer stopTidying()
+			finished := run(tidying, tidyingStore{Store: db, stop: stopTidying}, db)
+			if tidying.Err() == nil || finished.CutShort {
+				t.Errorf("a run that was stopped while it cleaned up: stopped=%v, cut short=%v; want a complete run", tidying.Err() != nil, finished.CutShort)
+			}
+			for _, diagnostic := range finished.Diagnostics {
 				warnings = append(warnings, diagnostic.ErrorType)
 				if len(lost) == 0 || !strings.Contains(diagnostic.Location, lost[0].String()) {
 					t.Errorf("a session this run repaired is reported: %+v", diagnostic)

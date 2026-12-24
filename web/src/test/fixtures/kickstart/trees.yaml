@@ -8,6 +8,7 @@ requiredNames:
   - unknown-kind-and-state
   - forest-two-selected
   - two-harnesses
+  - folders-gone
 cases:
   - name: forest
     tree:
@@ -52,3 +53,14 @@ cases:
         - {id: p-orchard, kind: project, state: none, label: orchard, childCount: 1}
         - {id: g-orchard, parentId: p-orchard, kind: branch, state: none, label: main, childCount: 1}
         - {id: s-three, parentId: g-orchard, kind: session, state: none, label: prune the old rows, harness: codex, sessionId: s-three}
+  # One project, and two sessions whose project folder was deleted: the group the
+  # server puts after the projects.
+  - name: folders-gone
+    tree:
+      nodes:
+        - {id: p-ledger, kind: project, state: none, label: ledger, childCount: 1}
+        - {id: g-main, parentId: p-ledger, kind: branch, state: none, label: main, childCount: 1}
+        - {id: s-one, parentId: g-main, kind: session, state: none, label: fix the ledger rounding, harness: claude-code, sessionId: s-one}
+        - {id: "group:folder-gone", kind: group, state: none, label: folder no longer on this computer, childCount: 2}
+        - {id: s-old, parentId: "group:folder-gone", kind: session, state: none, label: move the old invoices, harness: codex, sessionId: s-old}
+        - {id: s-gone, parentId: "group:folder-gone", kind: session, state: none, label: try a worktree, harness: claude-code, sessionId: s-gone}

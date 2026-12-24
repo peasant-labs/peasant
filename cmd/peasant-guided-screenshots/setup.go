@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,13 +54,15 @@ func (o setupOutcome) valid() bool {
 }
 
 type setupStateFixture struct {
-	Key          string       `yaml:"key"`
-	Login        setupOutcome `yaml:"login"`
-	Scan         setupOutcome `yaml:"scan"`
-	Import       setupOutcome `yaml:"import"`
-	Press        []string     `yaml:"press"`
-	WantContains []string     `yaml:"wantContains"`
-	WantAbsent   []string     `yaml:"wantAbsent"`
+	Key    string       `yaml:"key"`
+	Login  setupOutcome `yaml:"login"`
+	Scan   setupOutcome `yaml:"scan"`
+	Import setupOutcome `yaml:"import"`
+	// Gone are the sessions' project folders that are no longer on this computer.
+	Gone         []string `yaml:"gone"`
+	Press        []string `yaml:"press"`
+	WantContains []string `yaml:"wantContains"`
+	WantAbsent   []string `yaml:"wantAbsent"`
 }
 
 // setupFixture is the terminal setup's sheets. Every state is captured in both
@@ -142,7 +146,7 @@ func renderSetupCapture(directory string, index int, state setupStateFixture, mo
 			Retention:       func(int) error { return nil },
 			ClaudeInstalled: func() bool { return true },
 			Stored:          func(context.Context) ([]store.IngestedSessionRow, error) { return nil, nil },
-			Paths:           capturePathResolver{},
+			Paths:           captureGonePaths(state.Gone),
 			Repositories:    newCaptureRepositoryResolver(selection.Repositories),
 		},
 		Browser: func(context.Context) (setup.Page, error) {
@@ -218,6 +222,16 @@ func renderSetupCapture(directory string, index int, state setupStateFixture, mo
 		return "", err
 	}
 	return program.View().Content, nil
+}
+
+// captureGonePaths resolves every folder but the ones it names.
+type captureGonePaths []string
+
+func (gone captureGonePaths) Resolve(dir string) (ingest.ClonePath, error) {
+	if slices.Contains(gone, dir) {
+		return "", fmt.Errorf("resolve %q: %w", dir, fs.ErrNotExist)
+	}
+	return capturePathResolver{}.Resolve(dir)
 }
 
 // setupPresses reads one press of the fixture: a named key, or text typed one

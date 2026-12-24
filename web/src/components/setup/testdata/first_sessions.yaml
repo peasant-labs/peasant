@@ -7,6 +7,8 @@ defaultServer:
   "GET /api/v1/sync/ingest/status": {body: {status: idle}}
 requiredNames:
   - nothing-is-chosen-and-skip-imports-nothing
+  - sessions-whose-folder-is-gone-are-listed-and-not-chosen
+  - a-computer-with-only-deleted-folders-still-has-sessions
   - search-draws-the-rows-that-match
   - slash-moves-to-the-search
   - a-harness-narrows-the-list
@@ -51,6 +53,27 @@ cases:
       - expectLink: {name: choose sessions, href: /selection}
       - click: finish
       - expectRedirect: /
+
+  - name: sessions-whose-folder-is-gone-are-listed-and-not-chosen
+    server:
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: folders-gone}}
+      "PATCH /api/v1/kickstart/sessions/ses-selection": {body: {revision: 6, stale: false}}
+    steps:
+      - expectRows: [p-ledger, g-main, s-one, "group:folder-gone", s-old, s-gone]
+      - expectText: [folder no longer on this computer, 3 sessions, 2 sessions]
+      - expectNoText: [chosen]
+      # They stay under their group when Git branches are not drawn.
+      - toggle: group by Git branch
+      - expectRows: [p-ledger, s-one, "group:folder-gone", s-old, s-gone]
+      - check: move the old invoices
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", subset: {selectedIds: [s-old]}}
+
+  - name: a-computer-with-only-deleted-folders-still-has-sessions
+    server:
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {nodes: [{id: "group:folder-gone", kind: group, state: none, label: folder no longer on this computer, childCount: 1}, {id: s-old, parentId: "group:folder-gone", kind: session, state: none, label: move the old invoices, harness: codex, sessionId: s-old}]}}
+    steps:
+      - expectText: [folder no longer on this computer, 1 session, move the old invoices]
+      - expectNoText: ["didn't find any sessions"]
 
   - name: search-draws-the-rows-that-match
     steps:
