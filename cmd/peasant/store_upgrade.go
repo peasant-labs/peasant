@@ -14,6 +14,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
 	"github.com/peasant-labs/peasant/internal/tui/upgradeprogress"
@@ -313,7 +314,7 @@ func ensureStoreCurrentWithProgress(cmd *cobra.Command, dbPath string, mode stor
 		// generated script prints its nothing-published meaning and exits 0.
 		return &pushNothingAttemptedError{cause: refusal}
 	case storeUpgradeAsk:
-		writeStoreUpgradePlan(stderr, plan)
+		writeStoreUpgradeNotice(stderr, plan)
 		agreed, err := confirmStoreUpgrade(cmd, stderr)
 		if err != nil {
 			return err
@@ -323,7 +324,11 @@ func ensureStoreCurrentWithProgress(cmd *cobra.Command, dbPath string, mode stor
 			return refusal
 		}
 	case storeUpgradeRun:
-		writeStoreUpgradePlan(stderr, plan)
+		if mode == storeEntryTerminal {
+			writeStoreUpgradeNotice(stderr, plan)
+		} else {
+			writeStoreUpgradePlan(stderr, plan)
+		}
 	}
 	if progress == storeUpgradeProgressAuto {
 		_, err = runUpgradeWithProgress(cmd, plan)
@@ -339,13 +344,63 @@ func confirmStoreUpgrade(cmd *cobra.Command, stderr io.Writer) (bool, error) {
 	if cmd != nil {
 		in = cmd.InOrStdin()
 	}
-	fmt.Fprint(stderr, "upgrade the store now? ctrl+c during a step rolls that step back. [y/N]: ")
+	fmt.Fprint(stderr, storeUpgradeQuestion+" ctrl+c stops safely, and finished steps are kept. [y/N]: ")
 	line, err := bufio.NewReader(in).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false, fmt.Errorf("read the answer to the store upgrade prompt: %w; nothing was changed; run `peasant migrate --schema-only --confirm` to upgrade without a prompt", err)
 	}
 	answer := strings.ToLower(strings.TrimSpace(line))
 	return answer == "y" || answer == "yes", nil
+}
+
+// The words a person at a terminal reads before an upgrade. The steps are on
+// screen while it runs, and the whole plan is in its log.
+const (
+	storeUpgradeNotice   = "peasant has to upgrade your local store first. your sessions stay."
+	storeUpgradeQuestion = "upgrade it now?"
+)
+
+// writeStoreUpgradeNotice says to a person what is about to happen, how long
+// it takes when it is not quick, and that free disk is tight when it is.
+func writeStoreUpgradeNotice(w io.Writer, plan store.UpgradePlan) {
+	fmt.Fprintln(w, storeUpgradeNotice)
+	if plan.HasLongStep() {
+		fmt.Fprintln(w, storeUpgradeTime(plan))
+	}
+	if storeUpgradeDiskTight(plan) {
+		fmt.Fprintf(w, "%s. it asks for %s, and %s is free.\n", storeUpgradeTightDiskLine,
+			formatMigrateBytes(plan.RequiredFreeBytes), formatMigrateBytes(plan.FreeBytes))
+	}
+}
+
+// storeUpgradeTime is how long the long steps take together. A band is only
+// given when every one of them has an estimate.
+func storeUpgradeTime(plan store.UpgradePlan) string {
+	const unknown = "it can take a few minutes when you have many sessions."
+	var whole store.UpgradeEstimate
+	for _, step := range plan.Steps {
+		if !step.Cost.Long() {
+			continue
+		}
+		if !step.Estimate.Known() {
+			return unknown
+		}
+		whole.Low += step.Estimate.Low
+		whole.High += step.Estimate.High
+		whole.Extrapolated = whole.Extrapolated || step.Estimate.Extrapolated
+	}
+	low := max(int64(whole.Low/time.Minute), 1)
+	high := int64((whole.High + time.Minute - 1) / time.Minute)
+	switch {
+	case whole.Extrapolated:
+		return fmt.Sprintf("it can take %d minutes or more.", max(high, 2))
+	case whole.High < time.Minute:
+		return "it takes less than a minute."
+	case low >= high:
+		return fmt.Sprintf("it takes up to %d minutes.", max(high, 2))
+	default:
+		return fmt.Sprintf("it takes about %d to %d minutes.", low, high)
+	}
 }
 
 // storeUpgradeTightDiskLine is the line the plan prints when free disk is
@@ -471,10 +526,19 @@ func runUpgradeWithProgressMode(cmd *cobra.Command, plan store.UpgradePlan, prog
 		Consent: store.PromptMigrationConsentOnTTY(),
 	}
 	started := time.Now()
+	log := openStoreUpgradeLog(cmd, stderr, plan, started)
 	if !shouldMountUpgradeProgress(progress, isTerminalWriter(stderr), plan.DBPath) {
 		printer := newStoreUpgradeLinePrinter(stderr)
-		options.Progress = printer.event
+		options.Notices = io.MultiWriter(stderr, log)
+		options.Progress = func(event store.UpgradeEvent) {
+			printer.event(event)
+			log.event(event)
+		}
 		report, err := upgradeStore(ctx, plan.DBPath, options)
+		log.finish(report, time.Since(started), err)
+		if path := log.Path(); path != "" {
+			fmt.Fprintf(stderr, "store upgrade log: %s\n", path)
+		}
 		if err != nil {
 			return report, err
 		}
@@ -484,7 +548,9 @@ func runUpgradeWithProgressMode(cmd *cobra.Command, plan store.UpgradePlan, prog
 		}
 		return report, nil
 	}
-	return runUpgradeProgressProgram(ctx, stderr, plan, options, storeUpgradeTheme(cmd))
+	report, err := runUpgradeProgressProgram(ctx, stderr, plan, options, storeUpgradeTheme(cmd), log)
+	log.finish(report, time.Since(started), err)
+	return report, err
 }
 
 // isTerminalWriter reports whether w is an interactive terminal.
@@ -526,8 +592,8 @@ func storeUpgradeTheme(cmd *cobra.Command) theme.Theme {
 // newUpgradeProgressModel builds the production progress model. The theme is
 // resolved before the store opens and passed in, so the child renders in the
 // command's configured palette.
-func newUpgradeProgressModel(plan store.UpgradePlan, th theme.Theme) upgradeprogress.Model {
-	return upgradeprogress.New(upgradeprogress.Options{Theme: th, Plan: plan})
+func newUpgradeProgressModel(plan store.UpgradePlan, th theme.Theme, logPath string) upgradeprogress.Model {
+	return upgradeprogress.New(upgradeprogress.Options{Theme: th, Plan: plan, LogPath: logPath})
 }
 
 // runUpgradeProgressProgram mounts the inline progress child over the
@@ -535,8 +601,8 @@ func newUpgradeProgressModel(plan store.UpgradePlan, th theme.Theme) upgradeprog
 // the terminal's final block in place. Input is disabled so the terminal stays
 // in cooked mode and ctrl+c reaches the command's signal context; the model
 // has no keyboard interaction.
-func runUpgradeProgressProgram(ctx context.Context, out io.Writer, plan store.UpgradePlan, options store.UpgradeOptions, th theme.Theme) (store.UpgradeReport, error) {
-	model := newUpgradeProgressModel(plan, th)
+func runUpgradeProgressProgram(ctx context.Context, out io.Writer, plan store.UpgradePlan, options store.UpgradeOptions, th theme.Theme, log *storeUpgradeLog) (store.UpgradeReport, error) {
+	model := newUpgradeProgressModel(plan, th, discovery.ShortenPath(log.Path()))
 	if file, ok := out.(*os.File); ok {
 		if width, height, err := term.GetSize(int(file.Fd())); err == nil {
 			model.SetSize(width, height)
@@ -548,8 +614,9 @@ func runUpgradeProgressProgram(ctx context.Context, out io.Writer, plan store.Up
 		tea.WithFPS(progressProgramFPS),
 		tea.WithoutSignalHandler(),
 	)
-	options.Notices = upgradeProgramNoticeWriter{program: program}
+	options.Notices = upgradeProgramNoticeWriter{program: program, log: log}
 	options.Progress = func(event store.UpgradeEvent) {
+		log.event(event)
 		program.Send(upgradeprogress.EventMsg{Event: event})
 	}
 	done := make(chan error, 1)
@@ -571,14 +638,18 @@ func runUpgradeProgressProgram(ctx context.Context, out io.Writer, plan store.Up
 }
 
 // upgradeProgramNoticeWriter inserts notices above the live block instead of
-// writing through the terminal while Bubble Tea owns it.
-type upgradeProgramNoticeWriter struct{ program *tea.Program }
+// writing through the terminal while Bubble Tea owns it. The log keeps them too.
+type upgradeProgramNoticeWriter struct {
+	program *tea.Program
+	log     *storeUpgradeLog
+}
 
 func (w upgradeProgramNoticeWriter) Write(p []byte) (int, error) {
 	// Program.Printf sends on an unguarded channel. Send selects on the
 	// program's cancellation as well, so a stopped renderer cannot strand the
 	// upgrade while it still owns the store lock.
 	w.program.Send(tea.Printf("%s", string(p))())
+	_, _ = w.log.Write(p)
 	return len(p), nil
 }
 

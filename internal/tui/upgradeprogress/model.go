@@ -93,6 +93,9 @@ func NewOutcome(raw string) (Outcome, error) {
 type Options struct {
 	Theme theme.Theme
 	Plan  store.UpgradePlan
+	// LogPath is where the upgrade writes its log, as a person reads it. Empty
+	// means there is none.
+	LogPath string
 }
 
 // EventMsg carries one store upgrade event.
@@ -124,6 +127,7 @@ type stepState struct {
 type Model struct {
 	theme            theme.Theme
 	plan             store.UpgradePlan
+	logPath          string
 	steps            map[int]*stepState
 	width, height    int
 	final            bool
@@ -140,6 +144,7 @@ func New(options Options) Model {
 	return Model{
 		theme:   options.Theme,
 		plan:    options.Plan,
+		logPath: options.LogPath,
 		steps:   map[int]*stepState{},
 		spinner: kit.NewSpinner(options.Theme, ""),
 	}
@@ -284,6 +289,9 @@ func (m Model) View() string {
 	footer := m.footerLines()
 	if len(footer) > 0 {
 		footer = append([]string{""}, footer...)
+	}
+	if log := m.logLines(); len(log) > 0 {
+		footer = append(append(footer, ""), log...)
 	}
 	all, active := m.stepRows()
 	reserved := len(lines) + len(footer)
@@ -476,6 +484,26 @@ func (m Model) footerLines() []string {
 	default:
 		return nil
 	}
+}
+
+// logLines says where the log is. A path wider than the terminal goes on in the
+// next row, so all of it can be copied.
+func (m Model) logLines() []string {
+	if m.logPath == "" {
+		return nil
+	}
+	const label = "log  "
+	styles, indent := m.theme.Styles(), kit.FitCell("", 2)
+	path := m.logPath
+	if m.width > 0 {
+		path = ansi.Hardwrap(path, max(m.width-len(indent)-len(label), 1), false)
+	}
+	rows := strings.Split(path, "\n")
+	lines := []string{indent + styles.Muted.Render(label) + styles.Base.Render(rows[0])}
+	for _, row := range rows[1:] {
+		lines = append(lines, indent+kit.FitCell("", len(label))+styles.Base.Render(row))
+	}
+	return lines
 }
 
 // windowRows keeps every row when they fit in the rows the header and footer

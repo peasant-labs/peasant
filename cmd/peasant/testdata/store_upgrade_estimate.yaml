@@ -9,6 +9,9 @@
 # planCases: the printed plan carries a step's estimate on the step's own
 # line and nothing for a step without one; the --dry-run --json plan carries
 # the same band as an estimate object on the step and omits it otherwise.
+#
+# noticeCases: what a person at a terminal reads before an upgrade. The time is
+# that of the long steps together, and a band only when each has an estimate.
 requiredNames:
   - under-a-minute
   - band-in-minutes
@@ -16,6 +19,13 @@ requiredNames:
   - low-end-below-a-minute
   - extrapolated-band
   - estimated-and-quick-steps
+  - a-quick-upgrade-says-no-time
+  - a-long-step-without-an-estimate
+  - two-long-steps-add-up
+  - one-of-two-long-steps-has-no-estimate
+  - long-steps-under-a-minute
+  - a-store-larger-than-any-measured
+  - tight-disk-says-how-much
 cases:
   - {name: under-a-minute, lowSeconds: 5, highSeconds: 40, want: "estimate: under a minute"}
   - {name: band-in-minutes, lowSeconds: 330, highSeconds: 1210, want: "estimate: 5 to 21 minutes"}
@@ -33,3 +43,40 @@ planCases:
     wantJSONEstimates:
       - {version: 76, lowSeconds: 330, highSeconds: 1210}
       - {version: 77}
+noticeCases:
+  - name: a-quick-upgrade-says-no-time
+    steps: [{cost: quick}]
+    want: |
+      peasant has to upgrade your local store first. your sessions stay.
+  - name: a-long-step-without-an-estimate
+    steps: [{cost: quick}, {cost: scales_with_rows}]
+    want: |
+      peasant has to upgrade your local store first. your sessions stay.
+      it can take a few minutes when you have many sessions.
+  - name: two-long-steps-add-up
+    steps: [{cost: scales_with_rows, lowSeconds: 90, highSeconds: 200}, {cost: scales_with_text, lowSeconds: 100, highSeconds: 300}]
+    want: |
+      peasant has to upgrade your local store first. your sessions stay.
+      it takes about 3 to 9 minutes.
+  - name: one-of-two-long-steps-has-no-estimate
+    steps: [{cost: scales_with_rows}, {cost: scales_with_text, lowSeconds: 100, highSeconds: 300}]
+    want: |
+      peasant has to upgrade your local store first. your sessions stay.
+      it can take a few minutes when you have many sessions.
+  - name: long-steps-under-a-minute
+    steps: [{cost: scales_with_text, lowSeconds: 1, highSeconds: 20}]
+    want: |
+      peasant has to upgrade your local store first. your sessions stay.
+      it takes less than a minute.
+  - name: a-store-larger-than-any-measured
+    steps: [{cost: scales_with_text, lowSeconds: 434, highSeconds: 1536, extrapolated: true}]
+    want: |
+      peasant has to upgrade your local store first. your sessions stay.
+      it can take 26 minutes or more.
+  - name: tight-disk-says-how-much
+    steps: [{cost: quick}]
+    requiredFreeBytes: 1048576
+    freeBytes: 1572864
+    want: |
+      peasant has to upgrade your local store first. your sessions stay.
+      free disk is tight: less than twice what the upgrade asks for. it asks for 1.0 MiB, and 1.5 MiB is free.

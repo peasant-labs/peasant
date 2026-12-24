@@ -1,6 +1,8 @@
 # Strict capture states for the explicit store upgrade's terminal progress.
 # Every plan, event, duration and byte count is synthetic. The test renders
 # each state in both themes at 80x24 and 120x40 through the production model.
+# Every state shows logPath under what it says.
+logPath: "~/.local/state/peasant/logs/upgrade--1798155248097079000.log"
 states:
   - key: plan-quick-only
     plan:

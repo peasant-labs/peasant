@@ -109,7 +109,7 @@ func TestHarvestAsksBeforeTheRendererMounts(t *testing.T) {
 	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHarvestAsksBeforeTheRendererMounts$")
 	child.Env = append(os.Environ(), "PEASANT_TEST_HARVEST_UPGRADE_CHILD="+childEnabled, "PEASANT_TEST_HARVEST_UPGRADE_DIR="+dir)
 	child.Stdin, child.Stdout, child.Stderr = terminal, terminal, terminal
-	output := newSignalWriter("upgrade the store now?")
+	output := newSignalWriter(storeUpgradeQuestion)
 	drained := make(chan error, 1)
 	go func() { _, err := io.Copy(output, master); drained <- err }()
 	if err := child.Start(); err != nil {
@@ -128,8 +128,8 @@ func TestHarvestAsksBeforeTheRendererMounts(t *testing.T) {
 	if strings.Contains(asked, harvestRendererHeader) {
 		t.Fatalf("the harvest renderer drew before the upgrade prompt was answered; its redraw would erase the prompt:\n%s", asked)
 	}
-	if !strings.Contains(asked, "needs an upgrade") {
-		t.Errorf("the plan was not shown before the prompt:\n%s", asked)
+	if !strings.Contains(asked, storeUpgradeNotice) {
+		t.Errorf("the upgrade was not announced before the prompt:\n%s", asked)
 	}
 	if _, err := master.Write([]byte("y\n")); err != nil {
 		t.Fatal(err)

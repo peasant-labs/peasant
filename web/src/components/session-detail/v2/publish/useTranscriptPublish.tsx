@@ -28,6 +28,7 @@ import { stepWithReason, unreadableNote } from '@/lib/share/publishFailure';
 import { scanNoteWithUnreadParts } from '@/lib/share/unreadParts';
 import { reindexSession, SessionReindexError, unreadableAfterReindex, type UnreadableLine } from '@/lib/api/ingest';
 import { fetchSettings } from '@/lib/api/settings';
+import { settingsSectionHref } from '@/lib/settings/catalog';
 import { usePublishJobs } from '@/contexts/PublishJobsContext';
 import { publishSteps, sizeSoFar } from '@/lib/share/publishJobs';
 import { AutomaticPublishingError, enableAutomaticPublishing } from './automaticPublishing';
@@ -88,7 +89,7 @@ type Blocked = { stoppedAt: string; detail?: string; retry?: () => void };
 type Reindex = { status: 'idle' | 'running' } | { status: 'done'; notes: string[]; unreadable: UnreadableLine[] } | { status: 'failed'; code: ReindexFailureCode; message: string };
 type AutomaticPreference = { status: 'loading' | 'ready' | 'error' };
 
-const AUTOMATIC_SETTINGS = '/settings?section=automatic-publishing';
+const AUTOMATIC_SETTINGS = settingsSectionHref('automatic-publishing');
 
 export interface TranscriptPublishOptions {
   sessionId: string;

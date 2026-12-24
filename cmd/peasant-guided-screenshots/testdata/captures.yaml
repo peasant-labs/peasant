@@ -159,7 +159,7 @@ setup:
     - key: importing
       import: waits
       press: [down, enter, enter, down, down, enter, enter, enter]
-      wantContains: ["importing", "✓ discover", "5/9", "ctrl+c stop"]
+      wantContains: ["importing", "_|||_", "✓ discover", "5/9", "ctrl+c stop"]
       wantAbsent: ["q quit"]
     - key: import-failed
       import: fails
@@ -747,10 +747,10 @@ upgradeProgressStates:
     wantContains: ["step 6 of 7", "41s", "12.5 MiB written so far"]
     wantAbsent: ["about", "✓ 6."]
   - key: running-counted-step
-    wantContains: ["step 5 of 7", "13,902 / 20,616", "sessions · 3m 5s so far · about "]
+    wantContains: ["step 5 of 7", "13,902 / 20,616", "sessions · 3m 5s so far · about ", "log  ~/.local/state/peasant/logs/upgrade--"]
     wantAbsent: ["written so far"]
   - key: done
-    wantContains: ["✓ upgraded your local store · 7 steps in 28s", "✓ 7.  repair the search triggers"]
+    wantContains: ["✓ upgraded your local store · 7 steps in 28s", "✓ 7.  repair the search triggers", "log  ~/.local/state/peasant/logs/upgrade--"]
     wantAbsent: ["ctrl+c", "stopped"]
   - key: stopped-by-user
     wantContains: ["✗ the upgrade stopped · step 6 of 7", "the running step was undone. 5 steps finished and are kept."]

@@ -1127,7 +1127,10 @@ func renderUpgradeProgressCapture(capture upgradeProgressCaptureFixture) (string
 	if err != nil {
 		return "", err
 	}
-	model := upgradeprogress.New(upgradeprogress.Options{Theme: captureThemeValue(capture.Theme), Plan: plan})
+	model := upgradeprogress.New(upgradeprogress.Options{
+		Theme: captureThemeValue(capture.Theme), Plan: plan,
+		LogPath: "~/.local/state/peasant/logs/upgrade--1798155248097079000.log",
+	})
 	send := func(kind store.UpgradeEventKind, step int, elapsed time.Duration, done, of, walBytes int64) {
 		model, _ = model.Update(upgradeprogress.EventMsg{Event: store.UpgradeEvent{
 			Kind: kind, Step: plan.Steps[step-1], Index: step, Total: len(plan.Steps),

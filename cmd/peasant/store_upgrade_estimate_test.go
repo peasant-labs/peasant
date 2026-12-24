@@ -40,6 +40,18 @@ type storeUpgradeEstimateFixture struct {
 			HighSeconds int64 `yaml:"highSeconds"`
 		} `yaml:"wantJSONEstimates"`
 	} `yaml:"planCases"`
+	NoticeCases []struct {
+		Name  string `yaml:"name"`
+		Steps []struct {
+			Cost         string `yaml:"cost"`
+			LowSeconds   int    `yaml:"lowSeconds"`
+			HighSeconds  int    `yaml:"highSeconds"`
+			Extrapolated bool   `yaml:"extrapolated"`
+		} `yaml:"steps"`
+		RequiredFreeBytes int64  `yaml:"requiredFreeBytes"`
+		FreeBytes         int64  `yaml:"freeBytes"`
+		Want              string `yaml:"want"`
+	} `yaml:"noticeCases"`
 }
 
 func loadStoreUpgradeEstimateFixture(t *testing.T) storeUpgradeEstimateFixture {
@@ -53,6 +65,9 @@ func loadStoreUpgradeEstimateFixture(t *testing.T) storeUpgradeEstimateFixture {
 		present[c.Name] = true
 	}
 	for _, c := range fixture.PlanCases {
+		present[c.Name] = true
+	}
+	for _, c := range fixture.NoticeCases {
 		present[c.Name] = true
 	}
 	if err := testutil.RequireFixtureNames("store upgrade estimate", "case", fixture.RequiredNames, present); err != nil {
@@ -71,6 +86,29 @@ func TestStoreUpgradeEstimateLabel(t *testing.T) {
 			got := storeUpgradeEstimateLabel(store.UpgradeEstimate{Low: seconds(c.LowSeconds), High: seconds(c.HighSeconds), Extrapolated: c.Extrapolated})
 			if got != c.Want {
 				t.Errorf("estimate label = %q, want %q", got, c.Want)
+			}
+		})
+	}
+}
+
+func TestStoreUpgradeNotice(t *testing.T) {
+	t.Parallel()
+	for _, c := range loadStoreUpgradeEstimateFixture(t).NoticeCases {
+		t.Run(c.Name, func(t *testing.T) {
+			t.Parallel()
+			plan := store.UpgradePlan{FreeBytesKnown: true, FreeBytes: c.FreeBytes, RequiredFreeBytes: c.RequiredFreeBytes}
+			for _, step := range c.Steps {
+				cost, err := store.NewUpgradeCost(step.Cost)
+				if err != nil {
+					t.Fatal(err)
+				}
+				plan.Steps = append(plan.Steps, store.UpgradeStep{Cost: cost,
+					Estimate: store.UpgradeEstimate{Low: seconds(step.LowSeconds), High: seconds(step.HighSeconds), Extrapolated: step.Extrapolated}})
+			}
+			var out strings.Builder
+			writeStoreUpgradeNotice(&out, plan)
+			if out.String() != c.Want {
+				t.Errorf("notice = %q, want %q", out.String(), c.Want)
 			}
 		})
 	}
