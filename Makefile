@@ -1,6 +1,6 @@
 # Run release-validate's per-distribution snapshot matrix on release pull
 # requests before a tag is minted.
-.PHONY: build run clean web web-stub fmt fmt-check lint check dev docs docs-cli-check docs-open e2e e2e-schema-parity demo nix-vendor-hash guided-screenshots guided-screenshots-test origin-audit origin-audit-test check-unstring unstring-update
+.PHONY: build run clean web web-stub fmt fmt-check lint check dev docs docs-cli-check docs-open e2e e2e-schema-parity e2e-village-tables demo nix-vendor-hash guided-screenshots guided-screenshots-test origin-audit origin-audit-test check-unstring unstring-update
 
 VERSION ?=
 
@@ -211,6 +211,12 @@ e2e-schema-parity:
 		exit 1; \
 	fi; \
 	echo "schema module parity: $$peasant_schema"
+
+# The refresh in the E2E harness must know every table of the pinned Village.
+# This reads them off its migrations, so it needs no container.
+e2e-village-tables:
+	@test -n "$(VILLAGE_REPO)" || { echo 'VILLAGE_REPO is empty; set it to the pinned village checkout'; exit 1; }
+	go test -tags=e2e -count=1 ./internal/e2e/villagetables/
 
 # Unasserted live demo of the same harness (run1 sends N, run2 sends 0,
 # retraction drops one) with verbose output. See docs/e2e.md.

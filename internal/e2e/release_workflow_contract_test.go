@@ -381,6 +381,9 @@ func TestReleaseQueueWorkflowContract(t *testing.T) {
 	if paritySteps == nil || !strings.Contains(workflowStepRun(t, paritySteps.Content, "Read the existing Village fixture pin"), fixture.QueueAdoption.PinFixture) {
 		t.Fatal("schema parity must read the Village pin from the existing fixture")
 	}
+	if !strings.Contains(workflowStepRun(t, paritySteps.Content, "Verify every Village table is classified"), "make e2e-village-tables") {
+		t.Fatal("schema parity must check that every table of the pinned Village is classified")
+	}
 	checkResolver := func(path, jobName string) {
 		t.Helper()
 		doc := readWorkflowDoc(t, filepath.Join(root, path))

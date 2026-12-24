@@ -305,6 +305,10 @@ jobs:
         env:
           VILLAGE_REPO: ${{ github.workspace }}/_village
         run: make e2e-schema-parity
+      - name: Verify every Village table is classified
+        env:
+          VILLAGE_REPO: ${{ github.workspace }}/_village
+        run: make e2e-village-tables
 
   e2e:
     needs: [changes, release-content, vendor-hash]

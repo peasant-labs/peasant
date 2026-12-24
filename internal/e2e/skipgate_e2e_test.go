@@ -38,6 +38,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/e2e/villagetables"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
@@ -578,25 +579,8 @@ func truncateVillageDatabase(t *testing.T, db *sql.DB) {
 	psqlExec(t, db, `
 		DO $$
 		DECLARE
-			mutable_tables text[] := ARRAY[
-				'users', 'groups', 'group_members', 'transcripts', 'tags',
-				'transcript_tags', 'transcript_shares', 'api_keys',
-				'cli_auth_sessions', 'user_github_orgs', 'attestations',
-				'annotations', 'transcript_commits', 'transcript_associations',
-				'github_app_installations', 'github_webhook_deliveries',
-				'pull_request_attachments', 'pull_request_attachment_transcripts',
-				'collective_repositories', 'repository_commits',
-				'transcript_governance_events_audit',
-				'owner_overrides', 'transcript_share_attempts',
-				'collective_invitations', 'user_notification_emails',
-				'user_daily_quotas', 'integrity_flag_tombstones',
-				'transcript_content_rewrites', 'transcript_integrity_attempts',
-				'transcript_integrity_inherited_flags', 'transcript_integrity_results',
-				'transcript_content_repairs', 'transcript_retraction_audiences'
-			];
-			preserved_tables text[] := ARRAY[
-				'schema_migrations', 'licenses', 'governance_event_types'
-			];
+			mutable_tables text[] := `+villagetables.SQLArray(villagetables.Mutable)+`;
+			preserved_tables text[] := `+villagetables.SQLArray(villagetables.Preserved)+`;
 			stmt text;
 			unexpected text;
 		BEGIN
@@ -607,7 +591,7 @@ func truncateVillageDatabase(t *testing.T, db *sql.DB) {
 			  AND NOT (tablename = ANY (mutable_tables))
 			  AND NOT (tablename = ANY (preserved_tables));
 			IF unexpected IS NOT NULL THEN
-				RAISE EXCEPTION 'unclassified public table(s) during E2E refresh: %. Classify each as mutable or migration-owned before retrying', unexpected;
+				RAISE EXCEPTION 'unclassified public table(s) during E2E refresh: %. Classify each in internal/e2e/villagetables before retrying', unexpected;
 			END IF;
 
 			SELECT 'TRUNCATE TABLE ' || string_agg(format('%I.%I', schemaname, tablename), ', ') || ' RESTART IDENTITY CASCADE'

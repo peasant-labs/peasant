@@ -16,4 +16,6 @@ const (
 	// harness and the CLI test suite, so it lives here rather than being
 	// re-declared per package.
 	EnvPeasantBin EnvVar = "PEASANT_BIN"
+	// EnvVillageRepo names the Village checkout the E2E harness runs against.
+	EnvVillageRepo EnvVar = "VILLAGE_REPO"
 )
