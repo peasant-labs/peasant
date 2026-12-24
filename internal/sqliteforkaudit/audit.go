@@ -53,6 +53,9 @@ func expectedMetadataRenames() map[string]string {
 	}
 }
 
+// rollbackFixtureFile holds the cases of the fork's interrupted rollback test.
+const rollbackFixtureFile = "sqlitex/testdata/interrupted-rollback.yaml"
+
 // addedForkFiles names every file in the fork that is not upstream source. A
 // literal, not a manifest field: a manifest edit alone must never be enough
 // to admit a new file.
@@ -62,6 +65,9 @@ var addedForkFiles = []string{
 	"connection-lifetime.patch",
 	"connection_lifetime_test.go",
 	"testdata/connection-lifetime.yaml",
+	"interrupted-rollback.patch",
+	"sqlitex/interrupted_rollback_test.go",
+	rollbackFixtureFile,
 }
 
 // unauditedDriverImport matches a Go import of the upstream driver module,
@@ -72,15 +78,18 @@ var unauditedDriverImport = regexp.MustCompile(`"zombiezen\.com/go/sqlite(?:/[^"
 
 // forkManifest decodes third_party/zombiezen-sqlite/UPSTREAM.json.
 type forkManifest struct {
-	Module       string              `json:"module"`
-	Version      string              `json:"version"`
-	Origin       string              `json:"origin"`
-	Commit       string              `json:"commit"`
-	Files        map[string]string   `json:"files"`
-	Modified     map[string]string   `json:"modified_files"`
-	Renamed      map[string]string   `json:"renamed_files"`
-	PatchSHA256  string              `json:"patch_sha256"`
-	PointerLines map[string][]string `json:"native_pointer_lines"`
+	Module      string            `json:"module"`
+	Version     string            `json:"version"`
+	Origin      string            `json:"origin"`
+	Commit      string            `json:"commit"`
+	Files       map[string]string `json:"files"`
+	Modified    map[string]string `json:"modified_files"`
+	Renamed     map[string]string `json:"renamed_files"`
+	PatchSHA256 string            `json:"patch_sha256"`
+	// RollbackPatchSHA256 is the digest of interrupted-rollback.patch, which
+	// applies on top of connection-lifetime.patch.
+	RollbackPatchSHA256 string              `json:"rollback_patch_sha256"`
+	PointerLines        map[string][]string `json:"native_pointer_lines"`
 }
 
 // unauditedImportFound aborts the repository walk with the offending path.
@@ -113,13 +122,11 @@ func audit(forkRoot, repoRoot string) error {
 		return errors.New("unexpected SQLite upstream origin")
 	}
 
-	patch, err := os.ReadFile(filepath.Join(forkRoot, "connection-lifetime.patch"))
-	if err != nil {
-		return fmt.Errorf("read the SQLite documented patch at %s: %w; restore third_party/zombiezen-sqlite/connection-lifetime.patch and rerun", filepath.Join(forkRoot, "connection-lifetime.patch"), err)
+	if err := checkPatch(forkRoot, "connection-lifetime.patch", manifest.PatchSHA256, "SQLite documented patch changed"); err != nil {
+		return err
 	}
-	sum := sha256.Sum256(patch)
-	if hex.EncodeToString(sum[:]) != manifest.PatchSHA256 {
-		return errors.New("SQLite documented patch changed")
+	if err := checkPatch(forkRoot, "interrupted-rollback.patch", manifest.RollbackPatchSHA256, "SQLite interrupted-rollback patch changed"); err != nil {
+		return err
 	}
 
 	if _, ok := manifest.Modified["sqlite.go"]; !ok {
@@ -201,6 +208,21 @@ func audit(forkRoot, repoRoot string) error {
 	}
 
 	return checkOwnedImports(repoRoot)
+}
+
+// checkPatch verifies that the documented patch called name still has the
+// digest the manifest records, and fails with changed when it does not.
+func checkPatch(forkRoot, name, want, changed string) error {
+	path := filepath.Join(forkRoot, name)
+	patch, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read the SQLite documented patch at %s: %w; restore third_party/zombiezen-sqlite/%s and rerun", path, err, name)
+	}
+	sum := sha256.Sum256(patch)
+	if hex.EncodeToString(sum[:]) != want {
+		return errors.New(changed)
+	}
+	return nil
 }
 
 // equalStrings reports whether two string maps hold the same keys and values.

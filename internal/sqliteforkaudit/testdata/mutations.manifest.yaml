@@ -18,6 +18,8 @@ requiredNames:
   - pointer-line-duplicated-in-modified-file
   - pointer-line-extra-in-modified-file
   - patch-file-missing
+  - rollback-patch-bytes-changed
+  - rollback-patch-file-missing
   - owned-go-file-unreadable
   - repo-import-unaudited-driver
   - repo-import-unaudited-driver-subpath

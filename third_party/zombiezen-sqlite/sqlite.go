@@ -56,6 +56,8 @@ type Conn struct {
 	stmts  map[string]*Stmt // query -> prepared statement
 	closed bool
 
+	rollbackFailed bool
+
 	cancelCh   chan struct{}
 	doneCh     <-chan struct{}
 	unlockNote uintptr
@@ -274,6 +276,42 @@ func (c *Conn) CheckReset() string {
 		}
 	}
 	return ""
+}
+
+// ResetRunning resets every statement still running on the connection,
+// including the ones SQLite runs for itself: the full-text index keeps a reader
+// open for the rest of a transaction that wrote to it.
+//
+// SQLite only forgets an interrupt once no statement is running, so while one
+// is, every new statement fails with [ResultInterrupt], ROLLBACK included.
+// Resetting them lets the transaction be rolled back.
+//
+// A [Blob] that is still open must not be used after this call.
+func (c *Conn) ResetRunning() {
+	if c == nil {
+		return
+	}
+	for ptr := lib.Xsqlite3_next_stmt(c.tls, c.conn, 0); ptr != 0; ptr = lib.Xsqlite3_next_stmt(c.tls, c.conn, ptr) {
+		if lib.Xsqlite3_stmt_busy(c.tls, ptr) != 0 {
+			// The result is the error the statement last stopped with, which its
+			// own caller has already seen.
+			lib.Xsqlite3_reset(c.tls, ptr)
+		}
+	}
+	for _, stmt := range c.stmts {
+		stmt.lastHasRow = false
+	}
+}
+
+// MarkRollbackFailed records that a rollback on the connection failed, so the
+// transaction it was meant to end may still be open.
+func (c *Conn) MarkRollbackFailed() { c.rollbackFailed = true }
+
+// StuckInTransaction reports whether the connection is still inside a
+// transaction that a rollback failed to end. A transaction that is open on
+// purpose does not count.
+func (c *Conn) StuckInTransaction() bool {
+	return c.rollbackFailed && !c.AutocommitEnabled()
 }
 
 // SetInterrupt assigns a channel to control connection execution lifetime.

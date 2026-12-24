@@ -4,8 +4,8 @@ This directory is the complete Go module distribution of
 `zombiezen.com/go/sqlite v1.4.2`, licensed under ISC. Its upstream origin is
 `https://github.com/zombiezen/go-sqlite.git`, tag commit
 `e5fb83745cf1640f27b86f6560ca32f50b2442e9`. `UPSTREAM.json` records the original
-file hashes, modified Go files, and metadata renames; `connection-lifetime.patch` shows the
-complete changes to upstream files. Go import literals are mechanically rewritten to the in-module package path.
+file hashes, modified Go files, and metadata renames; `connection-lifetime.patch`, then
+`interrupted-rollback.patch` on top of it, show the complete changes to upstream files. Go import literals are mechanically rewritten to the in-module package path.
 The original go.mod, go.sum, go.work and go.work.sum bytes are retained as
 UPSTREAM.*.txt, so they do not create an excluded nested module. All other
 upstream bytes are unchanged, except three formatting directives in `func_test.go` and
@@ -163,3 +163,30 @@ the rollback of either hook and the nil case. The change is part of
 `connection-lifetime.patch` and the manifest digests; the two
 `sqlitemigration` sections of the patch are `diff -u` of the v1.4.2 files
 against the fork.
+
+## Rolling back an interrupted transaction
+
+Cancelling a context interrupts the connection. SQLite forgets an interrupt
+only once no statement is running, and the full-text index keeps a reader open
+for the rest of any transaction that wrote to it. A `ROLLBACK` in that state is
+refused with `SQLITE_INTERRUPT`, a second one is refused too, and
+`sqlitex.transaction` panicked: stopping an import could crash the process.
+
+`transaction` and `savepoint` now answer that one refusal by resetting every
+statement still running on the connection (`Conn.ResetRunning`, which walks
+`sqlite3_next_stmt`) and rolling back once more. The index closes its reader as
+part of the rollback. Any other error, and a second refusal, still panics.
+
+A failed rollback also marks its connection. `sqlitex.Pool` closes a marked
+connection that is returned still inside its transaction and opens another when
+it is next needed. Before, it handed the connection out again with the old
+transaction, and the write lock, still open. A transaction left open on purpose,
+like the read snapshot `store.ScanReuse` holds, survives `Put` as before.
+
+`interrupted-rollback.patch` is `diff -u` of `sqlite.go`, `sqlitex/pool.go` and
+`sqlitex/savepoint.go` against the tree `connection-lifetime.patch` describes.
+`TestInterruptedRollback` runs the cases in
+`sqlitex/testdata/interrupted-rollback.yaml` against a real full-text index:
+an interrupt between and during statements, a savepoint inside an open
+transaction, and a rollback that is refused for another reason. Remove the
+patch once an upstream release rolls back in this state.

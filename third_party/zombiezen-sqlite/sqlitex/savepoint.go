@@ -110,12 +110,14 @@ func savepoint(conn *sqlite.Conn, name string) (releaseFn func(*error), err erro
 		oldDoneCh := conn.SetInterrupt(nil)
 		defer conn.SetInterrupt(oldDoneCh)
 
-		err := Execute(conn, fmt.Sprintf("ROLLBACK TO %q;", name), nil)
+		err := executeRollback(conn, fmt.Sprintf("ROLLBACK TO %q;", name))
 		if err != nil {
+			conn.MarkRollbackFailed()
 			panic(orig + err.Error())
 		}
 		err = Execute(conn, fmt.Sprintf("RELEASE %q;", name), nil)
 		if err != nil {
+			conn.MarkRollbackFailed()
 			panic(orig + err.Error())
 		}
 
@@ -224,8 +226,9 @@ func transaction(conn *sqlite.Conn, mode string) (endFn func(*error), err error)
 		oldDoneCh := conn.SetInterrupt(nil)
 		defer conn.SetInterrupt(oldDoneCh)
 
-		err := Execute(conn, "ROLLBACK;", nil)
+		err := executeRollback(conn, "ROLLBACK;")
 		if err != nil {
+			conn.MarkRollbackFailed()
 			panic(orig + err.Error())
 		}
 
@@ -234,4 +237,19 @@ func transaction(conn *sqlite.Conn, mode string) (endFn func(*error), err error)
 		}
 	}
 	return endFn, nil
+}
+
+// executeRollback runs a ROLLBACK or ROLLBACK TO statement on a connection
+// whose interrupt has been cleared.
+//
+// An interrupt that arrived while the transaction was open can still refuse it:
+// see [sqlite.Conn.ResetRunning]. Only that refusal is retried, once. Any other
+// error, or a second refusal, is returned, and the transaction is still open.
+func executeRollback(conn *sqlite.Conn, query string) error {
+	err := Execute(conn, query, nil)
+	if sqlite.ErrCode(err) != sqlite.ResultInterrupt {
+		return err
+	}
+	conn.ResetRunning()
+	return Execute(conn, query, nil)
 }

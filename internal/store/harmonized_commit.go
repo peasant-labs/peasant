@@ -54,6 +54,10 @@ const (
 	// rolls that transaction back, unlike a between-transaction interruption
 	// which leaves committed flags and partial objects behind.
 	harmonizedSeamAfterSweepFlag = "after-sweep-flag"
+	// harmonizedSeamBeforeStageCommit fires inside each staging transaction
+	// after its objects are written, when the search index holds the batch and
+	// nothing is committed.
+	harmonizedSeamBeforeStageCommit = "before-stage-commit"
 	// harmonizedSeamBetweenStageTxns fires after each committed staging
 	// transaction except the last, so a budget-split stage can stop with
 	// the flag set and partial objects staged.
@@ -319,7 +323,8 @@ func (s *Store) stageBatchTxn(conn *sqlite.Conn, batch stageBatch) (txnErr error
 			return txnErr
 		}
 	}
-	return nil
+	txnErr = reportHarmonizedWriterSeam(harmonizedSeamBeforeStageCommit)
+	return txnErr
 }
 
 // verifyStagedObjects proves every staged digest is really stored: bodies

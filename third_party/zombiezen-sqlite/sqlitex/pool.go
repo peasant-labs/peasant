@@ -48,13 +48,18 @@ type PoolOptions struct {
 // Pool is a pool of SQLite connections.
 // It is safe for use by multiple goroutines concurrently.
 type Pool struct {
+	// free holds one entry per connection that is not taken. A nil entry stands
+	// for a discarded connection: the next Take that receives it opens another.
 	free    chan *sqlite.Conn
 	closed  chan struct{}
 	prepare ConnPrepareFunc
+	uri     string
+	flags   sqlite.OpenFlags
 
-	mu     sync.Mutex
-	all    map[*sqlite.Conn]context.CancelFunc
-	inited map[*sqlite.Conn]struct{}
+	mu        sync.Mutex
+	all       map[*sqlite.Conn]context.CancelFunc
+	inited    map[*sqlite.Conn]struct{}
+	discarded int // connections discarded and not opened again yet
 }
 
 // Open opens a fixed-size pool of SQLite connections.
@@ -102,6 +107,7 @@ func NewPool(uri string, opts PoolOptions) (pool *Pool, err error) {
 	// const sqlitex_pool = sqlite.OpenFlags(0x01000000)
 	// flags |= sqlitex_pool
 
+	p.uri, p.flags = uri, flags
 	p.all = make(map[*sqlite.Conn]context.CancelFunc)
 	for i := 0; i < poolSize; i++ {
 		conn, err := sqlite.OpenConn(uri, flags)
@@ -144,6 +150,12 @@ func (p *Pool) Get(ctx context.Context) *sqlite.Conn {
 func (p *Pool) Take(ctx context.Context) (*sqlite.Conn, error) {
 	select {
 	case conn := <-p.free:
+		if conn == nil {
+			var err error
+			if conn, err = p.reopen(); err != nil {
+				return nil, fmt.Errorf("get sqlite connection: %w", err)
+			}
+		}
 		ctx, cancel := context.WithCancel(ctx)
 		conn.SetInterrupt(ctx.Done())
 
@@ -184,6 +196,10 @@ func (p *Pool) Take(ctx context.Context) (*sqlite.Conn, error) {
 //
 // Applications must ensure that all non-nil Conns returned from [Pool.Get]
 // are returned to the same Pool with Put.
+//
+// A connection still inside a transaction that a rollback failed to end is
+// closed and never handed out again. Closing it discards the transaction. A
+// transaction left open on purpose stays open for the next Take.
 func (p *Pool) Put(conn *sqlite.Conn) {
 	if conn == nil {
 		// See https://github.com/zombiezen/go-sqlite/issues/17
@@ -212,7 +228,38 @@ func (p *Pool) put(conn *sqlite.Conn) {
 
 	conn.SetInterrupt(nil)
 	cancel()
+	if conn.StuckInTransaction() {
+		p.discard(conn)
+		conn = nil
+	}
 	p.free <- conn
+}
+
+// discard closes a connection that cannot be used again. Whoever left it in
+// that state has already had the error; a failure to close adds nothing to it.
+func (p *Pool) discard(conn *sqlite.Conn) {
+	p.mu.Lock()
+	delete(p.all, conn)
+	delete(p.inited, conn)
+	p.discarded++
+	p.mu.Unlock()
+	conn.ResetRunning()
+	conn.Close()
+}
+
+// reopen opens the connection a nil entry in p.free stands for. On an error the
+// entry goes back, so a later Take tries again.
+func (p *Pool) reopen() (*sqlite.Conn, error) {
+	conn, err := sqlite.OpenConn(p.uri, p.flags)
+	if err != nil {
+		p.free <- nil
+		return nil, err
+	}
+	p.mu.Lock()
+	p.all[conn] = func() {}
+	p.discarded--
+	p.mu.Unlock()
+	return conn, nil
 }
 
 // Close interrupts and closes all the connections in the Pool,
@@ -221,7 +268,7 @@ func (p *Pool) Close() (err error) {
 	close(p.closed)
 
 	p.mu.Lock()
-	n := len(p.all)
+	n := len(p.all) + p.discarded
 	cancelList := make([]context.CancelFunc, 0, n)
 	for conn, cancel := range p.all {
 		cancelList = append(cancelList, cancel)
@@ -234,6 +281,9 @@ func (p *Pool) Close() (err error) {
 	}
 	for closed := 0; closed < n; closed++ {
 		conn := <-p.free
+		if conn == nil {
+			continue
+		}
 		if err2 := conn.Close(); err == nil {
 			err = err2
 		}
