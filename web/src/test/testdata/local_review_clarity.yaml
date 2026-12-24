@@ -5,8 +5,7 @@ copy:
   coverageHelpName: recorded files out of total project files
   coverageHelpText: recorded files have an edit captured in a saved AI conversation. total files are all files measured in this project.
   outcomeHelpName: how session outcomes are estimated
-  outcomeSource: estimated from the errors recorded on messages, not a verified result. for most harnesses a failed tool call does not count.
-  outcomeLimit: the data holds the outcome, not the reason for it.
+  outcomeSource: an estimate from errors on messages. failed tool calls count only for cursor.
 pickerCases:
   - name: shared Home picker explains coverage and search
     surface: home
@@ -39,21 +38,21 @@ outcomeCases:
     mapLabel: resolved
     taskTitle: resolved fixture task
     entryIndex: 1
-    definition: "resolved: almost no message has an error."
+    definition: "resolved: almost none."
   - name: mounted partial outcome exposes heuristic help
     outcome: partial
     sessionId: clarity-partial
     mapLabel: partial
     taskTitle: partial fixture task
     entryIndex: 2
-    definition: "partial: some messages have an error, or the last one does."
+    definition: "partial: some, or the last message."
   - name: mounted failed outcome exposes heuristic help
     outcome: failed
     sessionId: clarity-failed
     mapLabel: not resolved
     taskTitle: failed fixture task
     entryIndex: 3
-    definition: "failed: many messages have an error, or most of the last ones do."
+    definition: "failed: many, or most of the last ones."
 noOutcomeCase:
   name: mounted task list without outcomes omits heuristic help
   sessionId: clarity-no-outcome

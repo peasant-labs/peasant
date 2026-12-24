@@ -9,7 +9,8 @@ import { cn } from '@/lib/utils';
  * The payload carries only the computed label, so this explains the rule
  * (computeOutcome in internal/metrics) and doesn't name a reason for one session.
  * The rule reads messages, not tool results: a session full of failed tool calls
- * can be "resolved", and the help says so.
+ * can be "resolved", and the help says so. The rail that holds this cuts off a
+ * tall tooltip, so keep it to a few lines.
  */
 export function OutcomeHeuristicHelp({ className }: { className?: string }) {
   return (
@@ -18,19 +19,16 @@ export function OutcomeHeuristicHelp({ className }: { className?: string }) {
         content={(
           <span className="block text-left">
             <span className="block">
-              estimated from the errors recorded on messages, not a verified result. for most harnesses a failed tool call does not count.
+              an estimate from errors on messages. failed tool calls count only for cursor.
             </span>
             <span className="mt-1 block">
-              <strong>resolved:</strong> almost no message has an error.
+              <strong>resolved:</strong> almost none.
             </span>
             <span className="block">
-              <strong>partial:</strong> some messages have an error, or the last one does.
+              <strong>partial:</strong> some, or the last message.
             </span>
             <span className="block">
-              <strong>failed:</strong> many messages have an error, or most of the last ones do.
-            </span>
-            <span className="mt-1 block">
-              the data holds the outcome, not the reason for it.
+              <strong>failed:</strong> many, or most of the last ones.
             </span>
           </span>
         )}
