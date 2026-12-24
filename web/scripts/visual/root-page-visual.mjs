@@ -729,6 +729,14 @@ async function runPopulated(browser, gate, theme, viewport, answers) {
     await child.getByRole('link').click()
     await page.waitForURL(`**/projects/${childSync.projectHash}/${childSync.id}/`)
     await page.locator('.txn-app').waitFor({ state: 'visible', timeout: 20000 })
+    // The page opens at its top, so the rows above the first turn are on screen.
+    await page.locator('.txn-context-source').first().waitFor({ state: 'visible', timeout: 20000 })
+    await pause(600)
+    const opening = await page.evaluate(() => {
+      const top = (selector) => document.querySelector(selector).getBoundingClientRect().top
+      return { rows: document.querySelectorAll('.txn-context-source').length, scrolledPast: top('.txn-stream') - top('.txn-context-source') }
+    })
+    if (opening.rows !== 2 || opening.scrolledPast > 0) fail(`root-page-visual.mjs ${where}/child-detail: the transcript must open at the two rows that say where it came from, got ${JSON.stringify(opening)}`)
     // Hidden on home is not an access-control boundary: use the real detail route.
     const hiddenPath = `/projects/${CONTEXT.projectHash}/${CONTEXT.unresolvedChildId}/`
     const response = await page.goto(`${MOCK_ORIGIN}${hiddenPath}`, { waitUntil: 'domcontentloaded' })

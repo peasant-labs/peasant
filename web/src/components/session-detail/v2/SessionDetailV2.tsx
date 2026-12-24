@@ -974,7 +974,11 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
 
   const initialPosition: TranscriptInitialPosition | undefined = sourcePosition
     ? { kind: 'tool-call', ...sourcePosition }
-    : positioned.viewerProps.initialPosition ?? undefined;
+    // With no turn asked for, the page opens at its top like the inline reader:
+    // the first turn can have rows above it that say where the session came from.
+    : requestedTurn == null && !landing?.position
+      ? { kind: 'top' }
+      : positioned.viewerProps.initialPosition ?? undefined;
 
   // the flow graph draws the stored session once it is read, and the loaded part until then
   const graphTurns = whole?.turns ?? loadedWireTurns;
