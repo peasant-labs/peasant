@@ -69,7 +69,9 @@ describe('several sessions', () => {
   it('scans the rest when a session whose scan never answers is no longer a target', async () => {
     const asked: string[] = [];
     vi.stubGlobal('fetch', vi.fn((url: string) => {
-      const id = new URL(url, 'http://scan.test').searchParams.get('session_id')!;
+      const id = new URL(url, 'http://scan.test').searchParams.get('session_id');
+      // The whole session, read once its scan answered, to count the parts left out.
+      if (id === null) return Promise.resolve(Response.json({ id: 'next' }));
       asked.push(id);
       return id === 'stuck' ? new Promise<Response>(() => {}) : Promise.resolve(Response.json(boundaryResponse()));
     }));

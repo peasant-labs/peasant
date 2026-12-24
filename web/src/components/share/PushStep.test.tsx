@@ -10,6 +10,7 @@ import type { ShareFooterActions } from '@/components/share/footer-actions';
 import { SLOW_AFTER_MS } from '@/lib/share/checkingStage';
 import type { RedactionCache } from '@/lib/share/redactionScan';
 import type { ShareSession, ShareStatus } from '@/lib/share/types';
+import { unreadPartsLine } from '@/lib/share/unreadParts';
 
 interface Case {
   name: string;
@@ -243,6 +244,14 @@ describe('the publish step', () => {
     expect(await screen.findByText('6 hidden')).toBeInTheDocument();
     expect(screen.getByText(/the originals stay on this computer/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'peasant online' })).toHaveAttribute('href', 'https://configured.example.test');
+  });
+
+  it('says how many parts are left out of what is sent', async () => {
+    mount({ statuses: ['new', 'new'], cache: new Map([
+      ['standard:sess-0', { status: 'success', redactions: [], unreadParts: 2 }],
+      ['standard:sess-1', { status: 'success', redactions: [], unreadParts: 1 }],
+    ]) });
+    expect(await screen.findByText(unreadPartsLine([2, 1])!)).toBeInTheDocument();
   });
 
   it('publishes for someone who is in no collective', async () => {

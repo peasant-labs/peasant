@@ -1,13 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, CircleAlert, Clock, ExternalLink, LoaderCircle, CircleHelp, LockKeyhole, Minus, RotateCcw, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, CircleAlert, Clock, ExternalLink, LoaderCircle, CircleHelp, Info, LockKeyhole, Minus, RotateCcw, ShieldCheck } from 'lucide-react';
 import type { SyncPushResponse } from '@peasant-labs/schema';
 import { Button, Checkbox, ProviderIcon } from '@/lib/ft-ui';
 import { runPush } from '@/lib/share/push';
 import { PublishingRequestError } from '@/lib/share/publishing';
 import { pushHeadline, pushRowResult, readerLine, type PushRowResult } from '@/lib/share/pushSummary';
-import { redactionCacheKey, type RedactionCache } from '@/lib/share/redactionScan';
+import { redactionCacheKey, unreadPartsOf, type RedactionCache } from '@/lib/share/redactionScan';
+import { unreadPartsLine } from '@/lib/share/unreadParts';
 import { ChooserStatus, chooserPublishState } from '@/lib/share/chooserFilter';
 import { sessionPreviewTitle } from '@/lib/share/sessionLabel';
 import { SLOW_AFTER_MS, timeSoFar } from '@/lib/share/checkingStage';
@@ -204,6 +205,10 @@ export function PushStep({
     () => answered && new Map(answered.sessions.map((session) => [session.sessionId, session])),
     [answered],
   );
+  const leftOut = useMemo(() => unreadPartsLine(selected.flatMap((session) => {
+    const unreadParts = unreadPartsOf(cache?.get(redactionCacheKey(redactionLevel, session.id)));
+    return unreadParts === undefined ? [] : [unreadParts];
+  })), [cache, redactionLevel, selected]);
   const readersRead = useReaders(sessionIds, answered);
   const members = useMemo(() => new Map(collectives.map(({ group }) => [group.id, group.member_count])), [collectives]);
   const url = onlineUrl();
@@ -243,6 +248,7 @@ export function PushStep({
           })}
         </ul>
         {!results && <>
+        {leftOut && <p className="share-send-fact"><Info aria-hidden="true" /><span>{leftOut}</span></p>}
         <p className="share-send-fact"><ShieldCheck aria-hidden="true" /><span>redacted here first, at the {redactionLevel} level, which hides what its patterns match. the originals stay on this computer.</span></p>
         <p className="share-send-fact"><ExternalLink aria-hidden="true" /><span>annotations and commit links go with each session, to <a href={url} target="_blank" rel="noopener noreferrer">peasant online</a>.</span></p>
         </>}

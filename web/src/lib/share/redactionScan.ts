@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { MockRedaction } from '@/lib/session-detail/mock-redactions';
 import { fetchRedactionScan, validateRedactionPreview, type RedactionLevel } from '@/lib/share/redactions';
 import { otherScanFailure, scanFailureOf, type ScanFailure } from '@/lib/share/scanFailure';
+import { countUnreadParts, type UnreadPartsCount } from '@/lib/share/unreadParts';
 import type { Redaction } from '@/types/messages';
 
 // ---------------------------------------------------------------------------
@@ -56,7 +57,8 @@ export function redactionCacheKey(level: RedactionLevel, sessionId: string): str
 export type RedactionCacheEntry =
   /** `startedAt` lets a popup that is closed and reopened say the whole time the scan has run. */
   | { status: 'scanning'; startedAt: number; version?: string }
-  | { status: 'success'; redactions: Redaction[]; matchCount?: number; version?: string }
+  /** `unreadParts` is absent only when nothing counted them: example sessions, and entries a test seeds. */
+  | { status: 'success'; redactions: Redaction[]; matchCount?: number; unreadParts?: UnreadPartsCount; version?: string }
   | { status: 'failure'; failure: ScanFailure; version?: string };
 
 export type RedactionCache = Map<string, RedactionCacheEntry>;
@@ -67,6 +69,11 @@ export type RedactionCacheUpdate = (updater: (prev: RedactionCache) => Redaction
 export interface RedactionScanTarget {
   id: string;
   version?: string;
+}
+
+/** How many parts a finished scan found that peasant can't read; undefined until one has counted them. */
+export function unreadPartsOf(entry: RedactionCacheEntry | undefined): UnreadPartsCount | undefined {
+  return entry && 'unreadParts' in entry ? entry.unreadParts : undefined;
 }
 
 /** Whether a cached entry still stands for the target's current content. */
@@ -109,6 +116,8 @@ export interface RedactionPipeline {
   sessionRedactions: Map<string, Redaction[]>;
   /** Server occurrence totals; sample length is used by older cache entries. */
   sessionMatchCounts: Map<string, number>;
+  /** How many parts peasant can't read, by session id; null when a session could not be counted. */
+  sessionUnreadParts: Map<string, UnreadPartsCount>;
   /** The first failure, parsed, or null when no session failed. */
   scanError: ScanFailure | null;
   /** Scan the targets; `force` replaces kept entries (the explicit re-scan). */
@@ -173,6 +182,16 @@ export function useRedactionPipeline(
     return map;
   }, [targets, redactionLevel, cache]);
 
+  const sessionUnreadParts = useMemo(() => {
+    const map = new Map<string, UnreadPartsCount>();
+    for (const target of targets) {
+      const cached = cache.get(redactionCacheKey(redactionLevel, target.id));
+      const unreadParts = unreadPartsOf(cached);
+      if (cached && unreadParts !== undefined && entryIsCurrent(cached, target)) map.set(target.id, unreadParts);
+    }
+    return map;
+  }, [targets, redactionLevel, cache]);
+
   const scanError = useMemo(() => {
     for (const target of targets) {
       const cached = cache.get(redactionCacheKey(redactionLevel, target.id));
@@ -220,15 +239,21 @@ export function useRedactionPipeline(
           onCacheChange((prev) => new Map(prev).set(key, scanning));
           try {
             let result;
+            let unreadParts: UnreadPartsCount | undefined;
             if (useMock) {
               const redactions = filterMockByLevel(
                 (await import('@/lib/share/mock-data')).fetchMockRedactionPreview(target.id).map((r) => ({ ...r, status: 'pending' as const })),
                 redactionLevel,
               );
               result = { redactions, matchCount: redactions.length };
-            } else result = await fetchRedactionScan(target.id, redactionLevel);
+            } else {
+              result = await fetchRedactionScan(target.id, redactionLevel);
+              // Counted with the scan, so the review can't be passed before it
+              // says what is left out.
+              unreadParts = await countUnreadParts({ sessionId: target.id });
+            }
             validateRedactionPreview(result);
-            const entry: RedactionCacheEntry = { status: 'success', ...result, version: target.version };
+            const entry: RedactionCacheEntry = { status: 'success', ...result, unreadParts, version: target.version };
             cacheRef.current = new Map(cacheRef.current).set(key, entry);
             onCacheChange((prev) =>
               new Map(prev).set(key, entry),
@@ -264,6 +289,7 @@ export function useRedactionPipeline(
     failureCount,
     sessionRedactions,
     sessionMatchCounts,
+    sessionUnreadParts,
     scanError,
     runScan,
     isReviewReady: () => activeScanRef.current === null && targets.length > 0 && targets.every((target) => {

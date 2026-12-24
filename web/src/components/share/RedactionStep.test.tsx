@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
@@ -28,6 +28,7 @@ import { clientFailures, SCAN_REFUSAL_CASES, serverRefusals } from '@/test/fixtu
 import * as reviewAdapter from '@/lib/share/reviewMatches';
 import * as mockData from '@/lib/share/mock-data';
 import type { ShareFooterActions } from './footer-actions';
+import { unreadPartsLine } from '@/lib/share/unreadParts';
 
 vi.mock('@/lib/share/redactions', async (importOriginal) => {
   const actual = await importOriginal<typeof redactionsApi>();
@@ -98,6 +99,11 @@ function Harness({ multiple = false, useMock = false, onLevelChange, initialCach
 }
 
 describe('RedactionStep → RedactionReview', () => {
+  // A finished scan reads the whole session to count the parts left out.
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -211,6 +217,13 @@ describe('RedactionStep → RedactionReview', () => {
       'true',
     );
     expect(screen.getByText(/kept un-redacted/)).toBeInTheDocument();
+  });
+
+  it('says how many parts peasant can’t read are left out', async () => {
+    fetchPreview.mockResolvedValue([REDACTION_STEP_MATCH]);
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ retainedUnknown: [{}, {}] })));
+    render(<Harness multiple />);
+    expect(await screen.findByText(unreadPartsLine([2, 2])!)).toBeInTheDocument();
   });
 
   it('reuses a completed scan after leaving and returning to the step', async () => {
