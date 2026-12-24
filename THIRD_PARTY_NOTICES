@@ -1358,7 +1358,7 @@ File:   LICENSE
    limitations under the License.
 
 ================================================================================
-Module: github.com/peasant-labs/schema@v0.73.0
+Module: github.com/peasant-labs/schema@v0.74.0
 File:   LICENSE
 ================================================================================
 
@@ -5266,7 +5266,7 @@ family ships beside the files, as `OFL-AtkinsonHyperlegible.txt` and
 `OFL-AtkinsonHyperlegibleMono.txt`, and at https://openfontlicense.org.
 
 ================================================================================
-Package: @peasant-labs/schema@0.71.2,0.73.0
+Package: @peasant-labs/schema@0.71.2,0.74.0
 File:    LICENSE
 ================================================================================
 Copyright 2026 Peasant Labs
