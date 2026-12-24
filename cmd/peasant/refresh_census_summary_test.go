@@ -74,7 +74,7 @@ func TestHarvestAndKickstartCensusSummary(t *testing.T) {
 					t.Errorf("summary unexpectedly contains %q", missing)
 				}
 			}
-			view := kickstartIngestResult(result)
+			view := kickstartIngestResult(result, func(ingest.SessionID) bool { return false })
 			if (view.Census != nil) != (row.Stored && row.Census) {
 				t.Fatalf("kickstart census = %+v", view.Census)
 			}

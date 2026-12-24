@@ -370,7 +370,7 @@ func newAudienceVillage(t *testing.T) *audienceVillage {
 		case strings.Contains(r.URL.Path, "/annotations"):
 			_ = json.NewEncoder(w).Encode(schema.AnnotationPushResponse{})
 		case r.Method == http.MethodGet:
-			_ = json.NewEncoder(w).Encode(schema.SchemaVersionResponse{MinPushContractVersion: "0.1.0", PushContractVersion: defaults.PublishSchemaVersion, ContentCapabilities: []schema.ContentCapability{schema.ContentCapabilityObservedModelV1}})
+			_ = json.NewEncoder(w).Encode(schema.SchemaVersionResponse{MinPushContractVersion: "0.1.0", PushContractVersion: defaults.PublishSchemaVersion, ContentCapabilities: []schema.ContentCapability{schema.ContentCapabilityObservedModelV1, schema.ContentCapabilitySessionGraphProvenanceV1}})
 		default:
 			t.Errorf("unexpected Village request %s %s", r.Method, r.URL.Path)
 			http.Error(w, "unexpected", http.StatusNotFound)

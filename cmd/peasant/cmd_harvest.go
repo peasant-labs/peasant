@@ -593,10 +593,8 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 		}
 		storedSessions = loadKnownSessionsFrom(ctx, db)
 		pipelineCfg.Validator = db
+		pipelineOpts = append(pipelineOpts, db.PipelineOptions()...)
 		pipelineOpts = append(pipelineOpts,
-			ingest.WithStore(db),
-			ingest.WithMetricsStore(db),
-			ingest.WithSalt(db.InstallationSalt()),
 			ingest.WithIndexers(ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{})),
 		)
 		if !flags.dryRun {

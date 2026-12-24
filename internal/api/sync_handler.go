@@ -1726,12 +1726,9 @@ func (h *syncHandler) newIngestPipeline(progState *ingest.ProgressState, scope *
 	pipelineCfg.Validator = db
 	// Automatic ownership follows the signed-in account, from the same store
 	// this run writes. A signed-out server keeps working and claims nothing.
-	pipelineOptions := []ingest.PipelineOption{
+	pipelineOptions := append(db.PipelineOptions(),
 		ingest.WithRunLock(filepath.Join(string(h.dataDir()), ingest.RunLockFileName)),
 		ingest.WithRunLockNoWait(),
-		ingest.WithStore(db),
-		ingest.WithMetricsStore(db),
-		ingest.WithSalt(db.InstallationSalt()),
 		ingest.WithIndexers(ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{})),
 		ingest.WithAnalyzer(metrics.NewEngineWithModels(db, db)),
 		ingest.WithClassifier(metrics.NewClassifierAnnotator(db, db)),
@@ -1742,7 +1739,7 @@ func (h *syncHandler) newIngestPipeline(progState *ingest.ProgressState, scope *
 		// the transcript it publishes can never match the pull requests its own
 		// commits are in.
 		ingest.WithGitDiffAnalyzer(ingest.NewExecGitDiffAnalyzer()),
-	}
+	)
 	if snapshot, claimErr := auth.CaptureCredentials(context.Background(), h.configHome); claimErr == nil {
 		pipelineOptions = append(pipelineOptions, ingest.WithSessionClaimer(db.AutomaticSessionClaimer(snapshot)))
 	} else if !errors.Is(claimErr, auth.ErrSignedOut) {

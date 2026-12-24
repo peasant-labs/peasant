@@ -22,14 +22,29 @@ func (r *PipelineResult) Written(existed func(SessionID) bool) WrittenCounts {
 	}
 	counts := WrittenCounts{New: r.Summary.New, Updated: r.Summary.Updated}
 	for _, session := range r.Sessions {
-		if session.Status != DiffActive || session.Error != nil || session.ExcludedBySelection {
+		if session.Status != DiffActive || session.Error != nil {
 			continue
 		}
-		if existed(session.SessionID) {
-			counts.Updated++
-		} else {
+		switch session.WrittenStatus(existed) {
+		case DiffNew:
 			counts.New++
+		case DiffUpdated:
+			counts.Updated++
 		}
 	}
 	return counts
+}
+
+// WrittenStatus is the session's status for a caller that reports what the run
+// did. A session whose source was still being written is new or updated, by
+// whether the store held it before the run; see Written for existed. Every
+// other session, and one the saved selection left out, keeps its status.
+func (r SessionResult) WrittenStatus(existed func(SessionID) bool) DiffStatus {
+	if r.Status != DiffActive || r.ExcludedBySelection {
+		return r.Status
+	}
+	if existed(r.SessionID) {
+		return DiffUpdated
+	}
+	return DiffNew
 }
