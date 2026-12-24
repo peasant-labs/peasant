@@ -984,8 +984,9 @@ func TestMapMetadata_StripsAntigravityCLISubagentRoleExtra(t *testing.T) {
 
 	assertPublishedEntries := func(label string, published []schema.SessionEntry) {
 		t.Helper()
-		if len(published) != 4 {
-			t.Fatalf("%s published entries = %d, want 4", label, len(published))
+		// The fourth entry holds only a part peasant can't read, so it is left out.
+		if len(published) != 3 {
+			t.Fatalf("%s published entries = %d, want 3", label, len(published))
 		}
 		if published[0].Extra != nil {
 			t.Errorf("%s entry[0].Extra = %q, want nil after stripping sole private key", label, *published[0].Extra)
@@ -1006,8 +1007,10 @@ func TestMapMetadata_StripsAntigravityCLISubagentRoleExtra(t *testing.T) {
 		if _, ok := ingest.OmittedRecordOf(published[2]); !ok {
 			t.Errorf("%s entry[2] lost omission record evidence: %+v", label, published[2])
 		}
-		if !ingest.IsRetainedUnknownCarrier(published[3]) {
-			t.Errorf("%s entry[3] lost retained-unknown carrier status: %+v", label, published[3])
+		for _, entry := range published {
+			if records, err := ingest.RetainedUnknownOf(entry); err != nil || len(records) > 0 {
+				t.Errorf("%s entry %d still holds an unread part (err=%v)", label, entry.EntryIndex, err)
+			}
 		}
 	}
 

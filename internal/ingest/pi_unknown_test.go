@@ -414,7 +414,7 @@ func TestPiUnknownPersistence(t *testing.T) {
 				t.Fatal("export invented unknown turns")
 			}
 			if tc.Publish {
-				assertPiUnknownPublication(t, db, fs, sid, output, wantPublic, len(tc.Content))
+				assertPiUnknownPublication(t, db, fs, sid, output, len(wantPublic), len(tc.Content))
 			}
 			// Remove native input to exercise database-driven retained indexing,
 			// rather than mistaking another native capture for the batch route.
@@ -458,15 +458,14 @@ func TestPiUnknownPersistence(t *testing.T) {
 	}
 }
 
-func assertPiUnknownPublication(t *testing.T, db *store.Store, fs ingest.FileSystem, sid schema.SessionID, output ingest.ResolvedPath, expected []schema.RetainedUnknownRecord, turns int) {
+func assertPiUnknownPublication(t *testing.T, db *store.Store, fs ingest.FileSystem, sid schema.SessionID, output ingest.ResolvedPath, unread, turns int) {
 	t.Helper()
 	publisher := &testutil.StubPublisher{SchemaVersionResp: &schema.SchemaVersionResponse{MinPushContractVersion: "0.1.0", PushContractVersion: defaults.PublishSchemaVersion, ContentCapabilities: schema.AllContentCapabilities}}
 	cfg := &config.Config{Output: config.OutputConfig{BasePath: output.String()}, Push: config.PushConfig{Method: config.PushMethodAll, Visibility: config.VisibilityPrivate}}
 	creds := &auth.Credentials{APIKey: "synthetic-key", KeyID: "synthetic-key-id", UserID: "synthetic-user", Username: "fixture", VillageURL: "https://village.example.com"}
 	var stderr bytes.Buffer
-	// Publication is an egress boundary: exercise actual baseline redaction
-	// with the standard engine (as the network proof does), so the upload
-	// carries the same egress-redacted bytes the export assertion pins.
+	// Publication is an egress boundary: exercise the standard engine, as the
+	// network proof does.
 	engine, err := redact.NewRedactor(redact.Standard, nil, redact.XDGPaths{})
 	if err != nil {
 		t.Fatal(err)
@@ -483,8 +482,8 @@ func assertPiUnknownPublication(t *testing.T, db *store.Store, fs ingest.FileSys
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(content.SessionDetail.RetainedUnknown, expected) {
-		t.Fatal("publication changed source payload or coordinates")
+	if len(content.SessionDetail.RetainedUnknown) != 0 || result.Sessions[0].UnreadParts != unread {
+		t.Fatalf("publication kept %d parts peasant can't read and reported %d left out, want %d", len(content.SessionDetail.RetainedUnknown), result.Sessions[0].UnreadParts, unread)
 	}
 	if content.SessionDetail.Diagnostics == nil || !content.SessionDetail.Diagnostics.Partial || len(publisher.AuthoritativeCalls) != 1 || publisher.AuthoritativeCalls[0].Diagnostics.Partial == nil || !*publisher.AuthoritativeCalls[0].Diagnostics.Partial {
 		t.Fatal("publication lost partial detail/metadata mirror")

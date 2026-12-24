@@ -193,6 +193,8 @@ type PushWizardModel struct {
 
 	noticeScroll int
 
+	unread unreadCount
+
 	width     int
 	height    int
 	quitting  bool
@@ -222,6 +224,14 @@ func NewPushWizard(th theme.Theme, sessions []PushWizardSession, turns Published
 		wizardPreviewSource(sessions, turns, th))
 	m.confirm.Focus()
 	m.tree.Focus()
+	return m
+}
+
+// WithUnreadParts makes the consent page say how many parts of the selected
+// sessions peasant can't read and leaves out. The page waits for the count
+// before it lets the user go on.
+func (m PushWizardModel) WithUnreadParts(count UnreadPartsFunc) PushWizardModel {
+	m.unread.count = count
 	return m
 }
 
@@ -513,6 +523,11 @@ func (m PushWizardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case kit.ConfirmResultMsg:
 		return m.applyConfirmResult(msg)
 
+	case unreadCountedMsg:
+		m.unread.finish(msg)
+		m.clampNoticeScroll()
+		return m, nil
+
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
 
@@ -582,7 +597,7 @@ func (m PushWizardModel) updateSelection(action keymap.ActionID, msg tea.KeyPres
 	case keymap.ActionConfirm:
 		m.page = pageRedactionPreview
 		m.noticeScroll = 0
-		return m, nil
+		return m, m.unread.start(m.SelectedSessionIDs())
 	case keymap.ActionBack:
 		m.page = pageInitialConfirm
 		m.confirm = kit.NewConfirm(m.th, startPrompt(publishableSessionCount(m.sessions)))
@@ -604,6 +619,10 @@ func (m PushWizardModel) updateNotice(action keymap.ActionID) (tea.Model, tea.Cm
 		if len(m.selectedSessions()) == 0 {
 			// Nothing to confirm. The page keeps saying so rather than
 			// advancing to an empty receipt.
+			return m, nil
+		}
+		if m.unread.counting {
+			// The page still says it is counting what is left out.
 			return m, nil
 		}
 		m.page = pageFinalConfirm
@@ -845,6 +864,10 @@ func (m PushWizardModel) noticePanel(width int) kit.Panel {
 	panel.Wrapped(styles.Base, fmt.Sprintf(
 		"peasant redacts these %d session(s) before it publishes them to peasant online.", len(selected)))
 	panel.Blank()
+	if line := m.unread.line(); line != "" {
+		panel.Wrapped(styles.Base, line)
+		panel.Blank()
+	}
 	panel.Wrapped(styles.Muted,
 		"the preview on the selection page shows each transcript as it will be published. go back with esc to review one.")
 
@@ -941,6 +964,9 @@ func (m PushWizardModel) receiptBody(width, height int) string {
 	panel.Wrapped(styles.Header, fmt.Sprintf("publish %d session(s) to peasant online.", len(selected)))
 	if skipped := len(m.sessions) - len(selected); skipped > 0 {
 		panel.Wrapped(styles.Muted, fmt.Sprintf("%d session(s) are not selected and are not published.", skipped))
+	}
+	if line := m.unread.line(); line != "" {
+		panel.Wrapped(styles.Base, line)
 	}
 	panel.Wrapped(styles.Muted, "nothing is removed from this machine.")
 	panel.Blank()

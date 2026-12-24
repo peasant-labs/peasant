@@ -220,7 +220,11 @@ func mapMetadataWithPolicy(opts MapOptions, limitBytes int) (_ []byte, err error
 	}
 
 	// Content-layer entries: include when the caller provides mapped entries.
-	opts.Entries = publishImages(nil, opts.Entries)
+	readable, _, err := ingest.LeaveOutUnreadParts(opts.Entries)
+	if err != nil {
+		return nil, err
+	}
+	opts.Entries = publishImages(nil, readable)
 	if len(opts.Entries) > 0 {
 		for _, entry := range opts.Entries {
 			if ingest.IsPiCarrier(entry) {

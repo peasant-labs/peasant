@@ -226,7 +226,10 @@ func TestUnknownSourceToPublication(t *testing.T) {
 			if err := json.Unmarshal(publisher.Calls[0].TranscriptBody, &envelope); err != nil {
 				t.Fatal(err)
 			}
-			assertUnknownPublicDetail(t, c, expected, envelope.SessionDetail)
+			// The publication leaves out every part peasant can't read.
+			readable := c
+			readable.Positions = nil
+			assertUnknownPublicDetail(t, readable, expected, envelope.SessionDetail)
 			if len(publisher.AuthoritativeCalls) != 1 {
 				t.Fatal("authoritative publication missing")
 			}

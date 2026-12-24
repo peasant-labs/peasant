@@ -49,7 +49,46 @@ func LoadPublicationInputSelected(ctx context.Context, reader ingest.Publication
 	// The fully hydrated detail is the owned result. Do not expose a snapshot
 	// whose protected blob lifetime ended when the callback returned.
 	input.Generation = nil
+	if input.Readiness != ingest.PublicationReady {
+		return input, detail, nil
+	}
+	if err := leaveOutUnreadParts(&input, detail); err != nil {
+		return ingest.PublicationInputBundle{}, nil, fmt.Errorf("load publication input from peasant.db before publication: %w; nothing uploaded; run peasant ingest and retry", err)
+	}
 	return input, detail, nil
+}
+
+// leaveOutUnreadParts removes the parts peasant could not read from everything
+// a publication is built from, and records how many there were. The review and
+// the upload both read through here, so neither can hold a part the other does
+// not. The stored evidence is still validated first: a damaged capture is
+// refused rather than published with an uncertain count.
+func leaveOutUnreadParts(input *ingest.PublicationInputBundle, detail *schema.SessionDetailPayload) error {
+	readable, leftOut, err := ingest.LeaveOutUnreadParts(input.Entries)
+	if err != nil {
+		return err
+	}
+	if detail != nil {
+		leftOut = len(detail.RetainedUnknown)
+		detail.RetainedUnknown = nil
+	} else if _, err := ingest.ProjectRetainedUnknown(input.Entries, input.Metadata.ModelHarness); err != nil {
+		return err
+	}
+	input.Entries, input.UnreadParts = readable, leftOut
+	input.Metadata.Diagnostics.Warnings = warningsWithoutUnread(input.Metadata.Diagnostics.Warnings)
+	return nil
+}
+
+// warningsWithoutUnread drops the capture warnings about unread parts. Such a
+// warning quotes the part's own type name, so it goes with the part.
+func warningsWithoutUnread(warnings []schema.DiagnosticEntry) []schema.DiagnosticEntry {
+	kept := make([]schema.DiagnosticEntry, 0, len(warnings))
+	for _, warning := range warnings {
+		if warning.ErrorType != string(ingest.ContentCaptureUnknownDataRetained) {
+			kept = append(kept, warning)
+		}
+	}
+	return kept
 }
 
 // NotReadyReason names why a session's stored capture cannot be published yet.

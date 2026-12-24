@@ -183,7 +183,7 @@ func TestCaptureFixtureGuardsRequiredSelectionStateDeletion(t *testing.T) {
 // closed set of five required push states (see validatePushMatrix) still
 // catches a missing state even without a bare state-count guard.
 func TestCaptureFixtureGuardsRequiredPushStateDeletion(t *testing.T) {
-	old := []byte("  - key: receipt\n    wantContains: [\"to peasant online.\", \"nothing is removed from this machine.\", \"sessions to publish\"]\n")
+	old := []byte("  - key: receipt\n    wantContains: [\"to peasant online.\", \"3 parts peasant can't read\", \"nothing is removed from this machine.\", \"sessions to publish\"]\n")
 	if count := bytes.Count(captureFixtureData, old); count != 1 {
 		t.Fatalf("receipt state mutation source occurs %d times, want exactly one", count)
 	}

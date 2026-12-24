@@ -41,6 +41,10 @@ func TestContentModelParityFixtureManifest(t *testing.T) {
 // (opencode-omitted-placeholder serves one tool turn and no conversation
 // turn). Exact equality on the whole payload remains; only the count fields
 // moved.
+//
+// The publish surfaces of pi-carrier-v1 and retained-unknown-carrier were
+// regenerated when publication began to leave out the parts peasant can't read.
+// Only the unread evidence, and the row that held nothing else, left them.
 func TestContentModelParity(t *testing.T) {
 	t.Parallel()
 	for _, c := range LoadContentModelParityFixtures(t) {

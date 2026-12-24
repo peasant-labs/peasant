@@ -161,7 +161,7 @@ func TestImagePublication(t *testing.T) {
 				t.Fatal("preflight accepted a local image ref; publication must refuse every local field")
 			}
 			before := content.SessionDetail.Turns[0].ContentParts[0].Image
-			if _, err := push.BuildPublishTranscriptContent(content.SessionDetail, meta, entries, defaults.PublishSchemaVersion, config.PushFieldVisibility{}, sessionorigin.Unknown); err != nil {
+			if _, err := push.BuildPublishTranscriptContent(content.SessionDetail, meta, entries, defaults.PublishSchemaVersion, config.PushFieldVisibility{}, sessionorigin.Unknown, 0); err != nil {
 				t.Fatalf("publish committed detail: %v", err)
 			}
 			if content.SessionDetail.Turns[0].ContentParts[0].Image != before || (before != nil && before.OmittedReason != schema.OmittedReasonNotPublished) {
@@ -191,7 +191,7 @@ func assertEarlierHistoryImageOmitted(t *testing.T, meta *ingest.UnifiedMetadata
 			}},
 		}},
 	}
-	published, err := push.BuildPublishTranscriptContent(detail, meta, entries, defaults.PublishSchemaVersion, config.PushFieldVisibility{}, sessionorigin.Unknown)
+	published, err := push.BuildPublishTranscriptContent(detail, meta, entries, defaults.PublishSchemaVersion, config.PushFieldVisibility{}, sessionorigin.Unknown, 0)
 	if err != nil {
 		t.Fatalf("publish earlier-history image: %v", err)
 	}
