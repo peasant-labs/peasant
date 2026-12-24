@@ -85,9 +85,11 @@ type journey struct {
 	FoundAfter    int `yaml:"foundAfter"`
 	ShrinkAfter   int `yaml:"shrinkAfter"`
 	// Meanwhile is written to the configuration file before the last press.
-	Meanwhile    string   `yaml:"meanwhile"`
-	WantShown    []string `yaml:"wantShown"`
-	WantHidden   []string `yaml:"wantHidden"`
+	Meanwhile  string   `yaml:"meanwhile"`
+	WantShown  []string `yaml:"wantShown"`
+	WantHidden []string `yaml:"wantHidden"`
+	// WantUnbroken is shown whole on one row, so it can be copied.
+	WantUnbroken string   `yaml:"wantUnbroken"`
 	WantAdmitted []string `yaml:"wantAdmitted"`
 	WantSaved    *bool    `yaml:"wantSaved"`
 	WantLeft     bool     `yaml:"wantLeft"`
@@ -324,6 +326,9 @@ func (w *world) check(test journey, source Source, width, height int) {
 		if strings.Contains(dense(view), dense(hidden)) {
 			t.Errorf("still on screen: %q\n%s", hidden, view)
 		}
+	}
+	if test.WantUnbroken != "" && !strings.Contains(view, test.WantUnbroken) {
+		t.Errorf("not whole on one row: %q\n%s", test.WantUnbroken, view)
 	}
 	if test.WantSaved != nil {
 		if _, err := os.Stat(source.ConfigPath); (err == nil) != *test.WantSaved {

@@ -174,7 +174,8 @@ func renderSetupCapture(directory string, index int, state setupStateFixture, mo
 			turns := kickstart.NewSourceTurns(&ingest.OSFileSystem{}, listings)
 			found.Preview = func(contexts kickstart.ListingPreviewContextSource) kit.BodySource {
 				return kickstart.NewListingPreview(th, listings, storedThenHarnessTurns(selection.Transcripts, turns),
-					kickstart.WithListingPreviewContextSource(contexts), kickstart.WithDiscoveryInventory(found.Inventory))
+					kickstart.WithListingPreviewContextSource(contexts), kickstart.WithDiscoveryInventory(found.Inventory),
+					kickstart.WithPreviewClock(captureClock))
 			}
 			return found, nil
 		},

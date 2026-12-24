@@ -91,7 +91,7 @@ func TestCaptureFixtureGuardsRequiredGuidedSectionDeletion(t *testing.T) {
 // the selection session required-name manifest: deleting a required
 // session's listing must fail decode naming that session.
 func TestCaptureFixtureGuardsRequiredSelectionSessionDeletion(t *testing.T) {
-	old := []byte("    - harness: cursor\n      projectName: acme/tool\n      gitRemote: \"git@github.com:acme/tool.git\"\n      branch: main\n      title: cursor session\n      workingDir: /fixtures/worktrees/pasture-b\n      sessionId: cur-1\n")
+	old := []byte("    - harness: cursor\n      projectName: acme/tool\n      gitRemote: \"git@github.com:acme/tool.git\"\n      branch: main\n      title: cursor session\n      date: 2026-12-05T12:00:00Z\n      workingDir: /fixtures/worktrees/pasture-b\n      sessionId: cur-1\n")
 	if count := bytes.Count(captureFixtureData, old); count != 1 {
 		t.Fatalf("cur-1 session mutation source occurs %d times, want exactly one", count)
 	}
@@ -165,7 +165,7 @@ func TestCaptureFixtureGuardsRequiredPushSessionDeletion(t *testing.T) {
 // validateSelectionMatrix) still catches a missing state even without a
 // bare state-count guard.
 func TestCaptureFixtureGuardsRequiredSelectionStateDeletion(t *testing.T) {
-	old := []byte("  - key: harness-source-preview\n    query: \"\"\n    wantContains: [\"harness: claude code\", scrubbed-source-body, read in place]\n")
+	old := []byte("  - key: harness-source-preview\n    query: \"\"\n    wantContains: [\"Git branch\", scrubbed-source-body, read in place]\n")
 	if count := bytes.Count(captureFixtureData, old); count != 1 {
 		t.Fatalf("harness-source-preview state mutation source occurs %d times, want exactly one", count)
 	}
@@ -254,7 +254,7 @@ func TestCaptureFixtureGuardsOriginHiddenWantAbsent(t *testing.T) {
 // either listing must fail decode naming it, so the hiding capture cannot
 // silently lose its subject or its control.
 func TestCaptureFixtureGuardsRequiredOriginSessionDeletion(t *testing.T) {
-	old := []byte("    - harness: claude-code\n      projectName: acme/tool\n      gitRemote: \"git@github.com:acme/tool.git\"\n      branch: main\n      title: agent driven session\n      workingDir: /fixtures/worktrees/pasture-a\n      sessionId: origin-agent-hidden\n      origin: agent\n")
+	old := []byte("    - harness: claude-code\n      projectName: acme/tool\n      gitRemote: \"git@github.com:acme/tool.git\"\n      branch: main\n      title: agent driven session\n      date: 2026-12-05T12:00:00Z\n      workingDir: /fixtures/worktrees/pasture-a\n      sessionId: origin-agent-hidden\n      origin: agent\n")
 	if count := bytes.Count(captureFixtureData, old); count != 1 {
 		t.Fatalf("origin-agent-hidden session mutation source occurs %d times, want exactly one", count)
 	}
@@ -338,7 +338,7 @@ func TestCaptureFixtureRendersRemoteLessProjectSelection(t *testing.T) {
 		if err := validateTerminalCapture(capture.Name, view, size.width, size.height, state.WantContains, state.WantAbsent); err != nil {
 			t.Errorf("%dx%d: %v", size.width, size.height, err)
 		}
-		if plain := ansi.Strip(view); strings.Contains(plain, "[✓] github.com:acme/tool") {
+		if plain := ansi.Strip(view); strings.Contains(plain, "[✓] acme/tool") {
 			t.Errorf("%dx%d: the remote-less project toggle also checked the sibling Git project", size.width, size.height)
 		}
 	}

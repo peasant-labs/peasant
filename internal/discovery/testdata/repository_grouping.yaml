@@ -176,7 +176,7 @@ cases:
     expectedUnchecked: []
     facet:
       harness: claude-code
-      project: "github.com:acme/tool"
+      project: acme/tool
       branch: main
       wantSessions: [claude main session]
       wantMissingSessions: [codex main session]

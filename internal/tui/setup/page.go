@@ -25,6 +25,10 @@ const (
 	// valueColumn is where a setting's value starts, counted from its label.
 	valueColumn = 28
 	indent      = 2
+	// hintGap is the space between two key hints, and tightHintGap that of a
+	// window too narrow for it.
+	hintGap      = 4
+	tightHintGap = 2
 )
 
 // look is the closed set of text roles setup draws with, over the theme.
@@ -33,7 +37,7 @@ type look struct {
 	amber, amberStrong            lipgloss.Style
 	done, danger, rule            lipgloss.Style
 	link, current                 lipgloss.Style
-	harness                       map[defaults.Harness]lipgloss.Style
+	harness                       func(defaults.Harness) lipgloss.Style
 }
 
 func newLook(t theme.Theme) look {
@@ -44,20 +48,13 @@ func newLook(t theme.Theme) look {
 		amber: fg(p.Amber), amberStrong: fg(p.AmberBright).Bold(true),
 		done: fg(p.Success), danger: fg(p.Danger), rule: fg(p.Ink5),
 		link: fg(p.InkStrong).Underline(true), current: fg(p.AmberBright).Bold(true).Underline(true),
-		// Fairtrade's provider accents.
-		harness: map[defaults.Harness]lipgloss.Style{
-			defaults.HarnessClaudeCode: fg(p.Amber), defaults.HarnessCursor: fg(p.Clay),
-			defaults.HarnessCodex: fg(p.Olive), defaults.HarnessOpenCode: fg(p.Mauve),
-			defaults.HarnessGeminiCLI: fg(p.Teal),
+		harness: func(harness defaults.Harness) lipgloss.Style {
+			if accent, ok := p.HarnessAccent(harness); ok {
+				return fg(accent)
+			}
+			return fg(p.Ink2)
 		},
 	}
-}
-
-func (l look) of(harness defaults.Harness) lipgloss.Style {
-	if style, ok := l.harness[harness]; ok {
-		return style
-	}
-	return l.ink2
 }
 
 // line is one row of a page's body. A gap is an empty row: the page gives up
@@ -142,7 +139,7 @@ type hint struct {
 	state string
 }
 
-func (l look) hints(keys keymap.Keymap, hints []hint) string {
+func (l look) hints(keys keymap.Keymap, hints []hint, gap int) string {
 	parts := make([]string, 0, len(hints))
 	for _, h := range hints {
 		part := l.ink2.Bold(true).Render(keys[h.action].Help().Key) + l.ink4.Render(" "+h.label)
@@ -151,7 +148,7 @@ func (l look) hints(keys keymap.Keymap, hints []hint) string {
 		}
 		parts = append(parts, part)
 	}
-	return strings.Join(parts, kit.Indent(4))
+	return strings.Join(parts, kit.Indent(gap))
 }
 
 // railState is where one of the three steps stands.
@@ -231,7 +228,9 @@ type page struct {
 	rail []railStep
 	body body
 	// keys are rows of key hints above the last row.
-	keys        [][]hint
+	keys [][]hint
+	// keyGap is the space between two of them.
+	keyGap      int
 	left, right []hint
 }
 
@@ -294,11 +293,11 @@ func (l look) render(t theme.Theme, keys keymap.Keymap, g geometry, p page) stri
 	if len(p.keys) > 0 {
 		panel.Blank()
 		for _, row := range p.keys {
-			put(l.hints(keys, row))
+			put(l.hints(keys, row, p.keyGap))
 		}
 	}
 	panel.Blank()
-	left, right := l.hints(keys, p.left), l.hints(keys, p.right)
+	left, right := l.hints(keys, p.left, hintGap), l.hints(keys, p.right, hintGap)
 	space := max(g.content-lipgloss.Width(left)-lipgloss.Width(right), 1)
 	put(left + kit.Indent(space) + right)
 	return panel.View()

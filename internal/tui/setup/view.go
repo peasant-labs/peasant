@@ -26,8 +26,9 @@ const (
 	// listWidth is the widest the list gets. A preview has the rest.
 	listWidth = 72
 	// roomyHeight is the shortest window with a row to spare above the line under
-	// the list.
+	// the list, and tallHeight the shortest with room for every key.
 	roomyHeight = 24
+	tallHeight  = 28
 	// previewFrom is the narrowest page with room for a preview beside the list.
 	previewFrom = 100
 )
@@ -212,7 +213,7 @@ func (p *Program) usePage(out *page, g geometry) {
 		}
 		out.right = nil
 	case p.loginErr != nil:
-		p.loginFailed(b)
+		p.loginFailed(b, g)
 	default:
 		p.said(b)
 	}
@@ -224,7 +225,7 @@ func (p *Program) loginWait(b *body, g geometry) {
 	if p.loginURL != "" {
 		b.gap()
 		b.text(p.look.ink3, indent, "didn't open? open this address on this computer:")
-		p.address(b, g, p.loginURL)
+		p.unbroken(b, g, p.loginURL, p.look.link.Hyperlink(p.loginURL))
 	}
 	b.gap()
 	wait := "stops waiting after " + p.deps.LoginWait + "."
@@ -234,21 +235,33 @@ func (p *Program) loginWait(b *body, g geometry) {
 	b.text(p.look.ink4, indent, wait)
 }
 
-// address draws a link that can be selected whole. When it is wider than the
-// page its rows run from edge to edge of the window, so a selection across them
-// picks up no spaces.
-func (p *Program) address(b *body, g geometry, url string) {
-	link := p.look.link.Hyperlink(url)
-	if len(url) <= g.content-indent {
-		b.add(kit.Indent(indent) + link.Render(url))
+// unbroken draws a path or an address that can be selected whole. When it is
+// wider than the page its rows run from edge to edge of the window, so a
+// selection across them picks up no spaces.
+func (p *Program) unbroken(b *body, g geometry, text string, style lipgloss.Style) {
+	size := lipgloss.Width(text)
+	if size <= g.content-indent {
+		b.add(kit.Indent(indent) + style.Render(text))
 		return
 	}
-	for start := 0; start < len(url); start += g.width {
-		b.lines = append(b.lines, line{text: link.Render(url[start:min(start+g.width, len(url))]), bleed: true})
+	for start := 0; start < size; start += g.width {
+		b.lines = append(b.lines, line{text: style.Render(ansi.Cut(text, start, start+g.width)), bleed: true})
 	}
 }
 
-func (p *Program) loginFailed(b *body) {
+// logPath says where the log is, on one row or with the path on a row of its own,
+// so the path can be copied whole.
+func (p *Program) logPath(b *body, g geometry, path string) {
+	const said = "details are in"
+	if indent+len(said)+1+lipgloss.Width(path) <= g.content {
+		b.add(kit.Indent(indent) + p.look.ink3.Render(said+" ") + p.look.ink.Render(path))
+		return
+	}
+	b.text(p.look.ink3, indent, said)
+	p.unbroken(b, g, path, p.look.ink)
+}
+
+func (p *Program) loginFailed(b *body, g geometry) {
 	b.wideGap()
 	cause := firstLine(p.loginErr)
 	failure, known := auth.AsLoginError(p.loginErr)
@@ -258,7 +271,7 @@ func (p *Program) loginFailed(b *body) {
 	b.text(p.look.danger, indent, "log in didn't finish: "+cause+".")
 	if known && failure.LogPath != "" {
 		b.gap()
-		b.text(p.look.ink3, indent, "details are in "+discovery.ShortenPath(failure.LogPath))
+		p.logPath(b, g, discovery.ShortenPath(failure.LogPath))
 	}
 	b.gap()
 	b.text(p.look.ink3, indent, "choose online to try again.")
@@ -488,31 +501,61 @@ func list(names []string) string {
 	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
+// previews reports whether the window has room for a preview beside the list.
 func (p *Program) previews() bool {
 	return p.geometry().content >= previewFrom && p.found.Preview != nil
 }
 
-func (p *Program) pickerKeys() [][]hint {
+// besideList reports whether the preview is on screen. A search has the page to
+// itself until it is done.
+func (p *Program) besideList() bool { return p.previews() && !p.picker.searching() }
+
+// pickerKeys are the keys of the list in rows, and the space between two of them.
+// While someone types, every one of them is text.
+func (p *Program) pickerKeys() ([][]hint, int) {
+	if p.picker.searching() {
+		return nil, hintGap
+	}
 	state := "off"
 	if p.picker.branches {
 		state = "on"
 	}
-	rows := flow(p.look, p.keys, []hint{
+	hints := []hint{
 		{action: keymap.ActionSearch, label: "search"}, {action: keymap.ActionFilter, label: "filter by harness"},
 		{action: keymap.ActionGroupBranches, label: "group by Git branch", state: state}, {action: keymap.ActionSelectAll, label: "all or none"},
 		{action: keymap.ActionCollapseAll, label: "collapse all"}, {action: keymap.ActionExpandAll, label: "expand all"},
 		{action: keymap.ActionTop, label: "top of list"}, {action: keymap.ActionBottom, label: "bottom of list"},
-	}, p.geometry().content)
-	// The first keys matter most. The rest still work in a narrow window.
-	return rows[:min(len(rows), 2)]
+	}
+	// What changes the list goes on one row, and what moves through it on the next.
+	rows, gap := [][]hint{hints[:4], hints[4:]}, hintGap
+	if !fits(p.look, p.keys, rows, p.geometry().content, gap) {
+		gap = tightHintGap
+	}
+	if !fits(p.look, p.keys, rows, p.geometry().content, gap) {
+		rows = flow(p.look, p.keys, hints, p.geometry().content, gap)
+	}
+	if p.height >= tallHeight {
+		return rows, gap
+	}
+	// The first keys matter most. The rest still work in a small window.
+	return rows[:min(len(rows), 2)], gap
 }
 
-// flow breaks hints into rows no wider than width.
-func flow(l look, keys keymap.Keymap, hints []hint, width int) [][]hint {
+func fits(l look, keys keymap.Keymap, rows [][]hint, width, gap int) bool {
+	for _, row := range rows {
+		if lipgloss.Width(l.hints(keys, row, gap)) > width {
+			return false
+		}
+	}
+	return true
+}
+
+// flow breaks hints into rows no wider than width, with gap between two of them.
+func flow(l look, keys keymap.Keymap, hints []hint, width, gap int) [][]hint {
 	var rows [][]hint
 	var row []hint
 	for _, next := range hints {
-		if len(row) > 0 && lipgloss.Width(l.hints(keys, append(row[:len(row):len(row)], next))) > width {
+		if len(row) > 0 && lipgloss.Width(l.hints(keys, append(row[:len(row):len(row)], next), gap)) > width {
 			rows, row = append(rows, row), nil
 		}
 		row = append(row, next)
@@ -522,7 +565,8 @@ func flow(l look, keys keymap.Keymap, hints []hint, width int) [][]hint {
 
 // listHeight is the rows the list has, above what is said under it.
 func (p *Program) listHeight() int {
-	return p.geometry().bodyHeight(len(p.pickerKeys())) - len(p.underList())
+	keys, _ := p.pickerKeys()
+	return p.geometry().bodyHeight(len(keys)) - len(p.underList())
 }
 
 // underList says what happens to the sessions left out, after an empty row where
@@ -540,7 +584,7 @@ func (p *Program) sizePicker() {
 		return
 	}
 	g := p.geometry()
-	if p.previews() {
+	if p.besideList() {
 		// Two columns more than the list takes, so it stays clear of the divider.
 		p.split = p.split.WithRatio(float64(listWidth+2) / float64(g.content))
 		p.split.SetSize(g.content, p.listHeight())
@@ -552,16 +596,20 @@ func (p *Program) sizePicker() {
 
 func (p *Program) pickerPage(out *page, _ geometry) {
 	out.rail, out.left = p.steps(), backHint
-	out.keys = p.pickerKeys()
+	out.keys, out.keyGap = p.pickerKeys()
 	switch {
 	case p.picker.searching():
 		out.left = []hint{{action: keymap.ActionKeepFilter, label: "keep these results"}, {action: keymap.ActionClearFilter, label: "clear search"}}
 		out.right = nil
 	case p.picker.filtered():
-		out.left = []hint{{action: keymap.ActionClearFilter, label: "clear search"}}
+		label := "clear search"
+		if p.picker.only != "" {
+			label = "clear filter"
+		}
+		out.left = []hint{{action: keymap.ActionClearFilter, label: label}}
 	}
 	view := p.picker.View()
-	if p.previews() {
+	if p.besideList() {
 		view = p.split.View()
 	}
 	rows := strings.Split(view, "\n")
@@ -570,7 +618,7 @@ func (p *Program) pickerPage(out *page, _ geometry) {
 		// The list has its own last row for the import, so what it has to say
 		// goes where the gap above that row was.
 		at := max(len(rows)-2, 0)
-		if !p.previews() {
+		if !p.besideList() {
 			rows[at] = said
 		} else {
 			out.left = nil

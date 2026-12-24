@@ -37,7 +37,7 @@ cases:
     wantSourceOrigin: file
     wantSubagentIDs: [22222222-2222-4222-8222-222222222222]
     wantProjectRoots: 1
-    wantProjectLabel: github.com:example-org/acme-tool
+    wantProjectLabel: example-org/acme-tool
     wantSessionChildCount: 1
 
   - name: scan-tolerates-absent-db-with-annotation-fallback-and-subagent

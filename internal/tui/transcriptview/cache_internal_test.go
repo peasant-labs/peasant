@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/lipgloss/v2"
+
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
 )
@@ -209,5 +211,36 @@ func TestTurnCache_ABoundedDocumentKeepsTheStartingCeiling(t *testing.T) {
 	if r.ceiling != maxCachedTurns {
 		t.Fatalf("a bounded document moved the cache ceiling to %d; it must stay at %d for every caller that did not ask to draw more",
 			r.ceiling, maxCachedTurns)
+	}
+}
+
+// TestSpokenByNamesTheHarness proves the assistant's turns carry the harness's
+// name in its own accent, that no other voice changes, and that one renderer
+// shared by two harnesses never serves one's block for the other's.
+func TestSpokenByNamesTheHarness(t *testing.T) {
+	t.Parallel()
+	th := theme.New(theme.ModeDark)
+	r := New(th)
+	document := r.Document([]ingest.Turn{
+		{Role: ingest.RoleUser, EntryType: ingest.EntryTypeText, Content: "why does it drift?"},
+		{Role: ingest.RoleAssistant, EntryType: ingest.EntryTypeText, Content: "it adds floats."},
+	})
+	heading := func(pair theme.ColorPair, name string) string {
+		return lipgloss.NewStyle().Foreground(th.Color(pair)).Bold(true).Render(name)
+	}
+	unnamed := document.Render(cacheTestWidth)
+	cursor := document.SpokenBy(ingest.HarnessCursor).Render(cacheTestWidth)
+	codex := document.SpokenBy(ingest.HarnessCodex).Render(cacheTestWidth)
+	if want := heading(th.Palette.Mauve, "assistant"); !strings.Contains(unnamed, want) {
+		t.Errorf("without a harness the heading is not %q:\n%q", want, unnamed)
+	}
+	if want := heading(th.Palette.Clay, string(ingest.HarnessCursor)); !strings.Contains(cursor, want) {
+		t.Errorf("cursor's heading is not %q:\n%q", want, cursor)
+	}
+	if want := heading(th.Palette.Olive, string(ingest.HarnessCodex)); !strings.Contains(codex, want) {
+		t.Errorf("codex's heading is not %q:\n%q", want, codex)
+	}
+	if want := heading(th.Palette.Teal, "you"); !strings.Contains(cursor, want) {
+		t.Errorf("the person's heading changed:\n%q", cursor)
 	}
 }

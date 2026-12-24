@@ -117,8 +117,8 @@ const scannerLabelTempRootToken = "TEMP_ROOT"
 // project-row labels over the complete remote x name matrix the fixture YAML
 // holds: the fixture supplies every cohort's working directories, discovery
 // names, remotes, and exact expected labels, and the runner asserts the
-// rendered label set equals it — every expected label on exactly one root,
-// nothing extra. This runner keeps the real temporary-directory and real Git
+// rendered labels equal them, in order — every expected label on exactly one
+// root, nothing extra. This runner keeps the real temporary-directory and real Git
 // repository setup and executes the production ScannerTreeSource.Load.
 func TestScannerTreeSource_ProjectLabelMatrix(t *testing.T) {
 	t.Parallel()
@@ -167,9 +167,9 @@ func TestScannerTreeSource_ProjectLabelMatrix(t *testing.T) {
 					}
 				}
 			}
-			for _, label := range testCase.ExpectedLabels {
-				if !actual[filepath.FromSlash(label)] {
-					t.Errorf("missing expected project label %q; the scanner rendered %v", label, rendered)
+			for index, label := range testCase.ExpectedLabels {
+				if rendered[index] != filepath.FromSlash(label) {
+					t.Errorf("project %d is %q, want %q; the scanner rendered %v", index, rendered[index], label, rendered)
 				}
 			}
 		})

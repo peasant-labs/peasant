@@ -57,8 +57,8 @@ func TestSelectionStep_RendersCountsSplitFacetAndPreview(t *testing.T) {
 		"harness",
 		"claude code",
 		// The cursor opens on the project, whose resolved context fills the preview.
-		"project:",
-		"worktrees:",
+		"Git branch",
+		"last used",
 	} {
 		if !strings.Contains(stripRender(view), want) {
 			t.Errorf("selection step must show %q; view:\n%s", want, view)
@@ -105,7 +105,7 @@ func TestSelectionStep_PreviewFollowsTheCursor(t *testing.T) {
 		}
 		if i == 0 {
 			branchView := stripRender(p.View())
-			for _, want := range []string{"branch: main", "worktrees:", "sessions:"} {
+			for _, want := range []string{"main", "sessions", "last used"} {
 				if !strings.Contains(branchView, want) {
 					t.Fatalf("branch preview must show %q; view:\n%s", want, branchView)
 				}

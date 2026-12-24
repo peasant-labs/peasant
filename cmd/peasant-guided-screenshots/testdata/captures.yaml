@@ -55,12 +55,12 @@ sheets:
     kind: setup
     title: "terminal setup: first page, three steps, sessions, list, import and last page, dark theme"
     theme: dark
-    viewport: {width: 1800, height: 9000}
+    viewport: {width: 1800, height: 10800}
   - name: setup-light
     kind: setup
     title: "terminal setup: first page, three steps, sessions, list, import and last page, light theme"
     theme: light
-    viewport: {width: 1800, height: 9000}
+    viewport: {width: 1800, height: 10800}
 
 # Every state is captured in both themes and at 80x24 and 120x40.
 setup:
@@ -78,9 +78,12 @@ setup:
     - none-found
     - list
     - list-session
+    - list-search
+    - list-filtered
     - importing
     - import-failed
     - done
+    - done-logged-in
   states:
     - key: welcome
       wantContains: ["welcome to peasant", "› set up in your browser", "set up here in the terminal"]
@@ -124,6 +127,13 @@ setup:
     - key: list-session
       press: [down, enter, enter, down, down, enter, enter, down, enter, /, parent, enter, down, down]
       wantContains: ["› parent session"]
+    - key: list-search
+      press: [down, enter, enter, down, down, enter, enter, down, enter, /, session]
+      wantContains: ["› session", "matches", "enter keep these results", "esc clear search"]
+      wantAbsent: ["f filter by harness", "│"]
+    - key: list-filtered
+      press: [down, enter, enter, down, down, enter, enter, down, enter, f, down, enter]
+      wantContains: ["leave out  enter", "esc clear filter", "shift+g bottom of list"]
     - key: importing
       import: waits
       press: [down, enter, enter, down, down, enter, enter, enter]
@@ -136,6 +146,10 @@ setup:
     - key: done
       press: [down, enter, enter, down, down, enter, enter, enter]
       wantContains: ["you're set up", "counting the ones your sessions started", "› open your sessions", "finish"]
+    - key: done-logged-in
+      press: [down, enter, down, enter, down, down, enter, enter, enter]
+      wantContains: ["you're set up", "publish a session", "peasant village push", "finish"]
+      wantAbsent: ["log in to peasant online"]
 
 completion:
   new: 2
@@ -229,7 +243,7 @@ selectionStates:
     wantContains: [discovery notes, corrupt.jsonl, repair]
   - key: pi-preview
     query: pi fixture
-    wantContains: ["harness: pi", "pi-context-body", "Pi keeps full"]
+    wantContains: ["Git branch", "pi-context-body", "Pi keeps full"]
   - key: default
     query: ""
     wantContains: ["search:", harness, claude code, cursor]
@@ -238,19 +252,19 @@ selectionStates:
     wantContains: ["search: cursor", harness, "cursor se"]
   - key: project-preview
     query: ""
-    wantContains: ["project: github.com:acme/tool", "git directories: 2", /fixtures/gitdirs/pasture-a, /fixtures/gitdirs/pasture-b]
+    wantContains: ["Git branch", "sessions", pasture-a]
   - key: branch-preview
     query: ""
-    wantContains: ["project: github.com:acme/tool", "branch: main", "git directories: 2", /fixtures/gitdirs/pasture-a, /fixtures/gitdirs/pasture-b]
+    wantContains: ["main", "sessions", pasture-a]
   # The row title is a PREFIX marker: with the child-session count moved to its
   # own line, the parent row carries its tracked chip again, so a narrow split
   # pane clips the title where it previously had room for all of it.
   - key: session-preview
     query: ""
-    wantContains: ["parent se", "harness: claude code", scrubbed-body]
+    wantContains: ["parent se", "Git branch", scrubbed-body]
   - key: harness-source-preview
     query: ""
-    wantContains: ["harness: claude code", scrubbed-source-body, read in place]
+    wantContains: ["Git branch", scrubbed-source-body, read in place]
   - key: source-budget-preview
     query: ""
     # A small fixture-only cumulative source cap reaches the same cut state
@@ -285,7 +299,7 @@ selectionStates:
     # under the project row - the capture expands the project to show them and
     # forbids any branch row for it, under either the current or the legacy
     # branchless label.
-    wantContains: ["[✓] projects/notes", "[✓] remote-less notes"]
+    wantContains: ["[✓] /fixtures/projects", "[✓] remote-less notes"]
     wantAbsent: ["(unknown project)", "(no branch detected)", "(unknown branch)"]
 
 ingestProgressStates:
@@ -360,6 +374,7 @@ selection:
       gitRemote: "git@github.com:acme/tool.git"
       branch: main
       title: pi fixture session
+      date: 2026-12-05T12:00:00Z
       workingDir: /fixtures/worktrees/pasture-a
       sessionId: 11111111-2222-4333-8444-555555555555
       source:
@@ -369,6 +384,7 @@ selection:
       gitRemote: "git@github.com:acme/tool.git"
       branch: main
       title: parent session
+      date: 2026-12-05T12:00:00Z
       workingDir: /fixtures/worktrees/pasture-a
       sessionId: cc-parent
       subagentIds: [cc-child]
@@ -377,6 +393,7 @@ selection:
       gitRemote: "git@github.com:acme/tool.git"
       branch: main
       title: imported session
+      date: 2026-12-05T12:00:00Z
       workingDir: /fixtures/worktrees/pasture-a
       sessionId: cc-imported
     - harness: claude-code
@@ -384,6 +401,7 @@ selection:
       gitRemote: "git@github.com:acme/tool.git"
       branch: main
       title: not imported yet
+      date: 2026-12-05T12:00:00Z
       workingDir: /fixtures/worktrees/pasture-a
       sessionId: 5c8b1a24-7d63-4e19-9f02-3b6d8c1e5a47
       source:
@@ -393,6 +411,7 @@ selection:
       gitRemote: "git@github.com:acme/tool.git"
       branch: main
       title: cursor session
+      date: 2026-12-05T12:00:00Z
       workingDir: /fixtures/worktrees/pasture-b
       sessionId: cur-1
     - harness: claude-code
@@ -400,6 +419,7 @@ selection:
       gitRemote: "git@github.com:acme/tool.git"
       branch: main
       title: long source preview
+      date: 2026-12-05T12:00:00Z
       workingDir: /fixtures/worktrees/pasture-a
       sessionId: ses_sourceBudgetVisible
       source:
@@ -409,6 +429,7 @@ selection:
       gitRemote: "git@github.com:acme/tool.git"
       branch: main
       title: agent driven session
+      date: 2026-12-05T12:00:00Z
       workingDir: /fixtures/worktrees/pasture-a
       sessionId: origin-agent-hidden
       origin: agent
@@ -417,6 +438,7 @@ selection:
       gitRemote: "git@github.com:acme/tool.git"
       branch: main
       title: user driven session
+      date: 2026-12-05T12:00:00Z
       workingDir: /fixtures/worktrees/pasture-a
       sessionId: origin-user-visible
       origin: user
@@ -426,6 +448,7 @@ selection:
     # placeholder.
     - harness: claude-code
       title: remote-less notes session
+      date: 2026-12-05T12:00:00Z
       workingDir: /fixtures/projects/notes
       sessionId: remote-less-notes
   # The parent-to-subagent relation over the whole DISCOVERED set, which is

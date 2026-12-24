@@ -437,6 +437,10 @@ func renderGuidedCapture(workingDirectory string, index int, capture guidedCaptu
 	return flow.View(), nil
 }
 
+// captureClock is the time every capture is taken at, so dates in it never
+// change.
+func captureClock() time.Time { return time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC) }
+
 func renderSelectionCapture(
 	workingDirectory string,
 	index int,
@@ -496,6 +500,7 @@ func renderSelectionCapture(
 			kickstart.WithSessionPreviewEndNotice(sourceTurns.EndNotice),
 			kickstart.WithListingPreviewContextSource(source),
 			kickstart.WithDiscoveryInventory(state.DiscoveryInventory),
+			kickstart.WithPreviewClock(captureClock),
 		),
 	})
 	program.SetSize(capture.Width, capture.Height)
@@ -518,7 +523,7 @@ func renderSelectionCapture(
 		// sessions render directly beneath it, with no branch row. Expanding
 		// the row makes those flattened session rows part of the capture, and
 		// the validation markers then prove the toggle applied.
-		program = advanceToMarkers(program, []string{selectionRemoteLessPathSuffix})
+		program = advanceToMarkers(program, []string{selectionRemoteLessLabel})
 		program = sendProgramMessage(program, tea.KeyPressMsg{Code: ' '})
 		program = sendProgramMessage(program, tea.KeyPressMsg{Code: 'l', Text: "l"})
 	}

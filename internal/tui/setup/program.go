@@ -362,11 +362,21 @@ func (p *Program) forward(msg tea.Msg) tea.Cmd {
 		return nil
 	}
 	var cmd tea.Cmd
-	if !p.previews() {
+	searching := p.picker.searching()
+	if p.besideList() {
+		p.split, cmd = p.split.Update(msg)
+	} else {
 		_, cmd = p.picker.Update(msg)
+	}
+	if p.picker.searching() == searching {
 		return cmd
 	}
-	p.split, cmd = p.split.Update(msg)
+	// The preview leaves while someone types, and comes back for the row the
+	// search ended on.
+	p.sizePicker()
+	if p.besideList() {
+		return tea.Batch(cmd, p.split.Load())
+	}
 	return cmd
 }
 
@@ -530,7 +540,7 @@ func (p *Program) back() tea.Cmd {
 		p.show(screenReview)
 	case screenPicker:
 		if p.picker.filtered() {
-			p.picker.clearSearch()
+			p.picker.clearFilters()
 			if p.previews() {
 				return p.split.Load()
 			}
@@ -863,7 +873,7 @@ func (p *Program) openPicker() tea.Cmd {
 		if p.found.Preview != nil {
 			bodies = p.found.Preview(p.choice)
 		}
-		p.split = kit.NewPreviewSplitWithBodies(p.deps.Theme, p.picker, bodies)
+		p.split = kit.NewPreviewSplitWithBodies(p.deps.Theme, p.picker, bodies).WithGap(1)
 	}
 	p.show(screenPicker)
 	p.sizePicker()

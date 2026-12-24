@@ -1,0 +1,34 @@
+# What a Codex session is called in a list before it is imported. records are the
+# lines after session_meta: setup is a message Codex wrote for itself.
+requiredNames:
+  - the-first-prompt
+  - setup-messages-are-not-a-title
+  - a-long-prompt-is-one-line
+  - the-name-codex-keeps-wins
+  - no-prompt-yet
+cases:
+  - name: the-first-prompt
+    records:
+      - {role: user, text: Print sizes in MiB}
+      - {role: assistant, text: I will change the formatter.}
+      - {role: user, text: And round them}
+    want: Print sizes in MiB
+  - name: setup-messages-are-not-a-title
+    records:
+      - {role: developer, text: You are in a sandbox.}
+      - {role: user, text: "<environment_context>\n  <cwd>/home/wren/code/cli</cwd>\n</environment_context>"}
+      - {role: user, text: Explain the ledger migration}
+    want: Explain the ledger migration
+  - name: a-long-prompt-is-one-line
+    records:
+      - {role: user, text: "Add empty states\n\nThe charts page shows nothing at all."}
+    want: Add empty states
+  - name: the-name-codex-keeps-wins
+    indexed: Ledger notes
+    records:
+      - {role: user, text: Explain the ledger migration}
+    want: Ledger notes
+  - name: no-prompt-yet
+    records:
+      - {role: developer, text: You are in a sandbox.}
+    want: ""

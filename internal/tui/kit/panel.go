@@ -141,7 +141,8 @@ func isUnsetColor(c color.Color) bool {
 // Base returns the panel's own text style: the theme's Base foreground on the
 // panel background.
 func (p Panel) Base() lipgloss.Style {
-	return p.Style(p.theme.Styles().Base)
+	// The theme's Base names the page background, which is not this panel's.
+	return p.Style(p.theme.Styles().Base.UnsetBackground())
 }
 
 // Line appends one plain-text line rendered with style. The panel background

@@ -197,7 +197,7 @@ cases:
       - call: GET /api/v1/kickstart/sessions/{full}/tree/%2Fwork%2Ftool/preview
         json:
           lines.0.kind: text
-          lines.0.text: "project: github.com:acme/tool"
+          lines.0.text: "project: acme/tool"
           lines.1.text: "harness: claude code"
           lines.2.text: "remote: github.com/acme/tool"
           lines.3.text: "git directory: /work/tool"
@@ -211,7 +211,7 @@ cases:
         lenMax: {lines: 200}
       - call: GET /api/v1/kickstart/sessions/{full}/tree/branch:10:%2Fwork%2Ftoolmain/preview
         json:
-          lines.0.text: "project: github.com:acme/tool"
+          lines.0.text: "project: acme/tool"
           lines.1.text: "branch: main"
           lines.2.text: "harness: claude code"
           lines.3.text: "remote: github.com/acme/tool"

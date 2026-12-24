@@ -33,7 +33,7 @@ listings:
     gitRemote: "git@github.com:acme/tool.git"
     branch: main
     workingDir: /fixtures/claude/acme-tool
-    title: not imported yet
+    title: rewrite the ingest step
     sessionId: 4b0d2e17-6c58-4a39-8f21-0d7e3b9c5a12
     source:
       origin: file
@@ -83,13 +83,9 @@ bodyCases:
   - name: an-unimported-session-shows-its-harness-transcript
     highlight: 4b0d2e17-6c58-4a39-8f21-0d7e3b9c5a12
     wantContains:
-      - "harness: claude code"
-      - "project: acme/tool"
-      - "branch: main"
-      - you
-      - assistant
+      - rewrite the ingest step claude code 2 turns Git branch main you
+      - claude code write to a temp directory first
       - please refactor the ingest pipeline so a failed write
-      - write to a temp directory first
       - func write
       - tool Bash
     wantMissing:
@@ -97,14 +93,14 @@ bodyCases:
   - name: an-empty-transcript-says-there-are-no-readable-turns
     highlight: 7e1f5c39-2b74-4d86-9c05-8a6d1e4f30b7
     wantContains:
-      - "harness: claude code"
+      - empty transcript claude code Git branch main
       - no readable turns are in this session's transcript yet
     wantMissing:
       - not imported yet
   - name: a-session-with-no-transcript-says-it-is-not-imported
     highlight: 92c6a418-3f57-4b0d-8e29-5c1a7d6b4f83
     wantContains:
-      - "harness: claude code"
+      - no transcript claude code Git branch main
       - not imported yet
     wantMissing:
       - please refactor the ingest pipeline

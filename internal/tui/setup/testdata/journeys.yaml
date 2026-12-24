@@ -16,6 +16,7 @@ requiredNames:
   - the-address-can-be-copied
   - waiting-for-the-login-can-stop
   - a-login-that-is-refused
+  - a-failed-login-names-its-log-on-one-row
   - a-login-that-works
   - a-login-that-was-already-saved
   - import-and-privacy
@@ -46,7 +47,12 @@ requiredNames:
   - nothing-to-publish-after-skipping
   - choosing-opens-the-list
   - searching-the-list
-  - switching-panes-ends-the-search
+  - a-search-has-the-page-to-itself
+  - the-preview-comes-back-after-a-search
+  - escape-clears-a-harness-filter-before-it-leaves
+  - a-second-escape-leaves-the-list
+  - a-harness-filter-says-escape-clears-it
+  - every-key-of-the-list-is-named
   - going-back-keeps-what-was-ticked
   - importing-a-choice
   - nothing-chosen-imports-nothing
@@ -160,6 +166,11 @@ cases:
       - details are in /state/peasant/logs/login--error--2026-12-23T14-00-00.log
       - choose online to try again.
     wantHidden: [stops waiting]
+  - name: a-failed-login-names-its-log-on-one-row
+    login: refused
+    sizes: [72x24, 80x24, 120x40]
+    press: [down, enter, down, enter]
+    wantUnbroken: /state/peasant/logs/login--error--2026-12-23T14-00-00.log
   - name: a-login-that-works
     press: [down, enter, down, enter, down, down, enter]
     wantShown: ["how you'll use  online", "› save"]
@@ -328,15 +339,33 @@ cases:
     wantHidden: [publish a session]
   - name: choosing-opens-the-list
     press: [down, enter, enter, down, down, enter, enter, down, enter]
-    wantShown: [search sessions, "all 12", "▾ github.com:acme/billing-api", import 12 sessions, what you leave out stays out. choose it any time in settings., "/ search", f filter by harness, esc back]
+    wantShown: [search sessions, "all 12", "▾ acme/billing-api", import 12 sessions, what you leave out stays out. choose it any time in settings., "/ search", f filter by harness, esc back]
   - name: searching-the-list
     press: [down, enter, enter, down, down, enter, enter, down, enter, "/", retry]
     wantShown: ["› retry", 3 matches, enter keep these results, esc clear search]
-  - name: switching-panes-ends-the-search
+  - name: a-search-has-the-page-to-itself
+    press: [down, enter, enter, down, down, enter, enter, down, enter, "/", retry]
+    wantShown: [enter keep these results]
+    wantHidden: ["│", f filter by harness, shift+g bottom of list, " of 3", "› Add"]
+  - name: the-preview-comes-back-after-a-search
     sizes: [120x40]
-    press: [down, enter, enter, down, down, enter, enter, down, enter, "/", notes, tab, q]
-    wantHidden: [enter keep these results]
-    wantLeft: true
+    press: [down, enter, enter, down, down, enter, enter, down, enter, "/", ledger, enter]
+    wantShown: ["│", f filter by harness, esc clear search]
+  - name: escape-clears-a-harness-filter-before-it-leaves
+    press: [down, enter, enter, down, down, enter, enter, down, enter, f, esc]
+    wantShown: [search sessions, import 12 sessions, "all 12", esc back]
+    wantHidden: [esc clear filter]
+  - name: a-second-escape-leaves-the-list
+    press: [down, enter, enter, down, down, enter, enter, down, enter, f, esc, esc]
+    wantShown: [choose which ones]
+    wantHidden: [search sessions]
+  - name: a-harness-filter-says-escape-clears-it
+    press: [down, enter, enter, down, down, enter, enter, down, enter, f]
+    wantShown: [esc clear filter]
+  - name: every-key-of-the-list-is-named
+    sizes: [80x24, 120x40]
+    press: [down, enter, enter, down, down, enter, enter, down, enter]
+    wantShown: [a all or none, ctrl+o collapse all, ctrl+p expand all, g top of list, shift+g bottom of list]
   - name: going-back-keeps-what-was-ticked
     press: [down, enter, enter, down, down, enter, enter, down, enter, a, esc, down, enter]
     wantShown: [import 0 sessions]

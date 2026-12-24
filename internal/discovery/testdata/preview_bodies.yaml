@@ -12,14 +12,14 @@
 # characters.
 #
 # Each case highlights one row id and declares the lines the pane must and must
-# not carry. Every session case lists its own title under wantMissing: the pane
-# deliberately does NOT repeat it, because a title is derived from the first
-# user message and that message is the first thing the transcript below renders.
-# expectedCaseCount is the row-count guard.
-expectedCaseCount: 6
+# not carry. now is the time the dates are written against. expectedCaseCount is
+# the row-count guard.
+now: 2026-12-23T12:00:00Z
+expectedCaseCount: 8
 repositories:
   - {clonePath: /fixtures/acme-tool, repositoryPath: /fixtures/repos/acme-tool.git}
   - {clonePath: /fixtures/acme-tool-linked, repositoryPath: /fixtures/repos/acme-tool-linked.git, cohortKey: "fixture:/fixtures/repos/acme-tool.git"}
+  - {clonePath: /fixtures/notes, repositoryPath: /fixtures/notes}
 listings:
   - harness: claude-code
     projectName: acme/tool
@@ -27,6 +27,7 @@ listings:
     workingDir: /fixtures/acme-tool
     branch: main
     title: please refactor the ingest pipeline
+    date: 2026-12-05T12:00:00Z
     sessionId: stored-1
   - harness: claude-code
     projectName: acme/tool
@@ -34,6 +35,7 @@ listings:
     workingDir: /fixtures/acme-tool
     branch: main
     title: fresh session
+    date: 2025-11-28T12:00:00Z
     sessionId: fresh-1
   - harness: cursor
     projectName: acme/tool
@@ -41,6 +43,8 @@ listings:
     workingDir: /fixtures/acme-tool
     branch: ""
     title: branchless session
+    date: 2026-12-12T12:00:00Z
+    turnCount: 18
     sessionId: fresh-2
   - harness: claude-code
     projectName: acme/tool
@@ -56,6 +60,12 @@ listings:
     branch: main
     title: codex worktree session
     sessionId: fresh-3
+  - harness: claude-code
+    workingDir: /fixtures/notes
+    branch: ""
+    title: a session outside any repository
+    date: 2026-12-05T12:00:00Z
+    sessionId: fresh-4
 stored:
   stored-1:
     - role: user
@@ -94,98 +104,84 @@ cases:
     highlight: stored-1
     width: 60
     wantContains:
-      # the pane's own header chrome
-      - "harness: claude code"
-      - "project: acme/tool"
-      - "branch: main"
-      # every voice in the conversation is tagged
-      - you
-      - assistant
+      # what the session is, in the pane's own chrome, then every voice in the
+      # conversation. The turns are counted from the transcript.
+      - please refactor the ingest pipeline claude code dec 5 2 turns Git branch main you
       - tool
       # the first turn, the later code, and the tool step
       - please refactor the ingest pipeline so a failed write
-      - write to a temp directory
+      - claude code write to a temp directory
       - func write
       - tool Bash go test ./internal/ingest/
       - 0.412s
     wantMissing:
       - not imported yet
       - select a session to preview it
+      - assistant
+      - "harness:"
 
   - name: a-plain-only-session-still-renders
     highlight: stored-plain
     width: 60
     wantContains:
-      - "harness: claude code"
-      - you
-      - assistant
+      - a talk with no code in it claude code 2 turns Git branch main you
       - what does peasant do with my transcripts?
       - it indexes them locally
     wantMissing:
       - not imported yet
-      # The title is not repeated above the transcript that produced it.
-      - a talk with no code in it
 
   - name: a-not-yet-imported-session-says-so
     highlight: fresh-1
     width: 60
     wantContains:
-      - "harness: claude code"
-      - "project: acme/tool"
-      - not imported yet
+      - fresh session claude code nov 28, 2025 Git branch main not imported yet
     wantMissing:
-      - fresh session
+      - turns
 
   - name: a-session-with-no-branch-omits-the-branch-line
     highlight: fresh-2
     width: 60
     wantContains:
-      - "harness: cursor"
-      - not imported yet
+      - branchless session cursor dec 12 18 turns not imported yet
     wantMissing:
-      - "branch:"
-      - branchless session
+      - Git branch
 
-  - name: a-project-row-shows-combined-repository-context
+  - name: a-project-row-says-what-it-holds
     highlightKind: project
-    highlight: "github.com:acme/tool"
+    highlight: acme/tool
     width: 60
     wantContains:
-      - "project: github.com:acme/tool"
-      - "harnesses: claude code, codex, cursor"
-      - "remote: github.com/acme/tool"
-      - "git directories: 2"
-      - /fixtures/repos/acme-tool.git
-      - /fixtures/repos/acme-tool-linked.git
-      - "worktrees: 2"
-      - /fixtures/acme-tool
-      - /fixtures/acme-tool-linked
-      - "branches: 2"
-      - (no branch detected)
-      - main
-      - "sessions: 5"
-    wantMissing:
+      - acme/tool 1 Git branch, 5 sessions claude code, codex, cursor last used dec 12 /fixtures/acme-tool
+    wantMissing: &repositoryDetails
       - select a session to preview it
-      # The legacy label must not render anywhere, even though saved files may
-      # still carry it.
-      - (unknown branch)
+      - github.com
+      - .git
+      - worktrees
+      - "remote:"
+      - (no branch detected)
 
-  - name: a-branch-row-shows-combined-branch-context
+  - name: a-project-named-by-its-folder-shows-it-once
+    highlightKind: project
+    highlight: /fixtures/notes
+    width: 60
+    wantContains:
+      - /fixtures/notes 1 session claude code last used dec 5
+    wantMissing:
+      - last used dec 5 /fixtures/notes
+
+  - name: a-branch-row-says-what-it-holds
     highlightKind: branch
     highlight: main
     width: 60
     wantContains:
-      - "project: github.com:acme/tool"
-      - "branch: main"
-      - "harnesses: claude code, codex"
-      - "remote: github.com/acme/tool"
-      - "git directories: 2"
-      - /fixtures/repos/acme-tool.git
-      - /fixtures/repos/acme-tool-linked.git
-      - "worktrees: 2"
-      - /fixtures/acme-tool
-      - /fixtures/acme-tool-linked
-      - "sessions: 4"
+      - main 4 sessions claude code, codex last used dec 5 /fixtures/acme-tool
+    wantMissing: *repositoryDetails
+
+  - name: a-long-folder-is-cut-in-the-middle
+    highlightKind: project
+    highlight: acme/tool
+    width: 13
+    wantContains:
+      - last used de… /fixtu…e-tool
     wantMissing:
-      - select a session to preview it
-      - "branches:"
+      - /fixtures/acme-tool
