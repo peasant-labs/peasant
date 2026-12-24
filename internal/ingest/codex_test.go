@@ -298,10 +298,9 @@ func TestCodexAdapter_Discover_PopulatesHintsAndTitle(t *testing.T) {
 	}
 }
 
-// TestCodexAdapter_Discover_NoSessionIndex verifies the title falls back to
-// empty (and the rest of the hints still populate) when session_index.jsonl
-// is absent — the wizard will render the date instead, which is the current
-// graceful degradation contract.
+// TestCodexAdapter_Discover_NoSessionIndex verifies that the rest of the hints
+// still populate when session_index.jsonl is absent, and that the title is then
+// the first prompt.
 func TestCodexAdapter_Discover_NoSessionIndex(t *testing.T) {
 	const base = "/home/test/.codex/sessions"
 	opts := defaultCodexFixtureOpts()
@@ -323,8 +322,8 @@ func TestCodexAdapter_Discover_NoSessionIndex(t *testing.T) {
 		t.Fatalf("expected 1 session, got %d", len(got))
 	}
 	ds := got[0]
-	if ds.Title != "" {
-		t.Errorf("Title: got %q, want empty (no session_index)", ds.Title)
+	if ds.Title != "first prompt" {
+		t.Errorf("Title: got %q, want the first prompt (no session_index)", ds.Title)
 	}
 	// Hints from session_meta should still populate — index absence must not
 	// suppress them.

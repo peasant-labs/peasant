@@ -114,8 +114,9 @@ const codexAncestorProbeKind = ProbeCatalogWindow
 //
 // For each rollout we also populate DiscoveredSession.Title/ProjectName/Branch/
 // CWD so the FTUE wizard and `peasant ingest --verbose` can render meaningful
-// rows. Titles come from sibling session_index.jsonl when present; project,
-// branch, and cwd come from the rollout's first line (session_meta).
+// rows. Titles come from sibling session_index.jsonl when it names the session,
+// and from the first prompt when it does not; project, branch, and cwd come from
+// the rollout's first line (session_meta).
 func (a *CodexAdapter) Discover(ctx context.Context, cfg SourceConfig) ([]DiscoveredSession, error) {
 	a.diagnostics = nil
 	if len(cfg.Paths) == 0 {
@@ -349,8 +350,12 @@ func (a *CodexAdapter) buildCodexSession(source codexRolloutSource, titles map[s
 	data, readErr := a.fs.ReadFile(string(source.path))
 	hints := codexSessionHints{}
 	parentID := SessionID("")
+	title := titles[rawID]
 	if readErr == nil {
 		hints = codexHintsFromRollout(data)
+		if title == "" {
+			title = codexPromptTitle(data)
+		}
 		if need.needsParent() {
 			parentID = codexParentThreadID(data)
 		}
@@ -366,7 +371,7 @@ func (a *CodexAdapter) buildCodexSession(source codexRolloutSource, titles map[s
 			SubagentPaths:  []ResolvedPath{},
 			DebugPaths:     []ResolvedPath{},
 			ModTime:        info.ModTime(),
-			Title:          titles[rawID],
+			Title:          title,
 			ProjectName:    hints.projectName,
 			Branch:         hints.branch,
 			RecordedRemote: hints.remote,
@@ -724,6 +729,32 @@ func codexHintsFromRollout(data []byte) codexSessionHints {
 		return hints
 	}
 	return codexSessionHints{}
+}
+
+// codexTitleRecords is how many records of a rollout are read to find its first
+// prompt. Codex writes its own setup first, and then the prompt.
+const codexTitleRecords = 50
+
+// codexPromptTitle titles a session by its first prompt, the same rule a stored
+// session is titled by, so a list names it the same before and after an import.
+// Codex also records its own setup as user messages. The shared rule leaves
+// nothing of those, and the next message is tried.
+func codexPromptTitle(data []byte) string {
+	scanner := newJSONLRecordScanner(data, defaults.MaxJSONLRecordBytes)
+	for read := 0; read < codexTitleRecords && scanner.Scan(); read++ {
+		var env codexRolloutLine
+		if json.Unmarshal(scanner.Bytes(), &env) != nil || env.Type != codexTypeResponse {
+			continue
+		}
+		var item codexResponseItemPayload
+		if json.Unmarshal(env.Payload, &item) != nil || item.Type != codexResponseMessage || CodexRole(item.Role) != codexRoleUser {
+			continue
+		}
+		if title := simpleTitle(joinCodexContentText(item.Content), defaults.HarnessCodex); title != "" {
+			return title
+		}
+	}
+	return ""
 }
 
 // codexParentThreadID reads the parent a rollout's session_meta names, through
