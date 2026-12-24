@@ -12,8 +12,6 @@ export const DOCS = {
   selection: `${DOCS_URL}#kickstart`,
   /** Removing recorded sessions: `peasant prune` (and what `kickstart --reset` deletes). */
   prune: `${DOCS_URL}#prune`,
-  /** Automatic publishing: rules, the publish popup's tick, `/peasant auto`, the git hook. */
-  autoPublish: `${DOCS_URL}#auto-publish`,
   /** Signing in to peasant online from this computer, and signing out. */
   signIn: `${DOCS_URL}#sign-in`,
   /** config.yaml and hooks.yaml: where they live, and `peasant config`. */
