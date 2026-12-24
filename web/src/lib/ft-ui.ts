@@ -439,6 +439,10 @@ export interface WizardStep {
   id: string;
   /** Lowercase chrome label shown under the step's number marker. */
   label: ReactNode;
+  /** A dashed "+" stands in for the number until the step is complete. The label must say the step is optional. */
+  optional?: boolean;
+  /** The rail cannot open this step, so it is plain text and not a button. The current step is unaffected. */
+  locked?: boolean;
 }
 
 /** Arguments passed to StepWizard's renderStep render-prop. */

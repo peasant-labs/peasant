@@ -11,7 +11,7 @@ import { SETUP_COPY } from '@/lib/setup/copy';
 import { sessionRows, type ForestNode } from '@/lib/setup/forest';
 import { harnessName } from '@/lib/harnessName';
 import { SETUP_HARNESSES } from '@/lib/setup/harnesses';
-import { FIRST_SESSIONS_STEP, SAVED_STEPS } from '@/lib/setup/steps';
+import { FIRST_SESSIONS_RAIL_STEP, FIRST_SESSIONS_STEP, SAVED_STEPS } from '@/lib/setup/steps';
 import { kickstartCopy } from '@/lib/kickstart/copy';
 import type { KickstartField } from '@/lib/kickstart/model';
 import { useKickstartSession } from '@/lib/kickstart/useKickstartSession';
@@ -31,7 +31,9 @@ const TITLE = 'first sessions';
 
 const SAVED_IDS: ReadonlySet<string> = new Set(SAVED_STEPS.map((step) => step.id));
 const ALL_IDS: ReadonlySet<string> = new Set([...SAVED_IDS, FIRST_SESSIONS_STEP]);
-const RAIL_STEPS = [...SAVED_STEPS, { id: FIRST_SESSIONS_STEP, label: 'first sessions (optional)' }];
+const RAIL_STEPS = [...SAVED_STEPS, FIRST_SESSIONS_RAIL_STEP];
+/** Setup is over once an import was started or skipped: no step is reopened from the rail. */
+const CLOSED_RAIL_STEPS = RAIL_STEPS.map((step) => ({ ...step, locked: true }));
 
 /** The selected ids of the served answer, or none while there is no answer to read. */
 function chosenOf(field: KickstartField | undefined): { ids: readonly string[]; error: string | null } {
@@ -95,12 +97,11 @@ export function FirstSessions({
   const ingest = api.ingest ?? committed?.ingest ?? null;
   const choosing = ingest === null && !skipped;
   const rail = (completed: ReadonlySet<string>): SetupRail => ({
-    steps: RAIL_STEPS,
+    steps: choosing ? RAIL_STEPS : CLOSED_RAIL_STEPS,
     current: FIRST_SESSIONS_STEP,
     completed,
-    reachable: choosing ? SAVED_IDS : new Set(),
-    // Setup is over once an import was started or skipped: the steps are not reopened from here.
-    onJump: choosing ? onBack : () => {},
+    reachable: SAVED_IDS,
+    onJump: onBack,
   });
 
   if (skipped || finished) {
