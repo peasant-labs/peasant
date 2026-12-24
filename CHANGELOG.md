@@ -6,6 +6,10 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.38.3] - 2026-12-24
+
+- open the session list on the import, not on skip (#1474)
+
 ## [0.38.2] - 2026-12-24
 
 - keep the text of Codex's completed items (#1470)
