@@ -228,14 +228,27 @@ func testVillageUserID(t *testing.T, w *publishingWorld) string {
 	return creds.UserID
 }
 
-// A privacy check is listed while it scans, with how much of it is done, and a
-// stop ends it before its next pass.
+// firstPass is a redactor that changes nothing and says when its first call comes.
+type firstPass struct {
+	once  sync.Once
+	comes func()
+}
+
+func (f *firstPass) RedactJSON(value any) any {
+	f.once.Do(f.comes)
+	return value
+}
+
+// A privacy check is listed while it scans, with how much there is to read from
+// its first pass on and how much of it is done, and a stop ends it before its
+// next pass.
 func TestPrivacyCheckIsListedAndStopped(t *testing.T) {
 	w := newPublishingWorld(t)
 	registry := syncjobs.NewRegistry()
-	var during []schema.SyncJob
+	var atStart, during []schema.SyncJob
 	detected := 0
 	handler := &syncHandler{store: w.db, config: newLiveConfig(config.BaseConfig()), configHome: w.hs.Config, dataHome: w.hs.Data, stateHome: w.hs.State, jobs: registry,
+		redactReview: &firstPass{comes: func() { atStart = registry.List().Jobs }},
 		detectReview: func(string) []redact.Match {
 			detected++
 			during = registry.List().Jobs
@@ -250,6 +263,9 @@ func TestPrivacyCheckIsListedAndStopped(t *testing.T) {
 
 	if detected != 1 || len(during) != 1 || during[0].Step != schema.SyncJobStepChecking {
 		t.Fatalf("while it scanned, jobs = %+v, want the check", during)
+	}
+	if len(atStart) != 1 || atStart[0].Bytes == nil || atStart[0].Bytes.Done != 0 || atStart[0].Bytes.Total <= 0 {
+		t.Fatalf("as the first pass started, jobs = %+v, want the check with nothing read of a known total", atStart)
 	}
 	if b := during[0].Bytes; b == nil || b.Done <= 0 || b.Done >= b.Total {
 		t.Errorf("bytes = %+v, want the first two passes done and the last one left", b)
